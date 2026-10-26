@@ -286,6 +286,9 @@ to load the route.
 - **A shell loop over `/home/orca` as `mlk` silently does nothing** — the glob is unreadable and
   `[ -d ]` skips every iteration. A heredoc with an indented `EOF` also hangs in PS2. Use
   `tools/commit-tooling.sh` with `sudo -H -u orca` instead of ad-hoc loops.
+- **A new `src/`, `data/`, `public/` or `tools/` file with mode 600 puts the orca service into a
+  restart loop** (`EACCES: open …/src/activity.mjs`), which looks like “the server is not loaded”.
+  Run `chmod 644`; `test/readable.test.mjs` now guards the whole tree.
 - Seeding rule bug (fixed): projects with zero history were marked `apply: true`.
 
 ## Open items
