@@ -336,7 +336,7 @@ function renderArchitecture() {
     archStep('s-gate', '05', 'Gate', 'review before merge', gate, 0.6)
   ];
   const links = ['blue', 'cyan', 'teal', 'gold'];
-  el.innerHTML = `<div class="arch-flow">${steps.map((s, i) => s + (i < steps.length - 1 ? archLink(links[i]) : '')).join('')}</div>`;
+  el.innerHTML = `<div class="arch-flow ${ARCH_VIEW === 'landscape' ? 'landscape' : ''}">${steps.map((s, i) => s + (i < steps.length - 1 ? archLink(links[i]) : '')).join('')}</div>`;
 }
 
 function projectDiagram(p) {
@@ -493,6 +493,8 @@ $('#addform').onsubmit = async (e) => {
 };
 $('#rescan').onclick = () => load(true);
 document.addEventListener('click', async (e) => {
+  const archView = e.target.closest('[data-arch-view]');
+  if (archView) return setArchView(archView.dataset.archView);
   if (e.target.closest('[data-close-diagram]')) return closeDiagram();
   const diag = e.target.closest('[data-diagram]');
   if (diag) return openDiagram(diag.dataset.diagram);
@@ -571,6 +573,20 @@ $('#apply').onclick = async () => {
   if (out.applied) { toast(`applied ${out.written.length} file(s)`); load(true); }
   else toast(out.reason || 'not applied');
 };
+let ARCH_VIEW = 'landscape';
+try {
+  const saved = localStorage.getItem('a2m-arch-view');
+  if (saved === 'portrait' || saved === 'landscape') ARCH_VIEW = saved;
+} catch {}
+function setArchView(view) {
+  if (view !== 'portrait' && view !== 'landscape') return;
+  ARCH_VIEW = view;
+  try { localStorage.setItem('a2m-arch-view', view); } catch {}
+  document.querySelectorAll('[data-arch-view]').forEach((b) => b.classList.toggle('on', b.dataset.archView === view));
+  renderArchitecture();
+}
+document.querySelectorAll('[data-arch-view]').forEach((b) => b.classList.toggle('on', b.dataset.archView === ARCH_VIEW));
+
 const TABS = ['fleet', 'projects', 'tooling', 'architecture'];
 function showTab(name, push) {
   if (!TABS.includes(name)) name = 'fleet';

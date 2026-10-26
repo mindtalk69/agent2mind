@@ -195,7 +195,15 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 @keyframes archDrop{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:100%;opacity:0}}
 @keyframes archWire{to{stroke-dashoffset:-26}}
 @keyframes archArrow{0%,100%{opacity:.55}50%{opacity:1}}
+@keyframes archDropX{0%{left:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{left:100%;opacity:0}}
 @keyframes archIn{from{opacity:0}to{opacity:1}}
+.arch-view.on{border-color:var(--cyan);background:#0b2a33;color:#e8f8fb}
+.arch-flow.landscape{max-width:1440px;flex-direction:row;align-items:stretch}
+.arch-flow.landscape .arch-step{flex:1 1 0;min-width:200px;padding:11px}
+.arch-flow.landscape .arch-link{flex:0 0 46px;width:46px;height:44px;align-self:center;margin:0 2px}
+.arch-flow.landscape .arch-link svg{top:50%;left:50%;width:40px;height:40px;transform:translate(-50%,-50%) rotate(-90deg);transform-origin:50% 50%}
+.arch-flow.landscape .arch-link i{top:50%;left:0;transform:translateY(-50%);animation:archDropX 2.1s linear infinite}
+.arch-flow.landscape .arch-grid,.arch-flow.landscape .arch-duo,.arch-flow.landscape .arch-agents{grid-template-columns:1fr}
 .diagram-panel{width:min(760px,96vw)}
 .diagram-body{padding:10px 16px 16px;overflow:auto;max-height:80vh}
 .mini{padding:3px 8px;font-size:11px}

@@ -164,12 +164,15 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/tooling`.
 
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
-(`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab is a
-**portrait, flat 2-D cards** (no perspective, shadows, or gradients on the stages) — navy observe, blue decide, cyan apply, teal execute, gold gate —
-with the first animation kept: flowing dashed connectors with arrowheads, a falling packet, and staggered reveals. It
-is built from local scan/gate/strategy counts only (no model calls, no Three.js/WebGL dependency).
-**Projects** has a **map** button per repo opening the same portrait style lane map (agents, models,
-tooling dots); if the project has no dispatch history it shows the configured roster, labelled as such.
+(`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab has
+**Portrait / Landscape** buttons (choice stored in `localStorage`; landscape is the default) over flat
+2-D cards — no perspective, shadows, or gradients on the stages. Stages use navy observe, blue decide,
+cyan apply, teal execute, gold gate, with the first animation kept: flowing dashed connectors with
+arrowheads, a falling packet, and staggered reveals. Landscape lays the five stages out in a row and
+rotates the connectors/arrows horizontally; portrait stacks them. It is built from local
+scan/gate/strategy counts only (no model calls, no Three.js/WebGL dependency). **Projects** has a
+**map** button per repo opening the same portrait style lane map (agents, models, tooling dots); if the
+project has no dispatch history it shows the configured roster, labelled as such.
 The **Project tooling** panel reads `p.tooling` from `/api/state` and POSTs
 `{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really installs RTK
 and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart
