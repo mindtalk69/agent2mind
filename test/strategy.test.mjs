@@ -14,11 +14,25 @@ process.env.AGENT2MIND_STATE = STATE;
 
 const S = await import('../src/strategy.mjs');
 const { which, probeBin } = await import('../src/scan.mjs');
+const { trimClaudePolicy } = await import('../src/tooling.mjs');
 
 const ENV_FILE = path.join(STATE, 'env.sh');
 const KEY = 'sk-test-0123456789abcdef';
 
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+test('trimClaudePolicy replaces the appended full policy with a pointer', () => {
+  const dir = path.join(TMP, 'trim');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# CLAUDE\n\nNotes.\n\n## Code Exploration Policy\n\njCodeMunch-MCP indexes this repository.\nMore text.\n');
+  const res = trimClaudePolicy(dir);
+  assert.ok(res);
+  const out = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
+  assert.match(out, /only this\s+pointer/);
+  assert.doesNotMatch(out, /More text/);
+  assert.equal(trimClaudePolicy(dir), null);
+  assert.equal(fs.statSync(res.backup).mode & 0o777, 0o600);
+});
 
 test('redacts API keys and private keys, but not references or flags', () => {
   assert.equal(S.redactSecrets(`export DEEPSEEK_API_KEY=${KEY}`).includes(KEY), false);

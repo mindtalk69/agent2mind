@@ -9,6 +9,32 @@ const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
 
 const POLICY = /^## Code Exploration Policy$/m;
 const RTK_REF = /^@RTK\.md$/m;
+const POINTER = `## Code Exploration Policy
+
+The full jCodeMunch policy is in the global \`~/.claude/CLAUDE.md\`. This project keeps only this
+pointer so the policy is not duplicated in every session; \`AGENTS.md\` carries the worker-facing
+version.`;
+
+// jCodeMunch appends its full policy to the end of CLAUDE.md. Claude already
+// loads the global copy, so keep only a pointer there; AGENTS.md keeps the full
+// text for worker agents. Cuts from the policy heading to EOF.
+export function trimClaudePolicy(dir) {
+  const file = path.join(dir, 'CLAUDE.md');
+  const raw = read(file);
+  if (!raw) return null;
+  const m = raw.match(POLICY);
+  if (!m) return null;
+  const tail = raw.slice(m.index);
+  if (!/jcodemunch/i.test(tail)) return null;
+  if (tail.includes('This project keeps only this')) return null;
+  const next = raw.slice(0, m.index).replace(/\s+$/, '') + '\n\n' + POINTER + '\n';
+  if (next === raw) return null;
+  const backupPath = `${file}.agent2mind.bak.${stamp()}`;
+  fs.copyFileSync(file, backupPath);
+  fs.chmodSync(backupPath, 0o600);
+  fs.writeFileSync(file, next);
+  return { file, backup: backupPath };
+}
 
 export function inspectTooling(dir) {
   const agents = read(path.join(dir, 'AGENTS.md')) || '';
@@ -108,6 +134,7 @@ export function toolingApply({ dir, apply = false, env = {} }) {
     jcmResult = run(tools.jcmCmd, jcmBase, { dir, env });
   }
   results.push(jcmResult);
+  const trimmed = apply ? trimClaudePolicy(dir) : null;
 
-  return { dir, applied: !!apply, backups, results, status: inspectTooling(dir) };
+  return { dir, applied: !!apply, backups, trimmed, results, status: inspectTooling(dir) };
 }

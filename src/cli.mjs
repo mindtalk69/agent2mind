@@ -106,6 +106,7 @@ if (cmd === 'tooling') {
       const a = out.status;
       console.log(`  after:  rtk=${a.rtk ? 'yes' : 'no'} codex-hook=${a.codexHook ? 'yes' : 'no'} agents-policy=${a.agentsPolicy ? 'yes' : 'no'} claude-policy=${a.claudePolicy ? 'yes' : 'no'}`);
       if (out.backups.length) console.log('  backups: ' + out.backups.join(', '));
+      if (out.trimmed) console.log('  trimmed: CLAUDE.md policy → pointer (backup ' + out.trimmed.backup + ')');
       if (yes && (!a.rtk || !a.agentsPolicy || !a.claudePolicy)) { console.log('  WARN: expected files/policies missing'); failed++; }
     } catch (e) { console.error(`${project}: ${e.message}`); failed++; }
   }
