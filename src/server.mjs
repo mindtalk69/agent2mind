@@ -10,6 +10,7 @@ import * as OR from './openrouter.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
 import { inspectTooling, toolingApply } from './tooling.mjs';
 import { projectActivity } from './activity.mjs';
+import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -133,6 +134,39 @@ const server = http.createServer(async (req, res) => {
       if (!p) return json(res, 404, { error: 'unknown project' });
       try { return json(res, 200, projectActivity(p)); }
       catch (e) { return json(res, 500, { error: String((e && e.message) || e) }); }
+    }
+    if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/architect') && req.method === 'POST') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/architect'.length)); } catch {}
+      const scan = scanAll();
+      const p = scan.projects.find((x) => x.name === name);
+      if (!p) return json(res, 404, { error: 'unknown project' });
+      const b = await body(req);
+      try {
+        const strategy = S.loadStrategy(scan);
+        const facts = projectFacts(p, strategy, scan);
+        const plan = b.apply
+          ? (b.plan ? normalizePlan(b.plan, facts, 'claude') : (await planProject(p, strategy, scan)).plan)
+          : null;
+        if (b.apply) {
+          if (!plan) return json(res, 400, { error: 'no valid plan to apply' });
+          const cfg = strategy.projects[p.name] || { apply: true, agents: [], lanes: {} };
+          cfg.apply = true;
+          cfg.agents = plan.agents.map((a) => a.id);
+          cfg.lanes = {};
+          for (const a of plan.agents) cfg.lanes[a.id] = { model: a.model, fallback: a.fallback || [], effort: a.effort, reason: a.reason };
+          strategy.projects[p.name] = cfg;
+          S.saveStrategy(strategy);
+          const full = S.buildPlan(strategy, scan);
+          const written = S.applyPlan(full, { confirm: true });
+          cache = { at: 0, value: null };
+          return json(res, 200, { ok: true, applied: true, plan, written: written.written, orca: 'fleet.json updated' });
+        }
+        const out = await planProject(p, strategy, scan);
+        return json(res, 200, { ok: true, plan: out.plan, source: out.source });
+      } catch (e) {
+        return json(res, 500, { error: String((e && e.message) || e) });
+      }
     }
     if (url.pathname === '/api/tooling' && req.method === 'POST') {
       const b = await body(req);

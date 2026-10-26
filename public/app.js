@@ -2,6 +2,7 @@ let S = null;
 let ARCH_PROJECT = '';
 let ARCH_TIMER = null;
 let ARCH_TOOLING = '';
+let ARCH_PLAN = null;
 const ORID = (id) => (id || '').replace(/^openrouter\//, '');
 const orModel = (id) => (S?.openrouter?.models?.models || []).find((m) => m.id === ORID(id));
 const fmt$ = (n) => '$' + (n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3));
@@ -509,7 +510,9 @@ function renderArchitecture() {
   }
   if (project) {
     ARCH_TOOLING = JSON.stringify(project.tooling || {});
-    el.innerHTML = `<div id="arch-conditions" class="arch-conditions">${archConditionsInitial(project)}</div>${projectSvg(project)}`;
+    const planState = ARCH_PLAN && ARCH_PLAN.project === project.name ? ARCH_PLAN : null;
+    const body = planState && planState.plan ? projectPlanSvg(project, planState.plan) : projectSvg(project);
+    el.innerHTML = `<div id="arch-conditions" class="arch-conditions">${archConditionsInitial(project)}</div>${archPlanPanel(project, planState)}${body}`;
     startArchActivity();
     return;
   }
@@ -524,6 +527,67 @@ function renderArchitecture() {
   el.innerHTML = `<svg class="arch-svg${narrow ? ' narrow' : ''}" viewBox="0 0 ${layout.VW} ${layout.VH}" role="img" aria-label="agent2mind fleet architecture">${layout.nodes}${layout.flows}</svg>`;
 }
 
+
+function archPlanAgent(a) {
+  const fb = (a.fallback || []).length ? `<span class="arch-plan-fb">fb: ${a.fallback.map(esc).join(', ')}</span>` : '';
+  return `<div class="arch-plan-agent"><b>${esc(a.id)}</b><span>${esc(a.model)}${a.effort ? ` · ${esc(a.effort)}` : ''}</span>${fb}<small>${esc(a.reason || '')}</small></div>`;
+}
+function archPlanPanel(p, state) {
+  const head = `<div class="arch-plan-head"><b>Claude controller</b><span class="src">analyze this project and generate its layout</span>`;
+  if (!state) {
+    return `<div class="arch-plan">${head}<button class="btn ghost" data-generate-plan="${esc(p.name)}">Generate layout</button></div></div>`;
+  }
+  if (state.loading) {
+    return `<div class="arch-plan">${head}<span class="arch-chip">Claude is analyzing…</span></div></div>`;
+  }
+  if (state.error) {
+    return `<div class="arch-plan">${head}<button class="btn ghost" data-generate-plan="${esc(p.name)}">Retry</button></div><div class="arch-plan-error">${esc(state.error)}</div></div>`;
+  }
+  const plan = state.plan;
+  const source = state.source === 'claude' ? 'Claude' : state.source === 'openrouter' ? 'OpenRouter free' : 'local fallback';
+  const applied = state.applied ? '<span class="arch-chip ok">applied to fleet.json</span>' : '';
+  return `<div class="arch-plan">
+    <div class="arch-plan-head"><b>Claude controller</b><span class="arch-chip">${source}</span>${applied}
+      <button class="btn ghost" data-generate-plan="${esc(p.name)}">Regenerate</button></div>
+    <p class="arch-plan-why">${esc(plan.rationale || '')}</p>
+    <div class="arch-plan-agents">${(plan.agents || []).map(archPlanAgent).join('')}</div>
+    <div class="arch-plan-actions">
+      <button class="btn" data-apply-plan="${esc(p.name)}" ${state.applying || state.applied ? 'disabled' : ''}>${state.applying ? 'Applying…' : state.applied ? 'Applied' : 'Apply to project'}</button>
+      <span class="src">writes lanes + fallbacks + effort into fleet.json; Orca picks it up on the next dispatch</span>
+    </div>
+  </div>`;
+}
+async function generateProjectPlan(name) {
+  ARCH_PLAN = { project: name, loading: true };
+  renderArchitecture();
+  try {
+    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const out = await r.json();
+    if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+    ARCH_PLAN = { project: name, plan: out.plan, source: out.source };
+  } catch (e) {
+    ARCH_PLAN = { project: name, error: String(e.message || e) };
+  }
+  renderArchitecture();
+}
+async function applyProjectPlan(name) {
+  const state = ARCH_PLAN;
+  if (!state || !state.plan || state.applying) return;
+  ARCH_PLAN = { ...state, applying: true };
+  renderArchitecture();
+  try {
+    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apply: true, plan: state.plan }) });
+    const out = await r.json();
+    if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+    ARCH_PLAN = { project: name, plan: state.plan, source: state.source, applied: true };
+    toast('project lanes applied to fleet.json');
+    await load(true);
+  } catch (e) {
+    ARCH_PLAN = { ...state, error: String(e.message || e) };
+    renderArchitecture();
+  }
+}
+
 function projectSvg(p) {
   const t = p.tooling || {};
   const cfg = S.strategy.projects[p.name] || {};
@@ -535,10 +599,11 @@ function projectSvg(p) {
   const ids = wanted.length ? wanted : rosterOnly ? enabled.map((a) => a.id) : [];
   const lanes = ids.slice(0, 9).map((id) => {
     const a = S.strategy.agents.find((x) => x.id === id) || {};
-    return { id, lane: a.lane || 'lane', model: a.model || '—', seen: used.includes(id) };
+    const ov = (cfg.lanes && cfg.lanes[id]) || {};
+    return { id, lane: a.lane || 'lane', model: ov.model || a.model || '—', effort: ov.effort || a.effort || '', fallback: ov.fallback || [], seen: used.includes(id) };
   });
   const node = (x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') => archNode(x, y, w, h, title, sub, d, tone, logo);
-  const lanesSvg = lanes.map((a, i) => node(40 + (i % 3) * 320, 300 + Math.floor(i / 3) * 70, 280, 56, a.id, `${a.lane} · ${a.model}${a.seen ? '' : ' · roster'}`, 0.04 * i, 'execute', agentLogo(a.id))).join('');
+  const lanesSvg = lanes.map((a, i) => node(40 + (i % 3) * 320, 300 + Math.floor(i / 3) * 70, 280, 56, a.id, `${a.lane} · ${a.model}${a.effort ? ' · ' + a.effort : ''}${a.fallback.length ? ' · +' + a.fallback.length + ' fb' : ''}${a.seen ? '' : ' · roster'}`, 0.04 * i, 'execute', agentLogo(a.id))).join('');
   const tooling = [
     node(40, 120, 210, 54, '.agent-setup.sh', p.hasSetupHook ? 'present' : 'missing', 0.02, 'apply'),
     node(270, 120, 210, 54, 'fleet.json', p.hasFleet ? 'present' : 'missing', 0.06, 'apply'),
@@ -562,6 +627,66 @@ function projectSvg(p) {
     <text class="a-edge" x="705" y="92">tools</text>
     <text class="a-edge" x="650" y="208">dispatch</text>
   </svg>`;
+}
+
+
+function projectPlanSvg(p, plan) {
+  const t = p.tooling || {};
+  const agents = plan.agents || [];
+  const narrow = (typeof window !== 'undefined' ? window.innerWidth : 1280) < 1000;
+  const nodes = [];
+  const flows = [];
+  const N = (...a) => nodes.push(archNode(...a));
+  const F = (d, tone = 'decide') => flows.push(archFlow(d, tone, 'plan-arr'));
+  const tooling = [
+    ['.agent-setup.sh', p.hasSetupHook ? 'present' : 'missing'],
+    ['fleet.json', p.hasFleet ? 'present' : 'missing'],
+    ['RTK', t.rtk ? 'ready' : 'missing'],
+    ['jCodeMunch', (t.agentsPolicy && t.claudePolicy) ? 'ready' : (t.agentsPolicy || t.claudePolicy) ? 'partial' : 'missing']
+  ];
+  if (narrow) {
+    nodes.push(archStage(20, 'PROJECT', 'observe'));
+    N(20, 40, 480, 60, p.name, `${p.stack} · ${p.dispatches} dispatches`, 0, 'observe');
+    nodes.push(archStage(20, 'TOOLING', 'apply'));
+    N(20, 110, 230, 52, tooling[0][0], tooling[0][1], 0.02, 'apply');
+    N(270, 110, 230, 52, tooling[1][0], tooling[1][1], 0.05, 'apply');
+    N(20, 170, 230, 52, tooling[2][0], tooling[2][1], 0.08, 'apply');
+    N(270, 170, 230, 52, tooling[3][0], tooling[3][1], 0.11, 'apply');
+    nodes.push(archStage(20, 'CONTROL', 'decide'));
+    nodes.push(archHub(20, 250, 480, 210));
+    N(190, 300, 140, 60, 'Claude', 'controller · plan · review', 0.1, 'claude', 'anthropic');
+    nodes.push(archStage(20, 'WORKERS', 'execute'));
+    agents.forEach((a, i) => N(20, 500 + i * 72, 480, 64, a.id, `${a.model}${a.effort ? ' · ' + a.effort : ''}${(a.fallback || []).length ? ' · +' + a.fallback.length + ' fb' : ''}`, 0.04 * i, 'execute', agentLogo(a.id)));
+    const gateY = 500 + agents.length * 72 + 20;
+    const VH = gateY + 70;
+    N(20, gateY, 480, 52, 'gate-push', `${p.dispatches} dispatches logged`, 0.2, 'gate');
+    F('M260 100 V110', 'observe');
+    F('M260 222 V250', 'observe');
+    F('M260 360 V500', 'decide');
+    if (agents.length) F(`M260 ${500 + agents.length * 72 - 8} V${gateY}`, 'execute');
+    return `<svg class="arch-svg plan-svg narrow" viewBox="0 0 520 ${VH}" role="img" aria-label="${esc(p.name)} Claude layout">
+      <defs>${archMarkers('plan-arr')}</defs>${nodes.join('')}${flows.join('')}</svg>`;
+  }
+  const VW = 1100;
+  const VH = 480;
+  nodes.push(archStage(30, 'PROJECT', 'observe'));
+  N(30, 60, 250, 70, p.name, `${p.stack} · ${p.dispatches} dispatches · ${p.lastDispatch || 'no dispatch'}`, 0, 'observe');
+  nodes.push(archStage(30, 'TOOLING', 'apply'));
+  N(30, 160, 120, 52, tooling[0][0], tooling[0][1], 0.02, 'apply');
+  N(160, 160, 120, 52, tooling[1][0], tooling[1][1], 0.05, 'apply');
+  N(30, 222, 120, 52, tooling[2][0], tooling[2][1], 0.08, 'apply');
+  N(160, 222, 120, 52, tooling[3][0], tooling[3][1], 0.11, 'apply');
+  nodes.push(archStage(320, 'CONTROL', 'decide'));
+  nodes.push(archHub(320, 60, 280, 360));
+  N(380, 170, 160, 70, 'Claude', 'controller · plan · review', 0.1, 'claude', 'anthropic');
+  nodes.push(archStage(650, 'WORKERS', 'execute'));
+  agents.forEach((a, i) => N(650, 80 + i * 95, 380, 76, a.id, `${a.model}${a.effort ? ' · ' + a.effort : ''}${(a.fallback || []).length ? ' · +' + a.fallback.length + ' fb' : ''}`, 0.04 * i, 'execute', agentLogo(a.id)));
+  N(650, 400, 380, 52, 'gate-push', `${p.dispatches} dispatches logged`, 0.2, 'gate');
+  F('M280 95 H320', 'observe');
+  agents.forEach((a, i) => F(`M600 ${118 + i * 95} H650`, 'decide'));
+  if (agents.length) F(`M840 ${80 + agents.length * 95 - 8} V400`, 'execute');
+  return `<svg class="arch-svg plan-svg" viewBox="0 0 ${VW} ${VH}" role="img" aria-label="${esc(p.name)} Claude layout">
+    <defs>${archMarkers('plan-arr')}</defs>${nodes.join('')}${flows.join('')}</svg>`;
 }
 
 let DIAG_NAME = null;
@@ -683,7 +808,7 @@ function toast(msg) {
 }
 
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'arch-project') { ARCH_PROJECT = e.target.value; renderArchitecture(); return; }
+  if (e.target.id === 'arch-project') { ARCH_PROJECT = e.target.value; ARCH_PLAN = null; renderArchitecture(); return; }
   if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
 });
@@ -733,6 +858,10 @@ $('#addform').onsubmit = async (e) => {
 };
 $('#rescan').onclick = () => load(true);
 document.addEventListener('click', async (e) => {
+  const gen = e.target.closest('[data-generate-plan]');
+  if (gen) return generateProjectPlan(gen.dataset.generatePlan);
+  const applyPlanBtn = e.target.closest('[data-apply-plan]');
+  if (applyPlanBtn) return applyProjectPlan(applyPlanBtn.dataset.applyPlan);
   if (e.target.closest('[data-close-diagram]')) return closeDiagram();
   const diag = e.target.closest('[data-diagram]');
   if (diag) return openDiagram(diag.dataset.diagram);

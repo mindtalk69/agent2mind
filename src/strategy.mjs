@@ -129,8 +129,12 @@ function fleetJson(s, projectName, scan) {
     lanes: wanted.map((id) => {
       const a = s.agents.find((x) => x.id === id) || {};
       const seen = scan.agents.find((x) => x.id === id) || {};
+      const ov = (cfg.lanes && cfg.lanes[id]) || {};
+      const merged = { ...a, model: ov.model || a.model, effort: ov.effort || a.effort };
       return {
-        agent: id, lane: a.lane || seen.lane, model: a.model, flags: compose(a),
+        agent: id, lane: a.lane || seen.lane, model: merged.model, effort: merged.effort || null,
+        fallbackModels: Array.isArray(ov.fallback) ? ov.fallback : [],
+        flags: compose(merged),
         ready: !!seen.ready, verified: seen.ready ? TS().slice(0, 10) : null,
         dispatches: (scan.projects.find((p) => p.name === projectName)?.agentsUsed || []).includes(id)
       };
