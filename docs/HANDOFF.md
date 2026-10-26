@@ -204,7 +204,7 @@ from `public/logos.js`. **qwen** and **minimax** are drawn as dashed, muted “i
 nodes until they join the roster. It is built from local scan/gate/strategy counts only (no model
 calls, no Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches
 between Fleet and one project;
-selecting a project adds a **controller dropdown** (default **Opus 5.5**, with **Fable** as the manual
+selecting a project in the Architecture dropdown automatically checks it in the Projects tab (and vice versa); selecting a project adds a **controller dropdown** (default **Opus 5.5**, with **Fable** as the manual
 alternative/fallback), **Generate layout** and **Generator** buttons. Generate layout is the metadata
 planner. **Generator** is the deep path: it requires the project checkbox in the Projects tab, reads a
 bounded whole-repo digest from `src/codebase.mjs`, and asks the selected controller to choose 1-3

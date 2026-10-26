@@ -846,13 +846,28 @@ function save() {
     toast('strategy saved');
   }, 400);
 }
+async function saveNow() {
+  clearTimeout(saveTimer);
+  await fetch('/api/strategy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy }) });
+}
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('on');
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200);
 }
 
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'arch-project') { ARCH_PROJECT = e.target.value; ARCH_PLAN = null; renderArchitecture(); return; }
+  if (e.target.id === 'arch-project') {
+    ARCH_PROJECT = e.target.value;
+    ARCH_PLAN = null;
+    if (ARCH_PROJECT) {
+      const cfg = S.strategy.projects[ARCH_PROJECT] || { apply: false, agents: [] };
+      cfg.apply = true;
+      S.strategy.projects[ARCH_PROJECT] = cfg;
+      saveNow().catch(() => {});
+    }
+    renderArchitecture();
+    return;
+  }
   if (e.target.id === 'arch-controller') { ARCH_CONTROLLER = e.target.value === 'fable' ? 'fable' : 'opus'; try { localStorage.setItem('a2m-controller', ARCH_CONTROLLER); } catch {} ARCH_PLAN = null; renderArchitecture(); return; }
   if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
@@ -875,7 +890,15 @@ document.addEventListener('input', (e) => {
     const name = cb.dataset.project;
     S.strategy.projects[name] = S.strategy.projects[name] || { apply: false, agents: [] };
     S.strategy.projects[name].apply = cb.checked;
-    save();
+    if (cb.checked) {
+      ARCH_PROJECT = name;
+      ARCH_PLAN = null;
+    } else if (ARCH_PROJECT === name) {
+      const next = S.scan.projects.find((p) => p.name !== name && S.strategy.projects[p.name]?.apply);
+      ARCH_PROJECT = next ? next.name : '';
+      ARCH_PLAN = null;
+    }
+    saveNow().catch(() => {});
   }
 });
 
