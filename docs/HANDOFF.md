@@ -149,6 +149,7 @@ model and the OpenRouter key end to end.
 | `src/strategy.mjs` | strategy, plan, apply, export, `laneBlock`, drift normalization, `redactPlan` |
 | `src/scaffold.mjs` | new-project scaffolder + existing-project bootstrap |
 | `src/tooling.mjs` | RTK + jCodeMunch install/status, project CLAUDE pointer trim |
+| `src/activity.mjs` | per-project live activity: recent routing rows, git state, tooling |
 | `src/openrouter.mjs` | catalog, credits, prices, key handling |
 | `src/cli.mjs` | `scan · plan · apply · export · new · bootstrap · tooling · key · stacks` |
 | `tools/migrate-deepseek-key.sh` | one-shot key migration; run as orca |
@@ -161,7 +162,7 @@ model and the OpenRouter key end to end.
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`,
-`/api/tooling`.
+`/api/tooling`, `/api/projects/{name}/activity`.
 
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
 (`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab uses
@@ -172,7 +173,11 @@ dashed connectors with matching arrowheads, SVG packet dots moving along every p
 reveals. It is built from local scan/gate/strategy counts only (no model calls, no Three.js/WebGL
 dependency). **Projects** has a **map** button per repo opening the same first-SVG style lane map with
 the same stage colors; if the project has no dispatch history it shows the configured roster, labelled
-as such.
+as such. The map also opens a **live activity strip**: it polls `/api/projects/{name}/activity` every
+5 s while open (and stops on close), showing the branch, dirty/untracked count, HEAD/message, four
+tooling dots, failure counts and the last eight `ROUTING-LOG` rows. This is the phase-1 file/git layer
+only; live worker/task state is phase 2, deferred per the user. The activity route needs a service
+restart to load.
 The **Project tooling** panel reads `p.tooling` from `/api/state` and POSTs
 `{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really installs RTK
 and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart
@@ -285,6 +290,8 @@ to load the route.
    The model id would change from `gpt-6.1-sol`, and agent2mind has no apply target for
    `~/.codex/config.toml`. Only worth it for OpenRouter routing/failover/spend visibility; codex is
    already native and working on `gpt-6.1-sol`.
+7. **Live activity phase 1** — restart `agent2mind` to load `/api/projects/{name}/activity`; then open
+   any **map**. Phase 2 (live worker/task state) is deferred until the user considers it.
 
 ## Next session, first three commands
 

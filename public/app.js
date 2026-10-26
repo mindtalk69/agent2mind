@@ -398,18 +398,66 @@ function projectSvg(p) {
   </svg>`;
 }
 
+let DIAG_NAME = null;
+let DIAG_TIMER = null;
+function stopActivity() {
+  if (DIAG_TIMER) clearInterval(DIAG_TIMER);
+  DIAG_TIMER = null;
+  DIAG_NAME = null;
+}
+function renderActivity(el, a) {
+  const g = a.git || {};
+  const t = a.tooling || {};
+  const dirty = g.dirty ? `${g.dirty} change${g.dirty === 1 ? '' : 's'}` : 'clean';
+  const when = g.committedAt ? new Date(g.committedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const fails = Object.entries(a.failures || {}).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, v]) => `${k} ×${v}`).join(' · ') || 'no failures recorded';
+  const cards = [
+    `<div class="act-card"><span>HEAD</span><b>${esc(g.head || '—')}</b><em>${esc(short(g.subject || 'no commits', 46))}</em><small>${esc(when)}</small></div>`,
+    `<div class="act-card"><span>working tree</span><b class="${g.dirty ? 'act-warn' : 'act-ok'}">${esc(dirty)}</b><em>${g.untracked ? g.untracked + ' untracked' : 'no untracked files'}</em><small>${esc(g.branch || '—')}</small></div>`,
+    `<div class="act-card"><span>dispatches</span><b>${a.totalDispatches || 0}</b><em>${esc(fails)}</em><small>${(a.dispatches || []).length} recent</small></div>`,
+    `<div class="act-card"><span>tooling</span><b>${t.rtk ? 'RTK' : '—'} · ${t.agentsPolicy ? 'jCM' : '—'}</b><em>${t.codexHook ? 'codex hook' : 'no codex hook'}</em><small>${t.claudePolicy ? 'CLAUDE pointer' : 'no CLAUDE policy'}</small></div>`
+  ].join('');
+  const feed = (a.dispatches || []).map((d) => {
+    const cls = /merged|fixed|ok|accept/i.test(d.result) ? 'ok' : /drop|fail|escalat/i.test(d.result) ? 'bad' : '';
+    return `<div class="act-row"><time>${esc(d.date)}</time><b>${esc(d.agent)}</b><span>${esc(short(d.lane, 18))}</span><em class="${cls}">${esc(d.result)}</em><small>${esc(short(d.note, 80))}</small></div>`;
+  }).join('');
+  el.innerHTML = `<div class="act-head"><span class="act-live"><i></i>live</span><span>branch <code>${esc(g.branch || '—')}</code></span><span class="${g.dirty ? 'act-warn' : 'act-ok'}">${esc(dirty)}</span><span class="src">updated ${new Date(a.generatedAt).toLocaleTimeString()}</span>${g.error ? `<span class="act-warn">${esc(short(g.error, 50))}</span>` : ''}</div>
+    <div class="act-cards">${cards}</div>
+    <div class="act-feed">${feed || '<div class="hint">no dispatches logged yet</div>'}</div>`;
+}
+async function pollActivity(name) {
+  const box = document.getElementById('diagram-activity');
+  if (!box || DIAG_NAME !== name) { stopActivity(); return; }
+  try {
+    const r = await fetch('/api/projects/' + encodeURIComponent(name) + '/activity');
+    const a = await r.json();
+    if (!r.ok) throw new Error(a.error || 'HTTP ' + r.status);
+    if (DIAG_NAME !== name) return;
+    renderActivity(box, a);
+  } catch (e) {
+    if (DIAG_NAME === name) box.innerHTML = `<div class="act-head"><span class="act-warn">activity unavailable</span><span class="src">${esc(short(String(e.message || e), 80))}</span></div>`;
+  }
+}
+function startActivity(name) {
+  stopActivity();
+  DIAG_NAME = name;
+  pollActivity(name);
+  DIAG_TIMER = setInterval(() => pollActivity(name), 5000);
+}
 function openDiagram(name) {
   const p = S.scan.projects.find((x) => x.name === name);
   if (!p) return;
   const el = $('#diagram');
   el.innerHTML = `<div class="modal-bg" data-close-diagram></div>
     <div class="modal-panel diagram-panel">
-      <div class="modal-head"><b>${esc(name)} · lane map</b><span class="src">local state only</span><button class="x" data-close-diagram>×</button></div>
-      <div class="diagram-body">${projectSvg(p)}</div>
+      <div class="modal-head"><b>${esc(name)} · lane map</b><span class="src">live · local state</span><button class="x" data-close-diagram>×</button></div>
+      <div class="diagram-body"><div id="diagram-activity" class="diagram-activity"><span class="hint">loading live activity…</span></div>${projectSvg(p)}</div>
     </div>`;
   el.hidden = false;
+  startActivity(name);
 }
 function closeDiagram() {
+  stopActivity();
   const el = $('#diagram');
   if (el) { el.hidden = true; el.innerHTML = ''; }
 }

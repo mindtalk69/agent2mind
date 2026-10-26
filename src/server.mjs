@@ -9,6 +9,7 @@ import * as S from './strategy.mjs';
 import * as OR from './openrouter.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
 import { inspectTooling, toolingApply } from './tooling.mjs';
+import { projectActivity } from './activity.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -123,6 +124,15 @@ const server = http.createServer(async (req, res) => {
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
       return json(res, 200, { ...result, plan: S.redactPlan(plan), privileged: plan.privileged });
+    }
+    if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/activity') && req.method === 'GET') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/activity'.length)); } catch {}
+      const scan = scanAll();
+      const p = scan.projects.find((x) => x.name === name);
+      if (!p) return json(res, 404, { error: 'unknown project' });
+      try { return json(res, 200, projectActivity(p)); }
+      catch (e) { return json(res, 500, { error: String((e && e.message) || e) }); }
     }
     if (url.pathname === '/api/tooling' && req.method === 'POST') {
       const b = await body(req);

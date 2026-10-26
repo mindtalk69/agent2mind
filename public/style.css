@@ -184,3 +184,28 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .diagram-body{padding:6px 14px 14px;overflow:auto;max-height:80vh}
 .mini{padding:3px 8px;font-size:11px}
 @media(prefers-reduced-motion:reduce){.a-node,.a-flow{animation:none;opacity:1}.a-dot{display:none}}
+
+/* ---------- per-project live activity ---------- */
+.diagram-activity{margin:0 0 10px;padding:9px 10px;border:1px solid #1d2738;border-radius:7px;background:#081221}
+.act-head{display:flex;gap:9px;align-items:center;flex-wrap:wrap;font-size:11px;color:#9fb2cc;margin-bottom:8px}
+.act-head code{font-size:10.5px}
+.act-live{display:inline-flex;gap:5px;align-items:center;color:var(--ok);font-weight:600}
+.act-live i{width:6px;height:6px;border-radius:50%;background:var(--ok);animation:actPulse 1.6s ease-in-out infinite}
+@keyframes actPulse{0%,100%{opacity:.35}50%{opacity:1}}
+.act-ok{color:var(--ok)}
+.act-warn{color:var(--warn)}
+.act-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:7px;margin-bottom:8px}
+.act-card{display:flex;flex-direction:column;gap:2px;border:1px solid #1d2738;border-radius:5px;background:#0b1828;padding:7px 8px;min-width:0}
+.act-card span{font-size:9.5px;text-transform:uppercase;letter-spacing:.6px;color:#6f86a6}
+.act-card b{font-size:12px;color:#e8eef7}
+.act-card em{font-style:normal;font-size:10.5px;color:#b6c6da;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.act-card small{font-size:10px;color:#6f86a6}
+.act-feed{border-top:1px solid #1d2738;max-height:150px;overflow:auto}
+.act-row{display:grid;grid-template-columns:72px 58px 88px 70px minmax(100px,1fr);gap:6px;align-items:center;padding:5px 2px;border-bottom:1px solid #111c2b;font-size:10.5px;color:#9fb2cc}
+.act-row time{color:#6f86a6;font-family:ui-monospace,Menlo,monospace}
+.act-row b{color:#e8eef7;font-size:10.5px}
+.act-row em{font-style:normal;font-weight:600;color:#9fb2cc}
+.act-row em.ok{color:var(--ok)}
+.act-row em.bad{color:var(--bad)}
+.act-row small{color:#8394ab;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(max-width:700px){.act-row{grid-template-columns:64px 1fr 70px}.act-row span,.act-row small{display:none}}
