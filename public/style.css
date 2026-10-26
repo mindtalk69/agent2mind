@@ -186,16 +186,18 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .arch-link.l-cyan{--lc:var(--cyan)}
 .arch-link.l-teal{--lc:var(--teal)}
 .arch-link.l-gold{--lc:var(--gold)}
-.arch-link svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.arch-link svg{position:absolute;left:50%;top:0;transform:translateX(-50%);width:44px;height:100%;overflow:visible}
 .arch-link .wire{fill:none;stroke:var(--lc);stroke-width:1.6;stroke-dasharray:4 9;stroke-linecap:round;animation:archWire 1.05s linear infinite}
 .arch-link .wire-glow{fill:none;stroke:var(--lc);stroke-width:6;opacity:.12;filter:blur(4px)}
-.arch-link i{position:absolute;top:0;width:7px;height:7px;border-radius:50%;background:var(--lc);box-shadow:0 0 12px var(--lc);animation:archDrop 2.1s linear infinite}
+.arch-link .wire-arrow{fill:var(--lc);filter:drop-shadow(0 0 5px var(--lc));animation:archArrow 2.1s ease-in-out infinite}
+.arch-link i{position:absolute;left:50%;transform:translateX(-50%);top:0;width:7px;height:7px;border-radius:50%;background:var(--lc);box-shadow:0 0 12px var(--lc);animation:archDrop 2.1s linear infinite}
 .arch-step-head,.arch-card,.arch-agent{opacity:0;animation:archIn .5s ease forwards;animation-delay:var(--d,0s)}
 @keyframes archDrop{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:100%;opacity:0}}
 @keyframes archWire{to{stroke-dashoffset:-26}}
+@keyframes archArrow{0%,100%{opacity:.55}50%{opacity:1}}
 @keyframes archIn{from{opacity:0}to{opacity:1}}
 .diagram-panel{width:min(760px,96vw)}
 .diagram-body{padding:10px 16px 16px;overflow:auto;max-height:80vh}
 .mini{padding:3px 8px;font-size:11px}
 @media(max-width:700px){.arch-duo{grid-template-columns:1fr}.arch-link{height:34px}}
-@media(prefers-reduced-motion:reduce){.arch-step-head,.arch-card,.arch-agent,.arch-link i,.arch-link .wire{animation:none;opacity:1;stroke-dashoffset:0}}
+@media(prefers-reduced-motion:reduce){.arch-step-head,.arch-card,.arch-agent,.arch-link i,.arch-link .wire,.arch-link .wire-arrow{animation:none;opacity:1;stroke-dashoffset:0}}

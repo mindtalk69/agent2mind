@@ -300,7 +300,7 @@ function archStep(cls, num, title, sub, body, delay = 0) {
   </section>`;
 }
 function archLink(tone = 'cyan') {
-  return `<div class="arch-link l-${tone}"><svg viewBox="0 0 44 44" preserveAspectRatio="none" aria-hidden="true"><path class="wire-glow" d="M22 0 V44"/><path class="wire" d="M22 0 V44"/></svg><i></i></div>`;
+  return `<div class="arch-link l-${tone}"><svg viewBox="0 0 44 44" preserveAspectRatio="none" aria-hidden="true"><path class="wire-glow" d="M22 0 V34"/><path class="wire" d="M22 0 V34"/><path class="wire-arrow" d="M14 32 L22 44 L30 32 Z"/></svg><i></i></div>`;
 }
 
 function renderArchitecture() {
