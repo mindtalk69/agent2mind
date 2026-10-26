@@ -86,6 +86,7 @@ probe path guard, and strategy validation. Zero dependencies, same as the app.
 | `src/openrouter.mjs` | catalog, credits, prices, key handling |
 | `src/cli.mjs` | `scan · plan · apply · export · new · bootstrap · key · stacks` |
 | `tools/migrate-deepseek-key.sh` | one-shot key migration; run as orca |
+| `tools/prune-claude-lanes.sh` | replace the stale hand-written Lanes table with a pointer; run as orca |
 | `public/` | dashboard (picker modal, GSAP animations) |
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
@@ -160,9 +161,9 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 ## Open items
 
 1. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
-2. The hand-written lane table inside `~/.claude/CLAUDE.md` is stale (`muse wonder`, `grok 4.7`,
-   `wt/*` worktrees). The generated `agent2mind:lanes` block at the end is now correct; replace the
-   prose table with a pointer to it.
+2. Run `sudo -H -u orca sh tools/prune-claude-lanes.sh`. It removes the stale hand-written Lanes table
+   (`muse wonder`, `grok 4.7`, `wt/*` worktrees) and leaves a pointer to the generated block; writes a
+   600 backup, preserves the file mode, and is idempotent. Tested on a fixture; the real run needs orca.
 3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), so this may already be done; verify `.agent-setup.sh` and the lane table, then close.
    If not, apply with `node src/cli.mjs bootstrap smartlib-basic --yes`; its 24 dispatches ran with
