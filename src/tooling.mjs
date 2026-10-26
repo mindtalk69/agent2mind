@@ -23,18 +23,19 @@ export function inspectTooling(dir) {
   };
 }
 
-// The tools are required as installed commands. `uvx` is a fallback for
-// jCodeMunch because that is how Claude Code itself registers the server.
+// The tools are required as installed commands. Prefer uvx for jCodeMunch:
+// the installed orca binary may predate the `--policy` flag, and uvx matches
+// how Claude Code registers the MCP server.
 export function findTooling() {
   const rtk = which('rtk');
   const jcm = which('jcodemunch-mcp');
-  const uvx = jcm ? null : which('uvx');
+  const uvx = which('uvx');
   return {
     rtk,
     jcm,
     uvx,
-    jcmCmd: jcm || uvx,
-    jcmPrefix: jcm ? [] : ['jcodemunch-mcp']
+    jcmCmd: uvx || jcm,
+    jcmPrefix: uvx ? ['jcodemunch-mcp'] : []
   };
 }
 
@@ -91,17 +92,22 @@ export function toolingApply({ dir, apply = false, env = {} }) {
   if (apply) {
     results.push(run(tools.rtk, ['init', '--codex'], { dir, env }));
   }
-  const jcmArgs = [
+  const jcmBase = [
     ...tools.jcmPrefix,
     'init',
     '--client', 'none',
     '--claude-md', 'project',
-    '--policy',
     '--yes',
     '--no-backup',
     ...(apply ? [] : ['--dry-run'])
   ];
-  results.push(run(tools.jcmCmd, jcmArgs, { dir, env }));
+  let jcmResult = run(tools.jcmCmd, [...jcmBase, '--policy'], { dir, env });
+  // Older orca installs predate --policy. Retry without it; the status check
+  // afterwards reports whether AGENTS.md still needs the policy.
+  if (jcmResult.status !== 0 && /unrecognized arguments: --policy/.test(`${jcmResult.stdout}\n${jcmResult.stderr}`)) {
+    jcmResult = run(tools.jcmCmd, jcmBase, { dir, env });
+  }
+  results.push(jcmResult);
 
   return { dir, applied: !!apply, backups, results, status: inspectTooling(dir) };
 }
