@@ -164,15 +164,15 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/tooling`.
 
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
-(`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab has
-**Portrait / Landscape** buttons (choice stored in `localStorage`; landscape is the default) over flat
-2-D cards — no perspective, shadows, or gradients on the stages. Stages use navy observe, blue decide,
-cyan apply, teal execute, gold gate, with the first animation kept: flowing dashed connectors with
-arrowheads, a falling packet, and staggered reveals. Landscape lays the five stages out in a row and
-rotates the connectors/arrows horizontally; portrait stacks them. It is built from local
-scan/gate/strategy counts only (no model calls, no Three.js/WebGL dependency). **Projects** has a
-**map** button per repo opening the same portrait style lane map (agents, models, tooling dots); if the
-project has no dispatch history it shows the configured roster, labelled as such.
+(`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab uses
+the **first SVG composition** — a left-to-right landscape diagram with observe / decide / apply /
+execute columns and gate/merge nodes — with no 3D, shadows or gradients. Each stage has its own
+high-contrast color (cyan, violet, green, amber, coral). The first animation is kept and improved:
+dashed connectors with matching arrowheads, SVG packet dots moving along every path, and staggered node
+reveals. It is built from local scan/gate/strategy counts only (no model calls, no Three.js/WebGL
+dependency). **Projects** has a **map** button per repo opening the same first-SVG style lane map with
+the same stage colors; if the project has no dispatch history it shows the configured roster, labelled
+as such.
 The **Project tooling** panel reads `p.tooling` from `/api/state` and POSTs
 `{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really installs RTK
 and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart
@@ -188,7 +188,7 @@ to load the route.
 | generated timestamps are ignored when diffing | `env.sh` and `fleet.json` carry a new timestamp each build; without normalization every preview shows drift and every Apply rewrites unchanged files |
 | API plan copies are redacted | plan diffs echo whole dotfiles, so a secret anywhere in `~/.profile` was served by `/api/state`; the raw plan now never leaves the server except through apply |
 | Serve targets the address the unit binds | a `127.0.0.1` target needs a loopback-bound process; the unit binds the tailnet IP |
-| architecture art is flat portrait, not Three.js | no CDN/WebGL dependency, works offline and on mobile; navy/blue/cyan/teal/gold still separate the five stages |
+| architecture art is the first flat SVG, not Three.js | no CDN/WebGL dependency, works offline and on mobile; cyan/violet/green/amber/coral separate the stages |
 | one worktree per **task**, not per lane | the tooling already does this; two tasks in a lane would share a checkout |
 | lanes are per project, and a lane needs ~3 logged dispatches | `grok` was a declared lane for days with zero dispatches; a hypothesis is not a lane |
 | briefs are tracked in git | the gate scores a diff against the brief, so the brief must outlive the machine (sim-koreksi's `tasks/*` gitignore is the counter-example) |
