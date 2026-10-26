@@ -148,34 +148,34 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 /* ---------- architecture: portrait palette pipeline ---------- */
 .arch-wrap{overflow:auto}
 .arch-flow{--navy:#0B1730;--blue:#163A60;--cyan:#20C5DC;--teal:#16B69A;--gold:#E4B65A;display:flex;flex-direction:column;max-width:680px;margin:0 auto}
-.arch-step{--sc:var(--blue);--sc-line:var(--sc);--sc-ink:#e8eef7;position:relative;border:1px solid #1d2532;border-top:3px solid var(--sc);border-left:5px solid var(--sc-line);border-radius:14px;padding:14px 16px;background:#0a1523;background:linear-gradient(180deg,color-mix(in srgb,var(--sc) 22%,#0a1523) 0%,#0a1523 62%);box-shadow:0 24px 50px -38px var(--sc-line);transition:box-shadow .25s,border-color .25s}
-.arch-step:hover{box-shadow:0 32px 60px -30px var(--sc-line);border-color:var(--sc-line)}
+.arch-step{--sc:var(--blue);--sc-line:var(--sc);--sc-ink:#e8eef7;position:relative;border:1px solid var(--sc-line);border-top:2px solid var(--sc);border-left:5px solid var(--sc-line);border-radius:8px;padding:14px 16px;background:#0a1523;background:color-mix(in srgb,var(--sc) 16%,#0a1523);transition:border-color .2s}
+.arch-step:hover{border-color:var(--sc-line)}
 .arch-step.s-observe{--sc:var(--navy);--sc-line:var(--blue);--sc-ink:var(--gold)}
 .arch-step.s-decide{--sc:var(--blue);--sc-line:var(--blue);--sc-ink:#eaf3ff}
 .arch-step.s-apply{--sc:var(--cyan);--sc-line:var(--cyan);--sc-ink:#041019}
 .arch-step.s-execute{--sc:var(--teal);--sc-line:var(--teal);--sc-ink:#04130f}
 .arch-step.s-gate{--sc:var(--gold);--sc-line:var(--gold);--sc-ink:#1a1204}
-.arch-step-head{display:flex;gap:10px;align-items:flex-start;margin-bottom:12px;padding:8px 10px;border:1px solid #223049;border:1px solid color-mix(in srgb,var(--sc) 48%,transparent);border-radius:9px;background:#0b1a2b;background:color-mix(in srgb,var(--sc) 20%,transparent)}
-.arch-num{font:700 11px ui-monospace,Menlo,monospace;color:var(--sc-ink);background:var(--sc);border:1px solid var(--sc-line);border-radius:7px;padding:3px 6px;line-height:1.2;box-shadow:0 0 16px -6px var(--sc-line)}
+.arch-step-head{display:flex;gap:10px;align-items:flex-start;margin-bottom:12px;padding:8px 10px;border:1px solid #223049;border:1px solid color-mix(in srgb,var(--sc) 48%,transparent);border-radius:6px;background:#0b1a2b;background:color-mix(in srgb,var(--sc) 20%,transparent)}
+.arch-num{font:700 11px ui-monospace,Menlo,monospace;color:var(--sc-ink);background:var(--sc);border:1px solid var(--sc-line);border-radius:4px;padding:3px 6px;line-height:1.2}
 .arch-step-head h3{margin:0;font-size:13px;letter-spacing:.2px}
 .arch-step-head p{margin:1px 0 0;color:var(--faint);font-size:11px}
 .arch-body{position:relative}
 .arch-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px}
-.arch-card{background:#081221;border:1px solid #1d2738;border-top:2px solid var(--sc-line);border-radius:9px;padding:9px 10px;min-height:48px;display:flex;flex-direction:column;gap:2px}
+.arch-card{background:#0b1828;border:1px solid #1d2738;border-top:2px solid var(--sc-line);border-radius:6px;padding:9px 10px;min-height:48px;display:flex;flex-direction:column;gap:2px}
 .arch-card b{font-size:12px;color:#dbe6f7}
 .arch-card span{font-size:10.5px;color:#8394ab}
 .arch-card.ok{border-top-color:var(--teal)}
 .arch-card.warn{border-top-color:var(--gold)}
 .arch-card.off{border-top-color:var(--bad)}
-.arch-big{background:radial-gradient(520px 220px at 18% 0%,#163A60 0%,#0a1625 68%);border:1px solid #1d3a5c;border-radius:11px;padding:13px}
+.arch-big{background:#102033;border:1px solid #1d3a5c;border-radius:8px;padding:13px}
 .arch-big-title{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap}
 .arch-big-title b{font-size:14px;color:#e8eef7}
 .arch-big-title span{color:#84a0bf;font-size:11px}
 .arch-kpis{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.arch-kpis span{font-size:10.5px;color:#9fb2cc;border:1px solid #1d3a5c;background:#081221;border-radius:999px;padding:3px 8px}
+.arch-kpis span{font-size:10.5px;color:#9fb2cc;border:1px solid #1d3a5c;background:#0b1828;border-radius:4px;padding:3px 8px}
 .arch-duo{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .arch-agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:7px}
-.arch-agent{border:1px solid #223049;border-left:2px solid var(--sc-line);border-radius:8px;background:#081221;padding:7px 9px;display:flex;flex-direction:column;gap:1px;transition:border-color .2s}
+.arch-agent{border:1px solid #223049;border-left:2px solid var(--sc-line);border-radius:6px;background:#0b1828;padding:7px 9px;display:flex;flex-direction:column;gap:1px;transition:border-color .2s}
 .arch-agent:hover{border-color:var(--sc-line)}
 .arch-agent b{font-size:11.5px;color:#e8eef7}
 .arch-agent span{font-size:10.5px;color:#8394ab}
@@ -188,9 +188,9 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .arch-link.l-gold{--lc:var(--gold)}
 .arch-link svg{position:absolute;left:50%;top:0;transform:translateX(-50%);width:44px;height:100%;overflow:visible}
 .arch-link .wire{fill:none;stroke:var(--lc);stroke-width:1.6;stroke-dasharray:4 9;stroke-linecap:round;animation:archWire 1.05s linear infinite}
-.arch-link .wire-glow{fill:none;stroke:var(--lc);stroke-width:6;opacity:.12;filter:blur(4px)}
-.arch-link .wire-arrow{fill:var(--lc);filter:drop-shadow(0 0 5px var(--lc));animation:archArrow 2.1s ease-in-out infinite}
-.arch-link i{position:absolute;left:50%;transform:translateX(-50%);top:0;width:7px;height:7px;border-radius:50%;background:var(--lc);box-shadow:0 0 12px var(--lc);animation:archDrop 2.1s linear infinite}
+.arch-link .wire-glow{fill:none;stroke:var(--lc);stroke-width:5;opacity:.12}
+.arch-link .wire-arrow{fill:var(--lc);animation:archArrow 2.1s ease-in-out infinite}
+.arch-link i{position:absolute;left:50%;transform:translateX(-50%);top:0;width:7px;height:7px;border-radius:50%;background:var(--lc);animation:archDrop 2.1s linear infinite}
 .arch-step-head,.arch-card,.arch-agent{opacity:0;animation:archIn .5s ease forwards;animation-delay:var(--d,0s)}
 @keyframes archDrop{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:100%;opacity:0}}
 @keyframes archWire{to{stroke-dashoffset:-26}}

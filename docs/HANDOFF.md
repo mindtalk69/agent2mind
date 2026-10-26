@@ -165,7 +165,7 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
 (`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab is a
-**portrait, flat** (no 3D) pipeline — navy observe, blue decide, cyan apply, teal execute, gold gate —
+**portrait, flat 2-D cards** (no perspective, shadows, or gradients on the stages) — navy observe, blue decide, cyan apply, teal execute, gold gate —
 with the first animation kept: flowing dashed connectors with arrowheads, a falling packet, and staggered reveals. It
 is built from local scan/gate/strategy counts only (no model calls, no Three.js/WebGL dependency).
 **Projects** has a **map** button per repo opening the same portrait style lane map (agents, models,
