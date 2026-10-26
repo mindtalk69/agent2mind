@@ -180,6 +180,13 @@ systemctl status agent2mind --no-pager
 curl -s -o /dev/null -w '%{http_code}\n' https://mlk-server.tailabef2d.ts.net:8444/   # 401 is healthy
 ```
 
-Then, as orca: `node src/cli.mjs bootstrap smartlib-basic` (dry run, then `--yes`). The dashboard
-should now show **0 pending changes**; if it still shows timestamp-only diffs, the unit is running the
-pre-15:44 code.
+Then, as orca — from mlk that means `sudo -u orca node ...`:
+
+```bash
+cd ~/projects/agent2mind
+sudo -u orca node src/cli.mjs plan                    # expect "0 file(s) would change"
+sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
+```
+
+The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
+running the pre-15:44 code. `npm test` runs the six-test `node:test` suite.
