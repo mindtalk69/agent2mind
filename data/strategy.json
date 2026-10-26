@@ -121,7 +121,7 @@
       ]
     },
     "Agent_Socialmedia": {
-      "apply": true,
+      "apply": false,
       "agents": []
     },
     "agentcv": {
@@ -149,7 +149,7 @@
       "agents": []
     },
     "smartlib-mini": {
-      "apply": true,
+      "apply": false,
       "agents": []
     }
   },

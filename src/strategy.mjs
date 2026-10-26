@@ -17,7 +17,7 @@ export function defaultStrategy(scan) {
   const projects = {};
   for (const p of scan.projects) {
     const used = p.agentsUsed.filter((x) => byId(x));
-    projects[p.name] = { apply: used.length > 0, agents: used.length ? used : [] };
+    projects[p.name] = { apply: p.dispatches > 0, agents: used.length ? used : [] };
   }
   return {
     version: 1, updated: TS(), source: 'agent2mind',
@@ -48,7 +48,7 @@ export function loadStrategy(scan) {
     }
     for (const a of scan.agents) if (!s.agents.find((x) => x.id === a.id)) s.agents.push({ id: a.id, enabled: true, lane: a.lane, model: a.model.value || '', effort: '', modelFlag: a.flag, baseFlags: a.baseFlags || '', extraFlags: '', note: '' });
     s.projects = s.projects || {};
-    for (const p of scan.projects) if (!s.projects[p.name]) s.projects[p.name] = { apply: p.agentsUsed.length > 0, agents: p.agentsUsed.filter((x) => byId(x)) };
+    for (const p of scan.projects) if (!s.projects[p.name]) s.projects[p.name] = { apply: p.dispatches > 0, agents: p.agentsUsed.filter((x) => byId(x)) };
     return s;
   } catch { const s = defaultStrategy(scan); saveStrategy(s); return s; }
 }
