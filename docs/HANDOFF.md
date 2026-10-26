@@ -109,6 +109,7 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 | one worktree per **task**, not per lane | the tooling already does this; two tasks in a lane would share a checkout |
 | lanes are per project, and a lane needs ~3 logged dispatches | `grok` was a declared lane for days with zero dispatches; a hypothesis is not a lane |
 | briefs are tracked in git | the gate scores a diff against the brief, so the brief must outlive the machine (sim-koreksi's `tasks/*` gitignore is the counter-example) |
+| sim-koreksi docs ship on their own branch | its 22 local agent commits are unreviewed and did not pass the gate; a docs-only PR publishes the review without putting that history on `main` |
 | money is never invented | tokens are parsed from real session logs; dollars appear only when a model has a listed price |
 | OpenRouter offered only where it can work | `pi` native, `opencode` supported; `codex` needs a provider block; `agy`/`grok`/`muse`/`dsh` are vendor-locked |
 | the key is referenced, never copied | `env.sh` does `$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)`; DeepSeek now follows the same pattern |
@@ -170,9 +171,10 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
    If not, apply with `node src/cli.mjs bootstrap smartlib-basic --yes`; its 24 dispatches ran with
    *no* Python deps installed.
 3. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
-4. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
-   live only in `/home/orca/projects/sim-koreksi`. Pushing that repo also publishes its 22 unpushed
-   agent commits — needs an explicit decision.
+4. **sim-koreksi docs** — decision: publish `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
+   on a `docs/fleet-review` branch from `origin/main` (`22ae551`). The 22 local agent commits stay local,
+   or go to a private `wip/` branch after a secret scan — never straight to `main`. The remote's
+   `docs/agents/` currently holds only `orca-fleet-topology.png`.
 5. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
    real dispatch before trusting it.
 6. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
