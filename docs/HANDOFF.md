@@ -90,7 +90,11 @@ jcodemunch-mcp init --client none --claude-md project --policy --yes --no-backup
 That writes `RTK.md`, `.codex/hooks.json`, `@RTK.md`, and the Code Exploration Policy into
 `AGENTS.md`/`CLAUDE.md`; the two agent files are backed up mode 600 first. The sequence is idempotent.
 jCodeMunch still converges its user-level enforcement hooks in `~/.claude/settings.json`, so the MCP
-server remains global. Tested on a fixture; **pilot `agentcv` pending**, then `--all --yes`.
+server remains global. Fixture test passed; **pilot `agentcv` applied 2026-10-26 17:42** —
+`rtk=yes`, `codex-hook=yes`, `agents-policy=yes`, `claude-policy=yes`; backups in the project.
+jCodeMunch's audit flags the project `CLAUDE.md` policy as **~1.9k tokens duplicating the global policy**
+(21 lines), the global Claude settings as 4,448 tokens, and a `table acceptance` scope leak in the
+global config. Decide whether project `CLAUDE.md` keeps the full policy or a pointer before `--all`.
 
 ### Smoke test — opencode
 
@@ -214,8 +218,11 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Tooling rollout** — pilot `agentcv` with `node src/cli.mjs tooling agentcv` (dry run), inspect,
-   then `--yes`; after that `tooling --all --yes` for the other nine. See “Tooling defaults” above.
+1. **Tooling rollout** — `agentcv` pilot is applied (status all yes). Before `--all`: commit its
+   `RTK.md`, `.codex/hooks.json`, `AGENTS.md`, `CLAUDE.md` (exclude the `.agent2mind.bak` files); decide
+   whether project `CLAUDE.md` keeps the full policy or a pointer, given the ~1.9k-token duplication the
+   audit found; and dry-run `sim-koreksi` to confirm the older jCodeMunch appends the AGENTS policy where
+   it is missing. Then `tooling --all --yes`.
 2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
 3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), but that only checks the main checkout. Confirm it is **committed**
