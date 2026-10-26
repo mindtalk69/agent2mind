@@ -116,7 +116,8 @@ scores a diff against its brief, so the brief has to survive the machine that wr
 See [docs/REMOTE.md](docs/REMOTE.md). Short version: keep it on loopback and use
 `sudo tailscale serve --bg --https=8444 http://127.0.0.1:7317` (→ https://mlk-server.tailabef2d.ts.net:8444/),
 or an SSH tunnel. Binding any other interface requires `A2M_TOKEN`; without it the server refuses to start.
-A systemd unit is in `deploy/agent2mind.service`.
+A systemd unit is in `deploy/agent2mind.service`; it binds the **tailnet IP**, so when you use it point
+Serve at `http://100.91.241.104:7317`, not at `127.0.0.1`.
 
 ## Headless
 

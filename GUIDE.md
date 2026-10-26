@@ -166,6 +166,9 @@ sudo tailscale serve --bg --https=8444 http://127.0.0.1:7317
 sudo tailscale serve reset          # undo
 ```
 
+This shape needs the loopback `./bin/serve.sh` process. The systemd unit in §7.4 binds the tailnet IP;
+for it, use `http://100.91.241.104:7317` as the Serve target.
+
 ### 7.2 SSH tunnel (nothing listens at all)
 ```bash
 ./bin/serve.sh                                   # server
@@ -189,6 +192,7 @@ sudo sh -c 'umask 077; printf "A2M_TOKEN=%s\n" "$(openssl rand -hex 24)" > /etc/
 sudo systemctl daemon-reload && sudo systemctl enable --now agent2mind
 sudo journalctl -u agent2mind -f
 ```
+The unit binds `HOST=100.91.241.104`; pair Serve with that address, not loopback.
 Full detail: `docs/REMOTE.md`.
 
 ## 8. CLI (no browser needed)
