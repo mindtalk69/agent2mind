@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectFacts, heuristicPlan, normalizePlan } from '../src/planner.mjs';
+import { projectFacts, heuristicPlan, normalizePlan, CONTROLLERS, DEFAULT_CONTROLLER } from '../src/planner.mjs';
 
 const scan = {
   agents: [
@@ -41,4 +41,11 @@ test('normalizePlan rejects coordinators and fills fallbacks', () => {
   assert.deepEqual(plan.agents[0].fallback, ['gpt-6-sol']);
   assert.equal(plan.agents[0].effort, '');
   assert.equal(plan.agents[1].effort, 'high');
+});
+
+test('the controller defaults to Opus 5.5 with Fable as fallback', () => {
+  assert.equal(DEFAULT_CONTROLLER, 'opus');
+  assert.equal(CONTROLLERS.opus.label, 'Opus 5.5');
+  assert.equal(CONTROLLERS.opus.fallback, 'fable');
+  assert.equal(CONTROLLERS.fable.fallback, 'opus');
 });

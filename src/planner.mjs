@@ -6,6 +6,11 @@ import * as OR from './openrouter.mjs';
 
 const EXCLUDED = new Set(['claude', 'hermes', 'jev']);
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const CONTROLLERS = {
+  opus: { label: 'Opus 5.5', fallback: 'fable' },
+  fable: { label: 'Fable', fallback: 'opus' }
+};
+export const DEFAULT_CONTROLLER = 'opus';
 
 export function projectFacts(project, strategy, scan) {
   const cfg = strategy.projects[project.name] || {};
@@ -95,10 +100,10 @@ function extractJson(text) {
   try { return JSON.parse(body.slice(start, end + 1)); } catch { return null; }
 }
 
-function runClaude(prompt) {
+function runClaude(prompt, model) {
   const bin = which('claude');
   if (!bin) return null;
-  const r = spawnSync(bin, ['-p', prompt, '--output-format', 'json', '--max-turns', '1'], {
+  const r = spawnSync(bin, ['-p', prompt, '--model', model, '--output-format', 'json', '--max-turns', '1'], {
     encoding: 'utf8',
     timeout: 90000,
     env: process.env,
@@ -180,13 +185,24 @@ async function runOpenRouter(prompt) {
   return null;
 }
 
-export async function planProject(project, strategy, scan) {
+export async function planProject(project, strategy, scan, { controller = DEFAULT_CONTROLLER } = {}) {
   const facts = projectFacts(project, strategy, scan);
   const prompt = promptFor(facts);
-  const rawClaude = runClaude(prompt);
-  const claude = rawClaude ? normalizePlan(rawClaude, facts, 'claude') : null;
-  if (claude) return { plan: claude, facts, source: 'claude' };
+  const primary = CONTROLLERS[controller] ? controller : DEFAULT_CONTROLLER;
+  const tried = [primary, CONTROLLERS[primary].fallback].filter((x, i, xs) => x && xs.indexOf(x) === i);
+  let claude = null;
+  let used = primary;
+  for (const model of tried) {
+    const raw = runClaude(prompt, model);
+    const normalized = raw ? normalizePlan(raw, facts, 'claude') : null;
+    if (normalized) { claude = normalized; used = model; break; }
+  }
+  if (claude) return { plan: claude, facts, source: 'claude', controllerModel: used, controllerFallback: used !== primary };
   const rawFree = await runOpenRouter(prompt);
   const free = rawFree ? normalizePlan(rawFree, facts, 'openrouter') : null;
-  return { plan: free || heuristicPlan(facts), facts, source: free ? 'openrouter' : 'heuristic' };
+  return {
+    plan: free || heuristicPlan(facts), facts,
+    source: free ? 'openrouter' : 'heuristic',
+    controllerModel: used, controllerFallback: used !== primary
+  };
 }

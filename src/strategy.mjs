@@ -125,6 +125,7 @@ function fleetJson(s, projectName, scan) {
   const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : s.agents.filter((a) => a.enabled).map((a) => a.id));
   return {
     schema: 1, source: 'agent2mind', updated: s.updated, reviewed: TS().slice(0, 10),
+    ...(cfg.controller ? { controller: cfg.controller } : {}),
     policy: s.policy,
     lanes: wanted.map((id) => {
       const a = s.agents.find((x) => x.id === id) || {};

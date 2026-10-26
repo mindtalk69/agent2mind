@@ -143,15 +143,17 @@ const server = http.createServer(async (req, res) => {
       if (!p) return json(res, 404, { error: 'unknown project' });
       const b = await body(req);
       try {
+        const controller = b.controllerModel === 'fable' ? 'fable' : 'opus';
         const strategy = S.loadStrategy(scan);
         const facts = projectFacts(p, strategy, scan);
         const plan = b.apply
-          ? (b.plan ? normalizePlan(b.plan, facts, 'claude') : (await planProject(p, strategy, scan)).plan)
+          ? (b.plan ? normalizePlan(b.plan, facts, 'claude') : (await planProject(p, strategy, scan, { controller })).plan)
           : null;
         if (b.apply) {
           if (!plan) return json(res, 400, { error: 'no valid plan to apply' });
           const cfg = strategy.projects[p.name] || { apply: true, agents: [], lanes: {} };
           cfg.apply = true;
+          cfg.controller = { model: controller, fallback: controller === 'opus' ? 'fable' : 'opus' };
           cfg.agents = plan.agents.map((a) => a.id);
           cfg.lanes = {};
           for (const a of plan.agents) cfg.lanes[a.id] = { model: a.model, fallback: a.fallback || [], effort: a.effort, reason: a.reason };
@@ -160,10 +162,10 @@ const server = http.createServer(async (req, res) => {
           const full = S.buildPlan(strategy, scan);
           const written = S.applyPlan(full, { confirm: true });
           cache = { at: 0, value: null };
-          return json(res, 200, { ok: true, applied: true, plan, written: written.written, orca: 'fleet.json updated' });
+          return json(res, 200, { ok: true, applied: true, plan, controllerModel: controller, written: written.written, orca: 'fleet.json updated' });
         }
-        const out = await planProject(p, strategy, scan);
-        return json(res, 200, { ok: true, plan: out.plan, source: out.source });
+        const out = await planProject(p, strategy, scan, { controller });
+        return json(res, 200, { ok: true, plan: out.plan, source: out.source, controllerModel: out.controllerModel, controllerFallback: out.controllerFallback });
       } catch (e) {
         return json(res, 500, { error: String((e && e.message) || e) });
       }

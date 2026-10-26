@@ -3,6 +3,8 @@ let ARCH_PROJECT = '';
 let ARCH_TIMER = null;
 let ARCH_TOOLING = '';
 let ARCH_PLAN = null;
+let ARCH_CONTROLLER = 'opus';
+try { const c = localStorage.getItem('a2m-controller'); if (c === 'opus' || c === 'fable') ARCH_CONTROLLER = c; } catch {}
 const ORID = (id) => (id || '').replace(/^openrouter\//, '');
 const orModel = (id) => (S?.openrouter?.models?.models || []).find((m) => m.id === ORID(id));
 const fmt$ = (n) => '$' + (n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3));
@@ -532,8 +534,14 @@ function archPlanAgent(a) {
   const fb = (a.fallback || []).length ? `<span class="arch-plan-fb">fb: ${a.fallback.map(esc).join(', ')}</span>` : '';
   return `<div class="arch-plan-agent"><b>${esc(a.id)}</b><span>${esc(a.model)}${a.effort ? ` · ${esc(a.effort)}` : ''}</span>${fb}<small>${esc(a.reason || '')}</small></div>`;
 }
+function controllerSelect() {
+  return `<select id="arch-controller" class="arch-select" aria-label="Controller model">
+    <option value="opus" ${ARCH_CONTROLLER === 'opus' ? 'selected' : ''}>Opus 5.5</option>
+    <option value="fable" ${ARCH_CONTROLLER === 'fable' ? 'selected' : ''}>Fable</option>
+  </select>`;
+}
 function archPlanPanel(p, state) {
-  const head = `<div class="arch-plan-head"><b>Claude controller</b><span class="src">analyze this project and generate its layout</span>`;
+  const head = `<div class="arch-plan-head"><b>Claude controller</b>${controllerSelect()}<span class="src">analyze this project and generate its layout</span>`;
   if (!state) {
     return `<div class="arch-plan">${head}<button class="btn ghost" data-generate-plan="${esc(p.name)}">Generate layout</button></div></div>`;
   }
@@ -544,7 +552,9 @@ function archPlanPanel(p, state) {
     return `<div class="arch-plan">${head}<button class="btn ghost" data-generate-plan="${esc(p.name)}">Retry</button></div><div class="arch-plan-error">${esc(state.error)}</div></div>`;
   }
   const plan = state.plan;
-  const source = state.source === 'claude' ? 'Claude' : state.source === 'openrouter' ? 'OpenRouter free' : 'local fallback';
+  const source = state.source === 'claude'
+    ? `Claude · ${state.controllerModel === 'fable' ? 'Fable' : 'Opus 5.5'}${state.controllerFallback ? ' (fallback)' : ''}`
+    : state.source === 'openrouter' ? 'OpenRouter free' : 'local fallback';
   const applied = state.applied ? '<span class="arch-chip ok">applied to fleet.json</span>' : '';
   return `<div class="arch-plan">
     <div class="arch-plan-head"><b>Claude controller</b><span class="arch-chip">${source}</span>${applied}
@@ -561,10 +571,10 @@ async function generateProjectPlan(name) {
   ARCH_PLAN = { project: name, loading: true };
   renderArchitecture();
   try {
-    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ controllerModel: ARCH_CONTROLLER }) });
     const out = await r.json();
     if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
-    ARCH_PLAN = { project: name, plan: out.plan, source: out.source };
+    ARCH_PLAN = { project: name, plan: out.plan, source: out.source, controllerModel: out.controllerModel, controllerFallback: out.controllerFallback };
   } catch (e) {
     ARCH_PLAN = { project: name, error: String(e.message || e) };
   }
@@ -576,10 +586,10 @@ async function applyProjectPlan(name) {
   ARCH_PLAN = { ...state, applying: true };
   renderArchitecture();
   try {
-    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apply: true, plan: state.plan }) });
+    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apply: true, plan: state.plan, controllerModel: ARCH_CONTROLLER }) });
     const out = await r.json();
     if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
-    ARCH_PLAN = { project: name, plan: state.plan, source: state.source, applied: true };
+    ARCH_PLAN = { project: name, plan: state.plan, source: state.source, controllerModel: state.controllerModel, controllerFallback: state.controllerFallback, applied: true };
     toast('project lanes applied to fleet.json');
     await load(true);
   } catch (e) {
@@ -809,6 +819,7 @@ function toast(msg) {
 
 document.addEventListener('change', (e) => {
   if (e.target.id === 'arch-project') { ARCH_PROJECT = e.target.value; ARCH_PLAN = null; renderArchitecture(); return; }
+  if (e.target.id === 'arch-controller') { ARCH_CONTROLLER = e.target.value === 'fable' ? 'fable' : 'opus'; try { localStorage.setItem('a2m-controller', ARCH_CONTROLLER); } catch {} ARCH_PLAN = null; renderArchitecture(); return; }
   if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
 });
