@@ -99,10 +99,11 @@ see committed files, so the hooks/policies are inert until each repo commits. Ba
 (`*.agent2mind.bak.*`) are untracked and mode 600. jCodeMunch's audit flags the project `CLAUDE.md` policy
 as **~1.9k tokens duplicating the global policy** (21 lines), the global Claude settings as 4,448 tokens,
 a `table acceptance` scope leak in the global config, and the project lane tables as 31–33 duplicated
-lines. Full policy retained for now; a pointer in project `CLAUDE.md` is the deferred optimization.
-The operator ran `tools/commit-tooling.sh` on 2026-10-26 to review/commit the rollout (sim-koreksi
-skipped by default).
-`sim-koreksi` dry run 2026-10-26: `AGENTS.md` policy already present, only `CLAUDE.md` would change.
+lines. `toolingApply` now trims the project `CLAUDE.md` policy to a pointer after init (AGENTS keeps the
+full worker-facing text); re-running `tooling --all --yes` applies that to existing projects, with a 600
+backup. The operator ran `tools/commit-tooling.sh` on 2026-10-26 to review/commit the rollout
+(sim-koreksi skipped by default). `sim-koreksi` dry run: `AGENTS.md` policy already present, only
+`CLAUDE.md` would change.
 
 ### Smoke test — opencode
 
@@ -233,20 +234,23 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 1. **`sim-koreksi` tooling commit** — the helper skips it by default. If you did not pass
    `--include-sim-koreksi`, its `RTK.md`/`.codex`/policy changes are still uncommitted, alongside the
    22 unpushed agent commits. Decide whether to commit there, move them to a branch, or leave them.
-   Optional cleanups elsewhere: project `CLAUDE.md` policy → pointer (~1.9k tokens/session), trim
-   global settings, remove the `table acceptance` scope leak.
-2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
-3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
+2. **Apply the pointer trim + clean global config.** Run `sudo -H -u orca node src/cli.mjs tooling
+   --all --yes` (trims each project `CLAUDE.md` to a pointer), then `tools/commit-tooling.sh --commit`
+   (sim skipped). Separately, stage `~/.claude/settings.json` and `~/.claude/CLAUDE.md` to `.cleanup/`
+   for inspection: the audit reports 4,448 tokens of settings bloat and a `table acceptance` scope
+   leak in the global CLAUDE.md. Edit with backups only after reading them.
+3. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
+4. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), but that only checks the main checkout. Confirm it is **committed**
    (`git ls-files -s .agent-setup.sh` → `100755`) and the lane table is present; if not, run
    `node src/cli.mjs bootstrap smartlib-basic --yes` and commit the hook. Its 24 dispatches ran with
    *no* Python deps installed.
-4. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
+5. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
    `origin/main` (`22ae551`): four docs, no agent commits, mergeable. Review/merge when ready. The 22
    local agent commits stay local, or go to a private `wip/` branch after a secret scan — never straight
    to `main`. The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current
    OpenRouter model and should be updated before applying.
-5. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
+6. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
    <https://openrouter.ai/docs/cookbook/coding-agents/codex-cli>): `model_provider = "openrouter"`,
    `model = "openai/gpt-6.1-sol"`, and a `[model_providers.openrouter]` block with
    `base_url = "https://openrouter.ai/api/v1"` plus command-based auth reading
