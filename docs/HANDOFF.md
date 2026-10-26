@@ -94,7 +94,8 @@ server remains global. Fixture test passed; **pilot `agentcv` applied 2026-10-26
 `rtk=yes`, `codex-hook=yes`, `agents-policy=yes`, `claude-policy=yes`; backups in the project.
 jCodeMunch's audit flags the project `CLAUDE.md` policy as **~1.9k tokens duplicating the global policy**
 (21 lines), the global Claude settings as 4,448 tokens, and a `table acceptance` scope leak in the
-global config. Decide whether project `CLAUDE.md` keeps the full policy or a pointer before `--all`.
+global config. Full policy retained for now; a pointer in project `CLAUDE.md` is the deferred optimization.
+`sim-koreksi` dry run 2026-10-26: `AGENTS.md` policy already present, only `CLAUDE.md` would change.
 
 ### Smoke test — opencode
 
@@ -218,11 +219,11 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Tooling rollout** — `agentcv` pilot is applied (status all yes). Before `--all`: commit its
-   `RTK.md`, `.codex/hooks.json`, `AGENTS.md`, `CLAUDE.md` (exclude the `.agent2mind.bak` files); decide
-   whether project `CLAUDE.md` keeps the full policy or a pointer, given the ~1.9k-token duplication the
-   audit found; and dry-run `sim-koreksi` to confirm the older jCodeMunch appends the AGENTS policy where
-   it is missing. Then `tooling --all --yes`.
+1. **Tooling rollout** — `agentcv` pilot applied. `sim-koreksi` dry run confirms its `AGENTS.md` policy is
+   already present; the older jCodeMunch only needs to append `CLAUDE.md`. Full policy retained (audit
+   notes ~1.9k-token duplication; pointer optimization deferred). Next: commit agentcv's `RTK.md`,
+   `.codex/hooks.json`, `AGENTS.md`, `CLAUDE.md` (exclude `.agent2mind.bak`), dry-run `tooling --all`,
+   then `--all --yes`; the tool does not commit, so each project needs its own commit.
 2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
 3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), but that only checks the main checkout. Confirm it is **committed**
