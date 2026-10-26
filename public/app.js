@@ -1,4 +1,7 @@
 let S = null;
+let ARCH_PROJECT = '';
+let ARCH_TIMER = null;
+let ARCH_TOOLING = '';
 const ORID = (id) => (id || '').replace(/^openrouter\//, '');
 const orModel = (id) => (S?.openrouter?.models?.models || []).find((m) => m.id === ORID(id));
 const fmt$ = (n) => '$' + (n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3));
@@ -304,9 +307,87 @@ function archStage(x, label, tone = 'observe') {
   return `<text class="a-stage t-${tone}" x="${x}" y="24">${esc(label)}</text>`;
 }
 
+function archVisible() {
+  const pane = document.getElementById('tab-architecture');
+  return !!(pane && !pane.hidden);
+}
+function archConditionsInitial(p) {
+  const t = p.tooling || {};
+  return [
+    `<span class="arch-chip">${esc(p.stack)}</span>`,
+    `<span class="arch-chip">${p.dispatches} dispatches</span>`,
+    `<span class="arch-chip ${p.hasSetupHook ? 'ok' : 'warn'}">setup ${p.hasSetupHook ? 'ok' : 'missing'}</span>`,
+    `<span class="arch-chip ${p.hasFleet ? 'ok' : 'warn'}">fleet ${p.hasFleet ? 'ok' : 'missing'}</span>`,
+    `<span class="arch-chip ${t.rtk ? 'ok' : 'warn'}">RTK ${t.rtk ? 'ok' : 'missing'}</span>`,
+    `<span class="arch-chip ${t.agentsPolicy ? 'ok' : 'warn'}">jCM ${t.agentsPolicy ? 'ok' : 'missing'}</span>`,
+    '<span class="arch-chip">loading live…</span>'
+  ].join('');
+}
+function renderArchConditions(a) {
+  const el = $('#arch-conditions');
+  if (!el) return;
+  const g = a.git || {};
+  const t = a.tooling || {};
+  const dirty = g.dirty ? `${g.dirty} dirty` : 'clean';
+  el.innerHTML = [
+    `<span class="arch-chip ${g.dirty ? 'warn' : 'ok'}">${esc(g.branch || '—')}</span>`,
+    `<span class="arch-chip ${g.dirty ? 'warn' : 'ok'}">${esc(dirty)}</span>`,
+    `<span class="arch-chip">HEAD ${esc(g.head || '—')}</span>`,
+    `<span class="arch-chip">${a.totalDispatches || 0} dispatches</span>`,
+    `<span class="arch-chip ${t.rtk ? 'ok' : 'warn'}">RTK ${t.rtk ? 'ok' : 'missing'}</span>`,
+    `<span class="arch-chip ${t.agentsPolicy ? 'ok' : 'warn'}">jCM ${t.agentsPolicy ? 'ok' : 'missing'}</span>`,
+    `<span class="arch-chip ok">live ${new Date(a.generatedAt).toLocaleTimeString()}</span>`,
+    g.error ? `<span class="arch-chip warn">${esc(short(g.error, 40))}</span>` : ''
+  ].join('');
+}
+function stopArchActivity() {
+  if (ARCH_TIMER) clearInterval(ARCH_TIMER);
+  ARCH_TIMER = null;
+}
+async function pollArchActivity(name) {
+  if (ARCH_PROJECT !== name || !archVisible()) return stopArchActivity();
+  try {
+    const r = await fetch('/api/projects/' + encodeURIComponent(name) + '/activity');
+    const a = await r.json();
+    if (!r.ok) throw new Error(a.error || 'HTTP ' + r.status);
+    if (ARCH_PROJECT !== name) return;
+    renderArchConditions(a);
+    const stamp = JSON.stringify(a.tooling || {});
+    if (stamp !== ARCH_TOOLING) {
+      ARCH_TOOLING = stamp;
+      const p = S.scan.projects.find((x) => x.name === name);
+      if (p) { p.tooling = a.tooling; renderArchitecture(); }
+    }
+  } catch (e) {
+    const el = $('#arch-conditions');
+    if (el && ARCH_PROJECT === name) { const old = document.getElementById('arch-activity-error'); if (old) old.remove(); el.insertAdjacentHTML('beforeend', `<span id="arch-activity-error" class="arch-chip warn">activity unavailable: ${esc(short(String(e.message || e), 40))}</span>`); }
+  }
+}
+function startArchActivity() {
+  stopArchActivity();
+  if (!ARCH_PROJECT || !archVisible()) return;
+  const name = ARCH_PROJECT;
+  pollArchActivity(name);
+  ARCH_TIMER = setInterval(() => pollArchActivity(name), 5000);
+}
+
 function renderArchitecture() {
   const el = $('#arch');
   if (!el || !S) return;
+  if (ARCH_PROJECT && !S.scan.projects.some((p) => p.name === ARCH_PROJECT)) ARCH_PROJECT = '';
+  const project = ARCH_PROJECT ? S.scan.projects.find((p) => p.name === ARCH_PROJECT) : null;
+  const select = $('#arch-project');
+  if (select) {
+    select.innerHTML = '<option value="">Fleet · all projects</option>' + S.scan.projects.map((p) => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
+    select.value = project ? project.name : '';
+  }
+  if (project) {
+    ARCH_TOOLING = JSON.stringify(project.tooling || {});
+    el.innerHTML = `<div id="arch-conditions" class="arch-conditions">${archConditionsInitial(project)}</div>${projectSvg(project)}`;
+    startArchActivity();
+    return;
+  }
+  stopArchActivity();
   const n = S.summary;
   const g = S.gate || {};
   const agents = S.strategy.agents.filter((a) => a.enabled);
@@ -517,6 +598,7 @@ function toast(msg) {
 }
 
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'arch-project') { ARCH_PROJECT = e.target.value; renderArchitecture(); return; }
   if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
 });
@@ -650,6 +732,7 @@ function showTab(name, push) {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   TABS.forEach((t) => { const el = document.getElementById('tab-' + t); if (el) el.hidden = t !== name; });
   if (push) history.replaceState(null, '', '#' + name);
+  if (name !== 'architecture') stopArchActivity();
   if (name === 'architecture' && S) renderArchitecture();
 }
 document.addEventListener('click', (e) => {

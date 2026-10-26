@@ -149,6 +149,11 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .arch-wrap{overflow:auto}
 .arch-svg{width:100%;min-width:980px;height:auto;display:block}
 .proj-svg{min-width:760px}
+.arch-select{background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:7px;padding:6px 9px;font-size:11.5px;min-width:190px}
+.arch-conditions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;max-width:1040px}
+.arch-chip{font-size:10.5px;color:#b6c6da;border:1px solid #1d2738;background:#0b1828;border-radius:4px;padding:3px 8px;white-space:nowrap}
+.arch-chip.ok{border-color:#1d4a3a;color:var(--ok)}
+.arch-chip.warn{border-color:#4a3a1d;color:var(--warn)}
 .a-stage{fill:#9fb2cc;font:600 10px ui-monospace,Menlo,monospace;letter-spacing:1.5px}
 .a-stage.t-observe{fill:#56CCF2}
 .a-stage.t-decide{fill:#BB86FC}

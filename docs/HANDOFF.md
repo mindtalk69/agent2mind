@@ -171,7 +171,10 @@ execute columns and gate/merge nodes — with no 3D, shadows or gradients. Each 
 high-contrast color (cyan, violet, green, amber, coral). The first animation is kept and improved:
 dashed connectors with matching arrowheads, SVG packet dots moving along every path, and staggered node
 reveals. It is built from local scan/gate/strategy counts only (no model calls, no Three.js/WebGL
-dependency). **Projects** has a **map** button per repo opening the same first-SVG style lane map with
+dependency). A **project dropdown** in the Architecture header switches between Fleet and one project;
+selecting a project redraws the same SVG with that project's lanes/tooling and adds a live condition row
+(branch, dirty, HEAD, dispatches, tooling) polled every 5 s, and a tooling change redraws the diagram.
+**Projects** has a **map** button per repo opening the same first-SVG style lane map with
 the same stage colors; if the project has no dispatch history it shows the configured roster, labelled
 as such. The map also opens a **live activity strip**: it polls `/api/projects/{name}/activity` every
 5 s while open (and stops on close), showing the branch, dirty/untracked count, HEAD/message, four
