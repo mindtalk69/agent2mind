@@ -143,6 +143,7 @@ model and the OpenRouter key end to end.
 | `src/cli.mjs` | `scan · plan · apply · export · new · bootstrap · key · stacks` |
 | `tools/migrate-deepseek-key.sh` | one-shot key migration; run as orca |
 | `tools/prune-claude-lanes.sh` | replace the stale hand-written Lanes table with a pointer; run as orca |
+| `tools/commit-tooling.sh` | review/commit the RTK + jCodeMunch files; run as orca |
 | `public/` | dashboard (picker modal, GSAP animations) |
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
@@ -220,16 +221,20 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
   first; otherwise `OPENCODE_FLAGS` falls back to the dispatcher's stale
   `opencode/deepseek-v4.1-flash-free` default and the OpenRouter key may not be exported. The 2026-10-26
   opencode smoke was run with the source.
+- **A shell loop over `/home/orca` as `mlk` silently does nothing** — the glob is unreadable and
+  `[ -d ]` skips every iteration. A heredoc with an indented `EOF` also hangs in PS2. Use
+  `tools/commit-tooling.sh` with `sudo -H -u orca` instead of ad-hoc loops.
 - Seeding rule bug (fixed): projects with zero history were marked `apply: true`.
 
 ## Open items
 
-1. **Commit the tooling rollout in all 11 projects.** Add `RTK.md`, `.codex/`, `AGENTS.md`,
-   `CLAUDE.md`; exclude `.agent2mind.bak.*`. Review `git status` first — `AGENTS.md`/`CLAUDE.md` may
-   also carry lane-table or other local edits. Until committed, worker worktrees do not see RTK or the
-   policy. `sim-koreksi` is the tricky one: its tooling changes sit in the dirty local tree with the 22
-   unpushed commits; decide whether they belong there or on a separate branch. Optional cleanups:
-   project `CLAUDE.md` policy → pointer (~1.9k tokens/session), trim global settings, remove the
+1. **Commit the tooling rollout in all 11 projects.** Run
+   `sudo -H -u orca sh tools/commit-tooling.sh` (review), then `--commit`, then `--clean`. It skips
+   `sim-koreksi` unless `--include-sim-koreksi`; that one is tricky because its tooling changes sit in
+   the dirty local tree with the 22 unpushed commits. Review `git status` first — `AGENTS.md`/
+   `CLAUDE.md` may carry lane-table or other local edits. Until committed, worker worktrees do not see
+   RTK or the policy. Optional cleanups: project `CLAUDE.md` policy → pointer (~1.9k tokens/session),
+   trim global settings, remove the
    `table acceptance` scope leak.
 2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
 3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
