@@ -2,6 +2,7 @@ import { scanAll } from './scan.mjs';
 import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
+import { toolingPlan, toolingApply } from './tooling.mjs';
 import * as OR from './openrouter.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -76,6 +77,41 @@ if (cmd === 'bootstrap') {
     process.exit(0);
   } catch (e) { console.error(String(e.message || e)); process.exit(1); }
 }
+if (cmd === 'tooling') {
+  const all = process.argv.includes('--all');
+  const yes = process.argv.includes('--yes');
+  const name = process.argv[3];
+  if (!all && (!name || name.startsWith('--'))) {
+    console.error('usage: node src/cli.mjs tooling <project>|--all [--yes]');
+    process.exit(2);
+  }
+  const names = all ? scan.projects.map((p) => p.name) : [name];
+  let failed = 0;
+  for (const project of names) {
+    try {
+      const plan = toolingPlan({ project, scan });
+      const s = plan.status;
+      console.log(`\n${project}  ${plan.dir}`);
+      console.log(`  before: rtk=${s.rtk ? 'yes' : 'no'} codex-hook=${s.codexHook ? 'yes' : 'no'} agents-policy=${s.agentsPolicy ? 'yes' : 'no'} claude-policy=${s.claudePolicy ? 'yes' : 'no'}`);
+      console.log(`  tools:  rtk=${plan.tools.rtk || 'MISSING'} jcm=${plan.tools.jcmCmd || 'MISSING'}${plan.tools.uvx ? ' (via uvx)' : ''}`);
+      if (!plan.tools.rtk || !plan.tools.jcmCmd) { console.log('  refused: missing tool'); failed++; continue; }
+      console.log('  rtk:    ' + (yes ? 'rtk init --codex' : 'rtk init --codex (write mode only)'));
+      const out = toolingApply({ dir: plan.dir, apply: yes });
+      for (const r of out.results) {
+        console.log(`  $ ${r.cmd}`);
+        if (r.stdout) console.log(r.stdout.split('\n').map((l) => '    ' + l).join('\n'));
+        if (r.stderr) console.log('    stderr: ' + r.stderr.split('\n').slice(-8).join('\n    '));
+        if (r.status !== 0) { console.log(`    exit ${r.status}`); failed++; }
+      }
+      const a = out.status;
+      console.log(`  after:  rtk=${a.rtk ? 'yes' : 'no'} codex-hook=${a.codexHook ? 'yes' : 'no'} agents-policy=${a.agentsPolicy ? 'yes' : 'no'} claude-policy=${a.claudePolicy ? 'yes' : 'no'}`);
+      if (out.backups.length) console.log('  backups: ' + out.backups.join(', '));
+      if (yes && (!a.rtk || !a.agentsPolicy || !a.claudePolicy)) { console.log('  WARN: expected files/policies missing'); failed++; }
+    } catch (e) { console.error(`${project}: ${e.message}`); failed++; }
+  }
+  if (!yes) console.log('\ndry run — nothing written. add --yes to apply.');
+  process.exit(failed ? 1 : 0);
+}
 if (cmd === 'new') {
   const name = process.argv[3];
   const arg = (k, d) => { const hit = process.argv.find((a) => a.startsWith('--' + k + '=')); return hit ? hit.split('=')[1] : d; };
@@ -92,4 +128,4 @@ if (cmd === 'export') {
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export [--yes] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|bootstrap|tooling [--yes] [--claude-md]');
