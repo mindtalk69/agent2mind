@@ -62,6 +62,18 @@ generated `agent2mind:lanes` block remains._
 `npm test` runs the seven-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, and strategy validation. Zero dependencies, same as the app.
 
+### Smoke test — opencode
+
+2026-10-26 17:10, disposable repo, after `source ~/.config/agent2mind/env.sh`:
+
+```bash
+agent-dispatch run opencode agent/opencode/smoke tasks/agent-opencode-smoke.md --timeout 8m --bg
+```
+
+State `done`, exit 0, one commit, `SMOKE.md` content exact, 23 seconds. The log shows
+`build · nvidia/nemotron-3-ultra-550b-a55b:free`; the `openrouter/` prefix is accepted. This proves the
+model and the OpenRouter key end to end.
+
 ## Secrets
 
 - **DeepSeek** — migrated 2026-10-26 from plaintext in `~/.profile` to
@@ -161,6 +173,10 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 - `gate-push` wants `Files:` at **column 0** and stops at the first line not starting with `-`; a comment
   between the label and the bullets silently empties the scope list.
 - OpenRouter requires the key to afford the requested `max_tokens`; a 402 can happen with credit left.
+- **`agent-dispatch` does not source `env.sh`.** A manual run must `source ~/.config/agent2mind/env.sh`
+  first; otherwise `OPENCODE_FLAGS` falls back to the dispatcher's stale
+  `opencode/deepseek-v4.1-flash-free` default and the OpenRouter key may not be exported. The 2026-10-26
+  opencode smoke was run with the source.
 - Seeding rule bug (fixed): projects with zero history were marked `apply: true`.
 
 ## Open items
@@ -179,9 +195,7 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
    local agent commits stay local, or go to a private `wip/` branch after a secret scan — never straight
    to `main`. The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current
    OpenRouter model and should be updated before applying.
-6. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
-   real dispatch before trusting it.
-7. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
+6. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
 
 ## Next session, first three commands
 
@@ -200,4 +214,4 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the six-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the seven-test `node:test` suite.
