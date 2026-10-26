@@ -121,7 +121,7 @@ function mergeFleet(existingRaw, generated) {
   return { ...old, ...generated, lanes };
 }
 
-function claudeBlock(s) {
+export function laneBlock(s) {
   const rows = s.agents.filter((a) => a.enabled).map((a) => {
     const d = AGENTS.find((x) => x.id === a.id) || {};
     return `| \`${a.id}\` | ${a.model || '—'} | ${a.lane} | \`${compose(a) || '—'}\` |`;
@@ -179,7 +179,7 @@ export function buildPlan(s, scan, opts = {}) {
     const raw = read(P.CLAUDE_MD);
     if (raw) {
       const re = /<!-- agent2mind:lanes:start -->[\s\S]*?<!-- agent2mind:lanes:end -->/;
-      const block = claudeBlock(s);
+      const block = laneBlock(s);
       const after = re.test(raw) ? raw.replace(re, block) : `${raw}\n\n${block}\n`;
       if (after !== raw) changes.push({ target: 'global', kind: 'CLAUDE.md lanes', file: P.CLAUDE_MD, before: raw, after });
     }

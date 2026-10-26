@@ -84,6 +84,28 @@ Token counts are real (parsed from local session logs). **No price is ever guess
 dashboard shows money; until then it shows tokens and the billing failures (`402`, credits) that
 actually stopped work.
 
+## Starting a new project
+
+Dashboard: **Projects → New project**. CLI:
+
+```bash
+node src/cli.mjs new my-app --stack=node      # node | python | flutter | go | other
+node src/cli.mjs new my-api --stack=python --lanes=codex,pi --git=false
+```
+
+It creates a repo that is fleet-ready on day one:
+
+- `tasks/TEMPLATE.md` — the brief, including the `Files:` contract the gate enforces (verified
+  against `gate-push` itself: a brief from this template parses, and an undeclared file still escalates)
+- `tasks/ROUTING-LOG.md` — empty but for the header, so the first dispatch has somewhere to land
+- `docs/agents/fleet.json` — the lane map for this project, from the current strategy
+- `.agent-setup.sh` — the right dependency step for the stack (`pnpm install`, `venv + pip`, `flutter pub get`, `go mod download`); agent-dispatch runs it instead of guessing
+- `AGENTS.md` + `CLAUDE.md` — worker protocol plus the lane table, generated from the strategy
+- optional `git init` + first commit, and registration in the strategy with `apply=true`
+
+**Briefs are tracked.** The generated `.gitignore` deliberately does *not* ignore `tasks/`: the gate
+scores a diff against its brief, so the brief has to survive the machine that wrote it.
+
 ## Remote access
 
 See [docs/REMOTE.md](docs/REMOTE.md). Short version: keep it on loopback and use

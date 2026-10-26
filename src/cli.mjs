@@ -1,6 +1,7 @@
 import { scanAll } from './scan.mjs';
 import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
+import { scaffold, scaffoldStacks } from './scaffold.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -42,6 +43,17 @@ if (cmd === 'apply') {
   console.log(JSON.stringify(res, null, 2));
   process.exit(res.applied ? 0 : 1);
 }
+if (cmd === 'new') {
+  const name = process.argv[3];
+  const arg = (k, d) => { const hit = process.argv.find((a) => a.startsWith('--' + k + '=')); return hit ? hit.split('=')[1] : d; };
+  const stack = arg('stack', 'node');
+  const lanes = (arg('lanes', '') || '').split(',').filter(Boolean);
+  const out = scaffold({ name, stack, root: arg('root', undefined), git: arg('git', 'true') !== 'false', lanes, strategy });
+  S.saveStrategy(strategy);
+  console.log(JSON.stringify(out, null, 2));
+  process.exit(0);
+}
+if (cmd === 'stacks') { console.log(scaffoldStacks.join(' ')); process.exit(0); }
 if (cmd === 'export') {
   const sp = spendFromSessions(); const g = gateStats();
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));

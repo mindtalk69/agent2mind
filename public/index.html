@@ -61,7 +61,14 @@
 </div>
 
 <section class="panel">
-  <div class="panel-head"><h2>Projects</h2><span class="hint">apply this strategy per project</span></div>
+  <div class="panel-head"><h2>Projects</h2><span class="hint">apply this strategy per project · or start a new one</span></div>
+  <form class="addform" id="newproj">
+    <input id="np-name" placeholder="new project name" />
+    <select id="np-stack"><option>node</option><option>python</option><option>flutter</option><option>go</option><option>other</option></select>
+    <label class="chk"><input type="checkbox" id="np-git" checked /> git init + first commit</label>
+    <button type="submit" class="btn">Create project</button>
+    <span class="hint" id="np-out"></span>
+  </form>
   <table class="tbl" id="projects"></table>
 </section>
 

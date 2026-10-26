@@ -254,6 +254,18 @@ document.addEventListener('input', (e) => {
   }
 });
 
+$('#newproj').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('#np-name').value.trim();
+  if (!name) return toast('name required');
+  const r = await fetch('/api/scaffold', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, stack: $('#np-stack').value, git: $('#np-git').checked }) });
+  const out = await r.json();
+  if (out.error) return toast(out.error);
+  $('#np-out').textContent = 'created ' + out.dir;
+  toast('created ' + name + ' — ' + out.created.length + ' entries');
+  $('#np-name').value = '';
+  load(true);
+};
 $('#addform').onsubmit = async (e) => {
   e.preventDefault();
   const spec = { id: $('#f-id').value, bin: $('#f-bin').value, lane: $('#f-lane').value, flag: $('#f-flag').value, openrouter: $('#f-or').value };

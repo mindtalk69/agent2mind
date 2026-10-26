@@ -7,6 +7,7 @@ import { AGENTS, addAgent, removeAgent } from './agents.mjs';
 import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
 import * as OR from './openrouter.mjs';
+import { scaffold, scaffoldStacks } from './scaffold.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -118,6 +119,16 @@ const server = http.createServer(async (req, res) => {
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
       return json(res, 200, { ...result, plan, privileged: plan.privileged });
+    }
+    if (url.pathname === '/api/scaffold' && req.method === 'POST') {
+      const b = await body(req);
+      try {
+        const st = S.loadStrategy(scanAll());
+        const out = scaffold({ name: b.name, stack: b.stack, root: b.root, git: b.git !== false, lanes: b.lanes || [], strategy: st });
+        S.saveStrategy(st);
+        cache = { at: 0, value: null };
+        return json(res, 200, { ok: true, ...out, stacks: scaffoldStacks });
+      } catch (e) { return json(res, 400, { error: String((e && e.message) || e) }); }
     }
     if (url.pathname === '/api/agents' && req.method === 'POST') {
       const b = await body(req);
