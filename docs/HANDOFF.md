@@ -92,9 +92,14 @@ That writes `RTK.md`, `.codex/hooks.json`, `@RTK.md`, and the Code Exploration P
 jCodeMunch still converges its user-level enforcement hooks in `~/.claude/settings.json`, so the MCP
 server remains global. Fixture test passed; **pilot `agentcv` applied 2026-10-26 17:42** —
 `rtk=yes`, `codex-hook=yes`, `agents-policy=yes`, `claude-policy=yes`; backups in the project.
-jCodeMunch's audit flags the project `CLAUDE.md` policy as **~1.9k tokens duplicating the global policy**
-(21 lines), the global Claude settings as 4,448 tokens, and a `table acceptance` scope leak in the
-global config. Full policy retained for now; a pointer in project `CLAUDE.md` is the deferred optimization.
+**`tooling --all --yes` then applied all 11 projects at 17:46**; every `after` line is
+`rtk=yes codex-hook=yes agents-policy=yes claude-policy=yes`, including the eight where the older
+jCodeMunch had to add the AGENTS policy. The changes are **uncommitted in each project** — worktrees only
+see committed files, so the hooks/policies are inert until each repo commits. Backups
+(`*.agent2mind.bak.*`) are untracked and mode 600. jCodeMunch's audit flags the project `CLAUDE.md` policy
+as **~1.9k tokens duplicating the global policy** (21 lines), the global Claude settings as 4,448 tokens,
+a `table acceptance` scope leak in the global config, and the project lane tables as 31–33 duplicated
+lines. Full policy retained for now; a pointer in project `CLAUDE.md` is the deferred optimization.
 `sim-koreksi` dry run 2026-10-26: `AGENTS.md` policy already present, only `CLAUDE.md` would change.
 
 ### Smoke test — opencode
@@ -219,11 +224,13 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Tooling rollout** — `agentcv` pilot applied. `sim-koreksi` dry run confirms its `AGENTS.md` policy is
-   already present; the older jCodeMunch only needs to append `CLAUDE.md`. Full policy retained (audit
-   notes ~1.9k-token duplication; pointer optimization deferred). Next: commit agentcv's `RTK.md`,
-   `.codex/hooks.json`, `AGENTS.md`, `CLAUDE.md` (exclude `.agent2mind.bak`), dry-run `tooling --all`,
-   then `--all --yes`; the tool does not commit, so each project needs its own commit.
+1. **Commit the tooling rollout in all 11 projects.** Add `RTK.md`, `.codex/`, `AGENTS.md`,
+   `CLAUDE.md`; exclude `.agent2mind.bak.*`. Review `git status` first — `AGENTS.md`/`CLAUDE.md` may
+   also carry lane-table or other local edits. Until committed, worker worktrees do not see RTK or the
+   policy. `sim-koreksi` is the tricky one: its tooling changes sit in the dirty local tree with the 22
+   unpushed commits; decide whether they belong there or on a separate branch. Optional cleanups:
+   project `CLAUDE.md` policy → pointer (~1.9k tokens/session), trim global settings, remove the
+   `table acceptance` scope leak.
 2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
 3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), but that only checks the main checkout. Confirm it is **committed**
