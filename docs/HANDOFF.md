@@ -191,10 +191,12 @@ the **first SVG composition** — a left-to-right landscape diagram with observe
 execute columns and gate/merge nodes — with no 3D, shadows or gradients. Each stage has its own
 high-contrast color (cyan, violet, green, amber, coral). The first animation is kept and improved:
 dashed connectors with matching arrowheads, SVG packet dots moving along every path, and staggered node
-reveals. The Decide column also names the coordinators: **Jev** (triage/classify), **Hermes**
-(context/recall/spec lint) and **Claude** (lead/plan/review). It is built from local
-scan/gate/strategy counts only (no model calls, no Three.js/WebGL dependency). A **project dropdown**
-in the Architecture header switches between Fleet and one project;
+reveals. The Decide column also names the coordinators: **Jev** (teal, triage/classify), **Hermes**
+(blue, context/recall/spec lint) and **Claude** (gold, lead/plan/review). Agent/model nodes carry
+**16×16 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic) from
+`public/logos.js`. It is built from local scan/gate/strategy counts only (no model calls, no
+Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches between Fleet
+and one project;
 selecting a project redraws the same SVG with that project's lanes/tooling and adds a live condition row
 (branch, dirty, HEAD, dispatches, tooling) polled every 5 s, and a tooling change redraws the diagram.
 **Projects** has a **map** button per repo opening the same first-SVG style lane map with
