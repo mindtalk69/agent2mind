@@ -290,15 +290,16 @@ function renderTooling() {
   }).join('');
 }
 
-function archNode(x, y, w, h, title, sub, d = 0) {
-  return `<g class="a-node" style="--d:${d}s"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/><text x="${x + 13}" y="${y + 22}" class="a-t">${esc(title)}</text><text x="${x + 13}" y="${y + 40}" class="a-s">${esc(short(sub))}</text></g>`;
+function archCard(title, sub, tone = '') {
+  return `<div class="arch-card ${tone}"><b>${esc(title)}</b><span>${esc(short(sub))}</span></div>`;
 }
-function archFlow(d) {
-  return `<path class="a-flow" d="${d}" marker-end="url(#a-arrow)"/>`;
+function archStep(cls, num, title, sub, body, delay = 0) {
+  return `<section class="arch-step ${cls}" style="--d:${delay}s">
+    <div class="arch-step-head"><span class="arch-num">${num}</span><div><h3>${esc(title)}</h3><p>${esc(sub)}</p></div></div>
+    <div class="arch-body">${body}</div>
+  </section>`;
 }
-function archStage(x, label) {
-  return `<text class="a-stage" x="${x}" y="24">${esc(label)}</text>`;
-}
+function archLink() { return '<div class="arch-link"><i></i></div>'; }
 
 function renderArchitecture() {
   const el = $('#arch');
@@ -306,55 +307,35 @@ function renderArchitecture() {
   const n = S.summary;
   const g = S.gate || {};
   const agents = S.strategy.agents.filter((a) => a.enabled);
-  const boxes = agents.map((a, i) => archNode(860 + (i % 2) * 150, 230 + Math.floor(i / 2) * 70, 135, 54, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i)).join('');
-  const flows = [
-    ...[56, 138, 220, 302].map((y) => archFlow(`M220 ${y + 29} H280`)),
-    ...[56, 138, 220, 302, 384].map((y) => archFlow(`M520 ${y + 29} H570`)),
-    archFlow('M770 85 H860'),
-    archFlow('M770 167 H860'),
-    archFlow('M770 413 C810 413 810 167 860 167'),
-    archFlow('M1000 114 V138'),
-    archFlow('M1000 196 V230'),
-    archFlow('M1000 494 V530'),
-    archFlow('M1000 588 V606')
-  ].join('');
-  el.innerHTML = `<svg class="arch-svg" viewBox="0 0 1180 670" role="img" aria-label="agent2mind fleet architecture">
-    <defs><marker id="a-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#5f7ba6"/></marker></defs>
-    ${archStage(30, 'OBSERVE')}${archStage(280, 'DECIDE')}${archStage(570, 'APPLY')}${archStage(860, 'EXECUTE')}
-    ${archNode(30, 56, 190, 58, 'machine scan', `${n.ready}/${n.agents} agents ready`, 0)}
-    ${archNode(30, 138, 190, 58, 'session logs', `${n.dispatches} dispatches`, 0.05)}
-    ${archNode(30, 220, 190, 58, 'gate log', `${g.runs || 0} runs · ${g.accept || 0} accept`, 0.1)}
-    ${archNode(30, 302, 190, 58, 'projects', `${n.projects} repos`, 0.15)}
-    <g class="a-node" style="--d:.1s"><rect x="280" y="56" width="240" height="330" rx="12"/>
-      <text x="300" y="88" class="a-t">agent2mind</text>
-      <text x="300" y="116" class="a-s">scan · health · spend</text>
-      <text x="300" y="140" class="a-s">strategy · plan · apply</text>
-      <text x="300" y="164" class="a-s">dashboard · API</text>
-      <line x1="300" y1="184" x2="500" y2="184" stroke="#223049"/>
-      <text x="300" y="210" class="a-k">${n.ready}/${n.agents} agents</text>
-      <text x="300" y="234" class="a-k">${n.projects} projects</text>
-      <text x="300" y="258" class="a-k">${n.dispatches} dispatches</text>
-      <text x="300" y="282" class="a-k">${g.runs || 0} gate runs</text>
-      <text x="300" y="306" class="a-k">${n.applied} applied</text>
-      <text x="300" y="330" class="a-k">${n.drift.length ? n.drift.length + ' model drift' : 'no model drift'}</text>
-    </g>
-    ${archNode(570, 56, 200, 58, 'env.sh', 'flags the dispatcher reads', 0)}
-    ${archNode(570, 138, 200, 58, '.profile / .bashrc', 'muse flags', 0.05)}
-    ${archNode(570, 220, 200, 58, 'fleet.json', 'per-project lanes', 0.1)}
-    ${archNode(570, 302, 200, 58, 'CLAUDE.md', 'lane table', 0.15)}
-    ${archNode(570, 384, 200, 58, 'RTK + jCodeMunch', 'project defaults', 0.2)}
-    ${archNode(860, 56, 280, 58, 'agent-dispatch', 'one worktree per task', 0)}
-    ${archNode(860, 138, 280, 58, 'worktree', 'isolated branch', 0.05)}
-    ${boxes}
-    ${archNode(860, 530, 280, 58, 'gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`, 0.2)}
-    ${archNode(860, 606, 280, 50, 'merge', 'review → rebase', 0.25)}
-    ${flows}
-    <text class="a-edge" x="226" y="50">reads</text><text class="a-edge" x="531" y="50">writes</text><text class="a-edge" x="790" y="50">dispatch</text>
-    <text class="a-edge" x="1006" y="520">gate</text><text class="a-edge" x="1006" y="600">merge</text>
-  </svg>`;
+  const observe = `<div class="arch-grid">${[
+    archCard('machine scan', `${n.ready}/${n.agents} agents ready`),
+    archCard('session logs', `${n.dispatches} dispatches`),
+    archCard('gate log', `${g.runs || 0} runs · ${g.accept || 0} accept`),
+    archCard('projects', `${n.projects} repos`)
+  ].join('')}</div>`;
+  const decide = `<div class="arch-big"><div class="arch-big-title"><b>agent2mind</b><span>scan → health → strategy → plan → apply</span></div><div class="arch-kpis">${[
+    `${n.ready}/${n.agents} agents`, `${n.projects} projects`, `${n.dispatches} dispatches`,
+    `${g.runs || 0} gate runs`, `${n.applied} applied`, (n.drift || []).length ? `${(n.drift || []).length} drift` : 'no drift'
+  ].map((x) => `<span>${esc(x)}</span>`).join('')}</div></div>`;
+  const apply = `<div class="arch-grid">${[
+    archCard('env.sh', 'flags the dispatcher reads'),
+    archCard('.profile / .bashrc', 'muse flags'),
+    archCard('fleet.json', 'per-project lanes'),
+    archCard('CLAUDE.md', 'lane table'),
+    archCard('RTK + jCodeMunch', 'project defaults')
+  ].join('')}</div>`;
+  const execute = `<div class="arch-duo">${archCard('agent-dispatch', 'one worktree per task')}${archCard('worktree', 'isolated branch')}</div><div class="arch-agents">${agents.map((a) => `<div class="arch-agent"><b>${esc(a.id)}</b><span>${esc(short(a.lane, 20))}</span><em>${esc(short(a.model || '—', 24))}</em></div>`).join('')}</div>`;
+  const gate = `<div class="arch-duo">${archCard('gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`)}${archCard('merge', 'review → rebase')}</div>`;
+  el.innerHTML = `<div class="arch-flow">${[
+    archStep('s-observe', '01', 'Observe', 'machine, session logs, gate, repos', observe, 0),
+    archStep('s-decide', '02', 'Decide', 'one strategy for every lane', decide, 0.15),
+    archStep('s-apply', '03', 'Apply', 'write the decision to the files agents read', apply, 0.3),
+    archStep('s-execute', '04', 'Execute', 'one worktree per task', execute, 0.45),
+    archStep('s-gate', '05', 'Gate', 'review before merge', gate, 0.6)
+  ].join(archLink())}</div>`;
 }
 
-function projectSvg(p) {
+function projectDiagram(p) {
   const t = p.tooling || {};
   const cfg = S.strategy.projects[p.name] || {};
   const enabled = S.strategy.agents.filter((a) => a.enabled);
@@ -363,35 +344,27 @@ function projectSvg(p) {
   const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : used).filter((id) => known.has(id));
   const rosterOnly = !wanted.length && !!cfg.apply;
   const ids = wanted.length ? wanted : rosterOnly ? enabled.map((a) => a.id) : [];
-  const lanes = ids.slice(0, 9).map((id) => {
+  const lanes = ids.slice(0, 12).map((id) => {
     const a = S.strategy.agents.find((x) => x.id === id) || {};
-    return { id, lane: a.lane || 'lane', model: a.model || '—', seen: used.includes(id) };
-  });
-  const node = (x, y, w, h, title, sub, d = 0) => archNode(x, y, w, h, title, sub, d);
-  const lanesSvg = lanes.map((a, i) => node(40 + (i % 3) * 320, 300 + Math.floor(i / 3) * 70, 280, 56, a.id, `${a.lane} · ${a.model}${a.seen ? '' : ' · roster'}`, 0.04 * i)).join('');
-  const tooling = [
-    node(40, 120, 210, 54, '.agent-setup.sh', p.hasSetupHook ? 'present' : 'missing', 0.02),
-    node(270, 120, 210, 54, 'fleet.json', p.hasFleet ? 'present' : 'missing', 0.06),
-    node(500, 120, 210, 54, 'RTK', t.rtk ? 'ready' : 'missing', 0.1),
-    node(730, 120, 210, 54, 'jCodeMunch', (t.agentsPolicy && t.claudePolicy) ? 'ready' : (t.agentsPolicy || t.claudePolicy) ? 'partial' : 'missing', 0.14)
-  ].join('');
-  const flows = [
-    'M500 82 V98', 'M145 98 H835', 'M145 98 V120', 'M375 98 V120', 'M605 98 V120', 'M835 98 V120',
-    'M500 174 V210', 'M500 264 V282', 'M180 282 H820',
-    ...[40, 360, 680].map((x) => `M${x + 140} 282 V300`),
-    'M500 496 V530'
-  ].map((d) => `<path class="a-flow" d="${d}" marker-end="url(#p-arrow)"/>`).join('');
-  return `<svg class="arch-svg proj-svg" viewBox="0 0 1000 620" role="img" aria-label="${esc(p.name)} lane map">
-    <defs><marker id="p-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#5f7ba6"/></marker></defs>
-    ${node(340, 24, 320, 58, p.name, `${p.stack} · ${p.dispatches} dispatches · ${p.lastDispatch || 'no dispatch'}`, 0)}
-    ${tooling}${lanesSvg}
-    ${lanes.length ? '' : node(360, 300, 280, 56, 'no dispatch history', cfg.apply ? 'roster configured' : 'not applied to this project', 0.1)}
-    ${node(360, 210, 280, 54, 'agent-dispatch', 'one worktree per task', 0.1)}
-    ${node(360, 530, 280, 50, 'gate-push', `${p.dispatches} dispatches logged`, 0.2)}
-    ${flows}
-    <text class="a-edge" x="705" y="92">tools</text>
-    <text class="a-edge" x="650" y="208">dispatch</text>
-  </svg>`;
+    return `<div class="arch-agent ${used.includes(id) ? '' : 'ghost'}"><b>${esc(id)}</b><span>${esc(short(a.lane || 'lane', 20))}</span><em>${esc(short(a.model || '—', 24))}${used.includes(id) ? '' : ' · roster'}</em></div>`;
+  }).join('');
+  const jcm = t.agentsPolicy && t.claudePolicy ? 'ready' : (t.agentsPolicy || t.claudePolicy) ? 'partial' : 'missing';
+  const jcmTone = jcm === 'ready' ? 'ok' : jcm === 'partial' ? 'warn' : 'off';
+  const tools = `<div class="arch-grid">${[
+    archCard('.agent-setup.sh', p.hasSetupHook ? 'present' : 'missing', p.hasSetupHook ? 'ok' : 'off'),
+    archCard('fleet.json', p.hasFleet ? 'present' : 'missing', p.hasFleet ? 'ok' : 'off'),
+    archCard('RTK', t.rtk ? 'ready' : 'missing', t.rtk ? 'ok' : 'off'),
+    archCard('jCodeMunch', jcm, jcmTone)
+  ].join('')}</div>`;
+  const repo = `<div class="arch-card"><b>${esc(p.name)}</b><span>${esc(p.stack)} · ${p.dispatches} dispatches · ${esc(p.lastDispatch || 'no dispatch')}</span></div>`;
+  const dispatch = `<div class="arch-duo">${archCard('agent-dispatch', 'one worktree per task')}${archCard('worktree', rosterOnly ? 'roster only' : 'isolated branch')}</div>${lanes ? `<div class="arch-agents">${lanes}</div>` : archCard('no lanes', 'nothing configured or logged', 'off')}`;
+  const gate = archCard('gate-push', `${p.dispatches} dispatches logged`);
+  return `<div class="arch-flow proj-flow">${[
+    archStep('s-observe', '01', 'Repository', `${p.stack} · ${p.dispatches} dispatches`, repo, 0),
+    archStep('s-apply', '02', 'Project tooling', 'what each worktree inherits', tools, 0.15),
+    archStep('s-execute', '03', 'Dispatch', rosterOnly ? 'roster configured; no dispatch history' : 'one worktree per task', dispatch, 0.3),
+    archStep('s-gate', '04', 'Gate', 'review before merge', gate, 0.45)
+  ].join(archLink())}</div>`;
 }
 
 function openDiagram(name) {
@@ -400,8 +373,8 @@ function openDiagram(name) {
   const el = $('#diagram');
   el.innerHTML = `<div class="modal-bg" data-close-diagram></div>
     <div class="modal-panel diagram-panel">
-      <div class="modal-head"><b>${esc(name)} · lane map</b><button class="x" data-close-diagram>×</button></div>
-      <div class="diagram-body">${projectSvg(p)}</div>
+      <div class="modal-head"><b>${esc(name)} · lane map</b><span class="src">local state only</span><button class="x" data-close-diagram>×</button></div>
+      <div class="diagram-body">${projectDiagram(p)}</div>
     </div>`;
   el.hidden = false;
 }
