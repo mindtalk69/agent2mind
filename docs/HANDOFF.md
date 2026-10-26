@@ -105,6 +105,12 @@ backup. The operator ran `tools/commit-tooling.sh` on 2026-10-26 to review/commi
 (sim-koreksi skipped by default). `sim-koreksi` dry run: `AGENTS.md` policy already present, only
 `CLAUDE.md` would change.
 
+Global cleanup: `tools/clean-global-claude.sh` removes the duplicated `brief; exit 0 = accept...` line
+and fixes “one worktree per writing lane” → per task. `tools/clean-global-settings.mjs --drop-caveman`
+removes 10 stale Caveman hooks (Orca/RTK/jCodeMunch hooks stay). The audit's `table acceptance` scope
+leak is a **false positive**: line 40 is “an executable acceptance check (a test to make pass…)”, not a
+database reference; it is left alone.
+
 ### Smoke test — opencode
 
 2026-10-26 17:10, disposable repo, after `source ~/.config/agent2mind/env.sh`:
@@ -142,15 +148,25 @@ model and the OpenRouter key end to end.
 | `src/health.mjs` | ROUTING-LOG parsing, 8-class failure taxonomy, spend, gate stats |
 | `src/strategy.mjs` | strategy, plan, apply, export, `laneBlock`, drift normalization, `redactPlan` |
 | `src/scaffold.mjs` | new-project scaffolder + existing-project bootstrap |
+| `src/tooling.mjs` | RTK + jCodeMunch install/status, project CLAUDE pointer trim |
 | `src/openrouter.mjs` | catalog, credits, prices, key handling |
-| `src/cli.mjs` | `scan · plan · apply · export · new · bootstrap · key · stacks` |
+| `src/cli.mjs` | `scan · plan · apply · export · new · bootstrap · tooling · key · stacks` |
 | `tools/migrate-deepseek-key.sh` | one-shot key migration; run as orca |
 | `tools/prune-claude-lanes.sh` | replace the stale hand-written Lanes table with a pointer; run as orca |
 | `tools/commit-tooling.sh` | review/commit the RTK + jCodeMunch files; run as orca |
-| `public/` | dashboard (picker modal, GSAP animations) |
+| `tools/clean-global-claude.sh` | remove the duplicate brief line, fix worktree wording |
+| `tools/clean-global-settings.mjs` | drop stale Caveman hooks; dry-run unless `--apply` |
+| `tools/stage-global-cleanup.sh` | copy the global config into `.cleanup/` for inspection |
+| `public/` | dashboard: fleet, picker, Project tooling panel | 
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
-`/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`.
+`/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`,
+`/api/tooling`.
+
+The dashboard's **Project tooling** panel reads `p.tooling` from `/api/state` and POSTs
+`{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really installs RTK
+and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart to load the
+new route.
 
 ## Decisions and why (do not silently reverse these)
 

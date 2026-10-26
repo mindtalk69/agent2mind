@@ -32,6 +32,7 @@ function render() {
   renderReasons();
   renderSpend();
   renderProjects();
+  renderTooling();
   renderPlan(S.plan);
   animate();
 }
@@ -263,6 +264,29 @@ function renderProjects() {
   $('#projects').innerHTML = `<thead><tr><th>project</th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>gaps</th></tr></thead><tbody>${rows}</tbody>`;
 }
 
+function renderTooling() {
+  const el = $('#tooling');
+  if (!el) return;
+  if (!S.scan.projects.length) { el.innerHTML = '<div class="hint">no projects found</div>'; return; }
+  el.innerHTML = S.scan.projects.map((p) => {
+    const t = p.tooling || {};
+    const ready = !!(t.rtk && t.codexHook && t.agentsPolicy && t.claudePolicy);
+    const flag = (on, label) => `<span class="tool-flag ${on ? 'on' : 'off'}"><b class="dot ${on ? 'ok' : 'off'}"></b>${esc(label)}</span>`;
+    return `<div class="tool-card">
+      <div class="tool-head"><b>${esc(p.name)}</b><span class="tag">${esc(p.stack)}</span></div>
+      <div class="tool-flags">
+        ${flag(t.rtk, 'RTK')}
+        ${flag(t.codexHook, 'codex hook')}
+        ${flag(t.agentsPolicy, 'jCM AGENTS')}
+        ${flag(t.claudePolicy, 'jCM CLAUDE')}
+      </div>
+      <div class="tool-foot"><span class="src">${ready ? 'ready for worktrees' : 'missing setup'}</span>
+        <button class="btn ghost" data-tool="${esc(p.name)}">${ready ? 'Re-apply' : 'Apply'}</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
 function renderPlan(plan) {
   const el = $('#plan');
   if (!plan || !plan.changes.length) { el.className = 'plan empty'; el.textContent = 'Nothing to change — the strategy matches every writable target.'; }
@@ -367,6 +391,17 @@ $('#addform').onsubmit = async (e) => {
 };
 $('#rescan').onclick = () => load(true);
 document.addEventListener('click', async (e) => {
+  const tool = e.target.closest("[data-tool]");
+  if (tool) {
+    const project = tool.dataset.tool;
+    tool.disabled = true; tool.textContent = 'applying…';
+    const r = await fetch('/api/tooling', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project, apply: true }) });
+    const out = await r.json();
+    const row = (out.results || []).find((x) => x.project === project);
+    if (!out.ok || !row || !row.ok) toast((row && row.error) || out.error || 'tooling failed');
+    else toast(project + ' tooling ready');
+    return load(true);
+  }
   const pick = e.target.closest("[data-pick]");
   if (pick) return openPicker(pick.dataset.pick);
   if (e.target.closest("[data-close]")) return closePicker();

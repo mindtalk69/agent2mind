@@ -8,6 +8,7 @@ import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './he
 import * as S from './strategy.mjs';
 import * as OR from './openrouter.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
+import { inspectTooling, toolingApply } from './tooling.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -50,6 +51,9 @@ function allRows(scan) {
 function state({ refresh = false, updateClaudeMd = false } = {}) {
   if (!refresh && !updateClaudeMd && cache.value && Date.now() - cache.at < 15000) return cache.value;
   const scan = scanAll();
+  for (const p of scan.projects) {
+    try { p.tooling = inspectTooling(p.dir); } catch { p.tooling = null; }
+  }
   const rows = allRows(scan);
   const health = fleetHealth(rows);
   const strategy = S.loadStrategy(scan);
@@ -119,6 +123,28 @@ const server = http.createServer(async (req, res) => {
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
       return json(res, 200, { ...result, plan: S.redactPlan(plan), privileged: plan.privileged });
+    }
+    if (url.pathname === '/api/tooling' && req.method === 'POST') {
+      const b = await body(req);
+      const scan = scanAll();
+      const wanted = b.project === 'all' ? scan.projects.map((p) => p.name) : [String(b.project || '')];
+      const targets = scan.projects.filter((p) => wanted.includes(p.name));
+      if (!targets.length) return json(res, 400, { error: 'unknown project' });
+      const results = [];
+      for (const p of targets) {
+        try {
+          const r = toolingApply({ dir: p.dir, apply: b.apply === true });
+          results.push({
+            project: p.name, ok: true, applied: r.applied, status: r.status,
+            trimmed: !!r.trimmed, backups: r.backups,
+            commands: r.results.map((x) => ({ cmd: x.cmd, exit: x.status, error: x.status ? x.stderr.slice(-300) : '' }))
+          });
+        } catch (e) {
+          results.push({ project: p.name, ok: false, error: String((e && e.message) || e) });
+        }
+      }
+      cache = { at: 0, value: null };
+      return json(res, 200, { ok: results.every((x) => x.ok), results });
     }
     if (url.pathname === '/api/scaffold' && req.method === 'POST') {
       const b = await body(req);
