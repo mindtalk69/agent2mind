@@ -1,7 +1,7 @@
 import { scanAll } from './scan.mjs';
 import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
-import { scaffold, scaffoldStacks } from './scaffold.mjs';
+import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
 import * as OR from './openrouter.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,6 +62,19 @@ if (cmd === 'key') {
     } catch (e) { console.error(String((e && e.message) || e)); process.exit(1); }
   }
   if (sub === 'rm') { console.log(OR.removeKey() ? 'key file removed (pi/opencode auth untouched)' : 'no key file to remove'); process.exit(0); }
+}
+if (cmd === 'bootstrap') {
+  const project = process.argv[3];
+  const yes = process.argv.includes('--yes');
+  try {
+    const plan = bootstrapPlan({ project, strategy, scan });
+    console.log(project + '  (' + plan.stack + ')  ' + plan.dir);
+    for (const e of plan.entries) console.log('  ' + e.action.padEnd(7) + e.file.padEnd(24) + e.note);
+    if (!yes) { console.log('\ndry run — nothing written. add --yes to apply.'); process.exit(0); }
+    const out = bootstrapApply(plan);
+    console.log('\nwritten: ' + out.written.join(', '));
+    process.exit(0);
+  } catch (e) { console.error(String(e.message || e)); process.exit(1); }
 }
 if (cmd === 'new') {
   const name = process.argv[3];

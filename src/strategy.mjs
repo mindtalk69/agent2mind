@@ -122,8 +122,9 @@ function mergeFleet(existingRaw, generated) {
   return { ...old, ...generated, lanes };
 }
 
-export function laneBlock(s) {
-  const rows = s.agents.filter((a) => a.enabled).map((a) => {
+export function laneBlock(s, ids) {
+  const keep = ids && ids.length ? new Set(ids) : null;
+  const rows = s.agents.filter((a) => a.enabled && (!keep || keep.has(a.id))).map((a) => {
     const d = AGENTS.find((x) => x.id === a.id) || {};
     return `| \`${a.id}\` | ${a.model || '—'} | ${a.lane} | \`${compose(a) || '—'}\` |`;
   });
