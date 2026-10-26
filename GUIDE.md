@@ -1,0 +1,236 @@
+# agent2mind — user guide
+
+> **If you remember only one thing**
+> ```bash
+> cd ~/projects/agent2mind && ./bin/serve.sh
+> ```
+> then open <http://127.0.0.1:7317> (or the tailnet URL in §7). Change a model → **Preview plan** →
+> **Apply**. That is the whole product.
+
+---
+
+## 1. What it is, in 30 seconds
+
+A local dashboard that owns one question: *which model and flags does each coding agent run, and is
+that choice still working?* It reads the machine (installed agents, their configs, every
+`tasks/ROUTING-LOG.md`, token usage, the branch gate), shows you the evidence, and writes the
+configuration back to the files the dispatcher actually reads.
+
+It does **not** dispatch work. `agent-dispatch` still does that; Claude still coordinates. agent2mind
+is the control panel and the memory.
+
+## 2. Prerequisites (all already true on mlk-server)
+
+| need | check |
+|---|---|
+| Node ≥ 20 | `node --version` → v22.x |
+| agents installed | `node src/cli.mjs scan` — the ON/off column is the truth |
+| the repo | `~/projects/agent2mind` |
+| for pushes | `gh auth status` → mindtalk69 |
+
+The server **must run as `orca`** (`bin/serve.sh` handles it). The agent configs live in orca's home;
+as `mlk` the dashboard still renders, but every agent reads "not on PATH".
+
+## 3. Start, stop, restart
+
+```bash
+cd ~/projects/agent2mind
+./bin/serve.sh                     # foreground; Ctrl-C to stop
+PORT=8080 ./bin/serve.sh           # different port
+```
+
+`bin/serve.sh` runs `sudo -u orca node src/server.mjs`, so it asks for your sudo password each time it starts.
+To keep it running after logout → §7.4 (systemd).
+
+Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
+
+## 4. The five things you will actually do
+
+### 4.1 Change a model for an agent
+
+1. **Fleet** → find the agent card → **model** dropdown (type to search; options show price and context).
+2. Press **Preview plan**. Every file change is listed with old → new line counts.
+3. Press **Apply**. Files are written with a backup next to each.
+4. Restart nothing: `agent-dispatch` reads `~/.config/agent2mind/env.sh` on the next dispatch.
+
+If the card says **model drift**, your chosen model differs from what the machine currently reports.
+If it says **flag unverified**, the agent's `--help` never advertised a model flag — probe it first (§4.3).
+
+### 4.2 Apply the strategy to more projects
+
+**Projects** → tick the projects. Each ticked project gets `docs/agents/fleet.json` merged (your
+hand-written caveats survive). Untick to stop writing to it.
+
+### 4.3 Add or remove an agent
+
+- **Add**: Fleet → the form above the cards → `id`, `bin`, `lane`, model flag, OpenRouter capability.
+  Press **Probe bin** first: it runs `<bin> --help` and `--version` and fills the flag for you.
+- **Remove**: `×` on the card. History stays in the routing logs; only the roster entry goes away.
+
+An agent whose binary isn't on PATH is registered but shown **not ready** — honest, not broken.
+
+### 4.4 Create a new project
+
+Projects → **New project**: name, stack (node/python/flutter/go/other), git checkbox. It creates a
+repo that is fleet-ready: `tasks/TEMPLATE.md` (with the `Files:` contract the gate enforces),
+`tasks/ROUTING-LOG.md`, `docs/agents/fleet.json`, `.agent-setup.sh` for the stack, `AGENTS.md` +
+`CLAUDE.md` with the lane table, then optionally `git init` + first commit.
+
+### 4.5 Export the strategy
+
+Header → **Export strategy** → `STRATEGY.md`. That is the artifact to hand a human (or paste into a
+repo) when they ask "how do we run agents here?".
+
+## 5. Reading the dashboard
+
+| panel | what it means | act when |
+|---|---|---|
+| **agents ready** | resolvable on PATH (incl. nvm bins) | < total → install or fix PATH |
+| **fleet health** | weighted score of the last 20 dispatches per agent | < 70 on a lane you depend on |
+| **dispatches logged** | lines in every `ROUTING-LOG.md` | a lane with 0 is a hypothesis, not a lane |
+| **gate accept** | share of branch-gate runs that passed | falling + `scope`/`tests` rising → briefs got vague |
+| **tokens observed** | real usage from pi/grok/codex/opencode session logs | crosses your monthly comfort |
+| **Why it breaks** | 8 classes over all history | `billing`/`auth`/`model` = fix config; `repair`/`scope` = fix the brief |
+| **Spend observed** | tokens + OpenRouter credits + $ estimate | credits below your next wave |
+
+The failure classes, and what each one is *telling you*:
+
+| class | means | fix |
+|---|---|---|
+| `billing` | 402 / out of credits / can't afford requested max_tokens | top up, lower max_tokens, or pick a cheaper model |
+| `auth` | 401, expired login, missing credential | re-login that CLI, re-run one tiny task |
+| `model` | model removed, capacity, renamed | pick another id — this is the most common silent break |
+| `timeout` | hit the 30/45/60 min wall | split the task, or raise `--timeout` |
+| `process` | exited non-zero, state failed | read the worker log before resending |
+| `scope` | touched files the brief didn't name | tighten `Files:` and acceptance criteria |
+| `repair` | you fixed it by hand afterwards | the brief was underspecified — this is the real cost |
+| `slow` | finished but took 30+ min | budget it, or move it to a faster lane |
+
+## 6. OpenRouter
+
+| agent | can use OpenRouter? |
+|---|---|
+| `pi` | **yes, native** — its model *is* an OpenRouter slug; key already in `~/.pi/agent/auth.json` |
+| `opencode` | **yes** — `-m openrouter/<slug>`, needs `OPENROUTER_API_KEY` in the environment |
+| `codex` | needs a `model_providers` block (not offered) |
+| `agy`, `grok`, `muse`, `dsh` | no — vendor auth only |
+
+The dashboard reads the key from where it already lives (never copies it), shows live credits from
+`/api/v1/key`, and caches the ~467-model catalog with real prices for 6 h. **Refresh catalog + credits**
+re-fetches both.
+
+**The 402 trap:** OpenRouter requires your key to afford the *requested `max_tokens`*, so a 230k-token
+request fails even with credit left. Fix = lower max_tokens or a cheaper model, not a new key.
+
+## 7. Reaching it from your desktop
+
+### 7.1 Tailscale Serve (best: HTTPS, still loopback-only)
+```bash
+cd ~/projects/agent2mind && ./bin/serve.sh &
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:7317
+# open https://mlk-server.tailabef2d.ts.net:8444/
+sudo tailscale serve reset          # undo
+```
+
+### 7.2 SSH tunnel (nothing listens at all)
+```bash
+./bin/serve.sh                                   # server
+ssh -N -L 7317:127.0.0.1:7317 mlk@mlk-server     # desktop
+# open http://localhost:7317
+```
+`./bin/tunnel.sh` prints this with your tailnet name.
+
+### 7.3 Direct tailnet bind + token
+```bash
+A2M_TOKEN=$(openssl rand -hex 24) HOST=100.91.241.104 ./bin/serve.sh
+# open http://100.91.241.104:7317/?token=<it>
+```
+Any non-loopback bind **without** `A2M_TOKEN` refuses to start (exit 2). This dashboard rewrites agent
+configs, so it fails closed.
+
+### 7.4 As a service
+```bash
+sudo install -m 644 deploy/agent2mind.service /etc/systemd/system/agent2mind.service
+sudo sh -c 'umask 077; printf "A2M_TOKEN=%s\n" "$(openssl rand -hex 24)" > /etc/agent2mind.env'
+sudo systemctl daemon-reload && sudo systemctl enable --now agent2mind
+sudo journalctl -u agent2mind -f
+```
+Full detail: `docs/REMOTE.md`.
+
+## 8. CLI (no browser needed)
+
+```bash
+node src/cli.mjs scan                  # one line per agent: ready, model, health, dispatches
+node src/cli.mjs plan                  # what Apply would change
+node src/cli.mjs apply --yes           # write it (backups first)
+node src/cli.mjs apply --yes --claude-md   # also update the lane table in ~/.claude/CLAUDE.md
+node src/cli.mjs export > docs/STRATEGY.md
+node src/cli.mjs new my-app --stack=python --lanes=codex,pi
+node src/cli.mjs stacks                # available stacks
+```
+
+Environment overrides: `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
+`AGENT2MIND_STATE`, `AGENT2MIND_PROJECT_ROOTS`, `AGENT2MIND_DISPATCH`, `JEV_LOG`.
+
+## 9. What it writes, and how to undo
+
+| file | content | backup |
+|---|---|---|
+| `~/.config/agent2mind/env.sh` | `export <AGENT>_FLAGS="…"` — the dispatcher reads this | n/a (regenerated) |
+| `~/.pi/agent/settings.json` | `defaultModel` (+ `defaultProvider` when OpenRouter) | `.agent2mind.bak.<ts>` |
+| `~/.profile`, `~/.bashrc` | muse's `export MUSE_FLAGS=…` line, replaced in place | `.agent2mind.bak.<ts>` |
+| `<project>/docs/agents/fleet.json` | lane map, merged into existing | `.agent2mind.bak.<ts>` |
+| `~/.claude/CLAUDE.md` | lane table between `agent2mind:lanes` markers (opt-in) | `.agent2mind.bak.<ts>` |
+| `data/agents.json`, `data/strategy.json` | the roster and the strategy (versioned) | git |
+
+**Undo one file:** `cp <file>.agent2mind.bak.<ts> <file>`.
+**Undo everything:** `git revert` the strategy change, then `node src/cli.mjs apply --yes`. Or delete
+`~/.config/agent2mind/env.sh` — the dispatcher falls back to its own defaults.
+**Nothing is written** until you press Apply; Preview is a pure read.
+
+## 10. Troubleshooting
+
+| symptom | cause | fix |
+|---|---|---|
+| `refusing to bind 0.0.0.0 without A2M_TOKEN` | safety, by design | set `A2M_TOKEN`, or keep loopback |
+| every agent says "not on PATH" | running as `mlk` | run as orca: `./bin/serve.sh` |
+| `EADDRINUSE :7317` | an older instance | `ss -lptn 'sport = :7317'` then `kill <pid>` |
+| dashboard loads, Apply fails | server can't write orca's files | run as orca; check `~/.config` ownership |
+| model changed but dispatches unchanged | env not sourced by the coordinator | start the coordinator from a shell that sources `~/.config/agent2mind/env.sh` |
+| `opencode` dies: "Go requires a credential" | default provider, no flags | pick an `openrouter/...` model in the card, or pin the default (`sim-koreksi/docs/agents/agent-dispatch.patch`) |
+| `pi` 402 with credit left | requested max_tokens > balance | lower max_tokens / cheaper model |
+| gate escalates on a docs-only diff | old gate asked `access` of every diff | install the patched gate (`docs/agents/gate-push`) |
+| card shows **catalog 30d old** | model list is stale | *Refresh catalog + credits* |
+| `chmod: Operation not permitted` on repo files | repo is owned by `mlk`, you're `orca` | expected; run chmod as mlk |
+
+## 11. File map
+
+```
+agent2mind/
+  bin/serve.sh          run the server as orca
+  bin/tunnel.sh         print the ssh tunnel line
+  deploy/agent2mind.service
+  src/server.mjs        HTTP + auth + routes
+  src/agents.mjs        roster (reads data/agents.json)
+  src/scan.mjs          machine + projects + probe
+  src/health.mjs        routing-log parsing, failure taxonomy, spend, gate stats
+  src/strategy.mjs      strategy, plan, apply, export
+  src/scaffold.mjs      new-project bootstrapper
+  src/openrouter.mjs    catalog + credits + prices
+  src/cli.mjs           headless commands
+  public/               dashboard (GSAP + Anime.js, CDN, CSS fallback)
+  data/agents.json      roster  (versioned)
+  data/strategy.json    strategy (versioned)
+  data/openrouter-*.json  caches (gitignored)
+  docs/STRATEGY.md      generated strategy
+  docs/REMOTE.md        remote access detail
+```
+
+## 12. Limits (on purpose)
+
+- **Money is never invented.** Tokens are real; dollars only appear when a selected model has a listed price.
+- **`claude` is excluded** from model management by policy, though it stays the only dispatcher.
+- **It does not dispatch.** No queue, no retries — that is `agent-dispatch` + the coordinator.
+- **Health is retrospective.** A lane with no history shows no score, and that is correct.
+- **`/usr/local/bin/agent-dispatch` is not writable** by this account: its defaults are proposed as
+  sudo commands, never written. `env.sh` overrides them at runtime anyway.

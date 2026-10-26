@@ -8,6 +8,8 @@ Built after the sim-koreksi fleet review (`sim-koreksi/docs/agents/REVIEW.md`), 
 fleet's problem was never a missing model — it was that the decision lived in a PNG, a bash script and
 one person's memory.
 
+> New here, or forgot how it works? Read **[GUIDE.md](GUIDE.md)** — one page, copy-paste.
+
 ## Run
 
 ```bash
