@@ -193,8 +193,19 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .a-dot.t-jev{fill:#2DD4BF}
 .a-dot.t-hermes{fill:#60A5FA}
 .a-dot.t-claude{fill:#F59E0B}
-.a-logo{fill:#e8eef7;opacity:.92}
-.a-logo text{fill:#e8eef7;font:700 18px ui-monospace,Menlo,monospace;text-anchor:middle}
+.a-logo{fill:currentColor;color:#e8eef7;opacity:.95}
+.a-logo text{fill:currentColor;font:700 18px ui-monospace,Menlo,monospace;text-anchor:middle}
+.a-logo.t-openai{color:#ffffff}
+.a-logo.t-gemini{color:#8ab4f8}
+.a-logo.t-deepseek{color:#4d6bfe}
+.a-logo.t-openrouter{color:#e8eef7}
+.a-logo.t-x{color:#ffffff}
+.a-logo.t-meta{color:#0866ff}
+.a-logo.t-anthropic{color:#d4a27f}
+.a-logo.t-qwen{color:#a78bfa}
+.a-logo.t-minimax{color:#ff6b6b}
+.a-logo.t-jev{color:#2dd4bf}
+.a-logo.t-hermes{color:#60a5fa}
 .a-edge{fill:#b6c6da;font:9.5px ui-monospace,Menlo,monospace}
 .a-node{opacity:0;animation:a-in .55s ease forwards;animation-delay:var(--d,0s)}
 @keyframes a-dash{to{stroke-dashoffset:-24}}

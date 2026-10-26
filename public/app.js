@@ -311,7 +311,7 @@ function archNode(x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') {
   const glyph = logo
     ? (LOGOS[logo] || `<text x="12" y="18" font-size="18" text-anchor="middle">${esc(String(logo).slice(0, 1).toUpperCase())}</text>`)
     : '';
-  const mark = glyph ? `<g class="a-logo" transform="translate(${x + w - 24} ${y + 6}) scale(0.6667)">${glyph}</g>` : '';
+  const mark = glyph ? `<g class="a-logo t-${logo}" transform="translate(${x + w - 28} ${y + 5}) scale(0.8333)">${glyph}</g>` : '';
   return `<g class="a-node t-${tone}" style="--d:${d}s"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>${mark}<text x="${x + 13}" y="${y + 22}" class="a-t">${esc(title)}</text><text x="${x + 13}" y="${y + 40}" class="a-s">${esc(short(sub))}</text></g>`;
 }
 function archFlow(d, tone = 'execute', prefix = 'arr') {

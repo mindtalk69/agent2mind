@@ -194,7 +194,7 @@ dashed connectors with matching arrowheads, SVG packet dots moving along every p
 reveals. The Decide column also names the coordinators: **Jev** (teal, triage/classify), **Hermes**
 (blue, book mark, context/recall/spec lint) and **Claude** (gold, lead/plan/review). Jev carries a
 teal funnel mark. Every node’s mark sits in the top-right corner. Agent/model nodes carry
-**16×16 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic, Qwen, MiniMax)
+**20×20 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic, Qwen, MiniMax), painted in their brand colors
 from `public/logos.js`. **qwen** and **minimax** are drawn as dashed, muted “installed · inactive”
 nodes until they join the roster. It is built from local scan/gate/strategy counts only (no model
 calls, no Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches
@@ -357,7 +357,7 @@ When a new CLI is installed but not yet enabled, keep the diagram honest:
    should join the roster; until then list it in `INACTIVE_AGENTS` in `public/app.js` so it appears as
    a dashed inactive node.
 2. Add its provider id to `AGENT_LOGO` in `public/app.js` and its path to `public/logos.js`. Unknown
-   ids already fall back to a 16 px initial badge, so the diagram does not break.
+   ids already fall back to a 20 px initial badge, so the diagram does not break.
 3. Add a model source in `src/providers.mjs` if the vendor exposes a catalog; otherwise keep the
    strategy model empty and show the active default when discovery is available.
 4. Re-run `test/readable.test.mjs` (the service runs as orca and cannot read 600 files).
