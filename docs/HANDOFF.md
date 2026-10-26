@@ -62,6 +62,14 @@ generated `agent2mind:lanes` block remains._
 `npm test` runs the seven-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, and strategy validation. Zero dependencies, same as the app.
 
+### Flutter hooks
+
+2026-10-26: `bedool` and `bestindo_app` bootstrapped. `.agent-setup.sh` is `100755` with
+`flutter pub get`, committed as `09d5662` and `4854530`; Flutter resolves at
+`/home/orca/flutter/bin/flutter`. The other generated files (`tasks/`, `docs/agents/fleet.json`,
+`AGENTS.md`, `CLAUDE.md`) were left uncommitted — review and commit them if the worker should see the
+lane table.
+
 ### Smoke test — opencode
 
 2026-10-26 17:10, disposable repo, after `source ~/.config/agent2mind/env.sh`:
@@ -193,17 +201,12 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
    (`git ls-files -s .agent-setup.sh` → `100755`) and the lane table is present; if not, run
    `node src/cli.mjs bootstrap smartlib-basic --yes` and commit the hook. Its 24 dispatches ran with
    *no* Python deps installed.
-4. **Flutter repos** (`bedool`, `bestindo_app`) — dry-run then apply:
-   `sudo -H -u orca node src/cli.mjs bootstrap bedool` (same for `bestindo_app`), inspect the
-   `(flutter)` line, then `--yes`. The hook is `flutter pub get`; then **commit** `.agent-setup.sh`
-   in each repo — bootstrap never commits, and worktrees only see committed files. Verify
-   `git ls-files -s .agent-setup.sh` shows `100755` and `command -v flutter` works as orca.
-5. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
+4. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
    `origin/main` (`22ae551`): four docs, no agent commits, mergeable. Review/merge when ready. The 22
    local agent commits stay local, or go to a private `wip/` branch after a secret scan — never straight
    to `main`. The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current
    OpenRouter model and should be updated before applying.
-6. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
+5. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
    <https://openrouter.ai/docs/cookbook/coding-agents/codex-cli>): `model_provider = "openrouter"`,
    `model = "openai/gpt-6.1-sol"`, and a `[model_providers.openrouter]` block with
    `base_url = "https://openrouter.ai/api/v1"` plus command-based auth reading
