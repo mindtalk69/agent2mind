@@ -55,6 +55,10 @@ _Applied 2026-10-26 16:48: `env.sh`, `.profile`, `.bashrc`, sim-koreksi's `fleet
 report **0 files** (the 16:16 run was 0 before the id change; the one "privileged item" is the
 dispatcher-hardening proposal, not a pending strategy change)._
 
+_Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.claude/CLAUDE.md` by
+`tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
+generated `agent2mind:lanes` block remains._
+
 `npm test` runs the seven-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, and strategy validation. Zero dependencies, same as the app.
 
@@ -161,20 +165,17 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 ## Open items
 
 1. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
-2. Run `sudo -H -u orca sh tools/prune-claude-lanes.sh`. It removes the stale hand-written Lanes table
-   (`muse wonder`, `grok 4.7`, `wt/*` worktrees) and leaves a pointer to the generated block; writes a
-   600 backup, preserves the file mode, and is idempotent. Tested on a fixture; the real run needs orca.
-3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
+2. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), so this may already be done; verify `.agent-setup.sh` and the lane table, then close.
    If not, apply with `node src/cli.mjs bootstrap smartlib-basic --yes`; its 24 dispatches ran with
    *no* Python deps installed.
-4. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
-5. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
+3. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
+4. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
    live only in `/home/orca/projects/sim-koreksi`. Pushing that repo also publishes its 22 unpushed
    agent commits — needs an explicit decision.
-6. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
+5. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
    real dispatch before trusting it.
-7. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
+6. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
 
 ## Next session, first three commands
 
