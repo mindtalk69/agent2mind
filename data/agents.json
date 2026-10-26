@@ -20,8 +20,8 @@
       "lane": "UI & frontend",
       "catalog": "antigravity",
       "flag": "--model",
-      "flagVerified": false,
-      "flagNote": "binary is antigravity 1.4.7; --model not probed",
+      "flagVerified": true,
+      "flagNote": "agy --help: --model; agy models lists account models",
       "openrouter": "vendor",
       "orNote": "antigravity — Google auth only"
     },

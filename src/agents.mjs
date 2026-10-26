@@ -8,7 +8,7 @@ const REG = path.join(P.ROOT, 'data', 'agents.json');
 
 export const DEFAULT_AGENTS = [
   { id: 'codex',    bin: 'codex',    lane: 'core implementation', catalog: 'codex',       flag: '--model', flagVerified: true,  flagNote: 'codex --help', openrouter: 'proxy',     orPrefix: '',          orNote: 'OpenAI-native: needs a model_providers block + base_url, not just --model' },
-  { id: 'agy',      bin: 'agy',      lane: 'UI & frontend',       catalog: 'antigravity', flag: '--model', flagVerified: false, flagNote: 'binary is antigravity 1.4.7; --model not probed', openrouter: 'vendor', orNote: 'antigravity — Google auth only' },
+  { id: 'agy',      bin: 'agy',      lane: 'UI & frontend',       catalog: 'antigravity', flag: '--model', flagVerified: true,  flagNote: 'agy --help: --model; agy models lists account models', openrouter: 'vendor', orNote: 'antigravity — Google auth only' },
   { id: 'dsh',      bin: 'dsh',      lane: 'long-tail fixes',     catalog: null,          flag: '--model', flagVerified: false, flagNote: 'dsh --help lists no model flag', openrouter: 'vendor', orNote: 'DeepSeek harness: own provider, unverified' },
   { id: 'pi',       bin: 'pi',       lane: 'tests & CI',          catalog: 'pi',          flag: '--model', flagVerified: false, flagNote: 'pi keeps its model in ~/.pi/agent/settings.json', settings: '~/.pi/agent/settings.json', openrouter: 'native', orPrefix: '', orNote: 'already an OpenRouter key holder' },
   { id: 'grok',     bin: 'grok',     lane: 'perf & refactor',     catalog: 'grok',        flag: '--model', flagVerified: true,  flagNote: 'grok --help', effort: '--effort', openrouter: 'vendor', orNote: 'xAI auth only' },

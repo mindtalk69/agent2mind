@@ -1,0 +1,46 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as P from './paths.mjs';
+import { discoverAgyModels } from './agy.mjs';
+
+const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
+const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+
+export function parseCodexModels(j) {
+  const rows = Array.isArray(j?.models) ? j.models : [];
+  const ids = rows.filter((m) => m && m.visibility !== 'hide' && m.slug).map((m) => m.slug);
+  return uniq(ids.length ? ids : ['gpt-6.1-sol']);
+}
+
+export function parseGrokModels(j) {
+  const rows = j?.models && typeof j.models === 'object' ? Object.entries(j.models) : [];
+  const ids = rows.filter(([, v]) => v && v.info && v.info.hidden !== true && v.info.supported_in_api !== false).map(([id]) => id);
+  return uniq(ids.length ? ids : ['grok-4.6', 'grok-4.5']);
+}
+
+export function codexModels() {
+  return parseCodexModels(readJson(path.join(P.HOME, '.codex', 'models_cache.json')));
+}
+
+export function grokModels() {
+  return parseGrokModels(readJson(path.join(P.HOME, '.grok', 'models_cache.json')));
+}
+
+export function agyModels() {
+  return discoverAgyModels().models;
+}
+
+// Muse has no model-list subcommand; these are the catalog ids used by the
+// installed plan/strategy. Keep the current strategy model first.
+export function museModels() {
+  return ['muse-wonder-1.0', 'muse-spark-1.3', 'muse-spark-1.2'];
+}
+
+// Models the CLI can actually switch to from the signed-in paid account.
+export function providerModels(id) {
+  if (id === 'codex') return codexModels();
+  if (id === 'agy') return agyModels();
+  if (id === 'grok') return grokModels();
+  if (id === 'muse') return museModels();
+  return [];
+}

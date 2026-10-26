@@ -45,6 +45,7 @@ export function loadStrategy(scan) {
     for (const a of s.agents) {
       const seen = scan.agents.find((x) => x.id === a.id);
       if (seen && !a.baseFlagsEdited) a.baseFlags = seen.baseFlags;
+      if (seen && !a.model && seen.model.value) a.model = seen.model.value;
     }
     for (const a of scan.agents) if (!s.agents.find((x) => x.id === a.id)) s.agents.push({ id: a.id, enabled: true, lane: a.lane, model: a.model.value || '', effort: '', modelFlag: a.flag, baseFlags: a.baseFlags || '', extraFlags: '', note: '' });
     s.projects = s.projects || {};

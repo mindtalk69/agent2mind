@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { AGENTS, byId } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
+import { providerModels } from './providers.mjs';
 
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const exists = (p) => { try { return fs.statSync(p); } catch { return null; } };
@@ -61,6 +62,11 @@ export function readDispatcherDefaults() {
   while ((m = re.exec(raw))) out[m[1]] = { var: m[2], base: m[3].trim(), known: true };
   const re2 = /^\s*([a-z][a-z0-9]*)\)\s*need\s+\w+;\s*\w+\s+\w*\s*\$\{([A-Z_]+):-\}/gm;
   while ((m = re2.exec(raw))) if (!out[m[1]]) out[m[1]] = { var: m[2], base: '', known: true };
+  // agy is wrapped in `script -qec`, so the generic regex above does not see its
+  // default. Keep --dangerously-skip-permissions when a model flag is applied,
+  // otherwise headless agy blocks on approval prompts.
+  const agy = raw.match(/agy\)[\s\S]*?\$\{AGY_FLAGS:-([^}]*)\}/);
+  if (agy) out.agy = { var: 'AGY_FLAGS', base: agy[1].trim(), known: true };
   return out;
 }
 
@@ -150,6 +156,7 @@ export function scanAgents() {
     const modelFromFlags = pickModel(observedFlags);
     const cat = (def.catalog && catalog[def.catalog]) || { models: [] };
     const catModels = cat.models || [];
+    const provider = providerModels(def.id);
     const catalogAgeDays = cat.at ? Math.floor((Date.now() - cat.at) / 86400000) : null;
     const model = def.id === 'pi' && pi?.model
       ? { value: pi.model, source: '~/.pi/agent/settings.json' }
@@ -157,8 +164,10 @@ export function scanAgents() {
         ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
         : catModels.length
           ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
-          : { value: null, source: 'unknown' };
-    let models = catModels.map((m) => m.id);
+          : provider.length
+            ? { value: provider[0], source: 'provider catalog' }
+            : { value: null, source: 'unknown' };
+    let models = [...new Set([...provider, ...catModels.map((m) => m.id)])];
     if (def.catalog === 'pi' && pi?.model && !models.includes(pi.model)) models.unshift(pi.model);
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     return {

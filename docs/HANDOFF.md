@@ -144,7 +144,9 @@ model and the OpenRouter key end to end.
 |---|---|
 | `src/server.mjs` | HTTP, token auth, routes, caches, static, plan redaction |
 | `src/agents.mjs` | roster; reads `data/agents.json` (data, not code) |
-| `src/scan.mjs` | machine state: PATH, catalog, flags, projects, `probeBin` |
+| `src/scan.mjs` | machine state: PATH, catalog, provider models, flags, projects, `probeBin` |
+| `src/providers.mjs` | paid-provider catalogs: codex/grok caches, agy, muse |
+| `src/agy.mjs` | live `agy models` discovery (account-aware) with fallback |
 | `src/health.mjs` | ROUTING-LOG parsing, 8-class failure taxonomy, spend, gate stats |
 | `src/strategy.mjs` | strategy, plan, apply, export, `laneBlock`, drift normalization, `redactPlan` |
 | `src/scaffold.mjs` | new-project scaffolder + existing-project bootstrap |
@@ -163,6 +165,25 @@ model and the OpenRouter key end to end.
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`,
 `/api/tooling`, `/api/projects/{name}/activity`.
+
+### Provider models (paid plans)
+
+`scanAgents` merges the signed-in provider catalog into each agent's model list, so the dashboard picker
+shows the plan's models rather than an empty list:
+
+- `codex`: visible slugs from `~/.codex/models_cache.json` (fallback `gpt-6.1-sol`).
+- `agy`: `agy models` run as the server user (orca), cached 10 min, with the static 1.1.18 list as
+  fallback; `--model` is verified. The agy base flags keep `--dangerously-skip-permissions` because the
+  dispatcher wraps agy in `script` and the generic default parser cannot see it.
+- `grok`: visible API models from `~/.grok/models_cache.json` (fallback `grok-4.6`, `grok-4.5`).
+- `muse`: known catalog ids (`muse-wonder-1.0`, `muse-spark-1.3`, `muse-spark-1.2`); no list subcommand.
+- `dsh`: no model flag; it boots the profile's `deepseek-official` provider, so there is no model list to
+  apply.
+- `pi` / `opencode`: unchanged; their free/OpenRouter routes are not the vendor plans.
+- An empty strategy model is filled from the scan's provider default on load. Claude is the coordinator,
+  not a dispatch lane, so it has no roster model entry.
+
+The provider discovery changes `scan.mjs`, so restart the service after deploying it.
 
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
 (`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab uses
@@ -203,6 +224,7 @@ to load the route.
 | sim-koreksi docs ship on their own branch | its 22 local agent commits are unreviewed and did not pass the gate; a docs-only PR publishes the review without putting that history on `main` |
 | money is never invented | tokens are parsed from real session logs; dollars appear only when a model has a listed price |
 | OpenRouter offered only where it can work | `pi` native, `opencode` supported; `codex` needs a provider block; `agy`/`grok`/`muse`/`dsh` are vendor-locked |
+| model lists/defaults come from paid vendor catalogs | codex/grok caches, live `agy models`, muse ids; `dsh` has no model flag; paid plan models are preferred over free OpenRouter ids |
 | the key is referenced, never copied | `env.sh` does `$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)`; DeepSeek now follows the same pattern |
 | bootstrap never runs `git init/add/push` | it lands in working trees with uncommitted work; it creates only what is missing and appends between markers |
 | gate questions routed by diff type | asking `access` of a docs diff produced 0.02 → escalate, which made escalate meaningless |
@@ -295,6 +317,9 @@ to load the route.
    already native and working on `gpt-6.1-sol`.
 7. **Live activity phase 1** — restart `agent2mind` to load `/api/projects/{name}/activity`; then open
    any **map**. Phase 2 (live worker/task state) is deferred until the user considers it.
+8. **Provider model discovery** — the same restart loads codex/grok caches and live `agy models`; hard
+   refresh and check the agy dropdown. `agy` now defaults to the first paid-plan model and keeps
+   `--dangerously-skip-permissions` when the model is applied.
 
 ## Next session, first three commands
 
