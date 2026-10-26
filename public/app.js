@@ -69,7 +69,7 @@ function renderFleet() {
       const price = m.free ? 'free' : fmt$(m.promptPerM) + '/' + fmt$(m.completionPerM) + ' per 1M';
       return `<option value="${esc(val)}">${esc(m.name)} · ${esc(price)}</option>`;
     }).join('');
-    const options = (orOpts ? `<optgroup label="native">${nativeOpts}</optgroup><optgroup label="openrouter">${orOpts}</optgroup>` : nativeOpts);
+    // options are built by the picker modal (openPicker), not by a datalist
     const chosen = orModel(s.model || a.model.value || '');
     const priceLine = chosen ? (chosen.free ? 'free tier' : fmt$(chosen.promptPerM) + ' in / ' + fmt$(chosen.completionPerM) + ' out per 1M') : '';
     return `<div class="card ${cls}" data-agent="${esc(a.id)}">
@@ -77,8 +77,9 @@ function renderFleet() {
         <button class="x" data-remove="${esc(a.id)}" title="remove from roster">×</button></div>
       <div>
         <div class="lbl"><span>model</span><span class="src">${esc(a.model.source || '')}</span></div>
-        <input list="dl-${esc(a.id)}" data-field="model" value="${esc(s.model || a.model.value || '')}" placeholder="pick or type a model id" />
-        <datalist id="dl-${esc(a.id)}">${options}</datalist>
+        <button type="button" class="pickerbtn" data-pick="${esc(a.id)}">
+          <span class="pv">${esc(s.model || a.model.value || 'choose a model')}</span><span class="caret">▾</span>
+        </button>
         <div class="src" style="margin-top:4px">${a.openrouter === 'vendor' ? '⛔ ' + esc(a.orNote) : a.openrouter === 'proxy' ? '⚠ ' + esc(a.orNote) + ' — not offered' : priceLine || (canOR ? 'openrouter models available' : esc(a.orNote || ''))}</div>
       </div>
       <div>
@@ -103,6 +104,79 @@ function renderFleet() {
   }).join('');
   $('#fleet-note').textContent = S.summary.drift.length ? 'drift: ' + S.summary.drift.join(', ') : 'in sync with observed config';
 }
+
+
+// ---------- model picker ----------
+let PK = { agent: null, search: "", freeOnly: false, provider: "", sort: "name" };
+
+function modelRows(a) {
+  const rows = [];
+  const canOR = a.openrouter === "native" || a.openrouter === "supported";
+  for (const m of a.models || []) if (!(S.openrouter?.models?.models || []).some((x) => x.id === ORID(m)))
+    rows.push({ value: m, label: m, provider: "native", price: "inherited", free: false, context: null });
+  if (canOR) for (const m of S.openrouter?.models?.models || []) rows.push({
+    value: (a.orPrefix || "") + m.id, label: m.name, provider: m.id.split("/")[0],
+    price: m.free ? "free" : fmt$(m.promptPerM) + " / " + fmt$(m.completionPerM),
+    free: m.free, context: m.context, sortPrice: m.promptPerM
+  });
+  return rows;
+}
+
+function openPicker(agentId) {
+  const a = S.scan.agents.find((x) => x.id === agentId);
+  if (!a) return;
+  PK = { agent: agentId, search: "", freeOnly: false, provider: "", sort: "name" };
+  const el = $("#picker");
+  el.hidden = false;
+  el.innerHTML = [
+    '<div class="modal-bg" data-close></div>',
+    '<div class="modal-panel" role="dialog" aria-modal="true">',
+    '  <div class="modal-head"><div><b>' + esc(a.id) + '</b> · ' + esc(a.lane) +
+    ' <span class="src">' + esc(a.openrouter === "vendor" ? "vendor-locked" : "native + openrouter") + '</span></div>',
+    '    <button class="x" data-close>×</button></div>',
+    '  <input id="pk-search" class="pk-search" placeholder="search 467 models — name, provider, id…" autocomplete="off" />',
+    '  <div class="pk-filters">',
+    '    <label class="chk"><input type="checkbox" id="pk-free" /> free only</label>',
+    '    <select id="pk-provider"><option value="">all providers</option></select>',
+    '    <select id="pk-sort"><option value="name">a → z</option><option value="price">cheapest first</option><option value="context">largest context</option></select>',
+    '    <span class="hint" id="pk-count"></span>',
+    '  </div>',
+    '  <div class="pk-list" id="pk-list"></div>',
+    '  <div class="pk-custom"><input id="pk-custom" placeholder="or paste a model id" /><button class="btn ghost" id="pk-custom-ok">use it</button></div>',
+    '</div>'
+  ].join("");
+  renderPicker();
+  const s = $("#pk-search"); if (s) s.focus();
+}
+
+function renderPicker() {
+  const a = S.scan.agents.find((x) => x.id === PK.agent);
+  if (!a) return;
+  const all = modelRows(a);
+  const provSel = $("#pk-provider");
+  if (provSel && provSel.options.length <= 1) {
+    const provs = [...new Set(all.map((r) => r.provider))].sort();
+    provSel.innerHTML = '<option value="">all providers</option>' + provs.map((p) => '<option value="' + esc(p) + '">' + esc(p) + '</option>').join("");
+    provSel.value = PK.provider;
+  }
+  const q = PK.search.toLowerCase();
+  let rows = all.filter((r) => (!PK.freeOnly || r.free) && (!PK.provider || r.provider === PK.provider) &&
+    (!q || r.value.toLowerCase().includes(q) || String(r.label).toLowerCase().includes(q)));
+  rows.sort((x, y) => PK.sort === "price" ? (x.sortPrice ?? 1e9) - (y.sortPrice ?? 1e9)
+    : PK.sort === "context" ? (y.context || 0) - (x.context || 0)
+    : x.value.localeCompare(y.value));
+  const current = (S.strategy.agents.find((x) => x.id === a.id) || {}).model || a.model.value;
+  const shown = rows.slice(0, 300);
+  $("#pk-list").innerHTML = shown.map((r) => {
+    const ctx = r.context ? (r.context >= 1000 ? Math.round(r.context / 1000) + "k ctx" : r.context + " ctx") : "";
+    return '<button class="pk-row' + (r.value === current ? " on" : "") + '" data-choose="' + esc(r.value) + '">' +
+      '<span class="pk-name">' + esc(r.label || r.value) + '<em>' + esc(r.value) + '</em></span>' +
+      '<span class="pk-meta">' + esc(r.price) + '<i>' + esc(ctx) + '</i></span></button>';
+  }).join("") || '<div class="src" style="padding:14px">nothing matches</div>';
+  $("#pk-count").textContent = rows.length + " of " + all.length + (rows.length > 300 ? " · showing 300" : "");
+}
+
+function closePicker() { const el = $("#picker"); if (el) { el.hidden = true; el.innerHTML = ""; } }
 
 function preview(s, a) {
   const parts = [];
@@ -243,7 +317,14 @@ function toast(msg) {
   clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200);
 }
 
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
+  if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePicker(); });
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'pk-search') { PK.search = e.target.value; return renderPicker(); }
+  if (e.target.id === 'pk-free') { PK.freeOnly = e.target.checked; return renderPicker(); }
   const card = e.target.closest('.card');
   if (card) {
     const a = S.strategy.agents.find((x) => x.id === card.dataset.agent);
@@ -286,6 +367,24 @@ $('#addform').onsubmit = async (e) => {
 };
 $('#rescan').onclick = () => load(true);
 document.addEventListener('click', async (e) => {
+  const pick = e.target.closest("[data-pick]");
+  if (pick) return openPicker(pick.dataset.pick);
+  if (e.target.closest("[data-close]")) return closePicker();
+  const choose = e.target.closest("[data-choose]");
+  if (choose) {
+    const st = S.strategy.agents.find((x) => x.id === PK.agent);
+    if (st) { st.model = choose.dataset.choose; save(); }
+    const id = PK.agent; closePicker(); renderFleet();
+    toast(id + " → " + choose.dataset.choose);
+    return;
+  }
+  if (e.target.id === "pk-custom-ok") {
+    const v = ($("#pk-custom") || {}).value || "";
+    const st = S.strategy.agents.find((x) => x.id === PK.agent);
+    if (st && v.trim()) { st.model = v.trim(); save(); }
+    const id = PK.agent; closePicker(); renderFleet(); toast(id + " → " + v.trim());
+    return;
+  }
   const rm = e.target.closest('[data-remove]');
   if (rm) {
     const id = rm.dataset.remove;
