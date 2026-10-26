@@ -385,6 +385,118 @@ function startArchActivity() {
   ARCH_TIMER = setInterval(() => pollArchActivity(name), 5000);
 }
 
+function archHub(x, y, w, h) {
+  return `<g class="a-hub"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="18"/></g>`;
+}
+
+function layoutWide(n, g, agents, inactive) {
+  const nodes = [];
+  const flows = [];
+  const N = (...a) => nodes.push(archNode(...a));
+  const F = (d, tone = 'execute') => flows.push(archFlow(d, tone));
+  const obs = [70, 155, 240, 325];
+  nodes.push(archStage(30, 'OBSERVE', 'observe'));
+  N(30, obs[0], 190, 64, 'machine scan', `${n.ready}/${n.agents} agents ready`, 0, 'observe');
+  N(30, obs[1], 190, 64, 'session logs', `${n.dispatches} dispatches`, 0.05, 'observe');
+  N(30, obs[2], 190, 64, 'gate log', `${g.runs || 0} runs · ${g.accept || 0} accept`, 0.1, 'observe');
+  N(30, obs[3], 190, 64, 'projects', `${n.projects} repos`, 0.15, 'observe');
+
+  nodes.push(archStage(280, 'CONTROL', 'decide'));
+  nodes.push(archHub(265, 55, 430, 430));
+  N(285, 70, 390, 60, 'agent2mind', `${n.ready}/${n.agents} agents · ${n.projects} projects`, 0.05, 'decide');
+  N(410, 170, 140, 64, 'Claude', 'lead · plan · review', 0.1, 'claude', 'anthropic');
+  N(290, 320, 140, 60, 'Jev', 'triage · classify · route', 0.15, 'jev', 'jev');
+  N(540, 320, 140, 60, 'Hermes', 'context · recall', 0.2, 'hermes', 'hermes');
+  F('M480 130 V170', 'claude');
+  F('M480 234 C480 270 360 280 360 320', 'jev');
+  F('M480 234 C480 270 610 280 610 320', 'hermes');
+  [102, 187, 272, 357].forEach((y) => F(`M220 ${y} H265`, 'observe'));
+
+  nodes.push(archStage(730, 'APPLY', 'apply'));
+  const app = [70, 145, 220, 295, 370];
+  N(730, app[0], 200, 60, 'env.sh', 'flags the dispatcher reads', 0, 'apply');
+  N(730, app[1], 200, 60, '.profile / .bashrc', 'muse flags', 0.05, 'apply');
+  N(730, app[2], 200, 60, 'fleet.json', 'per-project lanes', 0.1, 'apply');
+  N(730, app[3], 200, 60, 'CLAUDE.md', 'lane table', 0.15, 'apply');
+  N(730, app[4], 200, 60, 'RTK + jCodeMunch', 'project defaults', 0.2, 'apply');
+  [100, 250, 400].forEach((y) => F(`M695 ${y} H730`, 'decide'));
+
+  nodes.push(archStage(970, 'EXECUTE', 'execute'));
+  const ex = 970;
+  const cx = ex + 140;
+  N(ex, 70, 280, 60, 'agent-dispatch', 'one worktree per task', 0, 'execute');
+  N(ex, 145, 280, 60, 'worktree', 'isolated branch', 0.05, 'execute');
+  agents.forEach((a, i) => N(ex + (i % 2) * 145, 230 + Math.floor(i / 2) * 68, 130, 54, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i, 'execute', agentLogo(a.id)));
+  const rows = Math.max(1, Math.ceil(agents.length / 2));
+  const inactiveTop = 230 + rows * 68 + 8;
+  inactive.forEach((a, i) => N(ex + (i % 2) * 145, inactiveTop + Math.floor(i / 2) * 58, 130, 48, a.id, 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id)));
+  const gateY = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 58 + 12 : 530;
+  const mergeY = gateY + 76;
+  const agentBottom = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 58 - 10 : 230 + rows * 68 - 14;
+  N(ex, gateY, 280, 58, 'gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`, 0.2, 'gate');
+  N(ex, mergeY, 280, 50, 'merge', 'review → rebase', 0.25, 'gate');
+  [100, 250, 400].forEach((y) => F(`M930 ${y} H${ex}`, 'apply'));
+  F(`M${cx} 130 V145`, 'execute');
+  F(`M${cx} 205 V230`, 'execute');
+  F(`M${cx} ${agentBottom} V${gateY}`, 'execute');
+  F(`M${cx} ${gateY + 58} V${mergeY}`, 'gate');
+  nodes.push(`<text class="a-edge" x="226" y="50">reads</text><text class="a-edge" x="531" y="50">writes</text><text class="a-edge" x="940" y="50">dispatch</text>`);
+  nodes.push(`<text class="a-edge" x="${ex + 300}" y="${gateY - 10}">gate</text><text class="a-edge" x="${ex + 300}" y="${mergeY - 6}">merge</text>`);
+  if (inactive.length) nodes.push(`<text class="a-edge" x="${ex}" y="${inactiveTop - 6}">installed · inactive</text>`);
+  return { VW: 1280, VH: mergeY + 60, nodes: nodes.join(''), flows: flows.join('') };
+}
+
+function layoutNarrow(n, g, agents, inactive) {
+  const nodes = [];
+  const flows = [];
+  const N = (...a) => nodes.push(archNode(...a));
+  const F = (d, tone = 'execute') => flows.push(archFlow(d, tone));
+  nodes.push(archStage(20, 'OBSERVE', 'observe'));
+  N(20, 50, 230, 58, 'machine scan', `${n.ready}/${n.agents} ready`, 0, 'observe');
+  N(270, 50, 230, 58, 'session logs', `${n.dispatches} dispatches`, 0.05, 'observe');
+  N(20, 118, 230, 58, 'gate log', `${g.runs || 0} runs`, 0.1, 'observe');
+  N(270, 118, 230, 58, 'projects', `${n.projects} repos`, 0.15, 'observe');
+
+  nodes.push(archStage(20, 'CONTROL', 'decide'));
+  nodes.push(archHub(20, 200, 480, 300));
+  N(35, 215, 450, 50, 'agent2mind', `${n.ready}/${n.agents} agents · ${n.projects} projects`, 0.05, 'decide');
+  N(190, 285, 140, 60, 'Claude', 'lead · plan · review', 0.1, 'claude', 'anthropic');
+  N(35, 385, 130, 56, 'Jev', 'triage · classify', 0.15, 'jev', 'jev');
+  N(355, 385, 130, 56, 'Hermes', 'context · recall', 0.2, 'hermes', 'hermes');
+  F('M260 265 V285', 'claude');
+  F('M260 345 C260 365 100 365 100 385', 'jev');
+  F('M260 345 C260 365 420 365 420 385', 'hermes');
+  F('M260 176 V200', 'observe');
+
+  nodes.push(archStage(20, 'APPLY', 'apply'));
+  N(20, 540, 230, 52, 'env.sh', 'dispatcher flags', 0, 'apply');
+  N(270, 540, 230, 52, '.profile / .bashrc', 'muse flags', 0.05, 'apply');
+  N(20, 604, 230, 52, 'fleet.json', 'per-project lanes', 0.1, 'apply');
+  N(270, 604, 230, 52, 'CLAUDE.md', 'lane table', 0.15, 'apply');
+  N(20, 668, 230, 52, 'RTK + jCodeMunch', 'project defaults', 0.2, 'apply');
+  F('M260 500 V540', 'decide');
+
+  nodes.push(archStage(20, 'EXECUTE', 'execute'));
+  N(20, 760, 480, 52, 'agent-dispatch', 'one worktree per task', 0, 'execute');
+  N(20, 822, 480, 52, 'worktree', 'isolated branch', 0.05, 'execute');
+  agents.forEach((a, i) => N(20 + (i % 2) * 250, 900 + Math.floor(i / 2) * 64, 230, 52, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i, 'execute', agentLogo(a.id)));
+  const rows = Math.max(1, Math.ceil(agents.length / 2));
+  const inactiveTop = 900 + rows * 64 + 8;
+  inactive.forEach((a, i) => N(20 + (i % 2) * 250, inactiveTop + Math.floor(i / 2) * 56, 230, 48, a.id, 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id)));
+  const gateY = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 56 + 14 : 900 + rows * 64;
+  const mergeY = gateY + 62;
+  const agentBottom = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 56 - 8 : 900 + rows * 64 - 12;
+  N(20, gateY, 480, 54, 'gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`, 0.2, 'gate');
+  N(20, mergeY, 480, 48, 'merge', 'review → rebase', 0.25, 'gate');
+  F('M260 720 V760', 'apply');
+  F('M260 812 V822', 'execute');
+  F('M260 874 V900', 'execute');
+  F(`M260 ${agentBottom} V${gateY}`, 'execute');
+  F(`M260 ${gateY + 54} V${mergeY}`, 'gate');
+  if (inactive.length) nodes.push(`<text class="a-edge" x="20" y="${inactiveTop - 6}">installed · inactive</text>`);
+  return { VW: 520, VH: mergeY + 60, nodes: nodes.join(''), flows: flows.join('') };
+}
+
 function renderArchitecture() {
   const el = $('#arch');
   if (!el || !S) return;
@@ -407,69 +519,9 @@ function renderArchitecture() {
   const agents = S.strategy.agents.filter((a) => a.enabled);
   const activeIds = new Set(agents.map((a) => a.id));
   const inactive = INACTIVE_AGENTS.filter((a) => !activeIds.has(a.id));
-  const agentRows = Math.max(1, Math.ceil(agents.length / 2));
-  const inactiveRows = Math.ceil(inactive.length / 2);
-  const inactiveTop = 230 + agentRows * 70;
-  const gateY = inactive.length ? inactiveTop + inactiveRows * 60 + 10 : 530;
-  const mergeY = gateY + 76;
-  const viewH = mergeY + 60;
-  const agentBottom = inactive.length
-    ? inactiveTop + (inactiveRows - 1) * 60 + 50
-    : 230 + (agentRows - 1) * 70 + 54;
-  const boxes = agents.map((a, i) => archNode(860 + (i % 2) * 150, 230 + Math.floor(i / 2) * 70, 135, 54, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i, 'execute', agentLogo(a.id))).join('');
-  const inactiveBoxes = inactive.map((a, i) => archNode(860 + (i % 2) * 150, inactiveTop + Math.floor(i / 2) * 60, 135, 50, a.id, 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id))).join('');
-  const flows = [
-    ...[56, 138, 220, 302].map((y) => archFlow(`M220 ${y + 29} H280`, 'observe')),
-    ...[56, 138, 220, 302, 384].map((y) => archFlow(`M520 ${y + 29} H570`, 'decide')),
-    archFlow('M770 85 H860', 'apply'),
-    archFlow('M770 167 H860', 'apply'),
-    archFlow('M770 413 C810 413 810 167 860 167', 'apply'),
-    archFlow('M400 386 V400', 'jev'),
-    archFlow('M400 450 V460', 'hermes'),
-    archFlow('M400 510 V520', 'claude'),
-    archFlow('M1000 114 V138', 'execute'),
-    archFlow('M1000 196 V230', 'execute'),
-    archFlow(`M1000 ${agentBottom} V${gateY}`, 'execute'),
-    archFlow(`M1000 ${gateY + 58} V${mergeY}`, 'gate')
-  ].join('');
-  el.innerHTML = `<svg class="arch-svg" viewBox="0 0 1180 ${viewH}" role="img" aria-label="agent2mind fleet architecture">
-    <defs>${archMarkers('arr')}</defs>
-    ${archStage(30, 'OBSERVE', 'observe')}${archStage(280, 'DECIDE', 'decide')}${archStage(570, 'APPLY', 'apply')}${archStage(860, 'EXECUTE', 'execute')}
-    ${archNode(30, 56, 190, 58, 'machine scan', `${n.ready}/${n.agents} agents ready`, 0, 'observe')}
-    ${archNode(30, 138, 190, 58, 'session logs', `${n.dispatches} dispatches`, 0.05, 'observe')}
-    ${archNode(30, 220, 190, 58, 'gate log', `${g.runs || 0} runs · ${g.accept || 0} accept`, 0.1, 'observe')}
-    ${archNode(30, 302, 190, 58, 'projects', `${n.projects} repos`, 0.15, 'observe')}
-    <g class="a-node t-decide" style="--d:.1s"><rect x="280" y="56" width="240" height="330" rx="12"/>
-      <text x="300" y="88" class="a-t">agent2mind</text>
-      <text x="300" y="116" class="a-s">scan · health · spend</text>
-      <text x="300" y="140" class="a-s">strategy · plan · apply</text>
-      <text x="300" y="164" class="a-s">dashboard · API</text>
-      <line x1="300" y1="184" x2="500" y2="184" stroke="#4a3a6a"/>
-      <text x="300" y="210" class="a-k">${n.ready}/${n.agents} agents</text>
-      <text x="300" y="234" class="a-k">${n.projects} projects</text>
-      <text x="300" y="258" class="a-k">${n.dispatches} dispatches</text>
-      <text x="300" y="282" class="a-k">${g.runs || 0} gate runs</text>
-      <text x="300" y="306" class="a-k">${n.applied} applied</text>
-      <text x="300" y="330" class="a-k">${(n.drift || []).length ? (n.drift || []).length + ' model drift' : 'no model drift'}</text>
-    </g>
-    ${archNode(280, 400, 240, 50, 'Jev', 'triage · classify · route', 0.2, 'jev', 'jev')}
-    ${archNode(280, 460, 240, 50, 'Hermes', 'context · recall · spec lint', 0.25, 'hermes', 'hermes')}
-    ${archNode(280, 520, 240, 50, 'Claude', 'lead · plan · review', 0.3, 'claude', 'anthropic')}
-    ${archNode(570, 56, 200, 58, 'env.sh', 'flags the dispatcher reads', 0, 'apply')}
-    ${archNode(570, 138, 200, 58, '.profile / .bashrc', 'muse flags', 0.05, 'apply')}
-    ${archNode(570, 220, 200, 58, 'fleet.json', 'per-project lanes', 0.1, 'apply')}
-    ${archNode(570, 302, 200, 58, 'CLAUDE.md', 'lane table', 0.15, 'apply')}
-    ${archNode(570, 384, 200, 58, 'RTK + jCodeMunch', 'project defaults', 0.2, 'apply')}
-    ${archNode(860, 56, 280, 58, 'agent-dispatch', 'one worktree per task', 0, 'execute')}
-    ${archNode(860, 138, 280, 58, 'worktree', 'isolated branch', 0.05, 'execute')}
-    ${boxes}${inactiveBoxes}
-    ${inactive.length ? `<text class="a-edge" x="860" y="${inactiveTop - 6}">installed · inactive</text>` : ''}
-    ${archNode(860, gateY, 280, 58, 'gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`, 0.2, 'gate')}
-    ${archNode(860, mergeY, 280, 50, 'merge', 'review → rebase', 0.25, 'gate')}
-    ${flows}
-    <text class="a-edge" x="226" y="50">reads</text><text class="a-edge" x="531" y="50">writes</text><text class="a-edge" x="790" y="50">dispatch</text>
-    <text class="a-edge" x="1006" y="${gateY - 10}">gate</text><text class="a-edge" x="1006" y="${mergeY - 6}">merge</text>
-  </svg>`;
+  const narrow = (typeof window !== 'undefined' ? window.innerWidth : 1280) < 1000;
+  const layout = narrow ? layoutNarrow(n, g, agents, inactive) : layoutWide(n, g, agents, inactive);
+  el.innerHTML = `<svg class="arch-svg${narrow ? ' narrow' : ''}" viewBox="0 0 ${layout.VW} ${layout.VH}" role="img" aria-label="agent2mind fleet architecture">${layout.nodes}${layout.flows}</svg>`;
 }
 
 function projectSvg(p) {
@@ -774,5 +826,11 @@ document.addEventListener('click', (e) => {
 });
 window.addEventListener('hashchange', () => showTab(location.hash.slice(1), false));
 showTab(location.hash.slice(1) || 'fleet', false);
+
+let ARCH_RESIZE = null;
+window.addEventListener('resize', () => {
+  clearTimeout(ARCH_RESIZE);
+  ARCH_RESIZE = setTimeout(() => { if (S && archVisible()) renderArchitecture(); }, 150);
+});
 
 load(false);
