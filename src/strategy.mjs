@@ -137,10 +137,40 @@ export function laneBlock(s, ids) {
   ].join('\n');
 }
 
+// A generated timestamp is not a change. Without this, every plan preview reports drift
+// (and every Apply rewrites env.sh / fleet.json) even when no setting moved.
+const withoutEnvStamp = (t) => (t || '').replace(/^# \d{4}-\d{2}-\d{2}T[^\n]*$/m, '# <generated>');
+const withoutFleetStamp = (t) => (t || '').replace(/("updated"\s*:\s*)"[^"]*"/, '$1"<generated>"');
+
+// Never echo a live secret through /api/state, /api/plan or /api/apply. The write path
+// uses the raw plan; only the copy sent to a browser passes through here.
+export function redactSecrets(text) {
+  if (typeof text !== 'string' || !text) return text;
+  return text
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,})/g, (m) => 'sk-…' + m.slice(-4))
+    .replace(/((?:[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*)\s*=\s*["']?)([^\s"']{12,})/g, (_, p, v) => p + '…' + v.slice(-4));
+}
+
+export function redactPlan(plan) {
+  if (!plan) return plan;
+  return {
+    ...plan,
+    changes: (plan.changes || []).map((c) => ({
+      ...c,
+      before: redactSecrets(c.before),
+      after: redactSecrets(c.after)
+    }))
+  };
+}
+
 export function buildPlan(s, scan, opts = {}) {
   const changes = [], privileged = [];
 
-  changes.push({ target: 'env', kind: 'env.sh', file: P.ENV_FILE, before: read(P.ENV_FILE) || '', after: envFileContent(s) });
+  const envBefore = read(P.ENV_FILE) || '';
+  const envAfter = envFileContent(s);
+  if (!envBefore || withoutEnvStamp(envBefore) !== withoutEnvStamp(envAfter)) {
+    changes.push({ target: 'env', kind: 'env.sh', file: P.ENV_FILE, before: envBefore, after: envAfter });
+  }
 
   for (const a of s.agents) {
     const def = byId(a.id);
@@ -174,7 +204,9 @@ export function buildPlan(s, scan, opts = {}) {
     const file = path.join(proj.dir, 'docs', 'agents', 'fleet.json');
     const before = read(file) || '';
     const after = JSON.stringify(mergeFleet(before, fleetJson(s, name, scan)), null, 2) + '\n';
-    if (before !== after) changes.push({ target: `project:${name}`, kind: 'fleet.json', file, before, after });
+    if (before !== after && (!before || withoutFleetStamp(before) !== withoutFleetStamp(after))) {
+      changes.push({ target: `project:${name}`, kind: 'fleet.json', file, before, after });
+    }
   }
 
   if (opts.updateClaudeMd) {

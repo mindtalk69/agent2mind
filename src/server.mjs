@@ -58,7 +58,7 @@ function state({ refresh = false, updateClaudeMd = false } = {}) {
   const plan = S.buildPlan(strategy, scan, { updateClaudeMd });
   const ks = OR.keySource();
   const value = {
-    scan, health, strategy, spend, gate, plan,
+    scan, health, strategy, spend, gate, plan: S.redactPlan(plan),
     openrouter: {
       key: OR.keyInfo(),
       models: OR.modelsCache(),
@@ -109,7 +109,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const s = b.strategy ? S.saveStrategy(b.strategy) : S.loadStrategy(scanAll());
       const scan = scanAll();
-      return json(res, 200, S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd }));
+      return json(res, 200, S.redactPlan(S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd })));
     }
     if (url.pathname === '/api/apply' && req.method === 'POST') {
       const b = await body(req);
@@ -118,7 +118,7 @@ const server = http.createServer(async (req, res) => {
       const plan = S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd });
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
-      return json(res, 200, { ...result, plan, privileged: plan.privileged });
+      return json(res, 200, { ...result, plan: S.redactPlan(plan), privileged: plan.privileged });
     }
     if (url.pathname === '/api/scaffold' && req.method === 'POST') {
       const b = await body(req);

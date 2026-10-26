@@ -20,6 +20,9 @@ ssh -N -L 7317:127.0.0.1:7317 mlk@mlk-server
 The app stays on `127.0.0.1`; Tailscale terminates TLS and only your tailnet can reach it.
 No token to carry around, no port exposed on the LAN.
 
+This shape needs a **loopback-bound instance** (`./bin/serve.sh`). The systemd unit in §4 binds the
+tailnet IP instead; its Serve target must be that same address, not `127.0.0.1`.
+
 ```bash
 cd ~/projects/agent2mind && ./bin/serve.sh &        # loopback, no token
 sudo tailscale serve --bg --https=8444 http://127.0.0.1:7317
@@ -48,7 +51,14 @@ sudo systemctl daemon-reload && sudo systemctl enable --now agent2mind
 sudo journalctl -u agent2mind -f
 ```
 
-Pair it with option 2 for HTTPS: unit binds loopback, `tailscale serve` fronts it.
+The unit binds `HOST=100.91.241.104` and requires the token, so front it with the same address:
+
+```bash
+sudo tailscale serve --bg --https=8444 http://100.91.241.104:7317
+```
+
+If you prefer Serve → `127.0.0.1`, change the unit to `HOST=127.0.0.1` and leave `A2M_TOKEN` set.
+A token-set server still requires the token from loopback, so the Serve URL is not open.
 The token lives in `/etc/agent2mind.env` (600, root + systemd only), never in shell history.
 
 ## Auth model
@@ -58,7 +68,7 @@ The token lives in `/etc/agent2mind.env` (600, root + systemd only), never in sh
 | `HOST=127.0.0.1`, no token | every request allowed (a tunnel or Serve is the boundary) |
 | `HOST` not loopback, no token | **refuses to start**, exit 2 |
 | token set, peer not loopback | needs `?token=`, `Authorization: Bearer`, or the `a2m` cookie — else 401 |
-| token set, peer loopback | allowed (Serve/tunnel already authenticated the user) |
+| token set, peer loopback | still needs the token — the token check runs before the peer check |
 
 Responses carry `cache-control: no-store`, `x-frame-options: DENY`, `referrer-policy: no-referrer`.
 

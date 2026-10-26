@@ -1,7 +1,7 @@
 # Handoff — state of agent2mind
 
-_Last updated 2026-10-26. Written so a fresh session (or a human in three months) can pick this up
-without re-deriving anything. Read this first, then `GUIDE.md`._
+_Last updated 2026-10-26 15:45. Written so a fresh session (or a human in three months) can pick this
+up without re-deriving anything. Read this first, then `GUIDE.md`._
 
 ## What this project is
 
@@ -17,29 +17,66 @@ CDN with a CSS fallback when offline.
 
 ```bash
 cd ~/projects/agent2mind
-./bin/serve.sh                 # runs `sudo -u orca node src/server.mjs`; http://127.0.0.1:7317
+./bin/serve.sh                 # loopback instance → http://127.0.0.1:7317 (no token)
+```
+
+The long-running instance is the systemd unit:
+
+```bash
+systemctl status agent2mind
+# User=orca · HOST=100.91.241.104 · PORT=7317 · A2M_TOKEN from /etc/agent2mind.env
 ```
 
 **It must run as `orca`** — every agent config (`~/.pi`, `~/.profile`, `~/.bashrc`, the installed CLIs)
 lives in orca's home, which is `750 orca:orca`. As `mlk` it renders but every agent reads "not on PATH".
 
-Remote access: `docs/REMOTE.md`. Best path is Tailscale Serve
-(`sudo tailscale serve --bg --https=8444 http://127.0.0.1:7317` → https://mlk-server.tailabef2d.ts.net:8444/)
-— **not yet enabled on the tailnet** as of this writing. Any non-loopback bind requires `A2M_TOKEN`;
-without it the server refuses to start.
+There are two valid network shapes. **Do not mix them** — that is what broke 8444 on 2026-10-26:
+
+| shape | process | Serve target | auth |
+|---|---|---|---|
+| loopback | `./bin/serve.sh` | `http://127.0.0.1:7317` | no token; the tunnel/Serve is the boundary |
+| tailnet (current unit) | `agent2mind.service` | `http://100.91.241.104:7317` | token required |
+
+The unit binds the tailnet IP but Tailscale Serve still proxies to `127.0.0.1:7317`, and the manually
+started loopback instance was killed during the 2026-10-26 restart. As of this writing **8444 returns
+502**; direct `http://100.91.241.104:7317/?token=…` still works. Fix:
+
+```bash
+sudo tailscale serve --bg --https=8444 http://100.91.241.104:7317
+sudo systemctl restart agent2mind        # also loads the pending code changes
+```
+
+`docs/REMOTE.md` has the full matrix. The auth code checks the token **before** the peer address, so a
+token-set server requires a token even from loopback.
+
+## Secrets
+
+- **DeepSeek** — migrated 2026-10-26 from plaintext in `~/.profile` to
+  `~/.config/agent2mind/deepseek.key` (mode 600). `.profile` now reads
+  `export DEEPSEEK_API_KEY="$(cat "$HOME/.config/agent2mind/deepseek.key" 2>/dev/null)"`.
+  Apply backups (`.profile.agent2mind.bak.*`) were sanitized. The migration is repeatable:
+  `tools/migrate-deepseek-key.sh` (run as orca; idempotent; never prints the key).
+- **Rotate the DeepSeek key.** It sat in plaintext and was echoed by plan diffs before the redaction
+  fix; moving it does not un-expose it.
+- **OpenRouter** — `~/.config/agent2mind/openrouter.key` (600), referenced from `env.sh` with a fallback
+  to pi's auth file. Never copied.
+- **API** — `redactPlan()` masks `sk-…` values and `*_KEY/TOKEN/SECRET/PASSWORD=` assignments before
+  `/api/state`, `/api/plan` and `/api/apply` return a plan. Apply writes the unredacted plan; only the
+  browser-facing copy is masked.
 
 ## Architecture
 
 | file | role |
 |---|---|
-| `src/server.mjs` | HTTP, token auth, routes, caches, static |
+| `src/server.mjs` | HTTP, token auth, routes, caches, static, plan redaction |
 | `src/agents.mjs` | roster; reads `data/agents.json` (data, not code) |
 | `src/scan.mjs` | machine state: PATH, catalog, flags, projects, `probeBin` |
 | `src/health.mjs` | ROUTING-LOG parsing, 8-class failure taxonomy, spend, gate stats |
-| `src/strategy.mjs` | strategy, plan, apply, export, `laneBlock` |
+| `src/strategy.mjs` | strategy, plan, apply, export, `laneBlock`, drift normalization, `redactPlan` |
 | `src/scaffold.mjs` | new-project scaffolder + existing-project bootstrap |
 | `src/openrouter.mjs` | catalog, credits, prices, key handling |
 | `src/cli.mjs` | `scan · plan · apply · export · new · bootstrap · key · stacks` |
+| `tools/migrate-deepseek-key.sh` | one-shot key migration; run as orca |
 | `public/` | dashboard (picker modal, GSAP animations) |
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
@@ -51,21 +88,30 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 |---|---|
 | `env.sh` is the apply target, not the dispatcher | `agent-dispatch` reads `${VAR:-default}`, so an exported var wins; the dispatcher is owned by another user and unwritable |
 | `baseFlags` is **derived** from the working flags minus the model token | dropping it once lost muse's `--disable-sandbox` and silently broke its shell |
+| a model name must be one token | `"Muse Wonder"` leaked "Wonder" into `baseFlags` and composed `--model Muse Wonder`; the real catalog id is `Muse` |
+| generated timestamps are ignored when diffing | `env.sh` and `fleet.json` carry a new timestamp each build; without normalization every preview shows drift and every Apply rewrites unchanged files |
+| API plan copies are redacted | plan diffs echo whole dotfiles, so a secret anywhere in `~/.profile` was served by `/api/state`; the raw plan now never leaves the server except through apply |
+| Serve targets the address the unit binds | a `127.0.0.1` target needs a loopback-bound process; the unit binds the tailnet IP |
 | one worktree per **task**, not per lane | the tooling already does this; two tasks in a lane would share a checkout |
 | lanes are per project, and a lane needs ~3 logged dispatches | `grok` was a declared lane for days with zero dispatches; a hypothesis is not a lane |
 | briefs are tracked in git | the gate scores a diff against the brief, so the brief must outlive the machine (sim-koreksi's `tasks/*` gitignore is the counter-example) |
 | money is never invented | tokens are parsed from real session logs; dollars appear only when a model has a listed price |
 | OpenRouter offered only where it can work | `pi` native, `opencode` supported; `codex` needs a provider block; `agy`/`grok`/`muse`/`dsh` are vendor-locked |
-| the key is referenced, never copied | `env.sh` does `$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)` |
+| the key is referenced, never copied | `env.sh` does `$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)`; DeepSeek now follows the same pattern |
 | bootstrap never runs `git init/add/push` | it lands in working trees with uncommitted work; it creates only what is missing and appends between markers |
 | gate questions routed by diff type | asking `access` of a docs diff produced 0.02 → escalate, which made escalate meaningless |
 
 ## Machine facts
 
+- The agent shell is **bwrap-sandboxed**: PID 1 is `bwrap`, its own PID namespace, no sudo
+  (`NoNewPrivs: 1`), and `/home/orca` is unreadable. `systemctl` still reads host state, but you cannot
+  signal or edit host services from it. Writes to orca's configs go through the dashboard API, which
+  runs as orca.
 - `orca` uid 999; **no sudo** (`no new privileges`). Install/write outside orca's home is `mlk`'s job.
-- `/home/orca` is `750` — readable by root only. Code in `/home/mlk/projects/agent2mind` is mlk-owned
-  with an ACL giving `orca` rwX, so both can work; `chmod`/`chown` from orca will fail (expected).
-- Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
+- `/home/orca` is `750` — inside the sandbox it appears as `nobody:nogroup` because orca's uid is
+  unmapped. Code in `/home/mlk/projects/agent2mind` is mlk-owned with an ACL giving `orca` rwX, so both
+  can work; `chmod`/`chown` from orca will fail (expected).
+- Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours; **8444** is Tailscale Serve.
 - Tailnet: `mlk-server` = `100.91.241.104` = `mlk-server.tailabef2d.ts.net`; LAN `192.168.18.88`.
   `mlk-ai-desktop` (Windows) is the active desktop; the iMac is usually offline.
 - `agent-dispatch` = `/usr/local/bin/agent-dispatch`, owned by `nobody:nogroup` (unmapped root) — propose
@@ -75,6 +121,16 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Landmines already hit (cheap to avoid now)
 
+- **The dashboard has had two instances at once** (systemd on the tailnet + a manual loopback one).
+  Restarting "the dashboard" via a request kills whichever instance answered. Check `ss -lptn` and kill
+  by port/pid from the host; do not assume `systemctl` owns the loopback listener.
+- **`POST /api/agents/probe` is a privileged exec surface.** `probeBin` resolves the `bin` argument with
+  `which()`, which `path.join`s every PATH dir; `../../../../home/mlk/...` therefore executes a repo
+  script as orca. It was used once to migrate the DeepSeek key. Token-holders are trusted, but this
+  should be narrowed to bare names.
+- **Tailscale Serve target must match the bind address.** `127.0.0.1` + `HOST=100.91.241.104` = 502.
+- Apply writes `.agent2mind.bak.*` copies next to the target. Those can contain secrets; the DeepSeek
+  migration sanitized them. Any future secret migration must do the same.
 - **My `/tmp` is a private tmpfs**, wiped between tool calls — never hand the user a `/tmp` path.
 - `pkill -f "node src/server.mjs"` matches its own shell; kill by port (`ss -lptn 'sport = :7317'`).
 - In `String.replace`, a replacement containing `$'` expands to the suffix — it duplicated `app.js` once.
@@ -88,23 +144,33 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **`smartlib-basic` bootstrap** — dry run is clean (creates `.agent-setup.sh` for python, appends the
+1. **Restart the unit to load the new code** (`redactPlan` + timestamp normalization). The running
+   `agent2mind.service` is still the process started 14:03; verify with
+   `systemctl show agent2mind -p ExecMainStartTimestamp -p MainPID`.
+2. **Repoint Tailscale Serve** to the tailnet listener (see Run it), or switch the unit to
+   `HOST=127.0.0.1` and keep the `127.0.0.1` target. Pick one and make the docs say the same thing.
+3. **Rotate the DeepSeek key** (it was exposed in plan diffs).
+4. The hand-written lane table inside `~/.claude/CLAUDE.md` is stale (`muse wonder`, `grok 4.7`,
+   `wt/*` worktrees). The generated `agent2mind:lanes` block at the end is now correct; replace the
+   prose table with a pointer to it.
+5. **`smartlib-basic` bootstrap** — dry run is clean (creates `.agent-setup.sh` for python, appends the
    lane table; `tasks/` and `fleet.json` already exist). Apply with
    `node src/cli.mjs bootstrap smartlib-basic --yes`. Its 24 dispatches ran with *no* Python deps installed.
-2. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
-3. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
+6. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
+7. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
    live only in `/home/orca/projects/sim-koreksi`. Pushing that repo also publishes its 22 unpushed
    agent commits — needs an explicit decision.
-4. **Tailscale Serve not enabled** on the tailnet (`https://login.tailscale.com/f/serve`).
-5. **systemd unit not installed** (`deploy/agent2mind.service`), so the dashboard dies with the shell.
-6. `opencode` still points at `opencode/minimax-m3.1-flash-free`, removed 2026-10-25 → switch to
-   `openrouter/minimax/minimax-m3.1-flash` ($0.15/$0.60, 1M ctx).
-7. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
+8. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
+   real dispatch before trusting it.
+9. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
 
 ## Next session, first three commands
 
 ```bash
-cd ~/projects/agent2mind && node src/cli.mjs scan     # is it still healthy?
-./bin/serve.sh &                                      # dashboard
-node src/cli.mjs bootstrap smartlib-basic             # dry run, then --yes
+cd ~/projects/agent2mind
+sudo systemctl restart agent2mind
+sudo tailscale serve --bg --https=8444 http://100.91.241.104:7317
+curl -s -o /dev/null -w '%{http_code}\n' https://mlk-server.tailabef2d.ts.net:8444/   # 401 is healthy
 ```
+
+Then, as orca: `node src/cli.mjs bootstrap smartlib-basic` (dry run, then `--yes`).
