@@ -3,6 +3,7 @@ import { which } from './scan.mjs';
 import { byId } from './agents.mjs';
 import * as P from './paths.mjs';
 import * as OR from './openrouter.mjs';
+import { codebaseDigest } from './codebase.mjs';
 
 const EXCLUDED = new Set(['claude', 'hermes', 'jev']);
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -12,7 +13,7 @@ export const CONTROLLERS = {
 };
 export const DEFAULT_CONTROLLER = 'opus';
 
-export function projectFacts(project, strategy, scan) {
+export function projectFacts(project, strategy, scan, { deep = false } = {}) {
   const cfg = strategy.projects[project.name] || {};
   const candidates = scan.agents
     .filter((a) => a.ready && !EXCLUDED.has(a.id))
@@ -41,7 +42,8 @@ export function projectFacts(project, strategy, scan) {
     policy: strategy.policy,
     selected: cfg.agents || [],
     lanes: cfg.lanes || {},
-    candidates
+    candidates,
+    ...(deep ? { codebase: codebaseDigest(project.dir) } : {})
   };
 }
 
@@ -185,8 +187,8 @@ async function runOpenRouter(prompt) {
   return null;
 }
 
-export async function planProject(project, strategy, scan, { controller = DEFAULT_CONTROLLER } = {}) {
-  const facts = projectFacts(project, strategy, scan);
+export async function planProject(project, strategy, scan, { controller = DEFAULT_CONTROLLER, deep = false } = {}) {
+  const facts = projectFacts(project, strategy, scan, { deep });
   const prompt = promptFor(facts);
   const primary = CONTROLLERS[controller] ? controller : DEFAULT_CONTROLLER;
   const tried = [primary, CONTROLLERS[primary].fallback].filter((x, i, xs) => x && xs.indexOf(x) === i);

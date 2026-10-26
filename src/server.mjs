@@ -11,6 +11,7 @@ import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaff
 import { inspectTooling, toolingApply } from './tooling.mjs';
 import { projectActivity } from './activity.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
+import { deployToOrca } from './orca-deploy.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -144,10 +145,14 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       try {
         const controller = b.controllerModel === 'fable' ? 'fable' : 'opus';
+        const deep = b.mode === 'generator';
         const strategy = S.loadStrategy(scan);
-        const facts = projectFacts(p, strategy, scan);
+        if (deep && !(strategy.projects[p.name] && strategy.projects[p.name].apply)) {
+          return json(res, 400, { error: 'check the project in Projects first' });
+        }
+        const facts = projectFacts(p, strategy, scan, { deep });
         const plan = b.apply
-          ? (b.plan ? normalizePlan(b.plan, facts, 'claude') : (await planProject(p, strategy, scan, { controller })).plan)
+          ? (b.plan ? normalizePlan(b.plan, facts, 'claude') : (await planProject(p, strategy, scan, { controller, deep })).plan)
           : null;
         if (b.apply) {
           if (!plan) return json(res, 400, { error: 'no valid plan to apply' });
@@ -164,8 +169,38 @@ const server = http.createServer(async (req, res) => {
           cache = { at: 0, value: null };
           return json(res, 200, { ok: true, applied: true, plan, controllerModel: controller, written: written.written, orca: 'fleet.json updated' });
         }
-        const out = await planProject(p, strategy, scan, { controller });
-        return json(res, 200, { ok: true, plan: out.plan, source: out.source, controllerModel: out.controllerModel, controllerFallback: out.controllerFallback });
+        const out = await planProject(p, strategy, scan, { controller, deep });
+        return json(res, 200, { ok: true, plan: out.plan, source: out.source, mode: deep ? 'generator' : 'layout', controllerModel: out.controllerModel, controllerFallback: out.controllerFallback });
+      } catch (e) {
+        return json(res, 500, { error: String((e && e.message) || e) });
+      }
+    }
+    if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/deploy') && req.method === 'POST') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/deploy'.length)); } catch {}
+      const scan = scanAll();
+      const p = scan.projects.find((x) => x.name === name);
+      if (!p) return json(res, 404, { error: 'unknown project' });
+      const b = await body(req);
+      try {
+        const strategy = S.loadStrategy(scan);
+        const cfg = strategy.projects[p.name] || {};
+        if (!cfg.apply) return json(res, 400, { error: 'check the project in Projects first' });
+        const controller = b.controllerModel === 'fable' ? 'fable' : 'opus';
+        const facts = projectFacts(p, strategy, scan);
+        const plan = normalizePlan(b.plan, facts, 'claude');
+        if (!plan) return json(res, 400, { error: 'no valid plan to deploy' });
+        cfg.agents = plan.agents.map((a) => a.id);
+        cfg.lanes = {};
+        for (const a of plan.agents) cfg.lanes[a.id] = { model: a.model, fallback: a.fallback || [], effort: a.effort, reason: a.reason };
+        cfg.controller = { model: controller, fallback: controller === 'opus' ? 'fable' : 'opus' };
+        strategy.projects[p.name] = cfg;
+        S.saveStrategy(strategy);
+        const full = S.buildPlan(strategy, scan);
+        const written = S.applyPlan(full, { confirm: true });
+        const deployed = deployToOrca(p, plan);
+        cache = { at: 0, value: null };
+        return json(res, 200, { ok: true, applied: true, deployed, written: written.written, orca: 'worker-start requested' });
       } catch (e) {
         return json(res, 500, { error: String((e && e.message) || e) });
       }
