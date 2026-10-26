@@ -41,7 +41,9 @@ export function addAgent(spec) {
   if (!/^[a-z][a-z0-9_-]{1,24}$/.test(id)) throw new Error('id must be 2-25 chars: a-z, 0-9, _ or -');
   if (byId(id)) throw new Error('agent already registered: ' + id);
   const bin = String(spec.bin || id).trim();
-  if (!/^[\w.@/-]+$/.test(bin)) throw new Error('invalid bin');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/.test(bin)) {
+    throw new Error('bin must be a bare command name on PATH (letters, digits, . _ @ + -; no slashes)');
+  }
   const agent = {
     id, bin,
     lane: String(spec.lane || 'unassigned').trim(),

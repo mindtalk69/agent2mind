@@ -50,6 +50,9 @@ gone; do not start a second one just to make Serve work.
 `docs/REMOTE.md` has the full matrix. The auth code checks the token **before** the peer address, so a
 token-set server requires a token even from loopback.
 
+`npm test` runs the `node:test` suite: redaction, timestamp normalization, backup mode, and the probe
+path guard. Zero dependencies, same as the app.
+
 ## Secrets
 
 - **DeepSeek** — migrated 2026-10-26 from plaintext in `~/.profile` to
@@ -129,13 +132,15 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 - **The dashboard has had two instances at once** (systemd on the tailnet + a manual loopback one).
   Restarting "the dashboard" via a request kills whichever instance answered. Check `ss -lptn` and kill
   by port/pid from the host; do not assume `systemctl` owns the loopback listener.
-- **`POST /api/agents/probe` is a privileged exec surface.** `probeBin` resolves the `bin` argument with
-  `which()`, which `path.join`s every PATH dir; `../../../../home/mlk/...` therefore executes a repo
-  script as orca. It was used once to migrate the DeepSeek key. Token-holders are trusted, but this
-  should be narrowed to bare names.
+- **`POST /api/agents/probe` was a privileged exec surface.** `probeBin` resolves the `bin` argument with
+  `which()`, which `path.join`s every PATH dir; `../../../../home/mlk/...` therefore executed a repo
+  script as orca. It was used once to migrate the DeepSeek key. `which()` now rejects anything that is
+  not a bare command name, and `addAgent` validates the same shape; a unit started before that commit
+  still has the old behaviour until restarted.
 - **Tailscale Serve target must match the bind address.** `127.0.0.1` + `HOST=100.91.241.104` = 502.
 - Apply writes `.agent2mind.bak.*` copies next to the target. Those can contain secrets; the DeepSeek
-  migration sanitized them. Any future secret migration must do the same.
+  migration sanitized the old ones, and new backups are written mode 600. Any future secret migration
+  must do the same.
 - **My `/tmp` is a private tmpfs**, wiped between tool calls — never hand the user a `/tmp` path.
 - `pkill -f "node src/server.mjs"` matches its own shell; kill by port (`ss -lptn 'sport = :7317'`).
 - In `String.replace`, a replacement containing `$'` expands to the suffix — it duplicated `app.js` once.
@@ -149,22 +154,23 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
-2. The hand-written lane table inside `~/.claude/CLAUDE.md` is stale (`muse wonder`, `grok 4.7`,
+1. **Confirm the unit includes the probe guard.** `which()` rejects path separators as of the commit
+   after the 15:44 restart; if `ExecMainStartTimestamp` predates it, restart. Compare
+   `systemctl show agent2mind -p ExecMainStartTimestamp` with `git log -1 --format=%ci`.
+2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
+3. The hand-written lane table inside `~/.claude/CLAUDE.md` is stale (`muse wonder`, `grok 4.7`,
    `wt/*` worktrees). The generated `agent2mind:lanes` block at the end is now correct; replace the
    prose table with a pointer to it.
-3. **`smartlib-basic` bootstrap** — dry run is clean (creates `.agent-setup.sh` for python, appends the
+4. **`smartlib-basic` bootstrap** — dry run is clean (creates `.agent-setup.sh` for python, appends the
    lane table; `tasks/` and `fleet.json` already exist). Apply with
    `node src/cli.mjs bootstrap smartlib-basic --yes`. Its 24 dispatches ran with *no* Python deps installed.
-4. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
-5. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
+5. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
+6. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
    live only in `/home/orca/projects/sim-koreksi`. Pushing that repo also publishes its 22 unpushed
    agent commits — needs an explicit decision.
-6. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
+7. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
    real dispatch before trusting it.
-7. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
-8. **Harden `probeBin`** — it currently accepts path traversal and executes the file as orca. Restrict to
-   bare command names, or split "probe this path" into an explicit privileged action.
+8. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
 
 ## Next session, first three commands
 

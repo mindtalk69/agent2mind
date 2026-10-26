@@ -9,6 +9,7 @@
     "start": "node src/server.mjs",
     "scan": "node src/cli.mjs scan",
     "plan": "node src/cli.mjs plan",
-    "apply": "node src/cli.mjs apply"
+    "apply": "node src/cli.mjs apply",
+    "test": "node --test"
   }
 }

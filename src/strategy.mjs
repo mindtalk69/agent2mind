@@ -147,8 +147,11 @@ const withoutFleetStamp = (t) => (t || '').replace(/("updated"\s*:\s*)"[^"]*"/, 
 export function redactSecrets(text) {
   if (typeof text !== 'string' || !text) return text;
   return text
+    .replace(/-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]*?-----END \1-----/g,
+      (_, kind) => `-----BEGIN ${kind}-----\n…redacted…\n-----END ${kind}-----`)
     .replace(/\b(sk-[A-Za-z0-9_-]{8,})/g, (m) => 'sk-…' + m.slice(-4))
-    .replace(/((?:[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Z0-9_]*)\s*=\s*["']?)([^\s"']{12,})/g, (_, p, v) => p + '…' + v.slice(-4));
+    .replace(/((?:[A-Za-z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD|PASSWD)[A-Za-z0-9_]*)\s*["']?\s*[=:]\s*["']?)([^\s"',]{12,})/gi,
+      (_, p, v) => p + '…' + v.slice(-4));
 }
 
 export function redactPlan(plan) {
@@ -240,7 +243,8 @@ export function applyPlan(plan, { confirm = false } = {}) {
   const stamp = TS().replace(/[:.]/g, '-');
   for (const c of plan.changes) {
     mkdirp(path.dirname(c.file));
-    if (c.before) { try { fs.writeFileSync(`${c.file}.agent2mind.bak.${stamp}`, c.before); } catch {} }
+    // Backups can contain whatever the target did (including secrets): keep them 600.
+    if (c.before) { try { fs.writeFileSync(`${c.file}.agent2mind.bak.${stamp}`, c.before, { mode: 0o600 }); } catch {} }
     fs.writeFileSync(c.file, c.after);
     written.push({ file: c.file, bytes: Buffer.byteLength(c.after), backup: c.before ? `${c.file}.agent2mind.bak.${stamp}` : null });
   }

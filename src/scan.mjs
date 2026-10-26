@@ -8,7 +8,12 @@ import { parseRoutingLog, classify } from './health.mjs';
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const exists = (p) => { try { return fs.statSync(p); } catch { return null; } };
 
+// A bin is a command name, never a path. Without this guard, `which('../../…')`
+// path.joins out of PATH and `/api/agents/probe` executes an arbitrary file as orca.
+const BIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/;
+
 export function which(bin) {
+  if (typeof bin !== 'string' || !BIN_NAME.test(bin)) return null;
   const dirs = [
     ...(process.env.PATH || '').split(':'),
     path.join(P.HOME, '.local', 'bin'),
