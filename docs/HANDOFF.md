@@ -177,8 +177,8 @@ shows the plan's models rather than an empty list:
   dispatcher wraps agy in `script` and the generic default parser cannot see it.
 - `grok`: visible API models from `~/.grok/models_cache.json` (fallback `grok-4.6`, `grok-4.5`).
 - `muse`: known catalog ids (`muse-wonder-1.0`, `muse-spark-1.3`, `muse-spark-1.2`); no list subcommand.
-- `dsh`: no model flag; it boots the profile's `deepseek-official` provider, so there is no model list to
-  apply.
+- `dsh`: built-in DeepSeek account catalog `deepseek-v4-pro` / `deepseek-flash`; there is no `models`
+  subcommand, and the account plugin refreshes the catalog at runtime.
 - `pi` / `opencode`: unchanged; their free/OpenRouter routes are not the vendor plans.
 - An empty strategy model is filled from the scan's provider default on load. Claude is the coordinator,
   not a dispatch lane, so it has no roster model entry.
@@ -226,7 +226,7 @@ to load the route.
 | sim-koreksi docs ship on their own branch | its 22 local agent commits are unreviewed and did not pass the gate; a docs-only PR publishes the review without putting that history on `main` |
 | money is never invented | tokens are parsed from real session logs; dollars appear only when a model has a listed price |
 | OpenRouter offered only where it can work | `pi` native, `opencode` supported; `codex` needs a provider block; `agy`/`grok`/`muse`/`dsh` are vendor-locked |
-| model lists/defaults come from paid vendor catalogs | codex/grok caches, live `agy models`, muse ids; `dsh` has no model flag; paid plan models are preferred over free OpenRouter ids |
+| model lists/defaults come from paid vendor catalogs | codex/grok caches, live `agy models`, muse ids, dsh account catalog; paid plan models are preferred over free OpenRouter ids |
 | the key is referenced, never copied | `env.sh` does `$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)`; DeepSeek now follows the same pattern |
 | bootstrap never runs `git init/add/push` | it lands in working trees with uncommitted work; it creates only what is missing and appends between markers |
 | gate questions routed by diff type | asking `access` of a docs diff produced 0.02 → escalate, which made escalate meaningless |

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAgyModelsOutput } from '../src/agy.mjs';
-import { parseCodexModels, parseGrokModels } from '../src/providers.mjs';
+import { parseCodexModels, parseGrokModels, providerModels } from '../src/providers.mjs';
 
 test('parseAgyModelsOutput keeps tab-delimited ids only', () => {
   const out = parseAgyModelsOutput('progress line\nmodel-a\tModel A\nmodel-b\tModel B\nno-tab\n');
@@ -25,4 +25,8 @@ test('parseGrokModels filters hidden and non-API models', () => {
     'grok-4.5': { info: { hidden: false, supported_in_api: false } }
   } });
   assert.deepEqual(out, ['grok-4.7']);
+});
+
+test('dsh exposes the built-in DeepSeek account catalog', () => {
+  assert.deepEqual(providerModels('dsh'), ['deepseek-v4-pro', 'deepseek-flash']);
 });

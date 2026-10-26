@@ -36,10 +36,17 @@ export function museModels() {
   return ['muse-wonder-1.0', 'muse-spark-1.3', 'muse-spark-1.2'];
 }
 
+// dsh has no `models` subcommand; its DeepSeek account plugin starts from the
+// built-in catalog and refreshes it from the account listing at runtime.
+export function dshModels() {
+  return ['deepseek-v4-pro', 'deepseek-flash'];
+}
+
 // Models the CLI can actually switch to from the signed-in paid account.
 export function providerModels(id) {
   if (id === 'codex') return codexModels();
   if (id === 'agy') return agyModels();
+  if (id === 'dsh') return dshModels();
   if (id === 'grok') return grokModels();
   if (id === 'muse') return museModels();
   return [];
