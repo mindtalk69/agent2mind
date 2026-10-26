@@ -71,7 +71,7 @@
       "id": "muse",
       "enabled": true,
       "lane": "docs & migration",
-      "model": "Muse",
+      "model": "muse-wonder-1.0",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--disable-approval --trust-workspace --disable-sandbox",

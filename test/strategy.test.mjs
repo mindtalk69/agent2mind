@@ -43,6 +43,7 @@ test('redactPlan masks the copy without touching the raw plan', () => {
 
 test('strategy validation rejects whitespace in a model id and newlines in flags', () => {
   assert.deepEqual(S.validateStrategy({ agents: [{ id: 'muse', model: 'Muse', baseFlags: '--disable-sandbox' }] }), []);
+  assert.deepEqual(S.validateStrategy({ agents: [{ id: 'muse', model: 'muse-wonder-1.0', baseFlags: '--disable-sandbox' }] }), []);
   assert.match(S.validateStrategy({ agents: [{ id: 'muse', model: 'Muse Wonder' }] }).join(' '), /one token/);
   assert.match(S.validateStrategy({ agents: [{ id: 'muse', baseFlags: 'a\nb' }] }).join(' '), /single line/);
   assert.throws(
