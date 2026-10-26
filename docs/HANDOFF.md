@@ -173,6 +173,9 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 - `gate-push` wants `Files:` at **column 0** and stops at the first line not starting with `-`; a comment
   between the label and the bullets silently empties the scope list.
 - OpenRouter requires the key to afford the requested `max_tokens`; a 402 can happen with credit left.
+- **Bootstrap never commits.** `.agent-setup.sh` is created in the main checkout, but `agent-dispatch`
+  builds each worktree from the base branch; an uncommitted hook is invisible to the worker.
+  `git ls-files -s .agent-setup.sh` must show `100755` before the hook counts.
 - **`agent-dispatch` does not source `env.sh`.** A manual run must `source ~/.config/agent2mind/env.sh`
   first; otherwise `OPENCODE_FLAGS` falls back to the dispatcher's stale
   `opencode/deepseek-v4.1-flash-free` default and the OpenRouter key may not be exported. The 2026-10-26
@@ -186,10 +189,15 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
    `sudo systemctl restart agent2mind`. The CLI already uses the guard.
 2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
 3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
-   (`Missing —`), so this may already be done; verify `.agent-setup.sh` and the lane table, then close.
-   If not, apply with `node src/cli.mjs bootstrap smartlib-basic --yes`; its 24 dispatches ran with
+   (`Missing —`), but that only checks the main checkout. Confirm it is **committed**
+   (`git ls-files -s .agent-setup.sh` → `100755`) and the lane table is present; if not, run
+   `node src/cli.mjs bootstrap smartlib-basic --yes` and commit the hook. Its 24 dispatches ran with
    *no* Python deps installed.
-4. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
+4. **Flutter repos** (`bedool`, `bestindo_app`) — dry-run then apply:
+   `sudo -H -u orca node src/cli.mjs bootstrap bedool` (same for `bestindo_app`), inspect the
+   `(flutter)` line, then `--yes`. The hook is `flutter pub get`; then **commit** `.agent-setup.sh`
+   in each repo — bootstrap never commits, and worktrees only see committed files. Verify
+   `git ls-files -s .agent-setup.sh` shows `100755` and `command -v flutter` works as orca.
 5. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
    `origin/main` (`22ae551`): four docs, no agent commits, mergeable. Review/merge when ready. The 22
    local agent commits stay local, or go to a private `wip/` branch after a secret scan — never straight
