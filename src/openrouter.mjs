@@ -2,19 +2,45 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 
+export const KEY_FILE = path.join(P.STATE_DIR, 'openrouter.key');
 const MODELS_CACHE = path.join(P.ROOT, 'data', 'openrouter-models.json');
 const CREDITS_CACHE = path.join(P.ROOT, 'data', 'openrouter-credits.json');
 const MODELS_TTL = 6 * 3600e3, CREDITS_TTL = 60e3;
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 
 // The key is never copied or logged: we read it where it already lives.
+// Precedence: env → the key file agent2mind owns → pi's auth.json → opencode's auth.json.
+// The key is never copied into a second place; env.sh references this file instead.
 export function keySource() {
   if (process.env.OPENROUTER_API_KEY) return { key: process.env.OPENROUTER_API_KEY, source: 'OPENROUTER_API_KEY' };
+  try {
+    const k = fs.readFileSync(KEY_FILE, 'utf8').trim();
+    if (k) return { key: k, source: KEY_FILE.replace(P.HOME, '~') };
+  } catch {}
   const pi = readJson(path.join(P.HOME, '.pi', 'agent', 'auth.json'));
   if (pi?.openrouter?.key) return { key: pi.openrouter.key, source: '~/.pi/agent/auth.json' };
   const oc = readJson(path.join(P.HOME, '.local', 'share', 'opencode', 'auth.json'));
   if (oc?.openrouter?.key) return { key: oc.openrouter.key, source: 'opencode auth.json' };
   return null;
+}
+
+const mask = (k) => (k && k.length > 14 ? k.slice(0, 9) + '…' + k.slice(-4) : 'set');
+export function keyInfo() {
+  const k = keySource();
+  return k ? { found: true, source: k.source, masked: mask(k.key), owned: k.source.endsWith('openrouter.key') } : { found: false };
+}
+
+export function saveKey(raw) {
+  const k = String(raw || '').trim();
+  if (!/^sk-or-v1-[A-Za-z0-9]{16,}$/.test(k)) throw new Error('that does not look like an OpenRouter key (expected sk-or-v1-…)');
+  fs.mkdirSync(P.STATE_DIR, { recursive: true });
+  fs.writeFileSync(KEY_FILE, k + '\n', { mode: 0o600 });
+  fs.chmodSync(KEY_FILE, 0o600);
+  return { source: KEY_FILE.replace(P.HOME, '~'), masked: mask(k) };
+}
+
+export function removeKey() {
+  try { fs.unlinkSync(KEY_FILE); return true; } catch { return false; }
 }
 
 export async function refreshModels() {

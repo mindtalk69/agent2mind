@@ -60,7 +60,7 @@ function state({ refresh = false, updateClaudeMd = false } = {}) {
   const value = {
     scan, health, strategy, spend, gate, plan,
     openrouter: {
-      key: ks ? { source: ks.source } : null,
+      key: OR.keyInfo(),
       models: OR.modelsCache(),
       credits: OR.creditsCache()
     },
@@ -150,6 +150,16 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/agents/probe' && req.method === 'POST') {
       const b = await body(req);
       return json(res, 200, probeBin(String(b.bin || '')));
+    }
+    if (url.pathname === '/api/openrouter/key' && req.method === 'POST') {
+      const b = await body(req);
+      try {
+        if (b.action === 'remove') { OR.removeKey(); cache = { at: 0, value: null }; return json(res, 200, { ok: true, removed: true, key: OR.keyInfo() }); }
+        const saved = OR.saveKey(b.key);
+        await OR.refreshCredits().catch(() => {});
+        cache = { at: 0, value: null };
+        return json(res, 200, { ok: true, ...saved, key: OR.keyInfo(), credits: OR.creditsCache() });
+      } catch (e) { return json(res, 400, { error: String((e && e.message) || e) }); }
     }
     if (url.pathname === '/api/openrouter/refresh' && req.method === 'POST') {
       const [m, c] = await Promise.allSettled([OR.refreshModels(), OR.refreshCredits()]);

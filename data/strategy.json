@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-10-26T06:49:44.389Z",
+  "updated": "2026-10-26T07:02:09.717Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -71,7 +71,7 @@
       "id": "muse",
       "enabled": true,
       "lane": "docs & migration",
-      "model": "",
+      "model": "Muse Wonder",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--disable-approval --trust-workspace --disable-sandbox",
@@ -121,7 +121,7 @@
       ]
     },
     "Agent_Socialmedia": {
-      "apply": false,
+      "apply": true,
       "agents": []
     },
     "agentcv": {
@@ -149,7 +149,7 @@
       "agents": []
     },
     "smartlib-mini": {
-      "apply": false,
+      "apply": true,
       "agents": []
     }
   },

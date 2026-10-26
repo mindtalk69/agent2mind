@@ -80,8 +80,9 @@ export function envFileContent(s) {
     if (value) lines.push(`export ${v}="${value}"`);
   }
   if (s.agents.some((a) => a.enabled && isOpenRouterId(a.model)) && !process.env.OPENROUTER_API_KEY) {
-    lines.push('# OpenRouter: referenced from pi\'s auth file, never copied into this file');
-    lines.push('export OPENROUTER_API_KEY="$(jq -r \'.openrouter.key // empty\' "$HOME/.pi/agent/auth.json" 2>/dev/null)"');
+    lines.push('# OpenRouter: read from the key file agent2mind owns, falling back to pi\'s auth file.');
+    lines.push('# The secret is referenced, never duplicated into this file.');
+    lines.push('export OPENROUTER_API_KEY="$(cat \"$HOME/.config/agent2mind/openrouter.key\" 2>/dev/null || jq -r \'.openrouter.key // empty\' \"$HOME/.pi/agent/auth.json\" 2>/dev/null)"');
   }
   return lines.join('\n') + '\n';
 }

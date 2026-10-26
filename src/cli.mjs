@@ -2,6 +2,7 @@ import { scanAll } from './scan.mjs';
 import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
 import { scaffold, scaffoldStacks } from './scaffold.mjs';
+import * as OR from './openrouter.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -42,6 +43,25 @@ if (cmd === 'apply') {
   const res = S.applyPlan(plan, { confirm: yes });
   console.log(JSON.stringify(res, null, 2));
   process.exit(res.applied ? 0 : 1);
+}
+if (cmd === 'key') {
+  const sub = process.argv[3] || 'show';
+  if (sub === 'show') {
+    const info = OR.keyInfo();
+    console.log(info.found ? `key: ${info.masked}  from ${info.source}` : 'no key found (env OPENROUTER_API_KEY, ~/.config/agent2mind/openrouter.key, pi auth.json, opencode auth.json)');
+    const cr = OR.creditsCache();
+    if (cr.ok) console.log(`credits: ${cr.remaining ?? '?'} of ${cr.limit ?? 'no cap'} (used ${cr.usage ?? 0})`);
+    process.exit(0);
+  }
+  if (sub === 'set') {
+    try {
+      const raw = fs.readFileSync(0, 'utf8'); // stdin, so the secret never enters shell history
+      const r = OR.saveKey(raw);
+      console.log('saved ' + r.masked + ' to ' + r.source + ' (mode 600)');
+      process.exit(0);
+    } catch (e) { console.error(String((e && e.message) || e)); process.exit(1); }
+  }
+  if (sub === 'rm') { console.log(OR.removeKey() ? 'key file removed (pi/opencode auth untouched)' : 'no key file to remove'); process.exit(0); }
 }
 if (cmd === 'new') {
   const name = process.argv[3];

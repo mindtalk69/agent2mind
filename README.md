@@ -48,9 +48,12 @@ So OpenRouter covers 2 of 7 lanes — and they happen to be the two that kept br
 model churn (pi: three 402s; opencode: minimax-free removed, then deepseek-free).
 
 The dashboard reads the key from where it already lives, shows **live credits** from
-`GET /api/v1/key`, caches the 467-model catalog (with real $/1M prices) for 6h, and offers OpenRouter ids
-**only** to the agents that can consume them. Vendor-locked agents show the reason instead of a menu that
-would fail.
+Key precedence: `OPENROUTER_API_KEY` → `~/.config/agent2mind/openrouter.key` (mode 600, the copy agent2mind
+owns) → `~/.pi/agent/auth.json` → opencode's auth. The catalog is public, so the picker and prices work
+without any key; credits and real model calls need one. Save it with `node src/cli.mjs key set` (reads stdin,
+so it never enters shell history) or in the dashboard. Live credits come from `GET /api/v1/key`; the ~467-model
+catalog is cached 6h with real $/1M prices, and OpenRouter ids are offered **only** to agents that can
+consume them. Vendor-locked agents show the reason instead of a menu that would fail.
 
 ## What it reads (all real, nothing invented)
 

@@ -119,6 +119,40 @@ The dashboard reads the key from where it already lives (never copies it), shows
 `/api/v1/key`, and caches the ~467-model catalog with real prices for 6 h. **Refresh catalog + credits**
 re-fetches both.
 
+### 6.1 Keeping the key (it already works — this is how to own it)
+
+The **model list needs no key at all**: OpenRouter's catalog endpoint is public, so the picker and prices
+work today. A key is needed for **credits** and for **actual model calls**.
+
+agent2mind looks for the key in this order:
+
+1. `OPENROUTER_API_KEY` in the environment
+2. `~/.config/agent2mind/openrouter.key` — the file agent2mind owns (mode 600)
+3. `~/.pi/agent/auth.json` — where pi keeps its OpenRouter key today
+4. `~/.local/share/opencode/auth.json`
+
+Right now it is using **#3**: that works, but it is pi's private file, so reinstalling pi loses it. To own it:
+
+```bash
+node src/cli.mjs key set        # reads the key from stdin, writes ~/.config/agent2mind/openrouter.key (600)
+node src/cli.mjs key show       # masked key + source + credits
+node src/cli.mjs key rm         # removes only the agent2mind copy
+```
+
+Or paste it in the dashboard: **Spend observed → OpenRouter → "use a different key" → Save key**.
+
+After saving:
+
+- `env.sh` exports `OPENROUTER_API_KEY="$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)"`
+  — the secret is **referenced**, never duplicated, and opencode finally gets a key in its environment.
+- The file is `600`, outside git, and `.gitignore` lists `openrouter.key` in case it is ever dropped in the repo.
+
+Safety:
+
+- Create the key at <https://openrouter.ai/keys> with a **spend limit** (yours is $50, $30.02 left).
+- Rotate by saving a new key — nothing else changes, because everything reads the same file.
+- Never put the key in a task brief or a project `.env`: agents inherit it from the environment.
+
 **The 402 trap:** OpenRouter requires your key to afford the *requested `max_tokens`*, so a 230k-token
 request fails even with credit left. Fix = lower max_tokens or a cheaper model, not a new key.
 

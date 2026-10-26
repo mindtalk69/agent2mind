@@ -130,13 +130,21 @@ function renderSpend() {
   const md = or.models || {};
   const used = cr.usage != null && cr.limit ? Math.min(100, (cr.usage / cr.limit) * 100) : 0;
   const orPanel = `<div class="orc">
-      <div class="lbl"><span>OpenRouter</span><span class="src">${esc(or.key ? or.key.source : 'no key found')}</span></div>
+      <div class="lbl"><span>OpenRouter</span><span class="src">${esc(or.key && or.key.found ? or.key.masked + ' · ' + or.key.source : 'no key — paste one below')}</span></div>
       ${cr.ok ? `<div class="big">${cr.remaining != null ? fmt$(cr.remaining) : '—'}<span class="of"> / ${cr.limit ? fmt$(cr.limit) : 'no cap'}</span></div>
         <div class="bar" style="margin:8px 0"><i data-w="${Math.round(used)}%" class="hot"></i></div>
         <div class="sub">used ${fmt$(cr.usage || 0)}${cr.freeTier ? ' · free tier' : ''} · ${esc(cr.source)}</div>`
         : `<div class="sub">${esc(cr.error || 'not fetched')}</div>`}
       <div class="sub" style="margin-top:8px">${md.count || 0} models · ${md.free || 0} free · ${md.at ? new Date(md.at).toLocaleString() : '—'}</div>
       <button class="btn ghost" id="or-refresh" style="margin-top:10px">Refresh catalog + credits</button>
+      <details style="margin-top:10px"><summary class="src">use a different key</summary>
+        <input id="or-key" type="password" placeholder="sk-or-v1-..." autocomplete="off" style="width:100%;margin-top:8px;background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:8px;padding:7px 9px;font-size:12px;font-family:ui-monospace,Menlo,monospace" />
+        <div class="row" style="margin-top:8px">
+          <button class="btn ghost" id="or-key-save">Save key</button>
+          ${or.key && or.key.owned ? '<button class="btn ghost" id="or-key-rm">Remove stored key</button>' : ''}
+        </div>
+        <div class="src" style="margin-top:6px">stored in ~/.config/agent2mind/openrouter.key, mode 600, never in git</div>
+      </details>
     </div>`;
   $('#spend')._or = orPanel;
   const g = S.gate;
@@ -285,6 +293,19 @@ document.addEventListener('click', async (e) => {
     const r = await fetch('/api/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'remove', id }) });
     const out = await r.json();
     toast(out.error || ('removed ' + id));
+    return load(true);
+  }
+  if (e.target.id === 'or-key-save') {
+    const el = $('#or-key');
+    const r = await fetch('/api/openrouter/key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: el ? el.value : '' }) });
+    const out = await r.json();
+    toast(out.error || ('key saved ' + (out.masked || '')));
+    return load(true);
+  }
+  if (e.target.id === 'or-key-rm') {
+    if (!confirm('Remove the stored key file? pi and opencode auth files are untouched.')) return;
+    await fetch('/api/openrouter/key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'remove' }) });
+    toast('stored key removed');
     return load(true);
   }
   if (e.target.id === 'probe') {
