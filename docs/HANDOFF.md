@@ -171,10 +171,11 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
    If not, apply with `node src/cli.mjs bootstrap smartlib-basic --yes`; its 24 dispatches ran with
    *no* Python deps installed.
 3. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
-4. **sim-koreksi docs** — decision: publish `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
-   on a `docs/fleet-review` branch from `origin/main` (`22ae551`). The 22 local agent commits stay local,
-   or go to a private `wip/` branch after a secret scan — never straight to `main`. The remote's
-   `docs/agents/` currently holds only `orca-fleet-topology.png`.
+4. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
+   `origin/main` (`22ae551`): four docs, no agent commits. Review/merge when ready. The 22 local agent
+   commits stay local, or go to a private `wip/` branch after a secret scan — never straight to `main`.
+   The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current OpenRouter
+   model and should be updated before applying.
 5. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
    real dispatch before trusting it.
 6. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
