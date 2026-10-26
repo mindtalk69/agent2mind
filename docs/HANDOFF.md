@@ -50,6 +50,9 @@ gone; do not start a second one just to make Serve work.
 `docs/REMOTE.md` has the full matrix. The auth code checks the token **before** the peer address, so a
 token-set server requires a token even from loopback.
 
+_Verified 2026-10-26 16:16: `sudo -u orca node src/cli.mjs plan` → **0 file(s) would change**; the one
+"privileged item" is the dispatcher-hardening proposal, not a pending strategy change._
+
 `npm test` runs the `node:test` suite: redaction, timestamp normalization, backup mode, and the probe
 path guard. Zero dependencies, same as the app.
 
