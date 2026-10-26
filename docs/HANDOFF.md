@@ -157,17 +157,21 @@ model and the OpenRouter key end to end.
 | `tools/clean-global-claude.sh` | remove the duplicate brief line, fix worktree wording |
 | `tools/clean-global-settings.mjs` | drop stale Caveman hooks; dry-run unless `--apply` |
 | `tools/stage-global-cleanup.sh` | copy the global config into `.cleanup/` for inspection |
-| `public/` | dashboard: Fleet/Projects/Tooling tabs, picker, tooling panel | 
+| `public/` | dashboard: Fleet/Projects/Tooling/Architecture tabs, picker, diagrams | 
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`,
 `/api/tooling`.
 
-The dashboard is split into **Fleet**, **Projects** and **Tooling** tabs (`#fleet`, `#projects`,
-`#tooling`; the last is a direct link). The **Project tooling** panel reads `p.tooling` from
-`/api/state` and POSTs `{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the
-button really installs RTK and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a
-service restart to load the route.
+The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
+(`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab draws
+an animated observe → decide → apply → execute → gate diagram from local scan/gate/strategy counts only
+(no model calls). **Projects** has a **map** button per repo opening an animated lane map (agents,
+models, tooling dots); if the project has no dispatch history it shows the configured roster, labelled
+as such. The **Project tooling** panel reads `p.tooling` from `/api/state` and POSTs
+`{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really installs RTK
+and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart to load the
+route.
 
 ## Decisions and why (do not silently reverse these)
 

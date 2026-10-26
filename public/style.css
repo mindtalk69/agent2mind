@@ -144,3 +144,22 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .tab.on{color:var(--text);border-bottom-color:var(--accent)}
 .tabpane[hidden]{display:none}
 @media(max-width:700px){.tabs{margin-left:12px;margin-right:12px}}
+
+/* ---------- architecture diagrams ---------- */
+.arch-wrap{overflow:auto}
+.arch-svg{width:100%;min-width:900px;height:auto;display:block}
+.proj-svg{min-width:760px}
+.a-stage{fill:var(--faint);font:600 10px ui-monospace,Menlo,monospace;letter-spacing:1.5px}
+.a-node rect{fill:#0a1017;stroke:#223049;stroke-width:1}
+.a-node .a-t{fill:#e8eef7;font:600 12px ui-monospace,Menlo,monospace}
+.a-node .a-s{fill:#8394ab;font:10.5px ui-monospace,Menlo,monospace}
+.a-node .a-k{fill:#b9c9de;font:11px ui-monospace,Menlo,monospace}
+.a-flow{fill:none;stroke:#4a658b;stroke-width:1.5;stroke-dasharray:5 7;animation:a-dash 1.4s linear infinite}
+.a-edge{fill:#6f86a6;font:9.5px ui-monospace,Menlo,monospace}
+.a-node{opacity:0;animation:a-in .55s ease forwards;animation-delay:var(--d,0s)}
+@keyframes a-dash{to{stroke-dashoffset:-24}}
+@keyframes a-in{from{opacity:0}to{opacity:1}}
+.diagram-panel{width:min(980px,96vw)}
+.diagram-body{padding:6px 14px 14px;overflow:auto;max-height:80vh}
+.mini{padding:3px 8px;font-size:11px}
+@media(prefers-reduced-motion:reduce){.a-node,.a-flow{animation:none;opacity:1}}
