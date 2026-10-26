@@ -299,7 +299,9 @@ function archStep(cls, num, title, sub, body, delay = 0) {
     <div class="arch-body">${body}</div>
   </section>`;
 }
-function archLink() { return '<div class="arch-link"><i></i></div>'; }
+function archLink(tone = 'cyan') {
+  return `<div class="arch-link l-${tone}"><svg viewBox="0 0 44 44" preserveAspectRatio="none" aria-hidden="true"><path class="wire-glow" d="M22 0 V44"/><path class="wire" d="M22 0 V44"/></svg><i></i></div>`;
+}
 
 function renderArchitecture() {
   const el = $('#arch');
@@ -326,13 +328,15 @@ function renderArchitecture() {
   ].join('')}</div>`;
   const execute = `<div class="arch-duo">${archCard('agent-dispatch', 'one worktree per task')}${archCard('worktree', 'isolated branch')}</div><div class="arch-agents">${agents.map((a) => `<div class="arch-agent"><b>${esc(a.id)}</b><span>${esc(short(a.lane, 20))}</span><em>${esc(short(a.model || '—', 24))}</em></div>`).join('')}</div>`;
   const gate = `<div class="arch-duo">${archCard('gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`)}${archCard('merge', 'review → rebase')}</div>`;
-  el.innerHTML = `<div class="arch-flow">${[
+  const steps = [
     archStep('s-observe', '01', 'Observe', 'machine, session logs, gate, repos', observe, 0),
     archStep('s-decide', '02', 'Decide', 'one strategy for every lane', decide, 0.15),
     archStep('s-apply', '03', 'Apply', 'write the decision to the files agents read', apply, 0.3),
     archStep('s-execute', '04', 'Execute', 'one worktree per task', execute, 0.45),
     archStep('s-gate', '05', 'Gate', 'review before merge', gate, 0.6)
-  ].join(archLink())}</div>`;
+  ];
+  const links = ['blue', 'cyan', 'teal', 'gold'];
+  el.innerHTML = `<div class="arch-flow">${steps.map((s, i) => s + (i < steps.length - 1 ? archLink(links[i]) : '')).join('')}</div>`;
 }
 
 function projectDiagram(p) {
@@ -359,12 +363,14 @@ function projectDiagram(p) {
   const repo = `<div class="arch-card"><b>${esc(p.name)}</b><span>${esc(p.stack)} · ${p.dispatches} dispatches · ${esc(p.lastDispatch || 'no dispatch')}</span></div>`;
   const dispatch = `<div class="arch-duo">${archCard('agent-dispatch', 'one worktree per task')}${archCard('worktree', rosterOnly ? 'roster only' : 'isolated branch')}</div>${lanes ? `<div class="arch-agents">${lanes}</div>` : archCard('no lanes', 'nothing configured or logged', 'off')}`;
   const gate = archCard('gate-push', `${p.dispatches} dispatches logged`);
-  return `<div class="arch-flow proj-flow">${[
+  const steps = [
     archStep('s-observe', '01', 'Repository', `${p.stack} · ${p.dispatches} dispatches`, repo, 0),
     archStep('s-apply', '02', 'Project tooling', 'what each worktree inherits', tools, 0.15),
     archStep('s-execute', '03', 'Dispatch', rosterOnly ? 'roster configured; no dispatch history' : 'one worktree per task', dispatch, 0.3),
     archStep('s-gate', '04', 'Gate', 'review before merge', gate, 0.45)
-  ].join(archLink())}</div>`;
+  ];
+  const links = ['cyan', 'teal', 'gold'];
+  return `<div class="arch-flow proj-flow">${steps.map((s, i) => s + (i < steps.length - 1 ? archLink(links[i]) : '')).join('')}</div>`;
 }
 
 function openDiagram(name) {

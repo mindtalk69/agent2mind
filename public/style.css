@@ -181,14 +181,23 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .arch-agent span{font-size:10.5px;color:#8394ab}
 .arch-agent em{font-style:normal;font-size:10px;color:#6f86a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .arch-agent.ghost{opacity:.55}
-.arch-link{height:34px;display:flex;justify-content:center;position:relative}
-.arch-link:before{content:'';width:2px;height:100%;background:linear-gradient(180deg,#20C5DC55,#E4B65A88)}
-.arch-link i{position:absolute;top:0;width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 10px #E4B65Acc;animation:archDrop 1.9s linear infinite}
+.arch-link{height:46px;display:flex;justify-content:center;position:relative;--lc:var(--cyan)}
+.arch-link.l-blue{--lc:var(--blue)}
+.arch-link.l-cyan{--lc:var(--cyan)}
+.arch-link.l-teal{--lc:var(--teal)}
+.arch-link.l-gold{--lc:var(--gold)}
+.arch-link svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.arch-link .wire{fill:none;stroke:var(--lc);stroke-width:1.6;stroke-dasharray:4 9;stroke-linecap:round;animation:archWire 1.05s linear infinite}
+.arch-link .wire-glow{fill:none;stroke:var(--lc);stroke-width:6;opacity:.12;filter:blur(4px)}
+.arch-link i{position:absolute;top:0;width:7px;height:7px;border-radius:50%;background:var(--lc);box-shadow:0 0 12px var(--lc);animation:archDrop 2.1s linear infinite}
+.arch-step-head,.arch-card,.arch-agent{opacity:0;animation:archIn .5s ease forwards;animation-delay:var(--d,0s)}
 @keyframes archDrop{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:100%;opacity:0}}
+@keyframes archWire{to{stroke-dashoffset:-26}}
+@keyframes archIn{from{opacity:0}to{opacity:1}}
 @keyframes archLift{0%,100%{transform:perspective(1200px) rotateX(2.2deg) translateY(0)}50%{transform:perspective(1200px) rotateX(2.2deg) translateY(-4px)}}
 .diagram-panel{width:min(980px,96vw)}
 .diagram-body{padding:10px 16px 16px;overflow:auto;max-height:80vh}
 .proj-flow .arch-step{transform:perspective(1200px) rotateX(1.2deg)}
 .mini{padding:3px 8px;font-size:11px}
-@media(max-width:700px){.arch-duo{grid-template-columns:1fr}.arch-flow{perspective:none}.arch-step{transform:none;animation:none}.arch-link{height:26px}}
-@media(prefers-reduced-motion:reduce){.arch-step,.arch-link i,.arch-agent{animation:none;opacity:1;transform:none}}
+@media(max-width:700px){.arch-duo{grid-template-columns:1fr}.arch-flow{perspective:none}.arch-step{transform:none;animation:none}.arch-link{height:34px}}
+@media(prefers-reduced-motion:reduce){.arch-step,.arch-step-head,.arch-card,.arch-agent,.arch-link i,.arch-link .wire{animation:none;opacity:1;transform:none;stroke-dashoffset:0}}
