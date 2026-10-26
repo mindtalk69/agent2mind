@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-10-26T08:32:16.208Z",
+  "updated": "2026-10-26T16:30:28.493Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -27,10 +27,10 @@
       "id": "agy",
       "enabled": true,
       "lane": "UI & frontend",
-      "model": "",
+      "model": "gemini-4-argon-medium",
       "effort": "",
       "modelFlag": "--model",
-      "baseFlags": "",
+      "baseFlags": "--dangerously-skip-permissions",
       "extraFlags": "",
       "note": ""
     },
@@ -38,7 +38,7 @@
       "id": "dsh",
       "enabled": true,
       "lane": "long-tail fixes",
-      "model": "",
+      "model": "deepseek-flash",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--profile headless",
@@ -60,7 +60,7 @@
       "id": "grok",
       "enabled": true,
       "lane": "perf & refactor",
-      "model": "grok-4.6",
+      "model": "grok-4.7",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--always-approve",
