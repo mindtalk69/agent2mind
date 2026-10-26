@@ -1,0 +1,183 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { ROOT } from './paths.mjs';
+import { scanAll, probeBin } from './scan.mjs';
+import { AGENTS, addAgent, removeAgent } from './agents.mjs';
+import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
+import * as S from './strategy.mjs';
+import * as OR from './openrouter.mjs';
+
+const PORT = Number(process.env.PORT || 7317);
+const HOST = process.env.HOST || '127.0.0.1';
+const TOKEN = process.env.A2M_TOKEN || '';
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
+const isLoopbackPeer = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
+const cookie = (req) => ((req.headers.cookie || '').match(/(?:^|;\s*)a2m=([^;]+)/) || [])[1];
+function authorized(req, url) {
+  if (!TOKEN) return isLoopbackPeer(req);
+  const h = req.headers.authorization || '';
+  const q = url.searchParams.get('token');
+  return h === 'Bearer ' + TOKEN || q === TOKEN || cookie(req) === TOKEN;
+}
+const LOGIN = (msg) => '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">'
+  + '<body style="background:#07090d;color:#e8eef7;font:14px system-ui;display:grid;place-items:center;height:100vh;margin:0">'
+  + '<form style="background:#0f141d;border:1px solid #1d2532;border-radius:14px;padding:24px;min-width:300px">'
+  + '<h2 style="margin:0 0 6px;font-size:16px">agent2mind</h2>'
+  + '<p style="color:#8394ab;margin:0 0 14px;font-size:12px">' + (msg || 'token required') + '</p>'
+  + '<input name=token autofocus placeholder="access token" style="width:100%;padding:9px;border-radius:8px;border:1px solid #223049;background:#0a0f16;color:#dbe6f7">'
+  + '<button style="margin-top:10px;width:100%;padding:9px;border-radius:8px;border:1px solid #2a3550;background:#16203a;color:#dfe9fb;font-weight:600">open</button>'
+  + '</form></body>';
+
+if (TOKEN && LOOPBACK_HOSTS.has(HOST)) console.log('  note      A2M_TOKEN is set but HOST is loopback; token only guards non-loopback peers');
+if (!TOKEN && !LOOPBACK_HOSTS.has(HOST)) {
+  console.error('refusing to bind ' + HOST + ' without A2M_TOKEN: this dashboard can rewrite agent configs.');
+  console.error('set A2M_TOKEN=<long random string>, or keep HOST=127.0.0.1 and use an SSH tunnel.');
+  process.exit(2);
+}
+const PUBLIC = path.join(ROOT, 'public');
+let cache = { at: 0, value: null };
+
+function allRows(scan) {
+  const rows = [];
+  for (const p of scan.projects) {
+    try { rows.push(...parseRoutingLog(fs.readFileSync(path.join(p.dir, 'tasks', 'ROUTING-LOG.md'), 'utf8'))); } catch {}
+  }
+  return rows;
+}
+
+function state({ refresh = false, updateClaudeMd = false } = {}) {
+  if (!refresh && !updateClaudeMd && cache.value && Date.now() - cache.at < 15000) return cache.value;
+  const scan = scanAll();
+  const rows = allRows(scan);
+  const health = fleetHealth(rows);
+  const strategy = S.loadStrategy(scan);
+  const spend = spendFromSessions();
+  const gate = gateStats();
+  const plan = S.buildPlan(strategy, scan, { updateClaudeMd });
+  const ks = OR.keySource();
+  const value = {
+    scan, health, strategy, spend, gate, plan,
+    openrouter: {
+      key: ks ? { source: ks.source } : null,
+      models: OR.modelsCache(),
+      credits: OR.creditsCache()
+    },
+    summary: {
+      ready: scan.agents.filter((a) => a.ready).length,
+      agents: scan.agents.length,
+      dispatches: rows.length,
+      projects: scan.projects.length,
+      applied: Object.values(strategy.projects).filter((p) => p.apply).length,
+      drift: scan.agents.filter((a) => {
+        const want = strategy.agents.find((x) => x.id === a.id)?.model;
+        return want && a.model.value && want !== a.model.value;
+      }).map((a) => a.id)
+    }
+  };
+  cache = { at: Date.now(), value };
+  return value;
+}
+
+const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+const body = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 2e6) req.destroy(); }); req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } }); });
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+  res.setHeader('cache-control', 'no-store');
+  res.setHeader('x-frame-options', 'DENY');
+  res.setHeader('referrer-policy', 'no-referrer');
+  try {
+    if (!authorized(req, url)) {
+      res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(LOGIN('wrong or missing token'));
+    }
+    if (url.searchParams.get('token') === TOKEN && TOKEN) {
+      res.writeHead(302, { 'set-cookie': 'a2m=' + encodeURIComponent(TOKEN) + '; HttpOnly; SameSite=Strict; Path=/', location: url.pathname });
+      return res.end();
+    }
+    if (url.pathname === '/api/state') return json(res, 200, state({ refresh: url.searchParams.get('refresh') === '1' }));
+    if (url.pathname === '/api/strategy' && req.method === 'POST') {
+      const b = await body(req);
+      const saved = S.saveStrategy(b.strategy);
+      cache = { at: 0, value: null };
+      return json(res, 200, { ok: true, strategy: saved });
+    }
+    if (url.pathname === '/api/plan' && req.method === 'POST') {
+      const b = await body(req);
+      const s = b.strategy ? S.saveStrategy(b.strategy) : S.loadStrategy(scanAll());
+      const scan = scanAll();
+      return json(res, 200, S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd }));
+    }
+    if (url.pathname === '/api/apply' && req.method === 'POST') {
+      const b = await body(req);
+      const scan = scanAll();
+      const s = b.strategy ? S.saveStrategy(b.strategy) : S.loadStrategy(scan);
+      const plan = S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd });
+      const result = S.applyPlan(plan, { confirm: b.confirm === true });
+      cache = { at: 0, value: null };
+      return json(res, 200, { ...result, plan, privileged: plan.privileged });
+    }
+    if (url.pathname === '/api/agents' && req.method === 'POST') {
+      const b = await body(req);
+      try {
+        if (b.action === 'remove') {
+          const ids = removeAgent(b.id);
+          const st = S.loadStrategy(scanAll());
+          st.agents = st.agents.filter((a) => a.id !== b.id);
+          for (const p of Object.values(st.projects)) p.agents = (p.agents || []).filter((x) => x !== b.id);
+          S.saveStrategy(st);
+          cache = { at: 0, value: null };
+          return json(res, 200, { ok: true, removed: b.id, agents: ids });
+        }
+        const added = addAgent(b);
+        cache = { at: 0, value: null };
+        return json(res, 200, { ok: true, added, agents: AGENTS.map((a) => a.id) });
+      } catch (e) { return json(res, 400, { error: String((e && e.message) || e) }); }
+    }
+    if (url.pathname === '/api/agents/probe' && req.method === 'POST') {
+      const b = await body(req);
+      return json(res, 200, probeBin(String(b.bin || '')));
+    }
+    if (url.pathname === '/api/openrouter/refresh' && req.method === 'POST') {
+      const [m, c] = await Promise.allSettled([OR.refreshModels(), OR.refreshCredits()]);
+      cache = { at: 0, value: null };
+      return json(res, 200, {
+        models: m.status === 'fulfilled' ? { count: m.value.count, free: m.value.free } : { error: String(m.reason && m.reason.message || m.reason) },
+        credits: c.status === 'fulfilled' ? c.value : { ok: false, error: String(c.reason && c.reason.message || c.reason) }
+      });
+    }
+    if (url.pathname === '/api/export') {
+      const st = state();
+      res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
+      return res.end(S.exportMarkdown(st.strategy, st.scan, st.health, st.spend, st.gate));
+    }
+    // static
+    let rel = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
+    const file = path.join(PUBLIC, path.normalize(rel));
+    if (!file.startsWith(PUBLIC)) return json(res, 403, { error: 'forbidden' });
+    if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+      res.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      return res.end(fs.readFileSync(file));
+    }
+    json(res, 404, { error: 'not found' });
+  } catch (e) {
+    json(res, 500, { error: String(e && e.message || e) });
+  }
+});
+
+for (const [label, fn] of [['models', OR.refreshModels], ['credits', OR.refreshCredits]]) {
+  try { await fn(); } catch (e) { console.log('  openrouter ' + label + ': ' + (e && e.message || e)); }
+}
+
+server.listen(PORT, HOST, () => {
+  const st = state();
+  const shown = HOST === '0.0.0.0' ? '<this-host>' : HOST;
+  console.log('agent2mind  http://' + shown + ':' + PORT + (TOKEN ? '  (token required)' : '  (loopback only, no token)'));
+  console.log(`  home      ${st.scan.home}`);
+  console.log(`  agents    ${st.summary.ready}/${st.summary.agents} ready`);
+  console.log(`  projects  ${st.summary.projects} (${st.summary.applied} with this strategy applied)`);
+  console.log(`  history   ${st.summary.dispatches} dispatches logged`);
+  if (!st.scan.agentHomeWritable) console.log('  WARN      agent home is read-only here: dashboard will be preview-only');
+});

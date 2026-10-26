@@ -1,0 +1,28 @@
+# /etc/systemd/system/agent2mind.service
+#   sudo install -m 644 deploy/agent2mind.service /etc/systemd/system/agent2mind.service
+#   sudo sh -c 'umask 077; printf "A2M_TOKEN=%s\n" "$(openssl rand -hex 24)" > /etc/agent2mind.env'
+#   sudo systemctl daemon-reload && sudo systemctl enable --now agent2mind
+#   sudo journalctl -u agent2mind -f
+[Unit]
+Description=agent2mind - coding-agent fleet dashboard
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orca
+Group=orca
+WorkingDirectory=/home/mlk/projects/agent2mind
+Environment=HOST=100.91.241.104
+Environment=PORT=7317
+EnvironmentFile=-/etc/agent2mind.env
+ExecStart=/usr/bin/env node src/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+# it writes ~/.config/agent2mind, ~/.profile, ~/.bashrc and project fleet.json files,
+# so ProtectHome/ProtectSystem would break it - keep them off.
+
+[Install]
+WantedBy=multi-user.target

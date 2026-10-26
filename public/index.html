@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>agent2mind — fleet strategy</title>
+<link rel="stylesheet" href="/style.css" />
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="mark"><i></i><i></i><i></i></span>
+    <div>
+      <h1>agent2mind</h1>
+      <p>master fleet strategy — observe, diagnose, configure, apply</p>
+    </div>
+  </div>
+  <div class="meta">
+    <span id="machine" class="chip">—</span>
+    <span id="orca" class="chip">—</span>
+    <button id="rescan" class="btn ghost">Rescan</button>
+    <a id="export" class="btn" href="/api/export" download="STRATEGY.md">Export strategy</a>
+  </div>
+</header>
+
+<section class="kpis" id="kpis"></section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Fleet</h2>
+    <div class="legend">
+      <span><b class="dot ok"></b> ready</span>
+      <span><b class="dot off"></b> not on PATH</span>
+      <span><b class="dot drift"></b> model drift</span>
+    </div>
+  </div>
+  <form class="addform" id="addform">
+    <input id="f-id" placeholder="id (e.g. kimi)" />
+    <input id="f-bin" placeholder="bin (e.g. kimi-cli)" />
+    <input id="f-lane" placeholder="lane" />
+    <input id="f-flag" placeholder="model flag" value="--model" />
+    <select id="f-or"><option value="vendor">no openrouter</option><option value="supported">openrouter</option><option value="native">openrouter native</option><option value="proxy">needs proxy</option></select>
+    <button type="button" class="btn ghost" id="probe">Probe bin</button>
+    <button type="submit" class="btn">Add agent</button>
+    <span class="hint" id="probe-out"></span>
+  </form>
+  <div class="fleet" id="fleet"></div>
+</section>
+
+<div class="two">
+  <section class="panel">
+    <div class="panel-head"><h2>Why it breaks</h2><span class="hint" id="fleet-note"></span></div>
+    <div id="reasons" class="reasons"></div>
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>Spend observed</h2><span class="hint">tokens are real, money is not invented</span></div>
+    <div id="spend" class="spend"></div>
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2>Projects</h2><span class="hint">apply this strategy per project</span></div>
+  <table class="tbl" id="projects"></table>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Apply</h2>
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="opt-claude" /> also update <code>~/.claude/CLAUDE.md</code> lane table</label>
+      <button id="preview" class="btn ghost">Preview plan</button>
+      <button id="apply" class="btn danger" disabled>Apply</button>
+    </div>
+  </div>
+  <div id="plan" class="plan empty">Change a model above, then preview the plan.</div>
+  <div id="privileged"></div>
+</section>
+
+<footer class="foot">
+  <span>models and flags are written to <code>~/.config/agent2mind/env.sh</code> (what the dispatcher reads) plus each project's <code>docs/agents/fleet.json</code>.</span>
+  <span id="stamp"></span>
+</footer>
+<div id="toast" class="toast"></div>
+<script src="/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "updated": "2026-10-26T06:30:56.456Z",
+  "source": "agent2mind",
+  "policy": {
+    "maxConcurrent": 3,
+    "onlyCoordinatorDispatches": true,
+    "exclude": [
+      "claude"
+    ],
+    "laneRule": "a lane exists only after ~3 logged dispatches",
+    "note": "Model + flags are set here and applied with Apply. env.sh wins over agent-dispatch defaults."
+  },
+  "agents": [
+    {
+      "id": "codex",
+      "enabled": true,
+      "lane": "core implementation",
+      "model": "gpt-6.1-sol",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "--approve-for-me",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "agy",
+      "enabled": true,
+      "lane": "UI & frontend",
+      "model": "",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "dsh",
+      "enabled": true,
+      "lane": "long-tail fixes",
+      "model": "",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "--profile headless",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "pi",
+      "enabled": true,
+      "lane": "tests & CI",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "grok",
+      "enabled": true,
+      "lane": "perf & refactor",
+      "model": "grok-4.6",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "--always-approve",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "muse",
+      "enabled": true,
+      "lane": "docs & migration",
+      "model": "",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "--disable-approval --trust-workspace --disable-sandbox",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "opencode",
+      "enabled": true,
+      "lane": "API & integration",
+      "model": "opencode/minimax-m3.1-flash-free",
+      "effort": "",
+      "modelFlag": "-m",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": ""
+    }
+  ],
+  "projects": {
+    "sim-koreksi": {
+      "apply": true,
+      "agents": [
+        "codex",
+        "opencode",
+        "muse",
+        "dsh",
+        "pi",
+        "agy"
+      ]
+    },
+    "smartlib-basic": {
+      "apply": true,
+      "agents": [
+        "dsh",
+        "codex",
+        "opencode",
+        "pi",
+        "grok"
+      ]
+    },
+    "altrovis-website": {
+      "apply": true,
+      "agents": [
+        "pi",
+        "opencode",
+        "agy"
+      ]
+    },
+    "Agent_Socialmedia": {
+      "apply": false,
+      "agents": []
+    },
+    "agentcv": {
+      "apply": false,
+      "agents": []
+    },
+    "bedool": {
+      "apply": false,
+      "agents": []
+    },
+    "bestindo": {
+      "apply": false,
+      "agents": []
+    },
+    "bestindo_app": {
+      "apply": false,
+      "agents": []
+    },
+    "smartlib": {
+      "apply": false,
+      "agents": []
+    },
+    "smartlib-landing-page": {
+      "apply": false,
+      "agents": []
+    },
+    "smartlib-mini": {
+      "apply": false,
+      "agents": []
+    }
+  },
+  "prices": {},
+  "notes": []
+}

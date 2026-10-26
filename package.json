@@ -1,0 +1,14 @@
+{
+  "name": "agent2mind",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Master agent fleet strategy: observe every coding agent, diagnose why it fails, set model + flags, apply per project.",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "scan": "node src/cli.mjs scan",
+    "plan": "node src/cli.mjs plan",
+    "apply": "node src/cli.mjs apply"
+  }
+}

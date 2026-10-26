@@ -1,0 +1,66 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as P from './paths.mjs';
+
+// The roster is data, not code: data/agents.json. The defaults below seed it once.
+// flag / flagVerified come from `<bin> --help` probes on this machine (2026-10-26).
+const REG = path.join(P.ROOT, 'data', 'agents.json');
+
+export const DEFAULT_AGENTS = [
+  { id: 'codex',    bin: 'codex',    lane: 'core implementation', catalog: 'codex',       flag: '--model', flagVerified: true,  flagNote: 'codex --help', openrouter: 'proxy',     orPrefix: '',          orNote: 'OpenAI-native: needs a model_providers block + base_url, not just --model' },
+  { id: 'agy',      bin: 'agy',      lane: 'UI & frontend',       catalog: 'antigravity', flag: '--model', flagVerified: false, flagNote: 'binary is antigravity 1.4.7; --model not probed', openrouter: 'vendor', orNote: 'antigravity — Google auth only' },
+  { id: 'dsh',      bin: 'dsh',      lane: 'long-tail fixes',     catalog: null,          flag: '--model', flagVerified: false, flagNote: 'dsh --help lists no model flag', openrouter: 'vendor', orNote: 'DeepSeek harness: own provider, unverified' },
+  { id: 'pi',       bin: 'pi',       lane: 'tests & CI',          catalog: 'pi',          flag: '--model', flagVerified: false, flagNote: 'pi keeps its model in ~/.pi/agent/settings.json', settings: '~/.pi/agent/settings.json', openrouter: 'native', orPrefix: '', orNote: 'already an OpenRouter key holder' },
+  { id: 'grok',     bin: 'grok',     lane: 'perf & refactor',     catalog: 'grok',        flag: '--model', flagVerified: true,  flagNote: 'grok --help', effort: '--effort', openrouter: 'vendor', orNote: 'xAI auth only' },
+  { id: 'muse',     bin: 'muse',     lane: 'docs & migration',    catalog: null,          flag: '--model', flagVerified: true,  flagNote: 'muse --help', effort: '--effort', openrouter: 'vendor', orNote: 'muse --help: provider is meta, echo or local only' },
+  { id: 'opencode', bin: 'opencode', lane: 'API & integration',   catalog: 'opencode2',   flag: '-m',      flagVerified: true,  flagNote: 'proven in routing history', openrouter: 'supported', orPrefix: 'openrouter/', orNote: 'needs OPENROUTER_API_KEY in the environment' }
+];
+
+const write = (list) => {
+  fs.mkdirSync(path.dirname(REG), { recursive: true });
+  fs.writeFileSync(REG, JSON.stringify({ version: 1, updated: new Date().toISOString(), agents: list }, null, 2) + '\n');
+};
+
+function load() {
+  try {
+    const j = JSON.parse(fs.readFileSync(REG, 'utf8'));
+    if (Array.isArray(j.agents) && j.agents.length) return j.agents;
+  } catch {}
+  const seed = DEFAULT_AGENTS.map((a) => ({ ...a }));
+  write(seed);
+  return seed;
+}
+
+export let AGENTS = load();
+export const EXCLUDED = ['claude'];
+export const byId = (id) => AGENTS.find((a) => a.id === id);
+export const modes = ['native', 'supported', 'proxy', 'vendor'];
+
+export function addAgent(spec) {
+  const id = String(spec.id || '').trim().toLowerCase();
+  if (!/^[a-z][a-z0-9_-]{1,24}$/.test(id)) throw new Error('id must be 2-25 chars: a-z, 0-9, _ or -');
+  if (byId(id)) throw new Error('agent already registered: ' + id);
+  const bin = String(spec.bin || id).trim();
+  if (!/^[\w.@/-]+$/.test(bin)) throw new Error('invalid bin');
+  const agent = {
+    id, bin,
+    lane: String(spec.lane || 'unassigned').trim(),
+    catalog: spec.catalog ? String(spec.catalog) : null,
+    flag: String(spec.flag || '--model'),
+    flagVerified: !!spec.flagVerified,
+    flagNote: String(spec.flagNote || 'added from the dashboard'),
+    openrouter: modes.includes(spec.openrouter) ? spec.openrouter : 'vendor',
+    orPrefix: spec.orPrefix ?? '',
+    orNote: String(spec.orNote || '')
+  };
+  AGENTS = [...AGENTS, agent];
+  write(AGENTS);
+  return agent;
+}
+
+export function removeAgent(id) {
+  if (!byId(id)) throw new Error('unknown agent: ' + id);
+  AGENTS = AGENTS.filter((a) => a.id !== id);
+  write(AGENTS);
+  return AGENTS.map((a) => a.id);
+}

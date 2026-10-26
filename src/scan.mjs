@@ -1,0 +1,200 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { AGENTS, byId } from './agents.mjs';
+import * as P from './paths.mjs';
+import { parseRoutingLog, classify } from './health.mjs';
+
+const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
+const exists = (p) => { try { return fs.statSync(p); } catch { return null; } };
+
+export function which(bin) {
+  const dirs = [
+    ...(process.env.PATH || '').split(':'),
+    path.join(P.HOME, '.local', 'bin'),
+    '/usr/local/bin', '/usr/bin'
+  ];
+  const nvm = path.join(P.HOME, '.nvm', 'versions', 'node');
+  try { for (const v of fs.readdirSync(nvm)) dirs.push(path.join(nvm, v, 'bin')); } catch {}
+  for (const d of dirs) { if (!d) continue; const f = path.join(d, bin); if (exists(f)) return f; }
+  return null;
+}
+
+export function probeBin(bin) {
+  const p = which(bin);
+  if (!p) return { bin, found: false, path: null, modelFlag: null, effortFlag: null, version: null };
+  let help = '';
+  try { help = execFileSync(p, ['--help'], { timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { help = String(e.stdout || '') + String(e.stderr || ''); }
+  let version = null;
+  try { version = execFileSync(p, ['--version'], { timeout: 6000, encoding: 'utf8' }).trim().split('\n')[0]; } catch {}
+  const modelFlag = (help.match(/--[a-z-]*model[a-z-]*/) || [])[0] || null;
+  const effortFlag = (help.match(/--[a-z-]*effort[a-z-]*/) || [])[0] || null;
+  const providerLine = (help.split('\n').find((l) => /provider/i.test(l)) || '').trim().slice(0, 120);
+  return { bin, found: true, path: p, modelFlag, effortFlag, version, providerLine };
+}
+
+export function readCatalog() {
+  const raw = read(P.CATALOG);
+  if (!raw) return {};
+  let j; try { j = JSON.parse(raw); } catch { return {}; }
+  const entries = Array.isArray(j) ? j : (j.entries || []);
+  const out = {};
+  for (const e of entries) {
+    const models = (e.discovered && e.discovered.models) || [];
+    out[e.agent] = { models: models.map((m) => ({ id: m.id, label: m.label || m.id, isDefault: !!m.isDefault })), at: (e.discovered && e.discovered.at) || null };
+  }
+  return out;
+}
+
+// default flags live in the dispatcher: `codex) need codex; codex exec ${CODEX_FLAGS:---approve-for-me} "$prompt" ;;`
+export function readDispatcherDefaults() {
+  const raw = read(P.DISPATCH);
+  const out = {};
+  if (!raw) return out;
+  const re = /^\s*([a-z][a-z0-9]*)\)\s*need\s+\w+;\s*\w+\s+\w*\s*\$\{([A-Z_]+):-([^}]*)\}/gm;
+  let m;
+  while ((m = re.exec(raw))) out[m[1]] = { var: m[2], base: m[3].trim(), known: true };
+  const re2 = /^\s*([a-z][a-z0-9]*)\)\s*need\s+\w+;\s*\w+\s+\w*\s*\$\{([A-Z_]+):-\}/gm;
+  while ((m = re2.exec(raw))) if (!out[m[1]]) out[m[1]] = { var: m[2], base: '', known: true };
+  return out;
+}
+
+// flags currently exported in dotfiles / env file: VAR="..." or VAR=-...
+export function readEnvFlags() {
+  const files = [P.PROFILE, P.BASHRC, P.ENV_FILE];
+  const out = {};
+  for (const f of files) {
+    const raw = read(f);
+    if (!raw) continue;
+    for (const line of raw.split('\n')) {
+      const m = line.match(/^\s*export\s+([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|(\S+))/);
+      if (m && m[1].endsWith('_FLAGS')) out[m[1]] = { value: m[2] ?? m[3] ?? m[4] ?? '', file: f };
+    }
+  }
+  return out;
+}
+
+export function readPiSettings() {
+  const f = path.join(P.HOME, '.pi', 'agent', 'settings.json');
+  const raw = read(f);
+  if (!raw) return null;
+  try { const j = JSON.parse(raw); return { file: f, provider: j.defaultProvider, model: j.defaultModel }; } catch { return null; }
+}
+
+export function orcaVersion() {
+  try { return execFileSync('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
+}
+
+export function scanProjects() {
+  const projects = [];
+  for (const root of P.PROJECT_ROOTS) {
+    let names = [];
+    try { names = fs.readdirSync(root); } catch { continue; }
+    for (const name of names) {
+      const dir = path.join(root, name);
+      if (!exists(path.join(dir, '.git'))) continue;
+      let branch = null;
+      try { branch = execFileSync('git', ['-C', dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch {}
+      const logPath = path.join(dir, 'tasks', 'ROUTING-LOG.md');
+      const logRaw = read(logPath);
+      const rows = logRaw ? parseRoutingLog(logRaw) : [];
+      const briefs = (() => { try { return fs.readdirSync(path.join(dir, 'tasks')).filter((f) => f.startsWith('agent-')).length; } catch { return 0; } })();
+      const fleetPath = path.join(dir, 'docs', 'agents', 'fleet.json');
+      projects.push({
+        name, dir, branch, briefs,
+        dispatches: rows.length,
+        lastDispatch: rows.length ? rows[rows.length - 1].date : null,
+        hasRoutingLog: !!logRaw, hasFleet: !!exists(fleetPath), fleetPath,
+        hasSetupHook: !!exists(path.join(dir, '.agent-setup.sh')),
+        stack: detectStack(dir),
+        agentsUsed: [...new Set(rows.map((r) => r.agent))],
+        failures: sumClasses(rows)
+      });
+    }
+  }
+  return projects.sort((a, b) => b.dispatches - a.dispatches);
+}
+
+function sumClasses(rows) {
+  const out = {};
+  for (const r of rows) for (const c of classify(r.note)) out[c] = (out[c] || 0) + 1;
+  return out;
+}
+
+function detectStack(dir) {
+  const has = (f) => !!exists(path.join(dir, f));
+  if (has('pubspec.yaml')) return 'flutter';
+  if (has('alembic.ini') || has('pyproject.toml') || has('requirements.txt')) return 'python';
+  if (has('package.json')) return 'node';
+  if (has('go.mod')) return 'go';
+  return 'other';
+}
+
+export function scanAgents() {
+  const catalog = readCatalog();
+  const dispatch = readDispatcherDefaults();
+  const env = readEnvFlags();
+  const pi = readPiSettings();
+
+  return AGENTS.map((def) => {
+    const binPath = which(def.bin);
+    const d = dispatch[def.id] || {};
+    const flagsVar = d.var || `${def.id.toUpperCase()}_FLAGS`;
+    const observedFlags = env[flagsVar] ? env[flagsVar].value : (d.base || '');
+    const baseFlags = stripModel(observedFlags || d.base || '');
+    const modelFromFlags = pickModel(observedFlags);
+    const cat = (def.catalog && catalog[def.catalog]) || { models: [] };
+    const catModels = cat.models || [];
+    const catalogAgeDays = cat.at ? Math.floor((Date.now() - cat.at) / 86400000) : null;
+    const model = def.id === 'pi' && pi?.model
+      ? { value: pi.model, source: '~/.pi/agent/settings.json' }
+      : modelFromFlags
+        ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
+        : catModels.length
+          ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
+          : { value: null, source: 'unknown' };
+    let models = catModels.map((m) => m.id);
+    if (def.catalog === 'pi' && pi?.model && !models.includes(pi.model)) models.unshift(pi.model);
+    if (model.value && !models.includes(model.value)) models.unshift(model.value);
+    return {
+      id: def.id, lane: def.lane, bin: def.bin, binPath, ready: !!binPath,
+      flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
+      observedFlags, model, models,
+      flag: def.flag, flagVerified: def.flagVerified, flagNote: def.flagNote,
+      settingsFile: def.settings ? P.expand(def.settings) : null,
+      catalogAgeDays,
+      openrouter: def.openrouter || 'vendor', orPrefix: def.orPrefix ?? null, orNote: def.orNote || '',
+      canWrite: canWrite(def)
+    };
+  });
+}
+
+function canWrite(def) {
+  const targets = [P.ENV_FILE, P.PROFILE, P.BASHRC];
+  if (def.settings) targets.push(P.expand(def.settings));
+  return targets.some((t) => { try { fs.accessSync(path.dirname(t), fs.constants.W_OK); return true; } catch { return false; } });
+}
+
+// keep the working base flags (e.g. muse --disable-sandbox) but drop the model token,
+// so agent2mind can put a different model back in without duplicating -m/--model.
+function stripModel(flags) {
+  return flags.replace(/(?:--model|-m)\s+['\"]?[\w.\/:@+-]+['\"]?/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function pickModel(flags) {
+  if (!flags) return null;
+  const m = flags.match(/(?:--model|-m)\s+['"]?([\w.\/:@+-]+)/);
+  return m ? m[1] : null;
+}
+
+export function scanAll() {
+  return {
+    generatedAt: new Date().toISOString(),
+    home: P.HOME,
+    agentHomeWritable: (() => { try { fs.accessSync(P.HOME, fs.constants.W_OK); return true; } catch { return false; } })(),
+    orca: orcaVersion(),
+    agents: scanAgents(),
+    projects: scanProjects(),
+    excluded: ['claude']
+  };
+}

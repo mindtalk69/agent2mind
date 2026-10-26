@@ -1,0 +1,68 @@
+# Reaching the dashboard from outside the server
+
+Default: `127.0.0.1:7317`, no auth. Pick one path — they compose.
+
+## 1. SSH tunnel — nothing listens, nothing to secure (safest)
+
+Server: `./bin/serve.sh`   (loopback only, no token)
+
+Desktop:
+
+```bash
+ssh -N -L 7317:127.0.0.1:7317 mlk@mlk-server
+# open http://localhost:7317
+```
+
+`./bin/tunnel.sh` prints this with your tailnet name.
+
+## 2. Tailscale Serve — a real HTTPS URL, still loopback-only (best UX)
+
+The app stays on `127.0.0.1`; Tailscale terminates TLS and only your tailnet can reach it.
+No token to carry around, no port exposed on the LAN.
+
+```bash
+cd ~/projects/agent2mind && ./bin/serve.sh &        # loopback, no token
+sudo tailscale serve --bg --https=8444 http://127.0.0.1:7317
+# open https://mlk-server.tailabef2d.ts.net:8444/
+```
+
+Port 8444 because 443 and 8443 are already used by the Caddy / ruang-koreksi stack.
+Undo with `sudo tailscale serve reset`. Check with `tailscale serve status`.
+
+## 3. Direct tailnet bind + token
+
+```bash
+A2M_TOKEN=$(openssl rand -hex 24) HOST=100.91.241.104 ./bin/serve.sh
+# open http://100.91.241.104:7317/?token=<it>
+```
+
+The first hit sets an HttpOnly cookie and redirects to a clean URL. A non-loopback bind **without**
+`A2M_TOKEN` is refused at startup — this dashboard can rewrite agent configs, so it fails closed.
+
+## 4. As a service (survives logout and reboot)
+
+```bash
+sudo install -m 644 deploy/agent2mind.service /etc/systemd/system/agent2mind.service
+sudo sh -c 'umask 077; printf "A2M_TOKEN=%s\n" "$(openssl rand -hex 24)" > /etc/agent2mind.env'
+sudo systemctl daemon-reload && sudo systemctl enable --now agent2mind
+sudo journalctl -u agent2mind -f
+```
+
+Pair it with option 2 for HTTPS: unit binds loopback, `tailscale serve` fronts it.
+The token lives in `/etc/agent2mind.env` (600, root + systemd only), never in shell history.
+
+## Auth model
+
+| situation | result |
+|---|---|
+| `HOST=127.0.0.1`, no token | every request allowed (a tunnel or Serve is the boundary) |
+| `HOST` not loopback, no token | **refuses to start**, exit 2 |
+| token set, peer not loopback | needs `?token=`, `Authorization: Bearer`, or the `a2m` cookie — else 401 |
+| token set, peer loopback | allowed (Serve/tunnel already authenticated the user) |
+
+Responses carry `cache-control: no-store`, `x-frame-options: DENY`, `referrer-policy: no-referrer`.
+
+## Notes
+
+- Must run as `orca`: agent configs live in orca's home. As `mlk` it renders but every agent reads "not on PATH".
+- If you front it with Caddy anyway, keep `A2M_TOKEN` too: this is a config-mutation surface.

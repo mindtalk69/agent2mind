@@ -1,0 +1,50 @@
+import { scanAll } from './scan.mjs';
+import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
+import * as S from './strategy.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const cmd = process.argv[2] || 'scan';
+const scan = scanAll();
+const rows = [];
+for (const p of scan.projects) { try { rows.push(...parseRoutingLog(fs.readFileSync(path.join(p.dir, 'tasks', 'ROUTING-LOG.md'), 'utf8'))); } catch {} }
+const health = fleetHealth(rows);
+const strategy = S.loadStrategy(scan);
+
+if (cmd === 'scan') {
+  console.log(`home ${scan.home} · orca ${scan.orca || 'n/a'}`);
+  for (const a of scan.agents) {
+    const h = health.agents[a.id] || {};
+    console.log(`${(a.ready ? 'ON ' : 'off')} ${a.id.padEnd(9)} ${String(a.model.value || '—').padEnd(34)} score ${String(h.score ?? '—').padStart(3)}  dispatches ${String(h.dispatches ?? 0).padStart(3)}  ${h.lastDate || ''}`);
+  }
+  const t = health.totals;
+  console.log(`\nfailures: ${Object.entries(t).filter(([k]) => k !== 'dispatches' && t[k]).map(([k, v]) => `${k}=${v}`).join(' ') || 'none'}`);
+  const sp = spendFromSessions();
+  console.log(`tokens: ${sp.total.total.toLocaleString()} total (${sp.total.input.toLocaleString()} in / ${sp.total.output.toLocaleString()} out) from ${sp.scanned} session files`);
+  const g = gateStats();
+  console.log(`gate: ${g ? `${g.runs} runs, ${g.accept} accept / ${g.escalate} escalate` : 'no log'}`);
+  process.exit(0);
+}
+if (cmd === 'plan') {
+  const plan = S.buildPlan(strategy, scan, { updateClaudeMd: process.argv.includes('--claude-md') });
+  for (const c of plan.changes) {
+    console.log(`\n[${c.kind}] ${c.file}`);
+    const b = c.before.split('\n').length, a = c.after.split('\n').length;
+    console.log(`  ${b} → ${a} lines`);
+  }
+  console.log(`\n${plan.changes.length} file(s) would change; ${plan.privileged.length} privileged item(s) need sudo.`);
+  process.exit(0);
+}
+if (cmd === 'apply') {
+  const yes = process.argv.includes('--yes');
+  const plan = S.buildPlan(strategy, scan, { updateClaudeMd: process.argv.includes('--claude-md') });
+  const res = S.applyPlan(plan, { confirm: yes });
+  console.log(JSON.stringify(res, null, 2));
+  process.exit(res.applied ? 0 : 1);
+}
+if (cmd === 'export') {
+  const sp = spendFromSessions(); const g = gateStats();
+  process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
+  process.exit(0);
+}
+console.log('usage: node src/cli.mjs scan|plan|apply|export [--yes] [--claude-md]');

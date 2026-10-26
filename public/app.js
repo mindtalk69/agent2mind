@@ -1,0 +1,302 @@
+let S = null;
+const ORID = (id) => (id || '').replace(/^openrouter\//, '');
+const orModel = (id) => (S?.openrouter?.models?.models || []).find((m) => m.id === ORID(id));
+const fmt$ = (n) => '$' + (n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3));
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const human = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n ?? 0));
+const WHY = {
+  billing: 'top up credits, or move the lane to a free/hosted model',
+  auth: 're-login that CLI, then re-run one tiny task to confirm',
+  model: 'model removed or at capacity — pick another id',
+  timeout: 'task too large: split it, or raise --timeout',
+  process: 'read the worker log before resending the same task',
+  scope: 'brief too vague: name the exact files and acceptance check',
+  repair: 'you repaired it by hand — tighten the acceptance criteria',
+  slow: 'not a failure, but budget the time'
+};
+
+async function load(refresh) {
+  const r = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
+  S = await r.json();
+  render();
+}
+
+function render() {
+  $('#machine').textContent = S.scan.home;
+  $('#orca').textContent = 'orca ' + (S.scan.orca || 'n/a');
+  $('#stamp').textContent = 'scanned ' + new Date(S.scan.generatedAt).toLocaleTimeString();
+  if (!S.scan.agentHomeWritable) $('#machine').textContent += ' · read-only (preview only)';
+  renderKPIs();
+  renderFleet();
+  renderReasons();
+  renderSpend();
+  renderProjects();
+  renderPlan(S.plan);
+  animate();
+}
+
+function renderKPIs() {
+  const h = S.health.totals;
+  const scored = Object.values(S.health.agents).filter((a) => a.score != null);
+  const avg = scored.length ? Math.round(scored.reduce((s, a) => s + a.score, 0) / scored.length) : 0;
+  const gate = S.gate;
+  const tiles = [
+    { v: S.summary.ready + '/' + S.summary.agents, l: 'agents ready', s: 'resolvable on PATH' },
+    { v: avg, l: 'fleet health', s: 'weighted, last 20 dispatches' },
+    { v: S.summary.dispatches, l: 'dispatches logged', s: S.summary.projects + ' projects' },
+    { v: gate ? Math.round((gate.accept / Math.max(1, gate.runs)) * 100) + '%' : '—', l: 'gate accept', s: gate ? gate.runs + ' runs' : 'no gate log' },
+    { v: human(S.spend.total.total), l: 'tokens observed', s: human(S.spend.total.input) + ' in / ' + human(S.spend.total.output) + ' out' }
+  ];
+  $('#kpis').innerHTML = tiles.map((t) => `<div class="kpi"><div class="v" data-count="${typeof t.v === 'number' ? t.v : ''}">${esc(t.v)}</div><div class="l">${esc(t.l)}</div><div class="s">${esc(t.s)}</div></div>`).join('');
+}
+
+function renderFleet() {
+  const strat = Object.fromEntries(S.strategy.agents.map((a) => [a.id, a]));
+  $('#fleet').innerHTML = S.scan.agents.map((a) => {
+    const s = strat[a.id] || { model: '', extraFlags: '' };
+    const h = S.health.agents[a.id] || {};
+    const drift = s.model && a.model.value && s.model !== a.model.value;
+    const cls = !a.ready ? 'off' : drift ? '' : 'ok';
+    const dotCls = !a.ready ? 'off' : drift ? 'drift' : 'ok';
+    const reasons = Object.entries(h.reasons || {}).sort((x, y) => y[1] - x[1]).slice(0, 3);
+    const score = h.score ?? 0;
+    const C = 113;
+    const nativeOpts = (a.models || []).filter((m) => !orModel(m)).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
+    const canOR = a.openrouter === 'native' || a.openrouter === 'supported';
+    const orOpts = !canOR ? '' : (S.openrouter?.models?.models || []).slice(0, 400).map((m) => {
+      const val = (a.orPrefix || '') + m.id;
+      const price = m.free ? 'free' : fmt$(m.promptPerM) + '/' + fmt$(m.completionPerM) + ' per 1M';
+      return `<option value="${esc(val)}">${esc(m.name)} · ${esc(price)}</option>`;
+    }).join('');
+    const options = (orOpts ? `<optgroup label="native">${nativeOpts}</optgroup><optgroup label="openrouter">${orOpts}</optgroup>` : nativeOpts);
+    const chosen = orModel(s.model || a.model.value || '');
+    const priceLine = chosen ? (chosen.free ? 'free tier' : fmt$(chosen.promptPerM) + ' in / ' + fmt$(chosen.completionPerM) + ' out per 1M') : '';
+    return `<div class="card ${cls}" data-agent="${esc(a.id)}">
+      <div class="hd"><span class="dot ${dotCls}"></span><span class="name">${esc(a.id)}</span><span class="lane">${esc(a.lane)}</span>
+        <button class="x" data-remove="${esc(a.id)}" title="remove from roster">×</button></div>
+      <div>
+        <div class="lbl"><span>model</span><span class="src">${esc(a.model.source || '')}</span></div>
+        <input list="dl-${esc(a.id)}" data-field="model" value="${esc(s.model || a.model.value || '')}" placeholder="pick or type a model id" />
+        <datalist id="dl-${esc(a.id)}">${options}</datalist>
+        <div class="src" style="margin-top:4px">${a.openrouter === 'vendor' ? '⛔ ' + esc(a.orNote) : a.openrouter === 'proxy' ? '⚠ ' + esc(a.orNote) + ' — not offered' : priceLine || (canOR ? 'openrouter models available' : esc(a.orNote || ''))}</div>
+      </div>
+      <div>
+        <div class="lbl"><span>extra flags</span><span class="src">${esc(a.flagsVar)}</span></div>
+        <input data-field="extraFlags" value="${esc(s.extraFlags || '')}" placeholder="e.g. --effort high" />
+        <div class="src" style="margin-top:5px">→ ${esc(preview(s, a))}</div>
+      </div>
+      <div class="ft">
+        <svg class="ring" viewBox="0 0 44 44"><circle class="bg" cx="22" cy="22" r="18"></circle>
+          <circle class="fg" cx="22" cy="22" r="18" data-score="${score}" stroke-dasharray="${C}" stroke-dashoffset="${C}"></circle></svg>
+        <div class="chips">
+          ${!a.ready ? '<span class="tag bad">not on PATH</span>' : ''}
+          ${drift ? `<span class="tag">observed ${esc(a.model.value)}</span>` : ''}
+          ${a.flagVerified ? '' : '<span class="tag warn">flag unverified</span>'}
+          ${a.catalogAgeDays != null && a.catalogAgeDays > 7 ? `<span class="tag warn">catalog ${a.catalogAgeDays}d old</span>` : ''}
+          ${reasons.map(([k, v]) => `<span class="tag ${k === 'billing' || k === 'auth' || k === 'model' ? 'bad' : k === 'timeout' || k === 'scope' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join('')}
+          ${h.lastDate ? `<span class="tag">${esc(h.lastDate)}</span>` : '<span class="tag">no history</span>'}
+        </div>
+      </div>
+      <div class="src">${h.dispatches || 0} dispatches${h.trend != null ? ` · trend ${h.trend > 0 ? '+' : ''}${h.trend}` : ''}</div>
+    </div>`;
+  }).join('');
+  $('#fleet-note').textContent = S.summary.drift.length ? 'drift: ' + S.summary.drift.join(', ') : 'in sync with observed config';
+}
+
+function preview(s, a) {
+  const parts = [];
+  if (s.baseFlags || a.baseFlags) parts.push(s.baseFlags || a.baseFlags);
+  if (s.model) parts.push((s.modelFlag || a.flag) + ' ' + s.model);
+  if (s.extraFlags) parts.push(s.extraFlags);
+  return parts.join(' ') || '(no flags)';
+}
+
+function renderReasons() {
+  const t = S.health.totals;
+  const keys = Object.keys(WHY).filter((k) => t[k]);
+  const max = Math.max(1, ...keys.map((k) => t[k]));
+  $('#reasons').innerHTML = keys.sort((a, b) => t[b] - t[a]).map((k) => `
+    <div class="rrow" title="${esc(WHY[k])}">
+      <div class="n">${esc(k)}<div class="src">${esc(WHY[k])}</div></div>
+      <div class="bar"><i data-w="${Math.round((t[k] / max) * 100)}" class="${['billing', 'auth', 'model'].includes(k) ? 'hot' : ''}"></i></div>
+      <div class="c">${t[k]}</div>
+    </div>`).join('') || '<div class="src">no failures logged yet</div>';
+}
+
+function renderSpend() {
+  const or = S.openrouter || {};
+  const cr = or.credits || {};
+  const md = or.models || {};
+  const used = cr.usage != null && cr.limit ? Math.min(100, (cr.usage / cr.limit) * 100) : 0;
+  const orPanel = `<div class="orc">
+      <div class="lbl"><span>OpenRouter</span><span class="src">${esc(or.key ? or.key.source : 'no key found')}</span></div>
+      ${cr.ok ? `<div class="big">${cr.remaining != null ? fmt$(cr.remaining) : '—'}<span class="of"> / ${cr.limit ? fmt$(cr.limit) : 'no cap'}</span></div>
+        <div class="bar" style="margin:8px 0"><i data-w="${Math.round(used)}%" class="hot"></i></div>
+        <div class="sub">used ${fmt$(cr.usage || 0)}${cr.freeTier ? ' · free tier' : ''} · ${esc(cr.source)}</div>`
+        : `<div class="sub">${esc(cr.error || 'not fetched')}</div>`}
+      <div class="sub" style="margin-top:8px">${md.count || 0} models · ${md.free || 0} free · ${md.at ? new Date(md.at).toLocaleString() : '—'}</div>
+      <button class="btn ghost" id="or-refresh" style="margin-top:10px">Refresh catalog + credits</button>
+    </div>`;
+  $('#spend')._or = orPanel;
+  const g = S.gate;
+  const days = g ? Object.entries(g.byDay).sort().slice(-14) : [];
+  const max = Math.max(1, ...days.map(([, d]) => d.tokens));
+  $('#spend').innerHTML = `
+    <div class="big">${human(S.spend.total.total)}</div>
+    <div class="sub">tokens across pi · grok · codex · opencode session logs (${S.spend.scanned} files)</div>
+    <div class="sub" style="margin-top:10px">gate spend <b>${human(g ? g.tokens : 0)}</b> tokens · ${g ? g.accept + ' accept / ' + g.escalate + ' escalate' : 'no log'}</div>
+    <div class="spark">${days.map(([d, v]) => `<i data-h="${Math.max(4, Math.round((v.tokens / max) * 52))}" title="${esc(d)} · ${v.tokens} tokens"></i>`).join('')}</div>
+    <div class="sub" style="margin-top:10px">${esc(costLine())}</div>${orPanel}`;
+}
+
+function costLine() {
+  const parts = [];
+  for (const [agent, t] of Object.entries(S.spend.byAgent || {})) {
+    const st = (S.strategy.agents || []).find((x) => x.id === agent);
+    const p = st && orModel(st.model);
+    if (!p || p.free) continue;
+    const usd = ((t.input || 0) / 1e6) * p.promptPerM + ((t.output || 0) / 1e6) * p.completionPerM;
+    if (usd > 0) parts.push(agent + ' ≈ ' + fmt$(usd));
+  }
+  return parts.length ? 'estimated from listed rates × observed tokens: ' + parts.join(' · ') : 'no priced model is selected yet — pick an OpenRouter model to get a money estimate.';
+}
+
+function renderProjects() {
+  const rows = S.scan.projects.map((p) => {
+    const cfg = S.strategy.projects[p.name] || { apply: false };
+    const gaps = [];
+    if (!p.hasSetupHook && p.stack !== 'node') gaps.push(p.stack + ' setup hook');
+    if (!p.hasFleet && cfg.apply) gaps.push('fleet.json');
+    if (!p.hasRoutingLog) gaps.push('routing log');
+    return `<tr>
+      <td><label class="chk"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${esc(p.name)}</label></td>
+      <td><span class="tag">${esc(p.stack)}</span></td>
+      <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
+      <td class="src">${esc(p.lastDispatch || '—')}</td>
+      <td class="src">${esc(p.agentsUsed.join(', ') || '—')}</td>
+      <td class="src">${gaps.length ? '<span class="gap">' + esc(gaps.join(', ')) + '</span>' : '—'}</td>
+    </tr>`;
+  }).join('');
+  $('#projects').innerHTML = `<thead><tr><th>project</th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>gaps</th></tr></thead><tbody>${rows}</tbody>`;
+}
+
+function renderPlan(plan) {
+  const el = $('#plan');
+  if (!plan || !plan.changes.length) { el.className = 'plan empty'; el.textContent = 'Nothing to change — the strategy matches every writable target.'; }
+  else {
+    el.className = 'plan';
+    el.innerHTML = plan.changes.map((c) => `<div class="chg">
+      <div class="t">[${esc(c.kind)}] <b>${esc(c.file)}</b></div>
+      <div class="m">${c.before.split('\n').length} → ${c.after.split('\n').length} lines · ${esc(c.target)}</div>
+      <pre>${esc(c.after.slice(0, 1400))}${c.after.length > 1400 ? '\n… truncated' : ''}</pre>
+    </div>`).join('');
+  }
+  $('#privileged').innerHTML = plan && plan.privileged.length ? `<div class="priv"><b>needs sudo (not writable by this account)</b><div>${esc(plan.privileged[0].reason)}</div><pre>${esc(plan.privileged[0].commands.join('\n'))}</pre></div>` : '';
+  $('#apply').disabled = !plan || !plan.changes.length;
+}
+
+function animate() {
+  const g = window.gsap;
+  document.querySelectorAll('.ring .fg').forEach((c) => {
+    const score = Number(c.dataset.score || 0);
+    const off = 113 * (1 - score / 100);
+    if (g) g.to(c, { strokeDashoffset: off, duration: 1, ease: 'power2.out' }); else c.style.strokeDashoffset = off;
+  });
+  document.querySelectorAll('.bar i').forEach((b) => {
+    const w = b.dataset.w + '%';
+    if (g) g.to(b, { width: w, duration: .8, ease: 'power2.out' }); else b.style.width = w;
+  });
+  document.querySelectorAll('.spark i').forEach((s) => {
+    const h = s.dataset.h + 'px';
+    if (g) g.fromTo(s, { height: 0 }, { height: h, duration: .5, ease: 'power2.out' }); else s.style.height = h;
+  });
+  if (g) {
+    g.from('.kpi', { y: 14, opacity: 0, duration: .45, stagger: .05, ease: 'power2.out' });
+    g.from('.card', { y: 16, opacity: 0, duration: .5, stagger: .04, ease: 'power2.out', clearProps: 'opacity' });
+    g.from('.rrow', { x: -10, opacity: 0, duration: .4, stagger: .04 });
+    document.querySelectorAll('.card').forEach((c) => {
+      if (c.querySelector('.tag')) g.to(c, { boxShadow: '0 0 0 1px #b28bff33 inset', duration: 1.6, repeat: -1, yoyo: true, ease: 'sine.inOut' });
+    });
+  } else document.body.classList.add('no-anim');
+  if (window.anime) anime({ targets: '.spark i', opacity: [.5, .95], delay: anime.stagger(40), direction: 'alternate', loop: true, duration: 1200, easing: 'easeInOutSine' });
+}
+
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    await fetch('/api/strategy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy }) });
+    toast('strategy saved');
+  }, 400);
+}
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('on');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200);
+}
+
+document.addEventListener('input', (e) => {
+  const card = e.target.closest('.card');
+  if (card) {
+    const a = S.strategy.agents.find((x) => x.id === card.dataset.agent);
+    if (!a) return;
+    a[e.target.dataset.field] = e.target.value;
+    const p = card.querySelector('.src[style]');
+    if (p) p.textContent = '→ ' + preview(a, S.scan.agents.find((x) => x.id === a.id) || {});
+    save(); return;
+  }
+  const cb = e.target.closest('[data-project]');
+  if (cb) {
+    const name = cb.dataset.project;
+    S.strategy.projects[name] = S.strategy.projects[name] || { apply: false, agents: [] };
+    S.strategy.projects[name].apply = cb.checked;
+    save();
+  }
+});
+
+$('#addform').onsubmit = async (e) => {
+  e.preventDefault();
+  const spec = { id: $('#f-id').value, bin: $('#f-bin').value, lane: $('#f-lane').value, flag: $('#f-flag').value, openrouter: $('#f-or').value };
+  const r = await fetch('/api/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(spec) });
+  const out = await r.json();
+  if (out.error) return toast(out.error);
+  toast('added ' + out.added.id);
+  $('#addform').reset(); $('#f-flag').value = '--model';
+  load(true);
+};
+$('#rescan').onclick = () => load(true);
+document.addEventListener('click', async (e) => {
+  const rm = e.target.closest('[data-remove]');
+  if (rm) {
+    const id = rm.dataset.remove;
+    if (!confirm('Remove ' + id + ' from the roster? Its history stays in the routing logs.')) return;
+    const r = await fetch('/api/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'remove', id }) });
+    const out = await r.json();
+    toast(out.error || ('removed ' + id));
+    return load(true);
+  }
+  if (e.target.id === 'probe') {
+    const bin = $('#f-bin').value.trim() || $('#f-id').value.trim();
+    const r = await fetch('/api/agents/probe', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ bin }) });
+    const p = await r.json();
+    $('#probe-out').textContent = p.found ? `found ${p.path} ${p.version || ''} · model flag ${p.modelFlag || 'none'} · ${p.providerLine || ''}` : 'not on PATH';
+    if (p.modelFlag) $('#f-flag').value = p.modelFlag;
+    return;
+  }
+  if (e.target.id !== 'or-refresh') return;
+  e.target.disabled = true; e.target.textContent = 'refreshing…';
+  await fetch('/api/openrouter/refresh', { method: 'POST' });
+  await load(true);
+});
+$('#preview').onclick = async () => {
+  const r = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, updateClaudeMd: $('#opt-claude').checked }) });
+  renderPlan(await r.json());
+  toast('plan previewed');
+};
+$('#apply').onclick = async () => {
+  const r = await fetch('/api/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, confirm: true, updateClaudeMd: $('#opt-claude').checked }) });
+  const out = await r.json();
+  if (out.applied) { toast(`applied ${out.written.length} file(s)`); load(true); }
+  else toast(out.reason || 'not applied');
+};
+load(false);
