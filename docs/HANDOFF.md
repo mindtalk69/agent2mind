@@ -193,10 +193,11 @@ high-contrast color (cyan, violet, green, amber, coral). The first animation is 
 dashed connectors with matching arrowheads, SVG packet dots moving along every path, and staggered node
 reveals. The Decide column also names the coordinators: **Jev** (teal, triage/classify), **Hermes**
 (blue, context/recall/spec lint) and **Claude** (gold, lead/plan/review). Agent/model nodes carry
-**16×16 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic) from
-`public/logos.js`. It is built from local scan/gate/strategy counts only (no model calls, no
-Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches between Fleet
-and one project;
+**16×16 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic, Qwen, MiniMax)
+from `public/logos.js`. **qwen** and **minimax** are drawn as dashed, muted “installed · inactive”
+nodes until they join the roster. It is built from local scan/gate/strategy counts only (no model
+calls, no Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches
+between Fleet and one project;
 selecting a project redraws the same SVG with that project's lanes/tooling and adds a live condition row
 (branch, dirty, HEAD, dispatches, tooling) polled every 5 s, and a tooling change redraws the diagram.
 **Projects** has a **map** button per repo opening the same first-SVG style lane map with
@@ -346,3 +347,16 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
 running the pre-15:44 code. `npm test` runs the seven-test `node:test` suite.
+
+### Adding an agent later
+
+When a new CLI is installed but not yet enabled, keep the diagram honest:
+
+1. Add it to `data/agents.json` (and the `DEFAULT_AGENTS` fallback in `src/agents.mjs`) only when it
+   should join the roster; until then list it in `INACTIVE_AGENTS` in `public/app.js` so it appears as
+   a dashed inactive node.
+2. Add its provider id to `AGENT_LOGO` in `public/app.js` and its path to `public/logos.js`. Unknown
+   ids already fall back to a 16 px initial badge, so the diagram does not break.
+3. Add a model source in `src/providers.mjs` if the vendor exposes a catalog; otherwise keep the
+   strategy model empty and show the active default when discovery is available.
+4. Re-run `test/readable.test.mjs` (the service runs as orca and cannot read 600 files).

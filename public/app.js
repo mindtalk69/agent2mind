@@ -295,18 +295,23 @@ function renderTooling() {
 
 const TONE = {
   observe: '#56CCF2', decide: '#BB86FC', apply: '#6FCF97', execute: '#F2C94C', gate: '#FF7A90',
-  jev: '#2DD4BF', hermes: '#60A5FA', claude: '#F59E0B'
+  jev: '#2DD4BF', hermes: '#60A5FA', claude: '#F59E0B', inactive: '#64748B'
 };
 const LOGOS = (typeof window !== 'undefined' && window.LOGOS) || {};
-const AGENT_LOGO = { codex: 'openai', agy: 'gemini', dsh: 'deepseek', pi: 'openrouter', grok: 'x', muse: 'meta', opencode: 'openrouter' };
-const agentLogo = (id) => AGENT_LOGO[id] || '';
+const AGENT_LOGO = {
+  codex: 'openai', agy: 'gemini', dsh: 'deepseek', pi: 'openrouter', grok: 'x', muse: 'meta',
+  opencode: 'openrouter', qwen: 'qwen', minimax: 'minimax'
+};
+const INACTIVE_AGENTS = [{ id: 'qwen' }, { id: 'minimax' }];
+const agentLogo = (id) => AGENT_LOGO[id] || id;
 function archMarkers(prefix) {
   return Object.entries(TONE).map(([k, c]) => `<marker id="${prefix}-${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="${c}"/></marker>`).join('');
 }
 function archNode(x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') {
-  const mark = logo && LOGOS[logo]
-    ? `<g class="a-logo" transform="translate(${x + w - 26} ${y + 8}) scale(0.6667)">${LOGOS[logo]}</g>`
+  const glyph = logo
+    ? (LOGOS[logo] || `<text x="12" y="18" font-size="18" text-anchor="middle">${esc(String(logo).slice(0, 1).toUpperCase())}</text>`)
     : '';
+  const mark = glyph ? `<g class="a-logo" transform="translate(${x + w - 26} ${y + 8}) scale(0.6667)">${glyph}</g>` : '';
   return `<g class="a-node t-${tone}" style="--d:${d}s"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>${mark}<text x="${x + 13}" y="${y + 22}" class="a-t">${esc(title)}</text><text x="${x + 13}" y="${y + 40}" class="a-s">${esc(short(sub))}</text></g>`;
 }
 function archFlow(d, tone = 'execute', prefix = 'arr') {
@@ -400,7 +405,19 @@ function renderArchitecture() {
   const n = S.summary;
   const g = S.gate || {};
   const agents = S.strategy.agents.filter((a) => a.enabled);
+  const activeIds = new Set(agents.map((a) => a.id));
+  const inactive = INACTIVE_AGENTS.filter((a) => !activeIds.has(a.id));
+  const agentRows = Math.max(1, Math.ceil(agents.length / 2));
+  const inactiveRows = Math.ceil(inactive.length / 2);
+  const inactiveTop = 230 + agentRows * 70;
+  const gateY = inactive.length ? inactiveTop + inactiveRows * 60 + 10 : 530;
+  const mergeY = gateY + 76;
+  const viewH = mergeY + 60;
+  const agentBottom = inactive.length
+    ? inactiveTop + (inactiveRows - 1) * 60 + 50
+    : 230 + (agentRows - 1) * 70 + 54;
   const boxes = agents.map((a, i) => archNode(860 + (i % 2) * 150, 230 + Math.floor(i / 2) * 70, 135, 54, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i, 'execute', agentLogo(a.id))).join('');
+  const inactiveBoxes = inactive.map((a, i) => archNode(860 + (i % 2) * 150, inactiveTop + Math.floor(i / 2) * 60, 135, 50, a.id, 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id))).join('');
   const flows = [
     ...[56, 138, 220, 302].map((y) => archFlow(`M220 ${y + 29} H280`, 'observe')),
     ...[56, 138, 220, 302, 384].map((y) => archFlow(`M520 ${y + 29} H570`, 'decide')),
@@ -412,10 +429,10 @@ function renderArchitecture() {
     archFlow('M400 510 V520', 'claude'),
     archFlow('M1000 114 V138', 'execute'),
     archFlow('M1000 196 V230', 'execute'),
-    archFlow('M1000 494 V530', 'execute'),
-    archFlow('M1000 588 V606', 'gate')
+    archFlow(`M1000 ${agentBottom} V${gateY}`, 'execute'),
+    archFlow(`M1000 ${gateY + 58} V${mergeY}`, 'gate')
   ].join('');
-  el.innerHTML = `<svg class="arch-svg" viewBox="0 0 1180 670" role="img" aria-label="agent2mind fleet architecture">
+  el.innerHTML = `<svg class="arch-svg" viewBox="0 0 1180 ${viewH}" role="img" aria-label="agent2mind fleet architecture">
     <defs>${archMarkers('arr')}</defs>
     ${archStage(30, 'OBSERVE', 'observe')}${archStage(280, 'DECIDE', 'decide')}${archStage(570, 'APPLY', 'apply')}${archStage(860, 'EXECUTE', 'execute')}
     ${archNode(30, 56, 190, 58, 'machine scan', `${n.ready}/${n.agents} agents ready`, 0, 'observe')}
@@ -445,12 +462,13 @@ function renderArchitecture() {
     ${archNode(570, 384, 200, 58, 'RTK + jCodeMunch', 'project defaults', 0.2, 'apply')}
     ${archNode(860, 56, 280, 58, 'agent-dispatch', 'one worktree per task', 0, 'execute')}
     ${archNode(860, 138, 280, 58, 'worktree', 'isolated branch', 0.05, 'execute')}
-    ${boxes}
-    ${archNode(860, 530, 280, 58, 'gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`, 0.2, 'gate')}
-    ${archNode(860, 606, 280, 50, 'merge', 'review → rebase', 0.25, 'gate')}
+    ${boxes}${inactiveBoxes}
+    ${inactive.length ? `<text class="a-edge" x="860" y="${inactiveTop - 6}">installed · inactive</text>` : ''}
+    ${archNode(860, gateY, 280, 58, 'gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`, 0.2, 'gate')}
+    ${archNode(860, mergeY, 280, 50, 'merge', 'review → rebase', 0.25, 'gate')}
     ${flows}
     <text class="a-edge" x="226" y="50">reads</text><text class="a-edge" x="531" y="50">writes</text><text class="a-edge" x="790" y="50">dispatch</text>
-    <text class="a-edge" x="1006" y="520">gate</text><text class="a-edge" x="1006" y="600">merge</text>
+    <text class="a-edge" x="1006" y="${gateY - 10}">gate</text><text class="a-edge" x="1006" y="${mergeY - 6}">merge</text>
   </svg>`;
 }
 
