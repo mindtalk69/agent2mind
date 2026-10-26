@@ -1,6 +1,6 @@
 # Handoff — state of agent2mind
 
-_Last updated 2026-10-26 15:45. Written so a fresh session (or a human in three months) can pick this
+_Last updated 2026-10-26 15:47. Written so a fresh session (or a human in three months) can pick this
 up without re-deriving anything. Read this first, then `GUIDE.md`._
 
 ## What this project is
@@ -37,14 +37,15 @@ There are two valid network shapes. **Do not mix them** — that is what broke 8
 | loopback | `./bin/serve.sh` | `http://127.0.0.1:7317` | no token; the tunnel/Serve is the boundary |
 | tailnet (current unit) | `agent2mind.service` | `http://100.91.241.104:7317` | token required |
 
-The unit binds the tailnet IP but Tailscale Serve still proxies to `127.0.0.1:7317`, and the manually
-started loopback instance was killed during the 2026-10-26 restart. As of this writing **8444 returns
-502**; direct `http://100.91.241.104:7317/?token=…` still works. Fix:
+The unit was restarted 2026-10-26 15:44 (PID 274141) and Tailscale Serve now points at the tailnet
+listener:
 
 ```bash
 sudo tailscale serve --bg --https=8444 http://100.91.241.104:7317
-sudo systemctl restart agent2mind        # also loads the pending code changes
 ```
+
+`8444` returns **401 without the token** — that is healthy, not a fault. The manual loopback instance is
+gone; do not start a second one just to make Serve work.
 
 `docs/REMOTE.md` has the full matrix. The auth code checks the token **before** the peer address, so a
 token-set server requires a token even from loopback.
@@ -148,33 +149,31 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Restart the unit to load the new code** (`redactPlan` + timestamp normalization). The running
-   `agent2mind.service` is still the process started 14:03; verify with
-   `systemctl show agent2mind -p ExecMainStartTimestamp -p MainPID`.
-2. **Repoint Tailscale Serve** to the tailnet listener (see Run it), or switch the unit to
-   `HOST=127.0.0.1` and keep the `127.0.0.1` target. Pick one and make the docs say the same thing.
-3. **Rotate the DeepSeek key** (it was exposed in plan diffs).
-4. The hand-written lane table inside `~/.claude/CLAUDE.md` is stale (`muse wonder`, `grok 4.7`,
+1. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
+2. The hand-written lane table inside `~/.claude/CLAUDE.md` is stale (`muse wonder`, `grok 4.7`,
    `wt/*` worktrees). The generated `agent2mind:lanes` block at the end is now correct; replace the
    prose table with a pointer to it.
-5. **`smartlib-basic` bootstrap** — dry run is clean (creates `.agent-setup.sh` for python, appends the
+3. **`smartlib-basic` bootstrap** — dry run is clean (creates `.agent-setup.sh` for python, appends the
    lane table; `tasks/` and `fleet.json` already exist). Apply with
    `node src/cli.mjs bootstrap smartlib-basic --yes`. Its 24 dispatches ran with *no* Python deps installed.
-6. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
-7. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
+4. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
+5. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
    live only in `/home/orca/projects/sim-koreksi`. Pushing that repo also publishes its 22 unpushed
    agent commits — needs an explicit decision.
-8. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
+6. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
    real dispatch before trusting it.
-9. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
+7. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
+8. **Harden `probeBin`** — it currently accepts path traversal and executes the file as orca. Restrict to
+   bare command names, or split "probe this path" into an explicit privileged action.
 
 ## Next session, first three commands
 
 ```bash
 cd ~/projects/agent2mind
-sudo systemctl restart agent2mind
-sudo tailscale serve --bg --https=8444 http://100.91.241.104:7317
+systemctl status agent2mind --no-pager
 curl -s -o /dev/null -w '%{http_code}\n' https://mlk-server.tailabef2d.ts.net:8444/   # 401 is healthy
 ```
 
-Then, as orca: `node src/cli.mjs bootstrap smartlib-basic` (dry run, then `--yes`).
+Then, as orca: `node src/cli.mjs bootstrap smartlib-basic` (dry run, then `--yes`). The dashboard
+should now show **0 pending changes**; if it still shows timestamp-only diffs, the unit is running the
+pre-15:44 code.
