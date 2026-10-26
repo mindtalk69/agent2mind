@@ -165,13 +165,14 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
 (`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab is a
-**top-to-bottom, CSS-3D** pipeline — navy observe, blue decide, cyan apply, teal execute, gold gate —
-with animated connectors/dots; it is built from local scan/gate/strategy counts only (no model calls,
-no Three.js/WebGL dependency). **Projects** has a **map** button per repo opening the same vertical
-style lane map (agents, models, tooling dots); if the project has no dispatch history it shows the
-configured roster, labelled as such. The **Project tooling** panel reads `p.tooling` from `/api/state`
-and POSTs `{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really
-installs RTK and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart
+**portrait, flat** (no 3D) pipeline — navy observe, blue decide, cyan apply, teal execute, gold gate —
+with the first animation kept: flowing dashed connectors, a falling packet, and staggered reveals. It
+is built from local scan/gate/strategy counts only (no model calls, no Three.js/WebGL dependency).
+**Projects** has a **map** button per repo opening the same portrait style lane map (agents, models,
+tooling dots); if the project has no dispatch history it shows the configured roster, labelled as such.
+The **Project tooling** panel reads `p.tooling` from `/api/state` and POSTs
+`{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really installs RTK
+and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart
 to load the route.
 
 ## Decisions and why (do not silently reverse these)
@@ -184,7 +185,7 @@ to load the route.
 | generated timestamps are ignored when diffing | `env.sh` and `fleet.json` carry a new timestamp each build; without normalization every preview shows drift and every Apply rewrites unchanged files |
 | API plan copies are redacted | plan diffs echo whole dotfiles, so a secret anywhere in `~/.profile` was served by `/api/state`; the raw plan now never leaves the server except through apply |
 | Serve targets the address the unit binds | a `127.0.0.1` target needs a loopback-bound process; the unit binds the tailnet IP |
-| architecture art is CSS 3D, not Three.js | no CDN/WebGL dependency, works offline and on mobile; navy/blue/cyan/teal/gold still separate the five stages |
+| architecture art is flat portrait, not Three.js | no CDN/WebGL dependency, works offline and on mobile; navy/blue/cyan/teal/gold still separate the five stages |
 | one worktree per **task**, not per lane | the tooling already does this; two tasks in a lane would share a checkout |
 | lanes are per project, and a lane needs ~3 logged dispatches | `grok` was a declared lane for days with zero dispatches; a hypothesis is not a lane |
 | briefs are tracked in git | the gate scores a diff against the brief, so the brief must outlive the machine (sim-koreksi's `tasks/*` gitignore is the counter-example) |

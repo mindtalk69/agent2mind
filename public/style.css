@@ -145,17 +145,17 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .tabpane[hidden]{display:none}
 @media(max-width:700px){.tabs{margin-left:12px;margin-right:12px}}
 
-/* ---------- architecture: vertical palette pipeline, CSS 3D ---------- */
+/* ---------- architecture: portrait palette pipeline ---------- */
 .arch-wrap{overflow:auto}
-.arch-flow{--navy:#0B1730;--blue:#163A60;--cyan:#20C5DC;--teal:#16B69A;--gold:#E4B65A;display:flex;flex-direction:column;max-width:1040px;margin:0 auto;perspective:1400px}
-.arch-step{--sc:var(--blue);--sc-line:var(--sc);--sc-ink:#e8eef7;position:relative;border:1px solid #1d2532;border-left:4px solid var(--sc-line);border-radius:14px;padding:14px 16px;background:linear-gradient(180deg,#0e1c2e,#0a1523);box-shadow:0 24px 50px -36px var(--sc-line);transform-origin:top center;transform:perspective(1200px) rotateX(2.2deg);animation:archLift 9s ease-in-out infinite;animation-delay:var(--d,0s);will-change:transform;transition:box-shadow .25s,transform .25s}
-.arch-step:hover{animation-play-state:paused;transform:perspective(1200px) rotateX(.4deg) translateZ(14px);box-shadow:0 32px 60px -30px var(--sc-line)}
+.arch-flow{--navy:#0B1730;--blue:#163A60;--cyan:#20C5DC;--teal:#16B69A;--gold:#E4B65A;display:flex;flex-direction:column;max-width:680px;margin:0 auto}
+.arch-step{--sc:var(--blue);--sc-line:var(--sc);--sc-ink:#e8eef7;position:relative;border:1px solid #1d2532;border-top:3px solid var(--sc);border-left:5px solid var(--sc-line);border-radius:14px;padding:14px 16px;background:#0a1523;background:linear-gradient(180deg,color-mix(in srgb,var(--sc) 22%,#0a1523) 0%,#0a1523 62%);box-shadow:0 24px 50px -38px var(--sc-line);transition:box-shadow .25s,border-color .25s}
+.arch-step:hover{box-shadow:0 32px 60px -30px var(--sc-line);border-color:var(--sc-line)}
 .arch-step.s-observe{--sc:var(--navy);--sc-line:var(--blue);--sc-ink:var(--gold)}
 .arch-step.s-decide{--sc:var(--blue);--sc-line:var(--blue);--sc-ink:#eaf3ff}
 .arch-step.s-apply{--sc:var(--cyan);--sc-line:var(--cyan);--sc-ink:#041019}
 .arch-step.s-execute{--sc:var(--teal);--sc-line:var(--teal);--sc-ink:#04130f}
 .arch-step.s-gate{--sc:var(--gold);--sc-line:var(--gold);--sc-ink:#1a1204}
-.arch-step-head{display:flex;gap:10px;align-items:flex-start;margin-bottom:10px}
+.arch-step-head{display:flex;gap:10px;align-items:flex-start;margin-bottom:12px;padding:8px 10px;border:1px solid #223049;border:1px solid color-mix(in srgb,var(--sc) 48%,transparent);border-radius:9px;background:#0b1a2b;background:color-mix(in srgb,var(--sc) 20%,transparent)}
 .arch-num{font:700 11px ui-monospace,Menlo,monospace;color:var(--sc-ink);background:var(--sc);border:1px solid var(--sc-line);border-radius:7px;padding:3px 6px;line-height:1.2;box-shadow:0 0 16px -6px var(--sc-line)}
 .arch-step-head h3{margin:0;font-size:13px;letter-spacing:.2px}
 .arch-step-head p{margin:1px 0 0;color:var(--faint);font-size:11px}
@@ -175,8 +175,8 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .arch-kpis span{font-size:10.5px;color:#9fb2cc;border:1px solid #1d3a5c;background:#081221;border-radius:999px;padding:3px 8px}
 .arch-duo{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .arch-agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:7px}
-.arch-agent{border:1px solid #223049;border-left:2px solid var(--sc-line);border-radius:8px;background:#081221;padding:7px 9px;display:flex;flex-direction:column;gap:1px;transition:.2s}
-.arch-agent:hover{transform:translateZ(8px);border-color:var(--sc-line)}
+.arch-agent{border:1px solid #223049;border-left:2px solid var(--sc-line);border-radius:8px;background:#081221;padding:7px 9px;display:flex;flex-direction:column;gap:1px;transition:border-color .2s}
+.arch-agent:hover{border-color:var(--sc-line)}
 .arch-agent b{font-size:11.5px;color:#e8eef7}
 .arch-agent span{font-size:10.5px;color:#8394ab}
 .arch-agent em{font-style:normal;font-size:10px;color:#6f86a6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -194,10 +194,8 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 @keyframes archDrop{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:100%;opacity:0}}
 @keyframes archWire{to{stroke-dashoffset:-26}}
 @keyframes archIn{from{opacity:0}to{opacity:1}}
-@keyframes archLift{0%,100%{transform:perspective(1200px) rotateX(2.2deg) translateY(0)}50%{transform:perspective(1200px) rotateX(2.2deg) translateY(-4px)}}
-.diagram-panel{width:min(980px,96vw)}
+.diagram-panel{width:min(760px,96vw)}
 .diagram-body{padding:10px 16px 16px;overflow:auto;max-height:80vh}
-.proj-flow .arch-step{transform:perspective(1200px) rotateX(1.2deg)}
 .mini{padding:3px 8px;font-size:11px}
-@media(max-width:700px){.arch-duo{grid-template-columns:1fr}.arch-flow{perspective:none}.arch-step{transform:none;animation:none}.arch-link{height:34px}}
-@media(prefers-reduced-motion:reduce){.arch-step,.arch-step-head,.arch-card,.arch-agent,.arch-link i,.arch-link .wire{animation:none;opacity:1;transform:none;stroke-dashoffset:0}}
+@media(max-width:700px){.arch-duo{grid-template-columns:1fr}.arch-link{height:34px}}
+@media(prefers-reduced-motion:reduce){.arch-step-head,.arch-card,.arch-agent,.arch-link i,.arch-link .wire{animation:none;opacity:1;stroke-dashoffset:0}}
