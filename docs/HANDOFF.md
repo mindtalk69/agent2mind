@@ -37,7 +37,7 @@ There are two valid network shapes. **Do not mix them** — that is what broke 8
 | loopback | `./bin/serve.sh` | `http://127.0.0.1:7317` | no token; the tunnel/Serve is the boundary |
 | tailnet (current unit) | `agent2mind.service` | `http://100.91.241.104:7317` | token required |
 
-The unit was restarted 2026-10-26 15:44 (PID 274141) and Tailscale Serve now points at the tailnet
+The unit was restarted 2026-10-26 16:05 (PID 298023) and Tailscale Serve now points at the tailnet
 listener:
 
 ```bash
@@ -53,8 +53,8 @@ token-set server requires a token even from loopback.
 _Verified 2026-10-26 16:16: `sudo -u orca node src/cli.mjs plan` → **0 file(s) would change**; the one
 "privileged item" is the dispatcher-hardening proposal, not a pending strategy change._
 
-`npm test` runs the `node:test` suite: redaction, timestamp normalization, backup mode, and the probe
-path guard. Zero dependencies, same as the app.
+`npm test` runs the seven-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+probe path guard, and strategy validation. Zero dependencies, same as the app.
 
 ## Secrets
 
@@ -95,7 +95,7 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 |---|---|
 | `env.sh` is the apply target, not the dispatcher | `agent-dispatch` reads `${VAR:-default}`, so an exported var wins; the dispatcher is owned by another user and unwritable |
 | `baseFlags` is **derived** from the working flags minus the model token | dropping it once lost muse's `--disable-sandbox` and silently broke its shell |
-| a model name must be one token | `"Muse Wonder"` leaked "Wonder" into `baseFlags` and composed `--model Muse Wonder`; the real catalog id is `Muse` |
+| a model name must be one token | `"Muse Wonder"` leaked "Wonder" into `baseFlags` and composed `--model Muse Wonder`; `saveStrategy` now rejects whitespace in ids and newlines in flags. The applied value is `Muse`, but the native id is **unverified** — OpenRouter lists `meta/muse-wonder` |
 | generated timestamps are ignored when diffing | `env.sh` and `fleet.json` carry a new timestamp each build; without normalization every preview shows drift and every Apply rewrites unchanged files |
 | API plan copies are redacted | plan diffs echo whole dotfiles, so a secret anywhere in `~/.profile` was served by `/api/state`; the raw plan now never leaves the server except through apply |
 | Serve targets the address the unit binds | a `127.0.0.1` target needs a loopback-bound process; the unit binds the tailnet IP |
@@ -157,23 +157,27 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Confirm the unit includes the probe guard.** `which()` rejects path separators as of the commit
-   after the 15:44 restart; if `ExecMainStartTimestamp` predates it, restart. Compare
-   `systemctl show agent2mind -p ExecMainStartTimestamp` with `git log -1 --format=%ci`.
-2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
-3. The hand-written lane table inside `~/.claude/CLAUDE.md` is stale (`muse wonder`, `grok 4.7`,
+1. **Regenerate `docs/STRATEGY.md`.** It is the 14:30 snapshot and still says `Muse Wonder` and
+   `opencode/minimax…`. It is generated, so do not hand-edit:
+   `sudo -u orca node src/cli.mjs export > docs/STRATEGY.md`.
+2. **Verify the native muse model id.** `Muse` is what the scanner derived from the broken
+   `--model Muse Wonder` value; OpenRouter's catalog has `meta/muse-wonder`. Run `muse --help` (or
+   `muse models`) as orca. If the native token is `muse-wonder`/`meta/muse-wonder`, update the strategy
+   and re-apply — `Muse` alone may be a truncation.
+3. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
+4. The hand-written lane table inside `~/.claude/CLAUDE.md` is stale (`muse wonder`, `grok 4.7`,
    `wt/*` worktrees). The generated `agent2mind:lanes` block at the end is now correct; replace the
    prose table with a pointer to it.
-4. **`smartlib-basic` bootstrap** — dry run is clean (creates `.agent-setup.sh` for python, appends the
+5. **`smartlib-basic` bootstrap** — dry run is clean (creates `.agent-setup.sh` for python, appends the
    lane table; `tasks/` and `fleet.json` already exist). Apply with
    `node src/cli.mjs bootstrap smartlib-basic --yes`. Its 24 dispatches ran with *no* Python deps installed.
-5. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
-6. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
+6. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
+7. **sim-koreksi docs are unpushed** — `docs/agents/{REVIEW.md,fleet.json,gate-push,agent-dispatch.patch}`
    live only in `/home/orca/projects/sim-koreksi`. Pushing that repo also publishes its 22 unpushed
    agent commits — needs an explicit decision.
-7. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
+8. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
    real dispatch before trusting it.
-8. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
+9. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
 
 ## Next session, first three commands
 

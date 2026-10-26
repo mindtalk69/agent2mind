@@ -53,7 +53,31 @@ export function loadStrategy(scan) {
   } catch { const s = defaultStrategy(scan); saveStrategy(s); return s; }
 }
 
+// A flag value is expanded unquoted by the dispatcher. A space in a model id therefore
+// becomes two argv tokens ("Muse Wonder" → --model Muse + Wonder), and a newline injects
+// a new line into env.sh / the dotfiles. Reject both before they reach disk.
+export function validateStrategy(s) {
+  const errors = [];
+  if (!s || typeof s !== 'object' || !Array.isArray(s.agents)) return ['strategy.agents must be an array'];
+  for (const a of s.agents) {
+    if (!a || typeof a.id !== 'string') { errors.push('agent without an id'); continue; }
+    if (a.model != null && /\s/.test(String(a.model))) {
+      errors.push(`${a.id}: model "${a.model}" must be one token (no whitespace)`);
+    }
+    for (const key of ['baseFlags', 'extraFlags']) {
+      if (a[key] != null && /[\r\n]/.test(String(a[key]))) errors.push(`${a.id}: ${key} must be a single line`);
+    }
+  }
+  return errors;
+}
+
 export function saveStrategy(s) {
+  const errors = validateStrategy(s);
+  if (errors.length) {
+    const err = new Error('invalid strategy: ' + errors.join('; '));
+    err.status = 400;
+    throw err;
+  }
   mkdirp(path.dirname(P.DATA_FILE));
   s.updated = TS();
   fs.writeFileSync(P.DATA_FILE, JSON.stringify(s, null, 2) + '\n');

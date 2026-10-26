@@ -198,7 +198,7 @@ const server = http.createServer(async (req, res) => {
     }
     json(res, 404, { error: 'not found' });
   } catch (e) {
-    json(res, 500, { error: String(e && e.message || e) });
+    json(res, e && e.status ? e.status : 500, { error: String(e && e.message || e) });
   }
 });
 
