@@ -37,8 +37,8 @@ There are two valid network shapes. **Do not mix them** — that is what broke 8
 | loopback | `./bin/serve.sh` | `http://127.0.0.1:7317` | no token; the tunnel/Serve is the boundary |
 | tailnet (current unit) | `agent2mind.service` | `http://100.91.241.104:7317` | token required |
 
-The unit was restarted 2026-10-26 16:05 (PID 298023) and Tailscale Serve now points at the tailnet
-listener:
+The unit is currently **PID 389509, restarted 17:20** (the 16:05 restart was when Serve was repointed;
+17:20 loaded the strategy validation guard). Tailscale Serve points at the tailnet listener:
 
 ```bash
 sudo tailscale serve --bg --https=8444 http://100.91.241.104:7317
@@ -49,6 +49,11 @@ gone; do not start a second one just to make Serve work.
 
 `docs/REMOTE.md` has the full matrix. The auth code checks the token **before** the peer address, so a
 token-set server requires a token even from loopback.
+
+Auth: the token is `A2M_TOKEN` in `/etc/agent2mind.env` (600, root). Read it with
+`sudo sed -n 's/^A2M_TOKEN=//p' /etc/agent2mind.env`, then open `?token=…` once to set the `a2m`
+cookie. Rotate with `sudo sh -c 'umask 077; printf "A2M_TOKEN=%s\n" "$(openssl rand -hex 24)" > /etc/agent2mind.env'`
+and restart. “wrong or missing token” on the login page means exactly that; the server is healthy.
 
 _Applied 2026-10-26 16:48: `env.sh`, `.profile`, `.bashrc`, sim-koreksi's `fleet.json` and the global
 `CLAUDE.md` were written with **`muse-wonder-1.0`**, and the 16:48 export shows it. `plan` should now
@@ -192,21 +197,18 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Restart to load `validateStrategy`.** The unit started 16:05; the whitespace/newline guard is
-   commit `979af3c` at 16:38, so the dashboard API still accepts a bad model id until
-   `sudo systemctl restart agent2mind`. The CLI already uses the guard.
-2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
-3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
+1. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
+2. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), but that only checks the main checkout. Confirm it is **committed**
    (`git ls-files -s .agent-setup.sh` → `100755`) and the lane table is present; if not, run
    `node src/cli.mjs bootstrap smartlib-basic --yes` and commit the hook. Its 24 dispatches ran with
    *no* Python deps installed.
-4. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
+3. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
    `origin/main` (`22ae551`): four docs, no agent commits, mergeable. Review/merge when ready. The 22
    local agent commits stay local, or go to a private `wip/` branch after a secret scan — never straight
    to `main`. The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current
    OpenRouter model and should be updated before applying.
-5. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
+4. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
    <https://openrouter.ai/docs/cookbook/coding-agents/codex-cli>): `model_provider = "openrouter"`,
    `model = "openai/gpt-6.1-sol"`, and a `[model_providers.openrouter]` block with
    `base_url = "https://openrouter.ai/api/v1"` plus command-based auth reading
