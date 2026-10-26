@@ -136,3 +136,11 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .tool-flag.off{color:#7d8da3;border-color:#2a2018;background:#120d08}
 .tool-flag .dot{width:6px;height:6px}
 .tool-foot{display:flex;justify-content:space-between;align-items:center;gap:8px}
+
+/* ---------- tabs ---------- */
+.tabs{display:flex;gap:4px;margin:16px 28px 0;border-bottom:1px solid var(--line)}
+.tab{background:none;border:0;border-bottom:2px solid transparent;color:var(--dim);font:12.5px inherit;padding:9px 13px;cursor:pointer}
+.tab:hover{color:var(--text)}
+.tab.on{color:var(--text);border-bottom-color:var(--accent)}
+.tabpane[hidden]{display:none}
+@media(max-width:700px){.tabs{margin-left:12px;margin-right:12px}}

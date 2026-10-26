@@ -466,4 +466,18 @@ $('#apply').onclick = async () => {
   if (out.applied) { toast(`applied ${out.written.length} file(s)`); load(true); }
   else toast(out.reason || 'not applied');
 };
+const TABS = ['fleet', 'projects', 'tooling'];
+function showTab(name, push) {
+  if (!TABS.includes(name)) name = 'fleet';
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  TABS.forEach((t) => { const el = document.getElementById('tab-' + t); if (el) el.hidden = t !== name; });
+  if (push) history.replaceState(null, '', '#' + name);
+}
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-tab]');
+  if (tab) { e.preventDefault(); showTab(tab.dataset.tab, true); }
+});
+window.addEventListener('hashchange', () => showTab(location.hash.slice(1), false));
+showTab(location.hash.slice(1) || 'fleet', false);
+
 load(false);

@@ -157,16 +157,17 @@ model and the OpenRouter key end to end.
 | `tools/clean-global-claude.sh` | remove the duplicate brief line, fix worktree wording |
 | `tools/clean-global-settings.mjs` | drop stale Caveman hooks; dry-run unless `--apply` |
 | `tools/stage-global-cleanup.sh` | copy the global config into `.cleanup/` for inspection |
-| `public/` | dashboard: fleet, picker, Project tooling panel | 
+| `public/` | dashboard: Fleet/Projects/Tooling tabs, picker, tooling panel | 
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`,
 `/api/tooling`.
 
-The dashboard's **Project tooling** panel reads `p.tooling` from `/api/state` and POSTs
-`{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really installs RTK
-and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart to load the
-new route.
+The dashboard is split into **Fleet**, **Projects** and **Tooling** tabs (`#fleet`, `#projects`,
+`#tooling`; the last is a direct link). The **Project tooling** panel reads `p.tooling` from
+`/api/state` and POSTs `{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the
+button really installs RTK and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a
+service restart to load the route.
 
 ## Decisions and why (do not silently reverse these)
 
