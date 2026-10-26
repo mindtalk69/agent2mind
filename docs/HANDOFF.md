@@ -192,7 +192,8 @@ execute columns and gate/merge nodes — with no 3D, shadows or gradients. Each 
 high-contrast color (cyan, violet, green, amber, coral). The first animation is kept and improved:
 dashed connectors with matching arrowheads, SVG packet dots moving along every path, and staggered node
 reveals. The Decide column also names the coordinators: **Jev** (teal, triage/classify), **Hermes**
-(blue, context/recall/spec lint) and **Claude** (gold, lead/plan/review). Agent/model nodes carry
+(blue, book mark, context/recall/spec lint) and **Claude** (gold, lead/plan/review). Jev carries a
+teal funnel mark. Every node’s mark sits in the top-right corner. Agent/model nodes carry
 **16×16 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic, Qwen, MiniMax)
 from `public/logos.js`. **qwen** and **minimax** are drawn as dashed, muted “installed · inactive”
 nodes until they join the roster. It is built from local scan/gate/strategy counts only (no model

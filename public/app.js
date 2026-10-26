@@ -311,7 +311,7 @@ function archNode(x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') {
   const glyph = logo
     ? (LOGOS[logo] || `<text x="12" y="18" font-size="18" text-anchor="middle">${esc(String(logo).slice(0, 1).toUpperCase())}</text>`)
     : '';
-  const mark = glyph ? `<g class="a-logo" transform="translate(${x + w - 26} ${y + 8}) scale(0.6667)">${glyph}</g>` : '';
+  const mark = glyph ? `<g class="a-logo" transform="translate(${x + w - 24} ${y + 6}) scale(0.6667)">${glyph}</g>` : '';
   return `<g class="a-node t-${tone}" style="--d:${d}s"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>${mark}<text x="${x + 13}" y="${y + 22}" class="a-t">${esc(title)}</text><text x="${x + 13}" y="${y + 40}" class="a-s">${esc(short(sub))}</text></g>`;
 }
 function archFlow(d, tone = 'execute', prefix = 'arr') {
@@ -452,8 +452,8 @@ function renderArchitecture() {
       <text x="300" y="306" class="a-k">${n.applied} applied</text>
       <text x="300" y="330" class="a-k">${(n.drift || []).length ? (n.drift || []).length + ' model drift' : 'no model drift'}</text>
     </g>
-    ${archNode(280, 400, 240, 50, 'Jev', 'triage · classify · route', 0.2, 'jev')}
-    ${archNode(280, 460, 240, 50, 'Hermes', 'context · recall · spec lint', 0.25, 'hermes')}
+    ${archNode(280, 400, 240, 50, 'Jev', 'triage · classify · route', 0.2, 'jev', 'jev')}
+    ${archNode(280, 460, 240, 50, 'Hermes', 'context · recall · spec lint', 0.25, 'hermes', 'hermes')}
     ${archNode(280, 520, 240, 50, 'Claude', 'lead · plan · review', 0.3, 'claude', 'anthropic')}
     ${archNode(570, 56, 200, 58, 'env.sh', 'flags the dispatcher reads', 0, 'apply')}
     ${archNode(570, 138, 200, 58, '.profile / .bashrc', 'muse flags', 0.05, 'apply')}
