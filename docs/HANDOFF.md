@@ -100,6 +100,8 @@ see committed files, so the hooks/policies are inert until each repo commits. Ba
 as **~1.9k tokens duplicating the global policy** (21 lines), the global Claude settings as 4,448 tokens,
 a `table acceptance` scope leak in the global config, and the project lane tables as 31–33 duplicated
 lines. Full policy retained for now; a pointer in project `CLAUDE.md` is the deferred optimization.
+The operator ran `tools/commit-tooling.sh` on 2026-10-26 to review/commit the rollout (sim-koreksi
+skipped by default).
 `sim-koreksi` dry run 2026-10-26: `AGENTS.md` policy already present, only `CLAUDE.md` would change.
 
 ### Smoke test — opencode
@@ -228,14 +230,11 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Commit the tooling rollout in all 11 projects.** Run
-   `sudo -H -u orca sh tools/commit-tooling.sh` (review), then `--commit`, then `--clean`. It skips
-   `sim-koreksi` unless `--include-sim-koreksi`; that one is tricky because its tooling changes sit in
-   the dirty local tree with the 22 unpushed commits. Review `git status` first — `AGENTS.md`/
-   `CLAUDE.md` may carry lane-table or other local edits. Until committed, worker worktrees do not see
-   RTK or the policy. Optional cleanups: project `CLAUDE.md` policy → pointer (~1.9k tokens/session),
-   trim global settings, remove the
-   `table acceptance` scope leak.
+1. **`sim-koreksi` tooling commit** — the helper skips it by default. If you did not pass
+   `--include-sim-koreksi`, its `RTK.md`/`.codex`/policy changes are still uncommitted, alongside the
+   22 unpushed agent commits. Decide whether to commit there, move them to a branch, or leave them.
+   Optional cleanups elsewhere: project `CLAUDE.md` policy → pointer (~1.9k tokens/session), trim
+   global settings, remove the `table acceptance` scope leak.
 2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
 3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), but that only checks the main checkout. Confirm it is **committed**
