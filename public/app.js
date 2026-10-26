@@ -398,6 +398,9 @@ function renderArchitecture() {
     archFlow('M770 85 H860', 'apply'),
     archFlow('M770 167 H860', 'apply'),
     archFlow('M770 413 C810 413 810 167 860 167', 'apply'),
+    archFlow('M400 386 V400', 'decide'),
+    archFlow('M400 450 V460', 'decide'),
+    archFlow('M400 510 V520', 'decide'),
     archFlow('M1000 114 V138', 'execute'),
     archFlow('M1000 196 V230', 'execute'),
     archFlow('M1000 494 V530', 'execute'),
@@ -423,6 +426,9 @@ function renderArchitecture() {
       <text x="300" y="306" class="a-k">${n.applied} applied</text>
       <text x="300" y="330" class="a-k">${(n.drift || []).length ? (n.drift || []).length + ' model drift' : 'no model drift'}</text>
     </g>
+    ${archNode(280, 400, 240, 50, 'Jev', 'triage · classify · route', 0.2, 'decide')}
+    ${archNode(280, 460, 240, 50, 'Hermes', 'context · recall · spec lint', 0.25, 'decide')}
+    ${archNode(280, 520, 240, 50, 'Claude', 'lead · plan · review', 0.3, 'decide')}
     ${archNode(570, 56, 200, 58, 'env.sh', 'flags the dispatcher reads', 0, 'apply')}
     ${archNode(570, 138, 200, 58, '.profile / .bashrc', 'muse flags', 0.05, 'apply')}
     ${archNode(570, 220, 200, 58, 'fleet.json', 'per-project lanes', 0.1, 'apply')}
