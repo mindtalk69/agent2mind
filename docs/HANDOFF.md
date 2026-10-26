@@ -195,7 +195,14 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
    local agent commits stay local, or go to a private `wip/` branch after a secret scan — never straight
    to `main`. The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current
    OpenRouter model and should be updated before applying.
-6. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
+6. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
+   <https://openrouter.ai/docs/cookbook/coding-agents/codex-cli>): `model_provider = "openrouter"`,
+   `model = "openai/gpt-6.1-sol"`, and a `[model_providers.openrouter]` block with
+   `base_url = "https://openrouter.ai/api/v1"` plus command-based auth reading
+   `~/.config/agent2mind/openrouter.key` (command auth, not `env_key`, so Codex fetches the catalog).
+   The model id would change from `gpt-6.1-sol`, and agent2mind has no apply target for
+   `~/.codex/config.toml`. Only worth it for OpenRouter routing/failover/spend visibility; codex is
+   already native and working on `gpt-6.1-sol`.
 
 ## Next session, first three commands
 
