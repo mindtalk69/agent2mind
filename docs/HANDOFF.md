@@ -77,6 +77,21 @@ probe path guard, and strategy validation. Zero dependencies, same as the app.
 `AGENTS.md`, `CLAUDE.md`) were left uncommitted — review and commit them if the worker should see the
 lane table.
 
+### Tooling defaults — RTK + jCodeMunch
+
+`node src/cli.mjs tooling <project>|--all [--yes]` — dry run by default. It runs the tools' own
+initializers rather than copied templates:
+
+```bash
+rtk init --codex
+jcodemunch-mcp init --client none --claude-md project --policy --yes --no-backup
+```
+
+That writes `RTK.md`, `.codex/hooks.json`, `@RTK.md`, and the Code Exploration Policy into
+`AGENTS.md`/`CLAUDE.md`; the two agent files are backed up mode 600 first. The sequence is idempotent.
+jCodeMunch still converges its user-level enforcement hooks in `~/.claude/settings.json`, so the MCP
+server remains global. Tested on a fixture; **pilot `agentcv` pending**, then `--all --yes`.
+
 ### Smoke test — opencode
 
 2026-10-26 17:10, disposable repo, after `source ~/.config/agent2mind/env.sh`:
@@ -199,18 +214,20 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
-2. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
+1. **Tooling rollout** — pilot `agentcv` with `node src/cli.mjs tooling agentcv` (dry run), inspect,
+   then `--yes`; after that `tooling --all --yes` for the other nine. See “Tooling defaults” above.
+2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
+3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), but that only checks the main checkout. Confirm it is **committed**
    (`git ls-files -s .agent-setup.sh` → `100755`) and the lane table is present; if not, run
    `node src/cli.mjs bootstrap smartlib-basic --yes` and commit the hook. Its 24 dispatches ran with
    *no* Python deps installed.
-3. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
+4. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
    `origin/main` (`22ae551`): four docs, no agent commits, mergeable. Review/merge when ready. The 22
    local agent commits stay local, or go to a private `wip/` branch after a secret scan — never straight
    to `main`. The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current
    OpenRouter model and should be updated before applying.
-4. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
+5. `codex` on OpenRouter — **deliberately deferred.** Recipe (from
    <https://openrouter.ai/docs/cookbook/coding-agents/codex-cli>): `model_provider = "openrouter"`,
    `model = "openai/gpt-6.1-sol"`, and a `[model_providers.openrouter]` block with
    `base_url = "https://openrouter.ai/api/v1"` plus command-based auth reading
