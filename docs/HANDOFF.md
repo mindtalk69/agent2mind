@@ -165,20 +165,23 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 
 ## Open items
 
-1. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
-2. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
+1. **Restart to load `validateStrategy`.** The unit started 16:05; the whitespace/newline guard is
+   commit `979af3c` at 16:38, so the dashboard API still accepts a bad model id until
+   `sudo systemctl restart agent2mind`. The CLI already uses the guard.
+2. **Rotate the DeepSeek key** (it was exposed in plan diffs before the migration).
+3. **`smartlib-basic` bootstrap** — the 16:43 export shows its setup hook as present
    (`Missing —`), so this may already be done; verify `.agent-setup.sh` and the lane table, then close.
    If not, apply with `node src/cli.mjs bootstrap smartlib-basic --yes`; its 24 dispatches ran with
    *no* Python deps installed.
-3. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
-4. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
-   `origin/main` (`22ae551`): four docs, no agent commits. Review/merge when ready. The 22 local agent
-   commits stay local, or go to a private `wip/` branch after a secret scan — never straight to `main`.
-   The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current OpenRouter
-   model and should be updated before applying.
-5. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
+4. **Flutter repos** (`bedool`, `bestindo_app`) — same class of problem, hook = `flutter pub get`.
+5. **sim-koreksi docs** — PR **#58** is open from `docs/fleet-review` (commit `6283b35`) against
+   `origin/main` (`22ae551`): four docs, no agent commits, mergeable. Review/merge when ready. The 22
+   local agent commits stay local, or go to a private `wip/` branch after a secret scan — never straight
+   to `main`. The PR body flags that `agent-dispatch.patch`'s opencode fallback predates the current
+   OpenRouter model and should be updated before applying.
+6. `opencode` was switched to `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` on 2026-10-26; verify a
    real dispatch before trusting it.
-6. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
+7. `codex` on OpenRouter — needs a `model_providers` block; deliberately not offered yet.
 
 ## Next session, first three commands
 
