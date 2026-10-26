@@ -108,6 +108,10 @@ Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
   signal or edit host services from it. Writes to orca's configs go through the dashboard API, which
   runs as orca.
 - `orca` uid 999; **no sudo** (`no new privileges`). Install/write outside orca's home is `mlk`'s job.
+- Git metadata is split by ownership: `.git/objects` is mlk-owned; objects written by earlier orca
+  sessions live in `.git/objects-orca` and are read through `.git/objects/info/alternates`. The old
+  reflog is `.git/logs-orca`. Do not delete either — deleting them loses history. New commits write to
+  the normal store.
 - `/home/orca` is `750` — inside the sandbox it appears as `nobody:nogroup` because orca's uid is
   unmapped. Code in `/home/mlk/projects/agent2mind` is mlk-owned with an ACL giving `orca` rwX, so both
   can work; `chmod`/`chown` from orca will fail (expected).
