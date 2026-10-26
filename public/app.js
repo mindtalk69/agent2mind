@@ -542,17 +542,17 @@ function controllerSelect() {
 }
 function archPlanPanel(p, state) {
   const checked = !!(S.strategy.projects[p.name] && S.strategy.projects[p.name].apply);
-  const head = `<div class="arch-plan-head"><b>Claude controller</b>${controllerSelect()}<span class="src">analyze this project and generate its layout</span>`;
   const generator = `<button class="btn ghost" data-generator-plan="${esc(p.name)}" ${checked ? '' : 'disabled title="Check this project in Projects first"'}>Generator</button>`;
-  const note = checked ? '<span class="src">reads the codebase</span>' : '<span class="arch-chip warn">check project in Projects first</span>';
+  const head = `<div class="arch-plan-head"><b>Claude controller</b>${controllerSelect()}${generator}`;
+  const note = checked ? '<span class="src">Generator reads the codebase</span>' : '<span class="arch-chip warn">check project in Projects first</span>';
   if (!state) {
-    return `<div class="arch-plan">${head}<button class="btn" data-generate-plan="${esc(p.name)}">Generate layout</button>${generator}${note}</div></div>`;
+    return `<div class="arch-plan">${head}${note}<button class="btn arch-plan-right" data-generate-plan="${esc(p.name)}">Generate layout</button></div></div>`;
   }
   if (state.loading) {
     return `<div class="arch-plan">${head}<span class="arch-chip">${state.mode === 'generator' ? 'Generator is reading the codebase…' : 'Claude is analyzing…'}</span></div></div>`;
   }
   if (state.error) {
-    return `<div class="arch-plan">${head}<button class="btn ghost" data-generate-plan="${esc(p.name)}">Retry</button>${generator}</div><div class="arch-plan-error">${esc(state.error)}</div></div>`;
+    return `<div class="arch-plan">${head}<button class="btn ghost arch-plan-right" data-generate-plan="${esc(p.name)}">Retry</button></div><div class="arch-plan-error">${esc(state.error)}</div></div>`;
   }
   const plan = state.plan;
   const prefix = state.mode === 'generator' ? 'Generator · ' : 'Claude · ';
@@ -564,8 +564,8 @@ function archPlanPanel(p, state) {
     ? `<div class="arch-chip ${state.deployed.every((d) => d.ok || d.skipped) ? 'ok' : 'warn'}">Orca: ${state.deployed.map((d) => `${esc(d.agent)}${d.skipped ? ' skipped' : d.ok ? ' deployed' : ' failed'}`).join(' · ')}</div>`
     : '';
   return `<div class="arch-plan">
-    <div class="arch-plan-head"><b>Claude controller</b><span class="arch-chip">${source}</span>${applied}
-      <button class="btn ghost" data-generate-plan="${esc(p.name)}">Regenerate layout</button>${generator}</div>
+    <div class="arch-plan-head"><b>Claude controller</b>${controllerSelect()}${generator}<span class="arch-chip">${source}</span>${applied}
+      <button class="btn ghost arch-plan-right" data-generate-plan="${esc(p.name)}">Regenerate layout</button></div>
     <p class="arch-plan-why">${esc(plan.rationale || '')}</p>
     <div class="arch-plan-agents">${(plan.agents || []).map(archPlanAgent).join('')}</div>
     <div class="arch-plan-actions">

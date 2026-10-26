@@ -246,7 +246,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .arch-plan{margin:0 0 10px;border:1px solid #1d2738;border-radius:8px;background:#0b1828;padding:10px}
 .arch-plan-head{display:flex;gap:9px;align-items:center;flex-wrap:wrap;font-size:12.5px}
 .arch-plan-head b{color:#f3f7fc}
-.arch-plan-head .btn{margin-left:auto}
+.arch-plan-head .arch-plan-right{margin-left:auto}
 .arch-plan-why{margin:8px 0;color:#b6c6da;font-size:11.5px}
 .arch-plan-agents{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:7px}
 .arch-plan-agent{display:flex;flex-direction:column;gap:2px;border:1px solid #1d2738;border-radius:6px;background:#081221;padding:7px 9px}
