@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "maxAgents": 3,
+  "coordinators": ["claude", "hermes", "jev"],
+  "rules": {
+    "core": ["codex", "grok", "muse"],
+    "ui": ["agy", "opencode", "codex"],
+    "tests": ["pi", "codex"],
+    "docs": ["muse"],
+    "perf": ["grok", "codex"],
+    "api": ["opencode", "codex", "dsh"],
+    "tail": ["dsh", "pi"],
+    "migration": ["muse"],
+    "research": ["agy", "pi", "opencode"]
+  },
+  "autoDispatch": {
+    "enabled": false,
+    "requireProjectChecked": true,
+    "maxAgents": 2,
+    "allowedRisk": ["low"],
+    "reason": "routing is a recommendation; Claude reviews and dispatches"
+  }
+}

@@ -147,6 +147,7 @@ model and the OpenRouter key end to end.
 | `src/scan.mjs` | machine state: PATH, catalog, provider models, flags, projects, `probeBin` |
 | `src/providers.mjs` | paid-provider catalogs: codex/grok caches, agy, muse |
 | `src/planner.mjs` | project controller: Claude CLI, OpenRouter free fallback, heuristic; fallback models |
+| `src/routing.mjs` | deterministic routing gate: coordinators, readiness, models, task type, auto-dispatch policy |
 | `src/codebase.mjs` | bounded whole-repo digest for the Generator (inventory, manifests, README, top source) |
 | `src/orca-deploy.mjs` | create Orca workers for a plan (codex/agy/muse/opencode) |
 | `src/agy.mjs` | live `agy models` discovery (account-aware) with fallback |
@@ -167,7 +168,7 @@ model and the OpenRouter key end to end.
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`,
-`/api/tooling`, `/api/projects/{name}/activity`, `/api/projects/{name}/architect`, `/api/projects/{name}/deploy`.
+`/api/tooling`, `/api/projects/{name}/activity`, `/api/projects/{name}/architect`, `/api/projects/{name}/deploy`, `/api/routing/check`.
 
 ### Provider models (paid plans)
 
@@ -209,8 +210,8 @@ alternative/fallback), **Generate layout** and **Generator** buttons. Generate l
 planner. **Generator** is the deep path: it requires the project checkbox in the Projects tab, reads a
 bounded whole-repo digest from `src/codebase.mjs`, and asks the selected controller to choose 1-3
 workers, primary models, 0-2 same-provider fallbacks and effort; Jev/Hermes/Claude are excluded. Either
-path renders a Claude-centered project layout; **Apply** writes lanes/fallbacks/effort to the strategy
-and `docs/agents/fleet.json`. **Deploy to Orca** (separate confirmation) creates supervised Orca
+path renders a Claude-centered project layout; **Apply** runs the deterministic routing gate (`data/routing-policy.json`) and writes lanes/fallbacks/effort
+to the strategy and `docs/agents/fleet.json`; a rejected plan cannot be applied or deployed. **Deploy to Orca** (separate confirmation) creates supervised Orca
 workers via `orca orchestration worker-start` for codex, agy→antigravity, muse and opencode; other
 agents are reported skipped. A live condition row polls every 5 s.
 **Projects** has a **map** button per repo opening the same first-SVG style lane map with
@@ -242,6 +243,7 @@ to load the route.
 | sim-koreksi docs ship on their own branch | its 22 local agent commits are unreviewed and did not pass the gate; a docs-only PR publishes the review without putting that history on `main` |
 | money is never invented | tokens are parsed from real session logs; dollars appear only when a model has a listed price |
 | OpenRouter offered only where it can work | `pi` native, `opencode` supported; `codex` needs a provider block; `agy`/`grok`/`muse`/`dsh` are vendor-locked |
+| Hermes recommends inside a deterministic envelope; it never dispatches | `data/routing-policy.json` filters coordinators, readiness, models, task type and max agents; Claude is the only dispatcher and `autoDispatch.enabled` is false. |
 | Generator is a separate deep path; deployment needs the Projects checkbox | the Generator reads a bounded repo digest; Generate layout stays metadata-only. Deploy runs an explicit, confirmed Orca worker-start per supported agent (codex/agy/muse/opencode); grok/pi/dsh are skipped, not silently remapped. |
 | project controller = Opus 5.5 (Fable fallback) → OpenRouter free → heuristic | Claude CLI runs as the service user with `--model opus`; Fable is tried if Opus fails. `openrouter/free` reuses the existing key; the heuristic is the last resort. Plans carry primary + same-provider fallbacks; Apply writes fleet.json (Orca picks it up next dispatch). |
 | model lists/defaults come from paid vendor catalogs | codex/grok caches, live `agy models`, muse ids, dsh account catalog; paid plan models are preferred over free OpenRouter ids |

@@ -560,17 +560,26 @@ function archPlanPanel(p, state) {
     ? `${prefix}${state.controllerModel === 'fable' ? 'Fable' : 'Opus 5.5'}${state.controllerFallback ? ' (fallback)' : ''}`
     : state.source === 'openrouter' ? 'OpenRouter free' : 'local fallback';
   const applied = state.applied ? '<span class="arch-chip ok">applied to fleet.json</span>' : '';
+  const routing = state.routing;
+  const routeChip = routing ? `<span class="arch-chip ${routing.ok ? 'ok' : 'warn'}">routing ${routing.ok ? 'passed' : 'blocked'}</span>` : '';
+  const routeNote = routing
+    ? `${routeChip}<span class="src">${routing.autoDispatch ? `auto-dispatch: ${routing.autoDispatch.allowed ? 'allowed' : 'no — ' + esc(routing.autoDispatch.reason)}` : ''}</span>`
+    : '';
+  const blocked = !!(routing && !routing.ok);
+  const routeErrors = routing && routing.errors && routing.errors.length
+    ? `<div class="arch-plan-error">${routing.errors.map(esc).join(' · ')}</div>` : '';
   const deployed = state.deployed
     ? `<div class="arch-chip ${state.deployed.every((d) => d.ok || d.skipped) ? 'ok' : 'warn'}">Orca: ${state.deployed.map((d) => `${esc(d.agent)}${d.skipped ? ' skipped' : d.ok ? ' deployed' : ' failed'}`).join(' · ')}</div>`
     : '';
   return `<div class="arch-plan">
-    <div class="arch-plan-head"><b>Claude controller</b>${controllerSelect()}${generator}<span class="arch-chip">${source}</span>${applied}
+    <div class="arch-plan-head"><b>Claude controller</b>${controllerSelect()}${generator}<span class="arch-chip">${source}</span>${applied}${routeNote}
       <button class="btn ghost arch-plan-right" data-generate-plan="${esc(p.name)}">Regenerate layout</button></div>
+    ${routeErrors}
     <p class="arch-plan-why">${esc(plan.rationale || '')}</p>
     <div class="arch-plan-agents">${(plan.agents || []).map(archPlanAgent).join('')}</div>
     <div class="arch-plan-actions">
-      <button class="btn" data-apply-plan="${esc(p.name)}" ${state.applying || state.applied ? 'disabled' : ''}>${state.applying ? 'Applying…' : state.applied ? 'Applied' : 'Apply to project'}</button>
-      <button class="btn ghost" data-deploy-plan="${esc(p.name)}" ${checked && !state.deployed ? '' : 'disabled'}>${state.deployed ? 'Deployed' : 'Deploy to Orca'}</button>
+      <button class="btn" data-apply-plan="${esc(p.name)}" ${state.applying || state.applied || blocked ? 'disabled' : ''}>${state.applying ? 'Applying…' : state.applied ? 'Applied' : 'Apply to project'}</button>
+      <button class="btn ghost" data-deploy-plan="${esc(p.name)}" ${checked && !state.deployed && !blocked ? '' : 'disabled'}>${state.deployed ? 'Deployed' : 'Deploy to Orca'}</button>
       ${deployed}
       <span class="src">writes lanes + fallbacks + effort into fleet.json; deploy creates Orca workers for this project</span>
     </div>
@@ -583,7 +592,7 @@ async function generateProjectPlan(name, deep = false) {
     const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ controllerModel: ARCH_CONTROLLER, mode: deep ? 'generator' : 'layout' }) });
     const out = await r.json();
     if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
-    ARCH_PLAN = { project: name, plan: out.plan, source: out.source, mode: out.mode || (deep ? 'generator' : 'layout'), controllerModel: out.controllerModel, controllerFallback: out.controllerFallback };
+    ARCH_PLAN = { project: name, plan: out.plan, routing: out.routing, source: out.source, mode: out.mode || (deep ? 'generator' : 'layout'), controllerModel: out.controllerModel, controllerFallback: out.controllerFallback };
   } catch (e) {
     ARCH_PLAN = { project: name, error: String(e.message || e) };
   }
@@ -598,7 +607,7 @@ async function applyProjectPlan(name) {
     const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apply: true, plan: state.plan, controllerModel: ARCH_CONTROLLER }) });
     const out = await r.json();
     if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
-    ARCH_PLAN = { project: name, plan: state.plan, source: state.source, mode: state.mode, controllerModel: state.controllerModel, controllerFallback: state.controllerFallback, applied: true };
+    ARCH_PLAN = { project: name, plan: state.plan, routing: out.routing || state.routing, source: state.source, mode: state.mode, controllerModel: state.controllerModel, controllerFallback: state.controllerFallback, applied: true };
     toast('project lanes applied to fleet.json');
     await load(true);
   } catch (e) {
@@ -623,7 +632,7 @@ async function deployProjectPlan(name) {
     });
     const out = await r.json();
     if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
-    ARCH_PLAN = { ...state, applied: true, deployed: out.deployed || [] };
+    ARCH_PLAN = { ...state, applied: true, routing: out.routing || state.routing, deployed: out.deployed || [] };
     toast(out.deployed && out.deployed.length ? 'Orca deployment requested' : 'No Orca workers deployed');
     await load(true);
   } catch (e) {

@@ -12,6 +12,7 @@ import { inspectTooling, toolingApply } from './tooling.mjs';
 import { projectActivity } from './activity.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
+import { validatePlan } from './routing.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -156,6 +157,8 @@ const server = http.createServer(async (req, res) => {
           : null;
         if (b.apply) {
           if (!plan) return json(res, 400, { error: 'no valid plan to apply' });
+          const routing = validatePlan(plan, scan, strategy, p.name, { taskType: b.taskType || '' });
+          if (!routing.ok) return json(res, 400, { error: 'routing rejected', routing });
           const cfg = strategy.projects[p.name] || { apply: true, agents: [], lanes: {} };
           cfg.apply = true;
           cfg.controller = { model: controller, fallback: controller === 'opus' ? 'fable' : 'opus' };
@@ -167,10 +170,11 @@ const server = http.createServer(async (req, res) => {
           const full = S.buildPlan(strategy, scan);
           const written = S.applyPlan(full, { confirm: true });
           cache = { at: 0, value: null };
-          return json(res, 200, { ok: true, applied: true, plan, controllerModel: controller, written: written.written, orca: 'fleet.json updated' });
+          return json(res, 200, { ok: true, applied: true, plan, routing, controllerModel: controller, written: written.written, orca: 'fleet.json updated' });
         }
         const out = await planProject(p, strategy, scan, { controller, deep });
-        return json(res, 200, { ok: true, plan: out.plan, source: out.source, mode: deep ? 'generator' : 'layout', controllerModel: out.controllerModel, controllerFallback: out.controllerFallback });
+        const routing = validatePlan(out.plan, scan, strategy, p.name, { taskType: b.taskType || '' });
+        return json(res, 200, { ok: true, plan: out.plan, routing, source: out.source, mode: deep ? 'generator' : 'layout', controllerModel: out.controllerModel, controllerFallback: out.controllerFallback });
       } catch (e) {
         return json(res, 500, { error: String((e && e.message) || e) });
       }
@@ -190,6 +194,8 @@ const server = http.createServer(async (req, res) => {
         const facts = projectFacts(p, strategy, scan);
         const plan = normalizePlan(b.plan, facts, 'claude');
         if (!plan) return json(res, 400, { error: 'no valid plan to deploy' });
+        const routing = validatePlan(plan, scan, strategy, p.name, { taskType: b.taskType || '' });
+        if (!routing.ok) return json(res, 400, { error: 'routing rejected', routing });
         cfg.agents = plan.agents.map((a) => a.id);
         cfg.lanes = {};
         for (const a of plan.agents) cfg.lanes[a.id] = { model: a.model, fallback: a.fallback || [], effort: a.effort, reason: a.reason };
@@ -200,10 +206,21 @@ const server = http.createServer(async (req, res) => {
         const written = S.applyPlan(full, { confirm: true });
         const deployed = deployToOrca(p, plan);
         cache = { at: 0, value: null };
-        return json(res, 200, { ok: true, applied: true, deployed, written: written.written, orca: 'worker-start requested' });
+        return json(res, 200, { ok: true, applied: true, deployed, routing, written: written.written, orca: 'worker-start requested' });
       } catch (e) {
         return json(res, 500, { error: String((e && e.message) || e) });
       }
+    }
+    if (url.pathname === '/api/routing/check' && req.method === 'POST') {
+      const b = await body(req);
+      const scan = scanAll();
+      const p = scan.projects.find((x) => x.name === b.project);
+      if (!p) return json(res, 404, { error: 'unknown project' });
+      const strategy = S.loadStrategy(scan);
+      const facts = projectFacts(p, strategy, scan);
+      const plan = normalizePlan(b.plan, facts, 'claude');
+      if (!plan) return json(res, 400, { error: 'no valid plan' });
+      return json(res, 200, validatePlan(plan, scan, strategy, p.name, { taskType: b.taskType || '' }));
     }
     if (url.pathname === '/api/tooling' && req.method === 'POST') {
       const b = await body(req);
