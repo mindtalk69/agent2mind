@@ -5,6 +5,9 @@ tree is clean and synced, and the open items below are the complete remainder. W
 session (or a human in three months) can pick this up without re-deriving anything. Read this first,
 then `GUIDE.md`._
 
+_2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
+`docs/CODEBUDDY.md`; it is not on the roster yet._
+
 ## What this project is
 
 The master strategy + dashboard for the coding-agent fleet on `mlk-server`. It observes every agent,
@@ -265,6 +268,9 @@ to load the route.
 - `/home/orca` is `750` — inside the sandbox it appears as `nobody:nogroup` because orca's uid is
   unmapped. Code in `/home/mlk/projects/agent2mind` is mlk-owned with an ACL giving `orca` rwX, so both
   can work; `chmod`/`chown` from orca will fail (expected).
+- `codebuddy` (Tencent CodeBuddy Code) has been installed as orca since 2026-10-28 →
+  `/home/orca/.local/bin/codebuddy`, and Orca v1.4.243 lists it as a native agent. It is **not** on
+  the roster yet. Paths, the PATH/fallback reasoning and the next step: `docs/CODEBUDDY.md`.
 - Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours; **8444** is Tailscale Serve.
 - Tailnet: `mlk-server` = `100.91.241.104` = `mlk-server.tailabef2d.ts.net`; LAN `192.168.18.88`.
   `mlk-ai-desktop` (Windows) is the active desktop; the iMac is usually offline.
@@ -381,3 +387,6 @@ When a new CLI is installed but not yet enabled, keep the diagram honest:
 3. Add a model source in `src/providers.mjs` if the vendor exposes a catalog; otherwise keep the
    strategy model empty and show the active default when discovery is available.
 4. Re-run `test/readable.test.mjs` (the service runs as orca and cannot read 600 files).
+
+CodeBuddy Code is the live example: installed and authenticated as orca, absent from
+`data/agents.json`. `docs/CODEBUDDY.md` records what is done and what remains.
