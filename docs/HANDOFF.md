@@ -229,7 +229,8 @@ reveals. The ORCHESTRATOR hub names the coordinators: **Jev** (teal, triage/clas
 teal funnel mark. Every node’s mark sits in the top-right corner. Agent/model nodes carry
 **20×20 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic, Qwen, MiniMax), painted in their brand colors
 from `public/logos.js`. **codebuddy** and **kimi** are the dashed, muted “installed · inactive”
-nodes; qwen/minimax are models reached through pi/opencode and live in the models row instead. It is
+nodes; qwen/minimax/kimi also form a **MODELS** bank under execute with family colors (purple / red /
+cyan), and the Fleet models row keeps all three visible — a catalog miss is amber, not hidden. It is
 built from local scan/gate/strategy counts only (no model
 calls, no Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches
 between Fleet and one project;

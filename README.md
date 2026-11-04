@@ -212,7 +212,9 @@ Its history starts at zero, which is the "a lane exists only after ~3 logged dis
 
 **Models vs agents.** Qwen and MiniMax are *models*; **Kimi** is both a model family and the separate
 Kimi Code CLI. Use the models through `pi` / `opencode`; the CLI is discoverable under `.agents/bin` but
-is marked **dispatch unsupported** until `agent-dispatch` has a branch for it. Add a CLI only when it
+is marked **dispatch unsupported** until `agent-dispatch` has a branch for it. The Fleet models row keeps
+Qwen, MiniMax and Kimi visible with family colors even when the catalog lacks an id — a catalog miss is
+amber **not in catalog**, never hidden. Add a CLI only when it
 brings something the model cannot — its own tool loop, sandbox or context handling — because a new agent
 also costs an install, an auth flow, a flag probe and a lane with no history.
 

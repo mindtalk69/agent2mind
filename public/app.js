@@ -129,9 +129,9 @@ function renderFleet() {
 }
 
 const FLEET_MODELS = [
-  { family: 'Qwen', prefix: 'qwen/', prefer: ['qwen/qwen3-coder-30b-a3b-instruct', 'qwen/qwen3-coder-flash'] },
-  { family: 'MiniMax', prefix: 'minimax/', prefer: ['minimax/minimax-m3.1-flash'] },
-  { family: 'Kimi', prefix: 'moonshotai/', prefer: ['moonshotai/kimi-k2.7-code'] }
+  { family: 'Qwen', tone: 'qwen', prefix: 'qwen/', prefer: ['qwen/qwen3-coder-30b-a3b-instruct', 'qwen/qwen3-coder-flash'] },
+  { family: 'MiniMax', tone: 'minimax', prefix: 'minimax/', prefer: ['minimax/minimax-m3.1-flash'] },
+  { family: 'Kimi', tone: 'kimi', prefix: 'moonshotai/', prefer: ['moonshotai/kimi-k2.7-code'] }
 ];
 
 function fmtCtx(n) {
@@ -140,28 +140,28 @@ function fmtCtx(n) {
 }
 
 // Qwen, MiniMax and Kimi are models, not CLIs: the fleet reaches them through
-// pi/opencode on OpenRouter, so they get a models row instead of a fake agent card.
+// pi/opencode on OpenRouter. They stay visible even when the catalog has no
+// matching id (a catalog miss is amber, not hidden), with a family color.
 function renderFleetModels() {
   const el = $('#fleet-models');
   if (!el) return;
   const all = S.openrouter?.models?.models || [];
-  const groups = FLEET_MODELS.map(({ family, prefix, prefer }) => {
+  const groups = FLEET_MODELS.map(({ family, tone, prefix, prefer }) => {
     let rows = prefer.map((id) => all.find((m) => m.id === id)).filter(Boolean);
     if (!rows.length) {
       const cheap = all.filter((m) => String(m.id).startsWith(prefix))
         .sort((a, b) => (a.promptPerM ?? 1e9) - (b.promptPerM ?? 1e9))[0];
       if (cheap) rows = [cheap];
     }
-    return { family, rows };
-  }).filter((g) => g.rows.length);
-  if (!groups.length) { el.hidden = true; el.innerHTML = ''; return; }
+    return { family, tone, rows };
+  });
   el.hidden = false;
-  el.innerHTML = '<div class="fm-head">models<span>reachable through pi · opencode</span></div>'
-    + groups.map((g) => `<div class="fm-group"><b>${esc(g.family)}</b>${g.rows.map((m) => {
+  el.innerHTML = '<div class="fm-head">models<span>reachable through pi · opencode · color = family</span></div>'
+    + groups.map((g) => `<div class="fm-group fm-${g.tone}"><b>${esc(g.family)}</b>${g.rows.length ? g.rows.map((m) => {
       const name = String(m.name || m.id).replace(/^[^:]+:\s*/, '');
       const price = m.free ? 'free' : fmt$(m.promptPerM) + '/' + fmt$(m.completionPerM);
-      return `<span class="fm-chip" title="${esc(m.id)}">${esc(name)}<em>${esc(price)}${m.context ? ' · ' + fmtCtx(m.context) : ''}</em></span>`;
-    }).join('')}</div>`).join('');
+      return `<span class="fm-chip fm-${g.tone}" title="${esc(m.id)}">${esc(name)}<em>${esc(price)}${m.context ? ' · ' + fmtCtx(m.context) : ''}</em></span>`;
+    }).join('') : `<span class="fm-chip fm-${g.tone} missing" title="no ${esc(g.family)} model in the current catalog">not in catalog<em>refresh catalog</em></span>`}</div>`).join('');
 }
 
 
@@ -355,7 +355,8 @@ function renderTooling() {
 
 const TONE = {
   observe: '#56CCF2', decide: '#BB86FC', apply: '#6FCF97', execute: '#F2C94C', gate: '#FF7A90',
-  jev: '#2DD4BF', hermes: '#60A5FA', claude: '#F59E0B', inactive: '#64748B'
+  jev: '#2DD4BF', hermes: '#60A5FA', claude: '#F59E0B', inactive: '#64748B',
+  qwen: '#A78BFA', minimax: '#FF6B6B', kimi: '#22D3EE'
 };
 const LOGOS = (typeof window !== 'undefined' && window.LOGOS) || {};
 const AGENT_LOGO = {
@@ -514,7 +515,11 @@ function layoutWide(n, g, agents, inactive) {
   nodes.push(`<text class="a-edge" x="226" y="50">reads</text><text class="a-edge" x="531" y="50">writes</text><text class="a-edge" x="940" y="50">dispatch</text>`);
   nodes.push(`<text class="a-edge" x="${ex + 300}" y="${gateY - 10}">gate</text><text class="a-edge" x="${ex + 300}" y="${mergeY - 6}">merge</text>`);
   if (inactive.length) nodes.push(`<text class="a-edge" x="${ex}" y="${inactiveTop - 6}">installed · inactive</text>`);
-  return { VW: 1280, VH: mergeY + 60, nodes: nodes.join(''), flows: flows.join('') };
+  const modelY = mergeY + 64;
+  nodes.push(archStage(ex, 'MODELS', 'apply', modelY - 12));
+  [['Qwen', 'qwen'], ['MiniMax', 'minimax'], ['Kimi', 'kimi']].forEach(([name, tone], i) =>
+    N(ex + i * 95, modelY, 85, 44, name, 'via pi/opencode', 0.1 * i, tone, tone));
+  return { VW: 1280, VH: modelY + 60, nodes: nodes.join(''), flows: flows.join('') };
 }
 
 function layoutNarrow(n, g, agents, inactive) {
@@ -565,7 +570,11 @@ function layoutNarrow(n, g, agents, inactive) {
   F(`M260 ${agentBottom} V${gateY}`, 'execute');
   F(`M260 ${gateY + 54} V${mergeY}`, 'gate');
   if (inactive.length) nodes.push(`<text class="a-edge" x="20" y="${inactiveTop - 6}">installed · inactive</text>`);
-  return { VW: 520, VH: mergeY + 60, nodes: nodes.join(''), flows: flows.join('') };
+  const modelY = mergeY + 60;
+  nodes.push(archStage(20, 'MODELS', 'apply', modelY - 12));
+  [['Qwen', 'qwen'], ['MiniMax', 'minimax'], ['Kimi', 'kimi']].forEach(([name, tone], i) =>
+    N(20 + i * 160, modelY, 150, 44, name, 'via pi/opencode', 0.1 * i, tone, tone));
+  return { VW: 520, VH: modelY + 56, nodes: nodes.join(''), flows: flows.join('') };
 }
 
 function renderArchitecture() {

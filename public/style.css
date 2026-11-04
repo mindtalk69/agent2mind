@@ -47,6 +47,11 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .fm-group b{font-size:11px;color:var(--dim);font-weight:600}
 .fm-chip{display:inline-flex;align-items:center;gap:7px;padding:4px 9px;border:1px solid #1d2a3d;border-radius:999px;background:#0d1520;font-size:10.5px;color:#cfe0f5;white-space:nowrap}
 .fm-chip em{font-style:normal;color:var(--faint);font-size:10px}
+.fm-group.fm-qwen b{color:#a78bfa}.fm-chip.fm-qwen{border-color:#4c3b7a;background:#151126;color:#d8ccff}
+.fm-group.fm-minimax b{color:#ff8f9b}.fm-chip.fm-minimax{border-color:#5a2230;background:#1e1015;color:#ffb3bd}
+.fm-group.fm-kimi b{color:#67e8f9}.fm-chip.fm-kimi{border-color:#155e63;background:#082025;color:#a5f3fc}
+.fm-chip.missing{border-color:#5a4a20;background:#1e1a10;color:#ffdf9e}
+.fm-chip.missing em{color:#ffdf9e;opacity:.8}
 .card{position:relative;background:linear-gradient(180deg,#111a26,#0c1219);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
 .card:before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:.35}
 .card.off:before{background:linear-gradient(90deg,transparent,var(--warn),transparent)}
@@ -187,6 +192,9 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .a-node.t-jev rect{fill:#0b2b2a;stroke:#2DD4BF}
 .a-node.t-hermes rect{fill:#0b1e33;stroke:#60A5FA}
 .a-node.t-claude rect{fill:#2b2110;stroke:#F59E0B}
+.a-node.t-qwen rect{fill:#1b1430;stroke:#A78BFA}
+.a-node.t-minimax rect{fill:#2b151b;stroke:#FF6B6B}
+.a-node.t-kimi rect{fill:#082025;stroke:#22D3EE}
 .a-node.t-inactive rect{fill:#0a1017;stroke:#64748B;stroke-dasharray:3 3}
 .a-node.t-inactive .a-t,.a-node.t-inactive .a-s{opacity:.62}
 .a-node.t-inactive .a-logo{opacity:.45}
@@ -222,6 +230,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .a-logo.t-anthropic{color:#d4a27f}
 .a-logo.t-qwen{color:#a78bfa}
 .a-logo.t-minimax{color:#ff6b6b}
+.a-logo.t-kimi{color:#22d3ee}
 .a-logo.t-jev{color:#2dd4bf}
 .a-logo.t-hermes{color:#60a5fa}
 .a-edge{fill:#b6c6da;font:9.5px ui-monospace,Menlo,monospace}
