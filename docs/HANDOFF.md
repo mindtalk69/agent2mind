@@ -2,7 +2,7 @@
 
 _Last updated 2026-11-04 23:00. State: the `context`/`ladder` work is still uncommitted, together with
 the consistency remediation (shared stack/docs helpers, 600 backups, LLM-wiki keys). `npm test` passes
-56/56. The open items below are the remainder; read this first, then `GUIDE.md`._
+58/58. The open items below are the remainder; read this first, then `GUIDE.md`._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
@@ -12,7 +12,9 @@ _2026-11-04: `docs/LLM-WIKI.md` adopted the LLM Wiki pattern and key map; genera
 its own root `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `tasks/ROUTING-LOG.md` and
 `docs/agents/fleet.json` so an LLM working on agent2mind starts from the same map. `ladder --write`
 refuses to write another project's evidence, bootstrap no longer leaves a fresh project with a
-missing-LADDER lint failure, and `new` now generates its schema docs from a repo scan._
+missing-LADDER lint failure, and `new` now generates its schema docs from a repo scan. Projects →
+**Rescan checked docs** previews/applies the docs-only refresh for ticked projects (600 backups; no
+setup hooks or brief templates)._
 
 ## What this project is
 
@@ -75,7 +77,7 @@ _Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.cla
 `tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
 generated `agent2mind:lanes` block remains._
 
-`npm test` runs the 56-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+`npm test` runs the 58-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, strategy validation, ladder scoring/ordering, and the context scan/lint + doc
 generation paths. Zero dependencies, same as the app.
 
@@ -184,8 +186,9 @@ model and the OpenRouter key end to end.
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`,
-`/api/tooling`, `/api/projects/{name}/context`, `/api/projects/{name}/activity`,
-`/api/projects/{name}/architect`, `/api/projects/{name}/deploy`, `/api/routing/check`.
+`/api/tooling`, `/api/projects/{name}/context`, `/api/projects/rescan`,
+`/api/projects/{name}/activity`, `/api/projects/{name}/architect`, `/api/projects/{name}/deploy`,
+`/api/routing/check`.
 
 ### Provider models (paid plans)
 
@@ -395,7 +398,7 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the 56-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the 58-test `node:test` suite.
 
 ### Adding an agent later
 

@@ -178,6 +178,12 @@ derived and intentionally absent until the project has its own dispatches.
 In the dashboard, **Projects → docs** shows `n/5` per repo. Click it to scan that project on demand: the
 detected commands, which documents are present, and the lint findings, without leaving the page.
 
+**Projects → Rescan checked docs** previews the document changes for every ticked project, then applies
+them on confirmation. It refreshes the generated lane blocks in `CLAUDE.md`/`AGENTS.md`, merges
+`fleet.json`, creates missing `CONTEXT.md`/log docs, and the LADDER once the project has history;
+hand-written prose outside the lane block stays, and each replaced file gets a 600 backup. It never
+creates setup hooks or brief templates — use `bootstrap` for that.
+
 ## The dispatch ladder
 
 `ladder` compiles every `ROUTING-LOG.md` into one answer per task type: who to try first, who to fall

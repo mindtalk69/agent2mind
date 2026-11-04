@@ -922,6 +922,76 @@ function closeDocs() {
   if (el) { el.hidden = true; el.innerHTML = ''; }
 }
 
+// Projects → Rescan checked docs. The preview is read-only; Apply rewrites only
+// generated document sections for projects already checked in the Projects table.
+let RESCAN_NAMES = [];
+function checkedProjectNames() {
+  return S.scan.projects
+    .filter((p) => S.strategy.projects[p.name]?.apply)
+    .map((p) => p.name);
+}
+function rescanModal(data) {
+  const results = data.results || [];
+  const changes = results.reduce((n, r) => n + (r.plan?.entries || []).filter((e) => e.action !== 'skip').length, 0);
+  const errors = results.filter((r) => r.error).length;
+  const blocks = results.map((r) => {
+    if (r.error) {
+      return `<div class="docs-sec"><b>${esc(r.project)}</b><div class="docs-row"><span class="gap">error</span><span class="why">${esc(r.error)}</span></div></div>`;
+    }
+    const entries = (r.plan?.entries || []).filter((e) => e.action !== 'skip');
+    const rows = entries.length
+      ? entries.map((e) => `<div class="docs-row"><span class="src">${esc(e.action)}</span><span class="lbl">${esc(e.file)}</span><span class="why">${esc(e.note || '')}</span></div>`).join('')
+      : '<div class="docs-row"><b class="dot ok"></b><span class="why">up to date</span></div>';
+    return `<div class="docs-sec"><b>${esc(r.project)}</b>${rows}</div>`;
+  }).join('');
+  return `<div class="modal-bg" data-close-rescan></div>
+    <div class="modal-panel">
+      <div class="modal-head"><b>Rescan selected documents</b><span class="src">${results.length} project(s) · ${changes} change(s)${errors ? ` · ${errors} error(s)` : ''}</span><button class="x" data-close-rescan>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">Only marker-delimited generated blocks are rewritten; hand-written text stays.</div>
+        ${blocks}
+      </div>
+      <div class="docs-foot"><span class="src">checked projects only</span><button class="btn danger" data-rescan-apply ${changes ? '' : 'disabled'}>Apply ${changes} file(s)</button></div>
+    </div>`;
+}
+async function openRescanDocs() {
+  const names = checkedProjectNames();
+  if (!names.length) return toast('check at least one project first');
+  const el = $('#rescan-modal');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/projects/rescan', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projects: names, apply: false })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    RESCAN_NAMES = names;
+    el.innerHTML = rescanModal(d);
+    el.hidden = false;
+  } catch (e) { toast('rescan preview failed: ' + String(e.message || e)); }
+}
+async function applyRescanDocs() {
+  if (!RESCAN_NAMES.length) return;
+  try {
+    const r = await fetch('/api/projects/rescan', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projects: RESCAN_NAMES, apply: true })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    const written = (d.results || []).reduce((n, x) => n + (x.written?.length || 0), 0);
+    const errors = (d.results || []).filter((x) => x.error).length;
+    toast(`docs updated: ${written} file(s)${errors ? `; ${errors} project(s) failed` : ''}`);
+    closeRescan();
+    await load(true);
+  } catch (e) { toast('rescan failed: ' + String(e.message || e)); }
+}
+function closeRescan() {
+  const el = $('#rescan-modal');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+}
+
 function renderPlan(plan) {
   const el = $('#plan');
   if (!plan || !plan.changes.length) { el.className = 'plan empty'; el.textContent = 'Nothing to change — the strategy matches every writable target.'; }
@@ -1050,6 +1120,7 @@ $('#addform').onsubmit = async (e) => {
   load(true);
 };
 $('#rescan').onclick = () => load(true);
+$('#rescan-docs').onclick = openRescanDocs;
 document.addEventListener('click', async (e) => {
   const gen = e.target.closest('[data-generate-plan]');
   if (gen) return generateProjectPlan(gen.dataset.generatePlan, false);
@@ -1062,6 +1133,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-close-diagram]')) return closeDiagram();
   const diag = e.target.closest('[data-diagram]');
   if (diag) return openDiagram(diag.dataset.diagram);
+  if (e.target.closest('[data-close-rescan]')) return closeRescan();
+  if (e.target.closest('[data-rescan-apply]')) return applyRescanDocs();
   if (e.target.closest('[data-close-docs]')) return closeDocs();
   const docsBtn = e.target.closest('[data-docs]');
   if (docsBtn) return openDocs(docsBtn.dataset.docs);

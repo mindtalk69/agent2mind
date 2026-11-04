@@ -67,6 +67,12 @@ If it says **flag unverified**, the agent's `--help` never advertised a model fl
 **Projects** → tick the projects. Each ticked project gets `docs/agents/fleet.json` merged (your
 hand-written caveats survive). Untick to stop writing to it.
 
+**Projects → Rescan checked docs** previews the document changes for every ticked project, then applies
+them on confirmation. It refreshes the generated lane blocks in `CLAUDE.md`/`AGENTS.md`, merges
+`fleet.json`, creates missing `CONTEXT.md`/log docs, and the LADDER once the project has history; text
+outside the lane block stays, and replaced files are backed up mode 600. It does not create setup hooks
+or brief templates — use `bootstrap` for that.
+
 ### 4.3 Add or remove an agent
 
 - **Add**: Fleet → the form above the cards → `id`, `bin`, `lane`, model flag, OpenRouter capability.

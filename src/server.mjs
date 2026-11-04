@@ -266,6 +266,40 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { ok: true, ...out, stacks: scaffoldStacks });
       } catch (e) { return json(res, 400, { error: String((e && e.message) || e) }); }
     }
+    // Projects → Rescan docs: preview/apply only the checked projects and only
+    // the document set; setup hooks and brief templates are not touched.
+    if (url.pathname === '/api/projects/rescan' && req.method === 'POST') {
+      const b = await body(req);
+      const scan = scanAll();
+      const st = S.loadStrategy(scan);
+      const names = [...new Set((Array.isArray(b.projects) ? b.projects : [])
+        .filter((x) => typeof x === 'string')
+        .map((x) => x.trim())
+        .filter(Boolean))].slice(0, 50);
+      if (!names.length) return json(res, 400, { error: 'select at least one checked project' });
+      const results = [];
+      for (const name of names) {
+        const cfg = st.projects[name];
+        if (!cfg || cfg.apply !== true) {
+          results.push({ project: name, error: 'project is not checked' });
+          continue;
+        }
+        try {
+          const plan = bootstrapPlan({ project: name, strategy: st, scan, docsOnly: true });
+          const preview = { ...plan, entries: plan.entries.map(({ content, append, ...e }) => e) };
+          if (b.apply === true) {
+            const out = bootstrapApply(plan);
+            results.push({ project: name, applied: true, plan: preview, written: out.written });
+          } else {
+            results.push({ project: name, applied: false, plan: preview });
+          }
+        } catch (e) {
+          results.push({ project: name, error: String((e && e.message) || e) });
+        }
+      }
+      if (b.apply === true) cache = { at: 0, value: null };
+      return json(res, 200, { ok: !results.some((r) => r.error), applied: b.apply === true, results });
+    }
     if (url.pathname === '/api/bootstrap' && req.method === 'POST') {
       const b = await body(req);
       try {

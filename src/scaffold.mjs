@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as P from './paths.mjs';
-import { compose, laneBlock } from './strategy.mjs';
+import { compose, laneBlock, fleetJson, mergeFleet } from './strategy.mjs';
 import { AGENTS } from './agents.mjs';
 import { scanProject, renderClaude, renderAgents, renderContext } from './context.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
@@ -16,6 +16,15 @@ const STACKS = {
   go:      { setup: 'go',      hint: 'go.mod' },
   other:   { setup: 'other',   hint: 'no dependency step' }
 };
+
+// The Projects → Rescan docs button is deliberately narrower than bootstrap:
+// it refreshes the documents and the machine-readable lane map, never the setup
+// hook, brief template or gitignore. Hand-written prose stays outside the
+// marker-delimited lane block.
+const DOCS_ONLY = new Set([
+  'AGENTS.md', 'CLAUDE.md', 'CONTEXT.md',
+  'tasks/ROUTING-LOG.md', 'docs/agents/LADDER.md', 'docs/agents/fleet.json'
+]);
 
 const BRIEF_TEMPLATE = `# Task: <one-line title>
 
@@ -200,7 +209,7 @@ function pythonHook(dir) {
 
 // Backfill an EXISTING project: create only what is missing, append the lane block,
 // never git init / add / push.
-export function bootstrapPlan({ project, strategy, scan }) {
+export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
   const p = (scan.projects || []).find((x) => x.name === project);
   if (!p) throw new Error('unknown project: ' + project);
   const dir = p.dir;
@@ -211,11 +220,31 @@ export function bootstrapPlan({ project, strategy, scan }) {
 
   add('tasks/TEMPLATE.md', BRIEF_TEMPLATE, 'the brief, incl. the Files: contract');
   add('tasks/ROUTING-LOG.md', ROUTING_LOG, 'where dispatch history lands');
-  add('docs/agents/fleet.json', JSON.stringify({
-    schema: 1, source: 'agent2mind', project, stack: p.stack,
-    updated: new Date().toISOString(), reviewed: new Date().toISOString().slice(0, 10),
-    policy: strategy.policy, lanes: lanesFor(strategy, ((strategy.projects && strategy.projects[project]) || {}).agents || [])
-  }, null, 2) + String.fromCharCode(10), 'lane map');
+  const fleetRel = 'docs/agents/fleet.json';
+  const fleetNext = { ...fleetJson(strategy, project, scan), stack: p.stack };
+  if (docsOnly && exists(fleetRel)) {
+    // A rescan must keep the machine-readable lane map current without losing
+    // hand-written caveats. Ignore generated timestamps when deciding to write.
+    const raw = fs.readFileSync(rel(fleetRel), 'utf8');
+    const merged = JSON.stringify(mergeFleet(raw, fleetNext), null, 2) + String.fromCharCode(10);
+    const normalize = (t) => {
+      try {
+        const j = JSON.parse(t);
+        delete j.updated;
+        delete j.reviewed;
+        for (const lane of j.lanes || []) delete lane.verified;
+        return JSON.stringify(j);
+      } catch { return t; }
+    };
+    const same = normalize(raw) === normalize(merged);
+    entries.push({ file: fleetRel, action: same ? 'skip' : 'replace', content: same ? null : merged, note: same ? 'lane map up to date' : 'lane map merged from the strategy' });
+  } else {
+    add(fleetRel, JSON.stringify({
+      schema: 1, source: 'agent2mind', project, stack: p.stack,
+      updated: new Date().toISOString(), reviewed: new Date().toISOString().slice(0, 10),
+      policy: strategy.policy, lanes: lanesFor(strategy, ((strategy.projects && strategy.projects[project]) || {}).agents || [])
+    }, null, 2) + String.fromCharCode(10), 'lane map');
+  }
   add('.agent-setup.sh', p.stack === 'python' ? pythonHook(dir) : SETUP[p.stack] || SETUP.other, 'dependency step for ' + p.stack);
 
   // python repos: keep the per-worktree venv out of git status
@@ -268,7 +297,7 @@ export function bootstrapPlan({ project, strategy, scan }) {
   } catch (e) {
     entries.push({ file: 'docs/agents/LADDER.md', action: 'skip', note: 'ladder skipped: ' + String(e.message || e).slice(0, 80) });
   }
-  return { project, dir, stack: p.stack, entries };
+  return { project, dir, stack: p.stack, entries: docsOnly ? entries.filter((e) => DOCS_ONLY.has(e.file)) : entries };
 }
 
 export function bootstrapApply(plan) {

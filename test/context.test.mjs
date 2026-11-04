@@ -158,6 +158,41 @@ test('bootstrap fills the missing documents from the scan and skips what exists'
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('docs-only rescan refreshes documents but not setup or brief files', () => {
+  const dir = nodeFixture();
+  const scan = { projects: [{ name: 'demo', dir, stack: 'node' }], agents: [] };
+  const strategy = { agents: [], projects: {}, policy: { maxConcurrent: 3 } };
+  const plan = bootstrapPlan({ project: 'demo', strategy, scan, docsOnly: true });
+  const files = plan.entries.map((e) => e.file);
+  for (const f of ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'tasks/ROUTING-LOG.md', 'docs/agents/fleet.json']) {
+    assert.ok(files.includes(f), `docs rescan should include ${f}`);
+  }
+  assert.ok(!files.includes('.agent-setup.sh'), 'docs rescan must not create the setup hook');
+  assert.ok(!files.includes('tasks/TEMPLATE.md'), 'docs rescan must not create the brief template');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('docs-only rescan merges fleet.json and preserves lane caveats', () => {
+  const fleet = {
+    schema: 1, source: 'agent2mind', updated: '2020-01-01T00:00:00.000Z', reviewed: '2020-01-01',
+    policy: { maxConcurrent: 3 },
+    lanes: [{ agent: 'codex', caveats: ['keep this hand-written note'] }]
+  };
+  const dir = nodeFixture({ 'docs/agents/fleet.json': JSON.stringify(fleet, null, 2) + '\n' });
+  const strategy = {
+    agents: [{ id: 'codex', enabled: true, lane: 'core', model: 'new-model', modelFlag: '--model', baseFlags: '' }],
+    projects: { demo: { apply: true, agents: ['codex'] } },
+    policy: { maxConcurrent: 3 }
+  };
+  const scan = { projects: [{ name: 'demo', dir, stack: 'node' }], agents: [] };
+  const plan = bootstrapPlan({ project: 'demo', strategy, scan, docsOnly: true });
+  const entry = plan.entries.find((e) => e.file === 'docs/agents/fleet.json');
+  assert.equal(entry.action, 'replace');
+  assert.match(entry.content, /new-model/);
+  assert.match(entry.content, /keep this hand-written note/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('the context facts expose the log key the docs modal reads', () => {
   const dir = fixture({
     'package.json': JSON.stringify({ name: 'demo', scripts: { test: 'node --test' } }),

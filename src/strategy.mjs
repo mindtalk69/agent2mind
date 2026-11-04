@@ -120,7 +120,7 @@ function replaceOrAppend(raw, varName, value) {
   return raw + (raw.endsWith('\n') ? '' : '\n') + block;
 }
 
-function fleetJson(s, projectName, scan) {
+export function fleetJson(s, projectName, scan) {
   const cfg = s.projects[projectName] || {};
   const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : s.agents.filter((a) => a.enabled).map((a) => a.id));
   return {
@@ -143,7 +143,7 @@ function fleetJson(s, projectName, scan) {
   };
 }
 
-function mergeFleet(existingRaw, generated) {
+export function mergeFleet(existingRaw, generated) {
   if (!existingRaw) return generated;
   let old; try { old = JSON.parse(existingRaw); } catch { return generated; }
   if (!old || !Array.isArray(old.lanes)) return generated;

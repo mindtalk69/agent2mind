@@ -20,7 +20,7 @@
   <div class="meta">
     <span id="machine" class="chip">—</span>
     <span id="orca" class="chip">—</span>
-    <button id="rescan" class="btn ghost">Rescan</button>
+    <button id="rescan" class="btn ghost">Refresh state</button>
     <a id="export" class="btn" href="/api/export" download="STRATEGY.md">Export strategy</a>
   </div>
 </header>
@@ -72,7 +72,13 @@
 
 <div class="tabpane" id="tab-projects" hidden>
 <section class="panel">
-  <div class="panel-head"><h2>Projects</h2><span class="hint">apply this strategy per project · or start a new one</span></div>
+  <div class="panel-head">
+    <div><h2>Projects</h2><span class="hint">apply this strategy per project · or start a new one</span></div>
+    <div class="row">
+      <button id="rescan-docs" class="btn ghost">Rescan checked docs</button>
+      <span class="hint" id="rescan-docs-note">checked projects only</span>
+    </div>
+  </div>
   <form class="addform" id="newproj">
     <input id="np-name" placeholder="new project name" />
     <select id="np-stack"><option>node</option><option>python</option><option>flutter</option><option>go</option><option>other</option></select>
@@ -127,6 +133,7 @@
 <div id="picker" class="modal" hidden></div>
 <div id="diagram" class="modal" hidden></div>
 <div id="docs" class="modal" hidden></div>
+<div id="rescan-modal" class="modal" hidden></div>
 <div id="toast" class="toast"></div>
 <script src="/logos.js" defer></script>
 <script src="/app.js" defer></script>
