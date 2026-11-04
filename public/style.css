@@ -157,8 +157,10 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .arch-wrap{overflow:auto}
 .arch-svg{width:100%;height:auto;display:block}
 .arch-svg.narrow{max-width:620px;margin:0 auto}
+.arch-svg.wide{min-width:960px}
 .a-hub rect{fill:#081221;stroke:#2a3550;stroke-width:1;stroke-dasharray:6 5}
-.proj-svg{min-width:760px}
+.proj-svg.wide{min-width:760px}
+.proj-svg.narrow{max-width:620px;min-width:0;margin:0 auto}
 .arch-select{background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:7px;padding:6px 9px;font-size:11.5px;min-width:190px}
 .arch-conditions{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px;max-width:1040px}
 .arch-chip{font-size:10.5px;color:#b6c6da;border:1px solid #1d2738;background:#0b1828;border-radius:4px;padding:3px 8px;white-space:nowrap}

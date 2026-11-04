@@ -383,6 +383,14 @@ function archVisible() {
   const pane = document.getElementById('tab-architecture');
   return !!(pane && !pane.hidden);
 }
+// The architecture has two view models: a wide landscape canvas and a stacked
+// portrait/compact canvas. Orientation wins over a raw width breakpoint, so a
+// landscape phone still gets the horizontal view and a portrait tablet the stack.
+function viewMode() {
+  const w = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const h = typeof window !== 'undefined' ? window.innerHeight : 800;
+  return { w, h, portrait: h > w, narrow: h > w || w < 640 };
+}
 function archConditionsInitial(p) {
   const t = p.tooling || {};
   return [
@@ -579,9 +587,9 @@ function renderArchitecture() {
   const agents = S.strategy.agents.filter((a) => a.enabled);
   const activeIds = new Set(agents.map((a) => a.id));
   const inactive = INACTIVE_AGENTS.filter((a) => !activeIds.has(a.id));
-  const narrow = (typeof window !== 'undefined' ? window.innerWidth : 1280) < 1000;
+  const { narrow } = viewMode();
   const layout = narrow ? layoutNarrow(n, g, agents, inactive) : layoutWide(n, g, agents, inactive);
-  el.innerHTML = `<svg class="arch-svg${narrow ? ' narrow' : ''}" viewBox="0 0 ${layout.VW} ${layout.VH}" role="img" aria-label="agent2mind fleet architecture">${layout.nodes}${layout.flows}</svg>`;
+  el.innerHTML = `<svg class="arch-svg ${narrow ? 'narrow' : 'wide'}" viewBox="0 0 ${layout.VW} ${layout.VH}" role="img" aria-label="agent2mind fleet architecture">${layout.nodes}${layout.flows}</svg>`;
 }
 
 
@@ -696,8 +704,7 @@ async function deployProjectPlan(name) {
   }
 }
 
-function projectSvg(p) {
-  const t = p.tooling || {};
+function projectLaneData(p) {
   const cfg = S.strategy.projects[p.name] || {};
   const enabled = S.strategy.agents.filter((a) => a.enabled);
   const known = new Set(enabled.map((a) => a.id));
@@ -710,6 +717,57 @@ function projectSvg(p) {
     const ov = (cfg.lanes && cfg.lanes[id]) || {};
     return { id, lane: a.lane || 'lane', model: ov.model || a.model || '—', effort: ov.effort || a.effort || '', fallback: ov.fallback || [], seen: used.includes(id) };
   });
+  return { cfg, lanes };
+}
+
+function projectSvgNarrow(p) {
+  const t = p.tooling || {};
+  const { cfg, lanes } = projectLaneData(p);
+  const node = (x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') => archNode(x, y, w, h, title, sub, d, tone, logo);
+  const nodes = [];
+  const flows = [];
+  const N = (...a) => nodes.push(node(...a));
+  const F = (d, tone = 'decide') => flows.push(archFlow(d, tone, 'p-arr'));
+  const laneTop = 600;
+  const laneBottom = lanes.length ? laneTop + lanes.length * 64 - 12 : laneTop + 56;
+  const gateY = laneBottom + 22;
+  const VH = gateY + 70;
+
+  nodes.push(archStage(20, 'PROJECT', 'observe'));
+  N(20, 40, 480, 60, p.name, `${p.stack} · ${p.dispatches} dispatches · ${p.lastDispatch || 'no dispatch'}`, 0, 'observe');
+  nodes.push(archStage(20, 'TOOLING', 'apply', 112));
+  N(20, 124, 230, 52, '.agent-setup.sh', p.hasSetupHook ? 'present' : 'missing', 0.02, 'apply');
+  N(270, 124, 230, 52, 'fleet.json', p.hasFleet ? 'present' : 'missing', 0.05, 'apply');
+  N(20, 186, 230, 52, 'RTK', t.rtk ? 'ready' : 'missing', 0.08, 'apply');
+  N(270, 186, 230, 52, 'jCodeMunch', (t.agentsPolicy && t.claudePolicy) ? 'ready' : (t.agentsPolicy || t.claudePolicy) ? 'partial' : 'missing', 0.11, 'apply');
+  nodes.push(archStage(20, 'ORCHESTRATOR', 'decide', 260));
+  nodes.push(archHub(20, 270, 480, 190));
+  N(190, 290, 140, 60, 'Claude', 'controller · plan · review', 0.1, 'claude', 'anthropic');
+  N(35, 370, 130, 50, 'Jev', 'triage · classify', 0.15, 'jev', 'jev');
+  N(355, 370, 130, 50, 'Hermes', 'context · recall', 0.2, 'hermes', 'hermes');
+  nodes.push(archStage(20, 'WORKERS', 'execute', 500));
+  N(20, 512, 480, 52, 'agent-dispatch', 'one worktree per task', 0.1, 'execute');
+  lanes.forEach((a, i) => N(20, laneTop + i * 64, 480, 52, a.id, `${a.lane} · ${a.model}${a.effort ? ' · ' + a.effort : ''}${a.fallback.length ? ' · +' + a.fallback.length + ' fb' : ''}${a.seen ? '' : ' · roster'}`, 0.04 * i, 'execute', agentLogo(a.id)));
+  if (!lanes.length) N(20, laneTop, 480, 56, 'no dispatch history', cfg.apply ? 'roster configured' : 'not applied to this project', 0.1, 'observe');
+  N(20, gateY, 480, 50, 'gate-push', `${p.dispatches} dispatches logged`, 0.2, 'gate');
+
+  F('M260 100 V124', 'observe');
+  F('M260 238 V270', 'observe');
+  F('M260 350 C260 360 100 360 100 370', 'jev');
+  F('M260 350 C260 360 420 360 420 370', 'hermes');
+  F('M260 460 V512', 'decide');
+  F('M260 564 V600', 'execute');
+  F(`M260 ${laneBottom} V${gateY}`, 'gate');
+
+  return `<svg class="arch-svg proj-svg narrow" viewBox="0 0 520 ${VH}" role="img" aria-label="${esc(p.name)} lane map (portrait)">
+    <defs>${archMarkers('p-arr')}</defs>${nodes.join('')}${flows.join('')}</svg>`;
+}
+
+function projectSvg(p) {
+  const { portrait } = viewMode();
+  if (portrait) return projectSvgNarrow(p);
+  const t = p.tooling || {};
+  const { cfg, lanes } = projectLaneData(p);
   const node = (x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') => archNode(x, y, w, h, title, sub, d, tone, logo);
   const laneY = 550;
   const laneRows = Math.max(1, Math.ceil(lanes.length / 3));
@@ -731,7 +789,7 @@ function projectSvg(p) {
     ...[180, 500, 820].map((x) => [`M${x} 532 V${laneY}`, 'execute']),
     [`M500 ${laneBottom} V${gateY}`, 'gate']
   ].map(([d, tone]) => archFlow(d, tone, 'p-arr')).join('');
-  return `<svg class="arch-svg proj-svg" viewBox="0 0 1000 ${VH}" role="img" aria-label="${esc(p.name)} lane map">
+  return `<svg class="arch-svg proj-svg wide" viewBox="0 0 1000 ${VH}" role="img" aria-label="${esc(p.name)} lane map">
     <defs>${archMarkers('p-arr')}</defs>
     ${node(340, 24, 320, 58, p.name, `${p.stack} · ${p.dispatches} dispatches · ${p.lastDispatch || 'no dispatch'}`, 0, 'observe')}
     ${tooling}
@@ -754,7 +812,7 @@ function projectSvg(p) {
 function projectPlanSvg(p, plan) {
   const t = p.tooling || {};
   const agents = plan.agents || [];
-  const narrow = (typeof window !== 'undefined' ? window.innerWidth : 1280) < 1000;
+  const { narrow } = viewMode();
   const nodes = [];
   const flows = [];
   const N = (...a) => nodes.push(archNode(...a));
@@ -814,7 +872,7 @@ function projectPlanSvg(p, plan) {
   F('M460 240 C460 252 530 252 530 270', 'hermes');
   agents.forEach((a, i) => F(`M600 ${118 + i * 95} H650`, 'decide'));
   if (agents.length) F(`M840 ${80 + agents.length * 95 - 8} V400`, 'execute');
-  return `<svg class="arch-svg plan-svg" viewBox="0 0 ${VW} ${VH}" role="img" aria-label="${esc(p.name)} Claude layout">
+  return `<svg class="arch-svg plan-svg wide" viewBox="0 0 ${VW} ${VH}" role="img" aria-label="${esc(p.name)} Claude layout">
     <defs>${archMarkers('plan-arr')}</defs>${nodes.join('')}${flows.join('')}</svg>`;
 }
 

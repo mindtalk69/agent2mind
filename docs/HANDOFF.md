@@ -211,11 +211,13 @@ The provider discovery changes `scan.mjs`, so restart the service after deployin
 
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
 (`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab uses
-the **first SVG composition** with a responsive auto-layout — wide screens use observe / control /
-apply / execute columns; below 1000 px it reflows into a vertical stack. The **ORCHESTRATOR** hub keeps
+the **first SVG composition** with an orientation-aware auto-layout — landscape uses the wide
+observe / control / apply / execute columns (minimum 960 px canvas, horizontally scrollable below
+that); portrait (height > width) or width < 640 px uses the stacked 520 px canvas. The project lane
+map has its own portrait variant. The **ORCHESTRATOR** hub keeps
 **Claude centered**, with **Jev** on the left and **Hermes** on the right. Both are always rendered — in
 the fleet view and in the project lane map / plan view. A debounced resize listener re-runs the
-layout from `window.innerWidth`. No 3D, shadows or gradients. Each stage has its own
+layout from `window.innerWidth` / `innerHeight`. No 3D, shadows or gradients. Each stage has its own
 high-contrast color (cyan, violet, green, amber, coral). The first animation is kept and improved:
 dashed connectors with matching arrowheads, SVG packet dots moving along every path, and staggered node
 reveals. The ORCHESTRATOR hub names the coordinators: **Jev** (teal, triage/classify), **Hermes**
