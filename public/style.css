@@ -50,6 +50,9 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .card{position:relative;background:linear-gradient(180deg,#111a26,#0c1219);border:1px solid var(--line);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;overflow:hidden}
 .card:before{content:"";position:absolute;inset:0 0 auto 0;height:2px;background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:.35}
 .card.off:before{background:linear-gradient(90deg,transparent,var(--warn),transparent)}
+.card.new:before{background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:.65}
+.card.attention{border-color:#5a4a20;background:linear-gradient(180deg,#1b1710,#0e0b07)}
+.card.attention:before{background:linear-gradient(90deg,transparent,var(--warn),transparent);opacity:.85}
 .card .hd{display:flex;align-items:center;gap:9px}
 .card .name{font-weight:700;letter-spacing:.2px}
 .card .lane{color:var(--dim);font-size:11.5px;margin-left:auto}
@@ -57,6 +60,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .dot.ok{background:var(--ok);box-shadow:0 0 10px #3ddc9788}
 .dot.off{background:var(--warn);box-shadow:0 0 10px #ffc85766}
 .dot.drift{background:var(--violet);box-shadow:0 0 10px #b28bff88}
+.dot.attention{background:var(--warn);box-shadow:0 0 10px #ffc85788}
 .card select,.card input{width:100%;background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:8px;padding:7px 9px;font-size:12px;font-family:ui-monospace,Menlo,monospace}
 .card select:focus,.card input:focus{outline:none;border-color:var(--accent)}
 .card .lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--faint);margin-bottom:4px;display:flex;justify-content:space-between}
@@ -71,6 +75,8 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .tag{font-size:10.5px;padding:2px 7px;border-radius:6px;background:#141b26;border:1px solid #22304a;color:#9fb2cc}
 .tag.bad{border-color:#5a2230;background:#1e1015;color:#ffb3bd}
 .tag.warn{border-color:#5a4a20;background:#1e1a10;color:#ffdf9e}
+.tag.ok{border-color:#1d4a3a;background:#0d1e17;color:var(--ok)}
+.tag.new{border-color:#2a4a5a;background:#0d1b24;color:#9fe3ff}
 .reasons{display:flex;flex-direction:column;gap:11px}
 .rrow{display:grid;grid-template-columns:190px 1fr 44px;gap:10px;align-items:center}
 .rrow .n{color:var(--dim);font-size:12px}

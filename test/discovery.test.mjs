@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { discoverAgents } from '../src/discovery.mjs';
+
+const known = [
+  { id: 'novel', bin: 'novel', lane: 'core implementation', flag: '--model', flagVerified: false, openrouter: 'vendor' },
+  { id: 'kimi', bin: 'kimi', lane: 'review & second opinion', flag: '--model', flagVerified: false, openrouter: 'vendor', dispatchable: false }
+];
+const probe = (extra = {}) => () => ({ found: true, path: '/opt/novel', modelFlag: '--model', effortFlag: null, version: '1.2.3', providerLine: '', ...extra });
+
+test('discovery returns only installed, unregistered known agents', () => {
+  const out = discoverAgents({
+    roster: [],
+    known,
+    whichFn: (bin) => (bin === 'novel' ? '/opt/novel' : null),
+    probeFn: probe()
+  });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, 'novel');
+  assert.equal(out[0].source, 'scan');
+  assert.equal(out[0].flagVerified, true);
+  assert.equal(out[0].dispatchable, true);
+  assert.ok(out[0].addedAt);
+});
+
+test('discovery skips an agent already in the roster', () => {
+  const out = discoverAgents({
+    roster: [{ id: 'novel', bin: 'novel' }],
+    known,
+    whichFn: (bin) => (bin === 'novel' ? '/opt/novel' : null),
+    probeFn: probe()
+  });
+  assert.deepEqual(out, []);
+});
+
+test('an unfound candidate is not registered', () => {
+  const out = discoverAgents({ roster: [], known, whichFn: () => null, probeFn: probe() });
+  assert.deepEqual(out, []);
+});
+
+test('a missing model flag is kept as needs-setup, not guessed verified', () => {
+  const out = discoverAgents({
+    roster: [],
+    known,
+    whichFn: () => '/opt/novel',
+    probeFn: probe({ modelFlag: null, version: null })
+  });
+  assert.equal(out[0].flagVerified, false);
+  assert.match(out[0].flagNote, /no model flag/i);
+});
+
+test('a non-dispatchable discovery stays marked as such', () => {
+  const out = discoverAgents({
+    roster: [],
+    known,
+    whichFn: (bin) => (bin === 'kimi' ? '/repo/.agents/bin/kimi' : null),
+    probeFn: probe({ modelFlag: null })
+  });
+  assert.equal(out[0].id, 'kimi');
+  assert.equal(out[0].dispatchable, false);
+});

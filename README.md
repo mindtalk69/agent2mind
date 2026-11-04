@@ -200,16 +200,21 @@ editing the page.
 The roster is **data**, not code: `data/agents.json`. The dashboard has an **Add agent** form
 (id, bin, lane, model flag, OpenRouter capability) and a **Probe bin** button that runs
 `<bin> --help` + `--version` and fills the model flag for you. A `×` on any card removes it.
+**Scan & register** checks the curated known-agent CLI list on PATH / `.agents/bin`, previews the
+installed CLIs missing from the roster, and registers only the ones you confirm. A new agent lands
+with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
+verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
 The scanner also searches `.agents/bin` in this repo, so a shared CLI install can live there — the
 orca service executes it through the repo ACL — without a `/usr/local/bin` symlink.
 
 An agent with no binary on PATH is registered but shown as **not ready** — that is the honest state.
 Its history starts at zero, which is the "a lane exists only after ~3 logged dispatches" rule.
 
-**Models vs agents.** Kimi, Qwen and MiniMax are *models*, not agents. You do not need a new CLI to use
-them: `pi` and `opencode` reach them through OpenRouter tomorrow. Add a CLI only when it brings
-something the model cannot — its own tool loop, sandbox or context handling — because a new agent also
-costs an install, an auth flow, a flag probe and a lane with no history.
+**Models vs agents.** Qwen and MiniMax are *models*; **Kimi** is both a model family and the separate
+Kimi Code CLI. Use the models through `pi` / `opencode`; the CLI is discoverable under `.agents/bin` but
+is marked **dispatch unsupported** until `agent-dispatch` has a branch for it. Add a CLI only when it
+brings something the model cannot — its own tool loop, sandbox or context handling — because a new agent
+also costs an install, an auth flow, a flag probe and a lane with no history.
 
 Cheap options already in the catalog (prices are OpenRouter's, per 1M tokens):
 

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { ROOT } from './paths.mjs';
 import { scanAll, probeBin } from './scan.mjs';
 import { AGENTS, addAgent, removeAgent } from './agents.mjs';
+import { discoverAgents } from './discovery.mjs';
 import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
 import * as OR from './openrouter.mjs';
@@ -312,6 +313,23 @@ const server = http.createServer(async (req, res) => {
           return json(res, 200, { ...out, plan });
         }
         return json(res, 200, { applied: false, plan });
+      } catch (e) { return json(res, 400, { error: String((e && e.message) || e) }); }
+    }
+    if (url.pathname === '/api/agents/discover' && req.method === 'POST') {
+      const b = await body(req);
+      try {
+        const candidates = discoverAgents();
+        if (b.apply !== true) return json(res, 200, { ok: true, applied: false, candidates });
+        const wanted = Array.isArray(b.ids) ? new Set(b.ids) : null;
+        const added = [];
+        const errors = [];
+        for (const c of candidates) {
+          if (wanted && !wanted.has(c.id)) continue;
+          try { added.push(addAgent(c).id); }
+          catch (e) { errors.push({ id: c.id, error: String((e && e.message) || e) }); }
+        }
+        if (added.length) cache = { at: 0, value: null };
+        return json(res, 200, { ok: errors.length === 0, applied: true, candidates, added, errors });
       } catch (e) { return json(res, 400, { error: String((e && e.message) || e) }); }
     }
     if (url.pathname === '/api/agents' && req.method === 'POST') {

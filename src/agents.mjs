@@ -56,7 +56,10 @@ export function addAgent(spec) {
     flagNote: String(spec.flagNote || 'added from the dashboard'),
     openrouter: modes.includes(spec.openrouter) ? spec.openrouter : 'vendor',
     orPrefix: spec.orPrefix ?? '',
-    orNote: String(spec.orNote || '')
+    orNote: String(spec.orNote || ''),
+    source: spec.source === 'scan' ? 'scan' : 'manual',
+    addedAt: spec.addedAt || null,
+    dispatchable: spec.dispatchable !== false
   };
   AGENTS = [...AGENTS, agent];
   write(AGENTS);

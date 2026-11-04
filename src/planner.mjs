@@ -17,7 +17,7 @@ export function projectFacts(project, strategy, scan, { deep = false } = {}) {
   const candidates = scan.agents
     // a plan row must name a model the CLI can switch to; vendor-locked agents whose
     // catalog is unknown (codebuddy) are dispatchable by hand but cannot be planned.
-    .filter((a) => a.ready && !EXCLUDED.has(a.id) && (a.models || []).length)
+    .filter((a) => a.ready && a.dispatchable !== false && !EXCLUDED.has(a.id) && (a.models || []).length)
     .map((a) => {
       const def = byId(a.id) || {};
       return {

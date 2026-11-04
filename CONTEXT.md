@@ -9,7 +9,8 @@ share; add a term the first time two people could name the same thing differentl
 _Avoid_: “all the bots”, “the models”.
 
 **Agent**: a CLI worker with a binary, a lane and a switchable model (codex, agy, dsh, pi, grok,
-muse, opencode, codebuddy). A model name (qwen, minimax, kimi) is not an agent by itself.
+muse, opencode, codebuddy). A model name (qwen, minimax, kimi) is not an agent by itself; the Kimi
+Code CLI is a separate binary and is not dispatchable until `agent-dispatch` has a branch for it.
 
 **Lane**: the kind of work an agent is best at, and the task-type bucket the ladder orders. The lane
 of a dispatch is the evidence that puts it in a bucket.

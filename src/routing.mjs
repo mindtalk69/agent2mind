@@ -31,6 +31,7 @@ export function validatePlan(plan, scan, strategy, projectName, { taskType = '',
     const live = scan.agents.find((x) => x.id === a.id);
     if (!live) { errors.push(`${a.id}: not in roster`); continue; }
     if (!live.ready) errors.push(`${a.id}: binary not ready`);
+    if (live.dispatchable === false) errors.push(`${a.id}: no dispatcher branch`);
     if (allowedForTask && !allowedForTask.includes(a.id)) errors.push(`${a.id}: not allowed for task type ${taskType}`);
     if (!a.model || !live.models.includes(a.model)) errors.push(`${a.id}: model not available (${a.model || 'none'})`);
     for (const m of a.fallback || []) if (!live.models.includes(m)) errors.push(`${a.id}: fallback not available (${m})`);

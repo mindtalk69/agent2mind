@@ -52,6 +52,7 @@
     <select id="f-or"><option value="vendor">no openrouter</option><option value="supported">openrouter</option><option value="native">openrouter native</option><option value="proxy">needs proxy</option></select>
     <button type="button" class="btn ghost" id="probe">Probe bin</button>
     <button type="submit" class="btn">Add agent</button>
+    <button type="button" class="btn ghost" id="scan-agents">Scan &amp; register</button>
     <span class="hint" id="probe-out"></span>
   </form>
   <div class="fleet" id="fleet"></div>
@@ -134,6 +135,7 @@
 <div id="diagram" class="modal" hidden></div>
 <div id="docs" class="modal" hidden></div>
 <div id="rescan-modal" class="modal" hidden></div>
+<div id="agent-scan" class="modal" hidden></div>
 <div id="toast" class="toast"></div>
 <script src="/logos.js" defer></script>
 <script src="/app.js" defer></script>

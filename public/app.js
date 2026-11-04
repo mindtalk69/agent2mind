@@ -74,8 +74,10 @@ function renderFleet() {
     const s = strat[a.id] || { model: '', extraFlags: '' };
     const h = S.health.agents[a.id] || {};
     const drift = s.model && a.model.value && s.model !== a.model.value;
-    const cls = !a.ready ? 'off' : drift ? '' : 'ok';
-    const dotCls = !a.ready ? 'off' : drift ? 'drift' : 'ok';
+    const needsSetup = !a.ready || !a.flagVerified || !a.model.value || a.dispatchable === false;
+    const isNew = a.source === 'scan';
+    const cls = ['card', !a.ready ? 'off' : '', needsSetup ? 'attention' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
+    const dotCls = !a.ready ? 'off' : needsSetup ? 'attention' : drift ? 'drift' : 'ok';
     const reasons = Object.entries(h.reasons || {}).sort((x, y) => y[1] - x[1]).slice(0, 3);
     const score = h.score ?? 0;
     const C = 113;
@@ -109,6 +111,9 @@ function renderFleet() {
           <circle class="fg" cx="22" cy="22" r="18" data-score="${score}" stroke-dasharray="${C}" stroke-dashoffset="${C}"></circle></svg>
         <div class="chips">
           ${!a.ready ? '<span class="tag bad">not on PATH</span>' : ''}
+          ${isNew ? '<span class="tag new">scanned · new</span>' : ''}
+          ${needsSetup ? '<span class="tag warn">needs setup</span>' : ''}
+          ${a.dispatchable === false ? '<span class="tag bad">dispatch unsupported</span>' : ''}
           ${drift ? `<span class="tag">observed ${esc(a.model.value)}</span>` : ''}
           ${a.flagVerified ? '' : '<span class="tag warn">flag unverified</span>'}
           ${a.catalogAgeDays != null && a.catalogAgeDays > 7 ? `<span class="tag warn">catalog ${a.catalogAgeDays}d old</span>` : ''}
@@ -584,9 +589,14 @@ function renderArchitecture() {
   stopArchActivity();
   const n = S.summary;
   const g = S.gate || {};
-  const agents = S.strategy.agents.filter((a) => a.enabled);
+  const dispatchable = (id) => (S.scan.agents.find((a) => a.id === id) || {}).dispatchable !== false;
+  const enabled = S.strategy.agents.filter((a) => a.enabled);
+  const agents = enabled.filter((a) => dispatchable(a.id));
   const activeIds = new Set(agents.map((a) => a.id));
-  const inactive = INACTIVE_AGENTS.filter((a) => !activeIds.has(a.id));
+  const inactive = [...new Set([
+    ...INACTIVE_AGENTS.map((a) => a.id),
+    ...enabled.filter((a) => !dispatchable(a.id)).map((a) => a.id)
+  ])].filter((id) => !activeIds.has(id)).map((id) => ({ id }));
   const { narrow } = viewMode();
   const layout = narrow ? layoutNarrow(n, g, agents, inactive) : layoutWide(n, g, agents, inactive);
   el.innerHTML = `<svg class="arch-svg ${narrow ? 'narrow' : 'wide'}" viewBox="0 0 ${layout.VW} ${layout.VH}" role="img" aria-label="agent2mind fleet architecture">${layout.nodes}${layout.flows}</svg>`;
@@ -706,7 +716,8 @@ async function deployProjectPlan(name) {
 
 function projectLaneData(p) {
   const cfg = S.strategy.projects[p.name] || {};
-  const enabled = S.strategy.agents.filter((a) => a.enabled);
+  const dispatchable = (id) => (S.scan.agents.find((a) => a.id === id) || {}).dispatchable !== false;
+  const enabled = S.strategy.agents.filter((a) => a.enabled && dispatchable(a.id));
   const known = new Set(enabled.map((a) => a.id));
   const used = (p.agentsUsed || []).filter((id) => known.has(id));
   const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : used).filter((id) => known.has(id));
@@ -1198,6 +1209,61 @@ $('#addform').onsubmit = async (e) => {
   $('#addform').reset(); $('#f-flag').value = '--model';
   load(true);
 };
+
+// Fleet → Scan & register: discover known installed CLIs that are not in
+// data/agents.json yet. Preview first; the operator decides to register.
+let AGENT_SCAN = [];
+function agentScanModal(candidates) {
+  const rows = candidates.length ? candidates.map((c) => {
+    const needs = !c.flagVerified || c.dispatchable === false;
+    const why = c.dispatchable === false ? 'dispatch unsupported' : needs ? 'needs setup' : 'ready to add';
+    return `<div class="docs-sec">
+      <div class="docs-row"><b>${esc(c.id)}</b><span class="src">${esc(c.bin)}${c.version ? ' · ' + esc(c.version) : ''}</span><span class="tag ${needs ? 'warn' : 'ok'}" style="margin-left:auto">${esc(why)}</span></div>
+      <div class="docs-row"><span class="lbl">model flag</span><span class="why">${esc(c.flag)}${c.flagVerified ? ' · found in --help' : ' · unverified'}</span></div>
+      <div class="docs-row"><span class="lbl">default model</span><span class="why">not set — choose it on the card after registering</span></div>
+      ${c.flagNote ? `<div class="docs-row"><span class="why">${esc(c.flagNote)}</span></div>` : ''}
+    </div>`;
+  }).join('') : '<div class="docs-row"><b class="dot ok"></b><span class="why">No new known agent binaries found. The roster is unchanged.</span></div>';
+  return `<div class="modal-bg" data-close-agent-scan></div>
+    <div class="modal-panel">
+      <div class="modal-head"><b>Scan &amp; register agents</b><span class="src">${candidates.length} new candidate(s)</span><button class="x" data-close-agent-scan>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">Known CLIs found on PATH / <code>.agents/bin</code> that are not in <code>data/agents.json</code>. Nothing is written until you register.</div>
+        ${rows}
+      </div>
+      <div class="docs-foot"><span class="src">new agents land as <b>needs setup</b> until a model + verified flag are set</span><button class="btn danger" data-agent-scan-apply ${candidates.length ? '' : 'disabled'}>Register ${candidates.length} agent(s)</button></div>
+    </div>`;
+}
+async function openAgentScan() {
+  const el = $('#agent-scan');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/agents/discover', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    AGENT_SCAN = d.candidates || [];
+    el.innerHTML = agentScanModal(AGENT_SCAN);
+    el.hidden = false;
+  } catch (e) { toast('agent scan failed: ' + String(e.message || e)); }
+}
+async function applyAgentScan() {
+  if (!AGENT_SCAN.length) return;
+  const ids = AGENT_SCAN.map((c) => c.id);
+  try {
+    const r = await fetch('/api/agents/discover', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apply: true, ids }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    const failed = (d.errors || []).length;
+    toast(`registered ${(d.added || []).length} agent(s)${failed ? `; ${failed} failed` : ''}`);
+    closeAgentScan();
+    await load(true);
+  } catch (e) { toast('agent registration failed: ' + String(e.message || e)); }
+}
+function closeAgentScan() {
+  const el = $('#agent-scan');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+}
+$('#scan-agents').onclick = openAgentScan;
 $('#rescan').onclick = () => load(true);
 $('#rescan-docs').onclick = openRescanDocs;
 document.addEventListener('click', async (e) => {
@@ -1212,6 +1278,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-close-diagram]')) return closeDiagram();
   const diag = e.target.closest('[data-diagram]');
   if (diag) return openDiagram(diag.dataset.diagram);
+  if (e.target.closest('[data-close-agent-scan]')) return closeAgentScan();
+  if (e.target.closest('[data-agent-scan-apply]')) return applyAgentScan();
   if (e.target.closest('[data-close-rescan]')) return closeRescan();
   if (e.target.closest('[data-rescan-apply]')) return applyRescanDocs();
   if (e.target.closest('[data-close-docs]')) return closeDocs();

@@ -183,6 +183,7 @@ export function scanAgents() {
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models,
       flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote,
+      source: def.source || 'manual', addedAt: def.addedAt || null, dispatchable: def.dispatchable !== false,
       settingsFile: def.settings ? P.expand(def.settings) : null,
       catalogAgeDays,
       openrouter: def.openrouter || 'vendor', orPrefix: def.orPrefix ?? null, orNote: def.orNote || '',

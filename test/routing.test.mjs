@@ -36,3 +36,13 @@ test('routing rejects coordinators, wrong models and task-type mismatches', () =
   const ui = validatePlan(plan([{ id: 'agy', model: 'gemini-4-argon-medium' }]), scan, strategy, 'demo', { taskType: 'ui' });
   assert.equal(ui.ok, true);
 });
+
+test('routing rejects a discovered CLI with no dispatcher branch', () => {
+  const withKimi = {
+    ...scan,
+    agents: [...scan.agents, { id: 'kimi', ready: true, models: ['kimi-x'], dispatchable: false }]
+  };
+  const out = validatePlan(plan([{ id: 'kimi', model: 'kimi-x' }]), withKimi, strategy, 'demo');
+  assert.equal(out.ok, false);
+  assert.match(out.errors.join(' '), /no dispatcher branch/);
+});

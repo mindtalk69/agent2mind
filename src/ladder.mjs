@@ -157,7 +157,7 @@ export function buildLadder({ project, rows, scan, strategy, policy, now = new D
     else if (!ids.length) observeUnknown(oneLine(r.lane, 60) || '(blank)', r);
   }
 
-  const active = agents.filter((a) => !coordinators.has(a.id) && a.ready && (a.models || []).length);
+  const active = agents.filter((a) => !coordinators.has(a.id) && a.ready && a.dispatchable !== false && (a.models || []).length);
   const excluded = agents
     .filter((a) => !active.includes(a))
     .map((a) => ({
