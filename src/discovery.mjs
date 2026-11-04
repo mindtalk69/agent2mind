@@ -3,9 +3,9 @@ import { which, probeBin } from './scan.mjs';
 
 // CLIs we are willing to auto-discover. This is deliberately a short, curated
 // list, not a scan of every executable on PATH: registering an unknown binary as
-// a coding agent would put a stranger on the roster. Kimi is included because it
-// is installed under .agents/bin, but marked non-dispatchable until agent-dispatch
-// grows a branch for it.
+// a coding agent would put a stranger on the roster. Kimi and Goose are included
+// because they are installed locally, but marked non-dispatchable until
+// agent-dispatch grows branches for them.
 export const DISCOVERABLE = [
   ...DEFAULT_AGENTS.map((a) => ({ ...a, dispatchable: true })),
   {
@@ -13,6 +13,13 @@ export const DISCOVERABLE = [
     flag: '--model', flagVerified: false,
     flagNote: 'no verified model flag yet; agent-dispatch has no kimi branch',
     openrouter: 'vendor', orNote: 'Kimi Code CLI — installed, not dispatchable yet',
+    dispatchable: false
+  },
+  {
+    id: 'goose', bin: 'goose', lane: 'core implementation', catalog: null,
+    flag: '--model', flagVerified: false,
+    flagNote: 'Goose reads provider/model from ~/.config/goose; agent-dispatch has no goose branch',
+    openrouter: 'vendor', orNote: 'Block Goose — provider/model in Goose config; no dispatcher branch',
     dispatchable: false
   }
 ];

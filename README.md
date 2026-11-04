@@ -207,7 +207,9 @@ The roster is **data**, not code: `data/agents.json`. The dashboard has an **Add
 (id, bin, lane, model flag, OpenRouter capability) and a **Probe bin** button that runs
 `<bin> --help` + `--version` and fills the model flag for you. A `×` on any card removes it.
 **Scan & register** checks the curated known-agent CLI list on PATH / `.agents/bin`, previews the
-installed CLIs missing from the roster, and registers only the ones you confirm. A new agent lands
+installed CLIs missing from the roster, and registers only the ones you confirm. The list covers the
+roster defaults plus Kimi and Goose; Kimi/Goose stay **dispatch unsupported** until `agent-dispatch`
+has branches for them. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
 verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
 The scanner also searches `.agents/bin` in this repo, so a shared CLI install can live there — the
