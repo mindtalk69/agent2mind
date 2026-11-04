@@ -7,6 +7,14 @@ let ARCH_CONTROLLER = 'opus';
 try { const c = localStorage.getItem('a2m-controller'); if (c === 'opus' || c === 'fable') ARCH_CONTROLLER = c; } catch {}
 const ORID = (id) => (id || '').replace(/^openrouter\//, '');
 const orModel = (id) => (S?.openrouter?.models?.models || []).find((m) => m.id === ORID(id));
+// Human-set rates in data/strategy.json are a real source, not a guess; prefer
+// the live catalog price, then fall back to these USD-per-1M-token rates.
+const strategyPrice = (id) => {
+  const prices = S?.strategy?.prices || {};
+  const p = id && (prices[ORID(id)] || prices[id]);
+  if (!p || !Number.isFinite(Number(p.in)) || !Number.isFinite(Number(p.out))) return null;
+  return { promptPerM: Number(p.in), completionPerM: Number(p.out), free: false };
+};
 const fmt$ = (n) => '$' + (n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3));
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -111,7 +119,44 @@ function renderFleet() {
       <div class="src">${h.dispatches || 0} dispatches${h.trend != null ? ` · trend ${h.trend > 0 ? '+' : ''}${h.trend}` : ''}</div>
     </div>`;
   }).join('');
+  renderFleetModels();
   $('#fleet-note').textContent = S.summary.drift.length ? 'drift: ' + S.summary.drift.join(', ') : 'in sync with observed config';
+}
+
+const FLEET_MODELS = [
+  { family: 'Qwen', prefix: 'qwen/', prefer: ['qwen/qwen3-coder-30b-a3b-instruct', 'qwen/qwen3-coder-flash'] },
+  { family: 'MiniMax', prefix: 'minimax/', prefer: ['minimax/minimax-m3.1-flash'] },
+  { family: 'Kimi', prefix: 'moonshotai/', prefer: ['moonshotai/kimi-k2.7-code'] }
+];
+
+function fmtCtx(n) {
+  if (!n) return '';
+  return n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0) + 'M' : Math.round(n / 1e3) + 'k';
+}
+
+// Qwen, MiniMax and Kimi are models, not CLIs: the fleet reaches them through
+// pi/opencode on OpenRouter, so they get a models row instead of a fake agent card.
+function renderFleetModels() {
+  const el = $('#fleet-models');
+  if (!el) return;
+  const all = S.openrouter?.models?.models || [];
+  const groups = FLEET_MODELS.map(({ family, prefix, prefer }) => {
+    let rows = prefer.map((id) => all.find((m) => m.id === id)).filter(Boolean);
+    if (!rows.length) {
+      const cheap = all.filter((m) => String(m.id).startsWith(prefix))
+        .sort((a, b) => (a.promptPerM ?? 1e9) - (b.promptPerM ?? 1e9))[0];
+      if (cheap) rows = [cheap];
+    }
+    return { family, rows };
+  }).filter((g) => g.rows.length);
+  if (!groups.length) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.innerHTML = '<div class="fm-head">models<span>reachable through pi · opencode</span></div>'
+    + groups.map((g) => `<div class="fm-group"><b>${esc(g.family)}</b>${g.rows.map((m) => {
+      const name = String(m.name || m.id).replace(/^[^:]+:\s*/, '');
+      const price = m.free ? 'free' : fmt$(m.promptPerM) + '/' + fmt$(m.completionPerM);
+      return `<span class="fm-chip" title="${esc(m.id)}">${esc(name)}<em>${esc(price)}${m.context ? ' · ' + fmtCtx(m.context) : ''}</em></span>`;
+    }).join('')}</div>`).join('');
 }
 
 
@@ -135,6 +180,8 @@ function openPicker(agentId) {
   const a = S.scan.agents.find((x) => x.id === agentId);
   if (!a) return;
   PK = { agent: agentId, search: "", freeOnly: false, provider: "", sort: "name" };
+  const catalogCount = S.openrouter?.models?.count || 0;
+  const searchHint = catalogCount ? `search ${catalogCount} models — name, provider, id…` : 'search models — name, provider, id…';
   const el = $("#picker");
   el.hidden = false;
   el.innerHTML = [
@@ -143,7 +190,7 @@ function openPicker(agentId) {
     '  <div class="modal-head"><div><b>' + esc(a.id) + '</b> · ' + esc(a.lane) +
     ' <span class="src">' + esc(a.openrouter === "vendor" ? "vendor-locked" : "native + openrouter") + '</span></div>',
     '    <button class="x" data-close>×</button></div>',
-    '  <input id="pk-search" class="pk-search" placeholder="search 467 models — name, provider, id…" autocomplete="off" />',
+    '  <input id="pk-search" class="pk-search" placeholder="' + esc(searchHint) + '" autocomplete="off" />',
     '  <div class="pk-filters">',
     '    <label class="chk"><input type="checkbox" id="pk-free" /> free only</label>',
     '    <select id="pk-provider"><option value="">all providers</option></select>',
@@ -245,7 +292,7 @@ function costLine() {
   const parts = [];
   for (const [agent, t] of Object.entries(S.spend.byAgent || {})) {
     const st = (S.strategy.agents || []).find((x) => x.id === agent);
-    const p = st && orModel(st.model);
+    const p = st && (orModel(st.model) || strategyPrice(st.model));
     if (!p || p.free) continue;
     const usd = ((t.input || 0) / 1e6) * p.promptPerM + ((t.output || 0) / 1e6) * p.completionPerM;
     if (usd > 0) parts.push(agent + ' ≈ ' + fmt$(usd));
@@ -254,23 +301,28 @@ function costLine() {
 }
 
 function renderProjects() {
+  const DOC_KEYS = ['claude', 'agents', 'context', 'log', 'ladder'];
   const rows = S.scan.projects.map((p) => {
     const cfg = S.strategy.projects[p.name] || { apply: false };
     const gaps = [];
     if (!p.hasSetupHook && p.stack !== 'node') gaps.push(p.stack + ' setup hook');
     if (!p.hasFleet && cfg.apply) gaps.push('fleet.json');
     if (!p.hasRoutingLog) gaps.push('routing log');
+    const docs = p.docs || {};
+    const have = DOC_KEYS.filter((k) => docs[k]).length;
+    const docsBtn = `<button class="btn ghost mini${have < DOC_KEYS.length ? ' thin' : ''}" data-docs="${esc(p.name)}" title="${have}/${DOC_KEYS.length} project documents present — click to scan">${have}/${DOC_KEYS.length}</button>`;
     return `<tr>
       <td><label class="chk"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${esc(p.name)}</label></td>
       <td><span class="tag">${esc(p.stack)}</span></td>
       <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
       <td class="src">${esc(p.lastDispatch || '—')}</td>
       <td class="src">${esc(p.agentsUsed.join(', ') || '—')}</td>
+      <td>${docsBtn}</td>
       <td class="src">${gaps.length ? '<span class="gap">' + esc(gaps.join(', ')) + '</span>' : '—'}</td>
       <td><button class="btn ghost mini" data-diagram="${esc(p.name)}">map</button></td>
     </tr>`;
   }).join('');
-  $('#projects').innerHTML = `<thead><tr><th>project</th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
+  $('#projects').innerHTML = `<thead><tr><th>project</th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>docs</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
 }
 
 function renderTooling() {
@@ -303,9 +355,12 @@ const TONE = {
 const LOGOS = (typeof window !== 'undefined' && window.LOGOS) || {};
 const AGENT_LOGO = {
   codex: 'openai', agy: 'gemini', dsh: 'deepseek', pi: 'openrouter', grok: 'x', muse: 'meta',
-  opencode: 'openrouter', qwen: 'qwen', minimax: 'minimax'
+  opencode: 'openrouter', qwen: 'qwen', minimax: 'minimax', codebuddy: 'codebuddy'
 };
-const INACTIVE_AGENTS = [{ id: 'qwen' }, { id: 'minimax' }];
+// Fallback only: a disabled codebuddy stays a dashed node. Qwen/MiniMax are models,
+// not CLIs, so they live in the models row instead (renderFleetModels). Kimi is
+// installed under .agents/bin but agent-dispatch has no kimi branch yet.
+const INACTIVE_AGENTS = [{ id: 'codebuddy' }, { id: 'kimi' }];
 const agentLogo = (id) => AGENT_LOGO[id] || id;
 function archMarkers(prefix) {
   return Object.entries(TONE).map(([k, c]) => `<marker id="${prefix}-${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="${c}"/></marker>`).join('');
@@ -417,7 +472,7 @@ function layoutWide(n, g, agents, inactive) {
 
   nodes.push(archStage(730, 'APPLY', 'apply'));
   const app = [70, 145, 220, 295, 370];
-  N(730, app[0], 200, 60, 'env.sh', 'flags the dispatcher reads', 0, 'apply');
+  N(730, app[0], 200, 60, 'env.sh', 'flags the coordinator sources', 0, 'apply');
   N(730, app[1], 200, 60, '.profile / .bashrc', 'muse flags', 0.05, 'apply');
   N(730, app[2], 200, 60, 'fleet.json', 'per-project lanes', 0.1, 'apply');
   N(730, app[3], 200, 60, 'CLAUDE.md', 'lane table', 0.15, 'apply');
@@ -472,7 +527,7 @@ function layoutNarrow(n, g, agents, inactive) {
   F('M260 176 V200', 'observe');
 
   nodes.push(archStage(20, 'APPLY', 'apply'));
-  N(20, 540, 230, 52, 'env.sh', 'dispatcher flags', 0, 'apply');
+  N(20, 540, 230, 52, 'env.sh', 'coordinator-sourced flags', 0, 'apply');
   N(270, 540, 230, 52, '.profile / .bashrc', 'muse flags', 0.05, 'apply');
   N(20, 604, 230, 52, 'fleet.json', 'per-project lanes', 0.1, 'apply');
   N(270, 604, 230, 52, 'CLAUDE.md', 'lane table', 0.15, 'apply');
@@ -806,6 +861,67 @@ function closeDiagram() {
   if (el) { el.hidden = true; el.innerHTML = ''; }
 }
 
+// The five project documents, scanned on demand. Presence is cheap and comes from
+// /api/state; the commands and lint here need the repo, so they load when opened.
+const PROJECT_DOCS = [
+  ['CLAUDE.md', 'claude', 'lead map: commands, layout, what to read'],
+  ['AGENTS.md', 'agents', 'worker protocol, scope rule, quality gate'],
+  ['CONTEXT.md', 'context', 'glossary — the project\'s own language'],
+  ['tasks/ROUTING-LOG.md', 'log', 'dispatch history, append-only'],
+  ['docs/agents/LADDER.md', 'ladder', 'compiled order per task type'],
+  ['docs/agents/fleet.json', 'fleet', 'lane map (agent2mind writes it)'],
+  ['decisions.md', 'decisions', 'optional: run-level decision log']
+];
+function docsModal(name, facts, lint) {
+  const coreKeys = ['claude', 'agents', 'context', 'log', 'ladder'];
+  const have = coreKeys.filter((k) => facts.docs[k]).length;
+  const rows = PROJECT_DOCS.map(([file, key, why]) => {
+    const ok = !!facts.docs[key];
+    return `<div class="docs-row"><b class="dot ${ok ? 'ok' : 'off'}"></b><span class="lbl">${esc(file)}</span><span class="why">${esc(why)}</span><span class="src" style="margin-left:auto">${ok ? 'present' : 'missing'}</span></div>`;
+  }).join('');
+  const cmds = facts.commands.length
+    ? `<div class="docs-sec"><b>Commands detected</b>${facts.commands.map((c) => `<div class="docs-row"><span class="lbl">${esc(c.label)}</span><code>${esc(c.cmd)}</code><span class="src" style="margin-left:auto">${esc(c.source)}</span></div>`).join('')}</div>`
+    : '<div class="docs-sec"><b>Commands detected</b><div class="hint">none — add scripts to the manifest instead of guessing.</div></div>';
+  const findings = lint.findings.length
+    ? lint.findings.map((f) => `<div class="docs-row"><span class="gap">${esc(f.level)}</span><span class="lbl">${esc(f.file)}</span><span class="why">${esc(f.message)}</span></div>`).join('')
+    : '<div class="docs-row"><b class="dot ok"></b><span class="why">clean — the documents match the repo</span></div>';
+  return `<div class="modal-bg" data-close-docs></div>
+    <div class="modal-panel">
+      <div class="modal-head"><b>${esc(name)} · project documents</b><span class="src">${esc(facts.stack)} · ${facts.files} files</span><button class="x" data-close-docs>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">${have}/${coreKeys.length} core documents present · ${lint.findings.length} lint finding${lint.findings.length === 1 ? '' : 's'}</div>
+        ${rows}
+        ${cmds}
+        <div class="docs-sec"><b>Lint</b>${findings}</div>
+      </div>
+      <div class="docs-foot"><span class="src">fill the gaps, then re-scan:</span><code>node src/cli.mjs bootstrap ${esc(name)} --yes</code></div>
+    </div>`;
+}
+async function openDocs(name) {
+  const el = $('#docs');
+  if (!el) return;
+  el.innerHTML = `<div class="modal-bg" data-close-docs></div>
+    <div class="modal-panel">
+      <div class="modal-head"><b>${esc(name)} · project documents</b><span class="src">scanning the repo…</span><button class="x" data-close-docs>×</button></div>
+      <div class="docs-body"><span class="hint">reading ${esc(name)}…</span></div>
+    </div>`;
+  el.hidden = false;
+  try {
+    const r = await fetch('/api/projects/' + encodeURIComponent(name) + '/context');
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+    el.innerHTML = docsModal(name, d.facts, d.lint);
+  } catch (e) {
+    el.innerHTML = `<div class="modal-bg" data-close-docs></div>
+      <div class="modal-panel"><div class="modal-head"><b>${esc(name)} · project documents</b><button class="x" data-close-docs>×</button></div>
+      <div class="docs-body"><div class="hint">scan failed: ${esc(String(e.message || e))}</div></div></div>`;
+  }
+}
+function closeDocs() {
+  const el = $('#docs');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+}
+
 function renderPlan(plan) {
   const el = $('#plan');
   if (!plan || !plan.changes.length) { el.className = 'plan empty'; el.textContent = 'Nothing to change — the strategy matches every writable target.'; }
@@ -946,6 +1062,9 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-close-diagram]')) return closeDiagram();
   const diag = e.target.closest('[data-diagram]');
   if (diag) return openDiagram(diag.dataset.diagram);
+  if (e.target.closest('[data-close-docs]')) return closeDocs();
+  const docsBtn = e.target.closest('[data-docs]');
+  if (docsBtn) return openDocs(docsBtn.dataset.docs);
   const tool = e.target.closest("[data-tool]");
   if (tool) {
     const project = tool.dataset.tool;

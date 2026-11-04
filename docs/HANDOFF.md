@@ -1,12 +1,18 @@
 # Handoff — state of agent2mind
 
-_Last updated 2026-10-26 17:24. Paused here: the dashboard is healthy on the 17:20 process, the working
-tree is clean and synced, and the open items below are the complete remainder. Written so a fresh
-session (or a human in three months) can pick this up without re-deriving anything. Read this first,
-then `GUIDE.md`._
+_Last updated 2026-11-04 23:00. State: the `context`/`ladder` work is still uncommitted, together with
+the consistency remediation (shared stack/docs helpers, 600 backups, LLM-wiki keys). `npm test` passes
+56/56. The open items below are the remainder; read this first, then `GUIDE.md`._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
-`docs/CODEBUDDY.md`; it is not on the roster yet._
+`docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
+
+_2026-11-04: `docs/LLM-WIKI.md` adopted the LLM Wiki pattern and key map; generated `CLAUDE.md` /
+`AGENTS.md` now carry the same `schema` / `index` / `log` / `glossary` keys. This repo also carries
+its own root `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `tasks/ROUTING-LOG.md` and
+`docs/agents/fleet.json` so an LLM working on agent2mind starts from the same map. `ladder --write`
+refuses to write another project's evidence, bootstrap no longer leaves a fresh project with a
+missing-LADDER lint failure, and `new` now generates its schema docs from a repo scan._
 
 ## What this project is
 
@@ -42,8 +48,8 @@ There are two valid network shapes. **Do not mix them** — that is what broke 8
 | loopback | `./bin/serve.sh` | `http://127.0.0.1:7317` | no token; the tunnel/Serve is the boundary |
 | tailnet (current unit) | `agent2mind.service` | `http://100.91.241.104:7317` | token required |
 
-The unit is currently **PID 389509, restarted 17:20** (the 16:05 restart was when Serve was repointed;
-17:20 loaded the strategy validation guard). Tailscale Serve points at the tailnet listener:
+The unit is currently **PID 2531493** (checked 2026-11-04 23:00). It has not been restarted for the
+uncommitted remediation; restart after committing. Tailscale Serve points at the tailnet listener:
 
 ```bash
 sudo tailscale serve --bg --https=8444 http://100.91.241.104:7317
@@ -69,8 +75,9 @@ _Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.cla
 `tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
 generated `agent2mind:lanes` block remains._
 
-`npm test` runs the seven-test `node:test` suite: redaction, timestamp normalization, backup mode, the
-probe path guard, and strategy validation. Zero dependencies, same as the app.
+`npm test` runs the 56-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+probe path guard, strategy validation, ladder scoring/ordering, and the context scan/lint + doc
+generation paths. Zero dependencies, same as the app.
 
 ### Flutter hooks
 
@@ -160,18 +167,25 @@ model and the OpenRouter key end to end.
 | `src/tooling.mjs` | RTK + jCodeMunch install/status, project CLAUDE pointer trim |
 | `src/activity.mjs` | per-project live activity: recent routing rows, git state, tooling |
 | `src/openrouter.mjs` | catalog, credits, prices, key handling |
-| `src/cli.mjs` | `scan · plan · apply · export · new · bootstrap · tooling · key · stacks` |
+| `src/context.mjs` | project scan + `CLAUDE.md`/`AGENTS.md`/`CONTEXT.md` generators + doc lint (LLM-wiki schema/glossary) |
+| `src/ladder.mjs` | dispatch ladder: routing-log evidence → ordered rungs + `LADDER.md` (LLM-wiki index) |
+| `src/stack.mjs` | the one stack detector shared by scan and context |
+| `src/docs.mjs` | the one project-document presence map (`claude/agents/context/log/ladder/fleet/decisions`) |
+| `src/backup.mjs` | one 600-mode backup helper for scaffold and `ladder --write` |
+| `src/cli.mjs` | `scan · plan · apply · export · ladder · context · new · bootstrap · tooling · key · stacks` |
 | `tools/migrate-deepseek-key.sh` | one-shot key migration; run as orca |
 | `tools/prune-claude-lanes.sh` | replace the stale hand-written Lanes table with a pointer; run as orca |
 | `tools/commit-tooling.sh` | review/commit the RTK + jCodeMunch files; run as orca |
 | `tools/clean-global-claude.sh` | remove the duplicate brief line, fix worktree wording |
 | `tools/clean-global-settings.mjs` | drop stale Caveman hooks; dry-run unless `--apply` |
 | `tools/stage-global-cleanup.sh` | copy the global config into `.cleanup/` for inspection |
-| `public/` | dashboard: Fleet/Projects/Tooling/Architecture tabs, picker, diagrams | 
+| `public/` | dashboard: Fleet/Projects/Tooling/Architecture tabs, picker, diagrams |
+| `docs/LLM-WIKI.md` | LLM-wiki pattern digest, key map and log-entry pattern adopted 2026-11-04 |
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/scaffold`, `/api/bootstrap`,
-`/api/tooling`, `/api/projects/{name}/activity`, `/api/projects/{name}/architect`, `/api/projects/{name}/deploy`, `/api/routing/check`.
+`/api/tooling`, `/api/projects/{name}/context`, `/api/projects/{name}/activity`,
+`/api/projects/{name}/architect`, `/api/projects/{name}/deploy`, `/api/routing/check`.
 
 ### Provider models (paid plans)
 
@@ -204,8 +218,9 @@ reveals. The CONTROL hub names the coordinators: **Jev** (teal, triage/classify)
 (blue, book mark, context/recall/spec lint) and **Claude** (gold, lead/plan/review). Jev carries a
 teal funnel mark. Every node’s mark sits in the top-right corner. Agent/model nodes carry
 **20×20 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic, Qwen, MiniMax), painted in their brand colors
-from `public/logos.js`. **qwen** and **minimax** are drawn as dashed, muted “installed · inactive”
-nodes until they join the roster. It is built from local scan/gate/strategy counts only (no model
+from `public/logos.js`. **codebuddy** and **kimi** are the dashed, muted “installed · inactive”
+nodes; qwen/minimax are models reached through pi/opencode and live in the models row instead. It is
+built from local scan/gate/strategy counts only (no model
 calls, no Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches
 between Fleet and one project;
 selecting a project in the Architecture dropdown automatically checks it in the Projects tab (and vice versa); selecting a project adds a **controller dropdown** (default **Opus 5.5**, with **Fable** as the manual
@@ -251,7 +266,7 @@ to load the route.
 | project controller = Opus 5.5 (Fable fallback) → OpenRouter free → heuristic | Claude CLI runs as the service user with `--model opus`; Fable is tried if Opus fails. `openrouter/free` reuses the existing key; the heuristic is the last resort. Plans carry primary + same-provider fallbacks; Apply writes fleet.json (Orca picks it up next dispatch). |
 | model lists/defaults come from paid vendor catalogs | codex/grok caches, live `agy models`, muse ids, dsh account catalog; paid plan models are preferred over free OpenRouter ids |
 | the key is referenced, never copied | `env.sh` does `$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)`; DeepSeek now follows the same pattern |
-| bootstrap never runs `git init/add/push` | it lands in working trees with uncommitted work; it creates only what is missing and appends between markers |
+| bootstrap never runs `git init/add/push` | it lands in working trees with uncommitted work; it creates what is missing, appends lane tables between markers, and replaces only the derived LADDER (with a 600 backup) |
 | gate questions routed by diff type | asking `access` of a docs diff produced 0.02 → escalate, which made escalate meaningless |
 
 ## Machine facts
@@ -269,8 +284,15 @@ to load the route.
   unmapped. Code in `/home/mlk/projects/agent2mind` is mlk-owned with an ACL giving `orca` rwX, so both
   can work; `chmod`/`chown` from orca will fail (expected).
 - `codebuddy` (Tencent CodeBuddy Code) has been installed as orca since 2026-10-28 →
-  `/home/orca/.local/bin/codebuddy`, and Orca v1.4.243 lists it as a native agent. It is **not** on
-  the roster yet. Paths, the PATH/fallback reasoning and the next step: `docs/CODEBUDDY.md`.
+  `/home/orca/.local/bin/codebuddy`, and Orca v1.4.243 lists it as a native agent. It joined the
+  agent2mind roster on 2026-10-30 (`review & second opinion`, 0 dispatches, model flag unverified).
+  Paths and the PATH/fallback reasoning: `docs/CODEBUDDY.md`.
+- Shared CLI installs live in `/home/mlk/projects/agent2mind/.agents` (symlinked into `.agents/bin`),
+  because the agent shell cannot write `/home/orca/.local` and `/home` is nearly full. The repo ACL
+  gives orca rwx, and `scan.which()` searches `.agents/bin`. Installed 2026-10-30: `kimi` 2.4.1
+  (`.agents/kimi-code`, auth via `kimi login`) and `mmx` 1.0.28 (`.agents/npm`, auth via
+  `mmx auth login`). Neither is in `agent-dispatch` yet; kimi is a dashed inactive node until it gets
+  a branch.
 - Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours; **8444** is Tailscale Serve.
 - Tailnet: `mlk-server` = `100.91.241.104` = `mlk-server.tailabef2d.ts.net`; LAN `192.168.18.88`.
   `mlk-ai-desktop` (Windows) is the active desktop; the iMac is usually offline.
@@ -298,7 +320,7 @@ to load the route.
 - In `String.replace`, a replacement containing `$'` expands to the suffix — it duplicated `app.js` once.
   Use a function replacer.
 - Top-level `return` in an ESM module is a syntax error (the `key set` path).
-- A datalist of 467 models is unusable → modal picker with search/filter/sort.
+- A datalist of hundreds of models is unusable → modal picker with search/filter/sort.
 - `gate-push` wants `Files:` at **column 0** and stops at the first line not starting with `-`; a comment
   between the label and the bullets silently empties the scope list.
 - OpenRouter requires the key to afford the requested `max_tokens`; a 402 can happen with credit left.
@@ -373,7 +395,7 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the seven-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the 56-test `node:test` suite.
 
 ### Adding an agent later
 
@@ -388,5 +410,6 @@ When a new CLI is installed but not yet enabled, keep the diagram honest:
    strategy model empty and show the active default when discovery is available.
 4. Re-run `test/readable.test.mjs` (the service runs as orca and cannot read 600 files).
 
-CodeBuddy Code is the live example: installed and authenticated as orca, absent from
-`data/agents.json`. `docs/CODEBUDDY.md` records what is done and what remains.
+CodeBuddy Code was the live example: installed and authenticated as orca on 2026-10-28 while absent
+from `data/agents.json`; the owner added it to the roster on 2026-10-30, still with 0 dispatches.
+`docs/CODEBUDDY.md` records what is done and what remains.

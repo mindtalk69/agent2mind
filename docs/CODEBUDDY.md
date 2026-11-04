@@ -1,7 +1,10 @@
-# CodeBuddy Code — installed, not yet on the roster
+# CodeBuddy Code — on the roster, no dispatches yet
 
-_Status 2026-10-28 20:50. Installed and authenticated on `mlk-server` as the Orca runtime user.
-Not in `data/agents.json`; the dashboard has no logo or lane for it yet._
+_Status 2026-10-30. Installed and authenticated on `mlk-server` as the Orca runtime user (2026-10-28),
+and registered in `data/agents.json` + `data/strategy.json` on 2026-10-30 under the
+`review & second opinion` lane. `enabled: true`; the strategy model stays empty until a model flag is
+proven, so Apply writes only the dispatcher default. The Architecture diagram falls back to a `C`
+badge — no vendor logo yet._
 
 ## What and where
 
@@ -48,9 +51,10 @@ gate (`pi`, `opencode`) log.
 
 ## If it joins the fleet
 
-1. `data/agents.json` + `DEFAULT_AGENTS` in `src/agents.mjs` once it actually takes dispatches.
-2. Until then, `INACTIVE_AGENTS` in `public/app.js` (`{ id: 'codebuddy' }`) for the dashed node.
-3. Logo: `AGENT_LOGO` in `public/app.js` plus a path in `public/logos.js`.
+1. Done 2026-10-30: `data/agents.json` + `DEFAULT_AGENTS` in `src/agents.mjs`, by owner decision
+   (it still has 0 dispatches).
+2. Done 2026-10-30: `INACTIVE_AGENTS` in `public/app.js` keeps the dashed node for when it is disabled.
+3. Logo: `AGENT_LOGO` in `public/app.js` is set; `public/logos.js` still falls back to the `C` badge.
 4. Provider models: Tencent exposes no public catalog; leave the strategy model empty and show the
    active default.
 5. Re-run `test/readable.test.mjs` — the service runs as orca and cannot read 600 files.

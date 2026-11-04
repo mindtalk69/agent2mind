@@ -1,0 +1,43 @@
+# agent2mind — context
+
+The `glossary` key in the LLM Wiki pattern. These are the words the code, briefs and reviews must
+share; add a term the first time two people could name the same thing differently.
+
+## Ubiquitous language
+
+**Fleet**: every coding agent the dashboard observes on this machine. Not a synonym for one project.
+_Avoid_: “all the bots”, “the models”.
+
+**Agent**: a CLI worker with a binary, a lane and a switchable model (codex, agy, dsh, pi, grok,
+muse, opencode, codebuddy). A model name (qwen, minimax, kimi) is not an agent by itself.
+
+**Lane**: the kind of work an agent is best at, and the task-type bucket the ladder orders. The lane
+of a dispatch is the evidence that puts it in a bucket.
+
+**Rung**: one position in a task-type ladder — an eligible agent plus its score, confidence, model,
+and the log lines that justify it. A rung with no history is a policy placement, not a proven winner.
+
+**Ladder**: the compiled per-task-type order of rungs, derived from the routing logs. It is an
+**index**, not a source of truth; the log wins.
+
+**Dispatch**: one unit of work handed to one agent, recorded as one row in `tasks/ROUTING-LOG.md`.
+A dispatch can exercise more than one task type.
+
+**Gate**: the acceptance check a branch must pass before a dispatch counts as merged. A failed gate
+is a real result, not a missing row.
+
+**Strategy**: the single source for enabled agents, models, flags and per-project lanes
+(`data/strategy.json`). `Apply` writes it out; it is not the same as the ladder’s recommendation.
+
+**Project document**: one of the LLM-wiki keys a project carries — `schema` (`CLAUDE.md`,
+`AGENTS.md`), `index` (`docs/agents/LADDER.md`), `log` (`tasks/ROUTING-LOG.md`), `glossary`
+(`CONTEXT.md`). The codebase is the raw source; docs never replace it.
+
+**LLM Wiki**: the pattern of compiling sources into a persistent, interlinked wiki that the LLM
+maintains, instead of re-deriving knowledge per query. Source:
+<https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f>.
+
+## Decisions
+
+Run-level decisions belong in `decisions.md`, newest first (create it when the first one lands).
+Standing product decisions belong wherever the team already reads them, so there is exactly one copy.

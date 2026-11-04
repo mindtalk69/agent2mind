@@ -16,8 +16,13 @@ that choice still working?* It reads the machine (installed agents, their config
 `tasks/ROUTING-LOG.md`, token usage, the branch gate), shows you the evidence, and writes the
 configuration back to the files the dispatcher actually reads.
 
-It does **not** dispatch work. `agent-dispatch` still does that; Claude still coordinates. agent2mind
-is the control panel and the memory.
+It does **not** run the dispatch queue or retry failed work: `agent-dispatch` and the coordinator own
+that. The Architecture **Deploy** button is the one exception — it explicitly starts Orca onboarding
+workers from a confirmed plan. agent2mind is the control panel and the memory.
+
+The project documents follow the [LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f);
+see [docs/LLM-WIKI.md](docs/LLM-WIKI.md) for the key map (`schema` / `index` / `log` / `glossary`) and
+the `## [YYYY-MM-DD] <op> | <title>` log-entry pattern.
 
 ## 2. Prerequisites (all already true on mlk-server)
 
@@ -50,8 +55,9 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 
 1. **Fleet** → find the agent card → **model** dropdown (type to search; options show price and context).
 2. Press **Preview plan**. Every file change is listed with old → new line counts.
-3. Press **Apply**. Files are written with a backup next to each.
-4. Restart nothing: `agent-dispatch` reads `~/.config/agent2mind/env.sh` on the next dispatch.
+3. Press **Apply**. Files are written with a backup next to each existing target.
+4. Restart nothing, but source `~/.config/agent2mind/env.sh` in the coordinator shell:
+   `agent-dispatch` reads the environment and does **not** source the file itself.
 
 If the card says **model drift**, your chosen model differs from what the machine currently reports.
 If it says **flag unverified**, the agent's `--help` never advertised a model flag — probe it first (§4.3).
@@ -116,8 +122,8 @@ The failure classes, and what each one is *telling you*:
 | `agy`, `grok`, `muse`, `dsh` | no — vendor auth only |
 
 The dashboard reads the key from where it already lives (never copies it), shows live credits from
-`/api/v1/key`, and caches the ~467-model catalog with real prices for 6 h. **Refresh catalog + credits**
-re-fetches both.
+`/api/v1/key`, and caches the OpenRouter catalog (455 models at the time of writing) with real prices
+for 6 h. **Refresh catalog + credits** re-fetches both.
 
 ### 6.1 Keeping the key (it already works — this is how to own it)
 
@@ -202,7 +208,11 @@ node src/cli.mjs scan                  # one line per agent: ready, model, healt
 node src/cli.mjs plan                  # what Apply would change
 node src/cli.mjs apply --yes           # write it (backups first)
 node src/cli.mjs apply --yes --claude-md   # also update the lane table in ~/.claude/CLAUDE.md
-node src/cli.mjs export > docs/STRATEGY.md
+node src/cli.mjs export > docs/STRATEGY.md   # run as the service user for accurate machine/project fields
+node src/cli.mjs ladder sim-koreksi          # ordered fallback rungs per task type, with citations
+node src/cli.mjs ladder sim-koreksi --write  # → <project>/docs/agents/LADDER.md (needs local history)
+node src/cli.mjs context sim-koreksi         # scan one project's docs, then lint them
+node src/cli.mjs bootstrap sim-koreksi       # fill missing schema/glossary/setup files (--yes writes)
 node src/cli.mjs new my-app --stack=python --lanes=codex,pi
 node src/cli.mjs stacks                # available stacks
 ```
@@ -214,7 +224,7 @@ Environment overrides: `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
 
 | file | content | backup |
 |---|---|---|
-| `~/.config/agent2mind/env.sh` | `export <AGENT>_FLAGS="…"` — the dispatcher reads this | n/a (regenerated) |
+| `~/.config/agent2mind/env.sh` | `export <AGENT>_FLAGS="…"` — source it in the coordinator shell | `.agent2mind.bak.<ts>` when it already exists |
 | `~/.pi/agent/settings.json` | `defaultModel` (+ `defaultProvider` when OpenRouter) | `.agent2mind.bak.<ts>` |
 | `~/.profile`, `~/.bashrc` | muse's `export MUSE_FLAGS=…` line, replaced in place | `.agent2mind.bak.<ts>` |
 | `<project>/docs/agents/fleet.json` | lane map, merged into existing | `.agent2mind.bak.<ts>` |
@@ -224,7 +234,9 @@ Environment overrides: `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
 **Undo one file:** `cp <file>.agent2mind.bak.<ts> <file>`.
 **Undo everything:** `git revert` the strategy change, then `node src/cli.mjs apply --yes`. Or delete
 `~/.config/agent2mind/env.sh` — the dispatcher falls back to its own defaults.
-**Nothing is written** until you press Apply; Preview is a pure read.
+Edits are saved to `data/strategy.json` as you make them (debounced); **Apply** is the only step that
+writes the agent configuration files. Preview reads the saved strategy and builds a plan; it does not
+write a target file.
 
 ## 10. Troubleshooting
 
@@ -254,6 +266,12 @@ agent2mind/
   src/health.mjs        routing-log parsing, failure taxonomy, spend, gate stats
   src/strategy.mjs      strategy, plan, apply, export
   src/scaffold.mjs      new-project bootstrapper
+  src/context.mjs       project scan + CLAUDE/AGENTS/CONTEXT generators + lint
+  src/ladder.mjs        routing-log evidence → ordered rungs + LADDER.md
+  src/stack.mjs         shared stack detector
+  src/docs.mjs          shared document-presence map
+  src/backup.mjs        shared 600-mode backup helper
+  docs/LLM-WIKI.md      LLM-wiki pattern, key map and log-entry pattern
   src/openrouter.mjs    catalog + credits + prices
   src/cli.mjs           headless commands
   public/               dashboard (GSAP + Anime.js, CDN, CSS fallback)
@@ -268,7 +286,8 @@ agent2mind/
 
 - **Money is never invented.** Tokens are real; dollars only appear when a selected model has a listed price.
 - **`claude` is excluded** from model management by policy, though it stays the only dispatcher.
-- **It does not dispatch.** No queue, no retries — that is `agent-dispatch` + the coordinator.
+- **It does not run the dispatch queue.** No retries, no scheduling — that is `agent-dispatch` + the
+  coordinator. The explicit **Deploy** action can start Orca onboarding workers.
 - **Health is retrospective.** A lane with no history shows no score, and that is correct.
 - **`/usr/local/bin/agent-dispatch` is not writable** by this account: its defaults are proposed as
-  sudo commands, never written. `env.sh` overrides them at runtime anyway.
+  sudo commands, never written. `env.sh` overrides them once the coordinator sources it.

@@ -27,6 +27,10 @@ because `/home/orca` is `750 orca:orca`.
 | `AGENT2MIND_STATE` | `$HOME/.config/agent2mind` | where `env.sh` is written |
 | `AGENT2MIND_PROJECT_ROOTS` | `$HOME/projects` | where to look for projects (`:` separated) |
 | `AGENT2MIND_DISPATCH` | `/usr/local/bin/agent-dispatch` | dispatcher whose defaults are read |
+| `JEV_LOG` | `/var/log/jev/gate.jsonl` | gate log parsed for accept/escalate + token use |
+
+`bin/serve.sh` forwards all of these through `sudo`; a systemd unit can set them in the environment
+file instead.
 
 
 ## Which agents can actually use OpenRouter
@@ -42,18 +46,20 @@ Verified against each CLI on this machine — not assumed:
 | `grok` | no | xAI auth only |
 | `muse` | no | `muse --help`: provider is `meta`, `echo` or `local` |
 | `dsh` | no | DeepSeek harness, own provider |
+| `codebuddy` | no | Tencent CodeBuddy — own auth, no public model catalog |
 | `claude` | excluded | by policy |
 
-So OpenRouter covers 2 of 7 lanes — and they happen to be the two that kept breaking on billing and
+So OpenRouter covers 2 of 8 lanes — and they happen to be the two that kept breaking on billing and
 model churn (pi: three 402s; opencode: minimax-free removed, then deepseek-free).
 
-The dashboard reads the key from where it already lives, shows **live credits** from
-Key precedence: `OPENROUTER_API_KEY` → `~/.config/agent2mind/openrouter.key` (mode 600, the copy agent2mind
-owns) → `~/.pi/agent/auth.json` → opencode's auth. The catalog is public, so the picker and prices work
-without any key; credits and real model calls need one. Save it with `node src/cli.mjs key set` (reads stdin,
-so it never enters shell history) or in the dashboard. Live credits come from `GET /api/v1/key`; the ~467-model
-catalog is cached 6h with real $/1M prices, and OpenRouter ids are offered **only** to agents that can
-consume them. Vendor-locked agents show the reason instead of a menu that would fail.
+The dashboard reads the key from where it already lives and shows **live credits** from
+`GET /api/v1/key`. Key precedence: `OPENROUTER_API_KEY` → `~/.config/agent2mind/openrouter.key` (mode 600,
+the copy agent2mind owns) → `~/.pi/agent/auth.json` → opencode's auth. The catalog is public, so the
+picker and prices work without any key; credits and real model calls need one. Save it with
+`node src/cli.mjs key set` (reads stdin, so it never enters shell history) or in the dashboard. The
+catalog (455 models at the time of writing) is cached 6h with real $/1M prices, and OpenRouter ids are
+offered **only** to agents that can consume them. Vendor-locked agents show the reason instead of a
+menu that would fail.
 
 ## What it reads (all real, nothing invented)
 
@@ -68,26 +74,30 @@ consume them. Vendor-locked agents show the reason instead of a menu that would 
 
 ## What it writes
 
-`Apply` writes only what this account owns, each with a `.agent2mind.bak.<ts>` backup:
+`Apply` writes only what this account owns. Every **existing** target it rewrites gets a
+`.agent2mind.bak.<ts>` backup (mode 600); a new file has nothing to back up.
 
 1. `~/.config/agent2mind/env.sh` — `export <AGENT>_FLAGS="…"` for every enabled agent. This is the
-   real lever: the dispatcher reads `${VAR:-default}`, so the env file wins over baked-in defaults.
+   real lever, but only once it is sourced: `agent-dispatch` reads `${VAR:-default}` from its
+   environment and does **not** source `env.sh` itself. Source it from the coordinator shell (or a
+   wrapper) before dispatch.
 2. `~/.pi/agent/settings.json` — `defaultModel` (pi keeps its model here, not in flags).
 3. `~/.profile` and `~/.bashrc` — muse's `export MUSE_FLAGS=…` line, replaced in place (never duplicated).
 4. `<project>/docs/agents/fleet.json` for every project you tick — **merged** into an existing
-   hand-written file, so caveats and notes survive.
+   hand-written file; caveats on lanes that are still in the plan survive.
 5. Optionally a marker block in `~/.claude/CLAUDE.md` (the lane table every project reads).
 
 `/usr/local/bin/agent-dispatch` is owned by another account, so its baked-in defaults are **proposed,
-never written** — the Apply panel prints the exact sudo commands. You rarely need them: `env.sh` already
-overrides those defaults at runtime.
+never written** — the Apply panel prints the exact sudo commands. You rarely need them once the
+coordinator environment sources `env.sh`.
 
 ## Money
 
-Token counts are real (parsed from local session logs). **No price is ever guessed.** Add rates to
-`data/strategy.json → prices` (`{"gpt-6.1-sol": {"in": 3, "out": 15}}`, USD per 1M tokens) and the
-dashboard shows money; until then it shows tokens and the billing failures (`402`, credits) that
-actually stopped work.
+Token counts are real (parsed from local session logs). **No price is ever guessed.** The dashboard
+prefers the live OpenRouter catalog rate; if a model is not in that catalog, add a rate to
+`data/strategy.json → prices` (`{"gpt-6.1-sol": {"in": 3, "out": 15}}`, USD per 1M tokens) and it uses
+that. Until a rate exists it shows tokens and the billing failures (`402`, credits) that actually
+stopped work.
 
 ## Starting a new project
 
@@ -105,8 +115,13 @@ It creates a repo that is fleet-ready on day one:
 - `tasks/ROUTING-LOG.md` — empty but for the header, so the first dispatch has somewhere to land
 - `docs/agents/fleet.json` — the lane map for this project, from the current strategy
 - `.agent-setup.sh` — the right dependency step for the stack (`pnpm install`, `venv + pip`, `flutter pub get`, `go mod download`); agent-dispatch runs it instead of guessing
-- `AGENTS.md` + `CLAUDE.md` — worker protocol plus the lane table, generated from the strategy
+- `AGENTS.md` + `CLAUDE.md` — worker protocol and lead commands, both scanned from the repo, with the
+  LLM-wiki key map so an agent knows which file is `schema`, `index`, `log` or `glossary`
+- `CONTEXT.md` — the glossary skeleton: the one document a scan can seed but not fill
 - optional `git init` + first commit, and registration in the strategy with `apply=true`
+
+`--git=false` skips the init; the project is still registered and still scanned because it carries the
+fleet marker files (`tasks/ROUTING-LOG.md`, `docs/agents/fleet.json`), just without version control.
 
 **Briefs are tracked.** The generated `.gitignore` deliberately does *not* ignore `tasks/`: the gate
 scores a diff against its brief, so the brief has to survive the machine that wrote it.
@@ -125,8 +140,53 @@ Serve at `http://100.91.241.104:7317`, not at `127.0.0.1`.
 node src/cli.mjs scan      # one line per agent: ready, model, health, dispatches
 node src/cli.mjs plan      # what Apply would change
 node src/cli.mjs apply --yes [--claude-md]
-node src/cli.mjs export > docs/STRATEGY.md
+node src/cli.mjs export > docs/STRATEGY.md   # run as the service user for accurate machine/project fields
+node src/cli.mjs ladder sim-koreksi          # ordered rungs per task type, with citations
+node src/cli.mjs ladder sim-koreksi --write  # → <project>/docs/agents/LADDER.md (needs local history)
+node src/cli.mjs context sim-koreksi         # scan one project's docs + lint them
+node src/cli.mjs bootstrap sim-koreksi       # fill whatever is missing (dry run; --yes writes)
 ```
+
+## Project documents and the LLM-wiki pattern
+
+The documents follow the [LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f):
+raw sources → schema → index → log. The repo's operational digest is [docs/LLM-WIKI.md](docs/LLM-WIKI.md);
+it carries the key map, the log-entry pattern, and the ingest/query/lint loop.
+
+| key | document | job | who writes it |
+|---|---|---|---|---|
+| `schema` | `CLAUDE.md` | commands, layout, what to read next — the lead's map | scan, once, when missing |
+| `schema` | `AGENTS.md` | worker protocol, scope rule, quality gate | scan, once, when missing |
+| `glossary` | `CONTEXT.md` | the project's own language | a human/LLM, incrementally |
+| `log` | `tasks/ROUTING-LOG.md` | dispatch rows + `## [date] <op> \| title` wiki entries | every dispatch / ingest, append-only |
+| `index` | `docs/agents/LADDER.md` | the compiled order per task type | `ladder --write`, derived |
+
+The codebase is the raw source: read it, never rewrite it to fit the docs. Wiki log entries use the
+parseable key `## [YYYY-MM-DD] <ingest|query|lint> | <title>`; dispatch rows keep their column format,
+so `parseRoutingLog()` still consumes only date-leading rows. The generated `CLAUDE.md`/`AGENTS.md`
+carry the same keys, so a fresh agent starts with the schema, follows the index, reads the log, and then
+touches the code.
+
+`bootstrap` scans the repo first: stack, package manager, real scripts, entry points, layout,
+description. `bootstrap --all` plans every scanned project in the strategy (skipping this repo) and still writes
+nothing without `--yes`. It never overwrites a hand-written `CLAUDE.md`, `AGENTS.md` or `CONTEXT.md` — it
+only fills what is missing and appends the lane block between markers. `context` is the read-only audit:
+it prints the scan, checks that paths the docs promise still exist, that the glossary has terms, and
+that the ladder is newer than the log it was built from. A missing ladder is not a lint failure: it is
+derived and intentionally absent until the project has its own dispatches.
+
+In the dashboard, **Projects → docs** shows `n/5` per repo. Click it to scan that project on demand: the
+detected commands, which documents are present, and the lint findings, without leaving the page.
+
+## The dispatch ladder
+
+`ladder` compiles every `ROUTING-LOG.md` into one answer per task type: who to try first, who to fall
+back to, and the log lines that justify it. It is derived, not hand-written — the score is
+recency-weighted result quality shrunk toward 50 by a three-dispatch prior, so one merge is a hint and
+three are evidence. Agents the policy does not allow for a task type are never rungs, and task types
+the policy has no rule for are reported as gaps instead of guessed at. `--write` regenerates the
+project page, but only after that project has its own dispatches; re-run it after a batch rather than
+editing the page.
 
 
 ## Adding or removing an agent
@@ -134,6 +194,8 @@ node src/cli.mjs export > docs/STRATEGY.md
 The roster is **data**, not code: `data/agents.json`. The dashboard has an **Add agent** form
 (id, bin, lane, model flag, OpenRouter capability) and a **Probe bin** button that runs
 `<bin> --help` + `--version` and fills the model flag for you. A `×` on any card removes it.
+The scanner also searches `.agents/bin` in this repo, so a shared CLI install can live there — the
+orca service executes it through the repo ACL — without a `/usr/local/bin` symlink.
 
 An agent with no binary on PATH is registered but shown as **not ready** — that is the honest state.
 Its history starts at zero, which is the "a lane exists only after ~3 logged dispatches" rule.

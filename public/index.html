@@ -55,6 +55,7 @@
     <span class="hint" id="probe-out"></span>
   </form>
   <div class="fleet" id="fleet"></div>
+  <div class="fleet-models" id="fleet-models"></div>
 </section>
 
 <div class="two">
@@ -120,11 +121,12 @@
 </div>
 
 <footer class="foot">
-  <span>models and flags are written to <code>~/.config/agent2mind/env.sh</code> (what the dispatcher reads) plus each project's <code>docs/agents/fleet.json</code>.</span>
+  <span>models and flags are written to <code>~/.config/agent2mind/env.sh</code> (source it in the coordinator shell; agent-dispatch reads the environment) plus each project's <code>docs/agents/fleet.json</code>.</span>
   <span id="stamp"></span>
 </footer>
 <div id="picker" class="modal" hidden></div>
 <div id="diagram" class="modal" hidden></div>
+<div id="docs" class="modal" hidden></div>
 <div id="toast" class="toast"></div>
 <script src="/logos.js" defer></script>
 <script src="/app.js" defer></script>

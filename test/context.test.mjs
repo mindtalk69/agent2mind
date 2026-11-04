@@ -1,0 +1,235 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { scanProject, renderClaude, renderAgents, renderContext, lintDocs } from '../src/context.mjs';
+import { bootstrapPlan, bootstrapApply } from '../src/scaffold.mjs';
+
+function fixture(files = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-context-'));
+  for (const [rel, body] of Object.entries(files)) {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, body);
+  }
+  return dir;
+}
+
+const nodeFixture = (extra = {}) => fixture({
+  'package.json': JSON.stringify({
+    name: 'demo', description: 'Demo service that tracks widgets for the warehouse team.',
+    packageManager: 'pnpm@9.1.0',
+    scripts: { test: 'vitest run', lint: 'eslint .', build: 'tsc' }
+  }),
+  'pnpm-lock.yaml': 'lockfileVersion: 9\n',
+  'src/index.ts': 'export const x = 1;\n',
+  'src/lib/thing.ts': 'export const y = 2;\n',
+  ...extra
+});
+
+test('scan reads the real commands, layout and description', () => {
+  const dir = nodeFixture();
+  const facts = scanProject(dir);
+  assert.equal(facts.stack, 'node');
+  assert.equal(facts.packageManager, 'pnpm');
+  assert.equal(facts.description.source, 'package.json description');
+  assert.match(facts.description.text, /tracks widgets/);
+  assert.deepEqual(facts.commands.map((c) => c.id), ['install', 'test', 'lint', 'build']);
+  assert.equal(facts.commands[1].cmd, 'pnpm test');
+  assert.ok(facts.layout.some((l) => l.path === 'src/'));
+  assert.ok(facts.entrypoints.includes('src/index.ts'));
+  assert.equal(facts.docs.readme, false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('renderClaude carries detected commands and points at the rest of the set', () => {
+  const dir = nodeFixture();
+  const facts = scanProject(dir);
+  const md = renderClaude(facts, { lanes: '<!-- lanes -->', date: '2026-11-04' });
+  assert.match(md, /^# CLAUDE\.md — /m);
+  assert.match(md, /`pnpm test`/);
+  assert.match(md, /`pnpm lint`/);
+  assert.match(md, /AGENTS\.md/);
+  assert.match(md, /CONTEXT\.md/);
+  assert.match(md, /dispatcher-agnostic/);
+  assert.match(md, /<!-- lanes -->/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('renderAgents keeps the scope rule and does not invent a command', () => {
+  const dir = fixture({ 'package.json': JSON.stringify({ name: 'demo', scripts: { test: 'jest' } }) });
+  const facts = scanProject(dir);
+  const md = renderAgents(facts, { date: '2026-11-04' });
+  assert.match(md, /Work only inside the files named in your brief/);
+  assert.match(md, /`npm test`/);
+  assert.doesNotMatch(md, /pnpm/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('renderContext seeds a glossary but never invents terms', () => {
+  const dir = nodeFixture();
+  const facts = scanProject(dir);
+  const md = renderContext(facts, { date: '2026-11-04' });
+  assert.match(md, /## Ubiquitous language/);
+  assert.match(md, /no terms captured yet/);
+  assert.doesNotMatch(md, /Laporan|Pengaduan/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the seeded glossary is still empty to the lint', () => {
+  const dir = nodeFixture();
+  const facts = scanProject(dir);
+  fs.writeFileSync(path.join(dir, 'CONTEXT.md'), renderContext(facts));
+  const { findings } = lintDocs(facts);
+  assert.ok(findings.some((f) => f.file === 'CONTEXT.md' && /no terms/.test(f.message)));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('python commands are only the ones the repo actually configures', () => {
+  const plain = fixture({ 'pyproject.toml': '[project]\nname = "demo"\n', 'tests/test_a.py': 'def test_a(): pass\n' });
+  const facts = scanProject(plain);
+  assert.equal(facts.stack, 'python');
+  assert.deepEqual(facts.commands.map((c) => c.id), ['install', 'test']);
+  assert.equal(facts.commands[1].cmd, 'pytest');
+  fs.rmSync(plain, { recursive: true, force: true });
+
+  const withRuff = fixture({ 'pyproject.toml': '[project]\nname = "demo"\n[tool.ruff]\nline-length = 100\n', 'tests/test_a.py': '' });
+  assert.ok(scanProject(withRuff).commands.some((c) => c.id === 'lint'));
+  fs.rmSync(withRuff, { recursive: true, force: true });
+});
+
+test('lint flags broken paths and an empty glossary, and ignores slugs and globs', () => {
+  const dir = nodeFixture({
+    'CLAUDE.md': 'See `src/missing.ts`, `apps/*`, and `mindtalk69/demo`.\n',
+    'CONTEXT.md': '# demo — context\n\n## Ubiquitous language\n\nNothing yet.\n',
+    'tasks/ROUTING-LOG.md': '2026-10-30 | codex | core | a.ts | merged | clean\n'
+  });
+  const { findings } = lintDocs(scanProject(dir));
+  const text = findings.map((f) => `${f.file}: ${f.message}`).join('\n');
+  assert.match(text, /src\/missing\.ts/);
+  assert.doesNotMatch(text, /apps\/\*/);
+  assert.doesNotMatch(text, /mindtalk69\/demo/);
+  assert.match(text, /glossary has no terms yet/);
+  assert.match(text, /AGENTS\.md/);
+  // LADDER is derived and optional until local evidence exists; its absence is
+  // not a lint failure (bootstrap deliberately skips it on a fresh project).
+  assert.doesNotMatch(text, /LADDER\.md/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('lint is clean when the docs match the repo', () => {
+  const dir = nodeFixture({
+    'CLAUDE.md': 'Commands: `pnpm test`. See `src/index.ts`.\n',
+    'AGENTS.md': 'Worker protocol. History: `tasks/ROUTING-LOG.md`.\n',
+    'CONTEXT.md': '# demo\n\n**Widget**: a stock item.\n_Avoid_: product\n',
+    'tasks/ROUTING-LOG.md': '2026-10-30 | codex | core | a.ts | merged | clean\n',
+    'docs/agents/LADDER.md': '# ladder\n',
+    'docs/agents/fleet.json': '{"lanes":[]}\n'
+  });
+  const ladder = path.join(dir, 'docs/agents/LADDER.md');
+  const future = new Date(Date.now() + 5000);
+  fs.utimesSync(ladder, future, future);
+  const lint = lintDocs(scanProject(dir));
+  assert.deepEqual(lint.findings, []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('bootstrap fills the missing documents from the scan and skips what exists', () => {  const dir = nodeFixture({ 'CLAUDE.md': '# CLAUDE.md — demo\n\nHand-written lead notes.\n' });
+  const scan = { projects: [{ name: 'demo', dir, stack: 'node' }], agents: [] };
+  const strategy = { agents: [], projects: {}, policy: { maxConcurrent: 3 } };
+  const plan = bootstrapPlan({ project: 'demo', strategy, scan });
+  const byFile = Object.fromEntries(plan.entries.map((e) => [e.file, e]));
+
+  assert.equal(byFile['AGENTS.md'].action, 'create');
+  assert.match(byFile['AGENTS.md'].content, /pnpm test/);
+  assert.equal(byFile['CONTEXT.md'].action, 'create');
+  assert.match(byFile['CONTEXT.md'].content, /tracks widgets/);
+  assert.equal(byFile['CLAUDE.md'].action, 'append', 'hand-written CLAUDE.md is never replaced');
+
+  bootstrapApply(plan);
+  assert.match(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /Hand-written lead notes/);
+  assert.ok(fs.existsSync(path.join(dir, 'AGENTS.md')));
+  assert.ok(fs.existsSync(path.join(dir, 'CONTEXT.md')));
+
+  const again = bootstrapPlan({ project: 'demo', strategy, scan });
+  assert.equal(again.entries.find((e) => e.file === 'CONTEXT.md').action, 'skip');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the context facts expose the log key the docs modal reads', () => {
+  const dir = fixture({
+    'package.json': JSON.stringify({ name: 'demo', scripts: { test: 'node --test' } }),
+    'tasks/ROUTING-LOG.md': '# Routing log\n'
+  });
+  const facts = scanProject(dir);
+  assert.equal(facts.docs.log, true);
+  assert.equal(facts.docs.ladder, false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('scanProject includes untracked, non-ignored files in a git repo', () => {
+  const dir = fixture({
+    'package.json': JSON.stringify({ name: 'demo', scripts: { test: 'node --test' } }),
+    'tracked.js': 'export const a = 1;\n'
+  });
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  execFileSync('git', ['add', 'package.json', 'tracked.js'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'untracked.js'), 'export const b = 2;\n');
+
+  const facts = scanProject(dir);
+  assert.equal(facts.files, 3);
+  assert.ok(facts.languages.some((l) => l.name === 'JavaScript' && l.count === 2));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a string package.json bin is one entrypoint, not its characters', () => {
+  const dir = fixture({
+    'package.json': JSON.stringify({ name: 'demo', bin: 'cli.js' }),
+    'cli.js': '#!/usr/bin/env node\n'
+  });
+  assert.deepEqual(scanProject(dir).entrypoints, ['cli.js']);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('renderClaude carries the LLM Wiki key map and log pattern', () => {
+  const dir = nodeFixture();
+  const md = renderClaude(scanProject(dir), { lanes: '', date: '2026-11-04' });
+  assert.match(md, /Knowledge base keys \(LLM Wiki\)/);
+  assert.match(md, /`schema`.*`CLAUDE\.md`/);
+  assert.match(md, /`index`.*`docs\/agents\/LADDER\.md`/);
+  assert.match(md, /## \[YYYY-MM-DD\] <ingest\|query\|lint> \| <title>/);
+  assert.match(md, /gist\.github\.com\/karpathy\/442a6bf555914893e9891c11519de94f/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('bootstrap appends a lane block with a 600 backup', () => {
+  const dir = nodeFixture({ 'AGENTS.md': '# Hand-written worker notes\n' });
+  const scan = { projects: [{ name: 'demo', dir, stack: 'node' }], agents: [] };
+  const strategy = {
+    agents: [{ id: 'codex', enabled: true, lane: 'core', model: 'gpt-x', modelFlag: '--model', baseFlags: '' }],
+    projects: {},
+    policy: { maxConcurrent: 3 }
+  };
+  const plan = bootstrapPlan({ project: 'demo', strategy, scan });
+  bootstrapApply(plan);
+
+  const backups = fs.readdirSync(dir).filter((f) => f.startsWith('AGENTS.md.agent2mind.bak.'));
+  assert.equal(backups.length, 1);
+  assert.equal(fs.statSync(path.join(dir, backups[0])).mode & 0o777, 0o600);
+  const agents = fs.readFileSync(path.join(dir, 'AGENTS.md'), 'utf8');
+  assert.match(agents, /Hand-written worker notes/);
+  assert.match(agents, /\| `codex` \|/);
+  const lint = lintDocs(scanProject(dir));
+  assert.ok(!lint.findings.some((f) => /LADDER\.md/.test(f.message)), 'a missing optional ladder must not be a lint finding');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('lint reports findings honestly instead of a permanent ok flag', () => {
+  const dir = nodeFixture({ 'CLAUDE.md': 'See `src/missing.ts`.\n' });
+  const lint = lintDocs(scanProject(dir));
+  assert.equal(lint.ok, false);
+  assert.ok(lint.findings.length > 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

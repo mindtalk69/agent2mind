@@ -7,7 +7,7 @@ const MANIFESTS = ['package.json', 'pyproject.toml', 'requirements.txt', 'pubspe
 const SOURCE = /\.(mjs|js|jsx|ts|tsx|py|dart|go|rs|java|kt|swift|rb|php|cs|c|cc|cpp|h|hpp|vue|svelte|sql|sh|yml|yaml|toml)$/;
 const REDACT = [
   [/sk-[A-Za-z0-9_-]{16,}/g, 'sk-…redacted'],
-  [/(?:api[_-]?key|token|secret|password)\s*[:=]\s*["'][^"']{8,}["']/gi, '$1: "…redacted"'],
+  [/((?:api[_-]?key|token|secret|password)\s*[:=]\s*["'])[^"']{8,}(["'])/gi, '$1…redacted$2'],
   [/-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----/g, '…private key redacted…']
 ];
 
@@ -20,8 +20,10 @@ const read = (p, max = 5000) => {
 };
 
 function gitFiles(dir) {
-  const r = spawnSync('git', ['-C', dir, 'ls-files'], { encoding: 'utf8', timeout: 8000 });
-  return r.status === 0 && r.stdout ? r.stdout.split('\n').filter(Boolean) : [];
+  // Include untracked, non-ignored files: a plan generated before the first
+  // commit must still see the work that exists on disk.
+  const r = spawnSync('git', ['-C', dir, 'ls-files', '--cached', '--others', '--exclude-standard'], { encoding: 'utf8', timeout: 8000 });
+  return r.status === 0 && r.stdout ? [...new Set(r.stdout.split('\n').filter(Boolean))] : [];
 }
 
 function walk(dir, base = dir, out = []) {

@@ -1,5 +1,7 @@
 .server.log
 .server.pid
+.preview/
+.agents/
 node_modules/
 data/openrouter-models.json
 data/openrouter-credits.json

@@ -10,6 +10,8 @@
     "scan": "node src/cli.mjs scan",
     "plan": "node src/cli.mjs plan",
     "apply": "node src/cli.mjs apply",
+    "ladder": "node src/cli.mjs ladder",
+    "context": "node src/cli.mjs context",
     "test": "node --test"
   }
 }

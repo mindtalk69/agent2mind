@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { AGENTS, byId } from './agents.mjs';
+import { AGENTS, byId, EXCLUDED } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { providerModels } from './providers.mjs';
+import { detectStack } from './stack.mjs';
+import { docPresence } from './docs.mjs';
 
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const exists = (p) => { try { return fs.statSync(p); } catch { return null; } };
@@ -18,6 +20,9 @@ export function which(bin) {
   const dirs = [
     ...(process.env.PATH || '').split(':'),
     path.join(P.HOME, '.local', 'bin'),
+    // Repo-local shared installs: the orca service can execute these through the
+    // repo ACL even though /home/orca/.local is 700 for the agent shell.
+    path.join(P.ROOT, '.agents', 'bin'),
     '/usr/local/bin', '/usr/bin'
   ];
   const nvm = path.join(P.HOME, '.nvm', 'versions', 'node');
@@ -67,6 +72,10 @@ export function readDispatcherDefaults() {
   // otherwise headless agy blocks on approval prompts.
   const agy = raw.match(/agy\)[\s\S]*?\$\{AGY_FLAGS:-([^}]*)\}/);
   if (agy) out.agy = { var: 'AGY_FLAGS', base: agy[1].trim(), known: true };
+  // codebuddy is invoked as `codebuddy -p ${CODEBUDDY_FLAGS:-...}`, which the generic
+  // regex above misses because of the -p flag.
+  const cb = raw.match(/codebuddy\)[\s\S]*?\$\{CODEBUDDY_FLAGS:-([^}]*)\}/);
+  if (cb) out.codebuddy = { var: 'CODEBUDDY_FLAGS', base: cb[1].trim(), known: true };
   return out;
 }
 
@@ -103,7 +112,12 @@ export function scanProjects() {
     try { names = fs.readdirSync(root); } catch { continue; }
     for (const name of names) {
       const dir = path.join(root, name);
-      if (!exists(path.join(dir, '.git'))) continue;
+      // A git checkout is the normal shape; a `new --git=false` project is
+      // still a fleet project if it carries the marker files. Do not enumerate
+      // every unrelated directory under the roots.
+      const isRepo = !!exists(path.join(dir, '.git'));
+      const hasFleetMarker = !!exists(path.join(dir, 'tasks', 'ROUTING-LOG.md')) || !!exists(path.join(dir, 'docs', 'agents', 'fleet.json'));
+      if (!isRepo && !hasFleetMarker) continue;
       let branch = null;
       try { branch = execFileSync('git', ['-C', dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch {}
       const logPath = path.join(dir, 'tasks', 'ROUTING-LOG.md');
@@ -117,6 +131,9 @@ export function scanProjects() {
         lastDispatch: rows.length ? rows[rows.length - 1].date : null,
         hasRoutingLog: !!logRaw, hasFleet: !!exists(fleetPath), fleetPath,
         hasSetupHook: !!exists(path.join(dir, '.agent-setup.sh')),
+        // cheap presence check only; the full scan and lint run on demand at /context.
+        // One map for both paths, so a key cannot exist in one and not the other.
+        docs: docPresence(dir),
         stack: detectStack(dir),
         agentsUsed: [...new Set(rows.map((r) => r.agent))],
         failures: sumClasses(rows)
@@ -130,15 +147,6 @@ function sumClasses(rows) {
   const out = {};
   for (const r of rows) for (const c of classify(r.note)) out[c] = (out[c] || 0) + 1;
   return out;
-}
-
-function detectStack(dir) {
-  const has = (f) => !!exists(path.join(dir, f));
-  if (has('pubspec.yaml')) return 'flutter';
-  if (has('alembic.ini') || has('pyproject.toml') || has('requirements.txt')) return 'python';
-  if (has('package.json')) return 'node';
-  if (has('go.mod')) return 'go';
-  return 'other';
 }
 
 export function scanAgents() {
@@ -174,7 +182,7 @@ export function scanAgents() {
       id: def.id, lane: def.lane, bin: def.bin, binPath, ready: !!binPath,
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models,
-      flag: def.flag, flagVerified: def.flagVerified, flagNote: def.flagNote,
+      flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote,
       settingsFile: def.settings ? P.expand(def.settings) : null,
       catalogAgeDays,
       openrouter: def.openrouter || 'vendor', orPrefix: def.orPrefix ?? null, orNote: def.orNote || '',
@@ -209,6 +217,6 @@ export function scanAll() {
     orca: orcaVersion(),
     agents: scanAgents(),
     projects: scanProjects(),
-    excluded: ['claude']
+    excluded: [...EXCLUDED]
   };
 }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-10-26T16:30:28.493Z",
+  "updated": "2026-10-30T12:12:16.000Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -88,6 +88,17 @@
       "baseFlags": "",
       "extraFlags": "",
       "note": ""
+    },
+    {
+      "id": "codebuddy",
+      "enabled": true,
+      "lane": "review & second opinion",
+      "model": "",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "--dangerously-skip-permissions",
+      "extraFlags": "",
+      "note": "installed as orca 2026-10-28; model flag unverified; 0 dispatches"
     }
   ],
   "projects": {

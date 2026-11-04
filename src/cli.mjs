@@ -3,9 +3,14 @@ import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './he
 import * as S from './strategy.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
 import { toolingPlan, toolingApply } from './tooling.mjs';
+import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
+import { loadRoutingPolicy } from './routing.mjs';
+import { scanProject, lintDocs } from './context.mjs';
+import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as P from './paths.mjs';
 
 const cmd = process.argv[2] || 'scan';
 const scan = scanAll();
@@ -65,17 +70,42 @@ if (cmd === 'key') {
   if (sub === 'rm') { console.log(OR.removeKey() ? 'key file removed (pi/opencode auth untouched)' : 'no key file to remove'); process.exit(0); }
 }
 if (cmd === 'bootstrap') {
-  const project = process.argv[3];
+  const all = process.argv.includes('--all');
   const yes = process.argv.includes('--yes');
-  try {
-    const plan = bootstrapPlan({ project, strategy, scan });
-    console.log(project + '  (' + plan.stack + ')  ' + plan.dir);
-    for (const e of plan.entries) console.log('  ' + e.action.padEnd(7) + e.file.padEnd(24) + e.note);
-    if (!yes) { console.log('\ndry run — nothing written. add --yes to apply.'); process.exit(0); }
-    const out = bootstrapApply(plan);
-    console.log('\nwritten: ' + out.written.join(', '));
-    process.exit(0);
-  } catch (e) { console.error(String(e.message || e)); process.exit(1); }
+  const target = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : null;
+  const self = path.basename(P.ROOT);
+  // --all means the fleet the strategy knows about, not every git repo that
+  // happens to sit under the project roots. A bare `bootstrap` is a usage error;
+  // silently defaulting to the busiest project is how an unrelated repo gets written.
+  // loadStrategy() adds every scanned repo to the in-memory map, so use the
+  // persisted strategy (or its keys) for "the fleet"; otherwise --all sweeps
+  // unrelated repos such as sim-koreksi-old into the fleet.
+  const persisted = (() => {
+    try { return Object.keys(JSON.parse(fs.readFileSync(P.DATA_FILE, 'utf8')).projects || {}); }
+    catch { return Object.keys(strategy.projects || {}); }
+  })();
+  const fleet = new Set(persisted);
+  const names = all
+    ? scan.projects.map((p) => p.name).filter((n) => n !== self && fleet.has(n))
+    : target ? [target] : [];
+  if (!names.length) {
+    console.error('usage: node src/cli.mjs bootstrap <project>|--all [--yes]');
+    process.exit(2);
+  }
+  let failed = 0;
+  for (const project of names) {
+    try {
+      const plan = bootstrapPlan({ project, strategy, scan });
+      console.log(`${project}  (${plan.stack})  ${plan.dir}`);
+      for (const e of plan.entries) console.log('  ' + e.action.padEnd(7) + e.file.padEnd(24) + e.note);
+      if (yes) {
+        const out = bootstrapApply(plan);
+        console.log('  written: ' + (out.written.join(', ') || 'nothing to do') + '\n');
+      } else console.log('');
+    } catch (e) { console.error(`${project}: ${e.message || e}`); failed++; }
+  }
+  if (!yes) console.log('dry run — nothing written. add --yes to apply.');
+  process.exit(failed ? 1 : 0);
 }
 if (cmd === 'tooling') {
   const all = process.argv.includes('--all');
@@ -124,9 +154,67 @@ if (cmd === 'new') {
   process.exit(0);
 }
 if (cmd === 'stacks') { console.log(scaffoldStacks.join(' ')); process.exit(0); }
+if (cmd === 'ladder') {
+  const name = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : scan.projects[0]?.name;
+  if (!name) { console.error('no project found; pass a project name or set AGENT2MIND_PROJECT_ROOTS'); process.exit(2); }
+  const project = scan.projects.find((p) => p.name === name);
+  if (!project) { console.error(`unknown project: ${name} (known: ${scan.projects.map((p) => p.name).join(', ')})`); process.exit(2); }
+  const rows = collectRows(scan.projects);
+  let ladder;
+  try {
+    ladder = buildLadder({ project: name, rows, scan, strategy, policy: loadRoutingPolicy() });
+  } catch (e) { console.error(String(e.message || e)); process.exit(1); }
+  const markdown = renderMarkdown(ladder);
+  if (process.argv.includes('--json')) { console.log(JSON.stringify(ladder, null, 2)); process.exit(0); }
+  if (process.argv.includes('--write')) {
+    // Writing another project's evidence into a fresh repo is worse than no page;
+    // bootstrap already refuses it, so --write must refuse it too.
+    if (!rows.some((r) => r.project === name)) {
+      console.error(`no dispatches in ${name}; the ladder appears after local evidence (see bootstrap)`);
+      process.exit(0);
+    }
+    const file = path.join(project.dir, 'docs', 'agents', 'LADDER.md');
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const backup = backupFile(file);
+      fs.writeFileSync(file, markdown);
+      console.log(`wrote ${file} (${ladder.types.length} task types, ${ladder.evidence.rows} log lines)${backup ? '; backup ' + backup : ''}`);
+      process.exit(0);
+    } catch (e) { console.error(String(e.message || e)); process.exit(1); }
+  }
+  process.stdout.write(markdown);
+  process.exit(0);
+}
+if (cmd === 'context') {
+  const name = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : scan.projects[0]?.name;
+  const project = name ? scan.projects.find((p) => p.name === name) : null;
+  if (!project) { console.error(name ? `unknown project: ${name}` : 'no project found; pass a project name'); process.exit(2); }
+  const facts = scanProject(project.dir, { stack: project.stack });
+  const lint = lintDocs(facts);
+  if (process.argv.includes('--json')) { console.log(JSON.stringify({ facts, lint }, null, 2)); process.exit(0); }
+  console.log(`${facts.name}  (${facts.stack}${facts.packageManager ? `, ${facts.packageManager}` : ''})  ${facts.files} files  ${facts.dir}`);
+  if (facts.languages.length) console.log('  languages: ' + facts.languages.map((l) => `${l.name} ${l.count}`).join(' · '));
+  console.log('  commands:  ' + (facts.commands.length ? facts.commands.map((c) => `${c.label} \`${c.cmd}\``).join(' · ') : 'none detected'));
+  const doc = (label, ok, note = '') => `  ${(ok ? 'yes' : 'no').padEnd(3)} ${label}${note ? ` (${note})` : ''}`;
+  console.log('  docs:');
+  const docs = [
+    ['CLAUDE.md', facts.docs.claude],
+    ['AGENTS.md', facts.docs.agents],
+    ['CONTEXT.md', facts.docs.context],
+    ['decisions.md', facts.docs.decisions],
+    ['tasks/ROUTING-LOG.md', facts.docs.log],
+    ['docs/agents/LADDER.md', facts.docs.ladder],
+    ['docs/agents/fleet.json', facts.docs.fleet]
+  ];
+  for (const [label, ok] of docs) console.log(doc(label, ok));
+  console.log(`\nlint: ${lint.findings.length ? `${lint.findings.length} finding(s)` : 'clean'}`);
+  for (const f of lint.findings) console.log(`  ${f.level.padEnd(5)} ${f.file.padEnd(22)} ${f.message}`);
+  if (!facts.docs.agents || !facts.docs.claude || !facts.docs.context) console.log('\nfix missing docs: node src/cli.mjs bootstrap ' + facts.name + ' --yes');
+  process.exit(process.argv.includes('--strict') && lint.findings.length ? 1 : 0);
+}
 if (cmd === 'export') {
   const sp = spendFromSessions(); const g = gateStats();
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|bootstrap|tooling [--yes] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|bootstrap|tooling|key|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');

@@ -11,8 +11,17 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 run() {
   PORT="${PORT:-7317}" HOST="${HOST:-127.0.0.1}" A2M_TOKEN="${A2M_TOKEN:-}" \
-  AGENT2MIND_AGENT_HOME="${AGENT2MIND_AGENT_HOME:-}" exec node "$here/src/server.mjs"
+  AGENT2MIND_AGENT_HOME="${AGENT2MIND_AGENT_HOME:-}" \
+  AGENT2MIND_STATE="${AGENT2MIND_STATE:-}" \
+  AGENT2MIND_PROJECT_ROOTS="${AGENT2MIND_PROJECT_ROOTS:-}" \
+  AGENT2MIND_DISPATCH="${AGENT2MIND_DISPATCH:-}" \
+  JEV_LOG="${JEV_LOG:-}" \
+  exec node "$here/src/server.mjs"
 }
 if [ "$(id -un)" = "orca" ]; then run; fi
 exec sudo -u orca env PORT="${PORT:-7317}" HOST="${HOST:-127.0.0.1}" A2M_TOKEN="${A2M_TOKEN:-}" \
-  AGENT2MIND_AGENT_HOME="${AGENT2MIND_AGENT_HOME:-}" node "$here/src/server.mjs"
+  AGENT2MIND_AGENT_HOME="${AGENT2MIND_AGENT_HOME:-}" \
+  AGENT2MIND_STATE="${AGENT2MIND_STATE:-}" \
+  AGENT2MIND_PROJECT_ROOTS="${AGENT2MIND_PROJECT_ROOTS:-}" \
+  AGENT2MIND_DISPATCH="${AGENT2MIND_DISPATCH:-}" \
+  JEV_LOG="${JEV_LOG:-}" node "$here/src/server.mjs"

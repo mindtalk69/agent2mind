@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "source": "agent2mind",
+  "project": "agent2mind",
+  "updated": "2026-11-04T23:05:00.000Z",
+  "reviewed": "2026-11-04",
+  "policy": {
+    "maxConcurrent": 3,
+    "onlyCoordinatorDispatches": true,
+    "exclude": ["claude"],
+    "laneRule": "a lane exists only after ~3 logged dispatches"
+  },
+  "lanes": []
+}

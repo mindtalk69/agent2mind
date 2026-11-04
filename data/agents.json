@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-10-26T06:41:27.640Z",
+  "updated": "2026-10-30T12:12:16.000Z",
   "agents": [
     {
       "id": "codex",
@@ -85,6 +85,17 @@
       "openrouter": "supported",
       "orPrefix": "openrouter/",
       "orNote": "needs OPENROUTER_API_KEY in the environment"
+    },
+    {
+      "id": "codebuddy",
+      "bin": "codebuddy",
+      "lane": "review & second opinion",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": false,
+      "flagNote": "no verified model flag on this machine; Tencent auth only",
+      "openrouter": "vendor",
+      "orNote": "Tencent CodeBuddy — own auth, no public model catalog"
     }
   ]
 }

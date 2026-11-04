@@ -13,6 +13,7 @@ import { projectActivity } from './activity.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { validatePlan } from './routing.mjs';
+import { scanProject, lintDocs } from './context.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -35,7 +36,7 @@ const LOGIN = (msg) => '<!doctype html><meta name=viewport content="width=device
   + '<button style="margin-top:10px;width:100%;padding:9px;border-radius:8px;border:1px solid #2a3550;background:#16203a;color:#dfe9fb;font-weight:600">open</button>'
   + '</form></body>';
 
-if (TOKEN && LOOPBACK_HOSTS.has(HOST)) console.log('  note      A2M_TOKEN is set but HOST is loopback; token only guards non-loopback peers');
+if (TOKEN && LOOPBACK_HOSTS.has(HOST)) console.log('  note      A2M_TOKEN is set; the token is required from every peer, including loopback');
 if (!TOKEN && !LOOPBACK_HOSTS.has(HOST)) {
   console.error('refusing to bind ' + HOST + ' without A2M_TOKEN: this dashboard can rewrite agent configs.');
   console.error('set A2M_TOKEN=<long random string>, or keep HOST=127.0.0.1 and use an SSH tunnel.');
@@ -127,6 +128,17 @@ const server = http.createServer(async (req, res) => {
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
       return json(res, 200, { ...result, plan: S.redactPlan(plan), privileged: plan.privileged });
+    }
+    if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/context') && req.method === 'GET') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/context'.length)); } catch {}
+      const scan = scanAll();
+      const p = scan.projects.find((x) => x.name === name);
+      if (!p) return json(res, 404, { error: 'unknown project' });
+      try {
+        const facts = scanProject(p.dir, { stack: p.stack });
+        return json(res, 200, { facts, lint: lintDocs(facts) });
+      } catch (e) { return json(res, 500, { error: String((e && e.message) || e) }); }
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/activity') && req.method === 'GET') {
       let name = '';

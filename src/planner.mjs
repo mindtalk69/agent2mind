@@ -1,11 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { which } from './scan.mjs';
-import { byId } from './agents.mjs';
+import { byId, EXCLUDED } from './agents.mjs';
 import * as P from './paths.mjs';
 import * as OR from './openrouter.mjs';
 import { codebaseDigest } from './codebase.mjs';
 
-const EXCLUDED = new Set(['claude', 'hermes', 'jev']);
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const CONTROLLERS = {
   opus: { label: 'Opus 5.5', fallback: 'fable' },
@@ -16,7 +15,9 @@ export const DEFAULT_CONTROLLER = 'opus';
 export function projectFacts(project, strategy, scan, { deep = false } = {}) {
   const cfg = strategy.projects[project.name] || {};
   const candidates = scan.agents
-    .filter((a) => a.ready && !EXCLUDED.has(a.id))
+    // a plan row must name a model the CLI can switch to; vendor-locked agents whose
+    // catalog is unknown (codebuddy) are dispatchable by hand but cannot be planned.
+    .filter((a) => a.ready && !EXCLUDED.has(a.id) && (a.models || []).length)
     .map((a) => {
       const def = byId(a.id) || {};
       return {
