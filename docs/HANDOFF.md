@@ -212,12 +212,13 @@ The provider discovery changes `scan.mjs`, so restart the service after deployin
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
 (`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab uses
 the **first SVG composition** with a responsive auto-layout — wide screens use observe / control /
-apply / execute columns; below 1000 px it reflows into a vertical stack. The CONTROL hub keeps **Claude
-centered**, with **Jev** on the left and **Hermes** on the right. A debounced resize listener re-runs the
+apply / execute columns; below 1000 px it reflows into a vertical stack. The **ORCHESTRATOR** hub keeps
+**Claude centered**, with **Jev** on the left and **Hermes** on the right. Both are always rendered — in
+the fleet view and in the project lane map / plan view. A debounced resize listener re-runs the
 layout from `window.innerWidth`. No 3D, shadows or gradients. Each stage has its own
 high-contrast color (cyan, violet, green, amber, coral). The first animation is kept and improved:
 dashed connectors with matching arrowheads, SVG packet dots moving along every path, and staggered node
-reveals. The CONTROL hub names the coordinators: **Jev** (teal, triage/classify), **Hermes**
+reveals. The ORCHESTRATOR hub names the coordinators: **Jev** (teal, triage/classify), **Hermes**
 (blue, book mark, context/recall/spec lint) and **Claude** (gold, lead/plan/review). Jev carries a
 teal funnel mark. Every node’s mark sits in the top-right corner. Agent/model nodes carry
 **20×20 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic, Qwen, MiniMax), painted in their brand colors
