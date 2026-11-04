@@ -59,6 +59,11 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 4. Restart nothing, but source `~/.config/agent2mind/env.sh` in the coordinator shell:
    `agent-dispatch` reads the environment and does **not** source the file itself.
 
+If an agent shows **not on PATH** but its binary exists in a known install directory, tick
+**Sync With Orca** before Preview. The plan lists the symlink it would create in `~/.local/bin` (or
+the repo's `.agents/bin` fallback); Apply creates it without overwriting anything. **missing** means
+the binary was not found and still needs manual installation.
+
 If the card says **model drift**, your chosen model differs from what the machine currently reports.
 If it says **flag unverified**, the agent's `--help` never advertised a model flag — probe it first (§4.3).
 

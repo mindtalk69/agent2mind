@@ -13,6 +13,7 @@ import { inspectTooling, toolingApply } from './tooling.mjs';
 import { projectActivity } from './activity.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
+import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { validatePlan } from './routing.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 
@@ -119,16 +120,35 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const s = b.strategy ? S.saveStrategy(b.strategy) : S.loadStrategy(scanAll());
       const scan = scanAll();
-      return json(res, 200, S.redactPlan(S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd })));
+      const sync = b.syncOrca ? planOrcaSync(scan, s) : null;
+      const plan = S.redactPlan(S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd }));
+      return json(res, 200, { ...plan, syncs: sync ? sync.actions : [], syncTarget: sync ? sync.targetDir : null });
     }
     if (url.pathname === '/api/apply' && req.method === 'POST') {
       const b = await body(req);
-      const scan = scanAll();
+      let scan = scanAll();
       const s = b.strategy ? S.saveStrategy(b.strategy) : S.loadStrategy(scan);
+      let sync = null;
+      if (b.syncOrca && b.confirm === true) {
+        const planned = planOrcaSync(scan, s);
+        const applied = applyOrcaSync(planned);
+        sync = { targetDir: planned.targetDir, actions: planned.actions, applied };
+        if (applied.some((a) => a.applied)) scan = scanAll();
+      } else if (b.syncOrca) {
+        const planned = planOrcaSync(scan, s);
+        sync = { targetDir: planned.targetDir, actions: planned.actions, applied: [] };
+      }
       const plan = S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd });
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
-      return json(res, 200, { ...result, plan: S.redactPlan(plan), privileged: plan.privileged });
+      return json(res, 200, {
+        ...result,
+        plan: S.redactPlan(plan),
+        privileged: plan.privileged,
+        syncs: sync ? sync.actions : [],
+        synced: sync ? sync.applied : [],
+        syncTarget: sync ? sync.targetDir : null
+      });
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/context') && req.method === 'GET') {
       let name = '';

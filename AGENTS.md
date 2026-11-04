@@ -14,7 +14,7 @@ It is a zero-dependency Node ≥ 20 ESM app; `public/` is the dashboard, `src/` 
 ## Commands
 
 ```bash
-npm test                         # node:test suite (64 tests)
+npm test                         # node:test suite (68 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
@@ -43,6 +43,7 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/server.mjs` — HTTP, token auth, routes, caches, static files.
 - `src/scan.mjs` / `src/stack.mjs` — machine state, PATH, projects, stack detection.
 - `src/discovery.mjs` — curated known-agent discovery; installed but unregistered candidates only.
+- `src/orca-sync.mjs` — “Sync With Orca”: plan/apply symlinks for missing agent binaries.
 - `src/strategy.mjs` — strategy, plan, apply, backups, export.
 - `src/context.mjs` — project scan, `CLAUDE.md` / `AGENTS.md` / `CONTEXT.md` generation, doc lint.
 - `src/ladder.mjs` — routing-log evidence → ordered rungs + `LADDER.md`.

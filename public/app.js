@@ -1093,17 +1093,26 @@ function closeRescan() {
 
 function renderPlan(plan) {
   const el = $('#plan');
-  if (!plan || !plan.changes.length) { el.className = 'plan empty'; el.textContent = 'Nothing to change — the strategy matches every writable target.'; }
-  else {
-    el.className = 'plan';
-    el.innerHTML = plan.changes.map((c) => `<div class="chg">
+  const changes = (plan && plan.changes) || [];
+  const syncs = ((plan && plan.syncs) || []).filter((s) => s.action !== 'skip');
+  if (!changes.length && !syncs.length) {
+    el.className = 'plan empty';
+    el.textContent = 'Nothing to change — the strategy matches every writable target.';
+  } else {
+    const changesHtml = changes.map((c) => `<div class="chg">
       <div class="t">[${esc(c.kind)}] <b>${esc(c.file)}</b></div>
       <div class="m">${c.before.split('\n').length} → ${c.after.split('\n').length} lines · ${esc(c.target)}</div>
       <pre>${esc(c.after.slice(0, 1400))}${c.after.length > 1400 ? '\n… truncated' : ''}</pre>
     </div>`).join('');
+    const syncHtml = syncs.map((s) => `<div class="chg sync">
+      <div class="t">[sync] <b>${esc(s.bin)}</b> · ${esc(s.action)}</div>
+      <div class="m">${s.source ? esc(s.source) : esc(s.reason || '')}${s.target ? ' → ' + esc(s.target) : ''}${s.reason && s.source ? ' · ' + esc(s.reason) : ''}</div>
+    </div>`).join('');
+    el.className = 'plan';
+    el.innerHTML = changesHtml + syncHtml;
   }
   $('#privileged').innerHTML = plan && plan.privileged.length ? `<div class="priv"><b>needs sudo (not writable by this account)</b><div>${esc(plan.privileged[0].reason)}</div><pre>${esc(plan.privileged[0].commands.join('\n'))}</pre></div>` : '';
-  $('#apply').disabled = !plan || !plan.changes.length;
+  $('#apply').disabled = !plan || (!changes.length && !syncs.some((s) => s.action === 'symlink'));
 }
 
 function animate() {
@@ -1359,14 +1368,15 @@ document.addEventListener('click', async (e) => {
   await load(true);
 });
 $('#preview').onclick = async () => {
-  const r = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, updateClaudeMd: $('#opt-claude').checked }) });
+  const r = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, updateClaudeMd: $('#opt-claude').checked, syncOrca: $('#opt-sync-orca').checked }) });
   renderPlan(await r.json());
   toast('plan previewed');
 };
 $('#apply').onclick = async () => {
-  const r = await fetch('/api/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, confirm: true, updateClaudeMd: $('#opt-claude').checked }) });
+  const r = await fetch('/api/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, confirm: true, updateClaudeMd: $('#opt-claude').checked, syncOrca: $('#opt-sync-orca').checked }) });
   const out = await r.json();
-  if (out.applied) { toast(`applied ${out.written.length} file(s)`); load(true); }
+  const synced = (out.synced || []).filter((s) => s.applied).length;
+  if (out.applied) { toast(`applied ${out.written.length} file(s)${synced ? ` · synced ${synced} agent(s)` : ''}`); load(true); }
   else toast(out.reason || 'not applied');
 };
 const TABS = ['fleet', 'projects', 'tooling', 'architecture'];

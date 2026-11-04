@@ -91,6 +91,12 @@ menu that would fail.
 never written** — the Apply panel prints the exact sudo commands. You rarely need them once the
 coordinator environment sources `env.sh`.
 
+**Sync With Orca** in the Apply panel is the path equivalent: Preview lists missing agent binaries
+found in known install directories and the symlink it would create inside `~/.local/bin` (or the
+repo's `.agents/bin` fallback); Apply creates only those symlinks. It never overwrites an existing
+target and reports “missing” when it cannot find the binary, so you still know what needs manual
+installation.
+
 ## Money
 
 Token counts are real (parsed from local session logs). **No price is ever guessed.** The dashboard
