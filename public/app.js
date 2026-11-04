@@ -361,7 +361,7 @@ const TONE = {
 const LOGOS = (typeof window !== 'undefined' && window.LOGOS) || {};
 const AGENT_LOGO = {
   codex: 'openai', agy: 'gemini', dsh: 'deepseek', pi: 'openrouter', grok: 'x', muse: 'meta',
-  opencode: 'openrouter', qwen: 'qwen', minimax: 'minimax', codebuddy: 'codebuddy'
+  opencode: 'openrouter', qwen: 'qwen', minimax: 'minimax', 'minimax-code': 'minimax', codebuddy: 'codebuddy'
 };
 // Fallback only: a disabled codebuddy stays a dashed node. Qwen/MiniMax are models,
 // not CLIs, so they live in the models row instead (renderFleetModels). Kimi is

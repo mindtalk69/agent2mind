@@ -21,6 +21,13 @@ export const DISCOVERABLE = [
     flagNote: 'Goose reads provider/model from ~/.config/goose; agent-dispatch has no goose branch',
     openrouter: 'vendor', orNote: 'Block Goose — provider/model in Goose config; no dispatcher branch',
     dispatchable: false
+  },
+  {
+    id: 'minimax-code', bin: 'mcode', lane: 'core implementation', catalog: null,
+    flag: '--model', flagVerified: false,
+    flagNote: 'MiniMax Code needs mcode login/provider setup; agent-dispatch has no mcode branch',
+    openrouter: 'vendor', orNote: 'MiniMax Code — install as orca; no dispatcher branch',
+    dispatchable: false
   }
 ];
 
