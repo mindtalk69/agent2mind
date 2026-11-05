@@ -341,6 +341,10 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
 - respect `onlyCoordinatorDispatches` and `maxConcurrent`;
 - report the required handoff fields or stop rather than guessing.
 
+The contract recognizes both naming schemes: Hermes uses `mcp_agent2mind_*`, while Claude Code/Orca
+uses `mcp__agent2mind__*`. If neither is present, it must mark JEV unavailable, use `gate-push` only
+as the diff gate, and fall back to `fleet.json` / `LADDER.md` / `ROUTING-LOG.md` for capability/context.
+
 Existing project docs get the block appended or replaced in place; generated docs include it
 directly. Hand-written text outside the markers is preserved.
 

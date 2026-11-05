@@ -20,6 +20,28 @@ You are **Claude, the lead**. Before planning, read this project's `docs/agents/
 policy. If it is missing, stale, or contradicts the machine, stop and report it. Never invent an
 agent, lane, model, price, capability, or test result.
 
+### 0. Tool availability
+
+The same tools have client-specific names:
+
+- **Hermes MCP client:** `mcp_agent2mind_fleet_capabilities`, `mcp_agent2mind_recommend_model`,
+  `mcp_agent2mind_jev_check_decision`, `mcp_context7_*`.
+- **Claude Code / Orca:** `mcp__agent2mind__fleet_capabilities`,
+  `mcp__agent2mind__recommend_model`, `mcp__agent2mind__jev_check_decision`.
+
+If neither naming scheme is available in this session, do **not** stall the task and do not invent
+results:
+
+- **Capability lookup:** read `docs/agents/fleet.json`, `docs/agents/LADDER.md` and
+  `tasks/ROUTING-LOG.md`; report the source and any uncertainty.
+- **JEV routing check:** mark `JEV: unavailable`; use `gate-push` for the diff gate (it needs a
+  brief plus base/head refs) but never present it as a probability. For high-impact decisions,
+  escalate to the human/Claude lead.
+- **Context7:** use repository or web documentation; it does not prove model capability or
+  availability.
+
+Optional MCP absence is not a reason to skip tests, scope checks, or review.
+
 ### 1. Choose the right thinking model first
 
 | task shape | model |
@@ -36,7 +58,10 @@ model the capability matrix marks unavailable.
 JEV is the independent probability/gate check, **not** a dispatcher and **not** a worker.
 
 - For a high-impact, ambiguous, or expensive decision, ask JEV to check the proposed task and
-  decision with `mcp_agent2mind_jev_check_decision` when available.
+  decision with `mcp_agent2mind_jev_check_decision` or
+  `mcp__agent2mind__jev_check_decision` when available.
+- If the JEV tool is absent, set `JEV: unavailable` and use `gate-push` for the diff gate; never
+  invent a probability.
 - If JEV returns `escalate`, `no_api_key`, an error, or no answer, treat the decision as
   **unverified**: ask the human/Claude lead or stop. Silence is never approval.
 - JEV acceptance is evidence, not permission to skip tests, scope, or review.
@@ -48,9 +73,10 @@ workers and does not edit worker files.
 
 - Ask Hermes for relevant prior decisions, routing-log evidence, project vocabulary, missing
   acceptance criteria and conflicts with existing docs.
-- Ask Hermes for the current best agent/model with `mcp_agent2mind_fleet_capabilities` or
-  `mcp_agent2mind_recommend_model` when available. It must use the live matrix and report
-  `generatedAt`/`staleSeconds`; never rely on remembered model names.
+- Ask Hermes for the current best agent/model with `mcp_agent2mind_fleet_capabilities` /
+  `mcp_agent2mind_recommend_model` (or the `mcp__agent2mind__*` names in Claude Code/Orca) when
+  available. It must use the live matrix and report `generatedAt`/`staleSeconds`; never rely on
+  remembered model names. If the tools are absent, use `fleet.json` plus the ladder/log and say so.
 - Models can be switched off/on, added, removed or repriced. Re-check after any change.
 
 ### 4. Distribute every task properly
