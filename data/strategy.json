@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-04T18:48:23.802Z",
+  "updated": "2026-11-05T11:21:56.167Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -16,7 +16,7 @@
       "id": "codex",
       "enabled": true,
       "lane": "core implementation",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-5.6-sol",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--approve-for-me",
@@ -27,7 +27,7 @@
       "id": "agy",
       "enabled": true,
       "lane": "UI & frontend",
-      "model": "gemini-4-argon-medium",
+      "model": "gemini-3.8-flash-high",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--dangerously-skip-permissions",
@@ -71,7 +71,7 @@
       "id": "muse",
       "enabled": true,
       "lane": "docs & migration",
-      "model": "muse-wonder-1.0",
+      "model": "muse-spark-1.3",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--disable-approval --trust-workspace --disable-sandbox",
@@ -165,11 +165,11 @@
       ]
     },
     "Agent_Socialmedia": {
-      "apply": false,
+      "apply": true,
       "agents": []
     },
     "agentcv": {
-      "apply": false,
+      "apply": true,
       "agents": []
     },
     "bedool": {
@@ -194,6 +194,10 @@
     },
     "smartlib-mini": {
       "apply": false,
+      "agents": []
+    },
+    "sapa-bnn": {
+      "apply": true,
       "agents": []
     }
   },
