@@ -11,6 +11,46 @@ library/API documentation. It does **not** know which models a CLI can switch to
 PATH, which dispatcher branches exist, or which provider is currently enabled. Those facts come from
 agent2mind, not Context7.
 
+## One Hermes home per account
+
+`hermes mcp list` is scoped to the **Hermes home of the account running it**. The working config lives
+in `/home/mlk/.hermes`; the orca account has a separate `/home/orca/.hermes` profile. Restarting the
+orca gateway does not load the mlk MCP servers.
+
+Run Hermes in one account only:
+
+```bash
+ps -u mlk -f | grep 'gateway run'
+ps -u orca -f | grep 'gateway run'
+```
+
+If you choose orca, register the servers in orca's profile:
+
+```bash
+# as orca
+hermes mcp add context7 --url https://mcp.context7.com/mcp
+hermes mcp add agent2mind --command /usr/bin/node --args /home/mlk/projects/agent2mind/mcp/capabilities.mjs
+hermes mcp add artificial-analysis --url https://mcp.artificialanalysis.ai/mcp
+hermes mcp list
+```
+
+Then add the Artificial Analysis header and key in `/home/orca/.hermes/config.yaml` / `.env`:
+
+```yaml
+mcp_servers:
+  artificial-analysis:
+    url: "https://mcp.artificialanalysis.ai/mcp"
+    headers:
+      x-api-key: "${AA_API_KEY}"
+```
+
+```bash
+# /home/orca/.hermes/.env, mode 600
+AA_API_KEY=aa_...
+```
+
+Restart that account's gateway after the edit. Do not run both gateways against the same ports.
+
 ## Files and endpoints
 
 | path | purpose |
