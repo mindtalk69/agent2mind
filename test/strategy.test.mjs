@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { ORCHESTRATOR_START } from '../src/orchestrator.mjs';
 
 // paths.mjs reads HOME/STATE at import time, so set them before importing the app.
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'agent2mind-test-'));
@@ -161,4 +162,24 @@ test('hyphenated agent ids become valid shell env names', () => {
   const check = path.join(TMP, 'env-syntax-check.sh');
   fs.writeFileSync(check, file);
   execFileSync('bash', ['-n', check]);
+});
+
+test('buildPlan inserts the orchestrator contract into project CLAUDE.md and AGENTS.md', () => {
+  const dir = fs.mkdtempSync(path.join(TMP, 'orchestrator-'));
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# CLAUDE\n\nlead notes\n');
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# AGENTS\n\nworker notes\n');
+  const strategy = {
+    agents: [], projects: { orch: { apply: true, agents: [] } },
+    policy: { maxConcurrent: 3, onlyCoordinatorDispatches: true, exclude: ['claude'] }
+  };
+  const scan = { agents: [], projects: [{ name: 'orch', dir }] };
+  const plan = S.buildPlan(strategy, scan, {});
+  const docChanges = plan.changes.filter((c) => c.file.endsWith('CLAUDE.md') || c.file.endsWith('AGENTS.md'));
+  assert.equal(docChanges.length, 2);
+  for (const c of docChanges) assert.ok(c.after.includes(ORCHESTRATOR_START));
+  S.applyPlan(plan, { confirm: true });
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    assert.ok(fs.readFileSync(path.join(dir, name), 'utf8').includes(ORCHESTRATOR_START));
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
 });

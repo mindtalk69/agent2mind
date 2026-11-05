@@ -3,6 +3,7 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { AGENTS, byId, envVar } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
+import { upsertOrchestrator } from './orchestrator.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -249,10 +250,13 @@ export function buildPlan(s, scan, opts = {}) {
     for (const docName of ['CLAUDE.md', 'AGENTS.md']) {
       const doc = path.join(proj.dir, docName);
       const raw = read(doc);
-      if (!raw || !LANE_RE.test(raw)) continue;
-      const next = raw.replace(LANE_RE, block);
+      if (!raw) continue;
+      const hadLanes = LANE_RE.test(raw);
+      let next = hadLanes ? raw.replace(LANE_RE, block) : raw;
+      next = upsertOrchestrator(next);
       if (next !== raw && withoutLaneStamp(next) !== withoutLaneStamp(raw)) {
-        changes.push({ target: `project:${name}`, kind: `${docName} lanes`, file: doc, before: raw, after: next });
+        const kind = hadLanes ? `${docName} lanes + orchestrator` : `${docName} orchestrator`;
+        changes.push({ target: `project:${name}`, kind, file: doc, before: raw, after: next });
       }
     }
   }

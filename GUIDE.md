@@ -80,9 +80,17 @@ the repo's `.agents/bin` fallback); Apply creates it without overwriting anythin
 the binary was not found and still needs manual installation.
 
 If the card says **model drift**, your chosen model differs from what the machine currently reports.
-If it says **flag unverified**, the agent's `--help` never advertised a model flag — probe it first (§4.3).
+If it says **flag unverified**, the agent's `--help` never advertised a model flag — probe it first (§4.4).
 
-### 4.2 Apply the strategy to more projects
+### 4.2 Orchestrator contract in every project
+
+Applying to a ticked project also inserts the same Claude/JEV/Hermes orchestrator block into its
+`CLAUDE.md` and `AGENTS.md` (marker-delimited; hand-written text is preserved). The block tells
+Claude to use Opus for difficult work, Sonnet for moderate work, JEV for independent probability
+checks, Hermes for context/spec/capability lookup, and `docs/agents/fleet.json` as the routing
+source of truth.
+
+### 4.3 Apply the strategy to more projects
 
 **Projects** → tick the projects. Each ticked project gets `docs/agents/fleet.json` merged (your
 hand-written caveats survive). Untick to stop writing to it.
@@ -93,7 +101,7 @@ them on confirmation. It refreshes the generated lane blocks in `CLAUDE.md`/`AGE
 outside the lane block stays, and replaced files are backed up mode 600. It does not create setup hooks
 or brief templates — use `bootstrap` for that.
 
-### 4.3 Add or remove an agent
+### 4.4 Add or remove an agent
 
 - **Add**: Fleet → the form above the cards → `id`, `bin`, `lane`, model flag, OpenRouter capability.
   Press **Probe bin** first: it runs `<bin> --help` and `--version` and fills the flag for you.
@@ -105,14 +113,14 @@ or brief templates — use `bootstrap` for that.
 
 An agent whose binary isn't on PATH is registered but shown **not ready** — honest, not broken.
 
-### 4.4 Create a new project
+### 4.5 Create a new project
 
 Projects → **New project**: name, stack (node/python/flutter/go/other), git checkbox. It creates a
 repo that is fleet-ready: `tasks/TEMPLATE.md` (with the `Files:` contract the gate enforces),
 `tasks/ROUTING-LOG.md`, `docs/agents/fleet.json`, `.agent-setup.sh` for the stack, `AGENTS.md` +
 `CLAUDE.md` with the lane table, then optionally `git init` + first commit.
 
-### 4.5 Export the strategy
+### 4.6 Export the strategy
 
 Header → **Export strategy** → `STRATEGY.md`. It saves the current strategy first, then downloads the
 human-readable fleet report. That is the artifact to hand a human (or paste into a repo) when they ask

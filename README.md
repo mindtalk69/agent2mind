@@ -318,6 +318,32 @@ the TypeSafe API and needs `TYPESAFE_API_KEY` (or a readable `JEV_KEY_FILE`); wi
 
 See [`docs/HERMES.md`](docs/HERMES.md) for the MCP config, dynamic-refresh rules and JEV caveats.
 
+## Orchestrator contract
+
+Both project schemas — `CLAUDE.md` and `AGENTS.md` — receive the same marker-delimited
+orchestrator contract on every Apply for a ticked project:
+
+```text
+<!-- agent2mind:orchestrator:start -->
+...
+<!-- agent2mind:orchestrator:end -->
+```
+
+The source is `src/orchestrator.mjs`. It tells Claude to:
+
+- treat `docs/agents/fleet.json` as the source of truth for lanes, models, flags and policy;
+- use **Opus** for difficult/ambiguous/high-risk planning and review, **Sonnet** for moderate,
+  well-scoped work;
+- give JEV the independent probability/gate check and treat `escalate`/`no_api_key`/error as
+  unverified, never approval;
+- give Hermes context, recall, spec lint and live capability lookup, never dispatch;
+- decompose every task with an owner, `Files:` allowlist, verify command and dependencies;
+- respect `onlyCoordinatorDispatches` and `maxConcurrent`;
+- report the required handoff fields or stop rather than guessing.
+
+Existing project docs get the block appended or replaced in place; generated docs include it
+directly. Hand-written text outside the markers is preserved.
+
 ## Design rules
 
 - **Observed vs desired is always shown.** The strategy never silently claims a model is set.
