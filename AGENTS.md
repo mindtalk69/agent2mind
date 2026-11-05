@@ -123,7 +123,7 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (78 tests)
+npm test                         # node:test suite (79 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
@@ -152,7 +152,7 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/server.mjs` — HTTP, token auth, routes, caches, static files.
 - `src/scan.mjs` / `src/stack.mjs` — machine state, PATH, projects, stack detection.
 - `src/discovery.mjs` — curated known-agent discovery; installed but unregistered candidates only.
-- `src/orca-sync.mjs` — “Sync With Orca”: plan/apply symlinks for missing agent binaries.
+- `src/orca-sync.mjs` — “Sync With Orca”: bin symlinks plus the orca account’s agent2mind MCP registration.
 - `src/capabilities.mjs` — live agent×model matrix + task recommendations for Hermes.
 - `src/jev.mjs` / `mcp/capabilities.mjs` — JEV decision probability + capability MCP server.
 - `src/strategy.mjs` — strategy, plan, apply, backups, export.

@@ -2,7 +2,7 @@
 
 _Last updated 2026-11-04 23:00. State: the `context`/`ladder` work is still uncommitted, together with
 the consistency remediation (shared stack/docs helpers, 600 backups, LLM-wiki keys). `npm test` passes
-78/78. The open items below are the remainder; read this first, then `GUIDE.md`._
+79/79. The open items below are the remainder; read this first, then `GUIDE.md`._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
@@ -79,7 +79,7 @@ _Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.cla
 `tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
 generated `agent2mind:lanes` block remains._
 
-`npm test` runs the 78-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+`npm test` runs the 79-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, strategy validation, ladder scoring/ordering, and the context scan/lint + doc
 generation paths. Zero dependencies, same as the app.
 
@@ -178,7 +178,7 @@ model and the OpenRouter key end to end.
 | `src/stack.mjs` | the one stack detector shared by scan and context |
 | `src/docs.mjs` | the one project-document presence map (`claude/agents/context/log/ladder/fleet/decisions`) |
 | `src/backup.mjs` | one 600-mode backup helper for scaffold and `ladder --write` |
-| `src/orca-sync.mjs` | “Sync With Orca”: preview/apply symlinks for missing agent binaries |
+| `src/orca-sync.mjs` | “Sync With Orca”: bin symlinks and the orca account’s agent2mind MCP registration |
 | `src/capabilities.mjs` | live agent×model matrix, task recommendations for Hermes |
 | `src/jev.mjs` | TypeSafe/JEV probability check for a routing decision |
 | `mcp/capabilities.mjs` | stdio MCP tools: capabilities, recommend, JEV check |
@@ -417,7 +417,7 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the 78-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the 79-test `node:test` suite.
 
 ### Adding an agent later
 

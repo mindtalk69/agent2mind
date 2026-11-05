@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
+import { backupFile } from './backup.mjs';
 
 const BIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/;
 const isExecutable = (file) => {
@@ -92,18 +93,66 @@ export function planOrcaSync(scan, strategy, { home = P.HOME, root = P.ROOT, ext
     }
     out.push({ agent: a.id, bin: a.bin, action: 'symlink', source, target });
   }
+  // Claude Code/Orca MCP registration is per Unix account. Sync is the place
+  // that writes the orca account's config, so the checkbox also fixes MCP.
+  const claudeConfig = path.join(home, '.claude.json');
+  const script = path.join(root, 'mcp', 'capabilities.mjs');
+  const desired = {
+    type: 'stdio',
+    command: process.execPath,
+    args: [script],
+    env: { AGENT2MIND_CAPABILITIES: path.join(root, 'data', 'capabilities.json') }
+  };
+  let existing = null;
+  try { existing = JSON.parse(fs.readFileSync(claudeConfig, 'utf8')); } catch (e) {
+    if (e && e.code !== 'ENOENT') {
+      out.push({ agent: 'claude', bin: 'claude', action: 'error', target: claudeConfig, reason: 'existing .claude.json is not valid JSON' });
+      return { targetDir, actions: out };
+    }
+  }
+  const current = existing && existing.mcpServers && existing.mcpServers.agent2mind;
+  const same = current && current.type === desired.type && current.command === desired.command
+    && JSON.stringify(current.args) === JSON.stringify(desired.args)
+    && JSON.stringify(current.env) === JSON.stringify(desired.env);
+  if (same) {
+    out.push({ agent: 'claude', bin: 'claude', action: 'skip', target: claudeConfig, reason: 'MCP already registered' });
+  } else if (existing && existing.mcpServers && typeof existing.mcpServers !== 'object') {
+    out.push({ agent: 'claude', bin: 'claude', action: 'error', target: claudeConfig, reason: 'mcpServers is not an object' });
+  } else if (!canWriteDir(path.dirname(claudeConfig))) {
+    out.push({ agent: 'claude', bin: 'claude', action: 'error', target: claudeConfig, reason: 'no writable .claude.json directory' });
+  } else {
+    out.push({ agent: 'claude', bin: 'claude', action: 'mcp', target: claudeConfig, script, desired, reason: current ? 'update agent2mind MCP registration' : 'register agent2mind MCP server' });
+  }
   return { targetDir, actions: out };
 }
 
 export function applyOrcaSync(plan) {
   const actions = (plan && plan.actions) || [];
   const done = [];
+  const backupStamp = new Date().toISOString().replace(/[:.]/g, '-');
   for (const a of actions) {
-    if (a.action !== 'symlink') continue;
+    if (a.action === 'symlink') {
+      try {
+        fs.mkdirSync(path.dirname(a.target), { recursive: true });
+        fs.symlinkSync(a.source, a.target);
+        done.push({ ...a, applied: true });
+      } catch (e) {
+        done.push({ ...a, applied: false, error: String((e && e.message) || e) });
+      }
+      continue;
+    }
+    if (a.action !== 'mcp') continue;
     try {
+      let config = {};
+      try { config = JSON.parse(fs.readFileSync(a.target, 'utf8')); } catch (e) {
+        if (!e || e.code !== 'ENOENT') throw new Error('existing .claude.json is not valid JSON');
+      }
+      config.mcpServers = { ...(config.mcpServers || {}), agent2mind: a.desired };
+      const backup = backupFile(a.target, backupStamp);
       fs.mkdirSync(path.dirname(a.target), { recursive: true });
-      fs.symlinkSync(a.source, a.target);
-      done.push({ ...a, applied: true });
+      fs.writeFileSync(a.target, JSON.stringify(config, null, 2) + '\n');
+      fs.chmodSync(a.target, 0o600);
+      done.push({ ...a, applied: true, backup });
     } catch (e) {
       done.push({ ...a, applied: false, error: String((e && e.message) || e) });
     }

@@ -95,11 +95,15 @@ human-readable fleet report, not an importable config. The machine-readable stat
 never written** — the Apply panel prints the exact sudo commands. You rarely need them once the
 coordinator environment sources `env.sh`.
 
-**Sync With Orca** in the Apply panel is the path equivalent: Preview lists missing agent binaries
-found in known install directories and the symlink it would create inside `~/.local/bin` (or the
-repo's `.agents/bin` fallback); Apply creates only those symlinks. It never overwrites an existing
-target and reports “missing” when it cannot find the binary, so you still know what needs manual
-installation.
+**Sync With Orca** in the Apply panel does both Orca-side jobs:
+
+- links missing agent binaries found in known install directories into `~/.local/bin` (or the
+  repo's `.agents/bin` fallback);
+- registers the `agent2mind` capability MCP server in the service account's `~/.claude.json`,
+  preserving every other MCP server and backing up the existing config.
+
+Apply creates only those symlinks and updates only `mcpServers.agent2mind`; it never overwrites an
+existing target. “missing” means the binary was not found and still needs manual installation.
 
 ## Money
 
@@ -284,7 +288,7 @@ The Fleet tab includes the same reference in an expandable **field guide**. Ever
 | **Save** | Writes `data/strategy.json` immediately; reports failures instead of a false success. |
 | **Preview plan** | Read-only diff of `env.sh`, project `fleet.json`, lane tables and symlinks. |
 | **Apply** | Writes the previewed plan with 600-mode backups, then shows the required `source` command. Disabled until Preview finds changes. |
-| **Sync With Orca** | Links missing agent binaries into the service PATH; never overwrites conflicts. |
+| **Sync With Orca** | Links missing agent binaries and registers the agent2mind MCP server in the orca account’s Claude config; preserves other servers. |
 | **also update `~/.claude/CLAUDE.md`** | Optional global lane-table target. |
 
 **Apply does not run `source` for you.** After Apply, the pop-up shows:

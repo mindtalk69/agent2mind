@@ -75,9 +75,11 @@ lane table, but the current dispatcher has one global env; source a project-spec
 need different runtime flags per project.
 
 If an agent shows **not on PATH** but its binary exists in a known install directory, tick
-**Sync With Orca** before Preview. The plan lists the symlink it would create in `~/.local/bin` (or
-the repo's `.agents/bin` fallback); Apply creates it without overwriting anything. **missing** means
-the binary was not found and still needs manual installation.
+**Sync With Orca** before Preview. The plan lists both the symlink it would create in `~/.local/bin`
+(or the repo's `.agents/bin` fallback) and the `agent2mind` MCP registration it would add to the
+service account's `~/.claude.json`. Apply preserves other MCP servers and backs up the existing config.
+**missing** means the binary was not found and still needs manual installation; restart Claude/Orca
+after the MCP registration.
 
 If the card says **model drift**, your chosen model differs from what the machine currently reports.
 If it says **flag unverified**, the agent's `--help` never advertised a model flag — probe it first (§4.4).

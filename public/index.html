@@ -127,7 +127,7 @@
     <h2>Apply</h2>
     <div class="row">
       <label class="chk" title="Optionally write the generated lane table into the global Claude instructions file"><input type="checkbox" id="opt-claude" /> also update <code>~/.claude/CLAUDE.md</code> lane table</label>
-      <label class="chk" title="symlink agent binaries found in known paths into the service user's PATH"><input type="checkbox" id="opt-sync-orca" /> Sync With Orca</label>
+      <label class="chk" title="link missing agent binaries and register the agent2mind MCP server in the orca account"><input type="checkbox" id="opt-sync-orca" /> Sync With Orca</label>
       <button id="save-strategy" class="btn ghost" title="write data/strategy.json now">Save</button>
       <button id="preview" class="btn ghost" title="Read-only diff: shows every env.sh, project fleet.json and lane-table change before writing">Preview plan</button>
       <button id="apply" class="btn danger" disabled title="Writes the previewed changes with backups; then shows the required source command">Apply</button>

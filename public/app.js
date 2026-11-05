@@ -1152,7 +1152,7 @@ function renderPlan(plan) {
     el.innerHTML = changesHtml + syncHtml;
   }
   $('#privileged').innerHTML = plan && plan.privileged.length ? `<div class="priv"><b>needs sudo (not writable by this account)</b><div>${esc(plan.privileged[0].reason)}</div><pre>${esc(plan.privileged[0].commands.join('\n'))}</pre></div>` : '';
-  $('#apply').disabled = !plan || (!changes.length && !syncs.some((s) => s.action === 'symlink'));
+  $('#apply').disabled = !plan || (!changes.length && !syncs.some((s) => s.action === 'symlink' || s.action === 'mcp'));
 }
 
 function animate() {
@@ -1501,7 +1501,7 @@ $('#apply').onclick = async () => {
   const out = await r.json();
   const synced = (out.synced || []).filter((s) => s.applied).length;
   if (out.applied) {
-    toast(`applied ${out.written.length} file(s)${synced ? ` · synced ${synced} agent(s)` : ''}`);
+    toast(`applied ${out.written.length} file(s)${synced ? ` · synced ${synced} item(s)` : ''}`);
     await load(true);
     openEnvModal();
   }
