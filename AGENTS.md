@@ -14,7 +14,7 @@ It is a zero-dependency Node ≥ 20 ESM app; `public/` is the dashboard, `src/` 
 ## Commands
 
 ```bash
-npm test                         # node:test suite (69 tests)
+npm test                         # node:test suite (70 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups

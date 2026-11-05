@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-10-30T12:12:16.000Z",
+  "updated": "2026-11-04T18:48:23.802Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -99,6 +99,39 @@
       "baseFlags": "--dangerously-skip-permissions",
       "extraFlags": "",
       "note": "installed as orca 2026-10-28; model flag unverified; 0 dispatches"
+    },
+    {
+      "id": "kimi",
+      "enabled": true,
+      "lane": "review & second opinion",
+      "model": "",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "goose",
+      "enabled": true,
+      "lane": "core implementation",
+      "model": "",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "minimax-code",
+      "enabled": true,
+      "lane": "core implementation",
+      "model": "minimax/MiniMax-M3.1-Flash",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": ""
     }
   ],
   "projects": {

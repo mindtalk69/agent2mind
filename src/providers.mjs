@@ -36,6 +36,12 @@ export function museModels() {
   return ['muse-wonder-1.0', 'muse-spark-1.3', 'muse-spark-1.2'];
 }
 
+// MiniMax Code has no model-list subcommand before login/configuration; this is
+// the native default its installer writes into a fresh config.yaml.
+export function minimaxCodeModels() {
+  return ['minimax/MiniMax-M3.1-Flash'];
+}
+
 // dsh has no `models` subcommand; its DeepSeek account plugin starts from the
 // built-in catalog and refreshes it from the account listing at runtime.
 export function dshModels() {
@@ -49,5 +55,6 @@ export function providerModels(id) {
   if (id === 'dsh') return dshModels();
   if (id === 'grok') return grokModels();
   if (id === 'muse') return museModels();
+  if (id === 'minimax-code') return minimaxCodeModels();
   return [];
 }
