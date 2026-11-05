@@ -1337,13 +1337,13 @@ function openEnvModal() {
   if (!el) return;
   el.innerHTML = `<div class="modal-bg" data-close-env></div>
     <div class="modal-panel">
-      <div class="modal-head"><b>One shell step remains</b><span class="src">after Apply</span><button class="x" data-close-env>×</button></div>
+      <div class="modal-head"><b>One shell step remains</b><span class="src">after Apply</span><button type="button" class="x" data-close-env>×</button></div>
       <div class="docs-body">
         <div class="docs-sum">agent2mind wrote the files. <code>agent-dispatch</code> reads the environment, not the file, so run this in the coordinator shell that launches dispatches:</div>
-        <div class="env-cmd"><code>${ENV_CMD}</code><button class="btn ghost" data-copy-env>Copy</button></div>
-        <div class="docs-sum">A browser cannot change another terminal's environment. Run it once in every new coordinator shell before dispatching.</div>
+        <div class="env-cmd"><code id="env-cmd-text" title="Click to select the command">${ENV_CMD}</code><button type="button" class="btn ghost" data-copy-env>Copy</button></div>
+        <div class="docs-sum">A browser cannot change another terminal's environment. Run it once in every new coordinator shell before dispatching. If Copy is blocked, click the command to select it and press Ctrl+C.</div>
       </div>
-      <div class="docs-foot"><span class="src">required once per shell</span><button class="btn" data-close-env>Done</button></div>
+      <div class="docs-foot"><span class="src">required once per shell</span><button type="button" class="btn" data-close-env>Done</button></div>
     </div>`;
   el.hidden = false;
 }
@@ -1351,9 +1351,40 @@ function closeEnvModal() {
   const el = $('#env-modal');
   if (el) { el.hidden = true; el.innerHTML = ''; }
 }
+function selectEnvCommand() {
+  const el = $('#env-cmd-text');
+  if (!el) return false;
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const sel = window.getSelection();
+  if (!sel) return false;
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return true;
+}
+function legacyCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  ta.style.top = '0';
+  document.body.appendChild(ta);
+  let ok = false;
+  try { ta.select(); ta.setSelectionRange(0, ta.value.length); ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  return ok;
+}
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); return true; } catch {}
+  }
+  return legacyCopy(text);
+}
 async function copyEnvCommand() {
-  try { await navigator.clipboard.writeText(ENV_CMD); toast('env command copied'); }
-  catch { toast('copy failed — select the command and copy it'); }
+  if (await copyText(ENV_CMD)) { toast('env command copied'); return; }
+  selectEnvCommand();
+  toast('copy blocked — command selected; press Ctrl+C');
 }
 $('#rescan').onclick = () => load(true);
 $('#export').addEventListener('click', async (e) => {
@@ -1382,6 +1413,7 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-close-diagram]')) return closeDiagram();
   const diag = e.target.closest('[data-diagram]');
   if (diag) return openDiagram(diag.dataset.diagram);
+  if (e.target.closest('#env-cmd-text')) { selectEnvCommand(); return; }
   if (e.target.closest('[data-close-env]')) return closeEnvModal();
   if (e.target.closest('[data-copy-env]')) return copyEnvCommand();
   if (e.target.closest('[data-close-agent-scan]')) return closeAgentScan();
