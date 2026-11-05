@@ -1356,6 +1356,19 @@ async function copyEnvCommand() {
   catch { toast('copy failed — select the command and copy it'); }
 }
 $('#rescan').onclick = () => load(true);
+$('#export').addEventListener('click', async (e) => {
+  e.preventDefault();
+  try {
+    await saveNow();
+    const a = document.createElement('a');
+    a.href = '/api/export';
+    a.download = 'STRATEGY.md';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('strategy saved · export started');
+  } catch (err) { toast('strategy save failed: ' + String(err.message || err)); }
+});
 $('#rescan-docs').onclick = openRescanDocs;
 document.addEventListener('click', async (e) => {
   const gen = e.target.closest('[data-generate-plan]');

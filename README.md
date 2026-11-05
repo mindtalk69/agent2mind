@@ -87,6 +87,10 @@ menu that would fail.
    hand-written file; caveats on lanes that are still in the plan survive.
 5. Optionally a marker block in `~/.claude/CLAUDE.md` (the lane table every project reads).
 
+**Export strategy** (header) saves the current strategy first, then downloads `STRATEGY.md` — a
+human-readable fleet report, not an importable config. The machine-readable state remains
+`data/strategy.json`.
+
 `/usr/local/bin/agent-dispatch` is owned by another account, so its baked-in defaults are **proposed,
 never written** — the Apply panel prints the exact sudo commands. You rarely need them once the
 coordinator environment sources `env.sh`.

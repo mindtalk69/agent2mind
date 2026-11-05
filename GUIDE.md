@@ -114,8 +114,10 @@ repo that is fleet-ready: `tasks/TEMPLATE.md` (with the `Files:` contract the ga
 
 ### 4.5 Export the strategy
 
-Header → **Export strategy** → `STRATEGY.md`. That is the artifact to hand a human (or paste into a
-repo) when they ask "how do we run agents here?".
+Header → **Export strategy** → `STRATEGY.md`. It saves the current strategy first, then downloads the
+human-readable fleet report. That is the artifact to hand a human (or paste into a repo) when they ask
+"how do we run agents here?". It is not an importable config: the machine-readable state is
+`data/strategy.json` (written by **Save**).
 
 ## 5. Reading the dashboard
 
