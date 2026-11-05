@@ -34,6 +34,7 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   assert.equal(init.result.serverInfo.name, 'agent2mind-capabilities');
   const list = msgs.find((m) => m.id === 2);
   assert.ok(list.result.tools.some((t) => t.name === 'recommend_model'));
+  assert.ok(list.result.tools.some((t) => t.name === 'model_feedback'));
   const call = msgs.find((m) => m.id === 3);
   const payload = JSON.parse(call.result.content[0].text);
   assert.equal(payload.recommendations[0].agent, 'codex');

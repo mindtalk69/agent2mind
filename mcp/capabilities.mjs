@@ -46,6 +46,19 @@ function toolList() {
       }
     },
     {
+      name: 'model_feedback',
+      description: 'Fetch external model-quality feedback from modelgrep.com (benchmarks, pricing, context and capabilities; sourced from OpenRouter, Artificial Analysis and Design Arena). Use it as advisory evidence after the local capability matrix, never as proof that the model is installed, enabled or dispatchable.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          model: { type: 'string', description: 'Model id, e.g. anthropic/claude-sonnet-4.5 or google/gemini-2.5-flash-lite.' },
+          taskType: { type: 'string', description: 'Optional routing task type for context.' }
+        },
+        required: ['model'],
+        additionalProperties: false
+      }
+    },
+    {
       name: 'jev_check_decision',
       description: 'Ask JEV/TypeSafe for an independent probability check of a routing decision before dispatch. Requires TYPESAFE_API_KEY (or a readable JEV_KEY_FILE). If it returns escalate, no_api_key, or an error, treat that as NOT approved and escalate to Claude/human; never treat silence as approval.',
       inputSchema: {
@@ -61,7 +74,49 @@ function toolList() {
     }
   ];
 }
+const FEEDBACK_CACHE = new Map();
+const FEEDBACK_TTL_MS = 5 * 60 * 1000;
+
+async function modelgrepFeedback(model, taskType = '') {
+  const id = String(model || '').replace(/^openrouter\//, '').trim();
+  if (!id) return { ok: false, error: 'model is required' };
+  const cached = FEEDBACK_CACHE.get(id);
+  if (cached && Date.now() - cached.at < FEEDBACK_TTL_MS) return { ...cached.value, cached: true };
+  const pathId = id.split('/').map(encodeURIComponent).join('/');
+  const headers = { accept: 'application/json' };
+  let res;
+  try {
+    res = await fetch(`https://modelgrep.com/api/v1/models/${pathId}`, { headers, signal: AbortSignal.timeout(10000) });
+  } catch (e) { return { ok: false, error: 'modelgrep_unreachable', detail: String((e && e.message) || e) }; }
+  let payload = null;
+  if (res.ok) { try { payload = (await res.json()).data; } catch {} }
+  if (!payload) {
+    try {
+      const q = await fetch(`https://modelgrep.com/api/v1/models?q=${encodeURIComponent(id)}&limit=5`, { headers, signal: AbortSignal.timeout(10000) });
+      if (q.ok) {
+        const rows = (await q.json()).data || [];
+        payload = rows.find((m) => m.id === id) || rows[0] || null;
+      }
+    } catch {}
+  }
+  if (!payload) return { ok: false, error: 'not_found', model: id };
+  const value = {
+    ok: true, source: 'https://modelgrep.com/api/v1/models', fetchedAt: new Date().toISOString(),
+    taskType: taskType || null,
+    model: {
+      id: payload.id, name: payload.name, maker: payload.maker,
+      context_length: payload.context_length, max_output: payload.max_output,
+      pricing: payload.pricing, performance: payload.performance,
+      capabilities: payload.capabilities, benchmarks: payload.benchmarks,
+      url: payload.url
+    }
+  };
+  FEEDBACK_CACHE.set(id, { at: Date.now(), value });
+  return value;
+}
+
 async function callTool(name, args) {
+  if (name === 'model_feedback') return textResult(await modelgrepFeedback(args.model, args.taskType));
   if (name === 'jev_check_decision') {
     return textResult(await checkDecision({ task: args.task, decision: args.decision, candidates: args.candidates || [] }));
   }

@@ -347,7 +347,14 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
 
 The matrix marks a model available only when the agent is ready, dispatchable, **and** the agent
 actually advertises that model. A model typed into strategy but not advertised by the CLI stays
-`verified:false` and is excluded from recommendations. The contract recognizes both naming schemes:
+`verified:false` and is excluded from recommendations.
+
+External feedback is available through `mcp_agent2mind_model_feedback` (Hermes) /
+`mcp__agent2mind__model_feedback` (Claude/Orca), which pulls modelgrep.com's free JSON API; Hermes can
+also use the Artificial Analysis MCP server (configure `AA_API_KEY`). These are advisory benchmark,
+price and capability evidence; they never override local readiness or `fleet.json`.
+
+The contract recognizes both naming schemes:
 Hermes uses `mcp_agent2mind_*`, while Claude Code/Orca uses `mcp__agent2mind__*`. Claude Code MCP
 registration is **per account**: mlk and orca each need
 `claude mcp add-json -s user agent2mind ...`; this repo also carries `.mcp.json` for sessions started

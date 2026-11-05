@@ -37,7 +37,24 @@ Hermes exposes these as `mcp_agent2mind_*`:
 | `recommend_model` | ranked agent/model choices for a task type, with reasons |
 | `jev_check_decision` | independent probability/verdict for a proposed routing decision |
 
-The server also connects `context7`, so documentation tools appear as `mcp_context7_*`.
+The server also connects `context7` and Artificial Analysis:
+
+```yaml
+mcp_servers:
+  artificial-analysis:
+    url: "https://mcp.artificialanalysis.ai/mcp"
+    headers:
+      x-api-key: "${AA_API_KEY}"
+    timeout: 120
+```
+
+Put `AA_API_KEY=aa_...` in `~/.hermes/.env`; Hermes expands `${AA_API_KEY}` for the header. The
+Artificial Analysis tools are benchmark/price evidence, not local availability. `context7` tools are
+documentation only.
+
+The agent2mind MCP server also exposes `model_feedback`, which fetches modelgrep.com's free JSON API
+(`https://modelgrep.com/api/v1/models/...`) and returns benchmarks, pricing, context and
+capabilities. It is advisory: local readiness and `fleet.json` stay authoritative.
 
 Claude Code/Orca does **not** inherit Hermes's MCP registry. Claude Code MCP registration is
 **per Unix account**: registering it as `mlk` does not register it for `orca`. Each account must run:

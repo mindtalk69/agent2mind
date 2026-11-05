@@ -4,7 +4,7 @@ import { orchestratorBlock, upsertOrchestrator, ORCHESTRATOR_START, ORCHESTRATOR
 
 test('orchestrator contract names Claude, Opus/Sonnet, JEV, Hermes and fleet.json', () => {
   const block = orchestratorBlock();
-  for (const needle of [ORCHESTRATOR_START, ORCHESTRATOR_END, 'Claude, the lead', '**Opus**', '**Sonnet**', 'JEV', 'Hermes', 'docs/agents/fleet.json', 'maxConcurrent', 'mcp__agent2mind__', 'gate-push', 'JEV: unavailable']) {
+  for (const needle of [ORCHESTRATOR_START, ORCHESTRATOR_END, 'Claude, the lead', '**Opus**', '**Sonnet**', 'JEV', 'Hermes', 'docs/agents/fleet.json', 'maxConcurrent', 'mcp__agent2mind__', 'model_feedback', 'gate-push', 'JEV: unavailable']) {
     assert.ok(block.includes(needle), `missing ${needle}`);
   }
 });

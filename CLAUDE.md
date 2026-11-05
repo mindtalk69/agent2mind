@@ -24,9 +24,11 @@ agent, lane, model, price, capability, or test result.
 The same tools have client-specific names:
 
 - **Hermes MCP client:** `mcp_agent2mind_fleet_capabilities`, `mcp_agent2mind_recommend_model`,
-  `mcp_agent2mind_jev_check_decision`, `mcp_context7_*`.
+  `mcp_agent2mind_model_feedback`, `mcp_agent2mind_jev_check_decision`, `mcp_context7_*`,
+  and Artificial Analysis tools when configured.
 - **Claude Code / Orca:** `mcp__agent2mind__fleet_capabilities`,
-  `mcp__agent2mind__recommend_model`, `mcp__agent2mind__jev_check_decision`.
+  `mcp__agent2mind__recommend_model`, `mcp__agent2mind__model_feedback`,
+  `mcp__agent2mind__jev_check_decision`.
 
 If neither naming scheme is available in this session, do **not** stall the task and do not invent
 results:
@@ -78,7 +80,21 @@ workers and does not edit worker files.
   remembered model names. If the tools are absent, use `fleet.json` plus the ladder/log and say so.
 - Models can be switched off/on, added, removed or repriced. Re-check after any change.
 
-### 4. Distribute every task properly
+### 4. Ask for external model feedback
+
+Use external evidence to challenge, not replace, the local capability matrix:
+
+- **Context7** (`mcp_context7_*`) is for library/API documentation only.
+- **Artificial Analysis MCP** (when configured) gives benchmark, speed and price evidence.
+- **modelgrep** via `mcp_agent2mind_model_feedback` (Hermes) or
+  `mcp__agent2mind__model_feedback` (Claude/Orca) returns benchmarks, pricing, context and
+  capabilities, with source URL and fetchedAt.
+
+Record what you used and when. External data is advisory: it never overrides local readiness,
+dispatcher support or `fleet.json`. If the lookup fails or the model is absent, mark
+`external: unavailable` and do not invent a score.
+
+### 5. Distribute every task properly
 
 1. Check `policy.onlyCoordinatorDispatches`, `policy.maxConcurrent`, and the excluded coordinators.
 2. Decompose into the smallest independent tasks. Every task must have:
@@ -98,7 +114,7 @@ workers and does not edit worker files.
 7. Review every result against its brief, the `Files:` scope, the verify output, and the JEV/Hermes
    concerns before merge.
 
-### 5. Required handoff format
+### 6. Required handoff format
 
 For each task, report:
 
@@ -112,6 +128,7 @@ verify:      <command>
 depends on:  <task ids or none>
 JEV:         <accept | escalate | unavailable + reason>
 Hermes:      <context/spec/capability findings>
+external:    <Context7/AA/modelgrep findings + fetchedAt, or unavailable>
 review:      <what Claude will check before merge>
 ```
 
