@@ -257,7 +257,7 @@ The Fleet tab includes the same reference in an expandable **field guide**. Ever
 
 | Control | Meaning | How it is used |
 |---|---|---|
-| `id` | Short unique agent key used on the card, in strategy, and in `<ID>_FLAGS`. | Lowercase, 2–25 chars; no duplicate. |
+| `id` | Short unique agent key used on the card, in strategy, and in `<ID>_FLAGS`. | Lowercase, 2–25 chars; no duplicate. Hyphens become underscores in env names (`minimax-code` → `MINIMAX_CODE_FLAGS`). |
 | `bin` | Executable command name the service must find. | Bare command only, no path; **Probe bin** checks it. |
 | `lane` | Routing label for the kind of work. | Used by the ladder and project lane maps. |
 | `model flag` | CLI flag that switches model (`--model`, `-m`, …). | Filled by Probe when advertised; stored in strategy. |

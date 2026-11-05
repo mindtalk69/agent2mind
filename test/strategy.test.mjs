@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 // paths.mjs reads HOME/STATE at import time, so set them before importing the app.
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'agent2mind-test-'));
@@ -145,4 +146,19 @@ test('which refuses paths and accepts bare command names', () => {
   assert.equal(which('/bin/sh'), null);
   assert.equal(which(''), null);
   assert.equal(probeBin('../../../../bin/sh').found, false);
+});
+
+test('hyphenated agent ids become valid shell env names', () => {
+  const file = S.envFileContent({
+    agents: [{
+      id: 'minimax-code', enabled: true, model: 'minimax/MiniMax-M3.1-Flash',
+      modelFlag: '--model', baseFlags: '', extraFlags: ''
+    }],
+    policy: { maxConcurrent: 3 }
+  });
+  assert.match(file, /export MINIMAX_CODE_FLAGS="--model minimax\/MiniMax-M3\.1-Flash"/);
+  assert.doesNotMatch(file, /MINIMAX-CODE_FLAGS/);
+  const check = path.join(TMP, 'env-syntax-check.sh');
+  fs.writeFileSync(check, file);
+  execFileSync('bash', ['-n', check]);
 });

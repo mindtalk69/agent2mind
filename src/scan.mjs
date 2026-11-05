@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { AGENTS, byId, EXCLUDED } from './agents.mjs';
+import { AGENTS, byId, EXCLUDED, envVar } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { providerModels } from './providers.mjs';
@@ -166,7 +166,7 @@ export function scanAgents() {
   return AGENTS.map((def) => {
     const binPath = which(def.bin);
     const d = dispatch[def.id] || {};
-    const flagsVar = d.var || `${def.id.toUpperCase()}_FLAGS`;
+    const flagsVar = d.var || envVar(def.id);
     const observedFlags = env[flagsVar] ? env[flagsVar].value : (d.base || '');
     const baseFlags = stripModel(observedFlags || d.base || '');
     const modelFromFlags = pickModel(observedFlags);

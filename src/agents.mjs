@@ -39,6 +39,13 @@ export const EXCLUDED = new Set(['claude', 'hermes', 'jev']);
 export const byId = (id) => AGENTS.find((a) => a.id === id);
 export const modes = ['native', 'supported', 'proxy', 'vendor'];
 
+// Shell export names cannot contain '-' or start with a digit. The roster id can,
+// so MINIMAX-CODE_FLAGS is written as MINIMAX_CODE_FLAGS.
+export const envVar = (id) => String(id || '')
+  .toUpperCase()
+  .replace(/[^A-Z0-9_]/g, '_')
+  .replace(/^([0-9])/, '_$1') + '_FLAGS';
+
 export function addAgent(spec) {
   const id = String(spec.id || '').trim().toLowerCase();
   if (!/^[a-z][a-z0-9_-]{1,24}$/.test(id)) throw new Error('id must be 2-25 chars: a-z, 0-9, _ or -');
