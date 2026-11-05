@@ -82,6 +82,39 @@ SystemOne API with a routing decision + task + candidates and returns a probabil
 - The existing `/etc/jev/api-key` is not readable by the Hermes/dashboard accounts in this setup, so
   JEV remains an explicit opt-in until a readable key path is configured.
 
+### If Hermes/MCP will run as `orca`
+
+Yes — add the key for **that account**. `orca` is not in `nogroup`, and the existing key is
+`0640 nobody:nogroup`, so it currently cannot read it.
+
+```bash
+# Grant orca read access without copying the secret
+sudo setfacl -m u:orca:r /etc/jev/api-key
+
+# Or create an orca-owned copy
+sudo install -m 640 -o root -g orca /etc/jev/api-key /etc/jev/orca-api-key
+```
+
+Then point the MCP server at the readable file:
+
+```yaml
+mcp_servers:
+  agent2mind:
+    env:
+      JEV_KEY_FILE: "/etc/jev/orca-api-key"   # or leave default after the ACL
+```
+
+If you also use `gate-push` as orca, grant it log access:
+
+```bash
+sudo setfacl -R -m u:orca:rwx /var/log/jev
+```
+
+Restart Hermes after changing the key/ACL. Do **not** put the JEV key in the repo, `env.sh`, a shell
+history, or a log line. The MCP process is spawned by **Hermes**, so the key must be readable by the
+account Hermes runs as — not merely by the agent2mind service. If Hermes stays on `mlk`, configure the
+key for `mlk` instead; an orca-only key will not help that process.
+
 ## Why not store this in Hermes memory
 
 Hermes memory is curated and can go stale. Use it for durable preferences, not live availability.
