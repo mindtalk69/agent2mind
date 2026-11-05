@@ -345,8 +345,11 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
 - respect `onlyCoordinatorDispatches` and `maxConcurrent`;
 - report the required handoff fields or stop rather than guessing.
 
-The contract recognizes both naming schemes: Hermes uses `mcp_agent2mind_*`, while Claude Code/Orca
-uses `mcp__agent2mind__*`. Claude Code MCP registration is **per account**: mlk and orca each need
+The matrix marks a model available only when the agent is ready, dispatchable, **and** the agent
+actually advertises that model. A model typed into strategy but not advertised by the CLI stays
+`verified:false` and is excluded from recommendations. The contract recognizes both naming schemes:
+Hermes uses `mcp_agent2mind_*`, while Claude Code/Orca uses `mcp__agent2mind__*`. Claude Code MCP
+registration is **per account**: mlk and orca each need
 `claude mcp add-json -s user agent2mind ...`; this repo also carries `.mcp.json` for sessions started
 inside it. If neither is present, mark JEV unavailable, use `gate-push` only as the diff gate, and
 fall back to `fleet.json` / `LADDER.md` / `ROUTING-LOG.md` for capability/context.

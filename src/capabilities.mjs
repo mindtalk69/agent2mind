@@ -71,11 +71,13 @@ export function buildCapabilities({ scan, strategy, health, openrouter, policy =
     const ids = [...new Set([...(a.models || []), current].filter(Boolean))];
     const models = ids.map((id) => {
       const meta = modelMeta(index, id);
+      const verified = (a.models || []).includes(id);
       return {
         id,
         current: id === current,
-        available: !!a.ready && a.dispatchable !== false,
-        verified: (a.models || []).includes(id),
+        available: !!a.ready && a.dispatchable !== false && verified,
+        verified,
+        reason: verified ? 'advertised by the agent' : 'not advertised by this agent',
         context: meta.context,
         promptPerM: meta.promptPerM,
         completionPerM: meta.completionPerM,

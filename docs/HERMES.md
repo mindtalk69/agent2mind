@@ -23,7 +23,9 @@ agent2mind, not Context7.
 
 The snapshot contains `generatedAt`, policy rules, each agent's readiness/dispatchability/flag state,
 health, allowed task types, and every known model with availability, verification, context, price and
-free-tier state. `recommendations` is precomputed per policy task type.
+free-tier state. A model is `available` only when the agent is ready, dispatchable and the CLI
+advertises it; a current-but-unadvertised model stays `verified:false` and is not recommended.
+`recommendations` is precomputed per policy task type.
 
 ## MCP tools
 

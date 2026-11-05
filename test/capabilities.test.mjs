@@ -54,3 +54,19 @@ test('snapshot writer produces readable JSON', () => {
   assert.equal(parsed.agents.length, 3);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a current model the agent does not advertise is not recommended', () => {
+  const custom = buildCapabilities({
+    scan: { agents: [{ id: 'rogue', lane: 'core', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['good'], model: { value: 'custom' } }] },
+    strategy: { agents: [{ id: 'rogue', enabled: true, model: 'custom' }] },
+    health: { agents: {} },
+    openrouter: { models: { models: [] } },
+    policy: { rules: { core: ['rogue'] } }
+  });
+  const rogue = custom.agents[0];
+  const customModel = rogue.models.find((m) => m.id === 'custom');
+  assert.equal(customModel.verified, false);
+  assert.equal(customModel.available, false);
+  const rec = recommendFromCapabilities(custom, { taskType: 'core' });
+  assert.equal(rec.some((r) => r.model === 'custom'), false);
+});
