@@ -70,6 +70,21 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .card select:focus,.card input:focus{outline:none;border-color:var(--accent)}
 .card .lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--faint);margin-bottom:4px;display:flex;justify-content:space-between}
 .card .src{color:var(--faint);font-size:10.5px;text-transform:none;letter-spacing:0}
+.card .src.dispatch{padding-right:32px}
+.card-provider{position:absolute;right:12px;bottom:12px;width:24px;height:24px;color:#9fb2cc;fill:currentColor;opacity:.95;pointer-events:none;z-index:1}
+.card-provider text{fill:currentColor;font:700 16px ui-monospace,Menlo,monospace;text-anchor:middle}
+.card-provider.t-openai{color:#ffffff}
+.card-provider.t-gemini{color:#8ab4f8}
+.card-provider.t-deepseek{color:#4d6bfe}
+.card-provider.t-openrouter{color:#e8eef7}
+.card-provider.t-x{color:#ffffff}
+.card-provider.t-meta{color:#0866ff}
+.card-provider.t-anthropic{color:#d4a27f}
+.card-provider.t-qwen{color:#a78bfa}
+.card-provider.t-minimax{color:#ff6b6b}
+.card-provider.t-kimi{color:#67e8f9}
+.card-provider.t-codebuddy{color:#4cc2ff}
+.card-provider.t-goose{color:#f5c542}
 .badge{font-size:10px;padding:2px 7px;border-radius:999px;border:1px solid #3a2a55;background:#1a1330;color:#cbb4ff}
 .card .ft{display:flex;align-items:center;gap:10px;margin-top:2px}
 .ring{width:44px;height:44px;flex:0 0 auto}

@@ -121,7 +121,8 @@ function renderFleet() {
           ${h.lastDate ? `<span class="tag">${esc(h.lastDate)}</span>` : '<span class="tag">no history</span>'}
         </div>
       </div>
-      <div class="src">${h.dispatches || 0} dispatches${h.trend != null ? ` · trend ${h.trend > 0 ? '+' : ''}${h.trend}` : ''}</div>
+      <div class="src dispatch">${h.dispatches || 0} dispatches${h.trend != null ? ` · trend ${h.trend > 0 ? '+' : ''}${h.trend}` : ''}</div>
+      ${providerMark(a, s.model || a.model.value)}
     </div>`;
   }).join('');
   renderFleetModels();
@@ -368,6 +369,39 @@ const AGENT_LOGO = {
 // installed under .agents/bin but agent-dispatch has no kimi branch yet.
 const INACTIVE_AGENTS = [{ id: 'codebuddy' }, { id: 'kimi' }];
 const agentLogo = (id) => AGENT_LOGO[id] || id;
+const PROVIDER_LABEL = {
+  openai: 'OpenAI', gemini: 'Google Gemini', deepseek: 'DeepSeek', openrouter: 'OpenRouter',
+  x: 'xAI', meta: 'Meta', anthropic: 'Anthropic', qwen: 'Qwen', minimax: 'MiniMax',
+  kimi: 'Kimi', codebuddy: 'CodeBuddy', goose: 'Goose'
+};
+function providerOf(a, model) {
+  const raw = String(ORID(model) || '').toLowerCase();
+  const prefix = raw.split('/')[0];
+  if (prefix === 'qwen' || raw.includes('qwen')) return 'qwen';
+  if (prefix === 'minimax' || raw.includes('minimax')) return 'minimax';
+  if (prefix === 'moonshotai' || raw.includes('kimi')) return 'kimi';
+  if (prefix === 'anthropic' || raw.includes('claude')) return 'anthropic';
+  if (prefix === 'openai' || raw.startsWith('gpt')) return 'openai';
+  if (prefix === 'google' || raw.includes('gemini')) return 'gemini';
+  if (prefix === 'deepseek' || raw.includes('deepseek')) return 'deepseek';
+  if (prefix === 'x-ai' || raw.includes('grok')) return 'x';
+  if (prefix === 'meta-llama' || raw.includes('muse')) return 'meta';
+  if (raw.startsWith('opencode') || a.id === 'opencode' || a.id === 'pi') return 'openrouter';
+  if (a.id === 'codex') return 'openai';
+  if (a.id === 'agy') return 'gemini';
+  if (a.id === 'dsh') return 'deepseek';
+  if (a.id === 'grok') return 'x';
+  if (a.id === 'muse') return 'meta';
+  if (a.id === 'kimi') return 'kimi';
+  if (a.id === 'minimax-code') return 'minimax';
+  return a.id || 'agent';
+}
+function providerMark(a, model) {
+  const provider = providerOf(a, model);
+  const label = PROVIDER_LABEL[provider] || provider;
+  const glyph = LOGOS[provider] || `<text x="12" y="18" font-size="16" text-anchor="middle">${esc(String(label).slice(0, 1).toUpperCase())}</text>`;
+  return `<svg class="card-provider t-${esc(provider)}" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="${esc(label)} provider"><title>${esc(label)}</title>${glyph}</svg>`;
+}
 function archMarkers(prefix) {
   return Object.entries(TONE).map(([k, c]) => `<marker id="${prefix}-${k}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="${c}"/></marker>`).join('');
 }
