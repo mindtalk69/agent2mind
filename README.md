@@ -212,6 +212,8 @@ roster defaults plus Kimi, Goose and MiniMax Code; those three stay **dispatch u
 `agent-dispatch` has branches for them. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
 verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
+A vendor-managed CLI with no model flag/catalog — CodeBuddy, and Goose until its flag is verified —
+shows **vendor-managed** instead of a model picker; configure its model in the vendor CLI itself.
 The scanner also searches `.agents/bin`, `~/.local/bin`, installer-local
 `~/.minimax-code/bin` / `~/.minimax/bin` / `~/.mcode/bin`, npm/bun/cargo bins and nvm
 directories, so a shared CLI install can live there — the

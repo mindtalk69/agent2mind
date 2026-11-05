@@ -160,6 +160,8 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .pickerbtn:hover{border-color:#3a4c74}
 .pickerbtn .pv{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pickerbtn .caret{color:var(--faint)}
+.vendor-model{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px dashed #2a3650;border-radius:8px;padding:7px 9px;background:#0a0f16;color:#9fb2cc;font:12px ui-monospace,Menlo,monospace}
+.vendor-model .src{color:var(--faint);font-size:10.5px}
 
 /* ---------- project tooling ---------- */
 .tooling{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:10px}

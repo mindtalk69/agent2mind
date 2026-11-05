@@ -74,7 +74,8 @@ function renderFleet() {
     const s = strat[a.id] || { model: '', extraFlags: '' };
     const h = S.health.agents[a.id] || {};
     const drift = s.model && a.model.value && s.model !== a.model.value;
-    const needsSetup = !a.ready || !a.flagVerified || !a.model.value || a.dispatchable === false;
+    const vendorManaged = a.openrouter === 'vendor' && !(a.models || []).length && !a.flagVerified;
+    const needsSetup = !a.ready || !a.flagVerified || (!vendorManaged && !a.model.value) || a.dispatchable === false;
     const isNew = a.source === 'scan';
     const cls = ['card', !a.ready ? 'off' : '', needsSetup ? 'attention' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
     const dotCls = !a.ready ? 'off' : needsSetup ? 'attention' : drift ? 'drift' : 'ok';
@@ -96,9 +97,11 @@ function renderFleet() {
         <button class="x" data-remove="${esc(a.id)}" title="remove from roster">×</button></div>
       <div>
         <div class="lbl"><span>model</span><span class="src">${esc(a.model.source || '')}</span></div>
-        <button type="button" class="pickerbtn" data-pick="${esc(a.id)}">
+        ${vendorManaged
+          ? `<div class="vendor-model" title="${esc(a.orNote || 'configured by the vendor CLI')}"><span>vendor-managed</span><span class="src">own auth</span></div>`
+          : `<button type="button" class="pickerbtn" data-pick="${esc(a.id)}">
           <span class="pv">${esc(s.model || a.model.value || 'choose a model')}</span><span class="caret">▾</span>
-        </button>
+        </button>`}
         <div class="src" style="margin-top:4px">${a.openrouter === 'vendor' ? '⛔ ' + esc(a.orNote) : a.openrouter === 'proxy' ? '⚠ ' + esc(a.orNote) + ' — not offered' : priceLine || (canOR ? 'openrouter models available' : esc(a.orNote || ''))}</div>
       </div>
       <div>
