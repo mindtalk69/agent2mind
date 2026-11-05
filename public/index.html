@@ -46,16 +46,47 @@
     </div>
   </div>
   <form class="addform" id="addform">
-    <input id="f-id" placeholder="id (e.g. kimi)" />
-    <input id="f-bin" placeholder="bin (e.g. kimi-cli)" />
-    <input id="f-lane" placeholder="lane" />
-    <input id="f-flag" placeholder="model flag" value="--model" />
-    <select id="f-or"><option value="vendor">no openrouter</option><option value="supported">openrouter</option><option value="native">openrouter native</option><option value="proxy">needs proxy</option></select>
-    <button type="button" class="btn ghost" id="probe">Probe bin</button>
-    <button type="submit" class="btn">Add agent</button>
-    <button type="button" class="btn ghost" id="scan-agents">Scan &amp; register</button>
+    <input id="f-id" placeholder="id (e.g. kimi)" title="Short unique key: lowercase, 2-25 chars. Used in cards, strategy and <ID>_FLAGS." />
+    <input id="f-bin" placeholder="bin (e.g. kimi-cli)" title="Executable name on the service PATH. Bare command only; no slashes or paths." />
+    <input id="f-lane" placeholder="lane" title="Routing lane label: what kind of work this agent is best at." />
+    <input id="f-flag" placeholder="model flag" value="--model" title="The CLI flag that selects a model, e.g. --model or -m. Probe bin fills this when advertised." />
+    <select id="f-or" title="How this agent reaches OpenRouter: vendor-locked, supported, native, or needs a proxy."><option value="vendor">no openrouter</option><option value="supported">openrouter</option><option value="native">openrouter native</option><option value="proxy">needs proxy</option></select>
+    <button type="button" class="btn ghost" id="probe" title="Runs <bin> --help and --version; previews the model flag. Writes nothing.">Probe bin</button>
+    <button type="submit" class="btn" title="Adds the agent to data/agents.json; creates a card. It does not apply flags until Save/Apply.">Add agent</button>
+    <button type="button" class="btn ghost" id="scan-agents" title="Finds curated installed CLIs missing from the roster, previews them, then registers only what you confirm.">Scan &amp; register</button>
     <span class="hint" id="probe-out"></span>
   </form>
+  <details class="fleet-help" open>
+    <summary>Fleet field guide — every field, card control and button</summary>
+    <div class="fh-scroll"><table>
+      <thead><tr><th>Control</th><th>Meaning</th><th>How to use / apply</th></tr></thead>
+      <tbody>
+        <tr class="fh-group"><td colspan="3">Add-agent form</td></tr>
+        <tr><td><code>id</code></td><td>Short unique agent key used everywhere (card, strategy, <code>ID_FLAGS</code>).</td><td>Lowercase letters, digits, <code>_</code> or <code>-</code>; cannot duplicate an existing id.</td></tr>
+        <tr><td><code>bin</code></td><td>The executable command name the service must find.</td><td>Bare name only (<code>kimi</code>, not <code>/home/me/bin/kimi</code>). Press <b>Probe bin</b> to check it.</td></tr>
+        <tr><td><code>lane</code></td><td>Routing label: the kind of work this agent should receive.</td><td>Use an existing lane or a clear new one; the ladder groups dispatch evidence by lane.</td></tr>
+        <tr><td><code>model flag</code></td><td>CLI flag that switches the model (<code>--model</code>, <code>-m</code>, …).</td><td>Leave the probed value; if unverified, set it from the vendor docs or keep the card amber.</td></tr>
+        <tr><td><code>no openrouter / openrouter…</code></td><td>Whether the agent uses its vendor auth, OpenRouter, or a proxy.</td><td>Controls which models the card picker offers. Choose <b>vendor</b> when the vendor manages the model.</td></tr>
+        <tr><td><b>Probe bin</b></td><td>Read-only check of <code>--help</code> / <code>--version</code>.</td><td>Run it before <b>Add agent</b>; it accepts no slashes and writes nothing.</td></tr>
+        <tr><td><b>Add agent</b></td><td>Writes the roster entry to <code>data/agents.json</code>.</td><td>Creates the card. It does <b>not</b> write <code>env.sh</code>; use <b>Save</b> then <b>Apply</b>.</td></tr>
+        <tr><td><b>Scan &amp; register</b></td><td>Finds curated installed CLIs that are not in the roster.</td><td>Preview the list, then press <b>Register N agent(s)</b>; new cards land as <b>scanned · new</b> and may be red.</td></tr>
+        <tr class="fh-group"><td colspan="3">Agent card</td></tr>
+        <tr><td><b>model</b> picker</td><td>The model written into <code>&lt;ID&gt;_FLAGS</code>.</td><td>Pick a model; auto-save runs in 400ms, or press <b>Save</b>. Preview/Apply writes it to files.</td></tr>
+        <tr><td><b>extra flags</b></td><td>Raw CLI flags appended after the model flag.</td><td>Type e.g. <code>--effort high</code>; auto-save, then <b>Apply</b>. Preview shows the composed command.</td></tr>
+        <tr><td><b>×
+
+</b></td><td>Removes only the roster entry.</td><td>History stays in routing logs; an installed binary can be offered again by a later scan.</td></tr>
+        <tr><td><b>provider mark</b></td><td>24×24 provider/brand mark at bottom-right.</td><td>Read-only; changes when the selected model changes.</td></tr>
+        <tr class="fh-group"><td colspan="3">Apply panel</td></tr>
+        <tr><td><b>Save</b></td><td>Writes <code>data/strategy.json</code> immediately.</td><td>Use after editing; wait for <b>strategy saved</b>. Failures now show an error.</td></tr>
+        <tr><td><b>Preview plan</b></td><td>Read-only diff of every file Apply would write.</td><td>Shows <code>env.sh</code>, project <code>fleet.json</code>, lane tables and symlink actions.</td></tr>
+        <tr><td><b>Apply</b></td><td>Writes the plan with 600-mode backups.</td><td>Writes global <code>env.sh</code> and every <b>ticked</b> project; then shows the <code>source</code> pop-up.</td></tr>
+        <tr><td><b>Sync With Orca</b></td><td>Links missing agent binaries into the service PATH.</td><td>Tick before Preview; Apply creates only safe symlinks, never overwrites conflicts.</td></tr>
+        <tr><td><b>also update <code>~/.claude/CLAUDE.md</code></b></td><td>Extra global lane-table target.</td><td>Optional; only its marker block is rewritten.</td></tr>
+        <tr><td><b>models row / MODELS bank</b></td><td>Qwen / MiniMax / Kimi <i>models</i>, not agent cards.</td><td>Always visible; reached through <code>pi</code> / <code>opencode</code>. No registration needed.</td></tr>
+      </tbody>
+    </table></div>
+  </details>
   <div class="fleet" id="fleet"></div>
   <div class="fleet-models" id="fleet-models"></div>
 </section>
@@ -95,13 +126,14 @@
   <div class="panel-head">
     <h2>Apply</h2>
     <div class="row">
-      <label class="chk"><input type="checkbox" id="opt-claude" /> also update <code>~/.claude/CLAUDE.md</code> lane table</label>
+      <label class="chk" title="Optionally write the generated lane table into the global Claude instructions file"><input type="checkbox" id="opt-claude" /> also update <code>~/.claude/CLAUDE.md</code> lane table</label>
       <label class="chk" title="symlink agent binaries found in known paths into the service user's PATH"><input type="checkbox" id="opt-sync-orca" /> Sync With Orca</label>
       <button id="save-strategy" class="btn ghost" title="write data/strategy.json now">Save</button>
-      <button id="preview" class="btn ghost">Preview plan</button>
-      <button id="apply" class="btn danger" disabled>Apply</button>
+      <button id="preview" class="btn ghost" title="Read-only diff: shows every env.sh, project fleet.json and lane-table change before writing">Preview plan</button>
+      <button id="apply" class="btn danger" disabled title="Writes the previewed changes with backups; then shows the required source command">Apply</button>
     </div>
   </div>
+  <div class="hint" style="margin:8px 0 0">Save writes <code>data/strategy.json</code>. Preview is read-only. Apply writes <code>env.sh</code> plus every ticked project, then shows the required <code>source</code> command.</div>
   <div id="plan" class="plan empty">Change a model above, then preview the plan.</div>
   <div id="privileged"></div>
 </section>

@@ -100,14 +100,14 @@ function renderFleet() {
         <div class="lbl"><span>model</span><span class="src">${esc(a.model.source || '')}</span></div>
         ${vendorManaged
           ? `<div class="vendor-model" title="${esc(a.orNote || 'configured by the vendor CLI')}"><span>vendor-managed</span><span class="src">own auth</span></div>`
-          : `<button type="button" class="pickerbtn" data-pick="${esc(a.id)}">
+          : `<button type="button" class="pickerbtn" data-pick="${esc(a.id)}" title="Choose the model written to ${esc(a.flagsVar)}; auto-save keeps it in strategy, Apply writes the files">
           <span class="pv">${esc(s.model || a.model.value || 'choose a model')}</span><span class="caret">▾</span>
         </button>`}
         <div class="src" style="margin-top:4px">${a.openrouter === 'vendor' ? '⛔ ' + esc(a.orNote) : a.openrouter === 'proxy' ? '⚠ ' + esc(a.orNote) + ' — not offered' : priceLine || (canOR ? 'openrouter models available' : esc(a.orNote || ''))}</div>
       </div>
       <div>
         <div class="lbl"><span>extra flags</span><span class="src">${esc(a.flagsVar)}</span></div>
-        <input data-field="extraFlags" value="${esc(s.extraFlags || '')}" placeholder="e.g. --effort high" />
+        <input data-field="extraFlags" value="${esc(s.extraFlags || '')}" placeholder="e.g. --effort high" title="Raw CLI flags appended after the model flag; auto-save, then Apply writes them to env.sh and project files" />
         <div class="src" style="margin-top:5px">→ ${esc(preview(s, a))}</div>
       </div>
       <div class="ft">
