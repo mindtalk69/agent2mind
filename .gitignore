@@ -5,4 +5,5 @@
 node_modules/
 data/openrouter-models.json
 data/openrouter-credits.json
+data/capabilities.json
 openrouter.key

@@ -1,0 +1,89 @@
+# Hermes capability routing and MCP
+
+Hermes should decide **which agent + model** takes a task from the current capability matrix, not from a
+remembered model list. The matrix is rebuilt from live scan/strategy/health/catalog state whenever the
+dashboard state refreshes and by the server's 60-second capability timer.
+
+## What Context7 does — and does not do
+
+Context7 is a documentation MCP server (`resolve-library-id` + `query-docs`). It supplies current
+library/API documentation. It does **not** know which models a CLI can switch to, which agents are on
+PATH, which dispatcher branches exist, or which provider is currently enabled. Those facts come from
+agent2mind, not Context7.
+
+## Files and endpoints
+
+| path | purpose |
+|---|---|
+| `src/capabilities.mjs` | builds the agent×model matrix and recommendations from live state |
+| `data/capabilities.json` | generated snapshot read by the MCP server (gitignored) |
+| `mcp/capabilities.mjs` | stdio MCP server exposing the snapshot |
+| `/api/capabilities?taskType=core` | authenticated HTTP view of the same snapshot |
+| `src/jev.mjs` | optional JEV/TypeSafe decision-probability check |
+
+The snapshot contains `generatedAt`, policy rules, each agent's readiness/dispatchability/flag state,
+health, allowed task types, and every known model with availability, verification, context, price and
+free-tier state. `recommendations` is precomputed per policy task type.
+
+## MCP tools
+
+Hermes exposes these as `mcp_agent2mind_*`:
+
+| tool | use |
+|---|---|
+| `fleet_capabilities` | full matrix, optionally filtered by `taskType`, `agent`, or `includeUnavailable` |
+| `recommend_model` | ranked agent/model choices for a task type, with reasons |
+| `jev_check_decision` | independent probability/verdict for a proposed routing decision |
+
+The server also connects `context7`, so documentation tools appear as `mcp_context7_*`.
+
+## Hermes configuration
+
+The active config already carries:
+
+```yaml
+mcp_servers:
+  context7:
+    url: "https://mcp.context7.com/mcp"
+    timeout: 180
+  agent2mind:
+    command: "/usr/bin/node"
+    args: ["/home/mlk/projects/agent2mind/mcp/capabilities.mjs"]
+    env:
+      AGENT2MIND_CAPABILITIES: "/home/mlk/projects/agent2mind/data/capabilities.json"
+    timeout: 30
+```
+
+It also has `agent.coding_instructions` requiring Hermes to call `recommend_model` before assignment,
+re-check after model switches, use `fleet_capabilities` for the full matrix, and treat Context7 as docs
+only. The config is backed up as `config.yaml.agent2mind.bak.<timestamp>`.
+
+Restart Hermes to load MCP servers. Verify from the Hermes side with its MCP tooling (for example
+`hermes mcp list` / `hermes mcp test`, when the CLI can write its runtime lock).
+
+## Dynamic behavior
+
+- Model availability, readiness, dispatcher support, prices and health come from the snapshot.
+- The server rewrites the snapshot on state refresh and every 60 seconds.
+- The MCP result includes `generatedAt` and `staleSeconds`. If it is missing or stale, refresh
+  agent2mind and re-query before dispatch.
+- Never persist a model choice as permanent truth: models are switched off/on and catalogs change.
+
+## JEV decision probability
+
+`/usr/local/bin/gate-push` is a **pre-push diff gate**: it checks a diff against a brief. It is not a
+general "which model should take this task" scorer. `src/jev.mjs` therefore calls the TypeSafe
+SystemOne API with a routing decision + task + candidates and returns a probability/verdict.
+
+- Set `TYPESAFE_API_KEY` (or make `JEV_KEY_FILE` readable) for the process running Hermes.
+- If the key is unavailable, the tool returns `no_api_key`.
+- If the API returns an error, or JEV says `escalate`, **do not dispatch**; re-check capability or
+  escalate to Claude/human.
+- The existing `/etc/jev/api-key` is not readable by the Hermes/dashboard accounts in this setup, so
+  JEV remains an explicit opt-in until a readable key path is configured.
+
+## Why not store this in Hermes memory
+
+Hermes memory is curated and can go stale. Use it for durable preferences, not live availability.
+Capability answers must come from the tool/snapshot at decision time; the snapshot itself is the
+dynamic record.

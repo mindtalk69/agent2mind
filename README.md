@@ -296,6 +296,28 @@ source ~/.config/agent2mind/env.sh
 `agent-dispatch` reads the environment, not the file. Project `docs/agents/fleet.json` is the lane
 map/handoff evidence, not dispatcher runtime config; per-project runtime flags need a project wrapper.
 
+## Hermes capability routing
+
+Hermes should choose a worker from a **live agent×model matrix**, not from a remembered model list.
+`src/capabilities.mjs` builds that matrix from the current scan, strategy, health and OpenRouter
+catalog; the dashboard refreshes it and the server also refreshes it every 60 seconds. The snapshot is
+`data/capabilities.json` (gitignored), exposed at `GET /api/capabilities?taskType=core`.
+
+The MCP server in `mcp/capabilities.mjs` gives Hermes:
+
+- `mcp_agent2mind_fleet_capabilities`
+- `mcp_agent2mind_recommend_model`
+- `mcp_agent2mind_jev_check_decision`
+
+Context7 is configured separately as `mcp_context7_*` for current library documentation. **Context7
+does not establish model capability or availability.**
+
+JEV's existing `/usr/local/bin/gate-push` is a diff gate, not a routing scorer. The decision tool calls
+the TypeSafe API and needs `TYPESAFE_API_KEY` (or a readable `JEV_KEY_FILE`); without it the tool says
+`no_api_key`, which Hermes must treat as not approved.
+
+See [`docs/HERMES.md`](docs/HERMES.md) for the MCP config, dynamic-refresh rules and JEV caveats.
+
 ## Design rules
 
 - **Observed vs desired is always shown.** The strategy never silently claims a model is set.

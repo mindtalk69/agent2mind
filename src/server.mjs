@@ -14,6 +14,7 @@ import { projectActivity } from './activity.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
+import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
 import { validatePlan } from './routing.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 
@@ -87,8 +88,27 @@ function state({ refresh = false, updateClaudeMd = false } = {}) {
       }).map((a) => a.id)
     }
   };
+  try {
+    value.capabilities = buildCapabilities({ scan, strategy, health, openrouter: value.openrouter });
+    writeCapabilitiesSnapshot(value.capabilities);
+  } catch (e) {
+    console.error('capabilities snapshot failed:', String((e && e.message) || e));
+  }
   cache = { at: Date.now(), value };
   return value;
+}
+
+function refreshCapabilitiesSnapshot() {
+  const scan = scanAll();
+  const health = fleetHealth(allRows(scan));
+  const strategy = S.loadStrategy(scan);
+  const caps = buildCapabilities({ scan, strategy, health, openrouter: { models: OR.modelsCache() } });
+  writeCapabilitiesSnapshot(caps);
+  return caps;
+}
+function safeRefreshCapabilities() {
+  try { return refreshCapabilitiesSnapshot(); }
+  catch (e) { console.error('capabilities refresh failed:', String((e && e.message) || e)); return null; }
 }
 
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
@@ -106,14 +126,27 @@ const server = http.createServer(async (req, res) => {
       return res.end(LOGIN('wrong or missing token'));
     }
     if (url.searchParams.get('token') === TOKEN && TOKEN) {
-      res.writeHead(302, { 'set-cookie': 'a2m=' + encodeURIComponent(TOKEN) + '; HttpOnly; SameSite=Strict; Path=/', location: url.pathname });
+      const next = new URL(url); next.searchParams.delete('token');
+      const location = next.pathname + (next.search || '');
+      res.writeHead(302, { 'set-cookie': 'a2m=' + encodeURIComponent(TOKEN) + '; HttpOnly; SameSite=Strict; Path=/', location });
       return res.end();
     }
     if (url.pathname === '/api/state') return json(res, 200, state({ refresh: url.searchParams.get('refresh') === '1' }));
+    if (url.pathname === '/api/capabilities' && req.method === 'GET') {
+      const st = state({ refresh: url.searchParams.get('refresh') === '1' });
+      const taskType = url.searchParams.get('taskType') || '';
+      const caps = st.capabilities || {};
+      return json(res, 200, {
+        ...caps,
+        taskType: taskType || null,
+        recommendation: taskType ? ((caps.recommendations || {})[taskType] || []) : []
+      });
+    }
     if (url.pathname === '/api/strategy' && req.method === 'POST') {
       const b = await body(req);
       const saved = S.saveStrategy(b.strategy);
       cache = { at: 0, value: null };
+      safeRefreshCapabilities();
       return json(res, 200, { ok: true, strategy: saved });
     }
     if (url.pathname === '/api/plan' && req.method === 'POST') {
@@ -141,6 +174,7 @@ const server = http.createServer(async (req, res) => {
       const plan = S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd });
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
+      safeRefreshCapabilities();
       return json(res, 200, {
         ...result,
         plan: S.redactPlan(plan),
@@ -413,6 +447,8 @@ const server = http.createServer(async (req, res) => {
 for (const [label, fn] of [['models', OR.refreshModels], ['credits', OR.refreshCredits]]) {
   try { await fn(); } catch (e) { console.log('  openrouter ' + label + ': ' + (e && e.message || e)); }
 }
+
+setInterval(safeRefreshCapabilities, 60000).unref();
 
 server.listen(PORT, HOST, () => {
   const st = state();

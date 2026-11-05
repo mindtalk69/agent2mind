@@ -1,0 +1,130 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as P from './paths.mjs';
+import { loadRoutingPolicy } from './routing.mjs';
+
+const ORID = (id) => String(id || '').replace(/^openrouter\//, '');
+
+function catalogIndex(openrouter) {
+  const rows = (openrouter && openrouter.models && openrouter.models.models) || [];
+  return new Map(rows.map((m) => [m.id, m]));
+}
+
+function modelMeta(index, id) {
+  const m = index.get(ORID(id)) || index.get(id);
+  return m ? {
+    context: m.context ?? null,
+    promptPerM: m.promptPerM ?? null,
+    completionPerM: m.completionPerM ?? null,
+    free: !!m.free
+  } : { context: null, promptPerM: null, completionPerM: null, free: false };
+}
+
+function taskList(rules, id) {
+  return Object.entries(rules || {})
+    .filter(([, ids]) => Array.isArray(ids) && ids.includes(id))
+    .map(([task]) => task);
+}
+
+function scoreRow(agent, row) {
+  const h = agent.health || {};
+  let score = Number.isFinite(h.score) ? h.score : 50;
+  const reasons = [];
+  if (Number.isFinite(h.score)) reasons.push(`health ${h.score}`);
+  if (row.free) { score += 5; reasons.push('free tier'); }
+  if (row.context) { score += Math.min(15, row.context / 100000); reasons.push(`${Math.round(row.context / 1000)}k context`); }
+  if (agent.flagVerified) score += 5; else { score -= 10; reasons.push('flag unverified'); }
+  if (!agent.dispatchable) { score -= 100; reasons.push('no dispatcher'); }
+  if (Number.isFinite(row.promptPerM)) { score -= Math.min(10, row.promptPerM * 2); reasons.push(`$${row.promptPerM}/1M in`); }
+  return { score: Math.round(score * 10) / 10, reasons };
+}
+
+export function recommendFromCapabilities(caps, { taskType = '', limit = 5 } = {}) {
+  const rules = caps.policy?.rules || {};
+  const allowed = taskType && rules[taskType] ? new Set(rules[taskType]) : null;
+  const rows = [];
+  for (const a of caps.agents || []) {
+    if (!a.enabled || !a.ready || !a.dispatchable) continue;
+    if (allowed && !allowed.has(a.id)) continue;
+    for (const m of a.models || []) {
+      if (!m.id || !m.available) continue;
+      const ranked = scoreRow(a, m);
+      rows.push({
+        agent: a.id, model: m.id, lane: a.lane, taskType: taskType || null,
+        score: ranked.score, reasons: ranked.reasons,
+        context: m.context, free: m.free,
+        promptPerM: m.promptPerM, completionPerM: m.completionPerM,
+        flagVerified: a.flagVerified, dispatchable: a.dispatchable
+      });
+    }
+  }
+  return rows.sort((x, y) => y.score - x.score).slice(0, Math.max(1, Math.min(20, Number(limit) || 5)));
+}
+
+export function buildCapabilities({ scan, strategy, health, openrouter, policy = loadRoutingPolicy(), generatedAt = new Date().toISOString() }) {
+  const index = catalogIndex(openrouter);
+  const strat = new Map((strategy?.agents || []).map((a) => [a.id, a]));
+  const rules = policy?.rules || {};
+  const agents = (scan?.agents || []).map((a) => {
+    const s = strat.get(a.id) || {};
+    const current = s.model || a.model?.value || null;
+    const ids = [...new Set([...(a.models || []), current].filter(Boolean))];
+    const models = ids.map((id) => {
+      const meta = modelMeta(index, id);
+      return {
+        id,
+        current: id === current,
+        available: !!a.ready && a.dispatchable !== false,
+        verified: (a.models || []).includes(id),
+        context: meta.context,
+        promptPerM: meta.promptPerM,
+        completionPerM: meta.completionPerM,
+        free: meta.free
+      };
+    });
+    const managed = !(a.models || []).length && !a.flagVerified;
+    if (!models.length) models.push({ id: null, current: true, available: false, verified: false, managed: true, context: null, promptPerM: null, completionPerM: null, free: false });
+    return {
+      id: a.id,
+      lane: a.lane || s.lane || '',
+      enabled: s.enabled !== false,
+      ready: !!a.ready,
+      dispatchable: a.dispatchable !== false,
+      flag: a.flag,
+      flagVerified: !!a.flagVerified,
+      currentModel: current,
+      managed,
+      health: {
+        score: health?.agents?.[a.id]?.score ?? null,
+        dispatches: health?.agents?.[a.id]?.dispatches ?? 0,
+        reasons: health?.agents?.[a.id]?.reasons || {}
+      },
+      tasks: taskList(rules, a.id),
+      models
+    };
+  });
+  const base = {
+    schema: 1,
+    source: 'agent2mind',
+    generatedAt,
+    policy: {
+      maxAgents: policy?.maxAgents ?? null,
+      coordinators: policy?.coordinators || ['claude', 'hermes', 'jev'],
+      rules
+    },
+    agents
+  };
+  base.recommendations = Object.fromEntries(
+    Object.keys(rules).map((taskType) => [taskType, recommendFromCapabilities(base, { taskType })])
+  );
+  return base;
+}
+
+export function writeCapabilitiesSnapshot(caps, file = path.join(P.ROOT, 'data', 'capabilities.json')) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(caps, null, 2) + '\n');
+  fs.chmodSync(tmp, 0o644);
+  fs.renameSync(tmp, file);
+  return file;
+}

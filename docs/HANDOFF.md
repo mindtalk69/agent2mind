@@ -2,7 +2,7 @@
 
 _Last updated 2026-11-04 23:00. State: the `context`/`ladder` work is still uncommitted, together with
 the consistency remediation (shared stack/docs helpers, 600 backups, LLM-wiki keys). `npm test` passes
-71/71. The open items below are the remainder; read this first, then `GUIDE.md`._
+75/75. The open items below are the remainder; read this first, then `GUIDE.md`._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
@@ -79,7 +79,7 @@ _Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.cla
 `tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
 generated `agent2mind:lanes` block remains._
 
-`npm test` runs the 71-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+`npm test` runs the 75-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, strategy validation, ladder scoring/ordering, and the context scan/lint + doc
 generation paths. Zero dependencies, same as the app.
 
@@ -178,6 +178,9 @@ model and the OpenRouter key end to end.
 | `src/docs.mjs` | the one project-document presence map (`claude/agents/context/log/ladder/fleet/decisions`) |
 | `src/backup.mjs` | one 600-mode backup helper for scaffold and `ladder --write` |
 | `src/orca-sync.mjs` | “Sync With Orca”: preview/apply symlinks for missing agent binaries |
+| `src/capabilities.mjs` | live agent×model matrix, task recommendations for Hermes |
+| `src/jev.mjs` | TypeSafe/JEV probability check for a routing decision |
+| `mcp/capabilities.mjs` | stdio MCP tools: capabilities, recommend, JEV check |
 | `src/cli.mjs` | `scan · plan · apply · export · ladder · context · new · bootstrap · tooling · key · stacks` |
 | `tools/migrate-deepseek-key.sh` | one-shot key migration; run as orca |
 | `tools/prune-claude-lanes.sh` | replace the stale hand-written Lanes table with a pointer; run as orca |
@@ -190,6 +193,7 @@ model and the OpenRouter key end to end.
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
 `/api/openrouter/{refresh,key}`, `/api/agents`, `/api/agents/probe`, `/api/agents/discover`,
+`/api/capabilities`,
 `/api/scaffold`, `/api/bootstrap`,
 `/api/tooling`, `/api/projects/{name}/context`, `/api/projects/rescan`,
 `/api/projects/{name}/activity`, `/api/projects/{name}/architect`, `/api/projects/{name}/deploy`,
@@ -412,7 +416,7 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the 71-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the 75-test `node:test` suite.
 
 ### Adding an agent later
 
