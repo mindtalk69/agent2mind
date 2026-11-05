@@ -183,3 +183,18 @@ test('buildPlan inserts the orchestrator contract into project CLAUDE.md and AGE
   }
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('dsh never receives a --model flag', () => {
+  const file = S.envFileContent({
+    agents: [{
+      id: 'dsh', enabled: true, model: 'deepseek-flash', modelFlag: '',
+      baseFlags: '--profile headless', extraFlags: ''
+    }],
+    policy: { maxConcurrent: 3 }
+  });
+  assert.match(file, /export DSH_FLAGS="--profile headless"/);
+  assert.doesNotMatch(file, /--model/);
+  const check = path.join(TMP, 'dsh-env-syntax-check.sh');
+  fs.writeFileSync(check, file);
+  execFileSync('bash', ['-n', check]);
+});

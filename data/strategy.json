@@ -38,9 +38,9 @@
       "id": "dsh",
       "enabled": true,
       "lane": "long-tail fixes",
-      "model": "deepseek-flash",
+      "model": "",
       "effort": "",
-      "modelFlag": "--model",
+      "modelFlag": "",
       "baseFlags": "--profile headless",
       "extraFlags": "",
       "note": ""

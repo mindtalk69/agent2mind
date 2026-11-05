@@ -23,7 +23,7 @@
       "flagVerified": true,
       "flagNote": "agy --help: --model; agy models lists account models",
       "openrouter": "vendor",
-      "orNote": "antigravity — Google auth only",
+      "orNote": "antigravity \u2014 Google auth only",
       "effort": "--effort"
     },
     {
@@ -31,9 +31,9 @@
       "bin": "dsh",
       "lane": "long-tail fixes",
       "catalog": null,
-      "flag": "--model",
+      "flag": "",
       "flagVerified": false,
-      "flagNote": "dsh --help lists no model flag",
+      "flagNote": "dsh has no --model flag; model lives in its profile",
       "openrouter": "vendor",
       "orNote": "DeepSeek harness: own provider, unverified"
     },
@@ -95,7 +95,7 @@
       "flagVerified": false,
       "flagNote": "no verified model flag on this machine; Tencent auth only",
       "openrouter": "vendor",
-      "orNote": "Tencent CodeBuddy — own auth, no public model catalog"
+      "orNote": "Tencent CodeBuddy \u2014 own auth, no public model catalog"
     }
   ]
 }

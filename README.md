@@ -45,7 +45,7 @@ Verified against each CLI on this machine — not assumed:
 | `agy` | no | antigravity — Google auth only |
 | `grok` | no | xAI auth only |
 | `muse` | no | `muse --help`: provider is `meta`, `echo` or `local` |
-| `dsh` | no | DeepSeek harness, own provider |
+| `dsh` | no | DeepSeek harness, own provider; no `--model` flag, model lives in its profile |
 | `codebuddy` | no | Tencent CodeBuddy — own auth, no public model catalog |
 | `claude` | excluded | by policy |
 

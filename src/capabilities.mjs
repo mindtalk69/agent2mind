@@ -75,7 +75,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, policy =
       return {
         id,
         current: id === current,
-        available: !!a.ready && a.dispatchable !== false && verified,
+        available: !!a.ready && a.dispatchable !== false && !!a.flag && verified,
         verified,
         reason: verified ? 'advertised by the agent' : 'not advertised by this agent',
         context: meta.context,
