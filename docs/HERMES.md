@@ -37,10 +37,18 @@ Hermes exposes these as `mcp_agent2mind_*`:
 
 The server also connects `context7`, so documentation tools appear as `mcp_context7_*`.
 
-Claude Code/Orca does **not** inherit Hermes's MCP registry. The same `agent2mind` server is registered
-in the user Claude config (`~/.claude.json`); there the tools are named `mcp__agent2mind__*`. Start a
-new Claude/Orca session to load them. If neither client exposes the tools, use `gate-push` for the diff
-gate and `fleet.json` / `LADDER.md` / `ROUTING-LOG.md` for context; never invent JEV probability.
+Claude Code/Orca does **not** inherit Hermes's MCP registry. Claude Code MCP registration is
+**per Unix account**: registering it as `mlk` does not register it for `orca`. Each account must run:
+
+```bash
+claude mcp add-json -s user agent2mind \
+  '{"type":"stdio","command":"/usr/bin/node","args":["/home/mlk/projects/agent2mind/mcp/capabilities.mjs"],"env":{"AGENT2MIND_CAPABILITIES":"/home/mlk/projects/agent2mind/data/capabilities.json"}}'
+```
+
+The repository also carries `.mcp.json` for a Claude Code session started inside this repo. In Claude
+Code/Orca the tools are named `mcp__agent2mind__*`; start a new session after registering. If neither
+client exposes the tools, use `gate-push` for the diff gate and `fleet.json` / `LADDER.md` /
+`ROUTING-LOG.md` for context; never invent JEV probability.
 
 ## Hermes configuration
 
