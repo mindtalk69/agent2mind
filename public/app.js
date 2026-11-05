@@ -75,7 +75,9 @@ function renderFleet() {
     const h = S.health.agents[a.id] || {};
     const drift = s.model && a.model.value && s.model !== a.model.value;
     const vendorManaged = a.openrouter === 'vendor' && !(a.models || []).length && !a.flagVerified;
-    const needsSetup = !a.ready || !a.flagVerified || (!vendorManaged && !a.model.value) || a.dispatchable === false;
+    const needsSetup = !a.ready
+      || (vendorManaged ? false : (!a.flagVerified || !a.model.value))
+      || a.dispatchable === false;
     const isNew = a.source === 'scan';
     const cls = ['card', !a.ready ? 'off' : '', needsSetup ? 'attention' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
     const dotCls = !a.ready ? 'off' : needsSetup ? 'attention' : drift ? 'drift' : 'ok';
