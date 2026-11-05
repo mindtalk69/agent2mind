@@ -1183,16 +1183,24 @@ function animate() {
 }
 
 let saveTimer = null;
+async function persistStrategy() {
+  const r = await fetch('/api/strategy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy }) });
+  const raw = await r.text();
+  let d = {};
+  try { d = raw ? JSON.parse(raw) : {}; } catch {}
+  if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+  return d;
+}
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    await fetch('/api/strategy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy }) });
-    toast('strategy saved');
+    try { await persistStrategy(); toast('strategy saved'); }
+    catch (e) { toast('strategy save failed: ' + String(e.message || e)); }
   }, 400);
 }
 async function saveNow() {
   clearTimeout(saveTimer);
-  await fetch('/api/strategy', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy }) });
+  await persistStrategy();
 }
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('on');
@@ -1207,7 +1215,7 @@ document.addEventListener('change', (e) => {
       const cfg = S.strategy.projects[ARCH_PROJECT] || { apply: false, agents: [] };
       cfg.apply = true;
       S.strategy.projects[ARCH_PROJECT] = cfg;
-      saveNow().catch(() => {});
+      saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
     }
     renderArchitecture();
     return;
@@ -1242,7 +1250,7 @@ document.addEventListener('input', (e) => {
       ARCH_PROJECT = next ? next.name : '';
       ARCH_PLAN = null;
     }
-    saveNow().catch(() => {});
+    saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
   }
 });
 

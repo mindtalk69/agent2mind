@@ -59,6 +59,14 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 4. Restart nothing, but source `~/.config/agent2mind/env.sh` in the coordinator shell:
    `agent-dispatch` reads the environment and does **not** source the file itself.
 
+**Where it lands:** Fleet edits are written to `data/strategy.json` first (the save toast waits for
+the server confirmation). Apply then writes the global `~/.config/agent2mind/env.sh`; for every
+**ticked** project it also merges `docs/agents/fleet.json` and updates the marker-delimited lane table
+in `CLAUDE.md` / `AGENTS.md`. Runtime dispatch uses the environment, **not** `fleet.json`: `fleet.json`
+is the project lane map and handoff evidence. A project lane override appears in that file and in the
+lane table, but the current dispatcher has one global env; source a project-specific wrapper if you
+need different runtime flags per project.
+
 If an agent shows **not on PATH** but its binary exists in a known install directory, tick
 **Sync With Orca** before Preview. The plan lists the symlink it would create in `~/.local/bin` (or
 the repo's `.agents/bin` fallback); Apply creates it without overwriting anything. **missing** means
