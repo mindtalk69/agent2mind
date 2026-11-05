@@ -598,8 +598,9 @@ function renderArchitecture() {
   stopArchActivity();
   const n = S.summary;
   const g = S.gate || {};
-  const dispatchable = (id) => (S.scan.agents.find((a) => a.id === id) || {}).dispatchable !== false;
-  const enabled = S.strategy.agents.filter((a) => a.enabled);
+  const roster = new Map(S.scan.agents.map((a) => [a.id, a]));
+  const dispatchable = (id) => roster.has(id) && roster.get(id).dispatchable !== false;
+  const enabled = S.strategy.agents.filter((a) => a.enabled && roster.has(a.id));
   const agents = enabled.filter((a) => dispatchable(a.id));
   const activeIds = new Set(agents.map((a) => a.id));
   const inactive = [...new Set([
@@ -725,8 +726,9 @@ async function deployProjectPlan(name) {
 
 function projectLaneData(p) {
   const cfg = S.strategy.projects[p.name] || {};
-  const dispatchable = (id) => (S.scan.agents.find((a) => a.id === id) || {}).dispatchable !== false;
-  const enabled = S.strategy.agents.filter((a) => a.enabled && dispatchable(a.id));
+  const roster = new Map(S.scan.agents.map((a) => [a.id, a]));
+  const dispatchable = (id) => roster.has(id) && roster.get(id).dispatchable !== false;
+  const enabled = S.strategy.agents.filter((a) => a.enabled && roster.has(a.id) && dispatchable(a.id));
   const known = new Set(enabled.map((a) => a.id));
   const used = (p.agentsUsed || []).filter((id) => known.has(id));
   const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : used).filter((id) => known.has(id));

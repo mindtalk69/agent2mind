@@ -212,7 +212,9 @@ roster defaults plus Kimi, Goose and MiniMax Code; those three stay **dispatch u
 `agent-dispatch` has branches for them. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
 verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
-The scanner also searches `.agents/bin` in this repo, so a shared CLI install can live there — the
+The scanner also searches `.agents/bin`, `~/.local/bin`, installer-local
+`~/.minimax-code/bin` / `~/.minimax/bin` / `~/.mcode/bin`, npm/bun/cargo bins and nvm
+directories, so a shared CLI install can live there — the
 orca service executes it through the repo ACL — without a `/usr/local/bin` symlink.
 
 An agent with no binary on PATH is registered but shown as **not ready** — that is the honest state.

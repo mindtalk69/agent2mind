@@ -23,7 +23,15 @@ export function which(bin) {
     // Repo-local shared installs: the orca service can execute these through the
     // repo ACL even though /home/orca/.local is 700 for the agent shell.
     path.join(P.ROOT, '.agents', 'bin'),
-    '/usr/local/bin', '/usr/bin'
+    // Installer-local bins. These are on the interactive shell's PATH but the
+    // systemd service does not source .bashrc, so search them explicitly.
+    path.join(P.HOME, '.minimax-code', 'bin'),
+    path.join(P.HOME, '.minimax', 'bin'),
+    path.join(P.HOME, '.mcode', 'bin'),
+    path.join(P.HOME, '.npm-global', 'bin'),
+    path.join(P.HOME, '.bun', 'bin'),
+    path.join(P.HOME, '.cargo', 'bin'),
+    '/usr/local/bin', '/usr/bin', '/bin'
   ];
   const nvm = path.join(P.HOME, '.nvm', 'versions', 'node');
   try { for (const v of fs.readdirSync(nvm)) dirs.push(path.join(nvm, v, 'bin')); } catch {}

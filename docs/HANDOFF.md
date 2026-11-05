@@ -305,6 +305,9 @@ to load the route.
   (`.agents/kimi-code`, auth via `kimi login`) and `mmx` 1.0.28 (`.agents/npm`, auth via
   `mmx auth login`). Neither is in `agent-dispatch` yet; kimi is a dashed inactive node until it gets
   a branch.
+- MiniMax Code 0.7.2 is installed as **mlk** at `/home/mlk/.minimax-code/bin/mcode` (default model
+  `minimax/MiniMax-M3.1-Flash`). The orca service cannot use that copy: reinstall as orca, then
+  `scan.which()` picks up `~/.minimax-code/bin`. No `agent-dispatch` branch yet.
 - Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours; **8444** is Tailscale Serve.
 - Tailnet: `mlk-server` = `100.91.241.104` = `mlk-server.tailabef2d.ts.net`; LAN `192.168.18.88`.
   `mlk-ai-desktop` (Windows) is the active desktop; the iMac is usually offline.
