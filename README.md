@@ -240,6 +240,58 @@ Cheap options already in the catalog (prices are OpenRouter's, per 1M tokens):
 | `moonshotai/kimi-k2.7-code` | $0.671 / $3.35 | 262k | code review / hard diffs |
 | `moonshotai/kimi-k3.1-pro` | $2.00 / $10.00 | 1M | rare, highest-stakes review |
 
+## Fleet controls
+
+The Fleet tab includes the same reference in an expandable **field guide**. Every edit is stored in
+`data/strategy.json`; **Apply** is what writes it to `env.sh` and projects.
+
+> **Apply starts disabled.** It becomes clickable only after **Preview plan** finds writable changes
+> (or a `Sync With Orca` symlink). If you do not see the button after upgrading, restart the service
+> and hard-refresh the browser.
+
+### Add-agent form
+
+| Control | Meaning | How it is used |
+|---|---|---|
+| `id` | Short unique agent key used on the card, in strategy, and in `<ID>_FLAGS`. | Lowercase, 2–25 chars; no duplicate. |
+| `bin` | Executable command name the service must find. | Bare command only, no path; **Probe bin** checks it. |
+| `lane` | Routing label for the kind of work. | Used by the ladder and project lane maps. |
+| `model flag` | CLI flag that switches model (`--model`, `-m`, …). | Filled by Probe when advertised; stored in strategy. |
+| OpenRouter select | Vendor-locked / supported / native / proxy. | Decides which models the card picker offers. |
+| **Probe bin** | Runs `<bin> --help` and `--version`. | Read-only; writes nothing. |
+| **Add agent** | Adds the roster entry to `data/agents.json`. | Creates the card only; use **Save** then **Apply**. |
+| **Scan & register** | Finds known installed CLIs missing from the roster. | Preview → **Register N agent(s)**; new cards get `scanned · new`. |
+
+### Agent card
+
+| Control | Meaning | How it is used |
+|---|---|---|
+| **model** picker | Model written into `<ID>_FLAGS`. | Auto-saves after 400ms; **Apply** writes files. |
+| **extra flags** | Raw CLI flags appended after the model flag. | Auto-save, then Apply; Preview shows the composed command. |
+| **×** | Removes only the roster entry. | History remains; a later scan can offer the binary again. |
+| **provider mark** | 24×24 brand mark, bottom-right. | Read-only; follows the selected model. |
+| red **! / setup required** | Hard block: binary missing or no dispatcher branch. | Fix PATH/install or add the dispatcher branch. |
+| amber **needs setup** | Binary exists; model or flag needs attention. | Pick a model or verify the flag. |
+
+### Apply panel
+
+| Button | Meaning |
+|---|---|
+| **Save** | Writes `data/strategy.json` immediately; reports failures instead of a false success. |
+| **Preview plan** | Read-only diff of `env.sh`, project `fleet.json`, lane tables and symlinks. |
+| **Apply** | Writes the previewed plan with 600-mode backups, then shows the required `source` command. Disabled until Preview finds changes. |
+| **Sync With Orca** | Links missing agent binaries into the service PATH; never overwrites conflicts. |
+| **also update `~/.claude/CLAUDE.md`** | Optional global lane-table target. |
+
+**Apply does not run `source` for you.** After Apply, the pop-up shows:
+
+```bash
+source ~/.config/agent2mind/env.sh
+```
+
+`agent-dispatch` reads the environment, not the file. Project `docs/agents/fleet.json` is the lane
+map/handoff evidence, not dispatcher runtime config; per-project runtime flags need a project wrapper.
+
 ## Design rules
 
 - **Observed vs desired is always shown.** The strategy never silently claims a model is set.
