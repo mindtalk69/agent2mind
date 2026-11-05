@@ -1223,7 +1223,7 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePicker(); closeDiagram(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePicker(); closeDiagram(); closeEnvModal(); } });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'pk-search') { PK.search = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-free') { PK.freeOnly = e.target.checked; return renderPicker(); }
@@ -1330,6 +1330,31 @@ function closeAgentScan() {
   if (el) { el.hidden = true; el.innerHTML = ''; }
 }
 $('#scan-agents').onclick = openAgentScan;
+
+const ENV_CMD = 'source ~/.config/agent2mind/env.sh';
+function openEnvModal() {
+  const el = $('#env-modal');
+  if (!el) return;
+  el.innerHTML = `<div class="modal-bg" data-close-env></div>
+    <div class="modal-panel">
+      <div class="modal-head"><b>One shell step remains</b><span class="src">after Apply</span><button class="x" data-close-env>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">agent2mind wrote the files. <code>agent-dispatch</code> reads the environment, not the file, so run this in the coordinator shell that launches dispatches:</div>
+        <div class="env-cmd"><code>${ENV_CMD}</code><button class="btn ghost" data-copy-env>Copy</button></div>
+        <div class="docs-sum">A browser cannot change another terminal's environment. Run it once in every new coordinator shell before dispatching.</div>
+      </div>
+      <div class="docs-foot"><span class="src">required once per shell</span><button class="btn" data-close-env>Done</button></div>
+    </div>`;
+  el.hidden = false;
+}
+function closeEnvModal() {
+  const el = $('#env-modal');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+}
+async function copyEnvCommand() {
+  try { await navigator.clipboard.writeText(ENV_CMD); toast('env command copied'); }
+  catch { toast('copy failed — select the command and copy it'); }
+}
 $('#rescan').onclick = () => load(true);
 $('#rescan-docs').onclick = openRescanDocs;
 document.addEventListener('click', async (e) => {
@@ -1344,6 +1369,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-close-diagram]')) return closeDiagram();
   const diag = e.target.closest('[data-diagram]');
   if (diag) return openDiagram(diag.dataset.diagram);
+  if (e.target.closest('[data-close-env]')) return closeEnvModal();
+  if (e.target.closest('[data-copy-env]')) return copyEnvCommand();
   if (e.target.closest('[data-close-agent-scan]')) return closeAgentScan();
   if (e.target.closest('[data-agent-scan-apply]')) return applyAgentScan();
   if (e.target.closest('[data-close-rescan]')) return closeRescan();
@@ -1428,7 +1455,11 @@ $('#apply').onclick = async () => {
   const r = await fetch('/api/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, confirm: true, updateClaudeMd: $('#opt-claude').checked, syncOrca: $('#opt-sync-orca').checked }) });
   const out = await r.json();
   const synced = (out.synced || []).filter((s) => s.applied).length;
-  if (out.applied) { toast(`applied ${out.written.length} file(s)${synced ? ` · synced ${synced} agent(s)` : ''}`); load(true); }
+  if (out.applied) {
+    toast(`applied ${out.written.length} file(s)${synced ? ` · synced ${synced} agent(s)` : ''}`);
+    await load(true);
+    openEnvModal();
+  }
   else toast(out.reason || 'not applied');
 };
 const TABS = ['fleet', 'projects', 'tooling', 'architecture'];
