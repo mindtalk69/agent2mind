@@ -54,10 +54,16 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 ### 4.1 Change a model for an agent
 
 1. **Fleet** → find the agent card → **model** dropdown (type to search; options show price and context).
-2. Press **Preview plan**. Every file change is listed with old → new line counts.
-3. Press **Apply**. Files are written with a backup next to each existing target.
-4. Restart nothing, but source `~/.config/agent2mind/env.sh` in the coordinator shell:
+2. Press **Save** (or let the 400ms auto-save finish) and wait for **strategy saved**. This is the
+   `data/strategy.json` write; a failed save now shows an error instead of a false success.
+3. Press **Preview plan**. Every file change is listed with old → new line counts.
+4. Press **Apply**. Files are written with a backup next to each existing target.
+5. Restart nothing, but source `~/.config/agent2mind/env.sh` in the coordinator shell:
    `agent-dispatch` reads the environment and does **not** source the file itself.
+
+A **red** card with a `!` and **setup required** means a hard setup block: binary not on PATH or no
+dispatcher branch. An **amber** card with **needs setup** means the binary is there but the model or
+flag still needs attention. A vendor-managed card (CodeBuddy) has no model picker by design.
 
 **Where it lands:** Fleet edits are written to `data/strategy.json` first (the save toast waits for
 the server confirmation). Apply then writes the global `~/.config/agent2mind/env.sh`; for every

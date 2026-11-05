@@ -75,12 +75,11 @@ function renderFleet() {
     const h = S.health.agents[a.id] || {};
     const drift = s.model && a.model.value && s.model !== a.model.value;
     const vendorManaged = a.openrouter === 'vendor' && !(a.models || []).length && !a.flagVerified;
-    const needsSetup = !a.ready
-      || (vendorManaged ? false : (!a.flagVerified || !a.model.value))
-      || a.dispatchable === false;
+    const setupError = !a.ready || a.dispatchable === false;
+    const softSetup = !setupError && !vendorManaged && (!a.flagVerified || !a.model.value);
     const isNew = a.source === 'scan';
-    const cls = ['card', !a.ready ? 'off' : '', needsSetup ? 'attention' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
-    const dotCls = !a.ready ? 'off' : needsSetup ? 'attention' : drift ? 'drift' : 'ok';
+    const cls = ['card', !a.ready ? 'off' : '', setupError ? 'error' : '', softSetup ? 'attention' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
+    const dotCls = setupError ? 'error' : softSetup ? 'attention' : drift ? 'drift' : 'ok';
     const reasons = Object.entries(h.reasons || {}).sort((x, y) => y[1] - x[1]).slice(0, 3);
     const score = h.score ?? 0;
     const C = 113;
@@ -117,7 +116,7 @@ function renderFleet() {
         <div class="chips">
           ${!a.ready ? '<span class="tag bad">not on PATH</span>' : ''}
           ${isNew ? '<span class="tag new">scanned · new</span>' : ''}
-          ${needsSetup ? '<span class="tag warn">needs setup</span>' : ''}
+          ${setupError ? '<span class="tag bad">setup required</span>' : softSetup ? '<span class="tag warn">needs setup</span>' : ''}
           ${a.dispatchable === false ? '<span class="tag bad">dispatch unsupported</span>' : ''}
           ${drift ? `<span class="tag">observed ${esc(a.model.value)}</span>` : ''}
           ${a.flagVerified ? '' : '<span class="tag warn">flag unverified</span>'}
@@ -1416,6 +1415,10 @@ document.addEventListener('click', async (e) => {
   await fetch('/api/openrouter/refresh', { method: 'POST' });
   await load(true);
 });
+$('#save-strategy').onclick = async () => {
+  try { await saveNow(); toast('strategy saved'); }
+  catch (e) { toast('strategy save failed: ' + String(e.message || e)); }
+};
 $('#preview').onclick = async () => {
   const r = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, updateClaudeMd: $('#opt-claude').checked, syncOrca: $('#opt-sync-orca').checked }) });
   renderPlan(await r.json());

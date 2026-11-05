@@ -58,6 +58,9 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .card.new:before{background:linear-gradient(90deg,transparent,var(--accent),transparent);opacity:.65}
 .card.attention{border-color:#5a4a20;background:linear-gradient(180deg,#1b1710,#0e0b07)}
 .card.attention:before{background:linear-gradient(90deg,transparent,var(--warn),transparent);opacity:.85}
+.card.error{border-color:#6b2430;background:linear-gradient(180deg,#211016,#0f090b)}
+.card.error:before{background:linear-gradient(90deg,transparent,#ff5d73,transparent);opacity:.9}
+.card.error .name:after{content:"!";display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:6px;border-radius:50%;background:#ff5d73;color:#1a0b0d;font:700 10px ui-monospace,Menlo,monospace;vertical-align:1px}
 .card .hd{display:flex;align-items:center;gap:9px}
 .card .name{font-weight:700;letter-spacing:.2px}
 .card .lane{color:var(--dim);font-size:11.5px;margin-left:auto}
@@ -66,6 +69,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .dot.off{background:var(--warn);box-shadow:0 0 10px #ffc85766}
 .dot.drift{background:var(--violet);box-shadow:0 0 10px #b28bff88}
 .dot.attention{background:var(--warn);box-shadow:0 0 10px #ffc85788}
+.dot.error{background:#ff5d73;box-shadow:0 0 10px #ff5d7388}
 .card select,.card input{width:100%;background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:8px;padding:7px 9px;font-size:12px;font-family:ui-monospace,Menlo,monospace}
 .card select:focus,.card input:focus{outline:none;border-color:var(--accent)}
 .card .lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--faint);margin-bottom:4px;display:flex;justify-content:space-between}

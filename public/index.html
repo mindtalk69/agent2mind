@@ -40,7 +40,8 @@
     <h2>Fleet</h2>
     <div class="legend">
       <span><b class="dot ok"></b> ready</span>
-      <span><b class="dot off"></b> not on PATH</span>
+      <span><b class="dot error"></b> setup required</span>
+      <span><b class="dot attention"></b> needs setup</span>
       <span><b class="dot drift"></b> model drift</span>
     </div>
   </div>
@@ -96,6 +97,7 @@
     <div class="row">
       <label class="chk"><input type="checkbox" id="opt-claude" /> also update <code>~/.claude/CLAUDE.md</code> lane table</label>
       <label class="chk" title="symlink agent binaries found in known paths into the service user's PATH"><input type="checkbox" id="opt-sync-orca" /> Sync With Orca</label>
+      <button id="save-strategy" class="btn ghost" title="write data/strategy.json now">Save</button>
       <button id="preview" class="btn ghost">Preview plan</button>
       <button id="apply" class="btn danger" disabled>Apply</button>
     </div>
