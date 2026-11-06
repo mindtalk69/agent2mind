@@ -149,6 +149,7 @@ node src/cli.mjs apply --yes
 node src/cli.mjs context <project>
 node src/cli.mjs ladder <project> [--write]
 node src/cli.mjs bootstrap <project>|--all [--yes]
+node src/cli.mjs tooling <project>|--all [--yes]
 npm start                        # loopback dashboard on :7317
 ```
 
@@ -178,3 +179,9 @@ The service runs as **orca** (the agent configs live in orca's home). `bin/serve
 `sudo -u orca` and forwards `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
 `AGENT2MIND_STATE`, `AGENT2MIND_PROJECT_ROOTS`, `AGENT2MIND_DISPATCH`, `JEV_LOG`. `env.sh` is
 **not** sourced by `agent-dispatch`; source it in the coordinator shell.
+
+## Code Exploration Policy
+
+The full jCodeMunch policy is in the global `~/.claude/CLAUDE.md`. This project keeps only this
+pointer so the policy is not duplicated in every session; `AGENTS.md` carries the worker-facing
+version.

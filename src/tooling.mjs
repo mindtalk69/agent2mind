@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { which } from './scan.mjs';
+import { inspectTokeneconomizer, planTokeneconomizer, applyTokeneconomizer } from './tokeneconomizer.mjs';
 
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const exists = (p) => { try { return fs.statSync(p); } catch { return null; } };
@@ -36,22 +37,32 @@ export function trimClaudePolicy(dir) {
   return { file, backup: backupPath };
 }
 
-export function inspectTooling(dir) {
+export function inspectTooling(dir, { home, python } = {}) {
   const agents = read(path.join(dir, 'AGENTS.md')) || '';
   const claude = read(path.join(dir, 'CLAUDE.md')) || '';
+  const te = inspectTokeneconomizer({ home, python });
   return {
     rtk: !!exists(path.join(dir, 'RTK.md')),
     codexHook: !!exists(path.join(dir, '.codex', 'hooks.json')),
     agentsRtk: RTK_REF.test(agents),
     agentsPolicy: POLICY.test(agents),
     claudeRtk: RTK_REF.test(claude),
-    claudePolicy: POLICY.test(claude)
+    claudePolicy: POLICY.test(claude),
+    // TokenEconomizer is user-level, so every project reports the same state.
+    // `te` stays a boolean for the dashboard chips; details are alongside.
+    te: !!te.installed,
+    teReady: !!te.ready,
+    teAgents: te.installedAgents,
+    teClone: te.clone,
+    tokeneconomizer: te
   };
 }
 
-// The tools are required as installed commands. Prefer uvx for jCodeMunch:
-// the installed orca binary may predate the `--policy` flag, and uvx matches
-// how Claude Code registers the MCP server.
+// The tools are required as installed commands. Prefer the installed binary:
+// uvx re-downloads through uv's cache, which is read-only for some service
+// accounts (and the fallback for older orca installs that predate --policy is
+// handled by toolingApply's retry). uvx stays as the fallback when only uv is
+// present, matching how Claude Code registers the MCP server.
 export function findTooling() {
   const rtk = which('rtk');
   const jcm = which('jcodemunch-mcp');
@@ -65,8 +76,8 @@ export function findTooling() {
     jcm,
     uv,
     uvx,
-    jcmCmd: canUvx ? uvx : jcm,
-    jcmPrefix: canUvx ? ['jcodemunch-mcp'] : []
+    jcmCmd: jcm || (canUvx ? uvx : null),
+    jcmPrefix: jcm ? [] : ['jcodemunch-mcp']
   };
 }
 
@@ -78,7 +89,7 @@ export function toolingTarget(project, scan) {
 
 export function toolingPlan({ project, scan }) {
   const p = toolingTarget(project, scan);
-  return { project, dir: p.dir, tools: findTooling(), status: inspectTooling(p.dir) };
+  return { project, dir: p.dir, tools: findTooling(), status: inspectTooling(p.dir), te: planTokeneconomizer() };
 }
 
 function backup(file, stampValue) {
@@ -139,13 +150,22 @@ export function toolingApply({ dir, apply = false, env = {} }) {
     jcmResult = run(tools.jcmCmd, jcmBase, { dir, env });
   }
   results.push(jcmResult);
+
+  // TokenEconomizer is agent-level: install/register it once, then every
+  // project's status reflects the same answer. The plan is printed on a dry
+  // run and executed on --yes, so a project pass never silently skips it.
+  const tePlan = planTokeneconomizer();
+  const teOut = apply ? applyTokeneconomizer(tePlan, { env }) : { results: [], status: tePlan.status };
+  results.push(...teOut.results);
+
   const trimmed = apply ? trimClaudePolicy(dir) : null;
   const status = inspectTooling(dir);
   const ok = results.every((x) => x.status === 0)
-    && !!(status.rtk && status.codexHook && status.agentsPolicy && status.claudePolicy);
+    && !!(status.rtk && status.codexHook && status.agentsPolicy && status.claudePolicy)
+    && !!status.te;
   const failed = results.find((x) => x.status !== 0);
   return {
-    dir, applied: !!apply, ok, backups, trimmed, results, status,
+    dir, applied: !!apply, ok, backups, trimmed, results, status, te: teOut, tePlan,
     error: ok ? '' : (failed ? `${failed.cmd}: ${(failed.stderr || failed.stdout || 'exit ' + failed.status).slice(-400)}` : 'tooling checks are still incomplete')
   };
 }

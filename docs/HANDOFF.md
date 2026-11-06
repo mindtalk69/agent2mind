@@ -1,11 +1,21 @@
 # Handoff — state of agent2mind
 
-_Last updated 2026-11-06 17:30. State: the Architecture tab is now a functional command center —
+_Last updated 2026-11-06 18:25. State: the Architecture tab is now a functional command center —
 vector logo, per-project maps, a shared Orchestrator container with **Hermes (Agent Coordinator)** and
 **JEV (Orchestration Partner)**, real-data agent panels, contextual inspector, activity timeline,
 pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion path. `npm test` passes
-132/132 (architecture view-model, hierarchy guardrail, theme/token contrast and Codex EPIPE tests).
-The open items below are the remainder; read this first, then `GUIDE.md`._
+147/147 (architecture view-model, hierarchy guardrail, theme/token contrast, Codex EPIPE and
+TokenEconomizer detection/planning tests). The open items below are the remainder; read this first,
+then `GUIDE.md`._
+
+_2026-11-06: project tooling now also covers **TokenEconomizer**. `src/tokeneconomizer.mjs` checks the
+clone and each agent's real registration (`~/.claude/plugins/installed_plugins.json`,
+`~/.codex/config.toml`, `~/.pi/agent/settings.json`, and the opencode/Hermes link paths), plans only the
+missing ones, and applies them from `tooling --yes` / the dashboard. `findTooling` now prefers the
+installed `jcodemunch-mcp` shim over `uvx` (the uv cache is read-only for the service). agent2mind itself
+is RTK + jCodeMunch ready (`RTK.md`, `.codex/hooks.json`, policies, `@RTK.md`) and indexed by jCodeMunch
+(**1,863 symbols / 77 files**). TokenEconomizer is registered for claude, codex, pi, opencode and
+hermes; `te status` identifies this repo for every host._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
@@ -82,10 +92,11 @@ _Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.cla
 `tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
 generated `agent2mind:lanes` block remains._
 
-`npm test` runs the 132-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+`npm test` runs the 147-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, strategy validation, ladder scoring/ordering, context scan/lint + doc generation,
-architecture state derivation, hierarchy guardrails, theme token/contrast checks, and the background Codex probe's
-stdin-error handling. Zero dependencies, same as the app.
+architecture state derivation, hierarchy guardrails, theme token/contrast checks, TokenEconomizer
+detection/planning, and the background Codex probe's stdin-error handling. Zero dependencies, same as
+the app.
 
 ### Flutter hooks
 
@@ -132,6 +143,24 @@ and fixes “one worktree per writing lane” → per task. `tools/clean-global-
 removes 10 stale Caveman hooks (Orca/RTK/jCodeMunch hooks stay). The audit's `table acceptance` scope
 leak is a **false positive**: line 40 is “an executable acceptance check (a test to make pass…)”, not a
 database reference; it is left alone.
+
+#### TokenEconomizer (2026-11-06)
+
+- `src/tokeneconomizer.mjs` — clone discovery (`TOKENECONOMIZER_DIR`, `$HOME/TokenEconomizer`,
+  `$HOME/projects/TokenEconomizer`), registration detection per agent, a no-write plan, and apply.
+- `tooling --yes` registers every available agent: `claude plugin marketplace add` + install,
+  `codex plugin marketplace add` + add, `pi install git:github.com/microsoft/TokenEconomizer`, and
+  opencode/Hermes symlinks into the clone. Hermes also needs `hermes plugins enable tokeneconomizer`;
+  the planner runs it when the config does not list the plugin (a link alone still shows "not
+  enabled"). A stale clone without `plugin/hermes` is reported as a skip, never linked dangling.
+- Clone `~/TokenEconomizer` is at `a71684c`; installed for claude/codex/pi/opencode/hermes.
+  `~/.tokeneconomizer/repos/agent2mind-…` has per-host state after `te status` (all five hosts open the
+  same repo).
+- jCodeMunch: the `~/.local/bin/jcodemunch-mcp` shim was missing while the hooks and MCP config pointed
+  at it; it is restored to the uv tool (1.108.419), `codex mcp add jcodemunch` registered the Codex
+  server, and the repo is indexed. The project `CLAUDE.md` policy is the intentional pointer, so
+  jCodeMunch's "policy differs" notice is expected; do not run `claude-md --refresh` unless you mean to
+  replace it.
 
 ### Smoke test — opencode
 
@@ -470,7 +499,7 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the 132-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the 147-test `node:test` suite.
 
 ### Adding an agent later
 

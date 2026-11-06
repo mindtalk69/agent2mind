@@ -38,6 +38,15 @@ is a real result, not a missing row.
 maintains, instead of re-deriving knowledge per query. Source:
 <https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f>.
 
+**Project tooling**: the project files and user-level registrations `tooling` writes — RTK’s
+`RTK.md` and Codex hook, jCodeMunch’s Code Exploration Policy and MCP server, and TokenEconomizer’s
+agent registrations. A green tooling check is a file/server fact, not proof that a session used the
+tool.
+
+**TokenEconomizer**: the Microsoft Research plugin that learns per-repository micro-skills, prunes
+unused tools and intervenes in failure loops. Installed per agent; its learned state lives in
+`~/.tokeneconomizer`.
+
 ## Decisions
 
 Run-level decisions belong in `decisions.md`, newest first (create it when the first one lands).

@@ -122,9 +122,10 @@ if (cmd === 'tooling') {
       const plan = toolingPlan({ project, scan });
       const s = plan.status;
       console.log(`\n${project}  ${plan.dir}`);
-      console.log(`  before: rtk=${s.rtk ? 'yes' : 'no'} codex-hook=${s.codexHook ? 'yes' : 'no'} agents-policy=${s.agentsPolicy ? 'yes' : 'no'} claude-policy=${s.claudePolicy ? 'yes' : 'no'}`);
-      console.log(`  tools:  rtk=${plan.tools.rtk || 'MISSING'} jcm=${plan.tools.jcmCmd || 'MISSING'}${plan.tools.uvx ? ' (via uvx)' : ''}`);
+      console.log(`  before: rtk=${s.rtk ? 'yes' : 'no'} codex-hook=${s.codexHook ? 'yes' : 'no'} agents-policy=${s.agentsPolicy ? 'yes' : 'no'} claude-policy=${s.claudePolicy ? 'yes' : 'no'} te=${s.te ? 'yes' : 'no'}`);
+      console.log(`  tools:  rtk=${plan.tools.rtk || 'MISSING'} jcm=${plan.tools.jcmCmd || 'MISSING'}${plan.tools.jcmCmd && plan.tools.jcmCmd === plan.tools.uvx ? ' (via uvx)' : ''} te=${plan.te.clone || 'MISSING'}${plan.te.available.length ? ' (' + plan.te.available.join(',') + ')' : ''}`);
       if (!plan.tools.rtk || !plan.tools.jcmCmd) { console.log('  refused: missing tool'); failed++; continue; }
+      if (plan.te.actions.length) console.log('  te:     ' + plan.te.actions.map((a) => a.line).join('\n          '));
       console.log('  rtk:    ' + (yes ? 'rtk init --codex' : 'rtk init --codex (write mode only)'));
       const out = toolingApply({ dir: plan.dir, apply: yes });
       for (const r of out.results) {
@@ -134,10 +135,11 @@ if (cmd === 'tooling') {
         if (r.status !== 0) { console.log(`    exit ${r.status}`); failed++; }
       }
       const a = out.status;
-      console.log(`  after:  rtk=${a.rtk ? 'yes' : 'no'} codex-hook=${a.codexHook ? 'yes' : 'no'} agents-policy=${a.agentsPolicy ? 'yes' : 'no'} claude-policy=${a.claudePolicy ? 'yes' : 'no'}`);
+      console.log(`  after:  rtk=${a.rtk ? 'yes' : 'no'} codex-hook=${a.codexHook ? 'yes' : 'no'} agents-policy=${a.agentsPolicy ? 'yes' : 'no'} claude-policy=${a.claudePolicy ? 'yes' : 'no'} te=${a.te ? 'yes' : 'no'}${a.te ? ' (' + (a.teAgents.join(',') || 'no agents') + ')' : ''}`);
       if (out.backups.length) console.log('  backups: ' + out.backups.join(', '));
       if (out.trimmed) console.log('  trimmed: CLAUDE.md policy → pointer (backup ' + out.trimmed.backup + ')');
       if (yes && (!a.rtk || !a.agentsPolicy || !a.claudePolicy)) { console.log('  WARN: expected files/policies missing'); failed++; }
+      if (yes && !a.te) { console.log('  WARN: TokenEconomizer is not registered with an available agent'); failed++; }
     } catch (e) { console.error(`${project}: ${e.message}`); failed++; }
   }
   if (!yes) console.log('\ndry run — nothing written. add --yes to apply.');

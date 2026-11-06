@@ -105,6 +105,31 @@ coordinator environment sources `env.sh`.
 Apply creates only those symlinks and updates only `mcpServers.agent2mind`; it never overwrites an
 existing target. “missing” means the binary was not found and still needs manual installation.
 
+## Project tooling (RTK, jCodeMunch, TokenEconomizer)
+
+`node src/cli.mjs tooling <project>|--all [--yes]` (dashboard: **Tooling**) is dry-run by default;
+`--yes` writes. It runs the tools' own initializers instead of copying templates:
+
+| tool | what it writes | status flags |
+|---|---|---|
+| **RTK** | `RTK.md`, `.codex/hooks.json`, `@RTK.md` in `AGENTS.md` | `rtk`, `codex hook` |
+| **jCodeMunch** | Code Exploration Policy in `AGENTS.md` / project `CLAUDE.md` (trimmed to a pointer after init) | `jCM AGENTS`, `jCM CLAUDE` |
+| **TokenEconomizer** | clone (if missing), then the plugin registration for each available agent CLI | `TokenEconomizer` |
+
+`AGENTS.md` and `CLAUDE.md` are backed up mode 600 before a project write. jCodeMunch's MCP server and
+enforcement hooks are user-level (the agent account's home); TokenEconomizer is installed once per agent
+and learns per repository, with state in `~/.tokeneconomizer`. Both are user-level, so every project
+reports the same `te` state.
+
+`tooling` prefers an installed `jcodemunch-mcp` binary and falls back to `uvx` only when none is on
+PATH; `rtk` must also be on the agent account's PATH. Set `TOKENECONOMIZER_DIR` if the clone is not at
+`$HOME/TokenEconomizer`. Each agent is verified against its own config file, so a disabled or absent
+plugin is reported as missing rather than assumed:
+
+```bash
+~/.tokeneconomizer/bin/te status          # or $TOKENECONOMIZER_DIR/plugin/scripts/te status
+```
+
 ## Money
 
 Token counts are real (parsed from local session logs). **No price is ever guessed.** The dashboard

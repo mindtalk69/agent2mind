@@ -143,13 +143,14 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (98 tests)
+npm test                         # node:test suite (147 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
 node src/cli.mjs context <proj>  # scan + lint a project's docs
 node src/cli.mjs ladder <proj>   # compiled worker order per task type
 node src/cli.mjs bootstrap <p>   # fill missing project docs (dry run; --yes writes)
+node src/cli.mjs tooling <p>     # RTK + jCodeMunch + TokenEconomizer (dry run; --yes writes)
 ```
 
 ## LLM Wiki keys
@@ -183,6 +184,8 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/context.mjs` — project scan, `CLAUDE.md` / `AGENTS.md` / `CONTEXT.md` generation, doc lint.
 - `src/orchestrator.mjs` — Claude/JEV/Hermes orchestrator contract inserted into both generated docs.
 - `src/ladder.mjs` — routing-log evidence → ordered rungs + `LADDER.md`.
+- `src/tooling.mjs` — RTK + jCodeMunch project files, status and apply.
+- `src/tokeneconomizer.mjs` — TokenEconomizer detection, per-agent install plan and apply.
 - `src/scaffold.mjs` — new-project scaffolder and existing-project bootstrap.
 - `src/cli.mjs` — the headless surface; `public/` — the dashboard.
 
@@ -203,3 +206,36 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 2. Run the checks yourself and report their real output.
 3. If something is ambiguous, pick the simplest option and say so; do not widen scope.
 4. Report what changed, the verification output, and anything the lead must decide.
+
+@RTK.md
+
+## Code Exploration Policy
+
+jCodeMunch-MCP indexes this repository's symbols and how they relate. Use it where it is the cheaper route, and the built-in tools (Grep, Glob, Read) where they are.
+- **Relationships are what the index is for:** who imports a symbol, where a name is used, what a change breaks, who calls a function, what is unreachable.
+- **A name you already know, or a file you are about to work in:** the built-in search and `Read` are often as cheap. Take whichever is fewer steps.
+- **On a small repository** the built-in tools are usually the cheaper route for finding and reading code.
+- The harness requires a `Read` before `Edit`/`Write`.
+
+This server runs the **front door** surface: three tools reach every jCodeMunch capability, so the tool list stays small and the catalogue is fetched only when you need it.
+
+**Before the first jCodeMunch call in a session** (skip it when the task needs none):
+- `order { "action": "resolve_repo", "args": { "path": "." } }` — confirm the project is indexed. If it is not: `order { "action": "index_folder", "args": { "path": "." } }`
+
+**Then, for a task the index suits:**
+- Know what you want → `order { "action": "<name>", "args": { ... } }`
+- Know the goal, not the tool → `route { "query": "your task in a sentence" }` picks the action and shapes the arguments
+- Want to see what exists → `menu { "query": "what you are trying to do" }` returns matching actions with example arguments
+- Want the whole catalogue and the usage rules → `jcodemunch_guide`
+
+`menu` and `jcodemunch_guide` list every action this server can run, including ones absent from your tool list. That is expected: the front door is the way to call them.
+
+**Interpreting results:**
+- A search proves absence only when the scan is citable: `_meta.verdict.evidence_ref` holds an `absent:` token, or, where `_meta.verdict` is not shown, `_meta.absence_evidence.citable` is `true`. Then report the gap; do not re-search with different wording. A `no_implementation_found` verdict, a `state` of `absent` or an empty result is not proof on its own: read the note or `absence_blocked_by`, re-index if it names the index, then search again.
+- `source: ""` alongside `source_status` means the body could not be read, not that the symbol is empty.
+
+**After editing files:**
+- With PostToolUse hooks installed (Claude Code), edited files are reindexed automatically.
+- Otherwise `order { "action": "register_edit", "args": { "paths": [...] } }` after an edit, batched for bulk changes.
+
+**Optional:** announce your model once so the server can size its answers: `announce_model { "model": "<your-model-id>" }`.

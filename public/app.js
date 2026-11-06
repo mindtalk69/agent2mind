@@ -460,7 +460,7 @@ function renderTooling() {
   if (!S.scan.projects.length) { el.innerHTML = '<div class="hint">no projects found</div>'; return; }
   el.innerHTML = S.scan.projects.map((p) => {
     const t = p.tooling || {};
-    const ready = !!(t.rtk && t.codexHook && t.agentsPolicy && t.claudePolicy);
+    const ready = !!(t.rtk && t.codexHook && t.agentsPolicy && t.claudePolicy && t.te);
     const flag = (on, label) => `<span class="tool-flag ${on ? 'on' : 'off'}"><b class="dot ${on ? 'ok' : 'off'}"></b>${esc(label)}</span>`;
     return `<div class="tool-card">
       <div class="tool-head"><b>${esc(p.name)}</b><span class="tag">${esc(p.stack)}</span></div>
@@ -469,6 +469,7 @@ function renderTooling() {
         ${flag(t.codexHook, 'codex hook')}
         ${flag(t.agentsPolicy, 'jCM AGENTS')}
         ${flag(t.claudePolicy, 'jCM CLAUDE')}
+        ${flag(t.te, 'TokenEconomizer')}
       </div>
       <div class="tool-foot"><span class="src">${ready ? 'ready for worktrees' : 'missing setup'}</span>
         <button class="btn ghost" data-tool="${esc(p.name)}">${ready ? 'Re-apply' : 'Apply'}</button>
@@ -886,6 +887,7 @@ function renderArchConditions(model) {
     chips.push(`<span class="cond-chip ${project.hasFleet && laneCount ? 'ok' : 'warn'}">${!project.hasFleet ? 'strategy preview' : laneCount ? 'fleet.json saved' : 'fleet.json empty'}</span>`);
     const t = project.tooling || {};
     chips.push(`<span class="cond-chip ${t.rtk ? 'ok' : 'warn'}">RTK ${t.rtk ? 'ready' : 'missing'}</span>`);
+    chips.push(`<span class="cond-chip ${t.te ? 'ok' : 'warn'}">TE ${t.te ? 'on' : 'missing'}</span>`);
     if (project.lastDispatch) chips.push(`<span class="cond-chip">last ${esc(project.lastDispatch)}</span>`);
     if (ARCH_UI.activity.error) chips.push(`<span class="cond-chip bad">activity unavailable</span>`);
   }
@@ -2697,7 +2699,7 @@ function renderActivity(el, a) {
     `<div class="act-card"><span>HEAD</span><b>${esc(g.head || '—')}</b><em>${esc(short(g.subject || 'no commits', 46))}</em><small>${esc(when)}</small></div>`,
     `<div class="act-card"><span>working tree</span><b class="${g.dirty ? 'act-warn' : 'act-ok'}">${esc(dirty)}</b><em>${g.untracked ? g.untracked + ' untracked' : 'no untracked files'}</em><small>${esc(g.branch || '—')}</small></div>`,
     `<div class="act-card"><span>dispatches</span><b>${a.totalDispatches || 0}</b><em>${esc(fails)}</em><small>${(a.dispatches || []).length} recent</small></div>`,
-    `<div class="act-card"><span>tooling</span><b>${t.rtk ? 'RTK' : '—'} · ${t.agentsPolicy ? 'jCM' : '—'}</b><em>${t.codexHook ? 'codex hook' : 'no codex hook'}</em><small>${t.claudePolicy ? 'CLAUDE pointer' : 'no CLAUDE policy'}</small></div>`
+    `<div class="act-card"><span>tooling</span><b>${t.rtk ? 'RTK' : '—'} · ${t.agentsPolicy ? 'jCM' : '—'} · ${t.te ? 'TE' : '—'}</b><em>${t.codexHook ? 'codex hook' : 'no codex hook'}</em><small>${t.claudePolicy ? 'CLAUDE pointer' : 'no CLAUDE policy'}</small></div>`
   ].join('');
   const feed = (a.dispatches || []).map((d) => {
     const cls = /merged|fixed|ok|accept/i.test(d.result) ? 'ok' : /drop|fail|escalat/i.test(d.result) ? 'bad' : '';
@@ -3278,8 +3280,8 @@ function toolingResultModal(project, row) {
     <div class="modal-panel verify-panel">
       <div class="modal-head"><b>${esc(project)} · tooling ${row.ok ? 'ready' : 'needs attention'}</b><span class="tag ${row.ok ? 'ok' : 'bad'}">${row.ok ? 'ready' : 'failed'}</span><button class="x" data-close-tooling>×</button></div>
       <div class="docs-body">
-        <div class="docs-sum">${row.ok ? 'RTK and jCodeMunch are configured for this project.' : esc(row.error || 'One or more tooling commands failed; see the output below.')}</div>
-        <div class="tool-flags">${flag(flags.rtk, 'RTK')}${flag(flags.codexHook, 'codex hook')}${flag(flags.agentsPolicy, 'jCM AGENTS')}${flag(flags.claudePolicy, 'jCM CLAUDE')}</div>
+        <div class="docs-sum">${row.ok ? 'RTK and jCodeMunch are configured for this project; TokenEconomizer is registered for the available agents.' : esc(row.error || 'One or more tooling commands failed; see the output below.')}</div>
+        <div class="tool-flags">${flag(flags.rtk, 'RTK')}${flag(flags.codexHook, 'codex hook')}${flag(flags.agentsPolicy, 'jCM AGENTS')}${flag(flags.claudePolicy, 'jCM CLAUDE')}${flag(flags.te, 'TokenEconomizer')}</div>
         ${row.backups && row.backups.length ? `<div class="docs-row"><span class="lbl">backups</span><span class="why">${row.backups.map(esc).join(' · ')}</span></div>` : ''}
         <div class="verify-steps-head"><b>Commands</b>${commands ? '<button type="button" class="btn ghost mini" data-copy-tooling>Copy commands</button>' : ''}</div>
         ${commands || '<div class="docs-row"><span class="why">No command output returned.</span></div>'}

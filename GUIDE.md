@@ -135,6 +135,22 @@ human-readable fleet report. That is the artifact to hand a human (or paste into
 "how do we run agents here?". It is not an importable config: the machine-readable state is
 `data/strategy.json` (written by **Save**).
 
+### 4.7 Prepare a project's tooling (RTK, jCodeMunch, TokenEconomizer)
+
+**Tooling** tab → **Apply** (or tick projects), or from a shell:
+
+```bash
+node src/cli.mjs tooling agent2mind          # dry run: prints every command, writes nothing
+node src/cli.mjs tooling agent2mind --yes    # RTK + jCodeMunch + TokenEconomizer
+```
+
+Dry run is the default. Apply backs up `AGENTS.md` / `CLAUDE.md` (mode 600), runs `rtk init --codex`
+and `jcodemunch-mcp init --claude-md project`, then registers TokenEconomizer with every agent CLI it
+finds (`claude`, `codex`, `pi`, `opencode`, `hermes`). A missing tool is refused, never faked. The
+result panel shows each command's real exit code and the RTK/jCodeMunch flags plus `TokenEconomizer`.
+jCodeMunch and TokenEconomizer are user-level, so the `te` flag is the same for every project; only
+the project files (`RTK.md`, `@RTK.md`, policies) are per project.
+
 ## 5. Reading the dashboard
 
 | panel | what it means | act when |
@@ -364,6 +380,8 @@ agent2mind/
   src/scaffold.mjs      new-project bootstrapper
   src/context.mjs       project scan + CLAUDE/AGENTS/CONTEXT generators + lint
   src/ladder.mjs        routing-log evidence → ordered rungs + LADDER.md
+  src/tooling.mjs       RTK + jCodeMunch project files, status and apply
+  src/tokeneconomizer.mjs  TokenEconomizer detection, agent install plan and apply
   src/stack.mjs         shared stack detector
   src/docs.mjs          shared document-presence map
   src/backup.mjs        shared 600-mode backup helper
