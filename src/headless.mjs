@@ -8,6 +8,12 @@ export const HEADLESS = {
     env: ['GOOSE_MODE=auto', 'GOOSE_CONTEXT_STRATEGY=summarize'],
     docs: 'https://goose-docs.ai/docs/tutorials/headless-goose/'
   },
+  kimi: {
+    helpArgs: ['--help'],
+    required: ['-p', '--prompt'],
+    command: 'kimi -p "$prompt"',
+    docs: 'https://moonshotai.github.io/kimi-code/'
+  },
   cline: {
     helpArgs: ['--help'],
     required: ['--yolo', '--json'],

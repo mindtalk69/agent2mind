@@ -1038,13 +1038,19 @@ async function openDiagram(name) {
     ? `fleet.json · ${p.fleet.updated ? esc(p.fleet.updated) : 'saved manifest'}`
     : `strategy preview · ${esc(p.fleetError || 'fleet.json missing')}`;
   const shown = p.fleet ? Math.min(9, p.fleet.lanes.length) : 0;
+  const cfg = S.strategy.projects[name] || {};
+  const expected = cfg.agents && cfg.agents.length ? cfg.agents : (cfg.apply ? S.strategy.agents.filter((a) => a.enabled).map((a) => a.id) : []);
+  const missing = p.fleet ? expected.filter((id) => !p.fleet.lanes.some((l) => l.agent === id)) : [];
+  const stale = missing.length
+    ? ` · stale: ${missing.length} enabled agent(s) not saved${missing.slice(0, 4).length ? ' (' + missing.slice(0, 4).join(', ') + ')' : ''} — Apply to include them`
+    : '';
   const note = p.fleet
-    ? `${shown}${p.fleet.lanes.length > shown ? ' of ' + p.fleet.lanes.length : ''} lane(s) · maxConcurrent ${p.fleet.policy?.maxConcurrent ?? '—'} · ${esc(p.fleet.project || name)}`
+    ? `${shown}${p.fleet.lanes.length > shown ? ' of ' + p.fleet.lanes.length : ''} lane(s) · maxConcurrent ${p.fleet.policy?.maxConcurrent ?? '—'} · ${esc(p.fleet.project || name)}${esc(stale)}`
     : 'No saved manifest was loaded; this map is the strategy fallback and is not proof of what is on disk.';
   el.innerHTML = `<div class="modal-bg" data-close-diagram></div>
     <div class="modal-panel diagram-panel">
       <div class="modal-head"><b>${esc(name)} · lane map</b><span class="src">${source}</span><button class="x" data-close-diagram>×</button></div>
-      <div class="diagram-body"><div class="fleet-map-note ${p.fleet ? '' : 'warn'}"><b>${p.fleet ? 'saved fleet.json' : 'fleet.json fallback'}</b><span>${note}</span></div><div id="diagram-activity" class="diagram-activity"><span class="hint">loading live activity…</span></div>${projectSvg(p)}</div>
+      <div class="diagram-body"><div class="fleet-map-note ${p.fleet && !missing.length ? '' : 'warn'}"><b>${p.fleet ? 'saved fleet.json' : 'fleet.json fallback'}</b><span>${note}</span></div><div id="diagram-activity" class="diagram-activity"><span class="hint">loading live activity…</span></div>${projectSvg(p)}</div>
     </div>`;
   startActivity(name);
 }

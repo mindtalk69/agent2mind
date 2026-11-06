@@ -11,7 +11,7 @@ export const DISCOVERABLE = [
   ...DEFAULT_AGENTS.map((a) => ({ ...a, dispatchable: true })),
   {
     id: 'kimi', bin: 'kimi', lane: 'review & second opinion', catalog: null,
-    flag: '--model', flagVerified: false,
+    flag: '--model', flagVerified: false, headless: HEADLESS.kimi,
     flagNote: 'no verified model flag yet; agent-dispatch has no kimi branch',
     openrouter: 'vendor', orNote: 'Kimi Code CLI — installed, not dispatchable yet',
     dispatchable: false

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-10-30T12:12:16.000Z",
+  "updated": "2026-11-06T06:57:44.607Z",
   "agents": [
     {
       "id": "codex",
@@ -23,7 +23,7 @@
       "flagVerified": true,
       "flagNote": "agy --help: --model; agy models lists account models",
       "openrouter": "vendor",
-      "orNote": "antigravity \u2014 Google auth only",
+      "orNote": "antigravity — Google auth only",
       "effort": "--effort"
     },
     {
@@ -95,7 +95,33 @@
       "flagVerified": false,
       "flagNote": "no verified model flag on this machine; Tencent auth only",
       "openrouter": "vendor",
-      "orNote": "Tencent CodeBuddy \u2014 own auth, no public model catalog"
+      "orNote": "Tencent CodeBuddy — own auth, no public model catalog"
+    },
+    {
+      "id": "kimi",
+      "bin": "kimi",
+      "lane": "review & second opinion",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": true,
+      "flagNote": "kimi --help: -m/--model; -p/--prompt for headless",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "Kimi Code CLI — headless `kimi -p`; no Orca id or dispatcher branch",
+      "source": "scan",
+      "addedAt": "2026-11-06T06:57:44.606Z",
+      "dispatchable": false,
+      "headless": {
+        "helpArgs": [
+          "--help"
+        ],
+        "required": [
+          "-p",
+          "--prompt"
+        ],
+        "command": "kimi -p \"$prompt\"",
+        "docs": "https://moonshotai.github.io/kimi-code/"
+      }
     }
   ]
 }
