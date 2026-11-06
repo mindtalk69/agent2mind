@@ -414,7 +414,7 @@ function archNode(x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') {
     ? (LOGOS[logo] || `<text x="12" y="18" font-size="18" text-anchor="middle">${esc(String(logo).slice(0, 1).toUpperCase())}</text>`)
     : '';
   const mark = glyph ? `<g class="a-logo t-${logo}" transform="translate(${x + w - 28} ${y + 5}) scale(0.8333)">${glyph}</g>` : '';
-  return `<g class="a-node t-${tone}" style="--d:${d}s"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>${mark}<text x="${x + 13}" y="${y + 22}" class="a-t">${esc(title)}</text><text x="${x + 13}" y="${y + 40}" class="a-s">${esc(short(sub))}</text></g>`;
+  return `<g class="a-node t-${tone}" style="--d:${d}s"><title>${esc(title)}${sub ? ' — ' + esc(sub) : ''}</title><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>${mark}<text x="${x + 13}" y="${y + 22}" class="a-t">${esc(title)}</text><text x="${x + 13}" y="${y + 40}" class="a-s">${esc(short(sub))}</text></g>`;
 }
 function archFlow(d, tone = 'execute', prefix = 'arr') {
   return `<path class="a-flow t-${tone}" d="${d}" marker-end="url(#${prefix}-${tone})"/><circle class="a-dot t-${tone}" r="3"><animateMotion dur="2.4s" repeatCount="indefinite" path="${d}"/></circle>`;
@@ -764,6 +764,20 @@ async function deployProjectPlan(name) {
 
 function projectLaneData(p) {
   const cfg = S.strategy.projects[p.name] || {};
+  // The map is the saved project manifest when it exists. Strategy is only a
+  // preview for a project that has not been applied yet.
+  if (p.fleet && Array.isArray(p.fleet.lanes)) {
+    const lanes = p.fleet.lanes.slice(0, 9).filter((l) => l && l.agent).map((l) => ({
+      id: l.agent,
+      lane: l.lane || 'lane',
+      model: l.model != null ? l.model : '—',
+      effort: l.effort || '',
+      fallback: Array.isArray(l.fallbackModels) ? l.fallbackModels : Array.isArray(l.fallback) ? l.fallback : [],
+      flags: l.flags || '',
+      seen: l.dispatches === true
+    }));
+    return { cfg, lanes, source: 'fleet', updated: p.fleet.updated, laneCount: p.fleet.lanes.length, policy: p.fleet.policy };
+  }
   const roster = new Map(S.scan.agents.map((a) => [a.id, a]));
   const dispatchable = (id) => roster.has(id) && roster.get(id).dispatchable !== false;
   const enabled = S.strategy.agents.filter((a) => a.enabled && roster.has(a.id) && dispatchable(a.id));
@@ -775,9 +789,9 @@ function projectLaneData(p) {
   const lanes = ids.slice(0, 9).map((id) => {
     const a = S.strategy.agents.find((x) => x.id === id) || {};
     const ov = (cfg.lanes && cfg.lanes[id]) || {};
-    return { id, lane: a.lane || 'lane', model: ov.model || a.model || '—', effort: ov.effort || a.effort || '', fallback: ov.fallback || [], seen: used.includes(id) };
+    return { id, lane: a.lane || 'lane', model: ov.model || a.model || '—', effort: ov.effort || a.effort || '', fallback: ov.fallback || [], flags: '', seen: used.includes(id) };
   });
-  return { cfg, lanes };
+  return { cfg, lanes, source: 'strategy' };
 }
 
 function projectSvgNarrow(p) {
@@ -807,7 +821,7 @@ function projectSvgNarrow(p) {
   N(355, 370, 130, 50, 'Hermes', 'context · recall', 0.2, 'hermes', 'hermes');
   nodes.push(archStage(20, 'WORKERS', 'execute', 500));
   N(20, 512, 480, 52, 'agent-dispatch', 'one worktree per task', 0.1, 'execute');
-  lanes.forEach((a, i) => N(20, laneTop + i * 64, 480, 52, a.id, `${a.lane} · ${a.model}${a.effort ? ' · ' + a.effort : ''}${a.fallback.length ? ' · +' + a.fallback.length + ' fb' : ''}${a.seen ? '' : ' · roster'}`, 0.04 * i, 'execute', agentLogo(a.id)));
+  lanes.forEach((a, i) => N(20, laneTop + i * 64, 480, 52, a.id, `${a.lane} · ${a.model}${a.effort ? ' · ' + a.effort : ''}${a.fallback.length ? ' · +' + a.fallback.length + ' fb' : ''}${a.flags ? ' · ' + a.flags : ''}${a.seen ? '' : ' · roster'}`, 0.04 * i, 'execute', agentLogo(a.id)));
   if (!lanes.length) N(20, laneTop, 480, 56, 'no dispatch history', cfg.apply ? 'roster configured' : 'not applied to this project', 0.1, 'observe');
   N(20, gateY, 480, 50, 'gate-push', `${p.dispatches} dispatches logged`, 0.2, 'gate');
 
@@ -831,7 +845,7 @@ function projectSvg(p) {
   const node = (x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') => archNode(x, y, w, h, title, sub, d, tone, logo);
   const laneY = 550;
   const laneRows = Math.max(1, Math.ceil(lanes.length / 3));
-  const lanesSvg = lanes.map((a, i) => node(40 + (i % 3) * 320, laneY + Math.floor(i / 3) * 70, 280, 56, a.id, `${a.lane} · ${a.model}${a.effort ? ' · ' + a.effort : ''}${a.fallback.length ? ' · +' + a.fallback.length + ' fb' : ''}${a.seen ? '' : ' · roster'}`, 0.04 * i, 'execute', agentLogo(a.id))).join('');
+  const lanesSvg = lanes.map((a, i) => node(40 + (i % 3) * 320, laneY + Math.floor(i / 3) * 70, 280, 56, a.id, `${a.lane} · ${a.model}${a.effort ? ' · ' + a.effort : ''}${a.fallback.length ? ' · +' + a.fallback.length + ' fb' : ''}${a.flags ? ' · ' + a.flags : ''}${a.seen ? '' : ' · roster'}`, 0.04 * i, 'execute', agentLogo(a.id))).join('');
   const laneBottom = lanes.length ? laneY + laneRows * 70 - 14 : laneY + 56;
   const gateY = laneBottom + 34;
   const VH = gateY + 70;
@@ -938,6 +952,7 @@ function projectPlanSvg(p, plan) {
 
 let DIAG_NAME = null;
 let DIAG_TIMER = null;
+let DIAG_GEN = 0;
 function stopActivity() {
   if (DIAG_TIMER) clearInterval(DIAG_TIMER);
   DIAG_TIMER = null;
@@ -982,19 +997,53 @@ function startActivity(name) {
   pollActivity(name);
   DIAG_TIMER = setInterval(() => pollActivity(name), 5000);
 }
-function openDiagram(name) {
+async function openDiagram(name) {
   const p = S.scan.projects.find((x) => x.name === name);
   if (!p) return;
   const el = $('#diagram');
+  const gen = ++DIAG_GEN;
   el.innerHTML = `<div class="modal-bg" data-close-diagram></div>
     <div class="modal-panel diagram-panel">
-      <div class="modal-head"><b>${esc(name)} · lane map</b><span class="src">live · local state</span><button class="x" data-close-diagram>×</button></div>
-      <div class="diagram-body"><div id="diagram-activity" class="diagram-activity"><span class="hint">loading live activity…</span></div>${projectSvg(p)}</div>
+      <div class="modal-head"><b>${esc(name)} · lane map</b><span class="src">loading docs/agents/fleet.json…</span><button class="x" data-close-diagram>×</button></div>
+      <div class="diagram-body"><div class="scan-loading"><span class="spinner"></span><div><b>Reading the saved project manifest…</b><div class="why">The map is rendered from <code>docs/agents/fleet.json</code>, then falls back to strategy only if the file is absent.</div></div></div></div>
     </div>`;
   el.hidden = false;
+  try {
+    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/fleet`);
+    if (gen !== DIAG_GEN) return;
+    let d = {};
+    try { d = await r.json(); } catch {}
+    if (r.ok && d.manifest) {
+      p.fleet = d.manifest;
+      p.fleetFile = d.file;
+      p.fleetError = null;
+    } else {
+      p.fleet = null;
+      p.fleetFile = d.file || p.fleetPath;
+      p.fleetError = d.error || `HTTP ${r.status}`;
+    }
+  } catch (e) {
+    if (gen !== DIAG_GEN) return;
+    p.fleet = null;
+    p.fleetError = String(e.message || e);
+  }
+  if (gen !== DIAG_GEN) return;
+  const source = p.fleet
+    ? `fleet.json · ${p.fleet.updated ? esc(p.fleet.updated) : 'saved manifest'}`
+    : `strategy preview · ${esc(p.fleetError || 'fleet.json missing')}`;
+  const shown = p.fleet ? Math.min(9, p.fleet.lanes.length) : 0;
+  const note = p.fleet
+    ? `${shown}${p.fleet.lanes.length > shown ? ' of ' + p.fleet.lanes.length : ''} lane(s) · maxConcurrent ${p.fleet.policy?.maxConcurrent ?? '—'} · ${esc(p.fleet.project || name)}`
+    : 'No saved manifest was loaded; this map is the strategy fallback and is not proof of what is on disk.';
+  el.innerHTML = `<div class="modal-bg" data-close-diagram></div>
+    <div class="modal-panel diagram-panel">
+      <div class="modal-head"><b>${esc(name)} · lane map</b><span class="src">${source}</span><button class="x" data-close-diagram>×</button></div>
+      <div class="diagram-body"><div class="fleet-map-note ${p.fleet ? '' : 'warn'}"><b>${p.fleet ? 'saved fleet.json' : 'fleet.json fallback'}</b><span>${note}</span></div><div id="diagram-activity" class="diagram-activity"><span class="hint">loading live activity…</span></div>${projectSvg(p)}</div>
+    </div>`;
   startActivity(name);
 }
 function closeDiagram() {
+  DIAG_GEN++;
   stopActivity();
   const el = $('#diagram');
   if (el) { el.hidden = true; el.innerHTML = ''; }

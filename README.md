@@ -300,6 +300,8 @@ source ~/.config/agent2mind/env.sh
 
 `agent-dispatch` reads the environment, not the file. Project `docs/agents/fleet.json` is the lane
 map/handoff evidence, not dispatcher runtime config; per-project runtime flags need a project wrapper.
+Projects → **map** reads the saved `docs/agents/fleet.json` manifest when present; it labels a strategy
+fallback explicitly when the file is missing or unreadable.
 
 ## Hermes capability routing
 

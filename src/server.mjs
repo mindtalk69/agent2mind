@@ -204,6 +204,21 @@ const server = http.createServer(async (req, res) => {
       try { return json(res, 200, projectActivity(p)); }
       catch (e) { return json(res, 500, { error: String((e && e.message) || e) }); }
     }
+    if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/fleet') && req.method === 'GET') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/fleet'.length)); } catch {}
+      const scan = scanAll();
+      const p = scan.projects.find((x) => x.name === name);
+      if (!p) return json(res, 404, { error: 'unknown project' });
+      if (!p.hasFleet) return json(res, 404, { error: 'docs/agents/fleet.json missing', file: p.fleetPath, manifest: null });
+      try {
+        const manifest = JSON.parse(fs.readFileSync(p.fleetPath, 'utf8'));
+        if (!manifest || !Array.isArray(manifest.lanes)) return json(res, 422, { error: 'fleet.json has no lanes array', file: p.fleetPath });
+        return json(res, 200, { ok: true, file: p.fleetPath, manifest });
+      } catch (e) {
+        return json(res, 500, { error: 'cannot read fleet.json: ' + String((e && e.message) || e), file: p.fleetPath });
+      }
+    }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/architect') && req.method === 'POST') {
       let name = '';
       try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/architect'.length)); } catch {}
