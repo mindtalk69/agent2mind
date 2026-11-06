@@ -15,6 +15,7 @@ import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
+import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
@@ -49,6 +50,10 @@ if (!TOKEN && !LOOPBACK_HOSTS.has(HOST)) {
 }
 const PUBLIC = path.join(ROOT, 'public');
 let cache = { at: 0, value: null };
+// Populate the Codex plan snapshot in the background; the dashboard never
+// blocks on the app-server handshake. buildCapacity reads the cache.
+codexRateLimits().catch(() => {});
+setInterval(() => codexRateLimits().catch(() => {}), 5 * 60e3).unref();
 
 function allRows(scan) {
   const rows = [];
@@ -59,6 +64,7 @@ function allRows(scan) {
 }
 
 function state({ refresh = false, updateClaudeMd = false } = {}) {
+  codexRateLimits().catch(() => {});
   if (!refresh && !updateClaudeMd && cache.value && Date.now() - cache.at < 15000) return cache.value;
   const scan = scanAll();
   for (const p of scan.projects) {
