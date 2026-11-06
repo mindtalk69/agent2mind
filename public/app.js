@@ -1773,7 +1773,7 @@ document.addEventListener('click', async (e) => {
       const r = await fetch('/api/tooling', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project, apply: true }) });
       const out = await r.json();
       const row = (out.results || []).find((x) => x.project === project);
-      if (!row) return toast(out.error || 'tooling failed: no result');
+      if (!row) { if (box) { box.hidden = true; box.innerHTML = ''; } return toast(out.error || 'tooling failed: no result'); }
       box.innerHTML = toolingResultModal(project, row);
       box.hidden = false;
       toast(row.ok ? project + ' tooling ready' : project + ' tooling needs attention');
@@ -1785,6 +1785,7 @@ document.addEventListener('click', async (e) => {
           <div class="docs-body"><div class="docs-sum">Tooling apply failed: ${esc(err.message || err)}</div></div>
           <div class="docs-foot"><span class="src">no files were written</span><button class="btn" data-close-tooling>Close</button></div>
         </div>`;
+        box.hidden = false;
       }
       toast('tooling failed: ' + String(err.message || err));
     }
