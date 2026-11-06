@@ -94,7 +94,8 @@ source of truth.
 
 ### 4.3 Apply the strategy to more projects
 
-**Projects** → tick the projects. Each ticked project gets `docs/agents/fleet.json` merged (your
+**Projects** → tick the projects. The **agents** column shows the saved `fleet.json` lanes (or strategy
+config/history as a labeled fallback). Each ticked project gets `docs/agents/fleet.json` merged (your
 hand-written caveats survive). Untick to stop writing to it.
 
 **Projects → Rescan checked docs** previews the document changes for every ticked project, then applies

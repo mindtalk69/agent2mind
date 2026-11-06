@@ -324,13 +324,18 @@ function renderProjects() {
     if (!p.hasRoutingLog) gaps.push('routing log');
     const docs = p.docs || {};
     const have = DOC_KEYS.filter((k) => docs[k]).length;
+    const activeAgents = Array.isArray(p.fleetAgents) && p.fleetAgents.length
+      ? p.fleetAgents
+      : (Array.isArray(cfg.agents) && cfg.agents.length ? cfg.agents : []);
+    const shownAgents = activeAgents.length ? activeAgents : (p.agentsUsed || []);
+    const agentSource = activeAgents.length ? 'project fleet' : (p.agentsUsed || []).length ? 'dispatch history' : 'none';
     const docsBtn = `<button class="btn ghost mini${have < DOC_KEYS.length ? ' thin' : ''}" data-docs="${esc(p.name)}" title="${have}/${DOC_KEYS.length} project documents present — click to scan">${have}/${DOC_KEYS.length}</button>`;
     return `<tr class="${cfg.apply ? 'project-on' : ''}">
       <td><label class="chk"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${esc(p.name)}</label></td>
       <td><span class="tag">${esc(p.stack)}</span></td>
       <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
       <td class="src">${esc(p.lastDispatch || '—')}</td>
-      <td class="src">${esc(p.agentsUsed.join(', ') || '—')}</td>
+      <td class="src" title="Source: ${esc(agentSource)}"><span>${esc(shownAgents.join(', ') || '—')}</span><span class="src" style="display:block;color:var(--faint)">${esc(agentSource)}</span></td>
       <td>${docsBtn}</td>
       <td class="src">${gaps.length ? '<span class="gap">' + esc(gaps.join(', ')) + '</span>' : '—'}</td>
       <td><button class="btn ghost mini btn-with-icon" data-diagram="${esc(p.name)}" title="Open the saved fleet.json lane map"><svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5 6 2l4 2 4-1.5v11L10 15l-4-2-4 1.5zM6 2v11m4-9v11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>map</span></button></td>
