@@ -1,6 +1,6 @@
 # Handoff — state of agent2mind
 
-_Last updated 2026-11-06 20:18. State: the Architecture tab is a functional command center —
+_Last updated 2026-11-06 20:35. State: the Architecture tab is a functional command center —
 vector logo, per-project maps, a shared Orchestrator container with **Hermes (Agent Coordinator)** and
 **JEV (Orchestration Partner)**, real-data agent panels, contextual inspector, activity timeline,
 pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion path — plus **Live /
@@ -41,6 +41,11 @@ map: Grid 64% → Auto 77% → Auto+Compact 97%. All Architecture selects share 
 `agent2mind.service` (as orca, since 19:45) already has this server code; `public/` is read per
 request, so UI changes need no restart, `src/` changes do. Apply backups (`*.agent2mind.bak.*`) and
 `.harnesskit/` are now gitignored._
+
+_2026-11-06 20:30: the project rail above the map gives its first and last cards 22px of room (14px
+on small screens) past the 18px edge fade, and each edge fades only while more projects are hidden
+beyond it (`archRailEdges` sets `data-at-start` / `data-at-end`). The open project scrolls clear of
+the fade. Pushed as `964fa58`._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
