@@ -59,3 +59,14 @@ test('a non-dispatchable discovery stays marked as such', () => {
   assert.equal(out[0].id, 'kimi');
   assert.equal(out[0].dispatchable, false);
 });
+
+test('a flagless TUI candidate keeps an empty model flag', () => {
+  const out = discoverAgents({
+    roster: [],
+    known: [{ id: 'tui', bin: 'tui', lane: 'core', flag: '', flagVerified: false, openrouter: 'vendor' }],
+    whichFn: () => '/opt/tui',
+    probeFn: () => ({ found: true, path: '/opt/tui', modelFlag: null, effortFlag: null, version: '1.0', providerLine: '' })
+  });
+  assert.equal(out[0].flag, '');
+  assert.equal(out[0].flagVerified, false);
+});

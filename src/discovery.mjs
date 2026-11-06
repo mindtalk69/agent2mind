@@ -23,6 +23,13 @@ export const DISCOVERABLE = [
     dispatchable: false
   },
   {
+    id: 'cline', bin: 'cline', lane: 'core implementation', catalog: null,
+    flag: '--model', flagVerified: true,
+    flagNote: 'cline --help: -m/--model; provider and auth are configured with cline auth',
+    openrouter: 'vendor', orNote: 'Cline — headless `cline --yolo --json`; no Orca id or dispatcher branch',
+    dispatchable: false
+  },
+  {
     id: 'freebuff', bin: 'freebuff', lane: 'core implementation', catalog: null,
     flag: '', flagVerified: false,
     flagNote: 'Freebuff is an interactive TUI; no headless command or model flag yet',
@@ -39,7 +46,7 @@ export const DISCOVERABLE = [
 ];
 
 function candidateOf(k, probe, path) {
-  const modelFlag = probe.modelFlag || k.flag || '--model';
+  const modelFlag = probe.modelFlag || (k.flag != null ? k.flag : '--model');
   const verified = !!probe.modelFlag;
   return {
     ...k,

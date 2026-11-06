@@ -2,7 +2,7 @@
 
 _Last updated 2026-11-04 23:00. State: the `context`/`ladder` work is still uncommitted, together with
 the consistency remediation (shared stack/docs helpers, 600 backups, LLM-wiki keys). `npm test` passes
-81/81. The open items below are the remainder; read this first, then `GUIDE.md`._
+82/82. The open items below are the remainder; read this first, then `GUIDE.md`._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
@@ -79,7 +79,7 @@ _Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.cla
 `tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
 generated `agent2mind:lanes` block remains._
 
-`npm test` runs the 81-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+`npm test` runs the 82-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, strategy validation, ladder scoring/ordering, and the context scan/lint + doc
 generation paths. Zero dependencies, same as the app.
 
@@ -314,6 +314,9 @@ to load the route.
   (`.agents/kimi-code`, auth via `kimi login`) and `mmx` 1.0.28 (`.agents/npm`, auth via
   `mmx auth login`). Neither is in `agent-dispatch` yet; kimi is a dashed inactive node until it gets
   a branch.
+- Cline 3.0.74 is installed in the shared repo tree at `.agents/cline`, symlinked as
+  `.agents/bin/cline`; authenticate with `cline auth` as the account that will run it. Cline has a
+  headless path (`cline --yolo --json`), but no Orca agent id and no `agent-dispatch` branch yet.
 - MiniMax Code 0.7.2 is installed as **mlk** at `/home/mlk/.minimax-code/bin/mcode` (default model
   `minimax/MiniMax-M3.1-Flash`). The orca service cannot use that copy: reinstall as orca, then
   `scan.which()` picks up `~/.minimax-code/bin`. No `agent-dispatch` branch yet.
@@ -419,7 +422,7 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the 81-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the 82-test `node:test` suite.
 
 ### Adding an agent later
 

@@ -74,7 +74,7 @@ function renderFleet() {
     const s = strat[a.id] || { model: '', extraFlags: '' };
     const h = S.health.agents[a.id] || {};
     const drift = s.model && a.model.value && s.model !== a.model.value;
-    const vendorManaged = !a.flag || (a.openrouter === 'vendor' && !(a.models || []).length && !a.flagVerified);
+    const vendorManaged = !a.flag || (a.openrouter === 'vendor' && !(a.models || []).length);
     const setupError = !a.ready || a.dispatchable === false;
     const softSetup = !setupError && !vendorManaged && (!a.flagVerified || !a.model.value);
     const isNew = a.source === 'scan';
