@@ -347,6 +347,12 @@ sudo journalctl -u agent2mind -f
 The unit binds `HOST=100.91.241.104`; pair Serve with that address, not loopback.
 Full detail: `docs/REMOTE.md`.
 
+### 7.5 From a home Mac (current setup)
+The service is already live, so the Mac runs nothing: open `https://mlk-server.tailabef2d.ts.net:8444/`
+and paste the token from `sudo sed -n 's/^A2M_TOKEN=//p' /etc/agent2mind.env`. Manage it with
+`sudo systemctl restart agent2mind` on the server; details and the tunnel fallback are in
+`docs/REMOTE.md` §5.
+
 ## 8. CLI (no browser needed)
 
 ```bash

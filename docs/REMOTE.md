@@ -61,6 +61,50 @@ If you prefer Serve → `127.0.0.1`, change the unit to `HOST=127.0.0.1` and lea
 A token-set server still requires the token from loopback, so the Serve URL is not open.
 The token lives in `/etc/agent2mind.env` (600, root + systemd only), never in shell history.
 
+## 5. From a home Mac (current setup — nothing to run locally)
+
+The live shape: `agent2mind.service` runs on `mlk-server` as `orca`, bound to
+`100.91.241.104:7317`, and Tailscale Serve fronts it at
+`https://mlk-server.tailabef2d.ts.net:8444` (tailnet only). The dashboard is a web app, so the Mac
+needs a browser and Tailscale — not a local checkout or a local server.
+
+1. On the server, read the token (root-only file):
+
+   ```bash
+   sudo sed -n 's/^A2M_TOKEN=//p' /etc/agent2mind.env
+   ```
+
+2. On the Mac, with Tailscale connected, open:
+
+   ```
+   https://mlk-server.tailabef2d.ts.net:8444/
+   ```
+
+   Paste the token into the **access token** field. The server sets an HttpOnly `a2m` cookie and
+   redirects to the clean URL; bookmark that. In Safari, *Share → Add to Dock* gives an app-like
+   window.
+
+Check or restart it from a server shell:
+
+```bash
+sudo systemctl status agent2mind
+sudo journalctl -u agent2mind -f
+sudo systemctl restart agent2mind
+```
+
+To update: as `mlk`, `cd /home/mlk/projects/agent2mind && git pull`, then restart the unit.
+
+**Do not run `node src/server.mjs` on the Mac.** The dashboard reads and writes agent configs in
+orca's home (`~/.pi`, `~/.profile`, `~/.bashrc`) and `/usr/local/bin/agent-dispatch`; on macOS every
+agent would read "not on PATH" and Apply would change nothing on this server.
+
+Fallback if Serve is unavailable — target the tailnet address, because that is what the unit binds:
+
+```bash
+ssh -N -L 7317:100.91.241.104:7317 mlk@mlk-server
+# open http://127.0.0.1:7317/ and paste the token
+```
+
 ## Auth model
 
 | situation | result |
