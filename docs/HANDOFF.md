@@ -246,8 +246,7 @@ cyan), and the Fleet models row keeps all three visible — a catalog miss is am
 agent cards independently carry a **24×24 provider mark in the bottom-right corner**, keyed to the
 selected model (agent fallback when no model is chosen). It is
 built from local scan/gate/strategy counts only (no model
-calls, no Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches
-between Fleet and one project;
+calls, no Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches between Fleet and one project. The all-Fleet view now includes every registered agent, with non-dispatchable or disabled ones in the inactive section. A selected project uses its saved `docs/agents/fleet.json` lanes (strategy remains the explicit fallback);
 selecting a project in the Architecture dropdown automatically checks it in the Projects tab (and vice versa); selecting a project adds a **controller dropdown** (default **Opus 5.5**, with **Fable** as the manual
 alternative/fallback), **Generate layout** and **Generator** buttons. Generate layout is the metadata
 planner. **Generator** is the deep path: it requires the project checkbox in the Projects tab, reads a

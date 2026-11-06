@@ -311,8 +311,10 @@ source ~/.config/agent2mind/env.sh
 
 `agent-dispatch` reads the environment, not the file. Project `docs/agents/fleet.json` is the lane
 map/handoff evidence, not dispatcher runtime config; per-project runtime flags need a project wrapper.
-Projects → **map** reads the saved `docs/agents/fleet.json` manifest when present; it labels a strategy
-fallback explicitly when the file is missing or unreadable. The Projects **agents** column reads the
+The Architecture all-projects view includes every registered agent, marking disabled/unsupported
+ones as inactive. A selected project renders its saved `docs/agents/fleet.json` lanes, with the strategy
+fallback labeled. Projects → **map** reads the same saved manifest; it labels a strategy fallback
+explicitly when the file is missing or unreadable. The Projects **agents** column reads the
 same saved `fleet.json` lanes first, then strategy project config, then dispatch history, and labels
 which source it used.
 

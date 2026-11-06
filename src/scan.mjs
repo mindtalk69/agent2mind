@@ -134,19 +134,20 @@ export function scanProjects() {
       const rows = logRaw ? parseRoutingLog(logRaw) : [];
       const briefs = (() => { try { return fs.readdirSync(path.join(dir, 'tasks')).filter((f) => f.startsWith('agent-')).length; } catch { return 0; } })();
       const fleetPath = path.join(dir, 'docs', 'agents', 'fleet.json');
+      let fleet = null;
       let fleetAgents = [];
       let fleetUpdated = null;
       try {
-        const fleet = JSON.parse(read(fleetPath) || '{}');
+        fleet = JSON.parse(read(fleetPath) || '{}');
         fleetAgents = [...new Set((Array.isArray(fleet.lanes) ? fleet.lanes : []).map((l) => l && l.agent).filter(Boolean))];
         fleetUpdated = fleet.updated || null;
-      } catch {}
+      } catch { fleet = null; }
       projects.push({
         name, dir, branch, briefs,
         dispatches: rows.length,
         lastDispatch: rows.length ? rows[rows.length - 1].date : null,
         hasRoutingLog: !!logRaw, hasFleet: !!exists(fleetPath), fleetPath,
-        fleetAgents, fleetUpdated,
+        fleet, fleetAgents, fleetUpdated,
         hasSetupHook: !!exists(path.join(dir, '.agent-setup.sh')),
         // cheap presence check only; the full scan and lint run on demand at /context.
         // One map for both paths, so a key cannot exist in one and not the other.

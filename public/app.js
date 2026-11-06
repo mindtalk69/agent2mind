@@ -550,7 +550,7 @@ function layoutWide(n, g, agents, inactive) {
   agents.forEach((a, i) => N(ex + (i % 2) * 145, 230 + Math.floor(i / 2) * 68, 130, 54, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i, 'execute', agentLogo(a.id)));
   const rows = Math.max(1, Math.ceil(agents.length / 2));
   const inactiveTop = 230 + rows * 68 + 8;
-  inactive.forEach((a, i) => N(ex + (i % 2) * 145, inactiveTop + Math.floor(i / 2) * 58, 130, 48, a.id, 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id)));
+  inactive.forEach((a, i) => N(ex + (i % 2) * 145, inactiveTop + Math.floor(i / 2) * 58, 130, 48, a.id, a.why || 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id)));
   const gateY = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 58 + 12 : 530;
   const mergeY = gateY + 76;
   const agentBottom = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 58 - 10 : 230 + rows * 68 - 14;
@@ -607,7 +607,7 @@ function layoutNarrow(n, g, agents, inactive) {
   agents.forEach((a, i) => N(20 + (i % 2) * 250, 900 + Math.floor(i / 2) * 64, 230, 52, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i, 'execute', agentLogo(a.id)));
   const rows = Math.max(1, Math.ceil(agents.length / 2));
   const inactiveTop = 900 + rows * 64 + 8;
-  inactive.forEach((a, i) => N(20 + (i % 2) * 250, inactiveTop + Math.floor(i / 2) * 56, 230, 48, a.id, 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id)));
+  inactive.forEach((a, i) => N(20 + (i % 2) * 250, inactiveTop + Math.floor(i / 2) * 56, 230, 48, a.id, a.why || 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id)));
   const gateY = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 56 + 14 : 900 + rows * 64;
   const mergeY = gateY + 62;
   const agentBottom = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 56 - 8 : 900 + rows * 64 - 12;
@@ -652,10 +652,11 @@ function renderArchitecture() {
   const enabled = S.strategy.agents.filter((a) => a.enabled && roster.has(a.id));
   const agents = enabled.filter((a) => dispatchable(a.id));
   const activeIds = new Set(agents.map((a) => a.id));
-  const inactive = [...new Set([
-    ...INACTIVE_AGENTS.map((a) => a.id),
-    ...enabled.filter((a) => !dispatchable(a.id)).map((a) => a.id)
-  ])].filter((id) => !activeIds.has(id)).map((id) => ({ id }));
+  // All registered agents appear in the all-projects view; anything not
+  // dispatchable/enabled is shown in the inactive section, not silently hidden.
+  const inactive = S.scan.agents
+    .filter((a) => !activeIds.has(a.id))
+    .map((a) => ({ id: a.id, why: a.dispatchable === false ? 'dispatch unsupported' : !enabled.some((e) => e.id === a.id) ? 'disabled' : 'inactive' }));
   const { narrow } = viewMode();
   const layout = narrow ? layoutNarrow(n, g, agents, inactive) : layoutWide(n, g, agents, inactive);
   el.innerHTML = `<svg class="arch-svg ${narrow ? 'narrow' : 'wide'}" viewBox="0 0 ${layout.VW} ${layout.VH}" role="img" aria-label="agent2mind fleet architecture">${layout.nodes}${layout.flows}</svg>`;
@@ -1539,6 +1540,15 @@ $('#scan-agents').onclick = openAgentScan;
 
 let TOOLING_RESULT = null;
 
+function toolingLoadingModal(project) {
+  return `<div class="modal-bg"></div><div class="modal-panel verify-panel">
+    <div class="modal-head"><b>${esc(project)} · tooling</b><span class="src">applying</span><button class="x" data-close-tooling>×</button></div>
+    <div class="docs-body"><div class="scan-loading"><span class="spinner"></span><div><b>Applying RTK + jCodeMunch…</b><div class="why">Running the project initializers and waiting for the result form. Do not close the page.</div></div></div></div>
+    <div class="docs-foot"><span class="src">project files are backed up before apply</span><button class="btn danger" disabled>Applying…</button></div>
+  </div>`;
+}
+
+
 function toolingResultModal(project, row) {
   TOOLING_RESULT = row;
   const flags = row.status || {};
@@ -1757,17 +1767,25 @@ document.addEventListener('click', async (e) => {
   if (tool) {
     const project = tool.dataset.tool;
     tool.disabled = true; tool.textContent = 'applying…';
+    const box = $('#tooling-modal');
+    if (box) { box.innerHTML = toolingLoadingModal(project); box.hidden = false; }
     try {
       const r = await fetch('/api/tooling', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project, apply: true }) });
       const out = await r.json();
       const row = (out.results || []).find((x) => x.project === project);
       if (!row) return toast(out.error || 'tooling failed: no result');
-      const box = $('#tooling-modal');
       box.innerHTML = toolingResultModal(project, row);
       box.hidden = false;
       toast(row.ok ? project + ' tooling ready' : project + ' tooling needs attention');
       await load(true);
     } catch (err) {
+      if (box) {
+        box.innerHTML = `<div class="modal-bg" data-close-tooling></div><div class="modal-panel verify-panel">
+          <div class="modal-head"><b>${esc(project)} · tooling</b><span class="src">failed</span><button class="x" data-close-tooling>×</button></div>
+          <div class="docs-body"><div class="docs-sum">Tooling apply failed: ${esc(err.message || err)}</div></div>
+          <div class="docs-foot"><span class="src">no files were written</span><button class="btn" data-close-tooling>Close</button></div>
+        </div>`;
+      }
       toast('tooling failed: ' + String(err.message || err));
     }
     return;
