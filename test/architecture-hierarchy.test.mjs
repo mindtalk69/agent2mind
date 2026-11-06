@@ -44,7 +44,12 @@ test('JEV collaboration is static until a real exchange exists', () => {
   assert.match(orchestrator, /No live Hermes–JEV exchange is recorded/);
   assert.match(orchestrator, /Never an approval for every task|Not an approval for every task/);
   assert.doesNotMatch(orchestrator, /jev[^`]*data-select-agent/i);
-  assert.doesNotMatch(css, /\.collab-link[^{]*\{[^}]*animation:/);
+  // The link never animates at rest. Motion is allowed only under the one-shot
+  // pulse class that a recorded collaboration event sets (see execCollab).
+  for (const m of css.matchAll(/([^{}]*\.collab-link[^{}]*)\{([^}]*)\}/g)) {
+    if (/animation:/.test(m[2])) assert.match(m[1], /\.collab-link\.pulse-(left|right)/, m[1].trim());
+  }
+  assert.match(app, /else if \(fx\.kind === 'collab'\) execCollab/);
 });
 
 test('the plan model is clearly a planning control, not an orchestrator assignment', () => {

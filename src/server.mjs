@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT } from './paths.mjs';
+import { ROOT, DISPATCH as P_DISPATCH } from './paths.mjs';
 import { scanAll, probeBin } from './scan.mjs';
 import { AGENTS, addAgent, removeAgent } from './agents.mjs';
 import { discoverAgents } from './discovery.mjs';
@@ -11,6 +11,8 @@ import * as OR from './openrouter.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
 import { inspectTooling, toolingApply } from './tooling.mjs';
 import { projectActivity } from './activity.mjs';
+import { listRuns, readRunLog, runtimeContext } from './runs.mjs';
+import { orcaSnapshot, orcaWorkerRead } from './orca-monitor.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
@@ -202,6 +204,37 @@ const server = http.createServer(async (req, res) => {
         const facts = scanProject(p.dir, { stack: p.stack });
         return json(res, 200, { facts, lint: lintDocs(facts) });
       } catch (e) { return json(res, 500, { error: String((e && e.message) || e) }); }
+    }
+    // Live execution observer: read-only snapshot of agent-dispatch worktrees.
+    if (url.pathname === '/api/runs' && req.method === 'GET' && url.searchParams.get('source') === 'orca') {
+      const run = url.searchParams.get('run') || '';
+      if (run && !/^[A-Za-z0-9._:-]+$/.test(run)) return json(res, 400, { error: 'invalid run id' });
+      const snap = await orcaSnapshot({ run });
+      return json(res, 200, { generatedAt: new Date().toISOString(), context: runtimeContext(), source: 'orca orchestration (read-only)', ...snap });
+    }
+    if (url.pathname === '/api/runs/orca-output' && req.method === 'GET') {
+      const out = await orcaWorkerRead(url.searchParams.get('dispatch'), url.searchParams.get('cursor') || '');
+      return json(res, out.ok ? 200 : 400, out);
+    }
+    if (url.pathname === '/api/runs' && req.method === 'GET') {
+      const scan = scanAll();
+      const name = url.searchParams.get('project') || '';
+      const projects = name ? scan.projects.filter((x) => x.name === name) : scan.projects;
+      if (name && !projects.length) return json(res, 404, { error: 'unknown project' });
+      return json(res, 200, {
+        generatedAt: new Date().toISOString(),
+        context: runtimeContext(),
+        dispatcher: { path: P_DISPATCH, present: fs.existsSync(P_DISPATCH) },
+        source: 'agent-dispatch worktree status files',
+        runs: listRuns(projects)
+      });
+    }
+    if (url.pathname === '/api/runs/log' && req.method === 'GET') {
+      const scan = scanAll();
+      const p = scan.projects.find((x) => x.name === url.searchParams.get('project'));
+      if (!p) return json(res, 404, { error: 'unknown project' });
+      const out = readRunLog(p.dir, url.searchParams.get('worktree'), { offset: url.searchParams.get('offset') });
+      return json(res, out.ok ? 200 : 400, out);
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/activity') && req.method === 'GET') {
       let name = '';

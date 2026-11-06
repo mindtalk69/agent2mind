@@ -224,6 +224,25 @@ gate. **Deploy to Orca** still asks for confirmation, starts only the supported 
 offers **Retry deploy** when one fails. A dispatched agent's return pulse is driven by the real deploy
 response, not a timer.
 
+**Watching real runs.** Leave the header on **Live** and pick a source:
+
+- **agent-dispatch** — every `agent-dispatch run` worktree. Agent panels get a status strip
+  (Assigned / Working / Completed / Failed), the latest output line, and a *dependency setup* marker
+  while `.agent-setup.sh` or `npm ci` runs. Select an agent for its exit code, commits and streamed log.
+- **Orca runs** — the newest Orca orchestration Run (pick another in the run selector). Shows the Run
+  objective in the Orchestrator, each task's status, workers waiting on a human prompt or a decision
+  gate (amber, with the reason), and worker output.
+
+Both need the server to run as **orca** (`./bin/serve.sh` or the systemd unit does this): the worktrees
+and the Orca runtime belong to that user. As anyone else the badge says **limited** / **Orca
+unavailable**. To stop or retry a real worker use its coordinator (`agent-dispatch` timeout,
+`orca-ide orchestration worker-stop`); the dashboard never does.
+
+**Demonstrating without models.** Click **Simulation**. A persistent amber bar says *Simulation — no
+models are running*; choose *Parallel feature run* or *Failure, retry and cancellation*, then Play,
+Pause, Restart or change speed. In the inspector you can Cancel or Retry a simulated task. **Back to
+Live** returns to real state; simulated tasks never appear there.
+
 ## 6. OpenRouter
 
 | agent | can use OpenRouter? |

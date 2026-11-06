@@ -714,6 +714,14 @@ function archSetStatus(el, status) {
 
 function archOverall(model) {
   if (!model) return { label: 'Observing', tone: 'idle', detail: 'waiting for state' };
+  if (model.sim) {
+    const run = EXEC.simStore ? EXEC.simStore.run.state : 'idle';
+    return run === 'running'
+      ? { label: 'Simulating', tone: 'cyan', detail: 'no models are running' }
+      : run === 'completed'
+        ? { label: 'Simulation done', tone: 'mint', detail: 'no models were run' }
+        : { label: 'Simulation', tone: 'idle', detail: 'press Play' };
+  }
   if (model.project && !model.cards.length && !(model.planState && model.planState.plan)) {
     return { label: 'Unmapped', tone: 'amber', detail: `No lane map for ${model.project.name}` };
   }
@@ -926,13 +934,15 @@ function archAgentCard(card, index) {
   const progress = card.progress
     ? `<div class="agent-progress ${card.progress.kind}" role="progressbar" aria-label="${esc(card.progress.label)}" ${card.progress.kind === 'complete' ? 'aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"' : ''} aria-valuetext="${esc(card.progress.label)}"><i></i></div>`
     : '';
-  const action = card.state === 'failed' || card.state === 'waiting'
+  // Simulated panels have no real agent behind them, so no Verify action.
+  const action = !card.sim && (card.state === 'failed' || card.state === 'waiting')
     ? `<button type="button" class="agent-action" data-verify="${esc(card.id)}" title="Run static checks and see copyable manual steps">Verify</button>`
     : '';
+  const execTask = EM ? execTaskFor(card.id) : null;
   const reasonIcon = reason ? `<span class="${card.state === 'failed' ? 'bad-dot' : 'warn-dot'}" aria-hidden="true"></span>` : '';
   const model = card.model ? esc(card.model) : 'no model selected';
   const aria = `${card.id}. ${card.stateLabel}. ${task}${card.reason && card.reason !== task ? '. ' + card.reason : ''}`;
-  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor}" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}">
+  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor}" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${execTask ? esc(execTask.state) : ''}">
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
       <span class="agent-logo-wrap">${archProviderGlyph(card)}</span>
@@ -946,7 +956,8 @@ function archAgentCard(card, index) {
       <div class="agent-metrics">${metrics || '<span class="metric-chip">no metrics yet</span>'}</div>
       ${action}
     </div>
-    ${archLatestHtml(card)}
+    ${archExecStrip(card.id)}
+    ${card.sim ? '' : archLatestHtml(card)}
   </article>`;
 }
 
@@ -1125,6 +1136,7 @@ function archOrchestratorHtml(model) {
         <p class="orch-objective">${esc(orchestrator.objective)}</p>
         <div class="orch-summary">${esc(orchestrator.summaryText)}</div>
         <div class="orch-coordination-line"><span class="fd" aria-hidden="true"></span><b>Coordination</b> ${esc(coordination.summary)}</div>
+        <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
         <div class="orch-plan-chips">${archPlanChips(planState)}</div>
       </div>
       <div class="orch-overview-side">
@@ -1235,7 +1247,12 @@ function renderArchMap(model) {
   world.innerHTML = `${archOrchestratorHtml(model)}
     <div class="agent-grid" aria-label="Agent model panels">${cards || archEmptyCards(model)}</div>
     ${archGateHtml(model)}
-    <svg class="map-edges" id="arch-edges" role="group" aria-label="Orchestration connections">
+    ${archEdgesSvg()}`;
+  applyArchSelection();
+}
+
+function archEdgesSvg() {
+  return `<svg class="map-edges" id="arch-edges" role="group" aria-label="Orchestration connections">
       <defs>
         <marker id="arch-arrow-dispatch" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L8 4L0 8z" fill="rgba(167,139,250,.6)"/></marker>
         <marker id="arch-arrow-result" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L8 4L0 8z" fill="rgba(148,166,194,.4)"/></marker>
@@ -1247,7 +1264,6 @@ function renderArchMap(model) {
       <g id="arch-pulse-layer"></g>
       <g id="arch-edge-labels"></g>
     </svg>`;
-  applyArchSelection();
 }
 
 /* ---------- selection + inspector ----------------------------------------------------------- */
@@ -1463,13 +1479,20 @@ function renderArchInspector() {
     el.innerHTML = '<div class="inspector-empty">The architecture view is waiting for live state.</div>';
     return;
   }
+  if (model.sim) {
+    if ((selection.kind === 'agent' && !model.cards.some((c) => c.id === selection.id)) || selection.kind === 'task') {
+      ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+    }
+    el.innerHTML = simInspector(ARCH_UI.selection.kind ? ARCH_UI.selection : { kind: 'orchestrator' });
+    return;
+  }
   let head = '';
   let body = '';
   if (selection.kind === 'agent') {
     const card = archSelectedCard(model);
     if (!card) { ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' }; return renderArchInspector(); }
     head = archInspectorHead('Agent model', card.id, `${card.lane} · ${PROVIDER_LABEL[card.provider] || card.provider}`);
-    body = archInspectorAgent(card, model);
+    body = execInspectorLive(card.id) + archInspectorAgent(card, model);
   } else if (selection.kind === 'task') {
     const row = (model.taskIndex || []).find((task) => task.id === selection.id);
     head = archInspectorHead('Task lane', selection.id || 'task', row ? `${row.available} available · ${row.agents.length} capable agent${row.agents.length === 1 ? '' : 's'}` : 'not in the capability matrix');
@@ -1490,7 +1513,7 @@ function renderArchInspector() {
     body = archInspectorGate(model);
   } else if (selection.kind === 'orchestrator') {
     head = archInspectorHead('Orchestrator', model.project ? model.orchestrator.title : 'Fleet coordination', 'shared coordination container · Hermes + JEV');
-    body = archInspectorOrchestrator(model);
+    body = execInspectorContext() + archInspectorOrchestrator(model);
   } else {
     head = archInspectorHead('Inspector', 'Map overview', 'select a panel, task or connection');
     body = `<div class="inspector-empty"><b>Nothing selected</b>Select an agent panel, a task chip or a connection line. Keyboard users can tab to a panel and press Enter.</div>
@@ -1602,6 +1625,7 @@ function applyArchSelection() {
       line.setAttribute('marker-end', `url(#${marker})`);
     }
   });
+  if (EM) execEdgeClasses();
 }
 
 function selectArchNode(selection) {
@@ -1706,6 +1730,16 @@ function renderArchActivity() {
   if (!body || !S) return;
   const model = ARCH_UI.model;
   if (!model) { body.innerHTML = '<div class="event-empty">Waiting for live state…</div>'; return; }
+  if (model.sim) {
+    // Simulated history stays in the simulation: no live or recorded rows here.
+    const count = EXEC.simStore ? EXEC.simStore.events.filter((e) => e.type !== 'output').length : 0;
+    if (meta) meta.textContent = `${count} simulated event${count === 1 ? '' : 's'} · nothing recorded`;
+    if (live) { live.className = 'activity-live sim'; live.textContent = 'simulated'; }
+    const scrollTop = body.scrollTop;
+    body.innerHTML = execTimelineHtml();
+    body.scrollTop = scrollTop;
+    return;
+  }
   const session = archLogSession();
   const recorded = archRecordedEvents(model);
   const recordedCount = recorded.rows.length;
@@ -1733,7 +1767,7 @@ function renderArchActivity() {
     recordedHtml = '<div class="event-empty">No routing evidence is recorded for this scope yet.</div>';
   }
   const scrollTop = body.scrollTop;
-  body.innerHTML = `<section class="timeline-group"><h4>This session</h4>${sessionHtml}</section>
+  body.innerHTML = `${execTimelineHtml()}<section class="timeline-group"><h4>This session</h4>${sessionHtml}</section>
     <section class="timeline-group"><h4>${model.project ? 'Recorded project history' : 'Recorded fleet evidence'}</h4>${recordedHtml}</section>`;
   body.scrollTop = scrollTop;
 }
@@ -1814,7 +1848,7 @@ async function pollArchActivity(name, silent) {
 
 function startArchActivity(force) {
   const name = ARCH_PROJECT;
-  if (!archVisible() || !name || ARCH_UI.paused) { stopArchActivity(); return; }
+  if (!archVisible() || !name || ARCH_UI.paused || EXEC.mode === 'sim') { stopArchActivity(); return; }
   if (!force && ARCH_TIMER && ARCH_UI.activity.name === name) return;
   stopArchActivity();
   if (ARCH_UI.activity.name !== name) {
@@ -1822,6 +1856,966 @@ function startArchActivity(force) {
   }
   pollArchActivity(name, false);
   ARCH_TIMER = setInterval(() => pollArchActivity(name, true), 12000);
+}
+
+/* ---------- execution layer: live runs + simulation ----------------------------------------- */
+
+// Observer only. Live state has two selectable sources, each with its own store:
+//   dispatch — agent-dispatch worktree status files (/api/runs)
+//   orca     — Orca orchestration, read-only (/api/runs?source=orca)
+// Simulation is a scripted, client-only store. public/exec-model.js rejects
+// cross-source events, so simulated data never reaches a live store. Nothing
+// here starts, routes or cancels a real run, and no animation gates state:
+// events are applied first and motion is a side effect.
+const EM = (typeof window !== 'undefined' && window.EXEC_MODEL) || null;
+const EXEC_SOURCES = { dispatch: 'agent-dispatch', orca: 'Orca runs' };
+const EXEC = {
+  mode: 'live', // 'live' | 'sim' — only the operator switches it, never a failure
+  source: 'dispatch',
+  lives: EM ? { dispatch: EM.createStore('live'), orca: EM.createStore('live') } : {},
+  conn: 'connecting', // connecting | connected | unavailable | disconnected
+  context: null,
+  dispatcher: null,
+  orca: null,
+  orcaRun: '',
+  orcaMemo: {},
+  orcaDispatch: {},
+  orcaCursor: {},
+  liveAt: 0,
+  error: '',
+  primed: false,
+  timer: null,
+  inflight: false,
+  offsets: {},
+  sawRunning: new Set(),
+  sim: null,
+  simStore: null,
+  clock: null,
+  speed: 1,
+  scenario: 'standard',
+  raf: null,
+  last: 0,
+  manual: 0,
+  filter: '',
+  queue: [],
+  queueRaf: null,
+  lastFx: {},
+  timelineAt: 0
+};
+try {
+  const saved = localStorage.getItem('a2m-exec-source');
+  if (EXEC_SOURCES[saved]) EXEC.source = saved;
+} catch {}
+const EXEC_CARD_STATE = { queued: 'queued', assigned: 'queued', running: 'running', waiting: 'waiting', cancelling: 'waiting', completed: 'completed', failed: 'failed', cancelled: 'idle' };
+const EXEC_TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+const EXEC_PULSE_CAP = 12;
+
+function execLive() {
+  return EXEC.lives[EXEC.source] || null;
+}
+
+function execStore() {
+  return EXEC.mode === 'sim' ? EXEC.simStore : execLive();
+}
+
+function execTaskFor(agentId) {
+  const store = execStore();
+  if (!EM || !store || !agentId) return null;
+  return EM.taskForAgent(store, agentId, EXEC.mode === 'live' ? (ARCH_PROJECT || null) : null);
+}
+
+// Dispatch runs belong to a project; Orca tasks belong to the selected Run.
+function execScopedTasks(store) {
+  if (!store) return [];
+  return store.order.map((id) => store.tasks[id])
+    .filter((task) => EXEC.mode === 'sim' || !ARCH_PROJECT || !task.project || task.project === ARCH_PROJECT);
+}
+
+function execLastLine(text) {
+  const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.length ? short(lines[lines.length - 1], 120) : '';
+}
+
+function execToolGlyph() {
+  return '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.6 1.6a2.6 2.6 0 0 0-3 3.4L1.7 7.9a1 1 0 0 0 1.4 1.4L6 6.4a2.6 2.6 0 0 0 3.4-3L8 4.8 6.9 4.6 6.7 3.5z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>';
+}
+
+function execStripInner(task) {
+  const live = EXEC.mode === 'live';
+  const where = live && task.project && !ARCH_PROJECT ? `${task.project} · ${task.label}` : task.label;
+  const tool = task.tool
+    ? `<span class="exec-tool" title="${live ? 'phase reported by the dispatcher log' : 'simulated tool operation'}">${execToolGlyph()}${esc(task.tool.label)}</span>`
+    : '';
+  const reason = task.reason && ['waiting', 'cancelling', 'failed', 'cancelled'].includes(task.state)
+    ? `<span class="exec-reason ${task.state === 'failed' ? 'bad' : task.state === 'cancelled' ? '' : 'wait'}">${esc(task.reason)}</span>`
+    : '';
+  const last = task.state === 'cancelled' ? '' : execLastLine(task.output);
+  const out = last ? `<span class="exec-out" title="latest output line">${esc(last)}</span>` : '';
+  return `<div class="exec-head"><span class="exec-badge ${EM.TONES[task.state] || 'idle'}">${esc(EM.LABELS[task.state] || task.state)}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}</span><span class="exec-task" title="${esc(where)}">${esc(where)}</span></div>${tool}${reason}${out}`;
+}
+
+function archExecStrip(agentId) {
+  const task = EM ? execTaskFor(agentId) : null;
+  return `<div class="exec-strip" data-exec-strip ${task ? '' : 'hidden'}>${task ? execStripInner(task) : ''}</div>`;
+}
+
+function execRunLine() {
+  const store = execStore();
+  if (!EM || !store) return '';
+  const tasks = execScopedTasks(store);
+  const count = (...states) => tasks.filter((t) => states.includes(t.state)).length;
+  const parts = [];
+  if (count('running')) parts.push(`<span class="cyan">${count('running')} working</span>`);
+  if (count('assigned', 'queued')) parts.push(`<span class="violet">${count('assigned', 'queued')} assigned</span>`);
+  if (count('waiting', 'cancelling')) parts.push(`<span class="amber">${count('waiting', 'cancelling')} waiting</span>`);
+  if (count('completed')) parts.push(`<span class="mint">${count('completed')} completed</span>`);
+  if (count('failed')) parts.push(`<span class="coral">${count('failed')} failed</span>`);
+  if (count('cancelled')) parts.push(`<span>${count('cancelled')} cancelled</span>`);
+  if (EXEC.mode === 'sim') return `<b>Simulated run</b> ${parts.join(' · ') || 'no tasks yet'}`;
+  const label = EXEC.source === 'orca' ? 'Orca run' : 'Live dispatch';
+  if (EXEC.source === 'orca' && EXEC.conn === 'unavailable') return `<b>${label}</b> <span class="amber">Orca is not readable from this server</span>`;
+  const cards = ARCH_UI.model && ARCH_UI.model.cards ? ARCH_UI.model.cards : [];
+  const offMap = tasks.filter((t) => !EXEC_TERMINAL.has(t.state) && !cards.some((c) => c.id === t.agent)).length;
+  const stale = EXEC.conn === 'disconnected' ? ` · <span class="coral">stale since ${archTime(new Date(EXEC.liveAt || Date.now()).toISOString())}</span>` : '';
+  const objective = EXEC.source === 'orca' && store.run.objective ? ` · “${esc(short(store.run.objective, 90))}”` : '';
+  // A refused sub-command must not read as "no tasks": say which read failed.
+  const partial = EXEC.source === 'orca' && EXEC.orca && (EXEC.orca.errors || []).length
+    ? ` · <span class="amber" title="${esc(EXEC.orca.errors.join(' · '))}">partial read: ${esc(short(EXEC.orca.errors[0], 70))}</span>`
+    : '';
+  if (partial && !tasks.length) return `<b>${label}</b>${objective}${partial}${stale}`;
+  if (!tasks.length) return `<b>${label}</b> no ${EXEC.source === 'orca' ? 'Orca tasks' : 'agent-dispatch runs'} ${ARCH_PROJECT && EXEC.source === 'dispatch' ? 'for this project' : 'found'}${objective}${stale}`;
+  return `<b>${label}</b> ${parts.join(' · ')}${offMap ? ` · ${offMap} active without an agent panel here` : ''}${objective}${partial}${stale}`;
+}
+
+/* header, banners and controls */
+
+function execConnLabel() {
+  if (!EM) return { cls: 'warn', text: 'Live view unavailable', title: 'public/exec-model.js did not load' };
+  if (EXEC.mode === 'sim') return { cls: 'sim', text: 'Simulation', title: 'Scripted demonstration; no models, CLIs or credentials are used' };
+  if (EXEC.conn === 'disconnected') return { cls: 'bad', text: 'Disconnected', title: EXEC.error || 'the agent2mind server did not answer' };
+  if (EXEC.conn === 'connecting' || !EXEC.context) return { cls: '', text: 'Connecting…', title: 'reading ' + EXEC_SOURCES[EXEC.source] };
+  const c = EXEC.context;
+  const where = c.kind === 'orca' ? 'Orca' : 'Standalone';
+  const user = `${c.evidence}${c.user ? ' · server user ' + c.user : ''}${c.limited ? ' · ' + c.limited : ''}`;
+  if (EXEC.conn === 'unavailable') return { cls: 'warn', text: `Live · ${where} · Orca unavailable`, title: (EXEC.orca && EXEC.orca.reason ? EXEC.orca.reason + ' · ' : '') + user };
+  return { cls: c.limited ? 'warn' : 'on', text: `Live · ${where}${c.limited ? ' · limited' : ''}`, title: `source: ${EXEC_SOURCES[EXEC.source]} · ${user}` };
+}
+
+function execPaintHeader() {
+  const root = $('#arch-root');
+  if (root) { root.dataset.exec = EXEC.mode; root.dataset.execSource = EXEC.source; }
+  document.body.classList.toggle('exec-sim', EXEC.mode === 'sim');
+  const conn = $('#exec-conn');
+  if (conn) {
+    const l = execConnLabel();
+    conn.className = 'exec-conn ' + l.cls;
+    conn.title = l.title;
+    conn.innerHTML = `<i aria-hidden="true"></i><span>${esc(l.text)}</span>`;
+  }
+  document.querySelectorAll('.exec-mode [data-exec-mode]').forEach((b) => b.setAttribute('aria-checked', b.dataset.execMode === EXEC.mode ? 'true' : 'false'));
+  const source = $('#exec-source');
+  if (source) { source.value = EXEC.source; source.disabled = EXEC.mode === 'sim'; }
+  const runSel = $('#exec-orca-run');
+  if (runSel) {
+    const runs = (EXEC.orca && EXEC.orca.runs) || [];
+    runSel.hidden = !(EXEC.mode === 'live' && EXEC.source === 'orca' && runs.length > 1);
+    const want = runs.map((r) => r.id).join('|');
+    if (runSel.dataset.runs !== want) {
+      runSel.dataset.runs = want;
+      runSel.innerHTML = runs.map((r) => `<option value="${esc(r.id)}">${esc(short(r.objective || r.id, 48))}</option>`).join('');
+    }
+    if (EXEC.orca && EXEC.orca.run) runSel.value = EXEC.orca.run.id;
+  }
+  const bar = $('#exec-sim-bar');
+  if (bar) bar.hidden = EXEC.mode !== 'sim';
+  const disc = $('#exec-disconnected');
+  if (disc) {
+    const show = EXEC.mode === 'live' && (EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable');
+    disc.hidden = !show;
+    const msg = disc.querySelector('[data-exec-why]');
+    if (msg) {
+      msg.textContent = EXEC.conn === 'unavailable'
+        ? `Orca orchestration is not readable from this server${EXEC.orca && EXEC.orca.reason ? ': ' + short(EXEC.orca.reason, 120) : ''}. The server must run as the orca user.`
+        : `Disconnected from the agent2mind server${EXEC.error ? ' (' + short(EXEC.error, 90) + ')' : ''}. Live state below is stale.`;
+    }
+    const other = disc.querySelector('[data-exec-source-alt]');
+    if (other) other.hidden = EXEC.conn !== 'unavailable';
+  }
+  execPaintSimBar();
+  const store = execStore();
+  document.body.classList.toggle('exec-active', !!(EM && store && execScopedTasks(store).some((t) => !EXEC_TERMINAL.has(t.state))));
+}
+
+function execPaintSimBar() {
+  const play = document.querySelector('[data-sim="play"]');
+  if (play && EXEC.clock) {
+    const playing = !!EXEC.clock.playing;
+    const ended = EXEC.sim && EXEC.clock.cursor >= EXEC.sim.events.length;
+    play.textContent = playing ? 'Pause' : ended ? 'Replay' : EXEC.clock.t ? 'Resume' : 'Play';
+    play.setAttribute('aria-pressed', playing ? 'true' : 'false');
+  }
+  const scenario = $('#exec-sim-scenario');
+  if (scenario) scenario.value = EXEC.scenario;
+  const speed = $('#exec-sim-speed');
+  if (speed) speed.value = String(EXEC.speed);
+  execPaintSimTime();
+}
+
+function execPaintSimTime() {
+  const out = $('#exec-sim-time');
+  if (!out || !EXEC.clock || !EXEC.sim) return;
+  out.textContent = `${(EXEC.clock.t / 1000).toFixed(1)} s / ${(EXEC.sim.duration / 1000).toFixed(1)} s`;
+  const bar = $('#exec-sim-progress');
+  if (bar) bar.style.setProperty('--p', String(EXEC.sim.duration ? EXEC.clock.t / EXEC.sim.duration : 0));
+}
+
+function setExecMode(mode) {
+  if (!EM) return;
+  const next = mode === 'sim' ? 'sim' : 'live';
+  if (EXEC.mode === next) return;
+  EXEC.mode = next;
+  EXEC.filter = '';
+  ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+  ARCH_UI.selectionExplicit = false;
+  ARCH_UI.view.manual = false;
+  if (next === 'sim') {
+    if (!EXEC.sim) simReset(EXEC.scenario);
+    stopArchActivity();
+  } else {
+    if (EXEC.raf) cancelAnimationFrame(EXEC.raf);
+    EXEC.raf = null;
+    if (EXEC.clock) EXEC.clock = { ...EXEC.clock, playing: false };
+    EXEC.primed = false;
+  }
+  renderArchitecture();
+  if (next === 'sim' && EXEC.clock && EXEC.clock.t === 0) simPlay(true);
+}
+
+function setExecSource(source) {
+  if (!EXEC_SOURCES[source] || EXEC.source === source) return;
+  EXEC.source = source;
+  try { localStorage.setItem('a2m-exec-source', source); } catch {}
+  EXEC.conn = 'connecting';
+  EXEC.primed = false;
+  EXEC.filter = '';
+  if (EXEC.timer) { clearInterval(EXEC.timer); EXEC.timer = null; }
+  renderArchitecture();
+}
+
+/* live polling */
+
+function execSync() {
+  const want = !!(EM && EXEC.mode === 'live' && archVisible() && !ARCH_UI.paused);
+  if (want && !EXEC.timer) {
+    execPoll();
+    EXEC.timer = setInterval(execPoll, EXEC.source === 'orca' ? 4000 : 3000);
+  } else if (!want && EXEC.timer) {
+    clearInterval(EXEC.timer);
+    EXEC.timer = null;
+  }
+  if (EXEC.mode === 'sim') simLoop();
+}
+
+function execRetryLive() {
+  if (EXEC.timer) { clearInterval(EXEC.timer); EXEC.timer = null; }
+  execSync();
+}
+
+function execConnEvent(store, type, detail) {
+  EM.applyEvent(store, { source: 'live', id: `conn:${type}:${Date.now()}`, type, at: new Date().toISOString(), detail });
+}
+
+async function execPoll() {
+  if (EXEC.inflight || EXEC.mode !== 'live' || !EM) return;
+  EXEC.inflight = true;
+  const scope = ARCH_PROJECT;
+  const source = EXEC.source;
+  const store = execLive();
+  try {
+    const q = source === 'orca'
+      ? '?source=orca' + (EXEC.orcaRun ? '&run=' + encodeURIComponent(EXEC.orcaRun) : '')
+      : (scope ? '?project=' + encodeURIComponent(scope) : '');
+    const r = await fetch('/api/runs' + q);
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
+    if (scope !== ARCH_PROJECT || EXEC.mode !== 'live' || source !== EXEC.source) return;
+    EXEC.context = data.context || null;
+    EXEC.liveAt = Date.now();
+    EXEC.error = '';
+    const effects = [];
+    if (source === 'orca') {
+      EXEC.orca = data;
+      if (!data.available) {
+        // The server answered; Orca did not. Say so — never fall back silently.
+        if (EXEC.conn !== 'unavailable') execConnEvent(store, 'connection.lost', data.reason || 'Orca unavailable');
+        EXEC.conn = 'unavailable';
+        execQueue([]);
+        return;
+      }
+      if (EXEC.conn !== 'connected') execConnEvent(store, 'connection.restored', 'Orca orchestration reachable');
+      EXEC.conn = 'connected';
+      for (const w of data.workers || []) if (data.run && w.task) EXEC.orcaDispatch[`orca:${data.run.id}:${w.task}`] = EXEC.orcaDispatch[`orca:${data.run.id}:${w.task}`] || w.dispatch;
+      effects.push(...EM.applyAll(store, EM.orcaEvents(data, EXEC.orcaMemo)).effects);
+      await execReadOrcaOutput(store, effects);
+    } else {
+      if (EXEC.conn !== 'connected') execConnEvent(store, 'connection.restored', EXEC.conn === 'disconnected' ? 'reconnected' : 'connected');
+      EXEC.conn = 'connected';
+      EXEC.dispatcher = data.dispatcher || null;
+      effects.push(...EM.applyAll(store, EM.snapshotEvents(data)).effects);
+      for (const run of data.runs || []) if (run.state === 'running') EXEC.sawRunning.add(run.id);
+      await execReadLogs(store, data.runs || [], effects);
+    }
+    if (!EXEC.primed) {
+      // The first snapshot of a scope is history, not news: draw it settled.
+      EXEC.primed = true;
+      execQueue([]);
+    } else {
+      execQueue(effects);
+    }
+  } catch (e) {
+    if (source !== EXEC.source) return;
+    if (EXEC.conn !== 'disconnected') execConnEvent(store, 'connection.lost', String(e.message || e));
+    EXEC.conn = 'disconnected';
+    EXEC.error = String(e.message || e);
+    execQueue([]);
+  } finally {
+    EXEC.inflight = false;
+  }
+}
+
+// Output comes incrementally by byte offset from the existing log file; the
+// full log stays on disk. Only running runs, runs seen running in this
+// session and the inspected agent's run are read, at most four per poll.
+async function execReadLogs(store, runs, effects) {
+  const selectedAgent = ARCH_UI.selection.kind === 'agent' ? ARCH_UI.selection.id : null;
+  const selectedTask = selectedAgent ? execTaskFor(selectedAgent) : null;
+  const wanted = runs.filter((run) => run.log && run.log.bytes > 0
+    && (EXEC.offsets[run.id] == null || EXEC.offsets[run.id] < run.log.bytes)
+    && (!run.terminal || EXEC.sawRunning.has(run.id) || (selectedTask && selectedTask.id === run.id)));
+  wanted.sort((a, b) => Number(a.terminal) - Number(b.terminal));
+  for (const run of wanted.slice(0, 4)) {
+    const task = store.tasks[run.id];
+    if (!task) continue;
+    const known = EXEC.offsets[run.id];
+    const from = known != null ? known : Math.max(0, run.log.bytes - 16384);
+    try {
+      const r = await fetch(`/api/runs/log?project=${encodeURIComponent(run.project)}&worktree=${encodeURIComponent(run.worktree)}&offset=${from}`);
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok || !out.ok) continue;
+      if (out.reset) { EXEC.offsets[run.id] = 0; continue; }
+      EXEC.offsets[run.id] = out.offset;
+      if (out.text) effects.push(...EM.applyAll(store, [EM.outputEvent(task, from, out.text, known == null && from > 0)]).effects);
+    } catch {}
+  }
+}
+
+// Orca output uses worker-read's own opaque cursor. Active tasks and the
+// inspected agent's task only, at most three per poll.
+async function execReadOrcaOutput(store, effects) {
+  const selectedAgent = ARCH_UI.selection.kind === 'agent' ? ARCH_UI.selection.id : null;
+  const tasks = store.order.map((id) => store.tasks[id])
+    .filter((t) => EXEC.orcaDispatch[t.id] && (!EXEC_TERMINAL.has(t.state) || t.agent === selectedAgent))
+    .slice(-3);
+  for (const task of tasks) {
+    const dispatch = EXEC.orcaDispatch[task.id];
+    const cursor = EXEC.orcaCursor[dispatch] || '';
+    try {
+      const r = await fetch(`/api/runs/orca-output?dispatch=${encodeURIComponent(dispatch)}${cursor ? '&cursor=' + encodeURIComponent(cursor) : ''}`);
+      const out = await r.json().catch(() => ({}));
+      if (!r.ok || !out.ok) continue;
+      if (out.sourceChanged) { EXEC.orcaCursor[dispatch] = ''; continue; }
+      if (out.cursor) EXEC.orcaCursor[dispatch] = out.cursor;
+      if (out.text) effects.push(...EM.applyAll(store, [EM.orcaOutputEvent(task, cursor, out.text)]).effects);
+    } catch {}
+  }
+}
+
+/* simulation controller */
+
+function simReset(scenario) {
+  if (!EM) return;
+  if (EXEC.raf) cancelAnimationFrame(EXEC.raf);
+  EXEC.raf = null;
+  EXEC.scenario = EM.SCENARIOS[scenario] ? scenario : 'standard';
+  EXEC.sim = EM.createSimulation(EXEC.scenario);
+  EXEC.simStore = EM.createStore('simulation');
+  EXEC.clock = { ...EM.createClock(), speed: EXEC.speed };
+  EXEC.manual = 0;
+}
+
+function simPlay(on) {
+  if (!EM) return;
+  if (!EXEC.clock) simReset(EXEC.scenario);
+  if (on && EXEC.clock.cursor >= EXEC.sim.events.length) {
+    simReset(EXEC.scenario);
+    renderArchitecture();
+  }
+  EXEC.clock = { ...EXEC.clock, playing: !!on };
+  simLoop();
+  execPaintSimBar();
+}
+
+function simRestart() {
+  simReset(EXEC.scenario);
+  renderArchitecture();
+  simPlay(true);
+}
+
+function simLoop() {
+  if (EXEC.raf || EXEC.mode !== 'sim' || !EXEC.clock || !EXEC.clock.playing) return;
+  EXEC.last = performance.now();
+  const frame = (now) => {
+    EXEC.raf = null;
+    if (EXEC.mode !== 'sim' || !EXEC.clock.playing) { execPaintSimBar(); return; }
+    // A hidden or off-screen view does not jump ahead when it returns.
+    const delta = ARCH_UI.paused ? 0 : Math.min(250, now - EXEC.last);
+    EXEC.last = now;
+    const step = EM.stepClock(EXEC.clock, EXEC.sim, delta);
+    EXEC.clock = step.clock;
+    if (step.events.length) execQueue(EM.applyAll(EXEC.simStore, step.events).effects);
+    execPaintSimTime();
+    if (EXEC.clock.playing) EXEC.raf = requestAnimationFrame(frame);
+    else execPaintSimBar();
+  };
+  EXEC.raf = requestAnimationFrame(frame);
+}
+
+// Operator actions inside the simulation only: they write to the sim store.
+function simInject(type, taskId, extra = {}) {
+  const store = EXEC.simStore;
+  const task = store && store.tasks[taskId];
+  if (!task) return;
+  const ev = { source: 'simulation', id: `sim:manual:${++EXEC.manual}`, type, taskId, agent: task.agent, at: EXEC.clock ? EXEC.clock.t : 0, ...extra };
+  execQueue(EM.applyAll(store, [ev]).effects);
+}
+
+function simLater(ms, fn) {
+  const store = EXEC.simStore;
+  setTimeout(() => { if (EXEC.mode === 'sim' && EXEC.simStore === store) fn(); }, ms / (EXEC.speed || 1));
+}
+
+function simCancel(taskId) {
+  simInject('cancel.requested', taskId, { reason: 'cancellation requested from the inspector' });
+  simLater(900, () => simInject('cancel.confirmed', taskId, { reason: 'cancelled from the inspector' }));
+}
+
+function simRetry(taskId) {
+  simInject('task.retry', taskId);
+  simLater(500, () => simInject('agent.started', taskId));
+  simLater(2100, () => simInject('task.completed', taskId, { reason: 'completed after a manual retry' }));
+}
+
+/* paint: one coalesced frame per burst of events */
+
+function execQueue(effects) {
+  EXEC.queue.push(...(effects || []));
+  if (EXEC.queueRaf) return;
+  const run = () => {
+    EXEC.queueRaf = null;
+    const fx = EXEC.queue;
+    EXEC.queue = [];
+    execPaint(fx);
+  };
+  // requestAnimationFrame does not run in a hidden tab; state must still land.
+  EXEC.queueRaf = document.hidden ? setTimeout(run, 0) : requestAnimationFrame(run);
+}
+
+function execPaint(effects) {
+  if (!archVisible() || !ARCH_UI.model) { execPaintHeader(); return; }
+  if (EXEC.mode === 'sim') {
+    if (!ARCH_UI.model.sim) return;
+    ARCH_UI.model.cards = simCards();
+    execPaintSimPanels();
+  } else if (ARCH_UI.model.sim) return;
+  document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => execPatchCard(el, execTaskFor(el.dataset.archAgent)));
+  const line = $('#exec-run-line');
+  if (line) line.innerHTML = execRunLine();
+  execEdgeClasses();
+  execPaintHeader();
+  if (EXEC.mode === 'sim') {
+    archSetStatus($('#arch-overall'), archOverall(ARCH_UI.model));
+    renderTopStatus();
+  }
+  execPaintOutput(effects);
+  const structural = effects.some((fx) => fx.kind !== 'output');
+  // The orchestrator inspector shows the connection context; refresh it when that changes.
+  const connKey = [EXEC.mode, EXEC.source, EXEC.conn, EXEC.context && EXEC.context.kind].join('|');
+  const connChanged = connKey !== EXEC.paintedConn;
+  EXEC.paintedConn = connKey;
+  if ((structural && execInspectorTracks(effects)) || (connChanged && ARCH_UI.selection.kind === 'orchestrator')) execRerenderInspector();
+  const now = Date.now();
+  if (structural || now - EXEC.timelineAt > 1500) { EXEC.timelineAt = now; renderArchActivity(); }
+  execAnimate(effects);
+}
+
+function execPatchCard(el, task) {
+  el.dataset.execState = task ? task.state : '';
+  const strip = el.querySelector('[data-exec-strip]');
+  if (strip) {
+    strip.hidden = !task;
+    strip.innerHTML = task ? execStripInner(task) : '';
+  }
+  if (EXEC.mode !== 'sim') return;
+  const card = (ARCH_UI.model.cards || []).find((c) => c.id === el.dataset.archAgent);
+  if (!card) return;
+  el.dataset.agentState = card.state;
+  el.style.setProperty('--state-color', archToneVar(card.tone));
+  const chip = el.querySelector('.agent-top .state-chip');
+  if (chip) { chip.className = 'state-chip ' + archTone(card.tone); chip.innerHTML = archStateGlyph(card.state) + esc(card.stateLabel); }
+  const text = el.querySelector('.agent-task');
+  if (text) text.textContent = card.task;
+}
+
+function execEdgeClasses() {
+  document.querySelectorAll('#arch-world .edge-group').forEach((group) => {
+    const task = execTaskFor(group.dataset.edgeAgent);
+    const active = !!(task && !EXEC_TERMINAL.has(task.state));
+    group.classList.toggle('exec-live', active && group.dataset.edgeKind === 'dispatch' && task.state !== 'waiting');
+    group.classList.toggle('exec-wait', !!(task && (task.state === 'waiting' || task.state === 'cancelling')));
+  });
+}
+
+function execPaintOutput(effects) {
+  const pre = $('#exec-output');
+  if (!pre) return;
+  const id = pre.dataset.task;
+  const text = effects.filter((fx) => fx.kind === 'output' && fx.taskId === id).map((fx) => fx.text).join('');
+  if (!text) return;
+  const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 28;
+  const empty = pre.querySelector('.exec-output-empty');
+  if (empty) empty.remove();
+  const chunk = document.createElement('span');
+  chunk.className = 'exec-chunk';
+  chunk.textContent = text;
+  pre.appendChild(chunk);
+  while (pre.childNodes.length > 400) pre.removeChild(pre.firstChild);
+  if (nearBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+function execInspectorTracks(effects) {
+  const sel = ARCH_UI.selection || {};
+  if (EXEC.mode === 'sim' && ['orchestrator', 'hermes', 'jev', 'gate'].includes(sel.kind)) return true;
+  const agent = sel.kind === 'agent' ? sel.id : sel.kind === 'connection' ? sel.agentId : null;
+  return !!agent && effects.some((fx) => fx.agent === agent || fx.from === agent);
+}
+
+function execRerenderInspector() {
+  const el = $('#arch-inspector');
+  const top = el ? el.scrollTop : 0;
+  const pre = $('#exec-output');
+  const preTop = pre ? pre.scrollTop : null;
+  renderArchInspector();
+  if (el) el.scrollTop = top;
+  const next = $('#exec-output');
+  if (next && preTop != null) next.scrollTop = preTop;
+}
+
+/* motion: purely decorative, bounded, never awaited */
+
+function execAnimate(effects) {
+  if (!effects.length) return;
+  const now = performance.now();
+  for (const fx of effects) {
+    if (fx.kind === 'output') continue;
+    const key = fx.kind + ':' + (fx.agent || '');
+    if (EXEC.lastFx[key] && now - EXEC.lastFx[key] < 350) continue; // coalesce bursts
+    EXEC.lastFx[key] = now;
+    if (fx.kind === 'assign') execPulse(fx.agent, 'dispatch');
+    else if (fx.kind === 'return') execPulse(fx.agent, 'result');
+    else if (fx.kind === 'complete') execFlash(fx.agent, 'exec-done', 1100);
+    else if (fx.kind === 'fail') execFlash(fx.agent, 'exec-fail', 900);
+    else if (fx.kind === 'tool') execFlash(fx.agent, 'exec-tool-flash', 650);
+    else if (fx.kind === 'handoff') { execFlash(fx.agent, 'exec-handoff', 1200); execFlash(fx.from, 'exec-handoff', 1200); }
+    else if (fx.kind === 'collab') execCollab(fx.direction, fx.label);
+    else if (fx.kind === 'objective') execOneShot(document.querySelector('#arch-world [data-arch-orchestrator]'), 'objective-arrive', 900);
+  }
+}
+
+function execOneShot(el, cls, ms) {
+  if (!el) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), ms);
+}
+
+function execFlash(agent, cls, ms) {
+  if (!agent) return;
+  execOneShot(document.querySelector(`#arch-world [data-arch-agent="${String(agent).replace(/"/g, '')}"]`), cls, ms);
+}
+
+function execCollab(direction, label) {
+  const link = document.querySelector('#arch-world .collab-link');
+  // The link is narrow: it names the direction; the full text lives in JEV's activity line.
+  const text = $('#exec-collab-label');
+  if (text) { text.textContent = direction === 'left' ? 'decision' : 'routing check'; text.title = label || ''; }
+  execOneShot(link, direction === 'left' ? 'pulse-left' : 'pulse-right', 1000);
+  execOneShot(document.querySelector(direction === 'left' ? '#arch-world [data-arch-jev]' : '#arch-world [data-arch-hermes]'), 'is-talking', 900);
+}
+
+function execPulse(agent, kind) {
+  if (!agent || !ARCH_UI.motion || ARCH_UI.paused || ARCH_UI.mode !== 'canvas') return;
+  const layer = $('#arch-pulse-layer');
+  if (!layer || layer.childElementCount >= EXEC_PULSE_CAP) return;
+  const group = document.querySelector(`#arch-world .edge-group[data-edge-kind="${kind}"][data-edge-agent="${String(agent).replace(/"/g, '')}"]`);
+  const path = group && group.querySelector('.edge');
+  if (!path) return;
+  let len = 0;
+  try { len = path.getTotalLength(); } catch { return; }
+  if (!len) return;
+  const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+  dot.setAttribute('r', '3.2');
+  dot.setAttribute('class', 'edge-pulse' + (kind === 'result' ? ' return' : ''));
+  layer.appendChild(dot);
+  const started = performance.now();
+  const duration = kind === 'result' ? 700 : 780;
+  const step = (now) => {
+    const t = Math.min(1, (now - started) / duration);
+    const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+    let point = null;
+    try { point = path.getPointAtLength(len * eased); } catch {}
+    if (point) { dot.setAttribute('cx', String(point.x)); dot.setAttribute('cy', String(point.y)); }
+    if (t < 1 && dot.isConnected) requestAnimationFrame(step);
+    else dot.remove();
+  };
+  requestAnimationFrame(step);
+}
+
+/* simulation world: same classes and data attributes as the live map */
+
+function simCards() {
+  const store = EXEC.simStore;
+  return (EXEC.sim ? EXEC.sim.agents : []).map((a) => {
+    const task = store ? EM.taskForAgent(store, a.id) : null;
+    const state = task ? EXEC_CARD_STATE[task.state] || 'idle' : 'idle';
+    return {
+      sim: true,
+      id: a.id,
+      lane: `${a.label} · ${a.lane}`,
+      model: a.model,
+      provider: 'sim',
+      state,
+      stateLabel: task ? EM.LABELS[task.state] : 'Idle',
+      tone: task ? EM.TONES[task.state] : 'idle',
+      task: task ? task.label : 'Awaiting assignment from Hermes',
+      reason: task && task.reason ? task.reason : '',
+      metrics: [{ label: 'simulated', value: 'no model', tone: 'amber' }],
+      progress: null,
+      latest: null
+    };
+  });
+}
+
+function buildSimModel() {
+  if (!EXEC.sim) simReset(EXEC.scenario);
+  return { sim: true, project: null, planState: null, cards: simCards(), laneRows: [], taskIndex: [], blockers: [], handoffs: [], orchestrator: { active: false, stage: { key: 'execute' } } };
+}
+
+function simCoordState(kind) {
+  const store = EXEC.simStore;
+  if (kind === 'hermes') {
+    if (execScopedTasks(store).some((t) => !EXEC_TERMINAL.has(t.state))) return { state: 'running', tone: 'cyan', stateLabel: 'Coordinating' };
+    if (store.run.state === 'completed') return { state: 'completed', tone: 'mint', stateLabel: 'Run complete' };
+    if (store.run.state === 'running') return { state: 'running', tone: 'cyan', stateLabel: 'Planning' };
+    return { state: 'idle', tone: 'idle', stateLabel: 'Idle' };
+  }
+  const last = [...store.events].reverse().find((e) => e.type === 'collab');
+  if (last && last.from === 'hermes' && EXEC.clock && EXEC.clock.t - last.at < 1200) return { state: 'running', tone: 'cyan', stateLabel: 'Checking' };
+  return { state: 'idle', tone: 'idle', stateLabel: 'On demand' };
+}
+
+function simHermesActivity() {
+  const last = [...EXEC.simStore.events].reverse().find((e) => ['task.assigned', 'task.retry', 'handoff', 'collab', 'run.started', 'run.ended'].includes(e.type));
+  if (!last) return '<span class="coord-live-dot" aria-hidden="true"></span><b>Idle</b><span>waiting for an objective</span>';
+  const text = last.type === 'task.assigned' ? `assigned ${last.taskId} → ${last.agent}`
+    : last.type === 'task.retry' ? `re-assigned ${last.taskId} → ${last.agent}`
+      : last.type === 'handoff' ? `handed ${last.from} output to ${last.taskId}`
+        : last.type === 'collab' ? (last.from === 'jev' ? 'received the JEV decision' : 'asked JEV for a routing check')
+          : last.type === 'run.started' ? 'arranging the objective into tasks' : 'collected every result';
+  return `<span class="coord-live-dot" aria-hidden="true"></span><b>${esc(simCoordState('hermes').stateLabel)}</b><span>${esc(text)}</span>`;
+}
+
+function simJevActivity() {
+  const last = [...EXEC.simStore.events].reverse().find((e) => e.type === 'collab');
+  if (!last) return '<span class="coord-live-dot" aria-hidden="true"></span><b>On demand</b><span>no routing check requested yet</span>';
+  return `<span class="coord-live-dot" aria-hidden="true"></span><b>${last.from === 'jev' ? 'Answered' : 'Checking'}</b><span>${esc(last.label || '')}</span>`;
+}
+
+function simAssignments() {
+  const tasks = execScopedTasks(EXEC.simStore);
+  if (!tasks.length) return '<span class="coord-quiet">No assignments yet</span>';
+  return `<ul class="exec-assign">${tasks.map((t) => `<li class="${EM.TONES[t.state]}"><span class="mdot"></span><b>${esc(t.id)}</b><span>${esc(t.agent || '—')}</span><em>${esc(EM.LABELS[t.state])}</em></li>`).join('')}</ul>`;
+}
+
+function simRunChip() {
+  const run = EXEC.simStore.run;
+  const tone = run.state === 'running' ? 'cyan' : run.state === 'completed' ? 'mint' : 'idle';
+  const label = run.state === 'running' ? 'Running' : run.state === 'completed' ? 'Completed' : 'Ready';
+  return `<span class="state-chip ${tone}" id="exec-run-chip">${archStateGlyph(run.state === 'completed' ? 'completed' : run.state === 'running' ? 'running' : 'idle')}${label}</span>`;
+}
+
+function simOrchestratorHtml() {
+  const store = EXEC.simStore;
+  const sel = ARCH_UI.selection.kind;
+  return `<section class="orchestrator-panel is-sim ${sel === 'orchestrator' ? 'is-selected' : ''}" data-arch-orchestrator aria-label="Orchestrator — simulation, no models running">
+    <div class="orch-top">
+      <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator</span>
+      <div class="orch-headline"><h3>${esc(EXEC.sim.title)}</h3><span>simulation · Hermes + JEV · no models running</span></div>
+      ${simRunChip()}
+      <button type="button" class="orch-inspect" data-select-orchestrator aria-label="Inspect the simulated run">Inspect</button>
+    </div>
+    <div class="orch-overview"><div class="orch-overview-main">
+      <span class="field-label">Shared objective</span>
+      <p class="orch-objective" id="exec-objective">${esc(store.run.objective || 'Press Play to send the objective to the Orchestrator.')}</p>
+      <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
+    </div></div>
+    <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
+      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes aria-labelledby="sim-hermes-title">
+        <div id="exec-hermes-head">${archCoordPanelHead('hermes', 'Hermes', 'Agent Coordinator', simCoordState('hermes'), sel === 'hermes')}</div>
+        <h5 id="sim-hermes-title" class="sr-only">Hermes, Agent Coordinator (simulated)</h5>
+        <p class="coord-desc">Arranges the objective into tasks and assigns them to agent models through the dispatch port.</p>
+        <div class="coord-activity is-live" id="exec-hermes-activity">${simHermesActivity()}</div>
+        <div class="coord-block"><span class="field-label">Assignments</span><div id="exec-hermes-assign">${simAssignments()}</div></div>
+        <span class="coord-port" aria-hidden="true"><i></i><span>dispatch port</span></span>
+      </article>
+      <div class="collab-link" data-collaboration-live="true" role="img" aria-label="Hermes and JEV collaboration link, simulated">
+        <svg viewBox="0 0 44 20" aria-hidden="true"><path class="collab-path" d="M5 10h34"/><path class="collab-arrow left" d="M5 10l5-3v6z"/><path class="collab-arrow right" d="M39 10l-5-3v6z"/></svg>
+        <span id="exec-collab-label">routing check</span>
+        <small>simulated</small>
+      </div>
+      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev aria-labelledby="sim-jev-title">
+        <div id="exec-jev-head">${archCoordPanelHead('jev', 'JEV', 'Orchestration Partner', simCoordState('jev'), sel === 'jev')}</div>
+        <h5 id="sim-jev-title" class="sr-only">JEV, Orchestration Partner (simulated)</h5>
+        <p class="coord-desc">Checks Hermes's routing decisions on request. It never dispatches to agents.</p>
+        <div class="coord-activity" id="exec-jev-activity">${simJevActivity()}</div>
+      </article>
+    </div>
+    <div class="orch-foot"><span><b>Simulation</b> — scripted events only · no models, CLIs, Orca session or credentials are used</span></div>
+  </section>`;
+}
+
+function simGateHtml() {
+  const tasks = execScopedTasks(EXEC.simStore);
+  const done = tasks.filter((t) => t.state === 'completed').length;
+  const failed = tasks.filter((t) => t.state === 'failed').length;
+  const selected = ARCH_UI.selection.kind === 'gate';
+  return `<button type="button" class="gate-panel ${selected ? 'is-selected' : ''}" data-select-gate id="exec-sim-gate" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect simulated results, ${done} returned">
+    <span class="gate-mark" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 1.8l5 2v4.1c0 3-2 5.1-5 6.3-3-1.2-5-3.3-5-6.3V3.8l5-2z"/><path d="M5.6 8l1.7 1.7 3.2-3.3"/></svg></span>
+    <span class="gate-title"><b>Result collection</b><span>simulated results return here</span></span>
+    <span class="gate-stats"><span class="gate-stat mint"><b>${done}</b>returned</span><span class="gate-stat coral"><b>${failed}</b>failed</span><span class="gate-stat"><b>${tasks.length}</b>tasks</span></span>
+    <span class="gate-note">simulation · select for details</span>
+  </button>`;
+}
+
+function execPaintSimPanels() {
+  const set = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
+  const sel = ARCH_UI.selection.kind;
+  set('#exec-hermes-head', archCoordPanelHead('hermes', 'Hermes', 'Agent Coordinator', simCoordState('hermes'), sel === 'hermes'));
+  set('#exec-jev-head', archCoordPanelHead('jev', 'JEV', 'Orchestration Partner', simCoordState('jev'), sel === 'jev'));
+  set('#exec-hermes-activity', simHermesActivity());
+  set('#exec-jev-activity', simJevActivity());
+  set('#exec-hermes-assign', simAssignments());
+  const objective = $('#exec-objective');
+  if (objective && EXEC.simStore.run.objective) objective.textContent = EXEC.simStore.run.objective;
+  const chip = $('#exec-run-chip');
+  if (chip) chip.outerHTML = simRunChip();
+  const gate = $('#exec-sim-gate');
+  if (gate) gate.outerHTML = simGateHtml();
+}
+
+function renderSimHeader(model) {
+  const heading = $('#arch-heading');
+  const subtitle = $('#arch-subtitle');
+  const meta = $('#arch-map-meta');
+  if (heading) heading.textContent = 'Simulation';
+  if (subtitle) subtitle.textContent = `${EXEC.sim.title}. A scripted demonstration of the orchestration flow: nothing is dispatched, and no model, CLI login, Orca session or API key is used.`;
+  archSetStatus($('#arch-overall'), archOverall(model));
+  if (meta) meta.textContent = `${model.cards.length} simulated agent panels · scenario “${EXEC.sim.title}”`;
+  const live = $('#arch-live');
+  if (live) { live.className = 'live-indicator sim'; live.innerHTML = '<i></i><span>simulated</span>'; }
+  const conditions = $('#arch-conditions');
+  if (conditions) conditions.innerHTML = '';
+  document.title = 'Simulation · agent2mind command';
+}
+
+function renderSimMap(model) {
+  const world = $('#arch-world');
+  if (!world) return;
+  world.innerHTML = `${simOrchestratorHtml()}
+    <div class="agent-grid" aria-label="Simulated agent panels">${model.cards.map((card, index) => archAgentCard(card, index)).join('')}</div>
+    ${simGateHtml()}
+    ${archEdgesSvg()}`;
+  applyArchSelection();
+}
+
+/* inspector + timeline */
+
+function execOutputPre(task) {
+  const text = task.output || '';
+  return `<pre class="exec-output" id="exec-output" data-task="${esc(task.id)}" tabindex="0" aria-label="Output for ${esc(task.label)}">${text ? `<span class="exec-chunk">${esc(text)}</span>` : '<span class="exec-output-empty">No output received yet.</span>'}</pre>`;
+}
+
+function execInspectorTask(task) {
+  const live = EXEC.mode === 'live';
+  const orca = live && EXEC.source === 'orca';
+  const row = (k, v) => (v == null || v === '' ? '' : `<div class="exec-kv"><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`);
+  const when = (v) => (v == null ? '' : live ? archRecordedTime(v) : `+${(Number(v) / 1000).toFixed(1)} s`);
+  let actions = '';
+  if (orca) actions = '<p class="exec-note">agent2mind reads Orca orchestration without changing it. Stop, retry or release a worker from its coordinator (<code>worker-stop</code>, <code>worker-start --retry-of</code>), not from here.</p>';
+  else if (live) actions = '<p class="exec-note">agent2mind observes dispatcher runs; it cannot cancel or retry them. The dispatcher timeout stops a run, and <code>agent-dispatch list</code> shows its state.</p>';
+  else actions = `${['assigned', 'running', 'waiting'].includes(task.state) ? `<button type="button" class="btn mini" data-sim-cancel="${esc(task.id)}">Cancel (simulation)</button>` : ''}${task.state === 'failed' ? `<button type="button" class="btn mini" data-sim-retry="${esc(task.id)}">Retry (simulation)</button>` : ''}`;
+  const honest = live && task.state === 'running'
+    ? `<p class="exec-note">“Working” means ${orca ? 'Orca reports the worker agent as live' : 'agent-dispatch reports the agent process as running'}. Inference activity, reasoning and token use are not observable from this backend.</p>`
+    : '';
+  const dispatch = orca ? EXEC.orcaDispatch[task.id] : '';
+  return `<div class="inspector-block exec-block">
+    <h4>${live ? 'Live execution' : 'Simulated execution'} <span class="exec-badge ${EM.TONES[task.state]}">${esc(EM.LABELS[task.state])}</span></h4>
+    <div class="exec-kvs">
+      ${row(orca ? 'Task' : live ? 'Worktree' : 'Task', task.label)}
+      ${live && !orca ? row('Project', task.project) : row('Task id', orca ? task.id.split(':').pop() : task.id)}
+      ${row('Dispatch', dispatch)}
+      ${row('Attempt', task.attempt > 1 ? task.attempt : '')}
+      ${row('Depends on', (task.dependsOn || []).join(', '))}
+      ${row('Assigned', when(task.assignedAt))}
+      ${row('Started', when(task.startedAt))}
+      ${row('Finished', when(task.endedAt))}
+      ${row('Exit code', task.exit)}
+      ${row('Commits ahead', task.commits)}
+      ${row('Tool', task.tool ? task.tool.label : '')}
+      ${row('Reason', task.reason)}
+    </div>
+    ${honest}
+    <h4 class="exec-out-head">Output ${task.truncated ? '<small>(latest part only; the full log stays at its source)</small>' : ''}</h4>
+    ${execOutputPre(task)}
+    <div class="exec-actions">${actions}</div>
+  </div>`;
+}
+
+function execInspectorLive(agentId) {
+  if (!EM) return '';
+  const task = execTaskFor(agentId);
+  if (!task) return `<div class="inspector-block exec-block"><h4>Live execution</h4><p class="exec-note">No ${EXEC.source === 'orca' ? 'Orca task' : 'agent-dispatch run'} for this agent in the current scope.</p></div>`;
+  return execInspectorTask(task);
+}
+
+function execInspectorContext() {
+  if (!EM) return '';
+  const c = EXEC.context;
+  const conn = execConnLabel();
+  const orca = EXEC.source === 'orca';
+  const kv = (k, v) => `<div class="exec-kv"><span>${esc(k)}</span><b>${esc(v)}</b></div>`;
+  return `<div class="inspector-block exec-block">
+    <h4>Execution context <span class="exec-conn ${conn.cls}"><i></i><span>${esc(conn.text)}</span></span></h4>
+    <div class="exec-kvs">
+      ${kv('Launched', c ? (c.kind === 'orca' ? 'inside Orca' : 'standalone') : '—')}
+      ${kv('Evidence', c ? c.evidence : 'not connected')}
+      ${kv('Server user', c && c.user ? c.user + (c.limited ? ' · limited' : '') : '—')}
+      ${kv('Monitoring source', EXEC_SOURCES[EXEC.source])}
+      ${orca ? kv('Orca', EXEC.orca ? (EXEC.orca.available ? `reachable · ${EXEC.orca.bin || 'orca'}${EXEC.orca.run ? ' · run ' + EXEC.orca.run.id : ''}` : EXEC.orca.reason || 'unavailable') : '—') : kv('Dispatcher', EXEC.dispatcher ? (EXEC.dispatcher.present ? EXEC.dispatcher.path : 'not found at ' + EXEC.dispatcher.path) : '—')}
+      ${kv('Orchestration', 'Claude Code CLI lead · Hermes coordinates · JEV checks on demand')}
+    </div>
+    ${c && c.limited ? `<p class="exec-note warn">${esc(c.limited)}. Run the server as orca (bin/serve.sh does this) to see every run.</p>` : ''}
+    ${orca && EXEC.orca && (EXEC.orca.errors || []).length ? `<p class="exec-note warn">Orca refused part of the read: ${esc(EXEC.orca.errors.join(' · '))}</p>` : ''}
+    <p class="exec-note">${orca
+      ? 'Orca states come from read-only task-list, worker-list and gate-list. agent2mind never calls orchestration check, so it cannot consume coordinator messages. “Unverifiable” liveness is shown as unknown, never as failed.'
+      : 'Live states come from each worktree\'s <code>.agent-status</code> and <code>.agent.log</code>. The dispatcher reports no tool calls, dependencies or JEV exchanges, so those are not drawn.'}</p>
+  </div>`;
+}
+
+function simInspector(selection) {
+  const store = EXEC.simStore;
+  const head = (eyebrow, title, sub) => archInspectorHead(eyebrow, title, sub);
+  const banner = '<div class="exec-sim-note"><b>Simulation</b> — no models are running</div>';
+  if (selection.kind === 'agent' || selection.kind === 'connection') {
+    const id = selection.kind === 'agent' ? selection.id : selection.agentId;
+    const agent = (EXEC.sim.agents || []).find((a) => a.id === id);
+    const task = EM.taskForAgent(store, id);
+    const extra = selection.kind === 'connection'
+      ? `<div class="inspector-block"><h4>${selection.edgeKind === 'dispatch' ? 'Assignment path' : 'Result path'}</h4><p>${selection.edgeKind === 'dispatch' ? 'Hermes assigns work to this agent through the dispatch port.' : 'This agent returns its result to result collection.'}</p></div>`
+      : '';
+    return head(selection.kind === 'agent' ? 'Simulated agent' : 'Simulated connection', agent ? agent.label : id, agent ? `${agent.lane} · ${agent.model}` : '')
+      + `<div class="inspector-body">${banner}${extra}${task ? execInspectorTask(task) : '<div class="inspector-block"><p>No task assigned yet.</p></div>'}</div>`;
+  }
+  if (selection.kind === 'hermes') {
+    return head('Agent Coordinator', 'Hermes', 'simulation · arranges and assigns work')
+      + `<div class="inspector-body">${banner}<div class="inspector-block"><h4>Activity</h4><div class="coord-activity">${simHermesActivity()}</div></div><div class="inspector-block"><h4>Assignments</h4>${simAssignments()}</div></div>`;
+  }
+  if (selection.kind === 'jev') {
+    const checks = store.events.filter((e) => e.type === 'collab');
+    return head('Orchestration Partner', 'JEV', 'simulation · routing check on demand')
+      + `<div class="inspector-body">${banner}<div class="inspector-block"><h4>Collaboration with Hermes</h4>${checks.length ? `<ul class="exec-assign">${checks.map((e) => `<li class="violet"><span class="mdot"></span><b>${e.from === 'jev' ? 'JEV → Hermes' : 'Hermes → JEV'}</b><span>${esc(e.label)}</span></li>`).join('')}</ul>` : '<p>No checks yet.</p>'}<p class="exec-note">JEV never dispatches to agents.</p></div></div>`;
+  }
+  if (selection.kind === 'gate') {
+    const tasks = execScopedTasks(store).filter((t) => EXEC_TERMINAL.has(t.state));
+    return head('Result collection', 'Results', 'simulation')
+      + `<div class="inspector-body">${banner}<div class="inspector-block"><h4>Returned</h4>${tasks.length ? `<ul class="exec-assign">${tasks.map((t) => `<li class="${EM.TONES[t.state]}"><span class="mdot"></span><b>${esc(t.id)}</b><span>${esc(t.reason || t.label)}</span><em>${esc(EM.LABELS[t.state])}</em></li>`).join('')}</ul>` : '<p>Nothing returned yet.</p>'}</div></div>`;
+  }
+  const sum = EM.summarize(store);
+  return head('Orchestrator', EXEC.sim.title, 'simulation · Hermes + JEV')
+    + `<div class="inspector-body">${banner}<div class="inspector-block"><h4>Shared objective</h4><p>${esc(store.run.objective || 'Not sent yet — press Play.')}</p></div>
+      <div class="inspector-block"><h4>Run</h4><div class="exec-run-line">${execRunLine()}</div><p class="exec-note">${sum.total} tasks · scenario “${esc(EXEC.sim.title)}” is deterministic: Restart replays the same sequence.</p></div>
+      <div class="inspector-block"><h4>What this demonstrates</h4><p>An objective entering the Orchestrator, Hermes and JEV collaborating, Hermes assigning work, concurrent agents, incremental output, dependency waiting and handoff, result collection${EXEC.scenario === 'recovery' ? ', failure with retry, and cancellation' : ''}.</p></div></div>`;
+}
+
+function execEventText(ev, store) {
+  const task = ev.taskId ? store.tasks[ev.taskId] : null;
+  const who = (task && task.agent) || ev.agent || '';
+  const label = task ? task.label : '';
+  switch (ev.type) {
+    case 'run.started': return { title: 'Objective received', detail: ev.objective || '', tone: 'violet' };
+    case 'run.ended': return { title: 'Run completed', detail: 'all results collected', tone: 'mint' };
+    case 'collab': return { title: ev.from === 'jev' ? 'JEV → Hermes' : 'Hermes → JEV', detail: ev.label || '', tone: 'violet' };
+    case 'task.assigned': return { title: 'assigned', detail: label, tone: 'violet', agent: who };
+    case 'agent.started': return { title: 'working', detail: label, tone: 'cyan', agent: who };
+    case 'tool.started': return { title: 'tool', detail: ev.label || '', tone: 'cyan', agent: who };
+    case 'task.waiting': return { title: 'waiting', detail: ev.reason || '', tone: 'amber', agent: who };
+    case 'handoff': return { title: 'handoff received', detail: `from ${ev.from || 'upstream task'}`, tone: 'cyan', agent: who };
+    case 'task.completed': return { title: 'completed', detail: ev.reason || label, tone: 'mint', agent: who };
+    case 'task.failed': return { title: 'failed', detail: ev.reason || label, tone: 'coral', agent: who };
+    case 'task.retry': return { title: 'retry assigned', detail: label, tone: 'amber', agent: who };
+    case 'cancel.requested': return { title: 'cancelling', detail: ev.reason || '', tone: 'amber', agent: who };
+    case 'cancel.confirmed': return { title: 'cancelled', detail: ev.reason || '', tone: 'idle', agent: who };
+    case 'connection.lost': return { title: EXEC.source === 'orca' && EXEC.mode === 'live' ? 'Source unavailable' : 'Connection lost', detail: ev.detail || '', tone: 'coral' };
+    case 'connection.restored': return { title: 'Connected', detail: ev.detail || '', tone: 'mint' };
+    default: return null;
+  }
+}
+
+function execTimelineHtml() {
+  const store = execStore();
+  if (!EM || !store) return '';
+  const sim = EXEC.mode === 'sim';
+  const tasks = execScopedTasks(store);
+  const scoped = new Set(tasks.map((t) => t.id));
+  const agents = [...new Set(tasks.map((t) => t.agent).filter(Boolean))];
+  const filter = EXEC.filter;
+  const rows = [];
+  for (let i = store.events.length - 1; i >= 0 && rows.length < 40; i--) {
+    const ev = store.events[i];
+    if (ev.type === 'output' || ev.type === 'tool.ended' || ev.type === 'task.queued') continue;
+    if (ev.taskId && !scoped.has(ev.taskId)) continue;
+    const task = ev.taskId ? store.tasks[ev.taskId] : null;
+    if (filter.startsWith('agent:') && (!task || task.agent !== filter.slice(6))) continue;
+    if (filter.startsWith('task:') && ev.taskId !== filter.slice(5)) continue;
+    const t = execEventText(ev, store);
+    if (!t) continue;
+    const when = sim ? `+${(Number(ev.at) / 1000).toFixed(1)} s` : ev.at ? archRecordedTime(ev.at) : '';
+    const title = t.agent
+      ? `<button type="button" class="event-agent" data-select-agent="${esc(t.agent)}">${esc(t.agent)}</button> <span>${esc(t.title)}</span>`
+      : `<b>${esc(t.title)}</b>`;
+    rows.push(`<li class="event" style="--tone:${archToneVar(t.tone)}"><span class="event-title">${title}</span><time>${esc(when)}</time><span class="event-detail">${esc(t.detail)}</span></li>`);
+  }
+  const options = ['<option value="">All agents and tasks</option>']
+    .concat(agents.map((a) => `<option value="agent:${esc(a)}" ${filter === 'agent:' + a ? 'selected' : ''}>Agent · ${esc(a)}</option>`))
+    .concat(tasks.slice(-20).map((t) => `<option value="task:${esc(t.id)}" ${filter === 'task:' + t.id ? 'selected' : ''}>Task · ${esc(short(t.label, 40))}</option>`));
+  const empty = sim
+    ? 'Press Play: simulated events appear here as they happen.'
+    : EXEC.conn === 'disconnected' ? 'Disconnected — no new live events.'
+      : EXEC.conn === 'unavailable' ? 'Orca is not readable from this server.'
+        : `No ${EXEC.source === 'orca' ? 'Orca task' : 'agent-dispatch run'} events in this scope yet.`;
+  return `<section class="timeline-group exec-timeline"><h4>${sim ? 'Simulated execution events' : `Live execution events · ${esc(EXEC_SOURCES[EXEC.source])}`}
+      <label class="exec-filter"><span class="sr-only">Filter execution events</span><select data-exec-filter>${options.join('')}</select></label></h4>
+    ${rows.length ? `<ol class="timeline">${rows.join('')}</ol>` : `<div class="event-empty">${empty}</div>`}</section>`;
 }
 
 /* ---------- pan, zoom, fit and map geometry ------------------------------------------------- */
@@ -2251,7 +3245,7 @@ function renderArchitecture() {
   if (modeChanged || viewChanged) root.classList.remove('has-interacted');
   let model;
   try {
-    model = buildArchModel();
+    model = EXEC.mode === 'sim' && EM ? buildSimModel() : buildArchModel();
   } catch (error) {
     console.error('architecture model failed', error);
     const world = $('#arch-world');
@@ -2269,14 +3263,20 @@ function renderArchitecture() {
   if (ARCH_UI.selection.kind === 'connection' && !model.cards.some((card) => card.id === ARCH_UI.selection.agentId)) {
     ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
   }
-  renderArchHeader(model);
-  renderArchProjects(model);
-  renderArchConditions(model);
-  renderArchMap(model);
+  if (model.sim) {
+    renderSimHeader(model);
+    renderSimMap(model);
+  } else {
+    renderArchHeader(model);
+    renderArchProjects(model);
+    renderArchConditions(model);
+    renderArchMap(model);
+  }
   renderArchInspector();
   renderArchActivity();
   applyArchSelection();
   renderTopStatus();
+  execPaintHeader();
   requestAnimationFrame(() => {
     if (!archVisible()) return;
     if (ARCH_UI.mode === 'canvas') {
@@ -2288,6 +3288,7 @@ function renderArchitecture() {
     }
   });
   startArchActivity();
+  execSync();
 }
 
 /* ---------- pointer, keyboard and lifecycle ------------------------------------------------- */
@@ -2299,6 +3300,7 @@ function archSetPaused(paused) {
   document.body.classList.toggle('arch-paused', ARCH_UI.paused);
   if (ARCH_UI.paused) stopArchActivity();
   else if (archVisible() && ARCH_PROJECT) startArchActivity();
+  execSync();
 }
 
 function archInspectorCollapsed() {
@@ -2433,6 +3435,22 @@ function initArchitecture() {
     }
     if (target.closest('[data-arch-inspector-toggle]')) { archToggleInspector(); return; }
     if (target.closest('#arch-refresh')) { archRefreshState(); return; }
+    // Execution layer controls. None of these start, route or stop a real run.
+    const modeButton = target.closest('[data-exec-mode]');
+    if (modeButton) { setExecMode(modeButton.dataset.execMode); return; }
+    if (target.closest('[data-exec-retry]')) { execRetryLive(); return; }
+    const altSource = target.closest('[data-exec-source-alt]');
+    if (altSource) { setExecSource('dispatch'); return; }
+    const simButton = target.closest('[data-sim]');
+    if (simButton) {
+      if (simButton.dataset.sim === 'play') simPlay(!(EXEC.clock && EXEC.clock.playing));
+      else if (simButton.dataset.sim === 'restart') simRestart();
+      return;
+    }
+    const simCancelButton = target.closest('[data-sim-cancel]');
+    if (simCancelButton) { if (EXEC.mode === 'sim') simCancel(simCancelButton.dataset.simCancel); return; }
+    const simRetryButton = target.closest('[data-sim-retry]');
+    if (simRetryButton) { if (EXEC.mode === 'sim') simRetry(simRetryButton.dataset.simRetry); return; }
     const projectTab = target.closest('[data-arch-project]');
     if (projectTab) {
       selectArchProject(projectTab.dataset.archProject === '__fleet' ? '' : projectTab.dataset.archProject);
@@ -2468,6 +3486,17 @@ function initArchitecture() {
       }, 50);
       return;
     }
+  });
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (!t || !t.matches) return;
+    if (t.matches('#exec-source')) setExecSource(t.value);
+    else if (t.matches('#exec-orca-run')) { EXEC.orcaRun = t.value; EXEC.primed = false; execRetryLive(); }
+    else if (t.matches('#exec-sim-scenario')) { EXEC.scenario = t.value; simRestart(); }
+    else if (t.matches('#exec-sim-speed')) {
+      EXEC.speed = Number(t.value) || 1;
+      if (EXEC.clock) EXEC.clock = { ...EXEC.clock, speed: EXEC.speed };
+    } else if (t.matches('[data-exec-filter]')) { EXEC.filter = t.value; renderArchActivity(); }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && archVisible() && !document.querySelector('.modal:not([hidden])')) {
@@ -2523,6 +3552,8 @@ function selectArchProject(name) {
   ARCH_UI.selectionExplicit = false;
   ARCH_UI.view.manual = false;
   ARCH_UI.viewKey = name || '__fleet__';
+  EXEC.primed = false; // a new scope's existing runs are history, not news
+  EXEC.filter = '';
   stopArchActivity();
   const project = archProject();
   document.title = (project ? project.name : 'Fleet') + ' · agent2mind command';
