@@ -81,6 +81,7 @@ function renderFleet() {
     const cls = ['card', !a.ready ? 'off' : '', setupError ? 'error' : '', softSetup ? 'attention' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
     const dotCls = setupError ? 'error' : softSetup ? 'attention' : drift ? 'drift' : 'ok';
     const reasons = Object.entries(h.reasons || {}).sort((x, y) => y[1] - x[1]).slice(0, 3);
+    const capacity = (S.capabilities?.agents || []).find((x) => x.id === a.id)?.capacity || null;
     const score = h.score ?? 0;
     const C = 113;
     const nativeOpts = (a.models || []).filter((m) => !orModel(m)).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join('');
@@ -122,6 +123,9 @@ function renderFleet() {
           ${a.flagVerified ? '' : '<span class="tag warn">flag unverified</span>'}
           ${a.catalogAgeDays != null && a.catalogAgeDays > 7 ? `<span class="tag warn">catalog ${a.catalogAgeDays}d old</span>` : ''}
           ${a.research && a.research.status !== 'fixed' ? '<span class="tag bad">headless unverified</span>' : ''}
+          ${capacity ? `<span class="tag ${capacity.status === 'busy' ? 'warn' : 'ok'}">${esc(capacity.status)}${capacity.activeRuns ? ' ' + capacity.activeRuns : ''}</span>` : ''}
+          ${capacity?.provider ? `<span class="tag">${esc(capacity.provider)}</span>` : ''}
+          ${capacity && capacity.tokenHeadroom !== 'unknown' ? `<span class="tag ${capacity.tokenHeadroom === 'exhausted' ? 'bad' : 'warn'}">tokens ${esc(capacity.tokenHeadroom)}</span>` : ''}
           ${reasons.map(([k, v]) => `<span class="tag ${k === 'billing' || k === 'auth' || k === 'model' ? 'bad' : k === 'timeout' || k === 'scope' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join('')}
           ${h.lastDate ? `<span class="tag">${esc(h.lastDate)}</span>` : '<span class="tag">no history</span>'}
         </div>

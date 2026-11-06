@@ -4,6 +4,7 @@ import { byId, EXCLUDED } from './agents.mjs';
 import * as P from './paths.mjs';
 import * as OR from './openrouter.mjs';
 import { codebaseDigest } from './codebase.mjs';
+import { buildCapacity } from './capacity.mjs';
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const CONTROLLERS = {
@@ -12,8 +13,12 @@ export const CONTROLLERS = {
 };
 export const DEFAULT_CONTROLLER = 'opus';
 
-export function projectFacts(project, strategy, scan, { deep = false } = {}) {
+export function projectFacts(project, strategy, scan, { deep = false, capacity = null } = {}) {
   const cfg = strategy.projects[project.name] || {};
+  const caps = capacity || buildCapacity({
+    agents: scan.agents || [], strategy: strategy.agents || [], projects: scan.projects || [],
+    openrouter: { credits: OR.creditsCache() }
+  });
   const candidates = scan.agents
     // a plan row must name a model the CLI can switch to; vendor-locked agents whose
     // catalog is unknown (codebuddy) are dispatchable by hand but cannot be planned.
@@ -26,7 +31,8 @@ export function projectFacts(project, strategy, scan, { deep = false } = {}) {
         models: (a.models || []).slice(0, 12),
         defaultModel: a.model.value || (a.models || [])[0] || '',
         effortFlag: def.effort || '',
-        used: (project.agentsUsed || []).includes(a.id)
+        used: (project.agentsUsed || []).includes(a.id),
+        capacity: caps[a.id] || null
       };
     });
   return {
@@ -67,7 +73,7 @@ export function heuristicPlan(facts) {
       model,
       fallback: c.models.filter((m) => m !== model).slice(0, 2),
       effort: c.effortFlag ? (c.used ? 'high' : 'medium') : '',
-      reason: c.used ? 'has dispatch history in this project' : 'matches the project stack'
+      reason: `${c.used ? 'has dispatch history in this project' : 'matches the project stack'}${c.capacity ? ` · ${c.capacity.status} · ${c.capacity.provider}` : ''}`
     };
   });
   return {
@@ -89,6 +95,7 @@ Rules:
 - Use effort only when effortFlag is non-empty; allowed: ${EFFORTS.join(', ')}.
 - For each agent choose 0-2 fallback models from the same candidate list, after the primary model.
 - Prefer agents with history in this project; consider stack, failures and lane.
+- Consider each candidate's capacity: idle/busy, activeRuns, provider, tokenHeadroom, resetAt and credits. Prefer idle/high-headroom agents; do not invent a capacity value. If capacity is unknown, say so rather than treating it as idle.
 - Return ONLY valid JSON, no markdown:
 {"rationale":"one short paragraph","agents":[{"id":"codex","model":"...","fallback":["..."],"effort":"high","reason":"..."}]}`;
 }

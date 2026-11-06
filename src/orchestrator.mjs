@@ -70,6 +70,9 @@ workers and does not edit worker files.
   \`mcp_agent2mind_recommend_model\` (or the \`mcp__agent2mind__*\` names in Claude Code/Orca) when
   available. It must use the live matrix and report \`generatedAt\`/\`staleSeconds\`; never rely on
   remembered model names. If the tools are absent, use \`fleet.json\` plus the ladder/log and say so.
+- Capacity fields — idle/busy, active runs, provider, token/credit headroom and reset time — apply
+  to every agent, not only the currently selected one. Unknown headroom or reset time is **unknown**,
+  not idle and not a reason to invent a number.
 - Models can be switched off/on, added, removed or repriced. Re-check after any change.
 
 ### 4. Ask for external model feedback

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
+import { buildCapacity } from './capacity.mjs';
 
 const ORID = (id) => String(id || '').replace(/^openrouter\//, '');
 
@@ -36,6 +37,14 @@ function scoreRow(agent, row) {
   if (agent.flagVerified) score += 5; else { score -= 10; reasons.push('flag unverified'); }
   if (!agent.dispatchable) { score -= 100; reasons.push('no dispatcher'); }
   if (Number.isFinite(row.promptPerM)) { score -= Math.min(10, row.promptPerM * 2); reasons.push(`$${row.promptPerM}/1M in`); }
+  const c = agent.capacity;
+  if (c) {
+    if (c.status === 'busy') { score -= 12 + Math.min(12, c.activeRuns * 3); reasons.push(`${c.activeRuns} active`); }
+    else if (c.status === 'idle') { score += 6; reasons.push('idle'); }
+    if (c.tokenHeadroom === 'exhausted') { score -= 30; reasons.push('token capacity exhausted'); }
+    else if (c.tokenHeadroom === 'low') { score -= 12; reasons.push('token capacity low'); }
+    if (c.credits && Number.isFinite(c.credits.remaining)) reasons.push(`credits ${c.credits.remaining}`);
+  }
   return { score: Math.round(score * 10) / 10, reasons };
 }
 
@@ -54,7 +63,8 @@ export function recommendFromCapabilities(caps, { taskType = '', limit = 5 } = {
         score: ranked.score, reasons: ranked.reasons,
         context: m.context, free: m.free,
         promptPerM: m.promptPerM, completionPerM: m.completionPerM,
-        flagVerified: a.flagVerified, dispatchable: a.dispatchable
+        flagVerified: a.flagVerified, dispatchable: a.dispatchable,
+        capacity: a.capacity || null
       });
     }
   }
@@ -65,6 +75,10 @@ export function buildCapabilities({ scan, strategy, health, openrouter, policy =
   const index = catalogIndex(openrouter);
   const strat = new Map((strategy?.agents || []).map((a) => [a.id, a]));
   const rules = policy?.rules || {};
+  const capacities = buildCapacity({
+    agents: scan?.agents || [], strategy: strategy?.agents || [], health, openrouter,
+    projects: scan?.projects || []
+  });
   const agents = (scan?.agents || []).map((a) => {
     const s = strat.get(a.id) || {};
     const current = s.model || a.model?.value || null;
@@ -102,6 +116,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, policy =
         reasons: health?.agents?.[a.id]?.reasons || {}
       },
       tasks: taskList(rules, a.id),
+      capacity: capacities[a.id] || null,
       models
     };
   });

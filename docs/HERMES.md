@@ -65,7 +65,10 @@ The snapshot contains `generatedAt`, policy rules, each agent's readiness/dispat
 health, allowed task types, and every known model with availability, verification, context, price and
 free-tier state. A model is `available` only when the agent is ready, dispatchable and the CLI
 advertises it; a current-but-unadvertised model stays `verified:false` and is not recommended.
-`recommendations` is precomputed per policy task type.
+Every agent also carries a `capacity` record: `status` (idle/busy), `activeRuns`, `provider`,
+`providerSource`, `tokenHeadroom`, `resetAt`, OpenRouter `credits`, and explicit `unknown` sources.
+Recommendations score idle/busy and headroom uniformly for every agent. `resetAt` is `null` when the
+CLI does not expose it; never invent one. `recommendations` is precomputed per policy task type.
 
 ## MCP tools
 

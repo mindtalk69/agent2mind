@@ -79,6 +79,9 @@ workers and does not edit worker files.
   `mcp_agent2mind_recommend_model` (or the `mcp__agent2mind__*` names in Claude Code/Orca) when
   available. It must use the live matrix and report `generatedAt`/`staleSeconds`; never rely on
   remembered model names. If the tools are absent, use `fleet.json` plus the ladder/log and say so.
+- Capacity fields — idle/busy, active runs, provider, token/credit headroom and reset time — apply
+  to every agent, not only the currently selected one. Unknown headroom or reset time is **unknown**,
+  not idle and not a reason to invent a number.
 - Models can be switched off/on, added, removed or repriced. Re-check after any change.
 
 ### 4. Ask for external model feedback
@@ -140,7 +143,7 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (92 tests)
+npm test                         # node:test suite (95 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
@@ -171,6 +174,7 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/discovery.mjs` — curated known-agent discovery; installed but unregistered candidates only.
 - `src/verify.mjs` — read-only agent/model checks and copyable manual remediation steps.
 - `src/headless.mjs` — known non-interactive command contracts (Goose, Cline).
+- `src/capacity.mjs` — uniform idle/provider/token-credit evidence for every agent.
 - `src/research.mjs` — Context7-first headless research with a web fallback.
 - `src/orca-sync.mjs` — “Sync With Orca”: bin symlinks plus the orca account’s agent2mind MCP registration.
 - `src/capabilities.mjs` — live agent×model matrix + task recommendations for Hermes.

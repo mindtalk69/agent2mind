@@ -35,7 +35,7 @@ function toolList() {
     },
     {
       name: 'recommend_model',
-      description: 'Recommend the best current agent/model pair for a task type, using readiness, dispatcher support, health, context and price. Re-run this after models are switched, disabled, added or removed; the snapshot is generated from live scan state.',
+      description: 'Recommend the best current agent/model pair for a task type, using readiness, dispatcher support, health, context, price, idle/busy state, provider and token/credit headroom. Re-run this after models or agents become busy; the snapshot is generated from live scan state.',
       inputSchema: {
         type: 'object',
         properties: {

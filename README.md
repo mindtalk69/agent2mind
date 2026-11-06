@@ -365,7 +365,10 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
 
 The matrix marks a model available only when the agent is ready, dispatchable, **and** the agent
 actually advertises that model. A model typed into strategy but not advertised by the CLI stays
-`verified:false` and is excluded from recommendations.
+`verified:false` and is excluded from recommendations. Every agent also gets a capacity record:
+idle/busy (live process/worktree evidence), provider (model/config), OpenRouter credits when
+applicable, and token/reset headroom only when a real source exists. Unknown headroom stays
+`unknown`; reset time is not invented. Recommendations score those fields for every agent.
 
 External feedback is available through `mcp_agent2mind_model_feedback` (Hermes) /
 `mcp__agent2mind__model_feedback` (Claude/Orca), which pulls modelgrep.com's free JSON API; Hermes can
