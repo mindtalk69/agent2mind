@@ -1,9 +1,10 @@
 # Handoff — state of agent2mind
 
-_Last updated 2026-11-06 18:25. State: the Architecture tab is now a functional command center —
+_Last updated 2026-11-06 20:18. State: the Architecture tab is a functional command center —
 vector logo, per-project maps, a shared Orchestrator container with **Hermes (Agent Coordinator)** and
 **JEV (Orchestration Partner)**, real-data agent panels, contextual inspector, activity timeline,
-pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion path. `npm test` passes
+pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion path — plus **Live /
+Simulation** execution views and a **Layout** menu (below), merged and pushed to `origin/main` 2026-11-06. `npm test` passes
 179/179 (map layout chooser, live execution + simulation model, architecture view-model, hierarchy guardrail, theme/token contrast, Codex EPIPE and
 TokenEconomizer detection/planning tests). The open items below are the remainder; read this first,
 then `GUIDE.md`._
@@ -26,7 +27,20 @@ simulation are `public/exec-model.js`. `bin/serve.sh` now forwards `AGENT2MIND_C
 sender terminal (without `--run` they fail `no_active_sender_terminal`; the monitor always passes `--run`
 and never `--from`); `worker-list` → `result.workers`. **Still unverified:** task/worker/gate *row*
 fields — every list was empty (only `run_legacy_local`). Re-check after the first real
-`orchestration worker-start`. Restart `agent2mind.service` to pick this up._
+`orchestration worker-start`: capture `task-list --run <id>`, `worker-list --run <id>` and
+`gate-list --run <id>` as orca (`sudo -u orca -H bash -lc 'orca-ide orchestration … --json'`) and
+compare with `normalizeTask/Worker/Gate` in `src/orca-monitor.mjs`. Live as `mlk` shows **limited** /
+**Orca unavailable** by design; only the orca service sees every run._
+
+_2026-11-06 20:00: the map toolbar has a **Layout** menu (per-browser `localStorage`): Arrangement
+**Auto** (measures 2–6 columns via `chooseLayout` in `public/arch-model.js`) / Grid / Wide / Column,
+Detail **Compact**, Connections **Clear**. Edge strokes scale by `1/zoom` (cap 2×), hover lights a
+panel's two edges, re-arrangement glides (WAAPI FLIP, instant with reduced motion). 1920×1080 fleet
+map: Grid 64% → Auto 77% → Auto+Compact 97%. All Architecture selects share `.a2m-select`
+(derived from the Hermes plan-model combo box). Merged as `44c0c37`, pushed. The running
+`agent2mind.service` (as orca, since 19:45) already has this server code; `public/` is read per
+request, so UI changes need no restart, `src/` changes do. Apply backups (`*.agent2mind.bak.*`) and
+`.harnesskit/` are now gitignored._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
