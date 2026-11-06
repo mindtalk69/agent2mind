@@ -7,3 +7,7 @@ data/openrouter-models.json
 data/openrouter-credits.json
 data/capabilities.json
 openrouter.key
+# apply backups (mode 600) stay local
+*.agent2mind.bak.*
+# HarnessKit session telemetry
+.harnesskit/
