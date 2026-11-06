@@ -330,3 +330,14 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .docs-foot{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:10px 16px;border-top:1px solid #1b2434;font-size:11.5px}
 .docs-foot code{font-size:11.5px;color:#cfe0f5}
 @media (max-width:700px){.docs-row .why{display:none}}
+
+/* Scan & register: show a waiting form immediately, then the selectable list. */
+.scan-loading{display:flex;align-items:center;gap:13px;padding:26px 4px;color:var(--dim)}
+.scan-loading b{display:block;color:var(--ink);font-size:13px}
+.scan-loading .why{margin-top:4px;line-height:1.5}
+.spinner{width:18px;height:18px;flex:0 0 auto;border:2px solid #26344d;border-top-color:var(--accent);border-radius:50%;animation:scan-spin .8s linear infinite}
+@keyframes scan-spin{to{transform:rotate(360deg)}}
+.scan-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0 2px}
+.scan-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-bottom:4px}
+.scan-head b{font-size:12px}
+.scan-head .tag{margin-left:auto}

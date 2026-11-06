@@ -1207,6 +1207,11 @@ function toast(msg) {
 }
 
 document.addEventListener('change', (e) => {
+  if (e.target.matches('[data-scan-pick]')) return updateScanSelection();
+  if (e.target.matches('[data-scan-all]')) {
+    document.querySelectorAll('[data-scan-pick]').forEach((el) => { el.checked = e.target.checked; });
+    return updateScanSelection();
+  }
   if (e.target.id === 'arch-project') {
     ARCH_PROJECT = e.target.value;
     ARCH_PLAN = null;
@@ -1279,12 +1284,57 @@ $('#addform').onsubmit = async (e) => {
 // Fleet → Scan & register: discover known installed CLIs that are not in
 // data/agents.json yet. Preview first; the operator decides to register.
 let AGENT_SCAN = [];
+let AGENT_SCAN_BUSY = false;
+let AGENT_SCAN_GEN = 0;
+
+function scanSelectedIds() {
+  return [...document.querySelectorAll('[data-scan-pick]:checked')].map((el) => el.value);
+}
+function updateScanSelection() {
+  const picks = [...document.querySelectorAll('[data-scan-pick]')];
+  const selected = picks.filter((el) => el.checked).length;
+  const all = document.querySelector('[data-scan-all]');
+  if (all) {
+    all.checked = picks.length > 0 && selected === picks.length;
+    all.indeterminate = selected > 0 && selected < picks.length;
+    all.disabled = picks.length === 0 || AGENT_SCAN_BUSY;
+  }
+  const btn = document.querySelector('[data-agent-scan-apply]');
+  if (btn) {
+    btn.disabled = AGENT_SCAN_BUSY || selected === 0;
+    btn.textContent = AGENT_SCAN_BUSY ? 'Registering…' : selected ? `Register selected (${selected})` : 'Register selected';
+  }
+  const count = $('#scan-selected');
+  if (count) count.textContent = `${selected} of ${picks.length} selected`;
+}
+function agentScanLoading() {
+  return `<div class="modal-bg"></div>
+    <div class="modal-panel">
+      <div class="modal-head"><b>Scan &amp; register agents</b><span class="src">waiting for discovery</span><button class="x" data-close-agent-scan>×</button></div>
+      <div class="docs-body">
+        <div class="scan-loading"><span class="spinner"></span><div><b>Scanning installed CLIs…</b><div class="why">Checking PATH and <code>.agents/bin</code>. The form appears when the scan finishes; nothing is written yet.</div></div></div>
+      </div>
+      <div class="docs-foot"><span class="src">please wait for the candidate form</span><button class="btn danger" disabled>Scanning…</button></div>
+    </div>`;
+}
+function agentScanError(message) {
+  return `<div class="modal-bg" data-close-agent-scan></div>
+    <div class="modal-panel">
+      <div class="modal-head"><b>Scan &amp; register agents</b><span class="src">scan failed</span><button class="x" data-close-agent-scan>×</button></div>
+      <div class="docs-body"><div class="docs-sum">${esc(message)}</div></div>
+      <div class="docs-foot"><span class="src">no files were changed</span><button class="btn" data-agent-scan-retry>Retry scan</button></div>
+    </div>`;
+}
 function agentScanModal(candidates) {
   const rows = candidates.length ? candidates.map((c) => {
     const needs = !c.flagVerified || c.dispatchable === false;
     const why = c.dispatchable === false ? 'dispatch unsupported' : needs ? 'needs setup' : 'ready to add';
-    return `<div class="docs-sec">
-      <div class="docs-row"><b>${esc(c.id)}</b><span class="src">${esc(c.bin)}${c.version ? ' · ' + esc(c.version) : ''}</span><span class="tag ${needs ? 'warn' : 'ok'}" style="margin-left:auto">${esc(why)}</span></div>
+    return `<div class="docs-sec scan-sec">
+      <div class="scan-head">
+        <label class="chk"><input type="checkbox" data-scan-pick value="${esc(c.id)}" checked aria-label="select ${esc(c.id)}" /> <b>${esc(c.id)}</b></label>
+        <span class="src">${esc(c.bin)}${c.version ? ' · ' + esc(c.version) : ''}</span>
+        <span class="tag ${needs ? 'warn' : 'ok'}">${esc(why)}</span>
+      </div>
       <div class="docs-row"><span class="lbl">model flag</span><span class="why">${esc(c.flag)}${c.flagVerified ? ' · found in --help' : ' · unverified'}</span></div>
       <div class="docs-row"><span class="lbl">default model</span><span class="why">not set — choose it on the card after registering</span></div>
       ${c.flagNote ? `<div class="docs-row"><span class="why">${esc(c.flagNote)}</span></div>` : ''}
@@ -1294,27 +1344,42 @@ function agentScanModal(candidates) {
     <div class="modal-panel">
       <div class="modal-head"><b>Scan &amp; register agents</b><span class="src">${candidates.length} new candidate(s)</span><button class="x" data-close-agent-scan>×</button></div>
       <div class="docs-body">
-        <div class="docs-sum">Known CLIs found on PATH / <code>.agents/bin</code> that are not in <code>data/agents.json</code>. Nothing is written until you register.</div>
+        <div class="docs-sum">Known CLIs found on PATH / <code>.agents/bin</code> that are not in <code>data/agents.json</code>. Nothing is written until you register the selected agents.</div>
+        ${candidates.length ? `<div class="scan-tools"><label class="chk"><input type="checkbox" data-scan-all checked /> Select all candidates</label><span class="src" id="scan-selected"></span></div>` : ''}
         ${rows}
       </div>
-      <div class="docs-foot"><span class="src">new agents land as <b>needs setup</b> until a model + verified flag are set</span><button class="btn danger" data-agent-scan-apply ${candidates.length ? '' : 'disabled'}>Register ${candidates.length} agent(s)</button></div>
+      <div class="docs-foot"><span class="src">new agents land as <b>needs setup</b> until a model + verified flag are set</span><button class="btn danger" data-agent-scan-apply ${candidates.length ? '' : 'disabled'}>Register selected</button></div>
     </div>`;
 }
 async function openAgentScan() {
   const el = $('#agent-scan');
-  if (!el) return;
+  if (!el || AGENT_SCAN_BUSY) return;
+  const gen = ++AGENT_SCAN_GEN;
+  AGENT_SCAN_BUSY = true;
+  AGENT_SCAN = [];
+  el.innerHTML = agentScanLoading();
+  el.hidden = false;
   try {
     const r = await fetch('/api/agents/discover', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     const d = await r.json();
+    if (gen !== AGENT_SCAN_GEN) return;
     if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
     AGENT_SCAN = d.candidates || [];
     el.innerHTML = agentScanModal(AGENT_SCAN);
-    el.hidden = false;
-  } catch (e) { toast('agent scan failed: ' + String(e.message || e)); }
+    AGENT_SCAN_BUSY = false;
+    updateScanSelection();
+  } catch (e) {
+    if (gen !== AGENT_SCAN_GEN) return;
+    AGENT_SCAN_BUSY = false;
+    el.innerHTML = agentScanError('Agent scan failed: ' + String(e.message || e));
+  }
 }
 async function applyAgentScan() {
-  if (!AGENT_SCAN.length) return;
-  const ids = AGENT_SCAN.map((c) => c.id);
+  if (AGENT_SCAN_BUSY) return;
+  const ids = scanSelectedIds();
+  if (!ids.length) return toast('select at least one agent to register');
+  AGENT_SCAN_BUSY = true;
+  updateScanSelection();
   try {
     const r = await fetch('/api/agents/discover', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apply: true, ids }) });
     const d = await r.json();
@@ -1323,11 +1388,17 @@ async function applyAgentScan() {
     toast(`registered ${(d.added || []).length} agent(s)${failed ? `; ${failed} failed` : ''}`);
     closeAgentScan();
     await load(true);
-  } catch (e) { toast('agent registration failed: ' + String(e.message || e)); }
+  } catch (e) {
+    AGENT_SCAN_BUSY = false;
+    updateScanSelection();
+    toast('agent registration failed: ' + String(e.message || e));
+  }
 }
 function closeAgentScan() {
+  AGENT_SCAN_GEN++;
   const el = $('#agent-scan');
   if (el) { el.hidden = true; el.innerHTML = ''; }
+  AGENT_SCAN_BUSY = false;
 }
 $('#scan-agents').onclick = openAgentScan;
 
@@ -1418,6 +1489,7 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-copy-env]')) return copyEnvCommand();
   if (e.target.closest('[data-close-agent-scan]')) return closeAgentScan();
   if (e.target.closest('[data-agent-scan-apply]')) return applyAgentScan();
+  if (e.target.closest('[data-agent-scan-retry]')) return openAgentScan();
   if (e.target.closest('[data-close-rescan]')) return closeRescan();
   if (e.target.closest('[data-rescan-apply]')) return applyRescanDocs();
   if (e.target.closest('[data-close-docs]')) return closeDocs();

@@ -108,7 +108,8 @@ or brief templates — use `bootstrap` for that.
 - **Add**: Fleet → the form above the cards → `id`, `bin`, `lane`, model flag, OpenRouter capability.
   Press **Probe bin** first: it runs `<bin> --help` and `--version` and fills the flag for you.
 - **Scan & register**: Fleet → **Scan & register** checks the curated known CLIs on PATH / `.agents/bin`,
-  previews the installed ones missing from the roster, and adds only the confirmed ones. A new agent
+  previews the installed ones missing from the roster, lets you select which to add, and registers only
+the selected ones. A new agent
   appears with a **scanned · new** badge and an amber **needs setup** state until it has a default model
   and verified flag; **dispatch unsupported** means `agent-dispatch` has no branch for it yet.
 - **Remove**: `×` on the card. History stays in the routing logs; only the roster entry goes away.
