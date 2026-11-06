@@ -219,12 +219,12 @@
         </div>
         <label class="exec-source-label" title="Where live execution state is read from. Both are read-only.">
           <span class="sr-only">Monitoring source</span>
-          <select id="exec-source">
+          <select id="exec-source" class="a2m-select">
             <option value="dispatch">agent-dispatch</option>
             <option value="orca">Orca runs</option>
           </select>
         </label>
-        <label class="exec-source-label"><span class="sr-only">Orca run</span><select id="exec-orca-run" hidden></select></label>
+        <label class="exec-source-label"><span class="sr-only">Orca run</span><select id="exec-orca-run" class="a2m-select" hidden></select></label>
         <span id="exec-conn" class="exec-conn" role="status"><i aria-hidden="true"></i><span>Connecting…</span></span>
       </div>
       <span id="arch-live" class="live-indicator"><i></i><span>snapshot</span></span>
@@ -235,7 +235,7 @@
   <div class="exec-sim-bar" id="exec-sim-bar" role="region" aria-label="Simulation controls" hidden>
     <span class="sim-flag"><i aria-hidden="true"></i><b>Simulation</b> — no models are running</span>
     <label><span class="sr-only">Scenario</span>
-      <select id="exec-sim-scenario">
+      <select id="exec-sim-scenario" class="a2m-select">
         <option value="standard">Parallel feature run</option>
         <option value="recovery">Failure, retry and cancellation</option>
       </select>
@@ -243,7 +243,7 @@
     <button type="button" class="btn mini" data-sim="play" aria-pressed="false">Play</button>
     <button type="button" class="btn mini ghost" data-sim="restart">Restart</button>
     <label class="sim-speed">Speed
-      <select id="exec-sim-speed">
+      <select id="exec-sim-speed" class="a2m-select sm">
         <option value="0.5">0.5×</option>
         <option value="1" selected>1×</option>
         <option value="2">2×</option>

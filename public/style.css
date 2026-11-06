@@ -1777,10 +1777,8 @@ body{scrollbar-color:var(--scroll-thumb) var(--scroll-track);scrollbar-width:thi
 .exec-mode button{border:0;background:transparent;color:var(--text-secondary);font:600 11px/1 var(--font);padding:6px 10px;border-radius:7px;cursor:pointer;transition:background-color .15s var(--ease-out),color .15s var(--ease-out)}
 .exec-mode button:hover{color:var(--text-primary)}
 .exec-mode button[aria-checked="true"]{background:var(--surface-raised);color:var(--text-primary);box-shadow:inset 0 0 0 1px var(--border)}
+.exec-mode button:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
 .exec-mode button[data-exec-mode="sim"][aria-checked="true"]{color:var(--status-waiting-fg);box-shadow:inset 0 0 0 1px var(--status-waiting-border)}
-.exec-mode button:focus-visible,.exec-source-label select:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
-.exec-source-label select{font:600 11px/1 var(--font);color:var(--text-primary);background:var(--surface-soft);border:1px solid var(--border);border-radius:8px;padding:6px 8px;max-width:190px}
-.exec-source-label select:disabled{opacity:.5}
 .exec-conn{display:inline-flex;align-items:center;gap:6px;font:600 11px/1 var(--font);padding:6px 9px;border-radius:999px;border:1px solid var(--status-idle-border);background:var(--status-idle-bg);color:var(--status-idle-fg);white-space:nowrap}
 .exec-conn i{width:6px;height:6px;border-radius:50%;background:currentColor}
 .exec-conn.on{color:var(--status-completed-fg);border-color:var(--status-completed-border);background:var(--status-completed-bg)}
@@ -1794,7 +1792,6 @@ body:not(.motion-off) .exec-conn.on i{animation:livePulse 3.2s var(--ease-in-out
 .exec-sim-bar{border:1px dashed var(--status-waiting-border);background:var(--status-waiting-bg);color:var(--text-primary)}
 .exec-sim-bar .sim-flag{display:inline-flex;align-items:center;gap:7px;color:var(--status-waiting-fg);font-weight:600;margin-right:auto}
 .exec-sim-bar .sim-flag i{width:8px;height:8px;border-radius:2px;background:var(--status-waiting-fg);transform:rotate(45deg)}
-.exec-sim-bar select{font:600 11px/1 var(--font);color:var(--text-primary);background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:5px 7px}
 .exec-sim-bar .sim-speed{display:inline-flex;align-items:center;gap:5px;color:var(--text-secondary)}
 .sim-progress{position:relative;width:110px;height:4px;border-radius:4px;background:var(--surface-soft);overflow:hidden}
 .sim-progress i{position:absolute;inset:0;transform-origin:0 50%;transform:scaleX(var(--p,0));background:var(--status-waiting-fg)}
@@ -1904,11 +1901,9 @@ body:not(.motion-off) .exec-output .exec-chunk:last-child{animation:a-in .22s va
 
 /* timeline filter */
 .exec-timeline h4{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.exec-filter select{font:500 10.5px/1 var(--font);color:var(--text-primary);background:var(--surface-soft);border:1px solid var(--border);border-radius:7px;padding:4px 6px;max-width:220px}
 
 @media (max-width:900px){
   .exec-controls{width:100%}
-  .exec-source-label select{max-width:none}
   .exec-sim-bar .sim-flag{width:100%}
   .sim-progress{flex:1 1 80px}
   [data-exec="sim"] .map-viewport::after{position:static;display:block;margin:8px 8px 0;text-align:center}
@@ -1982,3 +1977,24 @@ body:not(.motion-off) .map-layout-menu[open] .map-layout-pop{animation:inspector
 .map-layout-pop label:has(input:checked){background:var(--status-selection-bg,var(--surface-soft));color:var(--text-primary)}
 [data-mode="stacked"] .map-layout-pop fieldset:first-child{display:none}
 [data-density="compact"] .orch-coordination{align-items:start}
+
+/* ---------- shared combo box --------------------------------------------------------------- */
+/* One select style for the Architecture controls, matching the Hermes plan-model combo box
+   (.coord-plan-model select): token input background, mono value, drawn chevron, selection focus. */
+.a2m-select{
+  appearance:none;-webkit-appearance:none;box-sizing:border-box;height:30px;max-width:220px;
+  background-color:var(--input-bg);border:1px solid var(--border);border-radius:8px;
+  color:var(--ink);font:600 11px/1 var(--mono);letter-spacing:.01em;padding:0 26px 0 10px;cursor:pointer;
+  background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);
+  background-position:calc(100% - 13px) 52%,calc(100% - 8px) 52%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+  transition:border-color .15s var(--ease-out),box-shadow .15s var(--ease-out);
+}
+.a2m-select:hover:not(:disabled){border-color:var(--status-orchestrator-border)}
+.a2m-select:focus{outline:none}
+.a2m-select:focus-visible{border-color:var(--selection);box-shadow:0 0 0 2px var(--selection-line)}
+.a2m-select:disabled{opacity:.5;cursor:not-allowed}
+.a2m-select option{background:var(--surface-raised);color:var(--text-primary);font-family:var(--font)}
+.a2m-select.sm{height:26px;font-size:10.5px;padding:0 24px 0 8px;background-position:calc(100% - 12px) 52%,calc(100% - 7px) 52%}
+.exec-sim-bar .a2m-select{background-color:var(--surface)}
+@media (max-width:900px){.exec-source-label .a2m-select{max-width:none}}
+.exec-mode{box-sizing:border-box;height:30px;align-items:center}

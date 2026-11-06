@@ -2814,7 +2814,7 @@ function execTimelineHtml() {
       : EXEC.conn === 'unavailable' ? 'Orca is not readable from this server.'
         : `No ${EXEC.source === 'orca' ? 'Orca task' : 'agent-dispatch run'} events in this scope yet.`;
   return `<section class="timeline-group exec-timeline"><h4>${sim ? 'Simulated execution events' : `Live execution events · ${esc(EXEC_SOURCES[EXEC.source])}`}
-      <label class="exec-filter"><span class="sr-only">Filter execution events</span><select data-exec-filter>${options.join('')}</select></label></h4>
+      <label class="exec-filter"><span class="sr-only">Filter execution events</span><select data-exec-filter class="a2m-select sm">${options.join('')}</select></label></h4>
     ${rows.length ? `<ol class="timeline">${rows.join('')}</ol>` : `<div class="event-empty">${empty}</div>`}</section>`;
 }
 
