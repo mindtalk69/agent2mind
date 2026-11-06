@@ -1998,3 +1998,18 @@ body:not(.motion-off) .map-layout-menu[open] .map-layout-pop{animation:inspector
 .exec-sim-bar .a2m-select{background-color:var(--surface)}
 @media (max-width:900px){.exec-source-label .a2m-select{max-width:none}}
 .exec-mode{box-sizing:border-box;height:30px;align-items:center}
+
+/* Project rail: the first and last cards sit clear of the 18px edge fade, and each fade shows
+   only where more projects are hidden past that edge (app.js archRailEdges). */
+.project-rail{padding:2px 22px 5px;scroll-padding-inline:22px}
+.project-rail-wrap{
+  --fade-l:18px;--fade-r:18px;
+  -webkit-mask-image:linear-gradient(90deg,transparent,#000 var(--fade-l),#000 calc(100% - var(--fade-r)),transparent);
+  mask-image:linear-gradient(90deg,transparent,#000 var(--fade-l),#000 calc(100% - var(--fade-r)),transparent);
+}
+.project-rail-wrap[data-at-start="true"]{--fade-l:0px}
+.project-rail-wrap[data-at-end="true"]{--fade-r:0px}
+@media (max-width:900px){
+  .project-rail{padding-inline:14px;scroll-padding-inline:14px}
+  .project-rail-wrap{-webkit-mask-image:none;mask-image:none} /* keep the existing no-fade rule on small screens */
+}

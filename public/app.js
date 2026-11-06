@@ -861,11 +861,24 @@ function renderArchProjects(model) {
   rail.innerHTML = fleet + tabs;
   const active = rail.querySelector('.project-tab.on');
   if (active) {
+    // Keep the open project clear of the rail's edge fade (18px) with a little air.
+    const pad = 26;
     const left = active.offsetLeft;
     const right = left + active.offsetWidth;
-    if (left < rail.scrollLeft + 8) rail.scrollLeft = Math.max(0, left - 8);
-    else if (right > rail.scrollLeft + rail.clientWidth - 8) rail.scrollLeft = right - rail.clientWidth + 8;
+    if (left < rail.scrollLeft + pad) rail.scrollLeft = Math.max(0, left - pad);
+    else if (right > rail.scrollLeft + rail.clientWidth - pad) rail.scrollLeft = right - rail.clientWidth + pad;
   }
+  archRailEdges();
+}
+
+// Fade a rail edge only where more projects are hidden past it.
+function archRailEdges() {
+  const rail = $('#arch-projects');
+  const wrap = rail && rail.parentElement;
+  if (!wrap) return;
+  const max = rail.scrollWidth - rail.clientWidth;
+  wrap.dataset.atStart = rail.scrollLeft <= 2 ? 'true' : 'false';
+  wrap.dataset.atEnd = rail.scrollLeft >= max - 2 ? 'true' : 'false';
 }
 
 function renderArchConditions(model) {
@@ -3615,6 +3628,9 @@ function initArchitecture() {
       if (EXEC.clock) EXEC.clock = { ...EXEC.clock, speed: EXEC.speed };
     } else if (t.matches('[data-exec-filter]')) { EXEC.filter = t.value; renderArchActivity(); }
   });
+  const railEl = $('#arch-projects');
+  if (railEl) railEl.addEventListener('scroll', archRailEdges, { passive: true });
+  window.addEventListener('resize', archRailEdges, { passive: true });
   // Hovering a panel lights its own two connections (assignment + return).
   const worldEl = $('#arch-world');
   if (worldEl) {
