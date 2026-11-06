@@ -1,10 +1,11 @@
 # Handoff — state of agent2mind
 
-_Last updated 2026-11-06 16:55. State: the Architecture tab is now a functional command center —
-vector logo, per-project maps, an integrated orchestrator, real-data agent panels, contextual
-inspector, activity timeline, pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion
-path. `npm test` passes 121/121 (including the new architecture view-model tests, the theme/token
-contrast tests and the Codex EPIPE regression). The open items below are the remainder; read this first, then `GUIDE.md`._
+_Last updated 2026-11-06 17:30. State: the Architecture tab is now a functional command center —
+vector logo, per-project maps, a shared Orchestrator container with **Hermes (Agent Coordinator)** and
+**JEV (Orchestration Partner)**, real-data agent panels, contextual inspector, activity timeline,
+pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion path. `npm test` passes
+132/132 (architecture view-model, hierarchy guardrail, theme/token contrast and Codex EPIPE tests).
+The open items below are the remainder; read this first, then `GUIDE.md`._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
@@ -81,9 +82,9 @@ _Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.cla
 `tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
 generated `agent2mind:lanes` block remains._
 
-`npm test` runs the 121-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+`npm test` runs the 132-test `node:test` suite: redaction, timestamp normalization, backup mode, the
 probe path guard, strategy validation, ladder scoring/ordering, context scan/lint + doc generation,
-architecture state derivation, theme token/contrast checks, and the background Codex probe's
+architecture state derivation, hierarchy guardrails, theme token/contrast checks, and the background Codex probe's
 stdin-error handling. Zero dependencies, same as the app.
 
 ### Flutter hooks
@@ -199,6 +200,7 @@ model and the OpenRouter key end to end.
 | `public/` | dashboard: Fleet/Projects/Tooling/Architecture tabs, picker, diagrams |
 | `public/arch-model.js` | pure architecture command-center view model (states, blockers, tasks, edges) |
 | `test/theme.test.mjs` | semantic theme tokens, exact dark/light palette, WCAG AA contrast, icon-control wiring |
+| `test/architecture-hierarchy.test.mjs` | shared container, Hermes dispatch origin, JEV boundary, no assign-as-orchestrator action |
 | `docs/ARCHITECTURE-COMMAND-CENTER.md` | design system, state precedence, motion, accessibility and verification |
 | `docs/LLM-WIKI.md` | LLM-wiki pattern digest, key map and log-entry pattern adopted 2026-11-04 |
 
@@ -239,20 +241,28 @@ command center built from the live scan, not a static diagram:
   workspace/host, an overall run status and Refresh/Export. The rail stores one map per project plus
   the Fleet overview; each tab shows lane count, dispatch count and whether the project is checked.
   Selecting a rail map is **inspection-only** now: it does not silently check the project in Projects.
-- **Orchestrator panel** — a violet-accented coordinator panel integrated with the map. It shows the
-  selected controller model (Opus 5.5 / Fable), objective, execution stage rail, agent availability,
-  capability-task chips, dependencies, blockers and handoffs, plus Generate layout, Generator, Apply and
-  Deploy controls. Claude/JEV/Hermes are the fixed coordination contract; agent selection only
-  inspects and never changes the orchestrator.
+- **Orchestrator container** — one shared violet parent, not a third agent or model. Inside it,
+  **Hermes** is the Agent Coordinator and the visible assignment/dispatch point, while **JEV** is the
+  separately selectable Orchestration Partner. The container carries the shared objective, execution
+  stage rail, availability, combined activity summary and Inspect action. Selecting any of the
+  container, Hermes or JEV opens its own inspector.
+- **Hermes** — managed task lanes, assigned agents and models, plan or saved-map order, returns, and
+  the real Generate layout / Generator / Apply / Deploy controls. The plan-model selector sits here
+  but is explicitly planning-only and does not replace Hermes or JEV; deploy remains a real,
+  operator-triggered Orca action. The dispatch pipeline originates from Hermes and carries an
+  `assignment · Hermes` label.
+- **JEV** — independent routing check, on demand only. The view shows no invented approval or live
+  activity, has no direct JEV→agent edge, and its bidirectional Hermes link stays static until a real
+  exchange exists. The review-gate counts remain separate gate-push evidence.
 - **Agent model panels** — one panel per registered agent or project lane, with the existing provider
   marks from `public/logos.js`, role, model, current task, state (`idle / queued / running / waiting /
   completed / failed`), measured progress when available (otherwise an explicit indeterminate
   marker), metrics and the latest real result. Selection uses cyan while execution state keeps its
-  mint/amber/coral/violet meaning.
-- **Inspector and activity** — the contextual inspector covers the orchestrator, an agent, a task, a
-  connection or the review gate. The expandable activity timeline shows real session control actions
-  and recorded project/gate history. Selecting an agent highlights its two edges (dispatch/return and
-  result/review) and gently dims unrelated branches.
+  mint/amber/coral/violet meaning; selecting an agent also outlines its path through Hermes.
+- **Inspector and activity** — the contextual inspector covers the container, Hermes, JEV, an agent,
+  a task, a connection or the review gate. The expandable activity timeline shows real session control
+  actions and recorded project/gate history. Selecting an agent highlights its Hermes assignment and
+  result-return edges and gently dims unrelated branches.
 - **Map controls** — drag to pan, wheel or `+`/`-` to zoom, `0` fit, `1` reset, arrow keys pan, and
   Tab/Enter selects panels or connections. A debounced resize switches between the 1000 px canvas and
   a stacked vertical flow; on mobile the inspector opens as a bottom sheet on demand.
@@ -274,6 +284,11 @@ request; completion settles only after a real deploy response. Dispatch/return p
 while a real `/deploy` request is in flight; a layout request animates the orchestrator core instead.
 The activity poll runs every 12 s while the tab is visible and stops when the tab is hidden or the
 page is offscreen.
+
+The shared container is a presentation hierarchy over the existing engine: the generated project docs still
+carry the Claude/JEV/Hermes backend contract, while the Architecture view makes Hermes the visible
+coordination and operator-triggered dispatch point. JEV has no live dashboard event stream, so it stays
+Standby rather than showing an invented approval.
 
 Project selection no longer auto-checks a project. **Generate layout** works on any project;
 **Generator** and **Deploy to Orca** require the project checkbox in Projects; **Apply** runs the
@@ -311,7 +326,7 @@ to load the route.
 | sim-koreksi docs ship on their own branch | its 22 local agent commits are unreviewed and did not pass the gate; a docs-only PR publishes the review without putting that history on `main` |
 | money is never invented | tokens are parsed from real session logs; dollars appear only when a model has a listed price |
 | OpenRouter offered only where it can work | `pi` native, `opencode` supported; `codex` needs a provider block; `agy`/`grok`/`muse`/`dsh` are vendor-locked |
-| Hermes recommends inside a deterministic envelope; it never dispatches | `data/routing-policy.json` filters coordinators, readiness, models, task type and max agents; Claude is the only dispatcher and `autoDispatch.enabled` is false. |
+| Hermes recommends inside a deterministic envelope; it never dispatches | `data/routing-policy.json` filters coordinators, readiness, models, task type and max agents; Claude/the operator remains the actual dispatcher and `autoDispatch.enabled` is false. The UI places the real, confirmed Deploy control inside Hermes and labels it operator-triggered, not autonomous. |
 | Generator is a separate deep path; deployment needs the Projects checkbox | the Generator reads a bounded repo digest; Generate layout stays metadata-only. Deploy runs an explicit, confirmed Orca worker-start per supported agent (codex/agy/muse/opencode); grok/pi/dsh are skipped, not silently remapped. |
 | project controller = Opus 5.5 (Fable fallback) → OpenRouter free → heuristic | Claude CLI runs as the service user with `--model opus`; Fable is tried if Opus fails. `openrouter/free` reuses the existing key; the heuristic is the last resort. Plans carry primary + same-provider fallbacks; Apply writes fleet.json (Orca picks it up next dispatch). |
 | model lists/defaults come from paid vendor catalogs | codex/grok caches, live `agy models`, muse ids, dsh account catalog; paid plan models are preferred over free OpenRouter ids |
@@ -425,12 +440,16 @@ to load the route.
    `~/.codex/config.toml`. Only worth it for OpenRouter routing/failover/spend visibility; codex is
    already native and working on `gpt-6.1-sol`.
 7. **Live activity + project controller** — restart `agent2mind` to load `/api/projects/{name}/activity`,
-   `/architect` and `/deploy`. Check the project in Projects, open Architecture, choose the controller,
+   `/architect` and `/deploy`. Check the project in Projects, open Architecture, choose the plan model,
    then **Generate layout** (metadata) or **Generator** (reads the codebase). Apply writes strategy
    lanes + `fleet.json`; Deploy to Orca creates workers. Claude CLI → `openrouter/free` → heuristic;
    Orca agents map codex, agy→antigravity, muse, opencode; grok/pi/dsh are skipped. Phase 2 (live
    worker/task state) is deferred.
-8. **Provider model discovery** — the same restart loads codex/grok caches and live `agy models`; hard
+8. **JEV live activity** — the dashboard exposes JEV's defined on-demand role but no live JEV event
+   stream. The panel stays **Standby** and has no direct agent edges. If a real JEV log/event source is
+   added later, wire it into `deriveJev()` and only then animate the Hermes–JEV link; never synthesize
+   approvals or probability.
+9. **Provider model discovery** — the same restart loads codex/grok caches and live `agy models`; hard
    refresh and check the agy dropdown. `agy` now defaults to the first paid-plan model and keeps
    `--dangerously-skip-permissions` when the model is applied.
 
@@ -451,7 +470,7 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the 121-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the 132-test `node:test` suite.
 
 ### Adding an agent later
 

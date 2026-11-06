@@ -729,7 +729,7 @@ function renderTopStatus() {
   const livePlan = ARCH_PLAN && (ARCH_PLAN.loading || ARCH_PLAN.applying || ARCH_PLAN.deploying || ARCH_PLAN.error);
   if (livePlan && AM) {
     const stage = AM.deriveStage(ARCH_PLAN);
-    status = { label: stage.label, tone: stage.tone, detail: stage.error ? 'controller run failed' : 'run in progress' };
+    status = { label: stage.label, tone: stage.tone, detail: stage.error ? 'planning run failed' : 'run in progress' };
   } else if (archVisible() && ARCH_UI.model) {
     status = archOverall(ARCH_UI.model);
   } else {
@@ -789,8 +789,8 @@ function renderArchHeader(model) {
   if (heading) heading.textContent = project ? project.name : 'Fleet orchestration';
   if (subtitle) {
     subtitle.textContent = project
-      ? `Project map · ${project.stack || 'project'} · ${model.orchestrator.subtitle}. Select a panel, task or connection to inspect it.`
-      : `Fleet map · ${model.orchestrator.subtitle}. Every panel is derived from the live local scan.`;
+      ? `Project map · ${project.stack || 'project'} · ${model.orchestrator.subtitle}. Hermes coordinates the agents; JEV is an on-demand partner.`
+      : `Fleet map · ${model.orchestrator.subtitle}. Hermes coordinates the agents; JEV is an on-demand partner.`;
   }
   archSetStatus(overall, archOverall(model));
   if (meta) {
@@ -965,7 +965,7 @@ function archTaskChips(tasks) {
   if (!tasks || !tasks.length) return '<span class="avail-chip">no task vocabulary</span>';
   return `<div class="task-chips">${tasks.map((task) => {
     const selected = ARCH_UI.selection.kind === 'task' && ARCH_UI.selection.id === task.id;
-    return `<button type="button" class="task-chip ${selected ? 'on' : ''}" data-arch-task="${esc(task.id)}" aria-pressed="${selected ? 'true' : 'false'}" title="${esc(task.id)}: ${task.available} available, ${task.busy} busy, ${task.total} capable">${esc(task.id)}<b>${task.available}</b></button>`;
+    return `<button type="button" class="task-chip compact ${selected ? 'on' : ''}" data-arch-task="${esc(task.id)}" aria-pressed="${selected ? 'true' : 'false'}" title="${esc(task.id)}: ${task.available} available, ${task.busy} busy, ${task.total} capable">${esc(task.id)}<b>${task.available}</b></button>`;
   }).join('')}</div>`;
 }
 
@@ -987,7 +987,7 @@ function archPlanChips(planState) {
   const out = [];
   if (planState.source) {
     const label = planState.source === 'claude'
-      ? `Claude · ${planState.controllerModel === 'fable' ? 'Fable' : 'Opus 5.5'}`
+      ? `plan · ${planState.controllerModel === 'fable' ? 'Fable' : 'Opus 5.5'}`
       : planState.source === 'openrouter' ? 'OpenRouter free' : 'Local fallback';
     out.push(`<span class="route-chip">${esc(label)}</span>`);
   }
@@ -1007,8 +1007,8 @@ function archOrchestratorActions(orchestrator, planState, project) {
   }
   const checked = orchestrator.checked;
   const generateLabel = planState && planState.plan ? 'Regenerate layout' : 'Generate layout';
-  const generateTitle = orchestrator.can.generate ? 'Ask the selected controller for a 1–3 worker layout from live project facts' : 'A controller run is already in progress';
-  const generatorTitle = checked ? 'Read a bounded whole-repo digest, then ask the controller for a deeper layout' : 'Check this project in Projects first';
+  const generateTitle = orchestrator.can.generate ? 'Ask the plan model for a 1–3 worker layout from live project facts' : 'A planning run is already in progress';
+  const generatorTitle = checked ? 'Read a bounded whole-repo digest, then ask the plan model for a deeper layout' : 'Check this project in Projects first';
   const applyTitle = !planState || !planState.plan ? 'Generate a layout first' : orchestrator.blocked ? 'The routing gate rejected this plan' : planState.applied ? 'This layout is already applied' : 'Write lanes and fallbacks to fleet.json with 600 backups';
   const deployResults = (planState && planState.deployed) || [];
   const deployFailed = deployResults.some((d) => d && !d.ok);
@@ -1022,7 +1022,7 @@ function archOrchestratorActions(orchestrator, planState, project) {
     <button type="button" class="btn primary mini" data-generate-plan="${esc(project.name)}" ${orchestrator.can.generate ? '' : 'disabled'} title="${esc(generateTitle)}">${esc(generateLabel)}</button>
     <button type="button" class="btn ghost mini" data-apply-plan="${esc(project.name)}" ${orchestrator.can.apply ? '' : 'disabled'} title="${esc(applyTitle)}">${planState && planState.applying ? 'Applying…' : planState && planState.applied ? 'Applied' : 'Apply to project'}</button>
     <button type="button" class="btn mini" data-deploy-plan="${esc(project.name)}" ${orchestrator.can.deploy ? '' : 'disabled'} title="${esc(deployTitle)}">${deployLabel}</button>
-    <span class="orch-action-note">apply writes fleet.json with 600 backups · deploy starts guided Orca onboarding workers</span>`;
+    <span class="orch-action-note">apply writes fleet.json with 600 backups · deploy is an operator-triggered Orca worker dispatch</span>`;
 }
 
 function archDependencies(model) {
@@ -1043,57 +1043,148 @@ function archDependencies(model) {
   ];
 }
 
+function archOrchestrationSymbol() {
+  return `<svg class="orch-symbol" viewBox="0 0 32 32" aria-hidden="true">
+    <circle class="os-node os-hermes" cx="9" cy="8" r="2.8"/>
+    <circle class="os-node os-jev" cx="23" cy="8" r="2.8"/>
+    <path class="os-link" d="M11.8 8h8.4"/>
+    <path class="os-link" d="M9 10.8v3.4l7 3.8 7-3.8v-3.4"/>
+    <circle class="os-hub" cx="16" cy="18" r="2.3"/>
+    <path class="os-link" d="M16 20.3v2.9M16 21.1l-6.7 2.1M16 21.1l6.7 2.1"/>
+    <circle class="os-agent" cx="16" cy="25.5" r="1.2"/>
+    <circle class="os-agent" cx="9" cy="23.4" r="1.05"/>
+    <circle class="os-agent" cx="23" cy="23.4" r="1.05"/>
+  </svg>`;
+}
+
+function archCoordAssignments(hermes) {
+  const items = hermes.assignments || [];
+  if (!items.length) return '<span class="coord-empty">No agent assignments in this map.</span>';
+  const shown = items.slice(0, 4);
+  const more = items.length > shown.length ? `<span class="assign-more">+${items.length - shown.length}</span>` : '';
+  return `<div class="assign-chips">${shown.map((item) => `<button type="button" class="assign-chip ${archTone(item.tone)}" data-select-agent="${esc(item.id)}" title="Inspect ${esc(item.id)} — ${esc(item.lane)} · ${esc(item.model || 'no model')} · ${esc(item.stateLabel)}">
+    <span class="ad" aria-hidden="true"></span><b>${esc(item.id)}</b><span>${esc(item.lane)}</span><em>${esc(item.model || 'no model')}</em>
+  </button>`).join('')}${more}</div>`;
+}
+
+function archCoordOrder(hermes) {
+  const order = hermes.order || [];
+  if (!order.length) return '<span class="coord-empty">No execution order recorded in this map.</span>';
+  const shown = order.slice(0, 4);
+  return `<ol class="coord-order">${shown.map((row, index) => `<li>
+    <span class="co-index">${index + 1}</span><span class="co-dot ${archTone(row.tone)}" aria-hidden="true"></span>
+    <b>${esc(row.id)}</b><span class="co-state">${esc(row.stateLabel || '')}</span>
+  </li>`).join('')}</ol>${order.length > shown.length ? `<span class="coord-more">+${order.length - shown.length} more</span>` : ''}`;
+}
+
+function archCoordPanelHead(kind, name, role, state, selected, extra = '') {
+  const label = kind === 'hermes' ? 'Hermes' : 'JEV';
+  return `<header class="coord-head">
+    <span class="coord-mark ${kind}" aria-hidden="true">${kind === 'hermes' ? 'H' : 'J'}</span>
+    <div class="coord-title"><div class="coord-kicker">inside orchestrator</div><h4>${esc(name)}</h4><span class="coord-role">${esc(role)}</span></div>
+    <span class="state-chip ${archTone(state.tone)}">${archStateGlyph(state.state === 'running' ? 'running' : state.state === 'failed' ? 'failed' : state.state === 'waiting' ? 'waiting' : state.state === 'completed' ? 'completed' : 'idle')}${esc(state.stateLabel)}</span>
+    ${extra}
+    <button type="button" class="coord-inspect" data-select-${kind} aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${label}">Inspect</button>
+  </header>`;
+}
+
 function archOrchestratorHtml(model) {
   const orchestrator = model.orchestrator;
   const planState = model.planState;
   const project = model.project;
+  const coordination = orchestrator.coordination;
+  const hermes = coordination.hermes;
+  const jev = coordination.jev;
   const selected = ARCH_UI.selection.kind === 'orchestrator';
+  const hSelected = ARCH_UI.selection.kind === 'hermes';
+  const jSelected = ARCH_UI.selection.kind === 'jev';
+  const agentPath = ARCH_UI.selection.kind === 'agent'
+    || ARCH_UI.selection.kind === 'task'
+    || (ARCH_UI.selection.kind === 'connection' && ARCH_UI.selection.edgeKind === 'dispatch');
   const tone = archTone(orchestrator.stage);
   const error = planState && planState.error
-    ? `<div class="orch-error"><b>Controller run failed.</b> ${esc(planState.error)}</div>`
+    ? `<div class="orch-error"><b>Coordination run failed.</b> ${esc(planState.error)}</div>`
     : '';
-  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator aria-label="Orchestrator — ${esc(orchestrator.title)}">
+  const parentGlyph = orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting';
+  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator aria-label="Orchestrator — shared coordination container for Hermes and JEV">
     <div class="orch-top">
-      <span class="orch-role"><span class="orch-core"><img src="/logo.svg" alt="" width="22" height="22" /><span class="core-ring" aria-hidden="true"></span></span>Orchestrator</span>
-      <div class="orch-headline"><h3>${esc(orchestrator.title)}</h3><span>${esc(orchestrator.subtitle)}</span></div>
-      <span class="state-chip ${tone}">${archStateGlyph(orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting')}${esc(orchestrator.stage.label)}</span>
-      <button type="button" class="orch-inspect" data-select-orchestrator aria-label="Inspect the orchestrator">Inspect</button>
+      <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator</span>
+      <div class="orch-headline"><h3>${esc(orchestrator.title)}</h3><span>shared coordination container · Hermes + JEV</span></div>
+      <span class="state-chip ${tone}">${archStateGlyph(parentGlyph)}${esc(orchestrator.stage.label)}</span>
+      <button type="button" class="orch-inspect" data-select-orchestrator aria-label="Inspect the orchestrator overall run">Inspect</button>
     </div>
-    <div class="orch-meta-row">
-      <label class="orch-model">model ${controllerSelect()}</label>
-      <span class="orch-coordinators">
-        <span class="coord-chip claude"><span class="cd"></span><b>Claude</b> lead</span>
-        <span class="coord-chip jev"><span class="cd"></span><b>JEV</b> triage</span>
-        <span class="coord-chip hermes"><span class="cd"></span><b>Hermes</b> context</span>
-      </span>
-      ${archPlanChips(planState)}
-    </div>
-    ${error}
-    <div class="orch-body">
-      <div class="orch-col">
-        <span class="field-label">Current objective</span>
+    <div class="orch-overview">
+      <div class="orch-overview-main">
+        <span class="field-label">Shared objective</span>
         <p class="orch-objective">${esc(orchestrator.objective)}</p>
         <div class="orch-summary">${esc(orchestrator.summaryText)}</div>
+        <div class="orch-coordination-line"><span class="fd" aria-hidden="true"></span><b>Coordination</b> ${esc(coordination.summary)}</div>
+        <div class="orch-plan-chips">${archPlanChips(planState)}</div>
+      </div>
+      <div class="orch-overview-side">
+        <span class="field-label">Execution stage</span>
+        ${archStageRail(orchestrator)}
         <span class="field-label" style="margin-top:8px">Agent availability</span>
         ${archAvailabilityHtml(orchestrator.availability)}
       </div>
-      <div class="orch-col">
-        <span class="field-label">Execution stage</span>
-        ${archStageRail(orchestrator)}
-        <span class="field-label" style="margin-top:9px">Assigned tasks</span>
-        ${archTaskChips(orchestrator.tasks)}
-      </div>
-      <div class="orch-col">
-        <span class="field-label">Dependencies</span>
-        <div class="dep-chips">${archDependencies(model).map((dep) => `<span class="dep-chip ${esc(dep.tone)}">${esc(dep.text)}</span>`).join('')}</div>
-        <span class="field-label" style="margin-top:7px">Blockers</span>
-        ${archMiniList(orchestrator.blockers, 'No blocking conditions observed', 'mint')}
-        <span class="field-label" style="margin-top:7px">Handoffs</span>
-        <div id="arch-orch-handoffs">${archMiniList(orchestrator.handoffs, 'No recorded handoff', 'cyan')}</div>
-      </div>
     </div>
-    <div class="orch-actions">
-      ${archOrchestratorActions(orchestrator, planState, project)}
+    ${error}
+    <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
+      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes aria-labelledby="arch-hermes-title">
+        ${archCoordPanelHead('hermes', 'Hermes', hermes.role, hermes, hSelected, `<span class="coord-live ${hermes.active ? 'on' : ''}" aria-hidden="true"></span>`)}
+        <h5 id="arch-hermes-title" class="sr-only">Hermes, Agent Coordinator</h5>
+        <p class="coord-desc">${esc(hermes.roleDetail)}</p>
+        <div class="coord-activity ${hermes.active ? 'is-live' : ''}"><span class="coord-live-dot" aria-hidden="true"></span><b>${esc(hermes.stateLabel)}</b><span>${esc(hermes.detail)}</span></div>
+        <div class="coord-grid">
+          <div class="coord-block">
+            <span class="field-label">Managed task lanes</span>
+            ${archTaskChips(hermes.tasks)}
+          </div>
+          <div class="coord-block">
+            <span class="field-label">Assignments <span class="coord-count">${hermes.assignedCount}</span></span>
+            ${archCoordAssignments(hermes)}
+          </div>
+          <div class="coord-block">
+            <span class="field-label">${esc(hermes.orderLabel)}</span>
+            ${archCoordOrder(hermes)}
+          </div>
+          <div class="coord-block">
+            <span class="field-label">Returns</span>
+            ${archMiniList(hermes.returns.slice(0, 2), 'No returns recorded in this map', 'idle')}
+            <span class="coord-hint">Results arrive through the review gate below.</span>
+          </div>
+        </div>
+        <div class="coord-controls">
+          ${project ? `<label class="coord-plan-model">plan model ${controllerSelect()}</label><span class="coord-control-note">planning only · does not replace Hermes or JEV</span>` : '<span class="coord-control-note">Select a project map to generate, apply or dispatch work.</span>'}
+        </div>
+        <div class="coord-actions">${archOrchestratorActions(orchestrator, planState, project)}</div>
+        <span class="coord-port" aria-hidden="true"><i></i><span>dispatch port</span></span>
+      </article>
+      <div class="collab-link ${jSelected ? 'is-selected' : ''}" data-collaboration-live="false" role="img" aria-label="Hermes and JEV collaborate on demand. No live Hermes–JEV exchange is recorded in this view.">
+        <svg viewBox="0 0 44 20" aria-hidden="true">
+          <path class="collab-path" d="M5 10h34"/>
+          <path class="collab-arrow left" d="M5 10l5-3v6z"/>
+          <path class="collab-arrow right" d="M39 10l-5-3v6z"/>
+        </svg>
+        <span>routing check</span>
+        <small>on demand</small>
+      </div>
+      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''}" data-arch-jev aria-labelledby="arch-jev-title">
+        ${archCoordPanelHead('jev', 'JEV', jev.role, jev, jSelected)}
+        <h5 id="arch-jev-title" class="sr-only">JEV, Orchestration Partner</h5>
+        <p class="coord-desc">${esc(jev.roleDetail)}</p>
+        <div class="coord-grid jev-grid">
+          <div class="coord-block"><span class="field-label">Role</span><p>Independent routing check</p></div>
+          <div class="coord-block"><span class="field-label">Mode</span><p>${esc(jev.activity)} · ${esc(jev.scope)}</p></div>
+          <div class="coord-block"><span class="field-label">Live activity</span><p class="coord-quiet">${esc(jev.detail)}</p></div>
+          <div class="coord-block"><span class="field-label">Boundary</span><p>No direct dispatch to agents. Not an approval for every task.</p></div>
+        </div>
+        <div class="jev-collab-note"><span class="jev-link-glyph" aria-hidden="true">↔</span><span>Collaboration with Hermes is on demand, never a looping background job.</span></div>
+      </article>
+    </div>
+    <div class="orch-foot">
+      <span><b>Hermes</b> coordinates the agent-model layer · <b>JEV</b> is an on-demand partner · dispatch remains operator-triggered</span>
+      <span class="orch-foot-right">plan model and dispatch controls live inside Hermes</span>
     </div>
   </section>`;
 }
@@ -1125,7 +1216,7 @@ function archEmptyCards(model) {
   const canGenerate = !!(project && model.orchestrator.can.generate);
   return `<div class="agent-empty">
     <b>No lane map on this project yet</b>
-    <span>${project ? `Generate a controller layout for ${esc(project.name)}, or check it in Projects to enable the deeper Generator.` : 'No configured agents were found in the live scan.'}</span>
+    <span>${project ? `Generate an orchestration layout for ${esc(project.name)}, or check it in Projects to enable the deeper Generator.` : 'No configured agents were found in the live scan.'}</span>
     ${canGenerate ? `<button type="button" class="btn primary mini" data-generate-plan="${esc(project.name)}">Generate layout</button>` : ''}
   </div>`;
 }
@@ -1201,22 +1292,74 @@ function archInspectorAgent(card, model) {
     ${card.progress ? `<div class="agent-progress ${card.progress.kind}" role="progressbar" aria-label="${esc(card.progress.label)}" ${card.progress.kind === 'complete' ? 'aria-valuenow="100" aria-valuemin="0" aria-valuemax="100"' : ''}><i></i></div>` : ''}
     <div class="inspector-fields">${archAgentFields(card)}</div>
     ${planned}
+    <div class="inspector-block"><h4>Assignment path</h4><p><b>Hermes</b> → <b>${esc(card.id)}</b> · ${esc(card.lane)}</p><div class="mono">Task assignment leaves Hermes; results return through the review gate. JEV has no direct agent edge.</div></div>
     ${latest}
     <div class="inspector-actions">
       <button type="button" class="btn ghost mini" data-verify="${esc(card.id)}">Verify checks</button>
       <button type="button" class="btn ghost mini" data-open-agent="${esc(card.id)}">Open fleet card</button>
     </div>
-    <div class="inspector-note">Selecting an agent only inspects it. The orchestrator role stays fixed; use the model selector in the orchestrator panel to change the controller.</div>`;
+    <div class="inspector-note">Selecting an agent only inspects it. Hermes coordinates the assignments; the plan model only affects layout generation and never replaces Hermes or JEV.</div>`;
+}
+
+function archInspectorHermes(model) {
+  const h = model.orchestrator.coordination.hermes;
+  const fields = [
+    ['role', h.role, ''],
+    ['state', h.stateLabel, archTone(h.tone)],
+    ['assignments', String(h.assignedCount), ''],
+    ['planned', String(h.plannedCount), h.plannedCount ? 'ok' : ''],
+    ['returns', String(h.returns.length), h.returns.length ? 'ok' : ''],
+    ['plan model', model.orchestrator.modelLabel, '']
+  ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
+  const assignments = h.assignments.length
+    ? h.assignments.map((item) => {
+        const dot = item.state === 'failed' ? 'bad' : item.state === 'running' ? 'busy' : 'ok';
+        return `<button type="button" class="inspector-task-agent" data-select-agent="${esc(item.id)}"><span class="td ${dot}" aria-hidden="true"></span><b>${esc(item.id)}</b><span>${esc(item.lane)} · ${esc(item.model || 'no model')}</span></button>`;
+      }).join('')
+    : '<div class="inspector-empty">No agent assignments in this map.</div>';
+  const order = h.order.length
+    ? `<div class="mono">${h.order.map((row, index) => `${index + 1}. ${esc(row.id)} — ${esc(row.stateLabel || '')}`).join(' · ')}</div>`
+    : '<p>No plan order is recorded; the saved map order is used.</p>';
+  const tasks = h.tasks.length
+    ? `<p>${h.tasks.map((task) => `${esc(task.id)} (${task.available}/${task.total} available)`).join(' · ')}</p>`
+    : '<p>No live task vocabulary in this map.</p>';
+  return `<div class="inspector-banner ${archTone(h.tone)}"><span class="bd"></span><span><b>${esc(h.stateLabel)}</b> — ${esc(h.detail)}</span></div>
+    <div class="inspector-fields">${fields}</div>
+    <div class="inspector-block"><h4>What Hermes does here</h4><p>${esc(h.roleDetail)}</p><div class="mono">${esc(h.dispatchNote)}</div></div>
+    <div class="inspector-block"><h4>Managed task lanes</h4>${tasks}</div>
+    <div class="inspector-block"><h4>Assignments</h4><div style="display:flex;flex-direction:column;gap:5px">${assignments}</div></div>
+    <div class="inspector-block"><h4>${h.orderSource === 'plan' ? 'Execution order (plan)' : 'Map order (saved lanes)'}</h4>${order}</div>
+    <div class="inspector-block"><h4>Returns</h4>${archMiniList(h.returns, 'No returns recorded in this map', 'idle')}</div>
+    <div class="inspector-note">Hermes arranges the saved lanes and assignments and exposes the operator-triggered Deploy action. It does not invent autonomous dispatch or progress. JEV is an on-demand partner, not a step in every task.</div>`;
+}
+
+function archInspectorJev() {
+  return `<div class="inspector-banner idle"><span class="bd"></span><span><b>Standby</b> — no live JEV exchange is recorded in this view.</span></div>
+    <div class="inspector-fields">
+      <div class="inspector-field"><span>role</span><b>Orchestration Partner</b></div>
+      <div class="inspector-field"><span>mode</span><b>on demand</b></div>
+      <div class="inspector-field"><span>scope</span><b>probability + scope check</b></div>
+      <div class="inspector-field"><span>direct agent dispatch</span><b class="warn">none</b></div>
+      <div class="inspector-field"><span>collaboration</span><b>Hermes ↔ JEV</b></div>
+      <div class="inspector-field"><span>live activity</span><b>not exposed</b></div>
+    </div>
+    <div class="inspector-block"><h4>What JEV is</h4><p>JEV is an independent routing check invoked on demand. Its existing decision tool returns a probability and scope verdict; it is not a dispatcher, supervisor or approval for every task.</p></div>
+    <div class="inspector-block"><h4>Observed activity</h4><p>No live JEV exchange is exposed by the dashboard. The review-gate counts below the map are a separate gate-push record and are not presented here as JEV decisions.</p></div>
+    <div class="inspector-block"><h4>Collaboration boundary</h4><p>The Hermes–JEV link is bidirectional in the architecture, but it only lights up on a real recorded exchange. This panel deliberately avoids a looping animation that would imply constant collaboration.</p></div>
+    <div class="inspector-note">No JEV → agent edges exist, because the application does not support direct JEV dispatch.</div>`;
 }
 
 function archInspectorOrchestrator(model) {
   const o = model.orchestrator;
+  const c = o.coordination;
   const project = model.project;
   const fields = [
-    ['model', o.modelLabel, ''],
+    ['plan model', o.modelLabel, ''],
     ['stage', o.stage.label, archTone(o.stage)],
+    ['hermes', c.hermes.stateLabel, archTone(c.hermes.tone)],
+    ['jev', c.jev.stateLabel, archTone(c.jev.tone)],
+    ['assignments', String(c.hermes.assignedCount), ''],
     ['agents', String(o.availability.total), ''],
-    ['dispatchable', String(o.availability.ready), 'ok'],
     ['project', project ? project.name : 'fleet overview', ''],
     ['checked', project ? (model.projectChecked ? 'yes' : 'no') : '—', project && !model.projectChecked ? 'warn' : '']
   ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
@@ -1224,13 +1367,13 @@ function archInspectorOrchestrator(model) {
   const tasks = o.tasks.length
     ? `<div class="inspector-block"><h4>Task availability</h4><p>${o.tasks.map((t) => `${esc(t.id)} (${t.available}/${t.total})`).join(' · ')}</p></div>`
     : '';
-  return `<div class="inspector-banner ${archTone(o.stage)}"><span class="bd"></span><span><b>${esc(o.stage.label)}</b>${o.active ? ' — a real controller request is in flight' : ''}</span></div>
+  return `<div class="inspector-banner ${archTone(o.stage)}"><span class="bd"></span><span><b>${esc(o.stage.label)}</b>${o.active ? ' — a real orchestration request is in flight' : ''}</span></div>
     <div class="inspector-fields">${fields}</div>
-    <div class="inspector-block"><h4>Objective</h4><p>${esc(o.objective)}</p></div>
-    <div class="inspector-block"><h4>Run summary</h4><div class="mono">${esc(o.summaryText)}</div></div>
+    <div class="inspector-block"><h4>Shared objective</h4><p>${esc(o.objective)}</p></div>
+    <div class="inspector-block"><h4>Combined activity</h4><div class="mono">${esc(o.summaryText)}</div><p>${esc(c.summary)}</p></div>
     ${tasks}
-    <div class="inspector-block"><h4>Blockers</h4>${blockers}</div>
-    <div class="inspector-block"><h4>Coordination</h4><p>Claude leads, JEV checks the routing risk and Hermes owns context and capability recall. This role is fixed by the fleet contract.</p></div>`;
+    <div class="inspector-block"><h4>Coordination contract</h4><p><b>Hermes</b> arranges task lanes and agent assignments and is the visible dispatch point. <b>JEV</b> is an independent, on-demand Orchestration Partner. Neither replaces the other, and dispatch remains operator-triggered.</p></div>
+    <div class="inspector-block"><h4>Blockers</h4>${blockers}</div>`;
 }
 
 function archInspectorTask(model) {
@@ -1249,7 +1392,7 @@ function archInspectorTask(model) {
       <div class="inspector-field"><span>capable agents</span><b>${row.agents.length}</b></div>
     </div>
     <div class="inspector-block"><h4>Agents for this task</h4><div style="display:flex;flex-direction:column;gap:5px">${agents}</div></div>
-    <div class="inspector-note">Task vocabulary comes from the live capabilities matrix. A task chip is a way to inspect who can take that kind of work; it does not dispatch anything.</div>`;
+    <div class="inspector-note">Task vocabulary comes from the live capabilities matrix; Hermes manages these lanes. A task chip inspects who can take that kind of work and does not dispatch anything.</div>`;
 }
 
 function archInspectorConnection(model) {
@@ -1257,10 +1400,10 @@ function archInspectorConnection(model) {
   const card = archSelectedCard(model);
   if (!card) return '<div class="inspector-empty">This connection no longer exists in the selected map.</div>';
   const dispatch = selection.edgeKind === 'dispatch';
-  const from = dispatch ? 'Orchestrator' : card.id;
+  const from = dispatch ? 'Hermes' : card.id;
   const to = dispatch ? card.id : 'Review gate';
   const fields = [
-    ['type', dispatch ? 'dispatch / return' : 'result / review', ''],
+    ['type', dispatch ? 'task assignment' : 'result return', ''],
     ['source', from, ''],
     ['target', to, ''],
     ['target state', card.stateLabel, archTone(card.tone)],
@@ -1270,7 +1413,7 @@ function archInspectorConnection(model) {
     ? `<div class="inspector-block"><h4>Latest on this branch</h4><p>${esc(card.latest.text)}</p><div class="mono">${esc(card.latest.date || '')}${card.latest.result ? ' · ' + esc(card.latest.result) : ''}</div></div>`
     : '';
   const targetLabel = dispatch ? 'Inspect receiving agent' : 'Inspect agent';
-  return `<div class="inspector-conn"><b>${esc(from)}</b><span class="arrow">→</span><b>${esc(to)}</b><span>${dispatch ? 'dispatch edge' : 'result edge'}</span></div>
+  return `<div class="inspector-conn"><b>${esc(from)}</b><span class="arrow">→</span><b>${esc(to)}</b><span>${dispatch ? 'task assignment' : 'result return'}</span></div>
     <div class="inspector-banner ${archTone(card.tone)}"><span class="bd"></span><span>The receiving panel is <b>${esc(card.stateLabel)}</b>${card.reason ? ' — ' + esc(card.reason) : ''}.</span></div>
     <div class="inspector-fields">${fields}</div>
     ${latest}
@@ -1278,7 +1421,7 @@ function archInspectorConnection(model) {
       <button type="button" class="btn ghost mini" data-select-agent="${esc(card.id)}">${esc(targetLabel)}</button>
       <button type="button" class="btn ghost mini" data-select-orchestrator>Inspect orchestrator</button>
     </div>
-    <div class="inspector-note">Dispatch and return travel this same edge. The pulse animation only runs after a real deploy request; the line stays static otherwise.</div>`;
+    <div class="inspector-note">Hermes owns the assignment edge; return pulses use the result edge into the review gate. JEV has no direct agent edge. Pulses only run after a real deploy request.</div>`;
 }
 
 function archInspectorGate(model) {
@@ -1325,16 +1468,22 @@ function renderArchInspector() {
     const row = (model.taskIndex || []).find((task) => task.id === selection.id);
     head = archInspectorHead('Task lane', selection.id || 'task', row ? `${row.available} available · ${row.agents.length} capable agent${row.agents.length === 1 ? '' : 's'}` : 'not in the capability matrix');
     body = archInspectorTask(model);
+  } else if (selection.kind === 'hermes') {
+    head = archInspectorHead('Agent Coordinator', 'Hermes', 'inside Orchestrator · assignments and returns');
+    body = archInspectorHermes(model);
+  } else if (selection.kind === 'jev') {
+    head = archInspectorHead('Orchestration Partner', 'JEV', 'independent routing check · on demand');
+    body = archInspectorJev(model);
   } else if (selection.kind === 'connection') {
     const card = archSelectedCard(model);
     const dispatch = selection.edgeKind === 'dispatch';
-    head = archInspectorHead('Connection', dispatch ? 'Dispatch link' : 'Result link', card ? `${dispatch ? 'orchestrator → ' + card.id : card.id + ' → review gate'}` : 'not in the selected map');
+    head = archInspectorHead('Connection', dispatch ? 'Task assignment' : 'Result return', card ? `${dispatch ? 'Hermes → ' + card.id : card.id + ' → review gate'}` : 'not in the selected map');
     body = archInspectorConnection(model);
   } else if (selection.kind === 'gate') {
     head = archInspectorHead('Review gate', 'gate-push', 'recorded review evidence');
     body = archInspectorGate(model);
   } else if (selection.kind === 'orchestrator') {
-    head = archInspectorHead('Orchestrator', model.project ? model.orchestrator.title : 'Fleet coordination', `${model.orchestrator.modelLabel} controller · Claude lead / JEV / Hermes`);
+    head = archInspectorHead('Orchestrator', model.project ? model.orchestrator.title : 'Fleet coordination', 'shared coordination container · Hermes + JEV');
     body = archInspectorOrchestrator(model);
   } else {
     head = archInspectorHead('Inspector', 'Map overview', 'select a panel, task or connection');
@@ -1344,6 +1493,7 @@ function renderArchInspector() {
         <li class="amber"><span class="mdot"></span><span class="it">Amber means waiting; the reason is written on the panel.</span></li>
         <li class="coral"><span class="mdot"></span><span class="it">Coral means failed or unavailable, with a readable reason and Verify action.</span></li>
         <li class="cyan"><span class="mdot"></span><span class="it">Cyan is selection and active connection, never an execution state.</span></li>
+        <li class="violet"><span class="mdot"></span><span class="it">Violet marks the shared Orchestrator; Hermes and JEV keep separate identity accents.</span></li>
       </div></div>
       <div class="inspector-block"><h4>Map controls</h4><p>Drag the background to pan, scroll to zoom, press <b>0</b> to fit and <b>1</b> to reset. On narrow screens the map becomes a vertical flow.</p></div>`;
   }
@@ -1363,8 +1513,11 @@ function applyArchSelection() {
   cards.forEach((el) => {
     const id = el.dataset.archAgent;
     const active = selection.kind === 'agent' && selection.id === id;
-    const related = (selection.kind === 'connection' && selection.agentId === id) || (taskIds && taskIds.has(id));
-    const dim = (selection.kind === 'agent' || selection.kind === 'connection' || selection.kind === 'task') && !active && !related;
+    const related = (selection.kind === 'connection' && selection.agentId === id)
+      || (taskIds && taskIds.has(id))
+      || selection.kind === 'hermes';
+    const dim = ((selection.kind === 'agent' || selection.kind === 'connection' || selection.kind === 'task') && !active && !related)
+      || selection.kind === 'jev';
     el.classList.toggle('is-selected', active);
     el.classList.toggle('is-related', !!related && !active);
     el.classList.toggle('is-dimmed', !!dim);
@@ -1373,6 +1526,21 @@ function applyArchSelection() {
   });
   const orch = root.querySelector('[data-arch-orchestrator]');
   if (orch) orch.classList.toggle('is-selected', selection.kind === 'orchestrator');
+  const hermes = root.querySelector('[data-arch-hermes]');
+  if (hermes) {
+    hermes.classList.toggle('is-selected', selection.kind === 'hermes');
+    hermes.classList.toggle('is-path', selection.kind === 'agent'
+      || selection.kind === 'task'
+      || (selection.kind === 'connection' && selection.edgeKind === 'dispatch'));
+  }
+  const jev = root.querySelector('[data-arch-jev]');
+  if (jev) jev.classList.toggle('is-selected', selection.kind === 'jev');
+  const collab = root.querySelector('.collab-link');
+  if (collab) collab.classList.toggle('is-selected', selection.kind === 'jev');
+  root.querySelectorAll('.coord-inspect').forEach((button) => {
+    const kind = button.hasAttribute('data-select-hermes') ? 'hermes' : button.hasAttribute('data-select-jev') ? 'jev' : '';
+    button.setAttribute('aria-pressed', kind && selection.kind === kind ? 'true' : 'false');
+  });
   const gate = root.querySelector('[data-select-gate]');
   if (gate) gate.classList.toggle('is-selected', selection.kind === 'gate');
   root.querySelectorAll('.task-chip').forEach((chip) => {
@@ -1397,6 +1565,11 @@ function applyArchSelection() {
     } else if (selection.kind === 'task') {
       related = !!taskIds && taskIds.has(id);
       dim = !related;
+    } else if (selection.kind === 'hermes') {
+      related = kind === 'dispatch';
+      dim = kind !== 'dispatch';
+    } else if (selection.kind === 'jev') {
+      dim = true;
     } else if (selection.kind === 'gate') {
       active = kind === 'result';
       dim = kind !== 'result';
@@ -1443,8 +1616,13 @@ function selectArchNode(selection) {
     const hit = previousAgent ? document.querySelector(`[data-arch-agent="${String(previousAgent).replace(/"/g, '')}"] .agent-hit`) : null;
     if (hit) hit.focus({ preventScroll: true });
     else {
-      const canvas = $('#arch-canvas');
-      if (canvas) canvas.focus({ preventScroll: true });
+      const selector = previous.kind === 'hermes' ? '[data-select-hermes]' : previous.kind === 'jev' ? '[data-select-jev]' : previous.kind === 'orchestrator' ? '[data-select-orchestrator]' : null;
+      const node = selector ? document.querySelector(selector) : null;
+      if (node) node.focus({ preventScroll: true });
+      else {
+        const canvas = $('#arch-canvas');
+        if (canvas) canvas.focus({ preventScroll: true });
+      }
     }
   });
 }
@@ -1761,9 +1939,10 @@ function drawArchEdges() {
   const labels = $('#arch-edge-labels');
   if (!world || !svg || !layer || ARCH_UI.mode !== 'canvas') return;
   const orchestrator = world.querySelector('[data-arch-orchestrator]');
+  const hermes = world.querySelector('[data-arch-hermes]');
   const gate = world.querySelector('[data-select-gate]');
   const cards = [...world.querySelectorAll('[data-arch-agent]')];
-  if (!orchestrator || !gate || !cards.length) { layer.innerHTML = ''; if (labels) labels.innerHTML = ''; return; }
+  if (!orchestrator || !hermes || !gate || !cards.length) { layer.innerHTML = ''; if (labels) labels.innerHTML = ''; return; }
   const W = world.offsetWidth;
   const H = world.offsetHeight;
   if (!W || !H) return;
@@ -1773,10 +1952,11 @@ function drawArchEdges() {
   svg.style.width = W + 'px';
   svg.style.height = H + 'px';
   const o = archOffsetIn(orchestrator, world);
+  const h = archOffsetIn(hermes, world);
   const g = archOffsetIn(gate, world);
-  const orX = o.left + o.width / 2;
-  const orBottom = o.top + o.height;
-  const busY = orBottom + 27;
+  const orX = h.left + h.width / 2;
+  const shellBottom = o.top + o.height;
+  const busY = shellBottom + 27;
   const gateX = g.left + g.width / 2;
   const gateBusY = g.top - 28;
   const groups = [];
@@ -1787,7 +1967,7 @@ function drawArchEdges() {
     const channel = Math.max(13, c.left - 13 - (column * 2));
     const rowTop = c.top - 16;
     const dispatchPoints = [
-      { x: orX, y: orBottom },
+      { x: orX, y: shellBottom },
       { x: orX, y: busY },
       { x: channel, y: busY },
       { x: channel, y: rowTop },
@@ -1795,7 +1975,7 @@ function drawArchEdges() {
       { x: cx, y: c.top }
     ];
     const d = AM.routePath(dispatchPoints, 9);
-    groups.push(archEdgeGroup('dispatch', card.dataset.archAgent, d, `Dispatch connection from orchestrator to ${card.dataset.archAgent}. Press Enter to inspect.`));
+    groups.push(archEdgeGroup('dispatch', card.dataset.archAgent, d, `Task assignment from Hermes to ${card.dataset.archAgent}. Press Enter to inspect.`));
     const resultChannel = Math.min(W - 13, c.left + c.width + 13 + (column * 2));
     const bottom = c.top + c.height;
     const resultPoints = [
@@ -1807,11 +1987,11 @@ function drawArchEdges() {
       { x: gateX, y: g.top }
     ];
     const dr = AM.routePath(resultPoints, 9);
-    groups.push(archEdgeGroup('result', card.dataset.archAgent, dr, `Result connection from ${card.dataset.archAgent} to the review gate. Press Enter to inspect.`));
+    groups.push(archEdgeGroup('result', card.dataset.archAgent, dr, `Result return from ${card.dataset.archAgent} to the review gate. Press Enter to inspect.`));
   });
-  layer.innerHTML = groups.join('') + `<circle class="edge-junction" cx="${orX}" cy="${orBottom}" r="2.4"/><circle class="edge-junction" cx="${gateX}" cy="${g.top}" r="2.2"/>`;
+  layer.innerHTML = groups.join('') + `<circle class="edge-junction" cx="${orX}" cy="${shellBottom}" r="2.4"/><circle class="edge-junction" cx="${gateX}" cy="${g.top}" r="2.2"/>`;
   if (labels) {
-    labels.innerHTML = `<text class="edge-label" x="${orX + 9}" y="${busY - 7}">dispatch</text><text class="edge-label" x="${gateX + 9}" y="${gateBusY - 7}">review</text>`;
+    labels.innerHTML = `<text class="edge-label" x="${orX + 9}" y="${busY - 7}">assignment · Hermes</text><text class="edge-label" x="${gateX + 9}" y="${gateBusY - 7}">result · review</text>`;
   }
   applyArchSelection();
 }
@@ -1890,7 +2070,7 @@ function archPulseLater(agentIds, direction) {
 
 function controllerSelect() {
   const busy = !!(ARCH_PLAN && (ARCH_PLAN.loading || ARCH_PLAN.applying || ARCH_PLAN.deploying));
-  return `<select id="arch-controller" aria-label="Orchestration model" ${busy ? 'disabled title="Wait for the current run to finish"' : ''}>
+  return `<select id="arch-controller" aria-label="Planning model for layout generation; does not change Hermes or JEV" ${busy ? 'disabled title="Wait for the current run to finish"' : ''}>
     <option value="opus" ${ARCH_CONTROLLER === 'opus' ? 'selected' : ''}>Opus 5.5</option>
     <option value="fable" ${ARCH_CONTROLLER === 'fable' ? 'selected' : ''}>Fable</option>
   </select>`;
@@ -2215,6 +2395,8 @@ function initArchitecture() {
     }
     const selectAgent = target.closest('[data-select-agent]');
     if (selectAgent) { selectArchNode({ kind: 'agent', id: selectAgent.dataset.selectAgent }); return; }
+    if (target.closest('[data-select-hermes]')) { selectArchNode({ kind: 'hermes', id: 'hermes' }); return; }
+    if (target.closest('[data-select-jev]')) { selectArchNode({ kind: 'jev', id: 'jev' }); return; }
     if (target.closest('[data-select-orchestrator]')) { selectArchNode({ kind: 'orchestrator', id: 'orchestrator' }); return; }
     if (target.closest('[data-select-gate]')) { selectArchNode({ kind: 'gate', id: 'gate' }); return; }
     const task = target.closest('[data-arch-task]');
@@ -2223,6 +2405,9 @@ function initArchitecture() {
     if (target.closest('#arch-sheet-scrim')) { selectArchNode({ kind: null, id: null }); return; }
     const edge = target.closest('[data-edge]');
     if (edge) { selectArchConnection(edge); return; }
+    if (target.closest('[data-arch-hermes]') && !target.closest('button,select,a')) { selectArchNode({ kind: 'hermes', id: 'hermes' }); return; }
+    if (target.closest('[data-arch-jev]') && !target.closest('button,select,a')) { selectArchNode({ kind: 'jev', id: 'jev' }); return; }
+    if (target.closest('[data-arch-orchestrator]') && !target.closest('button,select,a,[data-arch-hermes],[data-arch-jev]')) { selectArchNode({ kind: 'orchestrator', id: 'orchestrator' }); return; }
     if (target.closest('[data-arch-activity-retry]')) { startArchActivity(true); return; }
     if (target.closest('[data-open-projects]')) { openArchProjects(); return; }
     const openAgent = target.closest('[data-open-agent]');
@@ -2776,7 +2961,7 @@ document.addEventListener('change', (e) => {
     try { localStorage.setItem('a2m-controller', ARCH_CONTROLLER); } catch {}
     ARCH_PLAN = null;
     ARCH_SESSION.deploy = null;
-    archLog('model', 'Orchestration model set', next === 'fable' ? 'Fable' : 'Opus 5.5', 'violet');
+    archLog('model', 'Plan model set', next === 'fable' ? 'Fable' : 'Opus 5.5', 'violet');
     renderArchitecture();
     return;
   }

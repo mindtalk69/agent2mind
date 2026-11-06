@@ -171,17 +171,26 @@ completion, amber is waiting, and coral is an error.
   it does **not** tick the project in Projects. Tick projects in **Projects** when you want
   **Generator**, **Apply** or **Deploy** to write. **Generate layout** works without ticking because it
   is metadata-only; **Generator** and **Deploy to Orca** require the tick.
-- **Orchestrator panel** — the selected controller model (Opus 5.5 / Fable), objective, execution
-  stage, task availability, dependencies, blockers and handoffs. Claude/JEV/Hermes are the fixed
-  coordination contract; selecting an agent never changes the orchestrator. The panel's **Inspect**
-  button opens its details.
+- **Orchestrator container** — the shared violet parent of **Hermes** and **JEV**, not another
+  agent or model. It carries the shared objective, execution status and combined activity summary.
+  Select the container for the overall run, Hermes for assignments/order/returns, or JEV for the
+  on-demand collaboration boundary.
+- **Hermes (Agent Coordinator)** — the visible dispatch point. It shows managed task lanes, assigned
+  agents and models, plan/map order, returns, and the real Generate/Generator/Apply/Deploy controls;
+  deployment remains operator-triggered. The small **plan model** selector only chooses the Opus/Fable
+  planner — it never replaces Hermes or JEV.
+- **JEV (Orchestration Partner)** — an independent routing check invoked on demand. Standing by is
+  the honest default: the dashboard has no live JEV exchange to show, and JEV never has an agent
+  dispatch edge.
 - **Agent panels** — real configured agents or the project's saved lanes. Each panel shows the
   provider mark, role, model, current task, state, real metrics and the latest recorded result.
   `running` means the provider reports active capacity or a real deploy request is in flight;
   unknown progress is shown as indeterminate, never as a made-up percentage.
-- **Inspector** — select an agent, a task chip, an edge or the review gate. The selected agent gets a
-  cyan outline while its execution state stays mint/amber/coral; unrelated branches dim. On a phone
-  the inspector opens as a bottom sheet when selected.
+- **Inspector** — select the container, Hermes, JEV, an agent, a task chip, an edge or the review
+  gate. The selected agent gets a cyan outline and Hermes gets a path outline while execution state
+  stays mint/amber/coral; unrelated branches dim. On a phone the inspector opens as a bottom sheet
+  when selected. On desktop the constrained inspector scrolls with a themed rail; long Hermes/JEV or
+  agent details are never clipped.
 - **Activity timeline** — expand it for this session's plan/apply/deploy actions and the recorded
   project dispatches or gate days. It polls `/api/projects/{name}/activity` every 12 s while the
   architecture tab is visible.

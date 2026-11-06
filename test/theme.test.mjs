@@ -41,7 +41,9 @@ const REQUIRED = [
   'status-completed-fg', 'status-completed-bg', 'status-completed-border',
   'status-failed-fg', 'status-failed-bg', 'status-failed-border',
   'status-selection-fg', 'status-selection-bg', 'status-selection-border',
-  'status-orchestrator-fg', 'status-orchestrator-bg', 'status-orchestrator-border'
+  'status-orchestrator-fg', 'status-orchestrator-bg', 'status-orchestrator-border',
+  'hermes-fg', 'hermes-bg', 'hermes-border', 'jev-fg', 'jev-bg', 'jev-border',
+  'scroll-track', 'scroll-thumb', 'scroll-thumb-hover'
 ];
 for (const [name, tokens] of [['dark', dark], ['light', light]]) {
   for (const token of REQUIRED) assert.ok(tokens[token], `${name} defines --${token}`);
@@ -128,6 +130,29 @@ test('each status foreground is readable on its own subtle badge background', ()
       }
     }
   }
+});
+
+test('Hermes and JEV identity colors stay readable without borrowing status colors', () => {
+  for (const [name, tokens] of [['dark', dark], ['light', light]]) {
+    for (const identity of ['hermes', 'jev']) {
+      for (const base of ['surface', 'surface-raised']) {
+        const background = over(parseColor(tokens[`${identity}-bg`]), parseColor(tokens[base]));
+        const ratio = contrast(parseColor(tokens[`${identity}-fg`]), background);
+        assert.ok(ratio >= 4.5, `${name} ${identity} identity on ${base} is ${ratio.toFixed(2)} (needs 4.5)`);
+      }
+    }
+  }
+});
+
+test('the inspector scroll rail is themed and visible in both palettes', () => {
+  for (const [name, tokens] of [['dark', dark], ['light', light]]) {
+    const track = over(parseColor(tokens['scroll-track']), parseColor(tokens.surface));
+    const thumb = over(parseColor(tokens['scroll-thumb']), track);
+    const ratio = contrast(thumb, track);
+    assert.ok(ratio >= 2.4, `${name} scroll thumb on track is ${ratio.toFixed(2)} (needs 2.4)`);
+  }
+  assert.match(css, /\.inspector-body\{min-height:0;flex:1 1 auto;scrollbar-gutter:stable/);
+  assert.match(css, /scrollbar-color:var\(--scroll-thumb\) var\(--scroll-track\)/);
 });
 
 test('focus rings, selection and active edges remain visible against both themes', () => {

@@ -250,6 +250,7 @@
       pending,
       planned,
       planEntry: entry,
+      taskIds: Array.isArray(cap && cap.tasks) ? cap.tasks.slice() : Array.isArray(agent.tasks) ? agent.tasks.slice() : [],
       latest: latestFor({ id, health, activity, project }),
       metrics: metricsFor({ health, capacity, lane }),
       capacity,
@@ -402,6 +403,175 @@
     return bits.join(' · ');
   }
 
+  /*
+   * The Orchestrator is a shared coordination container, not an agent. These
+   * derivations describe the two cooperating roles inside it using only data
+   * already present in the view-model: saved lanes, a generated plan, live
+   * deploy results and recorded per-agent returns.
+   *
+   * Hermes is the visible coordinator of the agent-model layer. JEV is kept
+   * intentionally neutral: the application exposes an independent routing
+   * check on demand, not a live JEV event stream, so it must not be animated or
+   * described as approving every task.
+   */
+  function deriveHermes(input) {
+    const opts = input || {};
+    const cards = opts.cards || [];
+    const planState = opts.planState || null;
+    const stage = opts.stage || deriveStage(planState);
+    const taskIndex = opts.taskIndex || [];
+    const plan = planState && planState.plan;
+    const planAgents = plan && Array.isArray(plan.agents) ? plan.agents : [];
+    const deployments = (planState && planState.deployed) || [];
+    const planIds = new Set(planAgents.map((entry) => entry && entry.id).filter(Boolean));
+    const byId = new Map(cards.map((card) => [card.id, card]));
+    const assignments = cards.map((card) => ({
+      id: card.id,
+      lane: card.lane,
+      model: card.model,
+      state: card.state,
+      stateLabel: card.stateLabel,
+      tone: card.tone,
+      tasks: (card.taskIds || []).slice(),
+      planned: !!card.planned || planIds.has(card.id),
+      latest: card.latest || null
+    }));
+    const order = planAgents.length
+      ? planAgents.map((entry) => {
+          const card = byId.get(entry.id);
+          return {
+            id: entry.id || 'unassigned',
+            lane: (card && card.lane) || entry.lane || entry.reason || 'planned lane',
+            state: (card && card.state) || 'queued',
+            stateLabel: (card && card.stateLabel) || 'Queued',
+            tone: (card && card.tone) || 'violet',
+            planned: true
+          };
+        })
+      : assignments.map(({ id, lane, state, stateLabel, tone, planned }) => ({ id, lane, state, stateLabel, tone, planned }));
+    const orderSource = planAgents.length ? 'plan' : 'map';
+    const orderLabel = orderSource === 'plan' ? 'Plan order' : 'Map order';
+    const returns = deployments.length
+      ? deployments.map((item) => {
+          const id = item.agent || item.id || 'worker';
+          const ok = !!item.ok;
+          const skipped = !!item.skipped;
+          return {
+            id,
+            tone: ok ? 'mint' : skipped ? 'amber' : 'coral',
+            text: ok ? `${id} · worker request completed` : skipped ? `${id} · skipped by dispatcher` : `${id} · ${short(item.error || 'worker request failed', 100)}`
+          };
+        })
+      : cards
+        .filter((card) => card.latest)
+        .slice()
+        .sort((a, b) => String((b.latest && b.latest.date) || '').localeCompare(String((a.latest && a.latest.date) || '')))
+        .slice(0, 3)
+        .map((card) => ({
+          id: card.id,
+          tone: card.latest.tone || 'idle',
+          text: `${card.id} · ${short(card.latest.text || 'recorded result', 100)}`
+        }));
+    const managedTasks = taskIndex.slice(0, 6).map((task) => ({
+      id: task.id,
+      available: task.available,
+      busy: task.busy,
+      total: task.agents ? task.agents.length : task.total || 0,
+      agentIds: (task.agents || []).filter((agent) => agent.ready && agent.dispatchable && agent.enabled).map((agent) => agent.id)
+    }));
+    let state = 'idle';
+    let stateLabel = 'Ready';
+    let tone = 'idle';
+    let detail = cards.length ? `${assignments.length} assignment${assignments.length === 1 ? '' : 's'} in this map` : 'No assignments in this map';
+    if (planState && planState.error) {
+      state = 'failed';
+      stateLabel = 'Blocked';
+      tone = 'coral';
+      detail = short(planState.error, 100);
+    } else if (stage.active) {
+      state = 'running';
+      stateLabel = planState && planState.applying ? 'Applying' : planState && planState.deploying ? 'Dispatching' : 'Coordinating';
+      tone = 'cyan';
+      detail = stage.label;
+    } else if (deployments.length) {
+      const failed = deployments.filter((item) => item && !item.ok && !item.skipped).length;
+      const skipped = deployments.filter((item) => item && item.skipped).length;
+      state = failed ? 'failed' : skipped ? 'waiting' : 'completed';
+      stateLabel = failed ? 'Returns failed' : skipped ? 'Returns partial' : 'Dispatched';
+      tone = failed ? 'coral' : skipped ? 'amber' : 'mint';
+      detail = `${deployments.length - failed}/${deployments.length} worker request${deployments.length === 1 ? '' : 's'} returned${skipped ? ` · ${skipped} skipped` : ''}`;
+    } else if (plan && !planState.applied) {
+      state = 'waiting';
+      stateLabel = 'Awaiting apply';
+      tone = 'amber';
+      detail = 'Layout is ready; apply to save the lanes before dispatch.';
+    }
+    return {
+      role: 'Agent Coordinator',
+      roleDetail: 'Arranges task lanes and assignments, keeps the execution order, and receives returns for the agent-model layer.',
+      state,
+      stateLabel,
+      tone,
+      active: state === 'running',
+      detail,
+      assignments,
+      order,
+      orderSource,
+      orderLabel,
+      tasks: managedTasks,
+      returns,
+      latestReturn: returns[0] || null,
+      assignedCount: assignments.length,
+      plannedCount: assignments.filter((item) => item.planned).length,
+      runningCount: assignments.filter((item) => item.state === 'running').length,
+      dispatchNote: 'Deploy is the operator-triggered dispatch to supervised Orca workers.',
+      liveActivity: state === 'running'
+    };
+  }
+
+  function deriveJev(input) {
+    const opts = input || {};
+    const planState = opts.planState || null;
+    const hasPlan = !!(planState && planState.plan);
+    return {
+      role: 'Orchestration Partner',
+      roleDetail: 'Independent routing check, invoked on demand. JEV does not dispatch, supervise or approve every task.',
+      state: 'idle',
+      stateLabel: 'Standby',
+      tone: 'idle',
+      active: false,
+      detail: 'No live JEV exchange is recorded in this view.',
+      activity: 'On demand',
+      hasLiveActivity: false,
+      hasPlan,
+      scope: 'probability and scope check only'
+    };
+  }
+
+  function deriveCoordination(input) {
+    const opts = input || {};
+    const stage = opts.stage || deriveStage(opts.planState);
+    const hermes = deriveHermes({ ...opts, stage });
+    const jev = deriveJev(opts);
+    const collaboration = {
+      live: false,
+      label: 'routing check · on demand',
+      detail: 'No live Hermes–JEV exchange recorded in this view.',
+      direction: 'bidirectional'
+    };
+    const summaryBits = [
+      `Hermes ${hermes.stateLabel.toLowerCase()}`,
+      `JEV ${jev.stateLabel.toLowerCase()}`
+    ];
+    if (hermes.assignedCount) summaryBits.push(`${hermes.assignedCount} assignment${hermes.assignedCount === 1 ? '' : 's'}`);
+    return {
+      hermes,
+      jev,
+      collaboration,
+      summary: summaryBits.join(' · ')
+    };
+  }
+
   function deriveOrchestrator(input) {
     const opts = input || {};
     const cards = opts.cards || [];
@@ -427,6 +597,7 @@
       summaryText: summarizeRun(opts),
       availability,
       tasks: taskIndex.slice(0, 4).map((task) => ({ id: task.id, available: task.available, busy: task.busy, total: task.agents.length })),
+      coordination: deriveCoordination({ cards, planState, stage, taskIndex }),
       blockers: opts.blockers || [],
       handoffs: opts.handoffs || [],
       active: stage.active,
@@ -519,6 +690,9 @@
     deriveHandoffs,
     deriveObjective,
     deriveOrchestrator,
+    deriveHermes,
+    deriveJev,
+    deriveCoordination,
     deriveOverall,
     summarizeRun,
     routePath,

@@ -274,3 +274,100 @@ test('the ready detail is map-local, not a stale fleet-wide count', () => {
   assert.equal(status.label, 'Ready');
   assert.match(status.detail, /^2\/2 dispatchable$/);
 });
+
+test('agent cards retain their live capability task vocabulary', () => {
+  const view = AM.deriveAgent({
+    agent: agent(),
+    strategyAgent: strategyAgent(),
+    capability: { capacity: idleCapacity, tasks: ['core', 'tests'] }
+  });
+  assert.deepEqual(view.taskIds, ['core', 'tests']);
+});
+
+test('Hermes derives assignments, plan order, managed tasks and recorded returns', () => {
+  const cards = [
+    { id: 'codex', lane: 'core implementation', model: 'gpt-5.6-sol', state: 'queued', stateLabel: 'Queued', tone: 'violet', taskIds: ['core', 'tests'], planned: true, latest: { date: '2026-11-05', text: 'merged core', tone: 'mint' } },
+    { id: 'agy', lane: 'UI & frontend', model: 'gemini-3.8-flash-high', state: 'idle', stateLabel: 'Idle', tone: 'idle', taskIds: ['ui'], planned: false, latest: null }
+  ];
+  const planState = {
+    plan: { agents: [{ id: 'agy', reason: 'UI lane' }, { id: 'codex', reason: 'core lane' }] },
+    applied: false,
+    deployed: [{ agent: 'codex', ok: true }, { agent: 'agy', ok: false, skipped: true }]
+  };
+  const hermes = AM.deriveHermes({
+    cards,
+    planState,
+    stage: AM.deriveStage(planState),
+    taskIndex: [
+      { id: 'core', available: 1, busy: 1, agents: [{ id: 'codex', ready: true, dispatchable: true, enabled: true }, { id: 'agy', ready: true, dispatchable: true, enabled: true }] }
+    ]
+  });
+  assert.equal(hermes.role, 'Agent Coordinator');
+  assert.equal(hermes.assignedCount, 2);
+  assert.equal(hermes.plannedCount, 2);
+  assert.deepEqual(hermes.order.map((row) => row.id), ['agy', 'codex']);
+  assert.equal(hermes.orderSource, 'plan');
+  assert.equal(hermes.orderLabel, 'Plan order');
+  assert.equal(hermes.tasks[0].id, 'core');
+  assert.equal(hermes.tasks[0].available, 1);
+  assert.equal(hermes.returns.length, 2);
+  const mapOrder = AM.deriveHermes({ cards, planState: null });
+  assert.equal(mapOrder.orderSource, 'map');
+  assert.equal(mapOrder.orderLabel, 'Map order');
+  assert.equal(hermes.returns[0].tone, 'mint');
+  assert.equal(hermes.returns[1].tone, 'amber');
+  assert.match(hermes.dispatchNote, /operator-triggered/);
+});
+
+test('Hermes states follow real coordination activity and never invent progress', () => {
+  const base = { cards: [], taskIndex: [] };
+  const active = AM.deriveHermes({ ...base, planState: { deploying: true }, stage: AM.deriveStage({ deploying: true }) });
+  assert.equal(active.state, 'running');
+  assert.equal(active.stateLabel, 'Dispatching');
+  assert.equal(active.active, true);
+  const applying = AM.deriveHermes({ ...base, planState: { applying: true }, stage: AM.deriveStage({ applying: true }) });
+  assert.equal(applying.stateLabel, 'Applying');
+
+  const review = AM.deriveHermes({ ...base, planState: { plan: { agents: [] }, applied: false } });
+  assert.equal(review.state, 'waiting');
+  assert.equal(review.stateLabel, 'Awaiting apply');
+
+  const blocked = AM.deriveHermes({ ...base, planState: { error: 'planner failed' } });
+  assert.equal(blocked.state, 'failed');
+  assert.equal(blocked.stateLabel, 'Blocked');
+
+  const dispatched = AM.deriveHermes({ ...base, planState: { deployed: [{ ok: true }, { ok: true }] } });
+  assert.equal(dispatched.state, 'completed');
+  assert.equal(dispatched.active, false);
+  assert.match(dispatched.detail, /2\/2/);
+  const skipped = AM.deriveHermes({ ...base, planState: { deployed: [{ ok: true, skipped: true }] } });
+  assert.equal(skipped.state, 'waiting');
+  assert.equal(skipped.stateLabel, 'Returns partial');
+});
+
+test('JEV stays an on-demand partner with no invented live activity', () => {
+  const jev = AM.deriveJev({ planState: { plan: { agents: [] }, applied: false } });
+  assert.equal(jev.role, 'Orchestration Partner');
+  assert.equal(jev.state, 'idle');
+  assert.equal(jev.stateLabel, 'Standby');
+  assert.equal(jev.active, false);
+  assert.equal(jev.hasLiveActivity, false);
+  assert.match(jev.roleDetail, /does not dispatch, supervise or approve every task/);
+  assert.match(jev.detail, /No live JEV exchange/);
+});
+
+test('the shared Orchestrator exposes its two cooperating roles and a static collaboration link', () => {
+  const view = AM.deriveOrchestrator({
+    project: { name: 'demo', stack: 'node' },
+    planState: null,
+    cards: [{ id: 'codex', lane: 'core', state: 'idle', stateLabel: 'Idle', tone: 'idle', taskIds: ['core'] }],
+    taskIndex: [],
+    controller: 'opus',
+    summary: { ready: 1, agents: 1, dispatches: 3, projects: 1, applied: 1 }
+  });
+  assert.equal(view.coordination.hermes.role, 'Agent Coordinator');
+  assert.equal(view.coordination.jev.role, 'Orchestration Partner');
+  assert.equal(view.coordination.collaboration.live, false);
+  assert.equal(view.coordination.collaboration.direction, 'bidirectional');
+  assert.match(view.coordination.summary, /Hermes ready · JEV standby/);
+});

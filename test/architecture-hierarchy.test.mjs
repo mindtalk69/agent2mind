@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
+
+function section(startMarker, endMarker) {
+  const start = app.indexOf(startMarker);
+  assert.notEqual(start, -1, `${startMarker} exists`);
+  const end = app.indexOf(endMarker, start);
+  assert.notEqual(end, -1, `${endMarker} follows ${startMarker}`);
+  return app.slice(start, end);
+}
+
+const orchestrator = section('function archOrchestratorHtml(model) {', 'function archGateHtml(model) {');
+
+test('the Orchestrator is a parent container with two independently selectable roles', () => {
+  assert.match(orchestrator, /class="orchestrator-panel/);
+  assert.match(orchestrator, /data-arch-hermes/);
+  assert.match(orchestrator, /data-arch-jev/);
+  assert.match(app, /data-select-hermes/);
+  assert.match(app, /data-select-jev/);
+  assert.match(orchestrator, /archCoordPanelHead\('hermes'/);
+  assert.match(orchestrator, /archCoordPanelHead\('jev'/);
+  assert.match(orchestrator, /data-select-orchestrator/);
+  assert.match(orchestrator, /Agent Coordinator/);
+  assert.match(orchestrator, /Orchestration Partner/);
+});
+
+test('Hermes is the only visible agent dispatch point and owns task assignment', () => {
+  assert.match(app, /const hermes = world\.querySelector\('\[data-arch-hermes\]'\)/);
+  assert.match(app, /const orX = h\.left \+ h\.width \/ 2/);
+  assert.match(app, /const from = dispatch \? 'Hermes' : card\.id/);
+  assert.match(app, /task assignment/i);
+  assert.doesNotMatch(orchestrator, /data-select-jev[^>]*data-select-agent/);
+  assert.doesNotMatch(app, /data-edge-kind="jev"/);
+});
+
+test('JEV collaboration is static until a real exchange exists', () => {
+  assert.match(orchestrator, /data-collaboration-live="false"/);
+  assert.match(orchestrator, /No live Hermes–JEV exchange is recorded/);
+  assert.match(orchestrator, /Never an approval for every task|Not an approval for every task/);
+  assert.doesNotMatch(orchestrator, /jev[^`]*data-select-agent/i);
+  assert.doesNotMatch(css, /\.collab-link[^{]*\{[^}]*animation:/);
+});
+
+test('the plan model is clearly a planning control, not an orchestrator assignment', () => {
+  assert.match(app, /plan model/);
+  assert.match(app, /planning only · does not replace Hermes or JEV/);
+  assert.doesNotMatch(app, /assign as orchestrator/i);
+  assert.doesNotMatch(app, /orchestration model/i);
+  assert.match(app, /aria-label="Planning model for layout generation; does not change Hermes or JEV"/);
+});
