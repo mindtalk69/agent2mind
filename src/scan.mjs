@@ -183,13 +183,17 @@ export function scanAgents() {
           : provider.length
             ? { value: provider[0], source: 'provider catalog' }
             : { value: null, source: 'unknown' };
-    let models = [...new Set([...provider, ...catModels.map((m) => m.id)])];
-    if (def.catalog === 'pi' && pi?.model && !models.includes(pi.model)) models.unshift(pi.model);
+    // Keep the agent's advertised catalog separate from the current model:
+    // scanAgents adds the current value to `models` so the UI can show it, but
+    // that must not make an unadvertised model look verified.
+    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id)])];
+    if (def.catalog === 'pi' && pi?.model && !advertised.includes(pi.model)) advertised.unshift(pi.model);
+    let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     return {
       id: def.id, lane: def.lane, bin: def.bin, binPath, ready: !!binPath,
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
-      observedFlags, model, models,
+      observedFlags, model, models, advertised,
       flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote,
       source: def.source || 'manual', addedAt: def.addedAt || null, dispatchable: def.dispatchable !== false,
       settingsFile: def.settings ? P.expand(def.settings) : null,

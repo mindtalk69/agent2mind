@@ -17,6 +17,7 @@ import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
 import { validatePlan } from './routing.mjs';
 import { scanProject, lintDocs } from './context.mjs';
+import { verifyAgent } from './verify.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -417,6 +418,20 @@ const server = http.createServer(async (req, res) => {
         cache = { at: 0, value: null };
         return json(res, 200, { ok: true, added, agents: AGENTS.map((a) => a.id) });
       } catch (e) { return json(res, 400, { error: String((e && e.message) || e) }); }
+    }
+    if (url.pathname.startsWith('/api/agents/') && url.pathname.endsWith('/verify') && req.method === 'POST') {
+      let id = '';
+      try { id = decodeURIComponent(url.pathname.slice('/api/agents/'.length, -'/verify'.length)); } catch {}
+      const scan = scanAll();
+      const a = scan.agents.find((x) => x.id === id);
+      if (!a) return json(res, 404, { error: 'unknown agent' });
+      try {
+        const strategy = S.loadStrategy(scan);
+        const sa = strategy.agents.find((x) => x.id === id) || {};
+        return json(res, 200, verifyAgent(a, { strategy: sa }));
+      } catch (e) {
+        return json(res, 500, { error: String((e && e.message) || e) });
+      }
     }
     if (url.pathname === '/api/agents/probe' && req.method === 'POST') {
       const b = await body(req);

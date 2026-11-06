@@ -112,6 +112,8 @@ or brief templates — use `bootstrap` for that.
 the selected ones. A new agent
   appears with a **scanned · new** badge and an amber **needs setup** state until it has a default model
   and verified flag; **dispatch unsupported** means `agent-dispatch` has no branch for it yet.
+- **Verify**: press **Verify** on a card for read-only checks and copyable manual steps. Context7 is
+  documentation only; it cannot prove the local binary, auth or model response.
 - **Remove**: `×` on the card. History stays in the routing logs; only the roster entry goes away.
 
 An agent whose binary isn't on PATH is registered but shown **not ready** — honest, not broken.

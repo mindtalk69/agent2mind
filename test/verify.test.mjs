@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { verifyAgent } from '../src/verify.mjs';
+
+const agent = (over = {}) => ({
+  id: 'demo', bin: 'demo', ready: true, binPath: '/opt/demo', flag: '--model',
+  flagVerified: true, advertised: ['model-a'], models: ['model-a'], model: { value: 'model-a' },
+  dispatchable: true, ...over
+});
+const strategy = (model = 'model-a') => ({ model });
+const probe = { found: true, path: '/opt/demo', modelFlag: '--model', version: '1.0.0' };
+const dispatcher = '  demo) need demo; demo ${DEMO_FLAGS:-} "$prompt" ;;\n';
+
+test('verify passes static checks for a wired agent', () => {
+  const out = verifyAgent(agent(), { strategy: strategy(), probe, dispatcher, orcaId: 'demo' });
+  assert.equal(out.ok, true);
+  assert.equal(out.status, 'ready');
+  assert.equal(out.checks.find((c) => c.id === 'model').status, 'pass');
+  assert.equal(out.checks.find((c) => c.id === 'dispatcher').status, 'pass');
+  assert.equal(out.manual.length, 0);
+});
+
+test('an unadvertised model is blocking and gives a copyable step', () => {
+  const out = verifyAgent(agent(), { strategy: strategy('model-b'), probe, dispatcher, orcaId: 'demo' });
+  assert.equal(out.ok, false);
+  assert.equal(out.status, 'blocked');
+  assert.equal(out.checks.find((c) => c.id === 'model').status, 'fail');
+  assert.ok(out.manual.some((m) => m.id === 'model' && m.commands.length));
+});
+
+test('a missing binary is blocking and never invokes the probe', () => {
+  let probed = false;
+  const out = verifyAgent(agent({ ready: false, binPath: null }), {
+    strategy: strategy(), dispatcher, orcaId: 'demo',
+    probe: () => { probed = true; return probe; }
+  });
+  assert.equal(probed, false);
+  assert.equal(out.ok, false);
+  assert.equal(out.checks.find((c) => c.id === 'binary').status, 'fail');
+  assert.ok(out.manual.some((m) => m.id === 'install'));
+});
+
+test('a missing dispatcher branch is blocking', () => {
+  const out = verifyAgent(agent(), { strategy: strategy(), probe, dispatcher: '', orcaId: 'demo' });
+  assert.equal(out.ok, false);
+  assert.equal(out.checks.find((c) => c.id === 'dispatcher').status, 'fail');
+  assert.ok(out.manual.some((m) => m.id === 'dispatcher'));
+});
+
+test('a flagless vendor-managed agent skips model checks', () => {
+  const out = verifyAgent(agent({ flag: '', advertised: [], model: { value: null } }), {
+    strategy: { model: '' }, probe: { ...probe, modelFlag: null }, dispatcher, orcaId: 'demo'
+  });
+  assert.equal(out.checks.find((c) => c.id === 'model').status, 'skip');
+  assert.equal(out.checks.find((c) => c.id === 'flag').status, 'skip');
+});

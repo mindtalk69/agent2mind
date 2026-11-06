@@ -223,6 +223,12 @@ with a **scanned · new** badge and an amber **needs setup** state until it has 
 verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
 A vendor-managed CLI with no model flag/catalog — CodeBuddy, and Goose until its flag is verified —
 shows **vendor-managed** instead of a model picker; configure its model in the vendor CLI itself.
+
+**Verify** on any card runs read-only static checks: binary, CLI startup, model flag, advertised
+model, `agent-dispatch` branch and Orca support. Failures open copyable step-by-step manual commands;
+Context7 queries are offered for flag/auth documentation, but Context7 is not proof of local auth or
+a model response. Static checks never send a prompt; run a tiny live task before calling a model
+verified.
 The scanner also searches `.agents/bin`, `~/.local/bin`, installer-local
 `~/.minimax-code/bin` / `~/.minimax/bin` / `~/.mcode/bin`, npm/bun/cargo bins and nvm
 directories, so a shared CLI install can live there — the

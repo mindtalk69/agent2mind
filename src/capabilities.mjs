@@ -71,7 +71,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, policy =
     const ids = [...new Set([...(a.models || []), current].filter(Boolean))];
     const models = ids.map((id) => {
       const meta = modelMeta(index, id);
-      const verified = (a.models || []).includes(id);
+      const verified = (a.advertised || a.models || []).includes(id);
       return {
         id,
         current: id === current,

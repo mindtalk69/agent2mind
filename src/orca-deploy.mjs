@@ -3,7 +3,7 @@ import { which } from './scan.mjs';
 
 // Orca's worker-start agent ids. Agents it does not know are reported as
 // skipped rather than silently launched under a different runtime.
-const ORCA_AGENT = { codex: 'codex', agy: 'antigravity', muse: 'muse', opencode: 'opencode' };
+export const ORCA_AGENT = { codex: 'codex', agy: 'antigravity', muse: 'muse', opencode: 'opencode' };
 const MODEL_OK = new Set(['codex', 'agy', 'muse']);
 const EFFORT_OK = new Set(['codex', 'agy', 'muse']);
 

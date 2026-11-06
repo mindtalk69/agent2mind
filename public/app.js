@@ -125,6 +125,7 @@ function renderFleet() {
           ${h.lastDate ? `<span class="tag">${esc(h.lastDate)}</span>` : '<span class="tag">no history</span>'}
         </div>
       </div>
+      <div class="card-actions"><button type="button" class="btn ghost mini" data-verify="${esc(a.id)}" title="Run static checks and get copyable manual steps for anything outside agent2mind">Verify</button></div>
       <div class="src dispatch">${h.dispatches || 0} dispatches${h.trend != null ? ` · trend ${h.trend > 0 ? '+' : ''}${h.trend}` : ''}</div>
       ${providerMark(a, s.model || a.model.value)}
     </div>`;
@@ -1277,7 +1278,7 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePicker(); closeDiagram(); closeEnvModal(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePicker(); closeDiagram(); closeEnvModal(); closeVerify(); } });
 document.addEventListener('input', (e) => {
   if (e.target.id === 'pk-search') { PK.search = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-free') { PK.freeOnly = e.target.checked; return renderPicker(); }
@@ -1451,6 +1452,86 @@ function closeAgentScan() {
 }
 $('#scan-agents').onclick = openAgentScan;
 
+let VERIFY_STEPS = [];
+let VERIFY_AGENT = '';
+let VERIFY_GEN = 0;
+
+function verifyCheckRow(c) {
+  const cls = c.status === 'pass' ? 'ok' : c.status === 'warn' ? 'warn' : c.status === 'fail' ? 'bad' : 'skip';
+  return `<div class="verify-check"><b class="dot ${cls}"></b><div><b>${esc(c.label)}</b><span>${esc(c.detail)}</span></div><span class="tag ${cls === 'bad' ? 'bad' : cls === 'warn' ? 'warn' : cls === 'ok' ? 'ok' : ''}">${esc(c.status)}</span></div>`;
+}
+function verifyModal(d) {
+  VERIFY_STEPS = Array.isArray(d.manual) ? d.manual : [];
+  const cls = d.status === 'ready' ? 'ok' : d.status === 'needs_attention' ? 'warn' : 'bad';
+  const steps = VERIFY_STEPS.length ? VERIFY_STEPS.map((m, i) => `<div class="verify-step">
+      <div class="verify-step-head"><b>${i + 1}. ${esc(m.title)}</b><button type="button" class="btn ghost mini" data-copy-verify="${i}">Copy steps</button></div>
+      <div class="why">${esc(m.why || '')}</div>
+      ${(m.commands || []).length ? `<pre class="verify-cmd">${esc(m.commands.join('\n'))}</pre>` : ''}
+    </div>`).join('') : '<div class="docs-sum">No outside-agent2mind steps are required by the static checks.</div>';
+  const context = (d.context7 || []).length ? `<div class="verify-context"><b>Context7 / docs</b><span>Documentation only; it cannot prove local auth or a model response. Ask Hermes:</span>${d.context7.map((c) => `<code>${esc(c.library)} · ${esc(c.query)}</code>`).join('')}</div>` : '';
+  return `<div class="modal-bg" data-close-verify></div>
+    <div class="modal-panel verify-panel">
+      <div class="modal-head"><b>${esc(d.agent)} · verify</b><span class="tag ${cls}">${esc(d.status)}</span><button class="x" data-close-verify>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">${esc(d.summary)}${d.model ? ' · selected model <code>' + esc(d.model) + '</code>' : ''}. ${esc(d.note || '')}</div>
+        <div class="verify-checks">${(d.checks || []).map(verifyCheckRow).join('')}</div>
+        ${context}
+        <div class="verify-steps-head"><b>Manual steps</b>${VERIFY_STEPS.length ? `<button type="button" class="btn ghost mini" data-copy-verify-all>Copy all</button>` : ''}</div>
+        ${steps}
+        <div class="src">Checked ${esc(new Date(d.checkedAt).toLocaleString())}. Static checks do not send a prompt; run a tiny live task before calling a model verified.</div>
+      </div>
+      <div class="docs-foot"><span class="src">read-only verification; no files were written</span><button type="button" class="btn" data-verify-retry="${esc(d.agent)}">Re-run checks</button></div>
+    </div>`;
+}
+function verifyLoading() {
+  return `<div class="modal-bg"></div><div class="modal-panel verify-panel">
+    <div class="modal-head"><b>verify</b><span class="src">checking the agent</span><button class="x" data-close-verify>×</button></div>
+    <div class="docs-body"><div class="scan-loading"><span class="spinner"></span><div><b>Running static checks…</b><div class="why">Binary, CLI startup, model flag, advertised model, dispatcher branch and Orca support.</div></div></div></div>
+    <div class="docs-foot"><span class="src">no prompt is sent</span><button class="btn danger" disabled>Checking…</button></div>
+  </div>`;
+}
+async function openVerify(id) {
+  const el = $('#verify-modal');
+  if (!el) return;
+  const gen = ++VERIFY_GEN;
+  VERIFY_AGENT = id;
+  VERIFY_STEPS = [];
+  el.innerHTML = verifyLoading();
+  el.hidden = false;
+  try {
+    const r = await fetch(`/api/agents/${encodeURIComponent(id)}/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const d = await r.json();
+    if (gen !== VERIFY_GEN) return;
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    el.innerHTML = verifyModal(d);
+  } catch (e) {
+    if (gen !== VERIFY_GEN) return;
+    el.innerHTML = `<div class="modal-bg" data-close-verify></div><div class="modal-panel verify-panel">
+      <div class="modal-head"><b>${esc(id)} · verify</b><span class="src">failed</span><button class="x" data-close-verify>×</button></div>
+      <div class="docs-body"><div class="docs-sum">Verification failed: ${esc(e.message || e)}</div></div>
+      <div class="docs-foot"><span class="src">no files were written</span><button class="btn" data-verify-retry="${esc(id)}">Retry</button></div>
+    </div>`;
+  }
+}
+function closeVerify() {
+  VERIFY_GEN++;
+  const el = $('#verify-modal');
+  if (el) { el.hidden = true; el.innerHTML = ''; }
+}
+async function copyVerifyStep(i) {
+  const m = VERIFY_STEPS[i];
+  if (!m) return;
+  const text = [m.title, m.why || '', ...(m.commands || [])].filter(Boolean).join('\n\n');
+  if (await copyText(text)) toast('steps copied');
+  else toast('copy blocked — select the command manually');
+}
+async function copyAllVerifySteps() {
+  if (!VERIFY_STEPS.length) return;
+  const text = VERIFY_STEPS.map((m) => [m.title, m.why || '', ...(m.commands || [])].filter(Boolean).join('\n')).join('\n\n');
+  if (await copyText(text)) toast('all steps copied');
+  else toast('copy blocked — select the commands manually');
+}
+
 const ENV_CMD = 'source ~/.config/agent2mind/env.sh';
 function openEnvModal() {
   const el = $('#env-modal');
@@ -1536,6 +1617,14 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('#env-cmd-text')) { selectEnvCommand(); return; }
   if (e.target.closest('[data-close-env]')) return closeEnvModal();
   if (e.target.closest('[data-copy-env]')) return copyEnvCommand();
+  const verifyBtn = e.target.closest('[data-verify]');
+  if (verifyBtn) return openVerify(verifyBtn.dataset.verify);
+  if (e.target.closest('[data-close-verify]')) return closeVerify();
+  const retryVerify = e.target.closest('[data-verify-retry]');
+  if (retryVerify) return openVerify(retryVerify.dataset.verifyRetry || VERIFY_AGENT);
+  const copyVerify = e.target.closest('[data-copy-verify]');
+  if (copyVerify) return copyVerifyStep(Number(copyVerify.dataset.copyVerify));
+  if (e.target.closest('[data-copy-verify-all]')) return copyAllVerifySteps();
   if (e.target.closest('[data-close-agent-scan]')) return closeAgentScan();
   if (e.target.closest('[data-agent-scan-apply]')) return applyAgentScan();
   if (e.target.closest('[data-agent-scan-retry]')) return openAgentScan();
