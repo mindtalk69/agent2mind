@@ -79,3 +79,13 @@ test('a headless contract with missing flags is blocking and gives the docs comm
   assert.ok(step);
   assert.ok(step.commands.some((c) => c.includes('goose-docs.ai')));
 });
+
+test('unverified headless research is surfaced on the card and in Verify', () => {
+  const out = verifyAgent(agent({ research: { status: 'unverified', source: 'context7', error: 'no headless command extracted', docs: 'https://example.test/docs' } }), {
+    strategy: strategy(), probe, dispatcher, orcaId: 'demo'
+  });
+  assert.equal(out.checks.find((c) => c.id === 'research').status, 'warn');
+  const step = out.manual.find((m) => m.id === 'research');
+  assert.ok(step);
+  assert.ok(step.commands.some((c) => c.includes('example.test')));
+});

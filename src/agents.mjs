@@ -67,7 +67,8 @@ export function addAgent(spec) {
     source: spec.source === 'scan' ? 'scan' : 'manual',
     addedAt: spec.addedAt || null,
     dispatchable: spec.dispatchable !== false,
-    ...(spec.headless ? { headless: spec.headless } : {})
+    ...(spec.headless ? { headless: spec.headless } : {}),
+    ...(spec.research ? { research: spec.research } : {})
   };
   AGENTS = [...AGENTS, agent];
   write(AGENTS);

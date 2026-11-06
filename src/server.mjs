@@ -18,6 +18,7 @@ import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs
 import { validatePlan } from './routing.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
+import { researchCandidate } from './research.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -393,13 +394,23 @@ const server = http.createServer(async (req, res) => {
         const wanted = Array.isArray(b.ids) ? new Set(b.ids) : null;
         const added = [];
         const errors = [];
+        const research = [];
         for (const c of candidates) {
           if (wanted && !wanted.has(c.id)) continue;
-          try { added.push(addAgent(c).id); }
+          let next = c;
+          try {
+            const got = await researchCandidate(c);
+            if (got.headless) next = { ...c, headless: got.headless };
+            research.push({ id: c.id, ...got.research });
+            next = { ...next, research: got.research };
+          } catch (e) {
+            research.push({ id: c.id, status: 'unverified', source: 'none', error: String((e && e.message) || e) });
+          }
+          try { added.push(addAgent(next).id); }
           catch (e) { errors.push({ id: c.id, error: String((e && e.message) || e) }); }
         }
         if (added.length) cache = { at: 0, value: null };
-        return json(res, 200, { ok: errors.length === 0, applied: true, candidates, added, errors });
+        return json(res, 200, { ok: errors.length === 0, applied: true, candidates, added, errors, research });
       } catch (e) { return json(res, 400, { error: String((e && e.message) || e) }); }
     }
     if (url.pathname === '/api/agents' && req.method === 'POST') {

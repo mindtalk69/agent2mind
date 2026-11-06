@@ -216,9 +216,12 @@ The roster is **data**, not code: `data/agents.json`. The dashboard has an **Add
 `<bin> --help` + `--version` and fills the model flag for you. A `×` on any card removes it.
 **Scan & register** checks the curated known-agent CLI list on PATH / `.agents/bin`, previews the
 installed CLIs missing from the roster, lets you select which candidates to add, and registers only
-those selected. Known headless contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`)
-are probed from their real subcommand help, so a configured CLI arrives with its headless command
-already visible. The list covers the
+those selected. Registration first researches each selected CLI: Context7 documentation is checked
+for a headless command; if that finds nothing, a web fallback records evidence. Discovered commands
+are attached to the agent, and the result popup says **fixed** or **unverified**. Known headless
+contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`) are probed from their real
+subcommand help, so a configured CLI arrives with its headless command already visible. Unverified
+agents remain manual-only and **Verify** shows the exact outside steps. The list covers the
 roster defaults plus Kimi, Goose, Freebuff, Cline and MiniMax Code; those five stay **dispatch
 unsupported** until `agent-dispatch` has branches for them. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a

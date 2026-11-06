@@ -109,8 +109,9 @@ or brief templates — use `bootstrap` for that.
   Press **Probe bin** first: it runs `<bin> --help` and `--version` and fills the flag for you.
 - **Scan & register**: Fleet → **Scan & register** checks the curated known CLIs on PATH / `.agents/bin`,
   previews the installed ones missing from the roster, lets you select which to add, and registers only
-the selected ones. Known headless contracts (Goose, Cline) are probed through their real subcommand
-help, so their command is shown before registration. A new agent
+  the selected ones. Registration researches each selection through Context7 first, then a web
+  fallback; a found headless command is attached, otherwise the agent is registered as unverified.
+  Known contracts (Goose, Cline) are probed through their real subcommand help. A new agent
   appears with a **scanned · new** badge and an amber **needs setup** state until it has a default model
   and verified flag; **dispatch unsupported** means `agent-dispatch` has no branch for it yet.
 - **Verify**: press **Verify** on a card for read-only checks and copyable manual steps. Context7 is

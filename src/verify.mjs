@@ -81,7 +81,7 @@ function headlessStep(a, h, missing = []) {
       ? `The ${a.id} subcommand help is missing: ${missing.join(', ')}. Top-level --help is not enough for headless use.`
       : `The ${a.id} headless contract is available; use the documented command.`,
     commands: [
-      `${a.bin} ${h.helpArgs.join(' ')}`,
+      `${a.bin} ${(h.helpArgs || ['--help']).join(' ')}`,
       ...(h.env || []).map((e) => `export ${e}`),
       h.command.replace('$prompt', '"Say exactly: ok"'),
       `# docs: ${h.docs}`
@@ -96,8 +96,8 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
   const steps = [];
   const a = agent || {};
   const s = strategy || {};
-  const headless = HEADLESS[a.id] || null;
-  const runProbe = a.ready ? (probe || probeBin(a.bin, { helpArgs: headless ? headless.helpArgs : ['--help'] })) : { found: false };
+  const headless = a.headless || HEADLESS[a.id] || null;
+  const runProbe = a.ready ? (probe || probeBin(a.bin, { helpArgs: headless ? (headless.helpArgs || ['--help']) : ['--help'] })) : { found: false };
   const selected = String(s.model || a.model?.value || '').trim();
   const advertised = Array.isArray(a.advertised) ? a.advertised : [];
 
@@ -131,6 +131,25 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
     }
   } else {
     checks.push(skip('headless', 'headless command', 'no curated headless contract for this CLI'));
+  }
+
+  if (a.research && a.research.status !== 'fixed') {
+    const why = a.research.error || 'headless documentation was not found';
+    checks.push(warn('research', 'headless research', why));
+    steps.push({
+      id: 'research',
+      title: `Find the headless command for ${a.id}`,
+      why,
+      commands: [
+        `${a.bin} --help`,
+        `# Context7 / web evidence: ${a.research.docs || 'no documentation URL recorded'}`,
+        `# then update the headless contract before verifying`
+      ]
+    });
+  } else {
+    checks.push(a.research && a.research.status === 'fixed'
+      ? pass('research', 'headless research', `${a.research.source || 'research'} found a documented command`)
+      : skip('research', 'headless research', 'not researched'));
   }
 
   if (!a.flag) checks.push(skip('model', 'model', 'vendor-managed; model lives in the vendor profile'));

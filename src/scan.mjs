@@ -195,7 +195,7 @@ export function scanAgents() {
       id: def.id, lane: def.lane, bin: def.bin, binPath, ready: !!binPath,
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models, advertised,
-      flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote,
+      flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote, research: def.research || null,
       source: def.source || 'manual', addedAt: def.addedAt || null, dispatchable: def.dispatchable !== false,
       settingsFile: def.settings ? P.expand(def.settings) : null,
       catalogAgeDays,

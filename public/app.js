@@ -121,6 +121,7 @@ function renderFleet() {
           ${drift ? `<span class="tag">observed ${esc(a.model.value)}</span>` : ''}
           ${a.flagVerified ? '' : '<span class="tag warn">flag unverified</span>'}
           ${a.catalogAgeDays != null && a.catalogAgeDays > 7 ? `<span class="tag warn">catalog ${a.catalogAgeDays}d old</span>` : ''}
+          ${a.research && a.research.status !== 'fixed' ? '<span class="tag bad">headless unverified</span>' : ''}
           ${reasons.map(([k, v]) => `<span class="tag ${k === 'billing' || k === 'auth' || k === 'model' ? 'bad' : k === 'timeout' || k === 'scope' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join('')}
           ${h.lastDate ? `<span class="tag">${esc(h.lastDate)}</span>` : '<span class="tag">no history</span>'}
         </div>
@@ -1336,6 +1337,7 @@ $('#addform').onsubmit = async (e) => {
 let AGENT_SCAN = [];
 let AGENT_SCAN_BUSY = false;
 let AGENT_SCAN_GEN = 0;
+let AGENT_SCAN_RESEARCH = [];
 
 function scanSelectedIds() {
   return [...document.querySelectorAll('[data-scan-pick]:checked')].map((el) => el.value);
@@ -1352,7 +1354,7 @@ function updateScanSelection() {
   const btn = document.querySelector('[data-agent-scan-apply]');
   if (btn) {
     btn.disabled = AGENT_SCAN_BUSY || selected === 0;
-    btn.textContent = AGENT_SCAN_BUSY ? 'Registering…' : selected ? `Register selected (${selected})` : 'Register selected';
+    btn.textContent = AGENT_SCAN_BUSY ? 'Researching & registering…' : selected ? `Research & register selected (${selected})` : 'Research & register selected';
   }
   const count = $('#scan-selected');
   if (count) count.textContent = `${selected} of ${picks.length} selected`;
@@ -1399,9 +1401,43 @@ function agentScanModal(candidates) {
         ${candidates.length ? `<div class="scan-tools"><label class="chk"><input type="checkbox" data-scan-all checked /> Select all candidates</label><span class="src" id="scan-selected"></span></div>` : ''}
         ${rows}
       </div>
-      <div class="docs-foot"><span class="src">new agents land as <b>needs setup</b> until a model + verified flag are set</span><button class="btn danger" data-agent-scan-apply ${candidates.length ? '' : 'disabled'}>Register selected</button></div>
+      <div class="docs-foot"><span class="src">new agents land as <b>needs setup</b> until a model + verified flag are set</span><button class="btn danger" data-agent-scan-apply ${candidates.length ? '' : 'disabled'}>Research &amp; register selected</button></div>
     </div>`;
 }
+function agentScanResultModal(results, added) {
+  AGENT_SCAN_RESEARCH = Array.isArray(results) ? results : [];
+  const rows = AGENT_SCAN_RESEARCH.map((r, i) => {
+    const fixed = r.status === 'fixed';
+    const cmd = r.command || '';
+    const docs = r.docs || '';
+    const evidence = Array.isArray(r.evidence) ? r.evidence : [];
+    return `<div class="docs-sec">
+      <div class="scan-head"><b>${esc(r.id)}</b><span class="tag ${fixed ? 'ok' : 'bad'}">${esc(r.status)}</span><span class="src" style="margin-left:auto">${esc(r.source || 'none')}</span></div>
+      ${cmd ? `<div class="docs-row"><span class="lbl">headless</span><span class="why">${esc(cmd)}</span></div>` : ''}
+      ${docs ? `<div class="docs-row"><span class="lbl">docs</span><span class="why">${esc(docs)}</span></div>` : ''}
+      ${r.error ? `<div class="docs-row"><span class="why">${esc(r.error)}</span></div>` : ''}
+      ${evidence.length ? `<div class="docs-row"><span class="lbl">web</span><span class="why">${evidence.map((e) => `<a href="${esc(e.url)}" target="_blank" rel="noreferrer">${esc(e.title || e.url)}</a>`).join(' · ')}</span></div>` : ''}
+      ${cmd ? `<div class="docs-row"><button type="button" class="btn ghost mini" data-copy-research="${i}">Copy command</button></div>` : ''}
+      ${fixed ? '' : '<div class="docs-row"><span class="why">Not auto-fixed. Open the card and press Verify to see the manual steps.</span></div>'}
+    </div>`;
+  }).join('');
+  return `<div class="modal-bg" data-close-agent-scan></div>
+    <div class="modal-panel verify-panel">
+      <div class="modal-head"><b>Research &amp; registration results</b><span class="src">${added} registered · ${AGENT_SCAN_RESEARCH.length} researched</span><button class="x" data-close-agent-scan>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">Context7 docs were checked first; if no headless command was found, a web fallback was recorded. A fixed command is attached to the agent; unverified agents remain manual-only and <b>Verify</b> shows the exact outside steps.</div>
+        ${rows || '<div class="docs-row"><span class="why">No research results returned.</span></div>'}
+      </div>
+      <div class="docs-foot"><span class="src">nothing was written outside the selected agents</span><button class="btn" data-close-agent-scan>Close</button></div>
+    </div>`;
+}
+async function copyResearchCommand(i) {
+  const r = AGENT_SCAN_RESEARCH[i];
+  if (!r || !r.command) return;
+  if (await copyText(r.command)) toast('headless command copied');
+  else toast('copy blocked — select the command manually');
+}
+
 async function openAgentScan() {
   const el = $('#agent-scan');
   if (!el || AGENT_SCAN_BUSY) return;
@@ -1436,8 +1472,14 @@ async function applyAgentScan() {
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
     const failed = (d.errors || []).length;
-    toast(`registered ${(d.added || []).length} agent(s)${failed ? `; ${failed} failed` : ''}`);
-    closeAgentScan();
+    const added = (d.added || []).length;
+    AGENT_SCAN_BUSY = false;
+    if (Array.isArray(d.research) && d.research.length) {
+      $('#agent-scan').innerHTML = agentScanResultModal(d.research, added);
+    } else {
+      closeAgentScan();
+    }
+    toast(`registered ${added} agent(s)${failed ? `; ${failed} failed` : ''}`);
     await load(true);
   } catch (e) {
     AGENT_SCAN_BUSY = false;
@@ -1628,6 +1670,8 @@ document.addEventListener('click', async (e) => {
   const copyVerify = e.target.closest('[data-copy-verify]');
   if (copyVerify) return copyVerifyStep(Number(copyVerify.dataset.copyVerify));
   if (e.target.closest('[data-copy-verify-all]')) return copyAllVerifySteps();
+  const copyResearch = e.target.closest('[data-copy-research]');
+  if (copyResearch) return copyResearchCommand(Number(copyResearch.dataset.copyResearch));
   if (e.target.closest('[data-close-agent-scan]')) return closeAgentScan();
   if (e.target.closest('[data-agent-scan-apply]')) return applyAgentScan();
   if (e.target.closest('[data-agent-scan-retry]')) return openAgentScan();
