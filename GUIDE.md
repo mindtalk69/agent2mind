@@ -238,6 +238,21 @@ and the Orca runtime belong to that user. As anyone else the badge says **limite
 unavailable**. To stop or retry a real worker use its coordinator (`agent-dispatch` timeout,
 `orca-ide orchestration worker-stop`); the dashboard never does.
 
+**Fitting the map to your screen.** The map toolbar's **Layout** menu (remembered per browser):
+
+- *Arrangement* — **Auto** (default) measures 2–6 agent columns against your screen and picks the
+  largest fit; **Grid** is the classic three columns; **Wide** puts agents in one long row; **Column**
+  is tall and narrow. On a 1920×1080 screen the 9-agent fleet map fits at 77% in Auto vs 64% in Grid.
+- *Detail* — **Compact** moves the Orchestrator's lists and each card's metrics to the side panel
+  (actions stay on the map); with Auto it reaches ~97% on the same screen.
+- *Connections* — **Clear** makes assignment and return lines bolder and higher contrast. In every
+  mode lines keep their on-screen thickness when the map is zoomed out, and hovering a panel lights
+  its own assignment and return lines.
+
+Changing a layout glides the panels to their new places and redraws the lines (instant with
+reduced motion). It never changes the selection, the run state or what is dispatched. A map you
+have panned or zoomed by hand keeps its arrangement until you press **Fit** or pick a layout.
+
 **Demonstrating without models.** Click **Simulation**. A persistent amber bar says *Simulation — no
 models are running*; choose *Parallel feature run* or *Failure, retry and cancellation*, then Play,
 Pause, Restart or change speed. In the inspector you can Cancel or Retry a simulated task. **Back to

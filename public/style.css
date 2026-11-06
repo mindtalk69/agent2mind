@@ -1919,3 +1919,66 @@ body:not(.motion-off) .exec-output .exec-chunk:last-child{animation:a-in .22s va
   body:not(.motion-forced) .exec-chunk,body:not(.motion-forced) .agent-panel,body:not(.motion-forced) .orchestrator-panel,
   body:not(.motion-forced) .collab-path,body:not(.motion-forced) .coord-panel{animation:none!important}
 }
+
+/* ---------- map arrangement: layout options ------------------------------------------------ */
+/* The world width and column count come from the chosen arrangement (app.js archApplyArrangement). */
+.map-world{width:var(--map-w,1000px)}
+.agent-grid{grid-template-columns:repeat(var(--map-cols,3),minmax(0,1fr))}
+.orchestrator-panel{max-width:1180px;margin-inline:auto}
+.gate-panel{max-width:1180px;margin-inline:auto}
+[data-mode="stacked"] .map-world{width:auto}
+[data-mode="stacked"] .agent-grid{grid-template-columns:1fr}
+
+/* Edges keep their on-screen weight when the map is zoomed out to fit (--edge-k = 1/scale, capped). */
+.edge-dispatch{stroke-width:calc(1.4px * var(--edge-k,1))}
+.edge-result{stroke-width:calc(1.2px * var(--edge-k,1))}
+.edge-group.is-related .edge{stroke-width:calc(1.7px * var(--edge-k,1))}
+.edge-group.is-active .edge{stroke-width:calc(2.1px * var(--edge-k,1))}
+.edge-group.is-live .edge{stroke-width:calc(1.5px * var(--edge-k,1))}
+.edge-hit{stroke-width:calc(15px * var(--edge-k,1))}
+.edge-label{font-size:calc(8px * var(--edge-k,1))}
+.edge-group.is-hover .edge{stroke:var(--edge-related);stroke-width:calc(2px * var(--edge-k,1));stroke-dasharray:none;opacity:1;transition:stroke .15s var(--ease-out),stroke-width .15s var(--ease-out)}
+.edge-group.is-hover.is-dim .edge{opacity:.85}
+.map-edges.is-arranging{opacity:0}
+.map-edges{transition:opacity .2s var(--ease-out)}
+
+/* Clear connections: solid, heavier, higher contrast; line style still separates assignment from return. */
+[data-edges="clear"] .edge-dispatch{stroke:var(--orchestrator);stroke-width:calc(2px * var(--edge-k,1));stroke-dasharray:7 4;opacity:.9}
+[data-edges="clear"] .edge-result{stroke:var(--text-secondary);stroke-width:calc(1.8px * var(--edge-k,1));opacity:.85}
+[data-edges="clear"] .edge-label{fill:var(--text-secondary);font-weight:600}
+[data-edges="clear"] .edge-group.is-dim .edge{opacity:.4}
+
+/* Compact detail: secondary lists leave the map (the inspector still has them); actions stay. */
+[data-density="compact"] .orch-overview-side,
+[data-density="compact"] .orch-summary,
+[data-density="compact"] .orch-foot,
+[data-density="compact"] .coord-desc,
+[data-density="compact"] .coord-grid,
+[data-density="compact"] .coord-panel > .coord-block,
+[data-density="compact"] .jev-collab-note,
+[data-density="compact"] .agent-foot,
+[data-density="compact"] .agent-latest,
+[data-density="compact"] .agent-progress{display:none}
+[data-density="compact"] .orch-overview{grid-template-columns:1fr}
+[data-density="compact"] .agent-panel{min-height:0}
+[data-density="compact"] .agent-grid{margin-top:36px;gap:22px 24px}
+[data-density="compact"] .gate-panel{margin-top:36px}
+
+/* Layout menu (toolbar popover) */
+.map-layout-menu{position:relative}
+.map-layout-menu summary{list-style:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+.map-layout-menu summary::-webkit-details-marker{display:none}
+.map-layout-current{font-weight:500;color:var(--text-secondary);font-size:.92em}
+.map-layout-menu[open] summary{border-color:var(--selection);color:var(--text-primary)}
+.map-layout-pop{position:absolute;right:0;top:calc(100% + 6px);z-index:30;width:250px;display:grid;gap:8px;padding:10px;border-radius:12px;border:1px solid var(--border);background:var(--surface-raised);box-shadow:var(--shadow-raise,var(--shadow-panel))}
+body:not(.motion-off) .map-layout-menu[open] .map-layout-pop{animation:inspectorIn .22s var(--ease-out)}
+.map-layout-pop fieldset{border:0;margin:0;padding:0;display:grid;gap:2px}
+.map-layout-pop legend{font:700 9.5px/1 var(--font);letter-spacing:.12em;text-transform:uppercase;color:var(--text-muted);margin-bottom:5px}
+.map-layout-pop label{display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:7px;font-size:11.5px;color:var(--text-secondary);cursor:pointer;transition:background-color .15s var(--ease-out),color .15s var(--ease-out)}
+.map-layout-pop label:hover{background:var(--surface-soft);color:var(--text-primary)}
+.map-layout-pop label b{color:var(--text-primary);font-weight:600;margin-right:3px}
+.map-layout-pop input{accent-color:var(--selection);margin:0}
+.map-layout-pop input:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
+.map-layout-pop label:has(input:checked){background:var(--status-selection-bg,var(--surface-soft));color:var(--text-primary)}
+[data-mode="stacked"] .map-layout-pop fieldset:first-child{display:none}
+[data-density="compact"] .orch-coordination{align-items:start}

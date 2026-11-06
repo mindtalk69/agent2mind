@@ -277,6 +277,28 @@
             <button type="button" class="tool-btn" data-arch-zoom="out" aria-label="Zoom out" title="Zoom out (-)">−</button>
             <output id="arch-zoom-label" class="zoom-label">100%</output>
             <button type="button" class="tool-btn" data-arch-zoom="in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            <details class="map-layout-menu">
+              <summary class="tool-btn wide" title="Layout options: arrangement, detail and connections">Layout <span class="map-layout-current">Auto</span></summary>
+              <div class="map-layout-pop" role="group" aria-label="Map layout options">
+                <fieldset>
+                  <legend>Arrangement</legend>
+                  <label><input type="radio" name="map-arrangement" value="auto" data-map-option checked /><span><b>Auto</b> fit this screen</span></label>
+                  <label><input type="radio" name="map-arrangement" value="grid" data-map-option /><span><b>Grid</b> three columns</span></label>
+                  <label><input type="radio" name="map-arrangement" value="wide" data-map-option /><span><b>Wide</b> one long row</span></label>
+                  <label><input type="radio" name="map-arrangement" value="column" data-map-option /><span><b>Column</b> tall and narrow</span></label>
+                </fieldset>
+                <fieldset>
+                  <legend>Detail</legend>
+                  <label><input type="radio" name="map-density" value="full" data-map-option checked /><span><b>Full</b> every list on the map</span></label>
+                  <label><input type="radio" name="map-density" value="compact" data-map-option /><span><b>Compact</b> lists move to the side panel</span></label>
+                </fieldset>
+                <fieldset>
+                  <legend>Connections</legend>
+                  <label><input type="radio" name="map-edges" value="subtle" data-map-option checked /><span><b>Subtle</b></span></label>
+                  <label><input type="radio" name="map-edges" value="clear" data-map-option /><span><b>Clear</b> bolder, higher-contrast lines</span></label>
+                </fieldset>
+              </div>
+            </details>
             <button type="button" class="tool-btn wide" data-arch-fit title="Fit to view (0)">Fit</button>
             <button type="button" class="tool-btn wide" data-arch-reset title="Reset view (1)">Reset</button>
             <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" title="Toggle interface motion">Motion</button>

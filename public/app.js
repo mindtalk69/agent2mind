@@ -2838,10 +2838,121 @@ function archMarkInteracted() {
   ARCH_UI.interactTimer = setTimeout(() => root.classList.remove('has-interacted'), 6000);
 }
 
+/* ---------- map arrangement: layout options, fit and re-arrangement motion ------------------- */
+
+// Per-viewer presentation preferences. They change geometry only: never
+// selection, execution state or what is dispatched.
+const ARCH_LAYOUT = { arrangement: 'auto', density: 'full', edges: 'subtle', applied: null };
+try {
+  const a = localStorage.getItem('a2m-map-arrangement');
+  if (['auto', 'grid', 'wide', 'column'].includes(a)) ARCH_LAYOUT.arrangement = a;
+  if (localStorage.getItem('a2m-map-density') === 'compact') ARCH_LAYOUT.density = 'compact';
+  if (localStorage.getItem('a2m-map-edges') === 'clear') ARCH_LAYOUT.edges = 'clear';
+} catch {}
+
+function archSyncLayoutAttrs() {
+  const root = $('#arch-root');
+  if (root) {
+    root.dataset.density = ARCH_LAYOUT.density;
+    root.dataset.edges = ARCH_LAYOUT.edges;
+    root.dataset.arrangement = ARCH_LAYOUT.arrangement;
+  }
+  document.querySelectorAll('[data-map-option]').forEach((input) => {
+    input.checked = ARCH_LAYOUT[input.name.replace('map-', '')] === input.value;
+  });
+  const summary = document.querySelector('.map-layout-menu summary .map-layout-current');
+  if (summary) {
+    const names = { auto: 'Auto', grid: 'Grid', wide: 'Wide', column: 'Column' };
+    const cols = ARCH_LAYOUT.applied ? ARCH_LAYOUT.applied.cols : null;
+    summary.textContent = `${names[ARCH_LAYOUT.arrangement]}${ARCH_LAYOUT.arrangement === 'auto' && cols ? ' · ' + cols + ' col' : ''}${ARCH_LAYOUT.density === 'compact' ? ' · compact' : ''}`;
+  }
+}
+
+// Pick and apply the arrangement by measuring the real world at each
+// candidate width (a handful of synchronous layouts, only on render/resize).
+function archApplyArrangement() {
+  const world = $('#arch-world');
+  const viewport = $('#arch-canvas');
+  if (!world || !viewport || !AM || !AM.layoutCandidates) return null;
+  if (ARCH_UI.mode !== 'canvas') {
+    world.style.removeProperty('--map-w');
+    world.style.removeProperty('--map-cols');
+    ARCH_LAYOUT.applied = null;
+    archSyncLayoutAttrs();
+    return null;
+  }
+  const count = world.querySelectorAll('[data-arch-agent]').length;
+  const set = (c) => {
+    world.style.setProperty('--map-w', c.width + 'px');
+    world.style.setProperty('--map-cols', String(c.cols));
+  };
+  const best = AM.chooseLayout(
+    AM.layoutCandidates(ARCH_LAYOUT.arrangement, count),
+    (c) => { set(c); return { width: world.offsetWidth, height: world.offsetHeight }; },
+    { width: viewport.clientWidth, height: viewport.clientHeight }
+  );
+  if (best) set(best);
+  ARCH_LAYOUT.applied = best;
+  archSyncLayoutAttrs();
+  return best;
+}
+
+// Re-arrange with a FLIP glide: panels move from their old world position to
+// the new one while edges fade out, then edges redraw. Purely visual.
+function archRelayout(animate) {
+  const world = $('#arch-world');
+  if (!world) return;
+  const moving = ARCH_UI.mode === 'canvas' && animate && ARCH_UI.motion && !ARCH_UI.paused;
+  const panels = [...world.querySelectorAll('[data-arch-agent],[data-arch-orchestrator],[data-select-gate]')];
+  const before = moving ? new Map(panels.map((el) => [el, archOffsetIn(el, world)])) : null;
+  const previous = ARCH_LAYOUT.applied ? ARCH_LAYOUT.applied.cols + ':' + ARCH_LAYOUT.applied.width : '';
+  archApplyArrangement();
+  const now = ARCH_LAYOUT.applied ? ARCH_LAYOUT.applied.cols + ':' + ARCH_LAYOUT.applied.width : '';
+  if (ARCH_UI.mode === 'canvas') {
+    ARCH_UI.view.manual = false;
+    fitArchView(animate);
+  }
+  if (!moving || previous === now) { drawArchEdges(); return; }
+  const svg = $('#arch-edges');
+  if (svg) svg.classList.add('is-arranging');
+  for (const el of panels) {
+    const a = before.get(el);
+    const b = archOffsetIn(el, world);
+    const dx = a.left - b.left;
+    const dy = a.top - b.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
+    try {
+      el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0, 0)' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    } catch {}
+  }
+  setTimeout(() => {
+    drawArchEdges();
+    const next = $('#arch-edges');
+    if (next) next.classList.remove('is-arranging');
+  }, 400);
+}
+
+function archSetLayoutOption(name, value) {
+  if (!(name in ARCH_LAYOUT) || ARCH_LAYOUT[name] === value) return;
+  ARCH_LAYOUT[name] = value;
+  try { localStorage.setItem('a2m-map-' + name, value); } catch {}
+  archSyncLayoutAttrs();
+  if (name === 'edges') { drawArchEdges(); return; }
+  // Density changes panel heights, so the arrangement is re-chosen too.
+  requestAnimationFrame(() => archRelayout(true));
+}
+
+function archEdgeHover(agentId, on) {
+  document.querySelectorAll('#arch-world .edge-group').forEach((group) => {
+    group.classList.toggle('is-hover', !!on && group.dataset.edgeAgent === agentId);
+  });
+}
+
 function applyArchView(animate) {
   const world = $('#arch-world');
   const zoom = $('#arch-zoom-label');
   if (!world) return;
+  if (AM && AM.edgeScale) world.style.setProperty('--edge-k', String(ARCH_UI.mode === 'canvas' ? AM.edgeScale(ARCH_UI.view.scale) : 1));
   if (ARCH_UI.mode !== 'canvas') {
     world.classList.add('no-transition');
     world.style.transform = 'none';
@@ -2966,10 +3077,11 @@ function drawArchEdges() {
   const gateX = g.left + g.width / 2;
   const gateBusY = g.top - 28;
   const groups = [];
+  const cols = (ARCH_LAYOUT.applied && ARCH_LAYOUT.applied.cols) || 3;
   cards.forEach((card, index) => {
     const c = archOffsetIn(card, world);
     const cx = c.left + c.width / 2;
-    const column = index % 3;
+    const column = index % cols;
     const channel = Math.max(13, c.left - 13 - (column * 2));
     const rowTop = c.top - 16;
     const dispatchPoints = [
@@ -3008,7 +3120,7 @@ function scheduleArchLayout() {
     ARCH_LAYOUT_RAF = null;
     if (!archVisible() || !ARCH_UI.model) return;
     if (ARCH_UI.mode === 'canvas') {
-      if (!ARCH_UI.view.manual) fitArchView(false);
+      if (!ARCH_UI.view.manual) { archApplyArrangement(); fitArchView(false); }
       else applyArchView(false);
       drawArchEdges();
     }
@@ -3279,11 +3391,15 @@ function renderArchitecture() {
   execPaintHeader();
   requestAnimationFrame(() => {
     if (!archVisible()) return;
+    archSyncLayoutAttrs();
     if (ARCH_UI.mode === 'canvas') {
+      // A manually panned/zoomed view keeps its arrangement; a fitted one re-chooses.
+      if (!ARCH_UI.view.manual || !ARCH_LAYOUT.applied) archApplyArrangement();
       if (!ARCH_UI.view.manual) fitArchView(false);
       else applyArchView(false);
       drawArchEdges();
     } else {
+      archApplyArrangement();
       applyArchView(false);
     }
   });
@@ -3490,7 +3606,8 @@ function initArchitecture() {
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (!t || !t.matches) return;
-    if (t.matches('#exec-source')) setExecSource(t.value);
+    if (t.matches('[data-map-option]')) archSetLayoutOption(t.name.replace('map-', ''), t.value);
+    else if (t.matches('#exec-source')) setExecSource(t.value);
     else if (t.matches('#exec-orca-run')) { EXEC.orcaRun = t.value; EXEC.primed = false; execRetryLive(); }
     else if (t.matches('#exec-sim-scenario')) { EXEC.scenario = t.value; simRestart(); }
     else if (t.matches('#exec-sim-speed')) {
@@ -3498,7 +3615,22 @@ function initArchitecture() {
       if (EXEC.clock) EXEC.clock = { ...EXEC.clock, speed: EXEC.speed };
     } else if (t.matches('[data-exec-filter]')) { EXEC.filter = t.value; renderArchActivity(); }
   });
+  // Hovering a panel lights its own two connections (assignment + return).
+  const worldEl = $('#arch-world');
+  if (worldEl) {
+    worldEl.addEventListener('pointerover', (e) => {
+      const card = e.target.closest && e.target.closest('[data-arch-agent]');
+      archEdgeHover(card ? card.dataset.archAgent : null, !!card);
+    });
+    worldEl.addEventListener('pointerleave', () => archEdgeHover(null, false));
+  }
+  document.addEventListener('click', (e) => {
+    const menu = document.querySelector('.map-layout-menu[open]');
+    if (menu && !menu.contains(e.target)) menu.open = false;
+  });
   document.addEventListener('keydown', (e) => {
+    const menu = document.querySelector('.map-layout-menu[open]');
+    if (e.key === 'Escape' && menu) { menu.open = false; menu.querySelector('summary').focus(); return; }
     if (e.key === 'Escape' && archVisible() && !document.querySelector('.modal:not([hidden])')) {
       const root = $('#arch-root');
       if (root && document.activeElement && root.contains(document.activeElement)) {

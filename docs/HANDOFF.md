@@ -4,7 +4,7 @@ _Last updated 2026-11-06 18:25. State: the Architecture tab is now a functional 
 vector logo, per-project maps, a shared Orchestrator container with **Hermes (Agent Coordinator)** and
 **JEV (Orchestration Partner)**, real-data agent panels, contextual inspector, activity timeline,
 pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion path. `npm test` passes
-175/175 (live execution + simulation model, architecture view-model, hierarchy guardrail, theme/token contrast, Codex EPIPE and
+179/179 (map layout chooser, live execution + simulation model, architecture view-model, hierarchy guardrail, theme/token contrast, Codex EPIPE and
 TokenEconomizer detection/planning tests). The open items below are the remainder; read this first,
 then `GUIDE.md`._
 
