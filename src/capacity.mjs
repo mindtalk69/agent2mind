@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as P from './paths.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
@@ -68,17 +68,111 @@ function providerFor(a, s, codex) {
   return { provider: a.openrouter || 'unknown', source: 'agent mode' };
 }
 
+const CODEX_RATE_CACHE = { at: 0, value: null };
+
+function codexRateValue(r) {
+  const bucket = (r.rateLimitsByLimitId && r.rateLimitsByLimitId.codex) || r.rateLimits || {};
+  const primary = bucket.primary || null;
+  const secondary = bucket.secondary || null;
+  const used = Math.max(Number(primary?.usedPercent ?? 0), Number(secondary?.usedPercent ?? 0));
+  const resetsAt = primary?.resetsAt ?? secondary?.resetsAt ?? null;
+  const resetAt = resetsAt == null ? null : new Date(Number(resetsAt) < 1e12 ? Number(resetsAt) * 1000 : Number(resetsAt)).toISOString();
+  const headroom = used >= 100 ? 'exhausted' : used >= 85 ? 'low' : 'ok';
+  return {
+    ok: true, at: new Date().toISOString(), usedPercent: used, tokenHeadroom: headroom,
+    resetAt, planType: bucket.planType || null, primary, secondary,
+    credits: bucket.credits || null, source: 'codex app-server account/rateLimits/read'
+  };
+}
+
+function readCodexRateLimits({ codexBin = 'codex', timeoutMs = 5000 } = {}) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(codexBin, ['app-server', '--listen', 'stdio://'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: process.env
+      });
+    } catch (e) { resolve({ ok: false, error: String((e && e.message) || e) }); return; }
+    let buffer = '';
+    let err = '';
+    let done = false;
+    let timer;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { child.kill(); } catch {}
+      resolve(value);
+    };
+    const handleLine = (line) => {
+      let msg;
+      try { msg = JSON.parse(line); } catch { return; }
+      if (msg.id !== 2) return;
+      if (msg.result) finish(codexRateValue(msg.result));
+      else finish({ ok: false, error: msg.error?.message || 'codex app-server rate-limit read failed' });
+    };
+    timer = setTimeout(() => finish({ ok: false, error: 'codex app-server timed out' }), timeoutMs);
+    child.stdout.on('data', (d) => {
+      buffer += d;
+      for (;;) {
+        const i = buffer.indexOf('\n');
+        if (i < 0) break;
+        const line = buffer.slice(0, i).trim();
+        buffer = buffer.slice(i + 1);
+        if (line) handleLine(line);
+      }
+    });
+    child.stderr.on('data', (d) => { err += d; });
+    child.on('error', (e) => finish({ ok: false, error: String((e && e.message) || e) }));
+    child.on('close', () => {
+      if (!done) finish({ ok: false, error: err.trim().split('\n').slice(-1)[0] || 'codex app-server exited without rate limits' });
+    });
+    const send = (o) => { try { child.stdin.write(JSON.stringify(o) + '\n'); } catch {} };
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'agent2mind', version: '1' } } });
+    setTimeout(() => send({ jsonrpc: '2.0', method: 'initialized', params: {} }), 100);
+    setTimeout(() => send({ jsonrpc: '2.0', id: 2, method: 'account/rateLimits/read', params: {} }), 200);
+  });
+}
+
+export async function codexRateLimits(opts = {}) {
+  if (CODEX_RATE_CACHE.value && Date.now() - CODEX_RATE_CACHE.at < 60e3) return CODEX_RATE_CACHE.value;
+  const value = await readCodexRateLimits(opts);
+  CODEX_RATE_CACHE.at = Date.now();
+  CODEX_RATE_CACHE.value = value;
+  return value;
+}
+
+export function readCapacityOverrides(file = path.join(P.ROOT, 'data', 'capacity.json')) {
+  try {
+    const j = JSON.parse(read(file) || '{}');
+    return j && typeof j.agents === 'object' ? j.agents : {};
+  } catch { return {}; }
+}
+
+function readGrokBilling(file = path.join(P.HOME, '.grok', 'auth.json')) {
+  try {
+    const j = JSON.parse(read(file) || '{}');
+    const first = Object.values(j).find((v) => v && typeof v === 'object');
+    const mode = first && first.auth_mode;
+    return mode === 'oidc' ? { billing: 'plan', authMode: mode } : mode ? { billing: 'account', authMode: mode } : null;
+  } catch { return null; }
+}
+
 // Build one capacity record per registered agent, with the same rules for all.
 // Unknowns stay explicit: token headroom and reset time are not invented.
 export function buildCapacity({
   agents = [], strategy = [], health = {}, openrouter = {}, projects = [],
-  processLines = null, codex = undefined
+  processLines = null, codex = undefined, codexRate = undefined, overrides = null
 } = {}) {
   const strat = new Map((strategy || []).map((s) => [s.id, s]));
   const ps = processLines ? processCounts(agents, processLines) : liveProcessCounts(agents);
   const wt = worktreeCounts(agents, projects);
   const codexCfg = codex === undefined ? readCodexProvider() : codex;
   const credits = openrouter && openrouter.credits && openrouter.credits.ok ? openrouter.credits : null;
+  const cov = overrides === null ? readCapacityOverrides() : overrides;
+  const grokBilling = readGrokBilling();
+  const effectiveCodexRate = codexRate === null ? null : (codexRate || CODEX_RATE_CACHE.value);
   const out = {};
   for (const a of agents) {
     const s = strat.get(a.id) || {};
@@ -96,6 +190,26 @@ export function buildCapacity({
     const h = (health.agents || {})[a.id] || {};
     if ((h.reasons?.billing || 0) > 0) { tokenHeadroom = 'low'; tokenSource = 'recent billing failures'; reasons.push('billing failures'); }
     if ((h.reasons?.model || 0) > 0 && tokenHeadroom === 'unknown') { tokenSource = 'recent capacity failures'; reasons.push('recent capacity failures'); }
+    let resetAt = null;
+    let resetSource = 'not exposed by the agent CLI';
+    let planType = null;
+    let codexPlan = null;
+    if (a.id === 'codex' && effectiveCodexRate && effectiveCodexRate.ok) {
+      tokenHeadroom = effectiveCodexRate.tokenHeadroom || 'unknown';
+      tokenSource = effectiveCodexRate.source || 'codex app-server';
+      resetAt = effectiveCodexRate.resetAt || null;
+      resetSource = effectiveCodexRate.source || 'codex app-server';
+      planType = effectiveCodexRate.planType || null;
+      codexPlan = effectiveCodexRate;
+      reasons.push(`codex ${effectiveCodexRate.usedPercent}% used`);
+    }
+    const o = (cov && cov[a.id]) || {};
+    if (o.provider) { prov.provider = String(o.provider); prov.source = 'data/capacity.json'; }
+    if (o.tokenHeadroom) { tokenHeadroom = String(o.tokenHeadroom); tokenSource = 'data/capacity.json'; }
+    else if (Number.isFinite(o.usedPercent)) { tokenHeadroom = o.usedPercent >= 100 ? 'exhausted' : o.usedPercent >= 85 ? 'low' : 'ok'; tokenSource = 'data/capacity.json'; }
+    if (o.resetAt) { resetAt = String(o.resetAt); resetSource = 'data/capacity.json'; }
+    if (o.planType) planType = String(o.planType);
+    const billing = o.billing || (prov.provider === 'openrouter' ? 'credits' : planType ? 'plan' : a.id === 'grok' && grokBilling ? grokBilling.billing : 'account');
     out[a.id] = {
       agent: a.id,
       model: s.model || a.model?.value || null,
@@ -105,8 +219,11 @@ export function buildCapacity({
       providerSource: prov.source,
       tokenHeadroom,
       tokenSource,
-      resetAt: null,
-      resetSource: 'not exposed by the agent CLI',
+      resetAt,
+      resetSource,
+      planType,
+      billing,
+      codexPlan,
       credits: prov.provider === 'openrouter' && credits
         ? { remaining: credits.remaining ?? null, limit: credits.limit ?? null, usage: credits.usage ?? null, freeTier: !!credits.freeTier, at: credits.at || null }
         : null,

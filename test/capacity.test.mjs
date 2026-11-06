@@ -48,3 +48,39 @@ test('codex provider parsing is narrow and does not invent reset data', () => {
   assert.equal(caps.codex.resetAt, null);
   assert.equal(caps.codex.resetSource, 'not exposed by the agent CLI');
 });
+
+test('Codex plan usage supplies headroom, plan and reset time', () => {
+  const caps = buildCapacity({
+    agents: [agents[0]], strategy: strategy.agents, processLines: [],
+    codex: { provider: 'openai', baseUrl: null, source: 'x' },
+    codexRate: { ok: true, usedPercent: 92, tokenHeadroom: 'low', resetAt: '2026-11-06T18:00:00.000Z', planType: 'pro', source: 'codex app-server account/rateLimits/read' }
+  });
+  assert.equal(caps.codex.tokenHeadroom, 'low');
+  assert.equal(caps.codex.resetAt, '2026-11-06T18:00:00.000Z');
+  assert.equal(caps.codex.planType, 'pro');
+  assert.equal(caps.codex.billing, 'plan');
+});
+
+test('manual capacity overrides work for providers without a probe', () => {
+  const caps = buildCapacity({
+    agents: [agents[1]], strategy: strategy.agents, processLines: [],
+    overrides: { opencode: { provider: 'minimax', usedPercent: 95, resetAt: '2026-11-07T00:00:00.000Z', planType: 'max', billing: 'plan' } }
+  });
+  assert.equal(caps.opencode.provider, 'minimax');
+  assert.equal(caps.opencode.tokenHeadroom, 'low');
+  assert.equal(caps.opencode.planType, 'max');
+  assert.equal(caps.opencode.billing, 'plan');
+});
+
+test('recommendations keep at least one best model per eligible agent', () => {
+  const scan = { agents, projects: [] };
+  const caps = buildCapabilities({
+    scan, strategy,
+    health: { agents: { codex: { score: 90 }, opencode: { score: 20 } } },
+    openrouter: { models: { models: [{ id: 'gpt-5' }, { id: 'm' }] }, credits: { ok: true, remaining: 10 } },
+    policy: { rules: { core: ['codex', 'opencode'] } }
+  });
+  const rows = caps.recommendations.core;
+  assert.ok(rows.some((r) => r.agent === 'codex'));
+  assert.ok(rows.some((r) => r.agent === 'opencode'));
+});

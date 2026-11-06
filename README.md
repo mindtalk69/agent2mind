@@ -209,6 +209,25 @@ project page, but only after that project has its own dispatches; re-run it afte
 editing the page.
 
 
+### Capacity overrides
+
+Codex exposes plan usage locally. Claude/MiniMax/Kimi/Grok usage depends on subscription vs API
+billing and is not uniformly exposed by their CLIs; put only the values you can verify in
+`data/capacity.json` (never secrets):
+
+```json
+{
+  "agents": {
+    "grok": { "provider": "xai", "billing": "plan", "usedPercent": 42, "resetAt": "2026-11-07T00:00:00Z", "planType": "plan" },
+    "minimax-code": { "provider": "minimax", "billing": "plan", "usedPercent": 88 },
+    "kimi": { "provider": "moonshot", "billing": "credits", "usedPercent": 20 }
+  }
+}
+```
+
+The same fields are accepted for any registered agent; `usedPercent` maps to
+low/exhausted/ok, and `resetAt` is copied only when supplied.
+
 ## Adding or removing an agent
 
 The roster is **data**, not code: `data/agents.json`. The dashboard has an **Add agent** form
@@ -367,8 +386,11 @@ The matrix marks a model available only when the agent is ready, dispatchable, *
 actually advertises that model. A model typed into strategy but not advertised by the CLI stays
 `verified:false` and is excluded from recommendations. Every agent also gets a capacity record:
 idle/busy (live process/worktree evidence), provider (model/config), OpenRouter credits when
-applicable, and token/reset headroom only when a real source exists. Unknown headroom stays
-`unknown`; reset time is not invented. Recommendations score those fields for every agent.
+applicable, and token/reset headroom only when a real source exists. Codex plan usage is read from
+its local `account/rateLimits/read` app-server API (usedPercent, plan type, reset time); other
+providers can be supplied through `data/capacity.json` because their billing surfaces differ.
+Unknown headroom stays `unknown`; reset time is not invented. Recommendations score those fields
+for every agent, and keep at least one best model per eligible agent before filling the limit.
 
 External feedback is available through `mcp_agent2mind_model_feedback` (Hermes) /
 `mcp__agent2mind__model_feedback` (Claude/Orca), which pulls modelgrep.com's free JSON API; Hermes can

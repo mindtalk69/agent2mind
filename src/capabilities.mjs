@@ -68,7 +68,24 @@ export function recommendFromCapabilities(caps, { taskType = '', limit = 5 } = {
       });
     }
   }
-  return rows.sort((x, y) => y.score - x.score).slice(0, Math.max(1, Math.min(20, Number(limit) || 5)));
+  rows.sort((x, y) => y.score - x.score);
+  const max = Math.max(1, Math.min(20, Number(limit) || 5));
+  const picked = [];
+  const seen = new Set();
+  // Keep one best row per agent before filling with more models, so a strong
+  // agent cannot crowd every other eligible agent out of the recommendation.
+  for (const row of rows) {
+    if (seen.has(row.agent)) continue;
+    picked.push(row);
+    seen.add(row.agent);
+    if (picked.length >= max) return picked;
+  }
+  for (const row of rows) {
+    if (picked.includes(row)) continue;
+    picked.push(row);
+    if (picked.length >= max) break;
+  }
+  return picked;
 }
 
 export function buildCapabilities({ scan, strategy, health, openrouter, policy = loadRoutingPolicy(), generatedAt = new Date().toISOString() }) {

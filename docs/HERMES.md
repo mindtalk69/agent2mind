@@ -67,8 +67,11 @@ free-tier state. A model is `available` only when the agent is ready, dispatchab
 advertises it; a current-but-unadvertised model stays `verified:false` and is not recommended.
 Every agent also carries a `capacity` record: `status` (idle/busy), `activeRuns`, `provider`,
 `providerSource`, `tokenHeadroom`, `resetAt`, OpenRouter `credits`, and explicit `unknown` sources.
-Recommendations score idle/busy and headroom uniformly for every agent. `resetAt` is `null` when the
-CLI does not expose it; never invent one. `recommendations` is precomputed per policy task type.
+Codex plan usage comes from its local app-server `account/rateLimits/read` (usedPercent, planType,
+resetAt); other providers may be supplied in `data/capacity.json` because plan-vs-API billing differs
+by vendor. Recommendations score idle/busy and headroom uniformly for every agent, and keep one best
+model per eligible agent before filling the result limit. `resetAt` is `null` when no source exposes
+it; never invent one. `recommendations` is precomputed per policy task type.
 
 ## MCP tools
 
