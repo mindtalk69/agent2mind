@@ -212,10 +212,55 @@
       <div id="arch-conditions" class="arch-conditions" aria-label="Workspace conditions"></div>
     </div>
     <div class="cmd-header-actions">
+      <div class="exec-controls" aria-label="Execution view">
+        <div class="exec-mode" role="radiogroup" aria-label="Execution mode">
+          <button type="button" role="radio" data-exec-mode="live" aria-checked="true">Live</button>
+          <button type="button" role="radio" data-exec-mode="sim" aria-checked="false">Simulation</button>
+        </div>
+        <label class="exec-source-label" title="Where live execution state is read from. Both are read-only.">
+          <span class="sr-only">Monitoring source</span>
+          <select id="exec-source" class="a2m-select">
+            <option value="dispatch">agent-dispatch</option>
+            <option value="orca">Orca runs</option>
+          </select>
+        </label>
+        <label class="exec-source-label"><span class="sr-only">Orca run</span><select id="exec-orca-run" class="a2m-select" hidden></select></label>
+        <span id="exec-conn" class="exec-conn" role="status"><i aria-hidden="true"></i><span>Connecting…</span></span>
+      </div>
       <span id="arch-live" class="live-indicator"><i></i><span>snapshot</span></span>
       <button type="button" id="arch-refresh" class="btn ghost">Refresh state</button>
     </div>
   </header>
+
+  <div class="exec-sim-bar" id="exec-sim-bar" role="region" aria-label="Simulation controls" hidden>
+    <span class="sim-flag"><i aria-hidden="true"></i><b>Simulation</b> — no models are running</span>
+    <label><span class="sr-only">Scenario</span>
+      <select id="exec-sim-scenario" class="a2m-select">
+        <option value="standard">Parallel feature run</option>
+        <option value="recovery">Failure, retry and cancellation</option>
+      </select>
+    </label>
+    <button type="button" class="btn mini" data-sim="play" aria-pressed="false">Play</button>
+    <button type="button" class="btn mini ghost" data-sim="restart">Restart</button>
+    <label class="sim-speed">Speed
+      <select id="exec-sim-speed" class="a2m-select sm">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+    </label>
+    <span class="sim-progress" id="exec-sim-progress" aria-hidden="true"><i></i></span>
+    <output id="exec-sim-time" class="sim-time">0.0 s</output>
+    <button type="button" class="btn mini ghost" data-exec-mode="live">Back to Live</button>
+  </div>
+
+  <div class="exec-disconnected" id="exec-disconnected" role="alert" hidden>
+    <span data-exec-why>Disconnected.</span>
+    <button type="button" class="btn mini" data-exec-retry>Retry</button>
+    <button type="button" class="btn mini ghost" data-exec-source-alt hidden>Use agent-dispatch</button>
+    <button type="button" class="btn mini ghost" data-exec-mode="sim">Open simulation</button>
+  </div>
 
   <nav class="project-rail-wrap" aria-label="Project maps">
     <div class="project-rail" id="arch-projects"></div>
@@ -232,6 +277,28 @@
             <button type="button" class="tool-btn" data-arch-zoom="out" aria-label="Zoom out" title="Zoom out (-)">−</button>
             <output id="arch-zoom-label" class="zoom-label">100%</output>
             <button type="button" class="tool-btn" data-arch-zoom="in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+            <details class="map-layout-menu">
+              <summary class="tool-btn wide" title="Layout options: arrangement, detail and connections">Layout <span class="map-layout-current">Auto</span></summary>
+              <div class="map-layout-pop" role="group" aria-label="Map layout options">
+                <fieldset>
+                  <legend>Arrangement</legend>
+                  <label><input type="radio" name="map-arrangement" value="auto" data-map-option checked /><span><b>Auto</b> fit this screen</span></label>
+                  <label><input type="radio" name="map-arrangement" value="grid" data-map-option /><span><b>Grid</b> three columns</span></label>
+                  <label><input type="radio" name="map-arrangement" value="wide" data-map-option /><span><b>Wide</b> one long row</span></label>
+                  <label><input type="radio" name="map-arrangement" value="column" data-map-option /><span><b>Column</b> tall and narrow</span></label>
+                </fieldset>
+                <fieldset>
+                  <legend>Detail</legend>
+                  <label><input type="radio" name="map-density" value="full" data-map-option checked /><span><b>Full</b> every list on the map</span></label>
+                  <label><input type="radio" name="map-density" value="compact" data-map-option /><span><b>Compact</b> lists move to the side panel</span></label>
+                </fieldset>
+                <fieldset>
+                  <legend>Connections</legend>
+                  <label><input type="radio" name="map-edges" value="subtle" data-map-option checked /><span><b>Subtle</b></span></label>
+                  <label><input type="radio" name="map-edges" value="clear" data-map-option /><span><b>Clear</b> bolder, higher-contrast lines</span></label>
+                </fieldset>
+              </div>
+            </details>
             <button type="button" class="tool-btn wide" data-arch-fit title="Fit to view (0)">Fit</button>
             <button type="button" class="tool-btn wide" data-arch-reset title="Reset view (1)">Reset</button>
             <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" title="Toggle interface motion">Motion</button>
@@ -288,6 +355,7 @@
 <div id="toast" class="toast"></div>
 <script src="/logos.js" defer></script>
 <script src="/arch-model.js" defer></script>
+<script src="/exec-model.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

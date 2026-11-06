@@ -4,7 +4,7 @@ _Last updated 2026-11-06 18:25. State: the Architecture tab is now a functional 
 vector logo, per-project maps, a shared Orchestrator container with **Hermes (Agent Coordinator)** and
 **JEV (Orchestration Partner)**, real-data agent panels, contextual inspector, activity timeline,
 pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion path. `npm test` passes
-147/147 (architecture view-model, hierarchy guardrail, theme/token contrast, Codex EPIPE and
+179/179 (map layout chooser, live execution + simulation model, architecture view-model, hierarchy guardrail, theme/token contrast, Codex EPIPE and
 TokenEconomizer detection/planning tests). The open items below are the remainder; read this first,
 then `GUIDE.md`._
 
@@ -16,6 +16,17 @@ installed `jcodemunch-mcp` shim over `uvx` (the uv cache is read-only for the se
 is RTK + jCodeMunch ready (`RTK.md`, `.codex/hooks.json`, policies, `@RTK.md`) and indexed by jCodeMunch
 (**1,863 symbols / 77 files**). TokenEconomizer is registered for claude, codex, pi, opencode and
 hermes; `te status` identifies this repo for every host._
+
+_2026-11-06 evening: Architecture gained **Live / Simulation** execution views. Live reads either
+agent-dispatch worktrees (`src/runs.mjs`, `/api/runs`) or Orca orchestration read-only
+(`src/orca-monitor.mjs`, `/api/runs?source=orca`); the shared event model and deterministic
+simulation are `public/exec-model.js`. `bin/serve.sh` now forwards `AGENT2MIND_CONTEXT` and
+`ORCA_PANE_KEY`. **Verified as orca (Orca 1.4.250):** runtime reachable; `run-list` → `result.runs[]
+{id, objective, legacy}`; `task-list --run` / `gate-list --run` → `result.tasks` / `result.gates` with no
+sender terminal (without `--run` they fail `no_active_sender_terminal`; the monitor always passes `--run`
+and never `--from`); `worker-list` → `result.workers`. **Still unverified:** task/worker/gate *row*
+fields — every list was empty (only `run_legacy_local`). Re-check after the first real
+`orchestration worker-start`. Restart `agent2mind.service` to pick this up._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
@@ -207,6 +218,8 @@ model and the OpenRouter key end to end.
 | `src/scaffold.mjs` | new-project scaffolder + existing-project bootstrap |
 | `src/tooling.mjs` | RTK + jCodeMunch install/status, project CLAUDE pointer trim |
 | `src/activity.mjs` | per-project live activity: recent routing rows, git state, tooling |
+| `src/runs.mjs` | live execution adapter: agent-dispatch worktree status/log, runtime context (Orca vs standalone, service user) |
+| `src/orca-monitor.mjs` | read-only Orca orchestration observer (never `check`, never mutates) |
 | `src/openrouter.mjs` | catalog, credits, prices, key handling |
 | `src/discovery.mjs` | curated known-agent CLI discovery; returns installed-but-unregistered candidates |
 | `src/context.mjs` | project scan + `CLAUDE.md`/`AGENTS.md`/`CONTEXT.md` generators + doc lint (LLM-wiki schema/glossary) |
@@ -226,6 +239,7 @@ model and the OpenRouter key end to end.
 | `tools/clean-global-claude.sh` | remove the duplicate brief line, fix worktree wording |
 | `tools/clean-global-settings.mjs` | drop stale Caveman hooks; dry-run unless `--apply` |
 | `tools/stage-global-cleanup.sh` | copy the global config into `.cleanup/` for inspection |
+| `public/exec-model.js` | execution event model: dedupe, late events, live adapters, deterministic simulation |
 | `public/` | dashboard: Fleet/Projects/Tooling/Architecture tabs, picker, diagrams |
 | `public/arch-model.js` | pure architecture command-center view model (states, blockers, tasks, edges) |
 | `test/theme.test.mjs` | semantic theme tokens, exact dark/light palette, WCAG AA contrast, icon-control wiring |

@@ -397,6 +397,32 @@ produces layouts, and Orca dispatch is operator-triggered. The project **map** b
 compact saved-manifest lane map and its live activity strip. Projects → **agents** reads the same saved
 `fleet.json` lanes first, then strategy project config, then dispatch history, and labels the source.
 
+### Live execution and Simulation
+
+The Architecture header has a **Live / Simulation** switch, a **monitoring source** selector and a
+connection badge. Everything here observes; nothing starts, routes or cancels a run.
+
+| source | reads | what it can show |
+|---|---|---|
+| **agent-dispatch** | `GET /api/runs` → each worktree's `.agent-status` + `.agent.log` (`src/runs.mjs`) | assigned, working, dependency-setup phase, completed / failed / timeout / setup-failed with exit code and commits, incremental log output |
+| **Orca runs** | `GET /api/runs?source=orca` → read-only `orca-ide orchestration` `status`, `run-list`, `task-list`, `worker-list`, `gate-list`, `worker-read` (`src/orca-monitor.mjs`) | the Run objective, task status (`pending/ready/dispatched/completed/failed/blocked`), worker liveness, human-prompt waits, decision gates, cancellation, worker output |
+
+The badge shows what was detected, never assumed: **Live · Orca** only when the server environment
+carries Orca's `ORCA_PANE_KEY`/`ORCA_AGENT_HOOK_PORT` (or `AGENT2MIND_CONTEXT=orca`), otherwise
+**Live · Standalone**; **· limited** when the server is not the `orca` user; **Orca unavailable** when
+the Orca runtime is not reachable; **Disconnected** when the server stops answering. A failure never
+switches to Simulation — the banner offers **Retry**, **Use agent-dispatch** and **Open simulation**.
+The Orca monitor refuses every mutating verb and never calls `orchestration check` (that would consume
+the coordinator's messages). Live never draws a Hermes–JEV exchange, tool call or dependency the
+backend does not report, and “Working” means the process/worker is live, not that inference is visible.
+
+**Simulation** is a deterministic, client-only demonstration (`public/exec-model.js`): an objective
+enters the Orchestrator, Hermes and JEV exchange a routing check, Hermes assigns tasks, agents run
+concurrently with streamed output and tool markers, one waits on a dependency and receives a handoff,
+results return, and the *Failure, retry and cancellation* scenario adds a failed test run, a retry and
+a Cancelling → Cancelled task. Play / pause / restart / speed; no Orca session, CLI login, API key or
+inference. Its store is bound to source `simulation` and rejects live events (and vice versa).
+
 ## Hermes capability routing
 
 Hermes should choose a worker from a **live agent×model matrix**, not from a remembered model list.

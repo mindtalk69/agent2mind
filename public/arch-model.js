@@ -678,7 +678,48 @@
     return d;
   }
 
+  // Map arrangement. Card width, gap and padding match .agent-grid/.map-world
+  // in style.css, so a candidate's width reproduces today's 1000px three-up grid.
+  const MAP_CARD = 304;
+  const MAP_GAP = 24;
+  const MAP_PAD = 40;
+  const MAP_ARRANGEMENTS = ['auto', 'grid', 'wide', 'column'];
+  const mapWorldWidth = (cols) => Math.max(720, MAP_PAD + cols * MAP_CARD + (cols - 1) * MAP_GAP);
+
+  function layoutCandidates(arrangement, count) {
+    const n = Math.max(1, Math.floor(finite(count, 1)));
+    const at = (cols) => ({ cols, width: mapWorldWidth(cols) });
+    if (arrangement === 'grid') return [at(3)];
+    if (arrangement === 'column') return [at(Math.min(2, n))];
+    if (arrangement === 'wide') return [at(Math.min(6, Math.max(3, n)))];
+    const out = [];
+    for (let cols = 2; cols <= Math.min(6, Math.max(2, n)); cols++) out.push(at(cols));
+    return out;
+  }
+
+  // measure(candidate) returns the laid-out world {width, height}. Fit never
+  // zooms past 100%, so once a candidate fits at full size more columns buy
+  // nothing: a tie (within 1.5%) keeps the earlier, narrower candidate.
+  function chooseLayout(candidates, measure, viewport) {
+    let best = null;
+    for (const candidate of candidates || []) {
+      const m = measure(candidate);
+      if (!m || !m.width || !m.height) continue;
+      const fit = Math.min(1, (viewport.width - 36) / m.width, (viewport.height - 36) / m.height);
+      if (!best || fit > best.fit + 0.015) best = { ...candidate, fit };
+    }
+    return best;
+  }
+
+  // Strokes and edge labels are drawn in world units; this keeps them at least
+  // their designed on-screen size when the map is zoomed out to fit.
+  const edgeScale = (scale) => Math.max(1, Math.min(2, 1 / (finite(scale, 1) || 1)));
+
   const api = {
+    MAP_ARRANGEMENTS,
+    layoutCandidates,
+    chooseLayout,
+    edgeScale,
     STAGE_STEPS,
     STATE_LABELS,
     STATE_TONES,

@@ -371,3 +371,33 @@ test('the shared Orchestrator exposes its two cooperating roles and a static col
   assert.equal(view.coordination.collaboration.direction, 'bidirectional');
   assert.match(view.coordination.summary, /Hermes ready · JEV standby/);
 });
+
+test('layout candidates: grid is today\'s 1000px three-up, wide is one row, auto never exceeds the panel count', () => {
+  assert.deepEqual(AM.layoutCandidates('grid', 9), [{ cols: 3, width: 1000 }]);
+  assert.equal(AM.layoutCandidates('wide', 5)[0].cols, 5);
+  assert.equal(AM.layoutCandidates('wide', 12)[0].cols, 6);
+  assert.equal(AM.layoutCandidates('column', 9)[0].cols, 2);
+  assert.equal(AM.layoutCandidates('column', 1)[0].cols, 1);
+  assert.deepEqual(AM.layoutCandidates('auto', 3).map((c) => c.cols), [2, 3]);
+  assert.deepEqual(AM.layoutCandidates('auto', 40).map((c) => c.cols), [2, 3, 4, 5, 6]);
+});
+
+test('chooseLayout picks the largest fit and keeps fewer columns on a tie', () => {
+  // A simple world: each row of cards is 200px tall plus a 400px header.
+  const measure = (n) => (c) => ({ width: c.width, height: 400 + Math.ceil(n / c.cols) * 200 });
+  const wide = AM.chooseLayout(AM.layoutCandidates('auto', 9), measure(9), { width: 1800, height: 900 });
+  const tall = AM.chooseLayout(AM.layoutCandidates('auto', 9), measure(9), { width: 760, height: 1600 });
+  assert.ok(wide.cols >= 4, 'a wide screen spreads agents across');
+  assert.equal(tall.cols, 2, 'a tall narrow screen stacks them');
+  const roomy = AM.chooseLayout(AM.layoutCandidates('auto', 4), measure(4), { width: 4000, height: 4000 });
+  assert.equal(roomy.cols, 2, 'when everything fits at 100%, more columns buy nothing');
+  assert.equal(AM.chooseLayout([], measure(1), { width: 100, height: 100 }), null);
+});
+
+test('edgeScale keeps strokes legible when zoomed out, capped at 2x', () => {
+  assert.equal(AM.edgeScale(1), 1);
+  assert.equal(AM.edgeScale(1.6), 1);
+  assert.equal(AM.edgeScale(0.5), 2);
+  assert.equal(AM.edgeScale(0.25), 2);
+  assert.ok(Math.abs(AM.edgeScale(0.8) - 1.25) < 1e-9);
+});
