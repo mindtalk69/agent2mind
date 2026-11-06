@@ -378,3 +378,6 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 
 .btn-with-icon{display:inline-flex;align-items:center;gap:5px}
 .btn-ico{width:12px;height:12px;flex:0 0 auto;display:block}
+
+/* Tooling result: show the real command exits, not just a toast. */
+.verify-cmd.warn{border-color:#5a2430;background:#1b0d10;color:#ffb3bd}

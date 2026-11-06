@@ -317,9 +317,9 @@ const server = http.createServer(async (req, res) => {
         try {
           const r = toolingApply({ dir: p.dir, apply: b.apply === true });
           results.push({
-            project: p.name, ok: true, applied: r.applied, status: r.status,
-            trimmed: !!r.trimmed, backups: r.backups,
-            commands: r.results.map((x) => ({ cmd: x.cmd, exit: x.status, error: x.status ? x.stderr.slice(-300) : '' }))
+            project: p.name, ok: r.ok, applied: r.applied, status: r.status,
+            trimmed: !!r.trimmed, backups: r.backups, error: r.error || '',
+            commands: r.results.map((x) => ({ cmd: x.cmd, exit: x.status, stdout: (x.stdout || '').slice(-500), error: (x.stderr || '').slice(-500) }))
           });
         } catch (e) {
           results.push({ project: p.name, ok: false, error: String((e && e.message) || e) });

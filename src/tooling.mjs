@@ -56,12 +56,17 @@ export function findTooling() {
   const rtk = which('rtk');
   const jcm = which('jcodemunch-mcp');
   const uvx = which('uvx');
+  // uvx is only a launcher: it execs the sibling `uv`. If uv is absent, use an
+  // installed jcodemunch-mcp directly instead of failing inside uvx.
+  const uv = which('uv');
+  const canUvx = !!(uvx && uv);
   return {
     rtk,
     jcm,
+    uv,
     uvx,
-    jcmCmd: uvx || jcm,
-    jcmPrefix: uvx ? ['jcodemunch-mcp'] : []
+    jcmCmd: canUvx ? uvx : jcm,
+    jcmPrefix: canUvx ? ['jcodemunch-mcp'] : []
   };
 }
 
@@ -135,6 +140,12 @@ export function toolingApply({ dir, apply = false, env = {} }) {
   }
   results.push(jcmResult);
   const trimmed = apply ? trimClaudePolicy(dir) : null;
-
-  return { dir, applied: !!apply, backups, trimmed, results, status: inspectTooling(dir) };
+  const status = inspectTooling(dir);
+  const ok = results.every((x) => x.status === 0)
+    && !!(status.rtk && status.codexHook && status.agentsPolicy && status.claudePolicy);
+  const failed = results.find((x) => x.status !== 0);
+  return {
+    dir, applied: !!apply, ok, backups, trimmed, results, status,
+    error: ok ? '' : (failed ? `${failed.cmd}: ${(failed.stderr || failed.stdout || 'exit ' + failed.status).slice(-400)}` : 'tooling checks are still incomplete')
+  };
 }

@@ -103,6 +103,10 @@ jcodemunch-mcp init --client none --claude-md project --policy --yes --no-backup
 
 That writes `RTK.md`, `.codex/hooks.json`, `@RTK.md`, and the Code Exploration Policy into
 `AGENTS.md`/`CLAUDE.md`; the two agent files are backed up mode 600 first. The sequence is idempotent.
+`uvx` requires its sibling `uv`; the shared `.agents/bin` carries both so the orca service can run
+jCodeMunch. Re-apply now reports the real command exits and opens a result panel instead of claiming
+success after a failed tool command. Verified in a temp project with a writable HOME: both commands
+exit 0 and the four project checks are ready.
 jCodeMunch still converges its user-level enforcement hooks in `~/.claude/settings.json`, so the MCP
 server remains global. Fixture test passed; **pilot `agentcv` applied 2026-10-26 17:42** —
 `rtk=yes`, `codex-hook=yes`, `agents-policy=yes`, `claude-policy=yes`; backups in the project.

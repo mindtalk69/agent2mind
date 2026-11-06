@@ -1532,6 +1532,37 @@ function closeAgentScan() {
 }
 $('#scan-agents').onclick = openAgentScan;
 
+let TOOLING_RESULT = null;
+
+function toolingResultModal(project, row) {
+  TOOLING_RESULT = row;
+  const flags = row.status || {};
+  const flag = (on, label) => `<span class="tool-flag ${on ? 'on' : 'off'}"><b class="dot ${on ? 'ok' : 'off'}"></b>${esc(label)}</span>`;
+  const commands = (row.commands || []).map((c, i) => `<div class="verify-step">
+      <div class="verify-step-head"><b>${c.exit === 0 ? 'ok' : 'failed'} · ${esc(c.cmd)}</b><span class="src">exit ${esc(c.exit)}</span></div>
+      ${c.stdout ? `<pre class="verify-cmd">${esc(c.stdout)}</pre>` : ''}
+      ${c.error ? `<pre class="verify-cmd warn">${esc(c.error)}</pre>` : ''}
+    </div>`).join('');
+  return `<div class="modal-bg" data-close-tooling></div>
+    <div class="modal-panel verify-panel">
+      <div class="modal-head"><b>${esc(project)} · tooling ${row.ok ? 'ready' : 'needs attention'}</b><span class="tag ${row.ok ? 'ok' : 'bad'}">${row.ok ? 'ready' : 'failed'}</span><button class="x" data-close-tooling>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">${row.ok ? 'RTK and jCodeMunch are configured for this project.' : esc(row.error || 'One or more tooling commands failed; see the output below.')}</div>
+        <div class="tool-flags">${flag(flags.rtk, 'RTK')}${flag(flags.codexHook, 'codex hook')}${flag(flags.agentsPolicy, 'jCM AGENTS')}${flag(flags.claudePolicy, 'jCM CLAUDE')}</div>
+        ${row.backups && row.backups.length ? `<div class="docs-row"><span class="lbl">backups</span><span class="why">${row.backups.map(esc).join(' · ')}</span></div>` : ''}
+        <div class="verify-steps-head"><b>Commands</b>${commands ? '<button type="button" class="btn ghost mini" data-copy-tooling>Copy commands</button>' : ''}</div>
+        ${commands || '<div class="docs-row"><span class="why">No command output returned.</span></div>'}
+      </div>
+      <div class="docs-foot"><span class="src">project files are backed up before apply</span><button class="btn" data-close-tooling>Close</button></div>
+    </div>`;
+}
+async function copyToolingCommands() {
+  if (!TOOLING_RESULT) return;
+  const text = (TOOLING_RESULT.commands || []).map((c) => c.cmd).join('\n');
+  if (await copyText(text)) toast('tooling commands copied');
+  else toast('copy blocked — select the commands manually');
+}
+
 let VERIFY_STEPS = [];
 let VERIFY_AGENT = '';
 let VERIFY_GEN = 0;
@@ -1721,13 +1752,27 @@ document.addEventListener('click', async (e) => {
   if (tool) {
     const project = tool.dataset.tool;
     tool.disabled = true; tool.textContent = 'applying…';
-    const r = await fetch('/api/tooling', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project, apply: true }) });
-    const out = await r.json();
-    const row = (out.results || []).find((x) => x.project === project);
-    if (!out.ok || !row || !row.ok) toast((row && row.error) || out.error || 'tooling failed');
-    else toast(project + ' tooling ready');
-    return load(true);
+    try {
+      const r = await fetch('/api/tooling', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project, apply: true }) });
+      const out = await r.json();
+      const row = (out.results || []).find((x) => x.project === project);
+      if (!row) return toast(out.error || 'tooling failed: no result');
+      const box = $('#tooling-modal');
+      box.innerHTML = toolingResultModal(project, row);
+      box.hidden = false;
+      toast(row.ok ? project + ' tooling ready' : project + ' tooling needs attention');
+      await load(true);
+    } catch (err) {
+      toast('tooling failed: ' + String(err.message || err));
+    }
+    return;
   }
+  if (e.target.closest('[data-close-tooling]')) {
+    const box = $('#tooling-modal');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+    return;
+  }
+  if (e.target.closest('[data-copy-tooling]')) return copyToolingCommands();
   const pick = e.target.closest("[data-pick]");
   if (pick) return openPicker(pick.dataset.pick);
   if (e.target.closest("[data-close]")) return closePicker();
