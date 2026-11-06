@@ -330,12 +330,35 @@ source ~/.config/agent2mind/env.sh
 
 `agent-dispatch` reads the environment, not the file. Project `docs/agents/fleet.json` is the lane
 map/handoff evidence, not dispatcher runtime config; per-project runtime flags need a project wrapper.
-The Architecture all-projects view includes every registered agent, marking disabled/unsupported
-ones as inactive. A selected project renders its saved `docs/agents/fleet.json` lanes, with the strategy
-fallback labeled. Projects → **map** reads the same saved manifest; it labels a strategy fallback
-explicitly when the file is missing or unreadable. The Projects **agents** column reads the
-same saved `fleet.json` lanes first, then strategy project config, then dispatch history, and labels
-which source it used.
+## Architecture command center
+
+The Architecture tab (`#architecture`) is a functional mission-control view over the same local state.
+The design system, state precedence, motion rules and verification are documented in
+[`docs/ARCHITECTURE-COMMAND-CENTER.md`](docs/ARCHITECTURE-COMMAND-CENTER.md).
+
+- **Project rail** — one map per project plus the Fleet overview. Selecting a map inspects it; it no
+  longer auto-checks the project. Check projects in **Projects** when you want Generator, Apply or
+  Deploy to write.
+- **Orchestrator panel** — the selected controller model (Opus 5.5 / Fable), objective, current
+  execution stage, assigned capability tasks, availability, dependencies, blockers and handoffs.
+  Claude/JEV/Hermes remain the fixed coordination contract. Selecting an agent never changes it.
+- **Agent model panels** — real configured agents or project lanes with provider marks, role, model,
+  task, state, indeterminate progress when no percentage exists, and the latest recorded result.
+- **Inspector and activity** — contextual details for an agent, task, connection, gate or the
+  orchestrator, plus an expandable timeline of session actions, project dispatches and gate days.
+- **Controls** — pan, zoom, fit, reset, keyboard selection, Motion toggle, responsive stacked flow and
+  an on-demand mobile details sheet. Reduced motion is honored automatically.
+- **Dark / Light / System** — a three-icon segmented control in the header, persisted in `localStorage`; System follows the OS.
+  Both themes use the same semantic tokens and separate foreground/background/border tokens for each
+  execution state. Light mode uses cool off-white surfaces and deeper accents, not inverted neon.
+  Switching themes does not reset the graph, selection, progress, or orchestrator state.
+
+All states come from real scan, strategy, health, capacity, gate and `/api/projects/{name}/activity`
+data. Contrast is checked in `test/theme.test.mjs` for both themes (text, status badges, focus rings
+and active edges). No progress percentage or worker message is invented; dispatch/return pulses only run while a
+real Orca deploy request is in flight. The project **map** buttons still open the compact saved-manifest
+lane map and its live activity strip. Projects → **agents** reads the same saved `fleet.json` lanes
+first, then strategy project config, then dispatch history, and labels the source.
 
 ## Hermes capability routing
 

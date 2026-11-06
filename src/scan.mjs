@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { hostname } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { AGENTS, byId, EXCLUDED, envVar } from './agents.mjs';
 import * as P from './paths.mjs';
@@ -235,6 +236,7 @@ function pickModel(flags) {
 export function scanAll() {
   return {
     generatedAt: new Date().toISOString(),
+    host: (() => { try { return hostname(); } catch { return null; } })(),
     home: P.HOME,
     agentHomeWritable: (() => { try { fs.accessSync(P.HOME, fs.constants.W_OK); return true; } catch { return false; } })(),
     orca: orcaVersion(),

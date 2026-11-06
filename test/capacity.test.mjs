@@ -84,3 +84,28 @@ test('recommendations keep at least one best model per eligible agent', () => {
   assert.ok(rows.some((r) => r.agent === 'codex'));
   assert.ok(rows.some((r) => r.agent === 'opencode'));
 });
+
+test('a codex probe that loses stdin resolves instead of crashing the service', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { readCodexRateLimits } = await import('../src/capacity.mjs');
+  class FakeChild extends EventEmitter {
+    constructor() {
+      super();
+      this.stdout = new EventEmitter();
+      this.stderr = new EventEmitter();
+      this.stdin = new EventEmitter();
+      this.stdin.write = () => {
+        process.nextTick(() => this.stdin.emit('error', new Error('write EPIPE')));
+        return false;
+      };
+      this.killed = false;
+    }
+    kill() { this.killed = true; }
+  }
+  const child = new FakeChild();
+  const resultPromise = readCodexRateLimits({ spawnImpl: () => child, timeoutMs: 300 });
+  setTimeout(() => child.emit('close'), 10);
+  const result = await resultPromise;
+  assert.equal(result.ok, false);
+  assert.equal(child.killed, true);
+});

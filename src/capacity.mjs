@@ -85,11 +85,11 @@ function codexRateValue(r) {
   };
 }
 
-function readCodexRateLimits({ codexBin = 'codex', timeoutMs = 5000 } = {}) {
+export function readCodexRateLimits({ codexBin = 'codex', timeoutMs = 5000, spawnImpl = spawn } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn(codexBin, ['app-server', '--listen', 'stdio://'], {
+      child = spawnImpl(codexBin, ['app-server', '--listen', 'stdio://'], {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: process.env
       });
@@ -124,6 +124,10 @@ function readCodexRateLimits({ codexBin = 'codex', timeoutMs = 5000 } = {}) {
       }
     });
     child.stderr.on('data', (d) => { err += d; });
+    // A CLI can close stdin while the JSON-RPC handshake is still in flight.
+    // Swallow the async EPIPE so a background capacity probe cannot take the
+    // dashboard down; the existing timeout/close handlers resolve the result.
+    child.stdin.on('error', () => {});
     child.on('error', (e) => finish({ ok: false, error: String((e && e.message) || e) }));
     child.on('close', () => {
       if (!done) finish({ ok: false, error: err.trim().split('\n').slice(-1)[0] || 'codex app-server exited without rate limits' });

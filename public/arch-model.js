@@ -1,0 +1,531 @@
+/*
+ * Architecture command center view-model.
+ *
+ * Pure derivations only: this file turns the dashboard's real scan, health,
+ * strategy, capabilities and project-activity data into the state a panel may
+ * display. It deliberately has no fake progress, task names or timers. Browser
+ * code attaches it to `window.ARCH_MODEL`; `node:test` imports it directly.
+ */
+(function (root) {
+  'use strict';
+
+  const STAGE_STEPS = [
+    { key: 'observe', label: 'Observe' },
+    { key: 'plan', label: 'Orchestrate' },
+    { key: 'execute', label: 'Execute' },
+    { key: 'gate', label: 'Gate' }
+  ];
+
+  const STATE_LABELS = {
+    idle: 'Idle',
+    queued: 'Queued',
+    running: 'Running',
+    waiting: 'Waiting',
+    completed: 'Completed',
+    failed: 'Failed'
+  };
+
+  const STATE_TONES = {
+    idle: 'idle',
+    queued: 'violet',
+    running: 'cyan',
+    waiting: 'amber',
+    completed: 'mint',
+    failed: 'coral'
+  };
+
+  const short = (value, n = 160) => {
+    const text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+    return text.length > n ? text.slice(0, n - 1) + '…' : text;
+  };
+  const finite = (value, fallback = 0) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
+
+  // Result strings come from ROUTING-LOG rows, which use merged / fixed /
+  // dropped / escalated and similar words. Keep the classification visible
+  // without turning every historical row into a current execution state.
+  function resultTone(result) {
+    const text = String(result == null ? '' : result).toLowerCase();
+    if (!text) return 'idle';
+    if (/(fail|error|blocked|reject)/.test(text)) return 'coral';
+    if (/(escalat|sent back|waiting|hold)/.test(text)) return 'amber';
+    if (/(merged|fixed|done|accept|ok|deployed)/.test(text)) return 'mint';
+    return 'idle';
+  }
+
+  function deriveStage(planState) {
+    const state = planState || null;
+    if (state && state.error) {
+      return { key: 'blocked', label: 'Blocked', tone: 'coral', step: 1, active: false, error: true };
+    }
+    if (state && state.loading) {
+      return {
+        key: 'plan',
+        label: state.mode === 'generator' ? 'Analyzing codebase' : 'Coordinating plan',
+        tone: 'violet',
+        step: 1,
+        active: true,
+        error: false
+      };
+    }
+    if (state && state.applying) {
+      return { key: 'execute', label: 'Applying lanes', tone: 'cyan', step: 2, active: true, error: false };
+    }
+    if (state && state.deploying) {
+      return { key: 'execute', label: 'Dispatching workers', tone: 'cyan', step: 2, active: true, error: false };
+    }
+    if (state && state.deployed && state.deployed.length) {
+      const ok = state.deployed.filter((d) => d && d.ok).length;
+      const skipped = state.deployed.filter((d) => d && d.skipped).length;
+      const failed = state.deployed.length - ok - skipped;
+      return {
+        key: 'gate',
+        label: `Dispatched ${ok}/${state.deployed.length}`,
+        tone: failed ? 'coral' : skipped ? 'amber' : 'mint',
+        step: 3,
+        active: false,
+        error: false
+      };
+    }
+    if (state && state.applied) {
+      return { key: 'gate', label: 'Plan applied', tone: 'mint', step: 3, active: false, error: false };
+    }
+    if (state && state.plan && !state.applied) {
+      return { key: 'plan', label: 'Plan ready · review', tone: 'amber', step: 1, active: false, error: false };
+    }
+    return { key: 'observe', label: 'Observing', tone: 'cyan', step: 0, active: false, error: false };
+  }
+
+  function latestFor({ id, health, activity, project }) {
+    if (project && activity && Array.isArray(activity.dispatches)) {
+      const row = activity.dispatches.find((d) => d && d.agent === id);
+      if (row) {
+        return {
+          source: 'project',
+          date: row.date || null,
+          text: short(row.note || row.result || '', 180),
+          result: row.result || '',
+          tone: resultTone(row.result)
+        };
+      }
+    }
+    if (health && (health.lastDate || health.lastNote)) {
+      return {
+        source: 'history',
+        date: health.lastDate || null,
+        text: short(health.lastNote || '', 180),
+        result: '',
+        tone: 'idle'
+      };
+    }
+    return null;
+  }
+
+  function metricsFor({ health, capacity, lane }) {
+    const metrics = [];
+    if (health && finite(health.dispatches) > 0) {
+      metrics.push({ label: 'dispatches', value: String(finite(health.dispatches)) });
+    }
+    if (health && health.score != null && Number.isFinite(Number(health.score))) {
+      const score = finite(health.score);
+      metrics.push({ label: 'health', value: String(score), tone: score < 70 ? 'coral' : score < 85 ? 'amber' : 'mint' });
+    }
+    if (capacity) {
+      if (finite(capacity.activeRuns) > 0) {
+        metrics.push({ label: 'active', value: String(finite(capacity.activeRuns)), tone: 'cyan' });
+      }
+      const headroom = capacity.tokenHeadroom;
+      if (headroom && headroom !== 'unknown') {
+        metrics.push({
+          label: 'headroom',
+          value: String(headroom),
+          tone: headroom === 'exhausted' ? 'coral' : headroom === 'low' ? 'amber' : 'mint'
+        });
+      }
+    }
+    if (lane && lane.seen) metrics.push({ label: 'project', value: 'seen' });
+    return metrics.slice(0, 4);
+  }
+
+  /*
+   * Agent state precedence, highest first:
+   *   deploy failure -> deploy success -> deploy request in flight ->
+   *   unavailable -> dispatcher unsupported -> disabled in strategy ->
+   *   exhausted headroom -> reported active capacity -> queued by a plan ->
+   *   idle.
+   *
+   * "running" only appears when the application has real evidence (the deploy
+   * request is in flight, or the provider reports active runs). Progress is an
+   * indeterminate marker unless a real completion was observed; no percentage
+   * is ever invented.
+   */
+  function deriveAgent(input) {
+    const opts = input || {};
+    const agent = opts.agent || {};
+    const cfg = opts.strategyAgent || {};
+    const cap = opts.capability || null;
+    const capacity = (cap && cap.capacity) || opts.capacity || null;
+    const health = opts.health || (cap && cap.health) || null;
+    const lane = opts.lane || null;
+    const planState = opts.planState || null;
+    const entry = opts.planEntry || null;
+    const deploy = opts.deploy || null;
+    const project = opts.project || null;
+    const activity = opts.activity || null;
+    const id = String(agent.id || (lane && lane.id) || cfg.id || '');
+    const deployState = deploy && deploy.agents ? deploy.agents[id] : null;
+    const deployInFlight = !!(deploy && deploy.status === 'inflight' && deploy.agents && deploy.agents[id]);
+    const planned = !!entry;
+    const enabled = cfg.enabled !== false;
+    const model = (lane && lane.model) || cfg.model || (agent.model && agent.model.value) || opts.model || null;
+
+    let state = 'idle';
+    let reason = '';
+    let task = '';
+    let progress = null;
+    let pending = false;
+
+    if (opts.missing) {
+      state = 'failed';
+      reason = 'Agent is not in the roster';
+    } else if (deployState && deployState.status === 'failed') {
+      state = 'failed';
+      reason = short(deployState.error || 'Worker dispatch failed', 150);
+    } else if (deployState && deployState.status === 'ok') {
+      state = 'completed';
+      task = 'Orca worker request completed';
+      progress = { kind: 'complete', label: 'Completed' };
+    } else if (deployInFlight) {
+      state = 'running';
+      task = 'Dispatching Orca worker';
+      progress = { kind: 'indeterminate', label: 'Dispatch request in flight' };
+      pending = true;
+    } else if (!agent.ready) {
+      state = 'failed';
+      reason = 'Agent is not ready on this host';
+    } else if (agent.dispatchable === false) {
+      state = 'waiting';
+      reason = 'Dispatcher has no branch for this agent';
+    } else if (!enabled) {
+      state = 'waiting';
+      reason = 'Disabled in the strategy';
+    } else if (capacity && capacity.tokenHeadroom === 'exhausted') {
+      state = 'waiting';
+      reason = 'Token headroom is exhausted';
+    } else if (capacity && (finite(capacity.activeRuns) > 0 || capacity.status === 'busy')) {
+      state = 'running';
+      const runs = finite(capacity.activeRuns, 0);
+      task = runs > 0 ? `Active capacity · ${runs} run${runs === 1 ? '' : 's'}` : 'Active capacity';
+      progress = { kind: 'indeterminate', label: 'Active; task detail not exposed' };
+      pending = true;
+    } else if (planned && project && planState && planState.plan && !planState.applied) {
+      state = 'queued';
+      task = `Queued by layout · ${short((entry && (entry.reason || entry.lane)) || (lane && lane.lane) || 'worker', 80)}`;
+      reason = 'The controller proposed this worker; apply the plan to save the lane.';
+    } else if (project) {
+      state = 'idle';
+      task = lane && lane.seen ? 'Ready · observed in this project' : 'Ready · project lane';
+    } else {
+      state = 'idle';
+      task = 'Ready · awaiting dispatch';
+    }
+
+    if (!task && !reason && state === 'idle') task = project ? 'Ready · awaiting dispatch' : 'Ready · awaiting dispatch';
+
+    return {
+      id,
+      name: id,
+      lane: (lane && lane.lane) || cfg.lane || agent.lane || 'unassigned',
+      model,
+      modelSource: (agent.model && agent.model.source) || null,
+      provider: opts.provider || agent.provider || id,
+      enabled,
+      ready: !!agent.ready,
+      dispatchable: agent.dispatchable !== false,
+      state,
+      tone: STATE_TONES[state] || 'idle',
+      stateLabel: STATE_LABELS[state] || 'Idle',
+      reason,
+      task,
+      progress,
+      pending,
+      planned,
+      planEntry: entry,
+      latest: latestFor({ id, health, activity, project }),
+      metrics: metricsFor({ health, capacity, lane }),
+      capacity,
+      health,
+      laneSeen: !!(lane && lane.seen),
+      raw: agent
+    };
+  }
+
+  function deriveAvailability(cards) {
+    const out = { total: 0, idle: 0, queued: 0, running: 0, waiting: 0, completed: 0, failed: 0, ready: 0 };
+    for (const card of cards || []) {
+      out.total += 1;
+      if (Object.prototype.hasOwnProperty.call(out, card.state)) out[card.state] += 1;
+      if (card.ready && card.dispatchable && card.enabled !== false) out.ready += 1;
+    }
+    return out;
+  }
+
+  // Capability tasks are the app's live task vocabulary (core, ui, tests, …).
+  // This index only reports what the matrix actually contains.
+  function deriveTaskIndex(capabilities) {
+    const tasks = {};
+    for (const agent of (capabilities && capabilities.agents) || []) {
+      const status = agent.capacity && agent.capacity.status === 'busy' ? 'busy' : 'idle';
+      for (const raw of agent.tasks || []) {
+        const key = String(raw || '').trim();
+        if (!key) continue;
+        if (!tasks[key]) tasks[key] = { id: key, agents: [], available: 0, busy: 0 };
+        tasks[key].agents.push({
+          id: agent.id,
+          ready: !!agent.ready,
+          dispatchable: agent.dispatchable !== false,
+          enabled: agent.enabled !== false,
+          status
+        });
+      }
+    }
+    const rows = Object.values(tasks);
+    for (const row of rows) {
+      row.available = row.agents.filter((a) => a.ready && a.dispatchable && a.enabled && a.status !== 'busy').length;
+      row.busy = row.agents.filter((a) => a.ready && a.dispatchable && a.enabled && a.status === 'busy').length;
+    }
+    rows.sort((a, b) => b.available - a.available || b.agents.length - a.agents.length || a.id.localeCompare(b.id));
+    return rows;
+  }
+
+  function deriveBlockers(input) {
+    const opts = input || {};
+    const out = [];
+    const push = (tone, text, detail) => {
+      const clean = short(text, 150);
+      if (!clean || out.some((item) => item.text === clean)) return;
+      out.push({ tone, text: clean, detail: detail ? short(detail, 180) : '' });
+    };
+
+    if (opts.planState && opts.planState.error) push('coral', 'Controller run failed', opts.planState.error);
+    const routing = opts.planState && opts.planState.routing;
+    if (routing && !routing.ok) {
+      push('coral', 'Routing gate rejected the plan', Array.isArray(routing.errors) ? routing.errors.join(' · ') : '');
+    }
+    if (opts.planState && opts.planState.plan && !opts.planState.applied && !opts.planState.applying) {
+      push('amber', 'Plan ready — apply to save the lanes', 'The controller layout is not written to fleet.json yet.');
+    }
+    for (const card of opts.cards || []) {
+      if (card.state === 'failed') push('coral', `${card.id} · ${card.reason || 'failed'}`);
+      else if (card.state === 'waiting') push('amber', `${card.id} · ${card.reason || 'waiting'}`);
+    }
+    if (opts.project && !opts.projectChecked) {
+      push('amber', `${opts.project.name} is not checked in Projects`, 'Checking the project enables Generator and Orca deploy.');
+    }
+    if (opts.project && !(opts.lanes || []).length && !opts.planState) {
+      push('amber', `No lane map saved for ${opts.project.name}`, 'Generate a controller layout to create the first map.');
+    }
+    if (!opts.project && Array.isArray(opts.drift) && opts.drift.length) {
+      push('amber', `${opts.drift.length} model drift${opts.drift.length === 1 ? '' : 's'}`, opts.drift.join(', '));
+    }
+    if (!out.length) push('mint', 'No blocking conditions observed');
+    return out.slice(0, 4);
+  }
+
+  function deriveHandoffs(input) {
+    const opts = input || {};
+    const out = [];
+    if (opts.planState && opts.planState.plan && Array.isArray(opts.planState.plan.agents)) {
+      for (const agent of opts.planState.plan.agents) {
+        out.push({
+          tone: opts.planState.applied ? 'mint' : 'violet',
+          text: `${agent.id} → ${short(agent.lane || agent.reason || 'planned lane', 54)}`,
+          detail: opts.planState.applied ? 'saved to fleet.json' : 'planned handoff',
+          agent: agent.id
+        });
+      }
+    }
+    const activity = opts.activity;
+    if (activity && Array.isArray(activity.dispatches)) {
+      for (const row of activity.dispatches.slice(0, 3)) {
+        out.push({
+          tone: resultTone(row.result),
+          text: `${row.agent} → ${short(row.result || 'recorded', 38)}`,
+          detail: `${short(row.lane || 'lane', 30)} · ${row.date || 'recorded'}`,
+          agent: row.agent
+        });
+      }
+    } else if (!opts.project && opts.health && opts.health.agents) {
+      const rows = Object.entries(opts.health.agents)
+        .filter(([, h]) => h && h.lastDate)
+        .sort((a, b) => String(b[1].lastDate).localeCompare(String(a[1].lastDate)))
+        .slice(0, 2);
+      for (const [id, health] of rows) {
+        out.push({
+          tone: 'idle',
+          text: `${id} · ${short(health.lastNote || 'last recorded result', 70)}`,
+          detail: `last observed ${health.lastDate}`,
+          agent: id
+        });
+      }
+    }
+    return out.slice(0, 3);
+  }
+
+  function deriveObjective({ project, planState, summary, projectChecked, lanes }) {
+    if (planState && planState.loading) {
+      return planState.mode === 'generator'
+        ? 'Waiting for the controller to read the codebase and return a worker layout.'
+        : 'Waiting for the controller to return a worker layout from live project facts.';
+    }
+    if (planState && planState.plan && planState.plan.rationale) return short(planState.plan.rationale, 240);
+    if (project) {
+      if (!projectChecked) return `Review the ${project.name} map; the project is not checked for apply or dispatch yet.`;
+      const count = (lanes || []).length;
+      if (count) return `Map ${project.name}'s ${count} lane${count === 1 ? '' : 's'}, then dispatch through the review gate.`;
+      return `No lane map is saved for ${project.name}; generate a controller layout to create the first one.`;
+    }
+    const s = summary || {};
+    const attention = Math.max(0, finite(s.agents) - finite(s.ready));
+    return `Keep ${finite(s.ready)}/${finite(s.agents)} agents dispatch-ready across ${finite(s.projects)} projects; ${attention} need attention.`;
+  }
+
+  function summarizeRun({ summary, gate }) {
+    const bits = [];
+    if (summary) {
+      bits.push(`${finite(summary.ready)}/${finite(summary.agents)} agents ready`);
+      bits.push(`${finite(summary.dispatches)} dispatch records`);
+      if (summary.applied != null) bits.push(`${finite(summary.applied)} project${finite(summary.applied) === 1 ? '' : 's'} applied`);
+    }
+    if (gate && finite(gate.runs) > 0) {
+      bits.push(`gate ${finite(gate.accept)}/${finite(gate.runs)} accept`);
+    }
+    return bits.join(' · ');
+  }
+
+  function deriveOrchestrator(input) {
+    const opts = input || {};
+    const cards = opts.cards || [];
+    const project = opts.project || null;
+    const planState = opts.planState || null;
+    const stage = deriveStage(planState);
+    const availability = deriveAvailability(cards);
+    const taskIndex = opts.taskIndex || deriveTaskIndex(opts.capabilities);
+    const checked = !!opts.projectChecked;
+    const blocked = !!(planState && planState.routing && !planState.routing.ok);
+    const plan = planState && planState.plan;
+    const deployResults = (planState && planState.deployed) || [];
+    const deployFailed = deployResults.some((d) => d && !d.ok);
+    return {
+      title: project ? project.name : 'Fleet coordination',
+      subtitle: project
+        ? `${project.stack || 'project'} · ${(opts.lanes || []).length} lane${(opts.lanes || []).length === 1 ? '' : 's'} mapped`
+        : `${finite(opts.summary && opts.summary.projects)} projects · ${finite(opts.summary && opts.summary.agents)} agents`,
+      stage,
+      steps: STAGE_STEPS,
+      modelLabel: opts.controller === 'fable' ? 'Fable' : 'Opus 5.5',
+      objective: deriveObjective({ project, planState, summary: opts.summary, projectChecked: checked, lanes: opts.lanes }),
+      summaryText: summarizeRun(opts),
+      availability,
+      tasks: taskIndex.slice(0, 4).map((task) => ({ id: task.id, available: task.available, busy: task.busy, total: task.agents.length })),
+      blockers: opts.blockers || [],
+      handoffs: opts.handoffs || [],
+      active: stage.active,
+      error: stage.error,
+      can: {
+        generate: !!project && !stage.active,
+        generator: !!project && checked && !stage.active,
+        apply: !!plan && !blocked && !stage.active && !(planState && planState.applied),
+        deploy: !!plan && checked && !blocked && !stage.active && (!deployResults.length || deployFailed)
+      },
+      checked,
+      blocked
+    };
+  }
+
+  function deriveOverall(input) {
+    const opts = input || {};
+    const planState = opts.planState || null;
+    const stage = opts.stage || deriveStage(planState);
+    const availability = opts.availability || deriveAvailability(opts.cards || []);
+    const summary = opts.summary || {};
+    if (planState && planState.error) {
+      return { label: 'Blocked', tone: 'coral', detail: short(planState.error, 90) };
+    }
+    if (stage.active) {
+      return { label: stage.label, tone: stage.tone, detail: 'Run in progress' };
+    }
+    if (planState && planState.plan && !planState.applied) {
+      return { label: 'Review plan', tone: 'amber', detail: 'Layout ready to apply' };
+    }
+    if (availability.failed > 0) {
+      return { label: 'Attention', tone: 'coral', detail: `${availability.failed} failed · ${availability.waiting} waiting` };
+    }
+    if (availability.waiting > 0) {
+      return { label: 'Attention', tone: 'amber', detail: `${availability.waiting} waiting` };
+    }
+    if (availability.total > 0) {
+      return { label: 'Ready', tone: 'mint', detail: `${availability.ready}/${availability.total} dispatchable` };
+    }
+    return { label: 'Ready', tone: 'mint', detail: `${finite(summary.ready)}/${finite(summary.agents)} agents ready` };
+  }
+
+  /*
+   * Rounded orthogonal path used by both dispatch and result edges. Keeping
+   * this pure makes the SVG geometry testable without a browser.
+   */
+  function routePath(points, radius) {
+    if (!Array.isArray(points) || !points.length) return '';
+    const pts = points
+      .filter((p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+      .map((p) => ({ x: Number(p.x), y: Number(p.y) }));
+    if (!pts.length) return '';
+    const fmt = (n) => (Math.abs(n) < 0.005 ? '0' : (Math.round(n * 10) / 10).toString());
+    if (pts.length === 1) return `M ${fmt(pts[0].x)} ${fmt(pts[0].y)}`;
+    const r = Number.isFinite(Number(radius)) && Number(radius) > 0 ? Number(radius) : 0;
+    let d = `M ${fmt(pts[0].x)} ${fmt(pts[0].y)}`;
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      const p0 = pts[i - 1];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const v1 = { x: p1.x - p0.x, y: p1.y - p0.y };
+      const v2 = { x: p2.x - p1.x, y: p2.y - p1.y };
+      const l1 = Math.hypot(v1.x, v1.y);
+      const l2 = Math.hypot(v2.x, v2.y);
+      if (!l1 || !l2) continue;
+      // A straight run needs no corner: keep the path compact.
+      if (Math.abs(v1.x * v2.y - v1.y * v2.x) < 0.01) {
+        d += ` L ${fmt(p1.x)} ${fmt(p1.y)}`;
+        continue;
+      }
+      const rr = Math.min(r, l1 / 2, l2 / 2);
+      const a = { x: p1.x - (v1.x / l1) * rr, y: p1.y - (v1.y / l1) * rr };
+      const b = { x: p1.x + (v2.x / l2) * rr, y: p1.y + (v2.y / l2) * rr };
+      d += ` L ${fmt(a.x)} ${fmt(a.y)} Q ${fmt(p1.x)} ${fmt(p1.y)} ${fmt(b.x)} ${fmt(b.y)}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` L ${fmt(last.x)} ${fmt(last.y)}`;
+    return d;
+  }
+
+  const api = {
+    STAGE_STEPS,
+    STATE_LABELS,
+    STATE_TONES,
+    deriveStage,
+    deriveAgent,
+    deriveAvailability,
+    deriveTaskIndex,
+    deriveBlockers,
+    deriveHandoffs,
+    deriveObjective,
+    deriveOrchestrator,
+    deriveOverall,
+    summarizeRun,
+    routePath,
+    resultTone,
+    short
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (root) root.ARCH_MODEL = api;
+})(typeof window !== 'undefined' ? window : globalThis);

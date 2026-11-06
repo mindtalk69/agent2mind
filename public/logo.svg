@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="a2m-logo-title">
+  <title id="a2m-logo-title">agent2mind</title>
+  <defs>
+    <linearGradient id="a2m-bars" x1="23" y1="46" x2="44" y2="18" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#45D9FF"/>
+      <stop offset=".52" stop-color="#75D4FF"/>
+      <stop offset="1" stop-color="#A78BFA"/>
+    </linearGradient>
+    <linearGradient id="a2m-rim" x1="9" y1="55" x2="57" y2="9" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#45D9FF" stop-opacity=".72"/>
+      <stop offset=".5" stop-color="#A78BFA" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#45D9FF" stop-opacity=".4"/>
+    </linearGradient>
+    <radialGradient id="a2m-core" cx="50%" cy="38%" r="62%">
+      <stop offset="0" stop-color="#45D9FF" stop-opacity=".2"/>
+      <stop offset=".68" stop-color="#A78BFA" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#080D19" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect x="3" y="3" width="58" height="58" rx="17" fill="#0A1322" stroke="#22314D"/>
+  <circle cx="32" cy="32" r="22" fill="url(#a2m-core)"/>
+
+  <g fill="none" stroke="url(#a2m-rim)" stroke-width="1.2">
+    <circle cx="32" cy="32" r="23.5" stroke-dasharray="2 5.5" opacity=".55"/>
+    <path d="M32 6.5v5M57.5 32h-5M32 57.5v-5M6.5 32h5" opacity=".55"/>
+    <path d="M18.6 18.6l5.2 5.2M45.4 18.6l-5.2 5.2M18.6 45.4l5.2-5.2M45.4 45.4l-5.2-5.2" opacity=".28"/>
+  </g>
+
+  <g fill="none" stroke="url(#a2m-rim)" stroke-width="1.15" opacity=".82">
+    <path d="M32 32 47 18.5M32 32 17 18.5M32 32 47 45.5"/>
+  </g>
+  <g>
+    <circle cx="47" cy="18.5" r="3.2" fill="#45D9FF"/>
+    <circle cx="17" cy="18.5" r="3.2" fill="#A78BFA"/>
+    <circle cx="47" cy="45.5" r="2.6" fill="#42D6A4"/>
+    <circle cx="47" cy="18.5" r="1.1" fill="#E8F0FF"/>
+    <circle cx="17" cy="18.5" r="1.1" fill="#E8F0FF"/>
+  </g>
+
+  <g fill="url(#a2m-bars)">
+    <rect x="24" y="25.5" width="3.8" height="13.5" rx="1.9"/>
+    <rect x="30.1" y="19.8" width="3.8" height="19.2" rx="1.9"/>
+    <rect x="36.2" y="28.5" width="3.8" height="10.5" rx="1.9"/>
+  </g>
+  <path d="M13.5 32h5.2M45.3 32h5.2" stroke="url(#a2m-rim)" stroke-width="1" opacity=".32"/>
+</svg>

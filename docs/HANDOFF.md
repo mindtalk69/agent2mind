@@ -1,8 +1,10 @@
 # Handoff — state of agent2mind
 
-_Last updated 2026-11-04 23:00. State: the `context`/`ladder` work is still uncommitted, together with
-the consistency remediation (shared stack/docs helpers, 600 backups, LLM-wiki keys). `npm test` passes
-98/98. The open items below are the remainder; read this first, then `GUIDE.md`._
+_Last updated 2026-11-06 16:55. State: the Architecture tab is now a functional command center —
+vector logo, per-project maps, an integrated orchestrator, real-data agent panels, contextual
+inspector, activity timeline, pan/zoom/fit/reset, responsive bottom-sheet details and a reduced-motion
+path. `npm test` passes 121/121 (including the new architecture view-model tests, the theme/token
+contrast tests and the Codex EPIPE regression). The open items below are the remainder; read this first, then `GUIDE.md`._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
@@ -79,9 +81,10 @@ _Cleaned 2026-10-26 16:52: the hand-written Lanes table was removed from `~/.cla
 `tools/prune-claude-lanes.sh` (backup `~/.claude/CLAUDE.md.agent2mind.bak.20261026-165228`); the
 generated `agent2mind:lanes` block remains._
 
-`npm test` runs the 98-test `node:test` suite: redaction, timestamp normalization, backup mode, the
-probe path guard, strategy validation, ladder scoring/ordering, and the context scan/lint + doc
-generation paths. Zero dependencies, same as the app.
+`npm test` runs the 121-test `node:test` suite: redaction, timestamp normalization, backup mode, the
+probe path guard, strategy validation, ladder scoring/ordering, context scan/lint + doc generation,
+architecture state derivation, theme token/contrast checks, and the background Codex probe's
+stdin-error handling. Zero dependencies, same as the app.
 
 ### Flutter hooks
 
@@ -194,6 +197,9 @@ model and the OpenRouter key end to end.
 | `tools/clean-global-settings.mjs` | drop stale Caveman hooks; dry-run unless `--apply` |
 | `tools/stage-global-cleanup.sh` | copy the global config into `.cleanup/` for inspection |
 | `public/` | dashboard: Fleet/Projects/Tooling/Architecture tabs, picker, diagrams |
+| `public/arch-model.js` | pure architecture command-center view model (states, blockers, tasks, edges) |
+| `test/theme.test.mjs` | semantic theme tokens, exact dark/light palette, WCAG AA contrast, icon-control wiring |
+| `docs/ARCHITECTURE-COMMAND-CENTER.md` | design system, state precedence, motion, accessibility and verification |
 | `docs/LLM-WIKI.md` | LLM-wiki pattern digest, key map and log-entry pattern adopted 2026-11-04 |
 
 Routes: `/api/state`, `/api/strategy`, `/api/plan`, `/api/apply`, `/api/export`,
@@ -226,43 +232,63 @@ shows the plan's models rather than an empty list:
 The provider discovery changes `scan.mjs`, so restart the service after deploying it.
 
 The dashboard is split into **Fleet**, **Projects**, **Tooling** and **Architecture** tabs
-(`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab uses
-the **first SVG composition** with an orientation-aware auto-layout — landscape uses the wide
-observe / control / apply / execute columns (minimum 960 px canvas, horizontally scrollable below
-that); portrait (height > width) or width < 640 px uses the stacked 520 px canvas. The project lane
-map has its own portrait variant. The **ORCHESTRATOR** hub keeps
-**Claude centered**, with **Jev** on the left and **Hermes** on the right. Both are always rendered — in
-the fleet view and in the project lane map / plan view. A debounced resize listener re-runs the
-layout from `window.innerWidth` / `innerHeight`. No 3D, shadows or gradients. Each stage has its own
-high-contrast color (cyan, violet, green, amber, coral). The first animation is kept and improved:
-dashed connectors with matching arrowheads, SVG packet dots moving along every path, and staggered node
-reveals. The ORCHESTRATOR hub names the coordinators: **Jev** (teal, triage/classify), **Hermes**
-(blue, book mark, context/recall/spec lint) and **Claude** (gold, lead/plan/review). Jev carries a
-teal funnel mark. Every node’s mark sits in the top-right corner. Agent/model nodes carry
-**20×20 provider marks** (OpenAI, Gemini, DeepSeek, OpenRouter, X, Meta, Anthropic, Qwen, MiniMax), painted in their brand colors
-from `public/logos.js`. **codebuddy** and **kimi** are the dashed, muted “installed · inactive”
-nodes; qwen/minimax/kimi also form a **MODELS** bank under execute with family colors (purple / red /
-cyan), and the Fleet models row keeps all three visible — a catalog miss is amber, not hidden. Fleet
-agent cards independently carry a **24×24 provider mark in the bottom-right corner**, keyed to the
-selected model (agent fallback when no model is chosen). It is
-built from local scan/gate/strategy counts only (no model
-calls, no Three.js/WebGL dependency). A **project dropdown** in the Architecture header switches between Fleet and one project. The all-Fleet view now includes every registered agent, with non-dispatchable or disabled ones in the inactive section. A selected project uses its saved `docs/agents/fleet.json` lanes (strategy remains the explicit fallback);
-selecting a project in the Architecture dropdown automatically checks it in the Projects tab (and vice versa); selecting a project adds a **controller dropdown** (default **Opus 5.5**, with **Fable** as the manual
-alternative/fallback), **Generate layout** and **Generator** buttons. Generate layout is the metadata
-planner. **Generator** is the deep path: it requires the project checkbox in the Projects tab, reads a
-bounded whole-repo digest from `src/codebase.mjs`, and asks the selected controller to choose 1-3
-workers, primary models, 0-2 same-provider fallbacks and effort; Jev/Hermes/Claude are excluded. Either
-path renders a Claude-centered project layout; **Apply** runs the deterministic routing gate (`data/routing-policy.json`) and writes lanes/fallbacks/effort
-to the strategy and `docs/agents/fleet.json`; a rejected plan cannot be applied or deployed. **Deploy to Orca** (separate confirmation) creates supervised Orca
-workers via `orca orchestration worker-start` for codex, agy→antigravity, muse and opencode; other
-agents are reported skipped. A live condition row polls every 5 s.
-**Projects** has a **map** button per repo opening the same first-SVG style lane map with
-the same stage colors; if the project has no dispatch history it shows the configured roster, labelled
-as such. The map also opens a **live activity strip**: it polls `/api/projects/{name}/activity` every
-5 s while open (and stops on close), showing the branch, dirty/untracked count, HEAD/message, four
-tooling dots, failure counts and the last eight `ROUTING-LOG` rows. This is the phase-1 file/git layer
-only; live worker/task state is phase 2, deferred per the user. The activity route needs a service
-restart to load.
+(`#fleet`, `#projects`, `#tooling`, `#architecture`; direct links work). The **Architecture** tab is a
+command center built from the live scan, not a static diagram:
+
+- **Header and project rail** — the global header carries the vector logo (`public/logo.svg`), the
+  workspace/host, an overall run status and Refresh/Export. The rail stores one map per project plus
+  the Fleet overview; each tab shows lane count, dispatch count and whether the project is checked.
+  Selecting a rail map is **inspection-only** now: it does not silently check the project in Projects.
+- **Orchestrator panel** — a violet-accented coordinator panel integrated with the map. It shows the
+  selected controller model (Opus 5.5 / Fable), objective, execution stage rail, agent availability,
+  capability-task chips, dependencies, blockers and handoffs, plus Generate layout, Generator, Apply and
+  Deploy controls. Claude/JEV/Hermes are the fixed coordination contract; agent selection only
+  inspects and never changes the orchestrator.
+- **Agent model panels** — one panel per registered agent or project lane, with the existing provider
+  marks from `public/logos.js`, role, model, current task, state (`idle / queued / running / waiting /
+  completed / failed`), measured progress when available (otherwise an explicit indeterminate
+  marker), metrics and the latest real result. Selection uses cyan while execution state keeps its
+  mint/amber/coral/violet meaning.
+- **Inspector and activity** — the contextual inspector covers the orchestrator, an agent, a task, a
+  connection or the review gate. The expandable activity timeline shows real session control actions
+  and recorded project/gate history. Selecting an agent highlights its two edges (dispatch/return and
+  result/review) and gently dims unrelated branches.
+- **Map controls** — drag to pan, wheel or `+`/`-` to zoom, `0` fit, `1` reset, arrow keys pan, and
+  Tab/Enter selects panels or connections. A debounced resize switches between the 1000 px canvas and
+  a stacked vertical flow; on mobile the inspector opens as a bottom sheet on demand.
+- **Themes** — the three-icon header control offers Dark (default), Light and System. The choice persists in
+  `localStorage`; System follows `prefers-color-scheme` live. Both themes use the same semantic
+  background/surface/text/border/selection/orchestrator/success/warning/error tokens plus separate
+  foreground/subtle-background/border triples for every execution state. Light mode keeps model brand
+  marks on a dark neutral tile and the original logo on a contrasting light container. Theme switches
+  are CSS-only, so pan/zoom, selection, progress and orchestrator state are untouched. Contrast
+  checks are in `test/theme.test.mjs`; the theme tween is skipped under reduced motion.
+
+The view model, tokens, state precedence and verification are documented in
+[`docs/ARCHITECTURE-COMMAND-CENTER.md`](ARCHITECTURE-COMMAND-CENTER.md); the pure view model is
+`public/arch-model.js` (unit-tested in `test/architecture-model.test.mjs`). It derives states only from real local evidence: scan readiness,
+strategy enablement, dispatcher support, `capabilities` capacity/headroom, routing-log health,
+project `fleet.json` lanes and `/api/projects/{name}/activity`. There is no invented percentage,
+message or task. `running` requires either a provider-reported active run or an in-flight deploy
+request; completion settles only after a real deploy response. Dispatch/return pulses are emitted only
+while a real `/deploy` request is in flight; a layout request animates the orchestrator core instead.
+The activity poll runs every 12 s while the tab is visible and stops when the tab is hidden or the
+page is offscreen.
+
+Project selection no longer auto-checks a project. **Generate layout** works on any project;
+**Generator** and **Deploy to Orca** require the project checkbox in Projects; **Apply** runs the
+deterministic routing gate and writes lanes/fallbacks/effort to the strategy and
+`docs/agents/fleet.json` (with 600 backups). A rejected plan cannot be applied or deployed. **Deploy to
+Orca** still creates supervised Orca workers via `orca orchestration worker-start` for codex,
+agy→antigravity, muse and opencode; other agents are reported skipped, and a failed dispatch offers an
+explicit **Retry deploy**. **Projects** keeps its per-repo **map** button; that modal still reads the
+saved manifest, labels a strategy fallback, and polls the live activity strip while open.
+
+Motion is CSS transform/opacity plus SVG; no new runtime dependency and no 3D/WebGL. The architecture
+honors `prefers-reduced-motion`, has a manual Motion toggle, pauses loops when offscreen, and uses
+static fallbacks for running, indeterminate progress and the logo halo. The existing GSAP/Anime CDN
+scripts remain for the Fleet charts' optional polish.
+
 The **Project tooling** panel reads `p.tooling` from `/api/state` and POSTs
 `{ project, apply: true }` to `/api/tooling`; the server runs as orca, so the button really installs RTK
 and jCodeMunch and trims the project `CLAUDE.md` to a pointer. It needs a service restart
@@ -425,7 +451,7 @@ sudo -u orca node src/cli.mjs bootstrap smartlib-basic  # dry run, then --yes
 ```
 
 The dashboard should show **0 pending changes**; if it still shows timestamp-only diffs, the unit is
-running the pre-15:44 code. `npm test` runs the 98-test `node:test` suite.
+running the pre-15:44 code. `npm test` runs the 121-test `node:test` suite.
 
 ### Adding an agent later
 

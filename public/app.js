@@ -1,10 +1,108 @@
 let S = null;
 let ARCH_PROJECT = '';
 let ARCH_TIMER = null;
-let ARCH_TOOLING = '';
 let ARCH_PLAN = null;
 let ARCH_CONTROLLER = 'opus';
 try { const c = localStorage.getItem('a2m-controller'); if (c === 'opus' || c === 'fable') ARCH_CONTROLLER = c; } catch {}
+
+// Architecture command center. The view model is pure (public/arch-model.js);
+// this object only owns things that must survive a re-render: selection, map
+// pan/zoom, the activity poll, and the real in-flight control actions.
+const AM = (typeof window !== 'undefined' && window.ARCH_MODEL) || null;
+const ARCH_UI = {
+  mounted: false,
+  mode: 'canvas',
+  viewKey: '',
+  view: { scale: 1, x: 0, y: 0, manual: false },
+  selection: { kind: 'orchestrator', id: 'orchestrator' },
+  selectionExplicit: false,
+  activity: { name: '', data: null, at: 0, loading: false, error: null, gen: 0 },
+  model: null,
+  paused: false,
+  drag: null,
+  suppressClick: false,
+  motion: true,
+  motionOverride: false,
+  interactTimer: null
+};
+const ARCH_SESSION = { deploy: null, project: '' };
+let ARCH_OP_GEN = 0;
+let ARCH_EVENTS = [];
+
+// Theme modes: dark | light | system. The boot script in index.html resolves
+// the saved mode before the first paint; this controller keeps the selector,
+// OS follower and theme-color metadata in sync without touching app state.
+const THEME_MODES = new Set(['dark', 'light', 'system']);
+const THEME_KEY = 'a2m-theme';
+const themeMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: light)') : null;
+let themeTweenTimer = null;
+
+function themeMode() {
+  const mode = document.documentElement.dataset.themeMode;
+  return THEME_MODES.has(mode) ? mode : 'dark';
+}
+
+function themeResolved(mode) {
+  if (mode !== 'system') return mode === 'light' ? 'light' : 'dark';
+  return themeMedia && themeMedia.matches ? 'light' : 'dark';
+}
+
+function themeTransitionAllowed() {
+  if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+  return ARCH_UI.motion !== false;
+}
+
+function syncThemeOptions(mode) {
+  document.querySelectorAll('input[name="theme-mode"]').forEach((input) => {
+    input.checked = input.value === mode;
+  });
+  const group = document.querySelector('.theme-switch');
+  if (group) group.setAttribute('aria-label', mode === 'system' ? 'Theme: System, follows the operating system' : `Theme: ${mode}`);
+}
+
+function applyThemeMode(mode, { persist = true, animate = true } = {}) {
+  const selected = THEME_MODES.has(mode) ? mode : 'dark';
+  const resolved = themeResolved(selected);
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.dataset.themeMode = selected;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', resolved === 'light' ? '#F4F7FC' : '#080D19');
+  syncThemeOptions(selected);
+  if (persist) { try { localStorage.setItem(THEME_KEY, selected); } catch {} }
+  if (animate && themeTransitionAllowed()) {
+    document.documentElement.classList.add('theme-tween');
+    clearTimeout(themeTweenTimer);
+    themeTweenTimer = setTimeout(() => document.documentElement.classList.remove('theme-tween'), 280);
+  }
+}
+
+function initTheme() {
+  const mode = themeMode();
+  applyThemeMode(mode, { persist: false, animate: false });
+  document.querySelectorAll('input[name="theme-mode"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (input.checked) applyThemeMode(input.value, { persist: true, animate: true });
+    });
+  });
+  if (themeMedia) {
+    const onSystemChange = () => {
+      if (themeMode() === 'system') applyThemeMode('system', { persist: false, animate: true });
+    };
+    if (themeMedia.addEventListener) themeMedia.addEventListener('change', onSystemChange);
+    else if (themeMedia.addListener) themeMedia.addListener(onSystemChange);
+  }
+}
+
+try {
+  const savedMotion = localStorage.getItem('a2m-motion');
+  const prefersReduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (savedMotion === 'on' || savedMotion === 'off') {
+    ARCH_UI.motion = savedMotion === 'on';
+    ARCH_UI.motionOverride = true;
+  } else {
+    ARCH_UI.motion = !prefersReduced;
+  }
+} catch {}
 const ORID = (id) => (id || '').replace(/^openrouter\//, '');
 const orModel = (id) => (S?.openrouter?.models?.models || []).find((m) => m.id === ORID(id));
 // Human-set rates in data/strategy.json are a real source, not a guess; prefer
@@ -38,10 +136,11 @@ async function load(refresh) {
 }
 
 function render() {
-  $('#machine').textContent = S.scan.home;
+  const workspace = (S.scan.host ? S.scan.host + ' · ' : '') + S.scan.home;
+  $('#machine').textContent = S.scan.agentHomeWritable ? workspace : workspace + ' · read-only';
   $('#orca').textContent = 'orca ' + (S.scan.orca || 'n/a');
   $('#stamp').textContent = 'scanned ' + new Date(S.scan.generatedAt).toLocaleTimeString();
-  if (!S.scan.agentHomeWritable) $('#machine').textContent += ' · read-only (preview only)';
+  document.title = (ARCH_PROJECT || 'Fleet') + ' · agent2mind command';
   renderKPIs();
   renderFleet();
   renderReasons();
@@ -50,6 +149,7 @@ function render() {
   renderTooling();
   renderArchitecture();
   renderPlan(S.plan);
+  renderTopStatus();
   animate();
 }
 
@@ -284,7 +384,7 @@ function renderSpend() {
       <div class="sub" style="margin-top:8px">${md.count || 0} models · ${md.free || 0} free · ${md.at ? new Date(md.at).toLocaleString() : '—'}</div>
       <button class="btn ghost" id="or-refresh" style="margin-top:10px">Refresh catalog + credits</button>
       <details style="margin-top:10px"><summary class="src">use a different key</summary>
-        <input id="or-key" type="password" placeholder="sk-or-v1-..." autocomplete="off" style="width:100%;margin-top:8px;background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:8px;padding:7px 9px;font-size:12px;font-family:ui-monospace,Menlo,monospace" />
+        <input id="or-key" class="or-key-input" type="password" placeholder="sk-or-v1-..." autocomplete="off" />
         <div class="row" style="margin-top:8px">
           <button class="btn ghost" id="or-key-save">Save key</button>
           ${or.key && or.key.owned ? '<button class="btn ghost" id="or-key-rm">Remove stored key</button>' : ''}
@@ -428,7 +528,9 @@ function archNode(x, y, w, h, title, sub, d = 0, tone = 'execute', logo = '') {
   const glyph = logo
     ? (LOGOS[logo] || `<text x="12" y="18" font-size="18" text-anchor="middle">${esc(String(logo).slice(0, 1).toUpperCase())}</text>`)
     : '';
-  const mark = glyph ? `<g class="a-logo t-${logo}" transform="translate(${x + w - 28} ${y + 5}) scale(0.8333)">${glyph}</g>` : '';
+  const mark = glyph
+    ? `<g class="a-logo t-${logo}" transform="translate(${x + w - 28} ${y + 5}) scale(0.8333)"><rect class="a-logo-bg" x="0" y="0" width="24" height="24" rx="5"/>${glyph}</g>`
+    : '';
   return `<g class="a-node t-${tone}" style="--d:${d}s"><title>${esc(title)}${sub ? ' — ' + esc(sub) : ''}</title><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>${mark}<text x="${x + 13}" y="${y + 22}" class="a-t">${esc(title)}</text><text x="${x + 13}" y="${y + 40}" class="a-s">${esc(short(sub))}</text></g>`;
 }
 function archFlow(d, tone = 'execute', prefix = 'arr') {
@@ -450,333 +552,1783 @@ function viewMode() {
   const h = typeof window !== 'undefined' ? window.innerHeight : 800;
   return { w, h, portrait: h > w, narrow: h > w || w < 640 };
 }
-function archConditionsInitial(p) {
-  const t = p.tooling || {};
-  return [
-    `<span class="arch-chip">${esc(p.stack)}</span>`,
-    `<span class="arch-chip">${p.dispatches} dispatches</span>`,
-    `<span class="arch-chip ${p.hasSetupHook ? 'ok' : 'warn'}">setup ${p.hasSetupHook ? 'ok' : 'missing'}</span>`,
-    `<span class="arch-chip ${p.hasFleet ? 'ok' : 'warn'}">fleet ${p.hasFleet ? 'ok' : 'missing'}</span>`,
-    `<span class="arch-chip ${t.rtk ? 'ok' : 'warn'}">RTK ${t.rtk ? 'ok' : 'missing'}</span>`,
-    `<span class="arch-chip ${t.agentsPolicy ? 'ok' : 'warn'}">jCM ${t.agentsPolicy ? 'ok' : 'missing'}</span>`,
-    '<span class="arch-chip">loading live…</span>'
-  ].join('');
-}
-function renderArchConditions(a) {
-  const el = $('#arch-conditions');
-  if (!el) return;
-  const g = a.git || {};
-  const t = a.tooling || {};
-  const dirty = g.dirty ? `${g.dirty} dirty` : 'clean';
-  el.innerHTML = [
-    `<span class="arch-chip ${g.dirty ? 'warn' : 'ok'}">${esc(g.branch || '—')}</span>`,
-    `<span class="arch-chip ${g.dirty ? 'warn' : 'ok'}">${esc(dirty)}</span>`,
-    `<span class="arch-chip">HEAD ${esc(g.head || '—')}</span>`,
-    `<span class="arch-chip">${a.totalDispatches || 0} dispatches</span>`,
-    `<span class="arch-chip ${t.rtk ? 'ok' : 'warn'}">RTK ${t.rtk ? 'ok' : 'missing'}</span>`,
-    `<span class="arch-chip ${t.agentsPolicy ? 'ok' : 'warn'}">jCM ${t.agentsPolicy ? 'ok' : 'missing'}</span>`,
-    `<span class="arch-chip ok">live ${new Date(a.generatedAt).toLocaleTimeString()}</span>`,
-    g.error ? `<span class="arch-chip warn">${esc(short(g.error, 40))}</span>` : ''
-  ].join('');
-}
-function stopArchActivity() {
-  if (ARCH_TIMER) clearInterval(ARCH_TIMER);
-  ARCH_TIMER = null;
-}
-async function pollArchActivity(name) {
-  if (ARCH_PROJECT !== name || !archVisible()) return stopArchActivity();
-  try {
-    const r = await fetch('/api/projects/' + encodeURIComponent(name) + '/activity');
-    const a = await r.json();
-    if (!r.ok) throw new Error(a.error || 'HTTP ' + r.status);
-    if (ARCH_PROJECT !== name) return;
-    renderArchConditions(a);
-    const stamp = JSON.stringify(a.tooling || {});
-    if (stamp !== ARCH_TOOLING) {
-      ARCH_TOOLING = stamp;
-      const p = S.scan.projects.find((x) => x.name === name);
-      if (p) { p.tooling = a.tooling; renderArchitecture(); }
-    }
-  } catch (e) {
-    const el = $('#arch-conditions');
-    if (el && ARCH_PROJECT === name) { const old = document.getElementById('arch-activity-error'); if (old) old.remove(); el.insertAdjacentHTML('beforeend', `<span id="arch-activity-error" class="arch-chip warn">activity unavailable: ${esc(short(String(e.message || e), 40))}</span>`); }
-  }
-}
-function startArchActivity() {
-  stopArchActivity();
-  if (!ARCH_PROJECT || !archVisible()) return;
-  const name = ARCH_PROJECT;
-  pollArchActivity(name);
-  ARCH_TIMER = setInterval(() => pollArchActivity(name), 5000);
-}
+/* ==========================================================================
+   Architecture command center — renderer, selection, map controls, activity
+   ========================================================================== */
 
+// Used by the Projects → map modal, which keeps the original compact SVG.
 function archHub(x, y, w, h) {
   return `<g class="a-hub"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="18"/></g>`;
 }
 
-function layoutWide(n, g, agents, inactive) {
-  const nodes = [];
-  const flows = [];
-  const N = (...a) => nodes.push(archNode(...a));
-  const F = (d, tone = 'execute') => flows.push(archFlow(d, tone));
-  const obs = [70, 155, 240, 325];
-  nodes.push(archStage(30, 'OBSERVE', 'observe'));
-  N(30, obs[0], 190, 64, 'machine scan', `${n.ready}/${n.agents} agents ready`, 0, 'observe');
-  N(30, obs[1], 190, 64, 'session logs', `${n.dispatches} dispatches`, 0.05, 'observe');
-  N(30, obs[2], 190, 64, 'gate log', `${g.runs || 0} runs · ${g.accept || 0} accept`, 0.1, 'observe');
-  N(30, obs[3], 190, 64, 'projects', `${n.projects} repos`, 0.15, 'observe');
-
-  nodes.push(archStage(280, 'ORCHESTRATOR', 'decide'));
-  nodes.push(archHub(265, 55, 430, 430));
-  N(285, 70, 390, 60, 'agent2mind', `${n.ready}/${n.agents} agents · ${n.projects} projects`, 0.05, 'decide');
-  N(410, 170, 140, 64, 'Claude', 'lead · plan · review', 0.1, 'claude', 'anthropic');
-  N(290, 320, 140, 60, 'Jev', 'triage · classify · route', 0.15, 'jev', 'jev');
-  N(540, 320, 140, 60, 'Hermes', 'context · recall', 0.2, 'hermes', 'hermes');
-  F('M480 130 V170', 'claude');
-  F('M480 234 C480 270 360 280 360 320', 'jev');
-  F('M480 234 C480 270 610 280 610 320', 'hermes');
-  [102, 187, 272, 357].forEach((y) => F(`M220 ${y} H265`, 'observe'));
-
-  nodes.push(archStage(730, 'APPLY', 'apply'));
-  const app = [70, 145, 220, 295, 370];
-  N(730, app[0], 200, 60, 'env.sh', 'flags the coordinator sources', 0, 'apply');
-  N(730, app[1], 200, 60, '.profile / .bashrc', 'muse flags', 0.05, 'apply');
-  N(730, app[2], 200, 60, 'fleet.json', 'per-project lanes', 0.1, 'apply');
-  N(730, app[3], 200, 60, 'CLAUDE.md', 'lane table', 0.15, 'apply');
-  N(730, app[4], 200, 60, 'RTK + jCodeMunch', 'project defaults', 0.2, 'apply');
-  [100, 250, 400].forEach((y) => F(`M695 ${y} H730`, 'decide'));
-
-  nodes.push(archStage(970, 'EXECUTE', 'execute'));
-  const ex = 970;
-  const cx = ex + 140;
-  N(ex, 70, 280, 60, 'agent-dispatch', 'one worktree per task', 0, 'execute');
-  N(ex, 145, 280, 60, 'worktree', 'isolated branch', 0.05, 'execute');
-  agents.forEach((a, i) => N(ex + (i % 2) * 145, 230 + Math.floor(i / 2) * 68, 130, 54, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i, 'execute', agentLogo(a.id)));
-  const rows = Math.max(1, Math.ceil(agents.length / 2));
-  const inactiveTop = 230 + rows * 68 + 8;
-  inactive.forEach((a, i) => N(ex + (i % 2) * 145, inactiveTop + Math.floor(i / 2) * 58, 130, 48, a.id, a.why || 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id)));
-  const gateY = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 58 + 12 : 530;
-  const mergeY = gateY + 76;
-  const agentBottom = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 58 - 10 : 230 + rows * 68 - 14;
-  N(ex, gateY, 280, 58, 'gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`, 0.2, 'gate');
-  N(ex, mergeY, 280, 50, 'merge', 'review → rebase', 0.25, 'gate');
-  [100, 250, 400].forEach((y) => F(`M930 ${y} H${ex}`, 'apply'));
-  F(`M${cx} 130 V145`, 'execute');
-  F(`M${cx} 205 V230`, 'execute');
-  F(`M${cx} ${agentBottom} V${gateY}`, 'execute');
-  F(`M${cx} ${gateY + 58} V${mergeY}`, 'gate');
-  nodes.push(`<text class="a-edge" x="226" y="50">reads</text><text class="a-edge" x="531" y="50">writes</text><text class="a-edge" x="940" y="50">dispatch</text>`);
-  nodes.push(`<text class="a-edge" x="${ex + 300}" y="${gateY - 10}">gate</text><text class="a-edge" x="${ex + 300}" y="${mergeY - 6}">merge</text>`);
-  if (inactive.length) nodes.push(`<text class="a-edge" x="${ex}" y="${inactiveTop - 6}">installed · inactive</text>`);
-  const modelY = mergeY + 64;
-  nodes.push(archStage(ex, 'MODELS', 'apply', modelY - 12));
-  [['Qwen', 'qwen'], ['MiniMax', 'minimax'], ['Kimi', 'kimi']].forEach(([name, tone], i) =>
-    N(ex + i * 95, modelY, 85, 44, name, 'via pi/opencode', 0.1 * i, tone, tone));
-  return { VW: 1280, VH: modelY + 60, nodes: nodes.join(''), flows: flows.join('') };
+function archProject() {
+  if (!S || !ARCH_PROJECT) return null;
+  return S.scan.projects.find((p) => p.name === ARCH_PROJECT) || null;
 }
 
-function layoutNarrow(n, g, agents, inactive) {
-  const nodes = [];
-  const flows = [];
-  const N = (...a) => nodes.push(archNode(...a));
-  const F = (d, tone = 'execute') => flows.push(archFlow(d, tone));
-  nodes.push(archStage(20, 'OBSERVE', 'observe'));
-  N(20, 50, 230, 58, 'machine scan', `${n.ready}/${n.agents} ready`, 0, 'observe');
-  N(270, 50, 230, 58, 'session logs', `${n.dispatches} dispatches`, 0.05, 'observe');
-  N(20, 118, 230, 58, 'gate log', `${g.runs || 0} runs`, 0.1, 'observe');
-  N(270, 118, 230, 58, 'projects', `${n.projects} repos`, 0.15, 'observe');
-
-  nodes.push(archStage(20, 'ORCHESTRATOR', 'decide'));
-  nodes.push(archHub(20, 200, 480, 300));
-  N(35, 215, 450, 50, 'agent2mind', `${n.ready}/${n.agents} agents · ${n.projects} projects`, 0.05, 'decide');
-  N(190, 285, 140, 60, 'Claude', 'lead · plan · review', 0.1, 'claude', 'anthropic');
-  N(35, 385, 130, 56, 'Jev', 'triage · classify', 0.15, 'jev', 'jev');
-  N(355, 385, 130, 56, 'Hermes', 'context · recall', 0.2, 'hermes', 'hermes');
-  F('M260 265 V285', 'claude');
-  F('M260 345 C260 365 100 365 100 385', 'jev');
-  F('M260 345 C260 365 420 365 420 385', 'hermes');
-  F('M260 176 V200', 'observe');
-
-  nodes.push(archStage(20, 'APPLY', 'apply'));
-  N(20, 540, 230, 52, 'env.sh', 'coordinator-sourced flags', 0, 'apply');
-  N(270, 540, 230, 52, '.profile / .bashrc', 'muse flags', 0.05, 'apply');
-  N(20, 604, 230, 52, 'fleet.json', 'per-project lanes', 0.1, 'apply');
-  N(270, 604, 230, 52, 'CLAUDE.md', 'lane table', 0.15, 'apply');
-  N(20, 668, 230, 52, 'RTK + jCodeMunch', 'project defaults', 0.2, 'apply');
-  F('M260 500 V540', 'decide');
-
-  nodes.push(archStage(20, 'EXECUTE', 'execute'));
-  N(20, 760, 480, 52, 'agent-dispatch', 'one worktree per task', 0, 'execute');
-  N(20, 822, 480, 52, 'worktree', 'isolated branch', 0.05, 'execute');
-  agents.forEach((a, i) => N(20 + (i % 2) * 250, 900 + Math.floor(i / 2) * 64, 230, 52, a.id, `${a.lane} · ${a.model || '—'}`, 0.04 * i, 'execute', agentLogo(a.id)));
-  const rows = Math.max(1, Math.ceil(agents.length / 2));
-  const inactiveTop = 900 + rows * 64 + 8;
-  inactive.forEach((a, i) => N(20 + (i % 2) * 250, inactiveTop + Math.floor(i / 2) * 56, 230, 48, a.id, a.why || 'installed · inactive', 0.05 * i, 'inactive', agentLogo(a.id)));
-  const gateY = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 56 + 14 : 900 + rows * 64;
-  const mergeY = gateY + 62;
-  const agentBottom = inactive.length ? inactiveTop + Math.ceil(inactive.length / 2) * 56 - 8 : 900 + rows * 64 - 12;
-  N(20, gateY, 480, 54, 'gate-push', `${g.accept || 0} accept / ${g.escalate || 0} escalate`, 0.2, 'gate');
-  N(20, mergeY, 480, 48, 'merge', 'review → rebase', 0.25, 'gate');
-  F('M260 720 V760', 'apply');
-  F('M260 812 V822', 'execute');
-  F('M260 874 V900', 'execute');
-  F(`M260 ${agentBottom} V${gateY}`, 'execute');
-  F(`M260 ${gateY + 54} V${mergeY}`, 'gate');
-  if (inactive.length) nodes.push(`<text class="a-edge" x="20" y="${inactiveTop - 6}">installed · inactive</text>`);
-  const modelY = mergeY + 60;
-  nodes.push(archStage(20, 'MODELS', 'apply', modelY - 12));
-  [['Qwen', 'qwen'], ['MiniMax', 'minimax'], ['Kimi', 'kimi']].forEach(([name, tone], i) =>
-    N(20 + i * 160, modelY, 150, 44, name, 'via pi/opencode', 0.1 * i, tone, tone));
-  return { VW: 520, VH: modelY + 56, nodes: nodes.join(''), flows: flows.join('') };
+function archPlanState(project) {
+  if (!project || !ARCH_PLAN || ARCH_PLAN.project !== project.name) return null;
+  return ARCH_PLAN;
 }
 
-function renderArchitecture() {
-  const el = $('#arch');
-  if (!el || !S) return;
-  if (ARCH_PROJECT && !S.scan.projects.some((p) => p.name === ARCH_PROJECT)) ARCH_PROJECT = '';
-  const project = ARCH_PROJECT ? S.scan.projects.find((p) => p.name === ARCH_PROJECT) : null;
-  const select = $('#arch-project');
-  if (select) {
-    select.innerHTML = '<option value="">Fleet · all projects</option>' + S.scan.projects.map((p) => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
-    select.value = project ? project.name : '';
+function archProjectChecked(project) {
+  return !!(project && S.strategy.projects[project.name] && S.strategy.projects[project.name].apply);
+}
+
+function archLaneRows(project) {
+  if (!project) return [];
+  try { return projectLaneData(project).lanes || []; } catch { return []; }
+}
+
+function archProjectLaneCount(project) {
+  if (!project) return 0;
+  if (project.fleet && Array.isArray(project.fleet.lanes)) return project.fleet.lanes.length;
+  const cfg = S.strategy.projects[project.name];
+  return cfg && Array.isArray(cfg.agents) ? cfg.agents.length : 0;
+}
+
+function archCards(project, planState) {
+  const caps = new Map((S.capabilities?.agents || []).map((a) => [a.id, a]));
+  const roster = new Map(S.scan.agents.map((a) => [a.id, a]));
+  const strategy = new Map(S.strategy.agents.map((a) => [a.id, a]));
+  const health = S.health?.agents || {};
+  const activity = project && ARCH_UI.activity.name === project.name ? ARCH_UI.activity.data : null;
+  const deploy = project && ARCH_SESSION.project === project.name ? ARCH_SESSION.deploy : null;
+
+  const build = (agent, cfg, lane, planEntry, hasAgent) => {
+    const model = (planEntry && planEntry.model) || (lane && lane.model) || (cfg && cfg.model) || (agent && agent.model && agent.model.value) || null;
+    const id = (lane && lane.id) || (cfg && cfg.id) || (agent && agent.id) || '';
+    return AM.deriveAgent({
+      agent: agent || {},
+      strategyAgent: cfg || { enabled: true },
+      capability: caps.get(id) || null,
+      health: health[id],
+      lane,
+      planEntry,
+      project,
+      activity,
+      planState,
+      provider: providerOf(agent || { id }, model || ''),
+      deploy,
+      missing: !hasAgent
+    });
+  };
+
+  if (!project) {
+    return S.scan.agents.map((agent) => {
+      const cfg = strategy.get(agent.id) || { id: agent.id, enabled: false, lane: agent.lane, model: agent.model?.value || null };
+      const lane = { id: agent.id, lane: cfg.lane || agent.lane || 'lane', model: cfg.model || agent.model?.value || null, seen: false };
+      return build(agent, cfg, lane, null, true);
+    });
   }
-  if (project) {
-    ARCH_TOOLING = JSON.stringify(project.tooling || {});
-    const planState = ARCH_PLAN && ARCH_PLAN.project === project.name ? ARCH_PLAN : null;
-    const body = planState && planState.plan ? projectPlanSvg(project, planState.plan) : projectSvg(project);
-    el.innerHTML = `<div id="arch-conditions" class="arch-conditions">${archConditionsInitial(project)}</div>${archPlanPanel(project, planState)}${body}`;
-    startArchActivity();
+
+  const laneRows = archLaneRows(project);
+  const rows = [];
+  if (planState && planState.plan && Array.isArray(planState.plan.agents) && planState.plan.agents.length) {
+    for (const entry of planState.plan.agents) {
+      const found = laneRows.find((l) => l && l.id === entry.id);
+      const lane = found
+        ? { ...found, model: entry.model || found.model, lane: found.lane || entry.reason || 'planned lane' }
+        : { id: entry.id, lane: entry.lane || entry.reason || 'planned lane', model: entry.model, seen: false };
+      const agent = roster.get(entry.id);
+      const cfg = strategy.get(entry.id) || { id: entry.id, enabled: true, lane: lane.lane, model: entry.model };
+      rows.push(build(agent, cfg, lane, entry, !!agent));
+    }
+  } else {
+    for (const lane of laneRows) {
+      const agent = roster.get(lane.id);
+      const cfg = strategy.get(lane.id) || { id: lane.id, enabled: true, lane: lane.lane, model: lane.model };
+      rows.push(build(agent, cfg, lane, null, !!agent));
+    }
+  }
+  return rows;
+}
+
+function buildArchModel() {
+  const project = archProject();
+  const planState = archPlanState(project);
+  const cards = archCards(project, planState);
+  const laneRows = project ? archLaneRows(project) : [];
+  const projectChecked = archProjectChecked(project);
+  const activity = project && ARCH_UI.activity.name === project.name ? ARCH_UI.activity.data : null;
+  const taskIndex = AM.deriveTaskIndex(S.capabilities);
+  const blockers = AM.deriveBlockers({
+    cards,
+    project,
+    projectChecked,
+    lanes: laneRows,
+    planState,
+    drift: S.summary?.drift || []
+  });
+  const handoffs = AM.deriveHandoffs({
+    planState,
+    activity,
+    health: S.health,
+    project
+  });
+  const visibleLanes = cards.map((card) => ({ id: card.id, lane: card.lane }));
+  const orchestrator = AM.deriveOrchestrator({
+    project,
+    planState,
+    cards,
+    taskIndex,
+    summary: S.summary,
+    gate: S.gate,
+    blockers,
+    handoffs,
+    controller: ARCH_CONTROLLER,
+    projectChecked,
+    lanes: visibleLanes,
+    capabilities: S.capabilities
+  });
+  return { project, planState, cards, laneRows, projectChecked, activity, taskIndex, blockers, handoffs, orchestrator };
+}
+
+function archTone(statusOrTone) {
+  const value = statusOrTone && typeof statusOrTone === 'object' ? statusOrTone.tone : statusOrTone;
+  return ['idle', 'cyan', 'violet', 'mint', 'amber', 'coral'].includes(value) ? value : 'idle';
+}
+
+function archToneVar(tone) {
+  return {
+    idle: 'var(--status-idle-fg)',
+    cyan: 'var(--status-running-fg)',
+    violet: 'var(--status-queued-fg)',
+    mint: 'var(--status-completed-fg)',
+    amber: 'var(--status-waiting-fg)',
+    coral: 'var(--status-failed-fg)'
+  }[tone] || 'var(--status-idle-fg)';
+}
+
+function archSetStatus(el, status) {
+  if (!el) return;
+  const tone = archTone(status);
+  el.className = 'status-pill ' + tone;
+  el.innerHTML = `<i></i><b>${esc(status.label || 'Observing')}</b><span>${esc(status.detail || '')}</span>`;
+}
+
+function archOverall(model) {
+  if (!model) return { label: 'Observing', tone: 'idle', detail: 'waiting for state' };
+  if (model.project && !model.cards.length && !(model.planState && model.planState.plan)) {
+    return { label: 'Unmapped', tone: 'amber', detail: `No lane map for ${model.project.name}` };
+  }
+  return AM.deriveOverall({
+    planState: model.planState,
+    stage: model.orchestrator.stage,
+    availability: model.orchestrator.availability,
+    cards: model.cards,
+    summary: S.summary
+  });
+}
+
+function renderTopStatus() {
+  const el = $('#overall-status');
+  if (!el) return;
+  if (!S) { archSetStatus(el, { label: 'Observing', tone: 'idle', detail: 'loading state' }); return; }
+  let status;
+  const livePlan = ARCH_PLAN && (ARCH_PLAN.loading || ARCH_PLAN.applying || ARCH_PLAN.deploying || ARCH_PLAN.error);
+  if (livePlan && AM) {
+    const stage = AM.deriveStage(ARCH_PLAN);
+    status = { label: stage.label, tone: stage.tone, detail: stage.error ? 'controller run failed' : 'run in progress' };
+  } else if (archVisible() && ARCH_UI.model) {
+    status = archOverall(ARCH_UI.model);
+  } else {
+    const notReady = S.scan.agents.filter((a) => !a.ready).length;
+    const unsupported = S.scan.agents.filter((a) => a.dispatchable === false).length;
+    const drift = (S.summary.drift || []).length;
+    if (notReady) status = { label: 'Attention', tone: 'coral', detail: `${notReady} agent${notReady === 1 ? '' : 's'} not ready` };
+    else if (unsupported) status = { label: 'Attention', tone: 'amber', detail: `${unsupported} dispatch-unsupported` };
+    else if (drift) status = { label: 'Drift', tone: 'amber', detail: `${drift} model drift` };
+    else status = { label: 'Ready', tone: 'mint', detail: `${S.summary.ready}/${S.summary.agents} agents ready` };
+  }
+  archSetStatus(el, status);
+  const plan = ARCH_PLAN;
+  const running = !!(plan && (plan.loading || plan.applying || plan.deploying));
+  document.body.classList.toggle('run-active', running);
+}
+
+function archTime(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso);
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function archNow() {
+  return new Date().toISOString();
+}
+
+function archRecordedTime(value) {
+  const text = String(value == null ? '' : value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const date = new Date(text);
+  if (!Number.isNaN(date.getTime())) {
+    return date.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return text;
+}
+
+function archLog(kind, title, detail, tone) {
+  ARCH_EVENTS.unshift({ at: archNow(), kind, title, detail: detail || '', tone: archTone(tone || 'cyan') });
+  ARCH_EVENTS = ARCH_EVENTS.slice(0, 30);
+  if (archVisible()) renderArchActivity();
+}
+
+function archLogSession() {
+  return ARCH_EVENTS.slice(0, 14);
+}
+
+/* ---------- project rail, header, conditions ------------------------------------------------ */
+
+function renderArchHeader(model) {
+  const heading = $('#arch-heading');
+  const subtitle = $('#arch-subtitle');
+  const overall = $('#arch-overall');
+  const meta = $('#arch-map-meta');
+  const project = model.project;
+  if (heading) heading.textContent = project ? project.name : 'Fleet orchestration';
+  if (subtitle) {
+    subtitle.textContent = project
+      ? `Project map · ${project.stack || 'project'} · ${model.orchestrator.subtitle}. Select a panel, task or connection to inspect it.`
+      : `Fleet map · ${model.orchestrator.subtitle}. Every panel is derived from the live local scan.`;
+  }
+  archSetStatus(overall, archOverall(model));
+  if (meta) {
+    const connections = model.cards.length ? model.cards.length * 2 : 0;
+    meta.textContent = `${model.cards.length} agent panel${model.cards.length === 1 ? '' : 's'} · ${connections} connections${project ? ' · project map' : ' · all projects'}`;
+  }
+  const live = $('#arch-live');
+  if (live) {
+    if (!project) {
+      live.className = 'live-indicator';
+      live.innerHTML = `<i></i><span>snapshot · ${archTime(S.scan.generatedAt)}</span>`;
+    } else if (ARCH_UI.activity.loading && !ARCH_UI.activity.data) {
+      live.className = 'live-indicator warn';
+      live.innerHTML = '<i></i><span>reading project…</span>';
+    } else if (ARCH_UI.activity.error) {
+      live.className = 'live-indicator warn';
+      live.innerHTML = '<i></i><span>activity unavailable</span>';
+    } else {
+      live.className = 'live-indicator on';
+      live.innerHTML = `<i></i><span>polling · ${ARCH_UI.activity.at ? archTime(ARCH_UI.activity.at) : 'waiting'}</span>`;
+    }
+  }
+  const motion = document.querySelector('[data-arch-motion]');
+  if (motion) {
+    motion.setAttribute('aria-pressed', ARCH_UI.motion ? 'true' : 'false');
+    motion.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
+  }
+  document.body.classList.toggle('run-active', !!model.orchestrator.active);
+  document.title = (project ? project.name : 'Fleet') + ' · agent2mind command';
+}
+
+function renderArchProjects(model) {
+  const rail = $('#arch-projects');
+  if (!rail) return;
+  const project = model.project;
+  const fleet = `<button type="button" class="project-tab fleet ${project ? '' : 'on'}" data-arch-project="__fleet" aria-pressed="${project ? 'false' : 'true'}" title="Open the all-projects fleet map">
+    <span class="pt-top"><span class="mini-map" aria-hidden="true"></span><span class="pt-copy"><span class="pt-name">Fleet overview</span><span class="pt-map">all agents</span></span></span>
+    <span class="pt-foot"><b>${S.summary.agents} agents</b><span>${S.summary.projects} projects</span></span>
+  </button>`;
+  const tabs = S.scan.projects.map((p) => {
+    const planned = model.planState && model.project && model.project.name === p.name && model.planState.plan
+      ? model.planState.plan.agents.length
+      : null;
+    const lanes = planned != null ? planned : archProjectLaneCount(p);
+    const checked = !!S.strategy.projects[p.name]?.apply;
+    const dot = checked && lanes ? 'ok' : lanes ? 'warn' : '';
+    const reason = planned != null && !checked
+      ? `${planned} planned lane(s) · apply to save`
+      : checked && lanes ? 'checked for apply' : lanes ? 'map available · not checked' : 'no lanes mapped yet';
+    return `<button type="button" class="project-tab ${project && project.name === p.name ? 'on' : ''}" data-arch-project="${esc(p.name)}" aria-pressed="${project && project.name === p.name ? 'true' : 'false'}" title="${esc(p.name)} — ${esc(reason)}">
+      <span class="pt-top"><span class="mini-map" aria-hidden="true"></span><span class="pt-copy"><span class="pt-name">${esc(p.name)}</span><span class="pt-map">${project && project.name === p.name ? 'open map' : 'project map'}</span></span><span class="pt-dot ${dot}" aria-hidden="true"></span><span class="sr-only">${esc(reason)}</span></span>
+      <span class="pt-foot"><b>${lanes} lane${lanes === 1 ? '' : 's'}</b><span>${p.dispatches} dsp</span></span>
+    </button>`;
+  }).join('');
+  rail.innerHTML = fleet + tabs;
+  const active = rail.querySelector('.project-tab.on');
+  if (active) {
+    const left = active.offsetLeft;
+    const right = left + active.offsetWidth;
+    if (left < rail.scrollLeft + 8) rail.scrollLeft = Math.max(0, left - 8);
+    else if (right > rail.scrollLeft + rail.clientWidth - 8) rail.scrollLeft = right - rail.clientWidth + 8;
+  }
+}
+
+function renderArchConditions(model) {
+  const el = $('#arch-conditions');
+  if (!el) return;
+  const project = model.project;
+  const chips = [];
+  if (!project) {
+    chips.push(`<span class="cond-chip ${S.summary.ready === S.summary.agents ? 'ok' : 'warn'}"><span class="cd"></span><b>${S.summary.ready}/${S.summary.agents}</b> agents ready</span>`);
+    chips.push(`<span class="cond-chip">${S.summary.dispatches} dispatch records</span>`);
+    chips.push(`<span class="cond-chip">${S.summary.projects} project maps</span>`);
+    if (S.gate && S.gate.runs) chips.push(`<span class="cond-chip ${S.gate.escalate ? 'warn' : 'ok'}">gate ${S.gate.accept}/${S.gate.runs} accept</span>`);
+    if (S.summary.applied) chips.push(`<span class="cond-chip ok">${S.summary.applied} applied</span>`);
+    if ((S.summary.drift || []).length) chips.push(`<span class="cond-chip warn">drift <b>${S.summary.drift.length}</b></span>`);
+    chips.push(`<span class="cond-chip">scan ${archTime(S.scan.generatedAt)}</span>`);
+  } else {
+    const activity = model.activity;
+    const git = activity?.git || {};
+    const dirty = git.dirty != null ? git.dirty : null;
+    const failures = Object.entries(activity?.failures || project.failures || {}).sort((a, b) => b[1] - a[1]);
+    chips.push(`<span class="cond-chip ${dirty ? 'warn' : activity ? 'ok' : ''}"><span class="cd"></span>${esc(git.branch || project.branch || 'branch')}${dirty != null ? ` · ${dirty} dirty` : ''}</span>`);
+    if (git.head) chips.push(`<span class="cond-chip">HEAD ${esc(git.head)}</span>`);
+    const total = activity?.totalDispatches != null ? activity.totalDispatches : project.dispatches;
+    chips.push(`<span class="cond-chip">${total} dispatch${total === 1 ? '' : 'es'}</span>`);
+    if (failures.length) chips.push(`<span class="cond-chip bad" title="${esc(failures.map(([k, v]) => `${k} ×${v}`).join(' · '))}">${esc(failures[0][0])} ×${failures[0][1]}</span>`);
+    const laneCount = archProjectLaneCount(project);
+    chips.push(`<span class="cond-chip ${project.hasFleet && laneCount ? 'ok' : 'warn'}">${!project.hasFleet ? 'strategy preview' : laneCount ? 'fleet.json saved' : 'fleet.json empty'}</span>`);
+    const t = project.tooling || {};
+    chips.push(`<span class="cond-chip ${t.rtk ? 'ok' : 'warn'}">RTK ${t.rtk ? 'ready' : 'missing'}</span>`);
+    if (project.lastDispatch) chips.push(`<span class="cond-chip">last ${esc(project.lastDispatch)}</span>`);
+    if (ARCH_UI.activity.error) chips.push(`<span class="cond-chip bad">activity unavailable</span>`);
+  }
+  el.innerHTML = chips.join('');
+}
+
+/* ---------- orchestrator and agent panels ---------------------------------------------------- */
+
+function archStateGlyph(state) {
+  if (state === 'completed') return '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.3 6.2l2.3 2.3 5.1-5.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  if (state === 'failed') return '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 2.2v4.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="6" cy="9.4" r="0.9" fill="currentColor"/></svg>';
+  if (state === 'waiting') return '<svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 3.4V6l1.8 1.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+  if (state === 'queued') return '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 3.2h6M3 6h6M3 8.8h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+  return '<i></i>';
+}
+
+function archProviderGlyph(card) {
+  const glyph = LOGOS[card.provider] || `<text x="12" y="18" font-size="16">${esc(String(PROVIDER_LABEL[card.provider] || card.provider || card.id).slice(0, 1).toUpperCase())}</text>`;
+  return `<svg class="agent-logo t-${esc(card.provider)}" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">${glyph}</svg>`;
+}
+
+function archLatestHtml(card) {
+  if (!card.latest) return '<div class="agent-latest"><span class="ldot"></span><span class="ltext">No recorded result yet</span></div>';
+  const tone = archToneVar(card.latest.tone);
+  return `<div class="agent-latest" style="--tone:${tone}" title="${esc(card.latest.text)}">
+    <span class="ldot"></span><span class="ltext">${esc(card.latest.text)}</span>${card.latest.date ? `<time>${esc(card.latest.date)}</time>` : ''}
+  </div>`;
+}
+
+function archAgentCard(card, index) {
+  const selected = ARCH_UI.selection.kind === 'agent' && ARCH_UI.selection.id === card.id;
+  const stateColor = archToneVar(card.tone);
+  const reason = card.state === 'failed' || card.state === 'waiting';
+  const task = card.task || card.reason || 'Awaiting dispatch';
+  const metrics = (card.metrics || []).slice(0, 3).map((m) => `<span class="metric-chip ${archTone(m.tone)}"><b>${esc(m.label)}</b> ${esc(m.value)}</span>`).join('');
+  const progress = card.progress
+    ? `<div class="agent-progress ${card.progress.kind}" role="progressbar" aria-label="${esc(card.progress.label)}" ${card.progress.kind === 'complete' ? 'aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"' : ''} aria-valuetext="${esc(card.progress.label)}"><i></i></div>`
+    : '';
+  const action = card.state === 'failed' || card.state === 'waiting'
+    ? `<button type="button" class="agent-action" data-verify="${esc(card.id)}" title="Run static checks and see copyable manual steps">Verify</button>`
+    : '';
+  const reasonIcon = reason ? `<span class="${card.state === 'failed' ? 'bad-dot' : 'warn-dot'}" aria-hidden="true"></span>` : '';
+  const model = card.model ? esc(card.model) : 'no model selected';
+  const aria = `${card.id}. ${card.stateLabel}. ${task}${card.reason && card.reason !== task ? '. ' + card.reason : ''}`;
+  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor}" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}">
+    <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
+    <div class="agent-top">
+      <span class="agent-logo-wrap">${archProviderGlyph(card)}</span>
+      <span class="agent-id"><b>${esc(card.id)}</b><span>${esc(card.lane)}</span></span>
+      <span class="state-chip ${archTone(card.tone)}">${archStateGlyph(card.state)}${esc(card.stateLabel)}</span>
+    </div>
+    <div class="agent-model"><b>model</b>${model}</div>
+    <div class="agent-task ${reason ? 'is-reason' : ''}" title="${esc(card.reason || card.task || '')}">${reasonIcon}${esc(task)}</div>
+    ${progress}
+    <div class="agent-foot">
+      <div class="agent-metrics">${metrics || '<span class="metric-chip">no metrics yet</span>'}</div>
+      ${action}
+    </div>
+    ${archLatestHtml(card)}
+  </article>`;
+}
+
+function archAvailabilityHtml(availability) {
+  if (!availability || !availability.total) return '<div class="availability"><span class="avail-chip">no agents in this map</span></div>';
+  const defs = [
+    ['ready', 'dispatchable', 'mint'],
+    ['running', 'running', 'cyan'],
+    ['queued', 'queued', 'violet'],
+    ['waiting', 'waiting', 'amber'],
+    ['failed', 'failed', 'coral'],
+    ['completed', 'completed', 'mint']
+  ];
+  const chips = defs
+    .filter(([key]) => availability[key] > 0)
+    .map(([key, label, tone]) => `<span class="avail-chip ${tone}" title="${availability[key]} ${label}"><span class="ad"></span>${label} <b>${availability[key]}</b></span>`)
+    .join('');
+  return `<div class="availability">${chips}</div>`;
+}
+
+function archTaskChips(tasks) {
+  if (!tasks || !tasks.length) return '<span class="avail-chip">no task vocabulary</span>';
+  return `<div class="task-chips">${tasks.map((task) => {
+    const selected = ARCH_UI.selection.kind === 'task' && ARCH_UI.selection.id === task.id;
+    return `<button type="button" class="task-chip ${selected ? 'on' : ''}" data-arch-task="${esc(task.id)}" aria-pressed="${selected ? 'true' : 'false'}" title="${esc(task.id)}: ${task.available} available, ${task.busy} busy, ${task.total} capable">${esc(task.id)}<b>${task.available}</b></button>`;
+  }).join('')}</div>`;
+}
+
+function archMiniList(items, empty, toneFallback = 'idle') {
+  if (!items || !items.length) return `<ul class="mini-list"><li class="mini-empty">${esc(empty)}</li></ul>`;
+  return `<ul class="mini-list">${items.map((item) => `<li class="${archTone(item.tone || toneFallback)}" title="${esc(item.detail || item.text || '')}"><span class="mdot"></span><span class="mitem">${esc(item.text || '')}</span></li>`).join('')}</ul>`;
+}
+
+function archStageRail(orchestrator) {
+  const active = orchestrator.stage.step;
+  return `<ol class="stage-rail" aria-label="Execution stage: ${esc(orchestrator.stage.label)}">${orchestrator.steps.map((step, index) => {
+    const cls = index < active ? 'done' : index === active ? 'on' : '';
+    return `<li class="stage-step ${cls}" ${index === active ? 'aria-current="step"' : ''}><span>${esc(step.label)}</span></li>`;
+  }).join('')}</ol>`;
+}
+
+function archPlanChips(planState) {
+  if (!planState) return '';
+  const out = [];
+  if (planState.source) {
+    const label = planState.source === 'claude'
+      ? `Claude · ${planState.controllerModel === 'fable' ? 'Fable' : 'Opus 5.5'}`
+      : planState.source === 'openrouter' ? 'OpenRouter free' : 'Local fallback';
+    out.push(`<span class="route-chip">${esc(label)}</span>`);
+  }
+  if (planState.controllerFallback) out.push('<span class="route-chip warn">fallback</span>');
+  if (planState.routing) out.push(`<span class="route-chip ${planState.routing.ok ? 'ok' : 'warn'}">routing ${planState.routing.ok ? 'passed' : 'blocked'}</span>`);
+  if (planState.applied) out.push('<span class="route-chip ok">applied</span>');
+  if (planState.deployed && planState.deployed.length) {
+    const ok = planState.deployed.filter((d) => d.ok).length;
+    out.push(`<span class="route-chip ${ok ? 'ok' : 'warn'}">workers ${ok}/${planState.deployed.length}</span>`);
+  }
+  return out.join('');
+}
+
+function archOrchestratorActions(orchestrator, planState, project) {
+  if (!project) {
+    return `<button type="button" class="btn ghost mini" data-open-projects>Open projects</button><span class="orch-action-note">Fleet view · select a project map to generate, apply or deploy</span>`;
+  }
+  const checked = orchestrator.checked;
+  const generateLabel = planState && planState.plan ? 'Regenerate layout' : 'Generate layout';
+  const generateTitle = orchestrator.can.generate ? 'Ask the selected controller for a 1–3 worker layout from live project facts' : 'A controller run is already in progress';
+  const generatorTitle = checked ? 'Read a bounded whole-repo digest, then ask the controller for a deeper layout' : 'Check this project in Projects first';
+  const applyTitle = !planState || !planState.plan ? 'Generate a layout first' : orchestrator.blocked ? 'The routing gate rejected this plan' : planState.applied ? 'This layout is already applied' : 'Write lanes and fallbacks to fleet.json with 600 backups';
+  const deployResults = (planState && planState.deployed) || [];
+  const deployFailed = deployResults.some((d) => d && !d.ok);
+  const deployTitle = !checked ? 'Check this project in Projects first' : !planState || !planState.plan ? 'Generate and apply a layout first' : orchestrator.blocked ? 'The routing gate rejected this plan' : deployFailed ? 'Some workers did not start; retry the dispatch for this plan' : 'Create supervised Orca workers from this plan';
+  const deployLabel = planState && planState.deploying
+    ? 'Dispatching…'
+    : deployResults.length
+      ? deployFailed ? 'Retry deploy' : 'Dispatched'
+      : 'Deploy to Orca';
+  return `<button type="button" class="btn ghost mini" data-generator-plan="${esc(project.name)}" ${orchestrator.can.generator ? '' : 'disabled'} title="${esc(generatorTitle)}">Generator</button>
+    <button type="button" class="btn primary mini" data-generate-plan="${esc(project.name)}" ${orchestrator.can.generate ? '' : 'disabled'} title="${esc(generateTitle)}">${esc(generateLabel)}</button>
+    <button type="button" class="btn ghost mini" data-apply-plan="${esc(project.name)}" ${orchestrator.can.apply ? '' : 'disabled'} title="${esc(applyTitle)}">${planState && planState.applying ? 'Applying…' : planState && planState.applied ? 'Applied' : 'Apply to project'}</button>
+    <button type="button" class="btn mini" data-deploy-plan="${esc(project.name)}" ${orchestrator.can.deploy ? '' : 'disabled'} title="${esc(deployTitle)}">${deployLabel}</button>
+    <span class="orch-action-note">apply writes fleet.json with 600 backups · deploy starts guided Orca onboarding workers</span>`;
+}
+
+function archDependencies(model) {
+  const project = model.project;
+  const planState = model.planState;
+  if (!project) {
+    return [
+      { text: `machine scan · ${S.summary.ready}/${S.summary.agents} ready`, tone: 'mint' },
+      { text: `routing log · ${S.summary.dispatches} records`, tone: 'cyan' },
+      { text: `gate log · ${S.gate && S.gate.runs ? S.gate.runs + ' runs' : 'none'}`, tone: S.gate && S.gate.runs ? 'cyan' : 'idle' }
+    ];
+  }
+  const routing = planState && planState.routing;
+  return [
+    { text: `project check · ${model.projectChecked ? 'set' : 'missing'}`, tone: model.projectChecked ? 'mint' : 'amber' },
+    { text: `fleet.json · ${!project.hasFleet ? 'missing' : archProjectLaneCount(project) ? 'saved' : 'empty'}`, tone: project.hasFleet && archProjectLaneCount(project) ? 'mint' : 'amber' },
+    { text: `routing gate · ${routing ? (routing.ok ? 'passed' : 'blocked') : 'not run'}`, tone: routing ? (routing.ok ? 'mint' : 'coral') : 'idle' }
+  ];
+}
+
+function archOrchestratorHtml(model) {
+  const orchestrator = model.orchestrator;
+  const planState = model.planState;
+  const project = model.project;
+  const selected = ARCH_UI.selection.kind === 'orchestrator';
+  const tone = archTone(orchestrator.stage);
+  const error = planState && planState.error
+    ? `<div class="orch-error"><b>Controller run failed.</b> ${esc(planState.error)}</div>`
+    : '';
+  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator aria-label="Orchestrator — ${esc(orchestrator.title)}">
+    <div class="orch-top">
+      <span class="orch-role"><span class="orch-core"><img src="/logo.svg" alt="" width="22" height="22" /><span class="core-ring" aria-hidden="true"></span></span>Orchestrator</span>
+      <div class="orch-headline"><h3>${esc(orchestrator.title)}</h3><span>${esc(orchestrator.subtitle)}</span></div>
+      <span class="state-chip ${tone}">${archStateGlyph(orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting')}${esc(orchestrator.stage.label)}</span>
+      <button type="button" class="orch-inspect" data-select-orchestrator aria-label="Inspect the orchestrator">Inspect</button>
+    </div>
+    <div class="orch-meta-row">
+      <label class="orch-model">model ${controllerSelect()}</label>
+      <span class="orch-coordinators">
+        <span class="coord-chip claude"><span class="cd"></span><b>Claude</b> lead</span>
+        <span class="coord-chip jev"><span class="cd"></span><b>JEV</b> triage</span>
+        <span class="coord-chip hermes"><span class="cd"></span><b>Hermes</b> context</span>
+      </span>
+      ${archPlanChips(planState)}
+    </div>
+    ${error}
+    <div class="orch-body">
+      <div class="orch-col">
+        <span class="field-label">Current objective</span>
+        <p class="orch-objective">${esc(orchestrator.objective)}</p>
+        <div class="orch-summary">${esc(orchestrator.summaryText)}</div>
+        <span class="field-label" style="margin-top:8px">Agent availability</span>
+        ${archAvailabilityHtml(orchestrator.availability)}
+      </div>
+      <div class="orch-col">
+        <span class="field-label">Execution stage</span>
+        ${archStageRail(orchestrator)}
+        <span class="field-label" style="margin-top:9px">Assigned tasks</span>
+        ${archTaskChips(orchestrator.tasks)}
+      </div>
+      <div class="orch-col">
+        <span class="field-label">Dependencies</span>
+        <div class="dep-chips">${archDependencies(model).map((dep) => `<span class="dep-chip ${esc(dep.tone)}">${esc(dep.text)}</span>`).join('')}</div>
+        <span class="field-label" style="margin-top:7px">Blockers</span>
+        ${archMiniList(orchestrator.blockers, 'No blocking conditions observed', 'mint')}
+        <span class="field-label" style="margin-top:7px">Handoffs</span>
+        <div id="arch-orch-handoffs">${archMiniList(orchestrator.handoffs, 'No recorded handoff', 'cyan')}</div>
+      </div>
+    </div>
+    <div class="orch-actions">
+      ${archOrchestratorActions(orchestrator, planState, project)}
+    </div>
+  </section>`;
+}
+
+function archGateHtml(model) {
+  const selected = ARCH_UI.selection.kind === 'gate';
+  const gate = S.gate || {};
+  const project = model.project;
+  const activity = model.activity;
+  const total = project
+    ? (activity?.totalDispatches != null ? activity.totalDispatches : project.dispatches)
+    : S.summary.dispatches;
+  const failures = Object.entries(activity?.failures || project?.failures || {}).sort((a, b) => b[1] - a[1]).slice(0, 2);
+  return `<button type="button" class="gate-panel ${selected ? 'is-selected' : ''}" data-select-gate aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect the review gate, ${gate.accept || 0} accepted of ${gate.runs || 0} recorded runs">
+    <span class="gate-mark" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 1.8l5 2v4.1c0 3-2 5.1-5 6.3-3-1.2-5-3.3-5-6.3V3.8l5-2z"/><path d="M5.6 8l1.7 1.7 3.2-3.3"/></svg></span>
+    <span class="gate-title"><b>Review gate · gate-push</b><span>${project ? 'dispatch results for this project' : 'recorded gate log'}</span></span>
+    <span class="gate-stats">
+      <span class="gate-stat mint"><b>${gate.accept || 0}</b>accept</span>
+      <span class="gate-stat amber"><b>${gate.escalate || 0}</b>escalate</span>
+      <span class="gate-stat"><b>${project ? total : gate.runs || 0}</b>${project ? 'dispatches' : 'runs'}</span>
+      ${failures.length ? `<span class="gate-stat amber" title="${esc(failures.map(([k, v]) => `${k} ×${v}`).join(' · '))}"><b>${failures[0][1]}</b>${esc(failures[0][0])}</span>` : ''}
+    </span>
+    <span class="gate-note">review → rebase · select for details</span>
+  </button>`;
+}
+
+function archEmptyCards(model) {
+  const project = model.project;
+  const canGenerate = !!(project && model.orchestrator.can.generate);
+  return `<div class="agent-empty">
+    <b>No lane map on this project yet</b>
+    <span>${project ? `Generate a controller layout for ${esc(project.name)}, or check it in Projects to enable the deeper Generator.` : 'No configured agents were found in the live scan.'}</span>
+    ${canGenerate ? `<button type="button" class="btn primary mini" data-generate-plan="${esc(project.name)}">Generate layout</button>` : ''}
+  </div>`;
+}
+
+function renderArchMap(model) {
+  const world = $('#arch-world');
+  if (!world) return;
+  const cards = model.cards.map((card, index) => archAgentCard(card, index)).join('');
+  // The SVG layer sits last in the tab order but behind the panels visually.
+  world.innerHTML = `${archOrchestratorHtml(model)}
+    <div class="agent-grid" aria-label="Agent model panels">${cards || archEmptyCards(model)}</div>
+    ${archGateHtml(model)}
+    <svg class="map-edges" id="arch-edges" role="group" aria-label="Orchestration connections">
+      <defs>
+        <marker id="arch-arrow-dispatch" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L8 4L0 8z" fill="rgba(167,139,250,.6)"/></marker>
+        <marker id="arch-arrow-result" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L8 4L0 8z" fill="rgba(148,166,194,.4)"/></marker>
+        <marker id="arch-arrow-cyan" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L8 4L0 8z" fill="#45D9FF"/></marker>
+        <marker id="arch-arrow-mint" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L8 4L0 8z" fill="rgba(66,214,164,.85)"/></marker>
+        <marker id="arch-arrow-coral" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4.5" markerHeight="4.5" orient="auto"><path d="M0 0L8 4L0 8z" fill="rgba(255,113,133,.85)"/></marker>
+      </defs>
+      <g id="arch-edge-layer"></g>
+      <g id="arch-pulse-layer"></g>
+      <g id="arch-edge-labels"></g>
+    </svg>`;
+  applyArchSelection();
+}
+
+/* ---------- selection + inspector ----------------------------------------------------------- */
+
+function archSelectedCard(model) {
+  const selection = ARCH_UI.selection || {};
+  if (selection.kind === 'agent') return (model.cards || []).find((card) => card.id === selection.id) || null;
+  if (selection.kind === 'connection') return (model.cards || []).find((card) => card.id === selection.agentId) || null;
+  return null;
+}
+
+function archAgentFields(card) {
+  const provider = PROVIDER_LABEL[card.provider] || card.provider || '—';
+  const cap = card.capacity || {};
+  const credits = cap.credits && cap.credits.remaining != null ? fmt$(cap.credits.remaining) + ' remaining' : '';
+  const fields = [
+    ['model', card.model || 'not selected', ''],
+    ['lane', card.lane || '—', ''],
+    ['provider', provider, ''],
+    ['ready', card.ready ? 'yes' : 'no', card.ready ? 'ok' : 'bad'],
+    ['dispatch', card.dispatchable ? 'supported' : 'no branch', card.dispatchable ? 'ok' : 'warn'],
+    ['capacity', cap.status || 'unknown', cap.status === 'busy' ? 'warn' : ''],
+    ['headroom', cap.tokenHeadroom || 'unknown', cap.tokenHeadroom === 'low' || cap.tokenHeadroom === 'exhausted' ? 'warn' : ''],
+    ['health', card.health?.score != null ? String(card.health.score) : 'no history', card.health?.score != null && card.health.score < 70 ? 'warn' : '']
+  ];
+  if (card.health?.dispatches != null) fields.push(['dispatches', String(card.health.dispatches), '']);
+  if (cap.activeRuns != null) fields.push(['active runs', String(cap.activeRuns), cap.activeRuns ? 'warn' : '']);
+  if (credits) fields.push(['credits', credits, '']);
+  return fields.map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
+}
+
+function archInspectorHead(eyebrow, title, subtitle) {
+  return `<header class="inspector-head">
+    <div><span class="eyebrow">${esc(eyebrow)}</span><h3>${esc(title)}</h3>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>
+    <button type="button" class="inspector-close" data-clear-inspector aria-label="Clear selection">×</button>
+  </header>`;
+}
+
+function archInspectorAgent(card, model) {
+  const planEntry = card.planEntry;
+  const latest = card.latest
+    ? `<div class="inspector-block"><h4>Latest ${card.latest.source === 'project' ? 'project activity' : 'recorded result'}</h4><p>${esc(card.latest.text || 'no note recorded')}</p><div class="mono">${esc(card.latest.date || 'date not recorded')}${card.latest.result ? ' · ' + esc(card.latest.result) : ''}</div></div>`
+    : '<div class="inspector-block"><h4>Latest result</h4><p>No result is recorded for this agent yet.</p></div>';
+  const planned = planEntry
+    ? `<div class="inspector-block"><h4>Controller assignment</h4><p>${esc(planEntry.model || card.model || 'no model')}${planEntry.effort ? ' · effort ' + esc(planEntry.effort) : ''}</p><div class="mono">${esc(planEntry.reason || 'No planner note recorded.')}</div></div>`
+    : '';
+  return `<div class="inspector-banner ${archTone(card.tone)}"><span class="bd"></span><span><b>${esc(card.stateLabel)}</b>${card.reason ? ' — ' + esc(card.reason) : card.task ? ' — ' + esc(card.task) : ''}</span></div>
+    ${card.progress ? `<div class="agent-progress ${card.progress.kind}" role="progressbar" aria-label="${esc(card.progress.label)}" ${card.progress.kind === 'complete' ? 'aria-valuenow="100" aria-valuemin="0" aria-valuemax="100"' : ''}><i></i></div>` : ''}
+    <div class="inspector-fields">${archAgentFields(card)}</div>
+    ${planned}
+    ${latest}
+    <div class="inspector-actions">
+      <button type="button" class="btn ghost mini" data-verify="${esc(card.id)}">Verify checks</button>
+      <button type="button" class="btn ghost mini" data-open-agent="${esc(card.id)}">Open fleet card</button>
+    </div>
+    <div class="inspector-note">Selecting an agent only inspects it. The orchestrator role stays fixed; use the model selector in the orchestrator panel to change the controller.</div>`;
+}
+
+function archInspectorOrchestrator(model) {
+  const o = model.orchestrator;
+  const project = model.project;
+  const fields = [
+    ['model', o.modelLabel, ''],
+    ['stage', o.stage.label, archTone(o.stage)],
+    ['agents', String(o.availability.total), ''],
+    ['dispatchable', String(o.availability.ready), 'ok'],
+    ['project', project ? project.name : 'fleet overview', ''],
+    ['checked', project ? (model.projectChecked ? 'yes' : 'no') : '—', project && !model.projectChecked ? 'warn' : '']
+  ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
+  const blockers = archMiniList(o.blockers, 'No blocking conditions observed', 'mint');
+  const tasks = o.tasks.length
+    ? `<div class="inspector-block"><h4>Task availability</h4><p>${o.tasks.map((t) => `${esc(t.id)} (${t.available}/${t.total})`).join(' · ')}</p></div>`
+    : '';
+  return `<div class="inspector-banner ${archTone(o.stage)}"><span class="bd"></span><span><b>${esc(o.stage.label)}</b>${o.active ? ' — a real controller request is in flight' : ''}</span></div>
+    <div class="inspector-fields">${fields}</div>
+    <div class="inspector-block"><h4>Objective</h4><p>${esc(o.objective)}</p></div>
+    <div class="inspector-block"><h4>Run summary</h4><div class="mono">${esc(o.summaryText)}</div></div>
+    ${tasks}
+    <div class="inspector-block"><h4>Blockers</h4>${blockers}</div>
+    <div class="inspector-block"><h4>Coordination</h4><p>Claude leads, JEV checks the routing risk and Hermes owns context and capability recall. This role is fixed by the fleet contract.</p></div>`;
+}
+
+function archInspectorTask(model) {
+  const selection = ARCH_UI.selection;
+  const row = (model.taskIndex || []).find((task) => task.id === selection.id);
+  if (!row) return '<div class="inspector-empty">That task is not in the current capability matrix.</div>';
+  const agents = row.agents.map((agent) => {
+    const cap = (S.capabilities?.agents || []).find((a) => a.id === agent.id) || {};
+    const dot = !agent.ready ? 'bad' : agent.status === 'busy' ? 'busy' : 'ok';
+    const state = !agent.ready ? 'not ready' : !agent.dispatchable ? 'no branch' : agent.status;
+    return `<button type="button" class="inspector-task-agent" data-select-agent="${esc(agent.id)}"><span class="td ${dot}" aria-hidden="true"></span><b>${esc(agent.id)}</b><span>${esc(cap.lane || '')} · ${esc(state)}</span></button>`;
+  }).join('');
+  return `<div class="inspector-banner mint"><span class="bd"></span><span><b>${row.available} available</b> of ${row.total || row.agents.length} agents that list this task. Busy: ${row.busy}.</span></div>
+    <div class="inspector-fields">
+      <div class="inspector-field"><span>task lane</span><b>${esc(row.id)}</b></div>
+      <div class="inspector-field"><span>capable agents</span><b>${row.agents.length}</b></div>
+    </div>
+    <div class="inspector-block"><h4>Agents for this task</h4><div style="display:flex;flex-direction:column;gap:5px">${agents}</div></div>
+    <div class="inspector-note">Task vocabulary comes from the live capabilities matrix. A task chip is a way to inspect who can take that kind of work; it does not dispatch anything.</div>`;
+}
+
+function archInspectorConnection(model) {
+  const selection = ARCH_UI.selection;
+  const card = archSelectedCard(model);
+  if (!card) return '<div class="inspector-empty">This connection no longer exists in the selected map.</div>';
+  const dispatch = selection.edgeKind === 'dispatch';
+  const from = dispatch ? 'Orchestrator' : card.id;
+  const to = dispatch ? card.id : 'Review gate';
+  const fields = [
+    ['type', dispatch ? 'dispatch / return' : 'result / review', ''],
+    ['source', from, ''],
+    ['target', to, ''],
+    ['target state', card.stateLabel, archTone(card.tone)],
+    ['model', card.model || 'not selected', '']
+  ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
+  const latest = card.latest
+    ? `<div class="inspector-block"><h4>Latest on this branch</h4><p>${esc(card.latest.text)}</p><div class="mono">${esc(card.latest.date || '')}${card.latest.result ? ' · ' + esc(card.latest.result) : ''}</div></div>`
+    : '';
+  const targetLabel = dispatch ? 'Inspect receiving agent' : 'Inspect agent';
+  return `<div class="inspector-conn"><b>${esc(from)}</b><span class="arrow">→</span><b>${esc(to)}</b><span>${dispatch ? 'dispatch edge' : 'result edge'}</span></div>
+    <div class="inspector-banner ${archTone(card.tone)}"><span class="bd"></span><span>The receiving panel is <b>${esc(card.stateLabel)}</b>${card.reason ? ' — ' + esc(card.reason) : ''}.</span></div>
+    <div class="inspector-fields">${fields}</div>
+    ${latest}
+    <div class="inspector-actions">
+      <button type="button" class="btn ghost mini" data-select-agent="${esc(card.id)}">${esc(targetLabel)}</button>
+      <button type="button" class="btn ghost mini" data-select-orchestrator>Inspect orchestrator</button>
+    </div>
+    <div class="inspector-note">Dispatch and return travel this same edge. The pulse animation only runs after a real deploy request; the line stays static otherwise.</div>`;
+}
+
+function archInspectorGate(model) {
+  const gate = S.gate || {};
+  const project = model.project;
+  const activity = model.activity;
+  const failures = Object.entries(activity?.failures || project?.failures || {}).sort((a, b) => b[1] - a[1]);
+  const fields = [
+    ['runs', String(gate.runs || 0), ''],
+    ['accepted', String(gate.accept || 0), 'ok'],
+    ['escalated', String(gate.escalate || 0), gate.escalate ? 'warn' : ''],
+    ['tokens', human(gate.tokens || 0), ''],
+    ['dispatches', String(project ? (activity?.totalDispatches != null ? activity.totalDispatches : project.dispatches) : S.summary.dispatches), '']
+  ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
+  const failureList = failures.length
+    ? `<div class="inspector-block"><h4>Failure classes</h4><div class="inspector-list">${failures.slice(0, 5).map(([key, value]) => `<li class="amber"><span class="mdot"></span><span class="it">${esc(key)} <b>${value}</b></span></li>`).join('')}</div></div>`
+    : '<div class="inspector-block"><h4>Failure classes</h4><p>No failure class is recorded for this scope.</p></div>';
+  return `<div class="inspector-banner mint"><span class="bd"></span><span><b>gate-push</b> is the recorded review gate. It is not a live worker.</span></div>
+    <div class="inspector-fields">${fields}</div>
+    ${failureList}
+    <div class="inspector-note">Gate counts and failure classes are read from the local gate/routing evidence. They are not simulated progress.</div>`;
+}
+
+function renderArchInspector() {
+  const el = $('#arch-inspector');
+  if (!el) return;
+  const selection = ARCH_UI.selection || {};
+  el.dataset.open = ARCH_UI.selectionExplicit || (selection.kind && selection.kind !== 'orchestrator') ? 'true' : 'false';
+  const scrim = $('#arch-sheet-scrim');
+  if (scrim) scrim.hidden = !(ARCH_UI.mode === 'stacked' && el.dataset.open === 'true');
+  const model = ARCH_UI.model;
+  if (!model) {
+    el.innerHTML = '<div class="inspector-empty">The architecture view is waiting for live state.</div>';
     return;
   }
+  let head = '';
+  let body = '';
+  if (selection.kind === 'agent') {
+    const card = archSelectedCard(model);
+    if (!card) { ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' }; return renderArchInspector(); }
+    head = archInspectorHead('Agent model', card.id, `${card.lane} · ${PROVIDER_LABEL[card.provider] || card.provider}`);
+    body = archInspectorAgent(card, model);
+  } else if (selection.kind === 'task') {
+    const row = (model.taskIndex || []).find((task) => task.id === selection.id);
+    head = archInspectorHead('Task lane', selection.id || 'task', row ? `${row.available} available · ${row.agents.length} capable agent${row.agents.length === 1 ? '' : 's'}` : 'not in the capability matrix');
+    body = archInspectorTask(model);
+  } else if (selection.kind === 'connection') {
+    const card = archSelectedCard(model);
+    const dispatch = selection.edgeKind === 'dispatch';
+    head = archInspectorHead('Connection', dispatch ? 'Dispatch link' : 'Result link', card ? `${dispatch ? 'orchestrator → ' + card.id : card.id + ' → review gate'}` : 'not in the selected map');
+    body = archInspectorConnection(model);
+  } else if (selection.kind === 'gate') {
+    head = archInspectorHead('Review gate', 'gate-push', 'recorded review evidence');
+    body = archInspectorGate(model);
+  } else if (selection.kind === 'orchestrator') {
+    head = archInspectorHead('Orchestrator', model.project ? model.orchestrator.title : 'Fleet coordination', `${model.orchestrator.modelLabel} controller · Claude lead / JEV / Hermes`);
+    body = archInspectorOrchestrator(model);
+  } else {
+    head = archInspectorHead('Inspector', 'Map overview', 'select a panel, task or connection');
+    body = `<div class="inspector-empty"><b>Nothing selected</b>Select an agent panel, a task chip or a connection line. Keyboard users can tab to a panel and press Enter.</div>
+      <div class="inspector-block"><h4>Reading the map</h4><div class="inspector-list">
+        <li class="mint"><span class="mdot"></span><span class="it">Mint / ✓ means a real deploy or verification completed.</span></li>
+        <li class="amber"><span class="mdot"></span><span class="it">Amber means waiting; the reason is written on the panel.</span></li>
+        <li class="coral"><span class="mdot"></span><span class="it">Coral means failed or unavailable, with a readable reason and Verify action.</span></li>
+        <li class="cyan"><span class="mdot"></span><span class="it">Cyan is selection and active connection, never an execution state.</span></li>
+      </div></div>
+      <div class="inspector-block"><h4>Map controls</h4><p>Drag the background to pan, scroll to zoom, press <b>0</b> to fit and <b>1</b> to reset. On narrow screens the map becomes a vertical flow.</p></div>`;
+  }
+  el.innerHTML = head + `<div class="inspector-body">${body}</div>`;
+}
+
+function applyArchSelection() {
+  const root = $('#arch-root');
+  const model = ARCH_UI.model;
+  if (!root || !model) return;
+  const selection = ARCH_UI.selection || { kind: 'orchestrator' };
+  const selectedId = selection.kind === 'agent' ? selection.id : selection.kind === 'connection' ? selection.agentId : '';
+  const taskIds = selection.kind === 'task'
+    ? new Set((S.capabilities?.agents || []).filter((agent) => (agent.tasks || []).includes(selection.id)).map((agent) => agent.id))
+    : null;
+  const cards = [...root.querySelectorAll('[data-arch-agent]')];
+  cards.forEach((el) => {
+    const id = el.dataset.archAgent;
+    const active = selection.kind === 'agent' && selection.id === id;
+    const related = (selection.kind === 'connection' && selection.agentId === id) || (taskIds && taskIds.has(id));
+    const dim = (selection.kind === 'agent' || selection.kind === 'connection' || selection.kind === 'task') && !active && !related;
+    el.classList.toggle('is-selected', active);
+    el.classList.toggle('is-related', !!related && !active);
+    el.classList.toggle('is-dimmed', !!dim);
+    const hit = el.querySelector('.agent-hit');
+    if (hit) hit.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  const orch = root.querySelector('[data-arch-orchestrator]');
+  if (orch) orch.classList.toggle('is-selected', selection.kind === 'orchestrator');
+  const gate = root.querySelector('[data-select-gate]');
+  if (gate) gate.classList.toggle('is-selected', selection.kind === 'gate');
+  root.querySelectorAll('.task-chip').forEach((chip) => {
+    const active = selection.kind === 'task' && selection.id === chip.dataset.archTask;
+    chip.classList.toggle('on', active);
+    chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  root.querySelectorAll('.edge-group').forEach((group) => {
+    const kind = group.dataset.edgeKind;
+    const id = group.dataset.edgeAgent;
+    let active = false;
+    let related = false;
+    let dim = false;
+    if (selection.kind === 'connection') {
+      active = selection.edgeKind === kind && selection.agentId === id;
+      related = !active && selection.agentId === id;
+      dim = !active && !related;
+    } else if (selection.kind === 'agent') {
+      active = selection.id === id;
+      dim = !active;
+    } else if (selection.kind === 'task') {
+      related = !!taskIds && taskIds.has(id);
+      dim = !related;
+    } else if (selection.kind === 'gate') {
+      active = kind === 'result';
+      dim = kind !== 'result';
+    } else if (selection.kind === 'orchestrator') {
+      related = kind === 'dispatch';
+    }
+    const target = (ARCH_UI.model.cards || []).find((card) => card.id === id);
+    group.classList.toggle('is-active', active);
+    group.classList.toggle('is-related', related);
+    group.classList.toggle('is-dim', dim);
+    group.setAttribute('aria-pressed', active ? 'true' : 'false');
+    const live = !!(target && target.state === 'running' && target.pending);
+    const completed = !!(target && target.state === 'completed');
+    const failed = !!(target && target.state === 'failed');
+    group.classList.toggle('is-live', live);
+    group.classList.toggle('is-completed', completed);
+    group.classList.toggle('is-failed', failed);
+    const line = group.querySelector('.edge');
+    if (line) {
+      let marker = kind === 'dispatch' ? 'arch-arrow-dispatch' : 'arch-arrow-result';
+      if (active || related || live) marker = 'arch-arrow-cyan';
+      else if (completed) marker = 'arch-arrow-mint';
+      else if (failed) marker = 'arch-arrow-coral';
+      line.setAttribute('marker-end', `url(#${marker})`);
+    }
+  });
+}
+
+function selectArchNode(selection) {
+  const previous = ARCH_UI.selection || {};
+  ARCH_UI.selection = selection || { kind: null, id: null };
+  ARCH_UI.selectionExplicit = !!(ARCH_UI.selection.kind);
+  applyArchSelection();
+  renderArchInspector();
+  if (ARCH_UI.mode !== 'stacked') return;
+  requestAnimationFrame(() => {
+    const inspector = $('#arch-inspector');
+    if (ARCH_UI.selection.kind) {
+      const close = inspector && inspector.querySelector('[data-clear-inspector]');
+      if (close) close.focus({ preventScroll: true });
+      return;
+    }
+    const previousAgent = previous.kind === 'agent' ? previous.id : previous.kind === 'connection' ? previous.agentId : null;
+    const hit = previousAgent ? document.querySelector(`[data-arch-agent="${String(previousAgent).replace(/"/g, '')}"] .agent-hit`) : null;
+    if (hit) hit.focus({ preventScroll: true });
+    else {
+      const canvas = $('#arch-canvas');
+      if (canvas) canvas.focus({ preventScroll: true });
+    }
+  });
+}
+
+function selectArchConnection(group) {
+  if (!group) return;
+  const edgeKind = group.dataset.edgeKind === 'result' ? 'result' : 'dispatch';
+  const agentId = group.dataset.edgeAgent;
+  if (!agentId) return;
+  selectArchNode({ kind: 'connection', id: `${edgeKind}:${agentId}`, edge: `${edgeKind}:${agentId}`, edgeKind, agentId });
+}
+
+/* ---------- activity timeline -------------------------------------------------------------- */
+
+function archRecordedEvents(model) {
+  const rows = [];
+  if (model.project) {
+    const activity = model.activity;
+    if (ARCH_UI.activity.loading && !activity) return { rows, loading: true, error: null };
+    if (ARCH_UI.activity.error) return { rows, loading: false, error: ARCH_UI.activity.error };
+    if (activity) {
+      const git = activity.git || {};
+      rows.push({
+        title: 'Project snapshot',
+        detail: `${git.branch || 'branch'} · ${git.dirty != null ? git.dirty + ' dirty' : 'working tree unknown'} · HEAD ${git.head || '—'} · ${activity.totalDispatches || 0} dispatches`,
+        at: activity.generatedAt,
+        tone: git.dirty ? 'amber' : 'cyan'
+      });
+      for (const row of (activity.dispatches || []).slice(0, 14)) {
+        rows.push({
+          title: `${row.agent} → ${row.result || 'recorded'}`,
+          detail: `${row.lane || 'lane'}${row.note ? ' · ' + row.note : ''}`,
+          at: row.date,
+          tone: AM.resultTone(row.result),
+          agent: row.agent
+        });
+      }
+    }
+    return { rows, loading: false, error: null };
+  }
+  const days = S.gate && S.gate.byDay ? Object.entries(S.gate.byDay).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 6) : [];
+  for (const [date, day] of days) {
+    rows.push({
+      title: `Gate · ${day.accept} accepted / ${day.runs} runs`,
+      detail: `${day.escalate} escalated${day.tokens ? ' · ' + human(day.tokens) + ' tokens' : ''}`,
+      at: date,
+      tone: day.escalate ? 'amber' : 'mint'
+    });
+  }
+  rows.push({
+    title: 'Fleet snapshot',
+    detail: `${S.summary.ready}/${S.summary.agents} agents ready · ${S.summary.dispatches} dispatch records · ${S.summary.projects} projects`,
+    at: S.scan.generatedAt,
+    tone: 'cyan'
+  });
+  return { rows: rows.slice(0, 10), loading: false, error: null };
+}
+
+function archEventHtml(event, session) {
+  const tone = archTone(event.tone || 'idle');
+  const when = session ? archTime(event.at) : archRecordedTime(event.at);
+  const agentButton = event.agent
+    ? `<button type="button" class="event-agent" data-select-agent="${esc(event.agent)}">${esc(event.agent)}</button>`
+    : '';
+  const title = event.agent && !session
+    ? `${agentButton} <span>→ ${esc(String(event.title).split('→').slice(1).join('→').trim() || 'recorded')}</span>`
+    : `<b>${esc(event.title)}</b>`;
+  return `<li class="event" style="--tone:${archToneVar(tone)}"><span class="event-title">${title}</span><time>${esc(when)}</time><span class="event-detail">${esc(event.detail || '')}</span></li>`;
+}
+
+function renderArchActivity() {
+  const body = $('#arch-activity-body');
+  const meta = $('#arch-activity-meta');
+  const live = $('#arch-activity-live');
+  if (!body || !S) return;
+  const model = ARCH_UI.model;
+  if (!model) { body.innerHTML = '<div class="event-empty">Waiting for live state…</div>'; return; }
+  const session = archLogSession();
+  const recorded = archRecordedEvents(model);
+  const recordedCount = recorded.rows.length;
+  if (meta) meta.textContent = `${session.length} session event${session.length === 1 ? '' : 's'} · ${recordedCount} recorded`;
+  if (live) {
+    if (model.project) {
+      live.className = 'activity-live' + (ARCH_UI.activity.error ? '' : ' on');
+      live.textContent = ARCH_UI.activity.loading ? 'reading…' : ARCH_UI.activity.error ? 'unavailable' : 'polling';
+    } else {
+      live.className = 'activity-live';
+      live.textContent = 'snapshot';
+    }
+  }
+  const sessionHtml = session.length
+    ? `<ol class="timeline">${session.map((event) => archEventHtml(event, true)).join('')}</ol>`
+    : '<div class="event-empty">No control actions this session. Plan, apply and deploy events appear here as they happen.</div>';
+  let recordedHtml = '';
+  if (recorded.error) {
+    recordedHtml = `<div class="activity-error"><span>Activity unavailable: ${esc(recorded.error)}</span><button type="button" class="link-btn" data-arch-activity-retry>Retry</button></div>`;
+  } else if (recorded.loading) {
+    recordedHtml = '<div class="event-empty">Reading git, tooling and routing evidence for this project…</div>';
+  } else if (recorded.rows.length) {
+    recordedHtml = `<ol class="timeline">${recorded.rows.map((event) => archEventHtml(event, false)).join('')}</ol>`;
+  } else {
+    recordedHtml = '<div class="event-empty">No routing evidence is recorded for this scope yet.</div>';
+  }
+  const scrollTop = body.scrollTop;
+  body.innerHTML = `<section class="timeline-group"><h4>This session</h4>${sessionHtml}</section>
+    <section class="timeline-group"><h4>${model.project ? 'Recorded project history' : 'Recorded fleet evidence'}</h4>${recordedHtml}</section>`;
+  body.scrollTop = scrollTop;
+}
+
+function refreshArchActivityView() {
+  const model = ARCH_UI.model;
+  if (!model || !model.project) return;
+  const data = ARCH_UI.activity.data;
+  if (ARCH_UI.activity.name !== model.project.name || !data) return;
+  model.activity = data;
+  const planState = archPlanState(model.project);
+  const cards = archCards(model.project, planState);
+  model.cards = cards;
+  for (const card of cards) {
+    const el = document.querySelector(`[data-arch-agent="${esc(card.id)}"]`);
+    if (!el) continue;
+    const old = el.querySelector('.agent-latest');
+    if (old) old.outerHTML = archLatestHtml(card);
+  }
+  const handoffs = AM.deriveHandoffs({ planState, activity: data, health: S.health, project: model.project });
+  model.orchestrator.handoffs = handoffs;
+  const handoffsEl = $('#arch-orch-handoffs');
+  if (handoffsEl) handoffsEl.innerHTML = archMiniList(handoffs, 'No recorded handoff', 'cyan');
+  if (ARCH_UI.selection.kind === 'agent' || ARCH_UI.selection.kind === 'connection') renderArchInspector();
+  renderArchConditions(model);
+  renderArchHeader(model);
+  renderArchActivity();
+}
+
+/* ---------- activity polling ---------------------------------------------------------------- */
+
+function archActivityStamp(data) {
+  if (!data) return '';
+  return JSON.stringify({
+    total: data.totalDispatches,
+    dispatches: data.dispatches,
+    failures: data.failures,
+    git: data.git ? { branch: data.git.branch, head: data.git.head, dirty: data.git.dirty, untracked: data.git.untracked, subject: data.git.subject } : null,
+    tooling: data.tooling
+  });
+}
+
+function stopArchActivity() {
+  if (ARCH_TIMER) clearInterval(ARCH_TIMER);
+  ARCH_TIMER = null;
+}
+
+async function pollArchActivity(name, silent) {
+  if (!archVisible() || ARCH_PROJECT !== name || ARCH_UI.paused) return;
+  if (ARCH_UI.activity.name !== name) return;
+  const gen = ++ARCH_UI.activity.gen;
+  if (!silent) {
+    ARCH_UI.activity = { ...ARCH_UI.activity, loading: true, error: null };
+    renderArchActivity();
+    renderArchHeader(ARCH_UI.model);
+  }
+  try {
+    const r = await fetch('/api/projects/' + encodeURIComponent(name) + '/activity');
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
+    if (gen !== ARCH_UI.activity.gen || ARCH_PROJECT !== name) return;
+    const previous = ARCH_UI.activity;
+    const stamp = archActivityStamp(data);
+    const changed = stamp !== previous.stamp || previous.loading || !!previous.error;
+    ARCH_UI.activity = { ...previous, name, data, at: Date.now(), loading: false, error: null, stamp };
+    if (changed) {
+      refreshArchActivityView();
+    } else if (ARCH_UI.model) {
+      renderArchHeader(ARCH_UI.model);
+    }
+  } catch (e) {
+    if (gen !== ARCH_UI.activity.gen) return;
+    ARCH_UI.activity = { ...ARCH_UI.activity, loading: false, error: String(e.message || e) };
+    if (ARCH_UI.model) renderArchHeader(ARCH_UI.model);
+    renderArchActivity();
+  }
+}
+
+function startArchActivity(force) {
+  const name = ARCH_PROJECT;
+  if (!archVisible() || !name || ARCH_UI.paused) { stopArchActivity(); return; }
+  if (!force && ARCH_TIMER && ARCH_UI.activity.name === name) return;
   stopArchActivity();
-  const n = S.summary;
-  const g = S.gate || {};
-  const roster = new Map(S.scan.agents.map((a) => [a.id, a]));
-  const dispatchable = (id) => roster.has(id) && roster.get(id).dispatchable !== false;
-  const enabled = S.strategy.agents.filter((a) => a.enabled && roster.has(a.id));
-  const agents = enabled.filter((a) => dispatchable(a.id));
-  const activeIds = new Set(agents.map((a) => a.id));
-  // All registered agents appear in the all-projects view; anything not
-  // dispatchable/enabled is shown in the inactive section, not silently hidden.
-  const inactive = S.scan.agents
-    .filter((a) => !activeIds.has(a.id))
-    .map((a) => ({ id: a.id, why: a.dispatchable === false ? 'dispatch unsupported' : !enabled.some((e) => e.id === a.id) ? 'disabled' : 'inactive' }));
-  const { narrow } = viewMode();
-  const layout = narrow ? layoutNarrow(n, g, agents, inactive) : layoutWide(n, g, agents, inactive);
-  el.innerHTML = `<svg class="arch-svg ${narrow ? 'narrow' : 'wide'}" viewBox="0 0 ${layout.VW} ${layout.VH}" role="img" aria-label="agent2mind fleet architecture">${layout.nodes}${layout.flows}</svg>`;
+  if (ARCH_UI.activity.name !== name) {
+    ARCH_UI.activity = { name, data: null, at: 0, loading: true, error: null, gen: ARCH_UI.activity.gen + 1 };
+  }
+  pollArchActivity(name, false);
+  ARCH_TIMER = setInterval(() => pollArchActivity(name, true), 12000);
 }
 
+/* ---------- pan, zoom, fit and map geometry ------------------------------------------------- */
 
-function archPlanAgent(a) {
-  const fb = (a.fallback || []).length ? `<span class="arch-plan-fb">fb: ${a.fallback.map(esc).join(', ')}</span>` : '';
-  return `<div class="arch-plan-agent"><b>${esc(a.id)}</b><span>${esc(a.model)}${a.effort ? ` · ${esc(a.effort)}` : ''}</span>${fb}<small>${esc(a.reason || '')}</small></div>`;
+let ARCH_LAYOUT_RAF = null;
+
+function archMode() {
+  return typeof window !== 'undefined' && window.innerWidth <= 900 ? 'stacked' : 'canvas';
 }
+
+function archClamp(n, min, max) {
+  return Math.max(min, Math.min(max, n));
+}
+
+function archMarkInteracted() {
+  const root = $('#arch-root');
+  if (!root) return;
+  root.classList.add('has-interacted');
+  clearTimeout(ARCH_UI.interactTimer);
+  ARCH_UI.interactTimer = setTimeout(() => root.classList.remove('has-interacted'), 6000);
+}
+
+function applyArchView(animate) {
+  const world = $('#arch-world');
+  const zoom = $('#arch-zoom-label');
+  if (!world) return;
+  if (ARCH_UI.mode !== 'canvas') {
+    world.classList.add('no-transition');
+    world.style.transform = 'none';
+    if (zoom) zoom.textContent = '100%';
+    return;
+  }
+  world.classList.toggle('no-transition', !animate);
+  world.style.transform = `translate3d(${ARCH_UI.view.x}px, ${ARCH_UI.view.y}px, 0) scale(${ARCH_UI.view.scale})`;
+  if (zoom) zoom.textContent = Math.round(ARCH_UI.view.scale * 100) + '%';
+  if (animate) {
+    setTimeout(() => { if (world) world.classList.add('no-transition'); }, 420);
+  }
+}
+
+function fitArchView(animate) {
+  if (ARCH_UI.mode !== 'canvas') return;
+  const viewport = $('#arch-canvas');
+  const world = $('#arch-world');
+  if (!viewport || !world) return;
+  const w = world.offsetWidth;
+  const h = world.offsetHeight;
+  const vw = viewport.clientWidth;
+  const vh = viewport.clientHeight;
+  if (!w || !h || !vw || !vh) return;
+  const scale = archClamp(Math.min((vw - 36) / w, (vh - 36) / h), 0.35, 1);
+  ARCH_UI.view = {
+    scale,
+    x: (vw - w * scale) / 2,
+    y: Math.max(18, (vh - h * scale) / 2),
+    manual: false
+  };
+  applyArchView(animate);
+}
+
+function resetArchView() {
+  if (ARCH_UI.mode !== 'canvas') return;
+  const viewport = $('#arch-canvas');
+  const world = $('#arch-world');
+  if (!viewport || !world) return;
+  ARCH_UI.view = {
+    scale: 1,
+    x: Math.max(0, (viewport.clientWidth - world.offsetWidth) / 2),
+    y: 0,
+    manual: true
+  };
+  applyArchView(true);
+  archMarkInteracted();
+}
+
+function zoomArch(factor, clientX, clientY) {
+  if (ARCH_UI.mode !== 'canvas') return;
+  const viewport = $('#arch-canvas');
+  const world = $('#arch-world');
+  if (!viewport || !world) return;
+  const rect = viewport.getBoundingClientRect();
+  const ax = clientX == null ? rect.left + rect.width / 2 : clientX;
+  const ay = clientY == null ? rect.top + rect.height / 2 : clientY;
+  const oldScale = ARCH_UI.view.scale || 1;
+  const newScale = archClamp(oldScale * factor, 0.35, 2.2);
+  const wx = (ax - rect.left - ARCH_UI.view.x) / oldScale;
+  const wy = (ay - rect.top - ARCH_UI.view.y) / oldScale;
+  ARCH_UI.view = {
+    scale: newScale,
+    x: ax - rect.left - wx * newScale,
+    y: ay - rect.top - wy * newScale,
+    manual: true
+  };
+  applyArchView(true);
+  archMarkInteracted();
+}
+
+function archOffsetIn(el, root) {
+  let x = 0;
+  let y = 0;
+  let node = el;
+  while (node && node !== root) {
+    x += node.offsetLeft || 0;
+    y += node.offsetTop || 0;
+    node = node.offsetParent;
+  }
+  return { left: x, top: y, width: el.offsetWidth || 0, height: el.offsetHeight || 0 };
+}
+
+function archEdgeGroup(kind, id, d, label, relatedTo) {
+  return `<g class="edge-group" data-edge="${kind}:${esc(id)}" data-edge-kind="${kind}" data-edge-agent="${esc(id)}" tabindex="0" role="button" aria-label="${esc(label)}">
+    <path class="edge edge-${kind}" d="${d}" marker-end="url(#arch-arrow-${kind === 'dispatch' ? 'dispatch' : 'result'})"/>
+    <path class="edge-hit" d="${d}"/>
+  </g>`;
+}
+
+function drawArchEdges() {
+  const world = $('#arch-world');
+  const svg = $('#arch-edges');
+  const layer = $('#arch-edge-layer');
+  const labels = $('#arch-edge-labels');
+  if (!world || !svg || !layer || ARCH_UI.mode !== 'canvas') return;
+  const orchestrator = world.querySelector('[data-arch-orchestrator]');
+  const gate = world.querySelector('[data-select-gate]');
+  const cards = [...world.querySelectorAll('[data-arch-agent]')];
+  if (!orchestrator || !gate || !cards.length) { layer.innerHTML = ''; if (labels) labels.innerHTML = ''; return; }
+  const W = world.offsetWidth;
+  const H = world.offsetHeight;
+  if (!W || !H) return;
+  svg.setAttribute('width', String(W));
+  svg.setAttribute('height', String(H));
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.style.width = W + 'px';
+  svg.style.height = H + 'px';
+  const o = archOffsetIn(orchestrator, world);
+  const g = archOffsetIn(gate, world);
+  const orX = o.left + o.width / 2;
+  const orBottom = o.top + o.height;
+  const busY = orBottom + 27;
+  const gateX = g.left + g.width / 2;
+  const gateBusY = g.top - 28;
+  const groups = [];
+  cards.forEach((card, index) => {
+    const c = archOffsetIn(card, world);
+    const cx = c.left + c.width / 2;
+    const column = index % 3;
+    const channel = Math.max(13, c.left - 13 - (column * 2));
+    const rowTop = c.top - 16;
+    const dispatchPoints = [
+      { x: orX, y: orBottom },
+      { x: orX, y: busY },
+      { x: channel, y: busY },
+      { x: channel, y: rowTop },
+      { x: cx, y: rowTop },
+      { x: cx, y: c.top }
+    ];
+    const d = AM.routePath(dispatchPoints, 9);
+    groups.push(archEdgeGroup('dispatch', card.dataset.archAgent, d, `Dispatch connection from orchestrator to ${card.dataset.archAgent}. Press Enter to inspect.`));
+    const resultChannel = Math.min(W - 13, c.left + c.width + 13 + (column * 2));
+    const bottom = c.top + c.height;
+    const resultPoints = [
+      { x: cx, y: bottom },
+      { x: cx, y: bottom + 12 },
+      { x: resultChannel, y: bottom + 12 },
+      { x: resultChannel, y: gateBusY },
+      { x: gateX, y: gateBusY },
+      { x: gateX, y: g.top }
+    ];
+    const dr = AM.routePath(resultPoints, 9);
+    groups.push(archEdgeGroup('result', card.dataset.archAgent, dr, `Result connection from ${card.dataset.archAgent} to the review gate. Press Enter to inspect.`));
+  });
+  layer.innerHTML = groups.join('') + `<circle class="edge-junction" cx="${orX}" cy="${orBottom}" r="2.4"/><circle class="edge-junction" cx="${gateX}" cy="${g.top}" r="2.2"/>`;
+  if (labels) {
+    labels.innerHTML = `<text class="edge-label" x="${orX + 9}" y="${busY - 7}">dispatch</text><text class="edge-label" x="${gateX + 9}" y="${gateBusY - 7}">review</text>`;
+  }
+  applyArchSelection();
+}
+
+function scheduleArchLayout() {
+  if (ARCH_LAYOUT_RAF) return;
+  ARCH_LAYOUT_RAF = requestAnimationFrame(() => {
+    ARCH_LAYOUT_RAF = null;
+    if (!archVisible() || !ARCH_UI.model) return;
+    if (ARCH_UI.mode === 'canvas') {
+      if (!ARCH_UI.view.manual) fitArchView(false);
+      else applyArchView(false);
+      drawArchEdges();
+    }
+  });
+}
+
+function archPulse(agentIds, direction) {
+  if (!agentIds || !agentIds.length) return;
+  if (!ARCH_UI.motion || ARCH_UI.paused || ARCH_UI.mode !== 'canvas') {
+    document.querySelectorAll('[data-arch-agent]').forEach((card) => {
+      if (!agentIds.includes(card.dataset.archAgent)) return;
+      card.classList.add('is-pulsing');
+      setTimeout(() => card.classList.remove('is-pulsing'), 700);
+    });
+    return;
+  }
+  const layer = $('#arch-pulse-layer');
+  if (!layer) return;
+  const wanted = new Set(agentIds);
+  const groups = [...document.querySelectorAll('.edge-group[data-edge-kind="dispatch"]')].filter((group) => wanted.has(group.dataset.edgeAgent));
+  for (const group of groups.slice(0, 9)) {
+    const path = group.querySelector('.edge');
+    if (!path) continue;
+    let len = 0;
+    try { len = path.getTotalLength(); } catch { continue; }
+    if (!len) continue;
+    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    dot.setAttribute('r', '3');
+    dot.setAttribute('class', 'edge-pulse' + (direction === 'in' ? ' return' : ''));
+    layer.appendChild(dot);
+    const from = direction === 'in' ? len : 0;
+    const to = direction === 'in' ? 0 : len;
+    const started = performance.now();
+    const duration = direction === 'in' ? 680 : 820;
+    const step = (now) => {
+      const t = Math.min(1, (now - started) / duration);
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      let point = null;
+      try { point = path.getPointAtLength(from + (to - from) * eased); } catch {}
+      if (point) { dot.setAttribute('cx', String(point.x)); dot.setAttribute('cy', String(point.y)); }
+      if (t < 1) requestAnimationFrame(step);
+      else dot.remove();
+    };
+    requestAnimationFrame(step);
+  }
+}
+
+function archSettle(agentIds) {
+  if (!agentIds || !agentIds.length) return;
+  document.querySelectorAll('[data-arch-agent]').forEach((card) => {
+    if (!agentIds.includes(card.dataset.archAgent)) return;
+    card.classList.add('is-settling');
+    setTimeout(() => card.classList.remove('is-settling'), 950);
+  });
+}
+
+function archPulseLater(agentIds, direction) {
+  requestAnimationFrame(() => {
+    drawArchEdges();
+    archPulse(agentIds, direction);
+  });
+}
+
+/* ---------- actions ------------------------------------------------------------------------- */
+
 function controllerSelect() {
-  return `<select id="arch-controller" class="arch-select" aria-label="Controller model">
+  const busy = !!(ARCH_PLAN && (ARCH_PLAN.loading || ARCH_PLAN.applying || ARCH_PLAN.deploying));
+  return `<select id="arch-controller" aria-label="Orchestration model" ${busy ? 'disabled title="Wait for the current run to finish"' : ''}>
     <option value="opus" ${ARCH_CONTROLLER === 'opus' ? 'selected' : ''}>Opus 5.5</option>
     <option value="fable" ${ARCH_CONTROLLER === 'fable' ? 'selected' : ''}>Fable</option>
   </select>`;
 }
-function archPlanPanel(p, state) {
-  const checked = !!(S.strategy.projects[p.name] && S.strategy.projects[p.name].apply);
-  const generator = `<button class="btn ghost" data-generator-plan="${esc(p.name)}" ${checked ? '' : 'disabled title="Check this project in Projects first"'}>Generator</button>`;
-  const head = `<div class="arch-plan-head"><b>Claude controller</b>${controllerSelect()}${generator}`;
-  const note = checked ? '<span class="src">Generator reads the codebase</span>' : '<span class="arch-chip warn">check project in Projects first</span>';
-  if (!state) {
-    return `<div class="arch-plan">${head}${note}<button class="btn arch-plan-right" data-generate-plan="${esc(p.name)}">Generate layout</button></div></div>`;
-  }
-  if (state.loading) {
-    return `<div class="arch-plan">${head}<span class="arch-chip">${state.mode === 'generator' ? 'Generator is reading the codebase…' : 'Claude is analyzing…'}</span></div></div>`;
-  }
-  if (state.error) {
-    return `<div class="arch-plan">${head}<button class="btn ghost arch-plan-right" data-generate-plan="${esc(p.name)}">Retry</button></div><div class="arch-plan-error">${esc(state.error)}</div></div>`;
-  }
-  const plan = state.plan;
-  const prefix = state.mode === 'generator' ? 'Generator · ' : 'Claude · ';
-  const source = state.source === 'claude'
-    ? `${prefix}${state.controllerModel === 'fable' ? 'Fable' : 'Opus 5.5'}${state.controllerFallback ? ' (fallback)' : ''}`
-    : state.source === 'openrouter' ? 'OpenRouter free' : 'local fallback';
-  const applied = state.applied ? '<span class="arch-chip ok">applied to fleet.json</span>' : '';
-  const routing = state.routing;
-  const routeChip = routing ? `<span class="arch-chip ${routing.ok ? 'ok' : 'warn'}">routing ${routing.ok ? 'passed' : 'blocked'}</span>` : '';
-  const routeNote = routing
-    ? `${routeChip}<span class="src">${routing.autoDispatch ? `auto-dispatch: ${routing.autoDispatch.allowed ? 'allowed' : 'no — ' + esc(routing.autoDispatch.reason)}` : ''}</span>`
-    : '';
-  const blocked = !!(routing && !routing.ok);
-  const routeErrors = routing && routing.errors && routing.errors.length
-    ? `<div class="arch-plan-error">${routing.errors.map(esc).join(' · ')}</div>` : '';
-  const deployed = state.deployed
-    ? `<div class="arch-chip ${state.deployed.every((d) => d.ok || d.skipped) ? 'ok' : 'warn'}">Orca: ${state.deployed.map((d) => `${esc(d.agent)}${d.skipped ? ' skipped' : d.ok ? ' deployed' : ' failed'}`).join(' · ')}</div>`
-    : '';
-  return `<div class="arch-plan">
-    <div class="arch-plan-head"><b>Claude controller</b>${controllerSelect()}${generator}<span class="arch-chip">${source}</span>${applied}${routeNote}
-      <button class="btn ghost arch-plan-right" data-generate-plan="${esc(p.name)}">Regenerate layout</button></div>
-    ${routeErrors}
-    <p class="arch-plan-why">${esc(plan.rationale || '')}</p>
-    <div class="arch-plan-agents">${(plan.agents || []).map(archPlanAgent).join('')}</div>
-    <div class="arch-plan-actions">
-      <button class="btn" data-apply-plan="${esc(p.name)}" ${state.applying || state.applied || blocked ? 'disabled' : ''}>${state.applying ? 'Applying…' : state.applied ? 'Applied' : 'Apply to project'}</button>
-      <button class="btn ghost" data-deploy-plan="${esc(p.name)}" ${checked && !state.deployed && !blocked ? '' : 'disabled'}>${state.deployed ? 'Deployed' : 'Deploy to Orca'}</button>
-      ${deployed}
-      <span class="src">writes lanes + fallbacks + effort into fleet.json; deploy creates Orca workers for this project</span>
-    </div>
-  </div>`;
-}
+
 async function generateProjectPlan(name, deep = false) {
+  const project = S.scan.projects.find((p) => p.name === name);
+  if (!project) return toast('unknown project');
+  if (deep && !archProjectChecked(project)) return toast('check the project in Projects first');
+  const op = ++ARCH_OP_GEN;
   ARCH_PLAN = { project: name, loading: true, mode: deep ? 'generator' : 'layout' };
+  ARCH_SESSION.deploy = null;
+  ARCH_SESSION.project = name;
+  archLog('plan', deep ? 'Generator requested' : 'Plan requested', `${ARCH_CONTROLLER === 'fable' ? 'Fable' : 'Opus 5.5'} · ${name}`, 'violet');
   renderArchitecture();
   try {
-    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ controllerModel: ARCH_CONTROLLER, mode: deep ? 'generator' : 'layout' }) });
+    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ controllerModel: ARCH_CONTROLLER, mode: deep ? 'generator' : 'layout' })
+    });
     const out = await r.json();
+    if (op !== ARCH_OP_GEN) return;
     if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
-    ARCH_PLAN = { project: name, plan: out.plan, routing: out.routing, source: out.source, mode: out.mode || (deep ? 'generator' : 'layout'), controllerModel: out.controllerModel, controllerFallback: out.controllerFallback };
+    ARCH_PLAN = {
+      project: name, plan: out.plan, routing: out.routing, source: out.source,
+      mode: out.mode || (deep ? 'generator' : 'layout'),
+      controllerModel: out.controllerModel, controllerFallback: out.controllerFallback
+    };
+    archLog('plan', 'Plan ready', `${(out.plan?.agents || []).length} workers · ${out.source || 'controller'}`, 'mint');
   } catch (e) {
+    if (op !== ARCH_OP_GEN) return;
     ARCH_PLAN = { project: name, error: String(e.message || e) };
+    archLog('plan', 'Plan failed', short(String(e.message || e), 140), 'coral');
   }
   renderArchitecture();
 }
+
 async function applyProjectPlan(name) {
   const state = ARCH_PLAN;
   if (!state || !state.plan || state.applying) return;
+  const op = ++ARCH_OP_GEN;
   ARCH_PLAN = { ...state, applying: true };
+  archLog('apply', 'Apply requested', `writing ${state.plan.agents.length} lane(s) for ${name}`, 'cyan');
   renderArchitecture();
   try {
-    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apply: true, plan: state.plan, controllerModel: ARCH_CONTROLLER }) });
+    const r = await fetch(`/api/projects/${encodeURIComponent(name)}/architect`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ apply: true, plan: state.plan, controllerModel: ARCH_CONTROLLER })
+    });
     const out = await r.json();
+    if (op !== ARCH_OP_GEN) return;
     if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
-    ARCH_PLAN = { project: name, plan: state.plan, routing: out.routing || state.routing, source: state.source, mode: state.mode, controllerModel: state.controllerModel, controllerFallback: state.controllerFallback, applied: true };
+    ARCH_PLAN = {
+      project: name, plan: state.plan, routing: out.routing || state.routing,
+      source: state.source, mode: state.mode, controllerModel: state.controllerModel,
+      controllerFallback: state.controllerFallback, applied: true
+    };
+    archLog('apply', 'Plan applied', `${state.plan.agents.length} lane(s) written to fleet.json`, 'mint');
     toast('project lanes applied to fleet.json');
     await load(true);
   } catch (e) {
+    if (op !== ARCH_OP_GEN) return;
     ARCH_PLAN = { ...state, error: String(e.message || e) };
-    renderArchitecture();
+    archLog('apply', 'Apply failed', short(String(e.message || e), 140), 'coral');
   }
+  renderArchitecture();
 }
-
 
 async function deployProjectPlan(name) {
   const state = ARCH_PLAN;
-  if (!state || !state.plan || state.deploying) return;
   const cfg = S.strategy.projects[name] || {};
-  if (!cfg.apply) { toast('check the project in Projects first'); return; }
+  if (!cfg.apply) return toast('check the project in Projects first');
+  if (!state || !state.plan || state.deploying) return;
   if (typeof window !== 'undefined' && !window.confirm(`Deploy ${state.plan.agents.length} Orca worker(s) for ${name}?`)) return;
-  ARCH_PLAN = { ...state, deploying: true };
+  const op = ++ARCH_OP_GEN;
+  const ids = state.plan.agents.map((a) => a.id);
+  ARCH_PLAN = { ...state, deploying: true, deployed: null };
+  ARCH_SESSION.project = name;
+  ARCH_SESSION.deploy = { status: 'inflight', agents: Object.fromEntries(ids.map((id) => [id, { status: 'inflight' }])) };
+  archLog('deploy', 'Dispatch requested', `${ids.length} Orca worker(s) · ${name}`, 'violet');
   renderArchitecture();
+  archPulseLater(ids, 'out');
   try {
     const r = await fetch(`/api/projects/${encodeURIComponent(name)}/deploy`, {
-      method: 'POST', headers: { 'content-type': 'application/json' },
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ plan: state.plan, controllerModel: ARCH_CONTROLLER, mode: state.mode })
     });
     const out = await r.json();
+    if (op !== ARCH_OP_GEN) return;
     if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
-    ARCH_PLAN = { ...state, applied: true, routing: out.routing || state.routing, deployed: out.deployed || [] };
-    toast(out.deployed && out.deployed.length ? 'Orca deployment requested' : 'No Orca workers deployed');
+    const deployed = Array.isArray(out.deployed) ? out.deployed : [];
+    const agents = { ...ARCH_SESSION.deploy.agents };
+    for (const result of deployed) {
+      if (!result || !result.agent) continue;
+      agents[result.agent] = result.ok
+        ? { status: 'ok' }
+        : { status: 'failed', error: result.error || (result.skipped ? 'Orca does not support this agent' : 'worker-start failed') };
+    }
+    for (const id of ids) {
+      if (!agents[id] || agents[id].status === 'inflight') agents[id] = { status: 'failed', error: 'No deployment result returned' };
+    }
+    const okCount = Object.values(agents).filter((a) => a.status === 'ok').length;
+    const failedCount = Object.values(agents).filter((a) => a.status === 'failed').length;
+    const skipped = deployed.filter((d) => d && d.skipped).length;
+    ARCH_SESSION.deploy = { status: 'done', agents };
+    ARCH_PLAN = {
+      ...state, deploying: false, deployed,
+      routing: out.routing || state.routing, applied: true
+    };
+    archLog('deploy', 'Dispatch returned', `${okCount} deployed · ${failedCount} failed${skipped ? ' · ' + skipped + ' skipped' : ''}`, okCount ? 'mint' : 'coral');
+    toast(deployed.length ? 'Orca worker request returned' : 'No Orca worker request completed');
     await load(true);
+    renderArchitecture();
+    const okIds = Object.entries(agents).filter(([, value]) => value.status === 'ok').map(([id]) => id);
+    archPulseLater(okIds, 'in');
+    archSettle(okIds);
   } catch (e) {
-    ARCH_PLAN = { ...state, error: String(e.message || e) };
+    if (op !== ARCH_OP_GEN) return;
+    const agents = { ...ARCH_SESSION.deploy.agents };
+    for (const id of ids) agents[id] = { status: 'failed', error: short(String(e.message || e), 150) };
+    ARCH_SESSION.deploy = { status: 'done', agents };
+    ARCH_PLAN = { ...state, deploying: false, error: String(e.message || e) };
+    archLog('deploy', 'Dispatch failed', short(String(e.message || e), 140), 'coral');
     renderArchitecture();
   }
 }
+
+/* ---------- render -------------------------------------------------------------------------- */
+
+function renderArchitecture() {
+  if (!S) return;
+  const root = $('#arch-root');
+  if (!root) return;
+  if (!archVisible()) {
+    ARCH_UI.mounted = false;
+    renderTopStatus();
+    return;
+  }
+  if (!AM) {
+    const world = $('#arch-world');
+    if (world) world.innerHTML = '<div class="agent-empty"><b>Architecture view model unavailable</b><span>public/arch-model.js did not load. Refresh the page.</span></div>';
+    return;
+  }
+  if (ARCH_PROJECT && !archProject()) ARCH_PROJECT = '';
+  const project = archProject();
+  const mode = archMode();
+  const viewKey = project ? project.name : '__fleet__';
+  const viewChanged = ARCH_UI.viewKey !== viewKey;
+  const modeChanged = ARCH_UI.mode !== mode;
+  if (viewChanged) {
+    ARCH_UI.viewKey = viewKey;
+    ARCH_UI.view.manual = false;
+    ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+    ARCH_UI.selectionExplicit = false;
+    ARCH_SESSION.deploy = null;
+    ARCH_SESSION.project = project ? project.name : '';
+  }
+  ARCH_UI.mode = mode;
+  root.dataset.mode = mode;
+  root.dataset.motion = ARCH_UI.motion ? 'on' : 'off';
+  root.dataset.paused = ARCH_UI.paused ? 'true' : 'false';
+  if (modeChanged || viewChanged) root.classList.remove('has-interacted');
+  let model;
+  try {
+    model = buildArchModel();
+  } catch (error) {
+    console.error('architecture model failed', error);
+    const world = $('#arch-world');
+    if (world) world.innerHTML = `<div class="agent-empty"><b>The map could not be built</b><span>${esc(String(error.message || error))}</span></div>`;
+    return;
+  }
+  ARCH_UI.model = model;
+  ARCH_UI.mounted = true;
+  if (ARCH_UI.selection.kind === 'agent' && !model.cards.some((card) => card.id === ARCH_UI.selection.id)) {
+    ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+  }
+  if (ARCH_UI.selection.kind === 'task' && !model.taskIndex.some((task) => task.id === ARCH_UI.selection.id)) {
+    ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+  }
+  if (ARCH_UI.selection.kind === 'connection' && !model.cards.some((card) => card.id === ARCH_UI.selection.agentId)) {
+    ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+  }
+  renderArchHeader(model);
+  renderArchProjects(model);
+  renderArchConditions(model);
+  renderArchMap(model);
+  renderArchInspector();
+  renderArchActivity();
+  applyArchSelection();
+  renderTopStatus();
+  requestAnimationFrame(() => {
+    if (!archVisible()) return;
+    if (ARCH_UI.mode === 'canvas') {
+      if (!ARCH_UI.view.manual) fitArchView(false);
+      else applyArchView(false);
+      drawArchEdges();
+    } else {
+      applyArchView(false);
+    }
+  });
+  startArchActivity();
+}
+
+/* ---------- pointer, keyboard and lifecycle ------------------------------------------------- */
+
+function archSetPaused(paused) {
+  ARCH_UI.paused = !!paused;
+  const root = $('#arch-root');
+  if (root) root.dataset.paused = ARCH_UI.paused ? 'true' : 'false';
+  document.body.classList.toggle('arch-paused', ARCH_UI.paused);
+  if (ARCH_UI.paused) stopArchActivity();
+  else if (archVisible() && ARCH_PROJECT) startArchActivity();
+}
+
+function archSyncMotion() {
+  const root = $('#arch-root');
+  if (root) root.dataset.motion = ARCH_UI.motion ? 'on' : 'off';
+  document.body.classList.toggle('motion-off', !ARCH_UI.motion);
+  document.body.classList.toggle('motion-forced', !!(ARCH_UI.motion && ARCH_UI.motionOverride));
+  const button = document.querySelector('[data-arch-motion]');
+  if (button) {
+    button.setAttribute('aria-pressed', ARCH_UI.motion ? 'true' : 'false');
+    button.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
+  }
+  try { localStorage.setItem('a2m-motion', ARCH_UI.motion ? 'on' : 'off'); } catch {}
+}
+
+function initArchitecture() {
+  const canvas = $('#arch-canvas');
+  if (!canvas) return;
+  archSyncMotion();
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (ARCH_UI.mode !== 'canvas' || e.button !== 0) return;
+    if (e.target.closest('button,select,a,.orchestrator-panel,.agent-panel,.gate-panel')) return;
+    ARCH_UI.drag = { x: e.clientX, y: e.clientY, ox: ARCH_UI.view.x, oy: ARCH_UI.view.y, moved: false, pointerId: e.pointerId };
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    const drag = ARCH_UI.drag;
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    canvas.classList.add('is-panning');
+    ARCH_UI.view = { scale: ARCH_UI.view.scale, x: drag.ox + dx, y: drag.oy + dy, manual: true };
+    applyArchView(false);
+    archMarkInteracted();
+    e.preventDefault();
+  });
+  const endDrag = (e) => {
+    const drag = ARCH_UI.drag;
+    if (!drag) return;
+    ARCH_UI.drag = null;
+    canvas.classList.remove('is-panning');
+    try { if (e && e.pointerId != null) canvas.releasePointerCapture(e.pointerId); } catch {}
+    if (drag.moved) {
+      ARCH_UI.suppressClick = true;
+      setTimeout(() => { ARCH_UI.suppressClick = false; }, 30);
+    }
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener('wheel', (e) => {
+    if (ARCH_UI.mode !== 'canvas') return;
+    e.preventDefault();
+    const factor = Math.exp(-e.deltaY * 0.0014);
+    zoomArch(archClamp(factor, 0.75, 1.33), e.clientX, e.clientY);
+  }, { passive: false });
+
+  canvas.addEventListener('keydown', (e) => {
+    const edge = e.target.closest ? e.target.closest('.edge-group') : null;
+    if (edge && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      selectArchConnection(edge);
+      return;
+    }
+    if (e.target !== canvas) return;
+    if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomArch(1.16); }
+    else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomArch(0.86); }
+    else if (e.key === '0') { e.preventDefault(); fitArchView(true); archMarkInteracted(); }
+    else if (e.key === '1') { e.preventDefault(); resetArchView(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const step = 42;
+      ARCH_UI.view = {
+        scale: ARCH_UI.view.scale,
+        x: ARCH_UI.view.x + (e.key === 'ArrowLeft' ? step : e.key === 'ArrowRight' ? -step : 0),
+        y: ARCH_UI.view.y + (e.key === 'ArrowUp' ? step : e.key === 'ArrowDown' ? -step : 0),
+        manual: true
+      };
+      applyArchView(false);
+      archMarkInteracted();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!archVisible() || ARCH_UI.suppressClick) return;
+    const target = e.target;
+    if (target.closest('[data-arch-zoom]')) {
+      const direction = target.closest('[data-arch-zoom]').dataset.archZoom;
+      zoomArch(direction === 'in' ? 1.16 : 0.86);
+      return;
+    }
+    if (target.closest('[data-arch-fit]')) { fitArchView(true); archMarkInteracted(); return; }
+    if (target.closest('[data-arch-reset]')) { resetArchView(); return; }
+    if (target.closest('[data-arch-motion]')) {
+      ARCH_UI.motion = !ARCH_UI.motion;
+      ARCH_UI.motionOverride = true;
+      archSyncMotion();
+      return;
+    }
+    if (target.closest('#arch-refresh')) { archRefreshState(); return; }
+    const projectTab = target.closest('[data-arch-project]');
+    if (projectTab) {
+      selectArchProject(projectTab.dataset.archProject === '__fleet' ? '' : projectTab.dataset.archProject);
+      return;
+    }
+    const selectAgent = target.closest('[data-select-agent]');
+    if (selectAgent) { selectArchNode({ kind: 'agent', id: selectAgent.dataset.selectAgent }); return; }
+    if (target.closest('[data-select-orchestrator]')) { selectArchNode({ kind: 'orchestrator', id: 'orchestrator' }); return; }
+    if (target.closest('[data-select-gate]')) { selectArchNode({ kind: 'gate', id: 'gate' }); return; }
+    const task = target.closest('[data-arch-task]');
+    if (task) { selectArchNode({ kind: 'task', id: task.dataset.archTask }); return; }
+    if (target.closest('[data-clear-inspector]')) { selectArchNode({ kind: null, id: null }); return; }
+    if (target.closest('#arch-sheet-scrim')) { selectArchNode({ kind: null, id: null }); return; }
+    const edge = target.closest('[data-edge]');
+    if (edge) { selectArchConnection(edge); return; }
+    if (target.closest('[data-arch-activity-retry]')) { startArchActivity(true); return; }
+    if (target.closest('[data-open-projects]')) { openArchProjects(); return; }
+    const openAgent = target.closest('[data-open-agent]');
+    if (openAgent) {
+      showTab('fleet', true);
+      setTimeout(() => {
+        const card = document.querySelector(`[data-agent="${String(openAgent.dataset.openAgent).replace(/"/g, '')}"]`);
+        if (card) {
+          card.scrollIntoView({ behavior: ARCH_UI.motion ? 'smooth' : 'auto', block: 'center' });
+          card.classList.add('attention');
+          setTimeout(() => card.classList.remove('attention'), 1600);
+        }
+      }, 50);
+      return;
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && archVisible() && !document.querySelector('.modal:not([hidden])')) {
+      const root = $('#arch-root');
+      if (root && document.activeElement && root.contains(document.activeElement)) {
+        selectArchNode({ kind: null, id: null });
+      }
+    }
+  });
+
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.some((entry) => entry.isIntersecting) && archVisible();
+      archSetPaused(!visible);
+    }, { threshold: 0.02 });
+    observer.observe($('#arch-root'));
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) archSetPaused(true);
+    else if (archVisible()) archSetPaused(false);
+  });
+  window.addEventListener('resize', () => {
+    clearTimeout(ARCH_RESIZE);
+    ARCH_RESIZE = setTimeout(() => {
+      if (!S || !archVisible()) return;
+      if (archMode() !== ARCH_UI.mode) renderArchitecture();
+      else scheduleArchLayout();
+    }, 140);
+  });
+  try {
+    const mq = matchMedia('(prefers-reduced-motion: reduce)');
+    if (mq.addEventListener) mq.addEventListener('change', (event) => {
+      if (ARCH_UI.motionOverride) return;
+      ARCH_UI.motion = !event.matches;
+      archSyncMotion();
+    });
+  } catch {}
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => scheduleArchLayout()).catch(() => {});
+  if ('ResizeObserver' in window) {
+    const ro = new ResizeObserver(() => scheduleArchLayout());
+    ro.observe($('#arch-world'));
+  }
+}
+
+function selectArchProject(name) {
+  ARCH_OP_GEN++;
+  ARCH_PROJECT = name || '';
+  ARCH_PLAN = null;
+  ARCH_SESSION.deploy = null;
+  ARCH_SESSION.project = name || '';
+  ARCH_UI.activity = { name: '', data: null, at: 0, loading: false, error: null, gen: ARCH_UI.activity.gen + 1 };
+  ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+  ARCH_UI.selectionExplicit = false;
+  ARCH_UI.view.manual = false;
+  ARCH_UI.viewKey = name || '__fleet__';
+  stopArchActivity();
+  const project = archProject();
+  document.title = (project ? project.name : 'Fleet') + ' · agent2mind command';
+  renderArchitecture();
+}
+
+function openArchProjects() {
+  const name = ARCH_PROJECT;
+  showTab('projects', true);
+  if (!name) return;
+  setTimeout(() => {
+    const box = document.querySelector(`[data-project="${String(name).replace(/"/g, '')}"]`);
+    if (!box) return;
+    box.closest('tr')?.scrollIntoView({ behavior: ARCH_UI.motion ? 'smooth' : 'auto', block: 'center' });
+    box.focus({ preventScroll: true });
+  }, 60);
+}
+
+async function archRefreshState() {
+  const buttons = [$('#arch-refresh'), $('#rescan')].filter(Boolean);
+  buttons.forEach((button) => { button.disabled = true; });
+  const label = $('#arch-refresh');
+  const previous = label ? label.textContent : '';
+  if (label) label.textContent = 'Refreshing…';
+  try {
+    await load(true);
+    archLog('observe', 'State refreshed', `${S.summary.ready}/${S.summary.agents} agents ready · ${S.scan.projects.length} projects`, 'cyan');
+    toast('state refreshed');
+  } catch (e) {
+    toast('refresh failed: ' + String(e.message || e));
+  } finally {
+    buttons.forEach((button) => { button.disabled = false; });
+    if (label) label.textContent = previous || 'Refresh state';
+  }
+}
+
 
 function projectLaneData(p) {
   const cfg = S.strategy.projects[p.name] || {};
@@ -898,73 +2450,6 @@ function projectSvg(p) {
   </svg>`;
 }
 
-
-function projectPlanSvg(p, plan) {
-  const t = p.tooling || {};
-  const agents = plan.agents || [];
-  const { narrow } = viewMode();
-  const nodes = [];
-  const flows = [];
-  const N = (...a) => nodes.push(archNode(...a));
-  const F = (d, tone = 'decide') => flows.push(archFlow(d, tone, 'plan-arr'));
-  const tooling = [
-    ['.agent-setup.sh', p.hasSetupHook ? 'present' : 'missing'],
-    ['fleet.json', p.hasFleet ? 'present' : 'missing'],
-    ['RTK', t.rtk ? 'ready' : 'missing'],
-    ['jCodeMunch', (t.agentsPolicy && t.claudePolicy) ? 'ready' : (t.agentsPolicy || t.claudePolicy) ? 'partial' : 'missing']
-  ];
-  if (narrow) {
-    nodes.push(archStage(20, 'PROJECT', 'observe'));
-    N(20, 40, 480, 60, p.name, `${p.stack} · ${p.dispatches} dispatches`, 0, 'observe');
-    nodes.push(archStage(20, 'TOOLING', 'apply'));
-    N(20, 110, 230, 52, tooling[0][0], tooling[0][1], 0.02, 'apply');
-    N(270, 110, 230, 52, tooling[1][0], tooling[1][1], 0.05, 'apply');
-    N(20, 170, 230, 52, tooling[2][0], tooling[2][1], 0.08, 'apply');
-    N(270, 170, 230, 52, tooling[3][0], tooling[3][1], 0.11, 'apply');
-    nodes.push(archStage(20, 'ORCHESTRATOR', 'decide'));
-    nodes.push(archHub(20, 250, 480, 210));
-    N(190, 300, 140, 60, 'Claude', 'controller · plan · review', 0.1, 'claude', 'anthropic');
-    N(35, 380, 130, 50, 'Jev', 'triage · classify', 0.15, 'jev', 'jev');
-    N(355, 380, 130, 50, 'Hermes', 'context · recall', 0.2, 'hermes', 'hermes');
-    nodes.push(archStage(20, 'WORKERS', 'execute'));
-    agents.forEach((a, i) => N(20, 500 + i * 72, 480, 64, a.id, `${a.model}${a.effort ? ' · ' + a.effort : ''}${(a.fallback || []).length ? ' · +' + a.fallback.length + ' fb' : ''}`, 0.04 * i, 'execute', agentLogo(a.id)));
-    const gateY = 500 + agents.length * 72 + 20;
-    const VH = gateY + 70;
-    N(20, gateY, 480, 52, 'gate-push', `${p.dispatches} dispatches logged`, 0.2, 'gate');
-    F('M260 100 V110', 'observe');
-    F('M260 222 V250', 'observe');
-    F('M260 360 C260 370 100 370 100 380', 'jev');
-    F('M260 360 C260 370 420 370 420 380', 'hermes');
-    F('M260 360 V500', 'decide');
-    if (agents.length) F(`M260 ${500 + agents.length * 72 - 8} V${gateY}`, 'execute');
-    return `<svg class="arch-svg plan-svg narrow" viewBox="0 0 520 ${VH}" role="img" aria-label="${esc(p.name)} Claude layout">
-      <defs>${archMarkers('plan-arr')}</defs>${nodes.join('')}${flows.join('')}</svg>`;
-  }
-  const VW = 1100;
-  const VH = 480;
-  nodes.push(archStage(30, 'PROJECT', 'observe'));
-  N(30, 60, 250, 70, p.name, `${p.stack} · ${p.dispatches} dispatches · ${p.lastDispatch || 'no dispatch'}`, 0, 'observe');
-  nodes.push(archStage(30, 'TOOLING', 'apply'));
-  N(30, 160, 120, 52, tooling[0][0], tooling[0][1], 0.02, 'apply');
-  N(160, 160, 120, 52, tooling[1][0], tooling[1][1], 0.05, 'apply');
-  N(30, 222, 120, 52, tooling[2][0], tooling[2][1], 0.08, 'apply');
-  N(160, 222, 120, 52, tooling[3][0], tooling[3][1], 0.11, 'apply');
-  nodes.push(archStage(320, 'ORCHESTRATOR', 'decide'));
-  nodes.push(archHub(320, 60, 280, 360));
-  N(380, 170, 160, 70, 'Claude', 'controller · plan · review', 0.1, 'claude', 'anthropic');
-  N(335, 270, 110, 54, 'Jev', 'triage · classify', 0.15, 'jev', 'jev');
-  N(475, 270, 110, 54, 'Hermes', 'context · recall', 0.2, 'hermes', 'hermes');
-  nodes.push(archStage(650, 'WORKERS', 'execute'));
-  agents.forEach((a, i) => N(650, 80 + i * 95, 380, 76, a.id, `${a.model}${a.effort ? ' · ' + a.effort : ''}${(a.fallback || []).length ? ' · +' + a.fallback.length + ' fb' : ''}`, 0.04 * i, 'execute', agentLogo(a.id)));
-  N(650, 400, 380, 52, 'gate-push', `${p.dispatches} dispatches logged`, 0.2, 'gate');
-  F('M280 95 H320', 'observe');
-  F('M460 240 C460 252 390 252 390 270', 'jev');
-  F('M460 240 C460 252 530 252 530 270', 'hermes');
-  agents.forEach((a, i) => F(`M600 ${118 + i * 95} H650`, 'decide'));
-  if (agents.length) F(`M840 ${80 + agents.length * 95 - 8} V400`, 'execute');
-  return `<svg class="arch-svg plan-svg wide" viewBox="0 0 ${VW} ${VH}" role="img" aria-label="${esc(p.name)} Claude layout">
-    <defs>${archMarkers('plan-arr')}</defs>${nodes.join('')}${flows.join('')}</svg>`;
-}
 
 let DIAG_NAME = null;
 let DIAG_TIMER = null;
@@ -1283,19 +2768,18 @@ document.addEventListener('change', (e) => {
     document.querySelectorAll('[data-scan-pick]').forEach((el) => { el.checked = e.target.checked; });
     return updateScanSelection();
   }
-  if (e.target.id === 'arch-project') {
-    ARCH_PROJECT = e.target.value;
+  if (e.target.id === 'arch-controller') {
+    const next = e.target.value === 'fable' ? 'fable' : 'opus';
+    if (next === ARCH_CONTROLLER) return;
+    ARCH_CONTROLLER = next;
+    ARCH_OP_GEN++;
+    try { localStorage.setItem('a2m-controller', ARCH_CONTROLLER); } catch {}
     ARCH_PLAN = null;
-    if (ARCH_PROJECT) {
-      const cfg = S.strategy.projects[ARCH_PROJECT] || { apply: false, agents: [] };
-      cfg.apply = true;
-      S.strategy.projects[ARCH_PROJECT] = cfg;
-      saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
-    }
+    ARCH_SESSION.deploy = null;
+    archLog('model', 'Orchestration model set', next === 'fable' ? 'Fable' : 'Opus 5.5', 'violet');
     renderArchitecture();
     return;
   }
-  if (e.target.id === 'arch-controller') { ARCH_CONTROLLER = e.target.value === 'fable' ? 'fable' : 'opus'; try { localStorage.setItem('a2m-controller', ARCH_CONTROLLER); } catch {} ARCH_PLAN = null; renderArchitecture(); return; }
   if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
 });
@@ -1719,7 +3203,7 @@ async function copyEnvCommand() {
   selectEnvCommand();
   toast('copy blocked — command selected; press Ctrl+C');
 }
-$('#rescan').onclick = () => load(true);
+$('#rescan').onclick = () => archRefreshState();
 $('#export').addEventListener('click', async (e) => {
   e.preventDefault();
   try {
@@ -1880,8 +3364,14 @@ function showTab(name, push) {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   TABS.forEach((t) => { const el = document.getElementById('tab-' + t); if (el) el.hidden = t !== name; });
   if (push) history.replaceState(null, '', '#' + name);
-  if (name !== 'architecture') stopArchActivity();
-  if (name === 'architecture' && S) renderArchitecture();
+  if (name === 'architecture') {
+    archSetPaused(false);
+    if (S) renderArchitecture();
+  } else {
+    archSetPaused(true);
+    stopArchActivity();
+  }
+  renderTopStatus();
 }
 document.addEventListener('click', (e) => {
   const tab = e.target.closest('[data-tab]');
@@ -1891,9 +3381,7 @@ window.addEventListener('hashchange', () => showTab(location.hash.slice(1), fals
 showTab(location.hash.slice(1) || 'fleet', false);
 
 let ARCH_RESIZE = null;
-window.addEventListener('resize', () => {
-  clearTimeout(ARCH_RESIZE);
-  ARCH_RESIZE = setTimeout(() => { if (S && archVisible()) renderArchitecture(); }, 150);
-});
-
+initTheme();
+initArchitecture();
+renderTopStatus();
 load(false);

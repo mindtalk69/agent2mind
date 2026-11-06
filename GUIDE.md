@@ -160,6 +160,45 @@ The failure classes, and what each one is *telling you*:
 | `repair` | you fixed it by hand afterwards | the brief was underspecified — this is the real cost |
 | `slow` | finished but took 30+ min | budget it, or move it to a faster lane |
 
+### 5.1 Architecture command center
+
+Open **Architecture** (`#architecture`) for the mission-control view. The design system and motion
+rules are in [`docs/ARCHITECTURE-COMMAND-CENTER.md`](docs/ARCHITECTURE-COMMAND-CENTER.md). The footer
+legend pairs every color with a label: cyan is selection and live connections, violet is orchestration, mint is a real
+completion, amber is waiting, and coral is an error.
+
+- **Project rail** — one map per project plus **Fleet overview**. Selecting a map is inspection-only;
+  it does **not** tick the project in Projects. Tick projects in **Projects** when you want
+  **Generator**, **Apply** or **Deploy** to write. **Generate layout** works without ticking because it
+  is metadata-only; **Generator** and **Deploy to Orca** require the tick.
+- **Orchestrator panel** — the selected controller model (Opus 5.5 / Fable), objective, execution
+  stage, task availability, dependencies, blockers and handoffs. Claude/JEV/Hermes are the fixed
+  coordination contract; selecting an agent never changes the orchestrator. The panel's **Inspect**
+  button opens its details.
+- **Agent panels** — real configured agents or the project's saved lanes. Each panel shows the
+  provider mark, role, model, current task, state, real metrics and the latest recorded result.
+  `running` means the provider reports active capacity or a real deploy request is in flight;
+  unknown progress is shown as indeterminate, never as a made-up percentage.
+- **Inspector** — select an agent, a task chip, an edge or the review gate. The selected agent gets a
+  cyan outline while its execution state stays mint/amber/coral; unrelated branches dim. On a phone
+  the inspector opens as a bottom sheet when selected.
+- **Activity timeline** — expand it for this session's plan/apply/deploy actions and the recorded
+  project dispatches or gate days. It polls `/api/projects/{name}/activity` every 12 s while the
+  architecture tab is visible.
+- **Map controls** — drag to pan, scroll or `+`/`-` to zoom, `0` to fit, `1` to reset, arrow keys to
+  pan, and Tab/Enter to select a panel or connection. **Motion** turns the decorative loops off;
+  `prefers-reduced-motion` is honored on first load anyway.
+- **Theme** — the three-icon header control offers **Dark**, **Light** and **System**. Dark is the default;
+  the choice is saved in the browser. System follows the OS and changes live. Switching themes keeps
+  the map position, selected panel, task progress and orchestrator stage intact. Light mode uses
+  deeper cyan/violet/green/amber/coral accents with pale status badges for contrast; the semantic
+  tokens and AA checks are in `test/theme.test.mjs`.
+
+**Apply** still writes the strategy and `docs/agents/fleet.json` with 600 backups and runs the routing
+gate. **Deploy to Orca** still asks for confirmation, starts only the supported Orca workers, and
+offers **Retry deploy** when one fails. A dispatched agent's return pulse is driven by the real deploy
+response, not a timer.
+
 ## 6. OpenRouter
 
 | agent | can use OpenRouter? |
