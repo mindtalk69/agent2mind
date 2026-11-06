@@ -70,3 +70,23 @@ test('a flagless TUI candidate keeps an empty model flag', () => {
   assert.equal(out[0].flag, '');
   assert.equal(out[0].flagVerified, false);
 });
+
+test('a known headless contract is discovered with subcommand help', () => {
+  let helpArgs = null;
+  const out = discoverAgents({
+    roster: [],
+    known: [{
+      id: 'goose', bin: 'goose', lane: 'core', flag: '--model', flagVerified: false,
+      headless: { helpArgs: ['run', '--help'], required: ['-t'], command: 'goose run -t "$prompt"' },
+      dispatchable: false
+    }],
+    whichFn: () => '/opt/goose',
+    probeFn: (_bin, opts) => {
+      helpArgs = opts.helpArgs;
+      return { found: true, path: '/opt/goose', modelFlag: '--model', version: '1.57', help: 'goose run --no-session -t' };
+    }
+  });
+  assert.deepEqual(helpArgs, ['run', '--help']);
+  assert.equal(out[0].flagVerified, true);
+  assert.equal(out[0].headless.command, 'goose run -t "$prompt"');
+});

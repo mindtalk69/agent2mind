@@ -10,6 +10,8 @@ const warn = (id, label, detail, step) => ({ id, label, status: 'warn', detail, 
 const fail = (id, label, detail, step) => ({ id, label, status: 'fail', detail, step });
 const skip = (id, label, detail) => ({ id, label, status: 'skip', detail });
 
+import { HEADLESS } from './headless.mjs';
+
 function installStep(a) {
   return {
     id: 'install',
@@ -71,6 +73,22 @@ function orcaStep(a) {
   };
 }
 
+function headlessStep(a, h, missing = []) {
+  return {
+    id: 'headless',
+    title: `Use the documented headless command for ${a.id}`,
+    why: missing.length
+      ? `The ${a.id} subcommand help is missing: ${missing.join(', ')}. Top-level --help is not enough for headless use.`
+      : `The ${a.id} headless contract is available; use the documented command.`,
+    commands: [
+      `${a.bin} ${h.helpArgs.join(' ')}`,
+      ...(h.env || []).map((e) => `export ${e}`),
+      h.command.replace('$prompt', '"Say exactly: ok"'),
+      `# docs: ${h.docs}`
+    ]
+  };
+}
+
 // Static, deterministic verification. It never sends a model prompt; the
 // operator gets explicit copyable steps for anything agent2mind cannot do.
 export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = null, orcaId = null } = {}) {
@@ -78,7 +96,8 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
   const steps = [];
   const a = agent || {};
   const s = strategy || {};
-  const runProbe = a.ready ? (probe || probeBin(a.bin)) : { found: false };
+  const headless = HEADLESS[a.id] || null;
+  const runProbe = a.ready ? (probe || probeBin(a.bin, { helpArgs: headless ? headless.helpArgs : ['--help'] })) : { found: false };
   const selected = String(s.model || a.model?.value || '').trim();
   const advertised = Array.isArray(a.advertised) ? a.advertised : [];
 
@@ -98,6 +117,21 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
   if (!a.flag) checks.push(skip('flag', 'model flag', 'vendor-managed; no model flag is expected'));
   else if (!runProbe || !runProbe.modelFlag) { checks.push(fail('flag', 'model flag', `${a.flag} was not found in --help`)); steps.push(flagStep(a)); }
   else checks.push(pass('flag', 'model flag', `${runProbe.modelFlag} found in --help`));
+
+  if (headless) {
+    const help = String(runProbe.help || '');
+    const missing = headless.required.filter((f) => !help.includes(f));
+    if (!runProbe.found) {
+      checks.push(skip('headless', 'headless command', 'cannot inspect the subcommand help until the binary is installed'));
+    } else if (missing.length) {
+      checks.push(fail('headless', 'headless command', `subcommand help is missing ${missing.join(', ')}`));
+      steps.push(headlessStep(a, headless, missing));
+    } else {
+      checks.push(pass('headless', 'headless command', headless.command));
+    }
+  } else {
+    checks.push(skip('headless', 'headless command', 'no curated headless contract for this CLI'));
+  }
 
   if (!a.flag) checks.push(skip('model', 'model', 'vendor-managed; model lives in the vendor profile'));
   else if (!selected) { checks.push(fail('model', 'model', 'no model is selected')); steps.push(modelStep(a, selected, advertised)); }
@@ -119,7 +153,7 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
 
   const failures = checks.filter((c) => c.status === 'fail').length;
   const warnings = checks.filter((c) => c.status === 'warn').length;
-  const context7 = steps.filter((x) => ['flag', 'cli', 'model'].includes(x.id)).map((x) => ({
+  const context7 = steps.filter((x) => ['flag', 'cli', 'model', 'headless'].includes(x.id)).map((x) => ({
     library: a.id,
     query: `${a.bin} CLI ${x.id === 'model' ? 'model list/model flag' : x.id === 'flag' ? 'model flag' : 'authentication'} documentation`
   }));

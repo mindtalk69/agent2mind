@@ -39,17 +39,18 @@ export function which(bin) {
   return null;
 }
 
-export function probeBin(bin) {
+export function probeBin(bin, { helpArgs = ['--help'] } = {}) {
   const p = which(bin);
-  if (!p) return { bin, found: false, path: null, modelFlag: null, effortFlag: null, version: null };
+  if (!p) return { bin, found: false, path: null, modelFlag: null, effortFlag: null, version: null, help: '', helpArgs };
+  const args = Array.isArray(helpArgs) && helpArgs.length ? helpArgs : ['--help'];
   let help = '';
-  try { help = execFileSync(p, ['--help'], { timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { help = String(e.stdout || '') + String(e.stderr || ''); }
+  try { help = execFileSync(p, args, { timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { help = String(e.stdout || '') + String(e.stderr || ''); }
   let version = null;
   try { version = execFileSync(p, ['--version'], { timeout: 6000, encoding: 'utf8' }).trim().split('\n')[0]; } catch {}
   const modelFlag = (help.match(/--[a-z-]*model[a-z-]*/) || [])[0] || null;
   const effortFlag = (help.match(/--[a-z-]*effort[a-z-]*/) || [])[0] || null;
   const providerLine = (help.split('\n').find((l) => /provider/i.test(l)) || '').trim().slice(0, 120);
-  return { bin, found: true, path: p, modelFlag, effortFlag, version, providerLine };
+  return { bin, found: true, path: p, modelFlag, effortFlag, version, providerLine, help, helpArgs: args };
 }
 
 export function readCatalog() {

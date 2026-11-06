@@ -54,3 +54,28 @@ test('a flagless vendor-managed agent skips model checks', () => {
   assert.equal(out.checks.find((c) => c.id === 'model').status, 'skip');
   assert.equal(out.checks.find((c) => c.id === 'flag').status, 'skip');
 });
+
+test('goose checks its documented headless subcommand, not top-level help', () => {
+  const out = verifyAgent(agent({ id: 'goose', bin: 'goose', advertised: ['model-a'] }), {
+    strategy: strategy(),
+    probe: { found: true, path: '/opt/goose', modelFlag: '--model', version: '1.57', help: 'Usage: goose run --no-session -t --text' },
+    dispatcher: '  goose) need goose; goose run ${GOOSE_FLAGS:-} -t "$prompt" ;;\n',
+    orcaId: 'goose'
+  });
+  const headless = out.checks.find((c) => c.id === 'headless');
+  assert.equal(headless.status, 'pass');
+  assert.match(headless.detail, /goose run --no-session/);
+});
+
+test('a headless contract with missing flags is blocking and gives the docs command', () => {
+  const out = verifyAgent(agent({ id: 'goose', bin: 'goose' }), {
+    strategy: strategy(),
+    probe: { found: true, path: '/opt/goose', modelFlag: '--model', version: '1.57', help: 'Usage: goose run --help' },
+    dispatcher: '  goose) need goose; goose ${GOOSE_FLAGS:-} "$prompt" ;;\n',
+    orcaId: 'goose'
+  });
+  assert.equal(out.checks.find((c) => c.id === 'headless').status, 'fail');
+  const step = out.manual.find((m) => m.id === 'headless');
+  assert.ok(step);
+  assert.ok(step.commands.some((c) => c.includes('goose-docs.ai')));
+});

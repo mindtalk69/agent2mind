@@ -1,5 +1,6 @@
 import { AGENTS, DEFAULT_AGENTS, EXCLUDED } from './agents.mjs';
 import { which, probeBin } from './scan.mjs';
+import { HEADLESS } from './headless.mjs';
 
 // CLIs we are willing to auto-discover. This is deliberately a short, curated
 // list, not a scan of every executable on PATH: registering an unknown binary as
@@ -17,14 +18,14 @@ export const DISCOVERABLE = [
   },
   {
     id: 'goose', bin: 'goose', lane: 'core implementation', catalog: null,
-    flag: '--model', flagVerified: false,
+    flag: '--model', flagVerified: false, headless: HEADLESS.goose,
     flagNote: 'Goose reads provider/model from ~/.config/goose; agent-dispatch has no goose branch',
     openrouter: 'vendor', orNote: 'Block Goose — provider/model in Goose config; no dispatcher branch',
     dispatchable: false
   },
   {
     id: 'cline', bin: 'cline', lane: 'core implementation', catalog: null,
-    flag: '--model', flagVerified: true,
+    flag: '--model', flagVerified: true, headless: HEADLESS.cline,
     flagNote: 'cline --help: -m/--model; provider and auth are configured with cline auth',
     openrouter: 'vendor', orNote: 'Cline — headless `cline --yolo --json`; no Orca id or dispatcher branch',
     dispatchable: false
@@ -77,7 +78,7 @@ export function discoverAgents({ roster = AGENTS, known = DISCOVERABLE, whichFn 
     const path = whichFn(k.bin);
     if (!path) continue;
     let probe = { found: true, path, modelFlag: null, effortFlag: null, version: null, providerLine: '' };
-    try { probe = probeFn(k.bin) || probe; } catch {}
+    try { probe = probeFn(k.bin, k.headless ? { helpArgs: k.headless.helpArgs } : undefined) || probe; } catch {}
     out.push(candidateOf(k, probe, path));
     seenBins.add(k.bin);
   }

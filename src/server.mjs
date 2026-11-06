@@ -424,12 +424,21 @@ const server = http.createServer(async (req, res) => {
       try { id = decodeURIComponent(url.pathname.slice('/api/agents/'.length, -'/verify'.length)); } catch {}
       const scan = scanAll();
       const a = scan.agents.find((x) => x.id === id);
-      if (!a) return json(res, 404, { error: 'unknown agent' });
+      if (!a) {
+        const inStrategy = !!S.loadStrategy(scan).agents.find((x) => x.id === id);
+        return json(res, 404, {
+          error: `agent "${id}" is not in data/agents.json`,
+          hint: inStrategy
+            ? 'It exists in strategy data but not the roster. Refresh Fleet and register it with Scan & register.'
+            : 'Refresh Fleet; if this is a scanned candidate, register it first.'
+        });
+      }
       try {
         const strategy = S.loadStrategy(scan);
         const sa = strategy.agents.find((x) => x.id === id) || {};
         return json(res, 200, verifyAgent(a, { strategy: sa }));
       } catch (e) {
+        console.error('verify failed', id, e && e.stack || e);
         return json(res, 500, { error: String((e && e.message) || e) });
       }
     }

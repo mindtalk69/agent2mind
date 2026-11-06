@@ -1386,6 +1386,7 @@ function agentScanModal(candidates) {
         <span class="tag ${needs ? 'warn' : 'ok'}">${esc(why)}</span>
       </div>
       <div class="docs-row"><span class="lbl">model flag</span><span class="why">${esc(c.flag)}${c.flagVerified ? ' · found in --help' : ' · unverified'}</span></div>
+      ${c.headless ? `<div class="docs-row"><span class="lbl">headless</span><span class="why">${esc(c.headless.command)}</span></div>` : ''}
       <div class="docs-row"><span class="lbl">default model</span><span class="why">not set — choose it on the card after registering</span></div>
       ${c.flagNote ? `<div class="docs-row"><span class="why">${esc(c.flagNote)}</span></div>` : ''}
     </div>`;
@@ -1500,9 +1501,11 @@ async function openVerify(id) {
   el.hidden = false;
   try {
     const r = await fetch(`/api/agents/${encodeURIComponent(id)}/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
-    const d = await r.json();
+    const text = await r.text();
+    let d = {};
+    try { d = JSON.parse(text); } catch { d = { error: text.slice(0, 300) || ('HTTP ' + r.status) }; }
     if (gen !== VERIFY_GEN) return;
-    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}${d.error ? ': ' + d.error : ''}${d.hint ? ' — ' + d.hint : ''}`);
     el.innerHTML = verifyModal(d);
   } catch (e) {
     if (gen !== VERIFY_GEN) return;

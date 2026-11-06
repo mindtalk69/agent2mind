@@ -66,7 +66,8 @@ export function addAgent(spec) {
     orNote: String(spec.orNote || ''),
     source: spec.source === 'scan' ? 'scan' : 'manual',
     addedAt: spec.addedAt || null,
-    dispatchable: spec.dispatchable !== false
+    dispatchable: spec.dispatchable !== false,
+    ...(spec.headless ? { headless: spec.headless } : {})
   };
   AGENTS = [...AGENTS, agent];
   write(AGENTS);
