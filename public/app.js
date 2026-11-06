@@ -314,6 +314,8 @@ function costLine() {
 
 function renderProjects() {
   const DOC_KEYS = ['claude', 'agents', 'context', 'log', 'ladder'];
+  const allChecked = S.scan.projects.length > 0 && S.scan.projects.every((p) => S.strategy.projects[p.name]?.apply);
+  const someChecked = S.scan.projects.some((p) => S.strategy.projects[p.name]?.apply);
   const rows = S.scan.projects.map((p) => {
     const cfg = S.strategy.projects[p.name] || { apply: false };
     const gaps = [];
@@ -323,7 +325,7 @@ function renderProjects() {
     const docs = p.docs || {};
     const have = DOC_KEYS.filter((k) => docs[k]).length;
     const docsBtn = `<button class="btn ghost mini${have < DOC_KEYS.length ? ' thin' : ''}" data-docs="${esc(p.name)}" title="${have}/${DOC_KEYS.length} project documents present — click to scan">${have}/${DOC_KEYS.length}</button>`;
-    return `<tr>
+    return `<tr class="${cfg.apply ? 'project-on' : ''}">
       <td><label class="chk"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${esc(p.name)}</label></td>
       <td><span class="tag">${esc(p.stack)}</span></td>
       <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
@@ -331,10 +333,12 @@ function renderProjects() {
       <td class="src">${esc(p.agentsUsed.join(', ') || '—')}</td>
       <td>${docsBtn}</td>
       <td class="src">${gaps.length ? '<span class="gap">' + esc(gaps.join(', ')) + '</span>' : '—'}</td>
-      <td><button class="btn ghost mini" data-diagram="${esc(p.name)}">map</button></td>
+      <td><button class="btn ghost mini btn-with-icon" data-diagram="${esc(p.name)}" title="Open the saved fleet.json lane map"><svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5 6 2l4 2 4-1.5v11L10 15l-4-2-4 1.5zM6 2v11m4-9v11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>map</span></button></td>
     </tr>`;
   }).join('');
-  $('#projects').innerHTML = `<thead><tr><th>project</th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>docs</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
+  $('#projects').innerHTML = `<thead><tr><th><label class="chk"><input type="checkbox" data-projects-all ${allChecked ? 'checked' : ''} ${someChecked && !allChecked ? 'data-indeterminate="1"' : ''} ${S.scan.projects.length ? '' : 'disabled'} aria-label="select all projects" /> all projects</label></th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>docs</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
+  const all = document.querySelector('[data-projects-all]');
+  if (all && someChecked && !allChecked) all.indeterminate = true;
 }
 
 function renderTooling() {
@@ -1292,6 +1296,24 @@ document.addEventListener('input', (e) => {
     if (p) p.textContent = '→ ' + preview(a, S.scan.agents.find((x) => x.id === a.id) || {});
     save(); return;
   }
+  if (e.target.matches('[data-projects-all]')) {
+    const checked = e.target.checked;
+    for (const p of S.scan.projects) {
+      S.strategy.projects[p.name] = S.strategy.projects[p.name] || { apply: false, agents: [] };
+      S.strategy.projects[p.name].apply = checked;
+    }
+    if (checked) {
+      if (!ARCH_PROJECT || !S.strategy.projects[ARCH_PROJECT]?.apply) ARCH_PROJECT = S.scan.projects[0]?.name || '';
+      ARCH_PLAN = null;
+    } else {
+      ARCH_PROJECT = '';
+      ARCH_PLAN = null;
+    }
+    renderProjects();
+    renderArchitecture();
+    saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
+    return;
+  }
   const cb = e.target.closest('[data-project]');
   if (cb) {
     const name = cb.dataset.project;
@@ -1305,6 +1327,15 @@ document.addEventListener('input', (e) => {
       ARCH_PROJECT = next ? next.name : '';
       ARCH_PLAN = null;
     }
+    cb.closest('tr')?.classList.toggle('project-on', cb.checked);
+    const boxes = [...document.querySelectorAll('[data-project]')];
+    const all = document.querySelector('[data-projects-all]');
+    if (all) {
+      const checked = boxes.filter((el) => el.checked).length;
+      all.checked = boxes.length > 0 && checked === boxes.length;
+      all.indeterminate = checked > 0 && checked < boxes.length;
+    }
+    renderArchitecture();
     saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
   }
 });

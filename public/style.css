@@ -368,3 +368,13 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c9d6ea;backgro
 .verify-context{display:flex;flex-direction:column;gap:5px;margin:12px 0;padding:9px 11px;border:1px solid #1d2a3d;border-radius:8px;background:#0b121b;color:var(--dim);font-size:11.5px}
 .verify-context b{color:#67e8f9;font-size:10px;text-transform:uppercase;letter-spacing:.6px}
 .verify-context code{display:block}
+
+/* Projects: checked rows are visibly part of the active fleet. */
+#projects tbody tr.project-on td{background:#0e2a22;color:#d8ffe9}
+#projects tbody tr.project-on td:first-child{box-shadow:inset 3px 0 0 #3ddc97}
+#projects tbody tr.project-on .src{color:#9fd9bd}
+#projects tbody tr.project-on .tag{border-color:#256b52;background:#123528;color:#b9f7d9}
+#projects tbody tr.project-on .gap{color:#ffd98a}
+
+.btn-with-icon{display:inline-flex;align-items:center;gap:5px}
+.btn-ico{width:12px;height:12px;flex:0 0 auto;display:block}
