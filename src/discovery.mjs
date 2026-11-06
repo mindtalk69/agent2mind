@@ -23,6 +23,13 @@ export const DISCOVERABLE = [
     dispatchable: false
   },
   {
+    id: 'freebuff', bin: 'freebuff', lane: 'core implementation', catalog: null,
+    flag: '', flagVerified: false,
+    flagNote: 'Freebuff is an interactive TUI; no headless command or model flag yet',
+    openrouter: 'vendor', orNote: 'Freebuff — manual TUI; no Orca agent id or dispatcher branch',
+    dispatchable: false
+  },
+  {
     id: 'minimax-code', bin: 'mcode', lane: 'core implementation', catalog: null,
     flag: '--model', flagVerified: false,
     flagNote: 'MiniMax Code needs mcode login/provider setup; agent-dispatch has no mcode branch',

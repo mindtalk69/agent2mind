@@ -58,7 +58,7 @@ export function addAgent(spec) {
     id, bin,
     lane: String(spec.lane || 'unassigned').trim(),
     catalog: spec.catalog ? String(spec.catalog) : null,
-    flag: String(spec.flag || '--model'),
+    flag: spec.flag != null ? String(spec.flag) : '--model',
     flagVerified: !!spec.flagVerified,
     flagNote: String(spec.flagNote || 'added from the dashboard'),
     openrouter: modes.includes(spec.openrouter) ? spec.openrouter : 'vendor',

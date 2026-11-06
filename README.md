@@ -216,8 +216,8 @@ The roster is **data**, not code: `data/agents.json`. The dashboard has an **Add
 `<bin> --help` + `--version` and fills the model flag for you. A `×` on any card removes it.
 **Scan & register** checks the curated known-agent CLI list on PATH / `.agents/bin`, previews the
 installed CLIs missing from the roster, and registers only the ones you confirm. The list covers the
-roster defaults plus Kimi, Goose and MiniMax Code; those three stay **dispatch unsupported** until
-`agent-dispatch` has branches for them. A new agent lands
+roster defaults plus Kimi, Goose, Freebuff and MiniMax Code; those four stay **dispatch unsupported**
+until `agent-dispatch` has branches for them. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
 verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
 A vendor-managed CLI with no model flag/catalog — CodeBuddy, and Goose until its flag is verified —
