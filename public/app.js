@@ -23,8 +23,12 @@ const ARCH_UI = {
   suppressClick: false,
   motion: true,
   motionOverride: false,
-  interactTimer: null
+  interactTimer: null,
+  inspectorCollapsed: false
 };
+try {
+  ARCH_UI.inspectorCollapsed = localStorage.getItem('a2m-inspector') === 'collapsed';
+} catch {}
 const ARCH_SESSION = { deploy: null, project: '' };
 let ARCH_OP_GEN = 0;
 let ARCH_EVENTS = [];
@@ -1451,7 +1455,7 @@ function renderArchInspector() {
   const selection = ARCH_UI.selection || {};
   el.dataset.open = ARCH_UI.selectionExplicit || (selection.kind && selection.kind !== 'orchestrator') ? 'true' : 'false';
   const scrim = $('#arch-sheet-scrim');
-  if (scrim) scrim.hidden = !(ARCH_UI.mode === 'stacked' && el.dataset.open === 'true');
+  if (scrim) scrim.hidden = !(ARCH_UI.mode === 'stacked' && el.dataset.open === 'true' && !archInspectorCollapsed());
   const model = ARCH_UI.model;
   if (!model) {
     el.innerHTML = '<div class="inspector-empty">The architecture view is waiting for live state.</div>';
@@ -1873,6 +1877,8 @@ function fitArchView(animate) {
     y: Math.max(18, (vh - h * scale) / 2),
     manual: false
   };
+  viewport.scrollLeft = 0;
+  viewport.scrollTop = 0;
   applyArchView(animate);
 }
 
@@ -1887,6 +1893,8 @@ function resetArchView() {
     y: 0,
     manual: true
   };
+  viewport.scrollLeft = 0;
+  viewport.scrollTop = 0;
   applyArchView(true);
   archMarkInteracted();
 }
@@ -1901,12 +1909,14 @@ function zoomArch(factor, clientX, clientY) {
   const ay = clientY == null ? rect.top + rect.height / 2 : clientY;
   const oldScale = ARCH_UI.view.scale || 1;
   const newScale = archClamp(oldScale * factor, 0.35, 2.2);
-  const wx = (ax - rect.left - ARCH_UI.view.x) / oldScale;
-  const wy = (ay - rect.top - ARCH_UI.view.y) / oldScale;
+  const sx = viewport.scrollLeft || 0;
+  const sy = viewport.scrollTop || 0;
+  const wx = (ax - rect.left + sx - ARCH_UI.view.x) / oldScale;
+  const wy = (ay - rect.top + sy - ARCH_UI.view.y) / oldScale;
   ARCH_UI.view = {
     scale: newScale,
-    x: ax - rect.left - wx * newScale,
-    y: ay - rect.top - wy * newScale,
+    x: ax - rect.left + sx - wx * newScale,
+    y: ay - rect.top + sy - wy * newScale,
     manual: true
   };
   applyArchView(true);
@@ -2235,6 +2245,7 @@ function renderArchitecture() {
   root.dataset.mode = mode;
   root.dataset.motion = ARCH_UI.motion ? 'on' : 'off';
   root.dataset.paused = ARCH_UI.paused ? 'true' : 'false';
+  archSyncInspector();
   if (modeChanged || viewChanged) root.classList.remove('has-interacted');
   let model;
   try {
@@ -2288,6 +2299,30 @@ function archSetPaused(paused) {
   else if (archVisible() && ARCH_PROJECT) startArchActivity();
 }
 
+function archInspectorCollapsed() {
+  return ARCH_UI.inspectorCollapsed === true;
+}
+
+function archSyncInspector() {
+  const root = $('#arch-root');
+  if (root) root.dataset.inspector = archInspectorCollapsed() ? 'collapsed' : 'expanded';
+  const button = document.querySelector('[data-arch-inspector-toggle]');
+  if (button) {
+    const collapsed = archInspectorCollapsed();
+    button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    button.title = collapsed ? 'Show side panel (I)' : 'Hide side panel (I)';
+  }
+  try { localStorage.setItem('a2m-inspector', archInspectorCollapsed() ? 'collapsed' : 'expanded'); } catch {}
+}
+
+function archToggleInspector() {
+  ARCH_UI.inspectorCollapsed = !archInspectorCollapsed();
+  archSyncInspector();
+  renderArchInspector();
+  scheduleArchLayout();
+  archMarkInteracted();
+}
+
 function archSyncMotion() {
   const root = $('#arch-root');
   if (root) root.dataset.motion = ARCH_UI.motion ? 'on' : 'off';
@@ -2305,9 +2340,11 @@ function initArchitecture() {
   const canvas = $('#arch-canvas');
   if (!canvas) return;
   archSyncMotion();
+  archSyncInspector();
 
   canvas.addEventListener('pointerdown', (e) => {
     if (ARCH_UI.mode !== 'canvas' || e.button !== 0) return;
+    if (e.pointerType === 'touch') return;
     if (e.target.closest('button,select,a,.orchestrator-panel,.agent-panel,.gate-panel')) return;
     ARCH_UI.drag = { x: e.clientX, y: e.clientY, ox: ARCH_UI.view.x, oy: ARCH_UI.view.y, moved: false, pointerId: e.pointerId };
     try { canvas.setPointerCapture(e.pointerId); } catch {}
@@ -2340,6 +2377,10 @@ function initArchitecture() {
   canvas.addEventListener('pointercancel', endDrag);
   canvas.addEventListener('wheel', (e) => {
     if (ARCH_UI.mode !== 'canvas') return;
+    if (!e.ctrlKey && !e.metaKey) {
+      archMarkInteracted();
+      return;
+    }
     e.preventDefault();
     const factor = Math.exp(-e.deltaY * 0.0014);
     zoomArch(archClamp(factor, 0.75, 1.33), e.clientX, e.clientY);
@@ -2357,6 +2398,7 @@ function initArchitecture() {
     else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomArch(0.86); }
     else if (e.key === '0') { e.preventDefault(); fitArchView(true); archMarkInteracted(); }
     else if (e.key === '1') { e.preventDefault(); resetArchView(); }
+    else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); archToggleInspector(); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
       const step = 42;
@@ -2387,6 +2429,7 @@ function initArchitecture() {
       archSyncMotion();
       return;
     }
+    if (target.closest('[data-arch-inspector-toggle]')) { archToggleInspector(); return; }
     if (target.closest('#arch-refresh')) { archRefreshState(); return; }
     const projectTab = target.closest('[data-arch-project]');
     if (projectTab) {
