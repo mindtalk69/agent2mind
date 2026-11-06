@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-05T14:35:33.514Z",
+  "updated": "2026-11-06T06:35:53.025Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -38,7 +38,7 @@
       "id": "dsh",
       "enabled": true,
       "lane": "long-tail fixes",
-      "model": "",
+      "model": "deepseek-v4-pro",
       "effort": "",
       "modelFlag": "",
       "baseFlags": "--profile headless",
@@ -129,6 +129,28 @@
       "model": "minimax/MiniMax-M3.1-Flash",
       "effort": "",
       "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "cline",
+      "enabled": true,
+      "lane": "core implementation",
+      "model": "",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": ""
+    },
+    {
+      "id": "freebuff",
+      "enabled": true,
+      "lane": "core implementation",
+      "model": "",
+      "effort": "",
+      "modelFlag": "",
       "baseFlags": "",
       "extraFlags": "",
       "note": ""
