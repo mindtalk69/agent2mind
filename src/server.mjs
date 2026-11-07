@@ -10,6 +10,8 @@ import * as S from './strategy.mjs';
 import * as OR from './openrouter.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
 import { inspectTooling, toolingApply } from './tooling.mjs';
+import { planMcpRegistration, applyMcpRegistration } from './mcp-register.mjs';
+import { thirdPartyPayload } from './third-party.mjs';
 import { projectActivity } from './activity.mjs';
 import { listRuns, readRunLog, runtimeContext } from './runs.mjs';
 import { orcaSnapshot, orcaWorkerRead } from './orca-monitor.mjs';
@@ -345,8 +347,18 @@ const server = http.createServer(async (req, res) => {
       if (!plan) return json(res, 400, { error: 'no valid plan' });
       return json(res, 200, validatePlan(plan, scan, strategy, p.name, { taskType: b.taskType || '' }));
     }
+    if (url.pathname === '/api/third-party' && req.method === 'GET') {
+      return json(res, 200, thirdPartyPayload());
+    }
     if (url.pathname === '/api/tooling' && req.method === 'POST') {
       const b = await body(req);
+      if (b.apply === true && b.acceptThirdParty !== true) {
+        return json(res, 428, {
+          error: 'third-party consent required',
+          hint: 'Review the tools and licences, then retry with acceptThirdParty: true.',
+          thirdParty: thirdPartyPayload()
+        });
+      }
       const scan = scanAll();
       const wanted = b.project === 'all' ? scan.projects.map((p) => p.name) : [String(b.project || '')];
       const targets = scan.projects.filter((p) => wanted.includes(p.name));
@@ -364,8 +376,28 @@ const server = http.createServer(async (req, res) => {
           results.push({ project: p.name, ok: false, error: String((e && e.message) || e) });
         }
       }
+      let mcp = null;
+      if (b.mcp !== false) {
+        try {
+          const plan = planMcpRegistration();
+          if (b.apply === true) {
+            const out = applyMcpRegistration(plan);
+            const adds = out.results.filter((r) => r.action === 'add');
+            mcp = {
+              ok: !!out.command && adds.every((r) => r.applied),
+              command: out.command,
+              results: adds.map((r) => ({
+                agent: r.id, applied: !!r.applied, cmd: r.cmd || r.file || '',
+                status: r.status ?? null, error: String(r.error || r.stderr || '').slice(-300)
+              }))
+            };
+          } else {
+            mcp = { ok: true, command: plan.command, plan: plan.actions };
+          }
+        } catch (e) { mcp = { ok: false, error: String((e && e.message) || e) }; }
+      }
       cache = { at: 0, value: null };
-      return json(res, 200, { ok: results.every((x) => x.ok), results });
+      return json(res, 200, { ok: results.every((x) => x.ok) && (!mcp || mcp.ok !== false), results, mcp });
     }
     if (url.pathname === '/api/scaffold' && req.method === 'POST') {
       const b = await body(req);

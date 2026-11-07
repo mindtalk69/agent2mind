@@ -205,6 +205,8 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/orchestrator.mjs` — Claude/JEV/Hermes orchestrator contract inserted into both generated docs.
 - `src/ladder.mjs` — routing-log evidence → ordered rungs + `LADDER.md`.
 - `src/tooling.mjs` — RTK + jCodeMunch project files, status and apply.
+- `src/mcp-register.mjs` — user-level jCodeMunch MCP registration for installed agent CLIs.
+- `src/third-party.mjs` — credits, sources, licences and consent manifest for external tools.
 - `src/tokeneconomizer.mjs` — TokenEconomizer detection, per-agent install plan and apply.
 - `src/scaffold.mjs` — new-project scaffolder and existing-project bootstrap.
 - `src/cli.mjs` — the headless surface; `public/` — the dashboard.

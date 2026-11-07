@@ -3,6 +3,8 @@ import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './he
 import * as S from './strategy.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
 import { toolingPlan, toolingApply } from './tooling.mjs';
+import { planMcpRegistration, applyMcpRegistration } from './mcp-register.mjs';
+import { thirdPartyText } from './third-party.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs } from './context.mjs';
@@ -110,13 +112,25 @@ if (cmd === 'bootstrap') {
 if (cmd === 'tooling') {
   const all = process.argv.includes('--all');
   const yes = process.argv.includes('--yes');
+  const acceptThirdParty = process.argv.includes('--accept-third-party');
   const name = process.argv[3];
   if (!all && (!name || name.startsWith('--'))) {
-    console.error('usage: node src/cli.mjs tooling <project>|--all [--yes]');
+    console.error('usage: node src/cli.mjs tooling <project>|--all [--yes] [--accept-third-party] [--no-mcp]');
     process.exit(2);
+  }
+  if (yes && !acceptThirdParty) {
+    console.error(thirdPartyText());
+    console.error('\nRefusing to install or register third-party tools without --accept-third-party.');
+    console.error('Review docs/THIRD-PARTY.md, then rerun with: --yes --accept-third-party');
+    process.exit(2);
+  }
+  if (!yes) {
+    console.log('\nthird-party tools: RTK, jCodeMunch (free for non-commercial use; commercial use needs a paid licence), TokenEconomizer, uv.');
+    console.log('Review docs/THIRD-PARTY.md. Applying requires: --yes --accept-third-party.');
   }
   const names = all ? scan.projects.map((p) => p.name) : [name];
   let failed = 0;
+  let installShown = false;
   for (const project of names) {
     try {
       const plan = toolingPlan({ project, scan });
@@ -124,6 +138,11 @@ if (cmd === 'tooling') {
       console.log(`\n${project}  ${plan.dir}`);
       console.log(`  before: rtk=${s.rtk ? 'yes' : 'no'} codex-hook=${s.codexHook ? 'yes' : 'no'} agents-policy=${s.agentsPolicy ? 'yes' : 'no'} claude-policy=${s.claudePolicy ? 'yes' : 'no'} te=${s.te ? 'yes' : 'no'}`);
       console.log(`  tools:  rtk=${plan.tools.rtk || 'MISSING'} jcm=${plan.tools.jcmCmd || 'MISSING'}${plan.tools.jcmCmd && plan.tools.jcmCmd === plan.tools.uvx ? ' (via uvx)' : ''} te=${plan.te.clone || 'MISSING'}${plan.te.available.length ? ' (' + plan.te.available.join(',') + ')' : ''}`);
+      if (plan.install.length && !installShown) {
+        console.log('  install missing tools first:');
+        for (const m of plan.install) console.log(`    ${m.id}: ${m.install}`);
+        installShown = true;
+      }
       if (!plan.tools.rtk || !plan.tools.jcmCmd) { console.log('  refused: missing tool'); failed++; continue; }
       if (plan.te.actions.length) console.log('  te:     ' + plan.te.actions.map((a) => a.line).join('\n          '));
       console.log('  rtk:    ' + (yes ? 'rtk init --codex' : 'rtk init --codex (write mode only)'));
@@ -141,6 +160,27 @@ if (cmd === 'tooling') {
       if (yes && (!a.rtk || !a.agentsPolicy || !a.claudePolicy)) { console.log('  WARN: expected files/policies missing'); failed++; }
       if (yes && !a.te) { console.log('  WARN: TokenEconomizer is not registered with an available agent'); failed++; }
     } catch (e) { console.error(`${project}: ${e.message}`); failed++; }
+  }
+  if (!process.argv.includes('--no-mcp')) {
+    try {
+      const mcp = planMcpRegistration();
+      console.log('\nMCP: jcodemunch');
+      if (!mcp.command) { console.log('  jcodemunch-mcp: MISSING — install it for this account first'); if (yes) failed++; }
+      for (const a of mcp.actions) {
+        const loc = a.file || a.binPath || '';
+        console.log(`  ${a.id.padEnd(8)} ${a.action}${a.reason ? ' — ' + a.reason : ''}${loc ? ' (' + loc + ')' : ''}`);
+        if (yes && a.action === 'error') failed++;
+      }
+      if (yes) {
+        const out = applyMcpRegistration(mcp);
+        for (const r of out.results) {
+          if (r.action !== 'add') continue;
+          console.log(`  $ ${r.cmd || r.file}`);
+          if (!r.applied) { console.log(`    failed${r.status != null ? ' (exit ' + r.status + ')' : ''}: ${String(r.error || r.stderr || r.stdout || '').slice(-300)}`); failed++; }
+          else console.log('    registered' + (r.backup ? ' (backup ' + r.backup + ')' : ''));
+        }
+      }
+    } catch (e) { console.error('mcp: ' + String((e && e.message) || e)); failed++; }
   }
   if (!yes) console.log('\ndry run — nothing written. add --yes to apply.');
   process.exit(failed ? 1 : 0);

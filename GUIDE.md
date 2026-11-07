@@ -141,7 +141,8 @@ human-readable fleet report. That is the artifact to hand a human (or paste into
 
 ```bash
 node src/cli.mjs tooling agent2mind          # dry run: prints every command, writes nothing
-node src/cli.mjs tooling agent2mind --yes    # RTK + jCodeMunch + TokenEconomizer
+node src/cli.mjs tooling agent2mind --yes --accept-third-party # RTK + jCodeMunch + TokenEconomizer
+node src/cli.mjs tooling --all --yes --accept-third-party --no-mcp # project files only
 ```
 
 Dry run is the default. Apply backs up `AGENTS.md` / `CLAUDE.md` (mode 600), runs `rtk init --codex`
@@ -150,6 +151,18 @@ finds (`claude`, `codex`, `pi`, `opencode`, `hermes`). A missing tool is refused
 result panel shows each command's real exit code and the RTK/jCodeMunch flags plus `TokenEconomizer`.
 jCodeMunch and TokenEconomizer are user-level, so the `te` flag is the same for every project; only
 the project files (`RTK.md`, `@RTK.md`, policies) are per project.
+
+After the project pass, the same command prints an **MCP: jcodemunch** plan and, with `--yes`,
+registers the server once for every MCP-capable agent CLI installed for that account (`claude`,
+`codex`, `agy`, `pi`, `grok`, `opencode`, `hermes`). The dashboard's **Tooling → Apply** does the
+same for the service account (`orca`). Run the CLI as `mlk` for the TUI and as `orca` for Orca; the
+registrations are per Unix account. `muse`, `kimi`, `dsh` and `freebuff` have no stdio MCP client
+and are skipped; `--no-mcp` opts out.
+
+RTK, jCodeMunch, TokenEconomizer and uv are third-party tools. Applying is gated: the dashboard
+shows a popup with each credit, source and licence, and the CLI requires `--accept-third-party`
+after `--yes`. See `docs/THIRD-PARTY.md`; jCodeMunch is free for non-commercial use only and
+commercial use needs a paid licence.
 
 ## 5. Reading the dashboard
 
@@ -435,6 +448,10 @@ agent2mind/
   docs/STRATEGY.md      generated strategy
   docs/REMOTE.md        remote access detail
   docs/CONTEXTS.md      Claude Code TUI vs Orca: roots, MCP config, JEV key, checks
+  docs/TOKEN-STRATEGY.md  token layers, agent coverage, dispatch budget plan
+  docs/TOOLING-INSTALL.md clean-machine install: RTK, jCodeMunch, TokenEconomizer
+  docs/THIRD-PARTY.md   credits, sources, licences and commercial terms for those tools
+  bin/install-tooling.sh  dry-run-by-default installer for the current account
 ```
 
 ## 12. Limits (on purpose)

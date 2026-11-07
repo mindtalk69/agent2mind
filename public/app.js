@@ -4445,6 +4445,85 @@ function toolingLoadingModal(project) {
   </div>`;
 }
 
+// Third-party tools are not ours. Show the credit, source, licence and
+// commercial terms, then require an explicit tick before any write.
+async function openToolingConsent(project, button) {
+  const box = $('#tooling-modal');
+  if (!box) return;
+  box.innerHTML = `<div class="modal-bg"></div><div class="modal-panel verify-panel">
+    <div class="modal-head"><b>${esc(project)} · tooling</b><span class="src">review</span><button class="x" data-close-tooling>×</button></div>
+    <div class="docs-body"><div class="scan-loading"><span class="spinner"></span><div><b>Loading the third-party notice…</b><div class="why">No files will be written before you accept.</div></div></div></div>
+  </div>`;
+  box.hidden = false;
+  let payload;
+  try {
+    const r = await fetch('/api/third-party');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    payload = await r.json();
+  } catch (err) {
+    box.hidden = true; box.innerHTML = '';
+    if (button) { button.disabled = false; button.textContent = 'Tooling'; }
+    return toast('Could not load the third-party notice: ' + String(err.message || err));
+  }
+  const tools = (payload.tools || []).map((t) => `<div class="verify-step">
+    <div class="verify-step-head"><b>${esc(t.name)}</b><span class="src">${esc(t.vendor)}</span></div>
+    <div class="why"><b>Credit:</b> ${esc(t.credit || t.vendor)}</div>
+    <div class="why"><b>Source:</b> <a href="${esc(t.source)}" target="_blank" rel="noopener noreferrer">${esc(t.source)}</a></div>
+    <div class="why"><b>Licence:</b> ${esc(t.license)} — <a href="${esc(t.licenseUrl)}" target="_blank" rel="noopener noreferrer">terms</a></div>
+    <div class="why"><b>Commercial:</b> ${esc(t.commercial)}</div>
+    <div class="why"><b>What it does:</b> ${esc(t.why || '')}</div>
+  </div>`).join('');
+  box.innerHTML = `<div class="modal-bg" data-close-tooling></div>
+    <div class="modal-panel verify-panel">
+      <div class="modal-head"><b>${esc(project)} · third-party tools</b><span class="tag warn">review</span><button class="x" data-close-tooling>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">${esc(payload.notice)} ${esc(payload.licenceControls)}</div>
+        ${tools}
+        <label class="chk" style="display:flex;gap:9px;align-items:flex-start;margin-top:14px;line-height:1.45">
+          <input type="checkbox" id="third-party-accept">
+          <span>I have reviewed each tool's source, licence and commercial terms, and I will comply with them. I understand agent2mind does not bundle, warrant or support these projects.</span>
+        </label>
+      </div>
+      <div class="docs-foot"><span class="src">nothing is written until you continue</span><button class="btn ghost" data-close-tooling>Cancel</button><button class="btn" data-confirm-tooling="${esc(project)}">Accept and continue</button></div>
+    </div>`;
+  box.hidden = false;
+  if (button) { button.disabled = false; button.textContent = 'Tooling'; }
+}
+
+async function runTooling(project) {
+  const box = $('#tooling-modal');
+  if (box) { box.innerHTML = toolingLoadingModal(project); box.hidden = false; }
+  try {
+    const r = await fetch('/api/tooling', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project, apply: true, acceptThirdParty: true })
+    });
+    const out = await r.json();
+    const row = (out.results || []).find((x) => x.project === project);
+    if (!row) { if (box) { box.hidden = true; box.innerHTML = ''; } return toast(out.error || 'tooling failed: no result'); }
+    row.mcp = out.mcp;
+    if (out.mcp && out.mcp.ok === false) { row.ok = false; row.error = row.error || out.mcp.error || 'MCP registration failed'; }
+    if (out.mcp && Array.isArray(out.mcp.results)) {
+      row.commands = [...(row.commands || []), ...out.mcp.results.map((m) => ({ cmd: m.cmd, exit: m.applied ? 0 : 1, stdout: '', error: m.error || '' }))];
+    }
+    box.innerHTML = toolingResultModal(project, row);
+    box.hidden = false;
+    toast(row.ok ? project + ' tooling ready' : project + ' tooling needs attention');
+    await load(true);
+  } catch (err) {
+    if (box) {
+      box.innerHTML = `<div class="modal-bg" data-close-tooling></div><div class="modal-panel verify-panel">
+        <div class="modal-head"><b>${esc(project)} · tooling</b><span class="src">failed</span><button class="x" data-close-tooling>×</button></div>
+        <div class="docs-body"><div class="docs-sum">Tooling apply failed: ${esc(err.message || err)}</div></div>
+        <div class="docs-foot"><span class="src">no files were written</span><button class="btn" data-close-tooling>Close</button></div>
+      </div>`;
+      box.hidden = false;
+    }
+    toast('tooling failed: ' + String(err.message || err));
+  }
+}
+
+
 
 function toolingResultModal(project, row) {
   TOOLING_RESULT = row;
@@ -4455,12 +4534,22 @@ function toolingResultModal(project, row) {
       ${c.stdout ? `<pre class="verify-cmd">${esc(c.stdout)}</pre>` : ''}
       ${c.error ? `<pre class="verify-cmd warn">${esc(c.error)}</pre>` : ''}
     </div>`).join('');
+  const mcp = row.mcp;
+  const mcpFlags = mcp && Array.isArray(mcp.results) ? mcp.results.map((r) => flag(r.applied, 'MCP ' + r.agent)).join('') : '';
+  const mcpNote = mcp
+    ? (mcp.error
+      ? `<div class="docs-row"><span class="lbl">MCP</span><span class="why">${esc(mcp.error)}</span></div>`
+      : mcpFlags
+        ? `<div class="docs-row"><span class="lbl">MCP</span><span class="why">${mcpFlags}</span></div>`
+        : `<div class="docs-row"><span class="lbl">MCP</span><span class="why">already registered</span></div>`)
+    : '';
   return `<div class="modal-bg" data-close-tooling></div>
     <div class="modal-panel verify-panel">
       <div class="modal-head"><b>${esc(project)} · tooling ${row.ok ? 'ready' : 'needs attention'}</b><span class="tag ${row.ok ? 'ok' : 'bad'}">${row.ok ? 'ready' : 'failed'}</span><button class="x" data-close-tooling>×</button></div>
       <div class="docs-body">
-        <div class="docs-sum">${row.ok ? 'RTK and jCodeMunch are configured for this project; TokenEconomizer is registered for the available agents.' : esc(row.error || 'One or more tooling commands failed; see the output below.')}</div>
+        <div class="docs-sum">${row.ok ? 'RTK and jCodeMunch are configured for this project; TokenEconomizer is registered for the available agents and jCodeMunch MCP is registered for this account.' : esc(row.error || 'One or more tooling commands failed; see the output below.')}</div>
         <div class="tool-flags">${flag(flags.rtk, 'RTK')}${flag(flags.codexHook, 'codex hook')}${flag(flags.agentsPolicy, 'jCM AGENTS')}${flag(flags.claudePolicy, 'jCM CLAUDE')}${flag(flags.te, 'TokenEconomizer')}</div>
+        ${mcpNote}
         ${row.backups && row.backups.length ? `<div class="docs-row"><span class="lbl">backups</span><span class="why">${row.backups.map(esc).join(' · ')}</span></div>` : ''}
         <div class="verify-steps-head"><b>Commands</b>${commands ? '<button type="button" class="btn ghost mini" data-copy-tooling>Copy commands</button>' : ''}</div>
         ${commands || '<div class="docs-row"><span class="why">No command output returned.</span></div>'}
@@ -4663,30 +4752,14 @@ document.addEventListener('click', async (e) => {
   const tool = e.target.closest("[data-tool]");
   if (tool) {
     const project = tool.dataset.tool;
-    tool.disabled = true; tool.textContent = 'applying…';
-    const box = $('#tooling-modal');
-    if (box) { box.innerHTML = toolingLoadingModal(project); box.hidden = false; }
-    try {
-      const r = await fetch('/api/tooling', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ project, apply: true }) });
-      const out = await r.json();
-      const row = (out.results || []).find((x) => x.project === project);
-      if (!row) { if (box) { box.hidden = true; box.innerHTML = ''; } return toast(out.error || 'tooling failed: no result'); }
-      box.innerHTML = toolingResultModal(project, row);
-      box.hidden = false;
-      toast(row.ok ? project + ' tooling ready' : project + ' tooling needs attention');
-      await load(true);
-    } catch (err) {
-      if (box) {
-        box.innerHTML = `<div class="modal-bg" data-close-tooling></div><div class="modal-panel verify-panel">
-          <div class="modal-head"><b>${esc(project)} · tooling</b><span class="src">failed</span><button class="x" data-close-tooling>×</button></div>
-          <div class="docs-body"><div class="docs-sum">Tooling apply failed: ${esc(err.message || err)}</div></div>
-          <div class="docs-foot"><span class="src">no files were written</span><button class="btn" data-close-tooling>Close</button></div>
-        </div>`;
-        box.hidden = false;
-      }
-      toast('tooling failed: ' + String(err.message || err));
-    }
-    return;
+    tool.disabled = true; tool.textContent = 'review…';
+    return openToolingConsent(project, tool);
+  }
+  const confirmTool = e.target.closest('[data-confirm-tooling]');
+  if (confirmTool) {
+    const check = document.getElementById('third-party-accept');
+    if (!check || !check.checked) return toast('Review the source and licence terms, then tick the box first');
+    return runTooling(confirmTool.dataset.confirmTooling);
   }
   if (e.target.closest('[data-close-tooling]')) {
     const box = $('#tooling-modal');

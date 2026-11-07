@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { which } from './scan.mjs';
-import { inspectTokeneconomizer, planTokeneconomizer, applyTokeneconomizer } from './tokeneconomizer.mjs';
+import { inspectTokeneconomizer, planTokeneconomizer, applyTokeneconomizer, findTeClone } from './tokeneconomizer.mjs';
 
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const exists = (p) => { try { return fs.statSync(p); } catch { return null; } };
@@ -81,6 +81,38 @@ export function findTooling() {
   };
 }
 
+export function missingTooling({ platform = process.platform, tools = findTooling(), te = findTeClone() } = {}) {
+  const out = [];
+  if (!tools.rtk) {
+    out.push({
+      id: 'rtk',
+      install: platform === 'darwin' ? 'brew install rtk'
+        : platform === 'win32' ? 'winget install rtk-ai.rtk'
+          : 'curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh',
+      verify: 'rtk --version && rtk gain',
+      url: 'https://github.com/rtk-ai/rtk'
+    });
+  }
+  if (!tools.jcm) {
+    out.push({
+      id: 'jcodemunch-mcp',
+      install: tools.uv ? 'uv tool install jcodemunch-mcp'
+        : 'curl -LsSf https://astral.sh/uv/install.sh | sh && uv tool install jcodemunch-mcp',
+      verify: 'jcodemunch-mcp --version',
+      url: 'https://github.com/jgravelle/jcodemunch-mcp'
+    });
+  }
+  if (!te) {
+    out.push({
+      id: 'TokenEconomizer',
+      install: 'git clone https://github.com/microsoft/TokenEconomizer.git ~/TokenEconomizer',
+      verify: '~/TokenEconomizer/plugin/scripts/te --help',
+      url: 'https://github.com/microsoft/TokenEconomizer'
+    });
+  }
+  return out;
+}
+
 export function toolingTarget(project, scan) {
   const p = (scan.projects || []).find((x) => x.name === project);
   if (!p) throw new Error('unknown project: ' + project);
@@ -89,7 +121,11 @@ export function toolingTarget(project, scan) {
 
 export function toolingPlan({ project, scan }) {
   const p = toolingTarget(project, scan);
-  return { project, dir: p.dir, tools: findTooling(), status: inspectTooling(p.dir), te: planTokeneconomizer() };
+  const tools = findTooling();
+  return {
+    project, dir: p.dir, tools, status: inspectTooling(p.dir),
+    te: planTokeneconomizer(), install: missingTooling({ tools })
+  };
 }
 
 function backup(file, stampValue) {
@@ -122,8 +158,9 @@ function run(cmd, args, { dir, env = {} }) {
 // so `--client none` leaves client config alone; the global server is expected.
 export function toolingApply({ dir, apply = false, env = {} }) {
   const tools = findTooling();
-  if (!tools.rtk) throw new Error('rtk is not on PATH; install RTK for the agent user first');
-  if (!tools.jcmCmd) throw new Error('jcodemunch-mcp is not on PATH and uvx is unavailable');
+  const install = missingTooling({ tools });
+  if (!tools.rtk) throw new Error(`rtk is not on PATH; install with: ${install.find((x) => x.id === 'rtk').install}`);
+  if (!tools.jcmCmd) throw new Error(`jcodemunch-mcp is not on PATH and uvx is unavailable; install with: ${install.find((x) => x.id === 'jcodemunch-mcp').install}`);
 
   const stampValue = stamp();
   const backups = apply

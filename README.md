@@ -107,19 +107,34 @@ existing target. “missing” means the binary was not found and still needs ma
 
 ## Project tooling (RTK, jCodeMunch, TokenEconomizer)
 
-`node src/cli.mjs tooling <project>|--all [--yes]` (dashboard: **Tooling**) is dry-run by default;
+`node src/cli.mjs tooling <project>|--all [--yes] [--accept-third-party] [--no-mcp]` (dashboard: **Tooling**) is dry-run by default;
 `--yes` writes. It runs the tools' own initializers instead of copying templates:
 
 | tool | what it writes | status flags |
 |---|---|---|
 | **RTK** | `RTK.md`, `.codex/hooks.json`, `@RTK.md` in `AGENTS.md` | `rtk`, `codex hook` |
 | **jCodeMunch** | Code Exploration Policy in `AGENTS.md` / project `CLAUDE.md` (trimmed to a pointer after init) | `jCM AGENTS`, `jCM CLAUDE` |
+| **jCodeMunch MCP** | `jcodemunch` server in each installed MCP-capable agent CLI for the current account | `MCP:` plan |
 | **TokenEconomizer** | clone (if missing), then the plugin registration for each available agent CLI | `TokenEconomizer` |
 
 `AGENTS.md` and `CLAUDE.md` are backed up mode 600 before a project write. jCodeMunch's MCP server and
 enforcement hooks are user-level (the agent account's home); TokenEconomizer is installed once per agent
 and learns per repository, with state in `~/.tokeneconomizer`. Both are user-level, so every project
 reports the same `te` state.
+
+The MCP step registers `jcodemunch` once per **account**, in `claude` (`~/.claude.json`), `codex`,
+`agy`, `pi`, `grok`, `opencode` and `hermes` when their binary is on `PATH`. Run the command as the
+account that owns the agents: `mlk` for the TUI, `orca` for Orca. The dashboard's **Tooling → Apply**
+runs the same step for the service account (`orca`). Agents without a stdio MCP client
+(`muse`, `kimi`, `dsh`, `freebuff`) are skipped; `--no-mcp` keeps a run project-files-only.
+RTK, jCodeMunch, TokenEconomizer and uv are third-party projects with their own credits and licences.
+The dashboard shows a consent popup with each source, licence link and commercial term before writing;
+the CLI refuses `--yes` without `--accept-third-party`. Terms: [`docs/THIRD-PARTY.md`](docs/THIRD-PARTY.md).
+
+See [`docs/TOKEN-STRATEGY.md`](docs/TOKEN-STRATEGY.md) for the layered token plan and why the
+universal budget belongs in `agent-dispatch`, not in another per-agent plugin. A clean machine
+should start with [`docs/TOOLING-INSTALL.md`](docs/TOOLING-INSTALL.md) and
+`./bin/install-tooling.sh`.
 
 `tooling` prefers an installed `jcodemunch-mcp` binary and falls back to `uvx` only when none is on
 PATH; `rtk` must also be on the agent account's PATH. Set `TOKENECONOMIZER_DIR` if the clone is not at

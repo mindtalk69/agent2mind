@@ -58,6 +58,19 @@ not "cannot dispatch", and that `onlyCoordinatorDispatches` describes who sends 
 `docs/CONTEXTS.md`. Restart `agent2mind.service` once to regenerate the snapshot, then start a new
 Claude/Orca session to load the new MCP schema and contract._
 
+`node src/cli.mjs tooling --yes` now also prints an **MCP: jcodemunch** plan and registers the server
+once for every MCP-capable agent CLI installed for the running account (`claude`, `codex`, `agy`,
+`pi`, `grok`, `opencode`, `hermes`); `--no-mcp` keeps a run project-files-only. The dashboard's **Tooling → Apply** runs the same MCP registration for the service account (`orca`).
+Run the CLI as `mlk` for the TUI and as `orca` for Orca — the registrations are per Unix account. Muse/Kimi/DSH/Freebuff have
+no stdio MCP client and are skipped. TokenEconomizer remains the per-agent plugin layer
+(Claude/Codex/Pi/OpenCode/Hermes); it is not a universal layer, so RTK + jCodeMunch + dispatch-level
+budgeting carry the agents without a plugin. See `docs/TOKEN-STRATEGY.md`.
+A clean machine starts with `docs/TOOLING-INSTALL.md` or `./bin/install-tooling.sh`
+(dry run by default; `--yes` runs the vendors’ installers), then `tooling --all --yes
+--accept-third-party`. The third-party popup/CLI gate shows credits, GitHub sources, licences and
+commercial terms; jCodeMunch is non-commercial-only without a paid licence. See
+`docs/THIRD-PARTY.md`.
+
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
 
@@ -247,6 +260,8 @@ model and the OpenRouter key end to end.
 | `src/strategy.mjs` | strategy, plan, apply, export, `laneBlock`, drift normalization, `redactPlan` |
 | `src/scaffold.mjs` | new-project scaffolder + existing-project bootstrap |
 | `src/tooling.mjs` | RTK + jCodeMunch install/status, project CLAUDE pointer trim |
+| `src/mcp-register.mjs` | per-account jCodeMunch MCP registration for claude/codex/agy/pi/grok/opencode/hermes |
+| `src/third-party.mjs` | credits, sources, licences and consent manifest for external tools |
 | `src/activity.mjs` | per-project live activity: recent routing rows, git state, tooling |
 | `src/runs.mjs` | live execution adapter: agent-dispatch worktree status/log, runtime context (Orca vs standalone, service user) |
 | `src/orca-monitor.mjs` | read-only Orca orchestration observer (never `check`, never mutates) |
