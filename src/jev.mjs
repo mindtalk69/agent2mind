@@ -1,10 +1,14 @@
 import fs from 'node:fs';
 
-const KEY_FILE = process.env.JEV_KEY_FILE || '/etc/jev/api-key';
+function keyPath() {
+  return process.env.JEV_KEY_FILE || '/etc/jev/api-key';
+}
 
 function readKey() {
-  if (process.env.TYPESAFE_API_KEY) return process.env.TYPESAFE_API_KEY.trim();
-  try { return fs.readFileSync(KEY_FILE, 'utf8').trim(); } catch { return null; }
+  if (process.env.TYPESAFE_API_KEY) return { key: process.env.TYPESAFE_API_KEY.trim(), source: 'env', path: null };
+  const file = keyPath();
+  try { return { key: fs.readFileSync(file, 'utf8').trim(), source: 'file', path: file }; }
+  catch (e) { return { key: null, source: 'file', path: file, readError: (e && e.code) || 'read_error' }; }
 }
 
 // Independent probability check for a routing decision. This is deliberately
@@ -12,8 +16,16 @@ function readKey() {
 // an arbitrary "which agent/model should take this task" decision.
 export async function checkDecision({ task, decision, candidates = [] } = {}) {
   if (!task || !decision) return { ok: false, error: 'task and decision are required' };
-  const key = readKey();
-  if (!key) return { ok: false, error: 'no_api_key', hint: 'Set TYPESAFE_API_KEY in the Hermes MCP environment or make JEV_KEY_FILE readable.' };
+  const found = readKey();
+  if (!found.key) {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    return {
+      ok: false, error: 'no_api_key',
+      uid, keyPath: found.path || keyPath(), keySource: found.source, readError: found.readError || null,
+      hint: `No readable JEV key for uid ${uid} at ${found.path || keyPath()}. Set TYPESAFE_API_KEY in the MCP env, or grant this account read access to that file.`
+    };
+  }
+  const key = found.key;
   const payload = {
     model: 'jev-latest',
     state: {

@@ -48,11 +48,15 @@ beyond it (`archRailEdges` sets `data-at-start` / `data-at-end`). The open proje
 the fade. Pushed as `964fa58`._
 
 _2026-11-07: capability snapshots now carry each project's `fleet.json` lanes, and
-`fleet_capabilities` takes an optional `project` to add `assigned` / `fleetLane` / `usedHere` next to
-the machine-wide `dispatchable` flag. The orchestrator contract now says an empty `lanes` array means
-"no lane assigned here", not "cannot dispatch", and that `onlyCoordinatorDispatches` describes who
-sends work, not who can receive it. Restart `agent2mind.service` once to regenerate the snapshot with
-the new `projects` block._
+`fleet_capabilities` takes `projectRoot` to read that checkout's `fleet.json` at call time; a
+name-only `project` is the legacy snapshot fallback and says `assignmentSource: "snapshot"`. Every
+MCP result carries a `context` block (`cwd`, `uid`, `projectRoot`, `fleetPath`, `assignmentSource`,
+`keyReadable`), and a missing JEV key now names `uid`/`keyPath`/`readError` instead of a bare
+`no_api_key`. The orchestrator contract says an empty `lanes` array means "no lane assigned here",
+not "cannot dispatch", and that `onlyCoordinatorDispatches` describes who sends work. Both `mlk` and
+`orca` can read `/etc/jev/api-key`; no per-user copy or `JEV_KEY_FILE` is needed. Full strategy:
+`docs/CONTEXTS.md`. Restart `agent2mind.service` once to regenerate the snapshot, then start a new
+Claude/Orca session to load the new MCP schema and contract._
 
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._

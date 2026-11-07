@@ -434,6 +434,7 @@ agent2mind/
   data/openrouter-*.json  caches (gitignored)
   docs/STRATEGY.md      generated strategy
   docs/REMOTE.md        remote access detail
+  docs/CONTEXTS.md      Claude Code TUI vs Orca: roots, MCP config, JEV key, checks
 ```
 
 ## 12. Limits (on purpose)

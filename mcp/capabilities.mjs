@@ -18,17 +18,67 @@ function age(caps) {
   const t = Date.parse(caps && caps.generatedAt || '');
   return Number.isFinite(t) ? Math.max(0, Math.round((Date.now() - t) / 1000)) : null;
 }
+const MCP_VERSION = '1.1.0';
+
+function keyInfo() {
+  const keyPath = process.env.JEV_KEY_FILE || '/etc/jev/api-key';
+  let keyReadable = false;
+  try { fs.accessSync(keyPath, fs.constants.R_OK); keyReadable = true; } catch {}
+  return { keyPath, keyReadable, keySource: process.env.TYPESAFE_API_KEY ? 'env' : 'file' };
+}
+
+// Every result names the context that produced it. Two checkouts of the same
+// project are normal (mlk vs orca); a tool answer without provenance is what
+// let the orchestrator read another copy's fleet and call it a contradiction.
+function baseContext(caps) {
+  return {
+    mcpVersion: MCP_VERSION,
+    cwd: process.cwd(),
+    uid: typeof process.getuid === 'function' ? process.getuid() : null,
+    snapshotPath: SNAPSHOT,
+    snapshotGeneratedAt: (caps && caps.generatedAt) || null,
+    snapshotAgeSeconds: caps ? age(caps) : null,
+    ...keyInfo()
+  };
+}
+
+// Project facts belong to the caller's checkout, not to the service's scan.
+// Read <root>/docs/agents/fleet.json at call time; legacy `dispatches` is the
+// same history flag the generated file now calls `usedHere`.
+function readLocalFleet(root) {
+  const dir = path.resolve(root);
+  const fleetPath = path.join(dir, 'docs', 'agents', 'fleet.json');
+  let raw;
+  try { raw = fs.readFileSync(fleetPath, 'utf8'); }
+  catch (e) { return { ok: false, root: dir, fleetPath, error: (e && e.code) === 'ENOENT' ? 'fleet.json not found' : String((e && e.message) || e) }; }
+  let fleet;
+  try { fleet = JSON.parse(raw); } catch (e) { return { ok: false, root: dir, fleetPath, error: 'invalid JSON: ' + String((e && e.message) || e) }; }
+  const lanes = (Array.isArray(fleet.lanes) ? fleet.lanes : [])
+    .filter((l) => l && l.agent)
+    .map((l) => ({
+      agent: String(l.agent),
+      lane: l.lane || '',
+      model: l.model ?? null,
+      flags: l.flags || '',
+      ready: l.ready == null ? null : !!l.ready,
+      dispatchable: l.dispatchable == null ? null : !!l.dispatchable,
+      usedHere: !!(l.usedHere ?? l.dispatches),
+      verified: l.verified || null
+    }));
+  return { ok: true, root: dir, fleetPath, name: fleet.project || path.basename(dir), updated: fleet.updated || null, lanes };
+}
 function toolList() {
   return [
     {
       name: 'fleet_capabilities',
-      description: 'Read the current agent-by-model capability matrix. Call this before routing a task; do not rely on remembered model names or availability. Use taskType to narrow to the routing policy (core, ui, tests, docs, perf, api, tail, migration, research). Pass project to add each agent\'s project assignment: `assigned`/`fleetLane` come from that project\'s docs/agents/fleet.json; `dispatchable` alone is machine support, not a lane.',
+      description: 'Read the current agent-by-model capability matrix. Call this before routing a task; do not rely on remembered model names or availability. Use taskType to narrow to the routing policy (core, ui, tests, docs, perf, api, tail, migration, research). Pass projectRoot (your workspace absolute path) to read this checkout\'s docs/agents/fleet.json and add assigned/fleetLane/usedHere; `dispatchable` alone is machine support, not a lane. Every result carries a context block (cwd, uid, root, source, snapshot age, key readability).',
       inputSchema: {
         type: 'object',
         properties: {
           taskType: { type: 'string', description: 'Routing task type, e.g. core, ui, docs.' },
           agent: { type: 'string', description: 'Only this agent id.' },
-          project: { type: 'string', description: 'Project name. Adds assigned, fleetLane, fleetModel and usedHere from docs/agents/fleet.json.' },
+          projectRoot: { type: 'string', description: 'Absolute workspace path. Assignment comes from <projectRoot>/docs/agents/fleet.json at call time. Defaults to cwd when cwd is a project.' },
+          project: { type: 'string', description: 'Project name from the service snapshot (fallback when the local root is unknown). Prefer projectRoot for routing.' },
           includeUnavailable: { type: 'boolean', description: 'Include models the current scan marks unavailable.' }
         },
         additionalProperties: false
@@ -117,33 +167,57 @@ async function modelgrepFeedback(model, taskType = '') {
 }
 
 async function callTool(name, args) {
-  if (name === 'model_feedback') return textResult(await modelgrepFeedback(args.model, args.taskType));
+  if (name === 'model_feedback') {
+    return textResult({ ...(await modelgrepFeedback(args.model, args.taskType)), context: baseContext(null) });
+  }
   if (name === 'jev_check_decision') {
-    return textResult(await checkDecision({ task: args.task, decision: args.decision, candidates: args.candidates || [] }));
+    const res = await checkDecision({ task: args.task, decision: args.decision, candidates: args.candidates || [] });
+    return textResult({ ...res, context: baseContext(null) });
   }
   const caps = readSnapshot();
-  if (!caps) return textResult({ error: 'capability snapshot missing', hint: 'Open the agent2mind dashboard or run Apply once so data/capabilities.json is generated.' }, true);
+  if (!caps) return textResult({ error: 'capability snapshot missing', hint: 'Open the agent2mind dashboard or run Apply once so data/capabilities.json is generated.', context: baseContext(null) }, true);
   const staleSeconds = age(caps);
   if (name === 'recommend_model') {
     const taskType = String(args.taskType || '');
     let rows = taskType && caps.recommendations ? caps.recommendations[taskType] : null;
     if (!rows) rows = recommendFromCapabilities(caps, { taskType, limit: args.limit });
-    return textResult({ generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null, recommendations: rows.slice(0, Math.max(1, Math.min(20, Number(args.limit) || 5))) });
+    return textResult({ generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null, recommendations: rows.slice(0, Math.max(1, Math.min(20, Number(args.limit) || 5))), context: baseContext(caps) });
   }
   if (name === 'fleet_capabilities') {
     const taskType = String(args.taskType || '');
     const wanted = args.agent ? String(args.agent) : '';
     const projectName = args.project ? String(args.project) : '';
+    const projectRootArg = args.projectRoot ? String(args.projectRoot) : '';
     const projects = Array.isArray(caps.projects) ? caps.projects : [];
-    const project = projectName ? projects.find((p) => p.name === projectName) : null;
-    if (projectName && !project) {
+
+    let local = null;
+    if (projectRootArg) {
+      local = readLocalFleet(projectRootArg);
+      if (!local.ok) {
+        return textResult({
+          error: 'project root has no readable fleet.json',
+          projectRoot: local.root, fleetPath: local.fleetPath, detail: local.error,
+          context: baseContext(caps)
+        }, true);
+      }
+    } else if (!projectName) {
+      const cwdFleet = readLocalFleet(process.cwd());
+      if (cwdFleet.ok) local = cwdFleet;
+    }
+
+    const snapshotProject = projectName ? projects.find((p) => p.name === projectName) : null;
+    if (projectName && !snapshotProject && !local) {
       return textResult({
         error: 'unknown project', project: projectName,
         knownProjects: projects.map((p) => p.name),
-        ...(projects.length ? {} : { hint: 'snapshot has no project lanes yet; restart agent2mind.service to regenerate it' })
+        ...(projects.length ? {} : { hint: 'snapshot has no project lanes yet; restart agent2mind.service to regenerate it' }),
+        context: baseContext(caps)
       }, true);
     }
-    const lanes = new Map(((project && project.lanes) || []).map((l) => [l.agent, l]));
+    const assignment = local || snapshotProject || null;
+    const assignmentSource = local ? 'local' : snapshotProject ? 'snapshot' : null;
+    const lanes = new Map(((assignment && assignment.lanes) || []).map((l) => [l.agent, l]));
+    const nameMismatch = !!(local && projectName && local.name !== projectName);
     let agents = (caps.agents || [])
       .filter((a) => !wanted || a.id === wanted)
       .filter((a) => !taskType || (a.tasks || []).includes(taskType))
@@ -153,7 +227,7 @@ async function callTool(name, args) {
           ...a,
           // Project assignment is not machine support: false only means this
           // project has no lane for the agent, never that it cannot be dispatched.
-          ...(project ? {
+          ...(assignment ? {
             assigned: !!lane,
             fleetLane: lane ? lane.lane : null,
             fleetModel: lane ? lane.model : null,
@@ -162,12 +236,28 @@ async function callTool(name, args) {
           models: (a.models || []).filter((m) => args.includeUnavailable === true || m.available)
         };
       });
-    if (project) agents.sort((a, b) => Number(b.assigned) - Number(a.assigned) || a.id.localeCompare(b.id));
+    if (assignment) agents.sort((a, b) => Number(b.assigned) - Number(a.assigned) || a.id.localeCompare(b.id));
+    const project = assignment ? {
+      name: local ? local.name : assignment.name,
+      updated: local ? local.updated : assignment.updated,
+      lanes: assignment.lanes,
+      source: assignmentSource,
+      ...(local ? { root: local.root, fleetPath: local.fleetPath } : {})
+    } : null;
     return textResult({
       generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null,
-      ...(project
-        ? { project: { name: project.name, hasFleet: project.hasFleet, updated: project.updated, lanes: project.lanes } }
-        : { projects: projects.map((p) => ({ name: p.name, hasFleet: p.hasFleet, updated: p.updated, lanes: p.lanes.length })) }),
+      ...(project ? { project } : {}),
+      projects: projects.map((p) => ({ name: p.name, hasFleet: p.hasFleet, updated: p.updated, lanes: p.lanes.length })),
+      ...(assignmentSource === 'snapshot' ? { warning: 'assignment came from the service scan, not this workspace; pass projectRoot to read this checkout' } : {}),
+      ...(nameMismatch ? { warning: `projectRoot fleet names "${local.name}", not "${projectName}"` } : {}),
+      context: {
+        ...baseContext(caps),
+        projectRoot: local ? local.root : null,
+        projectName: project ? project.name : null,
+        fleetPath: local ? local.fleetPath : null,
+        fleetUpdated: local ? local.updated : null,
+        assignmentSource
+      },
       agents
     });
   }
@@ -184,7 +274,7 @@ async function handle(msg) {
     return send({ jsonrpc: '2.0', id, result: {
       protocolVersion: params?.protocolVersion || '2024-11-05',
       capabilities: { tools: {} },
-      serverInfo: { name: 'agent2mind-capabilities', version: '1.0.0' }
+      serverInfo: { name: 'agent2mind-capabilities', version: MCP_VERSION }
     } });
   }
   if (method === 'notifications/initialized') return;

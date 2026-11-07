@@ -32,8 +32,12 @@ Two facts are not a contradiction:
   them. It says nothing about whether they can receive a task.
 
 Report the two facts separately — "ready, but no lane assigned in this project" — instead of calling
-either source wrong. To get both in one answer, call `fleet_capabilities` with
-`project: "<name>"` and read `assigned`/`fleetLane` next to `dispatchable`.
+either source wrong. To get both from **your checkout**, call `fleet_capabilities` with
+`projectRoot: "<absolute project path>"` (or run it with cwd inside the project). It reads that
+root's `docs/agents/fleet.json` and `context.assignmentSource` says `local` or `snapshot`.
+If it says `snapshot`, the lanes came from the service's scan — do not route on them; pass the
+root or stop. Every MCP result carries `context` (`cwd`, `uid`, `projectRoot`, `fleetPath`,
+`snapshotGeneratedAt`, `keyReadable`); use it to prove which workspace answered.
 
 ### 0. Tool availability
 

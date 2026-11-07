@@ -28,13 +28,22 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-mcp-'));
   const file = path.join(dir, 'capabilities.json');
   fs.writeFileSync(file, JSON.stringify(caps));
+  // A second checkout of the same project: only dsh has a lane here. The
+  // local root must win over the snapshot's demo lanes.
+  const local = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-local-'));
+  fs.mkdirSync(path.join(local, 'docs', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(local, 'docs', 'agents', 'fleet.json'), JSON.stringify({
+    project: 'demo', updated: '2026-02-02T00:00:00.000Z',
+    lanes: [{ agent: 'dsh', lane: 'long-tail fixes', model: 'deepseek-v4-pro', usedHere: true, dispatchable: true, ready: true }]
+  }));
   const input = [
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
     JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
     JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'recommend_model', arguments: { taskType: 'core' } } }),
     JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'demo' } } }),
-    JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'nope' } } })
+    JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'nope' } } }),
+    JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { projectRoot: local } } })
   ].join('\n') + '\n';
   const out = execFileSync(process.execPath, ['mcp/capabilities.mjs'], {
     input, encoding: 'utf8', timeout: 10000,
@@ -67,5 +76,22 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   const err = JSON.parse(unknown.result.content[0].text);
   assert.equal(err.error, 'unknown project');
   assert.deepEqual(err.knownProjects, ['demo']);
+
+  const locallyScoped = JSON.parse(msgs.find((m) => m.id === 6).result.content[0].text);
+  assert.equal(locallyScoped.project.name, 'demo');
+  assert.equal(locallyScoped.context.assignmentSource, 'local');
+  assert.equal(locallyScoped.context.projectRoot, local);
+  assert.equal(locallyScoped.project.source, 'local');
+  const localCodex = locallyScoped.agents.find((a) => a.id === 'codex');
+  assert.equal(localCodex.assigned, false);
+  assert.equal(localCodex.dispatchable, true);
+  const localDsh = locallyScoped.agents.find((a) => a.id === 'dsh');
+  assert.equal(localDsh.assigned, true);
+  assert.equal(localDsh.usedHere, true);
+  // The name-only lookup keeps the snapshot, but says so.
+  assert.equal(scoped.context.assignmentSource, 'snapshot');
+  assert.match(scoped.warning, /pass projectRoot/);
+  assert.equal(init.result.serverInfo.version, '1.1.0');
+  fs.rmSync(local, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
 });

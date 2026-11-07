@@ -432,8 +432,9 @@ catalog; the dashboard refreshes it and the server also refreshes it every 60 se
 
 The MCP server in `mcp/capabilities.mjs` gives Hermes:
 
-- `mcp_agent2mind_fleet_capabilities` — pass `project` to add each agent's project assignment
-  (`assigned`, `fleetLane`, `usedHere`) next to the machine-wide `dispatchable` flag
+- `mcp_agent2mind_fleet_capabilities` — pass `projectRoot` (the workspace absolute path) to read
+  that checkout's `docs/agents/fleet.json` and add `assigned`, `fleetLane`, `usedHere` next to the
+  machine-wide `dispatchable` flag; every result carries a `context` block naming the root and source
 - `mcp_agent2mind_recommend_model`
 - `mcp_agent2mind_jev_check_decision`
 
@@ -444,7 +445,8 @@ JEV's existing `/usr/local/bin/gate-push` is a diff gate, not a routing scorer. 
 the TypeSafe API and needs `TYPESAFE_API_KEY` (or a readable `JEV_KEY_FILE`); without it the tool says
 `no_api_key`, which Hermes must treat as not approved.
 
-See [`docs/HERMES.md`](docs/HERMES.md) for the MCP config, dynamic-refresh rules and JEV caveats.
+See [`docs/HERMES.md`](docs/HERMES.md) for the MCP config, dynamic-refresh rules and JEV caveats, and
+[`docs/CONTEXTS.md`](docs/CONTEXTS.md) for the Claude Code TUI vs Orca strategy and workspace policy.
 
 ## Orchestrator contract
 
