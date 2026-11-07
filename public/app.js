@@ -719,8 +719,8 @@ function archOverall(model) {
     return run === 'running'
       ? { label: 'Simulating', tone: 'cyan', detail: 'no models are running' }
       : run === 'completed'
-        ? { label: 'Simulation done', tone: 'mint', detail: 'no models were run' }
-        : { label: 'Simulation', tone: 'idle', detail: 'press Play' };
+        ? { label: 'Simulation complete', tone: 'mint', detail: 'no models were run' }
+        : { label: 'Simulator', tone: 'idle', detail: 'press Play' };
   }
   if (model.project && !model.cards.length && !(model.planState && model.planState.plan)) {
     return { label: 'Unmapped', tone: 'amber', detail: `No lane map for ${model.project.name}` };
@@ -1323,6 +1323,63 @@ function archInspectorHead(eyebrow, title, subtitle) {
   </header>`;
 }
 
+const PROJECT_FAILED_RESULT = /fail|error|blocked|reject|drop/i;
+const PROJECT_RETURNED_RESULT = /escalat|sent back|waiting|hold/i;
+
+// The server aggregates every routing row into activity.agents. Until the
+// updated server is running, fall back to the 8-row preview and say so — never
+// report "no history" when the preview has rows.
+function projectAgentHistory(activity, id) {
+  if (!activity) return null;
+  if (activity.agents) return activity.agents[id] || null;
+  const rows = (activity.dispatches || []).filter((row) => row && row.agent === id);
+  if (!rows.length) return null;
+  const classes = {};
+  let failed = 0;
+  let returned = 0;
+  for (const row of rows) {
+    const result = String(row.result || '');
+    if (PROJECT_FAILED_RESULT.test(result)) failed += 1;
+    else if (PROJECT_RETURNED_RESULT.test(result)) returned += 1;
+    for (const c of row.classes || []) classes[c] = (classes[c] || 0) + 1;
+  }
+  const last = rows[0];
+  return {
+    agent: id, dispatches: rows.length, failed, returned, classes,
+    lastDate: last.date || null, lastResult: last.result || '', lastNote: last.note || '',
+    partial: true
+  };
+}
+
+function archProjectRecord(card, model) {
+  if (!model.project) return '';
+  const activity = model.activity;
+  if (!activity) return '<div class="inspector-block"><h4>Recorded on this project</h4><p>Project activity has not loaded yet; the recorded counts arrive with the next poll.</p></div>';
+  const history = projectAgentHistory(activity, card.id);
+  if (!history || !history.dispatches) {
+    return '<div class="inspector-block"><h4>Recorded on this project</h4><p>No dispatch is recorded for this agent in the project routing log.</p></div>';
+  }
+  const classes = Object.entries(history.classes || {}).sort((a, b) => b[1] - a[1]);
+  const untested = history.dispatches < 3;
+  const fields = [
+    ['dispatches', String(history.dispatches), ''],
+    ['failed', String(history.failed || 0), history.failed ? 'bad' : ''],
+    ['returned', String(history.returned || 0), history.returned ? 'warn' : ''],
+    ['last', history.lastDate || 'not recorded', '']
+  ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
+  const classLine = classes.length
+    ? `<div class="mono">${classes.map(([key, value]) => `${esc(key)} ×${value}`).join(' · ')}</div>`
+    : '<p>No failure class is recorded in this project log.</p>';
+  const notes = [];
+  if (history.partial) notes.push('Recent rows only; restart agent2mind to serve the full project history.');
+  if (untested) notes.push(`Only ${history.dispatches} dispatch record${history.dispatches === 1 ? '' : 's'} here; treat this as untested, not a verdict. The lane rule wants about 3.`);
+  const note = notes.length ? `<div class="inspector-note">${notes.join(' ')}</div>` : '';
+  return `<div class="inspector-block"><h4>Recorded on this project</h4>
+    <div class="inspector-fields">${fields}</div>
+    ${classLine}${note}
+  </div>`;
+}
+
 function archInspectorAgent(card, model) {
   const planEntry = card.planEntry;
   const latest = card.latest
@@ -1337,6 +1394,7 @@ function archInspectorAgent(card, model) {
     ${planned}
     <div class="inspector-block"><h4>Assignment path</h4><p><b>Hermes</b> → <b>${esc(card.id)}</b> · ${esc(card.lane)}</p><div class="mono">Task assignment leaves Hermes; results return through the review gate. JEV has no direct agent edge.</div></div>
     ${latest}
+    ${archProjectRecord(card, model)}
     <div class="inspector-actions">
       <button type="button" class="btn ghost mini" data-verify="${esc(card.id)}">Verify checks</button>
       <button type="button" class="btn ghost mini" data-open-agent="${esc(card.id)}">Open fleet card</button>
@@ -1532,6 +1590,9 @@ function renderArchInspector() {
   } else if (selection.kind === 'gate') {
     head = archInspectorHead('Review gate', 'gate-push', 'recorded review evidence');
     body = archInspectorGate(model);
+  } else if (selection.kind === 'failures') {
+    head = archInspectorHead('Execution', 'Failed tasks', `${EXEC_SOURCES[EXEC.source]} · current snapshot`);
+    body = execFailuresInspector();
   } else if (selection.kind === 'orchestrator') {
     head = archInspectorHead('Orchestrator', model.project ? model.orchestrator.title : 'Fleet coordination', 'shared coordination container · Hermes + JEV');
     body = execInspectorContext() + archInspectorOrchestrator(model);
@@ -1826,6 +1887,7 @@ function archActivityStamp(data) {
     total: data.totalDispatches,
     dispatches: data.dispatches,
     failures: data.failures,
+    agents: data.agents,
     git: data.git ? { branch: data.git.branch, head: data.git.head, dirty: data.git.dirty, untracked: data.git.untracked, subject: data.git.subject } : null,
     tooling: data.tooling
   });
@@ -1997,7 +2059,7 @@ function execRunLine() {
   if (count('assigned', 'queued')) parts.push(`<span class="violet">${count('assigned', 'queued')} assigned</span>`);
   if (count('waiting', 'cancelling')) parts.push(`<span class="amber">${count('waiting', 'cancelling')} waiting</span>`);
   if (count('completed')) parts.push(`<span class="mint">${count('completed')} completed</span>`);
-  if (count('failed')) parts.push(`<span class="coral">${count('failed')} failed</span>`);
+  if (count('failed')) parts.push(`<button type="button" class="exec-fail-link coral" data-exec-failures title="Inspect the failed tasks in this run" aria-label="${count('failed')} failed task${count('failed') === 1 ? '' : 's'} — inspect">${count('failed')} failed</button>`);
   if (count('cancelled')) parts.push(`<span>${count('cancelled')} cancelled</span>`);
   if (EXEC.mode === 'sim') return `<b>Simulated run</b> ${parts.join(' · ') || 'no tasks yet'}`;
   const label = EXEC.source === 'orca' ? 'Orca run' : 'Live dispatch';
@@ -2019,7 +2081,7 @@ function execRunLine() {
 
 function execConnLabel() {
   if (!EM) return { cls: 'warn', text: 'Live view unavailable', title: 'public/exec-model.js did not load' };
-  if (EXEC.mode === 'sim') return { cls: 'sim', text: 'Simulation', title: 'Scripted demonstration; no models, CLIs or credentials are used' };
+  if (EXEC.mode === 'sim') return { cls: 'sim', text: 'Simulator', title: 'Scripted demonstration; no models, CLIs or credentials are used' };
   if (EXEC.conn === 'disconnected') return { cls: 'bad', text: 'Disconnected', title: EXEC.error || 'the agent2mind server did not answer' };
   if (EXEC.conn === 'connecting' || !EXEC.context) return { cls: '', text: 'Connecting…', title: 'reading ' + EXEC_SOURCES[EXEC.source] };
   const c = EXEC.context;
@@ -2097,10 +2159,25 @@ function execPaintSimTime() {
   if (bar) bar.style.setProperty('--p', String(EXEC.sim.duration ? EXEC.clock.t / EXEC.sim.duration : 0));
 }
 
-function setExecMode(mode) {
+function execHash() {
+  return EXEC.mode === 'sim' ? '#architecture/simulator' : '#architecture';
+}
+
+// Mode changes are addressable so a demo can be linked or shared. This never
+// pushes history: the mode is part of the current tab address.
+function syncExecHash() {
+  if (!archVisible()) return;
+  const want = execHash();
+  if (location.hash !== want) history.replaceState(null, '', want);
+}
+
+function setExecMode(mode, opts = {}) {
   if (!EM) return;
   const next = mode === 'sim' ? 'sim' : 'live';
-  if (EXEC.mode === next) return;
+  if (EXEC.mode === next) {
+    if (opts.hash !== false) syncExecHash();
+    return;
+  }
   const motion = execMotion();
   if (motion) motion.clear();
   EXEC.mode = next;
@@ -2117,6 +2194,7 @@ function setExecMode(mode) {
     if (EXEC.clock) EXEC.clock = { ...EXEC.clock, playing: false };
     EXEC.primed = false;
   }
+  if (opts.hash !== false) syncExecHash();
   renderArchitecture();
   if (next === 'sim' && EXEC.clock && EXEC.clock.t === 0) simPlay(true);
 }
@@ -2437,6 +2515,8 @@ function execPaintOutput(effects) {
 
 function execInspectorTracks(effects) {
   const sel = ARCH_UI.selection || {};
+  // The failures list follows any structural event; output-only bursts skip it.
+  if (sel.kind === 'failures') return true;
   if (EXEC.mode === 'sim' && ['orchestrator', 'hermes', 'jev', 'gate'].includes(sel.kind)) return true;
   const agent = sel.kind === 'agent' ? sel.id : sel.kind === 'connection' ? sel.agentId : null;
   return !!agent && effects.some((fx) => fx.agent === agent || fx.from === agent);
@@ -2791,7 +2871,7 @@ function simOrchestratorHtml() {
         <div class="coord-activity" id="exec-jev-activity">${simJevActivity()}</div>
       </article>
     </div>
-    <div class="orch-foot"><span><b>Simulation</b> — scripted events only · no models, CLIs, Orca session or credentials are used</span></div>
+    <div class="orch-foot"><span><b>Simulator</b> — scripted events only · no models, CLIs, Orca session or credentials are used</span></div>
   </section>`;
 }
 
@@ -2834,7 +2914,7 @@ function renderSimHeader(model) {
   const heading = $('#arch-heading');
   const subtitle = $('#arch-subtitle');
   const meta = $('#arch-map-meta');
-  if (heading) heading.textContent = 'Simulation';
+  if (heading) heading.textContent = 'Simulator';
   if (subtitle) subtitle.textContent = `${EXEC.sim.title}. A scripted demonstration of the orchestration flow: nothing is dispatched, and no model, CLI login, Orca session or API key is used.`;
   archSetStatus($('#arch-overall'), archOverall(model));
   if (meta) meta.textContent = `${model.cards.length} simulated agent panels · scenario “${EXEC.sim.title}”`;
@@ -2842,7 +2922,7 @@ function renderSimHeader(model) {
   if (live) { live.className = 'live-indicator sim'; live.innerHTML = '<i></i><span>simulated</span>'; }
   const conditions = $('#arch-conditions');
   if (conditions) conditions.innerHTML = '';
-  document.title = 'Simulation · agent2mind command';
+  document.title = 'Simulator · agent2mind command';
 }
 
 function renderSimMap(model) {
@@ -2905,6 +2985,70 @@ function execInspectorLive(agentId) {
   return execInspectorTask(task);
 }
 
+/* failed-task drill-down: the run-line count is a door, not a dead end */
+
+function execFailureAt(task) {
+  const at = task && task.endedAt;
+  if (at == null) return 0;
+  return typeof at === 'number' ? at : (Date.parse(at) || 0);
+}
+
+function execFailedTasks() {
+  const store = execStore();
+  if (!EM || !store) return [];
+  return execScopedTasks(store)
+    .filter((task) => task.state === 'failed')
+    .sort((a, b) => execFailureAt(b) - execFailureAt(a));
+}
+
+function execFailureRow(task) {
+  const agent = task.agent || 'unassigned';
+  const when = EXEC.mode === 'sim'
+    ? (task.endedAt == null ? '' : `+${(Number(task.endedAt) / 1000).toFixed(1)} s`)
+    : (task.endedAt ? archRecordedTime(task.endedAt) : '');
+  const project = !ARCH_PROJECT && task.project ? task.project : '';
+  const meta = [project, task.exit != null ? `exit ${task.exit}` : '', when].filter(Boolean).join(' · ');
+  const reason = task.reason || (task.exit != null ? `agent exited with code ${task.exit}` : 'failed');
+  const inspect = task.agent ? `data-select-agent="${esc(task.agent)}"` : 'disabled';
+  return `<button type="button" class="exec-failure" ${inspect} title="${task.agent ? 'Inspect ' + esc(task.agent) : 'No worker is attached to this task'}">
+    <span class="ef-top"><b class="ef-agent">${esc(agent)}</b><span class="ef-task">${esc(task.label || task.id)}</span><span class="ef-meta">${esc(meta)}</span></span>
+    <span class="ef-reason">${esc(reason)}</span>
+  </button>`;
+}
+
+function execFailuresInspector() {
+  const tasks = execFailedTasks();
+  const store = execStore();
+  const total = store ? execScopedTasks(store).length : 0;
+  const live = EXEC.mode === 'live';
+  const source = live ? EXEC_SOURCES[EXEC.source] : 'Simulator';
+  const scope = live
+    ? (EXEC.source === 'orca'
+      ? (EXEC.orca && EXEC.orca.run ? `Orca run ${EXEC.orca.run.id}` : 'selected Orca run')
+      : (ARCH_PROJECT || 'fleet'))
+    : 'simulator';
+  const stale = live && (EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable');
+  const banner = live
+    ? `<div class="inspector-banner coral"><span class="bd"></span><span><b>${tasks.length} failed</b> of ${total} task${total === 1 ? '' : 's'} in ${esc(scope)}${stale ? ' — last known state' : ''}.</span></div>`
+    : `<div class="inspector-banner coral"><span class="bd"></span><span><b>${tasks.length} simulated failure${tasks.length === 1 ? '' : 's'}</b> — no models were run.</span></div>`;
+  const fields = [
+    ['source', source, ''],
+    ['scope', scope, ''],
+    ['tasks', String(total), ''],
+    ['failed', String(tasks.length), tasks.length ? 'bad' : 'ok']
+  ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
+  const list = tasks.length
+    ? `<div class="exec-failures">${tasks.map(execFailureRow).join('')}</div>`
+    : '<div class="inspector-empty"><b>No failed tasks</b>This scope has no failed task in the current snapshot.</div>';
+  const note = live
+    ? 'This is the current execution snapshot, not a performance record. Open an agent and read <b>Recorded on this project</b> before changing its lane or model.'
+    : 'The simulator is deterministic: Restart replays the same failures. Nothing here is a real dispatch.';
+  return `${banner}
+    <div class="inspector-fields">${fields}</div>
+    <div class="inspector-block"><h4>Failed tasks</h4>${list}</div>
+    <div class="inspector-note">${note}</div>`;
+}
+
 function execInspectorContext() {
   if (!EM) return '';
   const c = EXEC.context;
@@ -2932,7 +3076,11 @@ function execInspectorContext() {
 function simInspector(selection) {
   const store = EXEC.simStore;
   const head = (eyebrow, title, sub) => archInspectorHead(eyebrow, title, sub);
-  const banner = '<div class="exec-sim-note"><b>Simulation</b> — no models are running</div>';
+  const banner = '<div class="exec-sim-note"><b>Simulator</b> — no models are running</div>';
+  if (selection.kind === 'failures') {
+    return head('Execution', 'Failed tasks', 'Simulator · current scripted run')
+      + `<div class="inspector-body">${execFailuresInspector()}</div>`;
+  }
   if (selection.kind === 'agent' || selection.kind === 'connection') {
     const id = selection.kind === 'agent' ? selection.id : selection.agentId;
     const agent = (EXEC.sim.agents || []).find((a) => a.id === id);
@@ -3820,6 +3968,7 @@ function initArchitecture() {
     // Execution layer controls. None of these start, route or stop a real run.
     const modeButton = target.closest('[data-exec-mode]');
     if (modeButton) { setExecMode(modeButton.dataset.execMode); return; }
+    if (target.closest('[data-exec-failures]')) { selectArchNode({ kind: 'failures', id: 'failures' }); return; }
     if (target.closest('[data-exec-retry]')) { execRetryLive(); return; }
     const altSource = target.closest('[data-exec-source-alt]');
     if (altSource) { setExecSource('dispatch'); return; }
@@ -5094,13 +5243,22 @@ $('#apply').onclick = async () => {
   else toast(out.reason || 'not applied');
 };
 const TABS = ['fleet', 'projects', 'tooling', 'architecture'];
-function showTab(name, push) {
+
+function hashTarget(hash) {
+  if (AM && AM.parseArchHash) return AM.parseArchHash(hash);
+  const tab = String(hash || '').replace(/^#/, '').split('/')[0];
+  return { tab: TABS.includes(tab) ? tab : 'fleet', mode: '' };
+}
+
+function showTab(name, push, mode) {
   if (!TABS.includes(name)) name = 'fleet';
+  const nextMode = name === 'architecture' ? (mode === 'sim' ? 'sim' : 'live') : '';
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   TABS.forEach((t) => { const el = document.getElementById('tab-' + t); if (el) el.hidden = t !== name; });
-  if (push) history.replaceState(null, '', '#' + name);
+  if (push) history.replaceState(null, '', '#' + name + (nextMode === 'sim' ? '/simulator' : ''));
   if (name === 'architecture') {
     archSetPaused(false);
+    if (nextMode && EXEC.mode !== nextMode) setExecMode(nextMode, { hash: false });
     if (S) renderArchitecture();
   } else {
     archSetPaused(true);
@@ -5110,10 +5268,18 @@ function showTab(name, push) {
 }
 document.addEventListener('click', (e) => {
   const tab = e.target.closest('[data-tab]');
-  if (tab) { e.preventDefault(); showTab(tab.dataset.tab, true); }
+  if (tab) {
+    e.preventDefault();
+    const target = hashTarget('#' + tab.dataset.tab);
+    showTab(target.tab, true, target.mode);
+  }
 });
-window.addEventListener('hashchange', () => showTab(location.hash.slice(1), false));
-showTab(location.hash.slice(1) || 'fleet', false);
+window.addEventListener('hashchange', () => {
+  const target = hashTarget(location.hash);
+  showTab(target.tab, false, target.mode);
+});
+const initialTab = hashTarget(location.hash);
+showTab(initialTab.tab, false, initialTab.mode);
 
 let ARCH_RESIZE = null;
 initTheme();

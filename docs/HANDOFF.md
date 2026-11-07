@@ -1,5 +1,21 @@
 # Handoff — state of agent2mind
 
+_2026-11-07: failure provenance — the Orchestrator's `N failed` is now a button opening a
+**Failures** inspector scoped to the current source (agent-dispatch project or selected Orca run):
+agent, task/worktree, reason, exit code and time, each row opens that agent. The agent inspector adds
+**Recorded on this project** from every routing row (`src/activity.mjs` now returns per-agent
+dispatches, failed vs returned results, failure classes and last date), with fewer than three records
+marked *untested*; the UI falls back to the recent activity rows and says so until the service is
+restarted. `npm test` passes 209/209. Uncommitted; restart `agent2mind.service` for the full history,
+then verify a live failure, an Orca failure and the simulator, both themes._
+
+_2026-11-07: the Architecture execution mode is now the **Simulator** (previously labelled
+“Simulation”): the radio, status badge, simulator banner and screen title share one noun, while the
+copy still says what is scripted. It has a shareable address — `#architecture/simulator` (short
+`#simulator`); `#architecture` stays Live, mode switches use `replaceState`, and a down Live view
+offers **Try the simulator**. `public/arch-model.js` parses the hash (unit-tested). `npm test` passes
+208/208. Uncommitted; verify both modes and the disconnected banner in a browser._
+
 _2026-11-07: Architecture motion pass — directional sender → packet → recipient sequences
 (`public/arch-motion.js`, GSAP core only, no plugins) for Orchestrator → Hermes/JEV (header dispatch
 anchor), Hermes ↔ JEV (parallel upper/lower paths), Hermes → workers and worker → gate results, with

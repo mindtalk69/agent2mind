@@ -4,6 +4,15 @@ The Architecture tab is a functional mission-control view over the same local ev
 agent2mind uses. It is not a mock or a separate runtime: panels, states, counts and actions are derived
 from `/api/state`, `/api/projects/{name}/activity`, the routing log and the capabilities snapshot.
 
+The two modes are addressable: `#architecture` opens the real **Live** view, and
+`#architecture/simulator` (or the short `#simulator`) opens the scripted **Simulator**. Switching modes
+replaces the hash rather than pushing history, so Back never steps through demonstration states.
+
+The tab keeps the name **Architecture** because it shows the fleet's real orchestration topology;
+**Simulator** is one mode, not a replacement for Live. Keeping the nouns separate is deliberate: the
+real Generate/Apply/Deploy controls and the live source badge must never read as fabricated, and the
+amber simulator banner must never read as real work.
+
 The interface supports **Dark** (the original default), **Light**, and **System** modes. A three-icon
 segmented control in the header persists the mode; System follows the operating system and updates
 without re-rendering the graph. Switching themes never resets pan/zoom, the selected panel, in-flight progress or orchestration
@@ -149,9 +158,11 @@ orchestrator stage are untouched because the switch is pure CSS.
   Hermes–JEV collaboration link uses a dotted double-headed style and an on-demand label; there is no
   JEV → agent edge.
 - **Inspector** — contextual detail for the Orchestrator container, Hermes, JEV, an agent, a task, a
-  connection or the gate. On phones, selection opens the inspector as a bottom sheet with a scrim. The
-  constrained desktop inspector is a flex column with `min-height:0`, so long Hermes/JEV/agent details
-  scroll inside a token-colored rail (`--scroll-track` / `--scroll-thumb`) instead of being clipped.
+  connection, the gate or the failed-task list. On phones, selection opens the inspector as a bottom
+  sheet with a scrim. The constrained desktop inspector is a flex column with `min-height:0`, so long
+  Hermes/JEV/agent details scroll inside a token-colored rail (`--scroll-track` / `--scroll-thumb`)
+  instead of being clipped. The Orchestrator's `N failed` count is a button; the agent inspector adds
+  **Recorded on this project** with the per-agent routing history.
 - **Activity** — expandable timeline with real session actions (plan/apply/deploy result) and recorded
   project dispatch or gate-day evidence.
 
@@ -188,6 +199,15 @@ No panel receives a percentage unless the data actually provides one. The deploy
 real response per agent; success settles, failure shows the returned error and offers Verify/retry.
 Capacity/headroom/credits appear only when `capabilities` reports them. Latest result is project
 activity first, then the health snapshot.
+
+A failed **task** is not a failed **agent**: the panel's state chip comes from agent readiness and
+deploy evidence, while the execution strip and the Orchestrator run line report live task states. To
+keep the count attributable, the `N failed` segment opens a failures inspector scoped to the current
+source (an agent-dispatch project or the selected Orca run); each row carries agent, task, reason,
+exit code and time, and opens that agent. The agent inspector's **Recorded on this project** block is
+the longitudinal view — per-agent dispatches, failed vs returned results, failure classes and last
+date, derived from every routing row in `src/activity.mjs` — with fewer than three records marked
+*untested*. The live count alone is never treated as a performance verdict.
 
 The container stage is driven by the real request lifecycle (`loading`, `applying`, `deploying`,
 `deployed`, `applied`, error), never by a timer. Hermes derives `Coordinating`, `Applying`,
@@ -264,6 +284,9 @@ counts, state precedence, blockers, coordination assignments/order/returns and m
 | `test/exec-sim-scenarios.test.mjs` | orchestrator dispatch, bidirectional collab, concurrency + idle, waiting/handoff/result, recovery |
 | `test/arch-motion.test.mjs` | packet budgets, activity mapping incl. disconnected→unknown, labels, burst keys |
 | `test/theme.test.mjs` | semantic token completeness, exact palette values, WCAG AA contrast, icon-control wiring |
+| `test/activity.test.mjs` | project activity, per-agent failed/returned aggregation |
+| `test/architecture-view.test.mjs` | map viewport, inspector, fullscreen, simulator routing, failure drill-down wiring |
+| `src/activity.mjs` | project snapshot: routing rows, per-agent history, git state, tooling |
 | `src/scan.mjs` | adds the real hostname used by the header workspace chip |
 | `src/capacity.mjs` | swallows async Codex stdin EPIPE so a background probe cannot crash the service |
 
@@ -278,7 +301,7 @@ verification and is not a project dependency.
 ## Verification
 
 ```bash
-npm test                     # 205 tests
+npm test                     # 209 tests
 node --check public/app.js
 node --check public/arch-model.js
 node --check public/arch-motion.js

@@ -76,3 +76,24 @@ test('the orchestration map expands to full screen and back', () => {
   assert.match(app, /fullscreenchange/);
   assert.match(app, /e\.key === 'f' \|\| e\.key === 'F'/);
 });
+
+test('the simulator is a labelled, shareable mode reachable from a down Live view', () => {
+  assert.match(html, /data-exec-mode="sim"[^>]*>Simulator</);
+  assert.match(html, /aria-label="Simulator controls"/);
+  assert.match(html, /Try the simulator/);
+  assert.match(app, /function syncExecHash\(\)/);
+  assert.match(app, /#architecture\/simulator/);
+  assert.ok(app.includes('setExecMode(nextMode, { hash: false })'));
+});
+
+test('the failed-task count drills into its agents and the project record', () => {
+  assert.match(app, /data-exec-failures/);
+  assert.match(app, /function execFailedTasks\(\)/);
+  assert.match(app, /function execFailureRow\(/);
+  assert.match(app, /function execFailuresInspector\(/);
+  assert.match(app, /kind: 'failures'/);
+  assert.match(app, /function archProjectRecord\(/);
+  assert.match(app, /Recorded on this project/);
+  assert.match(css, /\.exec-fail-link\{/);
+  assert.match(css, /\.exec-failure\{/);
+});

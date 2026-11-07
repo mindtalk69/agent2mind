@@ -220,6 +220,13 @@ completion, amber is waiting, and coral is an error.
   stays mint/amber/coral; unrelated branches dim. On a phone the inspector opens as a bottom sheet
   when selected. On desktop the constrained inspector scrolls with a themed rail; long Hermes/JEV or
   agent details are never clipped.
+- **Tracing a failure** — the `N failed` count in the Orchestrator's execution line is a button. It
+  lists every failed task in the current source/scope with agent, task, reason, exit code and time;
+  selecting a row opens that agent's execution detail. The agent inspector's **Recorded on this
+  project** block then shows dispatches, failed vs returned results, failure classes and the last
+  recorded date from the project routing log. Fewer than three records is labelled *untested* — one
+  live failure is not a performance verdict. Recording the full history needs the server to be
+  restarted after an `src/activity.mjs` change; the UI falls back to the recent rows and says so.
 - **Activity timeline** — expand it for this session's plan/apply/deploy actions and the recorded
   project dispatches or gate days. It polls `/api/projects/{name}/activity` every 12 s while the
   architecture tab is visible.
@@ -270,9 +277,10 @@ Changing a layout glides the panels to their new places and redraws the lines (i
 reduced motion). It never changes the selection, the run state or what is dispatched. A map you
 have panned or zoomed by hand keeps its arrangement until you press **Fit** or pick a layout.
 
-**Demonstrating without models.** Click **Simulation**. A persistent amber bar says *Simulation — no
-models are running*; choose *Parallel feature run* or *Failure, retry and cancellation*, then Play,
-Pause, Restart or change speed. Both scenarios open with Orchestrator dispatch to Hermes and JEV,
+**Demonstrating without models.** Click **Simulator** (or open `#architecture/simulator`; `#simulator`
+also works, while `#architecture` opens Live). A persistent amber bar says *Simulator — no models are
+running*; choose *Parallel feature run* or *Failure, retry and cancellation*, then Play, Pause,
+Restart or change speed. Both scenarios open with Orchestrator dispatch to Hermes and JEV,
 show bidirectional Hermes–JEV checks, concurrent workers beside one idle panel, waiting with a reason,
 handoff, result delivery and completion; the recovery run adds failure with retry and cancellation.
 In the inspector you can Cancel or Retry a simulated task. **Back to Live** returns to real state;

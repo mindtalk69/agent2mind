@@ -715,11 +715,25 @@
   // their designed on-screen size when the map is zoomed out to fit.
   const edgeScale = (scale) => Math.max(1, Math.min(2, 1 / (finite(scale, 1) || 1)));
 
+  // One address per view: #architecture opens Live, #architecture/simulator
+  // opens the scripted simulator, and #simulator is a short alias. Unknown
+  // hashes fall back to Fleet, matching the tab bar.
+  const TAB_IDS = ['fleet', 'projects', 'tooling', 'architecture'];
+  function parseArchHash(hash) {
+    const raw = String(hash || '').replace(/^#/, '').split('?')[0];
+    const [tab, sub = ''] = raw.split('/');
+    if (tab === 'simulator') return { tab: 'architecture', mode: 'sim' };
+    if (!TAB_IDS.includes(tab)) return { tab: 'fleet', mode: '' };
+    if (tab !== 'architecture') return { tab, mode: '' };
+    return { tab, mode: sub === 'simulator' || sub === 'sim' ? 'sim' : 'live' };
+  }
+
   const api = {
     MAP_ARRANGEMENTS,
     layoutCandidates,
     chooseLayout,
     edgeScale,
+    parseArchHash,
     STAGE_STEPS,
     STATE_LABELS,
     STATE_TONES,

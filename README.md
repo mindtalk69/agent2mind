@@ -393,7 +393,11 @@ The design system, state precedence, motion rules and verification are documente
   assignment edge enters through Hermes.
 - **Inspector and activity** — contextual details for the Orchestrator container, Hermes, JEV, an
   agent, task, connection or gate, plus an expandable timeline of session actions, project dispatches
-  and gate days. Selecting an agent highlights its assignment path through Hermes.
+  and gate days. Selecting an agent highlights its assignment path through Hermes. The Orchestrator's
+  `N failed` count is a button: it opens the failed tasks for the current source and scope with agent,
+  task, reason, exit code and time, and each row opens that agent. The agent inspector also carries
+  **Recorded on this project** — dispatches, failed/returned results, failure classes and last date
+  from the routing log — and marks fewer than three records as *untested*, not a verdict.
 - **Controls** — pan, zoom, fit, reset, keyboard selection, Motion toggle, responsive stacked flow and
   an on-demand mobile details sheet. The constrained inspector scrolls with a theme-aware rail; the
   page, activity, docs and plan surfaces share it. Reduced motion is honored automatically.
@@ -412,10 +416,12 @@ produces layouts, and Orca dispatch is operator-triggered. The project **map** b
 compact saved-manifest lane map and its live activity strip. Projects → **agents** reads the same saved
 `fleet.json` lanes first, then strategy project config, then dispatch history, and labels the source.
 
-### Live execution and Simulation
+### Live execution and Simulator
 
-The Architecture header has a **Live / Simulation** switch, a **monitoring source** selector and a
-connection badge. Everything here observes; nothing starts, routes or cancels a run.
+The Architecture header has a **Live / Simulator** switch, a **monitoring source** selector and a
+connection badge. Everything here observes; nothing starts, routes or cancels a run. The Simulator
+has its own address — `#architecture/simulator` (or the short `#simulator`), while `#architecture`
+opens Live — so a demonstration can be linked or shared without changing the tab.
 
 | source | reads | what it can show |
 |---|---|---|
@@ -426,12 +432,13 @@ The badge shows what was detected, never assumed: **Live · Orca** only when the
 carries Orca's `ORCA_PANE_KEY`/`ORCA_AGENT_HOOK_PORT` (or `AGENT2MIND_CONTEXT=orca`), otherwise
 **Live · Standalone**; **· limited** when the server is not the `orca` user; **Orca unavailable** when
 the Orca runtime is not reachable; **Disconnected** when the server stops answering. A failure never
-switches to Simulation — the banner offers **Retry**, **Use agent-dispatch** and **Open simulation**.
+switches to the **Simulator** — the banner offers **Retry**, **Use agent-dispatch** and **Try the
+simulator**.
 The Orca monitor refuses every mutating verb and never calls `orchestration check` (that would consume
 the coordinator's messages). Live never draws a Hermes–JEV exchange, tool call or dependency the
 backend does not report, and “Working” means the process/worker is live, not that inference is visible.
 
-**Simulation** is a deterministic, client-only demonstration (`public/exec-model.js`): the
+**Simulator** is a deterministic, client-only demonstration (`public/exec-model.js`): the
 Orchestrator dispatches the objective to Hermes and context to JEV, Hermes and JEV exchange routing
 checks over parallel paths, Hermes assigns tasks, agents run concurrently beside one idle panel with
 streamed output and tool markers, one waits on a dependency and receives a handoff, results return,

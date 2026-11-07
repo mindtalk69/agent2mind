@@ -214,8 +214,8 @@
     <div class="cmd-header-actions">
       <div class="exec-controls" aria-label="Execution view">
         <div class="exec-mode" role="radiogroup" aria-label="Execution mode">
-          <button type="button" role="radio" data-exec-mode="live" aria-checked="true">Live</button>
-          <button type="button" role="radio" data-exec-mode="sim" aria-checked="false">Simulation</button>
+          <button type="button" role="radio" data-exec-mode="live" aria-checked="true" title="Real state from agent-dispatch worktrees or Orca runs — read-only">Live</button>
+          <button type="button" role="radio" data-exec-mode="sim" aria-checked="false" title="Scripted demonstration — no models, CLIs or credentials">Simulator</button>
         </div>
         <label class="exec-source-label" title="Where live execution state is read from. Both are read-only.">
           <span class="sr-only">Monitoring source</span>
@@ -232,8 +232,8 @@
     </div>
   </header>
 
-  <div class="exec-sim-bar" id="exec-sim-bar" role="region" aria-label="Simulation controls" hidden>
-    <span class="sim-flag"><i aria-hidden="true"></i><b>Simulation</b> — no models are running</span>
+  <div class="exec-sim-bar" id="exec-sim-bar" role="region" aria-label="Simulator controls" hidden>
+    <span class="sim-flag"><i aria-hidden="true"></i><b>Simulator</b> — no models are running</span>
     <label><span class="sr-only">Scenario</span>
       <select id="exec-sim-scenario" class="a2m-select">
         <option value="standard">Parallel feature run</option>
@@ -259,7 +259,7 @@
     <span data-exec-why>Disconnected.</span>
     <button type="button" class="btn mini" data-exec-retry>Retry</button>
     <button type="button" class="btn mini ghost" data-exec-source-alt hidden>Use agent-dispatch</button>
-    <button type="button" class="btn mini ghost" data-exec-mode="sim">Open simulation</button>
+    <button type="button" class="btn mini" data-exec-mode="sim">Try the simulator</button>
   </div>
 
   <nav class="project-rail-wrap" aria-label="Project maps">

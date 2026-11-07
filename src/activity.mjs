@@ -9,6 +9,36 @@ const runGit = (dir, args) => {
   return { ok: r.status === 0, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 };
 
+// Same coral/amber reading as the dashboard's resultTone: a failed result is
+// actionable failure; a returned result is a review outcome, not a winner.
+const FAILED_RESULT = /fail|error|blocked|reject|drop/i;
+const RETURNED_RESULT = /escalat|sent back|waiting|hold/i;
+
+// Per-agent history over every routing row, not just the 8-row preview. The
+// aggregate is what supports "redesign or remove this agent here"; one live
+// failed task is only an event.
+function agentHistory(rows) {
+  const out = {};
+  for (const r of rows) {
+    const id = r.agent || 'unknown';
+    const s = out[id] || (out[id] = {
+      agent: id, dispatches: 0, failed: 0, returned: 0,
+      classes: {}, lastDate: null, lastResult: '', lastNote: ''
+    });
+    s.dispatches += 1;
+    const result = String(r.result || '');
+    if (FAILED_RESULT.test(result)) s.failed += 1;
+    else if (RETURNED_RESULT.test(result)) s.returned += 1;
+    for (const c of r.classes || []) s.classes[c] = (s.classes[c] || 0) + 1;
+    if (!s.lastDate || String(r.date) >= String(s.lastDate)) {
+      s.lastDate = r.date;
+      s.lastResult = result;
+      s.lastNote = r.note || '';
+    }
+  }
+  return out;
+}
+
 // Near-live project snapshot for the map modal: recent routing-log rows, git
 // state and tooling. No agent processes are inspected here; this is the
 // cheap file/git layer that can be polled while the diagram is open.
@@ -40,6 +70,7 @@ export function projectActivity(project, { limit = 8 } = {}) {
     dispatches: rows.slice(-limit).reverse(),
     totalDispatches: rows.length,
     failures: project.failures || {},
+    agents: agentHistory(rows),
     tooling: inspectTooling(project.dir)
   };
 }

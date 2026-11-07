@@ -401,3 +401,14 @@ test('edgeScale keeps strokes legible when zoomed out, capped at 2x', () => {
   assert.equal(AM.edgeScale(0.25), 2);
   assert.ok(Math.abs(AM.edgeScale(0.8) - 1.25) < 1e-9);
 });
+
+test('hash routing gives the simulator a stable address and keeps Live the default', () => {
+  assert.deepEqual(AM.parseArchHash('#architecture'), { tab: 'architecture', mode: 'live' });
+  assert.deepEqual(AM.parseArchHash('#architecture/live'), { tab: 'architecture', mode: 'live' });
+  assert.deepEqual(AM.parseArchHash('#architecture/simulator'), { tab: 'architecture', mode: 'sim' });
+  assert.deepEqual(AM.parseArchHash('#architecture/sim'), { tab: 'architecture', mode: 'sim' });
+  assert.deepEqual(AM.parseArchHash('#simulator'), { tab: 'architecture', mode: 'sim' });
+  assert.deepEqual(AM.parseArchHash('#projects'), { tab: 'projects', mode: '' });
+  assert.deepEqual(AM.parseArchHash(''), { tab: 'fleet', mode: '' });
+  assert.deepEqual(AM.parseArchHash('#unknown'), { tab: 'fleet', mode: '' });
+});
