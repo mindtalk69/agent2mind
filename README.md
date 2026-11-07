@@ -234,6 +234,11 @@ derived and intentionally absent until the project has its own dispatches.
 In the dashboard, **Projects → docs** shows `n/5` per repo. Click it to scan that project on demand: the
 detected commands, which documents are present, and the lint findings, without leaving the page.
 
+Above the Projects table, **Assign to checked** / **Remove from checked** updates the selected
+projects' agent lists and optional model overrides in `strategy.json`; it refuses unregistered,
+unready, non-dispatchable, or unadvertised-model agents. Preview/Apply then writes `fleet.json` and the
+lane docs.
+
 **Projects → Rescan checked docs** previews the document changes for every ticked project, then applies
 them on confirmation. It refreshes the generated lane blocks in `CLAUDE.md`/`AGENTS.md`, merges
 `fleet.json`, creates missing `CONTEXT.md`/log docs, and the LADDER once the project has history;

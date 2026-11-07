@@ -1,0 +1,51 @@
+import { scanAll } from './scan.mjs';
+
+const clone = (s) => JSON.parse(JSON.stringify(s || {}));
+const arr = (v) => Array.isArray(v) ? v : [];
+
+// Update one or more project agent lists in a strategy object. Pure: the caller
+// saves the returned strategy only after every project passed validation.
+export function assignProjectAgents(strategy, { projects = [], agent = '', action = 'assign', model = '', scan } = {}) {
+  const names = [...new Set(arr(projects).map((p) => String(p)).filter(Boolean))];
+  const id = String(agent || '').trim();
+  const errors = [];
+  if (!names.length) errors.push('select at least one project');
+  if (!id) errors.push('select an agent');
+  if (errors.length) return { ok: false, strategy, updated: [], errors };
+
+  const machine = scan || scanAll();
+  const projectNames = new Set((machine.projects || []).map((p) => p.name));
+  const known = (machine.agents || []).find((a) => a.id === id);
+  const unknownProjects = names.filter((n) => !projectNames.has(n));
+  if (unknownProjects.length) errors.push('unknown project(s): ' + unknownProjects.join(', '));
+  if (!known && action !== 'remove') errors.push(`agent "${id}" is not registered in data/agents.json`);
+  if (known && action !== 'remove') {
+    if (!known.ready) errors.push(`${id} is not ready: ${known.bin} is not on PATH`);
+    if (known.dispatchable === false) errors.push(`${id} has no agent-dispatch branch`);
+    if (model && arr(known.advertised || known.models).length && !arr(known.advertised || known.models).includes(model)) errors.push(`${id} does not advertise model "${model}"`);
+  }
+  if (action !== 'assign' && action !== 'remove') errors.push(`unknown action "${action}"`);
+  if (errors.length) return { ok: false, strategy, updated: [], errors };
+
+  const next = clone(strategy);
+  next.projects = next.projects || {};
+  const global = arr(next.agents).find((a) => a.id === id);
+  for (const name of names) {
+    const cfg = next.projects[name] || { apply: false, agents: [] };
+    const agents = arr(cfg.agents);
+    if (action === 'remove') {
+      cfg.agents = agents.filter((a) => a !== id);
+      if (cfg.lanes && Object.prototype.hasOwnProperty.call(cfg.lanes, id)) {
+        delete cfg.lanes[id];
+      }
+    } else {
+      cfg.agents = [...new Set([...agents, id])];
+      if (model || (global && global.model)) {
+        cfg.lanes = cfg.lanes || {};
+        cfg.lanes[id] = { ...(cfg.lanes[id] || {}), model: model || global.model };
+      }
+    }
+    next.projects[name] = cfg;
+  }
+  return { ok: true, strategy: next, updated: names, errors: [] };
+}

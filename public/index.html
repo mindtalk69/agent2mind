@@ -169,6 +169,13 @@
     <button type="submit" class="btn">Create project</button>
     <span class="hint" id="np-out"></span>
   </form>
+  <div class="row" id="project-agent-tools">
+    <select id="assign-agent" aria-label="agent to assign"><option value="">assign agent…</option></select>
+    <input id="assign-model" placeholder="model override (optional)" aria-label="model override" />
+    <button class="btn ghost" id="assign-selected" type="button">Assign to checked</button>
+    <button class="btn ghost" id="remove-selected" type="button">Remove from checked</button>
+    <span class="hint" id="assign-note">checked projects</span>
+  </div>
   <table class="tbl" id="projects"></table>
 </section>
 

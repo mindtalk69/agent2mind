@@ -112,6 +112,12 @@ selects a lane, validates registered/ready/dispatchable/model-advertised, export
 same checks. Generated fleets now carry `runtime.defaultLane`. Raw `agent-dispatch` still uses the
 environment; this is the explicit reference layer. See `docs/PROJECT-RUNTIME.md`.
 
+_2026-11-07, project assignment:_ the Projects toolbar assigns/removes an agent (and optional model
+override) on every checked project via `POST /api/projects/agents`; it refuses unregistered,
+unready, non-dispatchable, or unadvertised-model agents, while still allowing removal of a
+project-only reference such as `goose`. It writes `strategy.json`; Preview/Apply then writes
+`fleet.json` and the lane docs.
+
 _Artificial Analysis:_ the `mlk` Hermes profile has `artificial-analysis` configured and
 `AA_API_KEY` in `/home/mlk/.hermes/.env`; the endpoint initializes and the log shows 15 tools
 registered. There is **no AA tool-call evidence** in the logs/sessions yet, and the coding

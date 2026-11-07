@@ -465,6 +465,27 @@ function renderProjects() {
   $('#projects').innerHTML = `<thead><tr><th><label class="chk"><input type="checkbox" data-projects-all ${allChecked ? 'checked' : ''} ${someChecked && !allChecked ? 'data-indeterminate="1"' : ''} ${S.scan.projects.length ? '' : 'disabled'} aria-label="select all projects" /> all projects</label></th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>docs</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
   const all = document.querySelector('[data-projects-all]');
   if (all && someChecked && !allChecked) all.indeterminate = true;
+  updateProjectTools();
+}
+
+function projectChecked() {
+  return [...document.querySelectorAll('[data-project]')].filter((cb) => cb.checked).map((cb) => cb.dataset.project);
+}
+
+function updateProjectTools() {
+  const sel = $('#assign-agent');
+  if (!sel) return;
+  const current = sel.value;
+  const agents = (S.strategy.agents || []).filter((a) => a.enabled !== false);
+  sel.innerHTML = '<option value="">assign agent…</option>' + agents.map((a) => `<option value="${esc(a.id)}">${esc(a.id)} · ${esc(a.lane || 'worker')}</option>`).join('');
+  if (current && agents.some((a) => a.id === current)) sel.value = current;
+  const names = projectChecked();
+  const note = $('#assign-note');
+  if (note) note.textContent = `${names.length} checked project${names.length === 1 ? '' : 's'}`;
+  for (const id of ['assign-selected', 'remove-selected']) {
+    const b = document.getElementById(id);
+    if (b) b.disabled = names.length === 0;
+  }
 }
 
 function renderTooling() {
@@ -4659,6 +4680,7 @@ document.addEventListener('input', (e) => {
       all.checked = boxes.length > 0 && checked === boxes.length;
       all.indeterminate = checked > 0 && checked < boxes.length;
     }
+    updateProjectTools();
     renderArchitecture();
     saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
   }
@@ -5132,6 +5154,22 @@ $('#export').addEventListener('click', async (e) => {
 });
 $('#rescan-docs').onclick = openRescanDocs;
 document.addEventListener('click', async (e) => {
+  if (e.target.id === 'assign-selected' || e.target.id === 'remove-selected') {
+    const projects = projectChecked();
+    const agent = $('#assign-agent') ? $('#assign-agent').value : '';
+    const model = $('#assign-model') ? $('#assign-model').value.trim() : '';
+    if (!projects.length) return toast('check at least one project first');
+    if (!agent) return toast('choose an agent');
+    const action = e.target.id === 'assign-selected' ? 'assign' : 'remove';
+    const r = await fetch('/api/projects/agents', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ projects, agent, action, ...(action === 'assign' && model ? { model } : {}) })
+    });
+    const out = await r.json();
+    if (out.error) return toast(out.error);
+    toast(`${action === 'assign' ? 'assigned' : 'removed'} ${agent} on ${out.projects.length} project${out.projects.length === 1 ? '' : 's'} — Preview/Apply to write fleet.json`);
+    return load(true);
+  }
   const gen = e.target.closest('[data-generate-plan]');
   if (gen) return generateProjectPlan(gen.dataset.generatePlan, false);
   const generator = e.target.closest('[data-generator-plan]');

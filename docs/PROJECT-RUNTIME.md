@@ -6,6 +6,8 @@ adapter that makes it usable at dispatch time without hand-editing global flags.
 ## Use
 
 ```bash
+# shortcut from the repo
+npm run project -- /path/to/project --lane "core implementation" --brief tasks/t.md
 # validate a lane without dispatching
 node src/cli.mjs lane . --lane "core implementation" --json
 
@@ -65,8 +67,8 @@ patch `/usr/local/bin/agent-dispatch`, and it does not write the fleet.
 
 ## Limits
 
-- Project switching still updates `strategy.json` / `fleet.json` through the existing Apply flow; the
-  inline Projects editor is planned.
+- Projects inline assignment and bulk assignment are available on the Projects tab; they write
+  `strategy.json`, and you still click Preview/Apply to write `fleet.json` and docs.
 - `maxConcurrent` remains global.
 - Orca Deploy uses its own plan path; it should consume the same fleet, not a second agent list.
 - Native agent auth (Codex/Agy/Grok/etc.) stays agent-owned; the wrapper only passes model flags.

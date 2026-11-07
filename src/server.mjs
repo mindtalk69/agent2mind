@@ -22,6 +22,7 @@ import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs
 import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
+import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
 import { researchCandidate } from './research.mjs';
@@ -200,6 +201,19 @@ const server = http.createServer(async (req, res) => {
         synced: sync ? sync.applied : [],
         syncTarget: sync ? sync.targetDir : null
       });
+    }
+    if (url.pathname === '/api/projects/agents' && req.method === 'POST') {
+      const b = await body(req);
+      const scan = scanAll();
+      const strategy = S.loadStrategy(scan);
+      const result = assignProjectAgents(strategy, {
+        projects: b.projects, agent: b.agent, action: b.action, model: b.model, scan
+      });
+      if (!result.ok) return json(res, 400, { error: result.errors.join('; '), errors: result.errors });
+      const saved = S.saveStrategy(result.strategy);
+      cache = { at: 0, value: null };
+      safeRefreshCapabilities();
+      return json(res, 200, { ok: true, projects: result.updated, strategy: saved });
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/context') && req.method === 'GET') {
       let name = '';

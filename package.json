@@ -12,6 +12,11 @@
     "apply": "node src/cli.mjs apply",
     "ladder": "node src/cli.mjs ladder",
     "context": "node src/cli.mjs context",
-    "test": "node --test"
+    "test": "node --test",
+    "project": "bin/agent-project",
+    "lane": "node src/cli.mjs lane"
+  },
+  "bin": {
+    "agent-project": "bin/agent-project"
   }
 }

@@ -98,6 +98,11 @@ source of truth.
 config/history as a labeled fallback). Each ticked project gets `docs/agents/fleet.json` merged (your
 hand-written caveats survive). Untick to stop writing to it.
 
+To change a project's workers, use the toolbar above the table: choose an agent, optionally a model
+override, then **Assign to checked** (or **Remove from checked**). This writes `strategy.json` once for
+every checked project; click **Preview plan → Apply** to write `fleet.json` and the lane docs. The
+assignment API refuses unregistered, unready, non-dispatchable, or unadvertised-model agents.
+
 **Projects → Rescan checked docs** previews the document changes for every ticked project, then applies
 them on confirmation. It refreshes the generated lane blocks in `CLAUDE.md`/`AGENTS.md`, merges
 `fleet.json`, creates missing `CONTEXT.md`/log docs, and the LADDER once the project has history; text

@@ -176,7 +176,7 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (221 tests)
+npm test                         # node:test suite (226 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
@@ -216,6 +216,7 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/capabilities.mjs` — live agent×model matrix + task recommendations for Hermes.
 - `src/keys.mjs` — Artificial Analysis key vault, validation and Hermes `.env` sync.
 - `src/lane.mjs` / `bin/agent-project` — fleet lane validation + project-scoped dispatch.
+- `src/projects.mjs` — project agent assignment (bulk add/remove in strategy).
 - `src/jev.mjs` / `mcp/capabilities.mjs` — JEV decision probability + capability MCP server.
 - `src/strategy.mjs` — strategy, plan, apply, backups, export.
 - `src/context.mjs` — project scan, `CLAUDE.md` / `AGENTS.md` / `CONTEXT.md` generation, doc lint.
