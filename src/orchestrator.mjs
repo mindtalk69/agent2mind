@@ -98,24 +98,28 @@ workers and does not edit worker files.
 
 Use external evidence to challenge, not replace, the local capability matrix:
 
-- **Context7** (\`mcp_context7_*\`) is for library/API documentation only.
-- **Artificial Analysis MCP** (when configured) gives benchmark, speed and price evidence.
+- **Artificial Analysis MCP** (\`mcp__artificial_analysis__*\`, when configured) is the preferred
+  benchmark, speed, price and context source; start with \`artificial_analysis_help\`. If it is
+  missing, unauthenticated or errors, mark \`external: unavailable\`; do not substitute a remembered
+  number.
 - **modelgrep** via \`mcp_agent2mind_model_feedback\` (Hermes) or
-  \`mcp__agent2mind__model_feedback\` (Claude/Orca) returns benchmarks, pricing, context and
-  capabilities, with source URL and fetchedAt.
+  \`mcp__agent2mind__model_feedback\` (Claude/Orca) is a second source for benchmarks, pricing,
+  context and capabilities, with source URL and fetchedAt.
+- **Context7** (\`mcp_context7_*\`) is for library/API documentation only. It is not evidence of
+  model capability, availability, speed or cost.
 
 Record what you used and when. External data is advisory: it never overrides local readiness,
 dispatcher support or \`fleet.json\`. If the lookup fails or the model is absent, mark
 \`external: unavailable\` and do not invent a score.
 
-Workers that can call modelgrep or Context7 (including Muse) must return findings as an evidence
-envelope: claim, source URL, \`fetchedAt\`, candidate agent/model. Before handing it to the lead, call
-\`report_capability\` (or \`jev_check_decision\`) so JEV validates the proposed routing. If JEV returns
-\`escalate\`, \`no_api_key\`, an error, or no answer, mark the finding **unverified** and do not present
-it as a recommendation or as acceptance. If Hermes reports an assigned agent with no model
-(\`assignedWithoutModel\`) or no available model (\`assignedWithoutAvailableModel\`), treat that lane as
-unable to handle the task and keep it with Claude or choose another assigned lane; never invent a
-model for it.
+Workers that can call modelgrep, Artificial Analysis or Context7 (including Muse) must return
+findings as an evidence envelope: claim, source URL, \`fetchedAt\`, candidate agent/model. Before
+handing it to the lead, call \`report_capability\` (or \`jev_check_decision\`) so JEV validates the
+proposed routing. If JEV returns \`escalate\`, \`no_api_key\`, an error, or no answer, mark the finding
+**unverified** and do not present it as a recommendation or as acceptance. If Hermes reports an
+assigned agent with no model (\`assignedWithoutModel\`) or no available model
+(\`assignedWithoutAvailableModel\`), treat that lane as unable to handle the task and keep it with
+Claude or choose another assigned lane; never invent a model for it.
 
 ### 5. Distribute every task properly
 

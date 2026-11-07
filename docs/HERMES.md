@@ -143,6 +143,11 @@ mcp_servers:
   context7:
     url: "https://mcp.context7.com/mcp"
     timeout: 180
+  artificial-analysis:
+    url: "https://mcp.artificialanalysis.ai/mcp"
+    headers:
+      x-api-key: "${AA_API_KEY}"
+    timeout: 120
   agent2mind:
     command: "/usr/bin/node"
     args: ["/home/mlk/projects/agent2mind/mcp/capabilities.mjs"]
@@ -150,6 +155,22 @@ mcp_servers:
       AGENT2MIND_CAPABILITIES: "/home/mlk/projects/agent2mind/data/capabilities.json"
     timeout: 30
 ```
+
+`AA_API_KEY` lives in the **Hermes profile's** `.env` (`/home/mlk/.hermes/.env` for the `mlk`
+profile), not in `config.yaml`. Each account/profile needs its own key. A missing key logs
+`"${AA_API_KEY}" in url/headers is not set` and registers zero AA tools.
+
+The coding instructions must prefer Artificial Analysis for model evidence and keep Context7 docs-only:
+
+```yaml
+  coding_instructions:
+    - "Use the Artificial Analysis MCP (mcp__artificial_analysis__*) for benchmark, speed, price and context evidence when comparing models; start with artificial_analysis_help."
+    - "Use mcp_agent2mind_model_feedback as a second external source. Context7 (mcp_context7_*) is only library/API documentation and never proves model capability, availability, speed or cost."
+```
+
+The active `mlk` profile has the key and the `artificial-analysis` entry; the endpoint initializes
+with 15 tools. Check for actual calls in `~/.hermes/logs` / sessions; tool registration alone is not
+usage.
 
 It also has `agent.coding_instructions` requiring Hermes to call `recommend_model` before assignment,
 re-check after model switches, use `fleet_capabilities` for the full matrix, and treat Context7 as docs

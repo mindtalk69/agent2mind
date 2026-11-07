@@ -466,8 +466,10 @@ The MCP server in `mcp/capabilities.mjs` gives Hermes:
 - `mcp_agent2mind_report_capability` — wraps a worker's evidence and asks JEV to validate the routing
 - `mcp_agent2mind_jev_check_decision`
 
-Context7 is configured separately as `mcp_context7_*` for current library documentation. **Context7
-does not establish model capability or availability.**
+Artificial Analysis is configured separately as `mcp__artificial_analysis__*` and is the preferred
+external source for benchmarks, speed, pricing and context. `mcp_agent2mind_model_feedback`
+(modelgrep) is a second external source. Context7 (`mcp_context7_*`) is for current library
+documentation only — **it does not establish model capability, availability, speed or cost.**
 
 JEV's existing `/usr/local/bin/gate-push` is a diff gate, not a routing scorer. The decision tool calls
 the TypeSafe API and needs `TYPESAFE_API_KEY` (or a readable `JEV_KEY_FILE`); without it the tool says

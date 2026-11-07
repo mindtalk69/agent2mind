@@ -106,6 +106,12 @@ fleet. Session logs now contribute `observedModel`/`observedAt` (Codex/Pi/Claude
 `report_capability` wraps a worker's modelgrep/Context7 finding and has JEV validate it before it
 reaches the orchestrator (`validated` only on accept; escalate/no_api_key is `unverified`).
 
+_Artificial Analysis:_ the `mlk` Hermes profile has `artificial-analysis` configured and
+`AA_API_KEY` in `/home/mlk/.hermes/.env`; the endpoint initializes and the log shows 15 tools
+registered. There is **no AA tool-call evidence** in the logs/sessions yet, and the coding
+instructions did not mention it — add the line in `docs/HERMES.md` so Hermes prefers AA over Context7
+for model evidence. The `orca` Hermes profile is separate and needs its own `AA_API_KEY`.
+
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
 
