@@ -7,8 +7,17 @@ import { execFileSync } from 'node:child_process';
 import { buildCapabilities } from '../src/capabilities.mjs';
 
 const caps = buildCapabilities({
-  scan: { agents: [{ id: 'codex', lane: 'core', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['gpt-5'], model: { value: 'gpt-5' } }] },
-  strategy: { agents: [{ id: 'codex', enabled: true, model: 'gpt-5' }] },
+  scan: {
+    agents: [
+      { id: 'codex', lane: 'core', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['gpt-5'], model: { value: 'gpt-5' } },
+      { id: 'dsh', lane: 'long-tail fixes', ready: true, dispatchable: true, flag: '--model', flagVerified: false, models: ['deepseek-v4-pro'], model: { value: 'deepseek-v4-pro' } }
+    ],
+    projects: [{
+      name: 'demo', hasFleet: true, fleetUpdated: '2026-01-01T00:00:00.000Z',
+      fleet: { lanes: [{ agent: 'codex', lane: 'core implementation', model: 'gpt-5', dispatches: false }] }
+    }]
+  },
+  strategy: { agents: [{ id: 'codex', enabled: true, model: 'gpt-5' }, { id: 'dsh', enabled: true, model: 'deepseek-v4-pro' }] },
   health: { agents: { codex: { score: 90, dispatches: 3 } } },
   openrouter: { models: { models: [] } },
   policy: { maxAgents: 3, coordinators: ['claude'], rules: { core: ['codex'] } },
@@ -23,7 +32,9 @@ test('MCP server lists capability tools and returns a recommendation', () => {
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }),
     JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
     JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
-    JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'recommend_model', arguments: { taskType: 'core' } } })
+    JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'recommend_model', arguments: { taskType: 'core' } } }),
+    JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'demo' } } }),
+    JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'nope' } } })
   ].join('\n') + '\n';
   const out = execFileSync(process.execPath, ['mcp/capabilities.mjs'], {
     input, encoding: 'utf8', timeout: 10000,
@@ -39,5 +50,22 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   const payload = JSON.parse(call.result.content[0].text);
   assert.equal(payload.recommendations[0].agent, 'codex');
   assert.equal(payload.recommendations[0].model, 'gpt-5');
+
+  const scoped = JSON.parse(msgs.find((m) => m.id === 4).result.content[0].text);
+  assert.equal(scoped.project.name, 'demo');
+  const codex = scoped.agents.find((a) => a.id === 'codex');
+  assert.equal(codex.assigned, true);
+  assert.equal(codex.fleetLane, 'core implementation');
+  assert.equal(codex.usedHere, false);
+  assert.equal(codex.dispatchable, true);
+  const dsh = scoped.agents.find((a) => a.id === 'dsh');
+  assert.equal(dsh.assigned, false);
+  assert.equal(dsh.dispatchable, true);
+
+  const unknown = msgs.find((m) => m.id === 5);
+  assert.equal(unknown.result.isError, true);
+  const err = JSON.parse(unknown.result.content[0].text);
+  assert.equal(err.error, 'unknown project');
+  assert.deepEqual(err.knownProjects, ['demo']);
   fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -71,7 +71,9 @@ Codex plan usage comes from its local app-server `account/rateLimits/read` (used
 resetAt); other providers may be supplied in `data/capacity.json` because plan-vs-API billing differs
 by vendor. Recommendations score idle/busy and headroom uniformly for every agent, and keep one best
 model per eligible agent before filling the result limit. `resetAt` is `null` when no source exposes
-it; never invent one. `recommendations` is precomputed per policy task type.
+it; never invent one. `recommendations` is precomputed per policy task type. The snapshot also carries
+`projects[]` with each project's `fleet.json` lanes, so the MCP can answer assignment and machine
+capability together.
 
 ## MCP tools
 
@@ -79,9 +81,15 @@ Hermes exposes these as `mcp_agent2mind_*`:
 
 | tool | use |
 |---|---|
-| `fleet_capabilities` | full matrix, optionally filtered by `taskType`, `agent`, or `includeUnavailable` |
+| `fleet_capabilities` | full matrix, optionally filtered by `taskType`, `agent`, `project`, or `includeUnavailable` |
 | `recommend_model` | ranked agent/model choices for a task type, with reasons |
 | `jev_check_decision` | independent probability/verdict for a proposed routing decision |
+
+`dispatchable` is **machine support**: the dispatcher has a branch for the agent. `assigned` is
+**project assignment** from `fleet.json.lanes`; pass `project` to add it, with `fleetLane`,
+`fleetModel` and `usedHere`. They can differ without either being wrong: a ready agent with
+`assigned: false` has no lane in that project, but the binary is not broken. `usedHere` is history
+(has this project dispatched the agent), not permission.
 
 The server also connects `context7` and Artificial Analysis:
 

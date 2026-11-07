@@ -198,3 +198,28 @@ test('dsh never receives a --model flag', () => {
   fs.writeFileSync(check, file);
   execFileSync('bash', ['-n', check]);
 });
+
+test('fleet lanes separate machine support from project history', () => {
+  const s = {
+    updated: '2026-01-01T00:00:00.000Z',
+    policy: { maxConcurrent: 3 },
+    agents: [{ id: 'codex', enabled: true, lane: 'core implementation', model: 'gpt-5' }],
+    projects: { demo: { apply: true, agents: ['codex'] } }
+  };
+  const scan = {
+    agents: [{ id: 'codex', lane: 'core implementation', ready: true, dispatchable: true }],
+    projects: [{ name: 'demo', agentsUsed: [] }]
+  };
+  const fj = S.fleetJson(s, 'demo', scan);
+  const lane = fj.lanes[0];
+  assert.equal(lane.dispatchable, true);
+  assert.equal(lane.usedHere, false);
+  assert.equal('dispatches' in lane, false);
+
+  const merged = S.mergeFleet(JSON.stringify({
+    lanes: [{ agent: 'codex', dispatches: true, caveats: ['keep me'] }]
+  }), fj);
+  assert.equal(merged.lanes[0].usedHere, false);
+  assert.equal('dispatches' in merged.lanes[0], false);
+  assert.deepEqual(merged.lanes[0].caveats, ['keep me']);
+});

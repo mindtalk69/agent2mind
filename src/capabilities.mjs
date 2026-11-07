@@ -27,6 +27,31 @@ function taskList(rules, id) {
     .map(([task]) => task);
 }
 
+// Project lanes are a different fact from machine dispatchability: an agent can be
+// ready and dispatchable everywhere while this project has assigned it no lane.
+// Keep the lane summary in the snapshot so the MCP can answer both in one call.
+function fleetProjects(scan) {
+  return (scan?.projects || []).map((p) => ({
+    name: p.name,
+    hasFleet: !!p.hasFleet,
+    updated: p.fleetUpdated || null,
+    lanes: (Array.isArray(p.fleet?.lanes) ? p.fleet.lanes : [])
+      .filter((l) => l && l.agent)
+      .map((l) => ({
+        agent: String(l.agent),
+        lane: l.lane || '',
+        model: l.model ?? null,
+        flags: l.flags || '',
+        ready: l.ready == null ? null : !!l.ready,
+        dispatchable: l.dispatchable == null ? null : !!l.dispatchable,
+        // `usedHere` is history in this project, not permission. Old fleet files
+        // wrote the same boolean as `dispatches`; read both.
+        usedHere: !!(l.usedHere ?? l.dispatches),
+        verified: l.verified || null
+      }))
+  }));
+}
+
 function scoreRow(agent, row) {
   const h = agent.health || {};
   let score = Number.isFinite(h.score) ? h.score : 50;
@@ -146,6 +171,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, policy =
       coordinators: policy?.coordinators || ['claude', 'hermes', 'jev'],
       rules
     },
+    projects: fleetProjects(scan),
     agents
   };
   base.recommendations = Object.fromEntries(

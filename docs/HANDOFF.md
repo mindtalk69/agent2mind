@@ -47,6 +47,13 @@ on small screens) past the 18px edge fade, and each edge fades only while more p
 beyond it (`archRailEdges` sets `data-at-start` / `data-at-end`). The open project scrolls clear of
 the fade. Pushed as `964fa58`._
 
+_2026-11-07: capability snapshots now carry each project's `fleet.json` lanes, and
+`fleet_capabilities` takes an optional `project` to add `assigned` / `fleetLane` / `usedHere` next to
+the machine-wide `dispatchable` flag. The orchestrator contract now says an empty `lanes` array means
+"no lane assigned here", not "cannot dispatch", and that `onlyCoordinatorDispatches` describes who
+sends work, not who can receive it. Restart `agent2mind.service` once to regenerate the snapshot with
+the new `projects` block._
+
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
 

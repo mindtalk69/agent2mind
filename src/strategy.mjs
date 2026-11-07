@@ -138,7 +138,8 @@ export function fleetJson(s, projectName, scan) {
         fallbackModels: Array.isArray(ov.fallback) ? ov.fallback : [],
         flags: compose(merged),
         ready: !!seen.ready, verified: seen.ready ? TS().slice(0, 10) : null,
-        dispatches: (scan.projects.find((p) => p.name === projectName)?.agentsUsed || []).includes(id)
+        dispatchable: seen.id ? seen.dispatchable !== false : null,
+        usedHere: (scan.projects.find((p) => p.name === projectName)?.agentsUsed || []).includes(id)
       };
     })
   };
@@ -149,7 +150,10 @@ export function mergeFleet(existingRaw, generated) {
   let old; try { old = JSON.parse(existingRaw); } catch { return generated; }
   if (!old || !Array.isArray(old.lanes)) return generated;
   const byId = Object.fromEntries(old.lanes.map((l) => [l.agent, l]));
-  const lanes = generated.lanes.map((l) => ({ ...(byId[l.agent] || {}), ...l, caveats: (byId[l.agent] || {}).caveats ?? [] }));
+  // `dispatches` used to mean "this project has used the agent"; it read like
+  // dispatcher support. Drop it on merge so a regenerated fleet cannot keep both.
+  const clean = (l) => { const { dispatches: _legacy, ...rest } = l || {}; return rest; };
+  const lanes = generated.lanes.map((l) => ({ ...clean(byId[l.agent]), ...l, caveats: (byId[l.agent] || {}).caveats ?? [] }));
   return { ...old, ...generated, lanes };
 }
 

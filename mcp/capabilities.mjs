@@ -22,12 +22,13 @@ function toolList() {
   return [
     {
       name: 'fleet_capabilities',
-      description: 'Read the current agent-by-model capability matrix. Call this before routing a task; do not rely on remembered model names or availability. Use taskType to narrow to the routing policy (core, ui, tests, docs, perf, api, tail, migration, research).',
+      description: 'Read the current agent-by-model capability matrix. Call this before routing a task; do not rely on remembered model names or availability. Use taskType to narrow to the routing policy (core, ui, tests, docs, perf, api, tail, migration, research). Pass project to add each agent\'s project assignment: `assigned`/`fleetLane` come from that project\'s docs/agents/fleet.json; `dispatchable` alone is machine support, not a lane.',
       inputSchema: {
         type: 'object',
         properties: {
           taskType: { type: 'string', description: 'Routing task type, e.g. core, ui, docs.' },
           agent: { type: 'string', description: 'Only this agent id.' },
+          project: { type: 'string', description: 'Project name. Adds assigned, fleetLane, fleetModel and usedHere from docs/agents/fleet.json.' },
           includeUnavailable: { type: 'boolean', description: 'Include models the current scan marks unavailable.' }
         },
         additionalProperties: false
@@ -132,14 +133,43 @@ async function callTool(name, args) {
   if (name === 'fleet_capabilities') {
     const taskType = String(args.taskType || '');
     const wanted = args.agent ? String(args.agent) : '';
+    const projectName = args.project ? String(args.project) : '';
+    const projects = Array.isArray(caps.projects) ? caps.projects : [];
+    const project = projectName ? projects.find((p) => p.name === projectName) : null;
+    if (projectName && !project) {
+      return textResult({
+        error: 'unknown project', project: projectName,
+        knownProjects: projects.map((p) => p.name),
+        ...(projects.length ? {} : { hint: 'snapshot has no project lanes yet; restart agent2mind.service to regenerate it' })
+      }, true);
+    }
+    const lanes = new Map(((project && project.lanes) || []).map((l) => [l.agent, l]));
     let agents = (caps.agents || [])
       .filter((a) => !wanted || a.id === wanted)
       .filter((a) => !taskType || (a.tasks || []).includes(taskType))
-      .map((a) => ({
-        ...a,
-        models: (a.models || []).filter((m) => args.includeUnavailable === true || m.available)
-      }));
-    return textResult({ generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null, agents });
+      .map((a) => {
+        const lane = lanes.get(a.id);
+        return {
+          ...a,
+          // Project assignment is not machine support: false only means this
+          // project has no lane for the agent, never that it cannot be dispatched.
+          ...(project ? {
+            assigned: !!lane,
+            fleetLane: lane ? lane.lane : null,
+            fleetModel: lane ? lane.model : null,
+            usedHere: lane ? !!lane.usedHere : false
+          } : {}),
+          models: (a.models || []).filter((m) => args.includeUnavailable === true || m.available)
+        };
+      });
+    if (project) agents.sort((a, b) => Number(b.assigned) - Number(a.assigned) || a.id.localeCompare(b.id));
+    return textResult({
+      generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null,
+      ...(project
+        ? { project: { name: project.name, hasFleet: project.hasFleet, updated: project.updated, lanes: project.lanes } }
+        : { projects: projects.map((p) => ({ name: p.name, hasFleet: p.hasFleet, updated: p.updated, lanes: p.lanes.length })) }),
+      agents
+    });
   }
   return textResult({ error: `unknown tool: ${name}` }, true);
 }

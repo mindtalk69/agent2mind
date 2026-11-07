@@ -432,7 +432,8 @@ catalog; the dashboard refreshes it and the server also refreshes it every 60 se
 
 The MCP server in `mcp/capabilities.mjs` gives Hermes:
 
-- `mcp_agent2mind_fleet_capabilities`
+- `mcp_agent2mind_fleet_capabilities` — pass `project` to add each agent's project assignment
+  (`assigned`, `fleetLane`, `usedHere`) next to the machine-wide `dispatchable` flag
 - `mcp_agent2mind_recommend_model`
 - `mcp_agent2mind_jev_check_decision`
 
@@ -458,7 +459,8 @@ orchestrator contract on every Apply for a ticked project:
 
 The source is `src/orchestrator.mjs`. It tells Claude to:
 
-- treat `docs/agents/fleet.json` as the source of truth for lanes, models, flags and policy;
+- treat `docs/agents/fleet.json` as the project-assignment source of truth for lanes, models, flags
+  and policy — `dispatchable` in the live matrix is machine support, not a lane;
 - use **Opus** for difficult/ambiguous/high-risk planning and review, **Sonnet** for moderate,
   well-scoped work;
 - give JEV the independent probability/gate check and treat `escalate`/`no_api_key`/error as

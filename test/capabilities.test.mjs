@@ -10,7 +10,14 @@ const scan = {
     { id: 'codex', lane: 'core implementation', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['gpt-5'], model: { value: 'gpt-5' } },
     { id: 'dsh', lane: 'long-tail fixes', ready: true, dispatchable: true, flag: '--model', flagVerified: false, models: ['deepseek-v4-pro'], model: { value: 'deepseek-v4-pro' } },
     { id: 'codebuddy', lane: 'review', ready: true, dispatchable: true, flag: '--model', flagVerified: false, models: [], model: { value: null } }
-  ]
+  ],
+  projects: [{
+    name: 'demo', hasFleet: true, fleetUpdated: '2026-01-01T00:00:00.000Z',
+    fleet: { lanes: [
+      { agent: 'codex', lane: 'core implementation', model: 'gpt-5', dispatches: false },
+      { agent: 'dsh', lane: 'long-tail fixes', model: 'deepseek-v4-pro', usedHere: true }
+    ] }
+  }]
 };
 const strategy = { agents: [
   { id: 'codex', enabled: true, model: 'gpt-5' },
@@ -34,6 +41,16 @@ test('capability matrix includes each agent and model with live availability', (
   const managed = caps.agents.find((a) => a.id === 'codebuddy');
   assert.equal(managed.managed, true);
   assert.equal(managed.models[0].id, null);
+});
+
+test('project lanes distinguish assignment history from machine dispatchability', () => {
+  assert.equal(caps.projects.length, 1);
+  const demo = caps.projects[0];
+  assert.equal(demo.name, 'demo');
+  assert.equal(demo.hasFleet, true);
+  assert.equal(demo.lanes.find((l) => l.agent === 'codex').usedHere, false);
+  assert.equal(demo.lanes.find((l) => l.agent === 'dsh').usedHere, true);
+  assert.equal(caps.agents.find((a) => a.id === 'codex').dispatchable, true);
 });
 
 test('recommendation respects task policy and availability', () => {

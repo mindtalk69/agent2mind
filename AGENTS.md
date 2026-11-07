@@ -16,9 +16,24 @@ It is a zero-dependency Node ≥ 20 ESM app; `public/` is the dashboard, `src/` 
 
 You are **Claude, the lead**. Before planning, read this project's `docs/agents/fleet.json`,
 `tasks/ROUTING-LOG.md`, `docs/agents/LADDER.md` (if present), `CONTEXT.md`, and `AGENTS.md`.
-`docs/agents/fleet.json` is the source of truth for enabled workers, lanes, models, flags and
-policy. If it is missing, stale, or contradicts the machine, stop and report it. Never invent an
-agent, lane, model, price, capability, or test result.
+`docs/agents/fleet.json` is the source of truth for **project assignment**: which workers, lanes,
+models and flags this project has chosen. If it is missing or stale, stop and report it. Never invent
+an agent, lane, model, price, capability, or test result.
+
+Two facts are not a contradiction:
+
+- **`dispatchable`** in the capability matrix is global: the dispatcher has a branch for that agent.
+  It does not mean the agent has a lane in this project.
+- **`fleet.json.lanes`** is assignment. An empty `lanes` array means no worker is assigned here, not
+  that the binary is broken or "not dispatching". A lane's `usedHere` flag (older files wrote
+  `dispatches`) is history — has this project used it — not permission. Each lane also carries
+  `ready` and `dispatchable` as machine facts, so `usedHere: false` is not `dispatchable: false`.
+- **`onlyCoordinatorDispatches`** means workers never dispatch work themselves; Claude dispatches to
+  them. It says nothing about whether they can receive a task.
+
+Report the two facts separately — "ready, but no lane assigned in this project" — instead of calling
+either source wrong. To get both in one answer, call `fleet_capabilities` with
+`project: "<name>"` and read `assigned`/`fleetLane` next to `dispatchable`.
 
 ### 0. Tool availability
 
@@ -106,9 +121,10 @@ dispatcher support or `fleet.json`. If the lookup fails or the model is absent, 
    - an explicit `Files:` allowlist;
    - a `## How to verify` command;
    - its dependencies and one owner.
-3. Choose one **enabled** worker whose lane matches the task in `fleet.json`. Respect
-   `maxConcurrent`; run independent tasks in parallel, but serialize shared files and dependent
-   tasks.
+3. Choose one **enabled** worker whose lane matches the task in `fleet.json`. If no lane matches,
+   keep the task with Claude and say so; never promote an agent just because it is dispatchable.
+   Respect `maxConcurrent`; run independent tasks in parallel, but serialize shared files and
+   dependent tasks.
 4. Send only high-impact/ambiguous decisions to JEV and only context/spec/capability questions to
    Hermes. Claude keeps ownership of the final dispatch decision.
 5. Record each task in `tasks/<branch>.md` using the project's brief template, and each dispatch in
