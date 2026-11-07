@@ -9,6 +9,7 @@ export function assignProjectAgents(strategy, { projects = [], agent = '', actio
   const names = [...new Set(arr(projects).map((p) => String(p)).filter(Boolean))];
   const id = String(agent || '').trim();
   const errors = [];
+  const warnings = [];
   if (!names.length) errors.push('select at least one project');
   if (!id) errors.push('select an agent');
   if (errors.length) return { ok: false, strategy, updated: [], errors };
@@ -21,11 +22,11 @@ export function assignProjectAgents(strategy, { projects = [], agent = '', actio
   if (!known && action !== 'remove') errors.push(`agent "${id}" is not registered in data/agents.json`);
   if (known && action !== 'remove') {
     if (!known.ready) errors.push(`${id} is not ready: ${known.bin} is not on PATH`);
-    if (known.dispatchable === false) errors.push(`${id} has no agent-dispatch branch`);
+    if (known.dispatchable === false) warnings.push(`${id} is not dispatchable with the shared dispatcher; set runtime.dispatcher to a private copy that has a branch`);
     if (model && arr(known.advertised || known.models).length && !arr(known.advertised || known.models).includes(model)) errors.push(`${id} does not advertise model "${model}"`);
   }
   if (action !== 'assign' && action !== 'remove') errors.push(`unknown action "${action}"`);
-  if (errors.length) return { ok: false, strategy, updated: [], errors };
+  if (errors.length) return { ok: false, strategy, updated: [], errors, warnings };
 
   const next = clone(strategy);
   next.projects = next.projects || {};
@@ -47,5 +48,5 @@ export function assignProjectAgents(strategy, { projects = [], agent = '', actio
     }
     next.projects[name] = cfg;
   }
-  return { ok: true, strategy: next, updated: names, errors: [] };
+  return { ok: true, strategy: next, updated: names, errors: [], warnings };
 }

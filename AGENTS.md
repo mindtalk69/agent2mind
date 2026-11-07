@@ -176,7 +176,7 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (226 tests)
+npm test                         # node:test suite (231 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
@@ -184,6 +184,7 @@ node src/cli.mjs context <proj>  # scan + lint a project's docs
 node src/cli.mjs ladder <proj>   # compiled worker order per task type
 node src/cli.mjs lane <proj>     # validate a project lane against the live scan
 bin/agent-project <proj> --lane <lane> --brief <task.md>  # dispatch with that lane
+node src/cli.mjs lane <proj> --agent goose --dispatcher ~/bin/agent-dispatch  # private copy
 node src/cli.mjs bootstrap <p>   # fill missing project docs (dry run; --yes writes)
 node src/cli.mjs tooling <p>     # RTK + jCodeMunch + TokenEconomizer (dry run; --yes writes)
 ```

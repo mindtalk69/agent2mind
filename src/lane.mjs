@@ -6,6 +6,14 @@ import { scanAgents } from './scan.mjs';
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
 
+// The shared dispatcher is root-owned. A project may point at a private copy
+// (Goose, for example) through runtime.dispatcher or --dispatcher.
+export function dispatcherHasAgent(file, agent) {
+  const raw = read(file);
+  if (!raw) return false;
+  return new RegExp('^\\s*' + String(agent).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\)', 'm').test(raw);
+}
+
 export function fleetPath(projectRoot) {
   return path.join(projectRoot, 'docs', 'agents', 'fleet.json');
 }
@@ -54,11 +62,11 @@ function hasFlag(flags, flag) {
   return new RegExp('(?:^|\\s)' + String(flag).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\s|=|$)').test(String(flags || ''));
 }
 
-export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '', scan, fleet: suppliedFleet } = {}) {
+export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '', scan, fleet: suppliedFleet, dispatcher = '' } = {}) {
   const found = suppliedFleet ? { file: fleetPath(projectRoot), fleet: suppliedFleet, error: null } : readFleet(projectRoot);
   const errors = [];
   const warnings = [];
-  const checks = { fleet: !!found.fleet, lane: false, registered: false, ready: false, dispatchable: false, model: false, modelAdvertised: false, flagVerified: false };
+  const checks = { fleet: !!found.fleet, lane: false, registered: false, ready: false, dispatchable: false, dispatcher: null, model: false, modelAdvertised: false, flagVerified: false };
   const base = { ok: false, projectRoot: path.resolve(projectRoot), fleetPath: found.file, fleet: found.fleet, lane: null, agent: null, model: null, flags: '', envVar: null, errors, warnings, checks };
   if (found.error) { errors.push(found.error); return base; }
   const picked = selectLane(found.fleet, { lane, agent });
@@ -79,7 +87,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
       id: match.id, lane: match.lane, bin: match.bin, binPath: match.binPath,
       ready: !!match.ready, dispatchable: match.dispatchable !== false,
       flag: match.flag || '', flagVerified: !!match.flagVerified,
-      models: match.models || [], advertised: match.advertised || []
+      models: match.models || [], advertised: match.advertised || [], headless: match.headless || null
     } : { id: row.agent },
     model,
     flags: finalFlags,
@@ -95,17 +103,26 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
       flagVerified: !!(match && match.flagVerified)
     }
   };
+  const branch = dispatcher ? dispatcherHasAgent(dispatcher, row.agent) : null;
+  out.checks.dispatcher = branch;
   if (!match) errors.push(`agent "${row.agent}" is not registered in data/agents.json (project-only reference)`);
   else {
     if (!match.ready) errors.push(`${match.id} is not ready: ${match.bin} is not on PATH`);
-    if (match.dispatchable === false) errors.push(`${match.id} has no agent-dispatch branch`);
-    if (!model) errors.push(`lane "${row.lane || row.agent}" has no model`);
-    else if ((match.advertised || []).length && !(match.advertised || []).includes(model)) errors.push(`${match.id} does not advertise model "${model}"`);
+    if (dispatcher && !branch) errors.push(`dispatcher ${dispatcher} has no branch for ${match.id}`);
+    else if (!dispatcher && match.dispatchable === false) errors.push(`${match.id} has no agent-dispatch branch`);
+    if (!model) {
+      if (match.headless && dispatcher && branch) warnings.push(`${match.id} has no lane model; its headless config owns provider/model`);
+      else errors.push(`lane "${row.lane || row.agent}" has no model`);
+    } else if ((match.advertised || []).length && !(match.advertised || []).includes(model)) {
+      const available = (match.advertised || []).slice(0, 8);
+      errors.push(`${match.id} does not advertise model "${model}"${available.length ? ` (available: ${available.join(', ')})` : ''}`);
+    }
     if (match.flag && !match.flagVerified) warnings.push(`${match.id} model flag "${match.flag}" is unverified`);
     if (match.flag && model && !hasFlag(finalFlags, match.flag)) warnings.push(`model "${model}" is not present in the lane flags`);
     if (!match.flag && model) warnings.push(`${match.id} has no model flag; model "${model}" is informational`);
   }
   if (!finalFlags) warnings.push('lane has no flags; the dispatcher will use its default flags');
+  out.checks.dispatchable = dispatcher ? !!branch : !!(match && match.dispatchable !== false);
   out.ok = errors.length === 0;
   return out;
 }

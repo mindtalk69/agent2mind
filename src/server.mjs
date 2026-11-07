@@ -213,7 +213,7 @@ const server = http.createServer(async (req, res) => {
       const saved = S.saveStrategy(result.strategy);
       cache = { at: 0, value: null };
       safeRefreshCapabilities();
-      return json(res, 200, { ok: true, projects: result.updated, strategy: saved });
+      return json(res, 200, { ok: true, projects: result.updated, warnings: result.warnings || [], strategy: saved });
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/context') && req.method === 'GET') {
       let name = '';

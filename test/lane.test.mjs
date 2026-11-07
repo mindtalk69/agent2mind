@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateLane, selectLane } from '../src/lane.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { validateLane, selectLane, dispatcherHasAgent } from '../src/lane.mjs';
 
 const fleet = {
   runtime: { defaultLane: 'core implementation' },
@@ -69,4 +72,56 @@ test('an ambiguous fleet requires a lane selection', () => {
   assert.equal(r.ok, false);
   assert.match(r.errors.join(' '), /pass --lane/);
   assert.equal(selectLane(bad, { lane: 'tests & CI' }).lane.agent, 'pi');
+});
+
+
+test('a private dispatcher branch can enable an otherwise non-dispatchable agent', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-dispatch-'));
+  const file = path.join(dir, 'agent-dispatch');
+  fs.writeFileSync(file, 'case $agent in\n  goose) need goose; goose run ${GOOSE_FLAGS:-} ;;\n  codex) need codex ;;\nesac\n');
+  const gooseScan = [{
+    id: 'goose', lane: 'core implementation', bin: 'goose', binPath: '/usr/bin/goose',
+    ready: true, dispatchable: false, flag: '--model', flagVerified: true, flagsVar: 'GOOSE_FLAGS',
+    baseFlags: '', model: { value: 'goose-model' }, models: ['goose-model'], advertised: ['goose-model']
+  }];
+  const gooseFleet = { lanes: [{ agent: 'goose', lane: 'core implementation', model: 'goose-model', flags: '--model goose-model' }] };
+  assert.equal(dispatcherHasAgent(file, 'goose'), true);
+  assert.equal(dispatcherHasAgent(file, 'kimi'), false);
+  const withPrivate = validateLane({ fleet: gooseFleet, lane: 'core implementation', scan: gooseScan, dispatcher: file });
+  assert.equal(withPrivate.ok, true);
+  assert.equal(withPrivate.checks.dispatchable, true);
+  assert.equal(withPrivate.checks.dispatcher, true);
+  const shared = validateLane({ fleet: gooseFleet, lane: 'core implementation', scan: gooseScan });
+  assert.equal(shared.ok, false);
+  assert.match(shared.errors.join(' '), /no agent-dispatch branch/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a dispatcher without the selected branch is refused', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-dispatch-'));
+  const file = path.join(dir, 'agent-dispatch');
+  fs.writeFileSync(file, 'case $agent in\n  goose) need goose ;;\nesac\n');
+  const r = validateLane({ fleet, lane: 'core implementation', scan, dispatcher: file });
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join(' '), /has no branch for codex/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+
+test('a headless agent with a private branch may keep its model in agent config', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-dispatch-'));
+  const file = path.join(dir, 'agent-dispatch');
+  fs.writeFileSync(file, 'case $agent in\n  goose) need goose ;;\nesac\n');
+  const gooseScan = [{
+    id: 'goose', lane: 'core implementation', bin: 'goose', binPath: '/usr/bin/goose',
+    ready: true, dispatchable: false, flag: '--model', flagVerified: true, flagsVar: 'GOOSE_FLAGS',
+    baseFlags: '', model: { value: null }, models: [], advertised: [],
+    headless: { command: 'goose run --no-session --quiet -t "$prompt"' }
+  }];
+  const gooseFleet = { lanes: [{ agent: 'goose', lane: 'core implementation', model: '', flags: '' }] };
+  const r = validateLane({ fleet: gooseFleet, lane: 'core implementation', scan: gooseScan, dispatcher: file });
+  assert.equal(r.ok, true);
+  assert.equal(r.checks.model, false);
+  assert.match(r.warnings.join(' '), /headless config owns provider\/model/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

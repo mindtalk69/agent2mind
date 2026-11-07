@@ -108,7 +108,8 @@ if (cmd === 'lane') {
   const project = process.argv[3] && !process.argv[3].startsWith('--') ? path.resolve(process.argv[3]) : process.cwd();
   const lane = process.argv.includes('--lane') ? process.argv[process.argv.indexOf('--lane') + 1] || '' : '';
   const agent = process.argv.includes('--agent') ? process.argv[process.argv.indexOf('--agent') + 1] || '' : '';
-  const r = validateLane({ projectRoot: project, lane, agent });
+  const dispatcher = process.argv.includes('--dispatcher') ? process.argv[process.argv.indexOf('--dispatcher') + 1] || '' : '';
+  const r = validateLane({ projectRoot: project, lane, agent, dispatcher });
   const view = {
     ok: r.ok, projectRoot: r.projectRoot, fleetPath: r.fleetPath, lane: r.lane, agent: r.agent,
     model: r.model, flags: r.flags, envVar: r.envVar, checks: r.checks, errors: r.errors, warnings: r.warnings

@@ -179,8 +179,9 @@ function renderFleet() {
     const h = S.health.agents[a.id] || {};
     const drift = s.model && a.model.value && s.model !== a.model.value;
     const vendorManaged = !a.flag || (a.openrouter === 'vendor' && !(a.models || []).length);
-    const setupError = !a.ready || a.dispatchable === false;
-    const softSetup = !setupError && !vendorManaged && (!a.flagVerified || !a.model.value);
+    const dispatchBlocked = a.dispatchable === false;
+    const setupError = !a.ready;
+    const softSetup = !setupError && (dispatchBlocked || (!vendorManaged && (!a.flagVerified || !a.model.value)));
     const isNew = a.source === 'scan';
     const cls = ['card', !a.ready ? 'off' : '', setupError ? 'error' : '', softSetup ? 'attention' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
     const dotCls = setupError ? 'error' : softSetup ? 'attention' : drift ? 'drift' : 'ok';
@@ -222,7 +223,7 @@ function renderFleet() {
           ${!a.ready ? '<span class="tag bad">not on PATH</span>' : ''}
           ${isNew ? '<span class="tag new">scanned · new</span>' : ''}
           ${setupError ? '<span class="tag bad">setup required</span>' : softSetup ? '<span class="tag warn">needs setup</span>' : ''}
-          ${a.dispatchable === false ? '<span class="tag bad">dispatch unsupported</span>' : ''}
+          ${dispatchBlocked ? '<span class="tag warn" title="The shared dispatcher has no branch for this agent. A project can still use runtime.dispatcher with a private copy; Fleet cannot prove that globally.">private dispatcher required</span>' : ''}
           ${drift ? `<span class="tag">observed ${esc(a.model.value)}</span>` : ''}
           ${a.flagVerified ? '' : '<span class="tag warn">flag unverified</span>'}
           ${a.catalogAgeDays != null && a.catalogAgeDays > 7 ? `<span class="tag warn">catalog ${a.catalogAgeDays}d old</span>` : ''}

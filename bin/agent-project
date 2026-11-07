@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { validateLane } from '../src/lane.mjs';
+import { validateLane, readFleet } from '../src/lane.mjs';
 
 const q = (s) => /^[A-Za-z0-9_./:=@+-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`;
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
@@ -18,6 +18,8 @@ model against the live scan, then runs agent-dispatch with that lane's flags.
 
 options:
   --project <path>   project root (default: cwd; first positional also works)
+  --dispatcher <path> use this agent-dispatch copy (default: $AGENT2MIND_DISPATCH,
+                      then fleet runtime.dispatcher, then /usr/local/bin/agent-dispatch)
   --lane <name>      lane name or agent id; required when the fleet has >1 lane
   --agent <id>       select a lane by agent instead of lane name
   --brief <file>     task brief (required)
@@ -34,7 +36,7 @@ exit: 0 ok/dispatched, 2 validation or usage error, other = agent-dispatch exit`
 }
 
 function parse(argv) {
-  const opts = { project: '', lane: '', agent: '', brief: '', branch: '', base: '', timeout: '', noSetup: false, bg: false, dryRun: false, json: false, help: false };
+  const opts = { project: '', lane: '', agent: '', brief: '', branch: '', base: '', timeout: '', dispatcher: '', noSetup: false, bg: false, dryRun: false, json: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
@@ -44,6 +46,7 @@ function parse(argv) {
     else if (a === '--brief' || a === '-f') opts.brief = next();
     else if (a === '--branch' || a === '-b') opts.branch = next();
     else if (a === '--base') opts.base = next();
+    else if (a === '--dispatcher') opts.dispatcher = next();
     else if (a === '--timeout') opts.timeout = next();
     else if (a === '--no-setup') opts.noSetup = true;
     else if (a === '--bg') opts.bg = true;
@@ -66,7 +69,11 @@ function main() {
   const brief = path.resolve(project, opts.brief);
   if (!fs.existsSync(brief)) { console.error(`agent-project: brief not found: ${brief}`); return 2; }
 
-  const result = validateLane({ projectRoot: project, lane: opts.lane, agent: opts.agent });
+  const fleetInfo = readFleet(project);
+  const dispatcher = opts.dispatcher || process.env.AGENT2MIND_DISPATCH
+    || (fleetInfo.fleet && fleetInfo.fleet.runtime && fleetInfo.fleet.runtime.dispatcher)
+    || '/usr/local/bin/agent-dispatch';
+  const result = validateLane({ projectRoot: project, lane: opts.lane, agent: opts.agent, dispatcher });
   const view = {
     ok: result.ok, projectRoot: result.projectRoot, fleetPath: result.fleetPath,
     lane: result.lane, agent: result.agent, model: result.model, flags: result.flags,
@@ -82,7 +89,6 @@ function main() {
 
   const stem = slug(path.basename(brief, '.md')) || slug(result.lane.lane);
   const branch = opts.branch || `agent/${result.lane.agent}/${stem}`;
-  const dispatch = process.env.AGENT2MIND_DISPATCH || '/usr/local/bin/agent-dispatch';
   const args = ['run', result.lane.agent, branch, brief];
   if (opts.base) args.push('--base', opts.base);
   if (opts.timeout) args.push('--timeout', opts.timeout);
@@ -100,14 +106,15 @@ function main() {
   if (opts.dryRun) {
     console.log(JSON.stringify({
       ...view,
-      command: [dispatch, ...args].map(q).join(' '),
+      dispatcher,
+      command: [dispatcher, ...args].map(q).join(' '),
       env: { [result.envVar]: result.flags },
       branch
     }, null, 2));
     return 0;
   }
-  if (!fs.existsSync(dispatch)) { console.error(`agent-project: dispatcher not found: ${dispatch}`); return 2; }
-  const run = spawnSync(dispatch, args, { stdio: 'inherit', env, cwd: project });
+  if (!fs.existsSync(dispatcher)) { console.error(`agent-project: dispatcher not found: ${dispatcher}`); return 2; }
+  const run = spawnSync(dispatcher, args, { stdio: 'inherit', env, cwd: project });
   if (run.error) { console.error('agent-project: ' + run.error.message); return 2; }
   return run.status == null ? 2 : run.status;
 }

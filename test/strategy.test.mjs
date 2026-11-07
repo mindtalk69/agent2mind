@@ -224,3 +224,22 @@ test('fleet lanes separate machine support from project history', () => {
   assert.equal('dispatches' in merged.lanes[0], false);
   assert.deepEqual(merged.lanes[0].caveats, ['keep me']);
 });
+
+test('a project dispatcher is carried into fleet.json and preserved on merge', () => {
+  const s = {
+    policy: { maxConcurrent: 3 },
+    agents: [{ id: 'codex', enabled: true, lane: 'core implementation', model: 'gpt-5' }],
+    projects: { demo: { apply: true, agents: ['codex'], dispatcher: '/home/orca/bin/agent-dispatch' } }
+  };
+  const scan = {
+    agents: [{ id: 'codex', lane: 'core implementation', ready: true, dispatchable: true }],
+    projects: [{ name: 'demo', agentsUsed: [] }]
+  };
+  const fj = S.fleetJson(s, 'demo', scan);
+  assert.equal(fj.runtime.dispatcher, '/home/orca/bin/agent-dispatch');
+  assert.equal(fj.runtime.defaultLane, 'core implementation');
+  const merged = S.mergeFleet(JSON.stringify({ runtime: { dispatcher: '/private/dispatch' }, lanes: [] }), fj);
+  assert.equal(merged.runtime.dispatcher, '/home/orca/bin/agent-dispatch');
+  const preserved = S.mergeFleet(JSON.stringify({ runtime: { dispatcher: '/private/dispatch' }, lanes: [] }), { ...fj, runtime: { defaultLane: 'core implementation' } });
+  assert.equal(preserved.runtime.dispatcher, '/private/dispatch');
+});

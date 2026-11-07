@@ -32,14 +32,51 @@ bin/agent-project /path/to/project \
 | selected lane exists | unknown lane or ambiguous fleet |
 | agent is registered in `data/agents.json` | project-only agent such as an unregistered `goose` |
 | agent binary is on `PATH` | `ready: false` |
-| dispatcher has a branch | `dispatchable: false` |
+| selected dispatcher has a branch | `dispatchable: false` / "has no branch" |
 | lane has a model | no model |
-| the agent advertises that model | unadvertised model |
+| the agent advertises that model | unadvertised model, with the advertised list in the error; a headless agent with a private branch may keep its model in agent config (warning, not failure) |
 | flags are present | warning + dispatcher defaults |
 | agent's model flag is verified | warning only |
 
 It fails **before** creating a worktree or invoking an agent. No silent fallback to a different
 agent.
+
+## Private dispatcher (Goose, local branches)
+
+`/usr/local/bin/agent-dispatch` is root-owned and may not have a branch for every CLI. A project can
+point at a readable private copy in its fleet:
+
+```json
+"runtime": {
+  "defaultLane": "core implementation",
+  "dispatcher": "/home/orca/bin/agent-dispatch"
+}
+```
+
+or per call:
+
+```bash
+bin/agent-project /path/to/project --dispatcher ~/bin/agent-dispatch   --lane "core implementation" --brief tasks/t.md --dry-run
+```
+
+`$AGENT2MIND_DISPATCH` is also honoured; precedence is `--dispatcher`, the environment, the fleet's
+`runtime.dispatcher`, then `/usr/local/bin/agent-dispatch`.
+
+The wrapper reads the chosen file and requires an actual `<agent>)` case branch. A private branch can
+make a CLI usable even when the shared dispatcher has no branch, but the agent still has to be
+registered (`data/agents.json`) and ready. For Goose: register it through **Fleet → Scan &
+register**, then set `runtime.dispatcher` (or pass `--dispatcher`); do not edit the root-owned copy.
+
+## Model failures
+
+A failed model check names the advertised alternatives, for example:
+
+```text
+opencode does not advertise model "openrouter/..." (available: anthropic/..., opencode/...)
+```
+
+Use `--json` for the full `agent.models` list. The fix is an advertised model, not a validation
+bypass.
 
 ## What it sets
 
@@ -48,14 +85,14 @@ agent.
 - appends `<model-flag> <model>` when a hand-written lane has flags but no model;
 - reads `~/.config/agent2mind/openrouter.key` directly for an `openrouter/...` model, without
   sourcing shell code or printing the secret;
-- then runs:
+- then runs the selected dispatcher:
 
 ```text
-agent-dispatch run <agent> <branch> <brief> [--base] [--timeout] [--no-setup] [--bg]
+<dispatcher> run <agent> <branch> <brief> [--base] [--timeout] [--no-setup] [--bg]
 ```
 
 The raw dispatcher still reads the environment. `agent-project` is the reference layer; it does not
-patch `/usr/local/bin/agent-dispatch`, and it does not write the fleet.
+patch either dispatcher copy, and it does not write the fleet.
 
 ## Exit codes
 

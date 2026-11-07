@@ -132,11 +132,15 @@ export function fleetJson(s, projectName, scan) {
   const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : s.agents.filter((a) => a.enabled).map((a) => a.id));
   const defaultAgent = wanted[0];
   const defaultLane = cfg.defaultLane || (s.agents.find((a) => a.id === defaultAgent) || {}).lane || null;
+  const runtime = {
+    ...(defaultLane ? { defaultLane } : {}),
+    ...(cfg.dispatcher ? { dispatcher: cfg.dispatcher } : {})
+  };
   return {
     schema: 1, source: 'agent2mind', updated: s.updated, reviewed: TS().slice(0, 10),
     ...(cfg.controller ? { controller: cfg.controller } : {}),
     policy: s.policy,
-    ...(defaultLane ? { runtime: { defaultLane } } : {}),
+    ...(Object.keys(runtime).length ? { runtime } : {}),
     lanes: wanted.map((id) => {
       const a = s.agents.find((x) => x.id === id) || {};
       const seen = scan.agents.find((x) => x.id === id) || {};
@@ -163,7 +167,8 @@ export function mergeFleet(existingRaw, generated) {
   // dispatcher support. Drop it on merge so a regenerated fleet cannot keep both.
   const clean = (l) => { const { dispatches: _legacy, ...rest } = l || {}; return rest; };
   const lanes = generated.lanes.map((l) => ({ ...clean(byId[l.agent]), ...l, caveats: (byId[l.agent] || {}).caveats ?? [] }));
-  return { ...old, ...generated, lanes };
+  const runtime = { ...(old.runtime || {}), ...(generated.runtime || {}) };
+  return { ...old, ...generated, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
 }
 
 export function laneBlock(s, ids) {

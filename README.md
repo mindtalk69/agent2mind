@@ -377,8 +377,10 @@ source ~/.config/agent2mind/env.sh
 
 `agent-dispatch` reads the environment, not the file. Project `docs/agents/fleet.json` is the lane
 map/handoff evidence. `bin/agent-project` is the explicit project runtime adapter: it reads the
-fleet, validates the lane, exports that lane's flags, and invokes `agent-dispatch`. Raw
-`agent-dispatch` still needs the environment; see [`docs/PROJECT-RUNTIME.md`](docs/PROJECT-RUNTIME.md).
+fleet, validates the lane, exports that lane's flags, and invokes the selected dispatcher. Use
+`--dispatcher`, `$AGENT2MIND_DISPATCH`, or fleet `runtime.dispatcher` for a private copy when the
+shared `/usr/local/bin/agent-dispatch` lacks a branch (for example Goose). Raw `agent-dispatch` still
+needs the environment; see [`docs/PROJECT-RUNTIME.md`](docs/PROJECT-RUNTIME.md).
 ## Architecture command center
 
 The Architecture tab (`#architecture`) is a functional mission-control view over the same local state.

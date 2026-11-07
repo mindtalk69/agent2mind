@@ -118,6 +118,17 @@ unready, non-dispatchable, or unadvertised-model agents, while still allowing re
 project-only reference such as `goose`. It writes `strategy.json`; Preview/Apply then writes
 `fleet.json` and the lane docs.
 
+_2026-11-08, private dispatcher:_ `bin/agent-project` and `node src/cli.mjs lane` accept
+`--dispatcher <path>`; `$AGENT2MIND_DISPATCH` and fleet `runtime.dispatcher` are also honoured.
+The chosen file must contain an actual `<agent>)` branch, so a private copy can run Goose while the
+root-owned shared dispatcher stays untouched. A private branch does not bypass registration or
+`ready`; register Goose through Fleet first. A headless agent (Goose) may leave its lane model empty
+when the private branch is present: the model is owned by the agent config and the wrapper reports a
+warning, not a failure. Fleet still shows such an agent amber — "private dispatcher required" —
+because Fleet cannot prove a project-private dispatcher globally. OpenCode's `openrouter/...` model
+is unadvertised; the available alternatives are listed in the validation error
+(`opencode/nemotron-3.5-lightning-free` is currently available).
+
 _Artificial Analysis:_ the `mlk` Hermes profile has `artificial-analysis` configured and
 `AA_API_KEY` in `/home/mlk/.hermes/.env`; the endpoint initializes and the log shows 15 tools
 registered. There is **no AA tool-call evidence** in the logs/sessions yet, and the coding

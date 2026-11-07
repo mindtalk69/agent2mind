@@ -62,3 +62,15 @@ test('an unadvertised model is refused', () => {
   assert.equal(r.ok, false);
   assert.match(r.errors.join(' '), /does not advertise/);
 });
+
+
+test('a ready agent with no shared branch can be assigned for a private dispatcher', () => {
+  const privateScan = {
+    projects: [{ name: 'alpha' }],
+    agents: [{ id: 'goose', bin: 'goose', ready: true, dispatchable: false, models: [], advertised: [], headless: { command: 'goose run' } }]
+  };
+  const r = assignProjectAgents({ agents: [], projects: { alpha: { apply: true, agents: [] } } }, { projects: ['alpha'], agent: 'goose', scan: privateScan });
+  assert.equal(r.ok, true);
+  assert.match(r.warnings.join(' '), /private copy/);
+  assert.deepEqual(r.strategy.projects.alpha.agents, ['goose']);
+});
