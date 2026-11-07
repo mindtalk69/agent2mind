@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-07T17:30:32.475Z",
+  "updated": "2026-11-07T20:58:40.672Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -228,7 +228,8 @@
         "grok",
         "muse",
         "opencode",
-        "codebuddy"
+        "codebuddy",
+        "goose"
       ],
       "lanes": {
         "codex": {

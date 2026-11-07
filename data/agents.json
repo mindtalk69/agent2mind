@@ -130,13 +130,13 @@
       "catalog": null,
       "flag": "--model",
       "flagVerified": true,
-      "flagNote": "discovered --model; verify the default model",
+      "flagNote": "discovered --model; model comes from ~/.config/goose",
       "openrouter": "vendor",
       "orPrefix": "",
-      "orNote": "Block Goose — provider/model in Goose config; no dispatcher branch",
+      "orNote": "Block Goose — provider/model in Goose config; shared dispatcher branch present",
       "source": "scan",
       "addedAt": "2026-11-07T20:21:43.467Z",
-      "dispatchable": false,
+      "dispatchable": true,
       "headless": {
         "helpArgs": [
           "run",
