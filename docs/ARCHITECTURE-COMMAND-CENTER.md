@@ -199,18 +199,29 @@ counts, state precedence, blockers, coordination assignments/order/returns and m
 
 - Initial map reveal staggers panels over ~500ms with 34ms offsets.
 - Hover/buttons 150ms; selection/details 230ms; pan/zoom/fit 380ms.
-- A real deploy request emits one pulse from **Hermes** to each planned agent; the response emits the
-  reverse pulse for workers that actually started. The collaboration link never animates from a
-  timer, and JEV has no synchronized loop.
+- Every communication animates sender → packet → recipient, coordinated by GSAP core
+  (`public/arch-motion.js`, no plugins): a 190ms sender pulse, a 350–700ms packet scaled to
+  connection length with a compact label (Objective, Context, Routing check, Decision, Assigning
+  task, Result), and a 280ms recipient ack. Covered paths: Orchestrator → Hermes/JEV from the
+  header dispatch anchor, Hermes ↔ JEV over parallel upper/lower paths, Hermes → workers on
+  dispatch edges, workers → gate on result edges, and deploy request/ack pulses. Handoffs show
+  sender + recipient pulses with no invented edge. At most 2 packets per edge and 12 total;
+  bursts within 350ms share one representative packet plus a ×N count while the timeline keeps
+  every event.
+- One unified `data-activity` signature drives Hermes, JEV and every worker: idle (quiet),
+  queued (static), working (2.4s orbit + short edge highlight with per-panel phase offsets),
+  waiting/cancelling (quiet amber pulse, no orbit), completed/failed/cancelled (static after a
+  320ms settle). Disconnected backends show “State unknown” with all working motion stopped.
+  Execution state, communication pulses and selection are independent; callbacks never touch task
+  state. Hidden tabs skip animation entirely so no backlog replays.
 - The shared Orchestrator symbol's hub and ring animate only when the whole run is active; Hermes has
-  a separate live dot on its own cadence when coordinating; JEV stays still.
-- Running cards use a localized dot and an indeterminate bar; completed cards get a short check/ring
-  settle; failed cards use coral plus a readable error.
+  a separate live dot on its own cadence when coordinating; JEV stays still except when answering.
 - The activity poll runs every 12s while visible; it stops when the tab is hidden, the page is hidden
   or the architecture root leaves the viewport. Loops pause with `data-paused`.
-- `prefers-reduced-motion` disables stagger, pulsing, indeterminate shimmer and the logo halo on first
-  load. The header **Motion** control toggles the same behaviors manually and persists the choice.
-  Pulses become a short static highlight instead of moving dots.
+- `prefers-reduced-motion` disables stagger, packets, orbits, indeterminate shimmer and the logo halo
+  on first load. The header **Motion** control toggles the same behaviors manually and persists the
+  choice. With motion off, travel becomes static directional edge/panel highlights and every state
+  stays readable from icons + labels.
 
 ## Accessibility
 
@@ -242,28 +253,36 @@ counts, state precedence, blockers, coordination assignments/order/returns and m
 | file | role |
 |---|---|
 | `public/arch-model.js` | pure state derivation, task/availability/blocker/handoff helpers, route path builder |
+| `public/exec-model.js` | shared live/simulation execution event model, Orca + dispatch adapters, deterministic scenarios |
+| `public/arch-motion.js` | pure packet/activity helpers plus the GSAP-core sender → packet → recipient controller |
 | `public/app.js` | command-center rendering, selection, inspector, timeline, pan/zoom, real action flows |
 | `public/style.css` | visual and motion tokens; map, panel, inspector, sheet and responsive rules |
 | `public/logo.svg` | header app mark (three connected bars/nodes), also served as the favicon; the Orchestrator symbol is inline and distinct |
 | `test/architecture-model.test.mjs` | state precedence, deploy counts, blockers, Hermes/JEV derivation, route geometry |
 | `test/architecture-hierarchy.test.mjs` | shared container, Hermes dispatch origin, neutral JEV boundary, no assign-as-orchestrator action |
+| `test/exec-model.test.mjs` | execution store, adapters, simulation determinism and isolation |
+| `test/exec-sim-scenarios.test.mjs` | orchestrator dispatch, bidirectional collab, concurrency + idle, waiting/handoff/result, recovery |
+| `test/arch-motion.test.mjs` | packet budgets, activity mapping incl. disconnected→unknown, labels, burst keys |
 | `test/theme.test.mjs` | semantic token completeness, exact palette values, WCAG AA contrast, icon-control wiring |
 | `src/scan.mjs` | adds the real hostname used by the header workspace chip |
 | `src/capacity.mjs` | swallows async Codex stdin EPIPE so a background probe cannot crash the service |
 
 No new runtime dependency was added. The diagram uses HTML panels plus one SVG layer, pan/zoom with
-CSS transforms, and the Web Animations-free `requestAnimationFrame`/CSS motion system. The existing
-GSAP/Anime CDN scripts remain for the Fleet tab's optional chart polish; the architecture does not
-need a canvas, WebGL or a layout engine because node positions are deterministic and the project lane
-sets are small. Playwright was used only from the gitignored `.preview/` area for visual verification
-and is not a project dependency.
+CSS transforms, GSAP core (no plugins) to coordinate sender → packet → recipient sequences, and CSS
+for theme-aware visuals; `requestAnimationFrame` remains for the simulation clock and layout. Anime.js
+stays limited to the Fleet tab's optional chart polish and never animates the same properties. The
+architecture needs no canvas, WebGL or layout engine because node positions are deterministic and the
+project lane sets are small. Playwright was used only from the gitignored `.preview/` area for visual
+verification and is not a project dependency.
 
 ## Verification
 
 ```bash
-npm test                     # 132 tests
+npm test                     # 205 tests
 node --check public/app.js
 node --check public/arch-model.js
+node --check public/arch-motion.js
+node --check public/exec-model.js
 node --check src/capacity.mjs
 ```
 
@@ -273,6 +292,17 @@ bottom sheet, reduced-motion computed styles, project activity hydration and the
 A mocked `/architect` + `/deploy` pass verified the real request lifecycle: coordinating → review →
 applying → applied → dispatching (outgoing pulses from Hermes) → dispatched with return pulses,
 completed and failed card states, retry deploy, and session timeline entries.
+
+The motion pass (2026-11-07) replayed both shipped simulation scripts end to end in Node with the
+exact browser files: standard (31 events, T1+T2 concurrent, sim-e idle) and recovery (41 events, up
+to 3 concurrent, T2 failed → retry → completed on attempt 2, T4 assigned → running → cancelling →
+cancelled, T3 assigned → waiting → running → completed with reason “waiting for T1 — needs the
+middleware options”). It asserted orchestrator dispatch ×2 (Hermes + JEV), bidirectional collab,
+packet durations clamped to 350–700ms, distinct per-direction burst keys, disconnected → “State
+unknown” activity mapping, and the presence of the dispatch anchor, parallel collab paths,
+`data-activity` wiring, hidden-tab guard and theme/reduced-motion CSS in the shipped files. No
+browser was installed in that environment, so pixel rendering was not screenshotted there; verify
+packets, orbits and both themes visually in a browser before release.
 
 The hierarchy pass verified: one shared Orchestrator container; Hermes and JEV rendered as distinct selectable panels; dispatch paths originating at Hermes; zero JEV→agent edges; the collaboration link static (`data-collaboration-live="false"`); task selection highlighting related agents and connections; plan-model changes preserving Hermes/JEV identity; and the container/Hermes active states during a mocked plan/apply/deploy lifecycle. The theme pass additionally verified: dark default even when the OS is light; the three-icon
 Dark/Light/System control and localStorage persistence across reloads; System following `prefers-color-scheme` in both

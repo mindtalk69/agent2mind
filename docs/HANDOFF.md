@@ -1,5 +1,15 @@
 # Handoff — state of agent2mind
 
+_2026-11-07: Architecture motion pass — directional sender → packet → recipient sequences
+(`public/arch-motion.js`, GSAP core only, no plugins) for Orchestrator → Hermes/JEV (header dispatch
+anchor), Hermes ↔ JEV (parallel upper/lower paths), Hermes → workers and worker → gate results, with
+compact labels and trail packets capped at 2 per edge / 12 total. Unified `data-activity` signatures
+(idle/queued/working/waiting/cancelling/completed/failed/cancelled/unknown) with phase-offset orbits,
+static reduced-motion highlights, and disconnected backends showing “State unknown” instead of endless
+orbits. Simulation scenarios now open with Orchestrator dispatch and keep one idle panel (sim-e) beside
+working agents. `npm test` passes 205/205. Uncommitted; verify in Live + Simulation, both themes, motion
+on/off, then commit._
+
 _Last updated 2026-11-06 20:35. State: the Architecture tab is a functional command center —
 vector logo, per-project maps, a shared Orchestrator container with **Hermes (Agent Coordinator)** and
 **JEV (Orchestration Partner)**, real-data agent panels, contextual inspector, activity timeline,

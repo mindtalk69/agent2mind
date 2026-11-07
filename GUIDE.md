@@ -224,8 +224,11 @@ completion, amber is waiting, and coral is an error.
   project dispatches or gate days. It polls `/api/projects/{name}/activity` every 12 s while the
   architecture tab is visible.
 - **Map controls** — drag to pan, scroll or `+`/`-` to zoom, `0` to fit, `1` to reset, arrow keys to
-  pan, and Tab/Enter to select a panel or connection. **Motion** turns the decorative loops off;
-  `prefers-reduced-motion` is honored on first load anyway.
+  pan, and Tab/Enter to select a panel or connection. **Motion** turns packets and orbits off and
+  leaves static directional highlights with the same state labels; `prefers-reduced-motion` is
+  honored on first load anyway. Every handoff animates sender → packet → recipient with a compact
+  label (Objective, Routing check, Decision, Assigning task, Result); working panels share one orbit
+  + edge treatment with phase offsets, and selection stays a separate crisp outline.
 - **Theme** — the three-icon header control offers **Dark**, **Light** and **System**. Dark is the default;
   the choice is saved in the browser. System follows the OS and changes live. Switching themes keeps
   the map position, selected panel, task progress and orchestrator stage intact. Light mode uses
@@ -268,8 +271,11 @@ have panned or zoomed by hand keeps its arrangement until you press **Fit** or p
 
 **Demonstrating without models.** Click **Simulation**. A persistent amber bar says *Simulation — no
 models are running*; choose *Parallel feature run* or *Failure, retry and cancellation*, then Play,
-Pause, Restart or change speed. In the inspector you can Cancel or Retry a simulated task. **Back to
-Live** returns to real state; simulated tasks never appear there.
+Pause, Restart or change speed. Both scenarios open with Orchestrator dispatch to Hermes and JEV,
+show bidirectional Hermes–JEV checks, concurrent workers beside one idle panel, waiting with a reason,
+handoff, result delivery and completion; the recovery run adds failure with retry and cancellation.
+In the inspector you can Cancel or Retry a simulated task. **Back to Live** returns to real state;
+simulated tasks never appear there.
 
 ## 6. OpenRouter
 

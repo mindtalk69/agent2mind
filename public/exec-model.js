@@ -90,8 +90,11 @@
       case 'run.ended':
         store.run = { ...store.run, state: ev.state || 'completed', endedAt: ev.at };
         break;
+      case 'orchestrator.dispatch':
+        fx.push({ kind: 'orchestrator-dispatch', to: ev.to || 'hermes', label: ev.label || '' });
+        break;
       case 'collab':
-        fx.push({ kind: 'collab', direction: ev.from === 'jev' ? 'left' : 'right', label: ev.label || '' });
+        fx.push({ kind: 'collab', from: ev.from || 'hermes', to: ev.from === 'jev' ? 'hermes' : 'jev', direction: ev.from === 'jev' ? 'left' : 'right', label: ev.label || '' });
         break;
       case 'task.queued':
         if (!task.assignedAt) task.assignedAt = ev.at;
@@ -99,7 +102,7 @@
       case 'task.assigned':
         if (!task.assignedAt) task.assignedAt = ev.at;
         if (agent) store.agents[agent] = task.id;
-        if (setState(store, task, 'assigned')) fx.push({ kind: 'assign', agent });
+        if (setState(store, task, 'assigned')) fx.push({ kind: 'assign', agent, taskId: task.id, label: task.label || task.id });
         break;
       case 'agent.started':
         if (setState(store, task, 'running')) { task.startedAt = task.startedAt || ev.at; task.reason = ''; }
@@ -125,25 +128,25 @@
         break;
       case 'handoff':
         task.handoffFrom = ev.from || null;
-        fx.push({ kind: 'handoff', agent, from: ev.fromAgent || null });
+        fx.push({ kind: 'handoff', agent, from: ev.fromAgent || null, taskId: task.id, fromTask: ev.from || null });
         break;
       case 'task.completed':
         if (setState(store, task, 'completed')) {
           Object.assign(task, { endedAt: ev.at, exit: ev.exit ?? null, commits: ev.commits ?? null, reason: ev.reason || '', tool: null });
-          fx.push({ kind: 'return', agent }, { kind: 'complete', agent });
+          fx.push({ kind: 'return', agent, taskId: task.id, label: task.label || task.id }, { kind: 'complete', agent, taskId: task.id });
         }
         break;
       case 'task.failed':
         if (setState(store, task, 'failed')) {
           Object.assign(task, { endedAt: ev.at, exit: ev.exit ?? null, commits: ev.commits ?? null, reason: ev.reason || 'failed', retryable: !!ev.retryable, tool: null });
-          fx.push({ kind: 'return', agent }, { kind: 'fail', agent });
+          fx.push({ kind: 'return', agent, taskId: task.id, label: task.label || task.id }, { kind: 'fail', agent, taskId: task.id });
         }
         break;
       case 'task.retry':
         if (task.state === 'failed') {
           Object.assign(task, { state: 'assigned', attempt: task.attempt + 1, reason: '', endedAt: null, exit: null, retryable: false });
           if (agent) store.agents[agent] = task.id;
-          fx.push({ kind: 'assign', agent });
+          fx.push({ kind: 'assign', agent, taskId: task.id, label: task.label || task.id, retry: true });
         } else store.stale++;
         break;
       case 'cancel.requested':
@@ -278,11 +281,13 @@
   /* ---------- simulation -------------------------------------------------------------------- */
 
   // Neutral demo identities: no real agent ids, providers or model names.
+  // sim-e never receives a task: it demonstrates an idle panel beside working agents.
   const SIM_AGENTS = [
     { id: 'sim-a', label: 'Agent A', lane: 'backend', model: 'demo-model-a' },
     { id: 'sim-b', label: 'Agent B', lane: 'tests', model: 'demo-model-b' },
     { id: 'sim-c', label: 'Agent C', lane: 'docs', model: 'demo-model-c' },
-    { id: 'sim-d', label: 'Agent D', lane: 'benchmark', model: 'demo-model-d' }
+    { id: 'sim-d', label: 'Agent D', lane: 'benchmark', model: 'demo-model-d' },
+    { id: 'sim-e', label: 'Agent E', lane: 'standby', model: 'demo-model-e' }
   ];
 
   const lines = (...xs) => xs.map((x) => x + '\n').join('');
@@ -290,6 +295,8 @@
   function baseScript() {
     return [
       [0, 'run.started', { objective: 'Add per-key rate limiting to the public API, with tests and docs' }],
+      [150, 'orchestrator.dispatch', { to: 'hermes', label: 'Objective → Hermes' }],
+      [320, 'orchestrator.dispatch', { to: 'jev', label: 'Context → JEV' }],
       [700, 'collab', { from: 'hermes', label: 'routing check · 3 tasks, 3 agents' }],
       [1600, 'collab', { from: 'jev', label: 'accept · all routes within policy' }],
       [2300, 'task.assigned', { taskId: 'T1', agent: 'sim-a', label: 'Token-bucket middleware' }],
@@ -354,7 +361,7 @@
   }
 
   const SCENARIOS = {
-    standard: { id: 'standard', title: 'Parallel feature run', agents: SIM_AGENTS.slice(0, 3), script: () => baseScript().concat(happyTail()) },
+    standard: { id: 'standard', title: 'Parallel feature run', agents: [SIM_AGENTS[0], SIM_AGENTS[1], SIM_AGENTS[2], SIM_AGENTS[4]], script: () => baseScript().concat(happyTail()) },
     recovery: { id: 'recovery', title: 'Failure, retry and cancellation', agents: SIM_AGENTS, script: () => baseScript().concat(recoveryTail()) }
   };
 

@@ -952,10 +952,16 @@ function archAgentCard(card, index) {
     ? `<button type="button" class="agent-action" data-verify="${esc(card.id)}" title="Run static checks and see copyable manual steps">Verify</button>`
     : '';
   const execTask = EM ? execTaskFor(card.id) : null;
+  const conn = EXEC.mode === 'live' ? EXEC.conn : 'connected';
+  const activity = MOTION && execTask
+    ? MOTION.activityForTask(execTask.state, conn)
+    : card.state === 'running' ? 'working' : (card.state || 'idle');
+  const dataExec = (MOTION && execTask && MOTION.activityForTask(execTask.state, conn) === 'unknown') ? 'unknown' : (execTask ? execTask.state : '');
+  const phase = ((index % 8) * 0.32).toFixed(2);
   const reasonIcon = reason ? `<span class="${card.state === 'failed' ? 'bad-dot' : 'warn-dot'}" aria-hidden="true"></span>` : '';
   const model = card.model ? esc(card.model) : 'no model selected';
   const aria = `${card.id}. ${card.stateLabel}. ${task}${card.reason && card.reason !== task ? '. ' + card.reason : ''}`;
-  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor}" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${execTask ? esc(execTask.state) : ''}">
+  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(dataExec)}" data-activity="${esc(activity)}">
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
       <span class="agent-logo-wrap">${archProviderGlyph(card)}</span>
@@ -1138,7 +1144,7 @@ function archOrchestratorHtml(model) {
   const parentGlyph = orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting';
   return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator aria-label="Orchestrator — shared coordination container for Hermes and JEV">
     <div class="orch-top">
-      <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator</span>
+      <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator<span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span></span>
       <div class="orch-headline"><h3>${esc(orchestrator.title)}</h3><span>shared coordination container · Hermes + JEV</span></div>
       <span class="state-chip ${tone}">${archStateGlyph(parentGlyph)}${esc(orchestrator.stage.label)}</span>
       <button type="button" class="orch-inspect" data-select-orchestrator aria-label="Inspect the orchestrator overall run">Inspect</button>
@@ -1161,7 +1167,7 @@ function archOrchestratorHtml(model) {
     </div>
     ${error}
     <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
-      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes aria-labelledby="arch-hermes-title">
+      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-activity="${hermes.state === 'running' ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
         ${archCoordPanelHead('hermes', 'Hermes', hermes.role, hermes, hSelected, `<span class="coord-live ${hermes.active ? 'on' : ''}" aria-hidden="true"></span>`)}
         <h5 id="arch-hermes-title" class="sr-only">Hermes, Agent Coordinator</h5>
         <p class="coord-desc">${esc(hermes.roleDetail)}</p>
@@ -1192,15 +1198,17 @@ function archOrchestratorHtml(model) {
         <span class="coord-port" aria-hidden="true"><i></i><span>dispatch port</span></span>
       </article>
       <div class="collab-link ${jSelected ? 'is-selected' : ''}" data-collaboration-live="false" role="img" aria-label="Hermes and JEV collaborate on demand. No live Hermes–JEV exchange is recorded in this view.">
-        <svg viewBox="0 0 44 20" aria-hidden="true">
-          <path class="collab-path" d="M5 10h34"/>
-          <path class="collab-arrow left" d="M5 10l5-3v6z"/>
-          <path class="collab-arrow right" d="M39 10l-5-3v6z"/>
+        <svg viewBox="0 0 44 22" aria-hidden="true">
+          <path class="collab-path upper" data-collab-path="hermes-jev" d="M6 8h32"/>
+          <path class="collab-path lower" data-collab-path="jev-hermes" d="M38 14H6"/>
+          <path class="collab-arrow right" d="M38 8l-5-3v6z"/>
+          <path class="collab-arrow left" d="M6 14l5-3v6z"/>
+          <g class="collab-packets" data-collab-packets></g>
         </svg>
         <span>routing check</span>
         <small>on demand</small>
       </div>
-      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''}" data-arch-jev aria-labelledby="arch-jev-title">
+      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''}" data-arch-jev data-activity="idle" aria-labelledby="arch-jev-title">
         ${archCoordPanelHead('jev', 'JEV', jev.role, jev, jSelected)}
         <h5 id="arch-jev-title" class="sr-only">JEV, Orchestration Partner</h5>
         <p class="coord-desc">${esc(jev.roleDetail)}</p>
@@ -1881,6 +1889,7 @@ function startArchActivity(force) {
 // here starts, routes or cancels a real run, and no animation gates state:
 // events are applied first and motion is a side effect.
 const EM = (typeof window !== 'undefined' && window.EXEC_MODEL) || null;
+const MOTION = (typeof window !== 'undefined' && window.ARCH_MOTION) || null;
 const EXEC_SOURCES = { dispatch: 'agent-dispatch', orca: 'Orca runs' };
 const EXEC = {
   mode: 'live', // 'live' | 'sim' — only the operator switches it, never a failure
@@ -1956,15 +1965,21 @@ function execToolGlyph() {
 function execStripInner(task) {
   const live = EXEC.mode === 'live';
   const where = live && task.project && !ARCH_PROJECT ? `${task.project} · ${task.label}` : task.label;
+  const unknown = live && (EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable') && ['assigned', 'running', 'waiting', 'cancelling'].includes(task.state);
   const tool = task.tool
     ? `<span class="exec-tool" title="${live ? 'phase reported by the dispatcher log' : 'simulated tool operation'}">${execToolGlyph()}${esc(task.tool.label)}</span>`
     : '';
-  const reason = task.reason && ['waiting', 'cancelling', 'failed', 'cancelled'].includes(task.state)
-    ? `<span class="exec-reason ${task.state === 'failed' ? 'bad' : task.state === 'cancelled' ? '' : 'wait'}">${esc(task.reason)}</span>`
-    : '';
+  const reason = unknown
+    ? `<span class="exec-reason wait">State unknown — ${EXEC.conn === 'unavailable' ? 'source unavailable' : 'disconnected'} · last known: ${esc(EM.LABELS[task.state] || task.state)}</span>`
+    : task.reason && ['waiting', 'cancelling', 'failed', 'cancelled'].includes(task.state)
+      ? `<span class="exec-reason ${task.state === 'failed' ? 'bad' : task.state === 'cancelled' ? '' : 'wait'}">${esc(task.reason)}</span>`
+      : '';
   const last = task.state === 'cancelled' ? '' : execLastLine(task.output);
   const out = last ? `<span class="exec-out" title="latest output line">${esc(last)}</span>` : '';
-  return `<div class="exec-head"><span class="exec-badge ${EM.TONES[task.state] || 'idle'}">${esc(EM.LABELS[task.state] || task.state)}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}</span><span class="exec-task" title="${esc(where)}">${esc(where)}</span></div>${tool}${reason}${out}`;
+  const badge = unknown
+    ? '<span class="exec-badge idle">State unknown</span>'
+    : `<span class="exec-badge ${EM.TONES[task.state] || 'idle'}">${esc(EM.LABELS[task.state] || task.state)}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}</span>`;
+  return `<div class="exec-head">${badge}<span class="exec-task" title="${esc(where)}">${esc(where)}</span></div>${tool}${reason}${out}`;
 }
 
 function archExecStrip(agentId) {
@@ -2086,6 +2101,8 @@ function setExecMode(mode) {
   if (!EM) return;
   const next = mode === 'sim' ? 'sim' : 'live';
   if (EXEC.mode === next) return;
+  const motion = execMotion();
+  if (motion) motion.clear();
   EXEC.mode = next;
   EXEC.filter = '';
   ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
@@ -2247,6 +2264,8 @@ async function execReadOrcaOutput(store, effects) {
 
 function simReset(scenario) {
   if (!EM) return;
+  const motion = execMotion();
+  if (motion) motion.clear();
   if (EXEC.raf) cancelAnimationFrame(EXEC.raf);
   EXEC.raf = null;
   EXEC.scenario = EM.SCENARIOS[scenario] ? scenario : 'standard';
@@ -2362,7 +2381,18 @@ function execPaint(effects) {
 }
 
 function execPatchCard(el, task) {
-  el.dataset.execState = task ? task.state : '';
+  const conn = EXEC.mode === 'live' ? EXEC.conn : 'connected';
+  if (task && MOTION) {
+    const activity = MOTION.activityForTask(task.state, conn);
+    el.dataset.execState = activity === 'unknown' ? 'unknown' : task.state;
+    el.dataset.activity = activity;
+  } else if (task) {
+    el.dataset.execState = task.state;
+    el.dataset.activity = task.state === 'running' ? 'working' : task.state;
+  } else {
+    el.dataset.execState = '';
+    el.dataset.activity = el.dataset.agentState === 'running' ? 'working' : (el.dataset.agentState || 'idle');
+  }
   const strip = el.querySelector('[data-exec-strip]');
   if (strip) {
     strip.hidden = !task;
@@ -2425,23 +2455,30 @@ function execRerenderInspector() {
 
 /* motion: purely decorative, bounded, never awaited */
 
+function execMotion() {
+  return MOTION ? MOTION.motion() : null;
+}
+
 function execAnimate(effects) {
   if (!effects.length) return;
-  const now = performance.now();
+  // State already landed via execPaint; hidden tabs skip animation entirely
+  // so no backlog replays on return.
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const motion = execMotion();
   for (const fx of effects) {
     if (fx.kind === 'output') continue;
-    const key = fx.kind + ':' + (fx.agent || '');
-    if (EXEC.lastFx[key] && now - EXEC.lastFx[key] < 350) continue; // coalesce bursts
-    EXEC.lastFx[key] = now;
-    if (fx.kind === 'assign') execPulse(fx.agent, 'dispatch');
-    else if (fx.kind === 'return') execPulse(fx.agent, 'result');
-    else if (fx.kind === 'complete') execFlash(fx.agent, 'exec-done', 1100);
-    else if (fx.kind === 'fail') execFlash(fx.agent, 'exec-fail', 900);
+    if (fx.kind === 'assign') execPulse(fx, 'dispatch');
+    else if (fx.kind === 'return') execPulse(fx, 'result');
+    else if (fx.kind === 'complete') execSettle(fx.agent, true);
+    else if (fx.kind === 'fail') execSettle(fx.agent, false);
     else if (fx.kind === 'tool') execFlash(fx.agent, 'exec-tool-flash', 650);
-    else if (fx.kind === 'handoff') { execFlash(fx.agent, 'exec-handoff', 1200); execFlash(fx.from, 'exec-handoff', 1200); }
-    else if (fx.kind === 'collab') execCollab(fx.direction, fx.label);
-    else if (fx.kind === 'objective') execOneShot(document.querySelector('#arch-world [data-arch-orchestrator]'), 'objective-arrive', 900);
+    else if (fx.kind === 'handoff') execHandoff(fx);
+    else if (fx.kind === 'collab') execCollab(fx);
+    else if (fx.kind === 'orchestrator-dispatch') execOrchestratorDispatch(fx);
+    else if (fx.kind === 'objective') execObjective();
   }
+  // Keep the singleton bounded: drop references to finished timelines.
+  if (motion && motion.motionAllowed && !motion.motionAllowed()) motion.clear();
 }
 
 function execOneShot(el, cls, ms) {
@@ -2457,41 +2494,192 @@ function execFlash(agent, cls, ms) {
   execOneShot(document.querySelector(`#arch-world [data-arch-agent="${String(agent).replace(/"/g, '')}"]`), cls, ms);
 }
 
-function execCollab(direction, label) {
+function execCollab(fx) {
+  const fromJev = (fx.from || (fx.direction === 'left' ? 'jev' : 'hermes')) === 'jev';
   const link = document.querySelector('#arch-world .collab-link');
-  // The link is narrow: it names the direction; the full text lives in JEV's activity line.
   const text = $('#exec-collab-label');
-  if (text) { text.textContent = direction === 'left' ? 'decision' : 'routing check'; text.title = label || ''; }
-  execOneShot(link, direction === 'left' ? 'pulse-left' : 'pulse-right', 1000);
-  execOneShot(document.querySelector(direction === 'left' ? '#arch-world [data-arch-jev]' : '#arch-world [data-arch-hermes]'), 'is-talking', 900);
+  if (text) { text.textContent = fromJev ? 'decision' : 'routing check'; text.title = fx.label || ''; }
+  const fromEl = document.querySelector(fromJev ? '#arch-world [data-arch-jev]' : '#arch-world [data-arch-hermes]');
+  const toEl = document.querySelector(fromJev ? '#arch-world [data-arch-hermes]' : '#arch-world [data-arch-jev]');
+  const pathEl = link ? link.querySelector(fromJev ? '[data-collab-path="jev-hermes"]' : '[data-collab-path="hermes-jev"]') : null;
+  const motion = execMotion();
+  if (!motion || !MOTION) {
+    execOneShot(link, fromJev ? 'pulse-left' : 'pulse-right', 1000);
+    execOneShot(fromEl, 'is-talking', 900);
+    return;
+  }
+  // Parallel paths keep simultaneous two-way traffic unambiguous.
+  const packets = link ? link.querySelector('[data-collab-packets]') : null;
+  if (!pathEl || !packets || !ARCH_UI.motion || ARCH_UI.paused) {
+    execOneShot(link, fromJev ? 'pulse-left' : 'pulse-right', 1000);
+    motion.senderPulse(fromEl);
+    setTimeout(() => motion.recipientAck(toEl), 180);
+    return;
+  }
+  motion.send({
+    fromEl,
+    toEl,
+    pathEl: null,
+    edgeGroup: null,
+    edgeId: MOTION.coalesceKey(fx),
+    tone: 'coord',
+    label: '',
+    motion: false
+  });
+  collabPacket(pathEl, packets, fromJev, MOTION.labelForFx(fx));
+  execOneShot(link, fromJev ? 'pulse-left' : 'pulse-right', 900);
 }
 
-function execPulse(agent, kind) {
-  if (!agent || !ARCH_UI.motion || ARCH_UI.paused || ARCH_UI.mode !== 'canvas') return;
-  const layer = $('#arch-pulse-layer');
-  if (!layer || layer.childElementCount >= EXEC_PULSE_CAP) return;
-  const group = document.querySelector(`#arch-world .edge-group[data-edge-kind="${kind}"][data-edge-agent="${String(agent).replace(/"/g, '')}"]`);
-  const path = group && group.querySelector('.edge');
-  if (!path) return;
+function collabPacket(pathEl, layer, fromJev, label) {
+  if (!pathEl || !layer) return;
   let len = 0;
-  try { len = path.getTotalLength(); } catch { return; }
-  if (!len) return;
-  const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-  dot.setAttribute('r', '3.2');
-  dot.setAttribute('class', 'edge-pulse' + (kind === 'result' ? ' return' : ''));
-  layer.appendChild(dot);
-  const started = performance.now();
-  const duration = kind === 'result' ? 700 : 780;
-  const step = (now) => {
-    const t = Math.min(1, (now - started) / duration);
-    const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-    let point = null;
-    try { point = path.getPointAtLength(len * eased); } catch {}
-    if (point) { dot.setAttribute('cx', String(point.x)); dot.setAttribute('cy', String(point.y)); }
-    if (t < 1 && dot.isConnected) requestAnimationFrame(step);
-    else dot.remove();
+  try { len = pathEl.getTotalLength(); } catch { return; }
+  if (!len || !MOTION || !window.gsap || typeof window.gsap.to !== 'function') return;
+  const NS = 'http://www.w3.org/2000/svg';
+  const head = document.createElementNS(NS, 'circle');
+  head.setAttribute('r', '2.4');
+  head.setAttribute('class', 'collab-packet' + (fromJev ? ' from-jev' : ' from-hermes'));
+  layer.appendChild(head);
+  while (layer.childElementCount > 4) layer.firstChild.remove();
+  const duration = Math.max(0.35, Math.min(0.7, MOTION.packetDuration(len) / 1000));
+  const prog = { p: 0 };
+  const place = (p) => {
+    try {
+      const pt = pathEl.getPointAtLength(p * len);
+      head.setAttribute('cx', String(pt.x));
+      head.setAttribute('cy', String(pt.y));
+    } catch {}
   };
-  requestAnimationFrame(step);
+  place(0);
+  if (label) head.innerHTML = `<title>${esc(label)}</title>`;
+  window.gsap.to(prog, {
+    p: 1,
+    duration,
+    ease: 'power1.inOut',
+    onUpdate: () => place(prog.p),
+    onComplete: () => head.remove()
+  });
+}
+
+function execPulse(fx, kind) {
+  const agent = typeof fx === 'string' ? fx : fx.agent;
+  if (!agent) return;
+  const safe = String(agent).replace(/"/g, '');
+  const group = document.querySelector(`#arch-world .edge-group[data-edge-kind="${kind}"][data-edge-agent="${safe}"]`);
+  const path = group && group.querySelector('.edge');
+  const hermes = document.querySelector('#arch-world [data-arch-hermes]');
+  const worker = document.querySelector(`#arch-world [data-arch-agent="${safe}"]`);
+  const gate = document.querySelector('#arch-world [data-select-gate]');
+  const fromEl = kind === 'dispatch' ? hermes : worker;
+  const toEl = kind === 'dispatch' ? worker : gate;
+  const motion = execMotion();
+  const label = MOTION ? MOTION.labelForFx(typeof fx === 'string' ? { kind: kind === 'dispatch' ? 'assign' : 'return', agent } : fx) : '';
+  if (!motion || !MOTION || !ARCH_UI.motion || ARCH_UI.paused || ARCH_UI.mode !== 'canvas') {
+    if (group) execOneShot(group, 'is-static-flash', 850);
+    if (fromEl) execOneShot(fromEl, 'is-talking', 700);
+    if (toEl) setTimeout(() => execOneShot(toEl, 'is-receiving', 600), 150);
+    return;
+  }
+  motion.send({
+    fromEl,
+    toEl,
+    pathEl: path,
+    edgeGroup: group,
+    edgeId: (kind === 'dispatch' ? 'dispatch:' : 'result:') + safe,
+    tone: kind === 'dispatch' ? 'flow' : 'result',
+    label,
+    motion: true
+  });
+}
+
+function execHandoff(fx) {
+  const motion = execMotion();
+  const toEl = fx.agent ? document.querySelector(`#arch-world [data-arch-agent="${String(fx.agent).replace(/"/g, '')}"]`) : null;
+  const fromEl = fx.from ? document.querySelector(`#arch-world [data-arch-agent="${String(fx.from).replace(/"/g, '')}"]`) : null;
+  // No direct agent→agent edge exists, so show sender + recipient pulses
+  // without inventing a connection.
+  if (motion) {
+    motion.senderPulse(fromEl || toEl);
+    setTimeout(() => motion.recipientAck(toEl), 180);
+  }
+  execFlash(fx.agent, 'exec-handoff', 1100);
+  if (fx.from) execFlash(fx.from, 'exec-handoff', 1100);
+}
+
+function execObjective() {
+  const anchor = document.querySelector('#arch-world [data-dispatch-anchor]');
+  const orch = document.querySelector('#arch-world [data-arch-orchestrator]');
+  const hermes = document.querySelector('#arch-world [data-arch-hermes]');
+  const motion = execMotion();
+  if (!motion || !MOTION) {
+    execOneShot(orch, 'objective-arrive', 900);
+    return;
+  }
+  motion.senderPulse(anchor || orch);
+  setTimeout(() => motion.recipientAck(hermes), 200);
+  execOneShot(orch, 'objective-arrive', 850);
+}
+
+function execOrchestratorDispatch(fx) {
+  const anchor = document.querySelector('#arch-world [data-dispatch-anchor]');
+  const orch = document.querySelector('#arch-world [data-arch-orchestrator]');
+  const target = document.querySelector(fx.to === 'jev' ? '#arch-world [data-arch-jev]' : '#arch-world [data-arch-hermes]');
+  const motion = execMotion();
+  if (!motion || !MOTION) {
+    execOneShot(anchor || orch, 'is-talking', 700);
+    if (target) setTimeout(() => execOneShot(target, 'is-receiving', 600), 160);
+    return;
+  }
+  // The Orchestrator is a container, not a process: the header anchor is the
+  // sender, and the packet travels inside the container to the child panel.
+  const pathEl = orchestratorDispatchPath(fx.to);
+  motion.send({
+    fromEl: anchor || orch,
+    toEl: target,
+    pathEl,
+    edgeGroup: null,
+    edgeId: MOTION.coalesceKey(fx),
+    tone: 'coord',
+    label: MOTION.labelForFx(fx),
+    motion: ARCH_UI.motion && !ARCH_UI.paused
+  });
+  if (pathEl) setTimeout(() => pathEl.remove(), 1400);
+}
+
+function orchestratorDispatchPath(to) {
+  try {
+    const world = $('#arch-world');
+    const svg = $('#arch-edges');
+    const layer = $('#arch-pulse-layer');
+    const anchor = document.querySelector('#arch-world [data-dispatch-anchor]');
+    const target = document.querySelector(to === 'jev' ? '#arch-world [data-arch-jev]' : '#arch-world [data-arch-hermes]');
+    if (!world || !svg || !layer || !anchor || !target || ARCH_UI.mode !== 'canvas') return null;
+    const a = archOffsetIn(anchor, world);
+    const t = archOffsetIn(target, world);
+    const x1 = a.left + a.width / 2;
+    const y1 = a.top + a.height / 2;
+    const x2 = t.left + t.width / 2;
+    const y2 = t.top + 6;
+    const midY = (y1 + y2) / 2;
+    const d = AM ? AM.routePath([{ x: x1, y: y1 }, { x: x1, y: midY }, { x: x2, y: midY }, { x: x2, y: y2 }], 6) : `M ${x1} ${y1} L ${x2} ${y2}`;
+    const NS = 'http://www.w3.org/2000/svg';
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', d);
+    path.setAttribute('class', 'orch-dispatch-path');
+    path.setAttribute('aria-hidden', 'true');
+    layer.appendChild(path);
+    return path;
+  } catch {
+    return null;
+  }
+}
+
+function execSettle(agent, ok) {
+  if (!agent) return;
+  const el = document.querySelector(`#arch-world [data-arch-agent="${String(agent).replace(/"/g, '')}"]`);
+  const motion = execMotion();
+  if (motion && MOTION) motion.settle(el, ok);
+  execOneShot(el, ok ? 'exec-done' : 'exec-fail', ok ? 1000 : 850);
 }
 
 /* simulation world: same classes and data attributes as the live map */
@@ -2572,7 +2760,7 @@ function simOrchestratorHtml() {
   const sel = ARCH_UI.selection.kind;
   return `<section class="orchestrator-panel is-sim ${sel === 'orchestrator' ? 'is-selected' : ''}" data-arch-orchestrator aria-label="Orchestrator — simulation, no models running">
     <div class="orch-top">
-      <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator</span>
+      <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator<span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span></span>
       <div class="orch-headline"><h3>${esc(EXEC.sim.title)}</h3><span>simulation · Hermes + JEV · no models running</span></div>
       ${simRunChip()}
       <button type="button" class="orch-inspect" data-select-orchestrator aria-label="Inspect the simulated run">Inspect</button>
@@ -2583,7 +2771,7 @@ function simOrchestratorHtml() {
       <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
     </div></div>
     <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
-      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes aria-labelledby="sim-hermes-title">
+      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes data-activity="${simCoordState('hermes').state === 'running' ? 'working' : simCoordState('hermes').state}" aria-labelledby="sim-hermes-title">
         <div id="exec-hermes-head">${archCoordPanelHead('hermes', 'Hermes', 'Agent Coordinator', simCoordState('hermes'), sel === 'hermes')}</div>
         <h5 id="sim-hermes-title" class="sr-only">Hermes, Agent Coordinator (simulated)</h5>
         <p class="coord-desc">Arranges the objective into tasks and assigns them to agent models through the dispatch port.</p>
@@ -2592,11 +2780,11 @@ function simOrchestratorHtml() {
         <span class="coord-port" aria-hidden="true"><i></i><span>dispatch port</span></span>
       </article>
       <div class="collab-link" data-collaboration-live="true" role="img" aria-label="Hermes and JEV collaboration link, simulated">
-        <svg viewBox="0 0 44 20" aria-hidden="true"><path class="collab-path" d="M5 10h34"/><path class="collab-arrow left" d="M5 10l5-3v6z"/><path class="collab-arrow right" d="M39 10l-5-3v6z"/></svg>
+        <svg viewBox="0 0 44 22" aria-hidden="true"><path class="collab-path upper" data-collab-path="hermes-jev" d="M6 8h32"/><path class="collab-path lower" data-collab-path="jev-hermes" d="M38 14H6"/><path class="collab-arrow right" d="M38 8l-5-3v6z"/><path class="collab-arrow left" d="M6 14l5-3v6z"/><g class="collab-packets" data-collab-packets></g></svg>
         <span id="exec-collab-label">routing check</span>
         <small>simulated</small>
       </div>
-      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev aria-labelledby="sim-jev-title">
+      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev data-activity="${simCoordState('jev').state === 'running' ? 'working' : simCoordState('jev').state}" aria-labelledby="sim-jev-title">
         <div id="exec-jev-head">${archCoordPanelHead('jev', 'JEV', 'Orchestration Partner', simCoordState('jev'), sel === 'jev')}</div>
         <h5 id="sim-jev-title" class="sr-only">JEV, Orchestration Partner (simulated)</h5>
         <p class="coord-desc">Checks Hermes's routing decisions on request. It never dispatches to agents.</p>
@@ -2623,11 +2811,17 @@ function simGateHtml() {
 function execPaintSimPanels() {
   const set = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
   const sel = ARCH_UI.selection.kind;
-  set('#exec-hermes-head', archCoordPanelHead('hermes', 'Hermes', 'Agent Coordinator', simCoordState('hermes'), sel === 'hermes'));
-  set('#exec-jev-head', archCoordPanelHead('jev', 'JEV', 'Orchestration Partner', simCoordState('jev'), sel === 'jev'));
+  const hState = simCoordState('hermes');
+  const jState = simCoordState('jev');
+  set('#exec-hermes-head', archCoordPanelHead('hermes', 'Hermes', 'Agent Coordinator', hState, sel === 'hermes'));
+  set('#exec-jev-head', archCoordPanelHead('jev', 'JEV', 'Orchestration Partner', jState, sel === 'jev'));
   set('#exec-hermes-activity', simHermesActivity());
   set('#exec-jev-activity', simJevActivity());
   set('#exec-hermes-assign', simAssignments());
+  const hPanel = document.querySelector('#arch-world [data-arch-hermes]');
+  if (hPanel) hPanel.dataset.activity = hState.state === 'running' ? 'working' : hState.state;
+  const jPanel = document.querySelector('#arch-world [data-arch-jev]');
+  if (jPanel) jPanel.dataset.activity = jState.state === 'running' ? 'working' : jState.state;
   const objective = $('#exec-objective');
   if (objective && EXEC.simStore.run.objective) objective.textContent = EXEC.simStore.run.objective;
   const chip = $('#exec-run-chip');
@@ -2767,7 +2961,7 @@ function simInspector(selection) {
   return head('Orchestrator', EXEC.sim.title, 'simulation · Hermes + JEV')
     + `<div class="inspector-body">${banner}<div class="inspector-block"><h4>Shared objective</h4><p>${esc(store.run.objective || 'Not sent yet — press Play.')}</p></div>
       <div class="inspector-block"><h4>Run</h4><div class="exec-run-line">${execRunLine()}</div><p class="exec-note">${sum.total} tasks · scenario “${esc(EXEC.sim.title)}” is deterministic: Restart replays the same sequence.</p></div>
-      <div class="inspector-block"><h4>What this demonstrates</h4><p>An objective entering the Orchestrator, Hermes and JEV collaborating, Hermes assigning work, concurrent agents, incremental output, dependency waiting and handoff, result collection${EXEC.scenario === 'recovery' ? ', failure with retry, and cancellation' : ''}.</p></div></div>`;
+      <div class="inspector-block"><h4>What this demonstrates</h4><p>Orchestrator dispatch to Hermes and JEV, bidirectional Hermes–JEV exchanges, concurrent agents beside one idle panel, incremental output, dependency waiting and handoff, result delivery and completion${EXEC.scenario === 'recovery' ? ', plus failure with retry and cancellation' : ''}.</p></div></div>`;
 }
 
 function execEventText(ev, store) {
@@ -2777,6 +2971,7 @@ function execEventText(ev, store) {
   switch (ev.type) {
     case 'run.started': return { title: 'Objective received', detail: ev.objective || '', tone: 'violet' };
     case 'run.ended': return { title: 'Run completed', detail: 'all results collected', tone: 'mint' };
+    case 'orchestrator.dispatch': return { title: ev.to === 'jev' ? 'Orchestrator → JEV' : 'Orchestrator → Hermes', detail: ev.label || '', tone: 'violet' };
     case 'collab': return { title: ev.from === 'jev' ? 'JEV → Hermes' : 'Hermes → JEV', detail: ev.label || '', tone: 'violet' };
     case 'task.assigned': return { title: 'assigned', detail: label, tone: 'violet', agent: who };
     case 'agent.started': return { title: 'working', detail: label, tone: 'cyan', agent: who };
@@ -3142,42 +3337,34 @@ function scheduleArchLayout() {
 
 function archPulse(agentIds, direction) {
   if (!agentIds || !agentIds.length) return;
-  if (!ARCH_UI.motion || ARCH_UI.paused || ARCH_UI.mode !== 'canvas') {
-    document.querySelectorAll('[data-arch-agent]').forEach((card) => {
-      if (!agentIds.includes(card.dataset.archAgent)) return;
-      card.classList.add('is-pulsing');
-      setTimeout(() => card.classList.remove('is-pulsing'), 700);
-    });
-    return;
-  }
-  const layer = $('#arch-pulse-layer');
-  if (!layer) return;
+  const motion = execMotion();
   const wanted = new Set(agentIds);
   const groups = [...document.querySelectorAll('.edge-group[data-edge-kind="dispatch"]')].filter((group) => wanted.has(group.dataset.edgeAgent));
+  const hermes = document.querySelector('#arch-world [data-arch-hermes]');
   for (const group of groups.slice(0, 9)) {
+    const agent = group.dataset.edgeAgent;
+    const worker = document.querySelector(`#arch-world [data-arch-agent="${String(agent).replace(/"/g, '')}"]`);
     const path = group.querySelector('.edge');
-    if (!path) continue;
-    let len = 0;
-    try { len = path.getTotalLength(); } catch { continue; }
-    if (!len) continue;
-    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    dot.setAttribute('r', '3');
-    dot.setAttribute('class', 'edge-pulse' + (direction === 'in' ? ' return' : ''));
-    layer.appendChild(dot);
-    const from = direction === 'in' ? len : 0;
-    const to = direction === 'in' ? 0 : len;
-    const started = performance.now();
-    const duration = direction === 'in' ? 680 : 820;
-    const step = (now) => {
-      const t = Math.min(1, (now - started) / duration);
-      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      let point = null;
-      try { point = path.getPointAtLength(from + (to - from) * eased); } catch {}
-      if (point) { dot.setAttribute('cx', String(point.x)); dot.setAttribute('cy', String(point.y)); }
-      if (t < 1) requestAnimationFrame(step);
-      else dot.remove();
-    };
-    requestAnimationFrame(step);
+    const inward = direction === 'in';
+    if (!motion || !MOTION || !ARCH_UI.motion || ARCH_UI.paused || ARCH_UI.mode !== 'canvas' || !path) {
+      if (worker) {
+        worker.classList.add('is-pulsing');
+        setTimeout(() => worker.classList.remove('is-pulsing'), 700);
+      }
+      if (group) execOneShot(group, 'is-static-flash', 800);
+      continue;
+    }
+    motion.send({
+      fromEl: inward ? worker : hermes,
+      toEl: inward ? hermes : worker,
+      pathEl: path,
+      edgeGroup: group,
+      edgeId: 'deploy:' + agent,
+      tone: inward ? 'result' : 'flow',
+      label: inward ? 'Result' : 'Assigning task',
+      motion: true,
+      reverse: inward
+    });
   }
 }
 
@@ -3560,6 +3747,8 @@ function initArchitecture() {
       ARCH_UI.motion = !ARCH_UI.motion;
       ARCH_UI.motionOverride = true;
       archSyncMotion();
+      const motion = execMotion();
+      if (motion) motion.clear();
       return;
     }
     if (target.closest('[data-arch-inspector-toggle]')) { archToggleInspector(); return; }

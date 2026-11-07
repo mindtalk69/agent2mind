@@ -1,0 +1,94 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../public/arch-motion.js';
+
+const MO = globalThis.ARCH_MOTION;
+
+test('packet duration stays within 350–700ms and grows with length', () => {
+  assert.equal(MO.packetDuration(0), 350);
+  assert.equal(MO.packetDuration(-5), 350);
+  assert.equal(MO.packetDuration(NaN), 350);
+  assert.equal(MO.packetDuration(80), 350);
+  const mid = MO.packetDuration(400);
+  assert.ok(mid > 350 && mid < 700, `mid=${mid}`);
+  assert.equal(MO.packetDuration(5000), 700);
+  assert.ok(MO.packetDuration(600) >= MO.packetDuration(300));
+});
+
+test('activity mapping covers every execution state without fake progress', () => {
+  assert.equal(MO.activityForTask('running', 'connected'), 'working');
+  assert.equal(MO.activityForTask('assigned', 'connected'), 'queued');
+  assert.equal(MO.activityForTask('queued', 'connected'), 'queued');
+  assert.equal(MO.activityForTask('waiting', 'connected'), 'waiting');
+  assert.equal(MO.activityForTask('cancelling', 'connected'), 'cancelling');
+  assert.equal(MO.activityForTask('completed', 'connected'), 'completed');
+  assert.equal(MO.activityForTask('failed', 'connected'), 'failed');
+  assert.equal(MO.activityForTask('cancelled', 'connected'), 'cancelled');
+  assert.equal(MO.activityForTask(null, 'connected'), 'idle');
+  assert.equal(MO.activityForTask(undefined, 'connected'), 'idle');
+  assert.equal(MO.activityForTask('bogus', 'connected'), 'idle');
+});
+
+test('disconnected backends report unknown instead of endless working', () => {
+  for (const conn of ['disconnected', 'unavailable']) {
+    for (const active of ['assigned', 'running', 'waiting', 'cancelling']) {
+      assert.equal(MO.activityForTask(active, conn), 'unknown', `${active}/${conn}`);
+    }
+    // Terminal states stay truthful even when disconnected.
+    assert.equal(MO.activityForTask('completed', conn), 'completed');
+    assert.equal(MO.activityForTask('failed', conn), 'failed');
+    assert.equal(MO.activityForTask('cancelled', conn), 'cancelled');
+  }
+  assert.equal(MO.ACTIVITY_LABELS.unknown, 'State unknown');
+});
+
+test('compact packet labels stay short with full text left to the timeline', () => {
+  assert.equal(MO.labelForFx({ kind: 'objective' }), 'Objective');
+  assert.equal(MO.labelForFx({ kind: 'orchestrator-dispatch', to: 'hermes' }), 'Objective');
+  assert.equal(MO.labelForFx({ kind: 'orchestrator-dispatch', to: 'jev' }), 'Context');
+  assert.equal(MO.labelForFx({ kind: 'collab', from: 'hermes' }), 'Routing check');
+  assert.equal(MO.labelForFx({ kind: 'collab', from: 'jev' }), 'Decision');
+  assert.equal(MO.labelForFx({ kind: 'assign', agent: 'x' }), 'Assigning task');
+  assert.equal(MO.labelForFx({ kind: 'assign', agent: 'x', retry: true }), 'Reassigning');
+  assert.equal(MO.labelForFx({ kind: 'return', agent: 'x' }), 'Result');
+  assert.equal(MO.labelForFx({ kind: 'handoff' }), 'Handoff');
+  assert.equal(MO.labelForFx({ kind: 'output' }), '');
+  assert.equal(MO.labelForFx(null), '');
+});
+
+test('burst keys distinguish directions and agents', () => {
+  assert.equal(MO.coalesceKey({ kind: 'collab', from: 'hermes', to: 'jev' }), 'collab:hermes>jev');
+  assert.equal(MO.coalesceKey({ kind: 'collab', from: 'jev', to: 'hermes' }), 'collab:jev>hermes');
+  assert.notEqual(
+    MO.coalesceKey({ kind: 'collab', from: 'hermes', to: 'jev' }),
+    MO.coalesceKey({ kind: 'collab', from: 'jev', to: 'hermes' })
+  );
+  assert.equal(MO.coalesceKey({ kind: 'assign', agent: 'sim-a' }), 'assign:sim-a');
+  assert.equal(MO.coalesceKey({ kind: 'return', agent: 'sim-a' }), 'return:sim-a');
+  assert.equal(MO.coalesceKey({ kind: 'orchestrator-dispatch', to: 'jev' }), 'orch:jev');
+});
+
+test('motion budgets are restrained', () => {
+  assert.equal(MO.PACKET_MIN_MS, 350);
+  assert.equal(MO.PACKET_MAX_MS, 700);
+  assert.ok(MO.SENDER_MS >= 150 && MO.SENDER_MS <= 220);
+  assert.ok(MO.RECIPIENT_MS >= 200 && MO.RECIPIENT_MS <= 350);
+  assert.ok(MO.SETTLE_MS >= 250 && MO.SETTLE_MS <= 400);
+  assert.equal(MO.MAX_PACKETS_TOTAL, 12);
+  assert.equal(MO.MAX_PACKETS_PER_EDGE, 2);
+});
+
+test('gsap detection requires core timeline support, never plugins', () => {
+  assert.equal(typeof MO.hasGsap, 'function');
+  // In node there is no window.gsap, so the controller must fall back to CSS.
+  assert.equal(MO.hasGsap(), false);
+  assert.equal(typeof MO.createController, 'function');
+  const c = MO.createController();
+  for (const k of ['send', 'settle', 'senderPulse', 'recipientAck', 'cancelFor', 'clear']) {
+    assert.equal(typeof c[k], 'function', k);
+  }
+  // No-ops without a DOM must not throw.
+  c.send({ fromEl: null, toEl: null, pathEl: null, label: 'Result' });
+  c.settle(null, true);
+  c.clear();
+});

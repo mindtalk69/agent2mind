@@ -431,12 +431,16 @@ The Orca monitor refuses every mutating verb and never calls `orchestration chec
 the coordinator's messages). Live never draws a Hermes–JEV exchange, tool call or dependency the
 backend does not report, and “Working” means the process/worker is live, not that inference is visible.
 
-**Simulation** is a deterministic, client-only demonstration (`public/exec-model.js`): an objective
-enters the Orchestrator, Hermes and JEV exchange a routing check, Hermes assigns tasks, agents run
-concurrently with streamed output and tool markers, one waits on a dependency and receives a handoff,
-results return, and the *Failure, retry and cancellation* scenario adds a failed test run, a retry and
-a Cancelling → Cancelled task. Play / pause / restart / speed; no Orca session, CLI login, API key or
+**Simulation** is a deterministic, client-only demonstration (`public/exec-model.js`): the
+Orchestrator dispatches the objective to Hermes and context to JEV, Hermes and JEV exchange routing
+checks over parallel paths, Hermes assigns tasks, agents run concurrently beside one idle panel with
+streamed output and tool markers, one waits on a dependency and receives a handoff, results return,
+and the *Failure, retry and cancellation* scenario adds a failed test run, a retry and a
+Cancelling → Cancelled task. Play / pause / restart / speed; no Orca session, CLI login, API key or
 inference. Its store is bound to source `simulation` and rejects live events (and vice versa).
+Directional packets (sender pulse → travel → recipient ack, `public/arch-motion.js` + GSAP core) make
+every handoff visible; execution state, communication effects and selection stay independent, and
+reduced motion replaces travel with static directional highlights.
 
 ## Hermes capability routing
 
