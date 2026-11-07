@@ -169,12 +169,28 @@
     <button type="submit" class="btn">Create project</button>
     <span class="hint" id="np-out"></span>
   </form>
-  <div class="row" id="project-agent-tools">
-    <select id="assign-agent" aria-label="agent to assign"><option value="">assign agent…</option></select>
-    <input id="assign-model" placeholder="model override (optional)" aria-label="model override" />
-    <button class="btn ghost" id="assign-selected" type="button">Assign to checked</button>
-    <button class="btn ghost" id="remove-selected" type="button">Remove from checked</button>
-    <span class="hint" id="assign-note">checked projects</span>
+  <div class="project-agent-tools" id="project-agent-tools">
+    <div class="pat-head">
+      <div>
+        <div class="field-label">Project agents</div>
+        <p class="pat-copy">Assign or remove a worker on every checked project. The change is saved to <code>strategy.json</code>; Preview/Apply writes <code>fleet.json</code>.</p>
+      </div>
+      <span class="pat-count" id="assign-note">0 checked</span>
+    </div>
+    <div class="pat-controls">
+      <label class="pat-field">
+        <span class="field-label">Worker</span>
+        <select id="assign-agent" aria-label="agent to assign"><option value="">choose an agent…</option></select>
+      </label>
+      <label class="pat-field">
+        <span class="field-label">Model override <span class="pat-optional">optional</span></span>
+        <input id="assign-model" placeholder="blank keeps the saved model" aria-label="model override" autocomplete="off" />
+      </label>
+      <div class="pat-actions">
+        <button class="btn primary" id="assign-selected" type="button" title="Assign this worker and optional model to every checked project" disabled>Assign to checked</button>
+        <button class="btn danger" id="remove-selected" type="button" title="Remove this worker from every checked project" disabled>Remove</button>
+      </div>
+    </div>
   </div>
   <table class="tbl" id="projects"></table>
 </section>

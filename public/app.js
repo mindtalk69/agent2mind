@@ -445,18 +445,35 @@ function renderProjects() {
     if (!p.hasRoutingLog) gaps.push('routing log');
     const docs = p.docs || {};
     const have = DOC_KEYS.filter((k) => docs[k]).length;
-    const activeAgents = Array.isArray(p.fleetAgents) && p.fleetAgents.length
-      ? p.fleetAgents
-      : (Array.isArray(cfg.agents) && cfg.agents.length ? cfg.agents : []);
-    const shownAgents = activeAgents.length ? activeAgents : (p.agentsUsed || []);
-    const agentSource = activeAgents.length ? 'project fleet' : (p.agentsUsed || []).length ? 'dispatch history' : 'none';
+    // Strategy is the pending intent; fleet.json is the saved result. Show the
+    // pending list immediately after Assign/Remove, and label it until Apply.
+    const strategyAgents = Array.isArray(cfg.agents) ? cfg.agents : null;
+    const fleetAgents = Array.isArray(p.fleetAgents) ? p.fleetAgents : [];
+    const same = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+    let shownAgents = [];
+    let agentSource = 'none';
+    if (strategyAgents && !same(strategyAgents, fleetAgents)) {
+      shownAgents = strategyAgents;
+      agentSource = 'strategy · pending Apply';
+    } else if (fleetAgents.length) {
+      shownAgents = fleetAgents;
+      agentSource = 'project fleet';
+    } else if (strategyAgents?.length) {
+      shownAgents = strategyAgents;
+      agentSource = 'strategy';
+    } else if ((p.agentsUsed || []).length) {
+      shownAgents = p.agentsUsed;
+      agentSource = 'dispatch history';
+    }
+    const fleetNote = fleetAgents.length ? `saved fleet: ${fleetAgents.join(', ')}` : 'saved fleet: none';
+    const pending = agentSource.includes('pending Apply');
     const docsBtn = `<button class="btn ghost mini${have < DOC_KEYS.length ? ' thin' : ''}" data-docs="${esc(p.name)}" title="${have}/${DOC_KEYS.length} project documents present — click to scan">${have}/${DOC_KEYS.length}</button>`;
     return `<tr class="${cfg.apply ? 'project-on' : ''}">
       <td><label class="chk"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${esc(p.name)}</label></td>
       <td><span class="tag">${esc(p.stack)}</span></td>
       <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
       <td class="src">${esc(p.lastDispatch || '—')}</td>
-      <td class="src" title="Source: ${esc(agentSource)}"><span>${esc(shownAgents.join(', ') || '—')}</span><span class="src" style="display:block;color:var(--faint)">${esc(agentSource)}</span></td>
+      <td class="src" title="Source: ${esc(agentSource)} · ${esc(fleetNote)}"><span>${esc(shownAgents.join(', ') || '—')}</span><span class="src agent-source${pending ? ' pending' : ''}">${esc(agentSource)}</span></td>
       <td>${docsBtn}</td>
       <td class="src">${gaps.length ? '<span class="gap">' + esc(gaps.join(', ')) + '</span>' : '—'}</td>
       <td><button class="btn ghost mini btn-with-icon" data-diagram="${esc(p.name)}" title="Open the saved fleet.json lane map"><svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5 6 2l4 2 4-1.5v11L10 15l-4-2-4 1.5zM6 2v11m4-9v11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>map</span></button></td>
@@ -477,14 +494,32 @@ function updateProjectTools() {
   if (!sel) return;
   const current = sel.value;
   const agents = (S.strategy.agents || []).filter((a) => a.enabled !== false);
-  sel.innerHTML = '<option value="">assign agent…</option>' + agents.map((a) => `<option value="${esc(a.id)}">${esc(a.id)} · ${esc(a.lane || 'worker')}</option>`).join('');
-  if (current && agents.some((a) => a.id === current)) sel.value = current;
+  const ids = new Set(agents.map((a) => a.id));
+  const projectOnly = new Set();
   const names = projectChecked();
+  for (const name of names) {
+    const cfg = S.strategy.projects[name] || {};
+    for (const id of cfg.agents || []) if (!ids.has(id)) projectOnly.add(id);
+    const p = S.scan.projects.find((x) => x.name === name);
+    for (const id of p?.fleetAgents || []) if (!ids.has(id)) projectOnly.add(id);
+  }
+  const options = [
+    ...agents.map((a) => `<option value="${esc(a.id)}">${esc(a.id)} · ${esc(a.lane || 'worker')}</option>`),
+    ...[...projectOnly].sort().map((id) => `<option value="${esc(id)}">${esc(id)} · project-only (remove)</option>`)
+  ];
+  sel.innerHTML = '<option value="">choose an agent…</option>' + options.join('');
+  if (current && (ids.has(current) || projectOnly.has(current))) sel.value = current;
   const note = $('#assign-note');
-  if (note) note.textContent = `${names.length} checked project${names.length === 1 ? '' : 's'}`;
+  if (note) note.textContent = `${names.length} checked`;
   for (const id of ['assign-selected', 'remove-selected']) {
     const b = document.getElementById(id);
     if (b) b.disabled = names.length === 0;
+  }
+  const input = $('#assign-model');
+  if (input) {
+    const picked = agents.find((a) => a.id === sel.value) || (S.scan.agents || []).find((a) => a.id === sel.value);
+    const fallback = picked && picked.model && (picked.model.value || picked.model);
+    input.placeholder = fallback ? `blank keeps ${fallback}` : 'blank keeps the saved model';
   }
 }
 
@@ -4608,6 +4643,7 @@ function toast(msg) {
 }
 
 document.addEventListener('change', (e) => {
+  if (e.target.id === 'assign-agent') return updateProjectTools();
   if (e.target.matches('[data-scan-pick]')) return updateScanSelection();
   if (e.target.matches('[data-scan-all]')) {
     document.querySelectorAll('[data-scan-pick]').forEach((el) => { el.checked = e.target.checked; });
