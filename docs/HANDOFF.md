@@ -280,6 +280,10 @@ model and the OpenRouter key end to end.
   fix; moving it does not un-expose it.
 - **OpenRouter** — `~/.config/agent2mind/openrouter.key` (600), referenced from `env.sh` with a fallback
   to pi's auth file. Never copied.
+- **Artificial Analysis** — dashboard **Spend → Artificial Analysis → Test & save** or
+  `node src/cli.mjs key aa set` (stdin). Stored in `~/.config/agent2mind/aa.key` (600), tested against
+  the AA MCP endpoint before saving, and synced into that account's `~/.hermes/.env` as `AA_API_KEY`.
+  The dashboard runs as `orca`; use the CLI as `mlk` for the TUI profile. Restart Hermes after a change.
 - **API** — `redactPlan()` masks `sk-…` values and `*_KEY/TOKEN/SECRET/PASSWORD=` assignments before
   `/api/state`, `/api/plan` and `/api/apply` return a plan. Apply writes the unredacted plan; only the
   browser-facing copy is masked.

@@ -160,6 +160,12 @@ mcp_servers:
 profile), not in `config.yaml`. Each account/profile needs its own key. A missing key logs
 `"${AA_API_KEY}" in url/headers is not set` and registers zero AA tools.
 
+The dashboard's **Spend → Artificial Analysis → Test & save** stores the key in
+`~/.config/agent2mind/aa.key` (600), tests it against the AA MCP endpoint, and syncs it into the
+running account's `~/.hermes/.env`; the form warns if `config.yaml` has no `artificial-analysis`
+entry. The service runs as `orca`, so use `node src/cli.mjs key aa set` as `mlk` for the TUI profile,
+then restart Hermes.
+
 The coding instructions must prefer Artificial Analysis for model evidence and keep Context7 docs-only:
 
 ```yaml

@@ -21,6 +21,7 @@ import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
 import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
+import * as AA from './keys.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
 import { researchCandidate } from './research.mjs';
@@ -87,6 +88,9 @@ function state({ refresh = false, updateClaudeMd = false } = {}) {
       key: OR.keyInfo(),
       models: OR.modelsCache(),
       credits: OR.creditsCache()
+    },
+    keys: {
+      aa: AA.aaKeyInfo()
     },
     summary: {
       ready: scan.agents.filter((a) => a.ready).length,
@@ -528,6 +532,31 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/agents/probe' && req.method === 'POST') {
       const b = await body(req);
       return json(res, 200, probeBin(String(b.bin || '')));
+    }
+    if (url.pathname === '/api/keys/aa' && req.method === 'GET') {
+      return json(res, 200, { ok: true, key: AA.aaKeyInfo() });
+    }
+    if (url.pathname === '/api/keys/aa' && req.method === 'POST') {
+      const b = await body(req);
+      try {
+        if (b.action === 'remove') {
+          const removed = AA.removeAaKey();
+          cache = { at: 0, value: null };
+          return json(res, 200, { ok: true, ...removed, key: AA.aaKeyInfo() });
+        }
+        const key = String(b.key || '').trim();
+        if (!key) return json(res, 400, { error: 'key is required' });
+        let test = null;
+        if (b.test !== false) {
+          test = await AA.testAaKey(key);
+          if (!test.ok) return json(res, 400, { error: 'key test failed', detail: test, key: AA.aaKeyInfo() });
+        }
+        const saved = AA.saveAaKey(key);
+        cache = { at: 0, value: null };
+        return json(res, 200, { ok: true, saved, test, key: AA.aaKeyInfo() });
+      } catch (e) {
+        return json(res, 400, { error: String((e && e.message) || e) });
+      }
     }
     if (url.pathname === '/api/openrouter/key' && req.method === 'POST') {
       const b = await body(req);

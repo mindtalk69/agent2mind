@@ -110,6 +110,12 @@ export function envFileContent(s) {
     lines.push('# The secret is referenced, never duplicated into this file.');
     lines.push('export OPENROUTER_API_KEY="$(cat \"$HOME/.config/agent2mind/openrouter.key\" 2>/dev/null || jq -r \'.openrouter.key // empty\' \"$HOME/.pi/agent/auth.json\" 2>/dev/null)"');
   }
+  // Artificial Analysis is a provider credential, not an agent flag. The vault
+  // owns the value; env.sh only references it so dispatchers/agents inherit it.
+  if (fs.existsSync(path.join(P.STATE_DIR, 'aa.key'))) {
+    lines.push('# Artificial Analysis: referenced from the vault, never duplicated into this file.');
+    lines.push('export AA_API_KEY="$(cat \"$HOME/.config/agent2mind/aa.key\" 2>/dev/null)"');
+  }
   return lines.join('\n') + '\n';
 }
 

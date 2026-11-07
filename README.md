@@ -514,8 +514,12 @@ for every agent, and keep at least one best model per eligible agent before fill
 
 External feedback is available through `mcp_agent2mind_model_feedback` (Hermes) /
 `mcp__agent2mind__model_feedback` (Claude/Orca), which pulls modelgrep.com's free JSON API; Hermes can
-also use the Artificial Analysis MCP server (configure `AA_API_KEY`). These are advisory benchmark,
-price and capability evidence; they never override local readiness or `fleet.json`.
+also use the Artificial Analysis MCP server. Set the AA key from the dashboard
+(**Spend observed → Artificial Analysis → Test & save**) or `node src/cli.mjs key aa set`. It is
+stored in `~/.config/agent2mind/aa.key` (600), tested against the AA MCP endpoint before saving, and
+synced into the running account's `~/.hermes/.env`; the form warns if the Hermes config has no
+`artificial-analysis` entry. These are advisory benchmark, price and capability evidence; they never
+override local readiness or `fleet.json`.
 
 The contract recognizes both naming schemes:
 Hermes uses `mcp_agent2mind_*`, while Claude Code/Orca uses `mcp__agent2mind__*`. Claude Code MCP

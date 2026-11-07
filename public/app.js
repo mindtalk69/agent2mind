@@ -397,6 +397,19 @@ function renderSpend() {
       </details>
     </div>`;
   $('#spend')._or = orPanel;
+  const aa = (S.keys && S.keys.aa) || {};
+  const aaPanel = `<div class="orc" style="margin-top:12px">
+      <div class="lbl"><span>Artificial Analysis</span><span class="src">${aa.found ? esc(aa.masked) + ' · ' + esc(aa.source) : 'no key — paste one below'}</span></div>
+      <div class="sub">Benchmark, speed and price evidence for Hermes. ${aa.configHasAA ? 'MCP entry present in ~/.hermes/config.yaml.' : 'MCP entry missing in ~/.hermes/config.yaml — add it before Hermes can use the key.'}</div>
+      <details style="margin-top:10px"><summary class="src">use a different key</summary>
+        <input id="aa-key" class="or-key-input" type="password" placeholder="Artificial Analysis API key" autocomplete="off" />
+        <div class="row" style="margin-top:8px">
+          <button class="btn ghost" id="aa-key-save">Test &amp; save</button>
+          ${aa.found ? '<button class="btn ghost" id="aa-key-rm">Remove stored key</button>' : ''}
+        </div>
+        <div class="src" style="margin-top:6px">stored in ~/.config/agent2mind/aa.key, mode 600, and synced to ~/.hermes/.env for this account; never in git</div>
+      </details>
+    </div>`;
   const g = S.gate;
   const days = g ? Object.entries(g.byDay).sort().slice(-14) : [];
   const max = Math.max(1, ...days.map(([, d]) => d.tokens));
@@ -405,7 +418,7 @@ function renderSpend() {
     <div class="sub">tokens across pi · grok · codex · opencode session logs (${S.spend.scanned} files)</div>
     <div class="sub" style="margin-top:10px">gate spend <b>${human(g ? g.tokens : 0)}</b> tokens · ${g ? g.accept + ' accept / ' + g.escalate + ' escalate' : 'no log'}</div>
     <div class="spark">${days.map(([d, v]) => `<i data-h="${Math.max(4, Math.round((v.tokens / max) * 52))}" title="${esc(d)} · ${v.tokens} tokens"></i>`).join('')}</div>
-    <div class="sub" style="margin-top:10px">${esc(costLine())}</div>${orPanel}`;
+    <div class="sub" style="margin-top:10px">${esc(costLine())}</div>${orPanel}${aaPanel}`;
 }
 
 function costLine() {
@@ -5207,6 +5220,21 @@ document.addEventListener('click', async (e) => {
     if (!confirm('Remove the stored key file? pi and opencode auth files are untouched.')) return;
     await fetch('/api/openrouter/key', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'remove' }) });
     toast('stored key removed');
+    return load(true);
+  }
+  if (e.target.id === 'aa-key-save') {
+    const el = $('#aa-key');
+    const r = await fetch('/api/keys/aa', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: el ? el.value : '', test: true }) });
+    const out = await r.json();
+    if (out.error) return toast(out.error + (out.detail && out.detail.error ? ': ' + out.detail.error : ''));
+    toast('Artificial Analysis key saved ' + ((out.key && out.key.masked) || ''));
+    if (out.key && !out.key.configHasAA) toast('AA key saved, but ~/.hermes/config.yaml has no artificial-analysis entry');
+    return load(true);
+  }
+  if (e.target.id === 'aa-key-rm') {
+    if (!confirm('Remove the stored Artificial Analysis key and the AA_API_KEY line from this account\'s ~/.hermes/.env?')) return;
+    await fetch('/api/keys/aa', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'remove' }) });
+    toast('Artificial Analysis key removed');
     return load(true);
   }
   if (e.target.id === 'probe') {

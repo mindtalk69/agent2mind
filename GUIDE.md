@@ -321,6 +321,13 @@ node src/cli.mjs key rm         # removes only the agent2mind copy
 
 Or paste it in the dashboard: **Spend observed → OpenRouter → "use a different key" → Save key**.
 
+For **Artificial Analysis**, use **Spend observed → Artificial Analysis → Test & save** (or
+`node src/cli.mjs key aa set` from stdin). The key is tested against the AA MCP endpoint before it is
+saved, stored in `~/.config/agent2mind/aa.key` (600), and synced into that account's
+`~/.hermes/.env` as `AA_API_KEY`. The form runs as the service account (`orca`); run the CLI as `mlk`
+for the TUI profile. It warns if `~/.hermes/config.yaml` has no `artificial-analysis` entry. Restart
+Hermes to load the key.
+
 After saving:
 
 - `env.sh` exports `OPENROUTER_API_KEY="$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)"`

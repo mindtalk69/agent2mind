@@ -10,6 +10,7 @@ import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
+import * as AA from './keys.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
@@ -54,6 +55,37 @@ if (cmd === 'apply') {
 }
 if (cmd === 'key') {
   const sub = process.argv[3] || 'show';
+  if (sub === 'aa') {
+    const action = process.argv[4] || 'show';
+    if (action === 'show') {
+      const info = AA.aaKeyInfo();
+      console.log(info.found ? `AA key: ${info.masked}  from ${info.source}` : 'no AA key (env AA_API_KEY, ~/.config/agent2mind/aa.key, ~/.hermes/.env)');
+      console.log(`hermes config: ${info.hermesConfig} ${info.configHasAA ? 'has artificial-analysis' : 'MISSING artificial-analysis'}`);
+      process.exit(0);
+    }
+    if (action === 'set') {
+      try {
+        const raw = fs.readFileSync(0, 'utf8');
+        const saved = AA.saveAaKey(raw);
+        console.log(`saved AA key ${saved.masked} to ${saved.stateFile} (mode 600); synced ${saved.sync.file}`);
+        process.exit(0);
+      } catch (e) { console.error(String((e && e.message) || e)); process.exit(1); }
+    }
+    if (action === 'test') {
+      const key = AA.readAaKey();
+      if (!key) { console.error('no AA key found'); process.exit(1); }
+      const t = await AA.testAaKey(key);
+      console.log(JSON.stringify(t, null, 2));
+      process.exit(t.ok ? 0 : 1);
+    }
+    if (action === 'rm') {
+      const r = AA.removeAaKey();
+      console.log(r.removed ? 'AA key file removed; AA_API_KEY removed from ~/.hermes/.env' : 'no stored AA key file; AA_API_KEY removed from ~/.hermes/.env if present');
+      process.exit(0);
+    }
+    console.error('usage: node src/cli.mjs key aa show|set|test|rm');
+    process.exit(2);
+  }
   if (sub === 'show') {
     const info = OR.keyInfo();
     console.log(info.found ? `key: ${info.masked}  from ${info.source}` : 'no key found (env OPENROUTER_API_KEY, ~/.config/agent2mind/openrouter.key, pi auth.json, opencode auth.json)');
