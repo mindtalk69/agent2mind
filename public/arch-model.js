@@ -186,7 +186,7 @@
 
     if (opts.missing) {
       state = 'failed';
-      reason = 'Agent is not in the roster';
+      reason = 'Not in the machine scan (fleet lane only)';
     } else if (deployState && deployState.status === 'failed') {
       state = 'failed';
       reason = short(deployState.error || 'Worker dispatch failed', 150);

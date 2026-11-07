@@ -88,6 +88,8 @@ export function recommendFromCapabilities(caps, { taskType = '', limit = 5 } = {
         score: ranked.score, reasons: ranked.reasons,
         context: m.context, free: m.free,
         promptPerM: m.promptPerM, completionPerM: m.completionPerM,
+        observedModel: a.observedModel || null,
+        modelMatches: a.modelMatches ?? null,
         flagVerified: a.flagVerified, dispatchable: a.dispatchable,
         capacity: a.capacity || null
       });
@@ -113,7 +115,7 @@ export function recommendFromCapabilities(caps, { taskType = '', limit = 5 } = {
   return picked;
 }
 
-export function buildCapabilities({ scan, strategy, health, openrouter, policy = loadRoutingPolicy(), generatedAt = new Date().toISOString() }) {
+export function buildCapabilities({ scan, strategy, health, openrouter, observed = null, policy = loadRoutingPolicy(), generatedAt = new Date().toISOString() }) {
   const index = catalogIndex(openrouter);
   const strat = new Map((strategy?.agents || []).map((a) => [a.id, a]));
   const rules = policy?.rules || {};
@@ -124,6 +126,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, policy =
   const agents = (scan?.agents || []).map((a) => {
     const s = strat.get(a.id) || {};
     const current = s.model || a.model?.value || null;
+    const obs = (observed && observed.byAgent && observed.byAgent[a.id]) || null;
     const ids = [...new Set([...(a.models || []), current].filter(Boolean))];
     const models = ids.map((id) => {
       const meta = modelMeta(index, id);
@@ -151,6 +154,10 @@ export function buildCapabilities({ scan, strategy, health, openrouter, policy =
       flag: a.flag,
       flagVerified: !!a.flagVerified,
       currentModel: current,
+      observedModel: (obs && obs.lastModel) || null,
+      observedAt: (obs && obs.lastAt) || null,
+      observedModels: (obs && obs.models) || {},
+      modelMatches: current && obs && obs.lastModel ? current === obs.lastModel : null,
       managed,
       health: {
         score: health?.agents?.[a.id]?.score ?? null,

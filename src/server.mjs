@@ -101,7 +101,7 @@ function state({ refresh = false, updateClaudeMd = false } = {}) {
     }
   };
   try {
-    value.capabilities = buildCapabilities({ scan, strategy, health, openrouter: value.openrouter });
+    value.capabilities = buildCapabilities({ scan, strategy, health, observed: spend, openrouter: value.openrouter });
     writeCapabilitiesSnapshot(value.capabilities);
   } catch (e) {
     console.error('capabilities snapshot failed:', String((e && e.message) || e));
@@ -114,7 +114,8 @@ function refreshCapabilitiesSnapshot() {
   const scan = scanAll();
   const health = fleetHealth(allRows(scan));
   const strategy = S.loadStrategy(scan);
-  const caps = buildCapabilities({ scan, strategy, health, openrouter: { models: OR.modelsCache() } });
+  const spend = spendFromSessions();
+  const caps = buildCapabilities({ scan, strategy, health, observed: spend, openrouter: { models: OR.modelsCache() } });
   writeCapabilitiesSnapshot(caps);
   return caps;
 }

@@ -97,6 +97,15 @@ A clean machine starts with `docs/TOOLING-INSTALL.md` or `./bin/install-tooling.
 commercial terms; jCodeMunch is non-commercial-only without a paid licence. See
 `docs/THIRD-PARTY.md`.
 
+_2026-11-07, fleet evidence:_ `fleet_capabilities` now returns fleet lanes that are absent from the
+machine scan (`goose`, `minimax-code`, `cline`, `freebuff` in sapa-bnn) as `known:false`/`scanMissing:true`,
+plus per-project `checks` (`missingFromScan`, `assignedNotDispatchable`, `assignedWithoutModel`,
+`assignedWithoutAvailableModel`, `dispatchableNotAssigned`, `modelMismatches`). The Live map no
+longer truncates fleet lanes at 9; the Simulator tab remains a scripted scenario, not the project
+fleet. Session logs now contribute `observedModel`/`observedAt` (Codex/Pi/Claude shapes), and
+`report_capability` wraps a worker's modelgrep/Context7 finding and has JEV validate it before it
+reaches the orchestrator (`validated` only on accept; escalate/no_api_key is `unverified`).
+
 _2026-10-28: `orca-serve` upgraded 1.4.235 → 1.4.243 and CodeBuddy Code installed as orca. See
 `docs/CODEBUDDY.md`; it joined the roster on 2026-10-30._
 

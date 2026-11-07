@@ -4146,14 +4146,14 @@ function projectLaneData(p) {
   // The map is the saved project manifest when it exists. Strategy is only a
   // preview for a project that has not been applied yet.
   if (p.fleet && Array.isArray(p.fleet.lanes)) {
-    const lanes = p.fleet.lanes.slice(0, 9).filter((l) => l && l.agent).map((l) => ({
+    const lanes = p.fleet.lanes.filter((l) => l && l.agent).map((l) => ({
       id: l.agent,
       lane: l.lane || 'lane',
       model: l.model != null ? l.model : '—',
       effort: l.effort || '',
       fallback: Array.isArray(l.fallbackModels) ? l.fallbackModels : Array.isArray(l.fallback) ? l.fallback : [],
       flags: l.flags || '',
-      seen: l.dispatches === true
+      seen: (l.usedHere ?? l.dispatches) === true
     }));
     return { cfg, lanes, source: 'fleet', updated: p.fleet.updated, laneCount: p.fleet.lanes.length, policy: p.fleet.policy };
   }
@@ -4165,7 +4165,7 @@ function projectLaneData(p) {
   const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : used).filter((id) => known.has(id));
   const rosterOnly = !wanted.length && !!cfg.apply;
   const ids = wanted.length ? wanted : rosterOnly ? enabled.map((a) => a.id) : [];
-  const lanes = ids.slice(0, 9).map((id) => {
+  const lanes = ids.map((id) => {
     const a = S.strategy.agents.find((x) => x.id === id) || {};
     const ov = (cfg.lanes && cfg.lanes[id]) || {};
     return { id, lane: a.lane || 'lane', model: ov.model || a.model || '—', effort: ov.effort || a.effort || '', fallback: ov.fallback || [], flags: '', seen: used.includes(id) };

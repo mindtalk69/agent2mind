@@ -18,7 +18,7 @@ function age(caps) {
   const t = Date.parse(caps && caps.generatedAt || '');
   return Number.isFinite(t) ? Math.max(0, Math.round((Date.now() - t) / 1000)) : null;
 }
-const MCP_VERSION = '1.1.0';
+const MCP_VERSION = '1.2.0';
 
 function keyInfo() {
   const keyPath = process.env.JEV_KEY_FILE || '/etc/jev/api-key';
@@ -110,6 +110,24 @@ function toolList() {
       }
     },
     {
+      name: 'report_capability',
+      description: 'Evidence envelope for a worker that looked up a model or capability in modelgrep or Context7 (Muse, Hermes). Supply the claim, source URL, fetchedAt and candidate agent/model. The server asks JEV to validate the proposed routing before the lead sees it. `status` is validated only when JEV accepts; escalate/no_api_key/error is unverified and must not be presented as a recommendation.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', description: 'Candidate agent id, e.g. muse or codex.' },
+          model: { type: 'string', description: 'Optional candidate model id.' },
+          taskType: { type: 'string', description: 'Optional routing task type.' },
+          claim: { type: 'string', description: 'What was found, in one or two sentences.' },
+          source: { type: 'string', description: 'Source URL or tool that produced the finding.' },
+          fetchedAt: { type: 'string', description: 'ISO timestamp when the evidence was fetched; defaults to now.' },
+          decision: { type: 'string', description: 'Optional proposed routing decision; built from the fields when omitted.' }
+        },
+        required: ['agent', 'claim', 'source'],
+        additionalProperties: false
+      }
+    },
+    {
       name: 'jev_check_decision',
       description: 'Ask JEV/TypeSafe for an independent probability check of a routing decision before dispatch. Requires TYPESAFE_API_KEY (or a readable JEV_KEY_FILE). If it returns escalate, no_api_key, or an error, treat that as NOT approved and escalate to Claude/human; never treat silence as approval.',
       inputSchema: {
@@ -174,6 +192,39 @@ async function callTool(name, args) {
     const res = await checkDecision({ task: args.task, decision: args.decision, candidates: args.candidates || [] });
     return textResult({ ...res, context: baseContext(null) });
   }
+  if (name === 'report_capability') {
+    const agent = String(args.agent || '').trim();
+    const model = args.model ? String(args.model).trim() : '';
+    const claim = String(args.claim || '').trim();
+    const source = String(args.source || '').trim();
+    const taskType = String(args.taskType || '').trim();
+    if (!agent || !claim || !source) {
+      return textResult({ error: 'agent, claim and source are required' }, true);
+    }
+    const fetchedAt = args.fetchedAt ? String(args.fetchedAt) : new Date().toISOString();
+    const decision = args.decision
+      ? String(args.decision)
+      : `Use ${agent}${model ? '/' + model : ''} for ${taskType || 'the task'}: ${claim} (source ${source})`;
+    const jev = await checkDecision({
+      task: `Capability evidence: ${claim}`,
+      decision,
+      candidates: [model ? `${agent}/${model}` : agent]
+    });
+    const valid = !!(jev.ok && jev.verdict === 'accept');
+    const status = jev.error === 'no_api_key' ? 'unverified_no_key' : valid ? 'validated' : 'unverified';
+    return textResult({
+      ok: true,
+      agent, model: model || null, taskType: taskType || null,
+      claim, source, fetchedAt, decision, status,
+      jev: {
+        ok: !!jev.ok, verdict: jev.verdict || null,
+        probability: jev.probability ?? null, confidence: jev.confidence ?? null,
+        inScope: jev.inScope ?? null, error: jev.error || null
+      },
+      handoff: `Capability: ${agent}${model ? '/' + model : ''}${taskType ? ' for ' + taskType : ''} — ${claim} (source ${source}, fetched ${fetchedAt}); JEV: ${jev.verdict || jev.error || 'unavailable'}.`,
+      context: baseContext(null)
+    });
+  }
   const caps = readSnapshot();
   if (!caps) return textResult({ error: 'capability snapshot missing', hint: 'Open the agent2mind dashboard or run Apply once so data/capabilities.json is generated.', context: baseContext(null) }, true);
   const staleSeconds = age(caps);
@@ -225,6 +276,7 @@ async function callTool(name, args) {
         const lane = lanes.get(a.id);
         return {
           ...a,
+          known: true,
           // Project assignment is not machine support: false only means this
           // project has no lane for the agent, never that it cannot be dispatched.
           ...(assignment ? {
@@ -236,6 +288,25 @@ async function callTool(name, args) {
           models: (a.models || []).filter((m) => args.includeUnavailable === true || m.available)
         };
       });
+    // A fleet lane can name an agent that is no longer in the machine scan
+    // (goose in sapa-bnn, for example). Surface it instead of silently dropping
+    // it: Hermes must be able to report the gap, and the simulator shows it as
+    // a fleet-only card until it is registered or removed.
+    const knownIds = new Set((caps.agents || []).map((a) => a.id));
+    const missingLanes = assignment ? (assignment.lanes || []).filter((l) => !knownIds.has(l.agent)) : [];
+    for (const lane of missingLanes) {
+      if (wanted && lane.agent !== wanted) continue;
+      if (taskType) continue;
+      agents.push({
+        id: lane.agent, lane: lane.lane || '', enabled: true, ready: false,
+        dispatchable: false, known: false, scanMissing: true,
+        flag: null, flagVerified: false,
+        currentModel: lane.model || null, observedModel: null, modelMatches: null,
+        health: { score: null, dispatches: 0, reasons: {} }, tasks: [], capacity: null,
+        assigned: true, fleetLane: lane.lane || null, fleetModel: lane.model ?? null,
+        usedHere: !!lane.usedHere, models: []
+      });
+    }
     if (assignment) agents.sort((a, b) => Number(b.assigned) - Number(a.assigned) || a.id.localeCompare(b.id));
     const project = assignment ? {
       name: local ? local.name : assignment.name,
@@ -244,12 +315,30 @@ async function callTool(name, args) {
       source: assignmentSource,
       ...(local ? { root: local.root, fleetPath: local.fleetPath } : {})
     } : null;
+    const warnings = [];
+    if (assignmentSource === 'snapshot') warnings.push('assignment came from the service scan, not this workspace; pass projectRoot to read this checkout');
+    if (nameMismatch) warnings.push(`projectRoot fleet names "${local.name}", not "${projectName}"`);
+    if (missingLanes.length) warnings.push(`fleet lanes not in the machine scan: ${missingLanes.map((l) => l.agent).join(', ')}`);
+    const checks = assignment ? {
+      fleetLanes: (assignment.lanes || []).length,
+      scannedAgents: (caps.agents || []).length,
+      missingFromScan: missingLanes.map((l) => l.agent),
+      assignedNotDispatchable: agents.filter((a) => a.assigned && a.known && a.dispatchable === false).map((a) => a.id),
+      assignedWithoutModel: agents.filter((a) => a.assigned && a.known && !a.currentModel).map((a) => a.id),
+      assignedWithoutAvailableModel: agents.filter((a) => a.assigned && a.known && !(a.models || []).some((m) => m.available)).map((a) => a.id),
+      dispatchableNotAssigned: agents.filter((a) => a.known && a.dispatchable === true && !a.assigned).map((a) => a.id),
+      modelMismatches: agents
+        .filter((a) => a.assigned && a.known && a.observedModel && a.currentModel && a.observedModel !== a.currentModel)
+        .map((a) => ({ agent: a.id, configured: a.currentModel, observed: a.observedModel }))
+    } : null;
     return textResult({
       generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null,
       ...(project ? { project } : {}),
       projects: projects.map((p) => ({ name: p.name, hasFleet: p.hasFleet, updated: p.updated, lanes: p.lanes.length })),
       ...(assignmentSource === 'snapshot' ? { warning: 'assignment came from the service scan, not this workspace; pass projectRoot to read this checkout' } : {}),
       ...(nameMismatch ? { warning: `projectRoot fleet names "${local.name}", not "${projectName}"` } : {}),
+      warnings,
+      ...(checks ? { checks } : {}),
       context: {
         ...baseContext(caps),
         projectRoot: local ? local.root : null,

@@ -34,7 +34,10 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   fs.mkdirSync(path.join(local, 'docs', 'agents'), { recursive: true });
   fs.writeFileSync(path.join(local, 'docs', 'agents', 'fleet.json'), JSON.stringify({
     project: 'demo', updated: '2026-02-02T00:00:00.000Z',
-    lanes: [{ agent: 'dsh', lane: 'long-tail fixes', model: 'deepseek-v4-pro', usedHere: true, dispatchable: true, ready: true }]
+    lanes: [
+      { agent: 'dsh', lane: 'long-tail fixes', model: 'deepseek-v4-pro', usedHere: true, dispatchable: true, ready: true },
+      { agent: 'goose', lane: 'core implementation', model: null, usedHere: false }
+    ]
   }));
   const input = [
     JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } }),
@@ -43,11 +46,12 @@ test('MCP server lists capability tools and returns a recommendation', () => {
     JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'recommend_model', arguments: { taskType: 'core' } } }),
     JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'demo' } } }),
     JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'nope' } } }),
-    JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { projectRoot: local } } })
+    JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { projectRoot: local } } }),
+    JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'report_capability', arguments: { agent: 'muse', model: 'muse-wonder-1.0', taskType: 'docs', claim: 'Modelgrep headroom looks fine', source: 'https://modelgrep.com/api/v1/models/muse-wonder-1.0', fetchedAt: '2026-01-02T00:00:00.000Z' } } })
   ].join('\n') + '\n';
   const out = execFileSync(process.execPath, ['mcp/capabilities.mjs'], {
     input, encoding: 'utf8', timeout: 10000,
-    env: { ...process.env, AGENT2MIND_CAPABILITIES: file }
+    env: { ...process.env, AGENT2MIND_CAPABILITIES: file, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '' }
   });
   const msgs = out.trim().split('\n').map((l) => JSON.parse(l));
   const init = msgs.find((m) => m.id === 1);
@@ -88,10 +92,24 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   const localDsh = locallyScoped.agents.find((a) => a.id === 'dsh');
   assert.equal(localDsh.assigned, true);
   assert.equal(localDsh.usedHere, true);
+  const localGoose = locallyScoped.agents.find((a) => a.id === 'goose');
+  assert.equal(localGoose.known, false);
+  assert.equal(localGoose.scanMissing, true);
+  assert.equal(localGoose.assigned, true);
+  assert.deepEqual(locallyScoped.checks.missingFromScan, ['goose']);
+  assert.match(locallyScoped.warnings.join(' '), /goose/);
   // The name-only lookup keeps the snapshot, but says so.
   assert.equal(scoped.context.assignmentSource, 'snapshot');
   assert.match(scoped.warning, /pass projectRoot/);
-  assert.equal(init.result.serverInfo.version, '1.1.0');
+  assert.equal(init.result.serverInfo.version, '1.2.0');
+
+  const report = JSON.parse(msgs.find((m) => m.id === 7).result.content[0].text);
+  assert.equal(report.ok, true);
+  assert.equal(report.status, 'unverified_no_key');
+  assert.equal(report.jev.error, 'no_api_key');
+  assert.equal(report.context.keyReadable, false);
+  assert.match(report.handoff, /Capability: muse\/muse-wonder-1\.0/);
+  assert.match(report.handoff, /JEV: no_api_key/);
   fs.rmSync(local, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
 });

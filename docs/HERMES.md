@@ -83,16 +83,24 @@ Hermes exposes these as `mcp_agent2mind_*`:
 |---|---|
 | `fleet_capabilities` | full matrix, optionally filtered by `taskType`, `agent`, `projectRoot`, or `includeUnavailable` |
 | `recommend_model` | ranked agent/model choices for a task type, with reasons |
+| `model_feedback` | modelgrep benchmarks/pricing/context, advisory and source-stamped |
+| `report_capability` | evidence envelope (claim, source, fetchedAt, agent/model) validated by JEV before it reaches the lead |
 | `jev_check_decision` | independent probability/verdict for a proposed routing decision |
 
-`dispatchable` is **machine support**: the dispatcher has a branch for the agent. `assigned` is
-**project assignment** read from `<projectRoot>/docs/agents/fleet.json` at call time; pass
-`projectRoot` (or run the MCP with cwd inside the project) to add it, with `fleetLane`,
-`fleetModel` and `usedHere`. A name-only `project` falls back to the service snapshot and says
-`assignmentSource: "snapshot"` — do not route on that for a different checkout. They can differ
-without either being wrong: a ready agent with `assigned: false` has no lane in that project, but
-the binary is not broken. `usedHere` is history (has this project dispatched the agent), not
-permission.
+`fleet_capabilities` also returns `observedModel`/`observedAt` (what the agent's session logs
+actually used, when available) and `checks` per project: `missingFromScan`, `assignedNotDispatchable`,
+`assignedWithoutModel`, `assignedWithoutAvailableModel`, `dispatchableNotAssigned`,
+`modelMismatches`. Hermes must report those gaps instead of silently recommending the lane. An agent
+listed in `fleet.json` but absent from the machine scan (for example `goose`) is returned as
+`known: false, scanMissing: true`; it is not a usable recommendation until registered or removed
+from the manifest.
+
+Muse and any other worker that consults modelgrep/Context7 should hand the finding to
+`report_capability`. The tool stores the claim/source/fetchedAt and asks JEV to validate the proposed
+routing; `status: validated` only when JEV accepts. `escalate`, `no_api_key` or an API error is
+`unverified` and must not be presented as a recommendation. When Hermes reports
+`assignedWithoutModel`, the lane cannot handle the task; keep it with Claude or choose another
+assigned lane.
 
 The server also connects `context7` and Artificial Analysis:
 

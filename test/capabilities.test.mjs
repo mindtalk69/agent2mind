@@ -87,3 +87,21 @@ test('a current model the agent does not advertise is not recommended', () => {
   const rec = recommendFromCapabilities(custom, { taskType: 'core' });
   assert.equal(rec.some((r) => r.model === 'custom'), false);
 });
+
+test('observed model evidence is attached without replacing the configured model', () => {
+  const withObs = buildCapabilities({
+    scan, strategy,
+    health: { agents: {} },
+    openrouter, policy,
+    observed: { byAgent: { codex: { lastModel: 'gpt-5', lastAt: '2026-01-02T00:00:00.000Z', models: { 'gpt-5': 3 } } } },
+    generatedAt: '2026-01-02T00:00:00.000Z'
+  });
+  const codex = withObs.agents.find((a) => a.id === 'codex');
+  assert.equal(codex.currentModel, 'gpt-5');
+  assert.equal(codex.observedModel, 'gpt-5');
+  assert.equal(codex.observedAt, '2026-01-02T00:00:00.000Z');
+  assert.equal(codex.modelMatches, true);
+  const rec = recommendFromCapabilities(withObs, { taskType: 'core' });
+  assert.equal(rec[0].observedModel, 'gpt-5');
+  assert.equal(rec[0].modelMatches, true);
+});

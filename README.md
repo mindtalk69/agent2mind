@@ -462,6 +462,8 @@ The MCP server in `mcp/capabilities.mjs` gives Hermes:
   that checkout's `docs/agents/fleet.json` and add `assigned`, `fleetLane`, `usedHere` next to the
   machine-wide `dispatchable` flag; every result carries a `context` block naming the root and source
 - `mcp_agent2mind_recommend_model`
+- `mcp_agent2mind_model_feedback` — external modelgrep evidence, source-stamped
+- `mcp_agent2mind_report_capability` — wraps a worker's evidence and asks JEV to validate the routing
 - `mcp_agent2mind_jev_check_decision`
 
 Context7 is configured separately as `mcp_context7_*` for current library documentation. **Context7

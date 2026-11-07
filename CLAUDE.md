@@ -43,11 +43,11 @@ root or stop. Every MCP result carries `context` (`cwd`, `uid`, `projectRoot`, `
 The same tools have client-specific names:
 
 - **Hermes MCP client:** `mcp_agent2mind_fleet_capabilities`, `mcp_agent2mind_recommend_model`,
-  `mcp_agent2mind_model_feedback`, `mcp_agent2mind_jev_check_decision`, `mcp_context7_*`,
-  and Artificial Analysis tools when configured.
+  `mcp_agent2mind_model_feedback`, `mcp_agent2mind_report_capability`,
+  `mcp_agent2mind_jev_check_decision`, `mcp_context7_*`, and Artificial Analysis tools when configured.
 - **Claude Code / Orca:** `mcp__agent2mind__fleet_capabilities`,
   `mcp__agent2mind__recommend_model`, `mcp__agent2mind__model_feedback`,
-  `mcp__agent2mind__jev_check_decision`.
+  `mcp__agent2mind__report_capability`, `mcp__agent2mind__jev_check_decision`.
 
 If neither naming scheme is available in this session, do **not** stall the task and do not invent
 results:
@@ -115,6 +115,15 @@ Use external evidence to challenge, not replace, the local capability matrix:
 Record what you used and when. External data is advisory: it never overrides local readiness,
 dispatcher support or `fleet.json`. If the lookup fails or the model is absent, mark
 `external: unavailable` and do not invent a score.
+
+Workers that can call modelgrep or Context7 (including Muse) must return findings as an evidence
+envelope: claim, source URL, `fetchedAt`, candidate agent/model. Before handing it to the lead, call
+`report_capability` (or `jev_check_decision`) so JEV validates the proposed routing. If JEV returns
+`escalate`, `no_api_key`, an error, or no answer, mark the finding **unverified** and do not present
+it as a recommendation or as acceptance. If Hermes reports an assigned agent with no model
+(`assignedWithoutModel`) or no available model (`assignedWithoutAvailableModel`), treat that lane as
+unable to handle the task and keep it with Claude or choose another assigned lane; never invent a
+model for it.
 
 ### 5. Distribute every task properly
 

@@ -101,6 +101,30 @@ function walkJsonl(dir, acc = [], depth = 0) {
   return acc;
 }
 
+// Session logs spell the model differently per agent. Keep this read-only:
+// observed model is evidence of what ran, never a replacement for the
+// configured model in strategy/scan.
+export function modelFromEvent(o) {
+  if (!o || typeof o !== 'object') return null;
+  const candidates = [
+    o.model, o.modelId, o.modelID, o.model_id,
+    o.message && o.message.model,
+    o.turn_context && o.turn_context.model,
+    o.payload && o.payload.model,
+    o.payload && o.payload.model_id,
+    o.payload && o.payload.modelId,
+    o.data && o.data.model,
+    o.data && o.data.modelID
+  ];
+  for (const v of candidates) {
+    if (typeof v !== 'string') continue;
+    const s = v.trim();
+    if (!s || s.length > 160 || s.includes('<')) continue;
+    return s;
+  }
+  return null;
+}
+
 export function spendFromSessions({ maxFiles = 250 } = {}) {
   const byAgent = {};
   let scanned = 0;
@@ -110,19 +134,30 @@ export function spendFromSessions({ maxFiles = 250 } = {}) {
     for (const d of dirs) files = files.concat(walkJsonl(d));
     files.sort((a, b) => b.mtime - a.mtime);
     const take = files.slice(0, maxFiles);
-    const acc = { input: 0, output: 0, cache: 0, total: 0, files: 0 };
+    const acc = { input: 0, output: 0, cache: 0, total: 0, files: 0, models: {}, lastModel: null, lastAt: null };
     for (const f of take) {
       let raw = '';
       try { raw = fs.readFileSync(f.p, 'utf8'); } catch { continue; }
-      if (!raw.includes('usage') && !raw.includes('_tokens')) continue;
+      if (!raw.includes('usage') && !raw.includes('_tokens') && !raw.includes('model')) continue;
       for (const line of raw.split('\n')) {
-        if (line.length < 20 || (!line.includes('age') && !line.includes('tokens'))) continue;
+        if (line.length < 20 || (!line.includes('age') && !line.includes('tokens') && !line.includes('model'))) continue;
         let o; try { o = JSON.parse(line); } catch { continue; }
         const u = o.usage || (o.message && o.message.usage) || o.token_count || o.tokens;
-        if (!u || typeof u !== 'object') continue;
-        const get = (keys) => { for (const k of keys) if (typeof u[k] === 'number') return u[k]; return 0; };
-        acc.input += get(USAGE_KEYS.input); acc.output += get(USAGE_KEYS.output);
-        acc.cache += get(USAGE_KEYS.cache); acc.total += get(USAGE_KEYS.total);
+        if (u && typeof u === 'object') {
+          const get = (keys) => { for (const k of keys) if (typeof u[k] === 'number') return u[k]; return 0; };
+          acc.input += get(USAGE_KEYS.input); acc.output += get(USAGE_KEYS.output);
+          acc.cache += get(USAGE_KEYS.cache); acc.total += get(USAGE_KEYS.total);
+        }
+        const model = modelFromEvent(o);
+        if (model) {
+          acc.models[model] = (acc.models[model] || 0) + 1;
+          const at = o.timestamp || o.time || o.ts || o.createdAt || (o.message && o.message.timestamp) || null;
+          if (at) {
+            if (!acc.lastAt || String(at) > String(acc.lastAt)) { acc.lastModel = model; acc.lastAt = at; }
+          } else if (!acc.lastModel) {
+            acc.lastModel = model;
+          }
+        }
       }
       acc.files++; scanned++;
     }
