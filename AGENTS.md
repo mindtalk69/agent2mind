@@ -176,12 +176,14 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (214 tests)
+npm test                         # node:test suite (221 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
 node src/cli.mjs context <proj>  # scan + lint a project's docs
 node src/cli.mjs ladder <proj>   # compiled worker order per task type
+node src/cli.mjs lane <proj>     # validate a project lane against the live scan
+bin/agent-project <proj> --lane <lane> --brief <task.md>  # dispatch with that lane
 node src/cli.mjs bootstrap <p>   # fill missing project docs (dry run; --yes writes)
 node src/cli.mjs tooling <p>     # RTK + jCodeMunch + TokenEconomizer (dry run; --yes writes)
 ```
@@ -213,6 +215,7 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/orca-sync.mjs` — “Sync With Orca”: bin symlinks plus the orca account’s agent2mind MCP registration.
 - `src/capabilities.mjs` — live agent×model matrix + task recommendations for Hermes.
 - `src/keys.mjs` — Artificial Analysis key vault, validation and Hermes `.env` sync.
+- `src/lane.mjs` / `bin/agent-project` — fleet lane validation + project-scoped dispatch.
 - `src/jev.mjs` / `mcp/capabilities.mjs` — JEV decision probability + capability MCP server.
 - `src/strategy.mjs` — strategy, plan, apply, backups, export.
 - `src/context.mjs` — project scan, `CLAUDE.md` / `AGENTS.md` / `CONTEXT.md` generation, doc lint.

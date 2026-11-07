@@ -181,6 +181,8 @@ node src/cli.mjs plan
 node src/cli.mjs apply --yes
 node src/cli.mjs context <project>
 node src/cli.mjs ladder <project> [--write]
+node src/cli.mjs lane <project> --lane "<lane>"
+bin/agent-project <project> --lane "<lane>" --brief <task.md>
 node src/cli.mjs bootstrap <project>|--all [--yes]
 node src/cli.mjs tooling <project>|--all [--yes]
 npm start                        # loopback dashboard on :7317

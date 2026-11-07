@@ -211,6 +211,7 @@ test('fleet lanes separate machine support from project history', () => {
     projects: [{ name: 'demo', agentsUsed: [] }]
   };
   const fj = S.fleetJson(s, 'demo', scan);
+  assert.equal(fj.runtime.defaultLane, 'core implementation');
   const lane = fj.lanes[0];
   assert.equal(lane.dispatchable, true);
   assert.equal(lane.usedHere, false);

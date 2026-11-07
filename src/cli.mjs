@@ -8,6 +8,7 @@ import { thirdPartyText } from './third-party.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs } from './context.mjs';
+import { validateLane } from './lane.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
 import * as AA from './keys.mjs';
@@ -102,6 +103,23 @@ if (cmd === 'key') {
     } catch (e) { console.error(String((e && e.message) || e)); process.exit(1); }
   }
   if (sub === 'rm') { console.log(OR.removeKey() ? 'key file removed (pi/opencode auth untouched)' : 'no key file to remove'); process.exit(0); }
+}
+if (cmd === 'lane') {
+  const project = process.argv[3] && !process.argv[3].startsWith('--') ? path.resolve(process.argv[3]) : process.cwd();
+  const lane = process.argv.includes('--lane') ? process.argv[process.argv.indexOf('--lane') + 1] || '' : '';
+  const agent = process.argv.includes('--agent') ? process.argv[process.argv.indexOf('--agent') + 1] || '' : '';
+  const r = validateLane({ projectRoot: project, lane, agent });
+  const view = {
+    ok: r.ok, projectRoot: r.projectRoot, fleetPath: r.fleetPath, lane: r.lane, agent: r.agent,
+    model: r.model, flags: r.flags, envVar: r.envVar, checks: r.checks, errors: r.errors, warnings: r.warnings
+  };
+  if (process.argv.includes('--json')) { console.log(JSON.stringify(view, null, 2)); process.exit(r.ok ? 0 : 2); }
+  console.log(`${r.ok ? 'ok' : 'blocked'}  ${r.lane ? `${r.lane.agent} / ${r.lane.lane || '(lane)'}` : '(no lane)'}  ${r.model || '(no model)'}`);
+  console.log(`fleet: ${r.fleetPath}`);
+  for (const [k, v] of Object.entries(r.checks)) console.log(`  ${v ? 'yes' : 'no '} ${k}`);
+  for (const e of r.errors) console.log('  error: ' + e);
+  for (const w of r.warnings) console.log('  warn:  ' + w);
+  process.exit(r.ok ? 0 : 2);
 }
 if (cmd === 'bootstrap') {
   const all = process.argv.includes('--all');
@@ -291,4 +309,4 @@ if (cmd === 'export') {
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|bootstrap|tooling|key|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|bootstrap|tooling|key|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');

@@ -130,10 +130,13 @@ function replaceOrAppend(raw, varName, value) {
 export function fleetJson(s, projectName, scan) {
   const cfg = s.projects[projectName] || {};
   const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : s.agents.filter((a) => a.enabled).map((a) => a.id));
+  const defaultAgent = wanted[0];
+  const defaultLane = cfg.defaultLane || (s.agents.find((a) => a.id === defaultAgent) || {}).lane || null;
   return {
     schema: 1, source: 'agent2mind', updated: s.updated, reviewed: TS().slice(0, 10),
     ...(cfg.controller ? { controller: cfg.controller } : {}),
     policy: s.policy,
+    ...(defaultLane ? { runtime: { defaultLane } } : {}),
     lanes: wanted.map((id) => {
       const a = s.agents.find((x) => x.id === id) || {};
       const seen = scan.agents.find((x) => x.id === id) || {};

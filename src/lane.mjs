@@ -1,0 +1,111 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { envVar } from './agents.mjs';
+import { scanAgents } from './scan.mjs';
+
+const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
+
+export function fleetPath(projectRoot) {
+  return path.join(projectRoot, 'docs', 'agents', 'fleet.json');
+}
+
+export function readFleet(projectRoot) {
+  const file = fleetPath(projectRoot);
+  const raw = read(file);
+  if (!raw) return { file, fleet: null, error: `no fleet.json at ${file}` };
+  let fleet;
+  try { fleet = JSON.parse(raw); } catch (e) { return { file, fleet: null, error: `cannot parse ${file}: ${e.message}` }; }
+  if (!Array.isArray(fleet.lanes)) return { file, fleet, error: `${file} has no lanes array` };
+  return { file, fleet, error: null };
+}
+
+export function selectLane(fleet, { lane = '', agent = '' } = {}) {
+  const lanes = (fleet && Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent);
+  if (!lanes.length) return { lane: null, error: 'fleet.json has no usable lanes (each lane needs an agent)' };
+  if (agent) {
+    const found = lanes.filter((l) => l.agent === agent);
+    if (!found.length) return { lane: null, error: `no lane for agent "${agent}" (available: ${lanes.map((l) => l.agent).join(', ')})` };
+    if (found.length > 1 && !lane) return { lane: null, error: `agent "${agent}" has ${found.length} lanes; pass --lane (${found.map((l) => l.lane || l.agent).join(', ')})` };
+    if (lane) {
+      const exact = found.find((l) => l.lane === lane) || found.find((l) => slug(l.lane) === slug(lane));
+      return exact ? { lane: exact, error: null } : { lane: null, error: `agent "${agent}" has no lane "${lane}"` };
+    }
+    return { lane: found[0], error: null };
+  }
+  if (lane) {
+    const exact = lanes.find((l) => l.lane === lane) || lanes.find((l) => l.agent === lane) || lanes.find((l) => slug(l.lane) === slug(lane));
+    return exact ? { lane: exact, error: null } : { lane: null, error: `no lane "${lane}" (available: ${lanes.map((l) => l.lane || l.agent).join(', ')})` };
+  }
+  const preferred = fleet && fleet.runtime && fleet.runtime.defaultLane
+    ? lanes.find((l) => l.lane === fleet.runtime.defaultLane || l.agent === fleet.runtime.defaultLane)
+    : null;
+  if (preferred) return { lane: preferred, error: null };
+  if (lanes.length === 1) return { lane: lanes[0], error: null };
+  return { lane: null, error: `fleet.json has ${lanes.length} lanes; pass --lane (${lanes.map((l) => l.lane || l.agent).join(', ')})` };
+}
+
+function modelFlag(agent, model) {
+  if (!agent.flag || !model) return '';
+  return `${agent.flag} ${model}`;
+}
+
+function hasFlag(flags, flag) {
+  return new RegExp('(?:^|\\s)' + String(flag).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\s|=|$)').test(String(flags || ''));
+}
+
+export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '', scan, fleet: suppliedFleet } = {}) {
+  const found = suppliedFleet ? { file: fleetPath(projectRoot), fleet: suppliedFleet, error: null } : readFleet(projectRoot);
+  const errors = [];
+  const warnings = [];
+  const checks = { fleet: !!found.fleet, lane: false, registered: false, ready: false, dispatchable: false, model: false, modelAdvertised: false, flagVerified: false };
+  const base = { ok: false, projectRoot: path.resolve(projectRoot), fleetPath: found.file, fleet: found.fleet, lane: null, agent: null, model: null, flags: '', envVar: null, errors, warnings, checks };
+  if (found.error) { errors.push(found.error); return base; }
+  const picked = selectLane(found.fleet, { lane, agent });
+  if (picked.error) { errors.push(picked.error); return { ...base, checks: { ...checks, fleet: true } }; }
+  const row = picked.lane;
+  const scanned = scan || scanAgents();
+  const match = (scanned || []).find((a) => a.id === row.agent);
+  const model = row.model || (match && match.model && match.model.value) || null;
+  const flags = String(row.flags || (match && match.baseFlags) || '').trim();
+  const effectiveFlags = flags || modelFlag(match || {}, model);
+  const finalFlags = match && match.flag && model && !hasFlag(effectiveFlags, match.flag)
+    ? `${effectiveFlags} ${modelFlag(match, model)}`.trim()
+    : effectiveFlags;
+  const out = {
+    ...base,
+    lane: { agent: row.agent, lane: row.lane || '', model: model || '', flags: finalFlags, fallbackModels: row.fallbackModels || [], usedHere: !!row.usedHere },
+    agent: match ? {
+      id: match.id, lane: match.lane, bin: match.bin, binPath: match.binPath,
+      ready: !!match.ready, dispatchable: match.dispatchable !== false,
+      flag: match.flag || '', flagVerified: !!match.flagVerified,
+      models: match.models || [], advertised: match.advertised || []
+    } : { id: row.agent },
+    model,
+    flags: finalFlags,
+    envVar: match ? (match.flagsVar || envVar(match.id)) : envVar(row.agent),
+    checks: {
+      ...checks,
+      lane: true,
+      registered: !!match,
+      ready: !!(match && match.ready),
+      dispatchable: !!(match && match.dispatchable !== false),
+      model: !!model,
+      modelAdvertised: !!(match && model && ((match.advertised || match.models || []).includes(model))),
+      flagVerified: !!(match && match.flagVerified)
+    }
+  };
+  if (!match) errors.push(`agent "${row.agent}" is not registered in data/agents.json (project-only reference)`);
+  else {
+    if (!match.ready) errors.push(`${match.id} is not ready: ${match.bin} is not on PATH`);
+    if (match.dispatchable === false) errors.push(`${match.id} has no agent-dispatch branch`);
+    if (!model) errors.push(`lane "${row.lane || row.agent}" has no model`);
+    else if ((match.advertised || []).length && !(match.advertised || []).includes(model)) errors.push(`${match.id} does not advertise model "${model}"`);
+    if (match.flag && !match.flagVerified) warnings.push(`${match.id} model flag "${match.flag}" is unverified`);
+    if (match.flag && model && !hasFlag(finalFlags, match.flag)) warnings.push(`model "${model}" is not present in the lane flags`);
+    if (!match.flag && model) warnings.push(`${match.id} has no model flag; model "${model}" is informational`);
+  }
+  if (!finalFlags) warnings.push('lane has no flags; the dispatcher will use its default flags');
+  out.ok = errors.length === 0;
+  return out;
+}

@@ -106,6 +106,12 @@ fleet. Session logs now contribute `observedModel`/`observedAt` (Codex/Pi/Claude
 `report_capability` wraps a worker's modelgrep/Context7 finding and has JEV validate it before it
 reaches the orchestrator (`validated` only on accept; escalate/no_api_key is `unverified`).
 
+_2026-11-07, project runtime:_ `bin/agent-project` reads a project's `docs/agents/fleet.json`,
+selects a lane, validates registered/ready/dispatchable/model-advertised, exports that lane's
+`<AGENT>_FLAGS`, and calls `agent-dispatch`; `node src/cli.mjs lane <project> --json` exposes the
+same checks. Generated fleets now carry `runtime.defaultLane`. Raw `agent-dispatch` still uses the
+environment; this is the explicit reference layer. See `docs/PROJECT-RUNTIME.md`.
+
 _Artificial Analysis:_ the `mlk` Hermes profile has `artificial-analysis` configured and
 `AA_API_KEY` in `/home/mlk/.hermes/.env`; the endpoint initializes and the log shows 15 tools
 registered. There is **no AA tool-call evidence** in the logs/sessions yet, and the coding

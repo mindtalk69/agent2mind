@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+// Project-scoped dispatcher: read docs/agents/fleet.json, validate the lane,
+// then call the real agent-dispatch with the lane's agent/model/flags.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { validateLane } from '../src/lane.mjs';
+
+const q = (s) => /^[A-Za-z0-9_./:=@+-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`;
+const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
+
+function help() {
+  console.log(`usage: agent-project [project] --brief <task.md> [--lane <lane|agent>] [options]
+
+Reads <project>/docs/agents/fleet.json, selects one lane, validates the agent and
+model against the live scan, then runs agent-dispatch with that lane's flags.
+
+options:
+  --project <path>   project root (default: cwd; first positional also works)
+  --lane <name>      lane name or agent id; required when the fleet has >1 lane
+  --agent <id>       select a lane by agent instead of lane name
+  --brief <file>     task brief (required)
+  --branch <name>    branch for agent-dispatch (default: agent/<agent>/<brief-stem>)
+  --base <ref>       base ref for agent-dispatch
+  --timeout <dur>    timeout for agent-dispatch
+  --no-setup         skip dependency setup
+  --bg               run detached (agent-dispatch handles it)
+  --dry-run          validate and print the command; do not dispatch
+  --json             print validation result as JSON
+  -h, --help         this help
+
+exit: 0 ok/dispatched, 2 validation or usage error, other = agent-dispatch exit`);
+}
+
+function parse(argv) {
+  const opts = { project: '', lane: '', agent: '', brief: '', branch: '', base: '', timeout: '', noSetup: false, bg: false, dryRun: false, json: false, help: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    const next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
+    if (a === '--project' || a === '-p') opts.project = next();
+    else if (a === '--lane' || a === '-l') opts.lane = next();
+    else if (a === '--agent') opts.agent = next();
+    else if (a === '--brief' || a === '-f') opts.brief = next();
+    else if (a === '--branch' || a === '-b') opts.branch = next();
+    else if (a === '--base') opts.base = next();
+    else if (a === '--timeout') opts.timeout = next();
+    else if (a === '--no-setup') opts.noSetup = true;
+    else if (a === '--bg') opts.bg = true;
+    else if (a === '--dry-run') opts.dryRun = true;
+    else if (a === '--json') opts.json = true;
+    else if (a === '--help' || a === '-h') opts.help = true;
+    else if (a.startsWith('-')) throw new Error(`unknown option ${a}`);
+    else if (!opts.project) opts.project = a;
+    else throw new Error(`unexpected argument ${a}`);
+  }
+  return opts;
+}
+
+function main() {
+  let opts;
+  try { opts = parse(process.argv.slice(2)); } catch (e) { console.error('agent-project: ' + e.message); return 2; }
+  if (opts.help) { help(); return 0; }
+  const project = path.resolve(opts.project || process.cwd());
+  if (!opts.brief) { console.error('agent-project: --brief is required'); return 2; }
+  const brief = path.resolve(project, opts.brief);
+  if (!fs.existsSync(brief)) { console.error(`agent-project: brief not found: ${brief}`); return 2; }
+
+  const result = validateLane({ projectRoot: project, lane: opts.lane, agent: opts.agent });
+  const view = {
+    ok: result.ok, projectRoot: result.projectRoot, fleetPath: result.fleetPath,
+    lane: result.lane, agent: result.agent, model: result.model, flags: result.flags,
+    envVar: result.envVar, checks: result.checks, errors: result.errors, warnings: result.warnings
+  };
+  if (opts.json && !opts.dryRun) { console.log(JSON.stringify(view, null, 2)); return result.ok ? 0 : 2; }
+  if (!result.ok) {
+    for (const e of result.errors) console.error('agent-project: ' + e);
+    for (const w of result.warnings) console.error('agent-project: warning: ' + w);
+    return 2;
+  }
+  for (const w of result.warnings) console.error('agent-project: warning: ' + w);
+
+  const stem = slug(path.basename(brief, '.md')) || slug(result.lane.lane);
+  const branch = opts.branch || `agent/${result.lane.agent}/${stem}`;
+  const dispatch = process.env.AGENT2MIND_DISPATCH || '/usr/local/bin/agent-dispatch';
+  const args = ['run', result.lane.agent, branch, brief];
+  if (opts.base) args.push('--base', opts.base);
+  if (opts.timeout) args.push('--timeout', opts.timeout);
+  if (opts.noSetup) args.push('--no-setup');
+  if (opts.bg) args.push('--bg');
+
+  const env = { ...process.env, [result.envVar]: result.flags };
+  // OpenRouter models need the provider key in the dispatcher environment.
+  // The vault owns it; read the file directly instead of sourcing shell code.
+  if (!env.OPENROUTER_API_KEY && /^openrouter\//.test(String(result.model || ''))) {
+    const keyFile = path.join(os.homedir(), '.config', 'agent2mind', 'openrouter.key');
+    try { env.OPENROUTER_API_KEY = fs.readFileSync(keyFile, 'utf8').trim(); } catch {}
+  }
+
+  if (opts.dryRun) {
+    console.log(JSON.stringify({
+      ...view,
+      command: [dispatch, ...args].map(q).join(' '),
+      env: { [result.envVar]: result.flags },
+      branch
+    }, null, 2));
+    return 0;
+  }
+  if (!fs.existsSync(dispatch)) { console.error(`agent-project: dispatcher not found: ${dispatch}`); return 2; }
+  const run = spawnSync(dispatch, args, { stdio: 'inherit', env, cwd: project });
+  if (run.error) { console.error('agent-project: ' + run.error.message); return 2; }
+  return run.status == null ? 2 : run.status;
+}
+
+process.exit(main());

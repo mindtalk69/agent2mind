@@ -198,6 +198,8 @@ node src/cli.mjs export > docs/STRATEGY.md   # run as the service user for accur
 node src/cli.mjs ladder sim-koreksi          # ordered rungs per task type, with citations
 node src/cli.mjs ladder sim-koreksi --write  # → <project>/docs/agents/LADDER.md (needs local history)
 node src/cli.mjs context sim-koreksi         # scan one project's docs + lint them
+node src/cli.mjs lane sim-koreksi --lane "core implementation"  # validate a project lane
+bin/agent-project sim-koreksi --lane "core implementation" --brief tasks/t.md  # dispatch with that lane
 node src/cli.mjs bootstrap sim-koreksi       # fill whatever is missing (dry run; --yes writes)
 ```
 
@@ -369,7 +371,9 @@ source ~/.config/agent2mind/env.sh
 ```
 
 `agent-dispatch` reads the environment, not the file. Project `docs/agents/fleet.json` is the lane
-map/handoff evidence, not dispatcher runtime config; per-project runtime flags need a project wrapper.
+map/handoff evidence. `bin/agent-project` is the explicit project runtime adapter: it reads the
+fleet, validates the lane, exports that lane's flags, and invokes `agent-dispatch`. Raw
+`agent-dispatch` still needs the environment; see [`docs/PROJECT-RUNTIME.md`](docs/PROJECT-RUNTIME.md).
 ## Architecture command center
 
 The Architecture tab (`#architecture`) is a functional mission-control view over the same local state.
