@@ -58,3 +58,21 @@ test('the panel toggle is reachable from the keyboard', () => {
   assert.match(app, /e\.key === 'i' \|\| e\.key === 'I'/);
   assert.match(html, /I to toggle the side panel/);
 });
+
+test('the orchestration map expands to full screen and back', () => {
+  assert.match(html, /data-arch-fullscreen/);
+  assert.match(html, /aria-pressed="false"/);
+  assert.match(html, /F for full screen/);
+  assert.match(css, /\.map-card:fullscreen/);
+  assert.match(css, /\.map-card::backdrop\{background:var\(--map-bg\)\}/);
+  assert.match(css, /\.map-card\.is-fallback-full\{position:fixed/);
+  assert.match(css, /\.tool-btn\[data-arch-fullscreen\]\[aria-pressed="true"\]/);
+  assert.match(app, /function archToggleFullscreen\(\)/);
+  assert.match(app, /function archSyncFullscreen\(\)/);
+  assert.match(app, /function archExitFallbackFullscreen\(\)/);
+  assert.match(app, /\[data-arch-fullscreen\]/);
+  assert.match(app, /requestFullscreen/);
+  assert.match(app, /document\.exitFullscreen/);
+  assert.match(app, /fullscreenchange/);
+  assert.match(app, /e\.key === 'f' \|\| e\.key === 'F'/);
+});

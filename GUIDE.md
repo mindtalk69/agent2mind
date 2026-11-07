@@ -223,8 +223,9 @@ completion, amber is waiting, and coral is an error.
 - **Activity timeline** — expand it for this session's plan/apply/deploy actions and the recorded
   project dispatches or gate days. It polls `/api/projects/{name}/activity` every 12 s while the
   architecture tab is visible.
-- **Map controls** — drag to pan, scroll or `+`/`-` to zoom, `0` to fit, `1` to reset, arrow keys to
-  pan, and Tab/Enter to select a panel or connection. **Motion** turns packets and orbits off and
+- **Map controls** — drag to pan, scroll or `+`/`-` to zoom, `0` to fit, `1` to reset, `F` or
+  **Expand** for full screen (Esc or **Exit** leaves it), arrow keys to pan, and Tab/Enter to select
+  a panel or connection. **Motion** turns packets and orbits off and
   leaves static directional highlights with the same state labels; `prefers-reduced-motion` is
   honored on first load anyway. Every handoff animates sender → packet → recipient with a compact
   label (Objective, Routing check, Decision, Assigning task, Result); working panels share one orbit

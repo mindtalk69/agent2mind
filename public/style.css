@@ -738,6 +738,7 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 .tool-btn:hover{color:var(--ink);background:var(--surface-raised);border-color:var(--line)}
 .tool-btn.wide{font-family:var(--font);font-size:10px;font-weight:620;letter-spacing:.01em}
 .tool-btn.motion[aria-pressed="false"]{color:var(--faint);background:var(--status-failed-bg);border-color:var(--status-failed-border)}
+.tool-btn[data-arch-fullscreen][aria-pressed="true"]{background:var(--selection-soft);border-color:var(--selection-line);color:var(--ink)}
 .zoom-label{min-width:39px;text-align:center;font:10px var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
 .map-viewport{
   position:relative;height:clamp(680px,90vh,1000px);overflow:auto;cursor:grab;outline:none;touch-action:pan-x pan-y;
@@ -752,6 +753,13 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 }
 .map-viewport:focus-visible{box-shadow:inset 0 0 0 2px var(--selection)}
 .map-viewport.is-panning{cursor:grabbing}
+/* Full-screen orchestration map: the card fills the screen, the viewport takes the spare height. */
+.map-card:fullscreen{border:0;border-radius:0;display:flex;flex-direction:column;background:linear-gradient(160deg,var(--surface),var(--surface-2))}
+.map-card:fullscreen .map-viewport{flex:1;height:auto;min-height:0}
+.map-card::backdrop{background:var(--map-bg)}
+/* Fallback when the Fullscreen API is unavailable: a fixed overlay under modal layer (60). */
+.map-card.is-fallback-full{position:fixed;inset:0;z-index:58;border-radius:0;display:flex;flex-direction:column}
+.map-card.is-fallback-full .map-viewport{flex:1;height:auto;min-height:0}
 .map-world{
   position:relative;width:1000px;padding:20px;transform-origin:0 0;
   transition:transform var(--dur-slow) var(--ease-out);will-change:transform;
@@ -1169,7 +1177,7 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
   .map-world{width:auto;padding:12px;transform:none!important;transition:none}
   .map-edges{display:none}
   .map-hint,.map-corner{display:none}
-  .map-tools [data-arch-zoom],.map-tools .zoom-label,.map-tools [data-arch-fit],.map-tools [data-arch-reset]{display:none}
+  .map-tools [data-arch-zoom],.map-tools .zoom-label,.map-tools [data-arch-fit],.map-tools [data-arch-reset],.map-tools [data-arch-fullscreen]{display:none}
   .orchestrator-panel{padding:13px}
   .orch-top{row-gap:6px}
   .orch-headline{order:4;flex-basis:100%;flex-wrap:wrap}

@@ -3214,6 +3214,58 @@ function resetArchView() {
   archMarkInteracted();
 }
 
+function archMapCard() {
+  return document.querySelector('#tab-architecture .map-card');
+}
+
+function archFullscreenActive() {
+  return !!(document.fullscreenElement || document.querySelector('.map-card.is-fallback-full'));
+}
+
+function archSyncFullscreen() {
+  const on = archFullscreenActive();
+  const button = document.querySelector('[data-arch-fullscreen]');
+  if (button) {
+    button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    button.textContent = on ? 'Exit' : 'Expand';
+    button.title = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
+  }
+}
+
+async function archToggleFullscreen() {
+  const card = archMapCard();
+  if (!card) return;
+  if (document.fullscreenElement) {
+    try { await document.exitFullscreen(); } catch {}
+    return;
+  }
+  if (card.classList.contains('is-fallback-full')) {
+    card.classList.remove('is-fallback-full');
+    archSyncFullscreen();
+    scheduleArchLayout();
+    return;
+  }
+  if (typeof card.requestFullscreen === 'function' && document.fullscreenEnabled !== false) {
+    try {
+      await card.requestFullscreen();
+      return; // fullscreenchange syncs the button and relayouts
+    } catch {}
+  }
+  // No Fullscreen API (or it refused): fixed overlay fallback, Esc exits.
+  card.classList.add('is-fallback-full');
+  archSyncFullscreen();
+  scheduleArchLayout();
+}
+
+function archExitFallbackFullscreen() {
+  const card = document.querySelector('.map-card.is-fallback-full');
+  if (!card) return false;
+  card.classList.remove('is-fallback-full');
+  archSyncFullscreen();
+  scheduleArchLayout();
+  return true;
+}
+
 function zoomArch(factor, clientX, clientY) {
   if (ARCH_UI.mode !== 'canvas') return;
   const viewport = $('#arch-canvas');
@@ -3661,6 +3713,16 @@ function initArchitecture() {
   if (!canvas) return;
   archSyncMotion();
   archSyncInspector();
+  archSyncFullscreen();
+  // Native fullscreen (Esc exits it in the browser) only reports back here.
+  document.addEventListener('fullscreenchange', () => {
+    archSyncFullscreen();
+    scheduleArchLayout();
+  });
+  // Fallback overlay has no browser exit: Esc leaves it.
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !document.fullscreenElement) archExitFallbackFullscreen();
+  });
 
   canvas.addEventListener('pointerdown', (e) => {
     if (ARCH_UI.mode !== 'canvas' || e.button !== 0) return;
@@ -3718,6 +3780,7 @@ function initArchitecture() {
     else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomArch(0.86); }
     else if (e.key === '0') { e.preventDefault(); fitArchView(true); archMarkInteracted(); }
     else if (e.key === '1') { e.preventDefault(); resetArchView(); }
+    else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); archToggleFullscreen(); }
     else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); archToggleInspector(); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
@@ -3743,6 +3806,7 @@ function initArchitecture() {
     }
     if (target.closest('[data-arch-fit]')) { fitArchView(true); archMarkInteracted(); return; }
     if (target.closest('[data-arch-reset]')) { resetArchView(); return; }
+    if (target.closest('[data-arch-fullscreen]')) { archToggleFullscreen(); return; }
     if (target.closest('[data-arch-motion]')) {
       ARCH_UI.motion = !ARCH_UI.motion;
       ARCH_UI.motionOverride = true;

@@ -301,13 +301,14 @@
             </details>
             <button type="button" class="tool-btn wide" data-arch-fit title="Fit to view (0)">Fit</button>
             <button type="button" class="tool-btn wide" data-arch-reset title="Reset view (1)">Reset</button>
+            <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" title="Full screen (F)">Expand</button>
             <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" title="Toggle interface motion">Motion</button>
             <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="true" aria-controls="arch-inspector" title="Hide side panel (I)">Panel</button>
           </div>
         </header>
-        <div class="map-viewport" id="arch-canvas" tabindex="0" role="region" aria-label="Orchestration diagram. Use plus and minus to zoom, 0 to fit, arrow keys to pan, I to toggle the side panel, and Tab to move between agents.">
+        <div class="map-viewport" id="arch-canvas" tabindex="0" role="region" aria-label="Orchestration diagram. Use plus and minus to zoom, 0 to fit, F for full screen, arrow keys to pan, I to toggle the side panel, and Tab to move between agents.">
           <div class="map-world" id="arch-world"></div>
-          <div class="map-hint" id="arch-pan-hint">Drag to pan · Scroll to move · Ctrl+scroll to zoom · <kbd>0</kbd> fit · <kbd>1</kbd> reset</div>
+          <div class="map-hint" id="arch-pan-hint">Drag to pan · Scroll to move · Ctrl+scroll to zoom · <kbd>0</kbd> fit · <kbd>1</kbd> reset · <kbd>F</kbd> full</div>
           <div class="map-corner tl" aria-hidden="true"></div><div class="map-corner tr" aria-hidden="true"></div>
           <div class="map-corner bl" aria-hidden="true"></div><div class="map-corner br" aria-hidden="true"></div>
         </div>
