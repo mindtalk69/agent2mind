@@ -8,6 +8,69 @@ const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 
+test('panel headers derive from current runs, never the stale availability guess', () => {
+  assert.match(app, /function panelExecStatus\(card, summary\)/);
+  assert.match(app, /label: \(EM && EM\.LABELS\[primary\.state\]\)/);
+  assert.match(app, /AVAILABILITY_WORTH_SHOWING\.has\(card\.state\)/);
+  assert.match(app, /state: 'unknown', label: 'State unknown'/);
+  assert.match(app, /agent-avail/);
+  assert.match(app, /agent-active-count/);
+  // History is always labeled; waiting badges carry a pause glyph.
+  assert.match(app, /exec-history-tag.*Last result/);
+  assert.match(app, /Last result · /);
+  assert.match(app, /function execPauseGlyph\(\)/);
+});
+
+test('cards render in model order without re-sorting on status changes', () => {
+  assert.match(app, /model\.cards\.map\(\(card, index\) => archAgentCard\(card, index\)\)\.join\(''\)/);
+  const live = app.indexOf('function renderArchMap(');
+  assert.notEqual(live, -1);
+  assert.doesNotMatch(app.slice(live, live + 900), /\.sort\(/);
+  const sim = app.indexOf('function renderSimMap(');
+  assert.notEqual(sim, -1);
+  assert.doesNotMatch(app.slice(sim, sim + 900), /\.sort\(/);
+});
+
+test('JEV shows the latest real exchange or a clean standby', () => {
+  assert.match(app, /function jevLatestInner\(\)/);
+  assert.match(app, /EM\.latestCollabEvent\(store\.events\)/);
+  assert.match(app, /Standby — no exchanges recorded/);
+  assert.match(app, /id="arch-jev-latest"/);
+  assert.match(app, /function execPaintJevLatest\(\)/);
+  assert.doesNotMatch(app, /jev-collab-note/);
+});
+
+test('the orchestrator container stays quiet while events pulse briefly', () => {
+  assert.doesNotMatch(css, /\.orchestrator-panel:before/);
+  assert.doesNotMatch(css, /\.orchestrator-panel:after/);
+  assert.match(css, /\.orchestrator-panel\{[^}]*border:1px solid var\(--line\)/);
+});
+
+test('the review gate labels metric scope and separates returned from reviewed', () => {
+  assert.match(app, /accept\/escalate: all-time log/);
+  assert.match(app, /id="arch-gate-returned"/);
+  assert.match(app, /function execPaintGate\(\)/);
+  assert.match(app, /gate-stat attention/);
+  assert.match(css, /\.gate-stat\.attention\{/);
+});
+
+test('inspection filters never touch execution state', () => {
+  assert.match(html, /data-arch-active-only/);
+  assert.match(html, /data-map-quiet-edges/);
+  assert.match(html, /id="arch-filter-note"/);
+  assert.match(app, /function archApplyActiveFilter\(\)/);
+  assert.match(app, /data-arch-filter-clear/);
+  assert.match(css, /\.arch-root\[data-active-only="true"\] \.agent-panel:not\(\[data-activity="working"\]\)\{display:none\}/);
+  assert.match(css, /\.arch-root\[data-hide-inactive="true"\] \.edge-group:not\(/);
+});
+
+test('hover and keyboard focus emphasize a component’s own paths', () => {
+  assert.match(app, /initArchHover\(\)/);
+  assert.match(app, /root\.addEventListener\('focusin'/);
+  assert.match(app, /root\.dataset\.focusAgent/);
+  assert.match(css, /\.arch-root\[data-focus-agent\] \.edge-group:not\(\.is-hover\):not\(\.is-active\)\{opacity:\.32\}/);
+});
+
 test('the orchestration map viewport scrolls on the themed rail', () => {
   const start = css.indexOf('.map-viewport{');
   assert.notEqual(start, -1, '.map-viewport block exists');

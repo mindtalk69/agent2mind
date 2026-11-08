@@ -1,5 +1,17 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (3): live execution map readability pass. Headers now derive from current-run data
+(`panelExecStatus` in `public/app.js`): active work always wins over the scan guess, so “Idle”
+headers above “Working” strips are gone; availability is a secondary note for missing/unready
+agents only; history reads “Last result · … · 2h ago” (`EM.timeAgo`); unreachable backends read
+“State unknown”. Orchestrator container is a quiet single border; JEV shows role/boundary plus
+the latest real exchange (`EM.latestCollabEvent`) or a clean standby. Cards keep stable order,
+footer active counts, and larger task text. Inactive edges are thinner; hover/focus emphasizes a
+component’s own paths and dims the rest. Gate metrics carry scope labels (all-time vs this
+project), separate returned runs from accept approvals, and flag failures strongly. New
+Active-only filter (with “Showing N of M” notice) and Hide-inactive-connections toggle are pure
+view concerns. `npm test` passes 263/263. Uncommitted._
+
 _2026-11-08 (2): shared agent identity registry. `public/agent-identity.js` assigns every agent
 a stable slot from a curated 14-entry palette (10 established hues + leaf/orchid/clay/steel) by
 persistent agent ID, persisted in versioned localStorage; newcomers take the CIELAB-farthest free

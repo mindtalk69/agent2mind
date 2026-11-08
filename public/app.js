@@ -24,7 +24,9 @@ const ARCH_UI = {
   motion: true,
   motionOverride: false,
   interactTimer: null,
-  inspectorCollapsed: false
+  inspectorCollapsed: false,
+  activeOnly: false,
+  hideInactiveEdges: false
 };
 try {
   ARCH_UI.inspectorCollapsed = localStorage.getItem('a2m-inspector') === 'collapsed';
@@ -1027,28 +1029,27 @@ function archAgentCard(card, index) {
   const action = !card.sim && (card.state === 'failed' || card.state === 'waiting')
     ? `<button type="button" class="agent-action" data-verify="${esc(card.id)}" title="Run static checks and see copyable manual steps">Verify</button>`
     : '';
-  const execTask = EM ? execTaskFor(card.id) : null;
-  const conn = EXEC.mode === 'live' ? EXEC.conn : 'connected';
-  const activity = MOTION && execTask
-    ? MOTION.activityForTask(execTask.state, conn)
-    : card.state === 'running' ? 'working' : (card.state || 'idle');
-  const dataExec = (MOTION && execTask && MOTION.activityForTask(execTask.state, conn) === 'unknown') ? 'unknown' : (execTask ? execTask.state : '');
+  const summary = EM ? execSummaryFor(card.id) : null;
+  const status = panelExecStatus(card, summary);
   const phase = ((index % 8) * 0.32).toFixed(2);
   const reasonIcon = reason ? `<span class="${card.state === 'failed' ? 'bad-dot' : 'warn-dot'}" aria-hidden="true"></span>` : '';
   const model = card.model ? esc(card.model) : 'no model selected';
-  const aria = `${card.id}. ${card.stateLabel}. ${task}${card.reason && card.reason !== task ? '. ' + card.reason : ''}`;
-  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(dataExec)}" data-activity="${esc(activity)}">
+  const aria = `${card.id}. ${status.chip.label}. ${task}${card.reason && card.reason !== task ? '. ' + card.reason : ''}`;
+  const avail = status.availability ? `<span class="agent-avail" title="Agent availability from the machine scan">${esc(status.availability)}</span>` : '';
+  const activeCount = status.activeCount ? `<span class="agent-active-count" title="${status.activeCount} live run${status.activeCount === 1 ? '' : 's'} in this scope"><i aria-hidden="true"></i>${status.activeCount} active</span>` : '';
+  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}">
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
       <span class="agent-logo-wrap">${archProviderGlyph(card)}<span class="orbit-ring" aria-hidden="true"></span></span>
       <span class="agent-id"><b>${esc(card.id)}</b><span>${esc(card.lane)}</span></span>
-      <span class="state-chip ${archTone(card.tone)}">${archStateGlyph(card.state)}${esc(card.stateLabel)}</span>
+      <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${avail}
     </div>
     <div class="agent-model"><b>model</b>${model}</div>
     <div class="agent-task ${reason ? 'is-reason' : ''}" title="${esc(card.reason || card.task || '')}">${reasonIcon}${esc(task)}</div>
     ${progress}
     <div class="agent-foot">
       <div class="agent-metrics">${metrics || '<span class="metric-chip">no metrics yet</span>'}</div>
+      ${activeCount}
       ${action}
     </div>
     ${archExecStrip(card.id)}
@@ -1271,7 +1272,7 @@ function archOrchestratorHtml(model) {
           ${project ? `<label class="coord-plan-model">plan model ${controllerSelect()}</label><span class="coord-control-note">planning only · does not replace Hermes or JEV</span>` : '<span class="coord-control-note">Select a project map to generate, apply or dispatch work.</span>'}
         </div>
         <div class="coord-actions">${archOrchestratorActions(orchestrator, planState, project)}</div>
-        <span class="coord-port" aria-hidden="true"><i></i><span>dispatch port</span></span>
+        <span class="coord-port" aria-hidden="true"><i></i><span>Dispatch port</span></span>
       </article>
       <div class="collab-link ${jSelected ? 'is-selected' : ''}" data-collaboration-live="false" role="img" aria-label="Hermes and JEV collaborate on demand. No live Hermes–JEV exchange is recorded in this view.">
         <svg viewBox="0 0 44 22" aria-hidden="true">
@@ -1290,11 +1291,9 @@ function archOrchestratorHtml(model) {
         <p class="coord-desc">${esc(jev.roleDetail)}</p>
         <div class="coord-grid jev-grid">
           <div class="coord-block"><span class="field-label">Role</span><p>Independent routing check</p></div>
-          <div class="coord-block"><span class="field-label">Mode</span><p>${esc(jev.activity)} · ${esc(jev.scope)}</p></div>
-          <div class="coord-block"><span class="field-label">Live activity</span><p class="coord-quiet">${esc(jev.detail)}</p></div>
           <div class="coord-block"><span class="field-label">Boundary</span><p>No direct dispatch to agents. Not an approval for every task.</p></div>
+          <div class="coord-block jev-latest-block"><span class="field-label">Latest exchange</span><div id="arch-jev-latest">${jevLatestInner()}</div></div>
         </div>
-        <div class="jev-collab-note"><span class="jev-link-glyph" aria-hidden="true">↔</span><span>Collaboration with Hermes is on demand, never a looping background job.</span></div>
       </article>
     </div>
     <div class="orch-foot">
@@ -1302,6 +1301,12 @@ function archOrchestratorHtml(model) {
       <span class="orch-foot-right">plan model and dispatch controls live inside Hermes</span>
     </div>
   </section>`;
+}
+
+function execReturnedCount() {
+  const store = execStore();
+  if (!EM || !store) return null;
+  return execScopedTasks(store).filter((t) => t.state === 'completed').length;
 }
 
 function archGateHtml(model) {
@@ -1312,18 +1317,30 @@ function archGateHtml(model) {
   const total = project
     ? (activity?.totalDispatches != null ? activity.totalDispatches : project.dispatches)
     : S.summary.dispatches;
+  const returned = execReturnedCount();
   const failures = Object.entries(activity?.failures || project?.failures || {}).sort((a, b) => b[1] - a[1]).slice(0, 2);
+  const scopeNote = project
+    ? 'accept/escalate: all-time log · returned/dispatches: this project'
+    : 'all-time gate log · returned: this view';
   return `<button type="button" class="gate-panel ${selected ? 'is-selected' : ''}" data-select-gate aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect the review gate, ${gate.accept || 0} accepted of ${gate.runs || 0} recorded runs">
     <span class="gate-mark" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M8 1.8l5 2v4.1c0 3-2 5.1-5 6.3-3-1.2-5-3.3-5-6.3V3.8l5-2z"/><path d="M5.6 8l1.7 1.7 3.2-3.3"/></svg></span>
     <span class="gate-title"><b>Review gate · gate-push</b><span>${project ? 'dispatch results for this project' : 'recorded gate log'}</span></span>
     <span class="gate-stats">
-      <span class="gate-stat mint"><b>${gate.accept || 0}</b>accept</span>
-      <span class="gate-stat amber"><b>${gate.escalate || 0}</b>escalate</span>
-      <span class="gate-stat"><b>${project ? total : gate.runs || 0}</b>${project ? 'dispatches' : 'runs'}</span>
-      ${failures.length ? `<span class="gate-stat amber" title="${esc(failures.map(([k, v]) => `${k} ×${v}`).join(' · '))}"><b>${failures[0][1]}</b>${esc(failures[0][0])}</span>` : ''}
+      <span class="gate-stat mint" title="gate approvals · all-time log"><b>${gate.accept || 0}</b>accept</span>
+      <span class="gate-stat amber" title="gate escalations · all-time log"><b>${gate.escalate || 0}</b>escalate</span>
+      ${returned != null ? `<span class="gate-stat" id="arch-gate-returned" title="completed runs delivered to the gate · ${project ? 'this project' : 'this view'}"><b>${returned}</b>returned</span>` : ''}
+      <span class="gate-stat" title="${project ? 'dispatches · this project' : 'runs · all-time log'}"><b>${project ? total : gate.runs || 0}</b>${project ? 'dispatches' : 'runs'}</span>
+      ${failures.length ? `<span class="gate-stat attention" title="${esc(failures.map(([k, v]) => `${k} ×${v}`).join(' · '))} · needs attention"><b>${failures[0][1]}</b>${esc(failures[0][0])}</span>` : ''}
     </span>
-    <span class="gate-note">review → rebase · select for details</span>
+    <span class="gate-note">${esc(scopeNote)} · select for details</span>
   </button>`;
+}
+
+function execPaintGate() {
+  const el = $('#arch-gate-returned b');
+  if (!el) return;
+  const count = execReturnedCount();
+  if (count != null && el.textContent !== String(count)) el.textContent = String(count);
 }
 
 function archEmptyCards(model) {
@@ -1349,6 +1366,7 @@ function renderArchMap(model) {
   applyArchSelection();
   identityEnsureFor(model);
   panelFxSyncAll();
+  archApplyActiveFilter();
 }
 
 function archEdgesSvg() {
@@ -2134,6 +2152,51 @@ function orchAccent() {
   return cssVarOf(document.documentElement, '--orchestrator') || identityFallback('orchestrator');
 }
 
+// Panel status derivation. The header follows authoritative current-run data:
+// active work in the displayed scope always wins over the availability guess
+// from the scan, which previously produced "Idle" headers above "Working"
+// strips. Availability only appears as a secondary note when the agent cannot
+// take work; history is always labeled "Last result"; unreachable backends
+// read "State unknown" instead of asserting idleness.
+const AVAILABILITY_WORTH_SHOWING = new Set(['missing', 'unready']);
+function panelExecStatus(card, summary) {
+  const live = EXEC.mode === 'live';
+  const conn = live ? EXEC.conn : 'connected';
+  const primary = summary ? summary.primary : null;
+  const activeCount = summary ? summary.active.length : 0;
+  const terminal = !primary || EXEC_TERMINAL.has(primary.state);
+  const unknown = !!MOTION && !!primary && !terminal && MOTION.activityForTask(primary.state, conn) === 'unknown';
+  const capacityRunning = card.state === 'running';
+  let chip;
+  let activity;
+  let execState;
+  if (unknown) {
+    chip = { state: 'unknown', label: 'State unknown', tone: 'idle' };
+    activity = 'unknown';
+    execState = 'unknown';
+  } else if (primary && !terminal) {
+    chip = { state: primary.state, label: (EM && EM.LABELS[primary.state]) || primary.state, tone: (EM && EM.TONES[primary.state]) || 'idle' };
+    activity = MOTION ? MOTION.activityForTask(primary.state, conn) : (primary.state === 'running' ? 'working' : primary.state);
+    execState = primary.state;
+  } else {
+    chip = { state: card.state, label: card.stateLabel, tone: card.tone };
+    activity = capacityRunning ? 'working' : (card.state || 'idle');
+    execState = primary ? primary.state : '';
+  }
+  const availability = (unknown || (primary && !terminal)) && AVAILABILITY_WORTH_SHOWING.has(card.state)
+    ? card.stateLabel
+    : null;
+  let historyTask = null;
+  if (summary && activeCount === 0) {
+    historyTask = summary.latest && EXEC_TERMINAL.has(summary.latest.state)
+      ? summary.latest
+      : summary.tasks.filter((t) => EXEC_TERMINAL.has(t.state)).pop() || null;
+  } else if (summary && summary.latest && summary.latest !== primary && EXEC_TERMINAL.has(summary.latest.state)) {
+    historyTask = summary.latest;
+  }
+  return { chip, availability, activity, execState, activeCount, historyTask, unknown, primary };
+}
+
 // Shared identity pass: every displayed panel gets its stable, theme-aware
 // accent from the registry — no per-agent CSS or rendering branches. The
 // roster seeds allocation so assignments never depend on which map is open.
@@ -2170,12 +2233,22 @@ function execToolGlyph() {
   return '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.6 1.6a2.6 2.6 0 0 0-3 3.4L1.7 7.9a1 1 0 0 0 1.4 1.4L6 6.4a2.6 2.6 0 0 0 3.4-3L8 4.8 6.9 4.6 6.7 3.5z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>';
 }
 
+function execPauseGlyph() {
+  return '<svg class="exec-glyph" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5v7M8 2.5v7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
+}
+
+function execWhen(task) {
+  if (!EM || typeof EM.timeAgo !== 'function' || !task) return '';
+  return EM.timeAgo(task.endedAt || task.startedAt || null);
+}
+
 function execStripInner(summary) {
   const task = summary && summary.primary;
   if (!task) return '';
   const live = EXEC.mode === 'live';
   const where = live && task.project && !ARCH_PROJECT ? `${task.project} · ${task.label}` : task.label;
   const unknown = live && (EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable') && ['assigned', 'running', 'waiting', 'cancelling'].includes(task.state);
+  const history = !unknown && summary.active.length === 0;
   const tool = task.tool
     ? `<span class="exec-tool" title="${live ? 'phase reported by the dispatcher log' : 'simulated tool operation'}">${execToolGlyph()}${esc(task.tool.label)}</span>`
     : '';
@@ -2186,17 +2259,21 @@ function execStripInner(summary) {
       : '';
   const last = task.state === 'cancelled' ? '' : execLastLine(task.output);
   const out = last ? `<span class="exec-out" title="latest output line">${esc(last)}</span>` : '';
-  const pulse = !unknown && task.state === 'running' ? '<span class="exec-pulse" aria-hidden="true"></span>' : '';
+  const pulse = !unknown && !history && task.state === 'running' ? '<span class="exec-pulse" aria-hidden="true"></span>' : '';
+  const pause = !unknown && (task.state === 'waiting' || task.state === 'cancelling') ? execPauseGlyph() : '';
+  const when = history ? execWhen(task) : '';
+  const tag = history ? '<span class="exec-history-tag">Last result</span>' : '';
   const badge = unknown
     ? '<span class="exec-badge idle">State unknown</span>'
-    : `<span class="exec-badge ${EM.TONES[task.state] || 'idle'}">${pulse}${esc(EM.LABELS[task.state] || task.state)}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}</span>`;
+    : `<span class="exec-badge ${EM.TONES[task.state] || 'idle'}">${pulse}${pause}${esc(EM.LABELS[task.state] || task.state)}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}${when ? ' · ' + esc(when) : ''}</span>`;
   const multi = EM.agentSummaryText ? EM.agentSummaryText(summary) : '';
   const outline = multi ? `<span class="exec-summary" title="live runs held by this agent">${esc(multi)}</span>` : '';
   const latest = summary.latest;
+  const latestWhen = latest && latest !== task ? execWhen(latest) : '';
   const recent = latest && latest !== task && EXEC_TERMINAL.has(latest.state)
-    ? `<span class="exec-recent" title="most recently assigned task; the panel above follows the live run">Recent result · ${esc(latest.label || latest.id)} — ${esc(EM.LABELS[latest.state] || latest.state)}</span>`
+    ? `<span class="exec-recent" title="most recently assigned task; the panel above follows the live run">Last result · ${esc(latest.label || latest.id)} — ${esc(EM.LABELS[latest.state] || latest.state)}${latestWhen ? ' · ' + esc(latestWhen) : ''}</span>`
     : '';
-  return `<div class="exec-head">${badge}<span class="exec-task" title="${esc(where)}">${esc(where)}</span></div>${tool}${reason}${out}${outline}${recent}`;
+  return `<div class="exec-head">${tag}${badge}<span class="exec-task" title="${esc(where)}">${esc(where)}</span></div>${tool}${reason}${out}${outline}${recent}`;
 }
 
 function archExecStrip(agentId) {
@@ -2597,7 +2674,10 @@ function execPaint(effects) {
   const line = $('#exec-run-line');
   if (line) line.innerHTML = execRunLine();
   execEdgeClasses();
+  execPaintJevLatest();
+  execPaintGate();
   panelFxSyncAll();
+  if (ARCH_UI.activeOnly) archApplyActiveFilter();
   execPaintHeader();
   if (EXEC.mode === 'sim') {
     archSetStatus($('#arch-overall'), archOverall(ARCH_UI.model));
@@ -2625,20 +2705,13 @@ function execStripSignature(summary, conn) {
 }
 
 function execPatchCard(el, task) {
-  const conn = EXEC.mode === 'live' ? EXEC.conn : 'connected';
   const summary = EM ? execSummaryFor(el.dataset.archAgent) : null;
-  const primary = (summary && summary.primary) || task || null;
-  if (primary && MOTION) {
-    const activity = MOTION.activityForTask(primary.state, conn);
-    el.dataset.execState = activity === 'unknown' ? 'unknown' : primary.state;
-    el.dataset.activity = activity;
-  } else if (primary) {
-    el.dataset.execState = primary.state;
-    el.dataset.activity = primary.state === 'running' ? 'working' : primary.state;
-  } else {
-    el.dataset.execState = '';
-    el.dataset.activity = el.dataset.agentState === 'running' ? 'working' : (el.dataset.agentState || 'idle');
-  }
+  const card = (ARCH_UI.model.cards || []).find((c) => c.id === el.dataset.archAgent)
+    || { id: el.dataset.archAgent, state: el.dataset.agentState || 'idle', stateLabel: 'Idle', tone: 'idle', task: '' };
+  const status = panelExecStatus(card, summary);
+  const primary = status.primary || task || null;
+  el.dataset.execState = status.execState;
+  el.dataset.activity = status.activity;
   const strip = el.querySelector('[data-exec-strip]');
   if (strip) {
     if (!primary) {
@@ -2647,7 +2720,7 @@ function execPatchCard(el, task) {
     } else {
       strip.hidden = false;
       const lastLine = primary.state === 'cancelled' ? '' : execLastLine(primary.output);
-      const sig = summary ? execStripSignature(summary, conn) : primary.id + primary.state;
+      const sig = summary ? execStripSignature(summary, EXEC.mode === 'live' ? EXEC.conn : 'connected') : primary.id + primary.state;
       if (strip.dataset.sig !== sig) {
         strip.innerHTML = summary ? execStripInner(summary) : '';
         strip.dataset.sig = sig;
@@ -2662,18 +2735,56 @@ function execPatchCard(el, task) {
       }
     }
   }
-  if (EXEC.mode !== 'sim') { panelFxSync(el); return; }
-  const card = (ARCH_UI.model.cards || []).find((c) => c.id === el.dataset.archAgent);
-  if (!card) { panelFxSync(el); return; }
-  el.dataset.agentState = card.state;
-  el.style.setProperty('--state-color', archToneVar(card.tone));
-  const cardSig = card.state + '|' + card.stateLabel + '|' + card.task;
-  if (el.dataset.cardSig !== cardSig) {
-    el.dataset.cardSig = cardSig;
+  // Header chip, availability note and footer count follow the same derivation
+  // in every mode, so the header can never disagree with the strip.
+  const chipSig = status.chip.state + '|' + status.chip.label + '|' + status.chip.tone;
+  if (el.dataset.chipSig !== chipSig) {
+    el.dataset.chipSig = chipSig;
     const chip = el.querySelector('.agent-top .state-chip');
-    if (chip) { chip.className = 'state-chip ' + archTone(card.tone); chip.innerHTML = archStateGlyph(card.state) + esc(card.stateLabel); }
-    const text = el.querySelector('.agent-task');
-    if (text) text.textContent = card.task;
+    if (chip) { chip.className = 'state-chip ' + archTone(status.chip.tone); chip.innerHTML = archStateGlyph(status.chip.state) + esc(status.chip.label); }
+  }
+  if ((el.dataset.availSig || '') !== (status.availability || '')) {
+    el.dataset.availSig = status.availability || '';
+    const top = el.querySelector('.agent-top');
+    const old = top ? top.querySelector('.agent-avail') : null;
+    if (status.availability && top) {
+      const span = document.createElement('span');
+      span.className = 'agent-avail';
+      span.title = 'Agent availability from the machine scan';
+      span.textContent = status.availability;
+      if (old) old.replaceWith(span);
+      else top.append(span);
+    } else if (old) {
+      old.remove();
+    }
+  }
+  const foot = el.querySelector('.agent-foot');
+  const count = foot ? foot.querySelector('.agent-active-count') : null;
+  if (status.activeCount) {
+    const label = `${status.activeCount} active`;
+    if (!count && foot) {
+      const span = document.createElement('span');
+      span.className = 'agent-active-count';
+      span.innerHTML = `<i aria-hidden="true"></i>${esc(label)}`;
+      span.title = `${status.activeCount} live run${status.activeCount === 1 ? '' : 's'} in this scope`;
+      const action = foot.querySelector('.agent-action');
+      foot.insertBefore(span, action || null);
+    } else if (count && count.dataset.n !== label) {
+      count.dataset.n = label;
+      count.innerHTML = `<i aria-hidden="true"></i>${esc(label)}`;
+      count.title = `${status.activeCount} live run${status.activeCount === 1 ? '' : 's'} in this scope`;
+    }
+  } else if (count) {
+    count.remove();
+  }
+  if (EXEC.mode === 'sim') {
+    el.dataset.agentState = card.state;
+    el.style.setProperty('--state-color', archToneVar(card.tone));
+    if (el.dataset.taskSig !== card.task) {
+      el.dataset.taskSig = card.task;
+      const text = el.querySelector('.agent-task');
+      if (text) text.textContent = card.task;
+    }
   }
   panelFxSync(el);
 }
@@ -2779,10 +2890,10 @@ function panelFxBuildSweep(el) {
   path.setAttribute('fill', 'none');
   path.setAttribute('class', 'sweep-path');
   const trail = document.createElementNS(NS, 'circle');
-  trail.setAttribute('r', '4.5');
+  trail.setAttribute('r', '4');
   trail.setAttribute('class', 'sweep-trail');
   const head = document.createElementNS(NS, 'circle');
-  head.setAttribute('r', '2.4');
+  head.setAttribute('r', '2.2');
   head.setAttribute('class', 'sweep-head');
   svg.append(path, trail, head);
   el.prepend(svg);
@@ -3235,6 +3346,22 @@ function simHermesActivity() {
   return `<span class="coord-live-dot" aria-hidden="true"></span><b>${esc(simCoordState('hermes').stateLabel)}</b><span>${esc(text)}</span>`;
 }
 
+function jevLatestInner() {
+  const store = execStore();
+  const ev = EM && store && typeof EM.latestCollabEvent === 'function' ? EM.latestCollabEvent(store.events) : null;
+  if (!ev) return '<p class="coord-quiet">Standby — no exchanges recorded</p>';
+  const dir = ev.from === 'jev' ? 'JEV → Hermes' : 'Hermes → JEV';
+  const when = ev.at && typeof ev.at === 'string' && EM.timeAgo ? EM.timeAgo(ev.at) : '';
+  return `<p><b>${esc(dir)}</b> · ${esc(ev.label || 'routing check')}${when ? ` · <span class="coord-quiet">${esc(when)}</span>` : ''}</p>`;
+}
+
+function execPaintJevLatest() {
+  const el = $('#arch-jev-latest');
+  if (!el) return;
+  const html = jevLatestInner();
+  if (el.dataset.sig !== html) { el.dataset.sig = html; el.innerHTML = html; }
+}
+
 function simJevActivity() {
   const last = [...EXEC.simStore.events].reverse().find((e) => e.type === 'collab');
   if (!last) return '<span class="coord-live-dot" aria-hidden="true"></span><b>On demand</b><span>no routing check requested yet</span>';
@@ -3276,7 +3403,7 @@ function simOrchestratorHtml() {
         <p class="coord-desc">Arranges the objective into tasks and assigns them to agent models through the dispatch port.</p>
         <div class="coord-activity is-live" id="exec-hermes-activity">${simHermesActivity()}</div>
         <div class="coord-block"><span class="field-label">Assignments</span><div id="exec-hermes-assign">${simAssignments()}</div></div>
-        <span class="coord-port" aria-hidden="true"><i></i><span>dispatch port</span></span>
+        <span class="coord-port" aria-hidden="true"><i></i><span>Dispatch port</span></span>
       </article>
       <div class="collab-link" data-collaboration-live="true" role="img" aria-label="Hermes and JEV collaboration link, simulated">
         <svg viewBox="0 0 44 22" aria-hidden="true"><path class="collab-path upper" data-collab-path="hermes-jev" d="M6 8h32"/><path class="collab-path lower" data-collab-path="jev-hermes" d="M38 14H6"/><path class="collab-arrow right" d="M38 8l-5-3v6z"/><path class="collab-arrow left" d="M6 14l5-3v6z"/><g class="collab-packets" data-collab-packets></g></svg>
@@ -3361,6 +3488,7 @@ function renderSimMap(model) {
   applyArchSelection();
   identityEnsureFor(model);
   panelFxSyncAll();
+  archApplyActiveFilter();
 }
 
 /* inspector + timeline */
@@ -3735,10 +3863,86 @@ function archSetLayoutOption(name, value) {
   requestAnimationFrame(() => archRelayout(true));
 }
 
-function archEdgeHover(agentId, on) {
+let archHoverKey = null;
+function archEdgeHover(agentId, on, kind) {
+  const key = on ? (kind ? `kind:${kind}` : `agent:${agentId}`) : null;
+  if (archHoverKey === key) return;
+  archHoverKey = key;
   document.querySelectorAll('#arch-world .edge-group').forEach((group) => {
-    group.classList.toggle('is-hover', !!on && group.dataset.edgeAgent === agentId);
+    const match = on && (kind ? group.dataset.edgeKind === kind : group.dataset.edgeAgent === agentId);
+    group.classList.toggle('is-hover', !!match);
   });
+  const root = $('#arch-root');
+  if (root) {
+    if (key) root.dataset.focusAgent = key;
+    else delete root.dataset.focusAgent;
+  }
+}
+
+function archHoverTarget(el) {
+  const node = el && el.closest ? el : null;
+  if (!node) return null;
+  const agent = node.closest('[data-arch-agent]');
+  if (agent) return { id: agent.dataset.archAgent, kind: null };
+  if (node.closest('[data-arch-hermes]')) return { id: null, kind: 'dispatch' };
+  if (node.closest('[data-select-gate]')) return { id: null, kind: 'result' };
+  return null;
+}
+
+// Active-only filter: a pure view concern. It never cancels work, changes
+// assignments or discards state — hidden panels keep their state and reappear
+// with it intact. The viewport is untouched: no zoom or pan.
+function archApplyActiveFilter() {
+  const root = $('#arch-root');
+  if (!root) return;
+  const on = !!ARCH_UI.activeOnly;
+  if (on) root.dataset.activeOnly = 'true';
+  else delete root.dataset.activeOnly;
+  const panels = [...document.querySelectorAll('#arch-world .agent-panel')];
+  const hiddenIds = new Set();
+  let shown = 0;
+  for (const el of panels) {
+    if (on && el.dataset.activity !== 'working') hiddenIds.add(el.dataset.archAgent);
+    else shown++;
+  }
+  document.querySelectorAll('#arch-world .edge-group').forEach((g) => {
+    g.hidden = on && hiddenIds.has(g.dataset.edgeAgent);
+  });
+  const note = $('#arch-filter-note');
+  if (note) {
+    const sig = on ? `${shown}/${panels.length}` : '';
+    if (note.dataset.sig !== sig) {
+      note.dataset.sig = sig;
+      if (on && hiddenIds.size) {
+        note.hidden = false;
+        note.innerHTML = `Showing ${shown} of ${panels.length} · <button type="button" class="link-btn" data-arch-filter-clear>Show all</button>`;
+      } else {
+        note.hidden = true;
+        note.innerHTML = '';
+      }
+    }
+  }
+}
+
+function initArchHover() {
+  const root = $('#arch-root');
+  if (!root || root.dataset.hoverBound) return;
+  root.dataset.hoverBound = 'true';
+  root.addEventListener('mouseover', (e) => {
+    const found = archHoverTarget(e.target);
+    archEdgeHover(found ? found.id : null, !!found, found ? found.kind : null);
+  });
+  root.addEventListener('mouseout', (e) => {
+    const from = archHoverTarget(e.target);
+    const to = archHoverTarget(e.relatedTarget);
+    const same = from && to && from.id === to.id && from.kind === to.kind;
+    if (!same) archEdgeHover(to ? to.id : null, !!to, to ? to.kind : null);
+  });
+  root.addEventListener('focusin', (e) => {
+    const found = archHoverTarget(e.target);
+    archEdgeHover(found ? found.id : null, !!found, found ? found.kind : null);
+  });
+  root.addEventListener('focusout', () => archEdgeHover(null, false));
 }
 
 function applyArchView(animate) {
@@ -3924,6 +4128,7 @@ function drawArchEdges() {
   const groups = [];
   const cols = (ARCH_LAYOUT.applied && ARCH_LAYOUT.applied.cols) || 3;
   cards.forEach((card, index) => {
+    if (card.offsetWidth === 0) return; // hidden by the active-only filter: no routes
     const c = archOffsetIn(card, world);
     const cx = c.left + c.width / 2;
     const column = index % cols;
@@ -4308,6 +4513,7 @@ function initArchitecture() {
   archSyncMotion();
   archSyncInspector();
   archSyncFullscreen();
+  initArchHover();
   // Native fullscreen (Esc exits it in the browser) only reports back here.
   document.addEventListener('fullscreenchange', () => {
     archSyncFullscreen();
@@ -4421,6 +4627,22 @@ function initArchitecture() {
       return;
     }
     if (target.closest('[data-arch-inspector-toggle]')) { archToggleInspector(); return; }
+    if (target.closest('[data-arch-active-only]')) {
+      ARCH_UI.activeOnly = !ARCH_UI.activeOnly;
+      const btn = target.closest('[data-arch-active-only]');
+      if (btn) btn.setAttribute('aria-pressed', ARCH_UI.activeOnly ? 'true' : 'false');
+      archApplyActiveFilter();
+      requestAnimationFrame(() => drawArchEdges());
+      return;
+    }
+    if (target.closest('[data-arch-filter-clear]')) {
+      ARCH_UI.activeOnly = false;
+      const btn = document.querySelector('[data-arch-active-only]');
+      if (btn) btn.setAttribute('aria-pressed', 'false');
+      archApplyActiveFilter();
+      requestAnimationFrame(() => drawArchEdges());
+      return;
+    }
     if (target.closest('#arch-refresh')) { archRefreshState(); return; }
     // Execution layer controls. None of these start, route or stop a real run.
     const modeButton = target.closest('[data-exec-mode]');
@@ -4479,6 +4701,14 @@ function initArchitecture() {
     const t = e.target;
     if (!t || !t.matches) return;
     if (t.matches('[data-map-option]')) archSetLayoutOption(t.name.replace('map-', ''), t.value);
+    else if (t.matches('[data-map-quiet-edges]')) {
+      ARCH_UI.hideInactiveEdges = !!t.checked;
+      const root = $('#arch-root');
+      if (root) {
+        if (ARCH_UI.hideInactiveEdges) root.dataset.hideInactive = 'true';
+        else delete root.dataset.hideInactive;
+      }
+    }
     else if (t.matches('#exec-source')) setExecSource(t.value);
     else if (t.matches('#exec-orca-run')) { EXEC.orcaRun = t.value; EXEC.primed = false; execRetryLive(); }
     else if (t.matches('#exec-sim-scenario')) { EXEC.scenario = t.value; simRestart(); }

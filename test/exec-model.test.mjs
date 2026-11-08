@@ -243,6 +243,31 @@ test('with no active runs the primary surfaces the failed task first', () => {
   assert.equal(EM.agentSummaryText(summary), '');
 });
 
+test('timeAgo labels wall-clock stamps and stays silent otherwise', () => {
+  const now = Date.parse('2026-11-08T12:00:00+07:00');
+  assert.equal(EM.timeAgo('2026-11-08T11:59:30+07:00', now), 'just now');
+  assert.equal(EM.timeAgo('2026-11-08T11:45:00+07:00', now), '15m ago');
+  assert.equal(EM.timeAgo('2026-11-08T09:00:00+07:00', now), '3h ago');
+  assert.equal(EM.timeAgo('2026-11-05T12:00:00+07:00', now), '3d ago');
+  assert.equal(EM.timeAgo('2026-10-01T12:00:00+07:00', now), '2026-10-01');
+  assert.equal(EM.timeAgo('2026-11-08T13:00:00+07:00', now), 'just now');
+  assert.equal(EM.timeAgo(null, now), '');
+  assert.equal(EM.timeAgo(12345, now), '');
+  assert.equal(EM.timeAgo('not a date', now), '');
+});
+
+test('latestCollabEvent returns the newest exchange or null', () => {
+  const events = [
+    { id: 'a', type: 'task.assigned', taskId: 'T1' },
+    { id: 'b', type: 'collab', from: 'hermes', label: 'first' },
+    { id: 'c', type: 'collab', from: 'jev', label: 'second' }
+  ];
+  assert.equal(EM.latestCollabEvent(events).id, 'c');
+  assert.equal(EM.latestCollabEvent([{ id: 'a', type: 'task.assigned' }]), null);
+  assert.equal(EM.latestCollabEvent(null), null);
+  assert.equal(EM.latestCollabEvent([]), null);
+});
+
 test('summaries respect the project scope and stay empty for unknown agents', () => {
   const store = EM.createStore('live');
   EM.applyAll(store, EM.snapshotEvents({ runs: [run()] }));

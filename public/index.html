@@ -295,6 +295,7 @@
           <div class="map-toolbar-copy">
             <span class="eyebrow">Orchestration map</span>
             <span id="arch-map-meta" class="map-meta">Loading…</span>
+            <span class="filter-note" id="arch-filter-note" hidden></span>
           </div>
           <div class="map-tools" role="group" aria-label="Map controls">
             <button type="button" class="tool-btn" data-arch-zoom="out" aria-label="Zoom out" title="Zoom out (-)">−</button>
@@ -319,6 +320,7 @@
                   <legend>Connections</legend>
                   <label><input type="radio" name="map-edges" value="subtle" data-map-option checked /><span><b>Subtle</b></span></label>
                   <label><input type="radio" name="map-edges" value="clear" data-map-option /><span><b>Clear</b> bolder, higher-contrast lines</span></label>
+                  <label><input type="checkbox" data-map-quiet-edges /><span><b>Hide inactive</b> quiet routes off</span></label>
                 </fieldset>
               </div>
             </details>
@@ -326,6 +328,7 @@
             <button type="button" class="tool-btn wide" data-arch-reset title="Reset view (1)">Reset</button>
             <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" title="Full screen (F)">Expand</button>
             <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" title="Toggle interface motion">Motion</button>
+            <button type="button" class="tool-btn wide" data-arch-active-only aria-pressed="false" title="Show only agents with active work">Active</button>
             <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="true" aria-controls="arch-inspector" title="Hide side panel (I)">Panel</button>
           </div>
         </header>

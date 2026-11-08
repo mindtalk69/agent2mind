@@ -317,6 +317,35 @@
     return bits.join(' · ');
   }
 
+  // Relative wall-clock label for ISO timestamps from live runs. Anything
+  // else (scripted simulator clocks, missing or invalid stamps) yields '',
+  // and the caller shows no time rather than a fabricated one.
+  function timeAgo(iso, now) {
+    if (!iso || typeof iso !== 'string') return '';
+    const then = Date.parse(iso);
+    if (!Number.isFinite(then)) return '';
+    const base = Number.isFinite(now) ? now : Date.now();
+    const min = Math.floor(Math.max(0, base - then) / 60000);
+    if (min < 1) return 'just now';
+    if (min < 60) return `${min}m ago`;
+    const hours = Math.floor(min / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.floor(hours / 24);
+    if (days < 7) return `${days}d ago`;
+    return new Date(then).toISOString().slice(0, 10);
+  }
+
+  // The latest real Hermes–JEV exchange in an event log, or null. Live
+  // dispatchers report none, so callers must render a clean standby state.
+  function latestCollabEvent(events) {
+    if (!Array.isArray(events)) return null;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i];
+      if (ev && ev.type === 'collab') return ev;
+    }
+    return null;
+  }
+
   /* ---------- simulation -------------------------------------------------------------------- */
 
   // Neutral demo identities: no real agent ids, providers or model names.
@@ -434,7 +463,7 @@
   const api = {
     RANK, TERMINAL, LABELS, TONES, OUTPUT_CAP, SCENARIOS, SIM_AGENTS,
     createStore, applyEvent, applyAll, snapshotEvents, outputEvent, orcaLevel, orcaEvents, orcaOutputEvent, summarize, taskForAgent,
-    tasksForAgent, agentRunSummary, agentSummaryText,
+    tasksForAgent, agentRunSummary, agentSummaryText, timeAgo, latestCollabEvent,
     createSimulation, createClock, stepClock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

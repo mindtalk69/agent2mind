@@ -271,13 +271,26 @@ counts, state precedence, blockers, coordination assignments/order/returns and m
   to CSS keyframes and the sweep stays off.
 - One unified `data-activity` signature drives Hermes, JEV and every worker: idle (quiet
   identity accent), queued (static), working (the coordinated treatment above), waiting/cancelling
-  (quiet amber pulse with the reason, no orbit), completed/failed/cancelled (static after a 320ms
-  settle). A panel follows its active runs, not its latest preview: with several runs it shows a
-  truthful summary such as “2 active · 1 waiting” and labels a completed preview as a recent
-  result. Disconnected backends show “State unknown” with all working motion stopped. Selection
-  is a crisp cyan outline outside the panel, always distinguishable from the animated perimeter.
-  Execution state, communication pulses and selection are independent; callbacks never touch task
-  state. Hidden tabs skip animation entirely so no backlog replays.
+  (quiet amber pulse with a pause glyph and the reason, no orbit), completed/failed/cancelled
+  (static after a 320ms settle). Each header derives from authoritative current-run data
+  (`panelExecStatus`): active work in scope always wins over the scan availability guess, so an
+  “Idle” header can never sit above a “Working” strip. Availability appears only as a secondary
+  note when the agent cannot take work; history is always labeled “Last result” with a relative
+  time; unreachable backends show “State unknown” with all working motion stopped. A panel
+  follows its active runs, not its latest preview: with several runs it shows a truthful summary
+  such as “2 active · 1 waiting”. Selection is a crisp cyan outline outside the panel, always
+  distinguishable from the animated perimeter. Cards render in stable model order and never
+  re-sort on status changes. Execution state, communication pulses and selection are independent;
+  callbacks never touch task state. Hidden tabs skip animation entirely so no backlog replays.
+- The Orchestrator container is a quiet single-border frame; Hermes and JEV carry the emphasis,
+  and only real orchestration events pulse briefly. JEV shows its role, boundary and latest real
+  collaboration event, or a clean standby when none exists. The review gate labels every metric
+  scope (all-time log vs this project), separates delivered “returned” runs from gate “accept”
+  approvals, and gives failure attention a strong treatment while ordinary success stays subtle.
+  Inspection controls add Active-only filtering (with a visible “Showing N of M” notice) and a
+  Hide-inactive-connections toggle; both are pure view concerns that never cancel work, move the
+  viewport, or discard state. Hover and keyboard focus emphasize a component’s own paths while
+  gently dimming the rest.
 - The shared Orchestrator symbol's hub and ring animate only when the whole run is active; Hermes has
   a separate live dot on its own cadence when coordinating; JEV stays still except when answering.
 - The activity poll runs every 12s while visible; it stops when the tab is hidden, the page is hidden
@@ -347,7 +360,7 @@ verification and is not a project dependency.
 ## Verification
 
 ```bash
-npm test                     # 254 tests
+npm test                     # 263 tests
 node --check public/app.js
 node --check public/arch-model.js
 node --check public/arch-motion.js
