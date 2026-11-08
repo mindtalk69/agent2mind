@@ -1,5 +1,22 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (6): Grok's “MCP error at startup” traced to a stale per-account config, not to
+agent2mind. `/home/mlk/.grok/config.toml` still declared `[mcp_servers.jcodemunch]` with
+`command = "/home/mlk/.local/bin/jcodemunch-mcp"`; Grok treats `$PWD/.grok/config.toml` as *project*
+scope, so any grok started by the `orca` account with cwd `/home/mlk` tried to spawn a binary under
+`/home/mlk/.local` (mode `700 nobody`) and logged `mcp_server_failed jcodemunch … Permission denied
+(os error 13)`. That block is removed, so from `/home/mlk` grok now resolves the user config
+`~/.grok/config.toml` → `/home/orca/.local/bin/jcodemunch-mcp`, and `grok mcp list` from a project
+directory resolves the same binary. Do not re-add the `/home/mlk` path unless `orca` is granted
+`rx` on `/home/mlk/.local` and `/home/mlk/.local/bin` (`setfacl -m u:orca:rx …`); the mlk-owned
+binary is correct for a grok run *as mlk*, not for the service account. The hosted OAuth servers
+remain unauthenticated on purpose: `supabase` (`/home/mlk/.mcp.json`) and `notion` report
+`auth_required`, and neither account has a `~/.grok/mcp_credentials.json`, so one interactive login
+(browser OAuth, per `~/.grok/docs/user-guide/07-mcp-servers.md`) or `grok mcp disable <name>` is the
+only remaining step. Fleet state was never affected: `scan`/`verifyAgent`/capabilities all report
+grok ready, `grok-4.7`, score 100, MCP registration “already registered”, with `WARN Orca deploy`
+(no Orca agent id) as its only non-pass check. `npm test` passes 294/294._
+
 _2026-11-08 (5): delegation-first orchestration. The Orchestrator now coordinates and integrates by
 default; direct implementation is a bounded, recorded exception. Three layers carry the rule: the
 canonical `docs/orchestration-policy.md` (delegation, exception record, takeover ownership, integration,
