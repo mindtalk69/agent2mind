@@ -1,5 +1,24 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (8): codex model authority moved to `~/.codex/config.toml`. codex here runs through an
+Azure Foundry deployment (`model_provider = "azure"`, `base_url` on `mlk-gateway.azure-api.net`,
+`env_key`), where the `model` is the deployment name the endpoint serves — but agent2mind read the
+model from `CODEX_FLAGS` in `~/.config/agent2mind/env.sh` (`--model gpt-5.6-sol`) and reported that,
+so the dashboard was wrong and a dispatch would have overridden the working deployment name.
+`src/scan.mjs` now parses the file (`readCodexConfig`): the active provider's own
+`[model_providers.<name>]` block wins, the Azure endpoint in the same file is used only when that
+block is missing, and `AZURE_OPENAI_ENDPOINT` (or `CODEX_AZURE_BASE_URL`) is the last fallback; a
+custom provider makes the config model authoritative (`codexModelInConfig`), and the deployment name
+is added to `advertised` so `verify` does not read it as an unadvertised model. `src/strategy.mjs`
+stops exporting `--model` for such a codex (`compose`), and `Apply` edits only the `model = "…"`
+assignment — provider blocks, hooks and trust state stay byte-identical, with the usual 600 backup.
+`data/strategy.json` now records `gpt-6.1-sol`. Live: `scan` reports codex `gpt-6.1-sol`
+(`~/.codex/config.toml`), `verifyAgent` all pass (`model`, `dispatcher flags`, Orca id), and
+`plan` no longer proposes a config change — only the env.sh rewrite that removes `--model`.
+**Not yet applied:** until `node src/cli.mjs apply --yes` runs in the coordinator shell (this sandbox
+cannot write `~/.config/agent2mind/env.sh`), dispatches still pass `--model gpt-5.6-sol`.
+11 new tests in `test/codex-config.test.mjs`; `npm test` passes 307/307._
+
 _2026-11-08 (7): goose — quota, not damage, plus a dispatcher plumbing gap. Live probes show the
 Azure Foundry deployment (`azure_foundry`, `gpt-5.6-sol`) rate-limited goose 4× today
 (`rate_limit_exceeded`, 48–63 s runs, latest 18:18 WIB) and then recovered: a ~16k-token and a

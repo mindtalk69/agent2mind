@@ -434,6 +434,7 @@ Environment overrides: `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
 |---|---|---|
 | `~/.config/agent2mind/env.sh` | `export <AGENT>_FLAGS="…"` — source it in the coordinator shell | `.agent2mind.bak.<ts>` when it already exists |
 | `~/.pi/agent/settings.json` | `defaultModel` (+ `defaultProvider` when OpenRouter) | `.agent2mind.bak.<ts>` |
+| `~/.codex/config.toml` | `model = "…"` only, and only with a custom `model_provider` (Azure/gateway); `CODEX_FLAGS` then drops `--model` | `.agent2mind.bak.<ts>` |
 | `~/.profile`, `~/.bashrc` | muse's `export MUSE_FLAGS=…` line, replaced in place | `.agent2mind.bak.<ts>` |
 | `<project>/docs/agents/fleet.json` | lane map, merged into existing | `.agent2mind.bak.<ts>` |
 | `<project>/docs/orchestration-policy.md` | canonical coordination policy; created once, never overwritten | none (create-only) |

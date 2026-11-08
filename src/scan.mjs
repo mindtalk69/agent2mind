@@ -111,6 +111,69 @@ export function readPiSettings() {
   try { const j = JSON.parse(raw); return { file: f, provider: j.defaultProvider, model: j.defaultModel }; } catch { return null; }
 }
 
+// Codex keeps its effective model and provider in ~/.codex/config.toml, not in a
+// `_FLAGS` variable. With a custom provider (Azure, an internal gateway, …) that
+// `model` is the deployment name the endpoint serves, so a `--model` exported from
+// env.sh would override it with the wrong name. Parse the file so the dashboard
+// reports what codex will actually run.
+export function readCodexConfig(file = path.join(P.HOME, '.codex', 'config.toml')) {
+  const raw = read(file) || '';
+  const one = (re) => (raw.match(re) || [])[1] || null;
+  // Read the [[model_providers.*]] tables so the active provider's own endpoint wins.
+  // A single first-`base_url` match would report whichever provider happens to appear
+  // first in the file.
+  const providers = {};
+  let scope = null;
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (t.startsWith('[')) {
+      const m = t.match(/^\[model_providers\.([A-Za-z0-9_.-]+)\]$/);
+      scope = m ? m[1] : null;
+      if (m && !providers[scope]) providers[scope] = { name: null, baseUrl: null, envKey: null, wireApi: null };
+      continue;
+    }
+    if (!scope) continue;
+    const kv = t.match(/^([A-Za-z0-9_]+)\s*=\s*"([^"]*)"/);
+    const key = kv && { name: 'name', base_url: 'baseUrl', env_key: 'envKey', wire_api: 'wireApi' }[kv[1]];
+    if (key) providers[scope][key] = kv[2];
+  }
+  const provider = one(/^\s*model_provider\s*=\s*"([^"]+)"/m) || one(/^\s*provider\s*=\s*"([^"]+)"/m);
+  const block = provider ? providers[provider] : null;
+  const providerSource = !provider ? null : block ? 'config' : 'config-missing-block';
+  // Codex's own provider block wins. Only when the active block is missing does the
+  // Azure endpoint agent2mind knows about stand in — the model is still a deployment
+  // name there, so it must not fall back to a --model flag.
+  let baseUrl = block?.baseUrl || null;
+  let envKey = block?.envKey || null;
+  let source = providerSource;
+  if (!baseUrl && providers.azure?.baseUrl) {
+    baseUrl = providers.azure.baseUrl;
+    envKey = envKey || providers.azure.envKey || null;
+    source = 'azure-fallback';
+  }
+  if (!baseUrl) {
+    const endpoint = process.env.AZURE_OPENAI_ENDPOINT || process.env.CODEX_AZURE_BASE_URL || null;
+    if (endpoint) { baseUrl = endpoint.replace(/\/+$/, ''); source = 'env-fallback'; }
+  }
+  return {
+    file,
+    present: !!raw,
+    // `#model = …` is a commented-out leftover from another provider, never the value.
+    model: one(/^\s*model\s*=\s*"([^"]+)"/m),
+    provider,
+    baseUrl,
+    envKey,
+    providerSource: source,
+    providers
+  };
+}
+
+// A provider other than codex's built-in OpenAI one owns the model name, so config.toml
+// — not a --model flag — is the source of truth for it.
+export function codexModelInConfig(cfg) {
+  return !!(cfg && cfg.present && cfg.model && cfg.provider && cfg.provider !== 'openai');
+}
+
 export function orcaVersion() {
   try { return execFileSync('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
 }
@@ -173,6 +236,8 @@ export function scanAgents() {
   const dispatch = readDispatcherDefaults();
   const env = readEnvFlags();
   const pi = readPiSettings();
+  const codex = readCodexConfig();
+  const codexManaged = codexModelInConfig(codex);
 
   return AGENTS.map((def) => {
     const binPath = which(def.bin);
@@ -187,18 +252,23 @@ export function scanAgents() {
     const catalogAgeDays = cat.at ? Math.floor((Date.now() - cat.at) / 86400000) : null;
     const model = def.id === 'pi' && pi?.model
       ? { value: pi.model, source: '~/.pi/agent/settings.json' }
-      : modelFromFlags
-        ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
-        : catModels.length
-          ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
-          : provider.length
-            ? { value: provider[0], source: 'provider catalog' }
-            : { value: null, source: 'unknown' };
+      : def.id === 'codex' && codexManaged
+        ? { value: codex.model, source: '~/.codex/config.toml' }
+        : modelFromFlags
+          ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
+          : catModels.length
+            ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
+            : provider.length
+              ? { value: provider[0], source: 'provider catalog' }
+              : { value: null, source: 'unknown' };
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
     const advertised = [...new Set([...provider, ...catModels.map((m) => m.id)])];
     if (def.catalog === 'pi' && pi?.model && !advertised.includes(pi.model)) advertised.unshift(pi.model);
+    // A deployment name configured for a custom provider is the model codex will use,
+    // even when the vendor catalog advertises different ids.
+    if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
     let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     return {
@@ -208,6 +278,14 @@ export function scanAgents() {
       flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote, headless: def.headless || null, research: def.research || null,
       source: def.source || 'manual', addedAt: def.addedAt || null, dispatchable: def.dispatchable !== false,
       settingsFile: def.settings ? P.expand(def.settings) : null,
+      // codex: the file that owns the model, and whether it overrides the --model flag.
+      configFile: def.id === 'codex' && codex.present ? codex.file : null,
+      configManaged: def.id === 'codex' ? codexManaged : false,
+      provider: def.id === 'codex' ? codex.provider : null,
+      providerUrl: def.id === 'codex' ? codex.baseUrl : null,
+      // 'config' = codex's own block; 'azure-fallback' / 'env-fallback' = it was missing.
+      providerSource: def.id === 'codex' ? codex.providerSource : null,
+      providerIncomplete: def.id === 'codex' ? (codexManaged && !codex.baseUrl) : false,
       catalogAgeDays,
       openrouter: def.openrouter || 'vendor', orPrefix: def.orPrefix ?? null, orNote: def.orNote || '',
       canWrite: canWrite(def)

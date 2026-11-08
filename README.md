@@ -67,6 +67,10 @@ menu that would fail.
 - **current flags** from `~/.profile`, `~/.bashrc`, `~/.config/agent2mind/env.sh`.
 - **dispatcher defaults** parsed out of `/usr/local/bin/agent-dispatch` (`${CODEX_FLAGS:---approve-for-me}`).
 - **pi's model** from `~/.pi/agent/settings.json`.
+- **codex's model and provider** from `~/.codex/config.toml`. When `model_provider` is a custom
+  provider (Azure, an internal gateway) the `model` there is the deployment name the endpoint
+  serves, so it wins over `--model`; that provider's own `[model_providers.<name>]` block wins too,
+  and the Azure endpoint in the same file (or `AZURE_OPENAI_ENDPOINT`) is only a fallback.
 - **history**: every `tasks/ROUTING-LOG.md` in `~/projects/*` → per-agent score, results, and a failure
   taxonomy (billing, auth, model-gone, timeout, process, left-the-brief, owner-repaired, slow).
 - **spend**: token usage parsed from pi / grok / codex / opencode session logs.
@@ -86,6 +90,9 @@ menu that would fail.
 4. `<project>/docs/agents/fleet.json` for every project you tick — **merged** into an existing
    hand-written file; caveats on lanes that are still in the plan survive.
 5. Optionally a marker block in `~/.claude/CLAUDE.md` (the lane table every project reads).
+6. `~/.codex/config.toml` — only the `model = "…"` assignment, and only when codex uses a custom
+   provider. Provider blocks, hooks and trust state stay byte-identical, and `CODEX_FLAGS` stops
+   carrying `--model` so the deployment name is not overridden at dispatch.
 
 **Export strategy** (header) saves the current strategy first, then downloads `STRATEGY.md` — a
 human-readable fleet report, not an importable config. The machine-readable state remains

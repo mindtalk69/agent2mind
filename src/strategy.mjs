@@ -5,6 +5,7 @@ import { AGENTS, byId, envVar } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy } from './delegation.mjs';
+import { readCodexConfig, codexModelInConfig } from './scan.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -94,11 +95,15 @@ export function saveStrategy(s) {
   return s;
 }
 
-export function compose(agent) {
+export function compose(agent, opts = {}) {
   const parts = [];
   const base = (agent.baseFlags || '').replace(/(?:--model|-m)\s+['\"]?[\w.\/:@+-]+['\"]?/g, ' ').replace(/\s+/g, ' ').trim();
   if (base) parts.push(base);
-  if (agent.modelFlag && agent.model) parts.push(`${agent.modelFlag} ${agent.model}`);
+  // A codex custom provider (Azure, a gateway) takes the model name from
+  // ~/.codex/config.toml; passing --model would point the endpoint at a deployment
+  // it does not serve. Keep the flag out of env.sh so config.toml keeps working.
+  const cfg = agent.id === 'codex' ? (opts.codexConfig || readCodexConfig()) : null;
+  if (agent.modelFlag && agent.model && !codexModelInConfig(cfg)) parts.push(`${agent.modelFlag} ${agent.model}`);
   const def = byId(agent.id);
   if (def && def.effort && agent.effort) parts.push(`${def.effort} ${agent.effort}`);
   if (agent.extraFlags) parts.push(agent.extraFlags);
@@ -255,6 +260,16 @@ export function buildPlan(s, scan, opts = {}) {
         if (!raw) continue;
         const after = replaceOrAppend(raw, 'MUSE_FLAGS', compose(a));
         if (after !== raw) changes.push({ target: `agent:${a.id}`, kind: 'dotfile', file: f, before: raw, after });
+      }
+    }
+    // codex with a custom provider keeps its model in config.toml. Edit only that
+    // assignment; provider blocks, hooks and trust state stay byte-identical.
+    if (a.id === 'codex') {
+      const codex = readCodexConfig();
+      const raw = codex.present ? read(codex.file) : null;
+      if (raw && codexModelInConfig(codex) && a.model && codex.model !== a.model) {
+        const next = raw.replace(/^(\s*model\s*=\s*")[^"]*(")/m, (_, pre, post) => `${pre}${a.model}${post}`);
+        if (next !== raw) changes.push({ target: `agent:${a.id}`, kind: 'codex config', file: codex.file, before: raw, after: next });
       }
     }
   }
