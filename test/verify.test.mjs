@@ -115,3 +115,29 @@ test('unverified headless research is surfaced on the card and in Verify', () =>
   assert.ok(step);
   assert.ok(step.commands.some((c) => c.includes('example.test')));
 });
+
+test("grok's curated headless contract matches the dispatcher invocation", () => {
+  const out = verifyAgent(agent({ id: 'grok', bin: 'grok', advertised: ['grok-4.7'], model: { value: 'grok-4.7' } }), {
+    strategy: strategy('grok-4.7'),
+    probe: {
+      found: true, path: '/opt/grok', modelFlag: '--model', version: 'grok 1.0.62',
+      // `grok agent` is the ACP server; `-p/--single` is the one-shot prompt dispatch uses.
+      help: '  -p, --single <PROMPT>  Single-turn prompt\n  --output-format <FORMAT>  Output format for headless mode\n  --agent <NAME>  Agent name or definition file path'
+    },
+    dispatcher: '  grok) need grok; grok ${GROK_FLAGS:---always-approve} -p "$prompt" </dev/null ;;\n',
+    orcaId: 'grok'
+  });
+  const headless = out.checks.find((c) => c.id === 'headless');
+  assert.equal(headless.status, 'pass');
+  assert.match(headless.detail, /grok --always-approve -p/);
+});
+
+test('a grok build without --single is a blocking headless gap', () => {
+  const out = verifyAgent(agent({ id: 'grok', bin: 'grok', advertised: ['grok-4.7'], model: { value: 'grok-4.7' } }), {
+    strategy: strategy('grok-4.7'),
+    probe: { found: true, path: '/opt/grok', modelFlag: '--model', version: 'grok 1.0.62', help: 'Usage: grok [OPTIONS]' },
+    dispatcher: '  grok) need grok; grok ${GROK_FLAGS:---always-approve} -p "$prompt" </dev/null ;;\n',
+    orcaId: 'grok'
+  });
+  assert.equal(out.checks.find((c) => c.id === 'headless').status, 'fail');
+});

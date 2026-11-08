@@ -302,8 +302,12 @@ installed CLIs missing from the roster, lets you select which candidates to add,
 those selected. Registration first researches each selected CLI: Context7 documentation is checked
 for a headless command; if that finds nothing, a web fallback records evidence. Discovered commands
 are attached to the agent, and the result popup says **fixed** or **unverified**. Known headless
-contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`) are probed from their real
-subcommand help, so a configured CLI arrives with its headless command already visible. Unverified
+contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`, Kimi `kimi -p`, Grok
+`grok --always-approve -p`) are probed from their real subcommand help, so a configured CLI arrives
+with its headless command already visible. For grok those are three different things: `-p/--single`
+is the one-shot prompt dispatch uses; `grok agent …` is Grok's ACP server (stdio / serve / headless
+over the WebSocket relay) — no interactive UI, but it speaks a protocol rather than taking a prompt;
+and `--agent <NAME>` only picks an agent profile, leaving the TUI interactive. Unverified
 agents remain manual-only and **Verify** shows the exact outside steps. The list covers the
 roster defaults plus Kimi, Freebuff, Cline and MiniMax Code; those four stay **dispatch
 unsupported** until `agent-dispatch` has branches for them. Goose has a `goose)` branch, so it is

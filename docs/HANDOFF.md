@@ -1,5 +1,19 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (9): grok's non-interactive path is now a curated contract, and the three similarly
+named things are recorded apart (verified against `grok help` on 1.0.77): `-p/--single` is the
+one-shot prompt that prints the answer and exits — what `agent-dispatch` already runs
+(`grok ${GROK_FLAGS:---always-approve} -p "$prompt" </dev/null`); `grok agent …` is the **ACP
+server** with no interactive UI (`stdio`, `serve`, `headless` over the WebSocket relay) — it speaks a
+protocol and takes no prompt; `--agent <NAME>` only selects an agent profile and leaves the TUI
+interactive. `src/headless.mjs` now carries the grok contract (`-p`, `--single`, `--output-format`,
+command `grok --always-approve -p "$prompt"`, pointing at the local
+`~/.grok/docs/user-guide/14-headless-mode.md`), so `verify` reports `pass headless command` instead
+of `skip — no curated headless contract`, and a build without `--single` fails the check instead of
+passing silently. Live `verifyAgent(grok)`: binary, CLI startup, model flag, headless, model,
+dispatcher and dispatcher-flags all pass; only `WARN Orca deploy` (no Orca agent id) remains.
+Two new tests in `test/verify.test.mjs`; `npm test` passes 309/309._
+
 _2026-11-08 (8): codex model authority moved to `~/.codex/config.toml`. codex here runs through an
 Azure Foundry deployment (`model_provider = "azure"`, `base_url` on `mlk-gateway.azure-api.net`,
 `env_key`), where the `model` is the deployment name the endpoint serves — but agent2mind read the
