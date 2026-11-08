@@ -1,5 +1,18 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (7): goose — quota, not damage, plus a dispatcher plumbing gap. Live probes show the
+Azure Foundry deployment (`azure_foundry`, `gpt-5.6-sol`) rate-limited goose 4× today
+(`rate_limit_exceeded`, 48–63 s runs, latest 18:18 WIB) and then recovered: a ~16k-token and a
+~36k-token `goose run` both answered normally, exit 0. The panel reported goose as dispatchable with
+no model because goose reads provider/model from `~/.config/goose` — accurate — but two source notes
+were stale: `src/discovery.mjs` still said "agent-dispatch has no goose branch" and marked goose
+non-dispatchable, while `/usr/local/bin/agent-dispatch:76` has `goose) need goose; goose run -t
+"$prompt"`. That branch never reads `GOOSE_FLAGS`, so a model chosen in agent2mind cannot reach goose;
+Verify now reports it as an amber `dispatcher-flags` warning with a copyable `sudoedit` step instead of
+passing silently. Discovery defaults corrected, README/GUIDE updated, two regression tests added.
+`npm test` passes 296/296; the four `EACCES` failures (`test/activity`, `jev`, `readable`, `strategy`)
+and `docs/CONTEXTS.md` were mode 600 owned by `nobody` and are fixed with `sudo chmod 664`._
+
 _2026-11-08 (6): Grok's “MCP error at startup” traced to a stale per-account config, not to
 agent2mind. `/home/mlk/.grok/config.toml` still declared `[mcp_servers.jcodemunch]` with
 `command = "/home/mlk/.local/bin/jcodemunch-mcp"`; Grok treats `$PWD/.grok/config.toml` as *project*

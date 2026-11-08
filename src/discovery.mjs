@@ -4,9 +4,10 @@ import { HEADLESS } from './headless.mjs';
 
 // CLIs we are willing to auto-discover. This is deliberately a short, curated
 // list, not a scan of every executable on PATH: registering an unknown binary as
-// a coding agent would put a stranger on the roster. Kimi and Goose are included
-// because they are installed locally, but marked non-dispatchable until
-// agent-dispatch grows branches for them.
+// a coding agent would put a stranger on the roster. Kimi, Cline, Freebuff and
+// MiniMax Code are included because they are installed locally, but stay
+// non-dispatchable until agent-dispatch grows branches for them; Goose has a
+// branch, so it is dispatchable — its branch just does not pass GOOSE_FLAGS yet.
 export const DISCOVERABLE = [
   ...DEFAULT_AGENTS.map((a) => ({ ...a, dispatchable: true })),
   {
@@ -18,10 +19,11 @@ export const DISCOVERABLE = [
   },
   {
     id: 'goose', bin: 'goose', lane: 'core implementation', catalog: null,
-    flag: '--model', flagVerified: false, headless: HEADLESS.goose,
-    flagNote: 'Goose reads provider/model from ~/.config/goose; agent-dispatch has no goose branch',
-    openrouter: 'vendor', orNote: 'Block Goose — provider/model in Goose config; no dispatcher branch',
-    dispatchable: false
+    flag: '--model', flagVerified: true, headless: HEADLESS.goose,
+    flagNote: 'goose run takes --model/--provider; provider and auth still live in ~/.config/goose',
+    openrouter: 'vendor',
+    orNote: 'Block Goose — provider/model in Goose config; dispatcher branch present, but it runs `goose run -t` without GOOSE_FLAGS',
+    dispatchable: true
   },
   {
     id: 'cline', bin: 'cline', lane: 'core implementation', catalog: null,

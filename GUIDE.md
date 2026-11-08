@@ -64,7 +64,8 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 
 A **red** card with a `!` and **setup required** means a hard setup block: binary not on PATH or no
 dispatcher branch. An **amber** card with **needs setup** means the binary is there but the model or
-flag still needs attention. A vendor-managed card (CodeBuddy) has no model picker by design.
+flag still needs attention, or the dispatcher branch never reads that agent's `*_FLAGS` so a model
+chosen here would not reach it. A vendor-managed card (CodeBuddy) has no model picker by design.
 
 **Where it lands:** Fleet edits are written to `data/strategy.json` first (the save toast waits for
 the server confirmation). Apply then writes the global `~/.config/agent2mind/env.sh`; for every

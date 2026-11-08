@@ -80,6 +80,32 @@ test('a headless contract with missing flags is blocking and gives the docs comm
   assert.ok(step.commands.some((c) => c.includes('goose-docs.ai')));
 });
 
+test('a dispatcher branch that ignores its flags variable is a warning with a step', () => {
+  const out = verifyAgent(agent({ id: 'goose', bin: 'goose' }), {
+    strategy: strategy(),
+    probe: { found: true, path: '/opt/goose', modelFlag: '--model', version: '1.57', help: 'goose run --no-session -t --text' },
+    dispatcher: '  goose) need goose; goose run -t "$prompt" ;;\n',
+    orcaId: 'goose'
+  });
+  const check = out.checks.find((c) => c.id === 'dispatcher-flags');
+  assert.equal(check.status, 'warn');
+  assert.match(check.detail, /GOOSE_FLAGS/);
+  assert.equal(out.ok, true);
+  assert.equal(out.status, 'needs_attention');
+  const step = out.manual.find((m) => m.id === 'dispatcher-flags');
+  assert.ok(step.commands.some((c) => c.includes('GOOSE_FLAGS')));
+});
+
+test('a dispatcher branch that passes its flags variable is a pass', () => {
+  const out = verifyAgent(agent({ id: 'goose', bin: 'goose' }), {
+    strategy: strategy(),
+    probe: { found: true, path: '/opt/goose', modelFlag: '--model', version: '1.57', help: 'goose run --no-session -t --text' },
+    dispatcher: '  goose) need goose; goose run ${GOOSE_FLAGS:-} -t "$prompt" ;;\n',
+    orcaId: 'goose'
+  });
+  assert.equal(out.checks.find((c) => c.id === 'dispatcher-flags').status, 'pass');
+});
+
 test('unverified headless research is surfaced on the card and in Verify', () => {
   const out = verifyAgent(agent({ research: { status: 'unverified', source: 'context7', error: 'no headless command extracted', docs: 'https://example.test/docs' } }), {
     strategy: strategy(), probe, dispatcher, orcaId: 'demo'

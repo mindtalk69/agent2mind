@@ -298,15 +298,19 @@ are attached to the agent, and the result popup says **fixed** or **unverified**
 contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`) are probed from their real
 subcommand help, so a configured CLI arrives with its headless command already visible. Unverified
 agents remain manual-only and **Verify** shows the exact outside steps. The list covers the
-roster defaults plus Kimi, Goose, Freebuff, Cline and MiniMax Code; those five stay **dispatch
-unsupported** until `agent-dispatch` has branches for them. A new agent lands
+roster defaults plus Kimi, Freebuff, Cline and MiniMax Code; those four stay **dispatch
+unsupported** until `agent-dispatch` has branches for them. Goose has a `goose)` branch, so it is
+dispatchable — but that branch runs `goose run -t` without `GOOSE_FLAGS`, so a model chosen here
+would not reach it; Verify surfaces that as an amber warning. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
 verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
-A vendor-managed CLI with no model flag/catalog — CodeBuddy, and Goose until its flag is verified —
-shows **vendor-managed** instead of a model picker; configure its model in the vendor CLI itself.
+A vendor-managed CLI with no model flag/catalog — CodeBuddy — shows **vendor-managed** instead of a
+model picker; configure its model in the vendor CLI itself. Goose accepts `--model`/`--provider` on
+`goose run`, but its provider and auth still live in `~/.config/goose`.
 
 **Verify** on any card runs read-only static checks: binary, CLI startup, model flag, advertised
-model, `agent-dispatch` branch and Orca support. Failures open copyable step-by-step manual commands;
+model, `agent-dispatch` branch, `*_FLAGS` plumbing and Orca support. Failures open copyable
+step-by-step manual commands;
 Context7 queries are offered for flag/auth documentation, but Context7 is not proof of local auth or
 a model response. Static checks never send a prompt; run a tiny live task before calling a model
 verified.

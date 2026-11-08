@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import * as P from './paths.mjs';
 import { probeBin } from './scan.mjs';
+import { envVar } from './agents.mjs';
 import { ORCA_AGENT } from './orca-deploy.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
@@ -57,6 +58,19 @@ function dispatcherStep(a) {
       `# add a ${a.id}) branch under run_agent(); use the CLI's real headless command`,
       `sudo bash -n /usr/local/bin/agent-dispatch`,
       `sudo systemctl restart agent2mind`,
+      `# then re-run Verify`
+    ]
+  };
+}
+function flagsStep(a, flagsVar) {
+  return {
+    id: 'dispatcher-flags',
+    title: `Pass ${flagsVar} through the ${a.id}) branch`,
+    why: `The ${a.id}) branch in agent-dispatch never reads ${flagsVar}, so a model or flags chosen in agent2mind never reach ${a.bin}.`,
+    commands: [
+      `sudoedit /usr/local/bin/agent-dispatch`,
+      `# ${a.id}) branch: reference \${${flagsVar}:-} the way the other branches do`,
+      `sudo bash -n /usr/local/bin/agent-dispatch`,
       `# then re-run Verify`
     ]
   };
@@ -160,8 +174,17 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
 
   const dispatchRaw = dispatcher == null ? read(P.DISPATCH) : String(dispatcher);
   const hasBranch = flagRe(a.id).test(dispatchRaw);
-  if (hasBranch && a.dispatchable !== false) checks.push(pass('dispatcher', 'dispatcher', `agent-dispatch has a ${a.id}) branch`));
-  else {
+  if (hasBranch && a.dispatchable !== false) {
+    checks.push(pass('dispatcher', 'dispatcher', `agent-dispatch has a ${a.id}) branch`));
+    const flagsVar = envVar(a.id);
+    const branchLine = dispatchRaw.split('\n').find((l) => flagRe(a.id).test(l)) || '';
+    if (new RegExp(`\\b${flagsVar}\\b`).test(branchLine)) {
+      checks.push(pass('dispatcher-flags', 'dispatcher flags', `${flagsVar} is passed through the ${a.id}) branch`));
+    } else {
+      checks.push(warn('dispatcher-flags', 'dispatcher flags', `the ${a.id}) branch never reads ${flagsVar}; a model or flags set here would not reach ${a.bin}`));
+      steps.push(flagsStep(a, flagsVar));
+    }
+  } else {
     checks.push(fail('dispatcher', 'dispatcher', a.dispatchable === false ? 'registered manual-only; no dispatcher branch' : `no ${a.id}) branch in agent-dispatch`));
     steps.push(dispatcherStep(a));
   }
