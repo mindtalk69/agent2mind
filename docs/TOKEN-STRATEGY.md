@@ -18,7 +18,7 @@ ecosystem. The fleet has MCP-native agents, hook-native agents, and agents with 
 - **RTK** — command-output reduction. Keep it the default for every account; its hooks are
   per-client, so it is not a universal guarantee.
 - **jCodeMunch MCP** — primary code-context tool. Works for Claude Code, Codex, Agy, Pi, Grok,
-  OpenCode and Hermes once registered; Muse/Kimi/DSH/Freebuff have no stdio MCP client.
+  OpenCode, Hermes and Muse once registered; Kimi/DSH/Freebuff have no stdio MCP client.
   `tooling --yes` now registers it for every MCP-capable CLI in the running account.
 - **TokenEconomizer** — a plugin for Claude Code, Codex, GitHub Copilot CLI and Pi, with
   experimental OpenCode, Cursor Agent and Hermes support. Its README reports 18.4–30.9% lower

@@ -123,10 +123,11 @@ and learns per repository, with state in `~/.tokeneconomizer`. Both are user-lev
 reports the same `te` state.
 
 The MCP step registers `jcodemunch` once per **account**, in `claude` (`~/.claude.json`), `codex`,
-`agy`, `pi`, `grok`, `opencode` and `hermes` when their binary is on `PATH`. Run the command as the
-account that owns the agents: `mlk` for the TUI, `orca` for Orca. The dashboard's **Tooling → Apply**
-runs the same step for the service account (`orca`). Agents without a stdio MCP client
-(`muse`, `kimi`, `dsh`, `freebuff`) are skipped; `--no-mcp` keeps a run project-files-only.
+`agy`, `pi`, `grok`, `opencode`, `hermes` and `muse` (`~/.config/muse/settings.json`, canonical
+`mcpServers` key; a legacy `mcp_servers` key is folded in) when their binary is on `PATH`. Run the
+command as the account that owns the agents: `mlk` for the TUI, `orca` for Orca. The dashboard's
+**Tooling → Apply** runs the same step for the service account (`orca`). Agents without a stdio MCP
+client (`kimi`, `dsh`, `freebuff`) are skipped; `--no-mcp` keeps a run project-files-only.
 RTK, jCodeMunch, TokenEconomizer and uv are third-party projects with their own credits and licences.
 The dashboard shows a consent popup with each source, licence link and commercial term before writing;
 the CLI refuses `--yes` without `--accept-third-party`. Terms: [`docs/THIRD-PARTY.md`](docs/THIRD-PARTY.md).

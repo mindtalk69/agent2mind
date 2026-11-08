@@ -159,10 +159,11 @@ the project files (`RTK.md`, `@RTK.md`, policies) are per project.
 
 After the project pass, the same command prints an **MCP: jcodemunch** plan and, with `--yes`,
 registers the server once for every MCP-capable agent CLI installed for that account (`claude`,
-`codex`, `agy`, `pi`, `grok`, `opencode`, `hermes`). The dashboard's **Tooling → Apply** does the
-same for the service account (`orca`). Run the CLI as `mlk` for the TUI and as `orca` for Orca; the
-registrations are per Unix account. `muse`, `kimi`, `dsh` and `freebuff` have no stdio MCP client
-and are skipped; `--no-mcp` opts out.
+`codex`, `agy`, `pi`, `grok`, `opencode`, `hermes`, `muse`). Muse is written to
+`~/.config/muse/settings.json` under `mcpServers`; a legacy `mcp_servers` key is folded in. The
+dashboard's **Tooling → Apply** does the same for the service account (`orca`). Run the CLI as `mlk`
+for the TUI and as `orca` for Orca; the registrations are per Unix account. `kimi`, `dsh` and
+`freebuff` have no stdio MCP client and are skipped; `--no-mcp` opts out.
 
 RTK, jCodeMunch, TokenEconomizer and uv are third-party tools. Applying is gated: the dashboard
 shows a popup with each credit, source and licence, and the CLI requires `--accept-third-party`

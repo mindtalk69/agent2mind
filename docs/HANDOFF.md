@@ -121,9 +121,10 @@ Claude/Orca session to load the new MCP schema and contract._
 
 `node src/cli.mjs tooling --yes` now also prints an **MCP: jcodemunch** plan and registers the server
 once for every MCP-capable agent CLI installed for the running account (`claude`, `codex`, `agy`,
-`pi`, `grok`, `opencode`, `hermes`); `--no-mcp` keeps a run project-files-only. The dashboard's **Tooling → Apply** runs the same MCP registration for the service account (`orca`).
-Run the CLI as `mlk` for the TUI and as `orca` for Orca — the registrations are per Unix account. Muse/Kimi/DSH/Freebuff have
-no stdio MCP client and are skipped. TokenEconomizer remains the per-agent plugin layer
+`pi`, `grok`, `opencode`, `hermes`, `muse`); `--no-mcp` keeps a run project-files-only. The dashboard's **Tooling → Apply** runs the same MCP registration for the service account (`orca`).
+Run the CLI as `mlk` for the TUI and as `orca` for Orca — the registrations are per Unix account. Kimi/DSH/Freebuff have
+no stdio MCP client and are skipped; Muse is registered in `~/.config/muse/settings.json` under
+`mcpServers` (a legacy `mcp_servers` key is folded in). TokenEconomizer remains the per-agent plugin layer
 (Claude/Codex/Pi/OpenCode/Hermes); it is not a universal layer, so RTK + jCodeMunch + dispatch-level
 budgeting carry the agents without a plugin. See `docs/TOKEN-STRATEGY.md`.
 A clean machine starts with `docs/TOOLING-INSTALL.md` or `./bin/install-tooling.sh`
@@ -363,7 +364,7 @@ model and the OpenRouter key end to end.
 | `src/strategy.mjs` | strategy, plan, apply, export, `laneBlock`, drift normalization, `redactPlan` |
 | `src/scaffold.mjs` | new-project scaffolder + existing-project bootstrap |
 | `src/tooling.mjs` | RTK + jCodeMunch install/status, project CLAUDE pointer trim |
-| `src/mcp-register.mjs` | per-account jCodeMunch MCP registration for claude/codex/agy/pi/grok/opencode/hermes |
+| `src/mcp-register.mjs` | per-account jCodeMunch MCP registration for claude/codex/agy/pi/grok/opencode/hermes/muse (Muse uses `~/.config/muse/settings.json`) |
 | `src/third-party.mjs` | credits, sources, licences and consent manifest for external tools |
 | `src/activity.mjs` | per-project live activity: recent routing rows, git state, tooling |
 | `src/runs.mjs` | live execution adapter: agent-dispatch worktree status/log, runtime context (Orca vs standalone, service user) |
