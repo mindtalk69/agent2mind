@@ -281,7 +281,9 @@ export function scanAgents() {
       // codex: the file that owns the model, and whether it overrides the --model flag.
       configFile: def.id === 'codex' && codex.present ? codex.file : null,
       configManaged: def.id === 'codex' ? codexManaged : false,
-      provider: def.id === 'codex' ? codex.provider : null,
+      // aiProvider, not `provider`: the dashboard's Architecture view treats `provider`
+      // as the agent's identity (logo, accent), which must stay `codex`.
+      aiProvider: def.id === 'codex' ? codex.provider : null,
       providerUrl: def.id === 'codex' ? codex.baseUrl : null,
       // 'config' = codex's own block; 'azure-fallback' / 'env-fallback' = it was missing.
       providerSource: def.id === 'codex' ? codex.providerSource : null,

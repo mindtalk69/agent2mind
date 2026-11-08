@@ -70,7 +70,8 @@ test('a custom provider makes config.toml — not CODEX_FLAGS — the model sour
   assert.equal(codex.model.value, 'gpt-6.1-sol');
   assert.equal(codex.model.source, '~/.codex/config.toml');
   assert.equal(codex.configManaged, true);
-  assert.equal(codex.provider, 'azure');
+  assert.equal(codex.aiProvider, 'azure');
+  assert.equal(codex.provider, undefined); // never shadow the dashboard's identity field
   assert.equal(codex.configFile, CONFIG);
   // The deployment name must not read as an unadvertised model.
   assert.ok(codex.advertised.includes('gpt-6.1-sol'));

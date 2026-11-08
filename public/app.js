@@ -239,6 +239,7 @@ function renderFleet() {
           ${capacity ? `<span class="tag ${capacity.status === 'busy' ? 'warn' : 'ok'}">${esc(capacity.status)}${capacity.activeRuns ? ' ' + capacity.activeRuns : ''}</span>` : ''}
           ${capacity?.provider ? `<span class="tag">${esc(capacity.provider)}</span>` : ''}
           ${capacity && capacity.tokenHeadroom !== 'unknown' ? `<span class="tag ${capacity.tokenHeadroom === 'exhausted' ? 'bad' : 'warn'}">tokens ${esc(capacity.tokenHeadroom)}</span>` : ''}
+          ${capacity && capResetLabel(capacity) && capacity.tokenHeadroom !== 'unknown' ? `<span class="tag ${capacity.tokenHeadroom === 'exhausted' ? 'bad' : 'warn'}" title="When the provider lets this agent run again">resets ${esc(capResetLabel(capacity))}</span>` : ''}
           ${reasons.map(([k, v]) => `<span class="tag ${k === 'billing' || k === 'auth' || k === 'model' ? 'bad' : k === 'timeout' || k === 'scope' ? 'warn' : ''}">${esc(k)} ${v}</span>`).join('')}
           ${h.lastDate ? `<span class="tag">${esc(h.lastDate)}</span>` : '<span class="tag">no history</span>'}
         </div>
@@ -1398,10 +1399,24 @@ function archSelectedCard(model) {
   return null;
 }
 
+// A reset time only answers "when can I use this again", so show the moment and the
+// remaining wait. A missing value stays "not exposed" — never a guessed recovery.
+function capResetLabel(cap) {
+  if (!cap || !cap.resetAt) return null;
+  const at = Date.parse(cap.resetAt);
+  if (!Number.isFinite(at)) return String(cap.resetAt);
+  const clock = new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const mins = Math.round((at - Date.now()) / 60000);
+  if (mins <= 0) return `${clock} (passed)`;
+  const wait = mins < 60 ? `${mins}m` : `${Math.floor(mins / 60)}h${mins % 60 ? ' ' + (mins % 60) + 'm' : ''}`;
+  return `${clock} (in ${wait})`;
+}
+
 function archAgentFields(card) {
   const provider = PROVIDER_LABEL[card.provider] || card.provider || '—';
   const cap = card.capacity || {};
   const credits = cap.credits && cap.credits.remaining != null ? fmt$(cap.credits.remaining) + ' remaining' : '';
+  const reset = capResetLabel(cap);
   const fields = [
     ['model', card.model || 'not selected', ''],
     ['lane', card.lane || '—', ''],
@@ -1412,6 +1427,9 @@ function archAgentFields(card) {
     ['headroom', cap.tokenHeadroom || 'unknown', cap.tokenHeadroom === 'low' || cap.tokenHeadroom === 'exhausted' ? 'warn' : ''],
     ['health', card.health?.score != null ? String(card.health.score) : 'no history', card.health?.score != null && card.health.score < 70 ? 'warn' : '']
   ];
+  if (reset) fields.push(['reset', reset, cap.tokenHeadroom === 'low' || cap.tokenHeadroom === 'exhausted' ? 'warn' : '']);
+  else if (card.id === 'codex') fields.push(['reset', 'not exposed', '']);
+  if (cap.codexPlan && cap.codexPlan.usedPercent != null) fields.push(['used', String(cap.codexPlan.usedPercent) + '%', cap.codexPlan.usedPercent >= 85 ? 'warn' : '']);
   if (card.health?.dispatches != null) fields.push(['dispatches', String(card.health.dispatches), '']);
   if (cap.activeRuns != null) fields.push(['active runs', String(cap.activeRuns), cap.activeRuns ? 'warn' : '']);
   if (credits) fields.push(['credits', credits, '']);

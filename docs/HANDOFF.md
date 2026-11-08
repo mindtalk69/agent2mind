@@ -17,7 +17,12 @@ assignment — provider blocks, hooks and trust state stay byte-identical, with 
 `plan` no longer proposes a config change — only the env.sh rewrite that removes `--model`.
 **Not yet applied:** until `node src/cli.mjs apply --yes` runs in the coordinator shell (this sandbox
 cannot write `~/.config/agent2mind/env.sh`), dispatches still pass `--model gpt-5.6-sol`.
-11 new tests in `test/codex-config.test.mjs`; `npm test` passes 307/307._
+11 new tests in `test/codex-config.test.mjs`; `npm test` passes 307/307. Codex's reset time is now
+visible instead of only collected: the agent inspector shows `reset` (absolute moment plus the
+remaining wait, `not exposed` when the CLI publishes none) and `used %` whenever the codex
+app-server answers, and the Fleet card tags `resets …` while headroom is low or exhausted. The
+scan field is `aiProvider`, not `provider`, because the Architecture view uses `provider` as the
+agent's identity (logo, accent) and must keep showing codex._
 
 _2026-11-08 (7): goose — quota, not damage, plus a dispatcher plumbing gap. Live probes show the
 Azure Foundry deployment (`azure_foundry`, `gpt-5.6-sol`) rate-limited goose 4× today
