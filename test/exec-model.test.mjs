@@ -203,3 +203,52 @@ test('live adapters never invent a Hermes–JEV exchange; only simulation emits 
   assert.equal(live.filter((e) => e.type === 'collab').length, 0);
   assert.ok(EM.createSimulation('standard').events.some((e) => e.type === 'collab'));
 });
+
+test('an agent summary follows active runs, never the latest completed preview', () => {
+  const store = EM.createStore('live');
+  const live = run({ id: 'proj/live@1' });
+  const done = run({ id: 'proj/done@2', state: 'done', terminal: true, exit: 0, commits: 1, finished: '2026-01-01T11:00:00+07:00' });
+  EM.applyAll(store, EM.snapshotEvents({ runs: [live, done] }));
+  const summary = EM.agentRunSummary(store, 'pi');
+  assert.equal(summary.tasks.length, 2);
+  assert.equal(summary.latest.id, done.id);
+  assert.equal(summary.primary.id, live.id);
+  assert.equal(summary.primary.state, 'running');
+  assert.deepEqual(summary.counts, { active: 1, waiting: 0 });
+});
+
+test('running outranks waiting and queued when choosing the primary run', () => {
+  const store = EM.createStore('live');
+  EM.applyAll(store, [
+    { source: 'live', id: 'q', type: 'task.assigned', taskId: 'T-q', agent: 'pi', label: 'queued work' },
+    { source: 'live', id: 'w', type: 'task.assigned', taskId: 'T-w', agent: 'pi', label: 'blocked work' },
+    { source: 'live', id: 'w2', type: 'task.waiting', taskId: 'T-w', reason: 'waiting on review' },
+    { source: 'live', id: 'r', type: 'task.assigned', taskId: 'T-r', agent: 'pi', label: 'live work' },
+    { source: 'live', id: 'r2', type: 'agent.started', taskId: 'T-r' }
+  ]);
+  const summary = EM.agentRunSummary(store, 'pi');
+  assert.equal(summary.primary.id, 'T-r');
+  assert.deepEqual(summary.counts, { active: 2, waiting: 1 });
+  assert.equal(EM.agentSummaryText(summary), '2 active · 1 waiting');
+});
+
+test('with no active runs the primary surfaces the failed task first', () => {
+  const store = EM.createStore('live');
+  const first = run({ id: 'proj/a@1', state: 'done', terminal: true, exit: 0 });
+  const second = run({ id: 'proj/b@2', state: 'failed', terminal: true, exit: 1 });
+  EM.applyAll(store, EM.snapshotEvents({ runs: [first, second] }));
+  const summary = EM.agentRunSummary(store, 'pi');
+  assert.equal(summary.active.length, 0);
+  assert.equal(summary.primary.id, second.id);
+  assert.equal(EM.agentSummaryText(summary), '');
+});
+
+test('summaries respect the project scope and stay empty for unknown agents', () => {
+  const store = EM.createStore('live');
+  EM.applyAll(store, EM.snapshotEvents({ runs: [run()] }));
+  assert.equal(EM.agentRunSummary(store, 'pi', 'other-project').tasks.length, 0);
+  assert.equal(EM.agentRunSummary(store, 'pi', 'other-project').primary, null);
+  assert.equal(EM.agentRunSummary(store, 'ghost').primary, null);
+  assert.equal(EM.agentSummaryText(EM.agentRunSummary(store, 'ghost')), '');
+  assert.deepEqual(EM.tasksForAgent(store, 'pi').map((t) => t.id), [run().id]);
+});

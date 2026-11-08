@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import '../public/arch-motion.js';
 
 const MO = globalThis.ARCH_MOTION;
+const ROOT = path.resolve(import.meta.dirname, '..');
+const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 
 test('packet duration stays within 350–700ms and grows with length', () => {
   assert.equal(MO.packetDuration(0), 350);
@@ -76,6 +81,49 @@ test('motion budgets are restrained', () => {
   assert.ok(MO.SETTLE_MS >= 250 && MO.SETTLE_MS <= 400);
   assert.equal(MO.MAX_PACKETS_TOTAL, 12);
   assert.equal(MO.MAX_PACKETS_PER_EDGE, 2);
+});
+
+test('sender and recipient identity colors are accepted without a DOM', () => {
+  const c = MO.createController();
+  c.send({ fromEl: null, toEl: null, pathEl: null, label: 'Result', color: '#B69AFF', ackColor: '#79ADFF' });
+  c.senderPulse(null, '#B69AFF');
+  c.recipientAck(null, '#79ADFF');
+  c.clear();
+});
+
+test('dispatch, result and collab sequences carry sender and recipient accents', () => {
+  // Hermes dispatches in violet; the worker acknowledges in its own accent.
+  assert.match(app, /color: kind === 'dispatch' \? hermesColor : agentColor/);
+  assert.match(app, /ackColor: agentColor/);
+  assert.match(app, /hermes\.querySelector\('\.coord-port'\)/);
+  // Hermes–JEV messages use the sender accent with a recipient-colored ack.
+  assert.match(app, /color: fromJev \? coordAccent\('jev'\) : coordAccent\('hermes'\)/);
+  assert.match(app, /ackColor: fromJev \? coordAccent\('hermes'\) : coordAccent\('jev'\)/);
+  // Orchestrator dispatch travels in blue and lands in the recipient accent.
+  assert.match(app, /color: orchAccent\(\)/);
+  assert.match(app, /ackColor: coordAccent\(fx\.to === 'jev' \? 'jev' : 'hermes'\)/);
+  // Results return in the worker accent.
+  assert.match(app, /color: inward \? workerAccent\(agent\) : coordAccent\('hermes'\)/);
+});
+
+test('one managed timeline per working panel with visibility reconciliation', () => {
+  for (const fn of ['panelFxStart', 'panelFxStop', 'panelFxSync', 'panelFxSyncAll', 'panelFxClear', 'panelFxSetPaused', 'execReconcileFx']) {
+    assert.match(app, new RegExp('function ' + fn + '\\('), fn + ' exists');
+  }
+  assert.match(app, /el\.dataset\.activity === 'working' && panelFxAllowed/);
+  assert.match(app, /new ResizeObserver/);
+  assert.match(app, /visibilitychange/);
+  assert.match(app, /root\.dataset\.fxDensity = 'calm'/);
+  // Output-only strip updates keep the badge node (and its pulse phase).
+  assert.match(app, /function execStripSignature\(summary, conn\)/);
+  assert.match(app, /out\.textContent = lastLine/);
+});
+
+test('anime.js stays on decorative fleet polish and never touches panel activity', () => {
+  const animeUses = [...app.matchAll(/anime\(\{[^}]*targets:\s*'([^']+)'/g)].map((m) => m[1]);
+  assert.ok(animeUses.length > 0, 'anime is still used for fleet polish');
+  for (const target of animeUses) assert.match(target, /\.spark/);
+  assert.doesNotMatch(app, /MotionPathPlugin|ScrollTrigger|Draggable/);
 });
 
 test('gsap detection requires core timeline support, never plugins', () => {

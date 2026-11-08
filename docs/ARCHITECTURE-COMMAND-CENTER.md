@@ -24,9 +24,11 @@ state.
 
 ## Visual system
 
-The palette is a deep-navy system with a restrained cyan/violet/runtime-status split. Selection is
-cyan; orchestration is violet; execution outcomes are mint, amber or coral. A state is always paired
-with a word or icon, so selection never becomes confused with success or failure.
+The palette is a deep-navy system with a restrained selection/identity/status split. Selection
+is cyan; the Orchestrator container is blue; Hermes is violet and JEV is teal; every worker panel
+carries its own cool accent; execution outcomes are mint, amber or coral. A state is always paired
+with a word or icon, so selection never becomes confused with success or failure, and identity
+accents never read as execution state.
 
 | token | value | use |
 |---|---|---|
@@ -36,8 +38,11 @@ with a word or icon, so selection never becomes confused with success or failure
 | `--ink` | `#E8F0FF` | primary text |
 | `--dim` | `#94A6C2` | secondary text |
 | `--faint` | `#7E91B0` | metadata, still above 4.5:1 on raised surfaces |
-| `--cyan` | `#45D9FF` | selection, live edges, focus |
-| `--violet` | `#A78BFA` | orchestrator and coordination |
+| `--cyan` | `#45D9FF` | selection, focus, selection outline |
+| `--orchestrator` | `#79AFFF` | orchestrator container frame (quiet, no outer glow) |
+| `--hermes-fg` | `#B69AFF` | Hermes identity: monogram, rail, port, dispatch packets |
+| `--jev-fg` | `#48DDC5` | JEV identity: monogram, rail, decision packets |
+| `--identity-accent` | per agent | worker rail, icon ring, header dot, sweep, result packets |
 | `--mint` | `#42D6A4` | completed / healthy |
 | `--amber` | `#F5BE62` | waiting / attention |
 | `--coral` | `#FF7185` | failed / blocked |
@@ -105,13 +110,13 @@ background and a border for each of `idle`, `running`, `queued`, `waiting`, `com
 | primary text | `#E8F0FF` | `#14213A` |
 | secondary text | `#94A6C2` | `#52627A` |
 | panel border | `#2B3D58` | `#CAD5E5` |
-| selection / active flow | `#45D9FF` | `#007A99` |
-| orchestration | `#A78BFA` | `#7145C2` |
+| selection / focus | `#45D9FF` | `#007A99` |
+| orchestrator frame | `#79AFFF` | `#345FC5` |
 | success | `#42D6A4` | `#147D59` |
 | waiting / attention | `#F5BE62` | `#926000` |
 | error | `#FF7185` | `#C5354E` |
-| Hermes identity | `#C4B5FD` | `#6338B5` |
-| JEV identity | `#A5B4FC` | `#4549A8` |
+| Hermes identity | `#B69AFF` | `#7040BE` |
+| JEV identity | `#48DDC5` | `#087F72` |
 
 For example, the running badge uses a bright cyan label on a deep blue-tinted surface in dark mode and
 a deep teal label on a pale teal surface in light mode. The contrast checks in `test/theme.test.mjs`
@@ -119,10 +124,30 @@ evaluate the actual foreground/background pairs in both themes, including compos
 backgrounds. The muted token in light mode is `#5B6B82` so metadata remains at least 4.5:1 on raised
 surfaces.
 
-Hermes and JEV have separate subtle identity accents inside the violet Orchestrator family:
-`--hermes-*` (lilac/violet) and `--jev-*` (periwinkle/indigo), each with foreground, background and
-border tokens in both themes. Their state chips still use the independent execution-status tokens, so
-a role can be selected, running, waiting or failed without losing its recognizable identity.
+Hermes and JEV have clearly distinct identities: `--hermes-*` (luminous violet) and
+`--jev-*` (aqua teal), each with foreground, background and border tokens in both themes, applied
+to the monogram, the narrow panel rail, the header detail and the communication endpoint with only
+a faint surface tint. The Orchestrator container itself is a restrained blue frame with no outer
+glow, so the two internal panels and the actual communication carry the emphasis. Their state
+chips still use the independent execution-status tokens, so a role can be selected, running,
+waiting or failed without losing its recognizable identity.
+
+Worker panels carry individual accents from a shared identity registry
+(`public/agent-identity.js`): a curated 14-slot palette in the same cool family (the ten
+established worker hues plus leaf, orchid, clay and steel; deeper variants in light mode). Each
+agent is assigned a stable slot by its persistent agent ID — never by name, position or model —
+and assignments persist in versioned localStorage, so adding, removing or reordering agents never
+recolors an existing one. Newcomers take the free slot perceptually farthest (CIELAB distance)
+from the agents already displayed; the ten established identities stay pinned as explicit
+overrides, and Hermes/JEV hues are reserved. Each panel exposes four reusable tokens —
+`--identity-accent`, `--identity-tint`, `--identity-border`, `--identity-glow` — applied to the
+rail, icon ring, header dot, working effects and outgoing packets over the shared navy surface.
+No per-agent CSS or rendering branches exist: the registry writes `--identity-accent` inline and
+everything token-driven follows. Cohesion comes from similar brightness, restrained saturation
+and one application pattern; the accents never replace the provider logos. Idle panels keep a
+quiet identity accent with no working animation. Past palette exhaustion, slots are reused —
+preferring colors with no displayed holder — with marker shapes (dot, ring, square, diamond) on
+the header mark; names and logos always stay visible, so identity never relies on color alone.
 
 Model identity colors remain separate from status. Provider marks keep their brand colors and are put
 on a dark, neutral `--model-tile-bg` backing in both themes; a model's brand accent can never make an
@@ -222,16 +247,35 @@ counts, state precedence, blockers, coordination assignments/order/returns and m
 - Every communication animates sender → packet → recipient, coordinated by GSAP core
   (`public/arch-motion.js`, no plugins): a 190ms sender pulse, a 350–700ms packet scaled to
   connection length with a compact label (Objective, Context, Routing check, Decision, Assigning
-  task, Result), and a 280ms recipient ack. Covered paths: Orchestrator → Hermes/JEV from the
-  header dispatch anchor, Hermes ↔ JEV over parallel upper/lower paths, Hermes → workers on
-  dispatch edges, workers → gate on result edges, and deploy request/ack pulses. Handoffs show
-  sender + recipient pulses with no invented edge. At most 2 packets per edge and 12 total;
-  bursts within 350ms share one representative packet plus a ×N count while the timeline keeps
-  every event.
-- One unified `data-activity` signature drives Hermes, JEV and every worker: idle (quiet),
-  queued (static), working (2.4s orbit + short edge highlight with per-panel phase offsets),
-  waiting/cancelling (quiet amber pulse, no orbit), completed/failed/cancelled (static after a
-  320ms settle). Disconnected backends show “State unknown” with all working motion stopped.
+  task, Result), and a 280ms recipient ack. Packets travel in the sender's identity accent and
+  land with a recipient-colored acknowledgment: Hermes dispatches in violet (pulsing its dispatch
+  port first), workers acknowledge in their own accent, results return in the worker accent, and
+  Hermes ↔ JEV exchanges run over parallel upper/lower paths in violet and teal with clear
+  direction. Covered paths: Orchestrator → Hermes/JEV from the header dispatch anchor, Hermes ↔
+  JEV, Hermes → workers on dispatch edges, workers → gate on result edges, and deploy
+  request/ack pulses. Handoffs show sender + recipient pulses with no invented edge. At most 2
+  packets per edge and 12 total; bursts within 350ms share one representative packet plus a ×N
+  count while the timeline keeps every event. Inactive connections stay thin and subdued; an
+  active worker shows no traffic on its connection unless a real event fires.
+- The working animation is one reusable component driven by identity tokens and actual
+  execution state: one managed GSAP timeline per working panel (`panelFx*` in `public/app.js`,
+  keyed only by `data-activity` and `--identity-*`) coordinates three identity-colored effects —
+  an orbital arc around the icon (~3.2s), a short luminous segment
+  sweeping the panel perimeter with a fading tail (~4.2s, clipped to the rounded shape, below
+  content, never intercepting clicks), and a pulse beside the Working label (~2.1s). Phase
+  offsets keep concurrent panels organic; past four simultaneous workers the treatment drops to
+  calm density (dimmer sweep, no trail particle) without removing any indicator. The lifecycle
+  starts on entry into a working state, never restarts on output updates, and stops on idle,
+  completion, failure, cancellation, removal or confirmed cancellation; hidden tabs pause every
+  timeline and reconcile with execution state on return. Without GSAP, orbit and pulse fall back
+  to CSS keyframes and the sweep stays off.
+- One unified `data-activity` signature drives Hermes, JEV and every worker: idle (quiet
+  identity accent), queued (static), working (the coordinated treatment above), waiting/cancelling
+  (quiet amber pulse with the reason, no orbit), completed/failed/cancelled (static after a 320ms
+  settle). A panel follows its active runs, not its latest preview: with several runs it shows a
+  truthful summary such as “2 active · 1 waiting” and labels a completed preview as a recent
+  result. Disconnected backends show “State unknown” with all working motion stopped. Selection
+  is a crisp cyan outline outside the panel, always distinguishable from the animated perimeter.
   Execution state, communication pulses and selection are independent; callbacks never touch task
   state. Hidden tabs skip animation entirely so no backlog replays.
 - The shared Orchestrator symbol's hub and ring animate only when the whole run is active; Hermes has
@@ -275,7 +319,8 @@ counts, state precedence, blockers, coordination assignments/order/returns and m
 | `public/arch-model.js` | pure state derivation, task/availability/blocker/handoff helpers, route path builder |
 | `public/exec-model.js` | shared live/simulation execution event model, Orca + dispatch adapters, deterministic scenarios |
 | `public/arch-motion.js` | pure packet/activity helpers plus the GSAP-core sender → packet → recipient controller |
-| `public/app.js` | command-center rendering, selection, inspector, timeline, pan/zoom, real action flows |
+| `public/agent-identity.js` | shared identity registry: curated palette, stable allocator, persistence, panel applier |
+| `public/app.js` | command-center rendering, selection, inspector, timeline, pan/zoom, real action flows, per-panel GSAP activity lifecycle |
 | `public/style.css` | visual and motion tokens; map, panel, inspector, sheet and responsive rules |
 | `public/logo.svg` | header app mark (three connected bars/nodes), also served as the favicon; the Orchestrator symbol is inline and distinct |
 | `test/architecture-model.test.mjs` | state precedence, deploy counts, blockers, Hermes/JEV derivation, route geometry |
@@ -283,6 +328,7 @@ counts, state precedence, blockers, coordination assignments/order/returns and m
 | `test/exec-model.test.mjs` | execution store, adapters, simulation determinism and isolation |
 | `test/exec-sim-scenarios.test.mjs` | orchestrator dispatch, bidirectional collab, concurrency + idle, waiting/handoff/result, recovery |
 | `test/arch-motion.test.mjs` | packet budgets, activity mapping incl. disconnected→unknown, labels, burst keys |
+| `test/agent-identity.test.mjs` | palette conformance, allocation stability, persistence, exhaustion markers |
 | `test/theme.test.mjs` | semantic token completeness, exact palette values, WCAG AA contrast, icon-control wiring |
 | `test/activity.test.mjs` | project activity, per-agent failed/returned aggregation |
 | `test/architecture-view.test.mjs` | map viewport, inspector, fullscreen, simulator routing, failure drill-down wiring |
@@ -301,11 +347,12 @@ verification and is not a project dependency.
 ## Verification
 
 ```bash
-npm test                     # 209 tests
+npm test                     # 254 tests
 node --check public/app.js
 node --check public/arch-model.js
 node --check public/arch-motion.js
 node --check public/exec-model.js
+node --check public/agent-identity.js
 node --check src/capacity.mjs
 ```
 

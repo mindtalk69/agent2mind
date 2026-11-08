@@ -400,8 +400,9 @@ The design system, state precedence, motion rules and verification are documente
 - **JEV** — independent routing check, invoked on demand. The dashboard exposes no live JEV stream,
   so it stays on Standby and is never shown as approving every task or dispatching agents.
 - **Agent model panels** — real configured agents or project lanes with provider marks, role, model,
-  task, state, indeterminate progress when no percentage exists, and the latest recorded result. The
-  assignment edge enters through Hermes.
+  task, state, indeterminate progress when no percentage exists, and the latest recorded result. Every
+  worker panel carries its own identity accent from the shared registry (`public/agent-identity.js`),
+  assigned by agent ID and stable across reloads, and the assignment edge enters through Hermes.
 - **Inspector and activity** — contextual details for the Orchestrator container, Hermes, JEV, an
   agent, task, connection or gate, plus an expandable timeline of session actions, project dispatches
   and gate days. Selecting an agent highlights its assignment path through Hermes. The Orchestrator's
@@ -457,7 +458,9 @@ and the *Failure, retry and cancellation* scenario adds a failed test run, a ret
 Cancelling → Cancelled task. Play / pause / restart / speed; no Orca session, CLI login, API key or
 inference. Its store is bound to source `simulation` and rejects live events (and vice versa).
 Directional packets (sender pulse → travel → recipient ack, `public/arch-motion.js` + GSAP core) make
-every handoff visible; execution state, communication effects and selection stay independent, and
+every handoff visible: packets travel in the sender's accent and land with a recipient-colored
+acknowledgment. Each working panel runs its own managed timeline (icon orbit, perimeter sweep,
+badge pulse); execution state, communication effects and selection stay independent, and
 reduced motion replaces travel with static directional highlights.
 
 ## Hermes capability routing

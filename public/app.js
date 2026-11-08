@@ -72,6 +72,12 @@ function applyThemeMode(mode, { persist = true, animate = true } = {}) {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', resolved === 'light' ? '#F4F7FC' : '#080D19');
   syncThemeOptions(selected);
+  // Inline identity accents are theme-specific; repaint them with the switch.
+  // Positions, selection and run state are untouched — this is not a re-render.
+  try {
+    const aid = (typeof window !== 'undefined' && window.AGENT_IDENTITY) || null;
+    if (aid) aid.applyToDocument();
+  } catch {}
   if (persist) { try { localStorage.setItem(THEME_KEY, selected); } catch {} }
   if (animate && themeTransitionAllowed()) {
     document.documentElement.classList.add('theme-tween');
@@ -1034,7 +1040,7 @@ function archAgentCard(card, index) {
   return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(dataExec)}" data-activity="${esc(activity)}">
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
-      <span class="agent-logo-wrap">${archProviderGlyph(card)}</span>
+      <span class="agent-logo-wrap">${archProviderGlyph(card)}<span class="orbit-ring" aria-hidden="true"></span></span>
       <span class="agent-id"><b>${esc(card.id)}</b><span>${esc(card.lane)}</span></span>
       <span class="state-chip ${archTone(card.tone)}">${archStateGlyph(card.state)}${esc(card.stateLabel)}</span>
     </div>
@@ -1186,7 +1192,7 @@ function archCoordOrder(hermes) {
 function archCoordPanelHead(kind, name, role, state, selected, extra = '') {
   const label = kind === 'hermes' ? 'Hermes' : 'JEV';
   return `<header class="coord-head">
-    <span class="coord-mark ${kind}" aria-hidden="true">${kind === 'hermes' ? 'H' : 'J'}</span>
+    <span class="coord-mark ${kind}" aria-hidden="true">${kind === 'hermes' ? 'H' : 'J'}<span class="orbit-ring" aria-hidden="true"></span></span>
     <div class="coord-title"><div class="coord-kicker">inside orchestrator</div><h4>${esc(name)}</h4><span class="coord-role">${esc(role)}</span></div>
     <span class="state-chip ${archTone(state.tone)}">${archStateGlyph(state.state === 'running' ? 'running' : state.state === 'failed' ? 'failed' : state.state === 'waiting' ? 'waiting' : state.state === 'completed' ? 'completed' : 'idle')}${esc(state.stateLabel)}</span>
     ${extra}
@@ -1333,6 +1339,7 @@ function archEmptyCards(model) {
 function renderArchMap(model) {
   const world = $('#arch-world');
   if (!world) return;
+  panelFxClear();
   const cards = model.cards.map((card, index) => archAgentCard(card, index)).join('');
   // The SVG layer sits last in the tab order but behind the panels visually.
   world.innerHTML = `${archOrchestratorHtml(model)}
@@ -1340,6 +1347,8 @@ function renderArchMap(model) {
     ${archGateHtml(model)}
     ${archEdgesSvg()}`;
   applyArchSelection();
+  identityEnsureFor(model);
+  panelFxSyncAll();
 }
 
 function archEdgesSvg() {
@@ -2022,6 +2031,7 @@ function startArchActivity(force) {
 // events are applied first and motion is a side effect.
 const EM = (typeof window !== 'undefined' && window.EXEC_MODEL) || null;
 const MOTION = (typeof window !== 'undefined' && window.ARCH_MOTION) || null;
+const AID = (typeof window !== 'undefined' && window.AGENT_IDENTITY) || null;
 const EXEC_SOURCES = { dispatch: 'agent-dispatch', orca: 'Orca runs' };
 const EXEC = {
   mode: 'live', // 'live' | 'sim' — only the operator switches it, never a failure
@@ -2072,10 +2082,76 @@ function execStore() {
   return EXEC.mode === 'sim' ? EXEC.simStore : execLive();
 }
 
-function execTaskFor(agentId) {
+function execScopeProject() {
+  return EXEC.mode === 'live' ? (ARCH_PROJECT || null) : null;
+}
+
+// The panel follows the summary's primary task: the most relevant ACTIVE run
+// (running first), never a stale completed preview while work continues.
+function execSummaryFor(agentId) {
   const store = execStore();
   if (!EM || !store || !agentId) return null;
-  return EM.taskForAgent(store, agentId, EXEC.mode === 'live' ? (ARCH_PROJECT || null) : null);
+  if (typeof EM.agentRunSummary === 'function') return EM.agentRunSummary(store, agentId, execScopeProject());
+  const task = EM.taskForAgent(store, agentId, execScopeProject());
+  if (!task) return null;
+  return { tasks: [task], active: EXEC_TERMINAL.has(task.state) ? [] : [task], latest: task, primary: task, counts: { active: 0, waiting: 0 } };
+}
+
+function execTaskFor(agentId) {
+  const summary = execSummaryFor(agentId);
+  return summary ? summary.primary : null;
+}
+
+// Identity accents for communication effects. The live computed token is the
+// source of truth (it follows the theme); the mirror only covers panels that
+// are not in the DOM.
+const IDENTITY_FALLBACK = {
+  dark: { hermes: '#B69AFF', jev: '#48DDC5', orchestrator: '#79AFFF', worker: '#7FA8E8' },
+  light: { hermes: '#7040BE', jev: '#087F72', orchestrator: '#345FC5', worker: '#4A6FA5' }
+};
+function cssVarOf(el, name) {
+  try {
+    const value = el && getComputedStyle(el).getPropertyValue(name);
+    return value ? value.trim() : '';
+  } catch {
+    return '';
+  }
+}
+function identityFallback(kind) {
+  const theme = (document.documentElement.dataset.theme === 'light') ? 'light' : 'dark';
+  return (IDENTITY_FALLBACK[theme] && IDENTITY_FALLBACK[theme][kind]) || IDENTITY_FALLBACK[theme].worker;
+}
+function workerAccent(agentId) {
+  const safe = String(agentId || '').replace(/"/g, '');
+  const panel = safe ? document.querySelector(`#arch-world [data-arch-agent="${safe}"]`) : null;
+  return cssVarOf(panel, '--identity-accent') || identityFallback('worker');
+}
+function coordAccent(kind) {
+  const panel = document.querySelector(kind === 'jev' ? '#arch-world [data-arch-jev]' : '#arch-world [data-arch-hermes]');
+  return cssVarOf(panel, '--identity-accent') || identityFallback(kind === 'jev' ? 'jev' : 'hermes');
+}
+function orchAccent() {
+  return cssVarOf(document.documentElement, '--orchestrator') || identityFallback('orchestrator');
+}
+
+// Shared identity pass: every displayed panel gets its stable, theme-aware
+// accent from the registry — no per-agent CSS or rendering branches. The
+// roster seeds allocation so assignments never depend on which map is open.
+function identityEnsureFor(model) {
+  if (!AID) return;
+  try {
+    const ids = new Set();
+    for (const agent of (S && S.scan && S.scan.agents) || []) {
+      if (agent && agent.id) ids.add(agent.id);
+    }
+    const cards = (model && model.cards) || [];
+    for (const card of cards) {
+      if (card && card.id) ids.add(card.id);
+    }
+    const displayed = cards.map((card) => card.id).filter(Boolean);
+    AID.registry().ensure([...ids], displayed);
+    AID.applyToDocument();
+  } catch {}
 }
 
 // Dispatch runs belong to a project; Orca tasks belong to the selected Run.
@@ -2094,7 +2170,9 @@ function execToolGlyph() {
   return '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.6 1.6a2.6 2.6 0 0 0-3 3.4L1.7 7.9a1 1 0 0 0 1.4 1.4L6 6.4a2.6 2.6 0 0 0 3.4-3L8 4.8 6.9 4.6 6.7 3.5z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg>';
 }
 
-function execStripInner(task) {
+function execStripInner(summary) {
+  const task = summary && summary.primary;
+  if (!task) return '';
   const live = EXEC.mode === 'live';
   const where = live && task.project && !ARCH_PROJECT ? `${task.project} · ${task.label}` : task.label;
   const unknown = live && (EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable') && ['assigned', 'running', 'waiting', 'cancelling'].includes(task.state);
@@ -2108,15 +2186,23 @@ function execStripInner(task) {
       : '';
   const last = task.state === 'cancelled' ? '' : execLastLine(task.output);
   const out = last ? `<span class="exec-out" title="latest output line">${esc(last)}</span>` : '';
+  const pulse = !unknown && task.state === 'running' ? '<span class="exec-pulse" aria-hidden="true"></span>' : '';
   const badge = unknown
     ? '<span class="exec-badge idle">State unknown</span>'
-    : `<span class="exec-badge ${EM.TONES[task.state] || 'idle'}">${esc(EM.LABELS[task.state] || task.state)}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}</span>`;
-  return `<div class="exec-head">${badge}<span class="exec-task" title="${esc(where)}">${esc(where)}</span></div>${tool}${reason}${out}`;
+    : `<span class="exec-badge ${EM.TONES[task.state] || 'idle'}">${pulse}${esc(EM.LABELS[task.state] || task.state)}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}</span>`;
+  const multi = EM.agentSummaryText ? EM.agentSummaryText(summary) : '';
+  const outline = multi ? `<span class="exec-summary" title="live runs held by this agent">${esc(multi)}</span>` : '';
+  const latest = summary.latest;
+  const recent = latest && latest !== task && EXEC_TERMINAL.has(latest.state)
+    ? `<span class="exec-recent" title="most recently assigned task; the panel above follows the live run">Recent result · ${esc(latest.label || latest.id)} — ${esc(EM.LABELS[latest.state] || latest.state)}</span>`
+    : '';
+  return `<div class="exec-head">${badge}<span class="exec-task" title="${esc(where)}">${esc(where)}</span></div>${tool}${reason}${out}${outline}${recent}`;
 }
 
 function archExecStrip(agentId) {
-  const task = EM ? execTaskFor(agentId) : null;
-  return `<div class="exec-strip" data-exec-strip ${task ? '' : 'hidden'}>${task ? execStripInner(task) : ''}</div>`;
+  const summary = EM ? execSummaryFor(agentId) : null;
+  const task = summary ? summary.primary : null;
+  return `<div class="exec-strip" data-exec-strip ${task ? '' : 'hidden'}>${task ? execStripInner(summary) : ''}</div>`;
 }
 
 function execRunLine() {
@@ -2511,6 +2597,7 @@ function execPaint(effects) {
   const line = $('#exec-run-line');
   if (line) line.innerHTML = execRunLine();
   execEdgeClasses();
+  panelFxSyncAll();
   execPaintHeader();
   if (EXEC.mode === 'sim') {
     archSetStatus($('#arch-overall'), archOverall(ARCH_UI.model));
@@ -2528,33 +2615,67 @@ function execPaint(effects) {
   execAnimate(effects);
 }
 
+function execStripSignature(summary, conn) {
+  const task = summary ? summary.primary : null;
+  if (!task) return 'empty';
+  const latest = summary.latest;
+  return [task.id, task.state, task.attempt, task.reason || '', task.tool ? task.tool.label : '',
+    summary.tasks.length, summary.counts.active, summary.counts.waiting,
+    latest && latest !== task ? latest.id + latest.state : '', conn].join('|');
+}
+
 function execPatchCard(el, task) {
   const conn = EXEC.mode === 'live' ? EXEC.conn : 'connected';
-  if (task && MOTION) {
-    const activity = MOTION.activityForTask(task.state, conn);
-    el.dataset.execState = activity === 'unknown' ? 'unknown' : task.state;
+  const summary = EM ? execSummaryFor(el.dataset.archAgent) : null;
+  const primary = (summary && summary.primary) || task || null;
+  if (primary && MOTION) {
+    const activity = MOTION.activityForTask(primary.state, conn);
+    el.dataset.execState = activity === 'unknown' ? 'unknown' : primary.state;
     el.dataset.activity = activity;
-  } else if (task) {
-    el.dataset.execState = task.state;
-    el.dataset.activity = task.state === 'running' ? 'working' : task.state;
+  } else if (primary) {
+    el.dataset.execState = primary.state;
+    el.dataset.activity = primary.state === 'running' ? 'working' : primary.state;
   } else {
     el.dataset.execState = '';
     el.dataset.activity = el.dataset.agentState === 'running' ? 'working' : (el.dataset.agentState || 'idle');
   }
   const strip = el.querySelector('[data-exec-strip]');
   if (strip) {
-    strip.hidden = !task;
-    strip.innerHTML = task ? execStripInner(task) : '';
+    if (!primary) {
+      strip.hidden = true;
+      if (strip.dataset.sig !== 'empty') { strip.innerHTML = ''; strip.dataset.sig = 'empty'; strip.dataset.out = ''; }
+    } else {
+      strip.hidden = false;
+      const lastLine = primary.state === 'cancelled' ? '' : execLastLine(primary.output);
+      const sig = summary ? execStripSignature(summary, conn) : primary.id + primary.state;
+      if (strip.dataset.sig !== sig) {
+        strip.innerHTML = summary ? execStripInner(summary) : '';
+        strip.dataset.sig = sig;
+        strip.dataset.out = lastLine;
+      } else if (strip.dataset.out !== lastLine) {
+        // Output-only update: refresh the last line in place so the badge
+        // pulse and the panel timeline keep their phase.
+        const out = strip.querySelector('.exec-out');
+        if (out && lastLine) { out.textContent = lastLine; }
+        else { strip.innerHTML = summary ? execStripInner(summary) : ''; }
+        strip.dataset.out = lastLine;
+      }
+    }
   }
-  if (EXEC.mode !== 'sim') return;
+  if (EXEC.mode !== 'sim') { panelFxSync(el); return; }
   const card = (ARCH_UI.model.cards || []).find((c) => c.id === el.dataset.archAgent);
-  if (!card) return;
+  if (!card) { panelFxSync(el); return; }
   el.dataset.agentState = card.state;
   el.style.setProperty('--state-color', archToneVar(card.tone));
-  const chip = el.querySelector('.agent-top .state-chip');
-  if (chip) { chip.className = 'state-chip ' + archTone(card.tone); chip.innerHTML = archStateGlyph(card.state) + esc(card.stateLabel); }
-  const text = el.querySelector('.agent-task');
-  if (text) text.textContent = card.task;
+  const cardSig = card.state + '|' + card.stateLabel + '|' + card.task;
+  if (el.dataset.cardSig !== cardSig) {
+    el.dataset.cardSig = cardSig;
+    const chip = el.querySelector('.agent-top .state-chip');
+    if (chip) { chip.className = 'state-chip ' + archTone(card.tone); chip.innerHTML = archStateGlyph(card.state) + esc(card.stateLabel); }
+    const text = el.querySelector('.agent-task');
+    if (text) text.textContent = card.task;
+  }
+  panelFxSync(el);
 }
 
 function execEdgeClasses() {
@@ -2607,6 +2728,213 @@ function execRerenderInspector() {
 
 function execMotion() {
   return MOTION ? MOTION.motion() : null;
+}
+
+/* panel activity lifecycle: one GSAP timeline per working panel.
+   Orbit + perimeter sweep + badge pulse stay coordinated, start only on entry
+   into a working state, and never restart on output updates. CSS owns every
+   color; GSAP owns only rotation, position and opacity. Anime.js never
+   touches these properties (it only fades the Fleet spark bars). */
+const PANEL_FX = new Map();
+let panelFxObserver = null;
+
+function panelFxGsap() {
+  if (MOTION && typeof MOTION.hasGsap === 'function' && !MOTION.hasGsap()) return null;
+  const g = typeof window !== 'undefined' ? window.gsap : null;
+  return g && typeof g.timeline === 'function' && typeof g.to === 'function' ? g : null;
+}
+function panelFxAllowed() {
+  if (typeof document !== 'undefined' && document.hidden) return false;
+  if (!ARCH_UI.motion || ARCH_UI.paused || !archVisible()) return false;
+  return !!panelFxGsap();
+}
+function panelFxIndex(el) {
+  const parent = el && el.parentElement;
+  const panels = parent ? [...parent.querySelectorAll('.agent-panel, .coord-panel')] : [el];
+  const at = panels.indexOf(el);
+  return at < 0 ? 0 : at;
+}
+function panelFxPhase(el, slot) {
+  const raw = cssVarOf(el, '--phase');
+  const parsed = raw ? parseFloat(raw) : NaN;
+  if (Number.isFinite(parsed)) return Math.abs(parsed);
+  return (Math.max(0, slot || 0) % 8) * 0.37;
+}
+function panelFxBuildSweep(el) {
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  if (!w || !h || w < 40 || h < 40) return null;
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('class', 'panel-sweep');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  const inset = 2;
+  const path = document.createElementNS(NS, 'rect');
+  path.setAttribute('x', String(inset));
+  path.setAttribute('y', String(inset));
+  path.setAttribute('width', String(Math.max(8, w - inset * 2)));
+  path.setAttribute('height', String(Math.max(8, h - inset * 2)));
+  path.setAttribute('rx', '13');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('class', 'sweep-path');
+  const trail = document.createElementNS(NS, 'circle');
+  trail.setAttribute('r', '4.5');
+  trail.setAttribute('class', 'sweep-trail');
+  const head = document.createElementNS(NS, 'circle');
+  head.setAttribute('r', '2.4');
+  head.setAttribute('class', 'sweep-head');
+  svg.append(path, trail, head);
+  el.prepend(svg);
+  let len = 0;
+  try { len = path.getTotalLength(); } catch { len = 0; }
+  if (!len) { svg.remove(); return null; }
+  const sweep = { svg, path, head, trail, len };
+  panelFxPlace(sweep, 0);
+  return sweep;
+}
+function panelFxPlace(sweep, p) {
+  if (!sweep || !sweep.len) return;
+  try {
+    const q = (((p % 1) + 1) % 1);
+    const pt = sweep.path.getPointAtLength(q * sweep.len);
+    sweep.head.setAttribute('cx', pt.x.toFixed(1));
+    sweep.head.setAttribute('cy', pt.y.toFixed(1));
+    const bt = sweep.path.getPointAtLength(((q + 1 - 0.055) % 1) * sweep.len);
+    sweep.trail.setAttribute('cx', bt.x.toFixed(1));
+    sweep.trail.setAttribute('cy', bt.y.toFixed(1));
+  } catch {}
+}
+function panelFxAttachPulse(g, record) {
+  const dot = record.el.querySelector('.exec-badge .exec-pulse');
+  if (!dot || record.pulseEl === dot) return;
+  if (record.pulseTween) { try { record.pulseTween.kill(); } catch {} record.pulseTween = null; }
+  record.pulseEl = dot;
+  const dur = 2.0 + (record.slot % 3) * 0.15;
+  g.set(dot, { opacity: 0.45, scale: 0.82, transformOrigin: '50% 50%' });
+  const tween = g.to(dot, { opacity: 1, scale: 1.12, duration: dur / 2, yoyo: true, repeat: -1, ease: 'sine.inOut' });
+  tween.progress((record.phase % dur) / dur);
+  record.pulseTween = tween;
+  if (record.timeline) record.timeline.add(tween, 0);
+}
+function panelFxStart(el) {
+  const g = panelFxGsap();
+  if (!g || PANEL_FX.has(el) || !el.isConnected) return;
+  const slot = panelFxIndex(el);
+  const record = { el, slot, phase: panelFxPhase(el, slot), timeline: g.timeline(), sweep: null, pulseTween: null, pulseEl: null };
+  const ring = el.querySelector('.orbit-ring');
+  if (ring) {
+    const dur = 3.1 + (slot % 4) * 0.2;
+    const tween = g.to(ring, { rotation: '+=360', duration: dur, repeat: -1, ease: 'none' });
+    tween.progress((record.phase % dur) / dur);
+    record.timeline.add(tween, 0);
+  }
+  const sweep = panelFxBuildSweep(el);
+  if (sweep) {
+    record.sweep = sweep;
+    const proxy = { p: 0 };
+    const dur = 4.1 + (slot % 5) * 0.18;
+    const tween = g.to(proxy, { p: 1, duration: dur, repeat: -1, ease: 'none', onUpdate: () => panelFxPlace(sweep, proxy.p) });
+    tween.progress((record.phase % dur) / dur);
+    record.timeline.add(tween, 0);
+    panelFxPlace(sweep, proxy.p);
+  }
+  panelFxAttachPulse(g, record);
+  el.classList.add('is-gsap');
+  PANEL_FX.set(el, record);
+  panelFxObserve(el);
+}
+function panelFxStop(el) {
+  const record = PANEL_FX.get(el);
+  el.classList.remove('is-gsap');
+  panelFxUnobserve(el);
+  if (!record) return;
+  PANEL_FX.delete(el);
+  try { if (record.timeline) record.timeline.kill(); } catch {}
+  if (record.sweep && record.sweep.svg) record.sweep.svg.remove();
+  const g = panelFxGsap();
+  if (g) {
+    try {
+      if (record.pulseEl && record.pulseEl.isConnected) g.set(record.pulseEl, { clearProps: 'opacity,scale' });
+      const ring = el.querySelector('.orbit-ring');
+      if (ring) g.set(ring, { clearProps: 'rotation' });
+    } catch {}
+  }
+}
+function panelFxSync(el) {
+  if (!el || !el.isConnected) return;
+  if (el.dataset.activity === 'working' && panelFxAllowed()) {
+    if (!PANEL_FX.has(el)) panelFxStart(el);
+    else {
+      const record = PANEL_FX.get(el);
+      const dot = el.querySelector('.exec-badge .exec-pulse');
+      if (dot !== record.pulseEl) {
+        const g = panelFxGsap();
+        if (g) panelFxAttachPulse(g, record);
+      }
+    }
+  } else if (PANEL_FX.has(el)) {
+    panelFxStop(el);
+  }
+}
+function panelFxSyncAll() {
+  const panels = [...document.querySelectorAll('#arch-world .agent-panel, #arch-world .coord-panel')];
+  for (const el of panels) panelFxSync(el);
+  const working = panels.filter((el) => el.dataset.activity === 'working').length;
+  const root = document.querySelector('#arch-root');
+  if (root) {
+    if (working > 4) root.dataset.fxDensity = 'calm';
+    else delete root.dataset.fxDensity;
+  }
+  for (const record of PANEL_FX.values()) {
+    if (record.sweep && record.sweep.trail) record.sweep.trail.style.display = working > 4 ? 'none' : '';
+  }
+}
+function panelFxSetPaused(paused) {
+  for (const record of PANEL_FX.values()) {
+    try {
+      if (!record.timeline) continue;
+      if (paused) record.timeline.pause();
+      else record.timeline.play();
+    } catch {}
+  }
+}
+function panelFxClear() {
+  for (const el of [...PANEL_FX.keys()]) panelFxStop(el);
+  const root = document.querySelector('#arch-root');
+  if (root) delete root.dataset.fxDensity;
+}
+function panelFxObserve(el) {
+  if (typeof ResizeObserver === 'undefined') return;
+  if (!panelFxObserver) {
+    panelFxObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) panelFxResize(entry.target);
+    });
+  }
+  try { panelFxObserver.observe(el); } catch {}
+}
+function panelFxUnobserve(el) {
+  try { if (panelFxObserver) panelFxObserver.unobserve(el); } catch {}
+}
+function panelFxResize(el) {
+  const record = PANEL_FX.get(el);
+  if (!record || !record.sweep || !record.sweep.svg.isConnected) return;
+  const w = el.offsetWidth;
+  const h = el.offsetHeight;
+  if (!w || !h) return;
+  const inset = 2;
+  record.sweep.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  record.sweep.path.setAttribute('width', String(Math.max(8, w - inset * 2)));
+  record.sweep.path.setAttribute('height', String(Math.max(8, h - inset * 2)));
+  try { record.sweep.len = record.sweep.path.getTotalLength(); } catch {}
+}
+// After visibility, pause or motion changes: re-read execution state, drop
+// stale timelines, start missing ones. State always leads; motion follows.
+function execReconcileFx() {
+  if (!archVisible() || !ARCH_UI.model) { panelFxClear(); return; }
+  document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => execPatchCard(el, execTaskFor(el.dataset.archAgent)));
+  if (EXEC.mode === 'sim') execPaintSimPanels();
+  panelFxSyncAll();
 }
 
 function execAnimate(effects) {
@@ -2673,6 +3001,8 @@ function execCollab(fx) {
     edgeGroup: null,
     edgeId: MOTION.coalesceKey(fx),
     tone: 'coord',
+    color: fromJev ? coordAccent('jev') : coordAccent('hermes'),
+    ackColor: fromJev ? coordAccent('hermes') : coordAccent('jev'),
     label: '',
     motion: false
   });
@@ -2724,12 +3054,26 @@ function execPulse(fx, kind) {
   const toEl = kind === 'dispatch' ? worker : gate;
   const motion = execMotion();
   const label = MOTION ? MOTION.labelForFx(typeof fx === 'string' ? { kind: kind === 'dispatch' ? 'assign' : 'return', agent } : fx) : '';
+  const hermesColor = coordAccent('hermes');
+  const agentColor = workerAccent(agent);
+  const pulsePort = () => {
+    if (kind !== 'dispatch' || !hermes) return;
+    const port = hermes.querySelector('.coord-port');
+    if (port) execOneShot(port, 'is-sending', 340);
+  };
   if (!motion || !MOTION || !ARCH_UI.motion || ARCH_UI.paused || ARCH_UI.mode !== 'canvas') {
     if (group) execOneShot(group, 'is-static-flash', 850);
-    if (fromEl) execOneShot(fromEl, 'is-talking', 700);
-    if (toEl) setTimeout(() => execOneShot(toEl, 'is-receiving', 600), 150);
+    if (motion) {
+      motion.senderPulse(fromEl, kind === 'dispatch' ? hermesColor : agentColor);
+      setTimeout(() => motion.recipientAck(toEl, agentColor), 150);
+    } else {
+      if (fromEl) execOneShot(fromEl, 'is-talking', 700);
+      if (toEl) setTimeout(() => execOneShot(toEl, 'is-receiving', 600), 150);
+    }
+    pulsePort();
     return;
   }
+  pulsePort();
   motion.send({
     fromEl,
     toEl,
@@ -2737,6 +3081,8 @@ function execPulse(fx, kind) {
     edgeGroup: group,
     edgeId: (kind === 'dispatch' ? 'dispatch:' : 'result:') + safe,
     tone: kind === 'dispatch' ? 'flow' : 'result',
+    color: kind === 'dispatch' ? hermesColor : agentColor,
+    ackColor: agentColor,
     label,
     motion: true
   });
@@ -2749,8 +3095,8 @@ function execHandoff(fx) {
   // No direct agent→agent edge exists, so show sender + recipient pulses
   // without inventing a connection.
   if (motion) {
-    motion.senderPulse(fromEl || toEl);
-    setTimeout(() => motion.recipientAck(toEl), 180);
+    motion.senderPulse(fromEl || toEl, workerAccent(fx.from || fx.agent));
+    setTimeout(() => motion.recipientAck(toEl, workerAccent(fx.agent)), 180);
   }
   execFlash(fx.agent, 'exec-handoff', 1100);
   if (fx.from) execFlash(fx.from, 'exec-handoff', 1100);
@@ -2790,6 +3136,8 @@ function execOrchestratorDispatch(fx) {
     edgeGroup: null,
     edgeId: MOTION.coalesceKey(fx),
     tone: 'coord',
+    color: orchAccent(),
+    ackColor: coordAccent(fx.to === 'jev' ? 'jev' : 'hermes'),
     label: MOTION.labelForFx(fx),
     motion: ARCH_UI.motion && !ARCH_UI.paused
   });
@@ -2837,7 +3185,8 @@ function execSettle(agent, ok) {
 function simCards() {
   const store = EXEC.simStore;
   return (EXEC.sim ? EXEC.sim.agents : []).map((a) => {
-    const task = store ? EM.taskForAgent(store, a.id) : null;
+    const summary = store && EM.agentRunSummary ? EM.agentRunSummary(store, a.id, null) : null;
+    const task = summary ? summary.primary : (store ? EM.taskForAgent(store, a.id) : null);
     const state = task ? EXEC_CARD_STATE[task.state] || 'idle' : 'idle';
     return {
       sim: true,
@@ -2969,9 +3318,15 @@ function execPaintSimPanels() {
   set('#exec-jev-activity', simJevActivity());
   set('#exec-hermes-assign', simAssignments());
   const hPanel = document.querySelector('#arch-world [data-arch-hermes]');
-  if (hPanel) hPanel.dataset.activity = hState.state === 'running' ? 'working' : hState.state;
+  if (hPanel) {
+    hPanel.dataset.activity = hState.state === 'running' ? 'working' : hState.state;
+    panelFxSync(hPanel);
+  }
   const jPanel = document.querySelector('#arch-world [data-arch-jev]');
-  if (jPanel) jPanel.dataset.activity = jState.state === 'running' ? 'working' : jState.state;
+  if (jPanel) {
+    jPanel.dataset.activity = jState.state === 'running' ? 'working' : jState.state;
+    panelFxSync(jPanel);
+  }
   const objective = $('#exec-objective');
   if (objective && EXEC.simStore.run.objective) objective.textContent = EXEC.simStore.run.objective;
   const chip = $('#exec-run-chip');
@@ -2998,11 +3353,14 @@ function renderSimHeader(model) {
 function renderSimMap(model) {
   const world = $('#arch-world');
   if (!world) return;
+  panelFxClear();
   world.innerHTML = `${simOrchestratorHtml()}
     <div class="agent-grid" aria-label="Simulated agent panels">${model.cards.map((card, index) => archAgentCard(card, index)).join('')}</div>
     ${simGateHtml()}
     ${archEdgesSvg()}`;
   applyArchSelection();
+  identityEnsureFor(model);
+  panelFxSyncAll();
 }
 
 /* inspector + timeline */
@@ -3048,11 +3406,19 @@ function execInspectorTask(task) {
   </div>`;
 }
 
+function execOtherRuns(summary) {
+  if (!EM || !summary || !summary.tasks || summary.tasks.length < 2) return '';
+  const rest = summary.tasks.filter((t) => t !== summary.primary);
+  if (!rest.length) return '';
+  return `<div class="inspector-block"><h4>Other runs in this scope</h4><ul class="exec-assign">${rest.map((t) => `<li class="${EM.TONES[t.state] || 'idle'}"><span class="mdot"></span><b>${esc(t.label || t.id)}</b><span>${esc(t.reason || '')}</span><em>${esc(EM.LABELS[t.state] || t.state)}</em></li>`).join('')}</ul></div>`;
+}
+
 function execInspectorLive(agentId) {
   if (!EM) return '';
-  const task = execTaskFor(agentId);
+  const summary = execSummaryFor(agentId);
+  const task = summary ? summary.primary : execTaskFor(agentId);
   if (!task) return `<div class="inspector-block exec-block"><h4>Live execution</h4><p class="exec-note">No ${EXEC.source === 'orca' ? 'Orca task' : 'agent-dispatch run'} for this agent in the current scope.</p></div>`;
-  return execInspectorTask(task);
+  return execInspectorTask(task) + execOtherRuns(summary);
 }
 
 /* failed-task drill-down: the run-line count is a door, not a dead end */
@@ -3154,12 +3520,13 @@ function simInspector(selection) {
   if (selection.kind === 'agent' || selection.kind === 'connection') {
     const id = selection.kind === 'agent' ? selection.id : selection.agentId;
     const agent = (EXEC.sim.agents || []).find((a) => a.id === id);
-    const task = EM.taskForAgent(store, id);
+    const summary = EM.agentRunSummary ? EM.agentRunSummary(store, id, null) : null;
+    const task = summary ? summary.primary : EM.taskForAgent(store, id);
     const extra = selection.kind === 'connection'
       ? `<div class="inspector-block"><h4>${selection.edgeKind === 'dispatch' ? 'Assignment path' : 'Result path'}</h4><p>${selection.edgeKind === 'dispatch' ? 'Hermes assigns work to this agent through the dispatch port.' : 'This agent returns its result to result collection.'}</p></div>`
       : '';
     return head(selection.kind === 'agent' ? 'Simulated agent' : 'Simulated connection', agent ? agent.label : id, agent ? `${agent.lane} · ${agent.model}` : '')
-      + `<div class="inspector-body">${banner}${extra}${task ? execInspectorTask(task) : '<div class="inspector-block"><p>No task assigned yet.</p></div>'}</div>`;
+      + `<div class="inspector-body">${banner}${extra}${task ? execInspectorTask(task) + execOtherRuns(summary) : '<div class="inspector-block"><p>No task assigned yet.</p></div>'}</div>`;
   }
   if (selection.kind === 'hermes') {
     return head('Agent Coordinator', 'Hermes', 'simulation · arranges and assigns work')
@@ -3631,6 +3998,8 @@ function archPulse(agentIds, direction) {
       edgeGroup: group,
       edgeId: 'deploy:' + agent,
       tone: inward ? 'result' : 'flow',
+      color: inward ? workerAccent(agent) : coordAccent('hermes'),
+      ackColor: inward ? coordAccent('hermes') : workerAccent(agent),
       label: inward ? 'Result' : 'Assigning task',
       motion: true,
       reverse: inward
@@ -3797,6 +4166,7 @@ function renderArchitecture() {
   if (!root) return;
   if (!archVisible()) {
     ARCH_UI.mounted = false;
+    panelFxSetPaused(true);
     renderTopStatus();
     return;
   }
@@ -3884,8 +4254,14 @@ function archSetPaused(paused) {
   const root = $('#arch-root');
   if (root) root.dataset.paused = ARCH_UI.paused ? 'true' : 'false';
   document.body.classList.toggle('arch-paused', ARCH_UI.paused);
-  if (ARCH_UI.paused) stopArchActivity();
-  else if (archVisible() && ARCH_PROJECT) startArchActivity();
+  if (ARCH_UI.paused) {
+    stopArchActivity();
+    panelFxSetPaused(true);
+  } else {
+    if (archVisible() && ARCH_PROJECT) startArchActivity();
+    panelFxSetPaused(false);
+    execReconcileFx();
+  }
   execSync();
 }
 
@@ -3936,6 +4312,15 @@ function initArchitecture() {
   document.addEventListener('fullscreenchange', () => {
     archSyncFullscreen();
     scheduleArchLayout();
+  });
+  // Hidden tabs freeze every panel timeline; returning reconciles motion
+  // with the current execution state instead of replaying a backlog.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) panelFxSetPaused(true);
+    else {
+      panelFxSetPaused(false);
+      execReconcileFx();
+    }
   });
   // Fallback overlay has no browser exit: Esc leaves it.
   document.addEventListener('keydown', (e) => {
@@ -4031,6 +4416,8 @@ function initArchitecture() {
       archSyncMotion();
       const motion = execMotion();
       if (motion) motion.clear();
+      if (ARCH_UI.motion) execReconcileFx();
+      else panelFxClear();
       return;
     }
     if (target.closest('[data-arch-inspector-toggle]')) { archToggleInspector(); return; }
@@ -4920,7 +5307,7 @@ function toolingLoadingModal(project) {
 }
 
 // Third-party tools are not ours. Show the credit, source, licence and
-// commercial terms, then require an explicit tick before any write.
+// terms, then require an explicit tick before any write.
 async function openToolingConsent(project, button) {
   const box = $('#tooling-modal');
   if (!box) return;
@@ -4944,7 +5331,7 @@ async function openToolingConsent(project, button) {
     <div class="why"><b>Credit:</b> ${esc(t.credit || t.vendor)}</div>
     <div class="why"><b>Source:</b> <a href="${esc(t.source)}" target="_blank" rel="noopener noreferrer">${esc(t.source)}</a></div>
     <div class="why"><b>Licence:</b> ${esc(t.license)} — <a href="${esc(t.licenseUrl)}" target="_blank" rel="noopener noreferrer">terms</a></div>
-    <div class="why"><b>Commercial:</b> ${esc(t.commercial)}</div>
+    <div class="why"><b>${t.nonCommercial ? 'Use' : 'Commercial'}:</b> ${esc(t.commercial)}</div>
     <div class="why"><b>What it does:</b> ${esc(t.why || '')}</div>
   </div>`).join('');
   box.innerHTML = `<div class="modal-bg" data-close-tooling></div>
@@ -4955,7 +5342,7 @@ async function openToolingConsent(project, button) {
         ${tools}
         <label class="chk" style="display:flex;gap:9px;align-items:flex-start;margin-top:14px;line-height:1.45">
           <input type="checkbox" id="third-party-accept">
-          <span>I have reviewed each tool's source, licence and commercial terms, and I will comply with them. I understand agent2mind does not bundle, warrant or support these projects.</span>
+          <span>I have reviewed each tool's source, licence and terms, and I will comply with them. I understand agent2mind does not bundle, warrant or support these projects.</span>
         </label>
       </div>
       <div class="docs-foot"><span class="src">nothing is written until you continue</span><button class="btn ghost" data-close-tooling>Cancel</button><button class="btn" data-confirm-tooling="${esc(project)}">Accept and continue</button></div>

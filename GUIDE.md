@@ -166,8 +166,7 @@ and are skipped; `--no-mcp` opts out.
 
 RTK, jCodeMunch, TokenEconomizer and uv are third-party tools. Applying is gated: the dashboard
 shows a popup with each credit, source and licence, and the CLI requires `--accept-third-party`
-after `--yes`. See `docs/THIRD-PARTY.md`; jCodeMunch is free for non-commercial use only and
-commercial use needs a paid licence.
+after `--yes`. See `docs/THIRD-PARTY.md`; jCodeMunch is free for non-commercial use; commercial use needs a paid licence.
 
 ## 5. Reading the dashboard
 
@@ -198,8 +197,8 @@ The failure classes, and what each one is *telling you*:
 
 Open **Architecture** (`#architecture`) for the mission-control view. The design system and motion
 rules are in [`docs/ARCHITECTURE-COMMAND-CENTER.md`](docs/ARCHITECTURE-COMMAND-CENTER.md). The footer
-legend pairs every color with a label: cyan is selection and live connections, violet is orchestration, mint is a real
-completion, amber is waiting, and coral is an error.
+legend pairs every color with a label: cyan is selection, violet is Hermes, teal is JEV, each worker
+panel carries its own accent, and mint/amber/coral report completion, waiting and error.
 
 - **Project rail** — one map per project plus **Fleet overview**. Selecting a map is inspection-only;
   it does **not** tick the project in Projects. Tick projects in **Projects** when you want
@@ -240,8 +239,10 @@ completion, amber is waiting, and coral is an error.
   a panel or connection. **Motion** turns packets and orbits off and
   leaves static directional highlights with the same state labels; `prefers-reduced-motion` is
   honored on first load anyway. Every handoff animates sender → packet → recipient with a compact
-  label (Objective, Routing check, Decision, Assigning task, Result); working panels share one orbit
-  + edge treatment with phase offsets, and selection stays a separate crisp outline.
+  label (Objective, Routing check, Decision, Assigning task, Result); packets use the sender's accent
+  and land with a recipient-colored acknowledgment. Each working panel runs its own coordinated
+  treatment (icon orbit + perimeter sweep + badge pulse) with phase offsets, and selection stays a
+  separate crisp outline.
 - **Theme** — the three-icon header control offers **Dark**, **Light** and **System**. Dark is the default;
   the choice is saved in the browser. System follows the OS and changes live. Switching themes keeps
   the map position, selected panel, task progress and orchestrator stage intact. Light mode uses
@@ -477,7 +478,7 @@ agent2mind/
   docs/CONTEXTS.md      Claude Code TUI vs Orca: roots, MCP config, JEV key, checks
   docs/TOKEN-STRATEGY.md  token layers, agent coverage, dispatch budget plan
   docs/TOOLING-INSTALL.md clean-machine install: RTK, jCodeMunch, TokenEconomizer
-  docs/THIRD-PARTY.md   credits, sources, licences and commercial terms for those tools
+  docs/THIRD-PARTY.md   credits, sources and licences for those tools
   bin/install-tooling.sh  dry-run-by-default installer for the current account
 ```
 

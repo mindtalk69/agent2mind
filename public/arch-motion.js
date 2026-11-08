@@ -182,7 +182,9 @@
 
     // Animate a head + soft trail along an SVG path using GSAP core only.
     // getPointAtLength is the geometry source; no MotionPathPlugin is needed.
-    function travel({ pathEl, layer, tone, label, duration, reverse, onDone }) {
+    // `color` tints the packet with the sender's identity accent; the tone
+    // class stays as the shape/label fallback.
+    function travel({ pathEl, layer, tone, color, label, duration, reverse, onDone }) {
       const d = doc();
       if (!d || !pathEl || !layer) {
         if (typeof onDone === 'function') onDone();
@@ -201,7 +203,8 @@
       }
       const NS = 'http://www.w3.org/2000/svg';
       const group = d.createElementNS(NS, 'g');
-      group.setAttribute('class', 'a2m-packet t-' + (tone || 'flow'));
+      group.setAttribute('class', 'a2m-packet t-' + (tone || 'flow') + (color ? ' tint' : ''));
+      if (color) group.style.setProperty('--packet-color', String(color));
       group.setAttribute('aria-hidden', 'true');
       const trail = d.createElementNS(NS, 'circle');
       trail.setAttribute('r', '5.5');
@@ -284,14 +287,24 @@
       return tl;
     }
 
-    function senderPulse(el) {
+    // Optional identity colors: the sender pulse and the recipient ack read
+    // in the participants' accents. Vars are cleared with the pulse classes.
+    function tintVar(el, name, color, ms) {
+      if (!el || !el.style || !color) return;
+      el.style.setProperty(name, String(color));
+      setTimeout(() => el.style.removeProperty(name), ms);
+    }
+
+    function senderPulse(el, color) {
       pulseClass(el, 'is-sending', SENDER_MS + 60);
+      tintVar(el, '--send-accent', color, SENDER_MS + 80);
       const chip = el && el.querySelector ? el.querySelector('.state-chip, .coord-mark, .orch-dispatch-anchor') : null;
       if (chip) pulseClass(chip, 'is-sending', SENDER_MS + 60);
     }
 
-    function recipientAck(el) {
+    function recipientAck(el, color) {
       pulseClass(el, 'is-receiving', RECIPIENT_MS + 80);
+      tintVar(el, '--ack-accent', color, RECIPIENT_MS + 100);
     }
 
     function staticLink(edgeGroup) {
@@ -311,26 +324,28 @@
 
     // Full sender → packet → recipient sequence. Falls back to static
     // highlights when motion is off, GSAP is missing, or the tab is hidden.
-    function send({ fromEl, toEl, pathEl, edgeGroup, edgeId, tone, label, motion = true, reverse = false }) {
+    // `color` is the sender's accent for the traveling packet; `ackColor` is
+    // the recipient's accent for the arrival acknowledgment.
+    function send({ fromEl, toEl, pathEl, edgeGroup, edgeId, tone, color, ackColor, label, motion = true, reverse = false }) {
       const d = doc();
       if (!d) return;
       const key = edgeId || coalesceKey({ kind: 'packet', agent: label });
       const count = burst(key);
       const text = packetLabel(label, count);
-      senderPulse(fromEl);
+      senderPulse(fromEl, color);
       if (!motion || !motionAllowed() || !hasGsap()) {
         if (edgeGroup) staticLink(edgeGroup);
-        setTimeout(() => recipientAck(toEl), 120);
+        setTimeout(() => recipientAck(toEl, ackColor), 120);
         return;
       }
       if (!pathEl) {
-        setTimeout(() => recipientAck(toEl), SENDER_MS);
+        setTimeout(() => recipientAck(toEl, ackColor), SENDER_MS);
         return;
       }
       const layer = d.querySelector('#arch-pulse-layer');
       if (!layer || !canPacket(key)) {
         if (edgeGroup) staticLink(edgeGroup);
-        setTimeout(() => recipientAck(toEl), SENDER_MS);
+        setTimeout(() => recipientAck(toEl, ackColor), SENDER_MS);
         return;
       }
       let len = 0;
@@ -355,10 +370,11 @@
           pathEl,
           layer,
           tone,
+          color,
           label: text,
           duration,
           reverse,
-          onDone: () => recipientAck(toEl)
+          onDone: () => recipientAck(toEl, ackColor)
         });
       });
       // Keep the timeline alive until the packet lands so cancelFor() can
@@ -394,7 +410,10 @@
       d.querySelectorAll('#arch-pulse-layer .a2m-packet').forEach((n) => n.remove());
       state.perEdge.clear();
       state.total = 0;
-      d.querySelectorAll('.is-sending, .is-receiving').forEach((n) => n.classList.remove('is-sending', 'is-receiving'));
+      d.querySelectorAll('.is-sending, .is-receiving').forEach((n) => {
+        n.classList.remove('is-sending', 'is-receiving');
+        if (n.style) { n.style.removeProperty('--send-accent'); n.style.removeProperty('--ack-accent'); }
+      });
     }
 
     function clear() {

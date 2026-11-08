@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import '../public/agent-identity.js';
 
+const ID = globalThis.AGENT_IDENTITY;
 const ROOT = path.resolve(import.meta.dirname, '..');
 const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
@@ -92,12 +94,14 @@ const expected = {
   dark: {
     bg: '#080D19', surface: '#111B2D', 'surface-raised': '#172640',
     'text-primary': '#E8F0FF', 'text-secondary': '#94A6C2', border: '#2B3D58',
-    selection: '#45D9FF', orchestrator: '#A78BFA', success: '#42D6A4', warning: '#F5BE62', error: '#FF7185'
+    selection: '#45D9FF', orchestrator: '#79AFFF', success: '#42D6A4', warning: '#F5BE62', error: '#FF7185',
+    'hermes-fg': '#B69AFF', 'jev-fg': '#48DDC5'
   },
   light: {
     bg: '#F4F7FC', surface: '#FFFFFF', 'surface-raised': '#EAF0F8',
     'text-primary': '#14213A', 'text-secondary': '#52627A', border: '#CAD5E5',
-    selection: '#007A99', orchestrator: '#7145C2', success: '#147D59', warning: '#926000', error: '#C5354E'
+    selection: '#007A99', orchestrator: '#345FC5', success: '#147D59', warning: '#926000', error: '#C5354E',
+    'hermes-fg': '#7040BE', 'jev-fg': '#087F72'
   }
 };
 for (const [name, tokens] of [['dark', dark], ['light', light]]) {
@@ -177,6 +181,47 @@ test('primary button text clears AA against its composited background', () => {
       assert.ok(ratio >= 4.5, `${name} primary button text is ${ratio.toFixed(2)} (needs 4.5)`);
     }
   }
+});
+
+test('worker accents come from the shared registry, not per-agent CSS', () => {
+  // No agent-specific rules may live in the stylesheet: new agents must need
+  // neither CSS edits nor rendering changes.
+  assert.doesNotMatch(css, /\.agent-panel\[data-arch-agent="/);
+  // The four reusable tokens exist once; the registry writes the accent inline.
+  assert.match(css, /\.agent-panel,\.coord-panel\{\s*\n?\s*--identity-accent:/);
+  for (const token of ['--identity-tint', '--identity-border', '--identity-glow']) {
+    assert.ok(css.includes(token), `${token} is defined`);
+  }
+  // Coordinators reuse the same accent token from their own identity.
+  assert.match(css, /\.coord-panel\.hermes\{--identity-accent:var\(--hermes-fg\)\}/);
+  assert.match(css, /\.coord-panel\.jev\{--identity-accent:var\(--jev-fg\)\}/);
+  // Marker shapes supplement reused colors past palette exhaustion.
+  for (const marker of ['ring', 'square', 'diamond']) {
+    assert.match(css, new RegExp(`\\.agent-panel\\[data-identity-marker="${marker}"\\]`), `${marker} marker`);
+  }
+  // The registry is wired: script tag, ensure pass on render, repaint on theme.
+  assert.match(html, /<script src="\/agent-identity\.js" defer><\/script>/);
+  assert.match(app, /function identityEnsureFor\(model\)/);
+  assert.match(app, /AID\.applyToDocument\(\)/);
+});
+
+test('registry palette accents stay distinguishable as non-text graphics', () => {
+  for (const entry of ID.PALETTE) {
+    for (const [name, tokens, key] of [['dark', dark, 'dark'], ['light', light, 'light']]) {
+      for (const base of ['surface', 'surface-raised']) {
+        const ratio = contrast(parseColor(entry[key]), parseColor(tokens[base]));
+        assert.ok(ratio >= 3, `${name} ${entry.id} accent on ${base} is ${ratio.toFixed(2)} (needs 3)`);
+      }
+    }
+  }
+});
+
+test('Hermes and JEV read as violet and teal while the Orchestrator stays blue', () => {
+  assert.match(css, /\.collab-packet\.from-hermes\{fill:var\(--hermes-fg\)/);
+  assert.match(css, /\.collab-packet\.from-jev\{fill:var\(--jev-fg\)/);
+  assert.match(css, /\.a2m-packet\.tint \.a2m-head\{fill:var\(--packet-color\)\}/);
+  // The container keeps a quiet frame; the two internal panels carry emphasis.
+  assert.doesNotMatch(css, /\.orchestrator-panel\{[^}]*0 0 60px/);
 });
 
 test('the icon theme control offers Dark, Light and System and persists the mode', () => {

@@ -1,5 +1,28 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (2): shared agent identity registry. `public/agent-identity.js` assigns every agent
+a stable slot from a curated 14-entry palette (10 established hues + leaf/orchid/clay/steel) by
+persistent agent ID, persisted in versioned localStorage; newcomers take the CIELAB-farthest free
+slot from displayed agents, Hermes/JEV stay reserved, and past exhaustion slots reuse with marker
+shapes (dot/ring/square/diamond). Per-agent CSS rules are deleted — the registry writes
+`--identity-accent` inline per panel (repainted on theme switch), and rails, icon rings, the
+working timeline and packets follow the tokens with no per-agent rendering branches. Status
+labels/icons untouched. `test/agent-identity.test.mjs` (12 tests) covers conformance, stability,
+persistence and exhaustion; `npm test` passes 254/254. Uncommitted._
+
+_2026-11-08: orchestration console identity + motion refinement. Hermes is violet
+(`#B69AFF`/`#7040BE`), JEV is teal (`#48DDC5`/`#087F72`), the Orchestrator frame is a quiet blue
+(`#79AFFF`/`#345FC5`, no outer glow), and every worker panel carries its own accent
+(`--identity-accent/tint/border/glow` in `public/style.css`, exact values locked in
+`test/theme.test.mjs`). Each working panel runs one managed GSAP timeline (`panelFx*` in
+`public/app.js`): icon orbit ~3.2s, perimeter sweep ~4.2s on a clipped SVG overlay, badge pulse
+~2.1s, with phase offsets and calm density past four workers; output updates patch the last line
+in place so phases never restart. Panels follow active runs (`EM.agentRunSummary`), show
+“2 active · 1 waiting” summaries and label stale completed previews as recent results. Packets
+travel in the sender accent with recipient-colored acks; inactive edges stay thin and static.
+Selection is a crisp cyan outline. `npm test` passes 242/242. Uncommitted; verify Live +
+Simulator in both themes, motion on/off, then commit._
+
 _2026-11-07: failure provenance — the Orchestrator's `N failed` is now a button opening a
 **Failures** inspector scoped to the current source (agent-dispatch project or selected Orca run):
 agent, task/worktree, reason, exit code and time, each row opens that agent. The agent inspector adds

@@ -278,6 +278,45 @@
     return task;
   }
 
+  function tasksForAgent(store, agent, project) {
+    if (!store || !agent) return [];
+    return store.order
+      .map((id) => store.tasks[id])
+      .filter((task) => task && task.agent === agent && (!project || !task.project || task.project === project));
+  }
+
+  // An agent panel follows its active runs, never its latest preview: a
+  // completed task must not stop the working treatment while other runs are
+  // live, and a completed preview beside live runs is labelled a recent
+  // result. Rank: running first, then waiting/cancelling, then queued work,
+  // then the most recent terminal task. Nothing here invents progress.
+  const PRIMARY_RANK = { running: 0, waiting: 1, cancelling: 1, assigned: 2, queued: 2, failed: 3, completed: 4, cancelled: 5 };
+
+  function agentRunSummary(store, agent, project) {
+    const tasks = tasksForAgent(store, agent, project);
+    const latest = taskForAgent(store, agent, project);
+    const active = tasks.filter((task) => !TERMINAL.has(task.state));
+    const rank = (task) => (PRIMARY_RANK[task.state] == null ? 6 : PRIMARY_RANK[task.state]);
+    const primary = (active.length ? active : tasks).slice()
+      .sort((a, b) => rank(a) - rank(b) || store.order.indexOf(b.id) - store.order.indexOf(a.id))[0] || null;
+    const counts = { active: 0, waiting: 0 };
+    for (const task of active) {
+      if (task.state === 'waiting' || task.state === 'cancelling') counts.waiting++;
+      else counts.active++;
+    }
+    return { tasks, active, latest, primary, counts };
+  }
+
+  // Truthful multi-run line, e.g. "2 active · 1 waiting". Empty unless the
+  // agent holds more than one run; terminal history is never counted here.
+  function agentSummaryText(summary) {
+    if (!summary || !summary.tasks || summary.tasks.length < 2) return '';
+    const bits = [];
+    if (summary.counts.active) bits.push(`${summary.counts.active} active`);
+    if (summary.counts.waiting) bits.push(`${summary.counts.waiting} waiting`);
+    return bits.join(' · ');
+  }
+
   /* ---------- simulation -------------------------------------------------------------------- */
 
   // Neutral demo identities: no real agent ids, providers or model names.
@@ -395,6 +434,7 @@
   const api = {
     RANK, TERMINAL, LABELS, TONES, OUTPUT_CAP, SCENARIOS, SIM_AGENTS,
     createStore, applyEvent, applyAll, snapshotEvents, outputEvent, orcaLevel, orcaEvents, orcaOutputEvent, summarize, taskForAgent,
+    tasksForAgent, agentRunSummary, agentSummaryText,
     createSimulation, createClock, stepClock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

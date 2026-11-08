@@ -3,7 +3,7 @@
   /* Semantic core — the previously specified dark palette is the default. */
   --bg:#080D19; --surface:#111B2D; --surface-raised:#172640;
   --text-primary:#E8F0FF; --text-secondary:#94A6C2; --border:#2B3D58;
-  --selection:#45D9FF; --orchestrator:#A78BFA; --success:#42D6A4; --warning:#F5BE62; --error:#FF7185;
+  --selection:#45D9FF; --orchestrator:#79AFFF; --success:#42D6A4; --warning:#F5BE62; --error:#FF7185;
   --on-selection:#04131B; --primary-bg:linear-gradient(180deg,rgba(69,217,255,.18),rgba(69,217,255,.08)); --primary-border:rgba(69,217,255,.45); --primary-fg:#DFFAFF;
   /* Back-compat aliases used across the existing app. */
   --bg2:#0B1424; --panel:var(--surface); --panel-2:#0D1626; --raised:var(--surface-raised);
@@ -19,10 +19,10 @@
   --status-completed-fg:#42D6A4; --status-completed-bg:rgba(66,214,164,.09); --status-completed-border:rgba(66,214,164,.32);
   --status-failed-fg:#FF7185; --status-failed-bg:rgba(255,113,133,.10); --status-failed-border:rgba(255,113,133,.34);
   --status-selection-fg:#DFFAFF; --status-selection-bg:rgba(69,217,255,.13); --status-selection-border:rgba(69,217,255,.50);
-  --status-orchestrator-fg:#CBB8FF; --status-orchestrator-bg:rgba(167,139,250,.13); --status-orchestrator-border:rgba(167,139,250,.42);
-  /* Separate, subtle identities inside the shared violet Orchestrator family. */
-  --hermes-fg:#C4B5FD; --hermes-bg:rgba(167,139,250,.075); --hermes-border:rgba(167,139,250,.30);
-  --jev-fg:#A5B4FC; --jev-bg:rgba(129,140,248,.07); --jev-border:rgba(129,140,248,.28);
+  --status-orchestrator-fg:#A9C6FF; --status-orchestrator-bg:rgba(121,175,255,.13); --status-orchestrator-border:rgba(121,175,255,.42);
+  /* Distinct coordination identities: Hermes violet, JEV teal, Orchestrator blue. */
+  --hermes-fg:#B69AFF; --hermes-bg:rgba(182,154,255,.08); --hermes-border:rgba(182,154,255,.32);
+  --jev-fg:#48DDC5; --jev-bg:rgba(72,221,197,.07); --jev-border:rgba(72,221,197,.30);
   /* Surfaces, controls, diagram and effects. */
   --surface-2:#0D1626; --surface-sunken:#090F1B; --surface-soft:rgba(8,13,25,.42); --surface-glass:rgba(17,27,45,.72);
   --input-bg:#0A0F16; --input-color:#DBE6F7; --control-bg:rgba(13,22,38,.66);
@@ -31,12 +31,13 @@
   --code-bg:#141B26; --code-fg:#C9D6EA;
   --model-tile-bg:#0B1424; --model-tile-border:#24364F; --model-tile-color:#F3F7FC;
   --map-bg:#0B1424; --map-grid:rgba(69,217,255,.028); --map-glow-a:rgba(69,217,255,.08); --map-glow-b:rgba(167,139,250,.07);
-  --edge-dispatch:rgba(167,139,250,.30); --edge-result:rgba(148,166,194,.20); --edge-related:rgba(69,217,255,.50);
+  --edge-dispatch:rgba(182,154,255,.26); --edge-result:rgba(148,166,194,.18); --edge-related:rgba(69,217,255,.50);
   --edge-active:#45D9FF; --edge-success:rgba(66,214,164,.62); --edge-error:rgba(255,113,133,.58);
-  --edge-label:#7E91B0; --edge-junction:rgba(167,139,250,.55);
+  --edge-label:#7E91B0; --edge-junction:rgba(182,154,255,.5);
   --scrim:rgba(3,7,15,.58); --scrim-strong:rgba(3,7,15,.74);
   --scroll-track:rgba(8,13,25,.42); --scroll-thumb:rgba(148,166,194,.62); --scroll-thumb-hover:rgba(69,217,255,.80);
-  --glow-selection:rgba(69,217,255,.35); --glow-orchestrator:rgba(167,139,250,.28);
+  --glow-selection:rgba(69,217,255,.35); --glow-orchestrator:rgba(121,175,255,.16);
+  --glow-hermes:rgba(182,154,255,.28); --glow-jev:rgba(72,221,197,.26);
   --glow-success:rgba(66,214,164,.30); --glow-warning:rgba(245,190,98,.25); --glow-error:rgba(255,113,133,.25);
   --shadow-panel:0 18px 50px rgba(2,6,14,.45),inset 0 1px 0 rgba(255,255,255,.035);
   --shadow-raise:0 22px 60px rgba(2,6,14,.55),0 0 0 1px rgba(69,217,255,.08),inset 0 1px 0 rgba(255,255,255,.05);
@@ -59,7 +60,7 @@ html[data-theme="light"]{
   color-scheme:light;
   --bg:#F4F7FC; --surface:#FFFFFF; --surface-raised:#EAF0F8;
   --text-primary:#14213A; --text-secondary:#52627A; --border:#CAD5E5;
-  --selection:#007A99; --orchestrator:#7145C2; --success:#147D59; --warning:#926000; --error:#C5354E;
+  --selection:#007A99; --orchestrator:#345FC5; --success:#147D59; --warning:#926000; --error:#C5354E;
   --on-selection:#FFFFFF; --primary-bg:linear-gradient(180deg,#007A99,#00657F); --primary-border:#007A99; --primary-fg:#FFFFFF;
   --bg2:#EAF0F8; --panel:var(--surface); --panel-2:#F8FAFD; --raised:var(--surface-raised);
   --line:var(--border); --line-soft:#E1E8F2; --line-strong:#B1C0D4;
@@ -73,9 +74,9 @@ html[data-theme="light"]{
   --status-completed-fg:#147D59; --status-completed-bg:#E6F5EE; --status-completed-border:#B5DFCE;
   --status-failed-fg:#C5354E; --status-failed-bg:#FBE9ED; --status-failed-border:#EDB9C4;
   --status-selection-fg:#00657F; --status-selection-bg:#E6F5F9; --status-selection-border:#9FD0DD;
-  --status-orchestrator-fg:#7145C2; --status-orchestrator-bg:#F0EBFA; --status-orchestrator-border:#D6C8F0;
-  --hermes-fg:#6338B5; --hermes-bg:#F2EDFB; --hermes-border:#D6C8EF;
-  --jev-fg:#4549A8; --jev-bg:#EEF0FB; --jev-border:#CBD0EE;
+  --status-orchestrator-fg:#345FC5; --status-orchestrator-bg:#EBF0FB; --status-orchestrator-border:#C3D0EE;
+  --hermes-fg:#7040BE; --hermes-bg:#F1EBFB; --hermes-border:#D3C2EE;
+  --jev-fg:#087F72; --jev-bg:#F2FAF7; --jev-border:#B9DCD2;
   --surface-2:#F8FAFD; --surface-sunken:#EEF3F9; --surface-soft:rgba(234,240,248,.55); --surface-glass:rgba(255,255,255,.80);
   --input-bg:#F7FAFE; --input-color:#14213A; --control-bg:rgba(255,255,255,.70);
   --selection-soft:rgba(0,122,153,.07); --selection-line:rgba(0,122,153,.30); --selection-highlight:rgba(0,122,153,.18);
@@ -83,12 +84,13 @@ html[data-theme="light"]{
   --code-bg:#EEF3FA; --code-fg:#334155;
   --model-tile-bg:#0B1424; --model-tile-border:#D0DBE8; --model-tile-color:#F3F7FC;
   --map-bg:#F8FBFF; --map-grid:rgba(20,33,58,.05); --map-glow-a:rgba(0,122,153,.06); --map-glow-b:rgba(113,69,194,.05);
-  --edge-dispatch:rgba(113,69,194,.38); --edge-result:rgba(82,98,122,.30); --edge-related:rgba(0,122,153,.55);
+  --edge-dispatch:rgba(112,64,190,.34); --edge-result:rgba(82,98,122,.28); --edge-related:rgba(0,122,153,.55);
   --edge-active:#007A99; --edge-success:rgba(20,125,89,.65); --edge-error:rgba(197,53,78,.65);
-  --edge-label:#5F6F86; --edge-junction:rgba(113,69,194,.50);
+  --edge-label:#5F6F86; --edge-junction:rgba(112,64,190,.45);
   --scrim:rgba(20,33,58,.35); --scrim-strong:rgba(20,33,58,.55);
   --scroll-track:#EEF3F9; --scroll-thumb:#758BA4; --scroll-thumb-hover:#007A99;
-  --glow-selection:rgba(0,122,153,.18); --glow-orchestrator:rgba(113,69,194,.14);
+  --glow-selection:rgba(0,122,153,.18); --glow-orchestrator:rgba(52,95,197,.10);
+  --glow-hermes:rgba(112,64,190,.14); --glow-jev:rgba(8,127,114,.12);
   --glow-success:rgba(20,125,89,.14); --glow-warning:rgba(146,96,0,.12); --glow-error:rgba(197,53,78,.12);
   --shadow-panel:0 18px 50px rgba(20,33,58,.08),inset 0 1px 0 #FFFFFF;
   --shadow-raise:0 22px 55px rgba(20,33,58,.12),0 0 0 1px rgba(0,122,153,.06),inset 0 1px 0 #FFFFFF;
@@ -102,6 +104,30 @@ html[data-theme="light"]{
   --logo-container-shadow:0 10px 30px rgba(20,33,58,.08),0 0 24px rgba(0,122,153,.05),inset 0 1px 0 #FFFFFF;
   --shadow-soft:0 8px 24px rgba(20,33,58,.08);
 }
+/* ==========================================================================
+   Agent identity accents — interface tints, never logo replacements.
+   Each panel carries four reusable tokens: accent, subtle surface tint,
+   border and glow. Cohesion comes from shared surfaces, one application
+   pattern and similar brightness; saturation stays restrained.
+   ========================================================================== */
+.agent-panel,.coord-panel{
+  --identity-accent:#7FA8E8;
+  --identity-tint:color-mix(in srgb,var(--identity-accent) 8%,var(--surface));
+  --identity-border:color-mix(in srgb,var(--identity-accent) 34%,var(--border));
+  --identity-glow:color-mix(in srgb,var(--identity-accent) 30%,transparent);
+  --identity-soft:color-mix(in srgb,var(--identity-accent) 12%,transparent);
+}
+.coord-panel.hermes{--identity-accent:var(--hermes-fg)}
+.coord-panel.jev{--identity-accent:var(--jev-fg)}
+/* Worker accents arrive at runtime: public/agent-identity.js writes the
+   panel's --identity-accent inline from the shared registry. No per-agent
+   rules live here, so new agents need no stylesheet changes. */
+html[data-theme="light"] .agent-panel{--identity-accent:#4A6FA5}
+/* Marker shapes supplement color when the palette is exhausted and a slot is
+   shared. Names and logos always stay visible: color is never the only cue. */
+.agent-panel[data-identity-marker="ring"] .agent-id b:before{background:transparent;border:1.5px solid var(--identity-accent);width:4px;height:4px}
+.agent-panel[data-identity-marker="square"] .agent-id b:before{border-radius:1.5px}
+.agent-panel[data-identity-marker="diamond"] .agent-id b:before{border-radius:1.5px;transform:rotate(45deg)}
 *{box-sizing:border-box}
 html{background:var(--bg);scrollbar-color:var(--line-strong) transparent;scrollbar-width:thin}
 body{
@@ -783,8 +809,10 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 }
 .legend-group{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .legend-dot{width:6px;height:6px;border-radius:50%;flex:0 0 auto}
-.legend-dot.tone-cyan{background:var(--status-running-fg);box-shadow:0 0 8px var(--glow-selection)}
+.legend-dot.tone-cyan{background:var(--selection);box-shadow:0 0 8px var(--glow-selection)}
 .legend-dot.tone-violet{background:var(--status-orchestrator-fg);box-shadow:0 0 8px var(--glow-orchestrator)}
+.legend-dot.tone-hermes{background:var(--hermes-fg);box-shadow:0 0 8px var(--glow-hermes)}
+.legend-dot.tone-jev{background:var(--jev-fg);box-shadow:0 0 8px var(--glow-jev)}
 .legend-dot.tone-mint{background:var(--status-completed-fg);box-shadow:0 0 8px var(--glow-success)}
 .legend-dot.tone-amber{background:var(--status-waiting-fg);box-shadow:0 0 8px var(--glow-warning)}
 .legend-dot.tone-coral{background:var(--status-failed-fg);box-shadow:0 0 8px var(--glow-error)}
@@ -813,15 +841,15 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 
 /* Orchestrator */
 .orchestrator-panel{
-  position:relative;z-index:2;border:1px solid color-mix(in srgb,var(--orchestrator) 38%,var(--border));border-radius:18px;padding:12px 14px 10px;
-  background:linear-gradient(155deg,color-mix(in srgb,var(--orchestrator) 13%,var(--surface)),var(--surface-raised) 46%,var(--surface));
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),var(--shadow-panel),0 0 60px var(--glow-orchestrator);
+  position:relative;z-index:2;border:1px solid color-mix(in srgb,var(--orchestrator) 30%,var(--border));border-radius:18px;padding:12px 14px 10px;
+  background:linear-gradient(155deg,color-mix(in srgb,var(--orchestrator) 8%,var(--surface)),var(--surface-raised) 46%,var(--surface));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),var(--shadow-panel);
   overflow:hidden;animation:orchIn .55s var(--ease-out) both;
 }
-.orchestrator-panel:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--orchestrator) 65%,transparent),color-mix(in srgb,var(--selection) 35%,transparent),transparent);z-index:1}
-.orchestrator-panel:after{content:"";position:absolute;width:420px;height:240px;right:-80px;top:-120px;background:radial-gradient(closest-side,var(--glow-orchestrator),transparent);pointer-events:none}
-.orchestrator-panel.is-selected{box-shadow:inset 0 0 0 1px var(--status-selection-border),0 0 0 1px var(--selection-soft),var(--shadow-panel),0 0 50px var(--glow-selection)}
-.orchestrator-panel.is-active{border-color:color-mix(in srgb,var(--orchestrator) 60%,var(--border))}
+.orchestrator-panel:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--orchestrator) 55%,transparent),color-mix(in srgb,var(--selection) 25%,transparent),transparent);z-index:1}
+.orchestrator-panel:after{content:"";position:absolute;width:420px;height:240px;right:-80px;top:-120px;background:radial-gradient(closest-side,color-mix(in srgb,var(--orchestrator) 7%,transparent),transparent);pointer-events:none}
+.orchestrator-panel.is-selected{outline:2px solid var(--selection);outline-offset:3px;box-shadow:inset 0 0 0 1px var(--status-selection-border),var(--shadow-panel)}
+.orchestrator-panel.is-active{border-color:color-mix(in srgb,var(--orchestrator) 48%,var(--border))}
 .orch-top{position:relative;z-index:1;display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 .orch-role{display:inline-flex;align-items:center;gap:9px;font-size:9px;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--violet);white-space:nowrap}
 .orch-core{
@@ -921,17 +949,18 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
   --state-color:var(--line-strong);
   position:relative;display:flex;flex-direction:column;gap:5px;min-height:150px;padding:10px 12px 9px;
   border:1px solid var(--line);border-radius:15px;
-  background:linear-gradient(165deg,var(--surface-raised),var(--surface));
+  background:linear-gradient(165deg,var(--identity-tint),var(--surface) 58%);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.06),var(--shadow-soft);
   transition:transform var(--dur-fast) var(--ease-out),border-color var(--dur-fast),box-shadow var(--dur-fast),background var(--dur-med),opacity var(--dur-med);
   overflow:hidden;animation:agentIn .48s var(--ease-out) both;animation-delay:calc(var(--i,0) * 34ms);
 }
-.agent-panel:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;border-radius:2px;background:var(--state-color);opacity:.65;z-index:3}
-.agent-panel:hover{transform:translateY(-2px);border-color:var(--line-strong);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),var(--shadow-soft),0 0 22px var(--glow-selection)}
+.agent-panel:before{content:"";position:absolute;left:0;top:12px;bottom:12px;width:2px;border-radius:2px;background:var(--identity-accent);opacity:.55;z-index:3}
+.agent-panel[data-activity="working"]:before{opacity:.9;box-shadow:0 0 8px var(--identity-glow)}
+.agent-panel:hover{transform:translateY(-2px);border-color:var(--identity-border);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),var(--shadow-soft),0 0 18px var(--identity-soft)}
 .agent-panel.is-selected{
-  border-color:var(--selection);
-  background:linear-gradient(165deg,color-mix(in srgb,var(--selection) 12%,var(--surface)),var(--surface-raised) 42%,var(--surface));
-  box-shadow:0 0 0 1px var(--status-selection-border),0 0 34px var(--glow-selection),0 18px 40px var(--shadow-soft);
+  border-color:var(--selection-line);
+  outline:2px solid var(--selection);outline-offset:2px;
+  box-shadow:0 0 22px var(--glow-selection),0 18px 40px var(--shadow-soft);
 }
 .agent-panel.is-selected:after{
   content:"";position:absolute;top:9px;right:9px;width:5px;height:5px;border-radius:50%;
@@ -943,12 +972,13 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 .agent-panel.is-settling .state-chip{animation:settleChip .7s var(--ease-out)}
 .agent-hit{position:absolute;inset:0;z-index:2;border:0;background:transparent;cursor:pointer;border-radius:inherit;padding:0}
 .agent-panel:has(.agent-hit:focus-visible){outline:2px solid var(--selection);outline-offset:2px}
-.agent-panel .agent-top,.agent-panel .agent-model,.agent-panel .agent-task,.agent-panel .agent-progress,.agent-panel .agent-foot,.agent-panel .agent-latest{position:relative;z-index:1}
+.agent-panel .agent-top,.agent-panel .agent-model,.agent-panel .agent-task,.agent-panel .agent-progress,.agent-panel .agent-foot,.agent-panel .agent-latest,.agent-panel .exec-strip{position:relative;z-index:1}
 .agent-action{position:relative;z-index:3}
 .agent-top{display:flex;align-items:center;gap:8px;padding-right:14px;min-width:0}
 .agent-logo-wrap{
-  width:29px;height:29px;flex:0 0 auto;display:grid;place-items:center;border-radius:8px;
-  background:var(--model-tile-bg);border:1px solid var(--model-tile-border);color:var(--model-tile-color);
+  width:29px;height:29px;flex:0 0 auto;display:grid;place-items:center;border-radius:8px;position:relative;
+  background:var(--model-tile-bg);border:1px solid var(--identity-border);color:var(--model-tile-color);
+  box-shadow:0 0 10px var(--identity-soft);
 }
 .agent-logo{width:17px;height:17px;display:block;fill:currentColor;overflow:visible}
 .agent-logo text{fill:currentColor;font:700 16px var(--mono);text-anchor:middle}
@@ -958,6 +988,7 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 .agent-logo.t-kimi{color:#67e8f9}.agent-logo.t-codebuddy{color:#4cc2ff}.agent-logo.t-goose{color:#f5c542}
 .agent-id{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
 .agent-id b{font-size:14px;line-height:1.2;letter-spacing:-.1px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agent-id b:before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--identity-accent);margin-right:6px;vertical-align:2px;box-shadow:0 0 6px var(--identity-glow)}
 .agent-id span{font-size:9.8px;line-height:1.2;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .state-chip{
   display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line-soft);border-radius:999px;
@@ -1595,22 +1626,24 @@ html[data-theme="light"] .a-edge{fill:var(--text-secondary)}
   box-shadow:inset 0 1px 0 rgba(255,255,255,.04);
   transition:border-color var(--dur-fast),box-shadow var(--dur-fast),background var(--dur-med);
 }
-.coord-panel.hermes{--identity-fg:var(--hermes-fg);--identity-bg:var(--hermes-bg);--identity-border:var(--hermes-border);border-color:color-mix(in srgb,var(--hermes-fg) 22%,var(--line))}
-.coord-panel.jev{--identity-fg:var(--jev-fg);--identity-bg:var(--jev-bg);--identity-border:var(--jev-border);border-color:color-mix(in srgb,var(--jev-fg) 20%,var(--line))}
+.coord-panel.hermes{--identity-fg:var(--hermes-fg);--identity-bg:var(--hermes-bg);--identity-border:var(--hermes-border);border-color:color-mix(in srgb,var(--hermes-fg) 22%,var(--line));border-left:2px solid color-mix(in srgb,var(--hermes-fg) 65%,transparent)}
+.coord-panel.jev{--identity-fg:var(--jev-fg);--identity-bg:var(--jev-bg);--identity-border:var(--jev-border);border-color:color-mix(in srgb,var(--jev-fg) 20%,var(--line));border-left:2px solid color-mix(in srgb,var(--jev-fg) 65%,transparent)}
 .coord-panel:before{content:"";position:absolute;left:10px;right:10px;top:0;height:1px;background:linear-gradient(90deg,color-mix(in srgb,var(--identity-fg) 45%,transparent),transparent 75%);pointer-events:none}
-.coord-panel.is-selected{border-color:var(--selection);box-shadow:0 0 0 1px var(--status-selection-border),0 0 24px var(--glow-selection)}
+.coord-panel.is-selected{border-color:var(--selection-line);outline:2px solid var(--selection);outline-offset:2px;box-shadow:0 0 24px var(--glow-selection)}
 .coord-panel.is-path{border-color:color-mix(in srgb,var(--selection) 45%,var(--line))}
 .coord-panel.is-dimmed{opacity:.66}
 .coord-head{position:relative;z-index:1;display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
 .coord-mark{
-  width:29px;height:29px;flex:0 0 auto;display:grid;place-items:center;border-radius:8px;
+  width:29px;height:29px;flex:0 0 auto;display:grid;place-items:center;border-radius:8px;position:relative;
   background:var(--identity-bg);border:1px solid var(--identity-border);color:var(--identity-fg);
   font:700 13px/1 var(--mono);letter-spacing:-.05em;
+  box-shadow:0 0 12px var(--identity-soft);
 }
 .coord-title{display:flex;align-items:baseline;gap:6px;min-width:0;flex-wrap:wrap}
 .coord-title h4{margin:0;font-size:12.5px;line-height:1.15;letter-spacing:-.1px;color:var(--ink)}
 .coord-kicker{display:none}
 .coord-role{font:8px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--identity-fg);white-space:nowrap}
+.coord-role:before{content:"";display:inline-block;width:4px;height:4px;border-radius:50%;background:var(--identity-fg);margin-right:4px;vertical-align:1px;box-shadow:0 0 5px var(--identity-glow)}
 .coord-inspect{
   appearance:none;margin-left:auto;border:1px solid var(--line-soft);background:var(--surface-soft);
   color:var(--dim);border-radius:5px;padding:3px 6px;font:8.5px var(--font);font-weight:650;cursor:pointer;
@@ -1619,7 +1652,7 @@ html[data-theme="light"] .a-edge{fill:var(--text-secondary)}
 .coord-inspect:hover{color:var(--ink);border-color:var(--selection-line);background:var(--selection-soft)}
 .coord-inspect:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
 .coord-live{width:5px;height:5px;border-radius:50%;background:var(--faint);flex:0 0 auto;opacity:.5}
-.coord-live.on{background:var(--status-running-fg);opacity:1;box-shadow:0 0 0 3px var(--selection-soft),0 0 8px var(--glow-selection)}
+.coord-live.on{background:var(--identity-fg);opacity:1;box-shadow:0 0 0 3px var(--identity-soft),0 0 8px var(--identity-glow)}
 .coord-panel.hermes.is-active .coord-live{animation:coordLive 1.8s var(--ease-in-out) infinite}
 .coord-desc{margin:0;font-size:9.5px;line-height:1.45;color:var(--dim);position:relative;z-index:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .coord-activity{
@@ -1634,6 +1667,7 @@ html[data-theme="light"] .a-edge{fill:var(--text-secondary)}
 .coord-activity.is-live .coord-live-dot{background:var(--status-running-fg);box-shadow:0 0 7px var(--glow-selection);animation:coordLive 1.6s var(--ease-in-out) infinite}
 .coord-grid{position:relative;z-index:1;display:grid;grid-template-columns:1fr 1fr;gap:7px 10px;min-width:0}
 .coord-block{min-width:0}
+.coord-panel>.coord-block{position:relative;z-index:1}
 .coord-block .field-label{margin-bottom:3px}
 .coord-block p{margin:0;font-size:9.2px;line-height:1.4;color:var(--dim)}
 .coord-empty{display:block;font:8.5px/1.4 var(--mono);color:var(--faint);padding:3px 0}
@@ -1681,9 +1715,14 @@ html[data-theme="light"] .a-edge{fill:var(--text-secondary)}
 .coord-actions{position:relative;z-index:1;display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .coord-actions .btn.mini{font-size:8.5px;padding:4px 6px}
 .coord-actions .orch-action-note{margin-left:0;max-width:100%;white-space:normal;font-size:7.5px;line-height:1.35}
-.coord-port{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:4px;margin-top:4px;color:var(--faint);font:7px var(--mono);letter-spacing:.06em;text-transform:uppercase;opacity:.8}
-.coord-port i{display:block;width:1px;height:7px;background:var(--edge-dispatch)}
+.coord-port{position:relative;z-index:1;display:flex;align-items:center;justify-content:center;gap:4px;margin-top:4px;color:var(--faint);font:7px var(--mono);letter-spacing:.06em;text-transform:uppercase;opacity:.85}
+.coord-port i{display:block;width:5px;height:5px;border-radius:50%;background:var(--identity-fg);box-shadow:0 0 6px var(--identity-glow)}
 .coord-panel.is-selected .coord-port{color:var(--selection);opacity:1}
+.coord-port.is-sending i{background:var(--identity-fg)}
+body:not(.motion-off) .coord-port.is-sending i{animation:a2mPortSend .3s var(--ease-out)}
+body:not(.motion-off) .coord-port.is-receiving i{animation:a2mPortReceive .36s var(--ease-out)}
+@keyframes a2mPortSend{0%{box-shadow:0 0 0 0 var(--identity-glow)}100%{box-shadow:0 0 0 7px transparent}}
+@keyframes a2mPortReceive{0%{box-shadow:0 0 0 2px var(--identity-soft),0 0 12px var(--identity-glow)}100%{box-shadow:0 0 6px var(--identity-glow)}}
 .jev-grid{grid-template-columns:1fr 1fr;gap:8px 10px}
 .jev-grid .coord-block p{font-size:9.2px}
 .jev-grid .coord-block:last-child{grid-column:1/-1}
@@ -1857,16 +1896,15 @@ body:not(.motion-off) .exec-conn.on i{animation:livePulse 3.2s var(--ease-in-out
 .exec-reason.wait{color:var(--status-waiting-fg)}
 .exec-reason.bad{color:var(--status-failed-fg)}
 .exec-out{font:500 10.5px/1.35 var(--mono);color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.exec-summary{font:600 9.5px/1.4 var(--mono);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.exec-recent{font:500 9.5px/1.4 var(--mono);color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-top:1px dotted var(--line-soft);padding-top:3px}
 
-/* active execution: localized flowing border on the panel, ring on its logo */
-.agent-panel[data-exec-state="running"]{box-shadow:0 0 0 1px var(--status-running-border),var(--shadow-soft)}
+/* active execution: quiet identity frame; the animated treatment keys off
+   data-activity only, so the two attributes never double-animate a panel. */
+.agent-panel[data-exec-state="running"]{box-shadow:0 0 0 1px var(--identity-border),var(--shadow-soft)}
 .agent-panel[data-exec-state="waiting"],.agent-panel[data-exec-state="cancelling"]{box-shadow:0 0 0 1px var(--status-waiting-border),var(--shadow-soft)}
-.agent-panel[data-exec-state="running"] .agent-logo-wrap{position:relative}
-.agent-panel[data-exec-state="running"] .agent-logo-wrap::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid transparent;border-top-color:var(--status-running-fg);border-right-color:var(--status-running-fg)}
-body:not(.motion-off) .agent-panel[data-exec-state="running"] .agent-logo-wrap::after{animation:execSpin 1.6s linear infinite}
-body:not(.motion-off) .agent-panel[data-exec-state="running"]::before{content:"";position:absolute;left:12px;right:12px;top:-1px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--status-running-fg),transparent);background-size:200% 100%;animation:execFlow 2.2s linear infinite;pointer-events:none}
 .agent-panel[data-exec-state="cancelling"] .exec-badge{border-style:dashed}
-html[data-theme="dark"] .agent-panel[data-exec-state="running"]{box-shadow:0 0 0 1px var(--status-running-border),0 0 18px -6px var(--glow-selection),var(--shadow-soft)}
+html[data-theme="dark"] .agent-panel[data-exec-state="running"]{box-shadow:0 0 0 1px var(--identity-border),0 0 18px -6px var(--identity-glow),var(--shadow-soft)}
 
 /* one-shot event feedback; restrained, no flashing */
 body:not(.motion-off) .agent-panel.exec-done .state-chip{animation:execCheck .9s var(--ease-out)}
@@ -1879,12 +1917,9 @@ body:not(.motion-off) .collab-link.pulse-right .collab-path,body:not(.motion-off
 body:not(.motion-off) .collab-link.pulse-left .collab-path{animation-name:execCollabL}
 .collab-link.pulse-right .collab-arrow.right,.collab-link.pulse-left .collab-arrow.left{fill:var(--orchestrator)}
 body:not(.motion-off) .coord-panel.is-talking{animation:execTalk .85s var(--ease-out)}
-.edge-group.exec-live .edge{stroke:var(--status-running-fg);opacity:.85}
-body:not(.motion-off) .edge-group.exec-live .edge{stroke-dasharray:5 6;animation:a-dash 1.4s linear infinite}
-.edge-group.exec-wait .edge{stroke:var(--status-waiting-fg);stroke-dasharray:2 5;opacity:.75}
+.edge-group.exec-live .edge{stroke:var(--edge-dispatch);stroke-width:calc(1.6px * var(--edge-k,1));stroke-dasharray:none;opacity:.8}
+.edge-group.exec-wait .edge{stroke:var(--status-waiting-fg);stroke-dasharray:2 5;opacity:.7}
 
-@keyframes execSpin{to{transform:rotate(360deg)}}
-@keyframes execFlow{from{background-position:200% 0}to{background-position:-200% 0}}
 @keyframes execCheck{0%{transform:scale(.86)}55%{transform:scale(1.08)}100%{transform:scale(1)}}
 @keyframes execSettle{0%{box-shadow:0 0 0 1px var(--status-completed-border),0 0 0 0 var(--glow-success)}60%{box-shadow:0 0 0 1px var(--status-completed-border),0 0 0 6px transparent}100%{box-shadow:var(--shadow-soft)}}
 @keyframes execFail{0%,100%{transform:none}30%{transform:translateX(-2px)}60%{transform:translateX(2px)}}
@@ -2059,6 +2094,12 @@ body:not(.motion-off) .orch-dispatch-anchor.is-sending{animation:a2mSendCoord .2
 .a2m-packet.t-result .a2m-trail{fill:var(--status-completed-fg);opacity:.20}
 .a2m-packet.t-coord .a2m-head{fill:var(--orchestrator);stroke:var(--map-bg);filter:drop-shadow(0 0 6px var(--glow-orchestrator))}
 .a2m-packet.t-coord .a2m-trail{fill:var(--orchestrator);opacity:.20}
+/* Sender-identity packets: --packet-color comes from the sender's accent. */
+.a2m-packet.tint .a2m-head{fill:var(--packet-color)}
+.a2m-packet.tint .a2m-trail{fill:var(--packet-color);opacity:.22}
+html[data-theme="dark"] .a2m-packet.tint .a2m-head{filter:drop-shadow(0 0 6px color-mix(in srgb,var(--packet-color) 55%,transparent))}
+html[data-theme="light"] .a2m-packet.tint .a2m-head{filter:none;stroke:var(--packet-color)}
+html[data-theme="light"] .a2m-packet.tint .a2m-trail{opacity:.25}
 .a2m-tag{font:600 8px var(--mono);fill:var(--text-primary);letter-spacing:.02em}
 .a2m-tag-bg{fill:var(--surface-raised);stroke:var(--line-soft);stroke-width:1;opacity:.94}
 .orch-dispatch-path{fill:none;stroke:color-mix(in srgb,var(--orchestrator) 45%,transparent);stroke-width:1.2;stroke-dasharray:3 5;pointer-events:none}
@@ -2070,43 +2111,69 @@ body:not(.motion-off) .orch-dispatch-anchor.is-sending{animation:a2mSendCoord .2
 .collab-link.pulse-left .collab-path.lower{stroke:var(--jev-fg);stroke-width:1.4}
 .collab-link.pulse-right .collab-path.lower,.collab-link.pulse-left .collab-path.upper{opacity:.45}
 .collab-packet{stroke:var(--surface);stroke-width:.8}
-.collab-packet.from-hermes{fill:var(--hermes-fg);filter:drop-shadow(0 0 4px var(--glow-selection))}
-.collab-packet.from-jev{fill:var(--jev-fg);filter:drop-shadow(0 0 4px var(--glow-success))}
+.collab-packet.from-hermes{fill:var(--hermes-fg);filter:drop-shadow(0 0 4px var(--glow-hermes))}
+.collab-packet.from-jev{fill:var(--jev-fg);filter:drop-shadow(0 0 4px var(--glow-jev))}
 
 /* Sender / recipient pulses. One-shot; execution state is untouched. */
+.is-sending{--send-glow:color-mix(in srgb,var(--send-accent,var(--selection)) 32%,transparent)}
+.is-receiving{--ack-glow:color-mix(in srgb,var(--ack-accent,var(--selection)) 32%,transparent)}
 body:not(.motion-off) .is-sending{animation:a2mSend .25s var(--ease-out)}
 body:not(.motion-off) .is-receiving{animation:a2mReceive .36s var(--ease-out)}
 .is-sending.state-chip,.state-chip.is-sending{box-shadow:0 0 0 2px var(--selection-soft)}
-.is-receiving.agent-panel,.is-receiving.coord-panel,.is-receiving.gate-panel{border-color:color-mix(in srgb,var(--selection) 55%,var(--line))}
+.is-receiving.agent-panel,.is-receiving.coord-panel,.is-receiving.gate-panel{border-color:color-mix(in srgb,var(--ack-accent,var(--selection)) 55%,var(--line))}
 .edge-group.is-static-flash .edge{stroke:var(--edge-active);stroke-width:calc(2px * var(--edge-k,1));stroke-dasharray:none;opacity:1}
-@keyframes a2mSend{0%{box-shadow:0 0 0 0 var(--glow-selection)}100%{box-shadow:0 0 0 6px transparent}}
+@keyframes a2mSend{0%{box-shadow:0 0 0 0 var(--send-glow,var(--glow-selection))}100%{box-shadow:0 0 0 6px transparent}}
 @keyframes a2mSendCoord{0%{box-shadow:0 0 0 0 var(--glow-orchestrator)}100%{box-shadow:0 0 0 6px transparent}}
-@keyframes a2mReceive{0%{box-shadow:0 0 0 1px var(--status-selection-border),0 0 18px -4px var(--glow-selection)}100%{box-shadow:var(--shadow-soft)}}
+@keyframes a2mReceive{0%{box-shadow:0 0 0 1px var(--ack-accent,var(--selection)),0 0 18px -4px var(--ack-glow,var(--glow-selection))}100%{box-shadow:var(--shadow-soft)}}
 
-/* Unified working treatment: orbit around the status area + short edge highlight.
-   Phase offsets (--phase) keep concurrent panels from pulsing in sync. */
-.agent-panel[data-activity="working"],.coord-panel[data-activity="working"]{box-shadow:0 0 0 1px var(--status-running-border),var(--shadow-soft)}
-.agent-panel[data-activity="working"] .agent-logo-wrap{position:relative}
-.agent-panel[data-activity="working"] .agent-logo-wrap::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid transparent;border-top-color:var(--status-running-fg);border-right-color:var(--status-running-fg)}
-body:not(.motion-off) .agent-panel[data-activity="working"] .agent-logo-wrap::after{animation:execSpin 2.4s linear infinite;animation-delay:var(--phase,0s)}
-body:not(.motion-off) .agent-panel[data-activity="working"]::before{content:"";position:absolute;left:14px;right:14px;top:-1px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--status-running-fg),transparent);background-size:200% 100%;animation:execFlow 2.6s linear infinite;animation-delay:var(--phase,0s);pointer-events:none}
-html[data-theme="dark"] .agent-panel[data-activity="working"]{box-shadow:0 0 0 1px var(--status-running-border),0 0 18px -6px var(--glow-selection),var(--shadow-soft)}
-.coord-panel[data-activity="working"] .coord-mark{position:relative}
-.coord-panel[data-activity="working"] .coord-mark::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid transparent;border-top-color:var(--identity-fg);border-right-color:var(--identity-fg)}
-body:not(.motion-off) .coord-panel[data-activity="working"] .coord-mark::after{animation:execSpin 2.4s linear infinite}
-body:not(.motion-off) .coord-panel[data-activity="working"]::after{content:"";position:absolute;left:14px;right:14px;top:-1px;height:2px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--identity-fg),transparent);background-size:200% 100%;animation:execFlow 2.6s linear infinite;pointer-events:none}
+/* Coordinated working treatment: one GSAP timeline per panel drives three
+   identity-colored effects — icon orbit (~3.2s), perimeter sweep (~4.2s) and
+   the activity pulse beside the Working label (~2.1s). Phase offsets keep
+   concurrent panels organic. CSS owns theme-aware visuals only; without GSAP
+   the orbit and pulse fall back to the keyframes below and the sweep stays
+   off rather than animating half a treatment. */
+.agent-panel[data-activity="working"],.coord-panel[data-activity="working"]{box-shadow:0 0 0 1px var(--identity-border),var(--shadow-soft)}
+html[data-theme="dark"] .agent-panel[data-activity="working"],html[data-theme="dark"] .coord-panel[data-activity="working"]{box-shadow:0 0 0 1px var(--identity-border),0 0 18px -6px var(--identity-glow),var(--shadow-soft)}
 [data-arch-hermes]{--phase:0s}
 [data-arch-jev]{--phase:.45s}
 
+/* 1 · orbital arc around the icon. A real element, so GSAP can own its
+   rotation; the fallback keyframes rotate it only without GSAP (.is-gsap). */
+.orbit-ring{position:absolute;inset:-4px;border-radius:50%;pointer-events:none;opacity:0}
+.orbit-ring:before{content:"";position:absolute;inset:0;border-radius:50%;border:1.5px solid transparent;border-top-color:var(--identity-accent);border-right-color:var(--identity-accent);opacity:.9}
+.orbit-ring:after{content:"";position:absolute;top:-2.5px;left:50%;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--identity-accent);box-shadow:0 0 6px var(--identity-glow)}
+[data-activity="working"] .orbit-ring{opacity:1}
+body:not(.motion-off) [data-activity="working"]:not(.is-gsap) .orbit-ring{animation:a2mOrbit 3.4s linear infinite;animation-delay:var(--phase,0s)}
+@keyframes a2mOrbit{to{transform:rotate(360deg)}}
+
+/* 2 · perimeter sweep: a short luminous segment on an SVG overlay sized to
+   the panel box by the lifecycle. Clipped by overflow, below content. */
+.panel-sweep{position:absolute;inset:0;width:100%;height:100%;border-radius:inherit;pointer-events:none;z-index:0}
+.panel-sweep .sweep-head{fill:var(--identity-accent)}
+.panel-sweep .sweep-trail{fill:var(--identity-accent);opacity:.22}
+html[data-theme="dark"] .panel-sweep .sweep-head{filter:drop-shadow(0 0 5px var(--identity-glow))}
+html[data-theme="dark"] .panel-sweep .sweep-trail{filter:drop-shadow(0 0 7px var(--identity-glow))}
+
+/* 3 · activity pulse beside the Working label, inside the execution badge. */
+.exec-badge{display:inline-flex;align-items:center;gap:5px}
+.exec-pulse{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--identity-accent);box-shadow:0 0 6px var(--identity-glow);flex:0 0 auto}
+body:not(.motion-off) [data-activity="working"]:not(.is-gsap) .exec-pulse{animation:a2mPulse 2.1s var(--ease-in-out) infinite;animation-delay:var(--phase,0s)}
+@keyframes a2mPulse{0%,100%{opacity:.45;transform:scale(.82)}50%{opacity:1;transform:scale(1.12)}}
+
+/* Many concurrent workers: lower the intensity, keep every indicator. */
+.arch-root[data-fx-density="calm"] .panel-sweep{opacity:.55}
+.arch-root[data-fx-density="calm"] .orbit-ring{opacity:.75}
+.arch-root[data-fx-density="calm"] .orbit-ring:after{box-shadow:none}
+.arch-root[data-fx-density="calm"] .exec-pulse{box-shadow:none}
+.arch-root[data-fx-density="calm"] .panel-sweep .sweep-head,.arch-root[data-fx-density="calm"] .panel-sweep .sweep-trail{filter:none}
+
 /* Queued: static, never animated. Waiting/cancelling: quiet amber, no orbit. */
-.agent-panel[data-activity="queued"] .agent-logo-wrap::after,.coord-panel[data-activity="queued"] .coord-mark::after{content:none}
 .agent-panel[data-activity="waiting"] .exec-badge,.agent-panel[data-activity="cancelling"] .exec-badge{position:relative}
 body:not(.motion-off) .agent-panel[data-activity="waiting"] .exec-badge{animation:a2mWait 3.4s var(--ease-in-out) infinite;animation-delay:var(--phase,0s)}
 body:not(.motion-off) .agent-panel[data-activity="cancelling"] .exec-badge{animation:a2mWait 2.8s var(--ease-in-out) infinite}
 @keyframes a2mWait{0%,100%{opacity:.72}50%{opacity:1}}
 
 /* Terminal states are static. Unknown stops all working motion. */
-.agent-panel[data-activity="completed"] .agent-logo-wrap::after,.agent-panel[data-activity="failed"] .agent-logo-wrap::after,.agent-panel[data-activity="cancelled"] .agent-logo-wrap::after,.agent-panel[data-activity="unknown"] .agent-logo-wrap::after{content:none}
 .agent-panel[data-activity="unknown"]{border-style:dashed}
 .agent-panel[data-activity="unknown"] .exec-badge{border-style:dashed}
 body:not(.motion-off) .is-settling-ok .state-chip{animation:execCheck .38s var(--ease-out)}
@@ -2117,23 +2184,29 @@ html[data-theme="light"] .a2m-packet.t-flow .a2m-head{filter:none;stroke:var(--s
 html[data-theme="light"] .a2m-packet.t-result .a2m-head{filter:none;stroke:var(--status-completed-fg)}
 html[data-theme="light"] .a2m-packet.t-coord .a2m-head{filter:none;stroke:var(--orchestrator)}
 html[data-theme="light"] .a2m-tag-bg{fill:#fff;stroke:var(--line-strong)}
-html[data-theme="light"] .is-receiving.agent-panel,html[data-theme="light"] .is-receiving.coord-panel{background:color-mix(in srgb,var(--selection) 8%,var(--surface))}
+html[data-theme="light"] .is-receiving.agent-panel,html[data-theme="light"] .is-receiving.coord-panel{background:color-mix(in srgb,var(--ack-accent,var(--selection)) 9%,var(--surface))}
 html[data-theme="light"] .orch-dispatch-path{stroke:var(--orchestrator);opacity:.7}
 html[data-theme="light"] .collab-packet{filter:none}
+html[data-theme="light"] .orbit-ring:after,html[data-theme="light"] .exec-pulse,html[data-theme="light"] .agent-id b:before,html[data-theme="light"] .coord-role:before{box-shadow:none}
 
 /* Motion off / reduced motion: static directional highlights keep every state readable. */
 .arch-root[data-motion="off"] .is-sending,.arch-root[data-motion="off"] .is-receiving{animation:none!important}
 .arch-root[data-motion="off"] .is-sending{box-shadow:0 0 0 1px var(--status-selection-border)}
-.arch-root[data-motion="off"] .is-receiving{box-shadow:inset 0 2px 0 0 var(--selection)}
+.arch-root[data-motion="off"] .is-receiving{box-shadow:inset 0 2px 0 0 var(--ack-accent,var(--selection))}
 .arch-root[data-motion="off"] .edge-group.is-static-flash .edge{stroke:var(--edge-active);stroke-width:calc(2px * var(--edge-k,1))}
-.arch-root[data-motion="off"] .agent-panel[data-activity="working"]{box-shadow:inset 0 2px 0 0 var(--status-running-fg),var(--shadow-soft)}
-.arch-root[data-motion="off"] .coord-panel[data-activity="working"]{box-shadow:inset 0 2px 0 0 var(--identity-fg)}
+.arch-root[data-motion="off"] .agent-panel[data-activity="working"]{box-shadow:inset 0 2px 0 0 var(--identity-accent),var(--shadow-soft)}
+.arch-root[data-motion="off"] .coord-panel[data-activity="working"]{box-shadow:inset 0 2px 0 0 var(--identity-fg),var(--shadow-soft)}
+.arch-root[data-motion="off"] .panel-sweep{display:none}
+.arch-root[data-motion="off"] [data-activity="working"] .orbit-ring{opacity:1;animation:none}
+.arch-root[data-motion="off"] [data-activity="working"] .exec-pulse{animation:none;opacity:1}
 .arch-root[data-motion="off"] .a2m-packet,.arch-root[data-motion="off"] .collab-packet,.arch-root[data-motion="off"] .orch-dispatch-path{display:none}
 @media (prefers-reduced-motion: reduce){
-  body:not(.motion-forced) .a2m-packet,body:not(.motion-forced) .collab-packet,body:not(.motion-forced) .orch-dispatch-path{display:none}
+  body:not(.motion-forced) .a2m-packet,body:not(.motion-forced) .collab-packet,body:not(.motion-forced) .orch-dispatch-path,body:not(.motion-forced) .panel-sweep{display:none}
   body:not(.motion-forced) .is-sending{box-shadow:0 0 0 1px var(--status-selection-border)!important}
-  body:not(.motion-forced) .is-receiving{box-shadow:inset 0 2px 0 0 var(--selection)!important}
-  body:not(.motion-forced) .agent-panel[data-activity="working"]{box-shadow:inset 0 2px 0 0 var(--status-running-fg)!important}
+  body:not(.motion-forced) .is-receiving{box-shadow:inset 0 2px 0 0 var(--ack-accent,var(--selection))!important}
+  body:not(.motion-forced) .agent-panel[data-activity="working"]{box-shadow:inset 0 2px 0 0 var(--identity-accent)!important}
+  body:not(.motion-forced) [data-activity="working"] .orbit-ring{opacity:1!important;animation:none!important}
+  body:not(.motion-forced) [data-activity="working"] .exec-pulse{animation:none!important;opacity:1!important}
 }
 
 /* Projects: agent assignment toolbar */
