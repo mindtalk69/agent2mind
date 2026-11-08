@@ -22,7 +22,8 @@ export const THIRD_PARTY = [
     source: 'https://github.com/jgravelle/jcodemunch-mcp',
     license: 'jCodeMunch-MCP Dual-Use License 1.2',
     licenseUrl: 'https://github.com/jgravelle/jcodemunch-mcp/blob/main/LICENSE',
-    commercial: 'Free for personal, academic, research and other non-commercial use. Any commercial use — including use inside a for-profit organization or internal tooling that supports revenue — requires a paid license (Builder $79 / Studio $349 / Platform $1,999). Put the key in ~/.code-index/config.jsonc or JCODEMUNCH_LICENSE_KEY.',
+    commercial: 'Free for non-commercial use. Commercial use requires a paid licence.',
+    nonCommercial: true,
     install: 'uv tool install jcodemunch-mcp',
     why: 'MCP code-intelligence server; the primary code-context tool.'
   },
@@ -63,7 +64,7 @@ export const THIRD_PARTY_NOTICE = [
     `   Source:    ${t.source}`,
     `   Licence:   ${t.license}`,
     `   Licence:   ${t.licenseUrl}`,
-    `   Commercial:${t.commercial}`,
+    `   ${t.nonCommercial ? 'Use' : 'Commercial'}: ${t.commercial}`,
     ''
   ]),
   'By continuing you confirm that you have reviewed each licence and will comply with it.',

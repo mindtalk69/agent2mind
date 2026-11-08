@@ -29,11 +29,8 @@ The same manifest is used by the CLI, the HTTP API and the dashboard popup:
 - **Source:** <https://github.com/jgravelle/jcodemunch-mcp>
 - **Licence:** jCodeMunch-MCP Dual-Use License 1.2
   (<https://github.com/jgravelle/jcodemunch-mcp/blob/main/LICENSE>).
-- **Commercial — important:** free for personal, academic, research and other **non-commercial** use
-  only. Commercial use — including use inside a for-profit organization, or internal tooling that
-  supports revenue-generating work — requires a paid licence from the author. The README lists
-  Builder $79 (1 developer), Studio $349 (up to 5) and Platform $1,999 (org-wide internal
-  deployment). Put the key in `~/.code-index/config.jsonc` or `JCODEMUNCH_LICENSE_KEY`.
+- **Use:** free for personal, academic, research and other **non-commercial** use. Commercial use
+  requires a paid licence; see the project licence for current terms.
 - **What agent2mind does:** installs the PyPI package with `uv` and registers the MCP server with the
   agent CLIs. It does not ship the package or a licence key.
 
@@ -59,8 +56,7 @@ The same manifest is used by the CLI, the HTTP API and the dashboard popup:
 
 ## Consent flow
 
-- **Dashboard:** Tooling **Apply** first shows the third-party popup with the credit, source,
-  licence link and commercial terms for every tool. Nothing is written until the box is ticked and
+- **Dashboard:** Tooling **Apply** first shows the third-party popup with the credit, source and licence for every tool. Nothing is written until the box is ticked and
   **Accept and continue** is pressed. The server also rejects `apply: true` without
   `acceptThirdParty: true` (HTTP 428).
 - **CLI:** `tooling --yes` without `--accept-third-party` prints this notice and exits 2 before any

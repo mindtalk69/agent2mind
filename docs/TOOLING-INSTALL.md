@@ -13,8 +13,7 @@ node src/cli.mjs tooling --all --yes --accept-third-party
 
 RTK, jCodeMunch, TokenEconomizer and uv are **third-party** projects. The bootstrap and the
 dashboard show their credits, source links and licences before any write; `--yes` alone is refused.
-Review [`THIRD-PARTY.md`](THIRD-PARTY.md) — jCodeMunch is free for non-commercial use only and
-commercial use needs a paid licence.
+Review [`THIRD-PARTY.md`](THIRD-PARTY.md) — jCodeMunch is free for non-commercial use; commercial use needs a paid licence.
 
 Run it as the account that owns the agents:
 
