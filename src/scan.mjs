@@ -174,6 +174,56 @@ export function codexModelInConfig(cfg) {
   return !!(cfg && cfg.present && cfg.model && cfg.provider && cfg.provider !== 'openai');
 }
 
+// Providers whose model is a plain vendor model id, where a --model choice is meaningful.
+const GOOSE_FIRST_PARTY = new Set(['openai', 'anthropic', 'google', 'xai', 'ollama', 'openrouter']);
+
+// Goose keeps the active provider and each provider's model in ~/.config/goose/config.yaml
+// (a small flat YAML subset: `active_provider:` plus `providers:` with 2-space children).
+// On Azure the model is the deployment name, so a --model flag would point goose at a
+// deployment its endpoint does not serve.
+export function readGooseConfig(file = path.join(P.HOME, '.config', 'goose', 'config.yaml')) {
+  const raw = read(file) || '';
+  const scalars = {};
+  const providers = {};
+  let inProviders = false;
+  let current = null;
+  const unquote = (v) => String(v || '').replace(/^['"]|['"]$/g, '');
+  for (const line of raw.split('\n')) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    const indent = line.match(/^[ ]*/)[0].length;
+    const kv = t.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
+    if (!kv) continue;
+    const [, key, value] = kv;
+    if (indent === 0) {
+      inProviders = key === 'providers';
+      current = null;
+      if (!inProviders) scalars[key] = unquote(value);
+      continue;
+    }
+    if (!inProviders) continue;
+    if (indent === 2) { current = key; if (!providers[current]) providers[current] = { model: null, enabled: false }; continue; }
+    if (!current) continue;
+    if (key === 'model') providers[current].model = unquote(value);
+    else if (key === 'enabled') providers[current].enabled = /^true$/i.test(String(value).trim());
+  }
+  const provider = scalars.active_provider || scalars.GOOSE_PROVIDER || null;
+  const fromDeployment = scalars.AZURE_OPENAI_DEPLOYMENT_NAME || scalars.AZURE_FOUNDRY_MODEL || scalars.GOOSE_MODEL || null;
+  const active = provider ? providers[provider] : null;
+  const model = (active && active.model) || fromDeployment || null;
+  const fallbacks = Object.entries(providers)
+    .filter(([name, p]) => p.model && name !== provider)
+    .map(([name, p]) => ({ name, model: p.model }));
+  const url = scalars.AZURE_OPENAI_ENDPOINT || scalars.AZURE_FOUNDRY_ENDPOINT || scalars.GOOSE_PROVIDER_URL || null;
+  return { file, present: !!raw, provider, model, providers, fallbacks, baseUrl: url, scalars };
+}
+
+// Azure/Foundry (and any gateway named by a custom provider) makes the YAML model the
+// deployment goose will call, so it wins over the flag.
+export function gooseModelInConfig(cfg) {
+  return !!(cfg && cfg.present && cfg.model && cfg.provider && !GOOSE_FIRST_PARTY.has(String(cfg.provider).toLowerCase()));
+}
+
 export function orcaVersion() {
   try { return execFileSync('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
 }
@@ -238,6 +288,8 @@ export function scanAgents() {
   const pi = readPiSettings();
   const codex = readCodexConfig();
   const codexManaged = codexModelInConfig(codex);
+  const goose = readGooseConfig();
+  const gooseManaged = gooseModelInConfig(goose);
 
   return AGENTS.map((def) => {
     const binPath = which(def.bin);
@@ -254,21 +306,24 @@ export function scanAgents() {
       ? { value: pi.model, source: '~/.pi/agent/settings.json' }
       : def.id === 'codex' && codexManaged
         ? { value: codex.model, source: '~/.codex/config.toml' }
-        : modelFromFlags
-          ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
-          : catModels.length
-            ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
-            : provider.length
-              ? { value: provider[0], source: 'provider catalog' }
-              : { value: null, source: 'unknown' };
+        : def.id === 'goose' && gooseManaged
+          ? { value: goose.model, source: '~/.config/goose/config.yaml' }
+          : modelFromFlags
+            ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
+            : catModels.length
+              ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
+              : provider.length
+                ? { value: provider[0], source: 'provider catalog' }
+                : { value: null, source: 'unknown' };
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
     const advertised = [...new Set([...provider, ...catModels.map((m) => m.id)])];
     if (def.catalog === 'pi' && pi?.model && !advertised.includes(pi.model)) advertised.unshift(pi.model);
-    // A deployment name configured for a custom provider is the model codex will use,
+    // A deployment name configured for a custom provider is the model the agent will use,
     // even when the vendor catalog advertises different ids.
     if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
+    if (def.id === 'goose' && gooseManaged && !advertised.includes(goose.model)) advertised.unshift(goose.model);
     let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     return {
@@ -278,16 +333,18 @@ export function scanAgents() {
       flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote, headless: def.headless || null, research: def.research || null,
       source: def.source || 'manual', addedAt: def.addedAt || null, dispatchable: def.dispatchable !== false,
       settingsFile: def.settings ? P.expand(def.settings) : null,
-      // codex: the file that owns the model, and whether it overrides the --model flag.
-      configFile: def.id === 'codex' && codex.present ? codex.file : null,
-      configManaged: def.id === 'codex' ? codexManaged : false,
+      // codex/goose: the file that owns the model, and whether it overrides --model.
+      configFile: def.id === 'codex' && codex.present ? codex.file : def.id === 'goose' && goose.present ? goose.file : null,
+      configManaged: def.id === 'codex' ? codexManaged : def.id === 'goose' ? gooseManaged : false,
       // aiProvider, not `provider`: the dashboard's Architecture view treats `provider`
-      // as the agent's identity (logo, accent), which must stay `codex`.
-      aiProvider: def.id === 'codex' ? codex.provider : null,
-      providerUrl: def.id === 'codex' ? codex.baseUrl : null,
-      // 'config' = codex's own block; 'azure-fallback' / 'env-fallback' = it was missing.
-      providerSource: def.id === 'codex' ? codex.providerSource : null,
-      providerIncomplete: def.id === 'codex' ? (codexManaged && !codex.baseUrl) : false,
+      // as the agent's identity (logo, accent), which must stay codex.
+      aiProvider: def.id === 'codex' ? codex.provider : def.id === 'goose' ? goose.provider : null,
+      providerUrl: def.id === 'codex' ? codex.baseUrl : def.id === 'goose' ? goose.baseUrl : null,
+      // 'config' = the agent's own block; 'azure-fallback' / 'env-fallback' = it was missing.
+      providerSource: def.id === 'codex' ? codex.providerSource : def.id === 'goose' && goose.present ? 'config' : null,
+      providerIncomplete: def.id === 'codex' ? (codexManaged && !codex.baseUrl) : def.id === 'goose' ? (gooseManaged && !goose.baseUrl) : false,
+      // goose: other configured providers (e.g. a second Azure deployment ready as a fallback).
+      providerFallbacks: def.id === 'goose' && goose.fallbacks.length ? goose.fallbacks : null,
       catalogAgeDays,
       openrouter: def.openrouter || 'vendor', orPrefix: def.orPrefix ?? null, orNote: def.orNote || '',
       canWrite: canWrite(def)

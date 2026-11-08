@@ -1,5 +1,24 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (10): goose gets the same config authority as codex, and env.sh stopped eating
+operator variables. goose runs an Azure Foundry deployment here (`active_provider: azure_foundry`,
+`providers.azure_foundry.model: gpt-5.6-sol`) with a second `azure` provider (`gpt-6.1-sol`) standing
+by as the fallback to switch to while a subscription resets; agent2mind reported goose's model as a
+blank `—` because it only read `_FLAGS`. `src/scan.mjs` now parses the YAML subset
+(`readGooseConfig`: `active_provider`, `providers.<name>.model`, `AZURE_*_MODEL` /
+`*_DEPLOYMENT_NAME`, `AZURE_OPENAI_ENDPOINT`) and exposes `aiProvider`, `configFile`,
+`configManaged`, `providerFallbacks` (the other configured providers) and `providerUrl`. A custom
+provider makes the YAML model authoritative (`gooseModelInConfig`); first-party providers (openai,
+anthropic, google, xai, ollama, openrouter) still take a `--model` choice. `src/strategy.mjs` drops
+`--model` from `GOOSE_FLAGS` in that case and, on Apply, rewrites only the active provider's
+`model:` plus any scalar that already named the old model — fallback providers, extensions and every
+other key stay byte-identical, with the usual 600 backup. Live: `scan` reports `goose gpt-5.6-sol`
+from `~/.config/goose/config.yaml`. Separately, `envFileContent` used to regenerate `env.sh` from
+scratch, which would have deleted the operator's `AZURE_OPENAI_API_KEY` (the variable codex's
+`env_key` names) on the next Apply; it now keeps every export it does not own under a **Preserved**
+comment, is idempotent, and still rewrites/replaces the `*_FLAGS` variables it does own. 6 new tests
+in `test/goose-config.test.mjs`, 3 in `test/env-preserve.test.mjs`; `npm test` passes 318/318._
+
 _2026-11-08 (9): grok's non-interactive path is now a curated contract, and the three similarly
 named things are recorded apart (verified against `grok help` on 1.0.77): `-p/--single` is the
 one-shot prompt that prints the answer and exits — what `agent-dispatch` already runs

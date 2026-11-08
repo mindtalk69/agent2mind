@@ -432,9 +432,10 @@ Environment overrides: `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
 
 | file | content | backup |
 |---|---|---|
-| `~/.config/agent2mind/env.sh` | `export <AGENT>_FLAGS="…"` — source it in the coordinator shell | `.agent2mind.bak.<ts>` when it already exists |
+| `~/.config/agent2mind/env.sh` | `export <AGENT>_FLAGS="…"` — source it in the coordinator shell; operator-set exports (e.g. `AZURE_OPENAI_API_KEY`) are kept under a **Preserved** header | `.agent2mind.bak.<ts>` when it already exists |
 | `~/.pi/agent/settings.json` | `defaultModel` (+ `defaultProvider` when OpenRouter) | `.agent2mind.bak.<ts>` |
 | `~/.codex/config.toml` | `model = "…"` only, and only with a custom `model_provider` (Azure/gateway); `CODEX_FLAGS` then drops `--model` | `.agent2mind.bak.<ts>` |
+| `~/.config/goose/config.yaml` | the active provider's `model:` (+ any `*_MODEL`/`*_DEPLOYMENT_NAME` naming the old model) when goose uses a custom provider; fallback providers untouched; `GOOSE_FLAGS` drops `--model` | `.agent2mind.bak.<ts>` |
 | `~/.profile`, `~/.bashrc` | muse's `export MUSE_FLAGS=…` line, replaced in place | `.agent2mind.bak.<ts>` |
 | `<project>/docs/agents/fleet.json` | lane map, merged into existing | `.agent2mind.bak.<ts>` |
 | `<project>/docs/orchestration-policy.md` | canonical coordination policy; created once, never overwritten | none (create-only) |

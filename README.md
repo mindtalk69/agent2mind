@@ -71,6 +71,10 @@ menu that would fail.
   provider (Azure, an internal gateway) the `model` there is the deployment name the endpoint
   serves, so it wins over `--model`; that provider's own `[model_providers.<name>]` block wins too,
   and the Azure endpoint in the same file (or `AZURE_OPENAI_ENDPOINT`) is only a fallback.
+- **goose's provider, model and fallbacks** from `~/.config/goose/config.yaml` (`active_provider`,
+  `providers.<name>.model`, the `AZURE_*_MODEL` / `*_DEPLOYMENT_NAME` keys). Same rule: on a custom
+  provider (Azure/Foundry, a gateway) the YAML model is the deployment name and wins over `--model`,
+  and any other configured provider is reported as a fallback rather than being hidden.
 - **history**: every `tasks/ROUTING-LOG.md` in `~/projects/*` → per-agent score, results, and a failure
   taxonomy (billing, auth, model-gone, timeout, process, left-the-brief, owner-repaired, slow).
 - **spend**: token usage parsed from pi / grok / codex / opencode session logs.
@@ -84,7 +88,9 @@ menu that would fail.
 1. `~/.config/agent2mind/env.sh` — `export <AGENT>_FLAGS="…"` for every enabled agent. This is the
    real lever, but only once it is sourced: `agent-dispatch` reads `${VAR:-default}` from its
    environment and does **not** source `env.sh` itself. Source it from the coordinator shell (or a
-   wrapper) before dispatch.
+   wrapper) before dispatch. Variables the generator does not own (for example the
+   `AZURE_OPENAI_API_KEY` that codex's `env_key` names) are kept under a **Preserved** comment —
+   a rewrite never silently deletes an operator-set export.
 2. `~/.pi/agent/settings.json` — `defaultModel` (pi keeps its model here, not in flags).
 3. `~/.profile` and `~/.bashrc` — muse's `export MUSE_FLAGS=…` line, replaced in place (never duplicated).
 4. `<project>/docs/agents/fleet.json` for every project you tick — **merged** into an existing
@@ -93,6 +99,10 @@ menu that would fail.
 6. `~/.codex/config.toml` — only the `model = "…"` assignment, and only when codex uses a custom
    provider. Provider blocks, hooks and trust state stay byte-identical, and `CODEX_FLAGS` stops
    carrying `--model` so the deployment name is not overridden at dispatch.
+7. `~/.config/goose/config.yaml` — the `model:` under the active provider (plus any `*_MODEL` /
+   `*_DEPLOYMENT_NAME` scalar that already named the old model), only when goose uses a custom
+   provider. Fallback provider blocks and extensions are untouched, and `GOOSE_FLAGS` stops
+   carrying `--model`.
 
 **Export strategy** (header) saves the current strategy first, then downloads `STRATEGY.md` — a
 human-readable fleet report, not an importable config. The machine-readable state remains
