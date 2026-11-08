@@ -38,6 +38,12 @@ test('scaffold writes the selected lanes into fleet.json and both schema docs', 
 
     const context = fs.readFileSync(path.join(dir, 'CONTEXT.md'), 'utf8');
     assert.match(context, /Fleet-managed project/);
+
+    const policy = fs.readFileSync(path.join(dir, 'docs', 'orchestration-policy.md'), 'utf8');
+    assert.match(policy, /# Orchestration policy — demo/);
+    assert.match(policy, /Where the lasting rules live/);
+    assert.match(policy, /Objective complete — awaiting next task/);
+    assert.match(agents, /docs\/orchestration-policy\.md/);
     assert.doesNotMatch(context, /sim-koreksi/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

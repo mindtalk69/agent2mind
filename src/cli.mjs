@@ -7,7 +7,8 @@ import { planMcpRegistration, applyMcpRegistration } from './mcp-register.mjs';
 import { thirdPartyText } from './third-party.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
-import { scanProject, lintDocs } from './context.mjs';
+import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
+import { renderPolicy, upsertPolicyPointer, POLICY_REL } from './policy.mjs';
 import { validateLane } from './lane.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
@@ -247,6 +248,55 @@ if (cmd === 'new') {
   process.exit(0);
 }
 if (cmd === 'stacks') { console.log(scaffoldStacks.join(' ')); process.exit(0); }
+if (cmd === 'policy') {
+  const all = process.argv.includes('--all');
+  const yes = process.argv.includes('--yes');
+  const target = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : null;
+  if (!all && !target) { console.error('usage: node src/cli.mjs policy <project>|--all [--yes]'); process.exit(2); }
+  let names;
+  if (all) {
+    try { names = Object.keys(JSON.parse(fs.readFileSync(P.DATA_FILE, 'utf8')).projects || {}); }
+    catch { names = Object.keys(strategy.projects || {}); }
+  } else names = [target];
+  let planned = 0;
+  for (const name of names) {
+    const project = scan.projects.find((p) => p.name === name);
+    if (!project) { console.log(`${name}: not in the scan; skipped`); continue; }
+    const facts = scanProject(project.dir, { stack: project.stack });
+    const lanes = ((strategy.projects && strategy.projects[name]) || {}).agents || [];
+    const block = S.laneBlock(strategy, lanes);
+    const policyFile = path.join(project.dir, POLICY_REL);
+    console.log(`${name}  (${project.stack})  ${project.dir}`);
+    if (!fs.existsSync(policyFile)) {
+      planned += 1;
+      console.log(`  create ${POLICY_REL}`);
+      if (yes) { fs.mkdirSync(path.dirname(policyFile), { recursive: true }); fs.writeFileSync(policyFile, renderPolicy(facts)); }
+    } else console.log(`  skip   ${POLICY_REL}    exists; left alone`);
+    for (const f of ['AGENTS.md', 'CLAUDE.md']) {
+      const file = path.join(project.dir, f);
+      const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+      if (!raw) {
+        planned += 1;
+        console.log(`  create ${f}`);
+        if (yes) {
+          const content = f === 'AGENTS.md' ? renderAgents(facts, { lanes: block }) : renderClaude(facts, { lanes: block });
+          fs.writeFileSync(file, content);
+        }
+        continue;
+      }
+      let next = upsertPolicyPointer(raw);
+      next = /<!-- agent2mind:lanes:start -->[\s\S]*?<!-- agent2mind:lanes:end -->/.test(next)
+        ? next.replace(/<!-- agent2mind:lanes:start -->[\s\S]*?<!-- agent2mind:lanes:end -->/, block)
+        : `${next.replace(/\s+$/, '')}\n\n${block}\n`;
+      if (next === raw) { console.log(`  skip   ${f}    policy pointer and lane table up to date`); continue; }
+      planned += 1;
+      console.log(`  update ${f}    policy pointer + lane table`);
+      if (yes) { backupFile(file); fs.writeFileSync(file, next); }
+    }
+  }
+  console.log(`\n${planned ? (yes ? `updated ${planned} file(s)` : `${planned} file(s) would change; re-run with --yes`) : 'nothing to change'}`);
+  process.exit(0);
+}
 if (cmd === 'ladder') {
   const name = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : scan.projects[0]?.name;
   if (!name) { console.error('no project found; pass a project name or set AGENT2MIND_PROJECT_ROOTS'); process.exit(2); }
@@ -297,7 +347,8 @@ if (cmd === 'context') {
     ['decisions.md', facts.docs.decisions],
     ['tasks/ROUTING-LOG.md', facts.docs.log],
     ['docs/agents/LADDER.md', facts.docs.ladder],
-    ['docs/agents/fleet.json', facts.docs.fleet]
+    ['docs/agents/fleet.json', facts.docs.fleet],
+    ['docs/orchestration-policy.md', facts.docs.policy]
   ];
   for (const [label, ok] of docs) console.log(doc(label, ok));
   console.log(`\nlint: ${lint.findings.length ? `${lint.findings.length} finding(s)` : 'clean'}`);
@@ -310,4 +361,4 @@ if (cmd === 'export') {
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|bootstrap|tooling|key|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|policy|bootstrap|tooling|key|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');

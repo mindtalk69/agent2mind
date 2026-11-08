@@ -1,5 +1,14 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (4): persistent orchestration policy placed in every fleet project. The canonical
+`docs/orchestration-policy.md` now covers assignment, completion, blockers, retries, failure
+classification/reassignment, stopping conditions and the “where lasting rules live” table. Root
+`AGENTS.md` and `CLAUDE.md` in every fleet project carry the table/pointer (orchestrator block where
+present, a marker-delimited policy section otherwise); `bootstrap` and `new` generate the policy for
+future projects, and `node src/cli.mjs policy <project>|--all [--yes]` places only those files. 12
+projects updated (agent2mind plus 11 fleet checkouts); `sim-koreksi-old` is intentionally outside the
+fleet. `npm test` passes 269/269. Uncommitted._
+
 _2026-11-08 (3): live execution map readability pass. Headers now derive from current-run data
 (`panelExecStatus` in `public/app.js`): active work always wins over the scan guess, so “Idle”
 headers above “Working” strips are gone; availability is a secondary note for missing/unready

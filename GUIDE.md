@@ -90,7 +90,10 @@ Applying to a ticked project also inserts the same Claude/JEV/Hermes orchestrato
 `CLAUDE.md` and `AGENTS.md` (marker-delimited; hand-written text is preserved). The block tells
 Claude to use Opus for difficult work, Sonnet for moderate work, JEV for independent probability
 checks, Hermes for context/spec/capability lookup, and `docs/agents/fleet.json` as the routing
-source of truth.
+source of truth. It also carries the “Where the lasting rules live” table and points to
+`docs/orchestration-policy.md`, the canonical policy for assignment, completion, blockers, retries,
+recovery and stopping conditions. `node src/cli.mjs policy <project>|--all [--yes]` places only that
+policy and the root-instruction pointer.
 
 ### 4.3 Apply the strategy to more projects
 
@@ -131,7 +134,8 @@ An agent whose binary isn't on PATH is registered but shown **not ready** — ho
 Projects → **New project**: name, stack (node/python/flutter/go/other), git checkbox. It creates a
 repo that is fleet-ready: `tasks/TEMPLATE.md` (with the `Files:` contract the gate enforces),
 `tasks/ROUTING-LOG.md`, `docs/agents/fleet.json`, `.agent-setup.sh` for the stack, `AGENTS.md` +
-`CLAUDE.md` with the lane table, then optionally `git init` + first commit.
+`CLAUDE.md` with the lane table and the coordination-policy pointer, `docs/orchestration-policy.md`,
+then optionally `git init` + first commit.
 
 ### 4.6 Export the strategy
 
@@ -407,6 +411,8 @@ node src/cli.mjs ladder sim-koreksi          # ordered fallback rungs per task t
 node src/cli.mjs ladder sim-koreksi --write  # → <project>/docs/agents/LADDER.md (needs local history)
 node src/cli.mjs context sim-koreksi         # scan one project's docs, then lint them
 node src/cli.mjs bootstrap sim-koreksi       # fill missing schema/glossary/setup files (--yes writes)
+node src/cli.mjs policy sim-koreksi          # only the orchestration policy + root pointer (--yes writes)
+node src/cli.mjs policy --all --yes          # place it in every fleet project
 node src/cli.mjs new my-app --stack=python --lanes=codex,pi
 node src/cli.mjs stacks                # available stacks
 ```
@@ -422,6 +428,7 @@ Environment overrides: `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
 | `~/.pi/agent/settings.json` | `defaultModel` (+ `defaultProvider` when OpenRouter) | `.agent2mind.bak.<ts>` |
 | `~/.profile`, `~/.bashrc` | muse's `export MUSE_FLAGS=…` line, replaced in place | `.agent2mind.bak.<ts>` |
 | `<project>/docs/agents/fleet.json` | lane map, merged into existing | `.agent2mind.bak.<ts>` |
+| `<project>/docs/orchestration-policy.md` | canonical coordination policy; created once, never overwritten | none (create-only) |
 | `~/.claude/CLAUDE.md` | lane table between `agent2mind:lanes` markers (opt-in) | `.agent2mind.bak.<ts>` |
 | `data/agents.json`, `data/strategy.json` | the roster and the strategy (versioned) | git |
 

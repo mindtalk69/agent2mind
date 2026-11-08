@@ -8,6 +8,7 @@ import { scanProject, renderClaude, renderAgents, renderContext } from './contex
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { backupFile, stamp } from './backup.mjs';
+import { renderPolicy, upsertPolicyPointer } from './policy.mjs';
 
 const STACKS = {
   node:    { setup: 'node',    hint: 'package.json detected' },
@@ -21,9 +22,12 @@ const STACKS = {
 // it refreshes the documents and the machine-readable lane map, never the setup
 // hook, brief template or gitignore. Hand-written prose stays outside the
 // marker-delimited lane block.
+const LANE_RE = /<!-- agent2mind:lanes:start -->[\s\S]*?<!-- agent2mind:lanes:end -->/;
+
 const DOCS_ONLY = new Set([
   'AGENTS.md', 'CLAUDE.md', 'CONTEXT.md',
-  'tasks/ROUTING-LOG.md', 'docs/agents/LADDER.md', 'docs/agents/fleet.json'
+  'tasks/ROUTING-LOG.md', 'docs/agents/LADDER.md', 'docs/agents/fleet.json',
+  'docs/orchestration-policy.md'
 ]);
 
 const BRIEF_TEMPLATE = `# Task: <one-line title>
@@ -163,6 +167,7 @@ export function scaffold({ name, stack = 'node', root, git = true, lanes = [], s
   put('AGENTS.md', renderAgents(facts, { lanes: block }));
   put('CLAUDE.md', renderClaude(facts, { lanes: block }));
   put('CONTEXT.md', renderContext(facts));
+  put('docs/orchestration-policy.md', renderPolicy(facts));
 
   if (git) {
     try {
@@ -255,19 +260,30 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
   }
 
   const facts = scanProject(dir, { stack: p.stack });
+  add('docs/orchestration-policy.md', renderPolicy(facts), 'canonical coordination policy (never overwritten)');
   const lanes = ((strategy.projects && strategy.projects[project]) || {}).agents || [];
   const block = laneBlock(strategy, lanes);
 
-  // lane table: append between markers, never rewrite the human text
+  // Root instructions: upsert the orchestration-policy pointer (or the full
+  // orchestrator block when it already exists), then keep the lane table in
+  // sync. The full file is rewritten only from the text we just read, so
+  // hand-written prose survives; bootstrapApply backs it up first.
   for (const f of ['AGENTS.md', 'CLAUDE.md']) {
     const raw = exists(f) ? fs.readFileSync(rel(f), 'utf8') : null;
-    if (raw && raw.includes('agent2mind:lanes:start')) entries.push({ file: f, action: 'update', content: block, note: 'lane table (markers found)' });
-    else if (raw) entries.push({ file: f, action: 'append', append: String.fromCharCode(10) + block + String.fromCharCode(10), note: 'append lane table, keep existing text' });
-    else entries.push({
-      file: f, action: 'create',
-      content: f === 'AGENTS.md' ? renderAgents(facts, { lanes: block }) : renderClaude(facts, { lanes: block }),
-      note: 'missing; scanned from the repo (commands, layout, protocol)'
-    });
+    if (raw) {
+      let next = upsertPolicyPointer(raw);
+      next = LANE_RE.test(next)
+        ? next.replace(LANE_RE, block)
+        : `${next.replace(/\s+$/, '')}\n\n${block}\n`;
+      if (next === raw) entries.push({ file: f, action: 'skip', note: 'policy pointer and lane table up to date' });
+      else entries.push({ file: f, action: 'replace', content: next, note: 'policy pointer + lane table (hand-written text kept)' });
+    } else {
+      entries.push({
+        file: f, action: 'create',
+        content: f === 'AGENTS.md' ? renderAgents(facts, { lanes: block }) : renderClaude(facts, { lanes: block }),
+        note: 'missing; scanned from the repo (commands, layout, protocol)'
+      });
+    }
   }
 
   // CONTEXT.md is the glossary. Seed it only when there is something to anchor to,

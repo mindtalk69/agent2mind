@@ -172,6 +172,8 @@ It creates a repo that is fleet-ready on day one:
 - `.agent-setup.sh` — the right dependency step for the stack (`pnpm install`, `venv + pip`, `flutter pub get`, `go mod download`); agent-dispatch runs it instead of guessing
 - `AGENTS.md` + `CLAUDE.md` — worker protocol and lead commands, both scanned from the repo, with the
   LLM-wiki key map so an agent knows which file is `schema`, `index`, `log` or `glossary`
+- `docs/orchestration-policy.md` — the canonical coordination policy: assignment, completion,
+  blockers, retries, recovery and stopping conditions (root `AGENTS.md`/`CLAUDE.md` point to it)
 - `CONTEXT.md` — the glossary skeleton: the one document a scan can seed but not fill
 - optional `git init` + first commit, and registration in the strategy with `apply=true`
 
@@ -202,6 +204,8 @@ node src/cli.mjs context sim-koreksi         # scan one project's docs + lint th
 node src/cli.mjs lane sim-koreksi --lane "core implementation"  # validate a project lane
 bin/agent-project sim-koreksi --lane "core implementation" --brief tasks/t.md  # dispatch with that lane
 node src/cli.mjs bootstrap sim-koreksi       # fill whatever is missing (dry run; --yes writes)
+node src/cli.mjs policy sim-koreksi          # only the orchestration policy + root docs (dry run)
+node src/cli.mjs policy --all --yes          # place the policy in every fleet project
 ```
 
 ## Project documents and the LLM-wiki pattern
@@ -217,6 +221,7 @@ it carries the key map, the log-entry pattern, and the ingest/query/lint loop.
 | `glossary` | `CONTEXT.md` | the project's own language | a human/LLM, incrementally |
 | `log` | `tasks/ROUTING-LOG.md` | dispatch rows + `## [date] <op> \| title` wiki entries | every dispatch / ingest, append-only |
 | `index` | `docs/agents/LADDER.md` | the compiled order per task type | `ladder --write`, derived |
+| `policy` | `docs/orchestration-policy.md` | assignment, completion, blockers, retries, recovery, stopping conditions | `bootstrap` / `policy`, once, then human-owned |
 
 The codebase is the raw source: read it, never rewrite it to fit the docs. Wiki log entries use the
 parseable key `## [YYYY-MM-DD] <ingest|query|lint> | <title>`; dispatch rows keep their column format,
@@ -227,12 +232,14 @@ touches the code.
 `bootstrap` scans the repo first: stack, package manager, real scripts, entry points, layout,
 description. `bootstrap --all` plans every scanned project in the strategy (skipping this repo) and still writes
 nothing without `--yes`. It never overwrites a hand-written `CLAUDE.md`, `AGENTS.md` or `CONTEXT.md` — it
-only fills what is missing and appends the lane block between markers. `context` is the read-only audit:
+only fills what is missing, appends the lane block between markers, and inserts the
+`docs/orchestration-policy.md` pointer. `policy <project>|--all [--yes]` is the narrower command: it
+places only that policy and the root-instruction pointer, leaving every other project file alone. `context` is the read-only audit:
 it prints the scan, checks that paths the docs promise still exist, that the glossary has terms, and
 that the ladder is newer than the log it was built from. A missing ladder is not a lint failure: it is
 derived and intentionally absent until the project has its own dispatches.
 
-In the dashboard, **Projects → docs** shows `n/5` per repo. Click it to scan that project on demand: the
+In the dashboard, **Projects → docs** shows `n/6` per repo. Click it to scan that project on demand: the
 detected commands, which documents are present, and the lint findings, without leaving the page.
 
 Above the Projects table, **Assign to checked** / **Remove from checked** updates the selected

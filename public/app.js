@@ -443,7 +443,7 @@ function costLine() {
 }
 
 function renderProjects() {
-  const DOC_KEYS = ['claude', 'agents', 'context', 'log', 'ladder'];
+  const DOC_KEYS = ['claude', 'agents', 'context', 'log', 'ladder', 'policy'];
   const allChecked = S.scan.projects.length > 0 && S.scan.projects.every((p) => S.strategy.projects[p.name]?.apply);
   const someChecked = S.scan.projects.some((p) => S.strategy.projects[p.name]?.apply);
   const rows = S.scan.projects.map((p) => {

@@ -53,6 +53,7 @@ test('renderClaude carries detected commands and points at the rest of the set',
   assert.match(md, /`pnpm lint`/);
   assert.match(md, /AGENTS\.md/);
   assert.match(md, /CONTEXT\.md/);
+  assert.match(md, /docs\/orchestration-policy\.md/);
   assert.match(md, /dispatcher-agnostic/);
   assert.match(md, /<!-- lanes -->/);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -63,6 +64,7 @@ test('renderAgents keeps the scope rule and does not invent a command', () => {
   const facts = scanProject(dir);
   const md = renderAgents(facts, { date: '2026-11-04' });
   assert.match(md, /Work only inside the files named in your brief/);
+  assert.match(md, /docs\/orchestration-policy\.md/);
   assert.match(md, /`npm test`/);
   assert.doesNotMatch(md, /pnpm/);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -126,7 +128,8 @@ test('lint is clean when the docs match the repo', () => {
     'CONTEXT.md': '# demo\n\n**Widget**: a stock item.\n_Avoid_: product\n',
     'tasks/ROUTING-LOG.md': '2026-10-30 | codex | core | a.ts | merged | clean\n',
     'docs/agents/LADDER.md': '# ladder\n',
-    'docs/agents/fleet.json': '{"lanes":[]}\n'
+    'docs/agents/fleet.json': '{"lanes":[]}\n',
+    'docs/orchestration-policy.md': '# policy\n'
   });
   const ladder = path.join(dir, 'docs/agents/LADDER.md');
   const future = new Date(Date.now() + 5000);
@@ -146,7 +149,11 @@ test('bootstrap fills the missing documents from the scan and skips what exists'
   assert.match(byFile['AGENTS.md'].content, /pnpm test/);
   assert.equal(byFile['CONTEXT.md'].action, 'create');
   assert.match(byFile['CONTEXT.md'].content, /tracks widgets/);
-  assert.equal(byFile['CLAUDE.md'].action, 'append', 'hand-written CLAUDE.md is never replaced');
+  assert.equal(byFile['CLAUDE.md'].action, 'replace', 'hand-written CLAUDE.md is rewritten only from the text just read, with a backup');
+  assert.match(byFile['CLAUDE.md'].content, /Hand-written lead notes/);
+  assert.match(byFile['CLAUDE.md'].content, /docs\/orchestration-policy\.md/);
+  assert.equal(byFile['docs/orchestration-policy.md'].action, 'create');
+  assert.match(byFile['docs/orchestration-policy.md'].content, /Where the lasting rules live/);
 
   bootstrapApply(plan);
   assert.match(fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8'), /Hand-written lead notes/);
@@ -164,7 +171,7 @@ test('docs-only rescan refreshes documents but not setup or brief files', () => 
   const strategy = { agents: [], projects: {}, policy: { maxConcurrent: 3 } };
   const plan = bootstrapPlan({ project: 'demo', strategy, scan, docsOnly: true });
   const files = plan.entries.map((e) => e.file);
-  for (const f of ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'tasks/ROUTING-LOG.md', 'docs/agents/fleet.json']) {
+  for (const f of ['AGENTS.md', 'CLAUDE.md', 'CONTEXT.md', 'tasks/ROUTING-LOG.md', 'docs/agents/fleet.json', 'docs/orchestration-policy.md']) {
     assert.ok(files.includes(f), `docs rescan should include ${f}`);
   }
   assert.ok(!files.includes('.agent-setup.sh'), 'docs rescan must not create the setup hook');

@@ -7,6 +7,7 @@ It is a zero-dependency Node ≥ 20 ESM app; `public/` is the dashboard, `src/` 
 ## Start here
 
 - `docs/HANDOFF.md` — current state, machine facts, and open items. Read it first.
+- `docs/orchestration-policy.md` — canonical coordination, recovery and stopping policy.
 - `docs/LLM-WIKI.md` — the LLM-wiki pattern and the key map this repo follows.
 - `GUIDE.md` — one-page operator guide (run, dashboard, models, remote).
 - `README.md` — the external surface: what it reads, writes, and how to run it.
@@ -19,6 +20,20 @@ You are **Claude, the lead**. Before planning, read this project's `docs/agents/
 `docs/agents/fleet.json` is the source of truth for **project assignment**: which workers, lanes,
 models and flags this project has chosen. If it is missing or stale, stop and report it. Never invent
 an agent, lane, model, price, capability, or test result.
+
+## Where the lasting rules live
+
+| Location | What belongs there |
+|---|---|
+| Root `AGENTS.md` | Shared repository rules and coordination responsibilities for agents that read it. |
+| Root `CLAUDE.md` | Claude Code instructions pointing to the same coordination policy. |
+| `docs/orchestration-policy.md` | The canonical, detailed policy: assignment, completion, blockers, retries, and stopping conditions. |
+| Backend scheduler | The actual code that detects availability, claims tasks, and dispatches work. |
+| Individual task brief | Each worker’s specific assignment and acceptance criteria. |
+
+Read `docs/orchestration-policy.md` before assigning work. This block and `CLAUDE.md` point to the
+same canonical policy; neither is a substitute for the backend scheduler. A link alone is not proof
+that a runner loaded the file — verify the runner’s instruction-loading path.
 
 Two facts are not a contradiction:
 
@@ -85,15 +100,22 @@ JEV is the independent probability/gate check, **not** a dispatcher and **not** 
   invent a probability.
 - If JEV returns `escalate`, `no_api_key`, an error, or no answer, treat the decision as
   **unverified**: ask the human/Claude lead or stop. Silence is never approval.
+- On request, JEV also advises on failure recovery: assess the evidence and recommend retry,
+  replacement, task decomposition, or escalation. This does not make JEV a mandatory approval for
+  every task, and its authority is otherwise unchanged.
 - JEV acceptance is evidence, not permission to skip tests, scope, or review.
 
 ### 3. Give Hermes its job
 
-Hermes owns **context, recall, spec/contract lint and capability lookup**. It does not dispatch
-workers and does not edit worker files.
+Hermes owns **context, recall, spec/contract lint, capability lookup and the backend scheduler’s
+assignment decision**. It dispatches only approved, ready tasks through the scheduler; it does not
+invent work and does not edit worker files. For pre-approved objectives, automatic dispatch is
+expected; anything needing new scope, permission, or judgement goes back to the Orchestrator.
 
 - Ask Hermes for relevant prior decisions, routing-log evidence, project vocabulary, missing
   acceptance criteria and conflicts with existing docs.
+- Ask Hermes for the recovery decision when a task fails: classify the backend evidence, consult JEV
+  for complex or uncertain failures, choose a supported replacement, and preserve useful work.
 - Ask Hermes for the current best agent/model with `mcp_agent2mind_fleet_capabilities` /
   `mcp_agent2mind_recommend_model` (or the `mcp__agent2mind__*` names in Claude Code/Orca) when
   available. It must use the live matrix and report `generatedAt`/`staleSeconds`; never rely on
@@ -141,9 +163,10 @@ Claude or choose another assigned lane; never invent a model for it.
 3. Choose one **enabled** worker whose lane matches the task in `fleet.json`. If no lane matches,
    keep the task with Claude and say so; never promote an agent just because it is dispatchable.
    Respect `maxConcurrent`; run independent tasks in parallel, but serialize shared files and
-   dependent tasks.
+   dependent tasks. Once an objective is approved, the scheduler may dispatch its ready tasks
+   automatically; Claude retains approval of scope and the final review, not a manual click per task.
 4. Send only high-impact/ambiguous decisions to JEV and only context/spec/capability questions to
-   Hermes. Claude keeps ownership of the final dispatch decision.
+   Hermes. Claude keeps ownership of scope approval and the final review, not every routine dispatch.
 5. Record each task in `tasks/<branch>.md` using the project's brief template, and each dispatch in
    `tasks/ROUTING-LOG.md`.
 6. No task may leave the plan unassigned: either a worker owns it, or Claude retains it and states
@@ -176,7 +199,7 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (231 tests)
+npm test                         # node:test suite (269 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
@@ -280,3 +303,23 @@ This server runs the **front door** surface: three tools reach every jCodeMunch 
 - Otherwise `order { "action": "register_edit", "args": { "paths": [...] } }` after an edit, batched for bulk changes.
 
 **Optional:** announce your model once so the server can size its answers: `announce_model { "model": "<your-model-id>" }`.
+
+<!-- agent2mind:lanes:start -->
+| Worker | Model | Lane | Flags |
+|---|---|---|---|
+| `codex` | gpt-5.6-sol | core implementation | `--approve-for-me --model gpt-5.6-sol` |
+| `agy` | gemini-3.8-flash-high | UI & frontend | `--dangerously-skip-permissions --model gemini-3.8-flash-high` |
+| `dsh` | deepseek-v4-pro | long-tail fixes | `--profile headless` |
+| `pi` | nvidia/nemotron-3-ultra-550b-a55b:free | tests & CI | `--model nvidia/nemotron-3-ultra-550b-a55b:free` |
+| `grok` | grok-4.7 | perf & refactor | `--always-approve --model grok-4.7` |
+| `muse` | muse-spark-1.3 | docs & migration | `--disable-approval --trust-workspace --model muse-spark-1.3` |
+| `opencode` | openrouter/nvidia/nemotron-3-ultra-550b-a55b:free | API & integration | `-m openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` |
+| `codebuddy` | — | review & second opinion | `--dangerously-skip-permissions` |
+| `kimi` | — | review & second opinion | `—` |
+| `goose` | — | core implementation | `—` |
+| `minimax-code` | minimax/MiniMax-M3.1-Flash | core implementation | `--model minimax/MiniMax-M3.1-Flash` |
+| `cline` | — | core implementation | `—` |
+| `freebuff` | — | core implementation | `—` |
+
+_Generated by agent2mind on 2026-11-08. Max 3 concurrent; one coordinator dispatches._
+<!-- agent2mind:lanes:end -->
