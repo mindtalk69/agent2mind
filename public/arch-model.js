@@ -572,6 +572,34 @@
     };
   }
 
+  const EXCEPTION_TTL = 8 * 60 * 60 * 1000;
+
+  // The assignment log records the exception gate's decision. Show the banner
+  // only while that record is current: not after a close record, and not after
+  // the configured review window has clearly passed.
+  function deriveException(assignments, now) {
+    const rows = Array.isArray(assignments) ? assignments.filter((r) => r && typeof r === 'object') : [];
+    let index = -1;
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      if (rows[i].type === 'exception' || rows[i].decision === 'orchestrator-exception') { index = i; break; }
+    }
+    if (index < 0) return { active: false, label: '', reason: null, taskId: null, at: null, closed: false, stale: false };
+    const record = rows[index];
+    const closed = rows.slice(index + 1).some((row) => row.type === 'exception-closed'
+      || (record.taskId && row.taskId === record.taskId && row.status === 'closed'));
+    const at = Date.parse(record.at || '');
+    const stale = Number.isFinite(at) ? (Number(now) || Date.now()) - at > EXCEPTION_TTL : false;
+    return {
+      active: !closed && !stale,
+      label: record.display || 'Orchestrator implementing — exception',
+      reason: record.reason || (Array.isArray(record.reasons) ? record.reasons[0] : null) || null,
+      taskId: record.taskId || null,
+      at: record.at || null,
+      closed,
+      stale
+    };
+  }
+
   function deriveOrchestrator(input) {
     const opts = input || {};
     const cards = opts.cards || [];
@@ -602,6 +630,7 @@
       handoffs: opts.handoffs || [],
       active: stage.active,
       error: stage.error,
+      exception: deriveException(opts.assignments, opts.now),
       can: {
         generate: !!project && !stage.active,
         generator: !!project && checked && !stage.active,

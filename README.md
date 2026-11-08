@@ -202,10 +202,12 @@ node src/cli.mjs ladder sim-koreksi          # ordered rungs per task type, with
 node src/cli.mjs ladder sim-koreksi --write  # → <project>/docs/agents/LADDER.md (needs local history)
 node src/cli.mjs context sim-koreksi         # scan one project's docs + lint them
 node src/cli.mjs lane sim-koreksi --lane "core implementation"  # validate a project lane
+node src/cli.mjs assign sim-koreksi --task tasks/T-1.json  # delegation gate; records its decision
 bin/agent-project sim-koreksi --lane "core implementation" --brief tasks/t.md  # dispatch with that lane
 node src/cli.mjs bootstrap sim-koreksi       # fill whatever is missing (dry run; --yes writes)
 node src/cli.mjs policy sim-koreksi          # only the orchestration policy + root docs (dry run)
-node src/cli.mjs policy --all --yes          # place the policy in every fleet project
+node src/cli.mjs policy --all --yes          # place/refresh root pointers in every fleet project
+node src/cli.mjs policy --all --yes --refresh  # also regenerate existing policy copies (600 backups)
 ```
 
 ## Project documents and the LLM-wiki pattern
@@ -221,7 +223,7 @@ it carries the key map, the log-entry pattern, and the ingest/query/lint loop.
 | `glossary` | `CONTEXT.md` | the project's own language | a human/LLM, incrementally |
 | `log` | `tasks/ROUTING-LOG.md` | dispatch rows + `## [date] <op> \| title` wiki entries | every dispatch / ingest, append-only |
 | `index` | `docs/agents/LADDER.md` | the compiled order per task type | `ladder --write`, derived |
-| `policy` | `docs/orchestration-policy.md` | assignment, completion, blockers, retries, recovery, stopping conditions | `bootstrap` / `policy`, once, then human-owned |
+| `policy` | `docs/orchestration-policy.md` | assignment, delegation-first gate, integration, completion, blockers, retries, recovery, stopping conditions | `bootstrap` / `policy`, once, then human-owned |
 
 The codebase is the raw source: read it, never rewrite it to fit the docs. Wiki log entries use the
 parseable key `## [YYYY-MM-DD] <ingest|query|lint> | <title>`; dispatch rows keep their column format,
@@ -521,8 +523,24 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
   unverified, never approval;
 - give Hermes context, recall, spec lint and live capability lookup, never dispatch;
 - decompose every task with an owner, `Files:` allowlist, verify command and dependencies;
+- delegate first: difficult work goes to a capable worker, and the Orchestrator implements directly
+  only through a recorded, bounded exception (`strategy.policy.delegation`);
+- queue while capable lanes are busy; a shared permission/environment/requirement blocker is reported,
+  never routed around;
+- treat integration as a first-class task: merge only after required checks, reviews, combined-behavior
+  verification and authorization pass;
 - respect `onlyCoordinatorDispatches` and `maxConcurrent`;
 - report the required handoff fields or stop rather than guessing.
+
+The same gate runs in the backend (`src/delegation.mjs`): `recommend_model` returns
+`delegation.decision`, `node src/cli.mjs assign <project> --task <task.json>` evaluates one task, and
+each dispatched lane is recorded. Decisions are appended to
+`~/.config/agent2mind/assignments.jsonl` (600; `AGENT2MIND_ASSIGNMENT_LOG` overrides the path) and
+mirrored to the gitignored `data/assignments.jsonl` (644) so the service-account dashboard can read
+the coordinator's records. While
+an exception is current, the Architecture view shows **“Orchestrator implementing — exception”** with
+its reason on the Orchestrator panel; `node src/cli.mjs assign --complete <task-id>` closes it and
+returns the Orchestrator to coordination. Integration gates are recorded with `integrationRecord()`.
 
 The matrix marks a model available only when the agent is ready, dispatchable, **and** the agent
 actually advertises that model. A model typed into strategy but not advertised by the CLI stays

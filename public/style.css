@@ -935,6 +935,10 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 .orch-action-note{margin-left:auto;font:8.5px var(--mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:45%}
 .orch-error{margin-top:8px;padding:7px 9px;border:1px solid var(--status-failed-border);border-radius:7px;background:var(--status-failed-bg);color:var(--status-failed-fg);font-size:9.5px;line-height:1.45;position:relative;z-index:1}
 .orch-error b{color:var(--status-failed-fg)}
+.orch-exception{margin-top:8px;padding:7px 9px;border:1px solid var(--status-waiting-border);border-radius:7px;background:var(--status-waiting-bg);color:var(--status-waiting-fg);font-size:9.5px;line-height:1.45;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;position:relative;z-index:1}
+.orch-exception b{color:var(--status-waiting-fg);letter-spacing:.01em}
+.orch-exception span{color:var(--ink);opacity:.86}
+.orch-exception code{font-size:9px;padding:1px 4px;border-radius:4px;border:1px solid var(--line);color:var(--dim);background:var(--bg2)}
 .link-btn{
   appearance:none;border:0;background:none;color:var(--selection);font:inherit;font-size:9.5px;font-weight:600;
   cursor:pointer;padding:0;text-decoration:none;transition:opacity var(--dur-fast);

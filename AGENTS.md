@@ -152,7 +152,52 @@ assigned agent with no model (`assignedWithoutModel`) or no available model
 (`assignedWithoutAvailableModel`), treat that lane as unable to handle the task and keep it with
 Claude or choose another assigned lane; never invent a model for it.
 
-### 5. Distribute every task properly
+### 5. Delegate first — direct implementation is an exception
+
+Difficulty alone is not evidence that a worker cannot do the task. Before implementing anything
+yourself, check the evidence in `docs/agents/fleet.json`, `tasks/ROUTING-LOG.md` and the live matrix
+for: a better-matched ready lane, a supported model or execution mode, smaller subtasks with explicit
+interfaces, a bounded investigation or prototype, a specialist implementer paired with an independent
+reviewer, and reassignment informed by the failed attempt. Use the history that exists instead of
+re-running every agent. Queue work while a capable lane is busy — an agent being busy does not mean it
+is incapable.
+
+Direct Orchestrator implementation is allowed only when evidence shows at least one of:
+
+- no eligible worker has the required capability or access, and the Orchestrator does;
+- delegated approaches failed within `policy.delegation.maxDelegatedRecoveryAttempts`, and the
+  Orchestrator has a concrete, materially different approach;
+- the existing architecture reserves that specific integration action for the Orchestrator.
+
+Exhausted retries alone are not proof that you can succeed. Before starting, record the exception:
+task id, why delegation is unsuitable, which alternatives you evaluated, your concrete different
+approach, the exact `Files:` scope, acceptance criteria, `limits.minutes` / `limits.costUsd` within the
+policy maxima, verification, and review. `node src/cli.mjs assign <project> --task <task.json>` applies
+this gate in the backend and records the decision; `recommend_model` returns the same
+`delegation.decision` (`delegate`, `queue`, `blocked`, `orchestrator-exception`). If all actors share
+the same missing permission, unavailable service or unclear requirement, mark the task **blocked** and
+request the input — never route around the blocker. Already authorized, bounded work does not need
+fresh approval; ask only when the action needs it under existing permissions or exceeds authorized
+scope.
+
+Takeover is a new attempt under the existing task, not invisible work outside the scheduler: confirm
+the previous worker stopped or is isolated, transfer the task claim and workspace ownership safely,
+preserve useful changes and failure evidence, and prevent duplicate execution. Show
+**“Orchestrator implementing — exception”** with a one-line reason; that exception record drives the
+dashboard banner, and `node src/cli.mjs assign --complete <task-id>` closes it and returns you to
+coordination. Delegate independent verification where feasible, and keep scheduler monitoring and
+cancellation responsive during direct implementation.
+
+Integration is a first-class task. Collect each change summary and affected interfaces, artifact or
+branch reference, verification evidence, dependencies, limitations and review status; integrate in
+dependency order and verify combined behavior, not only each branch independently. Delegate
+substantial merge-conflict resolution. Small mechanical adjustments are allowed within existing
+authority, with verification; “merging” is not a licence to rewrite the implementation. Merge or
+publish only when required checks and reviews pass, the destination is correct, combined behavior is
+verified, and branch protection and authorization permit the action. Missing authorization means
+prepare the concrete, reviewable result and request approval — never bypass protections.
+
+### 6. Distribute every task properly
 
 1. Check `policy.onlyCoordinatorDispatches`, `policy.maxConcurrent`, and the excluded coordinators.
 2. Decompose into the smallest independent tasks. Every task must have:
@@ -174,7 +219,7 @@ Claude or choose another assigned lane; never invent a model for it.
 7. Review every result against its brief, the `Files:` scope, the verify output, and the JEV/Hermes
    concerns before merge.
 
-### 6. Required handoff format
+### 7. Required handoff format
 
 For each task, report:
 
@@ -186,6 +231,7 @@ worker:      <id from fleet.json> / <model from fleet.json>
 files:       <Files: allowlist>
 verify:      <command>
 depends on:  <task ids or none>
+delegation:  <delegate | queue | orchestrator-exception | blocked + evidence>
 JEV:         <accept | escalate | unavailable + reason>
 Hermes:      <context/spec/capability findings>
 external:    <Context7/AA/modelgrep findings + fetchedAt, or unavailable>
@@ -199,13 +245,14 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (269 tests)
+npm test                         # node:test suite (294 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
 node src/cli.mjs context <proj>  # scan + lint a project's docs
 node src/cli.mjs ladder <proj>   # compiled worker order per task type
 node src/cli.mjs lane <proj>     # validate a project lane against the live scan
+node src/cli.mjs assign <proj> --task <task.json>  # delegation gate; records the decision
 bin/agent-project <proj> --lane <lane> --brief <task.md>  # dispatch with that lane
 node src/cli.mjs lane <proj> --agent goose --dispatcher ~/bin/agent-dispatch  # private copy
 node src/cli.mjs bootstrap <p>   # fill missing project docs (dry run; --yes writes)
@@ -245,6 +292,7 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/strategy.mjs` — strategy, plan, apply, backups, export.
 - `src/context.mjs` — project scan, `CLAUDE.md` / `AGENTS.md` / `CONTEXT.md` generation, doc lint.
 - `src/orchestrator.mjs` — Claude/JEV/Hermes orchestrator contract inserted into both generated docs.
+- `src/delegation.mjs` — delegation-first assignment/exception/recovery/integration gate and decision log.
 - `src/ladder.mjs` — routing-log evidence → ordered rungs + `LADDER.md`.
 - `src/tooling.mjs` — RTK + jCodeMunch project files, status and apply.
 - `src/mcp-register.mjs` — user-level jCodeMunch MCP registration for installed agent CLIs.
@@ -258,6 +306,8 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - **Zero runtime dependencies.** Do not add one for something Node already does.
 - **Node ≥ 20, ESM.** Keep `.mjs` and `node:test` + `node:assert/strict`.
 - **No invented data.** Parse real files; never guess a price, a model, or a history entry.
+- **Delegate first.** The lead coordinates and integrates; direct implementation is exception-only,
+  bounded by `strategy.policy.delegation` and recorded through `src/delegation.mjs`.
 - **Writes get backups.** Existing targets are backed up with mode `600` via `src/backup.mjs`.
   Never write `/usr/local/bin/agent-dispatch`; propose the sudo command instead.
 - **Tests before commit.** `npm test` must be green; add a regression test for each bug fix.

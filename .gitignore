@@ -6,6 +6,7 @@ node_modules/
 data/openrouter-models.json
 data/openrouter-credits.json
 data/capabilities.json
+data/assignments.jsonl
 openrouter.key
 # apply backups (mode 600) stay local
 *.agent2mind.bak.*

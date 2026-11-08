@@ -41,6 +41,18 @@ unavailable.
   is not a mandatory approval for every task.
 - **Workers** execute bounded assignments, report accurately, and never expand the objective.
 
+## Delegation-first
+
+The Orchestrator coordinates and integrates; it does not take over implementation because a task is
+difficult, a worker is busy, or doing it directly looks convenient. Hermes matches the work to a
+capable agent and queues it while every capable lane is busy; JEV advises on difficult or failed
+assignments. Direct Orchestrator implementation is exception-only: record why delegation is
+unsuitable, the alternatives evaluated, the concrete different approach, the \`Files:\` scope,
+acceptance criteria, time/cost limits, verification and review. A shared missing permission, service
+or requirement blocks the task — it is never a takeover reason. Merge or publish only after required
+checks and reviews pass, combined behavior is verified, and authorization and branch protection
+allow it.
+
 ## Safety
 
 Use persistent task ids, atomic claims, idempotent dispatch, and backend evidence. Confirm the
@@ -132,8 +144,15 @@ Read it before planning, dispatching, or recovering a failed task.
 
 Automatic dispatch is allowed only for operator-approved objectives. Hermes assigns ready tasks and
 owns recovery; JEV advises on complex failures without becoming a mandatory approval; workers stay
-inside their brief. When no authorized work remains, stop and show “Objective complete — awaiting
-next task.”
+inside their brief.
+
+Delegation-first: the Orchestrator coordinates and integrates and does not implement because a task is
+difficult or a worker is busy. Queue while capable lanes are busy. Direct implementation is
+exception-only, with a recorded reason, the evaluated alternatives, a concrete different approach,
+the exact \`Files:\` scope, acceptance criteria, limits, verification and review. Shared permission,
+environment or requirement blockers stop the task; they never justify a takeover. Merge only after
+required checks, reviews, combined-behavior verification and authorization pass. When no authorized
+work remains, stop and show “Objective complete — awaiting next task.”
 ${POLICY_POINTER_END}`;
 
 export function policyPointer() {

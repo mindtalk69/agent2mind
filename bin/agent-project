@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { validateLane, readFleet } from '../src/lane.mjs';
+import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog } from '../src/delegation.mjs';
 
 const q = (s) => /^[A-Za-z0-9_./:=@+-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`;
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
@@ -74,15 +75,32 @@ function main() {
     || (fleetInfo.fleet && fleetInfo.fleet.runtime && fleetInfo.fleet.runtime.dispatcher)
     || '/usr/local/bin/agent-dispatch';
   const result = validateLane({ projectRoot: project, lane: opts.lane, agent: opts.agent, dispatcher });
+  const taskId = slug(path.basename(brief, '.md')) || slug(result.lane && result.lane.lane);
+  // Record the assignment decision at the dispatch boundary. Capacity is not
+  // re-read here (agent-dispatch owns concurrency); this is the evidence that a
+  // worker, not the Orchestrator, owned the task.
+  const gate = evaluateAssignment({
+    task: { id: taskId },
+    workers: result.lane && result.agent ? [{
+      id: result.lane.agent, lane: result.lane.lane, model: result.model,
+      ready: result.agent.ready, dispatchable: result.agent.dispatchable
+    }] : [],
+    policy: (fleetInfo.fleet && fleetInfo.fleet.policy) || {}
+  });
   const view = {
     ok: result.ok, projectRoot: result.projectRoot, fleetPath: result.fleetPath,
     lane: result.lane, agent: result.agent, model: result.model, flags: result.flags,
-    envVar: result.envVar, checks: result.checks, errors: result.errors, warnings: result.warnings
+    envVar: result.envVar, checks: result.checks, errors: result.errors, warnings: result.warnings,
+    delegation: { decision: gate.decision, reasons: gate.reasons, requires: gate.requires }
   };
   if (opts.json && !opts.dryRun) { console.log(JSON.stringify(view, null, 2)); return result.ok ? 0 : 2; }
   if (!result.ok) {
     for (const e of result.errors) console.error('agent-project: ' + e);
     for (const w of result.warnings) console.error('agent-project: warning: ' + w);
+    return 2;
+  }
+  if (gate.decision === 'blocked') {
+    for (const reason of gate.reasons) console.error('agent-project: ' + reason);
     return 2;
   }
   for (const w of result.warnings) console.error('agent-project: warning: ' + w);
@@ -114,6 +132,7 @@ function main() {
     return 0;
   }
   if (!fs.existsSync(dispatcher)) { console.error(`agent-project: dispatcher not found: ${dispatcher}`); return 2; }
+  try { appendAssignmentRecord(defaultAssignmentLog(), assignmentRecord(gate, { task: { id: taskId }, actor: 'dispatcher' })); } catch {}
   const run = spawnSync(dispatcher, args, { stdio: 'inherit', env, cwd: project });
   if (run.error) { console.error('agent-project: ' + run.error.message); return 2; }
   return run.status == null ? 2 : run.status;

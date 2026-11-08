@@ -9,7 +9,9 @@ import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
 import { renderPolicy, upsertPolicyPointer, POLICY_REL } from './policy.mjs';
-import { validateLane } from './lane.mjs';
+import { validateLane, readFleet } from './lane.mjs';
+import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException } from './delegation.mjs';
+import { buildCapacity } from './capacity.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
 import * as AA from './keys.mjs';
@@ -123,6 +125,98 @@ if (cmd === 'lane') {
   for (const w of r.warnings) console.log('  warn:  ' + w);
   process.exit(r.ok ? 0 : 2);
 }
+if (cmd === 'assign') {
+  // Delegation-first gate for one task. The decision is recorded; the
+  // Orchestrator cannot turn "hard" into "mine" without an exception record.
+  const usage = 'usage: node src/cli.mjs assign <project> --task <task.json> [--exception <record.json>] [--json] [--no-record]\n       node src/cli.mjs assign --complete <task-id>   # close an exception, return to coordination';
+  const completeAt = process.argv.indexOf('--complete');
+  if (completeAt > -1) {
+    const taskId = process.argv[completeAt + 1] || '';
+    if (!taskId || taskId.startsWith('--')) { console.error(usage); process.exit(2); }
+    const closed = completeException({ taskId });
+    try { appendAssignmentRecord(defaultAssignmentLog(), closed); }
+    catch (e) { console.error(`assign: cannot record the close: ${String((e && e.message) || e)}`); process.exit(1); }
+    console.log(`closed   ${taskId}`);
+    console.log(`outcome  ${closed.outcome}`);
+    console.log(`mode     ${closed.orchestratorMode}`);
+    console.log(`record   ${defaultAssignmentLog()}`);
+    process.exit(0);
+  }
+  const target = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
+  if (!target) { console.error(usage); process.exit(2); }
+  const project = scan.projects.find((p) => p.name === target || p.dir === path.resolve(target));
+  if (!project) { console.error(`unknown project: ${target} (known: ${scan.projects.map((p) => p.name).join(', ')})`); process.exit(2); }
+  const valueOf = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] || '' : '');
+  const readJson = (file, label) => {
+    try { return JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')); }
+    catch (e) { console.error(`assign: cannot read ${label} ${file}: ${e.message}`); process.exit(2); }
+  };
+  const taskFile = valueOf('--task');
+  if (!taskFile) { console.error(usage); process.exit(2); }
+  const rawTask = readJson(taskFile, 'task');
+  if (!rawTask || typeof rawTask !== 'object' || Array.isArray(rawTask)) {
+    console.error(`assign: ${taskFile} must contain a JSON object`);
+    process.exit(2);
+  }
+  const exceptionFile = valueOf('--exception');
+  const exception = exceptionFile ? readJson(exceptionFile, 'exception') : rawTask.orchestratorException || null;
+  const task = { ...rawTask };
+  delete task.orchestratorException;
+  delete task.evidence;
+  if (task.taskType && !task.capabilities) task.capabilities = [task.taskType];
+  const fleet = readFleet(project.dir);
+  const lanes = fleet.fleet && Array.isArray(fleet.fleet.lanes) ? fleet.fleet.lanes.filter((l) => l && l.agent) : [];
+  if (!lanes.length) {
+    console.error(`assign: ${project.name} has no usable lane (${fleet.error || 'empty lanes'}); no worker can be assigned here`);
+    process.exit(4);
+  }
+  const routing = loadRoutingPolicy();
+  const allowed = task.taskType && routing.rules && routing.rules[task.taskType] ? new Set(routing.rules[task.taskType]) : null;
+  const capacity = buildCapacity({ agents: scan.agents, strategy: strategy.agents, projects: scan.projects });
+  const workers = lanes
+    .filter((l) => !allowed || allowed.has(l.agent))
+    .map((l) => {
+      const a = scan.agents.find((x) => x.id === l.agent) || {};
+      const model = l.model || (a.model && a.model.value) || null;
+      return {
+        id: l.agent, lane: l.lane || a.lane || '', model,
+        ready: !!a.ready && l.ready !== false,
+        dispatchable: a.dispatchable !== false && l.dispatchable !== false,
+        capacity: capacity[l.agent] || null,
+        capabilities: task.taskType ? [task.taskType] : [],
+        permissions: Array.isArray(l.permissions) ? l.permissions : []
+      };
+    });
+  const gate = evaluateAssignment({
+    task,
+    workers,
+    policy: strategy.policy,
+    evidence: { ...(rawTask.evidence || {}), ...(exception ? { exception } : {}) },
+    orchestrator: { id: 'claude', available: true }
+  });
+  const record = assignmentRecord(gate, { task, actor: 'orchestrator' });
+  let logged = null;
+  let logError = null;
+  if (!process.argv.includes('--no-record')) {
+    try { logged = defaultAssignmentLog(); appendAssignmentRecord(logged, record); }
+    catch (e) { logError = String((e && e.message) || e); }
+  }
+  const codes = { delegate: 0, queue: 3, blocked: 4, 'orchestrator-exception': 5 };
+  if (process.argv.includes('--json')) {
+    console.log(JSON.stringify({ project: project.name, task: task.id || null, decision: gate.decision, gate, record, log: logged, logError }, null, 2));
+    process.exit(codes[gate.decision] ?? 1);
+  }
+  console.log(`project  ${project.name}`);
+  console.log(`task     ${task.id || '(no id)'}`);
+  console.log(`decision ${gate.decision}`);
+  if (gate.selected) console.log(`selected ${gate.selected.agent}${gate.selected.model ? ' / ' + gate.selected.model : ''}${gate.selected.lane ? '  (' + gate.selected.lane + ')' : ''}`);
+  for (const reason of gate.reasons) console.log(`reason   ${reason}`);
+  for (const need of gate.requires) console.log(`requires ${need}`);
+  if (gate.exception && gate.exception.errors.length) for (const error of gate.exception.errors) console.log(`exception ${error}`);
+  if (logged) console.log(`record   ${logged}`);
+  if (logError) console.log(`record   not written: ${logError}`);
+  process.exit(codes[gate.decision] ?? 1);
+}
 if (cmd === 'bootstrap') {
   const all = process.argv.includes('--all');
   const yes = process.argv.includes('--yes');
@@ -177,7 +271,7 @@ if (cmd === 'tooling') {
     process.exit(2);
   }
   if (!yes) {
-    console.log('\nthird-party tools: RTK, jCodeMunch (free for non-commercial use; commercial use needs a paid licence), TokenEconomizer, uv.');
+    console.log('\nthird-party tools: RTK, jCodeMunch (free for non-commercial use), TokenEconomizer, uv.');
     console.log('Review docs/THIRD-PARTY.md. Applying requires: --yes --accept-third-party.');
   }
   const names = all ? scan.projects.map((p) => p.name) : [name];
@@ -251,8 +345,9 @@ if (cmd === 'stacks') { console.log(scaffoldStacks.join(' ')); process.exit(0); 
 if (cmd === 'policy') {
   const all = process.argv.includes('--all');
   const yes = process.argv.includes('--yes');
+  const refresh = process.argv.includes('--refresh');
   const target = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : null;
-  if (!all && !target) { console.error('usage: node src/cli.mjs policy <project>|--all [--yes]'); process.exit(2); }
+  if (!all && !target) { console.error('usage: node src/cli.mjs policy <project>|--all [--yes] [--refresh]'); process.exit(2); }
   let names;
   if (all) {
     try { names = Object.keys(JSON.parse(fs.readFileSync(P.DATA_FILE, 'utf8')).projects || {}); }
@@ -271,6 +366,10 @@ if (cmd === 'policy') {
       planned += 1;
       console.log(`  create ${POLICY_REL}`);
       if (yes) { fs.mkdirSync(path.dirname(policyFile), { recursive: true }); fs.writeFileSync(policyFile, renderPolicy(facts)); }
+    } else if (refresh && path.resolve(project.dir) !== P.ROOT) {
+      planned += 1;
+      console.log(`  refresh ${POLICY_REL}`);
+      if (yes) { backupFile(policyFile); fs.writeFileSync(policyFile, renderPolicy(facts)); }
     } else console.log(`  skip   ${POLICY_REL}    exists; left alone`);
     for (const f of ['AGENTS.md', 'CLAUDE.md']) {
       const file = path.join(project.dir, f);

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { recommendFromCapabilities } from '../src/capabilities.mjs';
+import { evaluateAssignment } from '../src/delegation.mjs';
 import { checkDecision } from '../src/jev.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -86,7 +87,7 @@ function toolList() {
     },
     {
       name: 'recommend_model',
-      description: 'Recommend the best current agent/model pair for a task type, using readiness, dispatcher support, health, context, price, idle/busy state, provider and token/credit headroom. Re-run this after models or agents become busy; the snapshot is generated from live scan state.',
+      description: 'Recommend the best current agent/model pair for a task type, using readiness, dispatcher support, health, context, price, idle/busy state, provider and token/credit headroom. Also returns delegation.decision: delegate, queue (a capable lane is busy — wait, do not take over), or blocked (no eligible worker; the Orchestrator needs a recorded exception to implement). Re-run this after models or agents become busy; the snapshot is generated from live scan state.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -232,7 +233,35 @@ async function callTool(name, args) {
     const taskType = String(args.taskType || '');
     let rows = taskType && caps.recommendations ? caps.recommendations[taskType] : null;
     if (!rows) rows = recommendFromCapabilities(caps, { taskType, limit: args.limit });
-    return textResult({ generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null, recommendations: rows.slice(0, Math.max(1, Math.min(20, Number(args.limit) || 5))), context: baseContext(caps) });
+    const capped = rows.slice(0, Math.max(1, Math.min(20, Number(args.limit) || 5)));
+    // The gate is a backend decision, not prose: a capable busy lane means
+    // queue, and no eligible lane means blocked until an exception is recorded.
+    const seen = new Set();
+    const workers = [];
+    for (const row of rows) {
+      if (!row || !row.agent || seen.has(row.agent)) continue;
+      seen.add(row.agent);
+      workers.push({
+        id: row.agent, lane: row.lane, model: row.model,
+        ready: true, dispatchable: row.dispatchable !== false,
+        capabilities: taskType ? [taskType] : [], capacity: row.capacity || null
+      });
+    }
+    const gate = evaluateAssignment({
+      task: { id: null, taskType: taskType || null, capabilities: taskType ? [taskType] : [] },
+      workers,
+      policy: caps.policy?.delegation || {},
+      orchestrator: { id: 'claude', available: true }
+    });
+    return textResult({
+      generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null,
+      recommendations: capped,
+      delegation: {
+        decision: gate.decision, selected: gate.selected, eligible: gate.eligible,
+        reasons: gate.reasons, requires: gate.requires, policy: gate.policy
+      },
+      context: baseContext(caps)
+    });
   }
   if (name === 'fleet_capabilities') {
     const taskType = String(args.taskType || '');

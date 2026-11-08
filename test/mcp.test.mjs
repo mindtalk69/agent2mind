@@ -63,6 +63,11 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   const payload = JSON.parse(call.result.content[0].text);
   assert.equal(payload.recommendations[0].agent, 'codex');
   assert.equal(payload.recommendations[0].model, 'gpt-5');
+  assert.ok(['delegate', 'queue', 'blocked'].includes(payload.delegation.decision), `unexpected delegation decision ${payload.delegation.decision}`);
+  assert.equal(payload.delegation.policy.delegationFirst, true);
+  assert.equal(payload.delegation.policy.maxDelegatedRecoveryAttempts, 2);
+  assert.ok(Array.isArray(payload.delegation.reasons) && payload.delegation.reasons.length > 0);
+  if (payload.delegation.decision === 'delegate') assert.equal(payload.delegation.selected.agent, 'codex');
 
   const scoped = JSON.parse(msgs.find((m) => m.id === 4).result.content[0].text);
   assert.equal(scoped.project.name, 'demo');

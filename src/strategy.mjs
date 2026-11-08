@@ -4,6 +4,7 @@ import * as P from './paths.mjs';
 import { AGENTS, byId, envVar } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
+import { DELEGATION_DEFAULTS, delegationPolicy } from './delegation.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -27,7 +28,10 @@ export function defaultStrategy(scan) {
       onlyCoordinatorDispatches: true,
       exclude: ['claude'],
       laneRule: 'a lane exists only after ~3 logged dispatches',
-      note: 'Model + flags are set here and applied with Apply. env.sh wins over agent-dispatch defaults.'
+      note: 'Model + flags are set here and applied with Apply. env.sh wins over agent-dispatch defaults.',
+      // Delegation-first gate: the Orchestrator coordinates and integrates. Direct
+      // implementation is an exception with a bounded, recorded evidence record.
+      delegation: { ...DELEGATION_DEFAULTS }
     },
     agents, projects, prices: {}, notes: [],
     // money is only shown when a rate is set here, e.g. { "gpt-6.1-sol": { in: 3.0, out: 15.0 } } in USD per 1M tokens
@@ -51,6 +55,10 @@ export function loadStrategy(scan) {
     for (const a of scan.agents) if (!s.agents.find((x) => x.id === a.id)) s.agents.push({ id: a.id, enabled: true, lane: a.lane, model: a.model.value || '', effort: '', modelFlag: a.flag, baseFlags: a.baseFlags || '', extraFlags: '', note: '' });
     s.projects = s.projects || {};
     for (const p of scan.projects) if (!s.projects[p.name]) s.projects[p.name] = { apply: p.dispatches > 0, agents: p.agentsUsed.filter((x) => byId(x)) };
+    // Existing strategies predate the gate. Resolve defaults in memory rather
+    // than rewriting the operator's file behind their back.
+    s.policy = s.policy || {};
+    s.policy.delegation = delegationPolicy(s.policy);
     return s;
   } catch { const s = defaultStrategy(scan); saveStrategy(s); return s; }
 }

@@ -222,6 +222,32 @@ test('orchestrator exposes the plan gate and only real action availability', () 
   assert.match(view.summaryText, /gate 8\/10 accept/);
 });
 
+test('the Orchestrator exception banner follows the recorded gate decision', () => {
+  const now = Date.parse('2026-11-08T10:00:00.000Z');
+  const open = {
+    at: '2026-11-08T09:50:00.000Z', type: 'exception', taskId: 'T-1',
+    display: 'Orchestrator implementing — exception', reason: 'no worker has deploy access'
+  };
+  const view = AM.deriveOrchestrator({ assignments: [open], now });
+  assert.equal(view.exception.active, true);
+  assert.equal(view.exception.label, 'Orchestrator implementing — exception');
+  assert.equal(view.exception.reason, 'no worker has deploy access');
+  assert.equal(view.exception.taskId, 'T-1');
+
+  const closed = AM.deriveOrchestrator({
+    assignments: [open, { at: '2026-11-08T09:55:00.000Z', type: 'exception-closed', taskId: 'T-1', status: 'closed' }],
+    now
+  });
+  assert.equal(closed.exception.active, false);
+
+  const stale = AM.deriveOrchestrator({ assignments: [{ ...open, at: '2026-11-07T09:50:00.000Z' }], now });
+  assert.equal(stale.exception.active, false);
+  assert.equal(stale.exception.stale, true);
+
+  const plain = AM.deriveOrchestrator({ assignments: [{ type: 'assignment', decision: 'delegate', at: '2026-11-08T09:59:00.000Z' }], now });
+  assert.equal(plain.exception.active, false);
+});
+
 test('overall status distinguishes an active run, a review, waiting and readiness', () => {
   assert.equal(AM.deriveOverall({ planState: { loading: true }, summary: { ready: 2, agents: 2 } }).label, 'Coordinating plan');
   assert.equal(AM.deriveOverall({ planState: { plan: { agents: [] }, applied: false }, summary: { ready: 2, agents: 2 } }).label, 'Review plan');

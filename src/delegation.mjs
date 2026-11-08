@@ -1,0 +1,552 @@
+// Delegation-first decision gate.
+//
+// The instruction files say the Orchestrator coordinates and integrates; this
+// module is the part the backend can enforce. It answers four questions with
+// recorded evidence:
+//
+//   - should this task go to a worker, wait for one, or stop? (evaluateAssignment)
+//   - may the Orchestrator implement directly, and is the exception record
+//     complete? (validateException)
+//   - what should recovery do after a failure? (planRecovery)
+//   - may this integration be merged or published? (evaluateIntegration)
+//
+// Everything here is pure except appendAssignmentRecord/readAssignmentRecords,
+// so the scheduler and the tests share one implementation. Records contain
+// decisions and evidence only — never private reasoning.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import * as P from './paths.mjs';
+
+export const ORCHESTRATOR_ID = 'claude';
+export const COORDINATORS = Object.freeze(['claude', 'hermes', 'jev']);
+
+export const DELEGATION_DEFAULTS = Object.freeze({
+  delegationFirst: true,
+  directOrchestratorExecution: 'exception-only',
+  maxDelegatedRecoveryAttempts: 2,
+  maxDirectExecutionMinutes: 30,
+  maxDirectExecutionCostUsd: 5,
+  requireReviewForOrchestratorChanges: true,
+  integrationConcurrency: 1,
+  integrationOwner: 'worker'
+});
+
+export const DECISIONS = Object.freeze(['delegate', 'queue', 'orchestrator-exception', 'blocked']);
+
+const POLICY_KEYS = Object.keys(DELEGATION_DEFAULTS);
+
+const list = (value) => {
+  if (Array.isArray(value)) return value.filter((item) => item != null && item !== '');
+  return value == null || value === '' ? [] : [value];
+};
+const text = (value) => (typeof value === 'string' ? value.trim() : '');
+const positive = (value, fallback) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+const attemptsOf = (task = {}, evidence = {}) => {
+  const raw = Number(task.attempts ?? evidence.attempts);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+};
+const busy = (worker) => !!(worker && (worker.busy === true || (worker.capacity && worker.capacity.status === 'busy')));
+const excludes = (worker, failed) => !!(worker && failed.has(worker.id));
+
+// A policy object from data/strategy.json may be the whole policy (with a
+// `delegation` key) or the delegation section alone. Unknown or partial values
+// fall back to the conservative default; a writer cannot disable the gate by
+// writing a typo.
+export function delegationPolicy(policy = {}) {
+  const source = policy && typeof policy === 'object' ? policy : {};
+  const nested = source.delegation && typeof source.delegation === 'object' ? source.delegation : null;
+  const raw = nested || (POLICY_KEYS.some((key) => key in source) ? source : {});
+  const mode = raw.directOrchestratorExecution === 'disabled' ? 'disabled' : 'exception-only';
+  const owner = ['worker', 'integration-agent', 'orchestrator'].includes(raw.integrationOwner)
+    ? raw.integrationOwner
+    : DELEGATION_DEFAULTS.integrationOwner;
+  const attemptLimit = Number(raw.maxDelegatedRecoveryAttempts);
+  return {
+    delegationFirst: raw.delegationFirst == null ? DELEGATION_DEFAULTS.delegationFirst : !!raw.delegationFirst,
+    directOrchestratorExecution: mode,
+    maxDelegatedRecoveryAttempts: Number.isFinite(attemptLimit) && attemptLimit >= 0
+      ? Math.floor(attemptLimit)
+      : DELEGATION_DEFAULTS.maxDelegatedRecoveryAttempts,
+    maxDirectExecutionMinutes: positive(raw.maxDirectExecutionMinutes, DELEGATION_DEFAULTS.maxDirectExecutionMinutes),
+    maxDirectExecutionCostUsd: positive(raw.maxDirectExecutionCostUsd, DELEGATION_DEFAULTS.maxDirectExecutionCostUsd),
+    requireReviewForOrchestratorChanges: raw.requireReviewForOrchestratorChanges == null
+      ? DELEGATION_DEFAULTS.requireReviewForOrchestratorChanges
+      : !!raw.requireReviewForOrchestratorChanges,
+    integrationConcurrency: Math.max(1, Math.floor(positive(raw.integrationConcurrency, DELEGATION_DEFAULTS.integrationConcurrency))),
+    integrationOwner: owner
+  };
+}
+
+// A shared blocker is never a takeover reason: if every actor lacks the same
+// permission, service or requirement, the answer is human input, not a direct
+// implementation that will hit the same wall.
+export function sharedBlocker(task = {}, evidence = {}) {
+  const raw = evidence.sharedBlocker ?? task.sharedBlocker ?? task.blocker;
+  if (!raw) return null;
+  if (typeof raw === 'string') return { kind: 'shared', detail: raw.trim() || 'shared blocker', shared: true };
+  if (typeof raw === 'object') {
+    if (raw.shared === false) return null;
+    return {
+      kind: text(raw.kind) || 'shared',
+      detail: text(raw.detail) || text(raw.reason) || text(raw.message) || text(raw.kind) || 'shared blocker',
+      shared: true
+    };
+  }
+  return { kind: 'shared', detail: 'shared blocker', shared: true };
+}
+
+function eligibility(worker, required) {
+  if (!worker || !worker.id) return false;
+  if (worker.ready === false || worker.dispatchable === false) return false;
+  if (worker.enabled === false) return false;
+  if (COORDINATORS.includes(worker.id)) return false;
+  const capabilities = list(worker.capabilities ?? worker.capability);
+  const permissions = list(worker.permissions);
+  return required.capabilities.every((c) => capabilities.includes(c))
+    && required.permissions.every((p) => permissions.includes(p));
+}
+
+function selectedOf(worker) {
+  return worker ? { agent: worker.id, model: worker.model || null, lane: worker.lane || null } : null;
+}
+
+export function evaluateAssignment({ task = {}, workers = [], orchestrator = {}, policy = {}, evidence = {} } = {}) {
+  const p = delegationPolicy(policy);
+  const required = {
+    capabilities: list(task.capabilities ?? task.capability),
+    permissions: list(task.permissions ?? task.permission)
+  };
+  const orch = {
+    id: text(orchestrator.id) || ORCHESTRATOR_ID,
+    available: orchestrator.available !== false,
+    capabilities: list(orchestrator.capabilities ?? orchestrator.capability),
+    permissions: list(orchestrator.permissions)
+  };
+  const roster = (Array.isArray(workers) ? workers : []).filter((w) => w && w.id);
+  const capable = roster.filter((w) => eligibility(w, required));
+  const failed = new Set(list(task.failedAgents));
+  const fresh = capable.filter((w) => !excludes(w, failed));
+  const attempts = attemptsOf(task, evidence);
+  const blocker = sharedBlocker(task, evidence);
+  const base = {
+    taskId: text(task.id) || null,
+    policy: p,
+    capability: required,
+    eligible: capable.map((w) => w.id),
+    failedAgents: [...failed]
+  };
+  const done = (decision, extra = {}) => ({
+    ...base,
+    decision,
+    selected: null,
+    reasons: [],
+    requires: [],
+    blocked: null,
+    exception: null,
+    condition: null,
+    orchestrator: { ...orch, permitted: decision === 'orchestrator-exception' },
+    ...extra
+  });
+
+  if (blocker) {
+    return done('blocked', {
+      blocked: blocker,
+      reasons: [`shared blocker: ${blocker.detail}; ask for the missing permission, service or requirement instead of taking over`],
+      requires: ['human-input']
+    });
+  }
+  if (task.cancelled === true) {
+    return done('blocked', {
+      reasons: ['task is cancelled; cancellation stops recovery and reassignment'],
+      requires: ['operator-restart']
+    });
+  }
+
+  const check = evidence.exception
+    ? validateException(evidence.exception, { policy: p, sharedBlocker: blocker ? blocker.detail : '' })
+    : null;
+  let extraReasons = [];
+  let condition = null;
+  const directAllowed = () => {
+    if (!orch.available) {
+      return done('blocked', { reasons: ['no eligible worker and the Orchestrator is unavailable'], requires: ['human-input'] });
+    }
+    const missingCapability = required.capabilities.filter((c) => orch.capabilities.length && !orch.capabilities.includes(c));
+    const missingPermission = required.permissions.filter((p) => orch.permissions.length && !orch.permissions.includes(p));
+    if (missingCapability.length || missingPermission.length) {
+      return done('blocked', {
+        blocked: { kind: 'orchestrator-lacks-access', detail: [...missingCapability, ...missingPermission].join(', ') },
+        reasons: ['the Orchestrator does not have the required capability or access either; ask for the missing input'],
+        requires: ['human-input']
+      });
+    }
+    if (p.directOrchestratorExecution === 'disabled') {
+      return done('blocked', { reasons: ['no eligible worker; direct Orchestrator execution is disabled by policy'], requires: ['worker-or-human-input'] });
+    }
+    if (!p.delegationFirst) {
+      return done('orchestrator-exception', {
+        exception: { valid: true, required: false, errors: [], record: null },
+        reasons: ['delegation-first is disabled by policy; direct implementation is permitted'],
+        requires: ['verification']
+      });
+    }
+    if (check && check.valid) {
+      return done('orchestrator-exception', {
+        exception: check,
+        condition,
+        reasons: [...(extraReasons || []), 'exception record is complete; bounded direct implementation is permitted'],
+        requires: ['review', 'verification', 'return-to-coordination']
+      });
+    }
+    return done('blocked', {
+      blocked: { kind: 'no-eligible-worker', detail: 'no eligible worker and no valid exception record' },
+      exception: check,
+      condition,
+      reasons: [...(extraReasons || []), ...(check ? check.errors : ['no exception record: record why delegation is unsuitable before implementing'])],
+      requires: ['exception-record-or-worker', ...(check ? [] : ['human-input'])]
+    });
+  };
+
+  if (task.reservedForOrchestrator === true) {
+    extraReasons = ['the existing architecture reserves this integration action for the Orchestrator'];
+    condition = 'reserved-integration';
+    return directAllowed();
+  }
+  if (!capable.length) {
+    extraReasons = ['no eligible worker has the required capability or access'];
+    condition = 'no-capable-worker';
+    return directAllowed();
+  }
+  if (attempts >= p.maxDelegatedRecoveryAttempts) {
+    extraReasons = [`delegated recovery budget is exhausted (${attempts}/${p.maxDelegatedRecoveryAttempts} attempts)`];
+    condition = 'recovery-budget-exhausted';
+    return directAllowed();
+  }
+  if (!fresh.length) {
+    extraReasons = [`every capable lane already failed this task (${[...failed].join(', ') || 'unknown'}); another identical attempt is not evidence`];
+    condition = 'delegated-approaches-failed';
+    return directAllowed();
+  }
+  const idle = fresh.filter((w) => !busy(w));
+  if (idle.length) {
+    const pick = idle[0];
+    return done('delegate', {
+      selected: selectedOf(pick),
+      reasons: [`${pick.id} is ready, capable and idle; difficulty is not a reason to keep the task with the Orchestrator`]
+    });
+  }
+  return done('queue', {
+    reasons: [`${fresh.map((w) => w.id).join(', ')} ${fresh.length === 1 ? 'is' : 'are'} capable but busy; queued — busy is not incapable`],
+    requires: ['wait-for-capacity']
+  });
+}
+
+// The record required before an exception implementation starts. Validation is
+// deliberately strict: the point is to make the exception evidence-based, not
+// to give the Orchestrator a form to fill in after the fact.
+export function validateException(record = {}, { policy = {}, sharedBlocker: blockerDetail = '' } = {}) {
+  const p = delegationPolicy(policy);
+  const errors = [];
+  const warnings = [];
+  const r = record && typeof record === 'object' ? record : {};
+  const alternatives = list(r.alternatives).map((a) => (typeof a === 'string' ? a : text(a && (a.option || a.name))));
+  const files = list(r.files ?? r.scope);
+  const acceptance = list(r.acceptance ?? r.acceptanceCriteria);
+  const limits = r.limits && typeof r.limits === 'object' ? r.limits : {};
+  const minutes = Number(limits.minutes ?? r.minutes);
+  const costUsd = Number(limits.costUsd ?? limits.cost ?? r.costUsd);
+  const approach = text(r.advantage) || text(r.approach);
+
+  if (p.directOrchestratorExecution === 'disabled') {
+    errors.push('direct Orchestrator execution is disabled by policy');
+  }
+  if (blockerDetail) errors.push(`a shared blocker is not a takeover reason: ${blockerDetail}`);
+  if (!text(r.reason)) errors.push('reason: why delegation is currently unsuitable is required');
+  if (!alternatives.filter(Boolean).length) errors.push('alternatives: at least one evaluated option is required');
+  if (!approach) errors.push('advantage: a concrete, materially different approach is required');
+  if (!files.length) errors.push('files: the exact Files: scope is required');
+  if (!acceptance.length) errors.push('acceptance: acceptance criteria are required');
+  if (!Number.isFinite(minutes) || minutes <= 0) errors.push('limits.minutes: a positive time limit is required');
+  else if (minutes > p.maxDirectExecutionMinutes) errors.push(`limits.minutes: ${minutes} exceeds the policy maximum of ${p.maxDirectExecutionMinutes}`);
+  if (!Number.isFinite(costUsd) || costUsd <= 0) errors.push('limits.costUsd: a positive cost limit is required');
+  else if (costUsd > p.maxDirectExecutionCostUsd) errors.push(`limits.costUsd: ${costUsd} exceeds the policy maximum of ${p.maxDirectExecutionCostUsd}`);
+  if (!text(r.verification)) errors.push('verification: the verification command or check is required');
+  if (p.requireReviewForOrchestratorChanges && !text(r.review)) errors.push('review: review is required for Orchestrator-authored changes');
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    record: {
+      taskId: text(r.taskId) || null,
+      reason: text(r.reason),
+      alternatives: alternatives.filter(Boolean),
+      advantage: approach,
+      files,
+      acceptance,
+      limits: { minutes: Number.isFinite(minutes) ? minutes : null, costUsd: Number.isFinite(costUsd) ? costUsd : null },
+      verification: text(r.verification),
+      review: text(r.review)
+    }
+  };
+}
+
+// Recovery is bounded and evidence-based. Cancellation wins over everything;
+// shared blockers are reported; exhausted budgets stop instead of cycling.
+export function planRecovery({ task = {}, workers = [], policy = {}, evidence = {} } = {}) {
+  const p = delegationPolicy(policy);
+  const attempts = attemptsOf(task, evidence);
+  const budget = p.maxDelegatedRecoveryAttempts;
+  const blocker = sharedBlocker(task, evidence);
+  if (task.cancelled === true) {
+    return { action: 'stopped', attempts, budget, reason: 'cancelled by the operator; no automatic replacement', requires: [] };
+  }
+  if (blocker) {
+    return { action: 'blocked', attempts, budget, reason: `shared blocker: ${blocker.detail}`, requires: ['human-input'] };
+  }
+  if (attempts >= budget) {
+    return { action: 'blocked', attempts, budget, reason: `recovery budget exhausted (${attempts}/${budget}); preserve evidence and report instead of retrying`, requires: ['decomposition-or-human-decision'] };
+  }
+  const required = {
+    capabilities: list(task.capabilities ?? task.capability),
+    permissions: list(task.permissions ?? task.permission)
+  };
+  const failed = new Set(list(task.failedAgents));
+  const fresh = (Array.isArray(workers) ? workers : [])
+    .filter((w) => w && eligibility(w, required) && !excludes(w, failed));
+  if (fresh.length) {
+    const pick = fresh.filter((w) => !busy(w))[0] || fresh[0];
+    const queued = busy(pick);
+    return {
+      action: 'reassign',
+      agent: pick.id,
+      model: pick.model || null,
+      queued,
+      attempts,
+      budget,
+      reason: queued ? `${pick.id} is the best untried lane and is busy; queue the replacement` : `${pick.id} is an untried capable lane`,
+      requires: queued ? ['wait-for-capacity'] : []
+    };
+  }
+  if (task.decomposable === true) {
+    return {
+      action: 'decompose',
+      attempts,
+      budget,
+      reason: 'no untried capable lane remains; split the task at an explicit interface instead of repeating the same attempt',
+      requires: ['subtasks-with-explicit-interfaces']
+    };
+  }
+  return {
+    action: 'escalate',
+    advisor: 'jev',
+    attempts,
+    budget,
+    reason: 'no untried capable lane and the task is not decomposed; ask JEV and the human lead for a replacement or decomposition',
+    requires: ['replacement-decision']
+  };
+}
+
+// Ownership moves as a new attempt under the same task id. The previous
+// worker's changes, artifacts and failure evidence are carried by reference;
+// nothing is rewritten by the transfer itself.
+export function planOwnershipTransfer({ task = {}, previous = {}, next = {}, policy = {} } = {}) {
+  const p = delegationPolicy(policy);
+  const errors = [];
+  const prev = previous && typeof previous === 'object' ? previous : {};
+  const replacement = next && typeof next === 'object' ? next : {};
+  const prevStatus = text(prev.status);
+  const stopped = prev.stopped === true || prev.isolated === true || ['stopped', 'cancelled', 'completed', 'failed'].includes(prevStatus);
+  if (!stopped) errors.push('previous worker is not confirmed stopped or isolated; stop it before transferring ownership');
+  if (!text(replacement.id)) errors.push('a replacement owner is required');
+  if (text(replacement.id) && text(replacement.id) === text(prev.id) && prev.retryAllowed !== true) {
+    errors.push('refusing to hand the task back to the same worker without new evidence');
+  }
+  const preserved = {
+    changes: list(prev.changes),
+    artifacts: list(prev.artifacts),
+    evidence: list(prev.evidence ?? prev.failureEvidence),
+    verification: list(prev.verification)
+  };
+  return {
+    ok: errors.length === 0,
+    errors,
+    policy: p,
+    claim: {
+      taskId: text(task.id) || null,
+      from: text(prev.id) || null,
+      to: text(replacement.id) || null,
+      state: errors.length ? 'not-transferred' : 'transferred',
+      duplicateGuard: true
+    },
+    preserved,
+    next: { agent: text(replacement.id) || null, model: text(replacement.model) || null }
+  };
+}
+
+// Integration is a first-class task. A green branch is not a green combination,
+// and authorization is not inferred from a successful test run.
+export function evaluateIntegration({ target = '', changes = [], checks = [], reviews = [], conflicts = [], authorization = {}, policy = {} } = {}) {
+  const p = delegationPolicy(policy);
+  const errors = [];
+  const warnings = [];
+  const destination = typeof target === 'string' ? { branch: target, protected: false } : (target || {});
+  const auth = authorization && typeof authorization === 'object' ? authorization : {};
+  if (!text(destination.branch)) errors.push('target: the destination branch or environment is required');
+  if (!list(changes).length) errors.push('changes: there is nothing to integrate');
+  const requiredChecks = list(checks).filter((c) => c && c.required !== false);
+  const failedChecks = requiredChecks.filter((c) => !(c.status === 'pass' || c.passed === true));
+  if (failedChecks.length) errors.push(`checks: ${failedChecks.map((c) => c.name || c.id || 'unnamed').join(', ')} did not pass`);
+  const requiredReviews = list(reviews).filter((r) => r && r.required !== false);
+  const pendingReviews = requiredReviews.filter((r) => !(r.status === 'approved' || r.approved === true));
+  if (!requiredReviews.length) errors.push('reviews: at least one required review must be recorded before merge or publish');
+  else if (pendingReviews.length) errors.push(`reviews: ${pendingReviews.map((r) => r.reviewer || r.name || 'unnamed').join(', ')} not approved`);
+  const openConflicts = list(conflicts).filter((c) => c && !(c.resolved === true || c.status === 'resolved'));
+  if (openConflicts.length) errors.push(`conflicts: ${openConflicts.map((c) => c.file || c.path || 'unnamed').join(', ')} unresolved`);
+  const authorized = auth.authorized === true || auth.approved === true;
+  if (!authorized) errors.push('authorization: merge or publish is not authorized; prepare the reviewable result and request approval');
+  if (destination.protected === true && auth.protectionSatisfied !== true) {
+    errors.push('protection: branch protection and permission rules are not confirmed satisfied');
+  }
+  const combined = list(changes).filter((c) => c && (c.combined === true || c.combinedVerified === true));
+  if (list(changes).length > 1 && !combined.length) warnings.push('combined behavior is not evidenced for the integrated result; verify it, not only each branch');
+  return {
+    ok: errors.length === 0,
+    errors,
+    warnings,
+    policy: p,
+    target: destination,
+    pending: {
+      checks: failedChecks.map((c) => c.name || c.id || null).filter(Boolean),
+      reviews: pendingReviews.map((r) => r.reviewer || r.name || null).filter(Boolean),
+      conflicts: openConflicts.map((c) => c.file || c.path || null).filter(Boolean)
+    }
+  };
+}
+
+const nowIso = (at) => (at instanceof Date ? at.toISOString() : new Date().toISOString());
+
+// A concise, inspectable record. Deliberately whitelisted: a caller cannot
+// smuggle a reasoning transcript into the decision log.
+export function assignmentRecord(result = {}, { task = {}, at = null, actor = 'hermes', outcome = '' } = {}) {
+  const r = result && typeof result === 'object' ? result : {};
+  const decision = r.decision || 'blocked';
+  const exception = r.exception && r.exception.record ? r.exception.record : null;
+  return {
+    at: nowIso(at),
+    type: decision === 'orchestrator-exception' ? 'exception' : 'assignment',
+    actor: text(actor) || 'hermes',
+    taskId: r.taskId || text(task.id) || null,
+    decision,
+    selected: r.selected || null,
+    reasons: list(r.reasons),
+    requires: list(r.requires),
+    outcome: text(outcome) || null,
+    ...(decision === 'orchestrator-exception'
+      ? { display: 'Orchestrator implementing — exception', reason: exception ? exception.reason : list(r.reasons)[0] || null }
+      : {}),
+    evidence: {
+      eligible: list(r.eligible),
+      failedAgents: list(r.failedAgents),
+      attempts: attemptsOf(task),
+      ...(exception ? {
+        exception,
+        exceptionValid: !!r.exception.valid,
+        ...(r.exception.valid ? {} : { exceptionErrors: list(r.exception.errors) })
+      } : {}),
+      ...(r.blocked ? { blocker: r.blocked } : {})
+    }
+  };
+}
+
+export function completeException(record = {}, { outcome = 'completed', at = null } = {}) {
+  const closedAt = nowIso(at);
+  return {
+    at: closedAt,
+    type: 'exception-closed',
+    taskId: text(record.taskId) || null,
+    status: 'closed',
+    outcome: text(outcome) || 'completed',
+    orchestratorMode: 'coordinating',
+    closedAt
+  };
+}
+
+// Integration is recorded like an assignment decision: what was merged or
+// published, the target, and the evidence that did or did not permit it.
+export function integrationRecord(result = {}, { at = null, actor = 'orchestrator', target = '', taskIds = [] } = {}) {
+  const r = result && typeof result === 'object' ? result : {};
+  const destination = typeof r.target === 'string' ? r.target : (r.target && r.target.branch) || text(target);
+  return {
+    at: nowIso(at),
+    type: 'integration',
+    actor: text(actor) || 'orchestrator',
+    target: destination || null,
+    decision: r.ok ? 'merge-authorized' : 'merge-blocked',
+    ok: !!r.ok,
+    tasks: list(taskIds),
+    pending: r.pending || { checks: [], reviews: [], conflicts: [] },
+    errors: list(r.errors),
+    warnings: list(r.warnings)
+  };
+}
+
+export function defaultAssignmentLog() {
+  return process.env.AGENT2MIND_ASSIGNMENT_LOG || path.join(P.STATE_DIR, 'assignments.jsonl');
+}
+
+// The service and the coordinator usually run as different Unix accounts. The
+// dashboard reads this repo-local mirror so the Orchestrator's exception banner
+// works without a shared state directory; it contains decisions and evidence,
+// never private reasoning or secrets.
+export function sharedAssignmentLog() {
+  return process.env.AGENT2MIND_SHARED_ASSIGNMENT_LOG || path.join(P.ROOT, 'data', 'assignments.jsonl');
+}
+
+function appendLine(target, record, mode) {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.appendFileSync(target, JSON.stringify(record) + '\n', { mode });
+  return target;
+}
+
+export function appendAssignmentRecord(file, record) {
+  const target = file || defaultAssignmentLog();
+  if (!target) return null;
+  appendLine(target, record, 0o600);
+  if (!file) {
+    const shared = sharedAssignmentLog();
+    if (path.resolve(shared) !== path.resolve(target)) {
+      try { appendLine(shared, record, 0o644); } catch {}
+    }
+  }
+  return record;
+}
+
+export function readAssignmentRecords(file = defaultAssignmentLog()) {
+  const targets = [file];
+  if (file === defaultAssignmentLog()) {
+    const shared = sharedAssignmentLog();
+    if (path.resolve(shared) !== path.resolve(file)) targets.push(shared);
+  }
+  const rows = [];
+  for (const target of targets) {
+    let raw;
+    try { raw = fs.readFileSync(target, 'utf8'); } catch { continue; }
+    for (const line of raw.split('\n')) {
+      if (!line) continue;
+      try { rows.push(JSON.parse(line)); } catch {}
+    }
+  }
+  // A default-path write is mirrored to both logs; collapse the mirror copy.
+  // Single-file reads keep every appended row, including intentional repeats.
+  const unique = targets.length > 1
+    ? rows.filter((row, index) => rows.findIndex((other) => JSON.stringify(other) === JSON.stringify(row)) === index)
+    : rows;
+  // The banner wants the latest decision; a stable sort keeps equal timestamps
+  // in append order.
+  return unique.sort((a, b) => String((a && a.at) || '').localeCompare(String((b && b.at) || '')));
+}

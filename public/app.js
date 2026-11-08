@@ -762,7 +762,8 @@ function buildArchModel() {
     controller: ARCH_CONTROLLER,
     projectChecked,
     lanes: visibleLanes,
-    capabilities: S.capabilities
+    capabilities: S.capabilities,
+    assignments: S.assignments || []
   });
   return { project, planState, cards, laneRows, projectChecked, activity, taskIndex, blockers, handoffs, orchestrator };
 }
@@ -1218,6 +1219,9 @@ function archOrchestratorHtml(model) {
   const error = planState && planState.error
     ? `<div class="orch-error"><b>Coordination run failed.</b> ${esc(planState.error)}</div>`
     : '';
+  const exception = orchestrator.exception && orchestrator.exception.active
+    ? `<div class="orch-exception" role="status" aria-live="polite"><b>${esc(orchestrator.exception.label)}</b><span>${esc(orchestrator.exception.reason || 'bounded direct implementation; review and verification still required')}</span>${orchestrator.exception.taskId ? `<code>${esc(orchestrator.exception.taskId)}</code>` : ''}</div>`
+    : '';
   const parentGlyph = orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting';
   return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator aria-label="Orchestrator — shared coordination container for Hermes and JEV">
     <div class="orch-top">
@@ -1243,6 +1247,7 @@ function archOrchestratorHtml(model) {
       </div>
     </div>
     ${error}
+    ${exception}
     <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
       <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-activity="${hermes.state === 'running' ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
         ${archCoordPanelHead('hermes', 'Hermes', hermes.role, hermes, hSelected, `<span class="coord-live ${hermes.active ? 'on' : ''}" aria-hidden="true"></span>`)}

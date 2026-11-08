@@ -1,5 +1,30 @@
 # Handoff — state of agent2mind
 
+_2026-11-08 (5): delegation-first orchestration. The Orchestrator now coordinates and integrates by
+default; direct implementation is a bounded, recorded exception. Three layers carry the rule: the
+canonical `docs/orchestration-policy.md` (delegation, exception record, takeover ownership, integration,
+configuration, decision records), the shared orchestrator block in `src/orchestrator.mjs` (injected into
+root `AGENTS.md` / `CLAUDE.md` by `policy`/`apply`, regenerated here), and the backend
+`src/delegation.mjs` gate. Settings live in `strategy.policy.delegation` (`data/strategy.json`, defaults
+in `DELEGATION_DEFAULTS`): delegation-first, exception-only direct execution, recovery-attempt and
+direct time/cost limits, required review and integration concurrency. `recommend_model` now returns
+`delegation.decision` (`delegate`/`queue`/`blocked`/`orchestrator-exception`) so Hermes queues busy
+lanes instead of taking work; `node src/cli.mjs assign <project> --task <task.json>` evaluates a task
+and appends the concise decision to `~/.config/agent2mind/assignments.jsonl` (600,
+`AGENT2MIND_ASSIGNMENT_LOG` override), mirrored to `data/assignments.jsonl` (644, gitignored,
+`AGENT2MIND_SHARED_ASSIGNMENT_LOG` override) so the service-account dashboard can read the
+coordinator's records without a shared home directory. The gate refuses shared permission/environment blockers,
+preserves worker changes across ownership transfer, stops recovery on cancellation/budget exhaustion,
+and refuses merge without checks, reviews, combined verification and authorization. An accepted
+exception records its gate `condition`; `assign --complete <task-id>` closes it and returns the
+Orchestrator to coordination. The Architecture view now shows the **“Orchestrator implementing —
+exception”** banner (reason + task id) while the latest exception record is current and unclosed, and
+`integrationRecord()` records merge/publish gates. 25 new tests cover those scenarios; `npm test`
+passes 294/294. Uncommitted. `node src/cli.mjs policy --all --yes` updated the root instruction
+blocks in 11 fleet checkouts (22 files), and the new opt-in `--refresh` regenerated the 11
+`docs/orchestration-policy.md` copies from the canonical text (all with 600 backups). Existing policy
+copies stay create-only unless `--refresh` is passed, so human edits are never silently replaced._
+
 _2026-11-08 (4): persistent orchestration policy placed in every fleet project. The canonical
 `docs/orchestration-policy.md` now covers assignment, completion, blockers, retries, failure
 classification/reassignment, stopping conditions and the “where lasting rules live” table. Root

@@ -1,0 +1,311 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {
+  DELEGATION_DEFAULTS, delegationPolicy, evaluateAssignment, validateException,
+  planRecovery, planOwnershipTransfer, evaluateIntegration, assignmentRecord,
+  completeException, integrationRecord, appendAssignmentRecord, readAssignmentRecords
+} from '../src/delegation.mjs';
+
+const worker = (over = {}) => ({
+  id: 'codex', lane: 'core implementation', model: 'gpt-5.6-sol',
+  ready: true, dispatchable: true, enabled: true,
+  capabilities: ['implementation'], permissions: ['workspace-write'],
+  capacity: { status: 'idle', activeRuns: 0 },
+  ...over
+});
+const task = (over = {}) => ({
+  id: 'T-1', capabilities: ['implementation'], permissions: ['workspace-write'], attempts: 0,
+  ...over
+});
+const exception = (over = {}) => ({
+  taskId: 'T-1',
+  reason: 'no eligible worker has the deployment permission',
+  alternatives: ['codex: no deploy permission', 'pi: no deploy permission'],
+  advantage: 'the lead has the documented sudo deployment path',
+  files: ['deploy/release.sh'],
+  acceptance: ['release completes', 'published checksum matches'],
+  limits: { minutes: 10, costUsd: 1 },
+  verification: 'bin/release --dry-run',
+  review: 'independent reviewer',
+  ...over
+});
+
+test('a difficult task goes to a capable idle worker, not the Orchestrator', () => {
+  const result = evaluateAssignment({ task: task({ difficulty: 'difficult' }), workers: [worker()] });
+  assert.equal(result.decision, 'delegate');
+  assert.deepEqual(result.selected, { agent: 'codex', model: 'gpt-5.6-sol', lane: 'core implementation' });
+  assert.equal(result.orchestrator.permitted, false);
+});
+
+test('busy workers cause queuing rather than automatic takeover', () => {
+  const result = evaluateAssignment({
+    task: task(),
+    workers: [worker({ capacity: { status: 'busy', activeRuns: 2 } }), worker({ id: 'pi', capacity: { status: 'busy', activeRuns: 1 } })]
+  });
+  assert.equal(result.decision, 'queue');
+  assert.equal(result.selected, null);
+  assert.deepEqual(result.requires, ['wait-for-capacity']);
+  assert.match(result.reasons.join(' '), /busy is not incapable/);
+  assert.equal(result.orchestrator.permitted, false);
+});
+
+test('a failed attempt reassigns to an untried capable lane', () => {
+  const result = planRecovery({
+    task: task({ attempts: 1, failedAgents: ['codex'] }),
+    workers: [worker(), worker({ id: 'pi', model: 'nemotron' })]
+  });
+  assert.equal(result.action, 'reassign');
+  assert.equal(result.agent, 'pi');
+  assert.equal(result.queued, false);
+});
+
+test('recovery decomposes when no untried lane remains, then escalates', () => {
+  const workers = [worker()];
+  const decomposed = planRecovery({ task: task({ attempts: 1, failedAgents: ['codex'], decomposable: true }), workers });
+  assert.equal(decomposed.action, 'decompose');
+  const escalated = planRecovery({ task: task({ attempts: 1, failedAgents: ['codex'] }), workers });
+  assert.equal(escalated.action, 'escalate');
+  assert.equal(escalated.advisor, 'jev');
+});
+
+test('recovery stops when the budget is exhausted instead of cycling', () => {
+  const exhausted = planRecovery({ task: task({ attempts: 2 }), workers: [worker()] });
+  assert.equal(exhausted.action, 'blocked');
+  assert.match(exhausted.reason, /budget exhausted \(2\/2\)/);
+  const zero = planRecovery({ task: task({ attempts: 0 }), workers: [worker()], policy: { delegation: { maxDelegatedRecoveryAttempts: 0 } } });
+  assert.equal(zero.action, 'blocked');
+});
+
+test('a justified exception allows scoped Orchestrator implementation', () => {
+  const result = evaluateAssignment({ task: task(), workers: [], evidence: { exception: exception() } });
+  assert.equal(result.decision, 'orchestrator-exception');
+  assert.equal(result.exception.valid, true);
+  assert.deepEqual(result.requires, ['review', 'verification', 'return-to-coordination']);
+  const record = assignmentRecord(result, { task: task() });
+  assert.equal(record.type, 'exception');
+  assert.equal(record.display, 'Orchestrator implementing — exception');
+  assert.equal(record.evidence.exception.files[0], 'deploy/release.sh');
+});
+
+test('exhausted retries alone do not authorize direct implementation', () => {
+  const blocked = evaluateAssignment({ task: task({ attempts: 2 }), workers: [worker()] });
+  assert.equal(blocked.decision, 'blocked');
+  assert.match(blocked.reasons.join(' '), /no exception record/);
+  const justified = evaluateAssignment({ task: task({ attempts: 2 }), workers: [worker()], evidence: { exception: exception() } });
+  assert.equal(justified.decision, 'orchestrator-exception');
+});
+
+test('the exception records which gate condition it used', () => {
+  const noWorker = evaluateAssignment({ task: task(), workers: [], evidence: { exception: exception() } });
+  assert.equal(noWorker.decision, 'orchestrator-exception');
+  assert.equal(noWorker.condition, 'no-capable-worker');
+
+  const failed = evaluateAssignment({
+    task: task({ attempts: 1, failedAgents: ['codex'] }), workers: [worker()], evidence: { exception: exception() }
+  });
+  assert.equal(failed.condition, 'delegated-approaches-failed');
+
+  const budget = evaluateAssignment({
+    task: task({ attempts: 2 }), workers: [worker()], evidence: { exception: exception() }
+  });
+  assert.equal(budget.condition, 'recovery-budget-exhausted');
+
+  const reserved = evaluateAssignment({
+    task: task({ reservedForOrchestrator: true }), workers: [worker()], evidence: { exception: exception() }
+  });
+  assert.equal(reserved.decision, 'orchestrator-exception');
+  assert.equal(reserved.condition, 'reserved-integration');
+  assert.match(reserved.reasons.join(' '), /reserves this integration action/);
+});
+
+test('an incomplete exception is blocked, never approved with notes', () => {
+  const result = evaluateAssignment({
+    task: task(), workers: [],
+    evidence: { exception: exception({ reason: '', alternatives: [], review: '', files: [] }) }
+  });
+  assert.equal(result.decision, 'blocked');
+  assert.equal(result.exception.valid, false);
+  const joined = result.exception.errors.join(' ');
+  assert.match(joined, /reason/);
+  assert.match(joined, /alternatives/);
+  assert.match(joined, /files/);
+  assert.match(joined, /review/);
+});
+
+test('an exception cannot claim access the Orchestrator does not have', () => {
+  const result = evaluateAssignment({
+    task: task(), workers: [], orchestrator: { capabilities: ['review'], permissions: ['read-only'] },
+    evidence: { exception: exception() }
+  });
+  assert.equal(result.decision, 'blocked');
+  assert.match(result.reasons.join(' '), /does not have the required capability/);
+});
+
+test('an exception cannot exceed the configured time or cost limits', () => {
+  const result = validateException(exception({ limits: { minutes: 999, costUsd: 99 } }));
+  assert.equal(result.valid, false);
+  assert.match(result.errors.join(' '), /exceeds the policy maximum/);
+});
+
+test('a shared permission or environment blocker prevents takeover', () => {
+  for (const sharedBlocker of ['missing permission: deploy', { kind: 'environment', detail: 'no systemd access' }]) {
+    const result = evaluateAssignment({
+      task: task({ sharedBlocker }), workers: [worker()], evidence: { exception: exception() }
+    });
+    assert.equal(result.decision, 'blocked');
+    assert.equal(result.orchestrator.permitted, false);
+    assert.match(result.reasons.join(' '), /shared blocker/);
+  }
+});
+
+test('cancellation stops further recovery and reassignment', () => {
+  const recovery = planRecovery({ task: task({ cancelled: true, attempts: 1 }), workers: [worker({ id: 'pi' })] });
+  assert.equal(recovery.action, 'stopped');
+  assert.equal(recovery.agent, undefined);
+  const assignment = evaluateAssignment({ task: task({ cancelled: true }), workers: [worker()] });
+  assert.equal(assignment.decision, 'blocked');
+  assert.deepEqual(assignment.requires, ['operator-restart']);
+});
+
+test('ownership transfer refuses a live worker and preserves the stopped one changes', () => {
+  const live = planOwnershipTransfer({
+    task: task(),
+    previous: { id: 'codex', status: 'running', changes: ['src/a.mjs'] },
+    next: { id: 'pi' }
+  });
+  assert.equal(live.ok, false);
+  assert.match(live.errors.join(' '), /not confirmed stopped/);
+  assert.deepEqual(live.preserved.changes, ['src/a.mjs']);
+
+  const stopped = planOwnershipTransfer({
+    task: task(),
+    previous: { id: 'codex', status: 'failed', changes: ['src/a.mjs'], artifacts: ['branch codex/T-1'], evidence: ['verify failed: 2 tests'] },
+    next: { id: 'pi' }
+  });
+  assert.equal(stopped.ok, true);
+  assert.equal(stopped.claim.state, 'transferred');
+  assert.deepEqual(stopped.preserved.changes, ['src/a.mjs']);
+  assert.deepEqual(stopped.preserved.artifacts, ['branch codex/T-1']);
+  assert.deepEqual(stopped.preserved.evidence, ['verify failed: 2 tests']);
+});
+
+test('ownership transfer will not bounce a task back to the same worker without evidence', () => {
+  const result = planOwnershipTransfer({
+    task: task(),
+    previous: { id: 'codex', status: 'failed' },
+    next: { id: 'codex' }
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join(' '), /same worker/);
+});
+
+test('required review and merge authorization cannot be skipped', () => {
+  const base = {
+    target: 'main',
+    changes: [{ taskId: 'T-1' }],
+    checks: [{ name: 'npm test', status: 'pass' }],
+    reviews: [{ reviewer: 'lead', status: 'approved' }],
+    authorization: { authorized: true }
+  };
+  assert.equal(evaluateIntegration(base).ok, true);
+
+  const noReview = evaluateIntegration({ ...base, reviews: [] });
+  assert.equal(noReview.ok, false);
+  assert.match(noReview.errors.join(' '), /at least one required review/);
+
+  const pendingReview = evaluateIntegration({ ...base, reviews: [{ reviewer: 'lead', status: 'pending' }] });
+  assert.equal(pendingReview.ok, false);
+  assert.match(pendingReview.errors.join(' '), /not approved/);
+
+  const noAuthorization = evaluateIntegration({ ...base, authorization: {} });
+  assert.equal(noAuthorization.ok, false);
+  assert.match(noAuthorization.errors.join(' '), /not authorized/);
+
+  const protectedBranch = evaluateIntegration({ ...base, target: { branch: 'main', protected: true } });
+  assert.equal(protectedBranch.ok, false);
+  assert.match(protectedBranch.errors.join(' '), /protection/);
+
+  const conflict = evaluateIntegration({ ...base, conflicts: [{ file: 'src/a.mjs', resolved: false }] });
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.errors.join(' '), /unresolved/);
+});
+
+test('integration requires verification of the combined result, not only branches', () => {
+  const result = evaluateIntegration({
+    target: 'main',
+    changes: [{ taskId: 'T-1' }, { taskId: 'T-2' }],
+    checks: [{ name: 'npm test', status: 'pass' }],
+    reviews: [{ reviewer: 'lead', status: 'approved' }],
+    authorization: { authorized: true }
+  });
+  assert.equal(result.ok, true);
+  assert.match(result.warnings.join(' '), /combined behavior/);
+});
+
+test('integration records preserve the gate evidence and are inspectable', () => {
+  const gate = evaluateIntegration({ target: 'main', changes: [{ taskId: 'T-1' }], checks: [], reviews: [], authorization: {} });
+  const record = integrationRecord(gate, { taskIds: ['T-1'], at: new Date('2026-11-08T00:00:00.000Z') });
+  assert.equal(record.type, 'integration');
+  assert.equal(record.decision, 'merge-blocked');
+  assert.equal(record.target, 'main');
+  assert.ok(record.errors.length > 0);
+  assert.equal(JSON.stringify(record).includes('private'), false);
+});
+
+test('the Orchestrator returns to coordination after exception work', () => {
+  const closed = completeException({ taskId: 'T-1' }, { outcome: 'completed' });
+  assert.equal(closed.type, 'exception-closed');
+  assert.equal(closed.status, 'closed');
+  assert.equal(closed.orchestratorMode, 'coordinating');
+  assert.equal(closed.outcome, 'completed');
+});
+
+test('decision records keep decisions and evidence, never private reasoning', () => {
+  const result = evaluateAssignment({ task: task(), workers: [worker()] });
+  result.thinking = 'private chain of thought';
+  const record = assignmentRecord(result, { task: task(), actor: 'hermes' });
+  assert.equal(record.thinking, undefined);
+  assert.equal(JSON.stringify(record).includes('private chain of thought'), false);
+  assert.equal(record.decision, 'delegate');
+  assert.equal(record.taskId, 'T-1');
+});
+
+test('decision records append and read back as JSONL', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-assign-'));
+  const file = path.join(dir, 'assignments.jsonl');
+  const record = assignmentRecord({ decision: 'queue', taskId: 'T-9', reasons: ['busy'], requires: ['wait-for-capacity'] });
+  appendAssignmentRecord(file, record);
+  appendAssignmentRecord(file, record);
+  const rows = readAssignmentRecords(file);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].decision, 'queue');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('policy resolution fills defaults, respects overrides and fails safe', () => {
+  assert.deepEqual(delegationPolicy({}), { ...DELEGATION_DEFAULTS });
+  const overridden = delegationPolicy({ delegation: { maxDelegatedRecoveryAttempts: 0, directOrchestratorExecution: 'disabled' } });
+  assert.equal(overridden.maxDelegatedRecoveryAttempts, 0);
+  assert.equal(overridden.directOrchestratorExecution, 'disabled');
+  const typo = delegationPolicy({ delegation: { directOrchestratorExecution: 'always', maxDelegatedRecoveryAttempts: -4 } });
+  assert.equal(typo.directOrchestratorExecution, 'exception-only');
+  assert.equal(typo.maxDelegatedRecoveryAttempts, DELEGATION_DEFAULTS.maxDelegatedRecoveryAttempts);
+  const disabled = evaluateAssignment({
+    task: task(), workers: [], policy: { delegation: { directOrchestratorExecution: 'disabled' } },
+    evidence: { exception: exception() }
+  });
+  assert.equal(disabled.decision, 'blocked');
+});
+
+test('an explicit delegation-first opt-out permits direct work without an exception', () => {
+  const result = evaluateAssignment({
+    task: task(), workers: [], policy: { delegation: { delegationFirst: false } }
+  });
+  assert.equal(result.decision, 'orchestrator-exception');
+  assert.equal(result.exception.required, false);
+  assert.equal(result.orchestrator.permitted, true);
+});

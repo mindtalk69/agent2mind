@@ -4,7 +4,7 @@ import { orchestratorBlock, upsertOrchestrator, ORCHESTRATOR_START, ORCHESTRATOR
 
 test('orchestrator contract names Claude, Opus/Sonnet, JEV, Hermes and fleet.json', () => {
   const block = orchestratorBlock();
-  for (const needle of [ORCHESTRATOR_START, ORCHESTRATOR_END, 'Claude, the lead', '**Opus**', '**Sonnet**', 'JEV', 'Hermes', 'docs/agents/fleet.json', 'maxConcurrent', 'mcp__agent2mind__', 'model_feedback', 'gate-push', 'JEV: unavailable', 'dispatchable', 'assigned', 'onlyCoordinatorDispatches', 'projectRoot', 'assignmentSource', 'Artificial Analysis', 'docs/orchestration-policy.md', 'Where the lasting rules live', 'Backend scheduler', 'Individual task brief']) {
+  for (const needle of [ORCHESTRATOR_START, ORCHESTRATOR_END, 'Claude, the lead', '**Opus**', '**Sonnet**', 'JEV', 'Hermes', 'docs/agents/fleet.json', 'maxConcurrent', 'mcp__agent2mind__', 'model_feedback', 'gate-push', 'JEV: unavailable', 'dispatchable', 'assigned', 'onlyCoordinatorDispatches', 'projectRoot', 'assignmentSource', 'Artificial Analysis', 'docs/orchestration-policy.md', 'Where the lasting rules live', 'Backend scheduler', 'Individual task brief', 'Delegate first', 'Orchestrator implementing — exception', 'policy.delegation.maxDelegatedRecoveryAttempts', 'delegation.decision', 'Integration is a first-class task', 'node src/cli.mjs assign', 'delegation:  <delegate']) {
     assert.ok(block.includes(needle), `missing ${needle}`);
   }
 });

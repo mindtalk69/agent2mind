@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-07T20:58:40.672Z",
+  "updated": "2026-11-08T06:28:05.354Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -9,7 +9,17 @@
       "claude"
     ],
     "laneRule": "a lane exists only after ~3 logged dispatches",
-    "note": "Model + flags are set here and applied with Apply. env.sh wins over agent-dispatch defaults."
+    "note": "Model + flags are set here and applied with Apply. env.sh wins over agent-dispatch defaults.",
+    "delegation": {
+      "delegationFirst": true,
+      "directOrchestratorExecution": "exception-only",
+      "maxDelegatedRecoveryAttempts": 2,
+      "maxDirectExecutionMinutes": 30,
+      "maxDirectExecutionCostUsd": 5,
+      "requireReviewForOrchestratorChanges": true,
+      "integrationConcurrency": 1,
+      "integrationOwner": "worker"
+    }
   },
   "agents": [
     {
@@ -229,7 +239,8 @@
         "muse",
         "opencode",
         "codebuddy",
-        "goose"
+        "goose",
+        "kimi"
       ],
       "lanes": {
         "codex": {

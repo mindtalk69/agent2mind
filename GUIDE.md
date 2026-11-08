@@ -92,8 +92,13 @@ Claude to use Opus for difficult work, Sonnet for moderate work, JEV for indepen
 checks, Hermes for context/spec/capability lookup, and `docs/agents/fleet.json` as the routing
 source of truth. It also carries the “Where the lasting rules live” table and points to
 `docs/orchestration-policy.md`, the canonical policy for assignment, completion, blockers, retries,
-recovery and stopping conditions. `node src/cli.mjs policy <project>|--all [--yes]` places only that
-policy and the root-instruction pointer.
+recovery and stopping conditions. It also carries the delegation-first rule: the Orchestrator
+coordinates and integrates, queues while capable lanes are busy, and implements directly only through
+a recorded exception (`strategy.policy.delegation`, `src/delegation.mjs`). `recommend_model` returns
+the same decision (`delegate`, `queue`, `blocked`, `orchestrator-exception`), and
+`node src/cli.mjs assign <project> --task <task.json>` evaluates and records it.
+`node src/cli.mjs policy <project>|--all [--yes]` places only that policy and the root-instruction
+pointer.
 
 ### 4.3 Apply the strategy to more projects
 
@@ -410,9 +415,11 @@ node src/cli.mjs export > docs/STRATEGY.md   # run as the service user for accur
 node src/cli.mjs ladder sim-koreksi          # ordered fallback rungs per task type, with citations
 node src/cli.mjs ladder sim-koreksi --write  # → <project>/docs/agents/LADDER.md (needs local history)
 node src/cli.mjs context sim-koreksi         # scan one project's docs, then lint them
+node src/cli.mjs assign sim-koreksi --task tasks/T-1.json  # delegation gate (records the decision)
 node src/cli.mjs bootstrap sim-koreksi       # fill missing schema/glossary/setup files (--yes writes)
 node src/cli.mjs policy sim-koreksi          # only the orchestration policy + root pointer (--yes writes)
 node src/cli.mjs policy --all --yes          # place it in every fleet project
+node src/cli.mjs policy --all --yes --refresh  # regenerate existing copies too (600 backups)
 node src/cli.mjs new my-app --stack=python --lanes=codex,pi
 node src/cli.mjs stacks                # available stacks
 ```

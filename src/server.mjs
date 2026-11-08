@@ -26,6 +26,7 @@ import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
 import { researchCandidate } from './research.mjs';
+import { readAssignmentRecords } from './delegation.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -93,6 +94,9 @@ function state({ refresh = false, updateClaudeMd = false } = {}) {
     keys: {
       aa: AA.aaKeyInfo()
     },
+    // Latest assignment/exception records for the Orchestrator banner. The log
+    // is per-account; an empty or unreadable log simply shows no banner.
+    assignments: readAssignmentRecords().slice(-20),
     summary: {
       ready: scan.agents.filter((a) => a.ready).length,
       agents: scan.agents.length,

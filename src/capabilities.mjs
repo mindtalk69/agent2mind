@@ -3,6 +3,7 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { buildCapacity } from './capacity.mjs';
+import { delegationPolicy } from './delegation.mjs';
 
 const ORID = (id) => String(id || '').replace(/^openrouter\//, '');
 
@@ -119,6 +120,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, observed
   const index = catalogIndex(openrouter);
   const strat = new Map((strategy?.agents || []).map((a) => [a.id, a]));
   const rules = policy?.rules || {};
+  const delegation = delegationPolicy(strategy?.policy || {});
   const capacities = buildCapacity({
     agents: scan?.agents || [], strategy: strategy?.agents || [], health, openrouter,
     projects: scan?.projects || []
@@ -176,7 +178,8 @@ export function buildCapabilities({ scan, strategy, health, openrouter, observed
     policy: {
       maxAgents: policy?.maxAgents ?? null,
       coordinators: policy?.coordinators || ['claude', 'hermes', 'jev'],
-      rules
+      rules,
+      delegation
     },
     projects: fleetProjects(scan),
     agents

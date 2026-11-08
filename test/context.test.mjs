@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { scanProject, renderClaude, renderAgents, renderContext, lintDocs } from '../src/context.mjs';
 import { bootstrapPlan, bootstrapApply } from '../src/scaffold.mjs';
+import { policyPointer, upsertPolicyPointer } from '../src/policy.mjs';
 
 function fixture(files = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-context-'));
@@ -55,6 +56,7 @@ test('renderClaude carries detected commands and points at the rest of the set',
   assert.match(md, /CONTEXT\.md/);
   assert.match(md, /docs\/orchestration-policy\.md/);
   assert.match(md, /dispatcher-agnostic/);
+  assert.match(md, /Delegate first/);
   assert.match(md, /<!-- lanes -->/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -65,9 +67,20 @@ test('renderAgents keeps the scope rule and does not invent a command', () => {
   const md = renderAgents(facts, { date: '2026-11-04' });
   assert.match(md, /Work only inside the files named in your brief/);
   assert.match(md, /docs\/orchestration-policy\.md/);
+  assert.match(md, /Delegate first/);
   assert.match(md, /`npm test`/);
   assert.doesNotMatch(md, /pnpm/);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the policy pointer carries the delegation-first rule and is idempotent', () => {
+  const pointer = policyPointer();
+  assert.match(pointer, /Delegation-first/);
+  assert.match(pointer, /exception-only/);
+  const once = upsertPolicyPointer('# Project\n');
+  assert.match(once, /Delegation-first/);
+  assert.equal((once.match(/agent2mind:policy:start/g) || []).length, 1);
+  assert.equal(upsertPolicyPointer(once), once);
 });
 
 test('renderContext seeds a glossary but never invents terms', () => {

@@ -83,6 +83,172 @@ command that was sent is not execution; a queued task is not execution; a silent
 - Never independently expand the objective just to stay occupied.
 - Stay inside the `Files:` list of the brief. Do not push, merge, rebase, or switch branches.
 
+## Delegation-first
+
+The Orchestrator coordinates and integrates. It does not take over implementation merely because a
+task is difficult, a worker is busy, or doing it directly looks convenient.
+
+### Who owns what
+
+| Actor | Owns | Does not own |
+|---|---|---|
+| **Orchestrator** (human / Claude lead) | The authorized objective and acceptance criteria, priorities, dependencies, cross-task decisions, work packages to Hermes, verification and integration oversight, completion/blocker reporting, and the exception record below. | Implementation, except through the recorded exception path. |
+| **Hermes** | Matching tasks to capable agents and supported execution modes, dispatch, ownership tracking, recovery, and a current capability/availability registry. | Editing worker files, inventing work, or deciding scope. |
+| **JEV** | The independent probability/gate check, plus advice on difficult assignments, failed approaches and replacement options. | Dispatch or implementation; it is not a mandatory approval for every task. |
+| **Workers** | Implementation and task-specific verification, reviewable changes, and concise handoffs. | Expanding the objective, dispatching other workers, or merging. |
+
+### Difficulty is not evidence of incapability
+
+Before proposing direct Orchestrator implementation, Hermes and JEV consider, from existing evidence:
+
+- a better-matched available agent (lane, model, provider, permissions);
+- a supported alternative model or execution mode;
+- smaller subtasks with explicit interfaces;
+- a bounded investigation or prototype;
+- a specialist implementer paired with an independent reviewer;
+- reassignment informed by the failed attempt.
+
+Use the routing log, capability snapshots and live capacity instead of re-running every agent. Bound
+exploration by the configured time, cost and attempt limits. **An agent being busy does not mean it is
+incapable**: queue the work unless an existing urgency policy justifies another choice.
+
+### Direct implementation gate
+
+Direct Orchestrator implementation is permitted only when evidence shows at least one of:
+
+1. no eligible worker has the required capability or access, and the Orchestrator does;
+2. delegated approaches failed within `maxDelegatedRecoveryAttempts`, and the Orchestrator has a
+   concrete, materially different approach;
+3. the existing architecture reserves that specific integration action for the Orchestrator.
+
+Exhausted retries alone are not proof that the Orchestrator can succeed. Before takeover, record:
+
+| field | requirement |
+|---|---|
+| `reason` | Why delegation is currently unsuitable. |
+| `alternatives` | Which alternatives were evaluated (at least one). |
+| `advantage` | Why the Orchestrator can reasonably succeed, as a concrete different approach. |
+| `files` | The exact `Files:` scope. |
+| `acceptance` | Acceptance criteria. |
+| `limits.minutes`, `limits.costUsd` | Resource and time limits, within the configured maxima. |
+| `verification` | How the result will be verified. |
+| `review` | Who reviews the Orchestrator-authored change. |
+
+`src/delegation.mjs` validates this record; the `assign` CLI and the `recommend_model` MCP result
+apply it. An incomplete record is **blocked**, not “approved with notes”.
+
+### Takeover ownership
+
+Takeover is a new attempt under the existing task id, never invisible work outside the scheduler.
+Before starting:
+
+- confirm the previous worker stopped or is isolated (a dispatched command is not a stopped worker);
+- transfer the task claim and workspace ownership safely;
+- preserve useful changes, logs, artifacts and failure evidence;
+- prevent duplicate execution.
+
+Show **“Orchestrator implementing — exception”** with a one-line reason in the dashboard. The
+dashboard reads the latest `exception` record and keeps the banner until an `exception-closed` record
+or the review window passes. Delegate independent verification where feasible. When the exception task completes, return the Orchestrator to
+coordination automatically. Scheduler monitoring and cancellation stay responsive during direct
+implementation; one implementation session must not halt fleet coordination.
+
+### Blocked, not bypassed
+
+If all actors share the same missing permission, unavailable service or unclear requirement, mark the
+task **blocked** and request the necessary input. Do not bypass the blocker and do not treat an
+unavailable tool as approval. Already authorized, bounded work does not need fresh user approval;
+approval is required only when the action needs it under existing permissions or exceeds authorized
+scope.
+
+## Integration
+
+Integration is a first-class task, not an afterthought once branches are green.
+
+When workers finish, collect:
+
+- change summary and affected interfaces;
+- branch/worktree or artifact reference;
+- verification evidence;
+- dependencies and known limitations;
+- review status.
+
+Integrate in dependency order, and verify combined behavior, not only each branch independently.
+Delegate substantial merge-conflict resolution to the relevant worker or a designated integration
+agent. “Merging” is not a licence for the Orchestrator to rewrite large parts of the implementation;
+small mechanical adjustments are allowed within existing authority, with verification.
+
+Merge or publish only when:
+
+- required checks and reviews pass;
+- the target branch or destination is correct;
+- conflicts are resolved and combined behavior is verified;
+- existing branch protection and permission rules permit the action;
+- the action is authorized.
+
+If authorization is missing, prepare the concrete, reviewable result and request approval. Never
+bypass protections. `evaluateIntegration()` in `src/delegation.mjs` encodes this gate.
+
+## Delegation configuration
+
+Settings live in the existing strategy configuration, not in prose:
+`strategy.policy.delegation` in `data/strategy.json`. Defaults are in `DELEGATION_DEFAULTS`
+(`src/delegation.mjs`) and are resolved for older strategies at load time.
+
+| setting | key | default |
+|---|---|---|
+| Delegation-first enabled | `delegationFirst` | `true` |
+| Direct Orchestrator execution | `directOrchestratorExecution` | `exception-only` |
+| Maximum delegated recovery attempts | `maxDelegatedRecoveryAttempts` | `2` |
+| Maximum direct-execution time (minutes) | `maxDirectExecutionMinutes` | `30` |
+| Maximum direct-execution cost (USD) | `maxDirectExecutionCostUsd` | `5` |
+| Required review for Orchestrator-authored changes | `requireReviewForOrchestratorChanges` | `true` |
+| Integration concurrency | `integrationConcurrency` | `1` |
+| Integration owner | `integrationOwner` | `worker` |
+
+A task file for the gate is plain JSON:
+
+```json
+{"id": "T-1", "taskType": "core", "attempts": 1, "failedAgents": ["codex"], "decomposable": true}
+```
+
+Optional evidence flags are `sharedBlocker` (string or `{kind, detail}`), `cancelled`,
+`reservedForOrchestrator` (an integration action the architecture reserves), and
+`orchestratorException` (or the `--exception <file>` argument). An accepted exception records the
+gate `condition` (`no-capable-worker`, `delegated-approaches-failed`, `recovery-budget-exhausted`, or
+`reserved-integration`) so the decision can be audited. The `assign` CLI exits `0` for
+`delegate`, `3` for `queue`, `4` for `blocked` and `5` for `orchestrator-exception`.
+
+The backend surfaces are the `assign` CLI, the capability MCP server (`recommend_model` returns
+`delegation.decision`) and `bin/agent-project` for lane validation. The instruction files and this
+document reference the same policy; neither replaces the backend. Editing only prose does not change
+dispatch behavior, and editing only the backend does not teach the runners.
+
+`integrationConcurrency` and `integrationOwner` are scheduler controls. `evaluateIntegration()` is
+stateless: it validates the evidence for one merge or publish, not how many integrations run at once.
+
+## Decision records
+
+Assignment decisions, exceptions, recovery actions and integration outcomes are appended as one JSON
+object per line to `~/.config/agent2mind/assignments.jsonl` (override with
+`AGENT2MIND_ASSIGNMENT_LOG`; mode 600). The default path also mirrors each record to the repo's
+`data/assignments.jsonl` (mode 644, gitignored; `AGENT2MIND_SHARED_ASSIGNMENT_LOG` moves it) so the
+service-account dashboard can read the coordinator's decisions. `assignmentRecord()` writes
+assignment/exception decisions; `integrationRecord()` writes merge/publish gates with their pending
+checks, reviews and conflicts.
+
+A record carries the timestamp, actor, task id, decision, selected agent/model, concise reasons,
+requirements, outcome and the validated exception record when one exists.
+
+Close an exception with `node src/cli.mjs assign --complete <task-id>`; the next dashboard refresh
+hides the **“Orchestrator implementing — exception”** banner and returns the Orchestrator to
+coordination. The account log stays private (600); the dashboard reads the mirrored repo copy (644)
+and its own account log. Point `AGENT2MIND_ASSIGNMENT_LOG` at one shared file if both sides should
+write the same private log instead.
+
+Private reasoning is never recorded. The log is for inspection and audit: what was decided, on which
+evidence, and what the next required step is.
+
 ## Task lifecycle
 
 Persistent task identifiers are used end to end. Lifecycle states:
@@ -201,7 +367,8 @@ state before replacing a worker.
 Before dispatching a replacement:
 
 - Confirm the previous execution has stopped or been safely isolated.
-- Release or transfer its task claim and workspace ownership.
+- Release or transfer its task claim and workspace ownership (`planOwnershipTransfer()` refuses the
+  transfer while the previous worker is not stopped or isolated).
 - Preserve useful changes, logs, and verification results.
 - Check for partial external actions before repeating them.
 - Create a new attempt under the same logical task.
@@ -303,9 +470,22 @@ bounded recovery, pause preventing assignments, objective completion advancing t
 objective, and an empty backlog ending calmly.
 
 Tests cover task claiming, concurrency limits, dependency gates, pause behavior, reconciliation,
-failure classification, recovery/reassignment, admission control, and authorized continuation. Live
-Orca and standalone behavior is verified separately from simulated behavior; the dashboard must not
-present simulated evidence as live.
+failure classification, recovery/reassignment, admission control, and authorized continuation. The
+delegation gate adds:
+
+- a difficult task is assigned to a capable worker;
+- busy workers cause queuing rather than automatic takeover;
+- failure triggers bounded reassignment or decomposition;
+- a justified exception allows scoped Orchestrator implementation;
+- an incomplete exception record is blocked;
+- a shared permission or environment blocker prevents takeover;
+- cancellation stops further recovery and reassignment;
+- worker changes survive ownership transfer;
+- required review and merge authorization cannot be skipped;
+- the Orchestrator returns to coordination after exception work.
+
+Live Orca and standalone behavior is verified separately from simulated behavior; the dashboard must
+not present simulated evidence as live.
 
 ## Project-specific contract
 
@@ -325,5 +505,8 @@ present simulated evidence as live.
   worker stopped.
 - JEV advice depends on a readable key. If JEV is unavailable, the scheduler uses the documented safe
   fallback or blocks; it never treats silence as approval.
+- The delegation gate is enforced at the assignment surfaces this repository owns (`assign`,
+  `recommend_model`, lane validation). `agent-dispatch` and Orca are external: their dispatch loop
+  must call the same decision or the runtime guarantee is incomplete.
 - A link in `AGENTS.md` / `CLAUDE.md` is not proof of instruction loading. Verify the runner’s loading
   path after editing this policy, and start a new session when the contract changes.
