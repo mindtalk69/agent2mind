@@ -19,5 +19,16 @@ export const HEADLESS = {
     required: ['--yolo', '--json'],
     command: 'cline --yolo --json "$prompt"',
     docs: 'https://docs.cline.bot/usage/cli-overview'
+  },
+  // Three different things, verified against `grok help` on grok 1.0.62:
+  //   -p/--single      one-shot prompt, prints the answer and exits  (dispatch uses this)
+  //   grok agent …     the ACP server with no interactive UI (stdio / serve / headless
+  //                    over the WebSocket relay); it speaks a protocol, it is not a prompt
+  //   --agent <NAME>   picks an agent profile; the TUI stays interactive
+  grok: {
+    helpArgs: ['--help'],
+    required: ['-p', '--single', '--output-format'],
+    command: 'grok --always-approve -p "$prompt"',
+    docs: '~/.grok/docs/user-guide/14-headless-mode.md'
   }
 };

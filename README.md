@@ -75,6 +75,14 @@ menu that would fail.
 - **current flags** from `~/.profile`, `~/.bashrc`, `~/.config/agent2mind/env.sh`.
 - **dispatcher defaults** parsed out of `/usr/local/bin/agent-dispatch` (`${CODEX_FLAGS:---approve-for-me}`).
 - **pi's model** from `~/.pi/agent/settings.json`.
+- **codex's model and provider** from `~/.codex/config.toml`. When `model_provider` is a custom
+  provider (Azure, an internal gateway) the `model` there is the deployment name the endpoint
+  serves, so it wins over `--model`; that provider's own `[model_providers.<name>]` block wins too,
+  and the Azure endpoint in the same file (or `AZURE_OPENAI_ENDPOINT`) is only a fallback.
+- **goose's provider, model and fallbacks** from `~/.config/goose/config.yaml` (`active_provider`,
+  `providers.<name>.model`, the `AZURE_*_MODEL` / `*_DEPLOYMENT_NAME` keys). Same rule: on a custom
+  provider (Azure/Foundry, a gateway) the YAML model is the deployment name and wins over `--model`,
+  and any other configured provider is reported as a fallback rather than being hidden.
 - **history**: every `tasks/ROUTING-LOG.md` in `~/projects/*` → per-agent score, results, and a failure
   taxonomy (billing, auth, model-gone, timeout, process, left-the-brief, owner-repaired, slow).
 - **spend**: token usage parsed from pi / grok / codex / opencode session logs.
@@ -88,12 +96,21 @@ menu that would fail.
 1. `~/.config/agent2mind/env.sh` — `export <AGENT>_FLAGS="…"` for every enabled agent. This is the
    real lever, but only once it is sourced: `agent-dispatch` reads `${VAR:-default}` from its
    environment and does **not** source `env.sh` itself. Source it from the coordinator shell (or a
-   wrapper) before dispatch.
+   wrapper) before dispatch. Variables the generator does not own (for example the
+   `AZURE_OPENAI_API_KEY` that codex's `env_key` names) are kept under a **Preserved** comment —
+   a rewrite never silently deletes an operator-set export.
 2. `~/.pi/agent/settings.json` — `defaultModel` (pi keeps its model here, not in flags).
 3. `~/.profile` and `~/.bashrc` — muse's `export MUSE_FLAGS=…` line, replaced in place (never duplicated).
 4. `<project>/docs/agents/fleet.json` for every project you tick — **merged** into an existing
    hand-written file; caveats on lanes that are still in the plan survive.
 5. Optionally a marker block in `~/.claude/CLAUDE.md` (the lane table every project reads).
+6. `~/.codex/config.toml` — only the `model = "…"` assignment, and only when codex uses a custom
+   provider. Provider blocks, hooks and trust state stay byte-identical, and `CODEX_FLAGS` stops
+   carrying `--model` so the deployment name is not overridden at dispatch.
+7. `~/.config/goose/config.yaml` — the `model:` under the active provider (plus any `*_MODEL` /
+   `*_DEPLOYMENT_NAME` scalar that already named the old model), only when goose uses a custom
+   provider. Fallback provider blocks and extensions are untouched, and `GOOSE_FLAGS` stops
+   carrying `--model`.
 
 **Export strategy** (header) saves the current strategy first, then downloads `STRATEGY.md` — a
 human-readable fleet report, not an importable config. The machine-readable state remains
@@ -303,8 +320,12 @@ installed CLIs missing from the roster, lets you select which candidates to add,
 those selected. Registration first researches each selected CLI: Context7 documentation is checked
 for a headless command; if that finds nothing, a web fallback records evidence. Discovered commands
 are attached to the agent, and the result popup says **fixed** or **unverified**. Known headless
-contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`) are probed from their real
-subcommand help, so a configured CLI arrives with its headless command already visible. Unverified
+contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`, Kimi `kimi -p`, Grok
+`grok --always-approve -p`) are probed from their real subcommand help, so a configured CLI arrives
+with its headless command already visible. For grok those are three different things: `-p/--single`
+is the one-shot prompt dispatch uses; `grok agent …` is Grok's ACP server (stdio / serve / headless
+over the WebSocket relay) — no interactive UI, but it speaks a protocol rather than taking a prompt;
+and `--agent <NAME>` only picks an agent profile, leaving the TUI interactive. Unverified
 agents remain manual-only and **Verify** shows the exact outside steps. The list covers the
 roster defaults plus Kimi, Freebuff, Cline and MiniMax Code; those four stay **dispatch
 unsupported** until `agent-dispatch` has branches for them. Goose has a `goose)` branch that passes `${GOOSE_FLAGS:-}`; its provider/model still live in

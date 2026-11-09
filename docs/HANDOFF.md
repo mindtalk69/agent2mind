@@ -36,6 +36,63 @@ themes, and the actual Azure registration/Apply. Both pop-ups ignore backdrop/Es
 closes only on Register/Close/Cancel, keeps its fields on a failed key test, and offers a retry as
 "Save key"._
 
+_2026-11-08 (10): goose gets the same config authority as codex, and env.sh stopped eating
+operator variables. goose runs an Azure Foundry deployment here (`active_provider: azure_foundry`,
+`providers.azure_foundry.model: gpt-5.6-sol`) with a second `azure` provider (`gpt-6.1-sol`) standing
+by as the fallback to switch to while a subscription resets; agent2mind reported goose's model as a
+blank `—` because it only read `_FLAGS`. `src/scan.mjs` now parses the YAML subset
+(`readGooseConfig`: `active_provider`, `providers.<name>.model`, `AZURE_*_MODEL` /
+`*_DEPLOYMENT_NAME`, `AZURE_OPENAI_ENDPOINT`) and exposes `aiProvider`, `configFile`,
+`configManaged`, `providerFallbacks` (the other configured providers) and `providerUrl`. A custom
+provider makes the YAML model authoritative (`gooseModelInConfig`); first-party providers (openai,
+anthropic, google, xai, ollama, openrouter) still take a `--model` choice. `src/strategy.mjs` drops
+`--model` from `GOOSE_FLAGS` in that case and, on Apply, rewrites only the active provider's
+`model:` plus any scalar that already named the old model — fallback providers, extensions and every
+other key stay byte-identical, with the usual 600 backup. Live: `scan` reports `goose gpt-5.6-sol`
+from `~/.config/goose/config.yaml`. Separately, `envFileContent` used to regenerate `env.sh` from
+scratch, which would have deleted the operator's `AZURE_OPENAI_API_KEY` (the variable codex's
+`env_key` names) on the next Apply; it now keeps every export it does not own under a **Preserved**
+comment, is idempotent, and still rewrites/replaces the `*_FLAGS` variables it does own. 6 new tests
+in `test/goose-config.test.mjs`, 3 in `test/env-preserve.test.mjs`; `npm test` passes 318/318._
+
+_2026-11-08 (9): grok's non-interactive path is now a curated contract, and the three similarly
+named things are recorded apart (verified against `grok help` on 1.0.77): `-p/--single` is the
+one-shot prompt that prints the answer and exits — what `agent-dispatch` already runs
+(`grok ${GROK_FLAGS:---always-approve} -p "$prompt" </dev/null`); `grok agent …` is the **ACP
+server** with no interactive UI (`stdio`, `serve`, `headless` over the WebSocket relay) — it speaks a
+protocol and takes no prompt; `--agent <NAME>` only selects an agent profile and leaves the TUI
+interactive. `src/headless.mjs` now carries the grok contract (`-p`, `--single`, `--output-format`,
+command `grok --always-approve -p "$prompt"`, pointing at the local
+`~/.grok/docs/user-guide/14-headless-mode.md`), so `verify` reports `pass headless command` instead
+of `skip — no curated headless contract`, and a build without `--single` fails the check instead of
+passing silently. Live `verifyAgent(grok)`: binary, CLI startup, model flag, headless, model,
+dispatcher and dispatcher-flags all pass; only `WARN Orca deploy` (no Orca agent id) remains.
+Two new tests in `test/verify.test.mjs`; `npm test` passes 309/309._
+
+_2026-11-08 (8): codex model authority moved to `~/.codex/config.toml`. codex here runs through an
+Azure Foundry deployment (`model_provider = "azure"`, `base_url` on `mlk-gateway.azure-api.net`,
+`env_key`), where the `model` is the deployment name the endpoint serves — but agent2mind read the
+model from `CODEX_FLAGS` in `~/.config/agent2mind/env.sh` (`--model gpt-5.6-sol`) and reported that,
+so the dashboard was wrong and a dispatch would have overridden the working deployment name.
+`src/scan.mjs` now parses the file (`readCodexConfig`): the active provider's own
+`[model_providers.<name>]` block wins, the Azure endpoint in the same file is used only when that
+block is missing, and `AZURE_OPENAI_ENDPOINT` (or `CODEX_AZURE_BASE_URL`) is the last fallback; a
+custom provider makes the config model authoritative (`codexModelInConfig`), and the deployment name
+is added to `advertised` so `verify` does not read it as an unadvertised model. `src/strategy.mjs`
+stops exporting `--model` for such a codex (`compose`), and `Apply` edits only the `model = "…"`
+assignment — provider blocks, hooks and trust state stay byte-identical, with the usual 600 backup.
+`data/strategy.json` now records `gpt-6.1-sol`. Live: `scan` reports codex `gpt-6.1-sol`
+(`~/.codex/config.toml`), `verifyAgent` all pass (`model`, `dispatcher flags`, Orca id), and
+`plan` no longer proposes a config change — only the env.sh rewrite that removes `--model`.
+**Not yet applied:** until `node src/cli.mjs apply --yes` runs in the coordinator shell (this sandbox
+cannot write `~/.config/agent2mind/env.sh`), dispatches still pass `--model gpt-5.6-sol`.
+11 new tests in `test/codex-config.test.mjs`; `npm test` passes 307/307. Codex's reset time is now
+visible instead of only collected: the agent inspector shows `reset` (absolute moment plus the
+remaining wait, `not exposed` when the CLI publishes none) and `used %` whenever the codex
+app-server answers, and the Fleet card tags `resets …` while headroom is low or exhausted. The
+scan field is `aiProvider`, not `provider`, because the Architecture view uses `provider` as the
+agent's identity (logo, accent) and must keep showing codex._
+
 _2026-11-08 (7): goose — quota, not damage, plus a dispatcher plumbing gap. Live probes show the
 Azure Foundry deployment (`azure_foundry`, `gpt-5.6-sol`) rate-limited goose 4× today
 (`rate_limit_exceeded`, 48–63 s runs, latest 18:18 WIB) and then recovered: a ~16k-token and a
