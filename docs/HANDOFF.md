@@ -1,5 +1,39 @@
 # Handoff — state of agent2mind
 
+_2026-11-10: provider flow made to actually work (register → test → fetch models → assign); on
+`main` @ `0f55b19`, `npm test` 357/357. Root causes, in the order they bit the operator:
+**(1) Register never saved** — the provider form has `<input name="id">`, so `form.id` is that input
+and the submit guard `e.target.id !== 'provider-form'` always returned before `preventDefault()`; the
+browser GET-submitted the form, reloaded the page (looks like "the form closed"), registered nothing,
+and **put the API key in the URL/browser history**. Fixed with `getAttribute('id')` + `method="post"`;
+`test/provider-form.test.mjs` pins it. With no provider saved every agent's dropdown held only
+`native` and the model cell stays disabled while native — that was the "pi/opencode look locked".
+**(2) `/api/providers/discover` was unreachable** — the `/<id>/discover` route also matched it with an
+empty id → "provider not registered"; routes now parse ids via `providerRouteId()`.
+**(3) The `/responses` key-check fallback could never pass** — JSON without `content-type`, and
+`max_output_tokens: 1` (minimum 16); `fetchWithAuth` now sets content-type when a body is sent.
+**(4) Fetch listed the whole Azure catalog** — `/openai/v1/models` is every deployable model.
+Discovery now asks `/openai/deployments?api-version=2022-12-01` first (only that api-version serves
+it; keeps `status: succeeded`, deployment = id, base model = label) and labels a `/models` fallback
+`source: catalog`; the toast says which. **Unverified with the real key** — after a restart the
+operator still saw the full list once, cause not confirmed (stale tab or the endpoint not serving
+deployments to API keys); if it says "catalog", next step is listing via Azure CLI/ARM. UI: a
+type-to-filter box on the fetched list (all words must match; Select all/Clear act on visible rows),
+themed Kind/Wire/binding selects (three `background:` shorthand rules were wiping the chevron, one only
+in light theme), unsupported provider options greyed out per agent. pi and opencode gained an
+`azure-foundry` adapter in a parallel session (`piModels` → `~/.pi/agent/models.json`,
+`opencodeConfig` → `opencode.json`); committed with this work, tests pass, **not line-reviewed and
+never Applied live**. `data/strategy.json`: goose model `gpt-5.6-sol`.
+**Landmines:** two dashboards run from this checkout — `:7317` systemd as **orca** and a manual
+`:7318` as **mlk** (`serve.sh`, started 2026-11-09 20:40, still on pre-fix `src/`). They **share
+`data/providers.json` but not the key vault** (`~/.config/agent2mind/providers/` per account), so do
+register/key/test/assign on one instance; removing a provider on one deletes that account's key and
+rewrites the shared registry (the 2026-11-09 backups flip present/empty 8×). A service restart does not
+refresh an open tab — hard-reload. The server does not log provider calls. **Open:** operator to
+hard-reload `:7317`, re-register, assign goose/pi/opencode, then run Apply; regenerate Azure Key 1 on
+`fender-2765-resource` (it was in the URL several times) and clear dashboard history entries; restart
+or stop `:7318`; confirm the deployments-only list with the real key._
+
 _2026-11-09: provider registry + credential vault + per-agent bindings (Phase 1–3). Providers are
 now data (`data/providers.json`, gitignored, no secret) with kind/endpoint/API version/models; the
 secret lives in `~/.config/agent2mind/providers/<id>.key` (600) and every response carries only a mask
