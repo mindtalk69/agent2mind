@@ -23,7 +23,7 @@ Foundry resource endpoints (`.../openai/v1`) are normalized for Goose (strip `/o
 (use/append it); probes try `api-key` then Bearer, matching the OpenAI SDK sample. Project endpoints
 keep `/deployments?api-version=v1`; resource endpoints fall back to `/openai/v1/models` and tell the
 operator to type custom deployment names such as `gpt-6-luna` when no list is exposed. No live provider,
-key or agent config was written by this change. `npm test` passes 324/324 (18 provider + 5 discovery + 5 service tests). README/GUIDE/
+key or agent config was written by this change. `npm test` passes 354/354 (18 provider + 5 discovery + 5 service tests). README/GUIDE/
 HANDOFF updated; the service needs a restart to serve the new routes. Service control is also in the
 header: a theme-aware **Restart service** pop-up shows `agent2mind.service` status and, after a one-time
 root-owned path unit (`agent2mind-restart.path` watching `~/.config/agent2mind/restart-request`), offers

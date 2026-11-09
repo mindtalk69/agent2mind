@@ -218,7 +218,7 @@ as `2025-04-01-preview`, which Codex passes as `query_params` and Goose receives
 `AZURE_OPENAI_API_VERSION`.
 
 The form pop-up stays open while you edit. Clicking the backdrop or pressing Escape does not close it;
-only **Register provider**, **Close** or **Cancel** does. **Cancel** discards the form.
+**Register provider** keeps it open and scrolls to Agent bindings; only **Close** or **Cancel** closes it. **Cancel** discards the form.
 
 **Remove…** on a provider card requires typing the provider id. It removes the provider record, clears
 its bindings and deletes that account's stored key; it is intentionally not a one-click action.
@@ -407,8 +407,8 @@ simulated tasks never appear there.
 
 | agent | can use OpenRouter? |
 |---|---|
-| `pi` | **yes, native** — its model *is* an OpenRouter slug; key already in `~/.pi/agent/auth.json` |
-| `opencode` | **yes** — `-m openrouter/<slug>`, needs `OPENROUTER_API_KEY` in the environment |
+| `pi` | **yes, native** — OpenRouter, and Azure Foundry through Pi's native `azure` provider (`models.json`) |
+| `opencode` | **yes** — OpenRouter via env; Azure Foundry via a custom `opencode.json` provider |
 | `codex` | needs a `model_providers` block (not offered) |
 | `agy`, `grok`, `muse`, `dsh` | no — vendor auth only |
 

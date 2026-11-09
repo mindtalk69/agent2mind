@@ -114,7 +114,8 @@ function main() {
     // The binding owns the model: a lane-level --model must not silently
     // override the provider/deployment selected for this agent.
     result.flags = stripModelFlag(result.flags);
-    if (pModel && result.agent.flag) result.flags = [result.flags, `${result.agent.flag} ${pModel}`].filter(Boolean).join(' ');
+    const flagModel = result.lane.agent === 'opencode' ? `${provider.id}/${pModel}` : pModel;
+    if (pModel && result.agent.flag) result.flags = [result.flags, `${result.agent.flag} ${flagModel}`].filter(Boolean).join(' ');
     result.model = pModel || result.model;
     const extra = providerFlags(result.lane.agent, provider);
     if (extra.length) result.flags = [result.flags, ...extra].filter(Boolean).join(' ');
@@ -122,7 +123,7 @@ function main() {
     if (!key && provider.auth.mode !== 'azure-cli') {
       result.warnings.push(`provider ${provider.id} has no stored key; ${providerEnvKey(provider)} will be missing`);
     }
-    providerEnvAdd = providerEnv(provider, { keyValue: key || '', model: pModel });
+    providerEnvAdd = providerEnv(provider, { keyValue: key || '', model: pModel, agentId: result.lane.agent });
     if (result.lane.agent === 'goose') {
       providerEnvAdd.GOOSE_PROVIDER = providerGooseId(provider);
       if (pModel) providerEnvAdd.GOOSE_MODEL = pModel;

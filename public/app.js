@@ -419,13 +419,20 @@ function applyProviderKindHints() {
 
 function bindingModelCell(b, state) {
   const provider = (state.providers || []).find((p) => p.id === b.provider);
-  if (!provider) return `<input data-bind-model="${esc(b.agent)}" value="${esc(b.model || '')}" placeholder="model / deployment" />`;
+  // A model belongs to a provider: do not offer a free model field while the
+  // agent is still native/app-managed or the provider has no fetched models.
+  if (!provider) {
+    return `<select data-bind-model="${esc(b.agent)}" disabled title="Select a provider first"><option value="${esc(b.model || '')}" selected>${esc(b.model || 'select a provider first')}</option></select>`;
+  }
   const models = provider.models || [];
+  if (!models.length) {
+    return `<select data-bind-model="${esc(b.agent)}" disabled title="Fetch models for this provider first"><option value="">no models fetched</option></select>`;
+  }
   const current = b.model || '';
   const has = models.some((m) => m.id === current);
   const extra = current && !has ? `<option value="${esc(current)}" selected>${esc(current)}</option>` : '';
   const opts = models.map((m) => `<option value="${esc(m.id)}" ${current === m.id ? 'selected' : ''}>${esc(m.id)}${m.label && m.label !== m.id ? ' · ' + esc(m.label) : ''}</option>`).join('');
-  return `<select data-bind-model="${esc(b.agent)}">${extra}${opts || (extra ? '' : '<option value="">no models fetched</option>')}</select>`;
+  return `<select data-bind-model="${esc(b.agent)}">${extra}${opts}</select>`;
 }
 
 function uniqueProviderId(base) {
@@ -578,11 +585,23 @@ function providerCardsHtml(state) {
 
 function providerBindingRows(state) {
   return (state.bindings || []).map((b) => {
-    const options = ['<option value="native">native / app-managed</option>', ...state.providers.map((p) => `<option value="${esc(p.id)}" ${b.provider === p.id ? 'selected' : ''}>${esc(p.id)} (${esc(p.kindLabel || p.kind)})</option>`)].join('');
+    // Only offer providers this agent's adapter can write; show the rest
+    // disabled so a refused Save is never the first hint (pi/opencode are
+    // OpenRouter-only today, so an Azure provider is listed but greyed out).
+    const supported = (p) => !Array.isArray(p.adapters) || p.adapters.includes(b.agent);
+    const opt = (p, selected, text) => supported(p)
+      ? `<option value="${esc(p.id)}" ${selected ? 'selected' : ''}>${text}</option>`
+      : `<option value="${esc(p.id)}" disabled ${selected ? 'selected' : ''}>${text} — not supported</option>`;
+    const options = ['<option value="native">native / app-managed</option>', ...state.providers.map((p) => opt(p, b.provider === p.id, `${esc(p.id)} (${esc(p.kindLabel || p.kind)})`))].join('');
     const chosenFallback = (b.fallback || [])[0] || '';
-    const fallbacks = ['<option value="">none</option>', ...state.providers.filter((p) => p.id !== b.provider).map((p) => `<option value="${esc(p.id)}" ${chosenFallback === p.id ? 'selected' : ''}>${esc(p.id)}</option>`)].join('');
+    const fallbacks = ['<option value="">none</option>', ...state.providers.filter((p) => p.id !== b.provider).map((p) => opt(p, chosenFallback === p.id, esc(p.id)))].join('');
+    const kinds = (b.supports || []).filter((k) => k !== 'native');
+    const usable = state.providers.filter(supported).length;
+    const hint = kinds.length && state.providers.length && !usable
+      ? `<div class="src">supports: ${esc(kinds.join(', '))} — register one to assign</div>`
+      : '';
     return `<tr>
-      <td><b>${esc(b.agent)}</b><div class="src">${esc(b.writes || '')}${b.experimental ? ' · <span class="tag warn">experimental</span>' : ''}${b.ok ? '' : ` · <span class="tag bad">${esc(b.reason || 'unsupported')}</span>`}</div></td>
+      <td><b>${esc(b.agent)}</b><div class="src">${esc(b.writes || '')}${b.experimental ? ' · <span class="tag warn">experimental</span>' : ''}${b.ok ? '' : ` · <span class="tag bad">${esc(b.reason || 'unsupported')}</span>`}</div>${hint}</td>
       <td><select data-bind-provider="${esc(b.agent)}">${options}</select></td>
       <td><select data-bind-fallback="${esc(b.agent)}">${fallbacks}</select></td>
       <td>${bindingModelCell(b, state)}</td>
@@ -602,9 +621,9 @@ function providerModalHtml() {
         <div class="docs-sum">Register the provider account first. The key and models are optional at registration; <b>Register provider</b> saves the record, while <b>Test key &amp; fetch models</b> only tests and never saves. Add the key/models later from the card, then bind.</div>
         <div class="provider-grid">${providerCardsHtml(state)}</div>
         <div class="docs-sec"><b>1 · Register provider</b>
-          <form id="provider-form" class="provider-form">
+          <form id="provider-form" class="provider-form" method="post" autocomplete="off">
             <label>kind<select name="kind" data-provider-kind>${kinds}</select></label>
-            <label>id<input name="id" required value="${esc(first.id)}" pattern="[a-z][a-z0-9-]{1,31}" title="lowercase letters, digits and dashes" /></label>
+            <label>id<input name="id" required value="${esc(first.id)}" pattern="[a-z][a-z0-9\\-]{1,31}" title="lowercase letters, digits and dashes" /></label>
             <label>label<input name="label" value="${esc(first.label)}" /></label>
             <label>endpoint<input name="endpoint" placeholder="${esc(first.endpointPlaceholder || 'https://…')}" /></label>
             <label>api version (optional)<input name="apiVersion" placeholder="optional" title="Leave blank for Foundry project endpoints and /v1 endpoints; legacy Azure OpenAI uses 2025-04-01-preview." /></label>
@@ -639,7 +658,8 @@ function providerModalHtml() {
             </div>
           </form>
         </div>
-        <div class="docs-sec"><b>2 · Assign provider and model to agents</b>
+        <div class="docs-sec" id="provider-bindings"><b>2 · Assign provider and model to agents</b>
+          <div class="provider-note">Pick a provider for each agent first; the model column then lists only that provider's fetched/checked models. A model cannot be chosen while the agent is native.</div>
           <table class="bind-table"><thead><tr><th>agent</th><th>provider</th><th>fallback</th><th>model</th><th></th></tr></thead>
             <tbody>${providerBindingRows(state)}</tbody></table>
           <div class="provider-note">Codex writes one profile per provider; Goose writes the active provider into config.yaml. Apply previews every file and never includes the key.</div>
@@ -722,6 +742,14 @@ async function openProvidersModal({ preserve = false } = {}) {
   if (snap) restoreProviderForm(snap);
   const first = $('#provider-form [name="id"]');
   if (first && !snap) first.focus();
+}
+
+function focusProviderBindings() {
+  const section = $('#provider-bindings');
+  if (!section) return;
+  section.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const select = section.querySelector('[data-bind-provider]');
+  if (select) select.focus({ preventScroll: true });
 }
 
 const FLEET_MODELS = [
@@ -6551,6 +6579,8 @@ document.addEventListener('click', async (e) => {
       return;
     }
     renderDiscoveredModels(out.models || []);
+    const filterNow = $('#provider-model-filter');
+    if (filterNow) filterNow.focus();
     toast(out.source === 'deployments'
       ? `${out.count} deployment(s) on this endpoint`
       : out.source === 'catalog'
@@ -6658,11 +6688,20 @@ document.addEventListener('click', async (e) => {
 });
 
 document.addEventListener('submit', async (e) => {
-  if (e.target.id !== 'provider-form') return;
+  // getAttribute, not .id: the form has an <input name="id">, so `form.id` is
+  // that input and this guard used to bail before preventDefault — the browser
+  // then GET-submitted the form (key in the URL) and nothing was registered.
+  if (e.target.getAttribute('id') !== 'provider-form') return;
   e.preventDefault();
   clearProviderFormError();
   const form = e.target;
   const data = Object.fromEntries(new FormData(form));
+  // The checkbox list is the source of truth for what was ticked, even if the
+  // hidden/visible models field missed a change event. Only override when the
+  // fetched picker actually has checked rows.
+  const checkedModels = [...document.querySelectorAll('#provider-model-list input:checked')]
+    .map((el) => el.dataset.modelId).filter(Boolean);
+  if (checkedModels.length) data.models = checkedModels.join(', ');
   const existingId = form.dataset.providerId || '';
   const keyPayload = { key: data.key, test: data.test === 'on' };
 
@@ -6682,7 +6721,8 @@ document.addEventListener('submit', async (e) => {
     }
     toast(`key saved for ${existingId} ${(keyOut.key && keyOut.key.masked) || ''}`);
     await load(true);
-    closeProvidersModal();
+    await openProvidersModal();
+    focusProviderBindings();
     return;
   }
 
@@ -6742,7 +6782,18 @@ document.addEventListener('submit', async (e) => {
     toast(`provider ${provider.id} registered without a key`);
   }
   await load(true);
-  closeProvidersModal();
+  await openProvidersModal();
+  focusProviderBindings();
+});
+
+document.addEventListener('keydown', (e) => {
+  // The provider form is deliberately persistent: Enter in a text/search field
+  // must not submit it and close the modal. Only an explicit Register provider
+  // click submits; Close/Cancel remain explicit buttons.
+  if (e.key === 'Enter' && e.target.closest('#provider-form') && e.target.matches('input')) {
+    e.preventDefault();
+    if (e.target.id === 'provider-model-filter') filterProviderModels();
+  }
 });
 
 document.addEventListener('input', (e) => {

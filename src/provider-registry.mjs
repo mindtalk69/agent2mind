@@ -279,7 +279,8 @@ export function providerEnvExports(strategy, { file = providersFile(), stateDir 
       const model = providerModelFor(strategy, entry.id, id);
       const env = providerEnv(provider, {
         keyFile: provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir }),
-        model
+        model,
+        agentId: entry.id
       });
       for (const [name, value] of Object.entries(env)) {
         const line = envLine(name, value);

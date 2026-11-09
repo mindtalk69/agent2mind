@@ -36,18 +36,18 @@ export const ADAPTERS = {
   pi: {
     id: 'pi',
     label: 'Pi',
-    supports: ['native', 'openrouter'],
+    supports: ['native', 'openrouter', 'azure-foundry'],
     experimental: [],
-    writes: 'pi settings.json',
-    note: 'Pi is OpenRouter-native in this repo; other provider kinds are not verified.'
+    writes: 'pi settings.json + models.json',
+    note: 'Pi uses its native azure provider for Foundry: settings.json selects azure, models.json registers the deployment.'
   },
   opencode: {
     id: 'opencode',
     label: 'OpenCode',
-    supports: ['native', 'openrouter'],
+    supports: ['native', 'openrouter', 'azure-foundry'],
     experimental: [],
-    writes: 'env only',
-    note: 'OpenCode reaches OpenRouter through OPENROUTER_API_KEY today; other providers need a verified opencode config adapter.'
+    writes: 'opencode config + env',
+    note: 'Foundry is registered as an OpenAI-compatible provider in opencode.json; the key comes from AZURE_FOUNDRY_API_KEY.'
   }
 };
 
@@ -206,17 +206,74 @@ export function gooseConfig(raw, provider, { model = '', home = process.env.HOME
 }
 
 export function piSettings(raw, provider, { model = '' } = {}) {
-  if (provider.kind !== 'openrouter') throw new Error('the pi adapter currently supports openrouter only');
+  if (provider.kind !== 'openrouter' && provider.kind !== 'azure-foundry') {
+    throw new Error('the pi adapter supports openrouter and azure-foundry');
+  }
   let j = {};
   if (raw) {
     try { j = JSON.parse(raw); } catch { throw new Error('pi settings.json is not valid JSON; refusing to rewrite it'); }
   }
-  j.defaultProvider = 'openrouter';
+  j.defaultProvider = provider.kind === 'azure-foundry' ? 'azure' : 'openrouter';
   if (model) j.defaultModel = model;
   return { after: JSON.stringify(j, null, 2) + '\n', kind: 'pi settings' };
 }
 
-export function providerEnv(provider, { keyFile = '', keyValue = '', model = '' } = {}) {
+// Pi's native `azure` provider reads a deployment from models.json. Foundry v1
+// exposes Chat Completions, so the custom model uses openai-completions.
+export function piModels(raw, provider, { model = '', home = process.env.HOME } = {}) {
+  if (provider.kind !== 'azure-foundry') throw new Error('piModels is only used for azure-foundry');
+  const id = String(model || '').trim();
+  if (!id) throw new Error('a model/deployment is required for the Pi azure provider');
+  let j = {};
+  if (raw) {
+    try { j = JSON.parse(raw); } catch { throw new Error('pi models.json is not valid JSON; refusing to rewrite it'); }
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) j = {};
+  if (!j.providers || typeof j.providers !== 'object' || Array.isArray(j.providers)) j.providers = {};
+  const azure = j.providers.azure && typeof j.providers.azure === 'object' && !Array.isArray(j.providers.azure)
+    ? j.providers.azure : {};
+  azure.baseUrl = foundryGooseEndpoint(provider.endpoint || provider.baseUrl);
+  if (!azure.apiKey) azure.apiKey = '$AZURE_OPENAI_API_KEY';
+  const models = Array.isArray(azure.models) ? azure.models.filter((m) => m && m.id !== id) : [];
+  models.push({ id, name: id, api: 'openai-completions' });
+  azure.models = models;
+  j.providers.azure = azure;
+  return { file: path.join(home, '.pi', 'agent', 'models.json'), after: JSON.stringify(j, null, 2) + '\n', kind: 'pi models' };
+}
+
+// OpenCode custom OpenAI-compatible provider. The key is an env expression so
+// the secret stays in the agent2mind vault rather than opencode.json.
+export function opencodeConfig(raw, provider, { model = '', home = process.env.HOME } = {}) {
+  if (provider.kind !== 'azure-foundry') throw new Error('the opencode adapter currently supports azure-foundry only');
+  const id = String(model || '').trim();
+  if (!id) throw new Error('a model/deployment is required for the OpenCode provider');
+  let j = {};
+  if (raw) {
+    try { j = JSON.parse(raw); } catch { throw new Error('opencode.json is not valid JSON; refusing to rewrite it'); }
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) j = {};
+  if (!j.provider || typeof j.provider !== 'object' || Array.isArray(j.provider)) j.provider = {};
+  const providerId = String(provider.id || 'azure-foundry');
+  const prior = j.provider[providerId] && typeof j.provider[providerId] === 'object' ? j.provider[providerId] : {};
+  const models = prior.models && typeof prior.models === 'object' && !Array.isArray(prior.models) ? { ...prior.models } : {};
+  models[id] = { ...(models[id] || {}), name: models[id]?.name || id };
+  j.provider[providerId] = {
+    ...prior,
+    npm: '@ai-sdk/openai-compatible',
+    name: prior.name || provider.label || providerId,
+    options: {
+      ...(prior.options || {}),
+      baseURL: foundryBaseUrl(provider.endpoint || provider.baseUrl),
+      apiKey: '{env:AZURE_FOUNDRY_API_KEY}'
+    },
+    models
+  };
+  j.model = `${providerId}/${id}`;
+  if (!j.$schema) j.$schema = 'https://opencode.ai/config.json';
+  return { file: path.join(home, '.config', 'opencode', 'opencode.json'), after: JSON.stringify(j, null, 2) + '\n', kind: 'opencode config' };
+}
+
+export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
   const out = {};
   const endpoint = provider.kind === 'azure-foundry'
     ? foundryGooseEndpoint(provider.endpoint || provider.baseUrl)
@@ -231,6 +288,15 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '' 
   }
   const deployment = provider.deployment || (provider.models && provider.models[0] && provider.models[0].deployment);
   if (provider.kind === 'azure-openai' && deployment) out.AZURE_OPENAI_DEPLOYMENT_NAME = deployment;
+  // Pi's native azure provider uses the AZURE_OPENAI_* names and normalizes a
+  // resource-root base URL itself.
+  if (agentId === 'pi' && provider.kind === 'azure-foundry') {
+    const root = foundryGooseEndpoint(provider.endpoint || provider.baseUrl);
+    if (root) out.AZURE_OPENAI_BASE_URL = root;
+    if (keyValue) out.AZURE_OPENAI_API_KEY = keyValue;
+    else if (keyFile) out.AZURE_OPENAI_API_KEY = `$(cat "${keyFile}" 2>/dev/null)`;
+    if (provider.apiVersion) out.AZURE_OPENAI_API_VERSION = provider.apiVersion;
+  }
   return out;
 }
 
@@ -260,7 +326,29 @@ export function providerConfigChange(agentId, provider, { model = '', home = pro
     return { ...change, file, before };
   }
   if (agentId === 'opencode') {
-    return null;
+    const file = path.join(home, '.config', 'opencode', 'opencode.json');
+    const before = readFile(file) || '';
+    const change = opencodeConfig(before, provider, { model, home });
+    return { ...change, file, before };
   }
   return null;
+}
+
+// Some agents own more than one file. Pi writes settings.json plus models.json
+// for the native azure provider; OpenCode writes one config.
+export function providerConfigChanges(agentId, provider, { model = '', home = process.env.HOME, readFile = read } = {}) {
+  if (agentId === 'pi') {
+    const settingsFile = path.join(home, '.pi', 'agent', 'settings.json');
+    const before = readFile(settingsFile) || '';
+    const out = [{ ...piSettings(before, provider, { model }), file: settingsFile, before }];
+    if (provider.kind === 'azure-foundry') {
+      const modelsFile = path.join(home, '.pi', 'agent', 'models.json');
+      const mBefore = readFile(modelsFile) || '';
+      out.push({ ...piModels(mBefore, provider, { model, home }), file: modelsFile, before: mBefore });
+    }
+    return out;
+  }
+  if (agentId === 'opencode') return [providerConfigChange(agentId, provider, { model, home, readFile })];
+  const one = providerConfigChange(agentId, provider, { model, home, readFile });
+  return one ? [one] : [];
 }

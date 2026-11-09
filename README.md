@@ -415,7 +415,7 @@ legacy Azure OpenAI endpoint needs a dated version such as `2025-04-01-preview`;
 `query_params`, and Goose receives it as `AZURE_OPENAI_API_VERSION`. The form's hint follows the kind.
 
 The **Providers & credentials** pop-up stays open while you edit; the backdrop and Escape do nothing.
-It closes only on **Register provider**, **Close** or **Cancel**. **Cancel** discards the form.
+It stays open after **Register provider** so you can assign the new provider and models to agents; only **Close** or **Cancel** close it. **Cancel** discards the form.
 
 Each provider card has **Remove…** at the bottom. It asks you to type the provider id, then removes the
 record, clears its agent bindings and deletes the stored key for the current account. The old one-click
@@ -441,8 +441,8 @@ node src/cli.mjs plan
 |---|---|
 | `codex` | `~/.codex/<provider>.config.toml` per provider/fallback; the base `config.toml` stays primary |
 | `goose` | `~/.config/goose/config.yaml` `active_provider` / `providers.<id>` for the primary |
-| `pi` | `~/.pi/agent/settings.json` for an OpenRouter binding |
-| `opencode` | env only (`OPENROUTER_API_KEY`), as today |
+| `pi` | `~/.pi/agent/settings.json` plus `models.json` for a Foundry/OpenRouter binding |
+| `opencode` | `~/.config/opencode/opencode.json` custom provider plus env |
 
 `env.sh` carries **references** to the vault (`$(cat .../providers/<id>.key)`), never the key. Apply
 also writes the same references into the service account's `~/.profile` and `~/.bashrc`, so
@@ -454,8 +454,8 @@ the provider env into the dispatcher child. Codex has profiles, not native autom
 `active_provider`; `GOOSE_FLAGS` remains an explicit override. Both `CODEX_FLAGS` and `GOOSE_FLAGS`
 are honoured by the shared dispatcher.
 
-Adapters are explicit, not guessed: Codex and Goose support the Azure kinds; Pi and OpenCode are
-OpenRouter-only in this repo; vendor-locked agents (`agy`, `grok`, `muse`, `dsh`, `codebuddy`) are not
+Adapters are explicit, not guessed: Codex, Goose, Pi and OpenCode support the Azure kinds;
+vendor-locked agents (`agy`, `grok`, `muse`, `dsh`, `codebuddy`) are not
 offered. Nothing here needs sudo: the dashboard runs as `orca` and writes Orca's own configs.
 Root-only steps stay copyable, and a narrow root helper is an optional later step — the unit has
 `NoNewPrivileges=yes`, so a plain sudo button cannot work.
