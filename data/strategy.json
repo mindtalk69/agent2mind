@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-08T06:28:05.354Z",
+  "updated": "2026-11-09T17:17:53.405Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -125,7 +125,7 @@
       "id": "goose",
       "enabled": true,
       "lane": "core implementation",
-      "model": "",
+      "model": "gpt-5.6-sol",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
