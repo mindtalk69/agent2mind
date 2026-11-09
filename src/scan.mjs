@@ -6,6 +6,7 @@ import { AGENTS, byId, EXCLUDED, envVar } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { providerModels } from './providers.mjs';
+import { readGooseProvider } from './capacity.mjs';
 import { detectStack } from './stack.mjs';
 import { docPresence } from './docs.mjs';
 
@@ -173,6 +174,7 @@ export function scanAgents() {
   const dispatch = readDispatcherDefaults();
   const env = readEnvFlags();
   const pi = readPiSettings();
+  const goose = readGooseProvider();
 
   return AGENTS.map((def) => {
     const binPath = which(def.bin);
@@ -187,6 +189,8 @@ export function scanAgents() {
     const catalogAgeDays = cat.at ? Math.floor((Date.now() - cat.at) / 86400000) : null;
     const model = def.id === 'pi' && pi?.model
       ? { value: pi.model, source: '~/.pi/agent/settings.json' }
+      : def.id === 'goose' && goose?.model
+        ? { value: goose.model, source: goose.source }
       : modelFromFlags
         ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
         : catModels.length

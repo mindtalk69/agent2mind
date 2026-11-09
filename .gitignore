@@ -12,3 +12,5 @@ openrouter.key
 *.agent2mind.bak.*
 # HarnessKit session telemetry
 .harnesskit/
+
+data/providers.json

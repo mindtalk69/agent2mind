@@ -82,7 +82,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
     : effectiveFlags;
   const out = {
     ...base,
-    lane: { agent: row.agent, lane: row.lane || '', model: model || '', flags: finalFlags, fallbackModels: row.fallbackModels || [], usedHere: !!row.usedHere },
+    lane: { agent: row.agent, lane: row.lane || '', model: model || '', flags: finalFlags, fallbackModels: row.fallbackModels || [], provider: row.provider || 'native', providerFallback: row.providerFallback || [], providerModels: row.providerModels || {}, usedHere: !!row.usedHere },
     agent: match ? {
       id: match.id, lane: match.lane, bin: match.bin, binPath: match.binPath,
       ready: !!match.ready, dispatchable: match.dispatchable !== false,

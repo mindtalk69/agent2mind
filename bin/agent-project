@@ -6,10 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { validateLane, readFleet } from '../src/lane.mjs';
+import { providerById } from '../src/provider-registry.mjs';
+import { canBind, providerFlags, providerEnv } from '../src/provider-adapters.mjs';
+import { providerEnvKey, providerGooseId } from '../src/provider-kinds.mjs';
+import { readProviderKey } from '../src/provider-vault.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog } from '../src/delegation.mjs';
 
 const q = (s) => /^[A-Za-z0-9_./:=@+-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`;
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
+const stripModelFlag = (flags) => String(flags || '').replace(/(?:--model|-m)\s+['"]?[\w.\/:@+-]+['"]?/g, ' ').replace(/\s+/g, ' ').trim();
 
 function help() {
   console.log(`usage: agent-project [project] --brief <task.md> [--lane <lane|agent>] [options]
@@ -21,6 +26,8 @@ options:
   --project <path>   project root (default: cwd; first positional also works)
   --dispatcher <path> use this agent-dispatch copy (default: $AGENT2MIND_DISPATCH,
                       then fleet runtime.dispatcher, then /usr/local/bin/agent-dispatch)
+  --provider <id>    use a registered provider (or "native") instead of the lane default
+  --fallback         use the first provider fallback configured on this lane
   --lane <name>      lane name or agent id; required when the fleet has >1 lane
   --agent <id>       select a lane by agent instead of lane name
   --brief <file>     task brief (required)
@@ -37,7 +44,7 @@ exit: 0 ok/dispatched, 2 validation or usage error, other = agent-dispatch exit`
 }
 
 function parse(argv) {
-  const opts = { project: '', lane: '', agent: '', brief: '', branch: '', base: '', timeout: '', dispatcher: '', noSetup: false, bg: false, dryRun: false, json: false, help: false };
+  const opts = { project: '', lane: '', agent: '', brief: '', branch: '', base: '', timeout: '', dispatcher: '', provider: '', fallback: false, noSetup: false, bg: false, dryRun: false, json: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const next = () => { if (i + 1 >= argv.length) throw new Error(`${a} needs a value`); return argv[++i]; };
@@ -48,6 +55,8 @@ function parse(argv) {
     else if (a === '--branch' || a === '-b') opts.branch = next();
     else if (a === '--base') opts.base = next();
     else if (a === '--dispatcher') opts.dispatcher = next();
+    else if (a === '--provider') opts.provider = next();
+    else if (a === '--fallback') opts.fallback = true;
     else if (a === '--timeout') opts.timeout = next();
     else if (a === '--no-setup') opts.noSetup = true;
     else if (a === '--bg') opts.bg = true;
@@ -87,10 +96,46 @@ function main() {
     }] : [],
     policy: (fleetInfo.fleet && fleetInfo.fleet.policy) || {}
   });
+  let provider = null;
+  let providerEnvAdd = {};
+  let providerSource = 'native';
+  const laneProvider = result.lane && result.lane.provider ? result.lane.provider : 'native';
+  const fallbackList = (result.lane && result.lane.providerFallback) || [];
+  if (opts.provider && opts.fallback) { console.error('agent-project: --provider and --fallback are mutually exclusive'); return 2; }
+  const wanted = opts.provider || (opts.fallback ? fallbackList[0] : laneProvider);
+  if (result.ok && gate.decision !== 'blocked' && wanted && wanted !== 'native') {
+    provider = providerById(wanted);
+    if (!provider) { console.error(`agent-project: provider "${wanted}" is not registered`); return 2; }
+    const support = canBind(result.lane.agent, provider);
+    if (!support.ok) { console.error('agent-project: ' + support.reason); return 2; }
+    providerSource = opts.provider ? 'override' : opts.fallback ? 'fallback' : 'default';
+    const pModel = (result.lane.providerModels && result.lane.providerModels[provider.id])
+      || (provider.models && provider.models[0] && provider.models[0].id) || '';
+    // The binding owns the model: a lane-level --model must not silently
+    // override the provider/deployment selected for this agent.
+    result.flags = stripModelFlag(result.flags);
+    if (pModel && result.agent.flag) result.flags = [result.flags, `${result.agent.flag} ${pModel}`].filter(Boolean).join(' ');
+    result.model = pModel || result.model;
+    const extra = providerFlags(result.lane.agent, provider);
+    if (extra.length) result.flags = [result.flags, ...extra].filter(Boolean).join(' ');
+    const key = readProviderKey(provider.id, { envKey: providerEnvKey(provider) });
+    if (!key && provider.auth.mode !== 'azure-cli') {
+      result.warnings.push(`provider ${provider.id} has no stored key; ${providerEnvKey(provider)} will be missing`);
+    }
+    providerEnvAdd = providerEnv(provider, { keyValue: key || '', model: pModel });
+    if (result.lane.agent === 'goose') {
+      providerEnvAdd.GOOSE_PROVIDER = providerGooseId(provider);
+      if (pModel) providerEnvAdd.GOOSE_MODEL = pModel;
+    }
+    result.provider = { id: provider.id, kind: provider.kind, model: pModel, source: providerSource, experimental: !!support.experimental };
+  } else {
+    result.provider = { id: 'native', kind: 'native', model: result.model, source: 'native' };
+  }
+
   const view = {
     ok: result.ok, projectRoot: result.projectRoot, fleetPath: result.fleetPath,
     lane: result.lane, agent: result.agent, model: result.model, flags: result.flags,
-    envVar: result.envVar, checks: result.checks, errors: result.errors, warnings: result.warnings,
+    provider: result.provider, envVar: result.envVar, checks: result.checks, errors: result.errors, warnings: result.warnings,
     delegation: { decision: gate.decision, reasons: gate.reasons, requires: gate.requires }
   };
   if (opts.json && !opts.dryRun) { console.log(JSON.stringify(view, null, 2)); return result.ok ? 0 : 2; }
@@ -113,7 +158,7 @@ function main() {
   if (opts.noSetup) args.push('--no-setup');
   if (opts.bg) args.push('--bg');
 
-  const env = { ...process.env, [result.envVar]: result.flags };
+  const env = { ...process.env, [result.envVar]: result.flags, ...providerEnvAdd };
   // OpenRouter models need the provider key in the dispatcher environment.
   // The vault owns it; read the file directly instead of sourcing shell code.
   if (!env.OPENROUTER_API_KEY && /^openrouter\//.test(String(result.model || ''))) {
@@ -126,7 +171,13 @@ function main() {
       ...view,
       dispatcher,
       command: [dispatcher, ...args].map(q).join(' '),
-      env: { [result.envVar]: result.flags },
+      env: (() => {
+        const view = { [result.envVar]: result.flags };
+        for (const [key, value] of Object.entries(providerEnvAdd)) {
+          view[key] = /(?:KEY|TOKEN|SECRET|PASSWORD)/i.test(key) ? '<from vault>' : value;
+        }
+        return view;
+      })(),
       branch
     }, null, 2));
     return 0;

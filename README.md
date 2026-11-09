@@ -13,12 +13,17 @@ one person's memory.
 ## Run
 
 ```bash
-./bin/serve.sh           # → http://127.0.0.1:7317
+./bin/serve.sh                    # current account → http://127.0.0.1:7317
+A2M_RUN_AS=orca ./bin/serve.sh    # manage Orca's agents (uses sudo)
+PORT=7318 ./bin/serve.sh          # standalone alongside the Orca service
 ```
 
-The server has to run as **orca**: that account owns `~/.pi`, `~/.profile`, `~/.bashrc` and the
-installed agents. As `mlk` the dashboard still renders, but every agent reads as "not on PATH"
-because `/home/orca` is `750 orca:orca`.
+The server runs as the account that owns the agents it should manage. By default that is **the
+current account** and its `$HOME`; `A2M_RUN_AS=orca` switches to Orca. The account matters because
+`~/.pi`, `~/.profile`, `~/.bashrc`, the agent binaries and the credential vault all live in that
+home. `AGENT2MIND_AGENT_HOME` and `AGENT2MIND_STATE` can point at another layout, but the filesystem
+permissions still apply: `mlk` cannot read `/home/orca` (mode 750), so managing Orca's agents needs
+the Orca account (or an explicit ACL).
 
 | env | default | meaning |
 |---|---|---|
@@ -29,8 +34,11 @@ because `/home/orca` is `750 orca:orca`.
 | `AGENT2MIND_DISPATCH` | `/usr/local/bin/agent-dispatch` | dispatcher whose defaults are read |
 | `JEV_LOG` | `/var/log/jev/gate.jsonl` | gate log parsed for accept/escalate + token use |
 
-`bin/serve.sh` forwards all of these through `sudo`; a systemd unit can set them in the environment
-file instead.
+`bin/serve.sh` forwards all of these through `sudo` when `A2M_RUN_AS` is another account; a systemd
+unit can set them in the environment file instead. Provider metadata is shared in
+`data/providers.json`; provider **keys** are per account in `$AGENT2MIND_STATE/providers/` (default
+`$HOME/.config/agent2mind/providers/`). A key saved by `mlk` is not visible to the `orca` service,
+and vice versa — save it in the account that runs the agents.
 
 
 ## Which agents can actually use OpenRouter
@@ -299,9 +307,9 @@ contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`) are probed 
 subcommand help, so a configured CLI arrives with its headless command already visible. Unverified
 agents remain manual-only and **Verify** shows the exact outside steps. The list covers the
 roster defaults plus Kimi, Freebuff, Cline and MiniMax Code; those four stay **dispatch
-unsupported** until `agent-dispatch` has branches for them. Goose has a `goose)` branch, so it is
-dispatchable — but that branch runs `goose run -t` without `GOOSE_FLAGS`, so a model chosen here
-would not reach it; Verify surfaces that as an amber warning. A new agent lands
+unsupported** until `agent-dispatch` has branches for them. Goose has a `goose)` branch that passes `${GOOSE_FLAGS:-}`; its provider/model still live in
+`~/.config/goose`, so agent2mind now reads that config and writes it only through an explicit provider
+binding. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
 verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
 A vendor-managed CLI with no model flag/catalog — CodeBuddy — shows **vendor-managed** instead of a
@@ -339,6 +347,157 @@ Cheap options already in the catalog (prices are OpenRouter's, per 1M tokens):
 | `minimax/minimax-m3.1-flash` | $0.15 / $0.60 | 1M | the model opencode lost, now reachable |
 | `moonshotai/kimi-k2.7-code` | $0.671 / $3.35 | 262k | code review / hard diffs |
 | `moonshotai/kimi-k3.1-pro` | $2.00 / $10.00 | 1M | rare, highest-stakes review |
+
+## Providers and credentials
+
+A provider is registered data, not a hard-coded vendor: id, kind, endpoint, API version and models in
+`data/providers.json` (gitignored; no secret). The secret lives in
+`~/.config/agent2mind/providers/<id>.key`, mode 600. Every UI/CLI response returns only a mask and a
+SHA-256 fingerprint; the key never enters git, `fleet.json`, a plan, or a log.
+
+Providers are the first-class list: each registered provider owns its endpoint, credential and
+models, and agents are assigned a provider plus one of **that provider's** models.
+
+Dashboard **Fleet → Providers & credentials**:
+
+1. Pick a kind and **register the provider account**. **id and label are prefilled** from the kind;
+   tabbing into a textbox selects the template so typing replaces it. If the id already exists,
+   registration auto-suffixes it (`azure-foundry-1`), and a duplicate label gets ` (2)`. Models are
+   optional at this point.
+2. Add its models: press **Test key & fetch models** in the form, or **Fetch models** on the provider
+   card after registration. The key is validated read-only, then the resource's deployments/models are
+   listed (Azure Foundry/OpenAI `/deployments`, v1 `/models`, OpenRouter/OpenAI/Anthropic `/models`).
+   Select the ones to keep; no deployment names to type.
+3. In **Agent bindings**, choose a default provider, an optional fallback, and a model **from that
+   provider's list**. Pairs the agent's adapter does not support are refused, and a provider with no
+   models cannot be bound.
+
+For Azure Foundry, the endpoint format matters for discovery:
+
+- **Project endpoint** `https://<resource>.services.ai.azure.com/api/projects/<project>` supports
+  automatic deployment discovery via `/deployments?api-version=v1`.
+- **Resource v1 endpoint** `https://<resource>.services.ai.azure.com/openai/v1` has no deployment list;
+  `/openai/v1/models` may still list models, but a custom deployment such as `gpt-6-luna` must be typed.
+  Both formats are accepted: agent2mind strips `/openai/v1` for Goose (which appends it) and uses or
+  appends it for Codex. Azure probes try `api-key` first, then `Authorization: Bearer`.
+
+Two fields are easy to confuse: **env variable name** is the *name* the agent reads
+(`AZURE_FOUNDRY_API_KEY`, `AZURE_OPENAI_API_KEY`, `OPENAI_API_KEY`, …), while **API key (secret)** is
+the value itself. Leave the env name at the default for Goose; a custom name only makes sense for a
+Codex custom provider. The secret is stored 600 and never returned by the API.
+
+**API version** is optional and v1 is the guided default. For Azure AI Foundry project endpoints,
+leave it blank — Goose defaults to `v1`. For Azure OpenAI, prefer a v1 endpoint
+(`https://<resource>.openai.azure.com/openai/v1`) and leave the field blank: the v1 API rejects
+`api-version`, and agent2mind omits it from the Codex profile, Goose env and validation probe. Only a
+legacy Azure OpenAI endpoint needs a dated version such as `2025-04-01-preview`; Codex passes it as
+`query_params`, and Goose receives it as `AZURE_OPENAI_API_VERSION`. The form's hint follows the kind.
+
+The **Providers & credentials** pop-up stays open while you edit; the backdrop and Escape do nothing.
+It closes only on **Register provider**, **Close** or **Cancel**. **Cancel** discards the form.
+
+Each provider card has **Remove…** at the bottom. It asks you to type the provider id, then removes the
+record, clears its agent bindings and deletes the stored key for the current account. The old one-click
+`×` is gone on purpose.
+
+The same flow from the CLI:
+
+```bash
+node src/cli.mjs provider list
+node src/cli.mjs provider add --id azure-foundry --kind azure-foundry \
+  --endpoint https://<resource>.services.ai.azure.com/api/projects/<project> \
+  --api-version v1 --models gpt-5.6-sol
+printf '%s' "$KEY" | node src/cli.mjs provider key set azure-foundry
+node src/cli.mjs provider bind goose --provider azure-foundry --model gpt-5.6-sol
+node src/cli.mjs provider bind codex --provider native --fallback azure-foundry --model gpt-5.6-sol
+node src/cli.mjs provider test azure-foundry
+node src/cli.mjs plan
+```
+
+`Apply` writes only what the bound agent understands:
+
+| Agent | Written by Apply |
+|---|---|
+| `codex` | `~/.codex/<provider>.config.toml` per provider/fallback; the base `config.toml` stays primary |
+| `goose` | `~/.config/goose/config.yaml` `active_provider` / `providers.<id>` for the primary |
+| `pi` | `~/.pi/agent/settings.json` for an OpenRouter binding |
+| `opencode` | env only (`OPENROUTER_API_KEY`), as today |
+
+`env.sh` carries **references** to the vault (`$(cat .../providers/<id>.key)`), never the key. Apply
+also writes the same references into the service account's `~/.profile` and `~/.bashrc`, so
+Orca-launched agents inherit the provider env without a manual shell step. Fleet
+lanes carry `provider`, `providerFallback` and `providerModels`, so
+`bin/agent-project --fallback` (or `--provider <id>`) selects the fallback at dispatch time and injects
+the provider env into the dispatcher child. Codex has profiles, not native automatic failover;
+"fallback" is a policy decision at dispatch, not a hidden retry. Goose's Azure default is its
+`active_provider`; `GOOSE_FLAGS` remains an explicit override. Both `CODEX_FLAGS` and `GOOSE_FLAGS`
+are honoured by the shared dispatcher.
+
+Adapters are explicit, not guessed: Codex and Goose support the Azure kinds; Pi and OpenCode are
+OpenRouter-only in this repo; vendor-locked agents (`agy`, `grok`, `muse`, `dsh`, `codebuddy`) are not
+offered. Nothing here needs sudo: the dashboard runs as `orca` and writes Orca's own configs.
+Root-only steps stay copyable, and a narrow root helper is an optional later step — the unit has
+`NoNewPrivileges=yes`, so a plain sudo button cannot work.
+
+## Service control (one-click restart)
+
+The **Service** button in the header shows `agent2mind.service` and, after a one-time root setup,
+restarts it from the page. The dashboard runs as `orca` and cannot sudo; it only writes one trigger
+file. A root-owned systemd path unit watches that file and restarts the service. No arbitrary command
+crosses the privilege boundary.
+
+### One-time setup — run as a sudo-capable host user (for example `mlk`), not as `orca`
+
+```bash
+sudo tee /etc/systemd/system/agent2mind-restart.service >/dev/null <<'EOF'
+[Unit]
+Description=Restart agent2mind after a dashboard request
+
+[Service]
+Type=oneshot
+# Clear the trigger before restarting so the path unit cannot loop.
+ExecStartPre=-/bin/rm -f /home/orca/.config/agent2mind/restart-request
+ExecStart=/bin/systemctl restart agent2mind.service
+EOF
+
+sudo tee /etc/systemd/system/agent2mind-restart.path >/dev/null <<'EOF'
+[Unit]
+Description=agent2mind dashboard restart trigger
+
+[Path]
+PathExists=/home/orca/.config/agent2mind/restart-request
+Unit=agent2mind-restart.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now agent2mind-restart.path
+systemctl is-active agent2mind-restart.path   # expect: active
+```
+
+If the service runs with a non-default `AGENT2MIND_STATE`, use that directory in `PathExists` and
+`ExecStartPre`. The **Restart service** pop-up shows the same commands with a **Copy setup commands** button when
+the trigger is missing.
+
+After that: **Restart service → Restart agent2mind**. The page polls `/api/service` until the PID changes.
+Manual fallback, also as a sudo-capable host user: `sudo systemctl restart agent2mind`.
+
+### Which shell user for what
+
+| Task | User / shell | Notes |
+|---|---|---|
+| Provider form, bindings, Apply, Service restart | `orca` via the dashboard | no shell; the dashboard runs as `orca` |
+| One-time restart-unit install, manual restart | sudo-capable host user (for example `mlk`) on `mlk-server` | host shell, not the sandboxed agent shell |
+| `npm test`, `git`, provider CLI | `mlk` in `~/projects/agent2mind` | CLI vault is `mlk`'s; service vault is `orca`'s |
+| `goose configure`, `codex login`, agent auth | the account that runs the agent | `orca` for fleet agents; `mlk` for personal CLI use |
+| `/usr/local/bin/agent-dispatch` changes | sudo-capable host user (for example `mlk`) | the dashboard only proposes the patch, never writes it |
+
+Provider keys saved from the dashboard live in Orca's `~/.config/agent2mind/providers/`; a CLI run as
+`mlk` writes `mlk`'s own vault. Both show a fingerprint, so you can compare without copying the secret.
+Cross-account key copy remains a phase-4 helper; the restart trigger above is the implemented
+privileged path.
 
 ## Fleet controls
 

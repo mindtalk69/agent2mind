@@ -24,6 +24,20 @@ and the log lines that justify it. A rung with no history is a policy placement,
 **Dispatch**: one unit of work handed to one agent, recorded as one row in `tasks/ROUTING-LOG.md`.
 A dispatch can exercise more than one task type.
 
+**Provider**: a registered place models come from — kind, endpoint, API version, model/deployment
+list (`data/providers.json`, non-secret). Not a synonym for a model; one provider can serve many.
+
+**Provider credential**: the secret for one provider account, stored in
+`~/.config/agent2mind/providers/<id>.key` mode 600. The UI returns a mask and a fingerprint, never
+the secret.
+
+**Provider binding**: agent → default provider + ordered fallbacks + per-provider model mapping
+(`data/strategy.json`, mirrored into fleet lanes). A binding is a policy, not proof that the agent
+run succeeded.
+
+**Fingerprint**: the first 12 hex characters of SHA-256(secret). Two accounts compare fingerprints
+to prove they hold the same key without copying or revealing it.
+
 **Gate**: the acceptance check a branch must pass before a dispatch counts as merged. A failed gate
 is a real result, not a missing row.
 

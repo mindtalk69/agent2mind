@@ -15,6 +15,9 @@ import { buildCapacity } from './capacity.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
 import * as AA from './keys.mjs';
+import * as PR from './provider-registry.mjs';
+import { providerKeyInfo, readProviderKey, saveProviderKey, removeProviderKey, testProviderCredential } from './provider-vault.mjs';
+import { providerEnvKey } from './provider-kinds.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
@@ -455,9 +458,108 @@ if (cmd === 'context') {
   if (!facts.docs.agents || !facts.docs.claude || !facts.docs.context) console.log('\nfix missing docs: node src/cli.mjs bootstrap ' + facts.name + ' --yes');
   process.exit(process.argv.includes('--strict') && lint.findings.length ? 1 : 0);
 }
+if (cmd === 'provider') {
+  const sub = process.argv[3] || 'list';
+  const flag = (name, fallback = '') => {
+    const i = process.argv.indexOf('--' + name);
+    return i >= 0 && process.argv[i + 1] != null ? process.argv[i + 1] : fallback;
+  };
+  const has = (name) => process.argv.includes('--' + name);
+  if (sub === 'list' || sub === 'show') {
+    const state = PR.providerState(strategy, scan);
+    if (has('json')) { console.log(JSON.stringify(state, null, 2)); process.exit(0); }
+    if (!state.providers.length) console.log('no providers registered. add one: node src/cli.mjs provider add --id azure-foundry --kind azure-foundry --endpoint <url> --models gpt-5.6-sol');
+    for (const p of state.providers) {
+      const cred = p.credential.found ? `${p.credential.masked} fp ${p.credential.fingerprint}` : 'missing';
+      console.log(`${p.id.padEnd(18)} ${p.kindLabel.padEnd(22)} credential ${cred.padEnd(28)} agents ${p.agents.join(',') || '—'}`);
+    }
+    console.log('\nbindings:');
+    for (const b of state.bindings) {
+      console.log(`  ${b.agent.padEnd(10)} ${String(b.provider).padEnd(18)} fallback ${(b.fallback || []).join(',') || '—'}  writes ${b.writes}${b.ok ? '' : '  ERROR ' + b.reason}`);
+    }
+    process.exit(0);
+  }
+  if (sub === 'add') {
+    try {
+      const p = PR.addProvider({
+        id: flag('id'), kind: flag('kind'), label: flag('label'),
+        endpoint: flag('endpoint'), apiVersion: flag('api-version'),
+        models: flag('models'), wireApi: flag('wire'), gooseId: flag('goose-id'),
+        auth: { mode: flag('auth', 'api-key'), envKey: flag('env-key') }
+      });
+      console.log(`registered ${p.id} (${p.kind}) · ${p.models.map((m) => m.id).join(', ')}`);
+      process.exit(0);
+    } catch (e) { console.error(String(e.message || e)); process.exit(2); }
+  }
+  if (sub === 'remove' || sub === 'rm') {
+    try {
+      const id = process.argv[4];
+      PR.removeProvider(id);
+      const key = removeProviderKey(id);
+      const unbound = PR.unbindProvider(strategy, id);
+      if (unbound.changed) S.saveStrategy(unbound.strategy);
+      console.log('removed ' + id + (key.removed ? ' and its stored key' : ''));
+      process.exit(0);
+    } catch (e) { console.error(String(e.message || e)); process.exit(2); }
+  }
+  if (sub === 'key') {
+    const action = process.argv[4] || 'show';
+    const id = process.argv[5];
+    const p = id ? PR.providerById(id) : null;
+    if (!p) { console.error('usage: node src/cli.mjs provider key set|rm|show <id>'); process.exit(2); }
+    if (action === 'show') {
+      const info = providerKeyInfo(p.id, { kind: p.kind, envKey: providerEnvKey(p) });
+      console.log(info.found ? `${p.id}: ${info.masked} fp ${info.fingerprint} from ${info.source}` : `${p.id}: no key`);
+      process.exit(0);
+    }
+    if (action === 'rm') {
+      const out = removeProviderKey(p.id);
+      console.log(out.removed ? 'removed ' + p.id : 'no stored key for ' + p.id);
+      process.exit(0);
+    }
+    if (action === 'set') {
+      const raw = fs.readFileSync(0, 'utf8');
+      const test = await testProviderCredential(p, raw);
+      if (!test.ok && !has('force')) {
+        console.error('key test failed: ' + (test.error || 'unknown') + (test.detail ? ' — ' + test.detail : ''));
+        console.error('nothing saved. pass --force to store an unverified key.');
+        process.exit(1);
+      }
+      const saved = saveProviderKey(p.id, raw);
+      console.log(`saved ${p.id}: ${saved.masked} fp ${saved.fingerprint}${test.ok ? '' : ' (unverified)'}`);
+      process.exit(0);
+    }
+    console.error('usage: node src/cli.mjs provider key set|rm|show <id>');
+    process.exit(2);
+  }
+  if (sub === 'test') {
+    const p = PR.providerById(process.argv[4]);
+    if (!p) { console.error('unknown provider: ' + (process.argv[4] || '')); process.exit(2); }
+    const key = readProviderKey(p.id, { envKey: providerEnvKey(p) });
+    const test = key ? await testProviderCredential(p, key) : { ok: false, error: 'no stored key' };
+    console.log(JSON.stringify(test, null, 2));
+    process.exit(test.ok ? 0 : 1);
+  }
+  if (sub === 'bind') {
+    const agent = process.argv[4];
+    if (!agent) { console.error('usage: node src/cli.mjs provider bind <agent> --provider <id> [--fallback <id>] [--model <id>]'); process.exit(2); }
+    try {
+      const out = PR.bindProvider(strategy, { agent, provider: flag('provider', 'native'), fallback: flag('fallback'), model: flag('model') });
+      S.saveStrategy(out.strategy);
+      console.log(`${agent} → ${out.provider ? out.provider.id : 'native'}${out.fallback.length ? ' · fallback ' + out.fallback.map((p) => p.id).join(',') : ''} · model ${out.model || '—'}`);
+      process.exit(0);
+    } catch (e) { console.error(String(e.message || e)); process.exit(2); }
+  }
+  if (sub === 'env') {
+    for (const line of PR.providerEnvExports(strategy)) console.log(line);
+    process.exit(0);
+  }
+  console.error('usage: node src/cli.mjs provider list|add|remove|key|test|bind|env [--json]');
+  process.exit(2);
+}
 if (cmd === 'export') {
   const sp = spendFromSessions(); const g = gateStats();
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|policy|bootstrap|tooling|key|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');

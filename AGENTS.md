@@ -245,7 +245,7 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (294 tests)
+npm test                         # node:test suite (324 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
@@ -257,6 +257,7 @@ bin/agent-project <proj> --lane <lane> --brief <task.md>  # dispatch with that l
 node src/cli.mjs lane <proj> --agent goose --dispatcher ~/bin/agent-dispatch  # private copy
 node src/cli.mjs bootstrap <p>   # fill missing project docs (dry run; --yes writes)
 node src/cli.mjs tooling <p>     # RTK + jCodeMunch + TokenEconomizer (dry run; --yes writes)
+node src/cli.mjs provider list|add|key|bind|test  # registered providers + agent bindings
 ```
 
 ## LLM Wiki keys
@@ -281,7 +282,14 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/discovery.mjs` — curated known-agent discovery; installed but unregistered candidates only.
 - `src/verify.mjs` — read-only agent/model checks and copyable manual remediation steps.
 - `src/headless.mjs` — known non-interactive command contracts (Goose, Cline).
-- `src/capacity.mjs` — uniform idle/provider/token-credit evidence for every agent.
+- `src/capacity.mjs` — uniform idle/provider/token-credit evidence for every agent; reads Goose and Codex provider config.
+- `src/provider-kinds.mjs` — provider-kind metadata (env names, Goose id, Codex wire API).
+- `src/provider-registry.mjs` — registered providers, per-agent default/fallback bindings, status.
+- `src/provider-vault.mjs` — 600-mode provider credentials, masked fingerprints, read-only probes.
+- `src/provider-http.mjs` — api-key/Bearer auth fallback for Azure probes and discovery.
+- `src/provider-adapters.mjs` — Codex profile, Goose config, Pi settings and env generation.
+- `src/provider-discovery.mjs` — read-only deployment/model discovery with the provider key.
+- `src/service.mjs` — service status, restart-request file and the copyable root path-unit setup.
 - `src/research.mjs` — Context7-first headless research with a web fallback.
 - `src/orca-sync.mjs` — “Sync With Orca”: bin symlinks plus the orca account’s agent2mind MCP registration.
 - `src/capabilities.mjs` — live agent×model matrix + task recommendations for Hermes.

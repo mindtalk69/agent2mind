@@ -1,0 +1,359 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as P from './paths.mjs';
+import { backupFile } from './backup.mjs';
+import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey } from './provider-kinds.mjs';
+import { ADAPTERS, canBind, providerEnv } from './provider-adapters.mjs';
+import { providerKeyInfo, providerKeyFile } from './provider-vault.mjs';
+
+const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+const ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
+const MODEL_RE = /^[^\s]+$/;
+
+export const providersFile = () => process.env.AGENT2MIND_PROVIDERS || path.join(P.ROOT, 'data', 'providers.json');
+
+export function loadProviders({ file = providersFile() } = {}) {
+  const raw = read(file);
+  if (!raw) return { version: 1, providers: [] };
+  let j;
+  try { j = JSON.parse(raw); } catch { return { version: 1, providers: [] }; }
+  if (!j || !Array.isArray(j.providers)) return { version: 1, providers: [] };
+  return { version: 1, ...j, providers: j.providers };
+}
+
+export function saveProviders(data, { file = providersFile(), backup = true } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const next = JSON.stringify({ version: 1, updated: new Date().toISOString(), providers: data.providers || [] }, null, 2) + '\n';
+  const before = read(file);
+  const saved = backup && before ? backupFile(file) : null;
+  // Write-then-rename works even when the other account owns the existing file:
+  // both accounts have write access to the repo directory through its ACL.
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, next, { mode: 0o644 });
+  fs.renameSync(tmp, file);
+  return { file, backup: saved, providers: data.providers || [] };
+}
+
+function modelRows(models) {
+  const rows = Array.isArray(models) ? models : String(models || '').split(',');
+  const out = [];
+  for (const row of rows) {
+    if (row == null) continue;
+    const item = typeof row === 'string' ? { id: row.trim() } : row;
+    const id = String(item.id || '').trim();
+    if (!id) continue;
+    if (!MODEL_RE.test(id)) throw new Error(`model id "${id}" must be one token (no whitespace)`);
+    out.push({
+      id,
+      ...(item.label ? { label: String(item.label) } : {}),
+      ...(item.deployment ? { deployment: String(item.deployment) } : {})
+    });
+  }
+  const seen = new Set();
+  return out.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
+}
+
+function validUrl(value) {
+  try {
+    const u = new URL(value);
+    if (u.username || u.password) return false;
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch { return false; }
+}
+
+export function validateProvider(raw) {
+  const errors = [];
+  if (!raw || typeof raw !== 'object') return ['provider must be an object'];
+  if (!ID_RE.test(String(raw.id || ''))) errors.push('id must be 2-32 chars: a-z, 0-9 or -');
+  if (!Object.prototype.hasOwnProperty.call(PROVIDER_KINDS, raw.kind)) errors.push(`kind must be one of: ${PROVIDER_KIND_IDS.join(', ')}`);
+  const meta = Object.prototype.hasOwnProperty.call(PROVIDER_KINDS, raw.kind) ? PROVIDER_KINDS[raw.kind] : null;
+  if (raw.auth && raw.auth.mode && meta && !meta.authModes.includes(raw.auth.mode)) {
+    errors.push(`auth.mode must be one of: ${meta.authModes.join(', ')}`);
+  }
+  const endpoint = String(raw.endpoint || raw.baseUrl || '').trim();
+  if (endpoint && !validUrl(endpoint)) errors.push('endpoint must be an http(s) URL');
+  if (meta && ['azure-foundry', 'azure-openai', 'custom-openai'].includes(raw.kind) && !endpoint) {
+    errors.push(`endpoint is required for ${meta.label}`);
+  }
+  if (raw.apiVersion != null && String(raw.apiVersion).trim() && /\s/.test(String(raw.apiVersion))) errors.push('apiVersion must not contain whitespace');
+  if (raw.wireApi != null && String(raw.wireApi).trim() && !['responses', 'chat'].includes(String(raw.wireApi))) errors.push('wireApi must be responses or chat');
+  if (raw.auth && raw.auth.envKey != null && String(raw.auth.envKey).trim() && !/^[A-Z][A-Z0-9_]*$/.test(String(raw.auth.envKey))) {
+    errors.push('auth.envKey must be an uppercase environment name');
+  }
+  if (raw.gooseId != null && String(raw.gooseId).trim() && !/^[a-z][a-z0-9_]*$/.test(String(raw.gooseId))) errors.push('gooseId must be a lowercase identifier');
+  let models = [];
+  try { models = modelRows(raw.models); } catch (e) { errors.push(String(e.message || e)); }
+  return errors;
+}
+
+export function normalizeProvider(raw) {
+  const errors = validateProvider(raw);
+  if (errors.length) {
+    const err = new Error('invalid provider: ' + errors.join('; '));
+    err.status = 400;
+    throw err;
+  }
+  const meta = kindMeta(raw.kind);
+  const id = String(raw.id).trim().toLowerCase();
+  return {
+    id,
+    label: String(raw.label || meta.label).trim(),
+    kind: raw.kind,
+    endpoint: String(raw.endpoint || raw.baseUrl || '').trim(),
+    ...(raw.baseUrl && raw.baseUrl !== raw.endpoint ? { baseUrl: String(raw.baseUrl).trim() } : {}),
+    ...(raw.apiVersion ? { apiVersion: String(raw.apiVersion).trim() } : {}),
+    ...(raw.wireApi ? { wireApi: String(raw.wireApi) } : {}),
+    ...(raw.gooseId ? { gooseId: String(raw.gooseId) } : {}),
+    auth: {
+      mode: (raw.auth && raw.auth.mode) || meta.authModes[0],
+      envKey: (raw.auth && raw.auth.envKey) || meta.envKey
+    },
+    models: modelRows(raw.models),
+    source: raw.source === 'import' ? 'import' : 'manual',
+    createdAt: raw.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+}
+
+// `/api/providers/<id>/<suffix>` → id, or null when the path has no id segment.
+// `/api/providers/discover` also ends with `/discover`; without this guard it
+// parsed as an empty id and the generic (unregistered) discover route was
+// unreachable, so the form's "Test key & fetch models" always answered
+// "provider not registered".
+export function providerRouteId(pathname, suffix) {
+  const prefix = '/api/providers/';
+  const tail = '/' + suffix;
+  const value = String(pathname || '');
+  if (!value.startsWith(prefix) || !value.endsWith(tail)) return null;
+  const raw = value.slice(prefix.length, value.length - tail.length);
+  if (!raw || raw.includes('/')) return null;
+  try { return decodeURIComponent(raw); } catch { return null; }
+}
+
+export function providerById(id, { file = providersFile() } = {}) {
+  return loadProviders({ file }).providers.find((p) => p.id === String(id || '').trim().toLowerCase()) || null;
+}
+
+export function addProvider(raw, { file = providersFile() } = {}) {
+  const data = loadProviders({ file });
+  const provider = normalizeProvider(raw);
+  if (data.providers.some((p) => p.id === provider.id)) throw new Error('provider already registered: ' + provider.id);
+  data.providers.push(provider);
+  saveProviders(data, { file });
+  return provider;
+}
+
+export function updateProvider(id, raw, { file = providersFile() } = {}) {
+  const data = loadProviders({ file });
+  const idx = data.providers.findIndex((p) => p.id === String(id || '').trim().toLowerCase());
+  if (idx < 0) throw new Error('unknown provider: ' + id);
+  const next = normalizeProvider({ ...data.providers[idx], ...raw, id: data.providers[idx].id });
+  next.createdAt = data.providers[idx].createdAt || next.createdAt;
+  data.providers[idx] = next;
+  saveProviders(data, { file });
+  return next;
+}
+
+export function removeProvider(id, { file = providersFile() } = {}) {
+  const data = loadProviders({ file });
+  const before = data.providers.length;
+  data.providers = data.providers.filter((p) => p.id !== String(id || '').trim().toLowerCase());
+  if (data.providers.length === before) throw new Error('unknown provider: ' + id);
+  saveProviders(data, { file });
+  return data.providers;
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+export function bindProvider(strategy, { agent, provider, fallback = [], model = '' }, { file = providersFile() } = {}) {
+  if (!strategy || !Array.isArray(strategy.agents)) throw new Error('strategy must have an agents array');
+  const entry = strategy.agents.find((a) => a.id === agent);
+  if (!entry) throw new Error(`unknown agent: ${agent}`);
+  const wanted = String(provider || 'native').trim();
+  const fallbacks = (Array.isArray(fallback) ? fallback : String(fallback || '').split(','))
+    .map((x) => String(x || '').trim()).filter(Boolean);
+  const registry = loadProviders({ file });
+  const byId = Object.fromEntries(registry.providers.map((p) => [p.id, p]));
+  const primary = wanted === 'native' ? null : byId[wanted];
+  if (wanted !== 'native' && !primary) throw new Error(`unknown provider: ${wanted}`);
+  const primaryCheck = canBind(agent, primary || 'native');
+  if (!primaryCheck.ok) throw new Error(primaryCheck.reason);
+  if (primary && !(primary.models || []).length && !model) {
+    throw new Error(`provider ${primary.id} has no models yet; fetch its deployments/models first or enter a model`);
+  }
+  const seen = new Set([wanted]);
+  const fallbackProviders = [];
+  for (const id of fallbacks) {
+    if (id === wanted) throw new Error('a provider cannot be its own fallback');
+    const p = byId[id];
+    if (!p) throw new Error(`unknown fallback provider: ${id}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const check = canBind(agent, p);
+    if (!check.ok) throw new Error(check.reason);
+    if (!(p.models || []).length) throw new Error(`fallback provider ${id} has no models yet; fetch them first`);
+    fallbackProviders.push(p);
+  }
+  if (model && !MODEL_RE.test(String(model))) throw new Error('model must be one token (no whitespace)');
+  const next = clone(strategy);
+  const target = next.agents.find((a) => a.id === agent);
+  target.provider = wanted;
+  target.providerFallback = fallbackProviders.map((p) => p.id);
+  target.providerModels = { ...(target.providerModels || {}) };
+  if (model) target.providerModels[wanted] = String(model);
+  else if (primary) target.providerModels[wanted] = String((primary.models[0] || {}).id || '');
+  for (const p of fallbackProviders) {
+    if (!target.providerModels[p.id]) target.providerModels[p.id] = String((p.models[0] || {}).id || '');
+  }
+  return { strategy: next, provider: primary, fallback: fallbackProviders, model: target.providerModels[wanted] || '' };
+}
+
+export function unbindProvider(strategy, id) {
+  const next = clone(strategy);
+  let changed = false;
+  for (const a of next.agents) {
+    if (a.provider === id) { a.provider = 'native'; changed = true; }
+    if (Array.isArray(a.providerFallback) && a.providerFallback.includes(id)) {
+      a.providerFallback = a.providerFallback.filter((x) => x !== id);
+      changed = true;
+    }
+    if (a.providerModels && Object.prototype.hasOwnProperty.call(a.providerModels, id)) {
+      delete a.providerModels[id];
+      changed = true;
+    }
+  }
+  return { strategy: next, changed };
+}
+
+export function providerModelFor(strategy, agent, providerId) {
+  const entry = (strategy && strategy.agents || []).find((a) => a.id === agent) || {};
+  const id = providerId || entry.provider;
+  if (!id || id === 'native') return entry.model || '';
+  return (entry.providerModels && entry.providerModels[id]) || '';
+}
+
+// Resolve the provider a dispatch should use. `fallback: true` picks the first
+// configured fallback; otherwise the default binding is used.
+export function resolveProvider(strategy, agent, { file = providersFile(), fallback = false, providerId = '' } = {}) {
+  const entry = (strategy && strategy.agents || []).find((a) => a.id === agent) || {};
+  const wanted = providerId || (fallback ? (entry.providerFallback || [])[0] : entry.provider);
+  if (!wanted || wanted === 'native') return { agent, provider: null, kind: 'native', model: entry.model || '', source: 'native' };
+  const provider = providerById(wanted, { file });
+  if (!provider) throw new Error(`unknown provider binding for ${agent}: ${wanted}`);
+  const model = providerModelFor(strategy, agent, wanted) || (provider.models[0] || {}).id || '';
+  const check = canBind(agent, provider);
+  if (!check.ok) throw new Error(check.reason);
+  return { agent, provider, kind: provider.kind, model, source: fallback ? 'fallback' : 'default', experimental: !!check.experimental };
+}
+
+function keyRef(id, { stateDir = P.STATE_DIR } = {}) {
+  const file = providerKeyFile(id, { stateDir });
+  const home = P.HOME;
+  if (home && file.startsWith(home + path.sep)) return '$HOME/' + path.relative(home, file).split(path.sep).join('/');
+  return file;
+}
+
+function envLine(name, value) {
+  const raw = String(value);
+  // The key reference is a deliberate command substitution; everything else
+  // (endpoint, model) must not expand shell variables or backticks.
+  const safe = raw.startsWith('$(')
+    ? raw.replace(/\\/g, '\\\\')
+    : raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`');
+  return `export ${name}="${safe}"`;
+}
+
+// Exports for env.sh. The key is a shell reference to the vault file, never a
+// literal. This is the same pattern the OpenRouter and AA vaults already use.
+export function providerEnvExports(strategy, { file = providersFile(), stateDir = P.STATE_DIR } = {}) {
+  const out = [];
+  const seen = new Set();
+  for (const entry of (strategy && strategy.agents) || []) {
+    if (!entry.enabled) continue;
+    const ids = [entry.provider, ...(entry.providerFallback || [])].filter((id, i, all) => id && id !== 'native' && all.indexOf(id) === i);
+    for (const id of ids) {
+      const provider = providerById(id, { file });
+      if (!provider) continue;
+      const model = providerModelFor(strategy, entry.id, id);
+      const env = providerEnv(provider, {
+        keyFile: provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir }),
+        model
+      });
+      for (const [name, value] of Object.entries(env)) {
+        const line = envLine(name, value);
+        if (seen.has(line)) continue;
+        seen.add(line);
+        out.push(line);
+      }
+    }
+  }
+  return out;
+}
+
+export function providerState(strategy, scan, { file = providersFile(), stateDir = P.STATE_DIR, env = process.env } = {}) {
+  const data = loadProviders({ file });
+  const strategyAgents = (strategy && strategy.agents) || [];
+  const boundTo = (id) => strategyAgents.filter((a) => a.provider === id || (a.providerFallback || []).includes(id)).map((a) => a.id);
+  const providers = data.providers.map((p) => {
+    try {
+      const meta = kindMeta(p.kind);
+      const key = providerKeyInfo(p.id, { kind: p.kind, envKey: providerEnvKey(p), stateDir, env });
+      const agents = boundTo(p.id);
+      const support = Object.values(ADAPTERS).map((a) => ({
+        agent: a.id, label: a.label, ...canBind(a.id, p)
+      })).filter((x) => x.ok);
+      return {
+        ...p,
+        kindLabel: meta.label,
+        envKey: providerEnvKey(p),
+        endpointKey: meta.endpointKey,
+        credential: { found: key.found, masked: key.masked, fingerprint: key.fingerprint, source: key.source, file: key.file },
+        agents,
+        adapters: support.map((x) => x.agent),
+        experimental: support.filter((x) => x.experimental).map((x) => x.agent),
+        docs: meta.docs
+      };
+    } catch (e) {
+      return { ...p, kindLabel: String(p.kind || 'invalid'), error: String((e && e.message) || e), credential: { found: false }, agents: [], adapters: [] };
+    }
+  });
+  const bindings = Object.values(ADAPTERS).map((adapter) => {
+    const a = strategyAgents.find((x) => x.id === adapter.id) || {};
+    const primary = a.provider || 'native';
+    const primaryProvider = primary === 'native' ? 'native' : (providers.find((p) => p.id === primary) || { id: primary, kind: '__missing__' });
+    const check = canBind(adapter.id, primaryProvider);
+    const fallbackExperimental = (a.providerFallback || []).some((id) => {
+      const p = providers.find((x) => x.id === id);
+      return p ? !!canBind(adapter.id, p).experimental : false;
+    });
+    return {
+      agent: adapter.id,
+      label: adapter.label,
+      supports: adapter.supports,
+      writes: adapter.writes,
+      note: adapter.note,
+      provider: primary,
+      fallback: a.providerFallback || [],
+      model: providerModelFor(strategy, adapter.id, primary),
+      providerModels: a.providerModels || {},
+      ok: check.ok,
+      experimental: !!check.experimental || fallbackExperimental,
+      reason: check.reason || null,
+      configured: !!(scan && (scan.agents || []).find((x) => x.id === adapter.id && x.ready))
+    };
+  });
+  return {
+    file,
+    kinds: PROVIDER_KIND_IDS.map((id) => ({ id, ...PROVIDER_KINDS[id] })),
+    providers,
+    bindings,
+    checks: {
+      missingCredential: providers.filter((p) => !p.credential.found && (p.auth?.mode || 'api-key') !== 'azure-cli').map((p) => p.id),
+      missingModels: providers.filter((p) => !(p.models || []).length).map((p) => p.id),
+      unbound: bindings.filter((b) => b.provider === 'native').map((b) => b.agent),
+      unsupported: bindings.filter((b) => !b.ok).map((b) => b.agent)
+    }
+  };
+}

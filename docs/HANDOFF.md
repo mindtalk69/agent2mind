@@ -1,5 +1,41 @@
 # Handoff — state of agent2mind
 
+_2026-11-09: provider registry + credential vault + per-agent bindings (Phase 1–3). Providers are
+now data (`data/providers.json`, gitignored, no secret) with kind/endpoint/API version/models; the
+secret lives in `~/.config/agent2mind/providers/<id>.key` (600) and every response carries only a mask
+plus a SHA-256 fingerprint. New `src/provider-kinds.mjs`, `provider-vault.mjs`, `provider-adapters.mjs`
+and `provider-registry.mjs` add a read-only validation probe (Azure Foundry `/deployments`, Azure
+OpenAI `/models`, OpenRouter `/key`, OpenAI/Anthropic `/models`), Codex profile generation, Goose
+`config.yaml` merge, Pi settings and env references. `strategy` agents now carry
+`provider`/`providerFallback`/`providerModels`; `Apply` writes `~/.codex/<provider>.config.toml` for
+Codex (base config stays primary) and `~/.config/goose/config.yaml` for Goose, while `env.sh`,
+`~/.profile` and `~/.bashrc` reference the 600 file instead of copying the key. Fleet lanes carry the binding; `bin/agent-project
+--provider/--fallback` resolves it at dispatch time and injects the provider env, so Codex fallback is
+a dispatch policy, not native auto-failover. `capacity`/`scan` now read Goose's config, so the dashboard
+stops reporting `provider: vendor`/`model: null` for a configured Goose. New `/api/providers*` routes
+and the Fleet **Providers & credentials** modal cover register → test → save → bind; unsupported pairs
+are refused by the adapter table (agy/grok/muse/dsh/codebuddy have none). The registration form prefills
+id/label from the kind, auto-suffixes a duplicate id (`azure-foundry-1`) and label, and selects the
+template on tab; **Test key & fetch models** validates the key and lists the resource's deployments or
+models read-only (`src/provider-discovery.mjs`, `/api/providers/discover`), so the operator selects
+instead of typing. Binding model cells are populated from the selected provider's models. Azure
+Foundry resource endpoints (`.../openai/v1`) are normalized for Goose (strip `/openai/v1`) and Codex
+(use/append it); probes try `api-key` then Bearer, matching the OpenAI SDK sample. Project endpoints
+keep `/deployments?api-version=v1`; resource endpoints fall back to `/openai/v1/models` and tell the
+operator to type custom deployment names such as `gpt-6-luna` when no list is exposed. No live provider,
+key or agent config was written by this change. `npm test` passes 324/324 (18 provider + 5 discovery + 5 service tests). README/GUIDE/
+HANDOFF updated; the service needs a restart to serve the new routes. Service control is also in the
+header: a theme-aware **Restart service** pop-up shows `agent2mind.service` status and, after a one-time
+root-owned path unit (`agent2mind-restart.path` watching `~/.config/agent2mind/restart-request`), offers
+**Restart agent2mind** from the page. The dashboard only writes the 600 trigger file; the path unit runs
+`systemctl restart agent2mind.service` as root and clears the trigger first, so no arbitrary command
+crosses the privilege boundary. The copyable setup runs as a sudo-capable host user (for example `mlk`); orca still has no sudo and a
+plain sudo button cannot work under `NoNewPrivileges=yes`. Still open: cross-account provider-key copy
+(fingerprints are shown on both sides), browser verification of both pop-ups in dark/light/system
+themes, and the actual Azure registration/Apply. Both pop-ups ignore backdrop/Escape; the provider form
+closes only on Register/Close/Cancel, keeps its fields on a failed key test, and offers a retry as
+"Save key"._
+
 _2026-11-08 (7): goose — quota, not damage, plus a dispatcher plumbing gap. Live probes show the
 Azure Foundry deployment (`azure_foundry`, `gpt-5.6-sol`) rate-limited goose 4× today
 (`rate_limit_exceeded`, 48–63 s runs, latest 18:18 WIB) and then recovered: a ~16k-token and a

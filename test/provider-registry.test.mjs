@@ -1,0 +1,398 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import {
+  loadProviders, validateProvider, normalizeProvider, addProvider,
+  providerById, removeProvider, bindProvider, unbindProvider, providerState, providerEnvExports, providersFile,
+  providerRouteId
+} from '../src/provider-registry.mjs';
+import {
+  providerKeyFile, fingerprint, providerKeyInfo, readProviderKey, saveProviderKey,
+  removeProviderKey, testProviderCredential, validateProviderKey
+} from '../src/provider-vault.mjs';
+import { canBind, codexProfile, gooseConfig, providerEnv, providerFlags } from '../src/provider-adapters.mjs';
+import { foundryBaseUrl, foundryGooseEndpoint } from '../src/provider-kinds.mjs';
+import { parseGooseConfig } from '../src/capacity.mjs';
+import { which } from '../src/scan.mjs';
+import { fleetJson, mergeFleet } from '../src/strategy.mjs';
+
+function tempDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-provider-'));
+}
+
+function azure(overrides = {}) {
+  return {
+    id: 'azure-foundry',
+    kind: 'azure-foundry',
+    label: 'Azure AI Foundry',
+    endpoint: 'https://example.services.ai.azure.com/api/projects/demo',
+    apiVersion: 'v1',
+    models: [{ id: 'gpt-5.6-sol', deployment: 'gpt-5.6-sol' }],
+    auth: { mode: 'api-key', envKey: 'AZURE_FOUNDRY_API_KEY' },
+    ...overrides
+  };
+}
+
+test('provider id and key validation reject unsafe values', () => {
+  assert.throws(() => validateProviderKey('short'), /length/);
+  assert.throws(() => validateProviderKey('has space in key'), /whitespace/);
+  assert.equal(validateProviderKey('  sk-test-1234567890  '), 'sk-test-1234567890');
+  assert.throws(() => normalizeProvider(azure({ id: '../escape' })), /invalid provider/);
+  assert.throws(() => normalizeProvider(azure({ kind: 'not-a-kind' })), /invalid provider/);
+  assert.throws(() => normalizeProvider(azure({ endpoint: '' })), /endpoint is required/);
+  assert.deepEqual(normalizeProvider(azure({ models: [] })).models, []);
+  assert.throws(() => normalizeProvider(azure({ models: ['two words'] })), /one token/);
+});
+
+test('registry add, bind and remove use a temp file', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'providers.json');
+  assert.deepEqual(loadProviders({ file }).providers, []);
+  const added = addProvider(azure(), { file });
+  assert.equal(added.id, 'azure-foundry');
+  assert.equal(providerById('azure-foundry', { file }).kind, 'azure-foundry');
+  assert.throws(() => addProvider(azure(), { file }), /already registered/);
+
+  const strategy = { agents: [{ id: 'codex', model: 'gpt-5' }, { id: 'agy', model: 'gemini' }] };
+  const bound = bindProvider(strategy, { agent: 'codex', provider: 'azure-foundry', model: 'gpt-5.6-sol' }, { file });
+  const codex = bound.strategy.agents.find((a) => a.id === 'codex');
+  assert.equal(codex.provider, 'azure-foundry');
+  assert.equal(codex.providerModels['azure-foundry'], 'gpt-5.6-sol');
+  assert.equal(bound.model, 'gpt-5.6-sol');
+  assert.throws(() => bindProvider(strategy, { agent: 'agy', provider: 'azure-foundry' }, { file }), /no provider adapter|does not support/);
+  assert.throws(() => bindProvider(strategy, { agent: 'codex', provider: 'azure-foundry', fallback: 'azure-foundry' }, { file }), /own fallback/);
+
+  const emptyFile = path.join(tempDir(), 'providers.json');
+  addProvider(azure({ id: 'empty-provider', models: [] }), { file: emptyFile });
+  assert.throws(() => bindProvider(strategy, { agent: 'codex', provider: 'empty-provider' }, { file: emptyFile }), /no models yet/);
+
+  assert.deepEqual(removeProvider('azure-foundry', { file }), []);
+  assert.equal(providerById('azure-foundry', { file }), null);
+});
+
+test('vault stores 600, masks, fingerprints and never returns the key', () => {
+  const dir = tempDir();
+  const stateDir = path.join(dir, 'state');
+  const key = 'azure-secret-key-1234567890';
+  const saved = saveProviderKey('azure-foundry', key, { stateDir });
+  assert.equal(saved.masked.includes(key), false);
+  assert.equal(saved.fingerprint, fingerprint(key));
+  const file = providerKeyFile('azure-foundry', { stateDir });
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(file, 'utf8').trim(), key);
+  const info = providerKeyInfo('azure-foundry', { stateDir, envKey: 'NOT_SET', env: {} });
+  assert.equal(info.found, true);
+  assert.equal(info.fingerprint, fingerprint(key));
+  assert.equal(JSON.stringify(info).includes(key), false);
+  assert.equal(readProviderKey('azure-foundry', { stateDir, envKey: 'NOT_SET', env: {} }), key);
+  assert.equal(readProviderKey('azure-foundry', { stateDir, envKey: 'AZURE_FOUNDRY_API_KEY', env: { AZURE_FOUNDRY_API_KEY: 'env-key-12345678' } }), 'env-key-12345678');
+  assert.equal(removeProviderKey('azure-foundry', { stateDir }).removed, true);
+  assert.equal(providerKeyInfo('azure-foundry', { stateDir, envKey: 'NOT_SET', env: {} }).found, false);
+});
+
+test('credential probe is read-only and does not echo the key', async () => {
+  const provider = normalizeProvider(azure());
+  let seen = null;
+  const ok = await testProviderCredential(provider, 'azure-secret-key-1234567890', {
+    fetchImpl: async (url, opts) => { seen = { url, headers: opts.headers }; return { ok: true, status: 200 }; }
+  });
+  assert.equal(ok.ok, true);
+  assert.match(seen.url, /\/deployments\?api-version=v1$/);
+  assert.equal(seen.headers['api-key'], 'azure-secret-key-1234567890');
+  assert.equal(JSON.stringify(ok).includes('azure-secret-key'), false);
+
+  const bad = await testProviderCredential(provider, 'azure-secret-key-1234567890', {
+    fetchImpl: async () => ({ ok: false, status: 401 })
+  });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'http_401');
+  assert.equal(JSON.stringify(bad).includes('azure-secret-key'), false);
+});
+
+test('codex profile writes a provider block and a profile selector', () => {
+  const provider = normalizeProvider(azure({
+    id: 'azure-openai',
+    kind: 'azure-openai',
+    endpoint: 'https://example.openai.azure.com',
+    apiVersion: '',
+    auth: { mode: 'api-key' }
+  }));
+  const out = codexProfile(provider, { model: 'gpt-5.6-sol', home: '/tmp/a2m-home' });
+  assert.equal(out.file, '/tmp/a2m-home/.codex/azure-openai.config.toml');
+  assert.match(out.after, /model_provider = "azure-openai"/);
+  assert.match(out.after, /base_url = "https:\/\/example.openai.azure.com\/openai"/);
+  assert.match(out.after, /env_key = "AZURE_OPENAI_API_KEY"/);
+  assert.match(out.after, /query_params = \{ api-version = "2025-04-01-preview" \}/);
+  assert.deepEqual(providerFlags('codex', provider), ['--profile', 'azure-openai']);
+});
+
+test('goose config merges active_provider and preserves unrelated settings', () => {
+  const provider = normalizeProvider(azure());
+  const raw = [
+    'GOOSE_MODE: auto',
+    'providers:',
+    '  openai:',
+    '    enabled: true',
+    '    model: gpt-x',
+    'extensions:',
+    '  developer:',
+    '    enabled: true',
+    ''
+  ].join('\n');
+  const out = gooseConfig(raw, provider, { model: 'gpt-5.6-sol', home: '/tmp/a2m-home' });
+  assert.match(out.after, /^active_provider: azure_foundry$/m);
+  assert.match(out.after, /  azure_foundry:\n    enabled: true\n    model: gpt-5.6-sol\n    configured: true/);
+  assert.match(out.after, /extensions:\n  developer:\n    enabled: true/);
+  assert.match(out.after, /  openai:\n    enabled: true/);
+  assert.equal(out.gooseId, 'azure_foundry');
+
+  const legacy = gooseConfig('GOOSE_PROVIDER: openai\nGOOSE_MODEL: gpt-x\n', provider, { model: 'gpt-5.6-sol' });
+  assert.match(legacy.after, /^GOOSE_PROVIDER: azure_foundry$/m);
+  assert.match(legacy.after, /^GOOSE_MODEL: gpt-5.6-sol$/m);
+});
+
+test('goose config parser reads new and legacy shapes without inventing values', () => {
+  const current = parseGooseConfig([
+    'active_provider: azure_foundry',
+    'providers:',
+    '  azure_foundry:',
+    '    enabled: true',
+    '    model: gpt-5.6-sol',
+    '    configured: true'
+  ].join('\n'));
+  assert.equal(current.provider, 'azure_foundry');
+  assert.equal(current.model, 'gpt-5.6-sol');
+
+  const legacy = parseGooseConfig('GOOSE_PROVIDER: openrouter\nGOOSE_MODEL: qwen/qwen3-coder\n');
+  assert.equal(legacy.provider, 'openrouter');
+  assert.equal(legacy.model, 'qwen/qwen3-coder');
+
+  const empty = parseGooseConfig('');
+  assert.equal(empty.provider, null);
+  assert.equal(empty.model, null);
+});
+
+test('provider env exports reference the vault file and never contain the key', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  addProvider(azure(), { file });
+  const strategy = {
+    agents: [{
+      id: 'goose', enabled: true, model: 'gpt-5.6-sol',
+      provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': 'gpt-5.6-sol' }
+    }]
+  };
+  const lines = providerEnvExports(strategy, { file, stateDir });
+  const body = lines.join('\n');
+  assert.match(body, /export AZURE_FOUNDRY_ENDPOINT="https:\/\/example/);
+  assert.match(body, /export AZURE_FOUNDRY_API_KEY="\$\(cat ".*azure-foundry\.key"/);
+  assert.equal(body.includes('super-secret'), false);
+  const env = providerEnv(normalizeProvider(azure()), { keyValue: 'super-secret', model: 'gpt-5.6-sol' });
+  assert.equal(env.AZURE_FOUNDRY_API_KEY, 'super-secret');
+  assert.equal(env.AZURE_FOUNDRY_MODEL, 'gpt-5.6-sol');
+});
+
+test('provider state exposes masks and fingerprints but no secret', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  addProvider(azure(), { file });
+  const key = 'azure-secret-key-1234567890';
+  saveProviderKey('azure-foundry', key, { stateDir });
+  const strategy = { agents: [{ id: 'goose', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': 'gpt-5.6-sol' } }] };
+  const state = providerState(strategy, [], { file, stateDir, env: {} });
+  const text = JSON.stringify(state);
+  assert.equal(text.includes(key), false);
+  assert.equal(state.providers[0].credential.fingerprint, fingerprint(key));
+  assert.deepEqual(state.providers[0].agents, ['goose']);
+  assert.equal(state.bindings.find((b) => b.agent === 'goose').provider, 'azure-foundry');
+});
+
+test('adapter support is explicit, not guessed', () => {
+  const azureProvider = normalizeProvider(azure());
+  assert.equal(canBind('goose', azureProvider).ok, true);
+  assert.equal(canBind('codex', azureProvider).ok, true);
+  assert.equal(canBind('agy', azureProvider).ok, false);
+  assert.equal(canBind('opencode', azureProvider).ok, false);
+  assert.equal(canBind('codex', 'native').ok, true);
+  assert.equal(providersFile().endsWith(path.join('data', 'providers.json')), true);
+});
+
+
+test('fleet lanes carry provider fallbacks and drop them when native again', () => {
+  const strategy = {
+    agents: [{
+      id: 'codex', lane: 'core implementation', model: 'gpt-5', enabled: true,
+      baseFlags: '', extraFlags: '', modelFlag: '--model', effort: '',
+      provider: 'native', providerFallback: ['azure-foundry'],
+      providerModels: { 'azure-foundry': 'gpt-5.6-sol' }
+    }],
+    projects: { demo: { apply: true, agents: ['codex'] } },
+    policy: { maxConcurrent: 3 }
+  };
+  const scan = {
+    agents: [{ id: 'codex', lane: 'core implementation', ready: true, dispatchable: true }],
+    projects: [{ name: 'demo', agentsUsed: ['codex'] }]
+  };
+  const fj = fleetJson(strategy, 'demo', scan);
+  assert.equal(fj.lanes[0].provider, 'native');
+  assert.deepEqual(fj.lanes[0].providerFallback, ['azure-foundry']);
+  assert.equal(fj.lanes[0].providerModels['azure-foundry'], 'gpt-5.6-sol');
+
+  const stale = JSON.stringify({ lanes: [{ agent: 'codex', provider: 'azure-foundry', providerFallback: ['azure-foundry'] }] });
+  const native = { ...fj, lanes: [{ ...fj.lanes[0], provider: undefined, providerFallback: undefined, providerModels: undefined }] };
+  delete native.lanes[0].provider;
+  delete native.lanes[0].providerFallback;
+  delete native.lanes[0].providerModels;
+  const merged = mergeFleet(stale, native);
+  assert.equal('provider' in merged.lanes[0], false);
+  assert.equal('providerFallback' in merged.lanes[0], false);
+});
+
+
+test('openai provider gets a default Codex base URL and probe URL', async () => {
+  const provider = normalizeProvider({ id: 'openai-main', kind: 'openai', models: ['gpt-6.1-sol'], auth: { mode: 'api-key' } });
+  const out = codexProfile(provider, { model: 'gpt-6.1-sol', home: '/tmp/a2m-home' });
+  assert.match(out.after, /base_url = "https:\/\/api.openai.com\/v1"/);
+  let seen = '';
+  const probe = await testProviderCredential(provider, 'sk-test-1234567890', {
+    fetchImpl: async (url) => { seen = url; return { ok: true, status: 200 }; }
+  });
+  assert.equal(probe.ok, true);
+  assert.equal(seen, 'https://api.openai.com/v1/models');
+});
+
+test('agent-project selects the fallback provider and masks the key', { skip: !which('codex') }, () => {
+  const dir = tempDir();
+  const project = path.join(dir, 'proj');
+  const stateDir = path.join(dir, 'state');
+  const providerFile = path.join(dir, 'providers.json');
+  fs.mkdirSync(path.join(project, 'docs', 'agents'), { recursive: true });
+  fs.mkdirSync(path.join(stateDir, 'providers'), { recursive: true });
+  addProvider(azure({ id: 'azure-test', endpoint: 'https://example.services.ai.azure.com/api/projects/demo' }), { file: providerFile });
+  saveProviderKey('azure-test', 'azure-secret-key-1234567890', { stateDir });
+  fs.writeFileSync(path.join(project, 'docs', 'agents', 'fleet.json'), JSON.stringify({
+    schema: 1,
+    lanes: [{
+      agent: 'codex', lane: 'core implementation', model: 'gpt-6.1-sol', flags: '',
+      provider: 'native', providerFallback: ['azure-test'], providerModels: { 'azure-test': 'gpt-5.6-sol' }
+    }],
+    policy: {}
+  }));
+  fs.writeFileSync(path.join(project, 'task.md'), '# smoke task\n');
+  const dispatcher = path.join(dir, 'dispatch');
+  fs.writeFileSync(dispatcher, '#!/usr/bin/env bash\ncase "$1" in\n  codex) exit 0 ;;\n  *) exit 1 ;;\nesac\n', { mode: 0o755 });
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const r = spawnSync(process.execPath, [
+    path.join(root, 'bin', 'agent-project'), project,
+    '--brief', 'task.md', '--dispatcher', dispatcher, '--fallback', '--dry-run'
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, AGENT2MIND_PROVIDERS: providerFile, AGENT2MIND_STATE: stateDir }
+  });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.provider.id, 'azure-test');
+  assert.equal(out.provider.source, 'fallback');
+  assert.match(out.flags, /--profile azure-test/);
+  assert.equal(out.env.AZURE_FOUNDRY_API_KEY, '<from vault>');
+  assert.equal(JSON.stringify(out).includes('azure-secret-key-1234567890'), false);
+});
+
+
+test('unbind removes the provider, fallback and model mapping', () => {
+  const strategy = { agents: [{ id: 'codex', provider: 'azure-foundry', providerFallback: ['azure-foundry'], providerModels: { 'azure-foundry': 'gpt-5.6-sol' } }] };
+  const out = unbindProvider(strategy, 'azure-foundry');
+  assert.equal(out.changed, true);
+  assert.equal(out.strategy.agents[0].provider, 'native');
+  assert.deepEqual(out.strategy.agents[0].providerFallback, []);
+  assert.deepEqual(out.strategy.agents[0].providerModels, {});
+});
+
+
+test('Foundry API version is optional and only passed when set', () => {
+  const bare = normalizeProvider(azure({ apiVersion: '' }));
+  const profile = codexProfile(bare, { model: 'gpt-5.6-sol', home: '/tmp/a2m-home' });
+  assert.doesNotMatch(profile.after, /query_params/);
+  assert.equal('AZURE_FOUNDRY_API_VERSION' in providerEnv(bare, { keyValue: 'k', model: 'gpt-5.6-sol' }), false);
+
+  const versioned = normalizeProvider(azure());
+  assert.equal(providerEnv(versioned, { keyValue: 'k', model: 'gpt-5.6-sol' }).AZURE_FOUNDRY_API_VERSION, 'v1');
+  assert.match(codexProfile(versioned, { model: 'gpt-5.6-sol', home: '/tmp/a2m-home' }).after, /query_params/);
+});
+
+
+test('v1 endpoints omit api-version in Codex, Goose env and the probe', async () => {
+  const provider = normalizeProvider(azure({
+    id: 'azure-openai', kind: 'azure-openai',
+    endpoint: 'https://example.openai.azure.com/openai/v1',
+    apiVersion: '2025-04-01-preview',
+    auth: { mode: 'api-key' }
+  }));
+  const profile = codexProfile(provider, { model: 'gpt-5.6-sol', home: '/tmp/a2m-home' });
+  assert.doesNotMatch(profile.after, /query_params/);
+  const env = providerEnv(provider, { keyValue: 'k', model: 'gpt-5.6-sol' });
+  assert.equal('AZURE_OPENAI_API_VERSION' in env, false);
+  let seen = '';
+  await testProviderCredential(provider, 'sk-test-1234567890', {
+    fetchImpl: async (url) => { seen = url; return { ok: true, status: 200 }; }
+  });
+  assert.equal(seen, 'https://example.openai.azure.com/openai/v1/models');
+});
+
+
+test('Foundry v1 resource endpoints normalize for Goose and Codex', () => {
+  const endpoint = 'https://example.services.ai.azure.com/openai/v1';
+  assert.equal(foundryGooseEndpoint(endpoint), 'https://example.services.ai.azure.com');
+  assert.equal(foundryBaseUrl('https://example.services.ai.azure.com'), 'https://example.services.ai.azure.com/openai/v1');
+  const provider = normalizeProvider(azure({ kind: 'azure-foundry', endpoint, apiVersion: '' }));
+  const env = providerEnv(provider, { keyValue: 'k', model: 'gpt-6-luna' });
+  assert.equal(env.AZURE_FOUNDRY_ENDPOINT, 'https://example.services.ai.azure.com');
+  const profile = codexProfile(provider, { model: 'gpt-6-luna', home: '/tmp/a2m-home' });
+  assert.match(profile.after, /base_url = "https:\/\/example.services.ai.azure.com\/openai\/v1"/);
+  assert.doesNotMatch(profile.after, /query_params/);
+});
+
+
+test('Foundry probe falls back to a Responses call for a typed deployment', async () => {
+  const provider = normalizeProvider(azure({
+    kind: 'azure-foundry',
+    endpoint: 'https://example.services.ai.azure.com/openai/v1',
+    apiVersion: '',
+    models: [{ id: 'gpt-6-luna' }]
+  }));
+  const calls = [];
+  const out = await testProviderCredential(provider, 'foundry-key', {
+    fetchImpl: async (url, opts) => {
+      calls.push({ url, method: opts.method, headers: opts.headers, body: opts.body });
+      if (opts.method === 'POST') return { ok: true, status: 200 };
+      return { ok: false, status: 404 };
+    }
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.method, 'responses');
+  assert.equal(calls[1].method, 'POST');
+  assert.match(calls[1].url, /\/openai\/v1\/responses$/);
+  // Azure rejects a JSON body without content-type, and the Responses API
+  // rejects max_output_tokens below 16 — either made a valid key fail.
+  assert.equal(calls[1].headers['content-type'], 'application/json');
+  assert.ok(JSON.parse(calls[1].body).max_output_tokens >= 16);
+});
+
+test('provider id routes do not swallow the generic /api/providers/discover', () => {
+  // Regression: the form's "Test key & fetch models" posts to
+  // /api/providers/discover, which also ends with /discover and used to parse
+  // as an empty id → "provider not registered".
+  assert.equal(providerRouteId('/api/providers/discover', 'discover'), null);
+  assert.equal(providerRouteId('/api/providers/azure-foundry/discover', 'discover'), 'azure-foundry');
+  assert.equal(providerRouteId('/api/providers/azure-foundry/key', 'key'), 'azure-foundry');
+  assert.equal(providerRouteId('/api/providers/azure-foundry/test', 'test'), 'azure-foundry');
+  assert.equal(providerRouteId('/api/providers/a/b/test', 'test'), null);
+  assert.equal(providerRouteId('/api/providers/%E0%A4%A/test', 'test'), null);
+  assert.equal(providerRouteId('/api/providers', 'test'), null);
+});

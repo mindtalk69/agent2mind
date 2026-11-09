@@ -69,6 +69,7 @@
         <span class="sr-only">System theme</span>
       </label>
     </div>
+    <button id="service-btn" class="btn ghost" title="agent2mind.service status and one-click restart">Restart service</button>
     <button id="rescan" class="btn ghost">Refresh state</button>
     <a id="export" class="btn primary" href="/api/export" download="STRATEGY.md">Export strategy</a>
   </div>
@@ -105,6 +106,10 @@
     <button type="button" class="btn ghost" id="scan-agents" title="Finds curated installed CLIs missing from the roster, previews them, then registers only what you confirm.">Scan &amp; register</button>
     <span class="hint" id="probe-out"></span>
   </form>
+  <div class="provider-bar">
+    <button type="button" class="btn ghost" id="open-providers" title="Register provider credentials and bind them to agents">Providers &amp; credentials</button>
+    <span class="hint" id="provider-summary">no providers registered</span>
+  </div>
   <details class="fleet-help">
     <summary>Fleet field guide — every field, card control and button</summary>
     <div class="fh-scroll"><table>
@@ -380,6 +385,9 @@
 <div id="verify-modal" class="modal" hidden></div>
 <div id="tooling-modal" class="modal" hidden></div>
 <div id="env-modal" class="modal" hidden></div>
+<div id="provider-modal" class="modal" hidden></div>
+<div id="provider-remove-modal" class="modal remove-modal" hidden></div>
+<div id="service-modal" class="modal" hidden></div>
 <div id="toast" class="toast"></div>
 <script src="/logos.js" defer></script>
 <script src="/arch-model.js" defer></script>
