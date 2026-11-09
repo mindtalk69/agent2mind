@@ -17,6 +17,11 @@ agent2mind, not Context7.
 in `/home/mlk/.hermes`; the orca account has a separate `/home/orca/.hermes` profile. Restarting the
 orca gateway does not load the mlk MCP servers.
 
+The Fleet tab's **coordinators** strip reports only what the dashboard's account resolves for
+`claude`, `hermes` and `jev`. It is not a roster and never dispatches: `hermes · not on PATH` there
+means the service account cannot see this account's binary (the homes are separate), not that Hermes
+was removed from the fleet.
+
 Run Hermes in one account only:
 
 ```bash

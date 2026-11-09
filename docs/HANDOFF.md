@@ -1,5 +1,76 @@
 # Handoff — state of agent2mind
 
+_2026-11-10, kimi dispatchable: the shared `/usr/local/bin/agent-dispatch` now carries the `kimi)`
+branch (installed from `.agents/bin/agent-dispatch-kimi`; the old file was backed up as
+`/usr/local/bin/agent-dispatch.bak.*`, `bash -n` clean, `run_agent()` + `cmd_run()` whitelist extended,
+`agent-dispatch run kimi …` reaches the task-file check instead of `unknown agent`). With the branch
+real, `data/agents.json` flipped kimi `dispatchable: true` (600 backup `agents.json.agent2mind.bak.*`)
+and its note names the installed branch; `src/discovery.mjs`’s candidate follows. `verifyAgent`:
+`dispatcher` and `dispatcher-flags` pass, `headless` passes; `model` still needs the **orca** login
+(mlk’s `~/.kimi-code/config.toml` is comment-only, orca’s snapshot reports `kimi-code/k3.1-pro`).
+Architecture’s amber “Waiting — Dispatcher has no branch” clears only after `agent2mind` restarts,
+because `AGENTS` is loaded at import. The installed shared file is a snapshot with a PATH prepend for
+`.agents/bin`; regenerate it with `tools/patch-dispatcher.mjs` when the root dispatcher changes.
+`docs/KIMI.md` was rewritten for the new state. **Residual:** a generated project lane keeps the old
+`dispatchable: false` until that project is applied again — `sapa-bnn`’s kimi lane still reads false in
+the capability snapshot, so one Preview/Apply is needed for Hermes to see it as dispatchable. Restart
+confirmed 02:20:30 WIB; snapshot 02:20:35 reports kimi `dispatchable: true`, model
+`kimi-code/k3.1-pro`. `npm test` passes 372/372._
+
+_2026-11-10, stale fleet model: sapa-bnn's `fleet.json` said codex ran `gpt-5.6-sol` while the live
+config and the global strategy said `gpt-6.1-sol`. Regenerating alone would **not** have fixed it:
+`data/strategy.json` carried a project override
+`projects.sapa-bnn.lanes.codex.model: "gpt-5.6-sol"`, and `fleetJson()` prefers the override over the
+global model. Fixed through agent2mind's own path — `assignProjectAgents(…, model: "gpt-6.1-sol")` +
+`saveStrategy` (600 backup of `data/strategy.json`) — then rebuilt the plan and applied only the
+`project:sapa-bnn` `fleet.json` change via `applyPlan` (one sandbox escalation, because the project is
+outside this checkout). Result: codex lane `model`/`flags` = `gpt-6.1-sol`, 10 lanes, backup
+`fleet.json.agent2mind.bak.2026-11-09T18-46-35-787Z` mode 600; `node src/cli.mjs plan` no longer lists
+that fleet. `env.sh`, `.profile`, `.bashrc` and sapa-bnn's `CLAUDE.md`/`AGENTS.md` remain pending.
+**Still stale:** `/home/mlk/projects/sim-koreksi/docs/agents/fleet.json` (codex `gpt-5.6-sol`,
+generated 2026-11-07). It has no strategy override, so regeneration will fix it, but the project is
+`apply: false`, so Apply skips it — tick it in Projects or regenerate it explicitly. `npm test`
+passes 370/370._
+
+_2026-11-10, kimi dispatch: “kimi can only be run by hand” compressed two machine facts into one
+phrase. `data/agents.json` has kimi `dispatchable: false`; `/usr/local/bin/agent-dispatch` has no
+`kimi)` branch in either the `cmd_run()` whitelist or `run_agent()`, so `agent-dispatch run kimi …`
+dies `unknown agent 'kimi'`. The old capability reason `no dispatcher` and Verify's “registered
+manual-only” are what the orchestrator paraphrased. Kimi 2.4.1 **does** have a headless contract
+(`kimi -p/--prompt`, `--auto`; `src/headless.mjs`). The login is per account and the operator
+configured **orca** with a default model on 2026-11-10; **mlk** is still comment-only, and `kimi -p`
+there exits 1 *No model configured*. A dispatch must therefore run as orca. `src/scan.mjs` now reads
+that account's `default_model` (`readKimiConfig`, explicit `KIMI_FLAGS --model` wins), so the service
+shows the real model instead of `—`. A validated private copy exists at
+`.agents/bin/agent-dispatch-kimi` — branch after `goose)`, extended whitelist, PATH prepended so
+`need kimi` resolves for orca, `bash -n` clean. No lane, no `dispatchable` flip and no root install
+were made. Wording is now precise — `no dispatcher branch`
+(`src/capabilities.mjs`) and `no dispatcher branch; agent-dispatch cannot schedule it`
+(`src/verify.mjs`, whose manual step also prints the headless command and the copy tool). New
+`src/dispatch-patch.mjs` + `tools/patch-dispatcher.mjs` transform a dispatcher **copy**: insert the
+kimi branch after `goose)`, extend the whitelist and its error text, optional `--path` prepend,
+idempotent, fails loudly if the anchors move, refuses `/usr/local/bin/agent-dispatch`, backs up an
+existing target 600. Validated against the live file: one branch line plus the whitelist, `bash -n`
+clean; the root install is a printed sudo command, not executed. `docs/KIMI.md` covers the
+per-account login, private copy, lane and verification; README and `docs/PROJECT-RUNTIME.md` link it.
+5 tests in `test/dispatch-patch.test.mjs` + 4 in `test/kimi-config.test.mjs`; `npm test` passes
+370/370._
+
+_2026-11-10, coordinator strip: “installed Hermes, never in the fleet” was policy, not a failed
+install — `EXCLUDED` (`src/agents.mjs`) plus no `hermes` entry in `DISCOVERABLE` meant neither the
+roster nor **Scan & register** could ever offer a coordinator. That policy is unchanged; the Fleet
+now states it instead of hiding it. `src/agents.mjs` owns one `COORDINATORS` list (Claude =
+Orchestrator, Hermes = Agent Coordinator, JEV = Orchestration Partner, no CLI); `src/scan.mjs`
+(`scanCoordinators`) resolves only `which(bin)` — no CLI spawn, so no side effects — and `scanAll()`
+now carries `coordinators` and the `account` that proved them. The Fleet renders a read-only strip
+(`#coordinators` in `public/index.html`, `renderCoordinators()` in `public/app.js`) with the path or
+`not on PATH`, and `node src/cli.mjs scan` prints the same lines. It grants nothing: no lane, no model
+picker, no removal, no dispatch. **Known and intended:** the operator's `hermes` is
+`/home/mlk/.local/bin/hermes` with `/home/mlk` mode 750, so the `orca` service reports `not on PATH`;
+the accounts have separate Hermes homes (`docs/HERMES.md`). 4 tests in `test/coordinators.test.mjs`;
+`npm test` passes 361/361. Static `public/` needs a hard reload; the new `scan.coordinators` field
+needs a service restart._
+
 _2026-11-10: provider flow made to actually work (register → test → fetch models → assign); on
 `main` @ `0f55b19`, `npm test` 357/357. Root causes, in the order they bit the operator:
 **(1) Register never saved** — the provider form has `<input name="id">`, so `form.id` is that input
@@ -562,6 +633,7 @@ model and the OpenRouter key end to end.
 | `src/orca-monitor.mjs` | read-only Orca orchestration observer (never `check`, never mutates) |
 | `src/openrouter.mjs` | catalog, credits, prices, key handling |
 | `src/discovery.mjs` | curated known-agent CLI discovery; returns installed-but-unregistered candidates |
+| `src/dispatch-patch.mjs` | idempotent transform that adds a `kimi)` branch to a dispatcher copy; never writes the root file |
 | `src/context.mjs` | project scan + `CLAUDE.md`/`AGENTS.md`/`CONTEXT.md` generators + doc lint (LLM-wiki schema/glossary) |
 | `src/orchestrator.mjs` | Claude + JEV + Hermes orchestrator contract; inserted into both project docs on Apply |
 | `src/ladder.mjs` | dispatch ladder: routing-log evidence → ordered rungs + `LADDER.md` (LLM-wiki index) |
@@ -578,6 +650,7 @@ model and the OpenRouter key end to end.
 | `tools/commit-tooling.sh` | review/commit the RTK + jCodeMunch files; run as orca |
 | `tools/clean-global-claude.sh` | remove the duplicate brief line, fix worktree wording |
 | `tools/clean-global-settings.mjs` | drop stale Caveman hooks; dry-run unless `--apply` |
+| `tools/patch-dispatcher.mjs` | write a private dispatcher copy with a kimi) branch; `--check`; refuses the root file |
 | `tools/stage-global-cleanup.sh` | copy the global config into `.cleanup/` for inspection |
 | `public/exec-model.js` | execution event model: dedupe, late events, live adapters, deterministic simulation |
 | `public/` | dashboard: Fleet/Projects/Tooling/Architecture tabs, picker, diagrams |

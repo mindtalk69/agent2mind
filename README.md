@@ -352,10 +352,11 @@ An agent with no binary on PATH is registered but shown as **not ready** — tha
 Its history starts at zero, which is the "a lane exists only after ~3 logged dispatches" rule.
 
 **Models vs agents.** Qwen and MiniMax are *models*; **Kimi** is both a model family and the separate
-Kimi Code CLI. Use the models through `pi` / `opencode`; the CLI is discoverable under `.agents/bin` but
-is marked **dispatch unsupported** until `agent-dispatch` has a branch for it. The Fleet models row keeps
-Qwen, MiniMax and Kimi visible with family colors even when the catalog lacks an id — a catalog miss is
-amber **not in catalog**, never hidden. Add a CLI only when it
+Kimi Code CLI. Use the models through `pi` / `opencode`; the CLI is discoverable under `.agents/bin` and
+gained a shared `agent-dispatch` branch on 2026-11-10 (its first lane is in `sapa-bnn` — see
+[`docs/KIMI.md`](docs/KIMI.md) for the per-account login). The
+Fleet models row keeps Qwen, MiniMax and Kimi visible with family colors even when the catalog lacks an
+id — a catalog miss is amber **not in catalog**, never hidden. Add a CLI only when it
 brings something the model cannot — its own tool loop, sandbox or context handling — because a new agent
 also costs an install, an auth flow, a flag probe and a lane with no history.
 
@@ -528,6 +529,16 @@ The Fleet tab includes the same reference in an expandable **field guide**. Ever
 > **Apply starts disabled.** It becomes clickable only after **Preview plan** finds writable changes
 > (or a `Sync With Orca` symlink). If you do not see the button after upgrading, restart the service
 > and hard-refresh the browser.
+
+### Coordinators are observed, not dispatched
+
+Above the agent cards, a read-only strip lists **Claude**, **Hermes** and **JEV** with the binary the
+account running the dashboard can resolve (`not on PATH` otherwise; JEV is a service, so it has no
+CLI). They never appear in `data/agents.json`, in **Scan & register**, in a ladder or in a
+`fleet.json` lane: no coordinator gets a lane, a model or a dispatch from this panel. The strip is
+evidence about *this account's* install, not a roster membership test — `hermes` under
+`/home/mlk/.local/bin` is invisible to the `orca` service, which owns a separate `~/.hermes` profile.
+`node src/cli.mjs scan` prints the same three lines.
 
 ### Add-agent form
 

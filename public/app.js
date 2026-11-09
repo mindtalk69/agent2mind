@@ -181,7 +181,33 @@ function renderKPIs() {
   $('#kpis').innerHTML = tiles.map((t) => `<div class="kpi"><div class="v" data-count="${typeof t.v === 'number' ? t.v : ''}">${esc(t.v)}</div><div class="l">${esc(t.l)}</div><div class="s">${esc(t.s)}</div></div>`).join('');
 }
 
+// Coordinators are visible, never workers: no lane, no model, no dispatch.
+// The strip reports only the one machine fact this account can prove — whether
+// the CLI resolves on its PATH. A missing binary here is an install/account
+// fact, not a roster bug.
+function renderCoordinators() {
+  const el = $('#coordinators');
+  if (!el) return;
+  const list = S.scan.coordinators || [];
+  if (!list.length) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  const account = S.scan.account || '?';
+  el.innerHTML = `<span class="coord-head">coordinators <span>${esc(account)} · observed, never workers</span></span>`
+    + list.map((c) => {
+      const where = c.bin ? (c.found ? c.path : 'not on PATH') : 'service · no CLI';
+      const kind = !c.bin ? 'service' : (c.found ? 'on' : 'off');
+      const title = !c.bin
+        ? `${c.id} runs as a service, not a CLI`
+        : c.found
+          ? `${c.id} resolves for account ${account}: ${c.path}`
+          : `${c.id} does not resolve for account ${account}; agent installs are per account`;
+      return `<span class="coord ${kind}" data-coordinator="${esc(c.id)}" title="${esc(title)}">`
+        + `<i class="coord-dot"></i><b>${esc(c.id)}</b><span class="role">${esc(c.role)}</span><span class="where">${esc(where)}</span></span>`;
+    }).join('');
+}
+
 function renderFleet() {
+  renderCoordinators();
   const strat = Object.fromEntries(S.strategy.agents.map((a) => [a.id, a]));
   $('#fleet').innerHTML = S.scan.agents.map((a) => {
     const s = strat[a.id] || { model: '', extraFlags: '' };

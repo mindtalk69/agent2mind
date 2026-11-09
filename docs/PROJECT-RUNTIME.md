@@ -66,6 +66,8 @@ The wrapper reads the chosen file and requires an actual `<agent>)` case branch.
 make a CLI usable even when the shared dispatcher has no branch, but the agent still has to be
 registered (`data/agents.json`) and ready. For Goose: register it through **Fleet → Scan &
 register**, then set `runtime.dispatcher` (or pass `--dispatcher`); do not edit the root-owned copy.
+`node tools/patch-dispatcher.mjs --out ~/bin/agent-dispatch` builds such a copy for Kimi from the
+current shared file; [`docs/KIMI.md`](KIMI.md) has the login, lane and verification steps.
 
 ## Model failures
 

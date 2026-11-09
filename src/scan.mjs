@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { hostname } from 'node:os';
+import { hostname, userInfo } from 'node:os';
 import { execFileSync } from 'node:child_process';
-import { AGENTS, byId, EXCLUDED, envVar } from './agents.mjs';
+import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { providerModels } from './providers.mjs';
@@ -52,6 +52,20 @@ export function probeBin(bin, { helpArgs = ['--help'] } = {}) {
   const effortFlag = (help.match(/--[a-z-]*effort[a-z-]*/) || [])[0] || null;
   const providerLine = (help.split('\n').find((l) => /provider/i.test(l)) || '').trim().slice(0, 120);
   return { bin, found: true, path: p, modelFlag, effortFlag, version, providerLine, help, helpArgs: args };
+}
+
+function accountName() {
+  try { return userInfo().username; } catch { return process.env.USER || process.env.LOGNAME || null; }
+}
+
+// Read-only evidence for the coordinators (Claude, Hermes, JEV). They are never
+// roster agents, so this is the only machine fact the Fleet can show about them:
+// whether this account can resolve the CLI. Presence is not a lane.
+export function scanCoordinators({ whichFn = which, coordinators = COORDINATORS } = {}) {
+  return coordinators.map((c) => {
+    const binPath = c.bin ? whichFn(c.bin) : null;
+    return { id: c.id, role: c.role, bin: c.bin, found: !!binPath, path: binPath || null };
+  });
 }
 
 export function readCatalog() {
@@ -224,6 +238,17 @@ export function gooseModelInConfig(cfg) {
   return !!(cfg && cfg.present && cfg.model && cfg.provider && !GOOSE_FIRST_PARTY.has(String(cfg.provider).toLowerCase()));
 }
 
+// Kimi stores its login/default in ~/.kimi-code/config.toml. The CLI's own error
+// message names `default_model` as the setting, so read that key rather than
+// trying to model the provider tables. This is display evidence, not authority:
+// an explicit --model/KIMI_FLAGS still wins, because kimi supports -m.
+export function readKimiConfig(file = path.join(P.HOME, '.kimi-code', 'config.toml')) {
+  const raw = read(file);
+  const present = raw != null;
+  const m = present ? raw.match(/^\s*default_model\s*=\s*["']?([^"'\s#]+)/m) : null;
+  return { file, present, model: m ? m[1] : null };
+}
+
 export function orcaVersion() {
   try { return execFileSync('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
 }
@@ -290,6 +315,7 @@ export function scanAgents() {
   const codexManaged = codexModelInConfig(codex);
   const goose = readGooseConfig();
   const gooseManaged = gooseModelInConfig(goose);
+  const kimi = readKimiConfig();
 
   return AGENTS.map((def) => {
     const binPath = which(def.bin);
@@ -310,11 +336,13 @@ export function scanAgents() {
           ? { value: goose.model, source: '~/.config/goose/config.yaml' }
           : modelFromFlags
             ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
-            : catModels.length
-              ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
-              : provider.length
-                ? { value: provider[0], source: 'provider catalog' }
-                : { value: null, source: 'unknown' };
+            : def.id === 'kimi' && kimi.model
+              ? { value: kimi.model, source: '~/.kimi-code/config.toml' }
+              : catModels.length
+                ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
+                : provider.length
+                  ? { value: provider[0], source: 'provider catalog' }
+                  : { value: null, source: 'unknown' };
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
@@ -324,6 +352,7 @@ export function scanAgents() {
     // even when the vendor catalog advertises different ids.
     if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
     if (def.id === 'goose' && gooseManaged && !advertised.includes(goose.model)) advertised.unshift(goose.model);
+    if (def.id === 'kimi' && kimi.model && !advertised.includes(kimi.model)) advertised.unshift(kimi.model);
     let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     return {
@@ -334,7 +363,9 @@ export function scanAgents() {
       source: def.source || 'manual', addedAt: def.addedAt || null, dispatchable: def.dispatchable !== false,
       settingsFile: def.settings ? P.expand(def.settings) : null,
       // codex/goose: the file that owns the model, and whether it overrides --model.
-      configFile: def.id === 'codex' && codex.present ? codex.file : def.id === 'goose' && goose.present ? goose.file : null,
+      configFile: def.id === 'codex' && codex.present ? codex.file
+        : def.id === 'goose' && goose.present ? goose.file
+          : def.id === 'kimi' && kimi.present ? kimi.file : null,
       configManaged: def.id === 'codex' ? codexManaged : def.id === 'goose' ? gooseManaged : false,
       // aiProvider, not `provider`: the dashboard's Architecture view treats `provider`
       // as the agent's identity (logo, accent), which must stay codex.
@@ -375,9 +406,11 @@ export function scanAll() {
     generatedAt: new Date().toISOString(),
     host: (() => { try { return hostname(); } catch { return null; } })(),
     home: P.HOME,
+    account: accountName(),
     agentHomeWritable: (() => { try { fs.accessSync(P.HOME, fs.constants.W_OK); return true; } catch { return false; } })(),
     orca: orcaVersion(),
     agents: scanAgents(),
+    coordinators: scanCoordinators(),
     projects: scanProjects(),
     excluded: [...EXCLUDED]
   };

@@ -36,6 +36,14 @@ if (cmd === 'scan') {
     console.log(`${(a.ready ? 'ON ' : 'off')} ${a.id.padEnd(9)} ${String(a.model.value || '—').padEnd(34)} score ${String(h.score ?? '—').padStart(3)}  dispatches ${String(h.dispatches ?? 0).padStart(3)}  ${h.lastDate || ''}`);
   }
   const t = health.totals;
+  const coords = scan.coordinators || [];
+  if (coords.length) {
+    console.log(`\ncoordinators (account ${scan.account || '?'}; observed, never workers)`);
+    for (const c of coords) {
+      const where = c.bin ? (c.found ? c.path : 'not on PATH') : 'service · no CLI';
+      console.log(`     ${c.id.padEnd(8)} ${String(c.role).padEnd(21)} ${where}`);
+    }
+  }
   console.log(`\nfailures: ${Object.entries(t).filter(([k]) => k !== 'dispatches' && t[k]).map(([k, v]) => `${k}=${v}`).join(' ') || 'none'}`);
   const sp = spendFromSessions();
   console.log(`tokens: ${sp.total.total.toLocaleString()} total (${sp.total.input.toLocaleString()} in / ${sp.total.output.toLocaleString()} out) from ${sp.scanned} session files`);

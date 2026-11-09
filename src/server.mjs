@@ -189,8 +189,15 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/plan' && req.method === 'POST') {
       const b = await body(req);
-      const s = b.strategy ? S.saveStrategy(b.strategy) : S.loadStrategy(scanAll());
       const scan = scanAll();
+      // Preview is read-only. Saving the posted copy here meant a stale tab could
+      // roll data/strategy.json back while merely previewing; validate in memory.
+      let s;
+      if (b.strategy) {
+        const errors = S.validateStrategy(b.strategy);
+        if (errors.length) return json(res, 400, { error: 'invalid strategy: ' + errors.join('; '), errors });
+        s = b.strategy;
+      } else s = S.loadStrategy(scan);
       const sync = b.syncOrca ? planOrcaSync(scan, s) : null;
       const plan = S.redactPlan(S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd }));
       return json(res, 200, { ...plan, syncs: sync ? sync.actions : [], syncTarget: sync ? sync.targetDir : null });

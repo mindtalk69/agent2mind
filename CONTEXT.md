@@ -10,7 +10,13 @@ _Avoid_: “all the bots”, “the models”.
 
 **Agent**: a CLI worker with a binary, a lane and a switchable model (codex, agy, dsh, pi, grok,
 muse, opencode, codebuddy). A model name (qwen, minimax, kimi) is not an agent by itself; the Kimi
-Code CLI is a separate binary and is not dispatchable until `agent-dispatch` has a branch for it.
+Code CLI is a separate binary and gained a shared dispatcher branch on 2026-11-10 (`docs/KIMI.md`).
+
+**Coordinator**: Claude, Hermes or JEV — observed by the dashboard but never a worker: no lane, no
+switchable model, no rung and no dispatch. The Fleet's read-only coordinator strip carries one
+machine fact: whether the account running the dashboard resolves that CLI (JEV is a service, so it
+has none). “Not on PATH” there is an install/account fact, not a missing roster entry.
+_Avoid_: calling a coordinator an agent; reading “hermes not on PATH” as “Hermes was removed”.
 
 **Lane**: the kind of work an agent is best at, and the task-type bucket the ladder orders. The lane
 of a dispatch is the evidence that puts it in a bucket.

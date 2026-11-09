@@ -33,9 +33,16 @@ function load() {
 }
 
 export let AGENTS = load();
-// Coordinators are not project workers. One set for the planner, the scanner
-// and the dashboard, so "excluded" cannot mean three different rosters.
-export const EXCLUDED = new Set(['claude', 'hermes', 'jev']);
+// Coordinators are observed but never workers: no lane, no rung, no dispatch.
+// One list for the planner, the scanner, the discovery filter and the Fleet's
+// read-only coordinator strip, so "excluded" cannot mean four different things.
+// `bin: null` means the role is a service, not a CLI (JEV).
+export const COORDINATORS = Object.freeze([
+  { id: 'claude', role: 'Orchestrator', bin: 'claude' },
+  { id: 'hermes', role: 'Agent Coordinator', bin: 'hermes' },
+  { id: 'jev', role: 'Orchestration Partner', bin: null }
+]);
+export const EXCLUDED = new Set(COORDINATORS.map((c) => c.id));
 export const byId = (id) => AGENTS.find((a) => a.id === id);
 export const modes = ['native', 'supported', 'proxy', 'vendor'];
 

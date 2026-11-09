@@ -107,10 +107,10 @@
       "flagNote": "kimi --help: -m/--model; -p/--prompt for headless",
       "openrouter": "vendor",
       "orPrefix": "",
-      "orNote": "Kimi Code CLI — headless `kimi -p`; no Orca id or dispatcher branch",
+      "orNote": "Kimi Code CLI — headless `kimi -p`; shared dispatcher branch installed 2026-11-10; no Orca agent id",
       "source": "scan",
       "addedAt": "2026-11-06T06:57:44.606Z",
-      "dispatchable": false,
+      "dispatchable": true,
       "headless": {
         "helpArgs": [
           "--help"

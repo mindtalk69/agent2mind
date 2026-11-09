@@ -56,6 +56,8 @@ function dispatcherStep(a) {
     commands: [
       `sudoedit /usr/local/bin/agent-dispatch`,
       `# add a ${a.id}) branch under run_agent(); use the CLI's real headless command`,
+      ...(a.headless ? [`# headless contract: ${a.headless.command}`] : []),
+      `# or keep the shared file untouched: node tools/patch-dispatcher.mjs --out ~/bin/agent-dispatch`,
       `sudo bash -n /usr/local/bin/agent-dispatch`,
       `sudo systemctl restart agent2mind`,
       `# then re-run Verify`
@@ -185,7 +187,7 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
       steps.push(flagsStep(a, flagsVar));
     }
   } else {
-    checks.push(fail('dispatcher', 'dispatcher', a.dispatchable === false ? 'registered manual-only; no dispatcher branch' : `no ${a.id}) branch in agent-dispatch`));
+    checks.push(fail('dispatcher', 'dispatcher', a.dispatchable === false ? 'no dispatcher branch; agent-dispatch cannot schedule it' : `no ${a.id}) branch in agent-dispatch`));
     steps.push(dispatcherStep(a));
   }
 

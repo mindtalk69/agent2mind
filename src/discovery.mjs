@@ -4,18 +4,18 @@ import { HEADLESS } from './headless.mjs';
 
 // CLIs we are willing to auto-discover. This is deliberately a short, curated
 // list, not a scan of every executable on PATH: registering an unknown binary as
-// a coding agent would put a stranger on the roster. Kimi, Cline, Freebuff and
+// a coding agent would put a stranger on the roster. Cline, Freebuff and
 // MiniMax Code are included because they are installed locally, but stay
-// non-dispatchable until agent-dispatch grows branches for them; Goose has a
-// branch, so it is dispatchable — its branch just does not pass GOOSE_FLAGS yet.
+// non-dispatchable until agent-dispatch grows branches for them; Kimi and Goose
+// have branches now (Kimi's was installed 2026-11-10).
 export const DISCOVERABLE = [
   ...DEFAULT_AGENTS.map((a) => ({ ...a, dispatchable: true })),
   {
     id: 'kimi', bin: 'kimi', lane: 'review & second opinion', catalog: null,
     flag: '--model', flagVerified: false, headless: HEADLESS.kimi,
-    flagNote: 'no verified model flag yet; agent-dispatch has no kimi branch',
-    openrouter: 'vendor', orNote: 'Kimi Code CLI — installed, not dispatchable yet',
-    dispatchable: false
+    flagNote: 'kimi --help: -m/--model; -p/--prompt for headless',
+    openrouter: 'vendor', orNote: 'Kimi Code CLI — shared dispatcher branch installed 2026-11-10; no Orca id',
+    dispatchable: true
   },
   {
     id: 'goose', bin: 'goose', lane: 'core implementation', catalog: null,

@@ -142,6 +142,10 @@ or brief templates — use `bootstrap` for that.
 - **Remove**: `×` on the card. History stays in the routing logs; only the roster entry goes away.
 
 An agent whose binary isn't on PATH is registered but shown **not ready** — honest, not broken.
+**Dispatch unsupported** is narrower than “can only be run by hand”: it means the shared dispatcher
+has no branch. Cline and Freebuff are the current examples; Kimi had that status until 2026-11-10,
+when it gained the shared branch and a roster flag. [`docs/KIMI.md`](docs/KIMI.md) has the check, the
+per-account login and the regeneration route (`tools/patch-dispatcher.mjs`).
 
 ### 4.5 Create a new project
 
@@ -303,6 +307,12 @@ The failure classes, and what each one is *telling you*:
 | `scope` | touched files the brief didn't name | tighten `Files:` and acceptance criteria |
 | `repair` | you fixed it by hand afterwards | the brief was underspecified — this is the real cost |
 | `slow` | finished but took 30+ min | budget it, or move it to a faster lane |
+
+Above the agent cards, the **coordinators** strip shows Claude, Hermes and JEV with the path the
+dashboard's own account resolves (or `not on PATH`; JEV is a service and has no CLI). They are
+observed, never workers — no lane, no model picker, nothing to remove or dispatch. A `hermes   not on
+PATH` there means the account running the dashboard cannot see that install, not that the roster lost
+Hermes; run `node src/cli.mjs scan` as the account that owns it to compare.
 
 ### 5.1 Architecture command center
 

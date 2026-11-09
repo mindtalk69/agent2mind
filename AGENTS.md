@@ -295,6 +295,8 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/capabilities.mjs` — live agent×model matrix + task recommendations for Hermes.
 - `src/keys.mjs` — Artificial Analysis key vault, validation and Hermes `.env` sync.
 - `src/lane.mjs` / `bin/agent-project` — fleet lane validation + project-scoped dispatch.
+- `src/dispatch-patch.mjs` / `tools/patch-dispatcher.mjs` — add a `kimi)` branch to a dispatcher
+  copy; `--check`, 600 backup, refuses `/usr/local/bin/agent-dispatch`.
 - `src/projects.mjs` — project agent assignment (bulk add/remove in strategy).
 - `src/jev.mjs` / `mcp/capabilities.mjs` — JEV decision probability + capability MCP server.
 - `src/strategy.mjs` — strategy, plan, apply, backups, export.

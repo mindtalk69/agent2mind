@@ -61,7 +61,7 @@ function scoreRow(agent, row) {
   if (row.free) { score += 5; reasons.push('free tier'); }
   if (row.context) { score += Math.min(15, row.context / 100000); reasons.push(`${Math.round(row.context / 1000)}k context`); }
   if (agent.flagVerified) score += 5; else { score -= 10; reasons.push('flag unverified'); }
-  if (!agent.dispatchable) { score -= 100; reasons.push('no dispatcher'); }
+  if (!agent.dispatchable) { score -= 100; reasons.push('no dispatcher branch'); }
   if (Number.isFinite(row.promptPerM)) { score -= Math.min(10, row.promptPerM * 2); reasons.push(`$${row.promptPerM}/1M in`); }
   const c = agent.capacity;
   if (c) {
