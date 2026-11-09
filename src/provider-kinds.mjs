@@ -73,6 +73,37 @@ export const PROVIDER_KINDS = {
     codexWireApi: 'responses',
     apiVersionHint: 'optional',
     docs: ''
+  },
+  // OpenCode Go is a subscription with an OpenAI-compatible inference endpoint.
+  // The model list lives at /inference/go/v1/models, not under /openai/v1.
+  'opencode-go': {
+    label: 'OpenCode Go',
+    envKey: 'OPENCODE_GO_API_KEY',
+    endpointKey: 'OPENCODE_GO_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://opencode.ai/inference/go/openai/v1',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    modelsUrl: 'https://opencode.ai/inference/go/v1/models',
+    authModes: ['api-key'],
+    gooseId: 'opencode-go',
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional',
+    docs: 'https://opencode.ai/docs/console/go/'
+  },
+  // SumoPod's AI API is OpenAI-compatible; keys and model ids come from the
+  // SumoPod dashboard after sign-in.
+  sumopod: {
+    label: 'SumoPod',
+    envKey: 'SUMOPOD_API_KEY',
+    endpointKey: 'SUMOPOD_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://ai.sumopod.com/v1',
+    baseUrl: 'https://ai.sumopod.com/v1',
+    authModes: ['api-key'],
+    gooseId: 'sumopod',
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional',
+    docs: 'https://docs.sumopod.com/guides/ai/openai-compatible-api'
   }
 };
 

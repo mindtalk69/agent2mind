@@ -1,5 +1,17 @@
 # Handoff — state of agent2mind
 
+_2026-11-10, OpenCode Go + SumoPod: two OpenAI-compatible provider kinds were added —
+`opencode-go` and `sumopod` in `src/provider-kinds.mjs`, with default base URLs, env keys
+(`OPENCODE_GO_API_KEY`, `SUMOPOD_API_KEY`), discovery URLs and Goose ids. OpenCode Go’s public
+`/inference/go/v1/models` returns 31 ids; the gitignored `data/providers.json` entry carries them.
+Strategy binds **goose** to `glm-5.3-flash` and the **opencode** agent to
+`opencode-go/glm-5.3-flash` (sapa-bnn’s opencode lane too). SumoPod (`https://ai.sumopod.com/v1`)
+starts with no models because its list needs the account key: register/sign in, save the key, then
+Fetch models. `opencodeConfig` now supports both kinds (custom OpenAI-compatible block, key as
+`{env:…}`), and `providerEnv` falls back to the kind base URL. **Keys are not in the repo**: save
+them in the service account’s vault (orca) before Apply, or the env reference resolves empty. 5 tests
+in `test/providers-go-sumopod.test.mjs`; `npm test` passes 377/377._
+
 _2026-11-10, kimi dispatchable: the shared `/usr/local/bin/agent-dispatch` now carries the `kimi)`
 branch (installed from `.agents/bin/agent-dispatch-kimi`; the old file was backed up as
 `/usr/local/bin/agent-dispatch.bak.*`, `bash -n` clean, `run_agent()` + `cmd_run()` whitelist extended,

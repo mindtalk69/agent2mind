@@ -28,7 +28,7 @@ export const ADAPTERS = {
   goose: {
     id: 'goose',
     label: 'Goose',
-    supports: ['native', 'azure-foundry', 'azure-openai', 'openai', 'openrouter', 'anthropic'],
+    supports: ['native', 'azure-foundry', 'azure-openai', 'openai', 'openrouter', 'anthropic', 'opencode-go', 'sumopod'],
     experimental: [],
     writes: 'goose config.yaml + env',
     note: 'Provider/model live in ~/.config/goose/config.yaml; the key is injected through the provider env variable.'
@@ -44,7 +44,7 @@ export const ADAPTERS = {
   opencode: {
     id: 'opencode',
     label: 'OpenCode',
-    supports: ['native', 'openrouter', 'azure-foundry'],
+    supports: ['native', 'openrouter', 'azure-foundry', 'opencode-go', 'sumopod'],
     experimental: [],
     writes: 'opencode config + env',
     note: 'Foundry is registered as an OpenAI-compatible provider in opencode.json; the key comes from AZURE_FOUNDRY_API_KEY.'
@@ -243,17 +243,35 @@ export function piModels(raw, provider, { model = '', home = process.env.HOME } 
 
 // OpenCode custom OpenAI-compatible provider. The key is an env expression so
 // the secret stays in the agent2mind vault rather than opencode.json.
+const OPENCODE_KINDS = {
+  'azure-foundry': {
+    baseUrl: (provider) => foundryBaseUrl(provider.endpoint || provider.baseUrl),
+    envKey: 'AZURE_FOUNDRY_API_KEY'
+  },
+  'opencode-go': {
+    baseUrl: (provider) => String(provider.endpoint || provider.baseUrl || 'https://opencode.ai/inference/go/openai/v1').replace(/\/+$/, ''),
+    envKey: 'OPENCODE_GO_API_KEY'
+  },
+  sumopod: {
+    baseUrl: (provider) => String(provider.endpoint || provider.baseUrl || 'https://ai.sumopod.com/v1').replace(/\/+$/, ''),
+    envKey: 'SUMOPOD_API_KEY'
+  }
+};
+
 export function opencodeConfig(raw, provider, { model = '', home = process.env.HOME } = {}) {
-  if (provider.kind !== 'azure-foundry') throw new Error('the opencode adapter currently supports azure-foundry only');
-  const id = String(model || '').trim();
-  if (!id) throw new Error('a model/deployment is required for the OpenCode provider');
+  const cfg = OPENCODE_KINDS[provider.kind];
+  if (!cfg) throw new Error('the opencode adapter supports azure-foundry, opencode-go and sumopod');
+  const providerId = String(provider.id || provider.kind);
+  const rawId = String(model || '').trim();
+  if (!rawId) throw new Error('a model/deployment is required for the OpenCode provider');
+  // The agent flag uses <provider>/<model>; the config models map holds the bare id.
+  const id = rawId.startsWith(providerId + '/') ? rawId.slice(providerId.length + 1) : rawId;
   let j = {};
   if (raw) {
     try { j = JSON.parse(raw); } catch { throw new Error('opencode.json is not valid JSON; refusing to rewrite it'); }
   }
   if (!j || typeof j !== 'object' || Array.isArray(j)) j = {};
   if (!j.provider || typeof j.provider !== 'object' || Array.isArray(j.provider)) j.provider = {};
-  const providerId = String(provider.id || 'azure-foundry');
   const prior = j.provider[providerId] && typeof j.provider[providerId] === 'object' ? j.provider[providerId] : {};
   const models = prior.models && typeof prior.models === 'object' && !Array.isArray(prior.models) ? { ...prior.models } : {};
   models[id] = { ...(models[id] || {}), name: models[id]?.name || id };
@@ -263,8 +281,8 @@ export function opencodeConfig(raw, provider, { model = '', home = process.env.H
     name: prior.name || provider.label || providerId,
     options: {
       ...(prior.options || {}),
-      baseURL: foundryBaseUrl(provider.endpoint || provider.baseUrl),
-      apiKey: '{env:AZURE_FOUNDRY_API_KEY}'
+      baseURL: cfg.baseUrl(provider),
+      apiKey: `{env:${cfg.envKey}}`
     },
     models
   };
@@ -275,9 +293,10 @@ export function opencodeConfig(raw, provider, { model = '', home = process.env.H
 
 export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
   const out = {};
+  const meta = kindMeta(provider.kind);
   const endpoint = provider.kind === 'azure-foundry'
     ? foundryGooseEndpoint(provider.endpoint || provider.baseUrl)
-    : String(provider.endpoint || provider.baseUrl || '').trim();
+    : String(provider.endpoint || provider.baseUrl || meta.baseUrl || '').trim();
   if (endpoint) out[providerEndpointKey(provider)] = endpoint;
   if (keyValue) out[providerEnvKey(provider)] = keyValue;
   else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;

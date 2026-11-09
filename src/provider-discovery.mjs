@@ -24,6 +24,15 @@ function endpointFor(provider, key) {
     case 'openai': return (base || 'https://api.openai.com/v1') + '/models';
     case 'openrouter': return 'https://openrouter.ai/api/v1/models';
     case 'anthropic': return 'https://api.anthropic.com/v1/models';
+    case 'opencode-go': {
+      // Inference lives under /openai/v1; the models list is one level up.
+      const root = (base || 'https://opencode.ai/inference/go/openai/v1')
+        .replace(/\/openai\/v1\/?$/, '/v1')
+        .replace(/\/+$/, '');
+      return (root.endsWith('/v1') ? root : root + '/v1') + '/models';
+    }
+    case 'sumopod':
+      return (base || 'https://ai.sumopod.com/v1') + '/models';
     case 'custom-openai':
       if (!base) throw new Error('endpoint is required to list models');
       return base + '/models';

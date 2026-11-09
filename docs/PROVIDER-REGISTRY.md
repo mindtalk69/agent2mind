@@ -425,3 +425,29 @@ and the `privileged` plan renderer for root-only steps.
    copy? The helper is the only way to avoid a second key entry, but it adds a root service.
 3. **Codex fallback trigger:** next-dispatch policy (recommended), in-run retry, or both?
 4. **First ship:** Phase 1+2 (CLI, no form) or Phase 1–3 (form included)?
+
+## 14. OpenCode Go and SumoPod (2026-11-10)
+
+Both are OpenAI-compatible providers; neither stores a secret in the registry. `data/providers.json`
+is gitignored, so a fresh checkout registers them before binding.
+
+| kind | label | base URL | env key | discovery |
+|---|---|---|---|---|
+| `opencode-go` | OpenCode Go | `https://opencode.ai/inference/go/openai/v1` | `OPENCODE_GO_API_KEY` | `https://opencode.ai/inference/go/v1/models` (public) |
+| `sumopod` | SumoPod | `https://ai.sumopod.com/v1` | `SUMOPOD_API_KEY` | `<base>/models` (needs the key) |
+
+- **OpenCode Go.** Subscribe at <https://opencode.ai/console>, copy the API key, and use a model id
+  from the list (`glm-5.3-flash`, `kimi-k3.1-pro`, …). The registry entry carries the 31 public ids;
+  `glm-5.3-flash` is bound to goose and `opencode-go/glm-5.3-flash` to the opencode agent.
+- **SumoPod.** Register/sign in at <https://sumopod.com>, open **AI → Create API Key**, and use
+  base URL `https://ai.sumopod.com/v1` (Bearer key). Model ids are account-specific, so the registry
+  entry starts empty; press **Fetch models** after the key is saved. The docs describe the API as
+  text-only.
+- **What Apply writes.** `goose` updates `providers.<id>.model` (and `active_provider`) in
+  `~/.config/goose/config.yaml`, leaving an existing `base_url`/`api_key` untouched. `opencode`
+  writes an OpenAI-compatible block in `opencode.json` with `apiKey: "{env:…}"` so the secret stays
+  in the vault. Keys live per account at `~/.config/agent2mind/providers/<id>.key`.
+- **Order matters.** Register the key in the **service account's** vault (`orca`) first, then Apply;
+  otherwise the env reference resolves empty. `data/providers.json` is gitignored, so the CLI
+  (`node src/cli.mjs provider add|key|bind|test`) or the dashboard must create the entry on a new
+  machine.
