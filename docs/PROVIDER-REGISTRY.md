@@ -1,6 +1,6 @@
 # Provider registry, credentials, and per-agent mapping
 
-_Review + proposal, 2026-11-09. Baseline: `main` @ `1034387`; `npm test` 324/324 after Phase 1–3.
+_Review + proposal, 2026-11-09. Baseline: `main` @ `1034387`; `npm test` 354/354 after Phase 1–3.
  No live provider, credential or agent config was written by this change; registering a provider and
  pressing Apply remain operator actions._
 
@@ -195,8 +195,8 @@ guessing. The adapter declares:
 |---|---|---|---|
 | `codex` | `model_providers` block + `--profile` overlay | OpenAI, Azure OpenAI, custom OpenAI-compatible, OpenRouter via provider block | **proven by CLI help/docs**; Azure block documented |
 | `goose` | `config.yaml` (`active_provider`/`providers`) + env (`AZURE_FOUNDRY_*`, `OPENAI_*`, `OPENROUTER_*`, …) | Azure Foundry, Azure OpenAI, OpenAI, OpenRouter, Anthropic, Google, custom | **proven by docs**; config shape verified |
-| `opencode` | OpenCode provider config (`opencode.json` / auth) | OpenRouter, OpenAI, Anthropic, custom OpenAI | needs a local verification before listing as supported |
-| `pi` | Pi settings/provider config | OpenRouter native; others need verification | needs a local verification |
+| `opencode` | `opencode.json` custom `@ai-sdk/openai-compatible` provider + env | OpenRouter, Azure Foundry (and other OpenAI-compatible endpoints) | **unit tested**; live OpenCode run still to verify |
+| `pi` | `settings.json` + `models.json` (native `azure` provider) | OpenRouter, Azure Foundry | **unit tested**; live Pi run still to verify |
 | `agy`, `grok`, `muse`, `dsh`, `codebuddy` | vendor-locked | none | keep `vendor`; no mapping |
 | `kimi`, `cline` | app-managed auth; CLI-specific | possibly env/config | phase 3, verify first |
 

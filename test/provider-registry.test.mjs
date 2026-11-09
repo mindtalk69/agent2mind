@@ -14,7 +14,7 @@ import {
   providerKeyFile, fingerprint, providerKeyInfo, readProviderKey, saveProviderKey,
   removeProviderKey, testProviderCredential, validateProviderKey
 } from '../src/provider-vault.mjs';
-import { canBind, codexProfile, gooseConfig, providerEnv, providerFlags } from '../src/provider-adapters.mjs';
+import { canBind, codexProfile, gooseConfig, providerEnv, providerFlags, piSettings, piModels, opencodeConfig, providerConfigChanges } from '../src/provider-adapters.mjs';
 import { foundryBaseUrl, foundryGooseEndpoint } from '../src/provider-kinds.mjs';
 import { parseGooseConfig } from '../src/capacity.mjs';
 import { which } from '../src/scan.mjs';
@@ -218,7 +218,8 @@ test('adapter support is explicit, not guessed', () => {
   assert.equal(canBind('goose', azureProvider).ok, true);
   assert.equal(canBind('codex', azureProvider).ok, true);
   assert.equal(canBind('agy', azureProvider).ok, false);
-  assert.equal(canBind('opencode', azureProvider).ok, false);
+  assert.equal(canBind('pi', azureProvider).ok, true);
+  assert.equal(canBind('opencode', azureProvider).ok, true);
   assert.equal(canBind('codex', 'native').ok, true);
   assert.equal(providersFile().endsWith(path.join('data', 'providers.json')), true);
 });
@@ -395,4 +396,85 @@ test('provider id routes do not swallow the generic /api/providers/discover', ()
   assert.equal(providerRouteId('/api/providers/a/b/test', 'test'), null);
   assert.equal(providerRouteId('/api/providers/%E0%A4%A/test', 'test'), null);
   assert.equal(providerRouteId('/api/providers', 'test'), null);
+});
+
+
+test('Pi and OpenCode can use a Foundry resource deployment', () => {
+  const provider = normalizeProvider(azure({
+    endpoint: 'https://example.services.ai.azure.com/openai/v1',
+    apiVersion: '',
+    models: [{ id: 'gpt-6-luna' }]
+  }));
+
+  const settings = JSON.parse(piSettings(JSON.stringify({
+    lastChangelogVersion: '1.3.0',
+    defaultProvider: 'openrouter',
+    defaultModel: 'old/model'
+  }), provider, { model: 'gpt-6-luna' }).after);
+  assert.equal(settings.defaultProvider, 'azure');
+  assert.equal(settings.defaultModel, 'gpt-6-luna');
+  assert.equal(settings.lastChangelogVersion, '1.3.0');
+
+  const models = JSON.parse(piModels('', provider, { model: 'gpt-6-luna', home: '/tmp/pi-home' }).after);
+  assert.equal(models.providers.azure.baseUrl, 'https://example.services.ai.azure.com');
+  assert.deepEqual(models.providers.azure.models, [
+    { id: 'gpt-6-luna', name: 'gpt-6-luna', api: 'openai-completions' }
+  ]);
+
+  const opencode = JSON.parse(opencodeConfig(JSON.stringify({ mcp: { servers: { x: 1 } } }), provider, {
+    model: 'gpt-6-luna', home: '/tmp/opencode-home'
+  }).after);
+  assert.deepEqual(opencode.mcp, { servers: { x: 1 } });
+  assert.equal(opencode.provider['azure-foundry'].options.baseURL, 'https://example.services.ai.azure.com/openai/v1');
+  assert.equal(opencode.provider['azure-foundry'].options.apiKey, '{env:AZURE_FOUNDRY_API_KEY}');
+  assert.equal(opencode.provider['azure-foundry'].models['gpt-6-luna'].name, 'gpt-6-luna');
+  assert.equal(opencode.model, 'azure-foundry/gpt-6-luna');
+});
+
+test('Pi gets the AZURE_OPENAI_* env aliases', () => {
+  const provider = normalizeProvider(azure({
+    endpoint: 'https://example.services.ai.azure.com/openai/v1',
+    apiVersion: '',
+    models: [{ id: 'gpt-6-luna' }]
+  }));
+  const env = providerEnv(provider, { keyValue: 'test-key-1234567890', model: 'gpt-6-luna', agentId: 'pi' });
+  assert.equal(env.AZURE_OPENAI_API_KEY, 'test-key-1234567890');
+  assert.equal(env.AZURE_OPENAI_BASE_URL, 'https://example.services.ai.azure.com');
+  assert.equal(env.AZURE_FOUNDRY_API_KEY, 'test-key-1234567890');
+  assert.equal(env.AZURE_FOUNDRY_ENDPOINT, 'https://example.services.ai.azure.com');
+});
+
+
+test('providerConfigChanges returns every file a bound agent owns', () => {
+  const provider = normalizeProvider(azure({
+    endpoint: 'https://example.services.ai.azure.com/openai/v1',
+    apiVersion: '',
+    models: [{ id: 'gpt-6-luna' }]
+  }));
+  const pi = providerConfigChanges('pi', provider, { model: 'gpt-6-luna', home: '/tmp/a2m-pi' });
+  assert.equal(pi.length, 2);
+  assert.match(pi[0].file, /\.pi\/agent\/settings\.json$/);
+  assert.match(pi[1].file, /\.pi\/agent\/models\.json$/);
+  assert.match(pi[1].after, /openai-completions/);
+  const opencode = providerConfigChanges('opencode', provider, { model: 'gpt-6-luna', home: '/tmp/a2m-oc' });
+  assert.equal(opencode.length, 1);
+  assert.match(opencode[0].file, /\.config\/opencode\/opencode\.json$/);
+  assert.match(opencode[0].after, /azure-foundry\/gpt-6-luna/);
+});
+
+
+test('Pi and OpenCode write the model selected in the binding', () => {
+  const provider = normalizeProvider(azure({
+    endpoint: 'https://example.services.ai.azure.com/openai/v1',
+    apiVersion: '',
+    models: [{ id: 'deployment-a' }, { id: 'deployment-b' }]
+  }));
+
+  const pi = JSON.parse(piModels('', provider, { model: 'deployment-b', home: '/tmp/a2m-pi' }).after);
+  assert.deepEqual(pi.providers.azure.models.map((m) => m.id), ['deployment-b']);
+  assert.equal(JSON.parse(piSettings('', provider, { model: 'deployment-b' }).after).defaultModel, 'deployment-b');
+
+  const opencode = JSON.parse(opencodeConfig('', provider, { model: 'deployment-b', home: '/tmp/a2m-oc' }).after);
+  assert.equal(opencode.model, 'azure-foundry/deployment-b');
+  assert.deepEqual(Object.keys(opencode.provider['azure-foundry'].models), ['deployment-b']);
 });

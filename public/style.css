@@ -2342,3 +2342,17 @@ html[data-theme="light"] .bind-table input{background-color:var(--input-bg);colo
 .service-tile span{font-size:12px;color:var(--text-primary);word-break:break-all}
 .service-tile .mono{font-family:var(--mono);font-size:11px}
 .service-setup{margin:8px 0 0;background:var(--surface-sunken);border:1px solid var(--line);border-radius:10px;padding:10px;white-space:pre-wrap;font:11px/1.45 var(--mono);color:var(--text-primary);max-height:280px;overflow:auto}
+
+/* ---------- one theme for every select and its native option popup ---------- */
+:is(select,.card select,.addform select,.pk-filters select,.arch-select,.orch-model select,.coord-plan-model select,.a2m-select,.pat-field select){
+  background-color:var(--input-bg);color:var(--input-color);border-color:var(--line);color-scheme:dark;
+}
+:is(select,.card select,.addform select,.pk-filters select,.arch-select,.orch-model select,.coord-plan-model select,.a2m-select,.pat-field select) option{
+  background-color:var(--input-bg);color:var(--input-color);
+}
+html[data-theme="light"] :is(select,.card select,.addform select,.pk-filters select,.arch-select,.orch-model select,.coord-plan-model select,.a2m-select,.pat-field select){
+  background-color:var(--input-bg);color:var(--text-primary);border-color:var(--line);color-scheme:light;
+}
+html[data-theme="light"] :is(select,.card select,.addform select,.pk-filters select,.arch-select,.orch-model select,.coord-plan-model select,.a2m-select,.pat-field select) option{
+  background-color:var(--input-bg);color:var(--text-primary);
+}

@@ -6,7 +6,7 @@ import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy } from './delegation.mjs';
 import { providerById, providerEnvExports } from './provider-registry.mjs';
-import { providerConfigChange } from './provider-adapters.mjs';
+import { providerConfigChange, providerConfigChanges } from './provider-adapters.mjs';
 import { readCodexConfig, codexModelInConfig, readGooseConfig, gooseModelInConfig } from './scan.mjs';
 
 const TS = () => new Date().toISOString();
@@ -349,7 +349,7 @@ export function buildPlan(s, scan, opts = {}) {
   for (const a of s.agents) {
     const def = byId(a.id);
     if (!def || !a.enabled) continue;
-    if (a.id === 'pi' && (a.model || (a.provider && a.providerModels && a.providerModels[a.provider]))) {
+    if (a.id === 'pi' && (!a.provider || a.provider === 'native') && (a.model || (a.provider && a.providerModels && a.providerModels[a.provider]))) {
       const f = path.join(P.HOME, '.pi', 'agent', 'settings.json');
       const raw = read(f);
       if (raw) {
@@ -389,23 +389,25 @@ export function buildPlan(s, scan, opts = {}) {
   }
 
   // Provider configs. Codex gets one profile per bound provider (primary and
-  // fallback); Goose and Pi own a single active provider, so only the primary
-  // is written. OpenCode is env-only in this repo.
+  // fallback); Goose, Pi and OpenCode own a single active provider, so only the
+  // primary is written.
   for (const a of s.agents) {
     if (!a.enabled) continue;
     const primary = a.provider && a.provider !== 'native' ? a.provider : '';
     const fallbacks = (a.providerFallback || []).filter((id) => id && id !== 'native');
     const ids = a.id === 'codex'
       ? [primary, ...fallbacks].filter((id, i, all) => id && all.indexOf(id) === i)
-      : ['pi', 'opencode'].includes(a.id) ? [] : (primary ? [primary] : []);
+      : (primary ? [primary] : []);
     for (const pid of ids) {
       const provider = providerById(pid);
       if (!provider) continue;
       const model = (a.providerModels && a.providerModels[pid]) || a.model || '';
-      let change = null;
-      try { change = providerConfigChange(a.id, provider, { model, home: P.HOME }); } catch { change = null; }
-      if (!change || change.after === change.before) continue;
-      changes.push({ target: `agent:${a.id}`, kind: change.kind, file: change.file, before: change.before || '', after: change.after });
+      let list = [];
+      try { list = providerConfigChanges(a.id, provider, { model, home: P.HOME }); } catch { list = []; }
+      for (const change of list) {
+        if (!change || change.after === change.before) continue;
+        changes.push({ target: `agent:${a.id}`, kind: change.kind, file: change.file, before: change.before || '', after: change.after });
+      }
     }
   }
 
