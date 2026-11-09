@@ -33,18 +33,26 @@ the `## [YYYY-MM-DD] <op> | <title>` log-entry pattern.
 | the repo | `~/projects/agent2mind` |
 | for pushes | `gh auth status` → mindtalk69 |
 
-The server **must run as `orca`** (`bin/serve.sh` handles it). The agent configs live in orca's home;
-as `mlk` the dashboard still renders, but every agent reads "not on PATH".
+The server runs as **the account that owns the agents**. `bin/serve.sh` defaults to the current
+account; `A2M_RUN_AS=orca` switches to Orca. The agent configs, binaries and key vault live in that
+account's home, so run as `mlk` for mlk-owned agents and as `orca` for Orca's.
 
 ## 3. Start, stop, restart
 
 ```bash
 cd ~/projects/agent2mind
-./bin/serve.sh                     # foreground; Ctrl-C to stop
+./bin/serve.sh                     # current account; foreground; Ctrl-C to stop
+A2M_RUN_AS=orca ./bin/serve.sh     # Orca's agents (asks for sudo)
 PORT=8080 ./bin/serve.sh           # different port
 ```
 
-`bin/serve.sh` runs `sudo -u orca node src/server.mjs`, so it asks for your sudo password each time it starts.
+If the systemd Orca service already owns `7317`, run a standalone instance on another port and,
+if you want separate credentials/state, a separate `AGENT2MIND_STATE`:
+
+```bash
+PORT=7318 AGENT2MIND_STATE="$HOME/.config/agent2mind-standalone" ./bin/serve.sh
+```
+
 To keep it running after logout → §7.4 (systemd).
 
 Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
@@ -178,6 +186,98 @@ for the TUI and as `orca` for Orca; the registrations are per Unix account. `kim
 RTK, jCodeMunch, TokenEconomizer and uv are third-party tools. Applying is gated: the dashboard
 shows a popup with each credit, source and licence, and the CLI requires `--accept-third-party`
 after `--yes`. See `docs/THIRD-PARTY.md`; jCodeMunch is free for non-commercial use; commercial use needs a paid licence.
+
+### 4.8 Register a provider and bind it to agents
+
+**Fleet → Providers & credentials** is the no-shell path:
+
+1. Choose a kind (Azure AI Foundry, Azure OpenAI, OpenAI, OpenRouter, Anthropic, custom
+   OpenAI-compatible). **id and label are prefilled**; tabbing selects the template, and a duplicate id
+   becomes `azure-foundry-1`. Register the provider account first; models are optional here.
+2. Add its models with **Test key & fetch models** in the form, or **Fetch models** on the card after
+   registration. The key is validated read-only, then the resource's deployments/models are listed;
+   select the ones to keep instead of typing deployment names. The secret goes to
+   `~/.config/agent2mind/providers/<id>.key` (600), shown only as a mask and fingerprint.
+3. Under **Agent bindings**, pick the default provider, an optional fallback, and a model from that
+   provider's list. Save, then **Preview plan → Apply**.
+
+For Azure Foundry, a **project endpoint** (`.../api/projects/<project>`) supports automatic deployment
+discovery. A **resource v1 endpoint** (`.../openai/v1`) has no deployment list; `/openai/v1/models` may
+list models, but custom deployment names such as `gpt-6-luna` must be typed. Both formats are accepted
+and normalized for Goose and Codex; probes try `api-key` then Bearer.
+
+Two fields are easy to confuse: **env variable name** is the name the agent reads
+(`AZURE_FOUNDRY_API_KEY`, `AZURE_OPENAI_API_KEY`, …), while **API key (secret)** is the value itself.
+Leave the env name at its default for Goose; a custom name is only for a Codex custom provider.
+
+**API version** is optional and v1 is the guided default. Leave it blank for a Foundry project endpoint
+(Goose defaults to `v1`) and for an Azure OpenAI v1 endpoint
+(`https://<resource>.openai.azure.com/openai/v1`); the v1 API rejects `api-version`, and agent2mind
+omits it for Codex, Goose and the probe. Only a legacy Azure OpenAI endpoint needs a dated version such
+as `2025-04-01-preview`, which Codex passes as `query_params` and Goose receives as
+`AZURE_OPENAI_API_VERSION`.
+
+The form pop-up stays open while you edit. Clicking the backdrop or pressing Escape does not close it;
+only **Register provider**, **Close** or **Cancel** does. **Cancel** discards the form.
+
+**Remove…** on a provider card requires typing the provider id. It removes the provider record, clears
+its bindings and deletes that account's stored key; it is intentionally not a one-click action.
+
+```bash
+node src/cli.mjs provider list
+node src/cli.mjs provider add --id azure-foundry --kind azure-foundry \
+  --endpoint https://<resource>.services.ai.azure.com/api/projects/<project> \
+  --api-version v1 --models gpt-5.6-sol
+printf '%s' "$KEY" | node src/cli.mjs provider key set azure-foundry
+node src/cli.mjs provider bind goose --provider azure-foundry --model gpt-5.6-sol
+node src/cli.mjs provider bind codex --provider native --fallback azure-foundry --model gpt-5.6-sol
+node src/cli.mjs plan
+```
+
+Goose gets `active_provider`/`providers` in `~/.config/goose/config.yaml`; Codex gets a
+`~/.codex/<provider>.config.toml` profile while its base config stays primary. `env.sh`, `~/.profile`
+and `~/.bashrc` reference the vault file, never the key, so Orca-launched agents inherit it too. `bin/agent-project --fallback` (or `--provider <id>`) selects the fallback
+at dispatch time. Adapters are explicit: unsupported agent/provider pairs are refused, not guessed.
+No sudo is needed for Orca's own configs; root-only steps stay copyable.
+
+### 4.9 Restart the dashboard from the page
+
+The header **Restart service** button shows `agent2mind.service` and can restart it without a shell. First
+install the one-time trigger as a **sudo-capable host user** (for example **mlk**); the pop-up copies these commands, and the README has
+the same block):
+
+```bash
+# as a sudo-capable host user (for example mlk), on mlk-server
+sudo tee /etc/systemd/system/agent2mind-restart.service >/dev/null <<'EOF'
+[Unit]
+Description=Restart agent2mind after a dashboard request
+
+[Service]
+Type=oneshot
+ExecStartPre=-/bin/rm -f /home/orca/.config/agent2mind/restart-request
+ExecStart=/bin/systemctl restart agent2mind.service
+EOF
+
+sudo tee /etc/systemd/system/agent2mind-restart.path >/dev/null <<'EOF'
+[Unit]
+Description=agent2mind dashboard restart trigger
+
+[Path]
+PathExists=/home/orca/.config/agent2mind/restart-request
+Unit=agent2mind-restart.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now agent2mind-restart.path
+systemctl is-active agent2mind-restart.path   # expect: active
+```
+
+Then click **Restart service → Restart agent2mind**. The page waits for a new PID and reloads. The trigger can
+only restart `agent2mind.service`; it cannot run arbitrary commands. Manual fallback as `mlk` with
+sudo: `sudo systemctl restart agent2mind`.
 
 ## 5. Reading the dashboard
 
@@ -452,7 +552,9 @@ write a target file.
 | symptom | cause | fix |
 |---|---|---|
 | `refusing to bind 0.0.0.0 without A2M_TOKEN` | safety, by design | set `A2M_TOKEN`, or keep loopback |
-| every agent says "not on PATH" | running as `mlk` | run as orca: `./bin/serve.sh` |
+| every agent says "not on PATH" | running as the wrong account | run as the account that owns the agents; `A2M_RUN_AS=orca ./bin/serve.sh` for Orca |
+| `Provider not registered` | the shared registry is empty | register the provider again; removing it deletes the record |
+| key missing only in the dashboard | key saved in another account's vault | save the key in the account that runs the server (or run the server as that account) |
 | `EADDRINUSE :7317` | an older instance | `ss -lptn 'sport = :7317'` then `kill <pid>` |
 | dashboard loads, Apply fails | server can't write orca's files | run as orca; check `~/.config` ownership |
 | model changed but dispatches unchanged | env not sourced by the coordinator | start the coordinator from a shell that sources `~/.config/agent2mind/env.sh` |
@@ -466,7 +568,7 @@ write a target file.
 
 ```
 agent2mind/
-  bin/serve.sh          run the server as orca
+  bin/serve.sh          run the server as the current account (or A2M_RUN_AS=orca)
   bin/tunnel.sh         print the ssh tunnel line
   deploy/agent2mind.service
   src/server.mjs        HTTP + auth + routes

@@ -254,6 +254,7 @@ node src/cli.mjs assign <project> --task <task.json>
 bin/agent-project <project> --lane "<lane>" --brief <task.md>
 node src/cli.mjs bootstrap <project>|--all [--yes]
 node src/cli.mjs tooling <project>|--all [--yes]
+node src/cli.mjs provider list|add|key|bind|test
 npm start                        # loopback dashboard on :7317
 ```
 
@@ -275,13 +276,16 @@ Source: <https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f>; loc
 - No new runtime dependency; no secret in a diff or log.
 - Existing writes backed up (`.agent2mind.bak.<ts>`, mode 600).
 - README/GUIDE/HANDOFF updated when behavior or a count changes.
+- Provider secrets stay in the 600 vault; plan/env/fleet output carries references, never the key.
 - A bug fix ships with the regression test that would have caught it.
 
 ## Environment
 
-The service runs as **orca** (the agent configs live in orca's home). `bin/serve.sh` re-execs under
-`sudo -u orca` and forwards `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
-`AGENT2MIND_STATE`, `AGENT2MIND_PROJECT_ROOTS`, `AGENT2MIND_DISPATCH`, `JEV_LOG`. `env.sh` is
+The deployed systemd service runs as **orca** because the current agent configs live in orca's home.
+`bin/serve.sh` defaults to the **current account** and only uses `sudo -u` when `A2M_RUN_AS` names
+another account; it forwards `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
+`AGENT2MIND_STATE`, `AGENT2MIND_PROJECT_ROOTS`, `AGENT2MIND_DISPATCH`, `JEV_LOG`. Provider metadata
+is shared; each account has its own key vault under `$AGENT2MIND_STATE/providers`. `env.sh` is
 **not** sourced by `agent-dispatch`; source it in the coordinator shell.
 
 ## Code Exploration Policy

@@ -19,6 +19,58 @@ export function readCodexProvider(file = path.join(P.HOME, '.codex', 'config.tom
   return { provider, baseUrl, source: file };
 }
 
+const yamlScalar = (v) => {
+  let value = String(v == null ? '' : v).trim();
+  if (!value) return '';
+  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    value = value.slice(1, -1);
+  }
+  return value.replace(/\s+#.*$/, '').trim();
+};
+
+// Goose stores provider/model either as the current active_provider/providers
+// shape or as the legacy flat GOOSE_PROVIDER/GOOSE_MODEL keys. Read both, and
+// never invent a value when the config is missing.
+export function parseGooseConfig(raw) {
+  const out = { activeProvider: null, legacyProvider: null, legacyModel: null, providers: {} };
+  let inProviders = false;
+  let current = null;
+  for (const line of String(raw || '').split('\n')) {
+    if (!line.trim() || /^\s*#/.test(line)) continue;
+    const indent = (line.match(/^\s*/) || [''])[0].length;
+    if (indent === 0) {
+      inProviders = /^providers\s*:\s*$/.test(line);
+      current = null;
+      const active = line.match(/^active_provider\s*:\s*(.+)$/);
+      if (active) out.activeProvider = yamlScalar(active[1]);
+      const legacyProvider = line.match(/^GOOSE_PROVIDER\s*:\s*(.+)$/);
+      if (legacyProvider) out.legacyProvider = yamlScalar(legacyProvider[1]);
+      const legacyModel = line.match(/^GOOSE_MODEL\s*:\s*(.+)$/);
+      if (legacyModel) out.legacyModel = yamlScalar(legacyModel[1]);
+      continue;
+    }
+    if (!inProviders) continue;
+    const provider = line.match(/^ {2}["']?([A-Za-z0-9_-]+)["']?\s*:\s*(.*)$/);
+    if (provider) {
+      current = provider[1];
+      out.providers[current] = out.providers[current] || {};
+      if (provider[2].trim()) out.providers[current].value = yamlScalar(provider[2]);
+      continue;
+    }
+    if (!current) continue;
+    const kv = line.match(/^ {4}["']?([A-Za-z0-9_-]+)["']?\s*:\s*(.*)$/);
+    if (kv) out.providers[current][kv[1]] = yamlScalar(kv[2]);
+  }
+  const provider = out.activeProvider || out.legacyProvider || null;
+  const model = (provider && out.providers[provider] && out.providers[provider].model) || out.legacyModel || null;
+  return { provider, model, providers: out.providers };
+}
+
+export function readGooseProvider(file = path.join(P.HOME, '.config', 'goose', 'config.yaml')) {
+  const parsed = parseGooseConfig(read(file));
+  return { provider: parsed.provider, model: parsed.model, source: file };
+}
+
 function processCounts(agents, lines) {
   const counts = Object.fromEntries(agents.map((a) => [a.id, 0]));
   for (const line of lines || []) {
@@ -55,10 +107,16 @@ function worktreeCounts(agents, projects) {
   return counts;
 }
 
-function providerFor(a, s, codex) {
+function providerFor(a, s, codex, goose) {
   const model = String(s?.model || a.model?.value || '');
   if (/^openrouter\//.test(model) || /\bopenrouter\//.test(model)) return { provider: 'openrouter', source: 'model prefix' };
   if (/azure|azure-openai/i.test(model)) return { provider: 'azure', source: 'model prefix' };
+  if (a.id === 'goose' && goose && goose.provider) {
+    const id = String(goose.provider);
+    if (/azure/i.test(id)) return { provider: 'azure', source: goose.source };
+    if (/openrouter/i.test(id)) return { provider: 'openrouter', source: goose.source };
+    return { provider: id.replace(/_/g, '-'), source: goose.source };
+  }
   if (a.id === 'codex' && codex) {
     if (/azure/i.test(`${codex.provider || ''} ${codex.baseUrl || ''}`)) return { provider: 'azure', source: codex.source };
     if (codex.provider) return { provider: codex.provider, source: codex.source };
@@ -167,12 +225,13 @@ function readGrokBilling(file = path.join(P.HOME, '.grok', 'auth.json')) {
 // Unknowns stay explicit: token headroom and reset time are not invented.
 export function buildCapacity({
   agents = [], strategy = [], health = {}, openrouter = {}, projects = [],
-  processLines = null, codex = undefined, codexRate = undefined, overrides = null
+  processLines = null, codex = undefined, codexRate = undefined, overrides = null, goose = undefined
 } = {}) {
   const strat = new Map((strategy || []).map((s) => [s.id, s]));
   const ps = processLines ? processCounts(agents, processLines) : liveProcessCounts(agents);
   const wt = worktreeCounts(agents, projects);
   const codexCfg = codex === undefined ? readCodexProvider() : codex;
+  const gooseCfg = goose === undefined ? readGooseProvider() : goose;
   const credits = openrouter && openrouter.credits && openrouter.credits.ok ? openrouter.credits : null;
   const cov = overrides === null ? readCapacityOverrides() : overrides;
   const grokBilling = readGrokBilling();
@@ -181,7 +240,7 @@ export function buildCapacity({
   for (const a of agents) {
     const s = strat.get(a.id) || {};
     const activeRuns = (ps[a.id] || 0) + (wt[a.id] || 0);
-    const prov = providerFor(a, s, codexCfg);
+    const prov = providerFor(a, s, codexCfg, gooseCfg);
     const reasons = [];
     let tokenHeadroom = 'unknown';
     let tokenSource = 'provider does not publish a local headroom';

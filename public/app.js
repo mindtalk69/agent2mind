@@ -155,6 +155,7 @@ function render() {
   document.title = (ARCH_PROJECT || 'Fleet') + ' · agent2mind command';
   renderKPIs();
   renderFleet();
+  renderProviderSummary();
   renderReasons();
   renderSpend();
   renderProjects();
@@ -250,6 +251,476 @@ function renderFleet() {
   }).join('');
   renderFleetModels();
   $('#fleet-note').textContent = S.summary.drift.length ? 'drift: ' + S.summary.drift.join(', ') : 'in sync with observed config';
+}
+
+
+
+const serviceSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function serviceModalHtml(d) {
+  const s = d || {};
+  const can = !!s.canRestart;
+  const setup = s.setup || 'Service status is unavailable. Check systemctl as a sudo-capable host user.';
+  const tiles = [
+    ['unit', s.unit || 'agent2mind.service'],
+    ['state', (s.active ? 'active' : 'inactive') + (s.sub ? ' · ' + s.sub : '')],
+    ['pid', s.pid || '—'],
+    ['since', s.since || '—'],
+    ['restart trigger', s.trigger && s.trigger.active ? 'active' : 'not installed / inactive'],
+    ['request file', s.restartFile || '—']
+  ].map(([k, v]) => `<div class="service-tile"><b>${esc(k)}</b><span${k === 'request file' ? ' class="mono"' : ''}>${esc(v)}</span></div>`).join('');
+  return `<div class="modal-bg"></div>
+    <div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="service-title">
+      <div class="modal-head"><b id="service-title">agent2mind service</b><span class="src">${s.active ? 'active' : 'inactive or unknown'}${s.pid ? ' · pid ' + esc(s.pid) : ''}</span><button class="x" data-close-service>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">The dashboard runs as <b>orca</b> and cannot sudo. A one-time root path unit watches one file; the restart button only writes that file. No arbitrary command crosses the privilege boundary. This controls the <b>systemd</b> instance; a manual <code>bin/serve.sh</code> process is not restarted by this trigger.</div>
+        <div class="service-grid">${tiles}</div>
+        ${can
+          ? `<div class="docs-sec"><b>Restart</b>
+               <div class="docs-row"><span class="why">The page polls until the service returns with a new PID.</span><button class="btn danger" id="service-restart">Restart agent2mind</button></div>
+             </div>`
+          : `<div class="docs-sec"><b>One-time setup (needs sudo)</b>
+               <div class="docs-row"><span class="why">Run this as a <b>sudo-capable host user</b> (for example <b>mlk</b>) on the host, not from this dashboard and not as <b>orca</b>. When the path unit is active, the Restart button appears.</span></div>
+               <pre class="service-setup" id="service-setup">${esc(setup)}</pre>
+               <div class="docs-row"><button class="btn ghost mini" data-copy-service-setup>Copy setup commands</button></div>
+             </div>`}
+      </div>
+      <div class="docs-foot"><span class="src">${can ? 'restart is asynchronous; this page reconnects by itself' : 'viewing this panel changes no files'}</span><button class="btn" data-close-service>Close</button></div>
+    </div>`;
+}
+
+async function openServiceModal() {
+  const el = $('#service-modal');
+  if (!el) return;
+  el.innerHTML = `<div class="modal-bg"></div><div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="service-title">
+    <div class="modal-head"><b id="service-title">agent2mind service</b><span class="src">checking systemctl…</span><button class="x" data-close-service>×</button></div>
+    <div class="docs-body"><div class="docs-row"><span class="spinner"></span><span class="why">Reading agent2mind.service and the restart trigger.</span></div></div>
+  </div>`;
+  el.hidden = false;
+  try {
+    const d = await fetch('/api/service').then((r) => r.json());
+    el.innerHTML = serviceModalHtml(d);
+  } catch (e) {
+    el.innerHTML = `<div class="modal-bg"></div><div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="service-title">
+      <div class="modal-head"><b id="service-title">agent2mind service</b><span class="src">unreachable</span><button class="x" data-close-service>×</button></div>
+      <div class="docs-body"><div class="docs-sum">${esc(String(e.message || e))}</div></div>
+      <div class="docs-foot"><button class="btn" data-close-service>Close</button></div>
+    </div>`;
+  }
+}
+
+async function pollServiceRestart(oldPid) {
+  for (let i = 0; i < 30; i += 1) {
+    await serviceSleep(1500);
+    try {
+      const d = await fetch('/api/service').then((r) => r.json());
+      if (d.active && d.pid && d.pid !== oldPid) {
+        toast('agent2mind restarted · pid ' + d.pid);
+        const el = $('#service-modal');
+        if (el) el.hidden = true;
+        await load(true);
+        return;
+      }
+    } catch {}
+  }
+  toast('restart requested; open Service to check when it is back');
+}
+
+async function restartService() {
+  const btn = $('#service-restart');
+  if (btn) { btn.disabled = true; btn.textContent = 'restarting…'; }
+  let before = null;
+  try { before = await fetch('/api/service').then((r) => r.json()); } catch {}
+  let out = null;
+  try {
+    const r = await fetch('/api/service/restart', { method: 'POST' });
+    out = await r.json();
+  } catch (e) {
+    toast('restart request failed: ' + String(e.message || e));
+    return;
+  }
+  if (out.error) {
+    toast(out.error);
+    if (out.setup) $('#service-modal').innerHTML = serviceModalHtml({ ...(out.service || {}), setup: out.setup });
+    return;
+  }
+  toast('restart requested; waiting for the service');
+  await pollServiceRestart(before && before.pid);
+}
+
+async function refreshServiceBadge() {
+  const btn = $('#service-btn');
+  if (!btn) return;
+  try {
+    const d = await fetch('/api/service').then((r) => r.json());
+    btn.textContent = 'Restart service';
+    btn.dataset.state = d.active ? 'on' : 'off';
+    btn.title = d.active
+      ? `agent2mind.service active · pid ${d.pid || '—'} · restart trigger ${d.trigger && d.trigger.active ? 'active' : 'needs setup'}`
+      : 'agent2mind.service inactive or unknown';
+  } catch {}
+}
+
+function providerStateOrEmpty() {
+  return S.providers || { providers: [], bindings: [], kinds: [], checks: {} };
+}
+
+function renderProviderSummary() {
+  const el = $('#provider-summary');
+  if (!el) return;
+  const p = providerStateOrEmpty();
+  const missing = (p.checks && p.checks.missingCredential) || [];
+  const noModels = (p.checks && p.checks.missingModels) || [];
+  const bound = (p.bindings || []).filter((b) => b.provider && b.provider !== 'native').length;
+  el.textContent = `${(p.providers || []).length} provider(s) · ${bound} binding(s)${missing.length ? ` · ${missing.length} missing credential(s)` : ''}${noModels.length ? ` · ${noModels.length} need models` : ''}`;
+}
+
+function providerKind(meta) {
+  return (providerStateOrEmpty().kinds || []).find((k) => k.id === meta) || {};
+}
+
+function applyProviderKindHints() {
+  const form = $('#provider-form');
+  if (!form) return;
+  const sel = form.querySelector('[data-provider-kind]');
+  if (!sel) return;
+  const meta = providerKind(sel.value);
+  const prev = form.dataset.kind || '';
+  const prevMeta = providerKind(prev);
+  const id = form.querySelector('[name="id"]');
+  const label = form.querySelector('[name="label"]');
+  const env = form.querySelector('[name="envKey"]');
+  const idUntouched = id && (!id.value.trim() || id.value === prev || id.value === (prevMeta.id || ''));
+  const labelUntouched = label && (!label.value.trim() || label.value === (prevMeta.label || '') || label.value === (prevMeta.id || ''));
+  if (idUntouched && meta.id) id.value = meta.id;
+  if (labelUntouched && meta.label) label.value = meta.label;
+  if (env && (!env.value.trim() || env.value === (prevMeta.envKey || ''))) env.value = meta.envKey || '';
+  const endpoint = form.querySelector('[name="endpoint"]');
+  if (endpoint && meta.endpointPlaceholder) endpoint.placeholder = meta.endpointPlaceholder;
+  if (env) {
+    env.placeholder = meta.envKey || 'from the kind';
+    env.title = 'The environment variable the agent reads. This is a name, not the secret.';
+  }
+  const api = form.querySelector('[name="apiVersion"]');
+  if (api) {
+    api.placeholder = meta.apiVersionHint || 'optional';
+    api.title = meta.apiVersionHint || 'Optional API version';
+  }
+  if (prev && prev !== meta.id) {
+    const picker = $('#provider-model-picker');
+    const list = $('#provider-model-list');
+    if (picker) picker.hidden = true;
+    if (list) list.innerHTML = '';
+  }
+  form.dataset.kind = meta.id || '';
+}
+
+
+function bindingModelCell(b, state) {
+  const provider = (state.providers || []).find((p) => p.id === b.provider);
+  if (!provider) return `<input data-bind-model="${esc(b.agent)}" value="${esc(b.model || '')}" placeholder="model / deployment" />`;
+  const models = provider.models || [];
+  const current = b.model || '';
+  const has = models.some((m) => m.id === current);
+  const extra = current && !has ? `<option value="${esc(current)}" selected>${esc(current)}</option>` : '';
+  const opts = models.map((m) => `<option value="${esc(m.id)}" ${current === m.id ? 'selected' : ''}>${esc(m.id)}${m.label && m.label !== m.id ? ' · ' + esc(m.label) : ''}</option>`).join('');
+  return `<select data-bind-model="${esc(b.agent)}">${extra}${opts || (extra ? '' : '<option value="">no models fetched</option>')}</select>`;
+}
+
+function uniqueProviderId(base) {
+  const used = new Set(((S.providers || {}).providers || []).map((p) => p.id));
+  if (!used.has(base)) return base;
+  const stem = base.slice(0, 28);
+  for (let i = 1; i < 1000; i += 1) {
+    const candidate = `${stem}-${i}`;
+    if (candidate.length <= 32 && !used.has(candidate)) return candidate;
+  }
+  return base;
+}
+
+function uniqueProviderLabel(base) {
+  const used = new Set(((S.providers || {}).providers || []).map((p) => p.label));
+  if (!used.has(base)) return base;
+  for (let i = 2; i < 1000; i += 1) {
+    const candidate = `${base} (${i})`;
+    if (!used.has(candidate)) return candidate;
+  }
+  return base;
+}
+
+function syncProviderModels() {
+  const input = $('#provider-form [name="models"]');
+  if (!input) return;
+  const checked = [...document.querySelectorAll('#provider-model-list input:checked')].map((el) => el.dataset.modelId).filter(Boolean);
+  input.value = checked.join(', ');
+}
+
+// Type-to-filter for the fetched list. Every word must match the deployment id
+// or its label, so "gpt 6" narrows to gpt-6* rows. Hidden rows keep their tick,
+// so filtering never changes what will be saved.
+function filterProviderModels() {
+  const input = $('#provider-model-filter');
+  const list = $('#provider-model-list');
+  const count = $('#provider-model-count');
+  if (!list) return;
+  const words = String((input && input.value) || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = [...list.querySelectorAll('.provider-model-option')];
+  let shown = 0;
+  for (const row of rows) {
+    const hay = (row.dataset.search || '').toLowerCase();
+    const match = words.every((w) => hay.includes(w));
+    row.hidden = !match;
+    if (match) shown += 1;
+  }
+  let empty = list.querySelector('.provider-model-empty');
+  if (rows.length && !shown) {
+    if (!empty) {
+      empty = document.createElement('div');
+      empty.className = 'src provider-model-empty';
+      list.appendChild(empty);
+    }
+    empty.textContent = `No model matches "${(input && input.value) || ''}".`;
+  } else if (empty) empty.remove();
+  if (count) count.textContent = words.length ? `${shown} of ${rows.length} shown` : `${rows.length} found`;
+}
+
+function renderDiscoveredModels(models) {
+  const picker = $('#provider-model-picker');
+  const list = $('#provider-model-list');
+  const count = $('#provider-model-count');
+  if (!picker || !list) return;
+  const rows = Array.isArray(models) ? models : [];
+  picker.hidden = false;
+  if (count) count.textContent = `${rows.length} found`;
+  if (!rows.length) {
+    list.innerHTML = '<div class="src">No models/deployments returned. Check the endpoint and permissions, or type them manually.</div>';
+    return;
+  }
+  const auto = rows.length <= 20;
+  const filter = $('#provider-model-filter');
+  if (filter) filter.value = '';
+  list.innerHTML = rows.map((m) => `<label class="provider-model-option" data-search="${esc([m.id, m.label, m.deployment].filter(Boolean).join(' '))}">
+    <input type="checkbox" data-model-id="${esc(m.id)}" data-model-deployment="${esc(m.deployment || '')}" ${auto ? 'checked' : ''} />
+    <span>${esc(m.label || m.id)}</span><em>${esc(m.id)}</em>
+  </label>`).join('');
+  syncProviderModels();
+}
+
+function closeProviderRemove() {
+  const modal = $('#provider-remove-modal');
+  if (!modal) return;
+  modal.hidden = true;
+  modal.innerHTML = '';
+  delete modal.dataset.removeId;
+}
+
+function openProviderRemove(id) {
+  const provider = ((S.providers || {}).providers || []).find((p) => p.id === id);
+  if (!provider) return toast(`provider not registered: ${id}`);
+  const modal = $('#provider-remove-modal');
+  if (!modal) return;
+  const models = (provider.models || []).map((m) => m.id).join(', ') || 'none';
+  const agents = (provider.agents || []).join(', ') || 'none';
+  modal.dataset.removeId = id;
+  modal.innerHTML = `<div class="modal-bg" data-provider-remove-cancel></div>
+    <div class="modal-panel">
+      <div class="modal-head"><b>Remove provider</b><span class="src">${esc(id)}</span><button class="x" data-provider-remove-cancel title="cancel">×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">This removes <b>${esc(id)}</b>, clears its agent bindings and deletes this account's stored key. It does not touch any other Azure resource or provider id.</div>
+        <div class="service-grid">
+          <div class="service-cell"><span class="k">id</span><b>${esc(id)}</b></div>
+          <div class="service-cell"><span class="k">kind</span><b>${esc(provider.kindLabel || provider.kind)}</b></div>
+          <div class="service-cell"><span class="k">models</span><b>${esc(models)}</b></div>
+          <div class="service-cell"><span class="k">used by</span><b>${esc(agents)}</b></div>
+          <div class="service-cell wide"><span class="k">endpoint</span><code>${esc(provider.endpoint || 'default endpoint')}</code></div>
+        </div>
+        <label class="provider-remove-label">Type <code>${esc(id)}</code> to confirm
+          <input id="provider-remove-input" autocomplete="off" spellcheck="false" placeholder="${esc(id)}" />
+        </label>
+        <div class="provider-error" id="provider-remove-error"></div>
+      </div>
+      <div class="docs-foot">
+        <button class="btn" data-provider-remove-cancel>Cancel</button>
+        <button class="btn danger" id="provider-remove-confirm" disabled>Remove provider</button>
+      </div>
+    </div>`;
+  modal.hidden = false;
+  const input = $('#provider-remove-input');
+  if (input) input.focus();
+}
+
+function providerCardsHtml(state) {
+  if (!(state.providers || []).length) {
+    return '<div class="docs-row"><span class="why">No providers yet. Register Azure AI Foundry, OpenAI, OpenRouter or a custom OpenAI-compatible endpoint below.</span></div>';
+  }
+  return state.providers.map((p) => `<div class="provider-card">
+    <div class="hd"><b class="name">${esc(p.id)}</b><span class="tag">${esc(p.kindLabel || p.kind)}</span></div>
+    <div class="src">${esc(p.endpoint || 'default endpoint')}</div>
+    <div class="src">models: ${(p.models || []).length ? (p.models || []).slice(0, 6).map((m) => esc(m.id)).join(', ') + ((p.models || []).length > 6 ? ` +${(p.models || []).length - 6} more` : '') : '<span class="tag warn">none yet</span>'}</div>
+    <div class="src">credential: ${p.credential && p.credential.found ? `${esc(p.credential.masked)} · fp ${esc(p.credential.fingerprint)}` : '<span class="tag warn">missing</span>'}</div>
+    <div class="src">agents: ${(p.agents || []).join(', ') || '—'}</div>
+    <div class="row" style="gap:6px;margin-top:4px">
+      <input type="password" data-key-input="${esc(p.id)}" placeholder="paste key to set/replace" autocomplete="off" />
+      <button class="btn ghost mini" data-provider-key="${esc(p.id)}">Save key</button>
+      <button class="btn ghost mini" data-provider-test="${esc(p.id)}" ${p.credential && p.credential.found ? '' : 'disabled title="Save a key first"'}>Test</button>
+      <button class="btn ghost mini" data-provider-models="${esc(p.id)}" ${p.credential && p.credential.found ? '' : 'disabled title="Save a key first"'}>Fetch models</button>
+    </div>
+    <details class="provider-card-manage">
+      <summary>Manage ${esc(p.id)}</summary>
+      <div class="provider-note"><b>${esc(p.id)}</b> · ${esc(p.kindLabel || p.kind)}</div>
+      <div class="provider-note">${esc(p.endpoint || 'default endpoint')}</div>
+      <div class="provider-note">${(p.agents || []).length ? 'In use by: ' + esc((p.agents || []).join(', ')) : 'Not assigned to any agent.'}</div>
+      <button class="btn ghost mini" data-provider-remove="${esc(p.id)}" title="Remove ${esc(p.id)} (${esc(p.endpoint || '')})">Remove ${esc(p.id)}…</button>
+    </details>
+  </div>`).join('');
+}
+
+function providerBindingRows(state) {
+  return (state.bindings || []).map((b) => {
+    const options = ['<option value="native">native / app-managed</option>', ...state.providers.map((p) => `<option value="${esc(p.id)}" ${b.provider === p.id ? 'selected' : ''}>${esc(p.id)} (${esc(p.kindLabel || p.kind)})</option>`)].join('');
+    const chosenFallback = (b.fallback || [])[0] || '';
+    const fallbacks = ['<option value="">none</option>', ...state.providers.filter((p) => p.id !== b.provider).map((p) => `<option value="${esc(p.id)}" ${chosenFallback === p.id ? 'selected' : ''}>${esc(p.id)}</option>`)].join('');
+    return `<tr>
+      <td><b>${esc(b.agent)}</b><div class="src">${esc(b.writes || '')}${b.experimental ? ' · <span class="tag warn">experimental</span>' : ''}${b.ok ? '' : ` · <span class="tag bad">${esc(b.reason || 'unsupported')}</span>`}</div></td>
+      <td><select data-bind-provider="${esc(b.agent)}">${options}</select></td>
+      <td><select data-bind-fallback="${esc(b.agent)}">${fallbacks}</select></td>
+      <td>${bindingModelCell(b, state)}</td>
+      <td><button class="btn ghost mini" data-provider-bind="${esc(b.agent)}">Save</button></td>
+    </tr>`;
+  }).join('');
+}
+
+function providerModalHtml() {
+  const state = providerStateOrEmpty();
+  const kinds = (state.kinds || []).map((k) => `<option value="${esc(k.id)}">${esc(k.label)}</option>`).join('');
+  const first = (state.kinds || [])[0] || { id: 'azure-foundry', label: 'Azure AI Foundry', envKey: 'AZURE_FOUNDRY_API_KEY', endpointPlaceholder: 'https://<resource>.services.ai.azure.com/api/projects/<project>' };
+  return `<div class="modal-bg"></div>
+    <div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="provider-title">
+      <div class="modal-head"><b id="provider-title">Providers &amp; credentials</b><span class="src">${(state.providers || []).length} registered · masked fingerprints only</span><button class="x" data-close-providers>×</button></div>
+      <div class="docs-body">
+        <div class="docs-sum">Register the provider account first. The key and models are optional at registration; <b>Register provider</b> saves the record, while <b>Test key &amp; fetch models</b> only tests and never saves. Add the key/models later from the card, then bind.</div>
+        <div class="provider-grid">${providerCardsHtml(state)}</div>
+        <div class="docs-sec"><b>1 · Register provider</b>
+          <form id="provider-form" class="provider-form">
+            <label>kind<select name="kind" data-provider-kind>${kinds}</select></label>
+            <label>id<input name="id" required value="${esc(first.id)}" pattern="[a-z][a-z0-9-]{1,31}" title="lowercase letters, digits and dashes" /></label>
+            <label>label<input name="label" value="${esc(first.label)}" /></label>
+            <label>endpoint<input name="endpoint" placeholder="${esc(first.endpointPlaceholder || 'https://…')}" /></label>
+            <label>api version (optional)<input name="apiVersion" placeholder="optional" title="Leave blank for Foundry project endpoints and /v1 endpoints; legacy Azure OpenAI uses 2025-04-01-preview." /></label>
+            <label>models (optional)<input name="models" placeholder="fetch deployments, or type comma-separated" title="comma-separated model ids or deployment names; you can fetch them from the card after registering" /></label>
+            <label>wire API<select name="wireApi"><option value="">auto</option><option value="responses">responses</option><option value="chat">chat</option></select></label>
+            <details class="provider-advanced wide">
+              <summary>Advanced — env variable name</summary>
+              <label>env variable name<input name="envKey" value="${esc(first.envKey || '')}" placeholder="from the kind" title="The environment variable the agent reads. This is a name, not the secret." /></label>
+              <div class="provider-note">The variable the agent reads, not the secret. Leave it at the default for Goose; a custom name is only for a Codex custom provider.</div>
+            </details>
+            <label class="wide">API key (secret)<input name="key" type="password" autocomplete="off" placeholder="paste once; stored 600, never shown again" title="The secret value. Stored in the 600 vault and never returned by the API." /></label>
+            <div class="wide provider-actions">
+              <button class="btn ghost" type="button" id="provider-discover">Test key &amp; fetch models</button>
+              <span class="src" id="provider-discover-note">Validate the key and list the resource's deployments/models without saving.</span>
+            </div>
+            <div class="wide provider-model-picker" id="provider-model-picker" hidden>
+              <div class="provider-model-head">
+                <b>Fetched models / deployments</b>
+                <span class="src" id="provider-model-count"></span>
+                <input type="search" class="provider-model-filter" id="provider-model-filter" placeholder="Filter models… (e.g. gpt 6)" autocomplete="off" spellcheck="false" aria-label="Filter fetched models" aria-controls="provider-model-list" />
+                <button class="btn ghost mini" type="button" data-models-all>Select all</button>
+                <button class="btn ghost mini" type="button" data-models-none>Clear</button>
+              </div>
+              <div class="provider-model-list" id="provider-model-list"></div>
+              <div class="src">Selecting updates the models field; you can still edit it.</div>
+            </div>
+            <label class="chk wide"><input type="checkbox" name="test" checked /> test the key before saving</label>
+            <div class="wide provider-actions">
+              <button class="btn" type="submit">Register provider</button>
+              <button class="btn ghost" type="button" data-cancel-providers>Cancel</button>
+              <button class="btn ghost" type="button" data-close-providers>Close</button>
+            </div>
+          </form>
+        </div>
+        <div class="docs-sec"><b>2 · Assign provider and model to agents</b>
+          <table class="bind-table"><thead><tr><th>agent</th><th>provider</th><th>fallback</th><th>model</th><th></th></tr></thead>
+            <tbody>${providerBindingRows(state)}</tbody></table>
+          <div class="provider-note">Codex writes one profile per provider; Goose writes the active provider into config.yaml. Apply previews every file and never includes the key.</div>
+        </div>
+      </div>
+      <div class="docs-foot"><span class="src">Apply writes config and env references only; no key enters git, fleet.json or the plan.</span><button class="btn" data-close-providers>Close</button></div>
+    </div>`;
+}
+
+function providerFormSnapshot() {
+  const form = $('#provider-form');
+  if (!form) return null;
+  const out = { __providerId: form.dataset.providerId || '', __submitLabel: '', __error: '' };
+  const error = form.querySelector('.provider-error');
+  if (error) out.__error = error.textContent || '';
+  for (const el of form.querySelectorAll('input,select')) {
+    if (!el.name) continue;
+    out[el.name] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit) out.__submitLabel = submit.textContent;
+  return out;
+}
+
+function restoreProviderForm(snap) {
+  if (!snap) return;
+  const form = $('#provider-form');
+  if (!form) return;
+  for (const [name, value] of Object.entries(snap)) {
+    if (name.startsWith('__')) continue;
+    const el = form.querySelector(`[name="${name}"]`);
+    if (!el) continue;
+    if (el.type === 'checkbox') el.checked = !!value;
+    else el.value = value;
+  }
+  if (snap.__providerId) form.dataset.providerId = snap.__providerId;
+  const submit = form.querySelector('button[type="submit"]');
+  if (submit && snap.__submitLabel) submit.textContent = snap.__submitLabel;
+  const kindSelect = form.querySelector('[name="kind"]');
+  if (kindSelect) form.dataset.kind = kindSelect.value;
+  applyProviderKindHints();
+  if (snap.__error) providerFormError(snap.__error);
+}
+
+function providerFormError(message) {
+  const form = $('#provider-form');
+  if (!form) return;
+  let el = form.querySelector('.provider-error');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'provider-error wide';
+    form.appendChild(el);
+  }
+  el.textContent = message;
+}
+
+function clearProviderFormError() {
+  const el = $('#provider-form .provider-error');
+  if (el) el.remove();
+}
+
+function closeProvidersModal() {
+  const el = $('#provider-modal');
+  if (el) el.hidden = true;
+}
+
+async function openProvidersModal({ preserve = false } = {}) {
+  const el = $('#provider-modal');
+  if (!el) return;
+  const snap = preserve ? providerFormSnapshot() : null;
+  if (!S.providers) {
+    try {
+      const r = await fetch('/api/providers');
+      if (r.ok) S.providers = await r.json();
+    } catch {}
+  }
+  el.innerHTML = providerModalHtml();
+  el.hidden = false;
+  applyProviderKindHints();
+  if (snap) restoreProviderForm(snap);
+  const first = $('#provider-form [name="id"]');
+  if (first && !snap) first.focus();
 }
 
 const FLEET_MODELS = [
@@ -5287,8 +5758,18 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'pk-provider') { PK.provider = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-sort') { PK.sort = e.target.value; return renderPicker(); }
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePicker(); closeDiagram(); closeEnvModal(); closeVerify(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeProviderRemove(); closePicker(); closeDiagram(); closeEnvModal(); closeVerify(); } });
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'provider-remove-input') {
+    const modal = $('#provider-remove-modal');
+    const id = (modal && modal.dataset.removeId) || '';
+    const ok = e.target.value.trim() === id;
+    const button = $('#provider-remove-confirm');
+    if (button) button.disabled = !ok;
+    const error = $('#provider-remove-error');
+    if (error) error.textContent = e.target.value && !ok ? `id does not match ${id}` : '';
+    return;
+  }
   if (e.target.id === 'pk-search') { PK.search = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-free') { PK.freeOnly = e.target.checked; return renderPicker(); }
   const card = e.target.closest('.card');
@@ -6010,4 +6491,284 @@ let ARCH_RESIZE = null;
 initTheme();
 initArchitecture();
 renderTopStatus();
-load(false);
+
+async function providerPost(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+  return r.json();
+}
+
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('#open-providers')) { e.preventDefault(); return openProvidersModal(); }
+  if (e.target.closest('[data-close-providers]')) {
+    closeProvidersModal();
+    return;
+  }
+  if (e.target.closest('[data-cancel-providers]')) {
+    const form = $('#provider-form');
+    if (form) {
+      form.reset();
+      delete form.dataset.providerId;
+      clearProviderFormError();
+    }
+    closeProvidersModal();
+    return;
+  }
+  if (e.target.closest('#provider-discover')) {
+    e.preventDefault();
+    const form = $('#provider-form');
+    if (!form) return;
+    const data = Object.fromEntries(new FormData(form));
+    if (!data.kind) { providerFormError('Choose a provider kind first.'); return; }
+    if (!data.endpoint) { providerFormError('Enter the endpoint first.'); return; }
+    if (!data.key) { providerFormError('Paste the API key first. Test does not save the key; Register provider saves the provider.'); return; }
+    const provider = { kind: data.kind, endpoint: data.endpoint, apiVersion: data.apiVersion, models: String(data.models || '').split(',').map((x) => x.trim()).filter(Boolean).map((id) => ({ id })), auth: { mode: 'api-key', envKey: data.envKey } };
+    const btn = $('#provider-discover');
+    if (btn) { btn.disabled = true; btn.textContent = 'Fetching…'; }
+    clearProviderFormError();
+    const out = await providerPost('/api/providers/discover', { provider, key: data.key });
+    if (btn) { btn.disabled = false; btn.textContent = 'Test key & fetch models'; }
+    if (out.error) {
+      const detail = out.detail || {};
+      providerFormError([String(out.error), detail.error, detail.hint].filter(Boolean).join(' — '));
+      return;
+    }
+    renderDiscoveredModels(out.models || []);
+    toast(out.source === 'deployments'
+      ? `${out.count} deployment(s) on this endpoint`
+      : out.source === 'catalog'
+        ? `${out.count} catalog model(s) — deployments list not available; tick only the ones you deployed`
+        : `${out.count} model(s) fetched`);
+    const picker = $('#provider-model-picker');
+    if (picker) picker.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  const modelsAll = e.target.closest('[data-models-all]');
+  if (modelsAll) {
+    document.querySelectorAll('#provider-model-list .provider-model-option:not([hidden]) input[type="checkbox"]').forEach((el) => { el.checked = true; });
+    syncProviderModels();
+    return;
+  }
+  const modelsNone = e.target.closest('[data-models-none]');
+  if (modelsNone) {
+    document.querySelectorAll('#provider-model-list .provider-model-option:not([hidden]) input[type="checkbox"]').forEach((el) => { el.checked = false; });
+    syncProviderModels();
+    return;
+  }
+  const remove = e.target.closest('[data-provider-remove]');
+  if (remove) {
+    openProviderRemove(remove.dataset.providerRemove);
+    return;
+  }
+  if (e.target.closest('[data-provider-remove-cancel]')) { closeProviderRemove(); return; }
+  const confirmRemove = e.target.closest('#provider-remove-confirm');
+  if (confirmRemove) {
+    const modal = $('#provider-remove-modal');
+    const id = modal && modal.dataset.removeId;
+    const input = $('#provider-remove-input');
+    if (!id || !input || input.value.trim() !== id) return;
+    confirmRemove.disabled = true;
+    const out = await providerPost('/api/providers', { action: 'remove', id, confirm: id });
+    if (out.error) {
+      const err = $('#provider-remove-error');
+      if (err) err.textContent = out.error;
+      confirmRemove.disabled = false;
+      return;
+    }
+    closeProviderRemove();
+    toast(`removed ${id}`);
+    await load(true);
+    return openProvidersModal();
+  }
+  const test = e.target.closest('[data-provider-test]');
+  if (test) {
+    const id = test.dataset.providerTest;
+    const providerData = ((S.providers || {}).providers || []).find((p) => p.id === id) || null;
+    test.disabled = true;
+    const out = await providerPost(`/api/providers/${encodeURIComponent(id)}/test`, { provider: providerData });
+    test.disabled = false;
+    const reason = [out.test && out.test.error, out.test && out.test.hint, out.error].filter(Boolean).join(' — ');
+    toast(out.ok ? `${id}: key ok` : `${id}: ${reason || 'test failed'}`);
+    return;
+  }
+  const saveKey = e.target.closest('[data-provider-key]');
+  if (saveKey) {
+    const id = saveKey.dataset.providerKey;
+    const input = document.querySelector(`[data-key-input="${id}"]`);
+    const key = input ? input.value : '';
+    if (!key) return toast('paste a key first');
+    const providerData = ((S.providers || {}).providers || []).find((p) => p.id === id) || null;
+    saveKey.disabled = true;
+    let out = await providerPost(`/api/providers/${encodeURIComponent(id)}/key`, { key, test: true, provider: providerData });
+    if (out.error) {
+      const reason = [out.detail && out.detail.error, out.detail && out.detail.hint, out.error].filter(Boolean).join(' — ');
+      if (confirm(`Key test failed (${reason}). Save it unverified anyway?`)) {
+        out = await providerPost(`/api/providers/${encodeURIComponent(id)}/key`, { key, test: true, force: true, provider: providerData });
+      }
+    }
+    saveKey.disabled = false;
+    if (out.error) return toast('key not saved: ' + [out.detail && out.detail.error, out.detail && out.detail.hint, out.error].filter(Boolean).join(' — '));
+    toast(`${id}: key saved ${(out.key && out.key.masked) || ''} · fp ${(out.key && out.key.fingerprint) || ''}`);
+    await load(true);
+    return openProvidersModal({ preserve: true });
+  }
+  const fetchModels = e.target.closest('[data-provider-models]');
+  if (fetchModels) {
+    const id = fetchModels.dataset.providerModels;
+    const providerData = ((S.providers || {}).providers || []).find((p) => p.id === id) || null;
+    fetchModels.disabled = true;
+    const out = await providerPost(`/api/providers/${encodeURIComponent(id)}/discover`, { provider: providerData });
+    fetchModels.disabled = false;
+    if (out.error) return toast(out.error);
+    toast(out.source === 'deployments'
+      ? `${out.count} deployment(s) on ${id}`
+      : `${out.count} model(s) fetched for ${id}${out.source === 'catalog' ? ' (full catalog, not only deployments)' : ''}`);
+    await load(true);
+    return openProvidersModal({ preserve: true });
+  }
+  const bind = e.target.closest('[data-provider-bind]');
+  if (bind) {
+    const agent = bind.dataset.providerBind;
+    const provider = (document.querySelector(`[data-bind-provider="${agent}"]`) || {}).value || 'native';
+    const fallback = (document.querySelector(`[data-bind-fallback="${agent}"]`) || {}).value || '';
+    const model = (document.querySelector(`[data-bind-model="${agent}"]`) || {}).value || '';
+    const out = await providerPost('/api/providers', { action: 'bind', agent, provider, fallback, model });
+    if (out.error) return toast(out.error);
+    toast(`${agent} → ${provider}${fallback ? ' · fallback ' + fallback : ''}`);
+    await load(true);
+    return openProvidersModal({ preserve: true });
+  }
+});
+
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'provider-form') return;
+  e.preventDefault();
+  clearProviderFormError();
+  const form = e.target;
+  const data = Object.fromEntries(new FormData(form));
+  const existingId = form.dataset.providerId || '';
+  const keyPayload = { key: data.key, test: data.test === 'on' };
+
+  // A provider can be registered while its key test failed. Keep the form
+  // open and let the operator fix the key without re-registering.
+  if (existingId) {
+    if (!data.key) return providerFormError('Paste the key again, then press Save key.');
+    let keyOut = await providerPost(`/api/providers/${encodeURIComponent(existingId)}/key`, keyPayload);
+    if (keyOut.error) {
+      const reason = [keyOut.detail && keyOut.detail.error, keyOut.detail && keyOut.detail.hint, keyOut.error].filter(Boolean).join(' — ');
+      if (confirm(`Key test failed (${reason}). Save it unverified anyway?`)) {
+        keyOut = await providerPost(`/api/providers/${encodeURIComponent(existingId)}/key`, { ...keyPayload, force: true });
+      }
+    }
+    if (keyOut.error) {
+      return providerFormError('Key not saved: ' + ((keyOut.detail && keyOut.detail.error) || keyOut.error));
+    }
+    toast(`key saved for ${existingId} ${(keyOut.key && keyOut.key.masked) || ''}`);
+    await load(true);
+    closeProvidersModal();
+    return;
+  }
+
+  const provider = {
+    id: String(data.id || '').trim(),
+    kind: data.kind,
+    label: data.label,
+    endpoint: data.endpoint,
+    apiVersion: data.apiVersion,
+    models: String(data.models || '').split(',').map((x) => x.trim()).filter(Boolean),
+    wireApi: data.wireApi || undefined,
+    auth: { mode: 'api-key', envKey: data.envKey || undefined }
+  };
+  if (!provider.label) provider.label = (providerKind(provider.kind) || {}).label || provider.kind;
+  const usedId = uniqueProviderId(provider.id);
+  if (usedId !== provider.id) {
+    toast(`id ${provider.id} already used; registering as ${usedId}`);
+    provider.id = usedId;
+    const idInput = form.querySelector('[name="id"]');
+    if (idInput) idInput.value = usedId;
+  }
+  const usedLabel = uniqueProviderLabel(provider.label);
+  if (usedLabel !== provider.label) {
+    provider.label = usedLabel;
+    const labelInput = form.querySelector('[name="label"]');
+    if (labelInput) labelInput.value = usedLabel;
+  }
+  const out = await providerPost('/api/providers', { action: 'add', provider });
+  if (out.error) {
+    providerFormError(out.error);
+    return toast(out.error);
+  }
+  if (data.key) {
+    let keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, keyPayload);
+    if (keyOut.error) {
+      const reason = [keyOut.detail && keyOut.detail.error, keyOut.detail && keyOut.detail.hint, keyOut.error].filter(Boolean).join(' — ');
+      if (confirm(`Key test failed (${reason}). Save it unverified anyway?`)) {
+        keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, { ...keyPayload, force: true });
+      }
+    }
+    if (keyOut.error) {
+      const reason = [keyOut.detail && keyOut.detail.error, keyOut.detail && keyOut.detail.hint, keyOut.error].filter(Boolean).join(' — ');
+      form.dataset.providerId = provider.id;
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit) submit.textContent = 'Save key';
+      providerFormError(`Provider ${provider.id} is registered, but the key was not saved: ${reason}. Correct the key and press Save key, or Close and use the card.`);
+      await load(true);
+      return openProvidersModal({ preserve: true });
+    }
+    toast(`provider ${provider.id} registered · key ${(keyOut.key && keyOut.key.masked) || 'saved'}`);
+    if (!provider.models.length) {
+      const discovered = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/discover`, {});
+      if (discovered.ok) toast(`${discovered.count} model(s) fetched for ${provider.id}`);
+      else toast(`registered; fetch models later: ${discovered.error || 'discovery failed'}`);
+    }
+  } else {
+    toast(`provider ${provider.id} registered without a key`);
+  }
+  await load(true);
+  closeProvidersModal();
+});
+
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'provider-model-filter') filterProviderModels();
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target.matches('[data-provider-kind]')) applyProviderKindHints();
+  if (e.target.closest('#provider-model-list')) syncProviderModels();
+  const bind = e.target.closest('[data-bind-provider]');
+  if (bind) {
+    const agent = bind.dataset.bindProvider;
+    const cell = document.querySelector(`[data-bind-model="${agent}"]`);
+    const td = cell && cell.closest('td');
+    if (td) td.innerHTML = bindingModelCell({ agent, provider: bind.value, model: '' }, providerStateOrEmpty());
+  }
+});
+
+document.addEventListener('focusin', (e) => {
+  if (!e.target.closest('#provider-form')) return;
+  if (e.target.matches('input[type="text"], input[type="password"], input:not([type])')) e.target.select();
+});
+
+
+
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('#service-btn')) { e.preventDefault(); return openServiceModal(); }
+  if (e.target.closest('[data-close-service]')) {
+    const el = $('#service-modal');
+    if (el) el.hidden = true;
+    return;
+  }
+  if (e.target.closest('#service-restart')) {
+    e.preventDefault();
+    return restartService();
+  }
+  const copySetup = e.target.closest('[data-copy-service-setup]');
+  if (copySetup) {
+    const pre = $('#service-setup');
+    if (!pre) return;
+    const ok = await copyText(pre.textContent);
+    toast(ok ? 'setup commands copied' : 'copy failed — select the text manually');
+  }
+});
+
+
+load(false).then(refreshServiceBadge).catch(() => {});

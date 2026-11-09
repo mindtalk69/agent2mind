@@ -5,6 +5,8 @@ import { AGENTS, byId, envVar } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy } from './delegation.mjs';
+import { providerById, providerEnvExports } from './provider-registry.mjs';
+import { providerConfigChange } from './provider-adapters.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -14,7 +16,8 @@ export function defaultStrategy(scan) {
   const agents = scan.agents.map((a) => ({
     id: a.id, enabled: true, lane: a.lane,
     model: a.model.value || '', effort: '', modelFlag: a.flag,
-    baseFlags: a.baseFlags || '', extraFlags: '', note: ''
+    baseFlags: a.baseFlags || '', extraFlags: '', note: '',
+    provider: '', providerFallback: [], providerModels: {}
   }));
   const projects = {};
   for (const p of scan.projects) {
@@ -52,7 +55,7 @@ export function loadStrategy(scan) {
       if (seen && !a.baseFlagsEdited) a.baseFlags = seen.baseFlags;
       if (seen && !a.model && seen.model.value) a.model = seen.model.value;
     }
-    for (const a of scan.agents) if (!s.agents.find((x) => x.id === a.id)) s.agents.push({ id: a.id, enabled: true, lane: a.lane, model: a.model.value || '', effort: '', modelFlag: a.flag, baseFlags: a.baseFlags || '', extraFlags: '', note: '' });
+    for (const a of scan.agents) if (!s.agents.find((x) => x.id === a.id)) s.agents.push({ id: a.id, enabled: true, lane: a.lane, model: a.model.value || '', effort: '', modelFlag: a.flag, baseFlags: a.baseFlags || '', extraFlags: '', note: '', provider: '', providerFallback: [], providerModels: {} });
     s.projects = s.projects || {};
     for (const p of scan.projects) if (!s.projects[p.name]) s.projects[p.name] = { apply: p.dispatches > 0, agents: p.agentsUsed.filter((x) => byId(x)) };
     // Existing strategies predate the gate. Resolve defaults in memory rather
@@ -76,6 +79,14 @@ export function validateStrategy(s) {
     }
     for (const key of ['baseFlags', 'extraFlags']) {
       if (a[key] != null && /[\r\n]/.test(String(a[key]))) errors.push(`${a.id}: ${key} must be a single line`);
+    }
+    if (a.provider != null && typeof a.provider !== 'string') errors.push(`${a.id}: provider must be a string`);
+    if (a.providerFallback != null && !Array.isArray(a.providerFallback)) errors.push(`${a.id}: providerFallback must be an array`);
+    if (a.providerModels != null && (typeof a.providerModels !== 'object' || Array.isArray(a.providerModels))) {
+      errors.push(`${a.id}: providerModels must be an object`);
+    }
+    for (const [provider, model] of Object.entries(a.providerModels || {})) {
+      if (/\s/.test(String(model || ''))) errors.push(`${a.id}: ${provider} model must be one token`);
     }
   }
   return errors;
@@ -113,10 +124,17 @@ export function envFileContent(s) {
     const value = compose(a);
     if (value) lines.push(`export ${v}="${value}"`);
   }
-  if (s.agents.some((a) => a.enabled && isOpenRouterId(a.model)) && !process.env.OPENROUTER_API_KEY) {
+  let providerExports = [];
+  try { providerExports = providerEnvExports(s); } catch {}
+  const hasProviderOpenRouter = providerExports.some((line) => /^export OPENROUTER_API_KEY=/.test(line));
+  if (!hasProviderOpenRouter && s.agents.some((a) => a.enabled && isOpenRouterId(a.model)) && !process.env.OPENROUTER_API_KEY) {
     lines.push('# OpenRouter: read from the key file agent2mind owns, falling back to pi\'s auth file.');
     lines.push('# The secret is referenced, never duplicated into this file.');
     lines.push('export OPENROUTER_API_KEY="$(cat \"$HOME/.config/agent2mind/openrouter.key\" 2>/dev/null || jq -r \'.openrouter.key // empty\' \"$HOME/.pi/agent/auth.json\" 2>/dev/null)"');
+  }
+  if (providerExports.length) {
+    lines.push('# Provider credentials: referenced from the 600 vault; no secret is written here.');
+    lines.push(...providerExports);
   }
   // Artificial Analysis is a provider credential, not an agent flag. The vault
   // owns the value; env.sh only references it so dispatchers/agents inherit it.
@@ -154,8 +172,15 @@ export function fleetJson(s, projectName, scan) {
       const seen = scan.agents.find((x) => x.id === id) || {};
       const ov = (cfg.lanes && cfg.lanes[id]) || {};
       const merged = { ...a, model: ov.model || a.model, effort: ov.effort || a.effort };
+      const laneProvider = ov.provider || a.provider || 'native';
+      const laneFallback = Array.isArray(ov.providerFallback) ? ov.providerFallback : (a.providerFallback || []);
       return {
         agent: id, lane: a.lane || seen.lane, model: merged.model, effort: merged.effort || null,
+        ...(laneProvider !== 'native' || laneFallback.length ? {
+          provider: laneProvider,
+          providerFallback: laneFallback,
+          providerModels: { ...(a.providerModels || {}), ...(ov.providerModels || {}) }
+        } : {}),
         fallbackModels: Array.isArray(ov.fallback) ? ov.fallback : [],
         flags: compose(merged),
         ready: !!seen.ready, verified: seen.ready ? TS().slice(0, 10) : null,
@@ -174,7 +199,17 @@ export function mergeFleet(existingRaw, generated) {
   // `dispatches` used to mean "this project has used the agent"; it read like
   // dispatcher support. Drop it on merge so a regenerated fleet cannot keep both.
   const clean = (l) => { const { dispatches: _legacy, ...rest } = l || {}; return rest; };
-  const lanes = generated.lanes.map((l) => ({ ...clean(byId[l.agent]), ...l, caveats: (byId[l.agent] || {}).caveats ?? [] }));
+  const lanes = generated.lanes.map((l) => {
+    const merged = { ...clean(byId[l.agent]), ...l, caveats: (byId[l.agent] || {}).caveats ?? [] };
+    // A lane that moved back to its native provider must not keep stale
+    // provider fields from the previous generated fleet.
+    if (!Object.prototype.hasOwnProperty.call(l, 'provider')) {
+      delete merged.provider;
+      delete merged.providerFallback;
+      delete merged.providerModels;
+    }
+    return merged;
+  });
   const runtime = { ...(old.runtime || {}), ...(generated.runtime || {}) };
   return { ...old, ...generated, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
 }
@@ -227,6 +262,20 @@ export function redactPlan(plan) {
 
 export function buildPlan(s, scan, opts = {}) {
   const changes = [], privileged = [];
+  // Several agents can add exports to the same login file. Compose them into
+  // one change per file; otherwise later entries overwrite earlier ones.
+  const dotWrites = new Map();
+  const queueDot = (file, name, value, target) => {
+    let entry = dotWrites.get(file);
+    if (!entry) {
+      const before = read(file);
+      if (before == null) return;
+      entry = { before, after: before, targets: new Set() };
+      dotWrites.set(file, entry);
+    }
+    entry.after = replaceOrAppend(entry.after, name, value);
+    entry.targets.add(target);
+  };
 
   const envBefore = read(P.ENV_FILE) || '';
   const envAfter = envFileContent(s);
@@ -237,26 +286,62 @@ export function buildPlan(s, scan, opts = {}) {
   for (const a of s.agents) {
     const def = byId(a.id);
     if (!def || !a.enabled) continue;
-    if (a.id === 'pi' && a.model) {
+    if (a.id === 'pi' && (a.model || (a.provider && a.providerModels && a.providerModels[a.provider]))) {
       const f = path.join(P.HOME, '.pi', 'agent', 'settings.json');
       const raw = read(f);
       if (raw) {
         let j; try { j = JSON.parse(raw); } catch { j = null; }
-        const wantProvider = isOpenRouterId(a.model) ? 'openrouter' : j?.defaultProvider;
-        if (j && (j.defaultModel !== a.model || (wantProvider && j.defaultProvider !== wantProvider))) {
-          const next = JSON.stringify({ ...j, defaultModel: a.model, ...(wantProvider ? { defaultProvider: wantProvider } : {}) }, null, 2) + '\n';
+        const bound = a.provider && a.provider !== 'native' ? providerById(a.provider) : null;
+        const model = (bound && a.providerModels && a.providerModels[a.provider]) || a.model;
+        const wantProvider = (bound && bound.kind === 'openrouter') || isOpenRouterId(model) ? 'openrouter' : j?.defaultProvider;
+        if (j && (j.defaultModel !== model || (wantProvider && j.defaultProvider !== wantProvider))) {
+          const next = JSON.stringify({ ...j, defaultModel: model, ...(wantProvider ? { defaultProvider: wantProvider } : {}) }, null, 2) + '\n';
           changes.push({ target: `agent:${a.id}`, kind: 'pi settings', file: f, before: raw, after: next });
         }
       }
     }
     if (a.id === 'muse') {
-      for (const f of [P.PROFILE, P.BASHRC]) {
-        const raw = read(f);
-        if (!raw) continue;
-        const after = replaceOrAppend(raw, 'MUSE_FLAGS', compose(a));
-        if (after !== raw) changes.push({ target: `agent:${a.id}`, kind: 'dotfile', file: f, before: raw, after });
-      }
+      for (const f of [P.PROFILE, P.BASHRC]) queueDot(f, 'MUSE_FLAGS', compose(a), `agent:${a.id}`);
     }
+  }
+
+  // Provider configs. Codex gets one profile per bound provider (primary and
+  // fallback); Goose and Pi own a single active provider, so only the primary
+  // is written. OpenCode is env-only in this repo.
+  for (const a of s.agents) {
+    if (!a.enabled) continue;
+    const primary = a.provider && a.provider !== 'native' ? a.provider : '';
+    const fallbacks = (a.providerFallback || []).filter((id) => id && id !== 'native');
+    const ids = a.id === 'codex'
+      ? [primary, ...fallbacks].filter((id, i, all) => id && all.indexOf(id) === i)
+      : ['pi', 'opencode'].includes(a.id) ? [] : (primary ? [primary] : []);
+    for (const pid of ids) {
+      const provider = providerById(pid);
+      if (!provider) continue;
+      const model = (a.providerModels && a.providerModels[pid]) || a.model || '';
+      let change = null;
+      try { change = providerConfigChange(a.id, provider, { model, home: P.HOME }); } catch { change = null; }
+      if (!change || change.after === change.before) continue;
+      changes.push({ target: `agent:${a.id}`, kind: change.kind, file: change.file, before: change.before || '', after: change.after });
+    }
+  }
+
+  // Provider env is referenced from the 600 vault. Write the same references
+  // into the service account's login files so Orca-launched agents (which do not
+  // go through bin/agent-project) inherit them too.
+  for (const a of s.agents) {
+    if (!a.enabled || (!a.provider && !(a.providerFallback || []).length)) continue;
+    let lines = [];
+    try { lines = providerEnvExports({ agents: [a] }); } catch { lines = []; }
+    for (const line of lines) {
+      const m = line.match(/^export ([A-Z][A-Z0-9_]*)="(.*)"$/);
+      if (!m) continue;
+      for (const f of [P.PROFILE, P.BASHRC]) queueDot(f, m[1], m[2], `agent:${a.id}`);
+    }
+  }
+  for (const [file, entry] of dotWrites) {
+    if (entry.after === entry.before) continue;
+    changes.push({ target: [...entry.targets].join(',') || 'dotfile', kind: 'dotfile', file, before: entry.before, after: entry.after });
   }
 
   for (const [name, cfg] of Object.entries(s.projects)) {

@@ -1,0 +1,141 @@
+// The one place that knows what a provider kind means: the credential env
+// names, the endpoint field, the Goose provider id and the Codex wire API.
+// Registry, vault and adapters all read this table instead of guessing.
+export const PROVIDER_KINDS = {
+  'azure-foundry': {
+    label: 'Azure AI Foundry',
+    envKey: 'AZURE_FOUNDRY_API_KEY',
+    endpointKey: 'AZURE_FOUNDRY_ENDPOINT',
+    endpointLabel: 'Project or MaaS endpoint',
+    endpointPlaceholder: 'https://<resource>.services.ai.azure.com/api/projects/<project>',
+    authModes: ['api-key', 'azure-cli'],
+    gooseId: 'azure_foundry',
+    codexWireApi: 'responses',
+    apiVersionHint: 'optional — Foundry project endpoints default to v1',
+    docs: 'https://goose-docs.ai/docs/guides/azure-foundry-provider/'
+  },
+  'azure-openai': {
+    label: 'Azure OpenAI',
+    envKey: 'AZURE_OPENAI_API_KEY',
+    endpointKey: 'AZURE_OPENAI_ENDPOINT',
+    endpointLabel: 'Resource endpoint',
+    endpointPlaceholder: 'https://<resource>.openai.azure.com/openai/v1',
+    authModes: ['api-key', 'azure-cli'],
+    gooseId: 'azure_openai',
+    codexWireApi: 'responses',
+    apiVersionHint: 'leave blank for /v1; otherwise 2025-04-01-preview',
+    docs: 'https://learn.chatgpt.com/docs/config-file/config-advanced'
+  },
+  openai: {
+    label: 'OpenAI',
+    envKey: 'OPENAI_API_KEY',
+    endpointKey: 'OPENAI_HOST',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://api.openai.com/v1',
+    authModes: ['api-key'],
+    gooseId: 'openai',
+    codexWireApi: 'responses',
+    apiVersionHint: 'optional',
+    docs: 'https://platform.openai.com/docs'
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    envKey: 'OPENROUTER_API_KEY',
+    endpointKey: 'OPENROUTER_HOST',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://openrouter.ai/api/v1',
+    authModes: ['api-key'],
+    gooseId: 'openrouter',
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional',
+    docs: 'https://openrouter.ai/docs'
+  },
+  anthropic: {
+    label: 'Anthropic',
+    envKey: 'ANTHROPIC_API_KEY',
+    endpointKey: 'ANTHROPIC_HOST',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://api.anthropic.com',
+    authModes: ['api-key'],
+    gooseId: 'anthropic',
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional',
+    docs: 'https://docs.anthropic.com'
+  },
+  'custom-openai': {
+    label: 'Custom OpenAI-compatible',
+    envKey: 'CUSTOM_OPENAI_API_KEY',
+    endpointKey: 'CUSTOM_OPENAI_BASE_URL',
+    endpointLabel: 'Base URL',
+    endpointPlaceholder: 'https://gateway.example.com/v1',
+    authModes: ['api-key'],
+    gooseId: 'openai',
+    codexWireApi: 'responses',
+    apiVersionHint: 'optional',
+    docs: ''
+  }
+};
+
+
+// Foundry/OpenAI v1 endpoints use /v1 paths and reject the dated api-version
+// query parameter. Keep this check in one place for adapters and probes.
+export function isV1Endpoint(endpoint) {
+  const value = String(endpoint || '');
+  const normalized = value.replace(/\/+$/, '');
+  return normalized.endsWith('/v1') || value.includes('/v1/');
+}
+
+export const PROVIDER_KIND_IDS = Object.keys(PROVIDER_KINDS);
+
+export function kindMeta(kind) {
+  if (!Object.prototype.hasOwnProperty.call(PROVIDER_KINDS, kind)) {
+    throw new Error(`unknown provider kind "${kind}" (known: ${PROVIDER_KIND_IDS.join(', ')})`);
+  }
+  return { id: kind, ...PROVIDER_KINDS[kind] };
+}
+
+export function providerEnvKey(provider) {
+  return (provider && provider.auth && provider.auth.envKey) || kindMeta(provider && provider.kind).envKey;
+}
+
+export function providerEndpointKey(provider) {
+  return kindMeta(provider && provider.kind).endpointKey;
+}
+
+export function providerGooseId(provider) {
+  return (provider && provider.gooseId) || kindMeta(provider && provider.kind).gooseId;
+}
+
+// Goose's Azure Foundry provider appends `openai/v1/` itself for project and
+// resource endpoints, while Codex needs the full OpenAI-compatible base URL.
+// Normalize once so the same registered provider can serve both agents.
+export function foundryEndpointKind(endpoint) {
+  const value = String(endpoint || '');
+  if (value.includes('/api/projects/')) return 'project';
+  try {
+    const host = new URL(value).hostname;
+    if (host.endsWith('.services.ai.azure.com')) return 'resource';
+    if (host.endsWith('.models.ai.azure.com')) return 'maas';
+  } catch {}
+  return 'unknown';
+}
+
+export function foundryBaseUrl(endpoint) {
+  const base = String(endpoint || '').replace(/\/+$/, '');
+  if (!base) return '';
+  const kind = foundryEndpointKind(base);
+  if (kind === 'maas') return /\/v1$/.test(base) ? base : base + '/v1';
+  if (/\/openai\/v1$/.test(base)) return base;
+  return base + '/openai/v1';
+}
+
+export function foundryGooseEndpoint(endpoint) {
+  const base = String(endpoint || '').replace(/\/+$/, '');
+  if (!base) return '';
+  if (foundryEndpointKind(base) === 'maas') return base;
+  return base.replace(/\/openai\/v1$/, '');
+}
+
+export function providerLabel(provider) {
+  return (provider && provider.label) || kindMeta(provider && provider.kind).label;
+}

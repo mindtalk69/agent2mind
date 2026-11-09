@@ -22,6 +22,11 @@ import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs
 import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
+import * as PR from './provider-registry.mjs';
+import * as PV from './provider-vault.mjs';
+import * as SVC from './service.mjs';
+import * as PD from './provider-discovery.mjs';
+import { providerEnvKey } from './provider-kinds.mjs';
 import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
@@ -40,6 +45,16 @@ function authorized(req, url) {
   const q = url.searchParams.get('token');
   return h === 'Bearer ' + TOKEN || q === TOKEN || cookie(req) === TOKEN;
 }
+function ensureProvider(id, candidate) {
+  let provider = PR.providerById(id);
+  if (provider) return provider;
+  if (candidate && candidate.id === id) {
+    try { return PR.addProvider(candidate); } catch {}
+    return PR.providerById(id);
+  }
+  return null;
+}
+
 const LOGIN = (msg) => '<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">'
   + '<body style="background:#07090d;color:#e8eef7;font:14px system-ui;display:grid;place-items:center;height:100vh;margin:0">'
   + '<form style="background:#0f141d;border:1px solid #1d2532;border-radius:14px;padding:24px;min-width:300px">'
@@ -94,6 +109,7 @@ function state({ refresh = false, updateClaudeMd = false } = {}) {
     keys: {
       aa: AA.aaKeyInfo()
     },
+    providers: PR.providerState(strategy, scan),
     // Latest assignment/exception records for the Orchestrator banner. The log
     // is per-account; an empty or unreadable log simply shows no banner.
     assignments: readAssignmentRecords().slice(-20),
@@ -593,6 +609,121 @@ const server = http.createServer(async (req, res) => {
         models: m.status === 'fulfilled' ? { count: m.value.count, free: m.value.free } : { error: String(m.reason && m.reason.message || m.reason) },
         credits: c.status === 'fulfilled' ? c.value : { ok: false, error: String(c.reason && c.reason.message || c.reason) }
       });
+    }
+    if (url.pathname === '/api/providers' && req.method === 'GET') {
+      return json(res, 200, { ok: true, ...PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
+    }
+    if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'discover') !== null) {
+      const id = PR.providerRouteId(url.pathname, 'discover');
+      const b = await body(req);
+      const provider = ensureProvider(id, b.provider);
+      if (!provider) { const known = PR.loadProviders().providers.map((p) => p.id); return json(res, 404, { error: `provider not registered: ${id}`, hint: known.length ? `registered: ${known.join(', ')}` : 'no providers registered yet; use Register provider' }); }
+      const key = PV.readProviderKey(provider.id, { envKey: providerEnvKey(provider) });
+      if (!key) return json(res, 400, { error: `provider ${provider.id} has no stored key; save the key first` });
+      try {
+        const out = await PD.discoverProviderModels(provider, key);
+        if (!out.ok) return json(res, 400, { error: 'model discovery failed', detail: out });
+        const updated = PR.updateProvider(provider.id, { models: out.models });
+        cache = { at: 0, value: null };
+        return json(res, 200, { ok: true, ...out, provider: updated, providers: PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
+      } catch (e) {
+        return json(res, 400, { error: String((e && e.message) || e) });
+      }
+    }
+    if (url.pathname === '/api/providers/discover' && req.method === 'POST') {
+      const b = await body(req);
+      try {
+        const out = await PD.discoverProviderModels(b.provider || {}, b.key || '');
+        if (!out.ok) return json(res, 400, { error: 'model discovery failed', detail: out });
+        return json(res, 200, { ok: true, ...out });
+      } catch (e) {
+        return json(res, 400, { error: String((e && e.message) || e) });
+      }
+    }
+    if (url.pathname === '/api/providers' && req.method === 'POST') {
+      const b = await body(req);
+      try {
+        let out;
+        if (b.action === 'remove') {
+          // A destructive action must echo the id back. This also neutralises a
+          // stale cached card whose old "x" button only sent {action,id}.
+          if (b.confirm !== b.id) return json(res, 400, { error: 'remove requires confirm equal to the provider id' });
+          out = { providers: PR.removeProvider(b.id) };
+          const key = PV.removeProviderKey(b.id);
+          out.keyRemoved = key.removed;
+          const unbound = PR.unbindProvider(S.loadStrategy(scanAll()), b.id);
+          if (unbound.changed) S.saveStrategy(unbound.strategy);
+        } else if (b.action === 'bind') {
+          const bound = PR.bindProvider(S.loadStrategy(scanAll()), {
+            agent: b.agent, provider: b.provider, fallback: b.fallback, model: b.model
+          });
+          S.saveStrategy(bound.strategy);
+          out = { bound: { agent: b.agent, provider: bound.provider ? bound.provider.id : 'native', fallback: bound.fallback.map((p) => p.id), model: bound.model } };
+        } else if (b.action === 'update') {
+          out = { provider: PR.updateProvider(b.id, b.provider || {}) };
+        } else {
+          out = { provider: PR.addProvider(b.provider || {}) };
+        }
+        cache = { at: 0, value: null };
+        return json(res, 200, { ok: true, ...out, providers: PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
+      } catch (e) {
+        return json(res, e && e.status ? e.status : 400, { error: String((e && e.message) || e) });
+      }
+    }
+    if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'key') !== null) {
+      const id = PR.providerRouteId(url.pathname, 'key');
+      const b = await body(req);
+      const provider = ensureProvider(id, b.provider);
+      if (!provider) { const known = PR.loadProviders().providers.map((p) => p.id); return json(res, 404, { error: `provider not registered: ${id}`, hint: known.length ? `registered: ${known.join(', ')}` : 'no providers registered yet; use Register provider' }); }
+      try {
+        if (b.action === 'remove') {
+          const removed = PV.removeProviderKey(provider.id);
+          cache = { at: 0, value: null };
+          return json(res, 200, { ok: true, ...removed, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
+        }
+        const key = String(b.key || '').trim();
+        if (!key) return json(res, 400, { error: 'key is required' });
+        let test = null;
+        if (b.test !== false) {
+          test = await PV.testProviderCredential(provider, key);
+          if (!test.ok && b.force !== true) {
+            return json(res, 400, { error: 'key test failed', detail: test, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
+          }
+        }
+        const saved = PV.saveProviderKey(provider.id, key);
+        cache = { at: 0, value: null };
+        return json(res, 200, { ok: true, saved, test, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
+      } catch (e) {
+        return json(res, 400, { error: String((e && e.message) || e) });
+      }
+    }
+    if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'test') !== null) {
+      const id = PR.providerRouteId(url.pathname, 'test');
+      const b = await body(req);
+      const provider = ensureProvider(id, b.provider);
+      if (!provider) { const known = PR.loadProviders().providers.map((p) => p.id); return json(res, 404, { error: `provider not registered: ${id}`, hint: known.length ? `registered: ${known.join(', ')}` : 'no providers registered yet; use Register provider' }); }
+      const key = PV.readProviderKey(provider.id, { envKey: providerEnvKey(provider) });
+      const test = key ? await PV.testProviderCredential(provider, key) : { ok: false, error: 'no stored key' };
+      return json(res, test.ok ? 200 : 400, { ok: test.ok, test, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
+    }
+    if (url.pathname === '/api/service' && req.method === 'GET') {
+      return json(res, 200, { ok: true, ...SVC.serviceStatus(), setup: SVC.serviceSetup() });
+    }
+    if (url.pathname === '/api/service/restart' && req.method === 'POST') {
+      const status = SVC.serviceStatus();
+      if (!status.canRestart) {
+        return json(res, 412, {
+          error: 'the one-time restart trigger is not installed or not active',
+          setup: SVC.serviceSetup(),
+          service: status
+        });
+      }
+      try {
+        const out = SVC.requestRestart();
+        return json(res, 200, { ...out, service: status });
+      } catch (e) {
+        return json(res, 500, { error: String((e && e.message) || e) });
+      }
     }
     if (url.pathname === '/api/export') {
       const st = state();

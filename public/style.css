@@ -281,6 +281,63 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--code-fg);
 .addform{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
 .addform input,.addform select{background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:8px;padding:7px 9px;font-size:12px;font-family:ui-monospace,Menlo,monospace}
 .addform input{width:150px}
+.provider-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-4px 0 14px}
+.provider-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px;margin:12px 0}
+.provider-card{border:1px solid var(--line);border-radius:12px;background:var(--surface-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.provider-card .hd{display:flex;align-items:center;gap:8px}
+.provider-card .name{font-weight:700;font-size:12.5px}
+.provider-card .src{color:var(--faint);font-size:10.5px;word-break:break-all}
+.provider-card input{background:var(--input-bg);border:1px solid var(--line);color:var(--input-color);border-radius:7px;padding:6px 8px;font:11px var(--mono);min-width:0;flex:1}
+.provider-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 2px}
+.provider-form label{display:flex;flex-direction:column;gap:4px;font-size:10.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.4px}
+.provider-form input,.provider-form select{background:var(--input-bg);border:1px solid var(--line);color:var(--input-color);border-radius:8px;padding:7px 9px;font:12px var(--mono)}
+/* Kind / Wire API (and the danger-zone picker): same box as the text inputs,
+   a themed chevron instead of the OS arrow, and option lists that follow the
+   theme. Longhands only, so a theme override can't wipe the chevron. */
+.provider-form select,.provider-danger select,.bind-table select{
+  appearance:none;-webkit-appearance:none;cursor:pointer;line-height:1.35;min-height:31px;
+  padding-right:26px;background-color:var(--input-bg);color:var(--input-color);
+  background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);
+  background-position:calc(100% - 13px) 52%,calc(100% - 8px) 52%;background-size:5px 5px,5px 5px;background-repeat:no-repeat}
+.provider-danger select{min-height:27px}
+.provider-form select option,.provider-danger select option,.bind-table select option{background-color:var(--input-bg);color:var(--input-color)}
+.provider-form input:focus,.provider-form select:focus,.provider-danger select:focus{border-color:var(--selection);outline:none;box-shadow:0 0 0 2px var(--glow-selection, transparent)}
+.provider-form select:hover,.provider-danger select:hover,.bind-table select:hover{border-color:var(--selection)}
+.provider-form select:disabled{opacity:.55;cursor:not-allowed}
+.provider-form .wide{grid-column:1/-1}
+.provider-form .chk{flex-direction:row;align-items:center;text-transform:none;letter-spacing:0;font-size:12px;color:var(--dim);gap:7px}
+.provider-form .chk input{width:auto}
+.provider-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.provider-error{grid-column:1/-1;border:1px solid var(--status-failed-border);background:var(--status-failed-bg);color:var(--status-failed-fg);border-radius:9px;padding:8px 10px;font-size:11.5px;line-height:1.4}
+.provider-advanced{grid-column:1/-1;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface-2)}
+.provider-advanced summary{cursor:pointer;color:var(--dim);font-size:11.5px;font-weight:600}
+.provider-advanced label{margin-top:8px}
+.provider-model-picker{grid-column:1/-1;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface-2)}
+.provider-model-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.provider-model-head b{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--faint)}
+.provider-model-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:4px 10px;max-height:220px;overflow:auto}
+.provider-form .provider-model-option{display:flex;flex-direction:row;align-items:center;gap:6px;font-size:11px;color:var(--text-primary);text-transform:none;letter-spacing:0}
+.provider-model-option input{width:auto}
+.provider-form .provider-model-filter{flex:1 1 180px;min-width:140px;padding:5px 8px;font-size:11px}
+.provider-model-option[hidden]{display:none}
+.provider-model-empty{grid-column:1/-1;padding:6px 0}
+.provider-model-option em{font-style:normal;color:var(--faint);font-size:10px;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45%}
+.provider-danger{border-top-color:var(--status-failed-border)}
+.provider-danger summary{color:var(--status-failed-fg);cursor:pointer;font-size:11.5px;font-weight:600}
+.provider-danger select{background-color:var(--input-bg);border:1px solid var(--line);color:var(--input-color);border-radius:7px;padding:5px 24px 5px 7px;font:11px var(--mono)}
+.provider-card-manage{margin-top:2px;border-top:1px solid var(--line-soft);padding-top:6px}
+.provider-card-manage summary{cursor:pointer;color:var(--faint);font-size:10.5px;font-weight:600}
+.provider-card-manage .provider-note{margin:5px 0}
+.remove-modal{z-index:70}
+.provider-remove-label{display:grid;gap:5px;font-size:11px;color:var(--text-muted);margin-top:10px}
+.provider-remove-label code{color:var(--text-primary);font:11px var(--mono)}
+.provider-remove-label input{background:var(--input-bg);border:1px solid var(--line);color:var(--input-color);border-radius:7px;padding:7px 9px;font:12px var(--mono);max-width:280px}
+.bind-table{width:100%;border-collapse:collapse;font-size:11.5px}
+.bind-table th,.bind-table td{padding:6px;border-bottom:1px solid var(--line-soft);text-align:left;vertical-align:middle}
+.bind-table th{color:var(--faint);font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.5px}
+.bind-table select,.bind-table input{background-color:var(--input-bg);border:1px solid var(--line);color:var(--input-color);border-radius:7px;padding:5px 7px;font:11px var(--mono);max-width:170px}
+.bind-table select{padding-right:24px;min-height:27px}
+.provider-note{color:var(--faint);font-size:11px;margin:6px 0 0}
 .addform button[type=submit]{background:var(--primary-bg);color:var(--primary-fg);border-color:var(--primary-border)}
 .x{background:none;border:0;color:var(--faint);font-size:16px;line-height:1;cursor:pointer;margin-left:6px;padding:0 2px}
 .x:hover{color:var(--bad)}
@@ -2269,3 +2326,19 @@ html[data-theme="light"] .orbit-ring:after,html[data-theme="light"] .exec-pulse,
 
 .agent-source{display:block;color:var(--faint);font-size:var(--fs-2,10.5px);line-height:1.35}
 .agent-source.pending{color:var(--amber)}
+
+html[data-theme="light"] .provider-card{background:var(--surface-2, #f7f9fc);border-color:var(--line)}
+html[data-theme="light"] .provider-card input,
+html[data-theme="light"] .provider-form input,
+html[data-theme="light"] .provider-form select,
+html[data-theme="light"] .bind-table select,
+html[data-theme="light"] .bind-table input{background-color:var(--input-bg);color:var(--text-primary);border-color:var(--line)}
+
+#service-btn[data-state="on"]{border-color:var(--success)}
+#service-btn[data-state="on"]::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--success);margin-right:6px;vertical-align:1px}
+.service-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin:12px 0}
+.service-tile{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--surface-2);min-width:0}
+.service-tile b{display:block;font-size:10px;color:var(--faint);text-transform:uppercase;letter-spacing:.5px;margin-bottom:3px}
+.service-tile span{font-size:12px;color:var(--text-primary);word-break:break-all}
+.service-tile .mono{font-family:var(--mono);font-size:11px}
+.service-setup{margin:8px 0 0;background:var(--surface-sunken);border:1px solid var(--line);border-radius:10px;padding:10px;white-space:pre-wrap;font:11px/1.45 var(--mono);color:var(--text-primary);max-height:280px;overflow:auto}

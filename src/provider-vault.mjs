@@ -1,0 +1,156 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import * as P from './paths.mjs';
+import { backupFile } from './backup.mjs';
+import { maskKey } from './keys.mjs';
+import { foundryBaseUrl, foundryEndpointKind, isV1Endpoint } from './provider-kinds.mjs';
+import { fetchWithAuth } from './provider-http.mjs';
+
+// Provider credentials live outside the repo, one 600-mode file per provider.
+// The registry (data/providers.json) only holds non-secret metadata.
+const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+const ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
+
+export const providerId = (id) => {
+  const value = String(id || '').trim().toLowerCase();
+  if (!ID_RE.test(value)) throw new Error('provider id must be 2-32 chars: a-z, 0-9 or -');
+  return value;
+};
+
+export function providerKeyFile(id, { stateDir = P.STATE_DIR } = {}) {
+  return path.join(stateDir, 'providers', `${providerId(id)}.key`);
+}
+
+export function fingerprint(key) {
+  const value = String(key || '');
+  if (!value) return '';
+  return crypto.createHash('sha256').update(value).digest('hex').slice(0, 12);
+}
+
+function envValue(name, env) {
+  if (!name) return null;
+  const value = env && env[name];
+  return value ? String(value).trim() : null;
+}
+
+// Never return the key itself. The masked value is only for recognition; the
+// fingerprint is what two accounts compare to prove they hold the same secret.
+export function providerKeyInfo(id, { kind, envKey, stateDir = P.STATE_DIR, env = process.env } = {}) {
+  const file = providerKeyFile(id, { stateDir });
+  const fromEnv = envValue(envKey, env);
+  if (fromEnv) {
+    return { found: true, masked: maskKey(fromEnv), fingerprint: fingerprint(fromEnv), source: envKey + ' environment', file, kind: kind || null };
+  }
+  const raw = read(file);
+  if (raw != null && raw.trim()) {
+    const key = raw.trim();
+    return { found: true, masked: maskKey(key), fingerprint: fingerprint(key), source: file, file, kind: kind || null };
+  }
+  return { found: false, masked: '', fingerprint: '', source: null, file, kind: kind || null };
+}
+
+// Only the dispatch boundary and the live probe should ask for the value.
+export function readProviderKey(id, { envKey, stateDir = P.STATE_DIR, env = process.env } = {}) {
+  const fromEnv = envValue(envKey, env);
+  if (fromEnv) return fromEnv;
+  const raw = read(providerKeyFile(id, { stateDir }));
+  return raw != null && raw.trim() ? raw.trim() : null;
+}
+
+export function validateProviderKey(raw) {
+  const key = String(raw || '').trim();
+  if (!key) throw new Error('key is required');
+  if (key.length < 8 || key.length > 512) throw new Error('key length is outside 8-512 characters');
+  if (/[\s\r\n]/.test(key)) throw new Error('key must not contain whitespace or newlines');
+  return key;
+}
+
+export function saveProviderKey(id, raw, { stateDir = P.STATE_DIR } = {}) {
+  const key = validateProviderKey(raw);
+  const file = providerKeyFile(id, { stateDir });
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const backup = backupFile(file);
+  fs.writeFileSync(file, key + '\n', { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+  return { file, backup, masked: maskKey(key), fingerprint: fingerprint(key) };
+}
+
+export function removeProviderKey(id, { stateDir = P.STATE_DIR } = {}) {
+  const file = providerKeyFile(id, { stateDir });
+  let removed = false;
+  try { fs.unlinkSync(file); removed = true; } catch {}
+  return { file, removed };
+}
+
+function probeUrl(provider) {
+  let base = String(provider.endpoint || provider.baseUrl || '').replace(/\/+$/, '');
+  if (!base && provider.kind === 'openai') base = 'https://api.openai.com/v1';
+  if (!base && provider.kind === 'openrouter') base = 'https://openrouter.ai/api/v1';
+  const version = String(provider.apiVersion || '').trim();
+  if (!base) throw new Error('endpoint is required for a live test');
+  switch (provider.kind) {
+    case 'azure-foundry': {
+      // Project endpoints expose deployment discovery at /deployments. A
+      // resource/MaaS endpoint uses the OpenAI-compatible v1 surface at
+      // /openai/v1 and has no deployment list; /models is the closest probe.
+      if (foundryEndpointKind(base) === 'project') {
+        const url = base + '/deployments';
+        return version ? `${url}?api-version=${encodeURIComponent(version)}` : `${url}?api-version=v1`;
+      }
+      return foundryBaseUrl(base) + '/models';
+    }
+    case 'azure-openai': {
+      if (isV1Endpoint(base)) return base + '/models';
+      const url = (base.endsWith('/openai') ? base : base + '/openai') + '/models';
+      return version ? `${url}?api-version=${encodeURIComponent(version)}` : url;
+    }
+    case 'openrouter': return 'https://openrouter.ai/api/v1/key';
+    case 'anthropic': return 'https://api.anthropic.com/v1/models';
+    case 'openai': return base + '/models';
+    case 'custom-openai': return base + '/models';
+    default: throw new Error(`no live probe for provider kind "${provider.kind}"`);
+  }
+}
+
+// A read-only credential check. It never prints the key or the response body;
+// callers get a status and a short class, which is enough for the form.
+export async function testProviderCredential(provider, key, { fetchImpl = fetch, timeoutMs = 15000 } = {}) {
+  const value = String(key || '').trim();
+  if (!value) return { ok: false, error: 'key is required' };
+  if (provider.auth && provider.auth.mode === 'azure-cli') return { ok: true, skipped: 'Azure CLI / Entra auth is app-managed; no key to test', at: new Date().toISOString() };
+  let url;
+  try { url = probeUrl(provider); } catch (e) { return { ok: false, error: String(e.message || e) }; }
+  let res;
+  try {
+    res = await fetchWithAuth(url, provider.kind, value, { fetchImpl, timeoutMs });
+  } catch (e) {
+    return { ok: false, error: 'api_unreachable', detail: String((e && e.message) || e) };
+  }
+  if (!res.ok) {
+    // A Foundry resource /v1 endpoint may not publish /models. If the form
+    // already has a deployment name, validate the key with a 1-token Responses
+    // call instead, exactly like the OpenAI SDK sample.
+    const model = (provider.models && provider.models[0] && provider.models[0].id) || provider.deployment || '';
+    if ((res.status === 404 || res.status === 405) && provider.kind === 'azure-foundry' && model) {
+      const fallbackUrl = foundryBaseUrl(provider.endpoint || provider.baseUrl) + '/responses';
+      let fallback = null;
+      try {
+        fallback = await fetchWithAuth(fallbackUrl, provider.kind, value, {
+          fetchImpl, timeoutMs, method: 'POST',
+          body: JSON.stringify({ model, input: 'ping', max_output_tokens: 16 })
+        });
+      } catch {}
+      if (fallback && fallback.ok) {
+        return { ok: true, status: fallback.status, endpoint: fallbackUrl, method: 'responses', at: new Date().toISOString() };
+      }
+    }
+    const hint = res.status === 401 || res.status === 403
+      ? 'key rejected; tried api-key and Bearer. Check the key, resource and endpoint region.'
+      : res.status === 404 || res.status === 405
+        ? 'this endpoint does not expose a model/deployment list; type the deployment name and retry.'
+        : null;
+    return { ok: false, error: `http_${res.status}`, status: res.status, endpoint: url, ...(hint ? { hint } : {}), at: new Date().toISOString() };
+  }
+  return { ok: true, status: res.status, endpoint: url, at: new Date().toISOString() };
+}
