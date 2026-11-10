@@ -318,6 +318,7 @@
 
   <div class="cmd-grid">
     <section class="map-card" aria-label="Orchestration map">
+      <div class="map-main">
         <header class="map-toolbar">
           <div class="map-toolbar-copy">
             <span class="eyebrow">Orchestration map</span>
@@ -329,7 +330,7 @@
               <button type="button" class="tool-btn" data-arch-zoom="out" aria-label="Zoom out" data-tip="Zoom out (−)">−</button>
               <output id="arch-zoom-label" class="zoom-label" aria-label="Zoom level">100%</output>
               <button type="button" class="tool-btn" data-arch-zoom="in" aria-label="Zoom in" data-tip="Zoom in (+)">+</button>
-              <button type="button" class="tool-btn wide" data-arch-read title="Readable view — orchestration area at reading scale (R)">Read</button>
+              <button type="button" class="tool-btn wide" data-arch-read title="Readable view — orchestration area at reading scale (R)"><span class="tool-long">Readable view</span><span class="tool-short" aria-hidden="true">Read</span></button>
               <button type="button" class="tool-btn wide" data-arch-fit title="Fit all — shrink the whole graph into view (0)">Fit all</button>
               <button type="button" class="tool-btn wide" data-arch-focus title="Focus selected — center the selected panel (C)">Focus</button>
               <button type="button" class="tool-btn wide" data-arch-reset title="Reset view — back to the readable default (1)">Reset</button>
@@ -347,8 +348,8 @@
                   </fieldset>
                   <fieldset>
                     <legend>Detail</legend>
-                    <label><input type="radio" name="map-density" value="full" data-map-option /><span><b>Full</b> every list on the map</span></label>
-                    <label><input type="radio" name="map-density" value="compact" data-map-option checked /><span><b>Compact</b> lists move to the details drawer</span></label>
+                    <label><input type="radio" name="map-density" value="full" data-map-option /><span><b>Full</b> expanded summaries on the map</span></label>
+                    <label><input type="radio" name="map-density" value="compact" data-map-option checked /><span><b>Compact</b> summaries; details in the drawer</span></label>
                   </fieldset>
                   <fieldset>
                     <legend>Line style</legend>
@@ -375,9 +376,6 @@
           <div class="map-corner tl" aria-hidden="true"></div><div class="map-corner tr" aria-hidden="true"></div>
           <div class="map-corner bl" aria-hidden="true"></div><div class="map-corner br" aria-hidden="true"></div>
         </div>
-        <aside class="inspector" id="arch-inspector" aria-label="Details drawer" aria-live="polite">
-          <div class="inspector-empty">Select an agent, task or connection to inspect it.</div>
-        </aside>
         <footer class="map-legend">
           <span class="legend-group"><b class="legend-dot tone-cyan"></b>selected</span>
           <span class="legend-group"><b class="legend-dot tone-hermes"></b>Hermes</span>
@@ -387,6 +385,10 @@
           <span class="legend-group"><b class="legend-dot tone-coral"></b>error</span>
           <span class="legend-note">line style + label distinguish assignment, return and on-demand collaboration</span>
         </footer>
+      </div>
+      <aside class="inspector" id="arch-inspector" aria-label="Details drawer" aria-live="polite">
+        <div class="inspector-empty">Select an agent, task or connection to inspect it.</div>
+      </aside>
       </section>
 
     <div class="inspector-scrim" id="arch-sheet-scrim" hidden></div>

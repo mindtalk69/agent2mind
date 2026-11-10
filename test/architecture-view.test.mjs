@@ -123,17 +123,53 @@ test('fit and reset clear native scroll so the transform stays truthful', () => 
   assert.match(app.slice(zoom, zoom + 1200), /viewport\.scrollLeft/);
 });
 
-test('the inspector toggle hides the side panel and widens the map', () => {
+test('the details toggle docks and undocks the drawer without touching the map', () => {
   assert.match(html, /data-arch-inspector-toggle/);
   assert.match(html, /aria-controls="arch-inspector"/);
   assert.match(html, /data-arch-inspector-toggle[^>]*aria-expanded="/);
   assert.match(css, /\.arch-root\[data-inspector="collapsed"\] \.cmd-grid\{grid-template-columns:minmax\(0,1fr\);grid-template-areas:"map" "activity"\}/);
   assert.match(css, /\.arch-root\[data-inspector="collapsed"\] \.inspector/);
-  assert.match(app, /function archToggleInspector\(\)/);
+  assert.match(app, /function archToggleInspector\(/);
   assert.match(app, /function archSyncInspector\(\)/);
   assert.match(app, /\[data-arch-inspector-toggle\]/);
   assert.match(app, /localStorage\.setItem\('a2m-inspector'/);
   assert.match(app, /localStorage\.getItem\('a2m-inspector'\)/);
+});
+
+test('the coordination container is a compact summary with expand and details controls', () => {
+  assert.match(app, /data-expand-root="orch"/);
+  assert.match(app, /data-expand="hermes"/);
+  assert.match(app, /data-expand="jev"/);
+  assert.match(app, /data-inspect="hermes"/);
+  assert.match(app, /data-collapse-all/);
+  assert.match(app, /function archToggleExpand\(kind\)/);
+  assert.match(app, /function archCollapseAll\(\)/);
+  assert.match(app, /ARCH_UI\.expanded/);
+});
+
+test('the inspector is a docked column that reserves layout width', () => {
+  assert.match(html, /class="map-main"/);
+  assert.match(css, /\.map-main\{[^}]*min-width:0/);
+  assert.match(app, /function archEnsureSelectedVisible\(/);
+  assert.match(app, /function archOpenDrawer\(/);
+  assert.match(app, /function archCloseDrawer\(/);
+});
+
+test('selection never opens the inspector; details actions do', () => {
+  assert.match(app, /data-close-drawer/);
+  assert.match(app, /data-inspect-agent/);
+  assert.match(app, /data-inspect="orchestrator"/);
+  assert.match(css, /\.inspector-sec/);
+});
+
+test('fit-all overviews hide low-priority metadata but keep state', () => {
+  assert.match(css, /\.map-world\[data-zoom-tier="overview"\] \.agent-model/);
+  assert.match(css, /\.map-world\[data-zoom-tier="overview"\] \.agent-latest/);
+});
+
+test('readable view keeps its name and tooltip', () => {
+  assert.match(html, /Readable view/);
+  assert.match(html, /data-arch-read/);
 });
 
 test('the panel toggle is reachable from the keyboard', () => {
@@ -157,6 +193,11 @@ test('the orchestration map expands to full screen and back', () => {
   assert.match(app, /document\.exitFullscreen/);
   assert.match(app, /fullscreenchange/);
   assert.match(app, /e\.key === 'f' \|\| e\.key === 'F'/);
+});
+
+test('tab clicks never match the themed body or rebuild the map by accident', () => {
+  assert.doesNotMatch(app, /closest\('\[data-tab\]'\)/);
+  assert.match(app, /closest\('#tabs > \[data-tab\]'\)/);
 });
 
 test('the simulator is a labelled, shareable mode reachable from a down Live view', () => {

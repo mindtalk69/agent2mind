@@ -21,11 +21,11 @@ test('the Orchestrator is a parent container with two independently selectable r
   assert.match(orchestrator, /class="orchestrator-panel/);
   assert.match(orchestrator, /data-arch-hermes/);
   assert.match(orchestrator, /data-arch-jev/);
-  assert.match(app, /data-select-hermes/);
-  assert.match(app, /data-select-jev/);
-  assert.match(orchestrator, /archCoordPanelHead\('hermes'/);
-  assert.match(orchestrator, /archCoordPanelHead\('jev'/);
-  assert.match(orchestrator, /data-select-orchestrator/);
+  assert.match(app, /data-inspect="hermes"/);
+  assert.match(app, /data-inspect="jev"/);
+  assert.match(orchestrator, /data-expand="hermes"/);
+  assert.match(orchestrator, /data-expand="jev"/);
+  assert.match(orchestrator, /data-inspect="orchestrator"/);
   assert.match(orchestrator, /Agent Coordinator/);
   assert.match(orchestrator, /Orchestration Partner/);
 });

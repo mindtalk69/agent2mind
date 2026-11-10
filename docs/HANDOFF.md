@@ -1,5 +1,17 @@
 # Handoff — state of agent2mind
 
+_2026-11-10, compact coordination + docked drawer: the Orchestrator container is a ~181px
+three-row summary (was 342px) with independent per-component Expand, Details actions and a
+Collapse-all; selection no longer opens the drawer or moves the viewport. The inspector docks
+as a real 368px column (bottom sheet on narrow screens) with summary-first collapsible
+sections; it now owns the plan-model, Generator, Apply and Deploy controls. Fit-all math uses
+the visible canvas rect; column re-choice happens only on project/mode/arrangement changes and
+pinned-fit resizes. Also fixed a real bug: the tab-bar click handler matched `body[data-tab]`
+and rebuilt the whole map on every click — now scoped to `#tabs`, with a regression test.
+Verified in headless Chromium across all nine scenarios; before/after at
+`docs/screenshots/arch-compact-{before,after}-{closed,open}.png` plus `-expanded`. `npm test`
+passes 416/416._
+
 _2026-11-10, project picker: replaced the native datalist input with a one-click command-style
 picker — trigger button with status dot, search field, and one row per map (state dot, lanes,
 dispatches, checked flag, OPEN marker), with Arrow/Enter/Esc/Home/End keyboard control, outside-

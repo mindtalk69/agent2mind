@@ -25,12 +25,20 @@ const ARCH_UI = {
   motion: true,
   motionOverride: false,
   interactTimer: null,
-  inspectorCollapsed: false,
+  // Drawer visibility is independent of selection: only explicit Details
+  // actions and the toggle open it; selection merely updates its content.
+  drawerOpen: false,
+  drawerOpener: null,
+  // Inline expansion per coordination component. Hermes, JEV and the parent
+  // expand independently and never auto-expand on events.
+  expanded: { orch: false, hermes: false, jev: false },
   activeOnly: false,
   hideInactiveEdges: false
 };
 try {
-  ARCH_UI.inspectorCollapsed = localStorage.getItem('a2m-inspector') === 'collapsed';
+  // Historical values ('expanded'/'collapsed') predate the drawer and mean
+  // shut; only an explicit recent 'open' reopens it.
+  ARCH_UI.drawerOpen = localStorage.getItem('a2m-inspector') === 'open';
 } catch {}
 const ARCH_SESSION = { deploy: null, project: '' };
 let ARCH_OP_GEN = 0;
@@ -40,13 +48,19 @@ let ARCH_EVENTS = [];
 // and selection instead of refitting. Entries are small and bounded by the
 // project count, so no eviction is needed.
 const ARCH_VIEWS = new Map();
+function archExpansionDefaults() {
+  // Only called at runtime, once ARCH_LAYOUT is initialized.
+  const full = ARCH_LAYOUT.density === 'full';
+  return { orch: full, hermes: full, jev: full };
+}
 function archSaveView(key) {
   if (!key) return;
   ARCH_VIEWS.set(key, {
     view: { ...ARCH_UI.view },
     viewMode: ARCH_UI.viewMode,
     selection: { ...(ARCH_UI.selection || { kind: null, id: null }) },
-    selectionExplicit: !!ARCH_UI.selectionExplicit
+    selectionExplicit: !!ARCH_UI.selectionExplicit,
+    expanded: { ...ARCH_UI.expanded }
   });
 }
 function archRestoreView(key) {
@@ -56,12 +70,14 @@ function archRestoreView(key) {
     ARCH_UI.viewMode = saved.viewMode === 'fit' ? 'fit' : 'read';
     ARCH_UI.selection = { ...saved.selection };
     ARCH_UI.selectionExplicit = !!saved.selectionExplicit;
+    ARCH_UI.expanded = { ...archExpansionDefaults(), ...(saved.expanded || {}) };
     return true;
   }
   ARCH_UI.view = { scale: 1, x: 0, y: 0, manual: false };
   ARCH_UI.viewMode = 'read';
   ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
   ARCH_UI.selectionExplicit = false;
+  ARCH_UI.expanded = archExpansionDefaults();
   return false;
 }
 
@@ -1678,6 +1694,7 @@ function archAgentCard(card, index) {
       <div class="agent-metrics">${metrics || '<span class="metric-chip">no metrics yet</span>'}</div>
       ${activeCount}
       ${action}
+      <button type="button" class="agent-details" data-inspect="agent" data-inspect-agent="${esc(card.id)}" aria-label="Open details for ${esc(card.id)}">Details</button>
     </div>
     ${archExecStrip(card.id)}
     ${card.sim ? '' : archLatestHtml(card)}
@@ -1824,7 +1841,7 @@ function archCoordPanelHead(kind, name, role, state, selected, extra = '') {
     <div class="coord-title"><div class="coord-kicker">inside orchestrator</div><h4>${esc(name)}</h4><span class="coord-role">${esc(role)}</span></div>
     <span class="state-chip ${archTone(state.tone)}">${archStateGlyph(state.state === 'running' ? 'running' : state.state === 'failed' ? 'failed' : state.state === 'waiting' ? 'waiting' : state.state === 'completed' ? 'completed' : 'idle')}${esc(state.stateLabel)}</span>
     ${extra}
-    <button type="button" class="coord-inspect" data-select-${kind} aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${label}">Inspect</button>
+    <button type="button" class="coord-inspect" data-inspect="${kind}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${label}">Inspect</button>
   </header>`;
 }
 
@@ -1842,6 +1859,7 @@ function archOrchestratorHtml(model) {
     || ARCH_UI.selection.kind === 'task'
     || (ARCH_UI.selection.kind === 'connection' && ARCH_UI.selection.edgeKind === 'dispatch');
   const tone = archTone(orchestrator.stage);
+  const overall = archOverall(model);
   const error = planState && planState.error
     ? `<div class="orch-error"><b>Coordination run failed.</b> ${esc(planState.error)}</div>`
     : '';
@@ -1849,61 +1867,41 @@ function archOrchestratorHtml(model) {
     ? `<div class="orch-exception" role="status" aria-live="polite"><b>${esc(orchestrator.exception.label)}</b><span>${esc(orchestrator.exception.reason || 'bounded direct implementation; review and verification still required')}</span>${orchestrator.exception.taskId ? `<code>${esc(orchestrator.exception.taskId)}</code>` : ''}</div>`
     : '';
   const parentGlyph = orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting';
-  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator aria-label="Orchestrator — shared coordination container for Hermes and JEV">
-    <div class="orch-top">
-      <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator<span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span></span>
-      <div class="orch-headline"><h3>${esc(orchestrator.title)}</h3><span>shared coordination container · Hermes + JEV</span></div>
+  const counts = archCountsLine(orchestrator.availability, project ? project.name : 'fleet');
+  const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
+  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
+    <div class="cco-top">
+      <span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span><span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span>
+      <div class="cco-title"><h3>${esc(orchestrator.title)}</h3><span>Orchestrator</span></div>
       <span class="state-chip ${tone}">${archStateGlyph(parentGlyph)}${esc(orchestrator.stage.label)}</span>
-      <button type="button" class="orch-inspect" data-select-orchestrator aria-label="Inspect the orchestrator overall run">Inspect</button>
-    </div>
-    <div class="orch-overview">
-      <div class="orch-overview-main">
-        <span class="field-label">Shared objective</span>
-        <p class="orch-objective">${esc(orchestrator.objective)}</p>
-        <div class="orch-summary">${esc(orchestrator.summaryText)}</div>
-        <div class="orch-coordination-line"><span class="fd" aria-hidden="true"></span><b>Coordination</b> ${esc(coordination.summary)}</div>
-        <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
-        <div class="orch-plan-chips">${archPlanChips(planState)}</div>
-      </div>
-      <div class="orch-overview-side">
-        <span class="field-label">Execution stage</span>
-        ${archStageRail(orchestrator)}
-        <span class="field-label" style="margin-top:8px">Agent availability</span>
-        ${archAvailabilityHtml(orchestrator.availability)}
-      </div>
+      <span class="cco-status" title="${esc(overall.label)} · ${esc(overall.detail)}">${esc(overall.label)} · ${esc(overall.detail)}</span>
+      <span class="cco-actions">
+        <button type="button" class="cco-btn" data-collapse-all ${anyExpanded ? '' : 'hidden'}>Collapse all</button>
+        <button type="button" class="cco-btn" data-expand="orch" aria-expanded="${ARCH_UI.expanded.orch ? 'true' : 'false'}" aria-label="${ARCH_UI.expanded.orch ? 'Collapse' : 'Expand'} the Orchestrator summary">${ARCH_UI.expanded.orch ? 'Collapse' : 'Expand'}</button>
+        <button type="button" class="cco-btn" data-inspect="orchestrator" aria-label="Open Orchestrator details in the inspector">Details</button>
+      </span>
     </div>
     ${error}
     ${exception}
-    <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
-      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-activity="${hermes.state === 'running' ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
-        ${archCoordPanelHead('hermes', 'Hermes', hermes.role, hermes, hSelected, `<span class="coord-live ${hermes.active ? 'on' : ''}" aria-hidden="true"></span>`)}
+    <div class="cco-mid">
+      <p class="cco-objective" title="${esc(orchestrator.objective)}">${esc(orchestrator.objective)}</p>
+      <div class="cco-counts">${counts}</div>
+      <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
+    </div>
+    <div class="cco-coords" aria-label="Hermes and JEV inside the Orchestrator">
+      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-expand-root="hermes" data-activity="${hermes.state === 'running' ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
         <h5 id="arch-hermes-title" class="sr-only">Hermes, Agent Coordinator</h5>
-        <p class="coord-desc">${esc(hermes.roleDetail)}</p>
-        <div class="coord-activity ${hermes.active ? 'is-live' : ''}"><span class="coord-live-dot" aria-hidden="true"></span><b>${esc(hermes.stateLabel)}</b><span>${esc(hermes.detail)}</span></div>
-        <div class="coord-grid">
-          <div class="coord-block">
-            <span class="field-label">Managed task lanes</span>
-            ${archTaskChips(hermes.tasks)}
-          </div>
-          <div class="coord-block">
-            <span class="field-label">Assignments <span class="coord-count">${hermes.assignedCount}</span></span>
-            ${archCoordAssignments(hermes)}
-          </div>
-          <div class="coord-block">
-            <span class="field-label">${esc(hermes.orderLabel)}</span>
-            ${archCoordOrder(hermes)}
-          </div>
-          <div class="coord-block">
-            <span class="field-label">Returns</span>
-            ${archMiniList(hermes.returns.slice(0, 2), 'No returns recorded in this map', 'idle')}
-            <span class="coord-hint">Results arrive through the review gate below.</span>
-          </div>
+        <div class="cco-sum">
+          <span class="coord-mark hermes" aria-hidden="true">H<span class="orbit-ring" aria-hidden="true"></span></span>
+          <div class="cco-id"><b>Hermes</b><span>${esc(hermes.role)}</span></div>
+          <span class="state-chip ${archTone(hermes.tone)}">${esc(hermes.stateLabel)}</span>
+          <span class="cco-activity" title="${esc(hermes.detail)}"><span class="coord-live ${hermes.active ? 'on' : ''}" aria-hidden="true"></span>${esc(hermes.detail)}</span>
+          <span class="cco-actions">
+            <button type="button" class="cco-btn" data-expand="hermes" aria-expanded="${ARCH_UI.expanded.hermes ? 'true' : 'false'}" aria-label="${ARCH_UI.expanded.hermes ? 'Collapse' : 'Expand'} the Hermes summary">${ARCH_UI.expanded.hermes ? 'Collapse' : 'Expand'}</button>
+            <button type="button" class="cco-btn" data-inspect="hermes" aria-label="Open Hermes details in the inspector">Details</button>
+          </span>
         </div>
-        <div class="coord-controls">
-          ${project ? `<label class="coord-plan-model">plan model ${controllerSelect()}</label><span class="coord-control-note">planning only · does not replace Hermes or JEV</span>` : '<span class="coord-control-note">Select a project map to generate, apply or dispatch work.</span>'}
-        </div>
-        <div class="coord-actions">${archOrchestratorActions(orchestrator, planState, project)}</div>
-        <span class="coord-port" aria-hidden="true"><i></i><span>Dispatch port</span></span>
+        ${ARCH_UI.expanded.hermes ? archExpandHtml('hermes', model) : ''}
       </article>
       <div class="collab-link ${jSelected ? 'is-selected' : ''}" data-collaboration-live="false" role="img" aria-label="Hermes and JEV collaborate on demand. No live Hermes–JEV exchange is recorded in this view.">
         <svg viewBox="0 0 44 22" aria-hidden="true">
@@ -1916,22 +1914,168 @@ function archOrchestratorHtml(model) {
         <span>routing check</span>
         <small>on demand</small>
       </div>
-      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''}" data-arch-jev data-activity="idle" aria-labelledby="arch-jev-title">
-        ${archCoordPanelHead('jev', 'JEV', jev.role, jev, jSelected)}
+      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''}" data-arch-jev data-expand-root="jev" data-activity="idle" aria-labelledby="arch-jev-title">
         <h5 id="arch-jev-title" class="sr-only">JEV, Orchestration Partner</h5>
-        <p class="coord-desc">${esc(jev.roleDetail)}</p>
-        <div class="coord-grid jev-grid">
-          <div class="coord-block"><span class="field-label">Role</span><p>Independent routing check</p></div>
-          <div class="coord-block"><span class="field-label">Boundary</span><p>No direct dispatch to agents. Not an approval for every task.</p></div>
-          <div class="coord-block jev-latest-block"><span class="field-label">Latest exchange</span><div id="arch-jev-latest">${jevLatestInner()}</div></div>
+        <div class="cco-sum">
+          <span class="coord-mark jev" aria-hidden="true">J<span class="orbit-ring" aria-hidden="true"></span></span>
+          <div class="cco-id"><b>JEV</b><span>${esc(jev.role)}</span></div>
+          <span class="state-chip ${archTone(jev.tone)}">${esc(jev.stateLabel)}</span>
+          <div class="cco-activity" id="arch-jev-latest">${jevLatestInner()}</div>
+          <span class="cco-actions">
+            <button type="button" class="cco-btn" data-expand="jev" aria-expanded="${ARCH_UI.expanded.jev ? 'true' : 'false'}" aria-label="${ARCH_UI.expanded.jev ? 'Collapse' : 'Expand'} the JEV summary">${ARCH_UI.expanded.jev ? 'Collapse' : 'Expand'}</button>
+            <button type="button" class="cco-btn" data-inspect="jev" aria-label="Open JEV details in the inspector">Details</button>
+          </span>
         </div>
+        ${ARCH_UI.expanded.jev ? archExpandHtml('jev', model) : ''}
       </article>
     </div>
-    <div class="orch-foot">
-      <span><b>Hermes</b> coordinates the agent-model layer · <b>JEV</b> is an on-demand partner · dispatch remains operator-triggered</span>
-      <span class="orch-foot-right">plan model and dispatch controls live inside Hermes</span>
-    </div>
+    ${ARCH_UI.expanded.orch ? archExpandHtml('orch', model) : ''}
   </section>`;
+}
+
+function archCountsLine(availability, scope) {
+  const bits = [];
+  if (availability.running) bits.push(`<b class="cyan">${availability.running} running</b>`);
+  if (availability.waiting) bits.push(`<b class="amber">${availability.waiting} waiting</b>`);
+  if (availability.failed) bits.push(`<b class="coral">${availability.failed} failed</b>`);
+  if (availability.queued) bits.push(`<b class="violet">${availability.queued} queued</b>`);
+  if (!bits.length) bits.push(`<b>${availability.total} idle</b>`);
+  return `${bits.join(' · ')}<span class="cco-scope">${esc(scope)}</span>`;
+}
+
+// Bounded inline expansions: a few assignments, the latest exchange, or a
+// blocker. Long logs and configuration stay in the inspector.
+function archExpandHtml(kind, model) {
+  const o = model.orchestrator;
+  if (kind === 'orch') {
+    return `<div class="cco-expand" data-expand-box="orch">
+      <div class="cco-expand-grid">
+        <div><span class="field-label">Execution stage</span>${archStageRail(o)}</div>
+        <div><span class="field-label">Agent availability</span>${archAvailabilityHtml(o.availability)}</div>
+      </div>
+      <div><span class="field-label">Blockers</span>${archMiniList(o.blockers.slice(0, 3), 'No blocking conditions observed', 'mint')}</div>
+    </div>`;
+  }
+  if (kind === 'hermes') {
+    const h = o.coordination.hermes;
+    const latest = h.returns[0];
+    return `<div class="cco-expand" data-expand-box="hermes">
+      <div><span class="field-label">Assignments <span class="coord-count">${h.assignedCount}</span></span>${archCoordAssignments(h)}</div>
+      <div><span class="field-label">${esc(h.orderLabel)}</span>${archCoordOrder(h)}</div>
+      <div class="cco-expand-note">${latest ? `Latest return · ${esc(latest.text || '')}` : 'No returns recorded in this map.'} Details carry the full lists.</div>
+    </div>`;
+  }
+  const j = o.coordination.jev;
+  const planHint = model.planState && model.planState.plan ? 'A generated layout is available for review.' : 'No generated layout is waiting for review.';
+  return `<div class="cco-expand" data-expand-box="jev">
+    <div class="cco-expand-grid">
+      <div><span class="field-label">Boundary</span><p>No direct dispatch to agents. Not an approval for every task.</p></div>
+      <div><span class="field-label">Scope</span><p>${esc(j.scope || 'probability and scope check only')}.</p></div>
+    </div>
+    <div class="cco-expand-note">${esc(planHint)}</div>
+  </div>`;
+}
+
+const ARCH_EXPAND_GEN = { orch: 0, hermes: 0, jev: 0 };
+
+// Independent expansion with a height glide (never a panel scale): siblings
+// move in flow while connectors redraw each frame, so lines never detach.
+// Rapid toggles kill the running glide and start from the current height.
+function archToggleExpand(kind) {
+  if (!['orch', 'hermes', 'jev'].includes(kind) || !ARCH_UI.model) return;
+  const on = !ARCH_UI.expanded[kind];
+  ARCH_UI.expanded[kind] = on;
+  archSaveView(ARCH_UI.viewKey);
+  archSyncExpandButtons();
+  archSyncCollapseAll();
+  const root = document.querySelector(`#arch-world [data-expand-root="${kind}"]`);
+  if (!root) { renderArchMap(ARCH_UI.model); drawArchEdges(); return; }
+  const gen = ++ARCH_EXPAND_GEN[kind];
+  try { if (window.gsap) window.gsap.killTweensOf(root.querySelectorAll(`:scope > [data-expand-box="${kind}"]`)); } catch {}
+  const g = uiGsap();
+  if (on) {
+    // Scoped to the direct child: the orch root nests the Hermes/JEV boxes.
+    const own = `:scope > [data-expand-box="${kind}"]`;
+    let box = root.querySelector(own);
+    if (!box) {
+      root.insertAdjacentHTML('beforeend', archExpandHtml(kind, ARCH_UI.model));
+      box = root.querySelector(own);
+    }
+    root.classList.add('is-expanded');
+    if (g && box) {
+      try {
+        g.from(box, {
+          height: 0, duration: 0.28, ease: 'power2.out', overwrite: 'auto',
+          onUpdate: () => drawArchEdges(),
+          onComplete: () => { if (gen === ARCH_EXPAND_GEN[kind] && box.isConnected) { box.style.height = ''; drawArchEdges(); } }
+        });
+      } catch { drawArchEdges(); }
+    } else drawArchEdges();
+  } else {
+    const box = root.querySelector(`:scope > [data-expand-box="${kind}"]`);
+    if (g && box) {
+      try {
+        g.to(box, {
+          height: 0, duration: 0.24, ease: 'power2.inOut', overwrite: 'auto',
+          onUpdate: () => drawArchEdges(),
+          onComplete: () => {
+            if (gen !== ARCH_EXPAND_GEN[kind]) return;
+            box.remove();
+            root.classList.remove('is-expanded');
+            drawArchEdges();
+          }
+        });
+      } catch { if (box) box.remove(); root.classList.remove('is-expanded'); drawArchEdges(); }
+    } else {
+      if (box) box.remove();
+      root.classList.remove('is-expanded');
+      drawArchEdges();
+    }
+  }
+}
+
+function archCollapseAll() {
+  if (!ARCH_UI.model || (!ARCH_UI.expanded.orch && !ARCH_UI.expanded.hermes && !ARCH_UI.expanded.jev)) return;
+  ARCH_UI.expanded = { orch: false, hermes: false, jev: false };
+  archSaveView(ARCH_UI.viewKey);
+  archSyncExpandButtons();
+  archSyncCollapseAll();
+  ARCH_EXPAND_GEN.orch += 1;
+  ARCH_EXPAND_GEN.hermes += 1;
+  ARCH_EXPAND_GEN.jev += 1;
+  const gen = { ...ARCH_EXPAND_GEN };
+  const boxes = [...document.querySelectorAll('#arch-world .cco-expand')];
+  const g = uiGsap();
+  const finish = () => {
+    if (gen.orch !== ARCH_EXPAND_GEN.orch || gen.hermes !== ARCH_EXPAND_GEN.hermes || gen.jev !== ARCH_EXPAND_GEN.jev) return;
+    document.querySelectorAll('#arch-world .cco-expand').forEach((box) => box.remove());
+    document.querySelectorAll('#arch-world [data-expand-root]').forEach((root) => root.classList.remove('is-expanded'));
+    drawArchEdges();
+  };
+  if (g && boxes.length) {
+    try {
+      g.to(boxes, { height: 0, duration: 0.24, ease: 'power2.inOut', overwrite: 'auto', onUpdate: () => drawArchEdges(), onComplete: finish });
+    } catch { finish(); }
+  } else finish();
+}
+
+function archSyncExpandButtons() {
+  const names = { orch: 'Orchestrator', hermes: 'Hermes', jev: 'JEV' };
+  document.querySelectorAll('#arch-world [data-expand]').forEach((button) => {
+    const kind = button.dataset.expand;
+    const on = !!ARCH_UI.expanded[kind];
+    button.setAttribute('aria-expanded', on ? 'true' : 'false');
+    button.setAttribute('aria-label', `${on ? 'Collapse' : 'Expand'} the ${names[kind] || kind} summary`);
+    button.textContent = on ? 'Collapse' : 'Expand';
+  });
+}
+
+function archSyncCollapseAll() {
+  const any = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
+  document.querySelectorAll('#arch-world [data-collapse-all]').forEach((button) => {
+    if (any) button.removeAttribute('hidden');
+    else button.setAttribute('hidden', '');
+  });
 }
 
 function execReturnedCount() {
@@ -1998,6 +2142,7 @@ function renderArchMap(model) {
   identityEnsureFor(model);
   panelFxSyncAll();
   archApplyActiveFilter();
+  execPaintJevLatest();
 }
 
 function archEdgesSvg() {
@@ -2064,7 +2209,7 @@ function archAgentFields(card) {
 function archInspectorHead(eyebrow, title, subtitle) {
   return `<header class="inspector-head">
     <div><span class="eyebrow">${esc(eyebrow)}</span><h3>${esc(title)}</h3>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div>
-    <button type="button" class="inspector-close" data-clear-inspector aria-label="Clear selection">×</button>
+    <button type="button" class="inspector-close" data-close-drawer aria-label="Close details">×</button>
   </header>`;
 }
 
@@ -2099,10 +2244,10 @@ function projectAgentHistory(activity, id) {
 function archProjectRecord(card, model) {
   if (!model.project) return '';
   const activity = model.activity;
-  if (!activity) return '<div class="inspector-block"><h4>Recorded on this project</h4><p>Project activity has not loaded yet; the recorded counts arrive with the next poll.</p></div>';
+  if (!activity) return '<details class="inspector-sec" data-sec="agent-record"><summary>Recorded on this project</summary><div class="inspector-sec-body"><p>Project activity has not loaded yet; the recorded counts arrive with the next poll.</p></div></details>';
   const history = projectAgentHistory(activity, card.id);
   if (!history || !history.dispatches) {
-    return '<div class="inspector-block"><h4>Recorded on this project</h4><p>No dispatch is recorded for this agent in the project routing log.</p></div>';
+    return '<details class="inspector-sec" data-sec="agent-record"><summary>Recorded on this project</summary><div class="inspector-sec-body"><p>No dispatch is recorded for this agent in the project routing log.</p></div></details>';
   }
   const classes = Object.entries(history.classes || {}).sort((a, b) => b[1] - a[1]);
   const untested = history.dispatches < 3;
@@ -2119,10 +2264,10 @@ function archProjectRecord(card, model) {
   if (history.partial) notes.push('Recent rows only; restart agent2mind to serve the full project history.');
   if (untested) notes.push(`Only ${history.dispatches} dispatch record${history.dispatches === 1 ? '' : 's'} here; treat this as untested, not a verdict. The lane rule wants about 3.`);
   const note = notes.length ? `<div class="inspector-note">${notes.join(' ')}</div>` : '';
-  return `<div class="inspector-block"><h4>Recorded on this project</h4>
+  return `<details class="inspector-sec" data-sec="agent-record"><summary>Recorded on this project</summary><div class="inspector-sec-body">
     <div class="inspector-fields">${fields}</div>
     ${classLine}${note}
-  </div>`;
+  </div></details>`;
 }
 
 function archInspectorAgent(card, model) {
@@ -2131,20 +2276,32 @@ function archInspectorAgent(card, model) {
     ? `<div class="inspector-block"><h4>Latest ${card.latest.source === 'project' ? 'project activity' : 'recorded result'}</h4><p>${esc(card.latest.text || 'no note recorded')}</p><div class="mono">${esc(card.latest.date || 'date not recorded')}${card.latest.result ? ' · ' + esc(card.latest.result) : ''}</div></div>`
     : '<div class="inspector-block"><h4>Latest result</h4><p>No result is recorded for this agent yet.</p></div>';
   const planned = planEntry
-    ? `<div class="inspector-block"><h4>Controller assignment</h4><p>${esc(planEntry.model || card.model || 'no model')}${planEntry.effort ? ' · effort ' + esc(planEntry.effort) : ''}</p><div class="mono">${esc(planEntry.reason || 'No planner note recorded.')}</div></div>`
+    ? `<details class="inspector-sec" data-sec="agent-plan"><summary>Controller assignment</summary><div class="inspector-sec-body"><p>${esc(planEntry.model || card.model || 'no model')}${planEntry.effort ? ' · effort ' + esc(planEntry.effort) : ''}</p><div class="mono">${esc(planEntry.reason || 'No planner note recorded.')}</div></div></details>`
     : '';
   return `<div class="inspector-banner ${archTone(card.tone)}"><span class="bd"></span><span><b>${esc(card.stateLabel)}</b>${card.reason ? ' — ' + esc(card.reason) : card.task ? ' — ' + esc(card.task) : ''}</span></div>
     ${card.progress ? `<div class="agent-progress ${card.progress.kind}" role="progressbar" aria-label="${esc(card.progress.label)}" ${card.progress.kind === 'complete' ? 'aria-valuenow="100" aria-valuemin="0" aria-valuemax="100"' : ''}><i></i></div>` : ''}
     <div class="inspector-fields">${archAgentFields(card)}</div>
-    ${planned}
-    <div class="inspector-block"><h4>Assignment path</h4><p><b>Hermes</b> → <b>${esc(card.id)}</b> · ${esc(card.lane)}</p><div class="mono">Task assignment leaves Hermes; results return through the review gate. JEV has no direct agent edge.</div></div>
-    ${latest}
-    ${archProjectRecord(card, model)}
     <div class="inspector-actions">
       <button type="button" class="btn ghost mini" data-verify="${esc(card.id)}">Verify checks</button>
       <button type="button" class="btn ghost mini" data-open-agent="${esc(card.id)}">Open fleet card</button>
     </div>
-    <div class="inspector-note">Selecting an agent only inspects it. Hermes coordinates the assignments; the plan model only affects layout generation and never replaces Hermes or JEV.</div>`;
+    ${latest}
+    ${planned}
+    ${archProjectRecord(card, model)}
+    <div class="inspector-note">Task assignment leaves Hermes (<b>Hermes</b> → <b>${esc(card.id)}</b>); results return through the review gate. The plan model only affects layout generation and never replaces Hermes or JEV.</div>`;
+}
+
+function archInspectorDockActions(model) {
+  const o = model.orchestrator;
+  const project = model.project;
+  const modelRow = project
+    ? `<div class="coord-plan-row"><label class="coord-plan-model">plan model ${controllerSelect()}</label><span class="coord-control-note">planning only · does not replace Hermes or JEV</span></div>`
+    : '';
+  return `<div class="inspector-block"><h4>Layout &amp; dispatch</h4>
+    ${modelRow}
+    <div class="coord-actions">${archOrchestratorActions(o, model.planState, project)}</div>
+    <div class="orch-plan-chips">${archPlanChips(model.planState)}</div>
+  </div>`;
 }
 
 function archInspectorHermes(model) {
@@ -2167,32 +2324,34 @@ function archInspectorHermes(model) {
     ? `<div class="mono">${h.order.map((row, index) => `${index + 1}. ${esc(row.id)} — ${esc(row.stateLabel || '')}`).join(' · ')}</div>`
     : '<p>No plan order is recorded; the saved map order is used.</p>';
   const tasks = h.tasks.length
-    ? `<p>${h.tasks.map((task) => `${esc(task.id)} (${task.available}/${task.total} available)`).join(' · ')}</p>`
+    ? archTaskChips(h.tasks)
     : '<p>No live task vocabulary in this map.</p>';
   return `<div class="inspector-banner ${archTone(h.tone)}"><span class="bd"></span><span><b>${esc(h.stateLabel)}</b> — ${esc(h.detail)}</span></div>
     <div class="inspector-fields">${fields}</div>
-    <div class="inspector-block"><h4>What Hermes does here</h4><p>${esc(h.roleDetail)}</p><div class="mono">${esc(h.dispatchNote)}</div></div>
-    <div class="inspector-block"><h4>Managed task lanes</h4>${tasks}</div>
+    ${archInspectorDockActions(model)}
     <div class="inspector-block"><h4>Assignments</h4><div style="display:flex;flex-direction:column;gap:5px">${assignments}</div></div>
-    <div class="inspector-block"><h4>${h.orderSource === 'plan' ? 'Execution order (plan)' : 'Map order (saved lanes)'}</h4>${order}</div>
-    <div class="inspector-block"><h4>Returns</h4>${archMiniList(h.returns, 'No returns recorded in this map', 'idle')}</div>
-    <div class="inspector-note">Hermes arranges the saved lanes and assignments and exposes the operator-triggered Deploy action. It does not invent autonomous dispatch or progress. JEV is an on-demand partner, not a step in every task.</div>`;
+    <details class="inspector-sec" data-sec="hermes-tasks"><summary>Managed task lanes</summary><div class="inspector-sec-body">${tasks}</div></details>
+    <details class="inspector-sec" data-sec="hermes-order"><summary>${h.orderSource === 'plan' ? 'Execution order (plan)' : 'Map order (saved lanes)'}</summary><div class="inspector-sec-body">${order}</div></details>
+    <details class="inspector-sec" data-sec="hermes-returns"><summary>Returns</summary><div class="inspector-sec-body">${archMiniList(h.returns, 'No returns recorded in this map', 'idle')}</div></details>
+    <div class="inspector-note">${esc(h.roleDetail)} ${esc(h.dispatchNote)}</div>`;
 }
 
 function archInspectorJev() {
-  return `<div class="inspector-banner idle"><span class="bd"></span><span><b>Standby</b> — no live JEV exchange is recorded in this view.</span></div>
+  const store = execStore();
+  const ev = EM && store && typeof EM.latestCollabEvent === 'function' ? EM.latestCollabEvent(store.events) : null;
+  return `<div class="inspector-banner ${ev ? 'cyan' : 'idle'}"><span class="bd"></span><span><b>Latest exchange</b> — ${ev ? 'a real routing check is recorded' : 'standby, nothing recorded'}.</span></div>
+    <div class="inspector-block"><h4>Latest exchange</h4>${jevLatestInner()}</div>
     <div class="inspector-fields">
       <div class="inspector-field"><span>role</span><b>Orchestration Partner</b></div>
       <div class="inspector-field"><span>mode</span><b>on demand</b></div>
       <div class="inspector-field"><span>scope</span><b>probability + scope check</b></div>
       <div class="inspector-field"><span>direct agent dispatch</span><b class="warn">none</b></div>
       <div class="inspector-field"><span>collaboration</span><b>Hermes ↔ JEV</b></div>
-      <div class="inspector-field"><span>live activity</span><b>not exposed</b></div>
+      <div class="inspector-field"><span>live activity</span><b>${ev ? 'recorded' : 'not exposed'}</b></div>
     </div>
-    <div class="inspector-block"><h4>What JEV is</h4><p>JEV is an independent routing check invoked on demand. Its existing decision tool returns a probability and scope verdict; it is not a dispatcher, supervisor or approval for every task.</p></div>
-    <div class="inspector-block"><h4>Observed activity</h4><p>No live JEV exchange is exposed by the dashboard. The review-gate counts below the map are a separate gate-push record and are not presented here as JEV decisions.</p></div>
-    <div class="inspector-block"><h4>Collaboration boundary</h4><p>The Hermes–JEV link is bidirectional in the architecture, but it only lights up on a real recorded exchange. This panel deliberately avoids a looping animation that would imply constant collaboration.</p></div>
-    <div class="inspector-note">No JEV → agent edges exist, because the application does not support direct JEV dispatch.</div>`;
+    <details class="inspector-sec" data-sec="jev-role"><summary>What JEV is</summary><div class="inspector-sec-body"><p>JEV is an independent routing check invoked on demand. Its existing decision tool returns a probability and scope verdict; it is not a dispatcher, supervisor or approval for every task.</p></div></details>
+    <details class="inspector-sec" data-sec="jev-activity"><summary>Observed activity</summary><div class="inspector-sec-body"><p>${ev ? 'The exchange above is the latest recorded routing check.' : 'No live JEV exchange is exposed by the dashboard.'} The review-gate counts below the map are a separate gate-push record and are not presented here as JEV decisions.</p></div></details>
+    <details class="inspector-sec" data-sec="jev-boundary"><summary>Collaboration boundary</summary><div class="inspector-sec-body"><p>The Hermes–JEV link is bidirectional in the architecture, but it only lights up on a real recorded exchange. No JEV → agent edges exist, because the application does not support direct JEV dispatch.</p></div></details>`;
 }
 
 function archInspectorOrchestrator(model) {
@@ -2211,15 +2370,15 @@ function archInspectorOrchestrator(model) {
   ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
   const blockers = archMiniList(o.blockers, 'No blocking conditions observed', 'mint');
   const tasks = o.tasks.length
-    ? `<div class="inspector-block"><h4>Task availability</h4><p>${o.tasks.map((t) => `${esc(t.id)} (${t.available}/${t.total})`).join(' · ')}</p></div>`
+    ? `<details class="inspector-sec" data-sec="orch-tasks"><summary>Task availability</summary><div class="inspector-sec-body"><p>${o.tasks.map((t) => `${esc(t.id)} (${t.available}/${t.total})`).join(' · ')}</p></div></details>`
     : '';
   return `<div class="inspector-banner ${archTone(o.stage)}"><span class="bd"></span><span><b>${esc(o.stage.label)}</b>${o.active ? ' — a real orchestration request is in flight' : ''}</span></div>
     <div class="inspector-fields">${fields}</div>
     <div class="inspector-block"><h4>Shared objective</h4><p>${esc(o.objective)}</p></div>
-    <div class="inspector-block"><h4>Combined activity</h4><div class="mono">${esc(o.summaryText)}</div><p>${esc(c.summary)}</p></div>
+    <div class="inspector-block"><h4>Blockers</h4>${blockers}</div>
+    <details class="inspector-sec" data-sec="orch-activity"><summary>Combined activity</summary><div class="inspector-sec-body"><div class="mono">${esc(o.summaryText)}</div><p>${esc(c.summary)}</p></div></details>
     ${tasks}
-    <div class="inspector-block"><h4>Coordination contract</h4><p><b>Hermes</b> arranges task lanes and agent assignments and is the visible dispatch point. <b>JEV</b> is an independent, on-demand Orchestration Partner. Neither replaces the other, and dispatch remains operator-triggered.</p></div>
-    <div class="inspector-block"><h4>Blockers</h4>${blockers}</div>`;
+    <details class="inspector-sec" data-sec="orch-contract"><summary>Coordination contract</summary><div class="inspector-sec-body"><p><b>Hermes</b> arranges task lanes and agent assignments and is the visible dispatch point. <b>JEV</b> is an independent, on-demand Orchestration Partner. Neither replaces the other, and dispatch remains operator-triggered.</p></div></details>`;
 }
 
 function archInspectorTask(model) {
@@ -2265,7 +2424,7 @@ function archInspectorConnection(model) {
     ${latest}
     <div class="inspector-actions">
       <button type="button" class="btn ghost mini" data-select-agent="${esc(card.id)}">${esc(targetLabel)}</button>
-      <button type="button" class="btn ghost mini" data-select-orchestrator>Inspect orchestrator</button>
+      <button type="button" class="btn ghost mini" data-inspect="orchestrator">Inspect orchestrator</button>
     </div>
     <div class="inspector-note">Hermes owns the assignment edge; return pulses use the result edge into the review gate. JEV has no direct agent edge. Pulses only run after a real deploy request.</div>`;
 }
@@ -2292,19 +2451,98 @@ function archInspectorGate(model) {
 }
 
 function archDrawerOpen() {
-  const el = $('#arch-inspector');
-  return !!el && el.dataset.open === 'true' && !archInspectorCollapsed();
+  return ARCH_UI.drawerOpen;
 }
 
-function archAnimateDrawer() {
+const ARCH_DRAWER_W = 368;
+let ARCH_DRAWER_GEN = 0;
+
+// Docked drawer visibility. Opening slides the reserved column in; closing
+// slides it out and only then releases the space. Stacked mode keeps its CSS
+// sheet animation instead. Either way the map keeps its scale, arrangement and
+// anchor: afterwards only a minimal pan keeps the selection accessible.
+function archSyncDrawerVisibility() {
   const el = $('#arch-inspector');
-  const g = uiGsap();
-  if (!el || !g) return;
-  try {
-    g.fromTo(el,
-      { x: 28, autoAlpha: 0 },
-      { x: 0, autoAlpha: 1, duration: 0.24, ease: 'power2.out', overwrite: 'auto', clearProps: 'transform,opacity,visibility' });
-  } catch {}
+  if (!el) return;
+  const should = ARCH_UI.drawerOpen;
+  const is = el.dataset.open === 'true';
+  archSyncDetailsButton();
+  const scrim = $('#arch-sheet-scrim');
+  if (scrim) scrim.hidden = !(ARCH_UI.mode === 'stacked' && should);
+  if (should === is) { el.dataset.open = should ? 'true' : 'false'; return; }
+  const gen = ++ARCH_DRAWER_GEN;
+  const g = ARCH_UI.mode === 'canvas' ? uiGsap() : null;
+  if (should) {
+    el.dataset.open = 'true';
+    if (g) {
+      try {
+        g.fromTo(el, { width: el.offsetWidth || 0 }, {
+          width: ARCH_DRAWER_W, duration: 0.22, ease: 'power2.out', overwrite: 'auto',
+          onComplete: () => {
+            if (gen !== ARCH_DRAWER_GEN) return;
+            el.style.width = '';
+            archEnsureSelectedVisible(true);
+          }
+        });
+      } catch { archEnsureSelectedVisible(false); }
+    }
+  } else if (g) {
+    try {
+      g.to(el, {
+        width: 0, duration: 0.2, ease: 'power2.inOut', overwrite: 'auto',
+        onComplete: () => {
+          if (gen !== ARCH_DRAWER_GEN) return;
+          el.dataset.open = 'false';
+          el.style.width = '';
+          archEnsureSelectedVisible(true);
+        }
+      });
+    } catch {
+      el.dataset.open = 'false';
+      archEnsureSelectedVisible(false);
+    }
+  } else {
+    el.dataset.open = 'false';
+    archEnsureSelectedVisible(false);
+  }
+}
+
+function archOpenDrawer(opener) {
+  if (ARCH_UI.drawerOpen) return;
+  ARCH_UI.drawerOpen = true;
+  ARCH_UI.drawerOpener = opener && opener.isConnected ? opener : null;
+  archSyncInspector();
+  renderArchInspector();
+  if (opener && opener.matches && opener.matches(':focus-visible')) {
+    requestAnimationFrame(() => {
+      const close = document.querySelector('#arch-inspector [data-close-drawer]');
+      if (close) close.focus({ preventScroll: true });
+    });
+  }
+}
+
+function archCloseDrawer(focusOpener = true) {
+  if (!ARCH_UI.drawerOpen) return;
+  ARCH_UI.drawerOpen = false;
+  archSyncInspector();
+  renderArchInspector();
+  if (focusOpener) {
+    const opener = ARCH_UI.drawerOpener;
+    const fallback = document.querySelector('[data-arch-inspector-toggle]');
+    const target = opener && opener.isConnected ? opener : fallback;
+    if (target) target.focus({ preventScroll: true });
+  }
+  ARCH_UI.drawerOpener = null;
+}
+
+// Details: select the component AND reveal the drawer. Plain selection never
+// opens the drawer on its own.
+function archInspect(kind, id, opener) {
+  if (kind === 'agent' && id) selectArchNode({ kind: 'agent', id });
+  else if (kind === 'hermes') selectArchNode({ kind: 'hermes', id: 'hermes' });
+  else if (kind === 'jev') selectArchNode({ kind: 'jev', id: 'jev' });
+  else selectArchNode({ kind: 'orchestrator', id: 'orchestrator' });
+  archOpenDrawer(opener || null);
 }
 
 function archSyncDetailsButton() {
@@ -2315,28 +2553,31 @@ function archSyncDetailsButton() {
   button.title = open ? 'Hide details drawer (I)' : 'Show details drawer (I)';
 }
 
+// Collapsible inspector sections keep their open state across content
+// refreshes, so live updates never slam a section the user opened.
+function archSetInspectorHtml(el, html) {
+  const open = new Set();
+  el.querySelectorAll('.inspector-sec[data-sec][open]').forEach((d) => open.add(d.dataset.sec));
+  el.innerHTML = html;
+  if (open.size) el.querySelectorAll('.inspector-sec[data-sec]').forEach((d) => { if (open.has(d.dataset.sec)) d.open = true; });
+}
+
 function renderArchInspector() {
   const el = $('#arch-inspector');
   if (!el) return;
+  // Visibility follows the drawer state only; selection merely swaps content.
+  archSyncDrawerVisibility();
   const selection = ARCH_UI.selection || {};
-  const wasOpen = el.dataset.open === 'true';
-  el.dataset.open = ARCH_UI.selectionExplicit || (selection.kind && selection.kind !== 'orchestrator') ? 'true' : 'false';
-  const scrim = $('#arch-sheet-scrim');
-  if (scrim) scrim.hidden = !(ARCH_UI.mode === 'stacked' && el.dataset.open === 'true' && !archInspectorCollapsed());
-  archSyncDetailsButton();
-  // The drawer opens with a short fade and slide; stacked mode keeps its CSS
-  // sheet animation instead so the two never fight over the same element.
-  if (!wasOpen && el.dataset.open === 'true' && !archInspectorCollapsed() && ARCH_UI.mode === 'canvas') archAnimateDrawer();
   const model = ARCH_UI.model;
   if (!model) {
-    el.innerHTML = '<div class="inspector-empty">The architecture view is waiting for live state.</div>';
+    archSetInspectorHtml(el, '<div class="inspector-empty">The architecture view is waiting for live state.</div>');
     return;
   }
   if (model.sim) {
     if ((selection.kind === 'agent' && !model.cards.some((c) => c.id === selection.id)) || selection.kind === 'task') {
       ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
     }
-    el.innerHTML = simInspector(ARCH_UI.selection.kind ? ARCH_UI.selection : { kind: 'orchestrator' });
+    archSetInspectorHtml(el, simInspector(ARCH_UI.selection.kind ? ARCH_UI.selection : { kind: 'orchestrator' }));
     return;
   }
   let head = '';
@@ -2382,7 +2623,7 @@ function renderArchInspector() {
       </div></div>
       <div class="inspector-block"><h4>Map controls</h4><p>Drag the background to pan, scroll to move, Ctrl+scroll to zoom. Press <b>R</b> for the readable view, <b>0</b> to fit all, <b>C</b> to focus the selection and <b>1</b> to reset. On narrow screens the map becomes a vertical flow.</p></div>`;
   }
-  el.innerHTML = head + `<div class="inspector-body">${body}</div>`;
+  archSetInspectorHtml(el, head + `<div class="inspector-body">${body}</div>`);
 }
 
 function applyArchSelection() {
@@ -2423,7 +2664,7 @@ function applyArchSelection() {
   const collab = root.querySelector('.collab-link');
   if (collab) collab.classList.toggle('is-selected', selection.kind === 'jev');
   root.querySelectorAll('.coord-inspect').forEach((button) => {
-    const kind = button.hasAttribute('data-select-hermes') ? 'hermes' : button.hasAttribute('data-select-jev') ? 'jev' : '';
+    const kind = button.dataset.inspect || '';
     button.setAttribute('aria-pressed', kind && selection.kind === kind ? 'true' : 'false');
   });
   const gate = root.querySelector('[data-select-gate]');
@@ -2498,8 +2739,8 @@ function selectArchNode(selection) {
     if (ARCH_UI.selection.kind) {
       // The bottom sheet takes focus when it opens; the desktop drawer leaves
       // focus where the user put it so selecting never yanks the keyboard.
-      if (ARCH_UI.mode === 'stacked') {
-        const close = inspector && inspector.querySelector('[data-clear-inspector]');
+      if (ARCH_UI.mode === 'stacked' && archDrawerOpen()) {
+        const close = inspector && inspector.querySelector('[data-close-drawer]');
         if (close) close.focus({ preventScroll: true });
       }
       return;
@@ -2508,7 +2749,7 @@ function selectArchNode(selection) {
     const hit = previousAgent ? document.querySelector(`[data-arch-agent="${String(previousAgent).replace(/"/g, '')}"] .agent-hit`) : null;
     if (hit) hit.focus({ preventScroll: true });
     else {
-      const selector = previous.kind === 'hermes' ? '[data-select-hermes]' : previous.kind === 'jev' ? '[data-select-jev]' : previous.kind === 'orchestrator' ? '[data-select-orchestrator]' : null;
+      const selector = previous.kind === 'hermes' ? '[data-inspect="hermes"]' : previous.kind === 'jev' ? '[data-inspect="jev"]' : previous.kind === 'orchestrator' ? '[data-inspect="orchestrator"]' : null;
       const node = selector ? document.querySelector(selector) : null;
       if (node) node.focus({ preventScroll: true });
       else {
@@ -4042,7 +4283,11 @@ function execPaintJevLatest() {
   const el = $('#arch-jev-latest');
   if (!el) return;
   const html = jevLatestInner();
-  if (el.dataset.sig !== html) { el.dataset.sig = html; el.innerHTML = html; }
+  if (el.dataset.sig !== html) {
+    el.dataset.sig = html;
+    el.innerHTML = html;
+    el.title = el.textContent.trim();
+  }
 }
 
 function simJevActivity() {
@@ -4072,7 +4317,7 @@ function simOrchestratorHtml() {
       <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator<span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span></span>
       <div class="orch-headline"><h3>${esc(EXEC.sim.title)}</h3><span>simulation · Hermes + JEV · no models running</span></div>
       ${simRunChip()}
-      <button type="button" class="orch-inspect" data-select-orchestrator aria-label="Inspect the simulated run">Inspect</button>
+      <button type="button" class="orch-inspect" data-inspect="orchestrator" aria-label="Inspect the simulated run">Inspect</button>
     </div>
     <div class="orch-overview"><div class="orch-overview-main">
       <span class="field-label">Shared objective</span>
@@ -4563,6 +4808,13 @@ function archSetLayoutOption(name, value) {
   try { localStorage.setItem('a2m-map-' + name, value); } catch {}
   archSyncLayoutAttrs();
   if (name === 'edges') { drawArchEdges(); return; }
+  if (name === 'density') {
+    // Full shows expanded inline summaries; Compact collapses them. This is
+    // the only path that rewrites expansion besides the user's own toggles.
+    ARCH_UI.expanded = archExpansionDefaults();
+    archSaveView(ARCH_UI.viewKey);
+    if (ARCH_UI.model && !ARCH_UI.model.sim) renderArchMap(ARCH_UI.model);
+  }
   // Density changes panel heights, so the arrangement is re-chosen too.
   requestAnimationFrame(() => archRelayout(true));
 }
@@ -4753,7 +5005,8 @@ function focusArchSelection(animate) {
   const el = archSelectedElement();
   if (!el || !el.offsetWidth) return;
   const r = archOffsetIn(el, world);
-  const scale = ARCH_UI.view.scale || 1;
+  let scale = ARCH_UI.view.scale || 1;
+  if (scale < 0.7) scale = 0.85; // a readability floor, applied only when needed
   ARCH_UI.view = {
     scale,
     x: viewport.clientWidth / 2 - scale * (r.left + r.width / 2),
@@ -4764,6 +5017,35 @@ function focusArchSelection(animate) {
   viewport.scrollTop = 0;
   applyArchView(animate);
   archMarkInteracted();
+}
+
+// Minimal pan so the selection stays inside the visible canvas rectangle
+// (which excludes the docked drawer). Scale is never touched here.
+function archEnsureSelectedVisible(animate) {
+  if (ARCH_UI.mode !== 'canvas') return;
+  const viewport = $('#arch-canvas');
+  const world = $('#arch-world');
+  if (!viewport || !world) return;
+  const el = archSelectedElement();
+  if (!el || !el.offsetWidth) return;
+  const r = archOffsetIn(el, world);
+  const scale = ARCH_UI.view.scale || 1;
+  const sx = r.left * scale + ARCH_UI.view.x - (viewport.scrollLeft || 0);
+  const sy = r.top * scale + ARCH_UI.view.y - (viewport.scrollTop || 0);
+  const w = r.width * scale;
+  const h = r.height * scale;
+  const vw = viewport.clientWidth;
+  const vh = viewport.clientHeight;
+  const m = 24;
+  let dx = 0;
+  let dy = 0;
+  if (sx < m) dx = m - sx;
+  else if (sx + w > vw - m) dx = (vw - m) - (sx + w);
+  if (sy < m) dy = m - sy;
+  else if (sy + h > vh - m) dy = (vh - m) - (sy + h);
+  if (!dx && !dy) return;
+  ARCH_UI.view = { scale, x: ARCH_UI.view.x + dx, y: ARCH_UI.view.y + dy, manual: true };
+  applyArchView(animate);
 }
 
 // Reset view restores the documented default: the readable view. It touches
@@ -4941,10 +5223,15 @@ function scheduleArchLayout() {
     ARCH_LAYOUT_RAF = null;
     if (!archVisible() || !ARCH_UI.model) return;
     if (ARCH_UI.mode === 'canvas') {
-      // A fitted overview re-fits on resize; a readable or hand-placed view
-      // keeps its anchor instead of jumping.
-      if (!ARCH_UI.view.manual) { archApplyArrangement(); fitArchView(false); }
-      else applyArchView(false);
+      // This pass never re-chooses columns: font loads, drawer slides and
+      // observer callbacks must not reshuffle cards after the fact. Column
+      // re-choice happens only on project/mode/arrangement changes and on
+      // genuine window resizes while a fitted overview is pinned.
+      if (!ARCH_LAYOUT.applied) archApplyArrangement();
+      if (!ARCH_UI.view.manual) {
+        if (ARCH_UI.viewMode === 'fit') fitArchView(false);
+        else readableArchView(false);
+      } else applyArchView(false);
       drawArchEdges();
     }
   });
@@ -5245,30 +5532,30 @@ function archSetPaused(paused) {
 }
 
 function archInspectorCollapsed() {
-  return ARCH_UI.inspectorCollapsed === true;
+  return !ARCH_UI.drawerOpen;
 }
 
 function archSyncInspector() {
   const root = $('#arch-root');
-  if (root) root.dataset.inspector = archInspectorCollapsed() ? 'collapsed' : 'expanded';
+  if (root) root.dataset.inspector = ARCH_UI.drawerOpen ? 'expanded' : 'collapsed';
   archSyncDetailsButton();
-  try { localStorage.setItem('a2m-inspector', archInspectorCollapsed() ? 'collapsed' : 'expanded'); } catch {}
+  try { localStorage.setItem('a2m-inspector', ARCH_UI.drawerOpen ? 'open' : 'closed'); } catch {}
 }
 
-function archToggleInspector() {
-  ARCH_UI.inspectorCollapsed = !archInspectorCollapsed();
-  archSyncInspector();
-  if (!archInspectorCollapsed()) {
-    // Opening Details always reveals something: with the default overview
-    // selection the drawer would otherwise stay shut.
-    const selection = ARCH_UI.selection || {};
-    if (!selection.kind) ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
-    if (!ARCH_UI.selectionExplicit && !(ARCH_UI.selection.kind && ARCH_UI.selection.kind !== 'orchestrator')) {
+function archToggleInspector(opener) {
+  if (ARCH_UI.drawerOpen) {
+    archCloseDrawer(true);
+  } else {
+    // Opening Details always reveals something.
+    if (!ARCH_UI.selection || !ARCH_UI.selection.kind) {
+      ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
       ARCH_UI.selectionExplicit = true;
+      applyArchSelection();
     }
+    archOpenDrawer(opener || document.querySelector('[data-arch-inspector-toggle]'));
   }
-  renderArchInspector();
-  scheduleArchLayout();
+  // The docked drawer reserves its own column, so toggling keeps the map's
+  // scale and arrangement; only a minimal pan keeps the selection accessible.
   archMarkInteracted();
 }
 
@@ -5342,6 +5629,11 @@ function initArchitecture() {
     if (drag.moved) {
       ARCH_UI.suppressClick = true;
       setTimeout(() => { ARCH_UI.suppressClick = false; }, 30);
+    }
+    // A plain click on empty canvas background clears the selection. Edge,
+    // panel and control clicks have their own targets and never land here.
+    if (!drag.moved && e && e.target && (e.target === canvas || (e.target.classList && e.target.classList.contains('map-world')))) {
+      selectArchNode({ kind: null, id: null });
     }
   };
   canvas.addEventListener('pointerup', endDrag);
@@ -5422,7 +5714,7 @@ function initArchitecture() {
       else panelFxClear();
       return;
     }
-    if (target.closest('[data-arch-inspector-toggle]')) { archToggleInspector(); return; }
+    if (target.closest('[data-arch-inspector-toggle]')) { archToggleInspector(target.closest('[data-arch-inspector-toggle]')); return; }
     if (target.closest('[data-arch-active-only]')) {
       ARCH_UI.activeOnly = !ARCH_UI.activeOnly;
       const btn = target.closest('[data-arch-active-only]');
@@ -5469,14 +5761,18 @@ function initArchitecture() {
     }
     const selectAgent = target.closest('[data-select-agent]');
     if (selectAgent) { selectArchNode({ kind: 'agent', id: selectAgent.dataset.selectAgent }); return; }
-    if (target.closest('[data-select-hermes]')) { selectArchNode({ kind: 'hermes', id: 'hermes' }); return; }
-    if (target.closest('[data-select-jev]')) { selectArchNode({ kind: 'jev', id: 'jev' }); return; }
-    if (target.closest('[data-select-orchestrator]')) { selectArchNode({ kind: 'orchestrator', id: 'orchestrator' }); return; }
+    // Select, expand and inspect stay separate clicks: expansion and details
+    // are checked before the panel-body selection branches below.
+    const expand = target.closest('[data-expand]');
+    if (expand) { archToggleExpand(expand.dataset.expand); return; }
+    if (target.closest('[data-collapse-all]')) { archCollapseAll(); return; }
+    const inspect = target.closest('[data-inspect]');
+    if (inspect) { archInspect(inspect.dataset.inspect, inspect.dataset.inspectAgent, inspect); return; }
     if (target.closest('[data-select-gate]')) { selectArchNode({ kind: 'gate', id: 'gate' }); return; }
     const task = target.closest('[data-arch-task]');
     if (task) { selectArchNode({ kind: 'task', id: task.dataset.archTask }); return; }
-    if (target.closest('[data-clear-inspector]')) { selectArchNode({ kind: null, id: null }); return; }
-    if (target.closest('#arch-sheet-scrim')) { selectArchNode({ kind: null, id: null }); return; }
+    if (target.closest('[data-close-drawer]')) { archCloseDrawer(true); return; }
+    if (target.closest('#arch-sheet-scrim')) { archCloseDrawer(true); return; }
     const edge = target.closest('[data-edge]');
     if (edge) { selectArchConnection(edge); return; }
     if (target.closest('[data-arch-hermes]') && !target.closest('button,select,a')) { selectArchNode({ kind: 'hermes', id: 'hermes' }); return; }
@@ -5578,6 +5874,13 @@ function initArchitecture() {
     if (e.key === 'Escape' && menu) { menu.open = false; menu.querySelector('summary').focus(); return; }
     const drop = document.querySelector('.ctx-details[open]');
     if (e.key === 'Escape' && drop) { drop.open = false; const s = drop.querySelector('summary'); if (s) s.focus(); return; }
+    if (e.key === 'Escape' && archDrawerOpen()) {
+      const inspector = $('#arch-inspector');
+      if (inspector && document.activeElement && inspector.contains(document.activeElement)) {
+        archCloseDrawer(true);
+        return;
+      }
+    }
     if (e.key === 'Escape' && archVisible() && !document.querySelector('.modal:not([hidden])')) {
       const root = $('#arch-root');
       if (root && document.activeElement && root.contains(document.activeElement)) {
@@ -5614,7 +5917,12 @@ function initArchitecture() {
     ARCH_RESIZE = setTimeout(() => {
       if (!S || !archVisible()) return;
       if (archMode() !== ARCH_UI.mode) renderArchitecture();
-      else scheduleArchLayout();
+      else {
+        // A pinned fit-all re-adapts its columns to the new viewport; a
+        // readable or hand-placed view keeps its anchor instead of shuffling.
+        if (ARCH_UI.mode === 'canvas' && !ARCH_UI.view.manual) archApplyArrangement();
+        scheduleArchLayout();
+      }
     }, 140);
   });
   try {
@@ -7023,7 +7331,9 @@ function showTab(name, push, mode) {
   renderTopStatus();
 }
 document.addEventListener('click', (e) => {
-  const tab = e.target.closest('[data-tab]');
+  // Scoped to the tab bar: body carries data-tab for theming, so an unscoped
+  // closest() would match every click on the page and rebuild the map.
+  const tab = e.target.closest('#tabs > [data-tab]');
   if (tab) {
     e.preventDefault();
     const target = hashTarget('#' + tab.dataset.tab);

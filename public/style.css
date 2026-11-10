@@ -2713,7 +2713,8 @@ body.tab-indicator-on .tab.on:after{display:none}
 /* Overview zoom drops the quietest panel rows; state, task, active counts and
    blocker reasons always stay on the map. */
 .map-world[data-zoom-tier="overview"] .agent-latest,
-.map-world[data-zoom-tier="overview"] .agent-metrics{display:none}
+.map-world[data-zoom-tier="overview"] .agent-metrics,
+.map-world[data-zoom-tier="overview"] .agent-model{display:none}
 
 /* Identity-aware selection: the outline stays cyan (selection) while the glow
    carries the coordinator identity, so the legend keeps its meaning. */
@@ -2733,3 +2734,111 @@ body.tab-indicator-on .tab.on:after{display:none}
   .ctx-picker-drop{left:0;right:0;width:auto}
   .ctx-drop,.ctx-drop.browser{left:0;right:0;width:auto}
 }
+
+/* ==========================================================================
+   Compact coordination + docked drawer.
+   The Orchestrator container is a three-row summary (~180–240px); deeper
+   information opens intentionally through inline expansion or the inspector,
+   which docks as a real layout column on desktop.
+   ========================================================================== */
+
+/* Docked drawer: the map column keeps toolbar, viewport and legend; the
+   inspector reserves its own width so layout math never counts covered area. */
+@media(min-width:901px){
+  #tab-architecture .map-card{display:flex;align-items:stretch}
+  .map-main{flex:1 1 auto;min-width:0;min-height:0;display:flex;flex-direction:column}
+  #arch-inspector{
+    position:static;flex:0 0 auto;width:368px;min-height:0;max-height:none;margin:0;
+    border:0;border-left:1px solid var(--line-soft);border-radius:0;
+  }
+  .map-card:fullscreen,.map-card.is-fallback-full{flex-direction:row}
+  .map-card:fullscreen .map-main,.map-card.is-fallback-full .map-main{flex:1 1 auto;min-height:0}
+}
+
+/* Compact coordination summary: top row, objective + counts, Hermes/JEV. */
+.cco-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cco-title{display:flex;align-items:baseline;gap:8px;min-width:0}
+.cco-title h3{margin:0;font-size:15px;letter-spacing:-.2px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cco-title span{font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);font-weight:650;white-space:nowrap}
+.cco-status{font:10px var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0}
+.cco-actions{display:inline-flex;align-items:center;gap:6px;margin-left:auto;flex:0 0 auto}
+.cco-btn{
+  appearance:none;border:1px solid var(--line-soft);background-color:var(--surface-soft);color:var(--dim);
+  border-radius:6px;padding:3px 8px;font:600 10px var(--font);cursor:pointer;white-space:nowrap;
+  transition:color var(--dur-fast),border-color var(--dur-fast),background-color var(--dur-fast);
+}
+.cco-btn:hover{color:var(--ink);border-color:var(--selection-line);background-color:var(--selection-soft)}
+.cco-btn:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
+.cco-btn[aria-expanded="true"]{border-color:var(--selection-line);color:var(--ink);background-color:var(--selection-soft)}
+.cco-btn[hidden]{display:none}
+.cco-mid{margin-top:8px;min-width:0}
+.cco-objective{
+  margin:0;font-size:12px;line-height:1.45;color:var(--dim);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.cco-counts{display:flex;align-items:center;gap:6px;margin-top:5px;font:10.5px var(--mono);color:var(--dim);flex-wrap:wrap}
+.cco-counts b{font-weight:650;color:var(--dim)}
+.cco-counts b.cyan{color:var(--status-running-fg)}
+.cco-counts b.amber{color:var(--status-waiting-fg)}
+.cco-counts b.coral{color:var(--status-failed-fg)}
+.cco-counts b.violet{color:var(--status-queued-fg)}
+.cco-scope{color:var(--faint)}
+.cco-coords{display:grid;grid-template-columns:minmax(0,1.05fr) 54px minmax(0,1.05fr);gap:8px;align-items:start;margin-top:9px}
+.cco-coords .collab-link{align-self:center}
+.cco-coords .coord-panel{padding:8px 10px;gap:6px}
+.cco-sum{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;position:relative;z-index:1}
+.cco-sum .coord-mark{width:26px;height:26px;font-size:12px}
+.cco-id{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+.cco-id b{font-size:12.5px;color:var(--ink);letter-spacing:-.1px}
+.cco-id span{font:8.5px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--identity-fg);white-space:nowrap}
+.cco-activity{
+  flex:1 1 110px;min-width:0;display:flex;align-items:center;gap:6px;
+  font-size:10px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.cco-activity p{margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cco-coords .cco-actions{margin-left:0}
+
+/* Bounded inline expansion. Height glides via GSAP; overflow stays hidden so
+   text reveals progressively instead of spilling. Never a panel scale. */
+.cco-expand{overflow:hidden;border-top:1px solid var(--line-soft);margin-top:2px;padding-top:8px;display:flex;flex-direction:column;gap:8px;position:relative;z-index:1}
+.cco-expand-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cco-expand p{margin:2px 0 0;font-size:10px;line-height:1.5;color:var(--dim)}
+.cco-expand-note{font:9px/1.5 var(--mono);color:var(--faint)}
+@media(max-width:640px){
+  .cco-coords{grid-template-columns:1fr}
+  .cco-coords .collab-link{flex-direction:row;justify-content:center;padding:2px 0}
+  .cco-coords .collab-link svg{transform:rotate(90deg)}
+  .cco-expand-grid{grid-template-columns:1fr}
+}
+
+/* Agent Details button: same reveal pattern as Verify, neutral accent. */
+.agent-details{
+  position:relative;z-index:3;appearance:none;border:1px solid var(--line-soft);
+  background-color:var(--surface-soft);color:var(--dim);
+  border-radius:5px;padding:2px 6px;font:650 8.5px var(--font);cursor:pointer;
+  opacity:0;pointer-events:none;
+  transition:opacity var(--dur-fast),background-color var(--dur-fast),color var(--dur-fast),border-color var(--dur-fast);
+}
+.agent-panel:hover .agent-details,.agent-panel.is-selected .agent-details,.agent-panel:focus-within .agent-details{opacity:1;pointer-events:auto}
+.agent-details:hover{color:var(--ink);border-color:var(--selection-line);background-color:var(--selection-soft)}
+.agent-details:focus-visible{opacity:1;pointer-events:auto;outline:2px solid var(--selection);outline-offset:2px}
+
+/* Inspector sections: summary first, diagnostics behind disclosures. */
+.inspector-sec{border-top:1px solid var(--line-soft);padding-top:2px}
+.inspector-sec summary{
+  list-style:none;display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none;
+  padding:7px 2px;font-size:8px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);font-weight:650;
+}
+.inspector-sec summary::-webkit-details-marker{display:none}
+.inspector-sec summary::after{content:"▾";margin-left:auto;font-size:9px;color:var(--faint);transition:transform var(--dur-fast) var(--ease-out)}
+.inspector-sec[open] > summary::after{transform:rotate(180deg)}
+.inspector-sec summary:hover{color:var(--dim)}
+.inspector-sec summary:focus-visible{outline:2px solid var(--selection);outline-offset:2px;border-radius:4px}
+.inspector-sec-body{padding:2px 2px 10px;display:flex;flex-direction:column;gap:8px}
+.inspector-sec-body p{margin:0;font-size:10px;line-height:1.5;color:var(--dim)}
+.inspector-sec-body .mono{font:9px/1.5 var(--mono);color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere}
+.coord-plan-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+
+/* Readable-view label shortens where the toolbar runs out of room. */
+.tool-btn .tool-short{display:none}
+@media(max-width:1350px){.tool-btn .tool-long{display:none}.tool-btn .tool-short{display:inline}}

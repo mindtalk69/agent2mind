@@ -394,24 +394,30 @@ unavailable**. To stop or retry a real worker use its coordinator (`agent-dispat
 **Reading the map.** The toolbar above the canvas holds the searchable project selector (Fleet
 overview plus every project), the status pill, the Live/Simulator switch and the single **Refresh
 state** control. **Project details** drops down the repository metadata and condition chips;
-**Browse** opens the project-card browser. Selecting any panel opens the **Details** drawer over
-the map (the **Details** toolbar toggle shows or hides it); on narrow screens it becomes a bottom
-sheet. The drawer never moves your viewport — press **Focus** (or `C`) to center the selection
-explicitly.
+**Browse** opens the project-card browser. The Orchestrator container is a compact three-row
+summary: title with stage and status, the two-line objective with running/waiting/failed counts,
+and one-line Hermes/JEV summaries around the collaboration link. Each summary has **Expand** for
+a bounded inline peek (assignments, latest exchange, blockers) and **Details** for the full
+inspector; **Collapse all** returns everything to compact. Selecting a panel only highlights it
+and its connections — it never opens the drawer or moves the viewport. The **Details** drawer
+docks as a real column on desktop (a bottom sheet on narrow screens); press **Focus** (or `C`)
+to center the selection explicitly.
 
 **Fitting the map to your screen.** The map toolbar groups are **View** (zoom, Read, Fit all,
 Focus, Reset), **Layout**, **Display** (Active only, All routes, Details) and **Presentation**
 (Expand, Motion):
 
-- *View* — **Read** (`R`, the default) shows the orchestration area at reading scale and lets you
-  pan or scroll to more workers; **Fit all** (`0`) is the optional whole-graph overview; **Reset**
-  (`1`) restores the readable default. Each project remembers its own viewport and selection.
+- *View* — **Readable view** (`R`, the default) shows the compact coordination area at reading
+  scale and lets you pan or scroll to more workers; **Fit all** (`0`) is the optional whole-graph
+  overview, computed from the visible canvas beside the docked drawer; **Reset** (`1`) restores
+  the readable default. Each project remembers its own viewport, selection and expansion.
 - *Arrangement* (Layout menu, remembered per browser) — **Auto** (default) picks the widest agent
   columns that fit your screen at full size; **Grid** is the classic three columns; **Wide** puts
   agents in one long row; **Column** is tall and narrow.
-- *Detail* (Layout menu) — **Compact** (default) keeps operational essentials on the map and moves
-  the Orchestrator's lists and each card's metrics to the details drawer; **Full** puts every list
-  back on the map.
+- *Detail* (Layout menu) — **Compact** (default) keeps the coordination summaries collapsed;
+  **Full** expands the inline summaries on the map. Either way the full lists, model and planning
+  configuration, and the Generator/Apply/Deploy controls live in the details drawer, organized as
+  a summary with activity and blockers first and diagnostics behind collapsible sections.
 - *Line style* (Layout menu) and *Display* — **Clear** makes assignment and return lines bolder and
   higher contrast; **All routes** hides the quiet connections. In every mode lines keep their
   on-screen thickness when the map is zoomed out, and hovering a panel lights its own assignment
