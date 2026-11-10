@@ -187,6 +187,24 @@ It also has `agent.coding_instructions` requiring Hermes to call `recommend_mode
 re-check after model switches, use `fleet_capabilities` for the full matrix, and treat Context7 as docs
 only. The config is backed up as `config.yaml.agent2mind.bak.<timestamp>`.
 
+### Proactive-supervision instructions (2026-11-10)
+
+`docs/hermes-supervisor-instructions.txt` holds the behavioural rules distilled from the
+proactive-supervision task (reconciliation cadence, follow-ups, fleet validation, JEV suitability,
+reporting, visible states). Inject them into the active profile with the idempotent tool — dry run by
+default, 600 backup, refuses an unexpected YAML shape:
+
+```bash
+sudo -u orca -H node /home/mlk/projects/agent2mind/tools/hermes-instructions.mjs \
+  --config /home/orca/.hermes/config.yaml \
+  --file /home/mlk/projects/agent2mind/docs/hermes-supervisor-instructions.txt
+# then repeat with --apply and restart Hermes
+```
+
+The backend pieces the task asks for (reconciliation timers, fleet validator, report delivery, UI
+activity states, the tests) are implementation work in agent2mind; the prompt alone does not create
+them.
+
 Restart Hermes to load MCP servers. Verify from the Hermes side with its MCP tooling (for example
 `hermes mcp list` / `hermes mcp test`, when the CLI can write its runtime lock).
 

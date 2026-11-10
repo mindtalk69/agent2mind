@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-10T08:46:10.675Z",
+  "updated": "2026-11-10T10:03:58.397Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -31,7 +31,13 @@
       "modelFlag": "--model",
       "baseFlags": "--approve-for-me",
       "extraFlags": "",
-      "note": ""
+      "note": "",
+      "provider": "azure-foundry-1",
+      "providerFallback": [],
+      "providerModels": {
+        "native": "gpt-6.1-sol",
+        "azure-foundry-1": "gpt-6.1-sol"
+      }
     },
     {
       "id": "agy",
@@ -84,7 +90,7 @@
       "model": "muse-spark-1.3",
       "effort": "",
       "modelFlag": "--model",
-      "baseFlags": "--disable-approval --trust-workspace",
+      "baseFlags": "--disable-approval --trust-workspace --disable-sandbox",
       "extraFlags": "",
       "note": ""
     },
@@ -122,7 +128,7 @@
       "model": "kimi-code/k3.1-pro",
       "effort": "",
       "modelFlag": "--model",
-      "baseFlags": "--auto",
+      "baseFlags": "",
       "extraFlags": "",
       "note": ""
     },
@@ -157,7 +163,7 @@
       "id": "cline",
       "enabled": true,
       "lane": "core implementation",
-      "model": "deepseek-v4.1-flash:netra",
+      "model": "",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",

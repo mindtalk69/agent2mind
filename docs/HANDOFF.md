@@ -1,5 +1,13 @@
 # Handoff — state of agent2mind
 
+_2026-11-10, Hermes supervision prompt: added `docs/hermes-supervisor-instructions.txt` (21 runtime
+behaviour rules distilled from the Orca proactive-supervision task) and
+`tools/hermes-instructions.mjs`, an idempotent injector for `agent.coding_instructions`. It edits only
+that YAML list, refuses an unexpected profile shape, dry-runs by default, and writes a 600 backup.
+The task's backend parts (reconciliation timers, fleet validator, report delivery, UI activity states,
+tests) remain implementation work; the prompt alone does not create them. 4 tests in
+`test/hermes-instructions.test.mjs`; `npm test` passes 393/393._
+
 _2026-11-10, provider bindings now set the model: `bindProvider` wrote only `providerModels`, so a
 Cline → SumoPod bind saved the provider but left `agent.model` (and therefore the card, lane and
 `--model` flag) empty. It now records the bound model in `agent.model` too — OpenCode keeps its
