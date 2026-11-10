@@ -316,6 +316,12 @@
     <button type="button" class="btn mini" data-exec-mode="sim">Try the simulator</button>
   </div>
 
+  <div class="exec-stale" id="exec-stale" role="status" hidden>
+    <span class="exec-stale-dot" aria-hidden="true"></span>
+    <span data-exec-stale-why>Showing the last known state; live updates are paused.</span>
+    <button type="button" class="link-btn" data-exec-retry>Reconnect now</button>
+  </div>
+
   <div class="cmd-grid">
     <section class="map-card" aria-label="Orchestration map">
       <div class="map-main">
@@ -426,6 +432,7 @@
 <script src="/logos.js" defer></script>
 <script src="/arch-model.js" defer></script>
 <script src="/exec-model.js" defer></script>
+<script src="/live-store.js" defer></script>
 <script src="/arch-motion.js" defer></script>
 <script src="/agent-identity.js" defer></script>
 <script src="/app.js" defer></script>

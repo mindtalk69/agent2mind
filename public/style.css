@@ -1933,6 +1933,28 @@ body:not(.motion-off) .exec-conn.on i{animation:livePulse 3.2s var(--ease-in-out
 .sim-time{font:600 11px/1 var(--mono);color:var(--text-secondary);min-width:96px;text-align:right}
 .exec-disconnected{border:1px solid var(--status-failed-border);background:var(--status-failed-bg);color:var(--text-primary)}
 .exec-disconnected [data-exec-why]{margin-right:auto}
+.exec-stale{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;border-radius:12px;font-size:12px;border:1px solid var(--status-waiting-border);background:var(--status-waiting-bg);color:var(--text-primary)}
+.exec-stale[hidden]{display:none}
+.exec-stale [data-exec-stale-why]{margin-right:auto}
+.exec-stale-dot{width:7px;height:7px;border-radius:50%;background:var(--status-waiting-fg);flex:0 0 auto}
+.exec-output-wrap{position:relative}
+.exec-new-output{position:sticky;bottom:6px;margin:0 auto 6px;display:block;appearance:none;border:1px solid var(--status-running-border);border-radius:999px;background:var(--status-running-bg);color:var(--status-running-fg);font:600 10.5px/1 var(--font);padding:6px 10px;cursor:pointer;z-index:2}
+.exec-new-output[hidden]{display:none}
+.exec-attempts{display:flex;flex-direction:column;gap:4px;margin:6px 0 2px}
+.exec-attempt{display:flex;align-items:baseline;gap:7px;padding:5px 7px;border:1px solid var(--border);border-radius:7px;background:var(--surface-soft);font-size:10.5px}
+.exec-attempt b{font:700 10px var(--mono);color:var(--text-secondary)}
+.exec-attempt em{margin-left:auto;font-style:normal;color:var(--text-muted);font:9.5px var(--mono)}
+.exec-task-list{display:flex;flex-direction:column;gap:4px;margin-top:5px}
+.exec-task-row{appearance:none;display:flex;align-items:baseline;gap:7px;width:100%;text-align:left;padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface-soft);color:var(--text-primary);font:inherit;cursor:pointer}
+.exec-task-row:hover,.exec-task-row:focus-visible{border-color:var(--selection);outline:none}
+.exec-task-row .et-dot{width:6px;height:6px;border-radius:50%;background:var(--status-idle-fg);flex:0 0 auto}
+.exec-task-row.cyan .et-dot{background:var(--status-running-fg)}.exec-task-row.amber .et-dot{background:var(--status-waiting-fg)}
+.exec-task-row.violet .et-dot{background:var(--status-queued-fg)}.exec-task-row.mint .et-dot{background:var(--status-completed-fg)}
+.exec-task-row.coral .et-dot{background:var(--status-failed-fg)}
+.exec-task-row b{font:600 11px var(--mono);white-space:nowrap}
+.exec-task-row span{font-size:10.5px;color:var(--text-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.exec-task-row em{margin-left:auto;font-style:normal;font:9.5px var(--mono);color:var(--text-muted);white-space:nowrap}
+.exec-stage-note{font-size:10.5px;color:var(--text-secondary);margin:2px 0 4px}
 
 /* simulation framing stays visible on the map itself */
 [data-exec="sim"] .project-rail-wrap,[data-exec="sim"] #arch-conditions{display:none}

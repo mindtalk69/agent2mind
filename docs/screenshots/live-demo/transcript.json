@@ -1,0 +1,459 @@
+[
+  {
+    "step": "01-verifying-assignment",
+    "expected": "assignment verification is not running",
+    "state": {
+      "conn": "Live · synced 03:19:30",
+      "connTitle": "Connected. Last successful synchronization 03:19:30. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 verifying assignment",
+      "counts": "1 verifying assignmentdemo-live",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "queued",
+          "state": "queued",
+          "chip": "Verifying assignment",
+          "strip": "Verifying assignmentagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "02-dispatching",
+    "expected": "dispatch requested, not running",
+    "state": {
+      "conn": "Live · synced 03:19:31",
+      "connTitle": "Connected. Last successful synchronization 03:19:31. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 dispatching/queued",
+      "counts": "1 dispatching/queueddemo-live",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "queued",
+          "state": "assigned",
+          "chip": "Dispatching",
+          "strip": "Dispatchingagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "03-running",
+    "expected": "confirmed running",
+    "state": {
+      "conn": "Live · synced 03:19:34",
+      "connTitle": "Connected. Last successful synchronization 03:19:34. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 running",
+      "counts": "1 runningdemo-live",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "working",
+          "state": "running",
+          "chip": "Running",
+          "strip": "Runningagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "04-waiting",
+    "expected": "waiting stops the working animation",
+    "state": {
+      "conn": "Live · synced 03:19:36",
+      "connTitle": "Connected. Last successful synchronization 03:19:36. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 waiting/verifying",
+      "counts": "1 waiting/verifyingdemo-live",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "waiting",
+          "state": "waiting",
+          "chip": "Waiting",
+          "strip": "Waitingagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "05-verifying-results",
+    "expected": "result verification",
+    "state": {
+      "conn": "Live · synced 03:19:39",
+      "connTitle": "Connected. Last successful synchronization 03:19:39. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 waiting/verifying",
+      "counts": "1 waiting/verifyingdemo-live",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "waiting",
+          "state": "waiting",
+          "chip": "Verifying results",
+          "strip": "Waitingagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "06-awaiting-review",
+    "expected": "awaiting review is not acceptance",
+    "state": {
+      "conn": "Live · synced 03:19:40",
+      "connTitle": "Connected. Last successful synchronization 03:19:40. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 awaiting decision",
+      "counts": "1 awaiting decisiondemo-live",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "waiting",
+          "state": "waiting",
+          "chip": "Awaiting review",
+          "strip": "Waitingagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "1",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "07-task-detail",
+    "detail": {
+      "heading": "agent-codex-demo",
+      "rows": [
+        "StageAwaiting review",
+        "Reviewunreviewed",
+        "Acceptedno — execution result only"
+      ]
+    }
+  },
+  {
+    "step": "08-running-before-restart",
+    "expected": "confirmed running",
+    "state": {
+      "conn": "Live · synced 03:19:44",
+      "connTitle": "Connected. Last successful synchronization 03:19:44. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 running",
+      "counts": "1 runningdemo-live",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "working",
+          "state": "running",
+          "chip": "Running",
+          "strip": "Runningagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "09-disconnected-stale",
+    "expected": "disconnected, last known state retained",
+    "state": {
+      "conn": "Disconnected · stale",
+      "connTitle": "No authoritative update since 03:19:44. the event stream has been unavailable for several retries · source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 running · last known state from 03:19:44",
+      "counts": "1 runningdemo-live · last known 03:19:44",
+      "stale": false,
+      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "disconnected": true,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "unknown",
+          "state": "unknown",
+          "chip": "State unknown",
+          "strip": "State unknownagent-codex-demoState unknown — state is stale · last known: RunningEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "unknown",
+          "state": "unknown",
+          "chip": "State unknown",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "10-reconnected",
+    "expected": "state restored from a fresh snapshot",
+    "state": {
+      "conn": "Live · synced 03:20:10",
+      "connTitle": "Connected. Last successful synchronization 03:20:10. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 running",
+      "counts": "1 runningdemo-live",
+      "stale": false,
+      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "working",
+          "state": "running",
+          "chip": "Running",
+          "strip": "Runningagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "11-completed-after-restart",
+    "expected": "completion still arrives after restart",
+    "state": {
+      "conn": "Live · synced 03:20:17",
+      "connTitle": "Connected. Last successful synchronization 03:20:17. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 completed",
+      "counts": "1 completeddemo-live",
+      "stale": false,
+      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "idle",
+          "state": "completed",
+          "chip": "Idle",
+          "strip": "Last resultCompleted · 2026-01-01agent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "1",
+      "heading": "demo-live"
+    }
+  },
+  {
+    "step": "12-fleet",
+    "expected": "fleet view",
+    "state": {
+      "conn": "Live · synced 03:20:18",
+      "connTitle": "Connected. Last successful synchronization 03:20:18. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 completed",
+      "counts": "1 completedfleet",
+      "stale": false,
+      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "idle",
+          "state": "completed",
+          "chip": "Idle",
+          "strip": "Last resultCompleted · 2026-01-01demo-live · agent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "agy",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "dsh",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "grok",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "muse",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "opencode",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "codebuddy",
+          "activity": "failed",
+          "state": "",
+          "chip": "Failed",
+          "strip": ""
+        },
+        {
+          "id": "kimi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "goose",
+          "activity": "failed",
+          "state": "",
+          "chip": "Failed",
+          "strip": ""
+        },
+        {
+          "id": "cline",
+          "activity": "idle",
+          "state": "",
+          "chip": "Waiting",
+          "strip": ""
+        }
+      ],
+      "review": "1",
+      "heading": "Fleet orchestration"
+    }
+  },
+  {
+    "step": "13-simulator",
+    "state": {
+      "conn": "Simulator",
+      "connTitle": "Scripted demonstration; no models, CLIs or credentials are used",
+      "run": "Simulated run 1 assigned",
+      "stale": false,
+      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "sim-a",
+          "activity": "queued",
+          "state": "assigned",
+          "chip": "Assigned",
+          "strip": "AssignedToken-bucket middleware"
+        },
+        {
+          "id": "sim-b",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "sim-c",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "sim-e",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "heading": "Simulator"
+    }
+  }
+]

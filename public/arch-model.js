@@ -607,6 +607,7 @@
     const planState = opts.planState || null;
     const stage = deriveStage(planState);
     const availability = deriveAvailability(cards);
+    const execution = opts.execution || null;
     const taskIndex = opts.taskIndex || deriveTaskIndex(opts.capabilities);
     const checked = !!opts.projectChecked;
     const blocked = !!(planState && planState.routing && !planState.routing.ok);
@@ -624,6 +625,7 @@
       objective: deriveObjective({ project, planState, summary: opts.summary, projectChecked: checked, lanes: opts.lanes }),
       summaryText: summarizeRun(opts),
       availability,
+      execution,
       tasks: taskIndex.slice(0, 4).map((task) => ({ id: task.id, available: task.available, busy: task.busy, total: task.agents.length })),
       coordination: deriveCoordination({ cards, planState, stage, taskIndex }),
       blockers: opts.blockers || [],
@@ -656,6 +658,32 @@
     }
     if (planState && planState.plan && !planState.applied) {
       return { label: 'Review plan', tone: 'amber', detail: 'Layout ready to apply' };
+    }
+    // Execution counts come from the same task records as the task views, so
+    // this summary can never disagree with the panels or the run line.
+    const execution = opts.execution || null;
+    const exec = execution && execution.scope;
+    const execFresh = execution && execution.freshness;
+    if (execFresh && ['stale', 'reconnecting', 'disconnected'].includes(execFresh.state)) {
+      if (!execFresh.lastSyncAt) {
+        return { label: execFresh.state === 'disconnected' ? 'State unknown' : 'Connecting…', tone: 'amber', detail: execFresh.reason || 'waiting for authoritative state' };
+      }
+      return {
+        label: 'State stale',
+        tone: 'amber',
+        detail: exec && exec.total ? `${exec.running} running in the last known state` : 'waiting for authoritative state'
+      };
+    }
+    if (exec && exec.total) {
+      if (exec.failed > 0) return { label: 'Attention', tone: 'coral', detail: `${exec.failed} failed · ${exec.running} running` };
+      if (exec.awaitingReview + exec.awaitingOrchestrator + exec.awaitingHuman > 0) {
+        return { label: 'Awaiting decision', tone: 'amber', detail: `${exec.awaitingReview + exec.awaitingOrchestrator + exec.awaitingHuman} result${exec.awaitingReview + exec.awaitingOrchestrator + exec.awaitingHuman === 1 ? '' : 's'} need review` };
+      }
+      if (exec.waiting + exec.verifying > 0) return { label: 'Attention', tone: 'amber', detail: `${exec.waiting + exec.verifying} waiting or verifying` };
+      if (exec.running > 0) return { label: 'Executing', tone: 'cyan', detail: `${exec.running} running · ${exec.active} active` };
+      if (exec.unknown > 0) return { label: 'State unknown', tone: 'amber', detail: `${exec.unknown} task${exec.unknown === 1 ? '' : 's'} in an unrecognised state` };
+      if (exec.active > 0) return { label: 'Executing', tone: 'cyan', detail: `${exec.active} active · none running yet` };
+      return { label: 'Idle', tone: 'mint', detail: `${exec.completed} completed · ${exec.cancelled} cancelled` };
     }
     if (availability.failed > 0) {
       return { label: 'Attention', tone: 'coral', detail: `${availability.failed} failed · ${availability.waiting} waiting` };

@@ -15,6 +15,9 @@ import { thirdPartyPayload } from './third-party.mjs';
 import { projectActivity } from './activity.mjs';
 import { listRuns, readRunLog, runtimeContext } from './runs.mjs';
 import { orcaSnapshot, orcaWorkerRead } from './orca-monitor.mjs';
+import {
+  createLiveFeed, normalizeDispatchSnapshot, normalizeOrcaSnapshot, agentAvailabilityFromScan
+} from './live-state.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
@@ -153,6 +156,80 @@ const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'applic
 const body = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 2e6) req.destroy(); }); req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } }); });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
+// Live execution feeds are per source (and per Orca run). They poll only
+// while someone is subscribed; a one-shot snapshot read collects once and
+// leaves no timer behind.
+const LIVE_FEEDS = new Map();
+let LIVE_SCAN = { at: 0, scan: null };
+function liveScan() {
+  if (LIVE_SCAN.scan && Date.now() - LIVE_SCAN.at < 5000) return LIVE_SCAN.scan;
+  const scan = scanAll();
+  LIVE_SCAN = { at: Date.now(), scan };
+  return scan;
+}
+async function collectDispatchLive() {
+  const scan = liveScan();
+  const raw = listRuns(scan.projects);
+  return {
+    tasks: normalizeDispatchSnapshot({ runs: raw }),
+    availability: agentAvailabilityFromScan(scan),
+    gates: [],
+    scopeKind: 'project',
+    context: runtimeContext(),
+    dispatcher: { path: P_DISPATCH, present: fs.existsSync(P_DISPATCH) },
+    orca: null,
+    run: null
+  };
+}
+async function collectOrcaLive(run) {
+  const snap = await orcaSnapshot({ run });
+  if (!snap.available) {
+    const error = new Error(snap.reason || 'Orca orchestration is unavailable');
+    error.orca = snap;
+    throw error;
+  }
+  const normalized = normalizeOrcaSnapshot(snap);
+  return {
+    tasks: normalized.tasks,
+    availability: [],
+    gates: normalized.gates,
+    scopeKind: 'run',
+    runId: normalized.runId,
+    context: runtimeContext(),
+    dispatcher: null,
+    orca: {
+      available: true, bin: snap.bin, reason: null, runs: snap.runs, run: snap.run, errors: snap.errors || []
+    },
+    run: snap.run
+  };
+}
+function liveFeed(source, run) {
+  const key = source + '|' + (run || '');
+  let feed = LIVE_FEEDS.get(key);
+  if (!feed) {
+    if (LIVE_FEEDS.size >= 8) {
+      // Reclaim an idle feed only. A feed with an open SSE client keeps
+      // running so an existing dashboard cannot be silently starved.
+      const idle = [...LIVE_FEEDS.entries()].find(([, candidate]) => candidate.subscribers === 0);
+      if (idle) {
+        idle[1].stop();
+        LIVE_FEEDS.delete(idle[0]);
+      }
+    }
+    feed = createLiveFeed({
+      source,
+      runId: run || null,
+      scopeKind: source === 'orca' ? 'run' : 'project',
+      collect: source === 'orca' ? () => collectOrcaLive(run) : collectDispatchLive,
+      pollMs: 1500,
+      orcaPollMs: 3000,
+      heartbeatMs: 15000
+    });
+    LIVE_FEEDS.set(key, feed);
+  }
+  return feed;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   res.setHeader('cache-control', 'no-store');
@@ -168,6 +245,72 @@ const server = http.createServer(async (req, res) => {
       const location = next.pathname + (next.search || '');
       res.writeHead(302, { 'set-cookie': 'a2m=' + encodeURIComponent(TOKEN) + '; HttpOnly; SameSite=Strict; Path=/', location });
       return res.end();
+    }
+    // Live execution state. One authoritative, revisioned record per task;
+    // /api/live/state is the incremental reader, /api/live/stream is the SSE
+    // push transport. Both read the same feed, so a reconnect and a poll can
+    // never disagree.
+    if (url.pathname === '/api/live/state' && req.method === 'GET') {
+      const source = url.searchParams.get('source') === 'orca' ? 'orca' : 'dispatch';
+      const run = source === 'orca' ? (url.searchParams.get('run') || '') : '';
+      if (run && !/^[A-Za-z0-9._:-]+$/.test(run)) return json(res, 400, { error: 'invalid run id' });
+      const feed = liveFeed(source, run);
+      if (!feed.subscribers) await feed.refresh();
+      const snap = feed.snapshot();
+      const since = url.searchParams.get('since');
+      const boot = url.searchParams.get('boot') || '';
+      if (since != null && since !== '') {
+        const messages = feed.patchesAfter(since, boot);
+        if (messages) return json(res, 200, {
+          kind: 'patches', source, bootId: feed.bootId, seq: feed.seq, revision: feed.revision,
+          lastSyncAt: feed.lastSyncAt, messages
+        });
+      }
+      const missed = since != null && since !== '' ? feed.missedRange(since) : null;
+      return json(res, 200, { kind: 'snapshot', snapshot: { ...snap, missed } });
+    }
+    if (url.pathname === '/api/live/stream' && req.method === 'GET') {
+      const source = url.searchParams.get('source') === 'orca' ? 'orca' : 'dispatch';
+      const run = source === 'orca' ? (url.searchParams.get('run') || '') : '';
+      if (run && !/^[A-Za-z0-9._:-]+$/.test(run)) return json(res, 400, { error: 'invalid run id' });
+      const feed = liveFeed(source, run);
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-store',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no'
+      });
+      res.write('retry: 1500\n\n');
+      const send = (name, data, id) => {
+        try {
+          if (id != null) res.write('id: ' + id + '\n');
+          res.write('event: ' + name + '\n');
+          res.write('data: ' + JSON.stringify(data) + '\n\n');
+        } catch { /* the close handler removes the subscription */ }
+      };
+      // Snapshot first: a client never applies a patch before it has a base.
+      // If no stream is already maintaining the feed, read once now.
+      if (!feed.subscribers) await feed.refresh();
+      const lastId = Number(req.headers['last-event-id']);
+      const missed = Number.isFinite(lastId) ? feed.missedRange(lastId) : null;
+      const snap = feed.snapshot();
+      send('snapshot', { type: 'snapshot', seq: snap.seq, revision: snap.revision, snapshot: { ...snap, missed } }, snap.seq);
+      const unsubscribe = feed.subscribe((message) => {
+        if (message.type === 'heartbeat') return send('heartbeat', message);
+        if (message.type === 'snapshot') return send('snapshot', message, message.seq);
+        if (message.type === 'patch') return send('patch', message, message.seq);
+        if (message.type === 'connection') return send('connection', message, message.seq);
+      });
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        unsubscribe();
+      };
+      req.on('close', close);
+      req.on('aborted', close);
+      res.on('error', close);
+      return;
     }
     if (url.pathname === '/api/state') return json(res, 200, state({ refresh: url.searchParams.get('refresh') === '1' }));
     if (url.pathname === '/api/capabilities' && req.method === 'GET') {

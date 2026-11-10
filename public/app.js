@@ -1374,6 +1374,7 @@ function buildArchModel() {
     planState,
     cards,
     taskIndex,
+    execution: execLiveExecutionSummary(),
     summary: S.summary,
     gate: S.gate,
     blockers,
@@ -1428,7 +1429,8 @@ function archOverall(model) {
     stage: model.orchestrator.stage,
     availability: model.orchestrator.availability,
     cards: model.cards,
-    summary: S.summary
+    summary: S.summary,
+    execution: model.orchestrator.execution || null
   });
 }
 
@@ -1701,21 +1703,39 @@ function archAgentCard(card, index) {
   </article>`;
 }
 
-function archAvailabilityHtml(availability) {
+function archAvailabilityHtml(availability, execution) {
   if (!availability || !availability.total) return '<div class="availability"><span class="avail-chip">no agents in this map</span></div>';
+  const chips = [];
+  if (availability.ready) chips.push(`<span class="avail-chip mint" title="${availability.ready} dispatchable agents (machine scan)"><span class="ad"></span>ready <b>${availability.ready}</b></span>`);
+  const c = execution && execution.scope;
+  if (!c) {
+    const defs = [
+      ['running', 'running', 'cyan'],
+      ['queued', 'queued', 'violet'],
+      ['waiting', 'waiting', 'amber'],
+      ['failed', 'failed', 'coral'],
+      ['completed', 'completed', 'mint']
+    ];
+    for (const [key, label, tone] of defs) {
+      if (availability[key] > 0) chips.push(`<span class="avail-chip ${tone}" title="${availability[key]} ${label}"><span class="ad"></span>${label} <b>${availability[key]}</b></span>`);
+    }
+    return `<div class="availability">${chips.join('')}</div>`;
+  }
   const defs = [
-    ['ready', 'dispatchable', 'mint'],
     ['running', 'running', 'cyan'],
-    ['queued', 'queued', 'violet'],
     ['waiting', 'waiting', 'amber'],
+    ['awaitingReview', 'review', 'amber'],
+    ['awaitingOrchestrator', 'decision', 'amber'],
+    ['awaitingHuman', 'human', 'amber'],
     ['failed', 'failed', 'coral'],
-    ['completed', 'completed', 'mint']
+    ['completed', 'completed', 'mint'],
+    ['queued', 'queued', 'violet']
   ];
-  const chips = defs
-    .filter(([key]) => availability[key] > 0)
-    .map(([key, label, tone]) => `<span class="avail-chip ${tone}" title="${availability[key]} ${label}"><span class="ad"></span>${label} <b>${availability[key]}</b></span>`)
-    .join('');
-  return `<div class="availability">${chips}</div>`;
+  for (const [key, label, tone] of defs) {
+    if (c[key] > 0) chips.push(`<span class="avail-chip ${tone}" title="${c[key]} ${label} task${c[key] === 1 ? '' : 's'} in this scope"><span class="ad"></span>${label} <b>${c[key]}</b></span>`);
+  }
+  if (execution.fleet && execution.fleet.active !== c.active) chips.push(`<span class="avail-chip" title="active tasks across every project"><span class="ad"></span>fleet active <b>${execution.fleet.active}</b></span>`);
+  return `<div class="availability">${chips.join('') || '<span class="avail-chip">no active execution</span>'}</div>`;
 }
 
 function archTaskChips(tasks) {
@@ -1867,7 +1887,7 @@ function archOrchestratorHtml(model) {
     ? `<div class="orch-exception" role="status" aria-live="polite"><b>${esc(orchestrator.exception.label)}</b><span>${esc(orchestrator.exception.reason || 'bounded direct implementation; review and verification still required')}</span>${orchestrator.exception.taskId ? `<code>${esc(orchestrator.exception.taskId)}</code>` : ''}</div>`
     : '';
   const parentGlyph = orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting';
-  const counts = archCountsLine(orchestrator.availability, project ? project.name : 'fleet');
+  const counts = archCountsLine(orchestrator.availability, project ? project.name : 'fleet', orchestrator.execution);
   const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
   return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
     <div class="cco-top">
@@ -1933,7 +1953,29 @@ function archOrchestratorHtml(model) {
   </section>`;
 }
 
-function archCountsLine(availability, scope) {
+function archCountsLine(availability, scope, execution) {
+  const c = execution && execution.scope;
+  if (execution && execution.freshness && execution.freshness.state === 'connected' && c && !c.total) {
+    return `<span class="cco-scope">${esc(scope)} · no tasks in the current state</span>`;
+  }
+  if (c && (c.total || (execution.freshness && execution.freshness.stale))) {
+    const bits = [];
+    if (c.running) bits.push(`<b class="cyan">${c.running} running</b>`);
+    if (c.awaitingReview + c.awaitingOrchestrator + c.awaitingHuman) bits.push(`<b class="amber">${c.awaitingReview + c.awaitingOrchestrator + c.awaitingHuman} awaiting decision</b>`);
+    if (c.waiting + c.verifying) bits.push(`<b class="amber">${c.waiting + c.verifying} waiting/verifying</b>`);
+    if (c.verifyingAssignment) bits.push(`<b class="violet">${c.verifyingAssignment} verifying assignment</b>`);
+    if (c.dispatching || c.queuedOnly) bits.push(`<b class="violet">${c.dispatching + c.queuedOnly} dispatching/queued</b>`);
+    if (c.failed) bits.push(`<b class="coral">${c.failed} failed</b>`);
+    if (c.completed) bits.push(`<b class="mint">${c.completed} completed</b>`);
+    if (!bits.length) bits.push(`<span class="amber">waiting for execution state</span>`);
+    const fleet = execution.fleet && execution.fleet.total !== c.total
+      ? ` · ${execution.fleet.active} active fleet-wide`
+      : '';
+    const stale = execution.freshness && execution.freshness.stale
+      ? ` · <span class="amber" title="${esc(execution.freshness.reason || '')}">last known${execution.freshness.lastSyncAt ? ' ' + esc(lastSyncText(execStore())) : ''}</span>`
+      : '';
+    return `${bits.join(' · ')}<span class="cco-scope">${esc(scope)}${fleet}${stale}</span>`;
+  }
   const bits = [];
   if (availability.running) bits.push(`<b class="cyan">${availability.running} running</b>`);
   if (availability.waiting) bits.push(`<b class="amber">${availability.waiting} waiting</b>`);
@@ -1941,6 +1983,53 @@ function archCountsLine(availability, scope) {
   if (availability.queued) bits.push(`<b class="violet">${availability.queued} queued</b>`);
   if (!bits.length) bits.push(`<b>${availability.total} idle</b>`);
   return `${bits.join(' · ')}<span class="cco-scope">${esc(scope)}</span>`;
+}
+
+// Counts, review totals and the overall status are painted from the same
+// store the task views use. Execution updates call this directly; a full map
+// re-render is neither needed nor wanted.
+function execPaintOrchestratorSummary() {
+  const model = ARCH_UI.model;
+  if (!model || model.sim) return;
+  const execution = execLiveExecutionSummary();
+  if (!execution) return;
+  model.orchestrator.execution = execution;
+  const scopeName = model.project ? model.project.name : 'fleet';
+  const el = document.querySelector('#arch-world .cco-counts');
+  if (el) {
+    const html = archCountsLine(model.orchestrator.availability, scopeName, execution);
+    if (el.dataset.sig !== html) {
+      el.dataset.sig = html;
+      el.innerHTML = html;
+    }
+  }
+  const overall = archOverall(model);
+  const status = document.querySelector('#arch-world [data-arch-orchestrator] .cco-status');
+  if (status) {
+    const text = `${overall.label} · ${overall.detail}`;
+    if (status.textContent !== text) status.textContent = text;
+    status.title = text;
+  }
+  const chip = document.querySelector('#arch-world [data-arch-orchestrator] .cco-top .state-chip');
+  if (chip) {
+    const sig = overall.label + '|' + overall.tone;
+    if (chip.dataset.overallSig !== sig) {
+      chip.dataset.overallSig = sig;
+      chip.className = 'state-chip ' + archTone(overall.tone);
+      chip.innerHTML = archStateGlyph(execOverallGlyph(overall)) + esc(overall.label);
+    }
+  }
+  renderTopStatus();
+}
+
+function execOverallGlyph(overall) {
+  if (!overall) return 'idle';
+  if (overall.tone === 'coral') return 'failed';
+  if (overall.tone === 'mint') return 'completed';
+  if (overall.tone === 'amber') return 'waiting';
+  if (overall.tone === 'cyan') return 'running';
+  if (overall.tone === 'violet') return 'queued';
+  return 'idle';
 }
 
 // Bounded inline expansions: a few assignments, the latest exchange, or a
@@ -1951,7 +2040,7 @@ function archExpandHtml(kind, model) {
     return `<div class="cco-expand" data-expand-box="orch">
       <div class="cco-expand-grid">
         <div><span class="field-label">Execution stage</span>${archStageRail(o)}</div>
-        <div><span class="field-label">Agent availability</span>${archAvailabilityHtml(o.availability)}</div>
+        <div><span class="field-label">Availability &amp; execution</span>${archAvailabilityHtml(o.availability, o.execution)}</div>
       </div>
       <div><span class="field-label">Blockers</span>${archMiniList(o.blockers.slice(0, 3), 'No blocking conditions observed', 'mint')}</div>
     </div>`;
@@ -2093,6 +2182,11 @@ function archGateHtml(model) {
     ? (activity?.totalDispatches != null ? activity.totalDispatches : project.dispatches)
     : S.summary.dispatches;
   const returned = execReturnedCount();
+  const store = execStore();
+  const review = EXEC.mode === 'live' && LIVE && execIsLiveStore(store) && EXEC.transport !== 'legacy'
+    ? LIVE.reviewGate(store, execCurrentScope())
+    : null;
+  const pending = review ? review.awaitingReview + review.awaitingOrchestrator + review.awaitingHuman : 0;
   const failures = Object.entries(activity?.failures || project?.failures || {}).sort((a, b) => b[1] - a[1]).slice(0, 2);
   const scopeNote = project
     ? 'accept/escalate: all-time log · returned/dispatches: this project'
@@ -2104,6 +2198,7 @@ function archGateHtml(model) {
       <span class="gate-stat mint" title="gate approvals · all-time log"><b>${gate.accept || 0}</b>accept</span>
       <span class="gate-stat amber" title="gate escalations · all-time log"><b>${gate.escalate || 0}</b>escalate</span>
       ${returned != null ? `<span class="gate-stat" id="arch-gate-returned" title="completed runs delivered to the gate · ${project ? 'this project' : 'this view'}"><b>${returned}</b>returned</span>` : ''}
+      ${review ? `<span class="gate-stat amber" id="arch-gate-pending" title="tasks in review or awaiting a decision · current snapshot"><b>${pending}</b>pending</span>` : ''}
       <span class="gate-stat" title="${project ? 'dispatches · this project' : 'runs · all-time log'}"><b>${project ? total : gate.runs || 0}</b>${project ? 'dispatches' : 'runs'}</span>
       ${failures.length ? `<span class="gate-stat attention" title="${esc(failures.map(([k, v]) => `${k} ×${v}`).join(' · '))} · needs attention"><b>${failures[0][1]}</b>${esc(failures[0][0])}</span>` : ''}
     </span>
@@ -2112,10 +2207,31 @@ function archGateHtml(model) {
 }
 
 function execPaintGate() {
-  const el = $('#arch-gate-returned b');
-  if (!el) return;
+  const returnedEl = $('#arch-gate-returned b');
+  const panel = document.querySelector('[data-select-gate]');
+  if (!panel) return;
+  const store = execStore();
+  const canonical = LIVE && execIsLiveStore(store) && EXEC.transport !== 'legacy';
   const count = execReturnedCount();
-  if (count != null && el.textContent !== String(count)) el.textContent = String(count);
+  if (returnedEl && count != null && returnedEl.textContent !== String(count)) returnedEl.textContent = String(count);
+  if (!canonical) return;
+  const review = LIVE.reviewGate(store, execCurrentScope());
+  const pending = review.awaitingReview + review.awaitingOrchestrator + review.awaitingHuman;
+  let el = $('#arch-gate-pending b');
+  if (!el) {
+    const stats = panel.querySelector('.gate-stats');
+    if (!stats) return;
+    const span = document.createElement('span');
+    span.className = 'gate-stat amber';
+    span.id = 'arch-gate-pending';
+    span.title = 'tasks in review or awaiting a decision · current snapshot';
+    span.innerHTML = '<b>0</b>pending';
+    const returned = stats.querySelector('#arch-gate-returned');
+    if (returned) returned.after(span);
+    else stats.prepend(span);
+    el = span.querySelector('b');
+  }
+  if (el && el.textContent !== String(pending)) el.textContent = String(pending);
 }
 
 function archEmptyCards(model) {
@@ -2354,6 +2470,18 @@ function archInspectorJev() {
     <details class="inspector-sec" data-sec="jev-boundary"><summary>Collaboration boundary</summary><div class="inspector-sec-body"><p>The Hermes–JEV link is bidirectional in the architecture, but it only lights up on a real recorded exchange. No JEV → agent edges exist, because the application does not support direct JEV dispatch.</p></div></details>`;
 }
 
+function execTaskListHtml(limit = 10) {
+  const store = execStore();
+  if (!LIVE || !execIsLiveStore(store) || EXEC.transport === 'legacy' || EXEC.mode !== 'live') return '';
+  const tasks = LIVE.scopeTasks(store, execCurrentScope());
+  if (!tasks.length) return '<p class="exec-note">No tasks in the current authoritative state.</p>';
+  const rank = { running: 0, dispatching: 1, verifying_assignment: 1, queued: 2, waiting: 3, blocking: 3, blocked: 3, verifying: 3, awaiting_review: 4, awaiting_orchestrator: 4, awaiting_human: 4, failed: 5, completed: 6, cancelled: 7, unknown: 8 };
+  const sorted = tasks.slice().sort((a, b) => (rank[a.lifecycle] == null ? 9 : rank[a.lifecycle]) - (rank[b.lifecycle] == null ? 9 : rank[b.lifecycle]) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  return `<div class="exec-task-list">${sorted.slice(0, limit).map((task) => `<button type="button" class="exec-task-row ${execTaskTone(task)}" data-exec-task="${esc(task.id)}" aria-label="Inspect task ${esc(task.label)} — ${esc(execTaskLabel(task))}">
+    <span class="et-dot"></span><b>${esc(task.label || task.id)}</b><span>${esc(task.agent || 'unassigned')}</span><em>${esc(execTaskLabel(task))}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}</em>
+  </button>`).join('')}${tasks.length > limit ? `<span class="exec-note">+${tasks.length - limit} more task(s) in this scope.</span>` : ''}</div>`;
+}
+
 function archInspectorOrchestrator(model) {
   const o = model.orchestrator;
   const c = o.coordination;
@@ -2365,6 +2493,9 @@ function archInspectorOrchestrator(model) {
     ['jev', c.jev.stateLabel, archTone(c.jev.tone)],
     ['assignments', String(c.hermes.assignedCount), ''],
     ['agents', String(o.availability.total), ''],
+    ['execution', o.execution ? `${o.execution.scope.active} active · ${o.execution.scope.running} running` : 'not loaded', o.execution && o.execution.scope.failed ? 'bad' : ''],
+    ['awaiting decision', o.execution ? String(o.execution.review.pending) : '—', o.execution && o.execution.review.pending ? 'warn' : ''],
+    ['last sync', o.execution ? lastSyncText(execLive()) : '—', o.execution && o.execution.freshness && o.execution.freshness.stale ? 'warn' : ''],
     ['project', project ? project.name : 'fleet overview', ''],
     ['checked', project ? (model.projectChecked ? 'yes' : 'no') : '—', project && !model.projectChecked ? 'warn' : '']
   ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
@@ -2372,8 +2503,17 @@ function archInspectorOrchestrator(model) {
   const tasks = o.tasks.length
     ? `<details class="inspector-sec" data-sec="orch-tasks"><summary>Task availability</summary><div class="inspector-sec-body"><p>${o.tasks.map((t) => `${esc(t.id)} (${t.available}/${t.total})`).join(' · ')}</p></div></details>`
     : '';
+  const staleBanner = o.execution && o.execution.freshness && o.execution.freshness.stale
+    ? `<div class="exec-stale" role="status"><span class="exec-stale-dot" aria-hidden="true"></span><span>Showing the last known execution state from ${esc(lastSyncText(execLive()))} — ${esc(o.execution.freshness.reason || 'updates are paused')}.</span></div>`
+    : '';
+  const reviewList = o.execution && o.execution.review && o.execution.review.items && o.execution.review.items.length
+    ? `<div class="inspector-block"><h4>Results awaiting a decision</h4><ul class="exec-assign">${o.execution.review.items.slice(-8).reverse().map((item) => `<li class="amber"><span class="mdot"></span><b>${esc(item.agent || 'unassigned')}</b><span>${esc(item.label || item.taskId)}</span><em>${esc(item.state.replace(/_/g, ' '))}</em></li>`).join('')}</ul></div>`
+    : '';
   return `<div class="inspector-banner ${archTone(o.stage)}"><span class="bd"></span><span><b>${esc(o.stage.label)}</b>${o.active ? ' — a real orchestration request is in flight' : ''}</span></div>
+    ${staleBanner}
     <div class="inspector-fields">${fields}</div>
+    <div class="inspector-block"><h4>Current tasks <span class="cco-scope">${esc(execCurrentScope().project || (EXEC.source === 'orca' ? 'run' : 'fleet'))}</span></h4>${execTaskListHtml()}</div>
+    ${reviewList}
     <div class="inspector-block"><h4>Shared objective</h4><p>${esc(o.objective)}</p></div>
     <div class="inspector-block"><h4>Blockers</h4>${blockers}</div>
     <details class="inspector-sec" data-sec="orch-activity"><summary>Combined activity</summary><div class="inspector-sec-body"><div class="mono">${esc(o.summaryText)}</div><p>${esc(c.summary)}</p></div></details>
@@ -2433,21 +2573,32 @@ function archInspectorGate(model) {
   const gate = S.gate || {};
   const project = model.project;
   const activity = model.activity;
+  const store = execStore();
+  const review = EXEC.mode === 'live' && LIVE && execIsLiveStore(store) && EXEC.transport !== 'legacy'
+    ? LIVE.reviewGate(store, execCurrentScope())
+    : null;
   const failures = Object.entries(activity?.failures || project?.failures || {}).sort((a, b) => b[1] - a[1]);
   const fields = [
     ['runs', String(gate.runs || 0), ''],
     ['accepted', String(gate.accept || 0), 'ok'],
     ['escalated', String(gate.escalate || 0), gate.escalate ? 'warn' : ''],
     ['tokens', human(gate.tokens || 0), ''],
-    ['dispatches', String(project ? (activity?.totalDispatches != null ? activity.totalDispatches : project.dispatches) : S.summary.dispatches), '']
+    ['dispatches', String(project ? (activity?.totalDispatches != null ? activity.totalDispatches : project.dispatches) : S.summary.dispatches), ''],
+    ['awaiting review', review ? String(review.awaitingReview) : '—', review && review.awaitingReview ? 'warn' : ''],
+    ['awaiting decision', review ? String(review.awaitingOrchestrator + review.awaitingHuman) : '—', review && review.awaitingOrchestrator + review.awaitingHuman ? 'warn' : ''],
+    ['accepted results', review ? String(review.accepted) : '—', '']
   ].map(([label, value, tone]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${tone}">${esc(value)}</b></div>`).join('');
+  const reviewRows = review && review.items.length
+    ? `<div class="inspector-block"><h4>Current results</h4><ul class="exec-assign">${review.items.slice(-10).reverse().map((item) => `<li class="${item.state === 'awaiting_review' ? 'amber' : 'coral'}"><span class="mdot"></span><b>${esc(item.agent || 'unassigned')}</b><span>${esc(item.label || item.taskId)}</span><em>${esc(item.state.replace(/_/g, ' '))}</em></li>`).join('')}</ul><p class="exec-note">Awaiting review means the result returned; it does not mean it passed verification or was accepted.</p></div>`
+    : '';
   const failureList = failures.length
     ? `<div class="inspector-block"><h4>Failure classes</h4><div class="inspector-list">${failures.slice(0, 5).map(([key, value]) => `<li class="amber"><span class="mdot"></span><span class="it">${esc(key)} <b>${value}</b></span></li>`).join('')}</div></div>`
     : '<div class="inspector-block"><h4>Failure classes</h4><p>No failure class is recorded for this scope.</p></div>';
   return `<div class="inspector-banner mint"><span class="bd"></span><span><b>gate-push</b> is the recorded review gate. It is not a live worker.</span></div>
     <div class="inspector-fields">${fields}</div>
+    ${reviewRows}
     ${failureList}
-    <div class="inspector-note">Gate counts and failure classes are read from the local gate/routing evidence. They are not simulated progress.</div>`;
+    <div class="inspector-note">Historical gate counts and failure classes are read from local routing evidence. Current review rows come from the same task records as the map and task views; neither is simulated progress.</div>`;
 }
 
 function archDrawerOpen() {
@@ -2605,6 +2756,15 @@ function renderArchInspector() {
   } else if (selection.kind === 'gate') {
     head = archInspectorHead('Review gate', 'gate-push', 'recorded review evidence');
     body = archInspectorGate(model);
+  } else if (selection.kind === 'exec-task') {
+    const store = execStore();
+    const task = store ? (store.tasks[selection.id] || store.archived[selection.id]) : null;
+    if (!task) {
+      ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+      return renderArchInspector();
+    }
+    head = archInspectorHead('Execution task', task.label || task.id, `${execTaskLabel(task)} · attempt ${task.attempt || 1}`);
+    body = execInspectorTask(task);
   } else if (selection.kind === 'failures') {
     head = archInspectorHead('Execution', 'Failed tasks', `${EXEC_SOURCES[EXEC.source]} · current snapshot`);
     body = execFailuresInspector();
@@ -2848,12 +3008,15 @@ function renderArchActivity() {
   const recordedCount = recorded.rows.length;
   if (meta) meta.textContent = `${session.length} session event${session.length === 1 ? '' : 's'} · ${recordedCount} recorded`;
   if (live) {
+    const fresh = execLiveFreshness();
     if (model.project) {
       live.className = 'activity-live' + (ARCH_UI.activity.error ? '' : ' on');
-      live.textContent = ARCH_UI.activity.loading ? 'reading…' : ARCH_UI.activity.error ? 'unavailable' : 'polling';
+      live.textContent = ARCH_UI.activity.loading ? 'reading history…' : ARCH_UI.activity.error ? 'history unavailable' : 'history · 12s poll';
+      live.title = 'Project history (git, routing log, tooling) polls every 12s. Execution state is separate: ' + (fresh ? fresh.label.toLowerCase() : 'connecting');
     } else {
-      live.className = 'activity-live';
-      live.textContent = 'snapshot';
+      live.className = 'activity-live' + (fresh && fresh.stale ? ' warn' : ' on');
+      live.textContent = fresh ? fresh.label : 'snapshot';
+      live.title = fresh ? fresh.reason : '';
     }
   }
   const sessionHtml = session.length
@@ -2972,13 +3135,14 @@ function startArchActivity(force) {
 // here starts, routes or cancels a real run, and no animation gates state:
 // events are applied first and motion is a side effect.
 const EM = (typeof window !== 'undefined' && window.EXEC_MODEL) || null;
+const LIVE = (typeof window !== 'undefined' && window.LIVE_STATE) || null;
 const MOTION = (typeof window !== 'undefined' && window.ARCH_MOTION) || null;
 const AID = (typeof window !== 'undefined' && window.AGENT_IDENTITY) || null;
 const EXEC_SOURCES = { dispatch: 'agent-dispatch', orca: 'Orca runs' };
 const EXEC = {
   mode: 'live', // 'live' | 'sim' — only the operator switches it, never a failure
   source: 'dispatch',
-  lives: EM ? { dispatch: EM.createStore('live'), orca: EM.createStore('live') } : {},
+  lives: LIVE ? { dispatch: LIVE.createStore('live'), orca: LIVE.createStore('live') } : EM ? { dispatch: EM.createStore('live'), orca: EM.createStore('live') } : {},
   conn: 'connecting', // connecting | connected | unavailable | disconnected
   context: null,
   dispatcher: null,
@@ -2991,8 +3155,26 @@ const EXEC = {
   error: '',
   primed: false,
   timer: null,
+  timerAt: 0,
+  transport: '', // stream | polling | legacy
+  stream: null,
+  streamKey: '',
+  streamRetries: 0,
+  resyncFails: 0,
+  reconcileFails: 0,
+  pollFails: 0,
+  resyncing: false,
+  staleAfter: 30000,
+  lastHeartbeatAt: 0,
+  newOutput: 0,
+  contentBusy: false,
+  streamRetryTimer: null,
+  freshTimer: null,
+  paintedStale: false,
+  resyncing: false,
   inflight: false,
   offsets: {},
+  logEpoch: {},
   sawRunning: new Set(),
   sim: null,
   simStore: null,
@@ -3025,14 +3207,69 @@ function execStore() {
 }
 
 function execScopeProject() {
-  return EXEC.mode === 'live' ? (ARCH_PROJECT || null) : null;
+  if (EXEC.mode !== 'live') return null;
+  // Orca tasks belong to the selected run, not to the project map that was
+  // open when the source was switched.
+  if (EXEC.source === 'orca') return null;
+  return ARCH_PROJECT || null;
 }
+
+// Canonical task vocabulary for live records, with the existing EXEC_MODEL
+// labels as the fallback for the legacy endpoint and the simulator.
+function execTaskLabel(task) {
+  if (!task) return 'Unknown';
+  if (LIVE && task.lifecycle && task.source === 'live') return LIVE.stageLabel(task);
+  return (EM && EM.LABELS[task.state]) || task.state || 'Unknown';
+}
+
+function execTaskTone(task) {
+  if (!task) return 'idle';
+  if (LIVE && task.lifecycle && task.source === 'live') return LIVE.stageTone(task);
+  return (EM && EM.TONES[task.state]) || 'idle';
+}
+
+function execTaskGlyphState(task) {
+  const lifecycle = task && task.lifecycle;
+  if (lifecycle === 'completed') return 'completed';
+  if (lifecycle === 'failed' || lifecycle === 'cancelled') return 'failed';
+  if (lifecycle === 'running') return 'running';
+  if (lifecycle === 'queued' || lifecycle === 'verifying_assignment') return 'queued';
+  if (lifecycle && lifecycle !== 'unknown') return 'waiting';
+  const state = task && task.state;
+  if (state === 'completed') return 'completed';
+  if (state === 'failed') return 'failed';
+  if (state === 'running') return 'running';
+  if (state === 'queued' || state === 'assigned') return 'queued';
+  if (state === 'waiting' || state === 'cancelling') return 'waiting';
+  return 'idle';
+}
+
+function execStoreStale() {
+  const fresh = execLiveFreshness();
+  return !!(fresh && fresh.stale);
+}
+
+function execCurrentScope() {
+  if (EXEC.mode === 'sim') return { project: null, scopeKind: 'simulation' };
+  return { project: EXEC.source === 'orca' ? null : (ARCH_PROJECT || null), scopeKind: EXEC.source === 'orca' ? 'run' : 'project' };
+}
+
+function execLiveExecutionSummary() {
+  if (EXEC.mode !== 'live' || EXEC.transport === 'legacy' || !LIVE) return null;
+  const store = execLive();
+  if (!execIsLiveStore(store)) return null;
+  const scope = execCurrentScope();
+  const summary = LIVE.orchestratorSummary(store, scope);
+  return { ...summary, freshness: execLiveFreshness() };
+}
+
 
 // The panel follows the summary's primary task: the most relevant ACTIVE run
 // (running first), never a stale completed preview while work continues.
 function execSummaryFor(agentId) {
   const store = execStore();
   if (!EM || !store || !agentId) return null;
+  if (LIVE && execIsLiveStore(store) && EXEC.transport !== 'legacy' && typeof LIVE.agentSummary === 'function') return LIVE.agentSummary(store, agentId, execScopeProject());
   if (typeof EM.agentRunSummary === 'function') return EM.agentRunSummary(store, agentId, execScopeProject());
   const task = EM.taskForAgent(store, agentId, execScopeProject());
   if (!task) return null;
@@ -3086,10 +3323,14 @@ const AVAILABILITY_WORTH_SHOWING = new Set(['missing', 'unready']);
 function panelExecStatus(card, summary) {
   const live = EXEC.mode === 'live';
   const conn = live ? EXEC.conn : 'connected';
+  const fresh = live ? execLiveFreshness() : null;
+  const stale = !!(live && (execStoreStale() || EXEC.conn === 'reconnecting' || EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable'));
   const primary = summary ? summary.primary : null;
   const activeCount = summary ? summary.active.length : 0;
   const terminal = !primary || EXEC_TERMINAL.has(primary.state);
-  const unknown = !!MOTION && !!primary && !terminal && MOTION.activityForTask(primary.state, conn) === 'unknown';
+  const lifecycle = primary && primary.lifecycle;
+  const unknownLifecycle = !!primary && lifecycle === 'unknown';
+  const unknown = live && (stale ? !!(primary ? !terminal : true) : unknownLifecycle);
   const capacityRunning = card.state === 'running';
   let chip;
   let activity;
@@ -3099,9 +3340,22 @@ function panelExecStatus(card, summary) {
     activity = 'unknown';
     execState = 'unknown';
   } else if (primary && !terminal) {
-    chip = { state: primary.state, label: (EM && EM.LABELS[primary.state]) || primary.state, tone: (EM && EM.TONES[primary.state]) || 'idle' };
+    const fallback = { label: (EM && EM.LABELS[primary.state]) };
+    chip = { state: execTaskGlyphState(primary), label: execTaskLabel(primary) || fallback.label, tone: execTaskTone(primary) };
     activity = MOTION ? MOTION.activityForTask(primary.state, conn) : (primary.state === 'running' ? 'working' : primary.state);
+    if (primary.lifecycle === 'dispatching' || primary.lifecycle === 'verifying_assignment' || primary.lifecycle === 'queued') activity = 'queued';
+    if (primary.lifecycle && ['waiting', 'blocked', 'verifying', 'awaiting_review', 'awaiting_orchestrator', 'awaiting_human', 'cancelling'].includes(primary.lifecycle)) activity = 'waiting';
     execState = primary.state;
+  } else if (live && summary) {
+    // No active task: a scan/capacity guess of "running" is not execution
+    // evidence and must not keep the panel in a working state. The strip
+    // below carries the labelled last result.
+    const idle = card.state === 'running'
+      ? { state: 'idle', label: 'Idle', tone: 'idle' }
+      : { state: card.state, label: card.stateLabel, tone: card.tone };
+    chip = idle;
+    activity = card.state === 'failed' ? 'failed' : card.state === 'unready' ? 'idle' : 'idle';
+    execState = primary ? primary.state : '';
   } else {
     chip = { state: card.state, label: card.stateLabel, tone: card.tone };
     activity = capacityRunning ? 'working' : (card.state || 'idle');
@@ -3118,7 +3372,7 @@ function panelExecStatus(card, summary) {
   } else if (summary && summary.latest && summary.latest !== primary && EXEC_TERMINAL.has(summary.latest.state)) {
     historyTask = summary.latest;
   }
-  return { chip, availability, activity, execState, activeCount, historyTask, unknown, primary };
+  return { chip, availability, activity, execState, activeCount, historyTask, unknown, primary, stale, fresh };
 }
 
 // Shared identity pass: every displayed panel gets its stable, theme-aware
@@ -3171,31 +3425,34 @@ function execStripInner(summary) {
   if (!task) return '';
   const live = EXEC.mode === 'live';
   const where = live && task.project && !ARCH_PROJECT ? `${task.project} · ${task.label}` : task.label;
-  const unknown = live && (EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable') && ['assigned', 'running', 'waiting', 'cancelling'].includes(task.state);
+  const unknown = live && (execStoreStale() || EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable' || EXEC.conn === 'reconnecting') && !EXEC_TERMINAL.has(task.state);
   const history = !unknown && summary.active.length === 0;
   const tool = task.tool
     ? `<span class="exec-tool" title="${live ? 'phase reported by the dispatcher log' : 'simulated tool operation'}">${execToolGlyph()}${esc(task.tool.label)}</span>`
     : '';
+  const waitingLifecycle = task.lifecycle && ['waiting', 'blocked', 'verifying', 'awaiting_review', 'awaiting_orchestrator', 'awaiting_human', 'cancelling', 'failed', 'cancelled'].includes(task.lifecycle);
   const reason = unknown
-    ? `<span class="exec-reason wait">State unknown — ${EXEC.conn === 'unavailable' ? 'source unavailable' : 'disconnected'} · last known: ${esc(EM.LABELS[task.state] || task.state)}</span>`
-    : task.reason && ['waiting', 'cancelling', 'failed', 'cancelled'].includes(task.state)
+    ? `<span class="exec-reason wait">State unknown — ${EXEC.conn === 'unavailable' ? 'source unavailable' : execStoreStale() ? 'state is stale' : 'disconnected'} · last known: ${esc(execTaskLabel(task))}</span>`
+    : task.reason && (waitingLifecycle || ['waiting', 'cancelling', 'failed', 'cancelled'].includes(task.state))
       ? `<span class="exec-reason ${task.state === 'failed' ? 'bad' : task.state === 'cancelled' ? '' : 'wait'}">${esc(task.reason)}</span>`
-      : '';
+      : !EXEC_TERMINAL.has(task.state) && task.lifecycle && ['awaiting_review', 'awaiting_orchestrator', 'awaiting_human'].includes(task.lifecycle)
+        ? `<span class="exec-reason wait">${esc(execTaskLabel(task))} — no decision recorded yet</span>`
+        : '';
   const last = task.state === 'cancelled' ? '' : execLastLine(task.output);
   const out = last ? `<span class="exec-out" title="latest output line">${esc(last)}</span>` : '';
-  const pulse = !unknown && !history && task.state === 'running' ? '<span class="exec-pulse" aria-hidden="true"></span>' : '';
+  const pulse = !unknown && !history && (task.lifecycle ? task.lifecycle === 'running' : task.state === 'running') ? '<span class="exec-pulse" aria-hidden="true"></span>' : '';
   const pause = !unknown && (task.state === 'waiting' || task.state === 'cancelling') ? execPauseGlyph() : '';
   const when = history ? execWhen(task) : '';
   const tag = history ? '<span class="exec-history-tag">Last result</span>' : '';
   const badge = unknown
     ? '<span class="exec-badge idle">State unknown</span>'
-    : `<span class="exec-badge ${EM.TONES[task.state] || 'idle'}">${pulse}${pause}${esc(EM.LABELS[task.state] || task.state)}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}${when ? ' · ' + esc(when) : ''}</span>`;
+    : `<span class="exec-badge ${execTaskTone(task) || 'idle'}">${pulse}${pause}${esc(execTaskLabel(task))}${task.attempt > 1 ? ' · attempt ' + task.attempt : ''}${when ? ' · ' + esc(when) : ''}</span>`;
   const multi = EM.agentSummaryText ? EM.agentSummaryText(summary) : '';
   const outline = multi ? `<span class="exec-summary" title="live runs held by this agent">${esc(multi)}</span>` : '';
   const latest = summary.latest;
   const latestWhen = latest && latest !== task ? execWhen(latest) : '';
   const recent = latest && latest !== task && EXEC_TERMINAL.has(latest.state)
-    ? `<span class="exec-recent" title="most recently assigned task; the panel above follows the live run">Last result · ${esc(latest.label || latest.id)} — ${esc(EM.LABELS[latest.state] || latest.state)}${latestWhen ? ' · ' + esc(latestWhen) : ''}</span>`
+    ? `<span class="exec-recent" title="most recently assigned task; the panel above follows the live run">Last result · ${esc(latest.label || latest.id)} — ${esc(execTaskLabel(latest))}${latestWhen ? ' · ' + esc(latestWhen) : ''}</span>`
     : '';
   return `<div class="exec-head">${tag}${badge}<span class="exec-task" title="${esc(where)}">${esc(where)}</span></div>${tool}${reason}${out}${outline}${recent}`;
 }
@@ -3209,6 +3466,32 @@ function archExecStrip(agentId) {
 function execRunLine() {
   const store = execStore();
   if (!EM || !store) return '';
+  if (EXEC.mode === 'live' && LIVE && execIsLiveStore(store) && EXEC.transport !== 'legacy') {
+    const scope = execCurrentScope();
+    const counts = LIVE.countsFor(store, scope);
+    const c = counts.scope;
+    const fresh = execLiveFreshness();
+    const bits = [];
+    if (c.running) bits.push(`<span class="cyan">${c.running} running</span>`);
+    if (c.verifyingAssignment) bits.push(`<span class="violet">${c.verifyingAssignment} verifying assignment</span>`);
+    if (c.dispatching || c.queuedOnly) bits.push(`<span class="violet">${c.dispatching + c.queuedOnly} dispatching/queued</span>`);
+    if (c.waiting + c.verifying) bits.push(`<span class="amber">${c.waiting + c.verifying} waiting/verifying</span>`);
+    if (c.awaitingReview + c.awaitingOrchestrator + c.awaitingHuman) bits.push(`<span class="amber">${c.awaitingReview + c.awaitingOrchestrator + c.awaitingHuman} awaiting decision</span>`);
+    if (c.failed) bits.push(`<button type="button" class="exec-fail-link coral" data-exec-failures title="Inspect the failed tasks in this scope" aria-label="${c.failed} failed task${c.failed === 1 ? '' : 's'} — inspect">${c.failed} failed</button>`);
+    if (c.completed) bits.push(`<span class="mint">${c.completed} completed</span>`);
+    if (c.cancelled) bits.push(`<span>${c.cancelled} cancelled</span>`);
+    if (c.unknown) bits.push(`<span class="amber">${c.unknown} unknown</span>`);
+    const stale = fresh && fresh.stale
+      ? ` · <span class="${fresh.state === 'disconnected' ? 'coral' : 'amber'}" title="${esc(fresh.reason)}">last known state${fresh.lastSyncAt ? ' from ' + esc(lastSyncText(store)) : ''}</span>`
+      : '';
+    const fleet = ARCH_PROJECT && EXEC.source === 'dispatch' && counts.fleet.active !== c.active
+      ? ` · <span class="fleet-count" title="active tasks across every project">${counts.fleet.active} active fleet-wide</span>`
+      : '';
+    if (!c.total) {
+      return `<b>${EXEC.source === 'orca' ? 'Orca run' : 'Live dispatch'}</b> ${fresh && fresh.stale ? 'state unknown' : `no ${EXEC.source === 'orca' ? 'Orca tasks' : 'agent-dispatch runs'} in this scope`}${fleet}${stale}`;
+    }
+    return `<b>${EXEC.source === 'orca' ? 'Orca run' : 'Live dispatch'}</b> ${bits.join(' · ')}${fleet}${stale}`;
+  }
   const tasks = execScopedTasks(store);
   const count = (...states) => tasks.filter((t) => states.includes(t.state)).length;
   const parts = [];
@@ -3236,16 +3519,66 @@ function execRunLine() {
 
 /* header, banners and controls */
 
+function execTransportText() {
+  if (EXEC.transport === 'stream') return 'stream · reconciles every 20s';
+  if (EXEC.transport === 'legacy') return 'legacy polling · every 3–4s';
+  if (EXEC.transport === 'polling') return 'incremental polling · ~2s active / 5s idle / 10s hidden';
+  return 'connecting';
+}
+
 function execConnLabel() {
   if (!EM) return { cls: 'warn', text: 'Live view unavailable', title: 'public/exec-model.js did not load' };
   if (EXEC.mode === 'sim') return { cls: 'sim', text: 'Simulator', title: 'Scripted demonstration; no models, CLIs or credentials are used' };
-  if (EXEC.conn === 'disconnected') return { cls: 'bad', text: 'Disconnected', title: EXEC.error || 'the agent2mind server did not answer' };
-  if (EXEC.conn === 'connecting' || !EXEC.context) return { cls: '', text: 'Connecting…', title: 'reading ' + EXEC_SOURCES[EXEC.source] };
   const c = EXEC.context;
-  const where = c.kind === 'orca' ? 'Orca' : 'Standalone';
-  const user = `${c.evidence}${c.user ? ' · server user ' + c.user : ''}${c.limited ? ' · ' + c.limited : ''}`;
-  if (EXEC.conn === 'unavailable') return { cls: 'warn', text: `Live · ${where} · Orca unavailable`, title: (EXEC.orca && EXEC.orca.reason ? EXEC.orca.reason + ' · ' : '') + user };
-  return { cls: c.limited ? 'warn' : 'on', text: `Live · ${where}${c.limited ? ' · limited' : ''}`, title: `source: ${EXEC_SOURCES[EXEC.source]} · ${user}` };
+  const where = c && c.kind === 'orca' ? 'Orca' : 'Standalone';
+  const user = c ? `${c.evidence}${c.user ? ' · server user ' + c.user : ''}${c.limited ? ' · ' + c.limited : ''}` : 'no runtime context yet';
+  if (EXEC.source === 'orca' && EXEC.conn === 'unavailable') {
+    return { cls: 'warn', text: 'Live · Orca unavailable', title: (EXEC.orca && EXEC.orca.reason ? EXEC.orca.reason + ' · ' : '') + user };
+  }
+  const fresh = execLiveFreshness();
+  if (!fresh) {
+    if (EXEC.conn === 'disconnected') return { cls: 'bad', text: 'Disconnected', title: EXEC.error || 'the agent2mind server did not answer' };
+    if (EXEC.conn === 'connecting' || !EXEC.context) return { cls: '', text: 'Connecting…', title: 'reading ' + EXEC_SOURCES[EXEC.source] + ' · ' + execTransportText() };
+    return { cls: c && c.limited ? 'warn' : 'on', text: `Live · ${where}${c && c.limited ? ' · limited' : ''}`, title: `source: ${EXEC_SOURCES[EXEC.source]} · ${user} · ${execTransportText()}` };
+  }
+  const store = execLive();
+  const last = lastSyncText(store);
+  const baseTitle = `source: ${EXEC_SOURCES[EXEC.source]} · ${execTransportText()} · ${user}`;
+  if (fresh.state === 'disconnected') {
+    return { cls: 'bad', text: `Disconnected · stale`, title: `No authoritative update since ${last}. ${fresh.reason} · ${baseTitle}` };
+  }
+  if (fresh.state === 'reconnecting') {
+    return { cls: 'warn', text: `Reconnecting… · ${last}`, title: `Retrying the source; the last successful synchronization was ${last}. ${fresh.reason} · ${baseTitle}` };
+  }
+  if (fresh.state === 'stale') {
+    return { cls: 'warn', text: `Stale · ${last}`, title: `Showing the last known state from ${last}. ${fresh.reason} · ${baseTitle}` };
+  }
+  return { cls: c && c.limited ? 'warn' : 'on', text: `Live · synced ${last}`, title: `Connected. Last successful synchronization ${last}. ${baseTitle}` };
+}
+
+function lastSyncText(store) {
+  if (!store || !store.lastSyncAt) return 'never';
+  if (LIVE && typeof LIVE.lastSyncLabel === 'function') return LIVE.lastSyncLabel(store, Date.now());
+  return archTime(store.lastSyncAt);
+}
+
+function execPaintFreshness() {
+  const el = $('#exec-stale');
+  if (!el) return;
+  const fresh = EXEC.mode === 'live' ? execLiveFreshness() : null;
+  const store = execLive();
+  // The stale banner describes a last-known state; before the first sync there
+  // is nothing stale to describe, only a connection attempt.
+  const show = !!(fresh && store && store.lastSyncAt && (fresh.state === 'stale' || fresh.state === 'reconnecting'));
+  el.hidden = !show;
+  if (!show) return;
+  const why = el.querySelector('[data-exec-stale-why]');
+  if (why) {
+    const store = execLive();
+    why.textContent = `Showing last known state from ${lastSyncText(store)} — ${fresh.reason}. Live updates are paused; no task is assumed idle or completed.`;
+  }
+  const retry = el.querySelector('[data-exec-retry]');
+  if (retry) retry.textContent = 'Reconnect now';
 }
 
 function execPaintHeader() {
@@ -3283,12 +3616,13 @@ function execPaintHeader() {
     if (msg) {
       msg.textContent = EXEC.conn === 'unavailable'
         ? `Orca orchestration is not readable from this server${EXEC.orca && EXEC.orca.reason ? ': ' + short(EXEC.orca.reason, 120) : ''}. The server must run as the orca user.`
-        : `Disconnected from the agent2mind server${EXEC.error ? ' (' + short(EXEC.error, 90) + ')' : ''}. Live state below is stale.`;
+        : `Disconnected from the agent2mind server${EXEC.error ? ' (' + short(EXEC.error, 90) + ')' : ''}. Showing the last known state from ${lastSyncText(execLive())}; it is stale.`;
     }
     const other = disc.querySelector('[data-exec-source-alt]');
     if (other) other.hidden = EXEC.conn !== 'unavailable';
   }
   execPaintSimBar();
+  execPaintFreshness();
   const store = execStore();
   document.body.classList.toggle('exec-active', !!(EM && store && execScopedTasks(store).some((t) => !EXEC_TERMINAL.has(t.state))));
 }
@@ -3363,34 +3697,436 @@ function setExecSource(source) {
   EXEC.conn = 'connecting';
   EXEC.primed = false;
   EXEC.filter = '';
-  if (EXEC.timer) { clearInterval(EXEC.timer); EXEC.timer = null; }
+  execStopLive();
   renderArchitecture();
 }
 
-/* live polling */
+/* live state transport: SSE first, incremental polling fallback */
+
+// One reader for both transports. Every update lands in the same LIVE store;
+// the poll fallback and the stream therefore cannot disagree about a task.
+const LIVE_POLL_ACTIVE = 2000;
+const LIVE_POLL_IDLE = 5000;
+const LIVE_POLL_HIDDEN = 10000;
+const LIVE_POLL_MAX = 20000;
+const LIVE_RECONCILE = 10000;
+
+function execLiveKey() {
+  // Dispatch state is fleet-wide and filtered client-side, so switching the
+  // selected project must not tear down or refetch the subscription.
+  return EXEC.source + '|' + (EXEC.source === 'orca' ? (EXEC.orcaRun || '') : '');
+}
+
+function execIsLiveStore(store) {
+  return !!(LIVE && store && store.schemaVersion && store.source === 'live');
+}
+
+function execLiveStateUrl() {
+  let url = '/api/live/state?source=' + encodeURIComponent(EXEC.source);
+  if (EXEC.source === 'orca' && EXEC.orcaRun) url += '&run=' + encodeURIComponent(EXEC.orcaRun);
+  return url;
+}
+
+function execLiveStreamUrl() {
+  let url = '/api/live/stream?source=' + encodeURIComponent(EXEC.source);
+  if (EXEC.source === 'orca' && EXEC.orcaRun) url += '&run=' + encodeURIComponent(EXEC.orcaRun);
+  return url;
+}
+
+function execLiveFreshness() {
+  if (EXEC.mode !== 'live' || EXEC.transport === 'legacy' || !LIVE) return null;
+  const store = execLive();
+  if (!execIsLiveStore(store)) return null;
+  return LIVE.freshness(store, Date.now(), { staleAfter: EXEC.staleAfter });
+}
+
+function execSetConn(state, detail) {
+  const store = execLive();
+  if (execIsLiveStore(store)) {
+    const current = store.connection && store.connection.state;
+    if (current !== state || (detail && detail !== store.connection.detail)) {
+      LIVE.applyConnection(store, { connection: { state, detail: detail || '' } });
+    }
+  }
+  EXEC.conn = state;
+  if (ARCH_UI.model && EXEC.mode === 'live') {
+    execPaintOrchestratorSummary();
+    // Connection changes alter every active panel's activity label. Repaint
+    // them together so no working animation survives a stale connection.
+    execQueue([]);
+  }
+}
+
+function execClearTimer() {
+  if (!EXEC.timer) return;
+  clearTimeout(EXEC.timer);
+  clearInterval(EXEC.timer);
+  EXEC.timer = null;
+  EXEC.timerAt = 0;
+}
+
+function execSchedule(fn, ms) {
+  execClearTimer();
+  EXEC.timer = setTimeout(() => { EXEC.timer = null; EXEC.timerAt = 0; fn(); }, Math.max(0, ms));
+  EXEC.timerAt = Date.now();
+}
+
+function execCloseStream() {
+  if (EXEC.streamRetryTimer) { clearTimeout(EXEC.streamRetryTimer); EXEC.streamRetryTimer = null; }
+  if (EXEC.stream) {
+    try { EXEC.stream.close(); } catch {}
+    EXEC.stream = null;
+  }
+}
+
+function execStopLive() {
+  execCloseStream();
+  execClearTimer();
+  if (EXEC.freshTimer) { clearInterval(EXEC.freshTimer); EXEC.freshTimer = null; }
+  EXEC.transport = '';
+  EXEC.streamKey = '';
+  EXEC.conn = EXEC.mode === 'live' ? 'connecting' : EXEC.conn;
+}
 
 function execSync() {
   const want = !!(EM && EXEC.mode === 'live' && archVisible() && !ARCH_UI.paused);
-  if (want && !EXEC.timer) {
-    execPoll();
-    EXEC.timer = setInterval(execPoll, EXEC.source === 'orca' ? 4000 : 3000);
-  } else if (!want && EXEC.timer) {
-    clearInterval(EXEC.timer);
-    EXEC.timer = null;
-  }
+  if (want) execStartLive();
+  else execStopLive();
   if (EXEC.mode === 'sim') simLoop();
 }
 
 function execRetryLive() {
-  if (EXEC.timer) { clearInterval(EXEC.timer); EXEC.timer = null; }
-  execSync();
+  execCloseStream();
+  execClearTimer();
+  EXEC.transport = '';
+  EXEC.streamKey = '';
+  EXEC.conn = 'connecting';
+  EXEC.primed = false;
+  execStartLive();
 }
 
 function execConnEvent(store, type, detail) {
-  EM.applyEvent(store, { source: 'live', id: `conn:${type}:${Date.now()}`, type, at: new Date().toISOString(), detail });
+  if (EM) EM.applyEvent(store, { source: 'live', id: `conn:${type}:${Date.now()}`, type, at: new Date().toISOString(), detail });
 }
 
-async function execPoll() {
+function execAdoptSnapshotMeta(snapshot) {
+  if (!snapshot) return;
+  if (snapshot.context) EXEC.context = snapshot.context;
+  if (snapshot.dispatcher) EXEC.dispatcher = snapshot.dispatcher;
+  if (snapshot.orca) EXEC.orca = snapshot.orca;
+  if (snapshot.run && snapshot.run.id) EXEC.orcaRun = snapshot.run.id;
+  for (const task of snapshot.tasks || []) {
+    if (task && task.dispatch && task.agent) EXEC.orcaDispatch[task.id] = task.dispatch;
+  }
+}
+
+// Applies one authoritative message (snapshot, patch, connection, heartbeat).
+// State lands before any paint or animation; a gap asks for a snapshot instead
+// of applying updates out of order.
+function execApplyServerMessage(message) {
+  const store = execLive();
+  if (!LIVE || !execIsLiveStore(store) || !message) return { applied: false, effects: [] };
+  const result = LIVE.applyServerMessage(store, message, { reconnected: !!store.bootId });
+  if (result && result.needsResync) { execResync('the live state sequence has a gap'); return result; }
+  if (!result || !result.applied) return result || { applied: false, effects: [] };
+  EXEC.liveAt = Date.now();
+  EXEC.error = '';
+  EXEC.lastHeartbeatAt = Date.now();
+  const announced = message.connection && message.connection.state;
+  const snapshotConnection = message.snapshot && message.snapshot.connection && message.snapshot.connection.state;
+  const connState = announced || snapshotConnection || 'connected';
+  EXEC.conn = connState === 'connected' ? 'connected' : connState === 'unavailable' ? 'unavailable' : connState === 'disconnected' ? 'disconnected' : 'reconnecting';
+  const snapshot = message.snapshot || (message.type === 'snapshot' ? message : null);
+  if (snapshot) execAdoptSnapshotMeta(snapshot);
+  for (const task of message.tasks || []) {
+    if (task && task.dispatch && task.agent) EXEC.orcaDispatch[task.id] = task.dispatch;
+    if (task && task.lifecycle === 'running') EXEC.sawRunning.add(task.id);
+  }
+  if (!EXEC.primed) {
+    // The first snapshot of a scope is history, not news: draw it settled and
+    // start no decorative backlog.
+    EXEC.primed = true;
+    execQueue([]);
+  } else {
+    execQueue(result.effects || []);
+  }
+  execReadLiveContent(store);
+  execPaintHeader();
+  return result;
+}
+
+async function execReadLiveContent(store) {
+  if (!store || EXEC.mode !== 'live' || !EM) return;
+  if (EXEC.contentBusy) return;
+  EXEC.contentBusy = true;
+  const effects = [];
+  try {
+    if (EXEC.source === 'dispatch') {
+      const runs = store.order.map((id) => store.tasks[id]).filter(Boolean).map((task) => ({
+        id: task.id,
+        project: task.project,
+        worktree: task.worktree,
+        agent: task.agent,
+        state: task.statusRaw,
+        running: task.lifecycle === 'running',
+        terminal: EXEC_TERMINAL.has(task.state),
+        log: task.log,
+        started: task.assignedAt
+      }));
+      await execReadLogs(store, runs, effects);
+    } else {
+      await execReadOrcaOutput(store, effects);
+    }
+  } finally {
+    EXEC.contentBusy = false;
+  }
+  if (effects.length) execQueue(effects);
+}
+
+function execStartStream(key) {
+  if (!LIVE || typeof EventSource === 'undefined') return false;
+  let es;
+  try { es = new EventSource(execLiveStreamUrl()); } catch { return false; }
+  EXEC.stream = es;
+  EXEC.transport = 'stream';
+  EXEC.streamKey = key;
+  const isCurrent = () => EXEC.stream === es && EXEC.mode === 'live';
+  const clearRetry = () => { if (EXEC.streamRetryTimer) { clearTimeout(EXEC.streamRetryTimer); EXEC.streamRetryTimer = null; } };
+  es.addEventListener('open', () => {
+    if (!isCurrent()) return;
+    EXEC.streamRetries = 0;
+    EXEC.conn = 'connected';
+    execPaintHeader();
+  });
+  es.addEventListener('snapshot', (event) => {
+    if (!isCurrent()) return;
+    EXEC.streamRetries = 0;
+    EXEC.resyncFails = 0;
+    clearRetry();
+    try { execApplyServerMessage(JSON.parse(event.data)); } catch (e) { EXEC.error = String(e.message || e); }
+  });
+  es.addEventListener('patch', (event) => {
+    if (!isCurrent()) return;
+    clearRetry();
+    try { execApplyServerMessage(JSON.parse(event.data)); } catch (e) { EXEC.error = String(e.message || e); }
+  });
+  es.addEventListener('connection', (event) => {
+    if (!isCurrent()) return;
+    try {
+      const message = JSON.parse(event.data);
+      execApplyServerMessage(message);
+      if (message.connection && message.connection.state !== 'connected') {
+        EXEC.conn = message.connection.state === 'unavailable' ? 'unavailable' : message.connection.state === 'disconnected' ? 'disconnected' : 'reconnecting';
+        execPaintHeader();
+      }
+    } catch (e) { EXEC.error = String(e.message || e); }
+  });
+  es.addEventListener('heartbeat', (event) => {
+    if (!isCurrent() || !LIVE) return;
+    const store = execLive();
+    try {
+      const beat = JSON.parse(event.data);
+      EXEC.lastHeartbeatAt = Date.now();
+      LIVE.touchHeartbeat(store, beat);
+      if (beat.connection && beat.connection.state !== 'connected') {
+        EXEC.conn = beat.connection.state === 'unavailable' ? 'unavailable' : beat.connection.state === 'disconnected' ? 'disconnected' : 'reconnecting';
+      } else {
+        EXEC.conn = 'connected';
+      }
+      execPaintHeader();
+    } catch {}
+  });
+  es.addEventListener('error', () => {
+    if (!isCurrent()) return;
+    if (es.readyState === EventSource.CLOSED) {
+      execStartPolling('the event stream closed; using incremental polling');
+      return;
+    }
+    EXEC.streamRetries = (EXEC.streamRetries || 0) + 1;
+    EXEC.conn = EXEC.streamRetries >= 3 ? 'disconnected' : 'reconnecting';
+    execSetConn(EXEC.conn, EXEC.conn === 'disconnected' ? 'the event stream has been unavailable for several retries' : 'the event stream was interrupted; EventSource is retrying');
+    execPaintHeader();
+    clearRetry();
+    EXEC.streamRetryTimer = setTimeout(() => {
+      if (EXEC.stream !== es) return;
+      execResync('the event stream did not recover in time');
+    }, 8000);
+  });
+  // A slow reconciliation poll detects a missed patch even while the stream is
+  // healthy. It reads the same endpoint and applies the same messages.
+  execSchedule(execReconcile, LIVE_RECONCILE);
+  return true;
+}
+
+function execStartPolling(reason) {
+  if (!LIVE) return;
+  execCloseStream();
+  execClearTimer();
+  EXEC.transport = 'polling';
+  EXEC.streamKey = execLiveKey();
+  EXEC.conn = 'connecting';
+  EXEC.pollFails = 0;
+  EXEC.error = reason || '';
+  execPollingLoop(true);
+}
+
+async function execPollingLoop(initial) {
+  if (EXEC.mode !== 'live' || !archVisible() || ARCH_UI.paused || EXEC.transport !== 'polling') return;
+  if (EXEC.inflight) { execSchedule(() => execPollingLoop(initial), 250); return; }
+  EXEC.inflight = true;
+  const store = execLive();
+  let delay = LIVE_POLL_ACTIVE;
+  try {
+    const incremental = !initial && store && store.bootId && store.seq;
+    const url = execLiveStateUrl() + (incremental
+      ? '&since=' + encodeURIComponent(store.seq) + '&boot=' + encodeURIComponent(store.bootId)
+      : '');
+    const r = await fetch(url);
+    if (r.status === 404) {
+      EXEC.inflight = false;
+      execStartLegacy('this server does not expose the live state endpoint');
+      return;
+    }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
+    if (EXEC.transport !== 'polling' || EXEC.mode !== 'live') return;
+    EXEC.pollFails = 0;
+    EXEC.reconcileFails = 0;
+    if (data.kind === 'patches') {
+      if (!(data.messages || []).length && execIsLiveStore(store)) {
+        // An empty incremental read is a successful synchronization: the
+        // revision still agrees. It proves connectivity, not task progress.
+        LIVE.touchHeartbeat(store, { at: data.lastSyncAt || new Date().toISOString(), revision: data.revision, seq: data.seq, lastSyncAt: data.lastSyncAt, connection: { state: 'connected' } });
+        EXEC.conn = 'connected';
+        execPaintHeader();
+      }
+      for (const message of data.messages || []) {
+        const result = execApplyServerMessage(message);
+        if (result && result.needsResync) break;
+      }
+    } else if (data.kind === 'snapshot') {
+      execApplyServerMessage({ type: 'snapshot', snapshot: data.snapshot || data });
+    }
+    const active = execIsLiveStore(store)
+      ? LIVE.countsFor(store, { project: execScopeProject(), scopeKind: EXEC.source === 'orca' ? 'run' : 'project' }).scope.active
+      : 0;
+    delay = document.hidden ? LIVE_POLL_HIDDEN : active ? LIVE_POLL_ACTIVE : LIVE_POLL_IDLE;
+  } catch (e) {
+    EXEC.pollFails += 1;
+    const detail = String((e && e.message) || e);
+    EXEC.error = detail;
+    execSetConn(EXEC.pollFails >= 2 ? 'disconnected' : 'reconnecting', detail);
+    execPaintHeader();
+    delay = Math.min(LIVE_POLL_MAX, 2000 * 2 ** Math.min(EXEC.pollFails, 4));
+  } finally {
+    EXEC.inflight = false;
+    if (EXEC.transport === 'polling' && EXEC.mode === 'live' && archVisible()) {
+      execSchedule(() => execPollingLoop(false), delay);
+    }
+  }
+}
+
+async function execReconcile() {
+  if (EXEC.transport !== 'stream' || EXEC.mode !== 'live' || !archVisible()) return;
+  const store = execLive();
+  if (!LIVE || !execIsLiveStore(store)) return;
+  try {
+    const r = await fetch(execLiveStateUrl() + '&since=' + encodeURIComponent(store.seq) + '&boot=' + encodeURIComponent(store.bootId));
+    if (r.status === 404) { execStartLegacy('this server does not expose the live state endpoint'); return; }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
+    EXEC.reconcileFails = 0;
+    if (data.kind === 'patches') {
+      if (!(data.messages || []).length && execIsLiveStore(store)) {
+        LIVE.touchHeartbeat(store, { at: data.lastSyncAt || new Date().toISOString(), revision: data.revision, seq: data.seq, lastSyncAt: data.lastSyncAt, connection: { state: 'connected' } });
+        EXEC.conn = 'connected';
+        execPaintHeader();
+      }
+      for (const message of data.messages || []) execApplyServerMessage(message);
+    } else if (data.kind === 'snapshot') {
+      execApplyServerMessage({ type: 'snapshot', snapshot: data.snapshot || data });
+    }
+  } catch (e) {
+    EXEC.error = String((e && e.message) || e);
+    EXEC.reconcileFails = (EXEC.reconcileFails || 0) + 1;
+    const stale = Date.now() - (EXEC.lastHeartbeatAt || EXEC.liveAt || 0) > 20000;
+    execSetConn(EXEC.reconcileFails >= 2 || stale ? 'disconnected' : 'reconnecting', EXEC.error);
+    execPaintHeader();
+  }
+  if (EXEC.transport === 'stream' && EXEC.mode === 'live' && archVisible()) execSchedule(execReconcile, LIVE_RECONCILE);
+}
+
+async function execResync(reason) {
+  if (EXEC.resyncing || EXEC.mode !== 'live') return;
+  EXEC.resyncing = true;
+  const store = execLive();
+  try {
+    const r = await fetch(execLiveStateUrl());
+    if (r.status === 404) { execStartLegacy('this server does not expose the live state endpoint'); return; }
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'HTTP ' + r.status);
+    if (data.kind === 'snapshot') {
+      execApplyServerMessage({ type: 'snapshot', snapshot: data.snapshot || data });
+    }
+    if (store && store.bootId) EXEC.primed = true;
+    EXEC.resyncFails = 0;
+  } catch (e) {
+    EXEC.error = String((e && e.message) || e);
+    EXEC.resyncFails = (EXEC.resyncFails || 0) + 1;
+    execSetConn(EXEC.resyncFails >= 2 ? 'disconnected' : 'reconnecting', EXEC.error + (reason ? ' · ' + reason : ''));
+    execPaintHeader();
+  } finally {
+    EXEC.resyncing = false;
+  }
+}
+
+function execStartLegacy(reason) {
+  execCloseStream();
+  execClearTimer();
+  EXEC.transport = 'legacy';
+  EXEC.legacyReason = reason || '';
+  EXEC.streamKey = execLiveKey();
+  const loop = async () => {
+    await execPollLegacy();
+    if (EXEC.transport === 'legacy' && EXEC.mode === 'live' && archVisible() && !ARCH_UI.paused) {
+      execSchedule(loop, EXEC.source === 'orca' ? 4000 : 3000);
+    }
+  };
+  loop();
+}
+
+function execStartLive() {
+  if (!EM) return;
+  if (EXEC.mode !== 'live' || !archVisible() || ARCH_UI.paused) { execStopLive(); return; }
+  const key = execLiveKey();
+  if (EXEC.stream && EXEC.streamKey === key) return;
+  if (EXEC.transport === 'polling' && (EXEC.timer || EXEC.inflight) && EXEC.streamKey === key) return;
+  if (EXEC.transport === 'legacy' && (EXEC.timer || EXEC.inflight) && EXEC.streamKey === key) return;
+  execCloseStream();
+  execClearTimer();
+  EXEC.streamKey = key;
+  EXEC.conn = 'connecting';
+  if (!EXEC.freshTimer) {
+    EXEC.freshTimer = setInterval(() => {
+      if (EXEC.mode !== 'live' || !archVisible()) return;
+      const fresh = execLiveFreshness();
+      if (!fresh) return;
+      if (fresh.stale && !EXEC.paintedStale) {
+        EXEC.paintedStale = true;
+        execPaintHeader();
+        execQueue([]);
+      } else if (!fresh.stale && EXEC.paintedStale) {
+        EXEC.paintedStale = false;
+        execPaintHeader();
+      }
+    }, 5000);
+    EXEC.freshTimer.unref?.();
+  }
+  if (LIVE && typeof EventSource !== 'undefined' && execStartStream(key)) return;
+  execStartPolling('streaming is unavailable in this browser; using incremental polling');
+}
+
+async function execPollLegacy() {
   if (EXEC.inflight || EXEC.mode !== 'live' || !EM) return;
   EXEC.inflight = true;
   const scope = ARCH_PROJECT;
@@ -3448,6 +4184,18 @@ async function execPoll() {
   }
 }
 
+// Content events stay in the same task record as state but never claim to be
+// authoritative state. Live stores use LIVE.applyLocalEvent; the legacy
+// fallback keeps the EXEC_MODEL event path.
+function execApplyOutput(store, task, offset, text, partial) {
+  if (execIsLiveStore(store) && EXEC.transport !== 'legacy') {
+    return LIVE.applyLocalEvent(store, {
+      source: 'live', id: `${task.id}:out:${offset}`, type: 'output', taskId: task.id, text, partial, at: null
+    }).effects || [];
+  }
+  return EM ? EM.applyAll(store, [EM.outputEvent(task, offset, text, partial)]).effects : [];
+}
+
 // Output comes incrementally by byte offset from the existing log file; the
 // full log stays on disk. Only running runs, runs seen running in this
 // session and the inspected agent's run are read, at most four per poll.
@@ -3467,9 +4215,13 @@ async function execReadLogs(store, runs, effects) {
       const r = await fetch(`/api/runs/log?project=${encodeURIComponent(run.project)}&worktree=${encodeURIComponent(run.worktree)}&offset=${from}`);
       const out = await r.json().catch(() => ({}));
       if (!r.ok || !out.ok) continue;
-      if (out.reset) { EXEC.offsets[run.id] = 0; continue; }
+      if (out.reset) {
+        EXEC.offsets[run.id] = 0;
+        EXEC.logEpoch[run.id] = (EXEC.logEpoch[run.id] || 0) + 1;
+        continue;
+      }
       EXEC.offsets[run.id] = out.offset;
-      if (out.text) effects.push(...EM.applyAll(store, [EM.outputEvent(task, from, out.text, known == null && from > 0)]).effects);
+      if (out.text) effects.push(...execApplyOutput(store, task, `${EXEC.logEpoch[run.id] || 0}:${from}`, out.text, known == null && from > 0));
     } catch {}
   }
 }
@@ -3490,7 +4242,7 @@ async function execReadOrcaOutput(store, effects) {
       if (!r.ok || !out.ok) continue;
       if (out.sourceChanged) { EXEC.orcaCursor[dispatch] = ''; continue; }
       if (out.cursor) EXEC.orcaCursor[dispatch] = out.cursor;
-      if (out.text) effects.push(...EM.applyAll(store, [EM.orcaOutputEvent(task, cursor, out.text)]).effects);
+      if (out.text) effects.push(...execApplyOutput(store, task, cursor, out.text, false));
     } catch {}
   }
 }
@@ -3603,6 +4355,7 @@ function execPaint(effects) {
   panelFxSyncAll();
   if (ARCH_UI.activeOnly) archApplyActiveFilter();
   execPaintHeader();
+  execPaintOrchestratorSummary();
   if (EXEC.mode === 'sim') {
     archSetStatus($('#arch-overall'), archOverall(ARCH_UI.model));
     renderTopStatus();
@@ -3614,6 +4367,10 @@ function execPaint(effects) {
   const connChanged = connKey !== EXEC.paintedConn;
   EXEC.paintedConn = connKey;
   if ((structural && execInspectorTracks(effects)) || (connChanged && ARCH_UI.selection.kind === 'orchestrator')) execRerenderInspector();
+  // A selected execution task follows every structural change in place; its
+  // scroll position is preserved by execRerenderInspector. Output-only bursts
+  // do not rebuild the panel.
+  if (ARCH_UI.selection.kind === 'exec-task' && effects.some((fx) => fx.kind !== 'output')) execRerenderInspector();
   const now = Date.now();
   if (structural || now - EXEC.timelineAt > 1500) { EXEC.timelineAt = now; renderArchActivity(); }
   execAnimate(effects);
@@ -3736,13 +4493,26 @@ function execPaintOutput(effects) {
   chunk.textContent = text;
   pre.appendChild(chunk);
   while (pre.childNodes.length > 400) pre.removeChild(pre.firstChild);
-  if (nearBottom) pre.scrollTop = pre.scrollHeight;
+  const follow = $('#exec-new-output');
+  if (nearBottom) {
+    pre.scrollTop = pre.scrollHeight;
+    EXEC.newOutput = 0;
+    if (follow) follow.hidden = true;
+  } else {
+    EXEC.newOutput += text.length;
+    if (follow) {
+      follow.hidden = false;
+      follow.textContent = `New output (${Math.max(1, Math.round(EXEC.newOutput / 1024))} KB) — follow`;
+    }
+  }
 }
 
 function execInspectorTracks(effects) {
   const sel = ARCH_UI.selection || {};
-  // The failures list follows any structural event; output-only bursts skip it.
-  if (sel.kind === 'failures') return true;
+  // The failures list, current task list and review gate follow structural
+  // events; output-only bursts skip them.
+  if (sel.kind === 'failures' || sel.kind === 'exec-task') return true;
+  if (EXEC.mode === 'live' && (sel.kind === 'orchestrator' || sel.kind === 'gate')) return true;
   if (EXEC.mode === 'sim' && ['orchestrator', 'hermes', 'jev', 'gate'].includes(sel.kind)) return true;
   const agent = sel.kind === 'agent' ? sel.id : sel.kind === 'connection' ? sel.agentId : null;
   return !!agent && effects.some((fx) => fx.agent === agent || fx.from === agent);
@@ -3753,10 +4523,16 @@ function execRerenderInspector() {
   const top = el ? el.scrollTop : 0;
   const pre = $('#exec-output');
   const preTop = pre ? pre.scrollTop : null;
+  const focused = el && el.contains(document.activeElement) ? document.activeElement : null;
+  const focusSel = focused ? (focused.id ? '#' + focused.id : focused.hasAttribute('data-close-drawer') ? '[data-close-drawer]' : null) : null;
   renderArchInspector();
   if (el) el.scrollTop = top;
   const next = $('#exec-output');
   if (next && preTop != null) next.scrollTop = preTop;
+  if (focusSel && el) {
+    const restored = el.querySelector(focusSel);
+    if (restored) restored.focus({ preventScroll: true });
+  }
 }
 
 /* motion: purely decorative, bounded, never awaited */
@@ -4429,7 +5205,8 @@ function renderSimMap(model) {
 
 function execOutputPre(task) {
   const text = task.output || '';
-  return `<pre class="exec-output" id="exec-output" data-task="${esc(task.id)}" tabindex="0" aria-label="Output for ${esc(task.label)}">${text ? `<span class="exec-chunk">${esc(text)}</span>` : '<span class="exec-output-empty">No output received yet.</span>'}</pre>`;
+  return `<div class="exec-output-wrap"><pre class="exec-output" id="exec-output" data-task="${esc(task.id)}" tabindex="0" aria-label="Output for ${esc(task.label)}">${text ? `<span class="exec-chunk">${esc(text)}</span>` : '<span class="exec-output-empty">No output received yet.</span>'}</pre>
+    <button type="button" class="exec-new-output" id="exec-new-output" hidden>New output — follow</button></div>`;
 }
 
 function execInspectorTask(task) {
@@ -4441,46 +5218,88 @@ function execInspectorTask(task) {
   if (orca) actions = '<p class="exec-note">agent2mind reads Orca orchestration without changing it. Stop, retry or release a worker from its coordinator (<code>worker-stop</code>, <code>worker-start --retry-of</code>), not from here.</p>';
   else if (live) actions = '<p class="exec-note">agent2mind observes dispatcher runs; it cannot cancel or retry them. The dispatcher timeout stops a run, and <code>agent-dispatch list</code> shows its state.</p>';
   else actions = `${['assigned', 'running', 'waiting'].includes(task.state) ? `<button type="button" class="btn mini" data-sim-cancel="${esc(task.id)}">Cancel (simulation)</button>` : ''}${task.state === 'failed' ? `<button type="button" class="btn mini" data-sim-retry="${esc(task.id)}">Retry (simulation)</button>` : ''}`;
-  const honest = live && task.state === 'running'
-    ? `<p class="exec-note">“Working” means ${orca ? 'Orca reports the worker agent as live' : 'agent-dispatch reports the agent process as running'}. Inference activity, reasoning and token use are not observable from this backend.</p>`
-    : '';
+  const running = task.lifecycle ? task.lifecycle === 'running' : task.state === 'running';
+  const stale = live && execStoreStale();
+  const unknownLabel = stale && !EXEC_TERMINAL.has(task.state);
+  const pendingReview = task.lifecycle && ['awaiting_review', 'awaiting_orchestrator', 'awaiting_human'].includes(task.lifecycle);
+  const honest = stale && unknownLabel
+    ? `<p class="exec-note">Disconnected or stale: this is the last known state. No new progress is asserted until an authoritative snapshot arrives.</p>`
+    : live && running
+    ? `<p class="exec-note">“${esc(execTaskLabel(task))}” means ${orca ? 'Orca reports the worker agent as live' : 'agent-dispatch reports the agent process as running'}. Inference activity, reasoning and token use are not observable from this backend; a heartbeat does not prove progress.</p>`
+    : live && promptBranch(task)
+      ? `<p class="exec-note">${esc(execTaskLabel(task))} is a task lifecycle state, not progress invented by the dashboard. ${task.verification === 'pending' ? 'The result has not passed verification. ' : ''}${task.accepted ? '' : 'No acceptance is recorded.'}</p>`
+      : '';
   const dispatch = orca ? EXEC.orcaDispatch[task.id] : '';
+  const attempts = Array.isArray(task.attempts) && task.attempts.length
+    ? `<h4 class="exec-out-head">Attempt history</h4><div class="exec-attempts">${task.attempts.slice().reverse().map((attempt) => `<div class="exec-attempt"><b>attempt ${esc(String(attempt.n))}</b><span>${esc(attempt.agent || 'unassigned')}</span><span>${esc(LIVE && LIFECYCLE_LABEL(attempt.lifecycle, attempt.state))}</span><em>${esc(attempt.id || '')}</em></div>`).join('')}</div>`
+    : '';
   return `<div class="inspector-block exec-block">
-    <h4>${live ? 'Live execution' : 'Simulated execution'} <span class="exec-badge ${EM.TONES[task.state]}">${esc(EM.LABELS[task.state])}</span></h4>
+    <h4>${live ? 'Live execution' : 'Simulated execution'} <span class="exec-badge ${unknownLabel ? 'idle' : execTaskTone(task)}">${esc(unknownLabel ? 'State unknown' : execTaskLabel(task))}</span></h4>
     <div class="exec-kvs">
       ${row(orca ? 'Task' : live ? 'Worktree' : 'Task', task.label)}
       ${live && !orca ? row('Project', task.project) : row('Task id', orca ? task.id.split(':').pop() : task.id)}
+      ${row('Stage', live && task.lifecycle ? execTaskLabel(task) : '')}
       ${row('Dispatch', dispatch)}
       ${row('Attempt', task.attempt > 1 ? task.attempt : '')}
+      ${row('Verification', task.verification && task.verification !== 'none' ? task.verification : '')}
+      ${row('Review', task.review && task.review.state !== 'none' ? String(task.review.state).replace(/_/g, ' ') : '')}
+      ${row('Accepted', live ? (task.accepted ? 'yes' : 'no — execution result only') : '')}
       ${row('Depends on', (task.dependsOn || []).join(', '))}
       ${row('Assigned', when(task.assignedAt))}
       ${row('Started', when(task.startedAt))}
       ${row('Finished', when(task.endedAt))}
+      ${row('Last synchronized', live ? lastSyncText(execLive()) : '')}
       ${row('Exit code', task.exit)}
       ${row('Commits ahead', task.commits)}
       ${row('Tool', task.tool ? task.tool.label : '')}
       ${row('Reason', task.reason)}
     </div>
     ${honest}
+    ${attempts}
     <h4 class="exec-out-head">Output ${task.truncated ? '<small>(latest part only; the full log stays at its source)</small>' : ''}</h4>
     ${execOutputPre(task)}
     <div class="exec-actions">${actions}</div>
   </div>`;
 }
 
+function promptBranch(task) {
+  return !!task && task.lifecycle && ['verifying', 'awaiting_review', 'awaiting_orchestrator', 'awaiting_human', 'blocked', 'waiting'].includes(task.lifecycle);
+}
+
+function LIFECYCLE_LABEL(lifecycle, fallbackState) {
+  if (LIVE && lifecycle && LIVE.LIFECYCLE[lifecycle]) return LIVE.LIFECYCLE[lifecycle].label;
+  return (EM && EM.LABELS[fallbackState]) || fallbackState || 'unknown';
+}
+
 function execOtherRuns(summary) {
   if (!EM || !summary || !summary.tasks || summary.tasks.length < 2) return '';
   const rest = summary.tasks.filter((t) => t !== summary.primary);
   if (!rest.length) return '';
-  return `<div class="inspector-block"><h4>Other runs in this scope</h4><ul class="exec-assign">${rest.map((t) => `<li class="${EM.TONES[t.state] || 'idle'}"><span class="mdot"></span><b>${esc(t.label || t.id)}</b><span>${esc(t.reason || '')}</span><em>${esc(EM.LABELS[t.state] || t.state)}</em></li>`).join('')}</ul></div>`;
+  return `<div class="inspector-block"><h4>Other runs in this scope</h4><ul class="exec-assign">${rest.map((t) => `<li class="${execTaskTone(t) || 'idle'}"><span class="mdot"></span><b>${esc(t.label || t.id)}</b><span>${esc(t.reason || '')}</span><em>${esc(execTaskLabel(t))}</em></li>`).join('')}</ul></div>`;
 }
 
 function execInspectorLive(agentId) {
   if (!EM) return '';
   const summary = execSummaryFor(agentId);
   const task = summary ? summary.primary : execTaskFor(agentId);
-  if (!task) return `<div class="inspector-block exec-block"><h4>Live execution</h4><p class="exec-note">No ${EXEC.source === 'orca' ? 'Orca task' : 'agent-dispatch run'} for this agent in the current scope.</p></div>`;
-  return execInspectorTask(task) + execOtherRuns(summary);
+  const store = execLive();
+  let agentBlock = '';
+  if (LIVE && execIsLiveStore(store) && EXEC.transport !== 'legacy') {
+    const record = LIVE.agentStates(store)[agentId] || null;
+    if (record) {
+      const kv = (k, v) => (v == null || v === '' ? '' : `<div class="exec-kv"><span>${esc(k)}</span><b>${esc(String(v))}</b></div>`);
+      agentBlock = `<div class="inspector-block exec-block"><h4>Agent status</h4><div class="exec-kvs">
+        ${kv('availability', record.availability === 'ready' ? 'ready (machine scan)' : record.availability + ' (machine scan)')}
+        ${kv('execution', record.executionKnown ? record.execution : record.execution + ' · unknown while stale')}
+        ${kv('connection', record.connection)}
+        ${kv('active tasks', record.activeTaskIds.length ? record.activeTaskIds.join(', ') : 'none')}
+        ${kv('last result', record.lastResult ? `${record.lastResult.lifecycle} · ${record.lastResult.at || ''}` : 'none in this snapshot')}
+        ${kv('historical failure', record.historicalFailure ? `${record.historicalFailure.lifecycle} · ${record.historicalFailure.at || ''}` : 'none')}
+      </div><p class="exec-note">Availability, execution and connectivity are separate facts. A historical failure is kept as history and does not make this agent unavailable.</p></div>`;
+    }
+  }
+  if (!task) return agentBlock + `<div class="inspector-block exec-block"><h4>Live execution</h4><p class="exec-note">No ${EXEC.source === 'orca' ? 'Orca task' : 'agent-dispatch run'} for this agent in the current scope.</p></div>`;
+  return execInspectorTask(task) + execOtherRuns(summary) + agentBlock;
 }
 
 /* failed-task drill-down: the run-line count is a door, not a dead end */
@@ -4628,8 +5447,18 @@ function execEventText(ev, store) {
     case 'task.completed': return { title: 'completed', detail: ev.reason || label, tone: 'mint', agent: who };
     case 'task.failed': return { title: 'failed', detail: ev.reason || label, tone: 'coral', agent: who };
     case 'task.retry': return { title: 'retry assigned', detail: label, tone: 'amber', agent: who };
+    case 'task.verifying-assignment': return { title: 'verifying assignment', detail: label, tone: 'violet', agent: who };
+    case 'task.verifying': return { title: 'verifying results', detail: ev.reason || label, tone: 'cyan', agent: who };
+    case 'task.awaiting-review': return { title: 'awaiting review', detail: ev.reason || label, tone: 'amber', agent: who };
+    case 'task.awaiting-orchestrator': return { title: 'awaiting Orchestrator decision', detail: ev.reason || label, tone: 'amber', agent: who };
+    case 'task.awaiting-human': return { title: 'awaiting human decision', detail: ev.reason || label, tone: 'amber', agent: who };
+    case 'verification.updated': return { title: `verification ${ev.tone === 'mint' ? 'passed' : ev.tone === 'coral' ? 'failed' : 'pending'}`, detail: ev.detail || label, tone: ev.tone || 'amber', agent: who };
     case 'cancel.requested': return { title: 'cancelling', detail: ev.reason || '', tone: 'amber', agent: who };
     case 'cancel.confirmed': return { title: 'cancelled', detail: ev.reason || '', tone: 'idle', agent: who };
+    case 'state.sync': return { title: ev.title || 'State restored', detail: ev.detail || '', tone: ev.tone || 'mint' };
+    case 'task.removed': return { title: 'no longer reported', detail: ev.detail || label, tone: 'idle', agent: who };
+    case 'connection': return { title: ev.title || (ev.state === 'connected' ? 'Connected' : ev.state === 'reconnecting' ? 'Reconnecting' : 'Connection lost'), detail: ev.detail || '', tone: ev.tone || 'coral' };
+    case 'task.state': return { title: 'state changed', detail: ev.to || '', tone: ev.tone || 'idle', agent: who };
     case 'connection.lost': return { title: EXEC.source === 'orca' && EXEC.mode === 'live' ? 'Source unavailable' : 'Connection lost', detail: ev.detail || '', tone: 'coral' };
     case 'connection.restored': return { title: 'Connected', detail: ev.detail || '', tone: 'mint' };
     default: return null;
@@ -4663,14 +5492,19 @@ function execTimelineHtml() {
   const options = ['<option value="">All agents and tasks</option>']
     .concat(agents.map((a) => `<option value="agent:${esc(a)}" ${filter === 'agent:' + a ? 'selected' : ''}>Agent · ${esc(a)}</option>`))
     .concat(tasks.slice(-20).map((t) => `<option value="task:${esc(t.id)}" ${filter === 'task:' + t.id ? 'selected' : ''}>Task · ${esc(short(t.label, 40))}</option>`));
+  const fresh = sim ? null : execLiveFreshness();
   const empty = sim
     ? 'Press Play: simulated events appear here as they happen.'
-    : EXEC.conn === 'disconnected' ? 'Disconnected — no new live events.'
-      : EXEC.conn === 'unavailable' ? 'Orca is not readable from this server.'
+    : fresh && fresh.state === 'disconnected' ? 'Disconnected — no new live events; the rows above are the last known state.'
+      : fresh && fresh.stale ? `Live updates are paused (${fresh.reason}); no new events are being invented.`
         : `No ${EXEC.source === 'orca' ? 'Orca task' : 'agent-dispatch run'} events in this scope yet.`;
-  return `<section class="timeline-group exec-timeline"><h4>${sim ? 'Simulated execution events' : `Live execution events · ${esc(EXEC_SOURCES[EXEC.source])}`}
+  const scopeLabel = sim ? 'simulator' : EXEC.source === 'orca' ? (EXEC.orcaRun ? `run ${short(EXEC.orcaRun, 24)}` : 'selected Orca run') : (ARCH_PROJECT || 'fleet');
+  const missed = !sim && store.missed && store.missed.updates
+    ? `<div class="event-empty">Reconnected: ${store.missed.updates} update(s) were not replayed as animation; the current snapshot is authoritative.</div>`
+    : '';
+  return `<section class="timeline-group exec-timeline"><h4>${sim ? 'Simulated execution events' : `Live execution events · ${esc(EXEC_SOURCES[EXEC.source])} · ${esc(scopeLabel)}`}
       <label class="exec-filter"><span class="sr-only">Filter execution events</span><select data-exec-filter class="a2m-select sm">${options.join('')}</select></label></h4>
-    ${rows.length ? `<ol class="timeline">${rows.join('')}</ol>` : `<div class="event-empty">${empty}</div>`}</section>`;
+    ${missed}${rows.length ? `<ol class="timeline">${rows.join('')}</ol>` : `<div class="event-empty">${empty}</div>`}</section>`;
 }
 
 /* ---------- pan, zoom, fit and map geometry ------------------------------------------------- */
@@ -5515,6 +6349,12 @@ function renderArchitecture() {
 
 /* ---------- pointer, keyboard and lifecycle ------------------------------------------------- */
 
+// A hidden polling tab backs off to 10s; returning wakes it immediately.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (EXEC.mode === 'live' && EXEC.transport === 'polling' && EXEC.timer) execSchedule(() => execPollingLoop(false), 0);
+});
+
 function archSetPaused(paused) {
   ARCH_UI.paused = !!paused;
   const root = $('#arch-root');
@@ -5736,7 +6576,15 @@ function initArchitecture() {
     const modeButton = target.closest('[data-exec-mode]');
     if (modeButton) { setExecMode(modeButton.dataset.execMode); return; }
     if (target.closest('[data-exec-failures]')) { selectArchNode({ kind: 'failures', id: 'failures' }); return; }
+    const execTaskButton = target.closest('[data-exec-task]');
+    if (execTaskButton) {
+      selectArchNode({ kind: 'exec-task', id: execTaskButton.dataset.execTask });
+      archOpenDrawer(execTaskButton);
+      requestAnimationFrame(() => { const close = $('#arch-inspector [data-close-drawer]'); if (close) close.focus({ preventScroll: true }); });
+      return;
+    }
     if (target.closest('[data-exec-retry]')) { execRetryLive(); return; }
+    if (target.closest('[data-exec-new-output]')) { const pre = $('#exec-output'); if (pre) pre.scrollTop = pre.scrollHeight; EXEC.newOutput = 0; const btn = $('#exec-new-output'); if (btn) btn.hidden = true; return; }
     const altSource = target.closest('[data-exec-source-alt]');
     if (altSource) { setExecSource('dispatch'); return; }
     const simButton = target.closest('[data-sim]');

@@ -1,5 +1,28 @@
 # Handoff — state of agent2mind
 
+_2026-11-11, live execution synchronization: the Architecture view now reads one authoritative,
+revisioned execution state instead of each panel polling its own guess. `src/live-state.mjs` normalizes
+agent-dispatch worktrees and read-only Orca snapshots into a canonical lifecycle (`queued` →
+`verifying_assignment` → `dispatching` → `running` → `waiting`/`blocked` → `verifying` →
+`awaiting_review`/`awaiting_orchestrator`/`awaiting_human` → `completed`/`failed`/`cancelled`;
+unknown stays unknown), with stable task/attempt/agent ids, separate availability/execution/connection
+facts, attempt history, review state and counts derived from the same records. A server feed (`seq` +
+`revision` + `bootId`) is exposed at `/api/live/state` (incremental `since`) and `/api/live/stream`
+(SSE, snapshot-before-patch, 15 s heartbeat); the existing 3–4 s polling path is preserved only as a
+compatibility fallback, otherwise incremental polling is 2 s active / 5 s idle / 10 s hidden with
+backoff to 20 s. `public/live-store.js` is the single browser store: duplicate/stale seq is ignored, a
+gap forces a fresh snapshot, late previous-attempt updates cannot overwrite the current attempt, and a
+snapshot/reconnect produces no per-task animation backlog. The connection pill shows connected,
+reconnecting, stale or disconnected plus last successful sync; stale state is retained and labelled,
+working animations stop, and agent execution becomes unknown rather than idle/completed. Counts, run
+line, review gate, current-task list, inspector, timeline and the source-level lifecycle labels all
+read that store; a completed exit remains unaccepted until review. See `docs/LIVE-SYNC.md`.
+Verified with `npm test` (452/452), `node tools/live-demo.mjs` over CDP (13 steps, screenshots and
+`transcript.json` under `docs/screenshots/live-demo/`: assignment verification, dispatching, running,
+waiting, verifying, awaiting review, task detail, backend kill/restart, reconnect, completion, fleet
+and simulator), and a hard-reload-free browser run. The service needs a restart to serve the new
+`/api/live/*` routes; `public/` changes are read per request._
+
 _2026-11-10, compact coordination + docked drawer: the Orchestrator container is a ~181px
 three-row summary (was 342px) with independent per-component Expand, Details actions and a
 Collapse-all; selection no longer opens the drawer or moves the viewport. The inspector docks
@@ -871,7 +894,7 @@ to load the route.
 | sim-koreksi docs ship on their own branch | its 22 local agent commits are unreviewed and did not pass the gate; a docs-only PR publishes the review without putting that history on `main` |
 | money is never invented | tokens are parsed from real session logs; dollars appear only when a model has a listed price |
 | OpenRouter offered only where it can work | `pi` native, `opencode` supported; `codex` needs a provider block; `agy`/`grok`/`muse`/`dsh` are vendor-locked |
-| Hermes recommends inside a deterministic envelope; it never dispatches | `data/routing-policy.json` filters coordinators, readiness, models, task type and max agents; Claude/the operator remains the actual dispatcher and `autoDispatch.enabled` is false. The UI places the real, confirmed Deploy control inside Hermes and labels it operator-triggered, not autonomous. |
+| Hermes recommended inside a deterministic envelope; it did not dispatch (superseded 2026-11-10) | `data/routing-policy.json` filters coordinators, readiness, models, task type and max agents; the 2026-11-10 policy now makes Hermes the assignment verifier and dispatcher within Orchestrator-approved scope, while the Orchestrator keeps the decision and final acceptance. The UI still labels the Deploy control operator-triggered, not autonomous. |
 | Generator is a separate deep path; deployment needs the Projects checkbox | the Generator reads a bounded repo digest; Generate layout stays metadata-only. Deploy runs an explicit, confirmed Orca worker-start per supported agent (codex/agy/muse/opencode); grok/pi/dsh are skipped, not silently remapped. |
 | project controller = Opus 5.5 (Fable fallback) → OpenRouter free → heuristic | Claude CLI runs as the service user with `--model opus`; Fable is tried if Opus fails. `openrouter/free` reuses the existing key; the heuristic is the last resort. Plans carry primary + same-provider fallbacks; Apply writes fleet.json (Orca picks it up next dispatch). |
 | model lists/defaults come from paid vendor catalogs | codex/grok caches, live `agy models`, muse ids, dsh account catalog; paid plan models are preferred over free OpenRouter ids |
