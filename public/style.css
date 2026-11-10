@@ -1467,12 +1467,12 @@ html[data-theme="light"] .pk-custom input,
 html[data-theme="light"] .pickerbtn,
 html[data-theme="light"] .vendor-model,
 html[data-theme="light"] .env-cmd{
-  background:var(--input-bg);
+  background-color:var(--input-bg);
   border-color:var(--line);
   color:var(--input-color);
 }
 html[data-theme="light"] .vendor-model{border-style:dashed}
-html[data-theme="light"] .pickerbtn:hover{border-color:var(--line-strong)}
+html[data-theme="light"] .pickerbtn:hover{border-color:var(--selection)}
 html[data-theme="light"] .modal-bg{background:var(--scrim-strong)}
 html[data-theme="light"] .modal-head,
 html[data-theme="light"] .modal-panel{border-color:var(--line)}
@@ -2144,9 +2144,8 @@ body:not(.motion-off) .map-layout-menu[open] .map-layout-pop{animation:inspector
 .a2m-select:focus{outline:none}
 .a2m-select:focus-visible{border-color:var(--selection);box-shadow:0 0 0 2px var(--selection-line)}
 .a2m-select:disabled{opacity:.5;cursor:not-allowed}
-.a2m-select option{background:var(--surface-raised);color:var(--text-primary);font-family:var(--font)}
+.a2m-select option{background-color:var(--input-bg);color:var(--input-color);font-family:var(--mono,ui-monospace,Menlo,monospace)}
 .a2m-select.sm{height:26px;font-size:10.5px;padding:0 24px 0 8px;background-position:calc(100% - 12px) 52%,calc(100% - 7px) 52%}
-.exec-sim-bar .a2m-select{background-color:var(--surface)}
 @media (max-width:900px){.exec-source-label .a2m-select{max-width:none}}
 .exec-mode{box-sizing:border-box;height:30px;align-items:center}
 
@@ -2359,16 +2358,133 @@ html[data-theme="light"] .bind-table input{background-color:var(--input-bg);colo
 .service-tile .mono{font-family:var(--mono);font-size:11px}
 .service-setup{margin:8px 0 0;background:var(--surface-sunken);border:1px solid var(--line);border-radius:10px;padding:10px;white-space:pre-wrap;font:11px/1.45 var(--mono);color:var(--text-primary);max-height:280px;overflow:auto}
 
-/* ---------- one theme for every select and its native option popup ---------- */
-:is(select,.card select,.addform select,.pk-filters select,.arch-select,.orch-model select,.coord-plan-model select,.a2m-select,.pat-field select){
-  background-color:var(--input-bg);color:var(--input-color);border-color:var(--line);color-scheme:dark;
+/* ---------- one theme for every form control ---------- */
+/* Every dropdown, text input and select-like button shares one theme: token
+   background/border/text, one drawn chevron, one hover/focus/disabled
+   language, and a native option popup that follows the theme. Size variants
+   keep only their own type size and compact geometry below. Longhands only,
+   so no theme override can wipe the chevron. */
+:is(select,
+  .card select,.addform select,
+  .pk-bind select,.pk-filters select,.arch-select,
+  .provider-form select,.provider-danger select,.bind-table select,
+  .orch-model select,.coord-plan-model select,
+  .a2m-select,.pat-field select){
+  appearance:none;-webkit-appearance:none;cursor:pointer;color-scheme:dark;
+  background-color:var(--input-bg);color:var(--input-color);
+  border-color:var(--line);border-radius:8px;padding-right:26px;
+  font-family:var(--mono,ui-monospace,Menlo,monospace);
+  background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);
+  background-position:calc(100% - 13px) 52%,calc(100% - 8px) 52%;
+  background-size:5px 5px,5px 5px;background-repeat:no-repeat;
+  transition:border-color .15s var(--ease-out),box-shadow .15s var(--ease-out);
 }
-:is(select,.card select,.addform select,.pk-filters select,.arch-select,.orch-model select,.coord-plan-model select,.a2m-select,.pat-field select) option{
+/* Compact dropdowns keep a tighter chevron and radius; theme stays identical. */
+:is(.bind-table select,.provider-danger select,.orch-model select,.coord-plan-model select,.a2m-select.sm){
+  border-radius:6px;padding-right:22px;
+  background-position:calc(100% - 11px) 52%,calc(100% - 7px) 52%;
+  background-size:4px 4px,4px 4px;
+}
+:is(select,
+  .card select,.addform select,
+  .pk-bind select,.pk-filters select,.arch-select,
+  .provider-form select,.provider-danger select,.bind-table select,
+  .orch-model select,.coord-plan-model select,
+  .a2m-select,.pat-field select):hover:not(:disabled){border-color:var(--selection)}
+:is(select,
+  .card select,.addform select,
+  .pk-bind select,.pk-filters select,.arch-select,
+  .provider-form select,.provider-danger select,.bind-table select,
+  .orch-model select,.coord-plan-model select,
+  .a2m-select,.pat-field select):focus,
+:is(select,
+  .card select,.addform select,
+  .pk-bind select,.pk-filters select,.arch-select,
+  .provider-form select,.provider-danger select,.bind-table select,
+  .orch-model select,.coord-plan-model select,
+  .a2m-select,.pat-field select):focus-visible{
+  outline:none;border-color:var(--selection);box-shadow:0 0 0 2px var(--selection-line);
+}
+:is(select,
+  .card select,.addform select,
+  .pk-bind select,.pk-filters select,.arch-select,
+  .provider-form select,.provider-danger select,.bind-table select,
+  .orch-model select,.coord-plan-model select,
+  .a2m-select,.pat-field select):disabled{opacity:.55;cursor:not-allowed}
+:is(select,
+  .card select,.addform select,
+  .pk-bind select,.pk-filters select,.arch-select,
+  .provider-form select,.provider-danger select,.bind-table select,
+  .orch-model select,.coord-plan-model select,
+  .a2m-select,.pat-field select) option{
   background-color:var(--input-bg);color:var(--input-color);
 }
-html[data-theme="light"] :is(select,.card select,.addform select,.pk-filters select,.arch-select,.orch-model select,.coord-plan-model select,.a2m-select,.pat-field select){
-  background-color:var(--input-bg);color:var(--text-primary);border-color:var(--line);color-scheme:light;
+/* Text inputs share the same box, focus ring and disabled language. */
+:is(.card input,.addform input,.pk-search,.pk-custom input,
+  .provider-form input,.bind-table input,.provider-card input,
+  .provider-remove-label input,.pat-field input,
+  input:not([type]),input[type="text"],input[type="password"],
+  input[type="search"],input[type="number"],input[type="email"],input[type="url"]){
+  background-color:var(--input-bg);color:var(--input-color);
+  border-color:var(--line);border-radius:8px;color-scheme:dark;
+  font-family:var(--mono,ui-monospace,Menlo,monospace);
+  transition:border-color .15s var(--ease-out),box-shadow .15s var(--ease-out);
 }
-html[data-theme="light"] :is(select,.card select,.addform select,.pk-filters select,.arch-select,.orch-model select,.coord-plan-model select,.a2m-select,.pat-field select) option{
-  background-color:var(--input-bg);color:var(--text-primary);
+:is(.card input,.addform input,.pk-search,.pk-custom input,
+  .provider-form input,.bind-table input,.provider-card input,
+  .provider-remove-label input,.pat-field input,
+  input:not([type]),input[type="text"],input[type="password"],
+  input[type="search"],input[type="number"],input[type="email"],input[type="url"]):hover:not(:disabled){
+  border-color:var(--selection);
 }
+:is(.card input,.addform input,.pk-search,.pk-custom input,
+  .provider-form input,.bind-table input,.provider-card input,
+  .provider-remove-label input,.pat-field input,
+  input:not([type]),input[type="text"],input[type="password"],
+  input[type="search"],input[type="number"],input[type="email"],input[type="url"]):focus,
+:is(.card input,.addform input,.pk-search,.pk-custom input,
+  .provider-form input,.bind-table input,.provider-card input,
+  .provider-remove-label input,.pat-field input,
+  input:not([type]),input[type="text"],input[type="password"],
+  input[type="search"],input[type="number"],input[type="email"],input[type="url"]):focus-visible{
+  outline:none;border-color:var(--selection);box-shadow:0 0 0 2px var(--selection-line);
+}
+:is(.card input,.addform input,.pk-search,.pk-custom input,
+  .provider-form input,.bind-table input,.provider-card input,
+  .provider-remove-label input,.pat-field input,
+  input:not([type]),input[type="text"],input[type="password"],
+  input[type="search"],input[type="number"],input[type="email"],input[type="url"]):disabled{
+  opacity:.55;cursor:not-allowed;
+}
+:is(.card input,.addform input,.pk-search,.pk-custom input,
+  .provider-form input,.bind-table input,.provider-card input,
+  .provider-remove-label input,.pat-field input,
+  input:not([type]),input[type="text"],input[type="password"],
+  input[type="search"],input[type="number"],input[type="email"],input[type="url"])::placeholder{
+  color:var(--faint);opacity:1;
+}
+/* Select-like buttons (fleet cards) use the same box; vendor keeps its dashes. */
+:is(.pickerbtn,.vendor-model){
+  background-color:var(--input-bg);color:var(--input-color);
+  border-color:var(--line);border-radius:8px;
+}
+:is(.pickerbtn,.vendor-model):hover:not(:disabled){border-color:var(--selection)}
+:is(.pickerbtn,.vendor-model):focus-visible{
+  outline:none;border-color:var(--selection);box-shadow:0 0 0 2px var(--selection-line);
+}
+/* Checkboxes and radios follow the theme accent instead of the OS default. */
+input[type="checkbox"],input[type="radio"]{accent-color:var(--selection)}
+/* Theme-aware tokens already flip the palette; light only flips color-scheme
+   so the native option popup and scrollbars match. */
+html[data-theme="light"] :is(select,
+  .card select,.addform select,
+  .pk-bind select,.pk-filters select,.arch-select,
+  .provider-form select,.provider-danger select,.bind-table select,
+  .orch-model select,.coord-plan-model select,
+  .a2m-select,.pat-field select),
+html[data-theme="light"] :is(.card input,.addform input,.pk-search,.pk-custom input,
+  .provider-form input,.bind-table input,.provider-card input,
+  .provider-remove-label input,.pat-field input,
+  input:not([type]),input[type="text"],input[type="password"],
+  input[type="search"],input[type="number"],input[type="email"],input[type="url"]),
+html[data-theme="light"] :is(.pickerbtn,.vendor-model){color-scheme:light}
