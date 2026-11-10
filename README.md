@@ -455,7 +455,8 @@ the provider env into the dispatcher child. Codex has profiles, not native autom
 `active_provider`; `GOOSE_FLAGS` remains an explicit override. Both `CODEX_FLAGS` and `GOOSE_FLAGS`
 are honoured by the shared dispatcher.
 
-Adapters are explicit, not guessed: Codex, Goose, Pi and OpenCode support the Azure kinds;
+Adapters are explicit, not guessed: Codex, Goose, Pi, OpenCode and Cline support the Azure /
+OpenAI-compatible kinds (Cline maps custom endpoints to its `openai-native` id);
 vendor-locked agents (`agy`, `grok`, `muse`, `dsh`, `codebuddy`) are not
 offered. Nothing here needs sudo: the dashboard runs as `orca` and writes Orca's own configs.
 Root-only steps stay copyable, and a narrow root helper is an optional later step — the unit has

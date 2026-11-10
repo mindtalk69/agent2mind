@@ -67,3 +67,47 @@ export function patchKimiDispatcher(text, { branch = KIMI_BRANCH, pathPrepend = 
     pathLine: pathLine || undefined
   };
 }
+
+// Cline's CLI takes the prompt as a positional argument, so the flags must come
+// first: `cline --yolo --json ${CLINE_FLAGS:-} "$prompt"`.
+export const CLINE_BRANCH = '    cline)    need cline;    cline --yolo --json ${CLINE_FLAGS:-} "$prompt" </dev/null ;;';
+
+export function patchClineDispatcher(text, { branch = CLINE_BRANCH, pathPrepend = '' } = {}) {
+  const src = String(text == null ? '' : text);
+  if (!src.trim()) throw new Error('dispatcher source is empty');
+  const lines = src.split('\n');
+  const hadBranch = lines.some((l) => /^\s*cline\)/.test(l));
+  const out = lines.slice();
+
+  if (!hadBranch) {
+    // Prefer inserting after kimi when it exists (current shared file), else goose.
+    const anchor = ['kimi', 'goose'].find((id) => out.some((l) => new RegExp('^\\s*' + id + '\\)').test(l)));
+    if (!anchor) throw new Error('no kimi) or goose) branch to anchor the cline branch');
+    const anchorAt = out.findIndex((l) => new RegExp('^\\s*' + anchor + '\\)').test(l));
+    const fallbackAt = out.findIndex((l, i) => i > anchorAt && /^\s*\*\)[^\n]*unknown agent/.test(l));
+    if (fallbackAt === -1) throw new Error(`no \`*)\` fallback after the ${anchor}) branch`);
+    if (!/codex\|opencode/.test(out[fallbackAt])) throw new Error('the `*)` fallback does not look like run_agent()');
+
+    const whitelistAt = out.findIndex((l) => WHITELIST.test(l));
+    if (whitelistAt === -1) throw new Error('no `case $agent in codex|…|goose)` whitelist in cmd_run()');
+    const marker = `|${anchor})`;
+    if (!out[whitelistAt].includes(marker)) throw new Error(`the cmd_run() whitelist has no \`${marker}\` entry to extend`);
+
+    out[whitelistAt] = out[whitelistAt].replace(marker, `|${anchor}|cline)`);
+    out[fallbackAt] = out[fallbackAt].replace(marker, `|${anchor}|cline)`);
+    out.splice(fallbackAt, 0, branch);
+  }
+
+  const pathLine = insertPath(out, pathPrepend);
+  const changed = !hadBranch || !!pathLine;
+  const patched = out.join('\n');
+  if (!/^\s*cline\)/m.test(patched)) throw new Error('cline branch was not inserted');
+  if (!/\|(kimi|goose)\|cline\)/.test(patched)) throw new Error('cmd_run() whitelist was not extended');
+  return {
+    text: changed ? patched : src,
+    changed,
+    already: !changed,
+    branch: hadBranch ? undefined : branch,
+    pathLine: pathLine || undefined
+  };
+}

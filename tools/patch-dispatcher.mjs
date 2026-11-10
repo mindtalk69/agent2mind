@@ -6,15 +6,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { patchKimiDispatcher, KIMI_BRANCH } from '../src/dispatch-patch.mjs';
+import { patchKimiDispatcher, patchClineDispatcher, KIMI_BRANCH, CLINE_BRANCH } from '../src/dispatch-patch.mjs';
 import { backupFile } from '../src/backup.mjs';
 
 const ROOT_DISPATCH = '/usr/local/bin/agent-dispatch';
-const USAGE = `usage: node tools/patch-dispatcher.mjs [--source <dispatcher>] [--out <path> | --check]
+const USAGE = `usage: node tools/patch-dispatcher.mjs [--agent kimi|cline] [--source <dispatcher>] [--out <path> | --check]
 
+  --agent <id>     branch to add: kimi (default) or cline
   --source <file>  dispatcher to read (default: $AGENT2MIND_DISPATCH, else ${ROOT_DISPATCH})
   --out <path>     write a patched copy (never ${ROOT_DISPATCH})
-  --check          report whether a kimi) branch exists; exit 1 when it is missing
+  --check          report whether the selected agent) branch exists; exit 1 when it is missing
 
 Never writes the shared dispatcher. For root, back up and install the copy:
   sudo cp -p ${ROOT_DISPATCH} ${ROOT_DISPATCH}.bak.$(date +%Y%m%d-%H%M%S)
@@ -35,30 +36,34 @@ const source = path.resolve(expand(value('--source', process.env.AGENT2MIND_DISP
 if (!fs.existsSync(source)) { console.error(`patch-dispatcher: source not found: ${source}`); process.exit(2); }
 
 const raw = fs.readFileSync(source, 'utf8');
-const hasBranch = /^\s*kimi\)/m.test(raw);
+const agent = value('--agent', 'kimi');
+if (!['kimi', 'cline'].includes(agent)) { console.error(`patch-dispatcher: unknown --agent '${agent}' (kimi or cline)`); process.exit(2); }
+const hasBranch = new RegExp('^\\s*' + agent + '\\)', 'm').test(raw);
 
 if (has('--check')) {
-  console.log(hasBranch ? `${source}: already has a kimi) branch` : `${source}: needs a kimi) branch`);
+  console.log(hasBranch ? `${source}: already has a ${agent}) branch` : `${source}: needs a ${agent}) branch`);
   process.exit(hasBranch ? 0 : 1);
 }
 
 let result;
 try {
-  result = patchKimiDispatcher(raw, { pathPrepend: value('--path') });
+  result = agent === 'cline'
+    ? patchClineDispatcher(raw, { pathPrepend: value('--path') })
+    : patchKimiDispatcher(raw, { pathPrepend: value('--path') });
 } catch (e) {
   console.error(`patch-dispatcher: ${e.message}`);
   console.error(`patch-dispatcher: no file was written (${source})`);
   process.exit(2);
 }
 if (result.already) {
-  console.log(`${source}: already has a kimi) branch; nothing to do.`);
+  console.log(`${source}: already has a ${agent}) branch; nothing to do.`);
   process.exit(0);
 }
 
 const outArg = value('--out');
 if (!outArg) {
-  console.log('run_agent() branch to add after goose):');
-  console.log(`  ${KIMI_BRANCH.trim()}`);
+  console.log(`run_agent() branch to add for ${agent}:`);
+  console.log(`  ${(agent === 'cline' ? CLINE_BRANCH : KIMI_BRANCH).trim()}`);
   console.log('cmd_run() whitelist: add |kimi to the codex|…|goose) case.');
   if (value('--path')) console.log(`PATH: prepend ${value('--path')} in the copy.`);
   console.log('Write a copy with --out <path> (for example --out ~/bin/agent-dispatch).');

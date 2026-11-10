@@ -1,5 +1,16 @@
 # Handoff — state of agent2mind
 
+_2026-11-10, Cline provider binding: Cline 3.0.74 (shared `.agents/bin/cline`) was already rostered
+but `dispatchable: false`. Added a cline adapter: provider kinds map to Cline ids (`openai`,
+`openai-native` for OpenAI-compatible kinds, `openrouter`, `anthropic`), a binding writes
+`~/.cline/data/settings/providers.json` and **preserves** the `apiKey` stored by `cline auth`,
+`providerFlags` adds `-P <id>`, and `providerEnv` exports the env key Cline reads. A validated
+dispatcher copy with both kimi and cline lives at `.agents/bin/agent-dispatch-cline`
+(`node tools/patch-dispatcher.mjs --agent cline …`); the shared install is still the operator's sudo
+step, so the roster stays `dispatchable: false` until it runs. `docs/CLINE.md` has the mapping,
+auth-once commands and install sequence. 6 tests added (5 adapter + 1 patch); `npm test` passes
+383/383._
+
 _2026-11-10, OpenCode Go + SumoPod: two OpenAI-compatible provider kinds were added —
 `opencode-go` and `sumopod` in `src/provider-kinds.mjs`, with default base URLs, env keys
 (`OPENCODE_GO_API_KEY`, `SUMOPOD_API_KEY`), discovery URLs and Goose ids. OpenCode Go’s public

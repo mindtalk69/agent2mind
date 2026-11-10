@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { KIMI_BRANCH, PATH_MARK, patchKimiDispatcher } from '../src/dispatch-patch.mjs';
+import { CLINE_BRANCH, KIMI_BRANCH, PATH_MARK, patchClineDispatcher, patchKimiDispatcher } from '../src/dispatch-patch.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'patch-dispatcher.mjs');
@@ -50,6 +50,21 @@ test('patching twice is a no-op, so a re-run cannot duplicate the branch', () =>
   assert.equal(second.changed, false);
   assert.equal(second.already, true);
   assert.equal(second.text, first.text);
+});
+
+test('the cline branch lands after kimi and extends the same whitelist', () => {
+  const withKimi = patchKimiDispatcher(FIXTURE).text;
+  const out = patchClineDispatcher(withKimi);
+  assert.equal(out.changed, true);
+  const lines = out.text.split('\n');
+  const kimiAt = lines.findIndex((l) => /^\s*kimi\)/.test(l));
+  assert.match(lines[kimiAt + 1], /^\s*cline\)\s+need cline;/);
+  assert.equal(lines[kimiAt + 1], CLINE_BRANCH);
+  assert.match(out.text, /codex\|opencode\|goose\|kimi\|cline\)/);
+  const again = patchClineDispatcher(out.text);
+  assert.equal(again.changed, false);
+  assert.equal(again.already, true);
+  assert.equal(again.text, out.text);
 });
 
 test('--path prepends the shared CLI dir in the copy only, once', () => {

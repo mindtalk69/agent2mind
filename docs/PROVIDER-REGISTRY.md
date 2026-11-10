@@ -198,7 +198,8 @@ guessing. The adapter declares:
 | `opencode` | `opencode.json` custom `@ai-sdk/openai-compatible` provider + env | OpenRouter, Azure Foundry (and other OpenAI-compatible endpoints) | **unit tested**; live OpenCode run still to verify |
 | `pi` | `settings.json` + `models.json` (native `azure` provider) | OpenRouter, Azure Foundry | **unit tested**; live Pi run still to verify |
 | `agy`, `grok`, `muse`, `dsh`, `codebuddy` | vendor-locked | none | keep `vendor`; no mapping |
-| `kimi`, `cline` | app-managed auth; CLI-specific | possibly env/config | phase 3, verify first |
+| `cline` | `~/.cline/data/settings/providers.json` (provider id/model/baseUrl) + `-P` flag | OpenAI, custom OpenAI-compatible (`openai-native`), OpenRouter, Anthropic | **unit tested**; the key stays in `cline auth`; shared branch install pending |
+| `kimi` | app-managed auth; CLI-specific | possibly env/config | phase 3, verify first |
 
 `*` The Codex Azure block is Azure **OpenAI**-shaped. A Foundry project endpoint may work as an
 OpenAI-compatible base URL, but that is an experiment, not a promise; mark it `experimental` until a

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-07T20:21:48.856Z",
+  "updated": "2026-11-10T04:24:42.534Z",
   "agents": [
     {
       "id": "codex",
@@ -159,6 +159,39 @@
         "docs": "https://goose-docs.ai/docs/tutorials/headless-goose/",
         "command": "goose run --no-session --quiet -t \"$prompt\"",
         "checkedAt": "2026-11-07T20:21:48.855Z"
+      }
+    },
+    {
+      "id": "cline",
+      "bin": "cline",
+      "lane": "core implementation",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": true,
+      "flagNote": "discovered --model; verify the default model",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "Cline — headless `cline --yolo --json`; no Orca id or dispatcher branch",
+      "source": "scan",
+      "addedAt": "2026-11-10T04:24:40.046Z",
+      "dispatchable": false,
+      "headless": {
+        "helpArgs": [
+          "--help"
+        ],
+        "required": [
+          "--yolo",
+          "--json"
+        ],
+        "command": "cline --yolo --json \"$prompt\"",
+        "docs": "https://docs.cline.bot/usage/cli-overview"
+      },
+      "research": {
+        "status": "fixed",
+        "source": "curated",
+        "docs": "https://docs.cline.bot/usage/cli-overview",
+        "command": "cline --yolo --json \"$prompt\"",
+        "checkedAt": "2026-11-10T04:24:42.533Z"
       }
     }
   ]

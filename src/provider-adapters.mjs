@@ -48,6 +48,14 @@ export const ADAPTERS = {
     experimental: [],
     writes: 'opencode config + env',
     note: 'Foundry is registered as an OpenAI-compatible provider in opencode.json; the key comes from AZURE_FOUNDRY_API_KEY.'
+  },
+  cline: {
+    id: 'cline',
+    label: 'Cline',
+    supports: ['native', 'openai', 'custom-openai', 'opencode-go', 'sumopod', 'openrouter', 'anthropic'],
+    experimental: ['opencode-go', 'sumopod'],
+    writes: '~/.cline/data/settings/providers.json + env',
+    note: 'Custom OpenAI-compatible providers use Cline\'s openai-native id; the key is stored once per account by `cline auth` (or supplied through the provider env).'
   }
 };
 
@@ -291,6 +299,71 @@ export function opencodeConfig(raw, provider, { model = '', home = process.env.H
   return { file: path.join(home, '.config', 'opencode', 'opencode.json'), after: JSON.stringify(j, null, 2) + '\n', kind: 'opencode config' };
 }
 
+// Cline's provider ids are its own vocabulary. Custom OpenAI-compatible
+// endpoints are registered as `openai-native` with a base URL; the key is kept
+// by Cline's own auth store, so a binding updates provider/model/baseUrl and
+// preserves an existing apiKey.
+const CLINE_PROVIDER_IDS = {
+  openai: 'openai',
+  'custom-openai': 'openai-native',
+  'opencode-go': 'openai-native',
+  sumopod: 'openai-native',
+  openrouter: 'openrouter',
+  anthropic: 'anthropic'
+};
+
+export function clineProviderId(provider) {
+  const id = CLINE_PROVIDER_IDS[String((provider && provider.kind) || '')];
+  if (!id) throw new Error(`cline has no provider mapping for "${provider && provider.kind}"`);
+  return id;
+}
+
+function clineBaseUrl(provider) {
+  if (['openai', 'openrouter', 'anthropic'].includes(provider.kind)) return '';
+  return String(provider.endpoint || provider.baseUrl || kindMeta(provider.kind).baseUrl || '').trim().replace(/\/+$/, '');
+}
+
+function clineEnvKey(kind) {
+  return {
+    openai: 'OPENAI_API_KEY',
+    'custom-openai': 'OPENAI_API_KEY',
+    'opencode-go': 'OPENAI_API_KEY',
+    sumopod: 'OPENAI_API_KEY',
+    openrouter: 'OPENROUTER_API_KEY',
+    anthropic: 'ANTHROPIC_API_KEY'
+  }[kind] || '';
+}
+
+export function clineConfig(raw, provider, { model = '', home = process.env.HOME } = {}) {
+  const id = clineProviderId(provider);
+  const modelId = String(model || '').trim();
+  if (!modelId) throw new Error('a model is required for the Cline provider binding');
+  let j = {};
+  if (raw) {
+    try { j = JSON.parse(raw); } catch { throw new Error('cline providers.json is not valid JSON; refusing to rewrite it'); }
+  }
+  if (!j || typeof j !== 'object' || Array.isArray(j)) j = {};
+  if (!j.providers || typeof j.providers !== 'object' || Array.isArray(j.providers)) j.providers = {};
+  const prior = j.providers[id] && typeof j.providers[id] === 'object' ? j.providers[id] : {};
+  const priorSettings = prior.settings && typeof prior.settings === 'object' ? prior.settings : {};
+  const baseUrl = clineBaseUrl(provider);
+  j.providers[id] = {
+    ...prior,
+    settings: {
+      ...priorSettings, // preserves apiKey written by `cline auth`
+      provider: id,
+      model: modelId,
+      ...(baseUrl ? { baseUrl } : {})
+    },
+    updatedAt: new Date().toISOString(),
+    tokenSource: prior.tokenSource || 'manual'
+  };
+  j.version = Number.isFinite(j.version) ? j.version : 1;
+  j.modes = j.modes && typeof j.modes === 'object' && !Array.isArray(j.modes) ? j.modes : {};
+  j.lastUsedProvider = id;
+  return { file: path.join(home, '.cline', 'data', 'settings', 'providers.json'), after: JSON.stringify(j, null, 2) + '\n', kind: 'cline provider config' };
+}
+
 export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
   const out = {};
   const meta = kindMeta(provider.kind);
@@ -316,11 +389,20 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
     else if (keyFile) out.AZURE_OPENAI_API_KEY = `$(cat "${keyFile}" 2>/dev/null)`;
     if (provider.apiVersion) out.AZURE_OPENAI_API_VERSION = provider.apiVersion;
   }
+  // Cline reads its provider keys from the same env names its README documents.
+  if (agentId === 'cline') {
+    const keyName = clineEnvKey(provider.kind);
+    if (keyName) {
+      if (keyValue) out[keyName] = keyValue;
+      else if (keyFile) out[keyName] = `$(cat "${keyFile}" 2>/dev/null)`;
+    }
+  }
   return out;
 }
 
 export function providerFlags(agentId, provider) {
   if (agentId === 'codex' && provider && provider !== 'native') return ['--profile', codexProfileSlug(provider)];
+  if (agentId === 'cline' && provider && provider !== 'native') return ['-P', clineProviderId(provider)];
   return [];
 }
 
@@ -348,6 +430,12 @@ export function providerConfigChange(agentId, provider, { model = '', home = pro
     const file = path.join(home, '.config', 'opencode', 'opencode.json');
     const before = readFile(file) || '';
     const change = opencodeConfig(before, provider, { model, home });
+    return { ...change, file, before };
+  }
+  if (agentId === 'cline') {
+    const file = path.join(home, '.cline', 'data', 'settings', 'providers.json');
+    const before = readFile(file) || '';
+    const change = clineConfig(before, provider, { model, home });
     return { ...change, file, before };
   }
   return null;
