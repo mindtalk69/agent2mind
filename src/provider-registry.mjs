@@ -207,6 +207,15 @@ export function bindProvider(strategy, { agent, provider, fallback = [], model =
   for (const p of fallbackProviders) {
     if (!target.providerModels[p.id]) target.providerModels[p.id] = String((p.models[0] || {}).id || '');
   }
+  // The Fleet card, the generated lane and the model flag all read agent.model.
+  // A provider binding must therefore also record the bound model there, not
+  // only in providerModels; OpenCode addresses it as <provider>/<model>.
+  const boundModel = target.providerModels[wanted] || '';
+  if (wanted !== 'native' && boundModel) {
+    target.model = agent === 'opencode' && !String(boundModel).startsWith(wanted + '/')
+      ? `${wanted}/${boundModel}`
+      : String(boundModel);
+  }
   return { strategy: next, provider: primary, fallback: fallbackProviders, model: target.providerModels[wanted] || '' };
 }
 

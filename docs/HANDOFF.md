@@ -1,5 +1,13 @@
 # Handoff — state of agent2mind
 
+_2026-11-10, provider bindings now set the model: `bindProvider` wrote only `providerModels`, so a
+Cline → SumoPod bind saved the provider but left `agent.model` (and therefore the card, lane and
+`--model` flag) empty. It now records the bound model in `agent.model` too — OpenCode keeps its
+`<provider>/<model>` form — and the current Cline binding was re-saved as
+`sumopod / deepseek-v4.1-flash:netra`. A generated lane would now carry the model; however no project
+assigns Cline yet, so `fleet.json` has no cline lane to show. 3 tests in `test/bind-model.test.mjs`;
+`npm test` passes 389/389._
+
 _2026-11-10, provider in the Fleet picker: the model modal now carries a **Provider** row. It lists
 `native` plus only providers whose `adapters` include that agent, shows `no key` when the vault entry
 is missing, and switches the model list to that provider’s models. Choosing a model under a provider
