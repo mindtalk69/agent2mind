@@ -80,6 +80,7 @@
   <button class="tab" data-tab="projects">Projects</button>
   <button class="tab" data-tab="tooling">Tooling</button>
   <button class="tab" data-tab="architecture">Architecture</button>
+  <span class="tab-indicator" id="tab-indicator" aria-hidden="true"></span>
 </nav>
 
 <div class="tabpane" id="tab-fleet">
@@ -230,17 +231,26 @@
 
 <div class="tabpane" id="tab-architecture" hidden>
 <section class="arch-root" id="arch-root" aria-labelledby="arch-heading">
-  <header class="cmd-header">
-    <div class="cmd-header-copy">
-      <span class="eyebrow"><span class="eyebrow-line" aria-hidden="true"></span>Architecture / mission control</span>
-      <div class="cmd-title-row">
-        <h2 id="arch-heading">Fleet orchestration</h2>
-        <span id="arch-overall" class="status-pill idle"><i></i><b>Observing</b><span>fleet state</span></span>
+  <div class="ctx-toolbar" role="region" aria-label="Project context">
+    <h2 id="arch-heading" class="sr-only">Fleet orchestration</h2>
+    <div class="ctx-main">
+      <div class="ctx-select" id="arch-project-picker">
+        <button type="button" class="ctx-trigger" id="arch-project-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Project map — open the project picker">
+          <span class="ctx-select-dot" id="arch-ctx-dot" aria-hidden="true"></span>
+          <span class="ctx-trigger-label" id="arch-project-label">Fleet overview</span>
+          <span class="ctx-trigger-chev" aria-hidden="true">▾</span>
+        </button>
+        <div class="ctx-picker-drop" id="arch-picker-drop" hidden>
+          <input id="arch-project-search" class="ctx-picker-search" autocomplete="off" spellcheck="false" placeholder="Search projects…" aria-label="Search projects" aria-controls="arch-project-options" aria-activedescendant="" />
+          <ul class="ctx-picker-list" id="arch-project-options" role="listbox" aria-label="Project maps" tabindex="-1"></ul>
+          <div class="ctx-picker-foot" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> open</span><span><kbd>esc</kbd> close</span></div>
+        </div>
       </div>
-      <p id="arch-subtitle" class="cmd-subtitle">Loading live state…</p>
-      <div id="arch-conditions" class="arch-conditions" aria-label="Workspace conditions"></div>
+      <span id="arch-overall" class="status-pill idle"><i></i><b>Observing</b><span>fleet state</span></span>
+      <span id="arch-ctx-meta" class="ctx-meta"></span>
+      <p id="arch-subtitle" class="ctx-status">Loading live state…</p>
     </div>
-    <div class="cmd-header-actions">
+    <div class="ctx-actions">
       <div class="exec-controls" aria-label="Execution view">
         <div class="exec-mode" role="radiogroup" aria-label="Execution mode">
           <button type="button" role="radio" data-exec-mode="live" aria-checked="true" title="Real state from agent-dispatch worktrees or Orca runs — read-only">Live</button>
@@ -257,9 +267,24 @@
         <span id="exec-conn" class="exec-conn" role="status"><i aria-hidden="true"></i><span>Connecting…</span></span>
       </div>
       <span id="arch-live" class="live-indicator"><i></i><span>snapshot</span></span>
-      <button type="button" id="arch-refresh" class="btn ghost">Refresh state</button>
+      <details class="ctx-details" id="arch-project-details">
+        <summary class="btn ghost mini ctx-details-btn">Project details</summary>
+        <div class="ctx-drop" role="group" aria-label="Project details">
+          <p class="ctx-note">Hermes coordinates the agents; JEV is an on-demand partner.</p>
+          <div id="arch-conditions" class="arch-conditions" aria-label="Workspace conditions"></div>
+        </div>
+      </details>
+      <details class="ctx-details" id="arch-project-browser">
+        <summary class="btn ghost mini ctx-details-btn">Browse<span id="arch-browse-count" class="ctx-count"></span></summary>
+        <div class="ctx-drop browser" role="group" aria-label="Project browser">
+          <nav class="project-rail-wrap" aria-label="Project maps">
+            <div class="project-rail" id="arch-projects"></div>
+          </nav>
+        </div>
+      </details>
+      <button type="button" id="arch-refresh" class="btn ghost mini" title="Refresh state — reload the fleet scan, projects and this map">Refresh state</button>
     </div>
-  </header>
+  </div>
 
   <div class="exec-sim-bar" id="exec-sim-bar" role="region" aria-label="Simulator controls" hidden>
     <span class="sim-flag"><i aria-hidden="true"></i><b>Simulator</b> — no models are running</span>
@@ -291,10 +316,6 @@
     <button type="button" class="btn mini" data-exec-mode="sim">Try the simulator</button>
   </div>
 
-  <nav class="project-rail-wrap" aria-label="Project maps">
-    <div class="project-rail" id="arch-projects"></div>
-  </nav>
-
   <div class="cmd-grid">
     <section class="map-card" aria-label="Orchestration map">
         <header class="map-toolbar">
@@ -304,46 +325,59 @@
             <span class="filter-note" id="arch-filter-note" hidden></span>
           </div>
           <div class="map-tools" role="group" aria-label="Map controls">
-            <button type="button" class="tool-btn" data-arch-zoom="out" aria-label="Zoom out" title="Zoom out (-)">−</button>
-            <output id="arch-zoom-label" class="zoom-label">100%</output>
-            <button type="button" class="tool-btn" data-arch-zoom="in" aria-label="Zoom in" title="Zoom in (+)">+</button>
-            <details class="map-layout-menu">
-              <summary class="tool-btn wide" title="Layout options: arrangement, detail and connections">Layout <span class="map-layout-current">Auto</span></summary>
-              <div class="map-layout-pop" role="group" aria-label="Map layout options">
-                <fieldset>
-                  <legend>Arrangement</legend>
-                  <label><input type="radio" name="map-arrangement" value="auto" data-map-option checked /><span><b>Auto</b> fit this screen</span></label>
-                  <label><input type="radio" name="map-arrangement" value="grid" data-map-option /><span><b>Grid</b> three columns</span></label>
-                  <label><input type="radio" name="map-arrangement" value="wide" data-map-option /><span><b>Wide</b> one long row</span></label>
-                  <label><input type="radio" name="map-arrangement" value="column" data-map-option /><span><b>Column</b> tall and narrow</span></label>
-                </fieldset>
-                <fieldset>
-                  <legend>Detail</legend>
-                  <label><input type="radio" name="map-density" value="full" data-map-option checked /><span><b>Full</b> every list on the map</span></label>
-                  <label><input type="radio" name="map-density" value="compact" data-map-option /><span><b>Compact</b> lists move to the side panel</span></label>
-                </fieldset>
-                <fieldset>
-                  <legend>Connections</legend>
-                  <label><input type="radio" name="map-edges" value="subtle" data-map-option checked /><span><b>Subtle</b></span></label>
-                  <label><input type="radio" name="map-edges" value="clear" data-map-option /><span><b>Clear</b> bolder, higher-contrast lines</span></label>
-                  <label><input type="checkbox" data-map-quiet-edges /><span><b>Hide inactive</b> quiet routes off</span></label>
-                </fieldset>
-              </div>
-            </details>
-            <button type="button" class="tool-btn wide" data-arch-fit title="Fit to view (0)">Fit</button>
-            <button type="button" class="tool-btn wide" data-arch-reset title="Reset view (1)">Reset</button>
-            <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" title="Full screen (F)">Expand</button>
-            <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" title="Toggle interface motion">Motion</button>
-            <button type="button" class="tool-btn wide" data-arch-active-only aria-pressed="false" title="Show only agents with active work">Active</button>
-            <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="true" aria-controls="arch-inspector" title="Hide side panel (I)">Panel</button>
+            <div class="tool-group" role="group" aria-label="View">
+              <button type="button" class="tool-btn" data-arch-zoom="out" aria-label="Zoom out" data-tip="Zoom out (−)">−</button>
+              <output id="arch-zoom-label" class="zoom-label" aria-label="Zoom level">100%</output>
+              <button type="button" class="tool-btn" data-arch-zoom="in" aria-label="Zoom in" data-tip="Zoom in (+)">+</button>
+              <button type="button" class="tool-btn wide" data-arch-read title="Readable view — orchestration area at reading scale (R)">Read</button>
+              <button type="button" class="tool-btn wide" data-arch-fit title="Fit all — shrink the whole graph into view (0)">Fit all</button>
+              <button type="button" class="tool-btn wide" data-arch-focus title="Focus selected — center the selected panel (C)">Focus</button>
+              <button type="button" class="tool-btn wide" data-arch-reset title="Reset view — back to the readable default (1)">Reset</button>
+            </div>
+            <div class="tool-group" role="group" aria-label="Layout">
+              <details class="map-layout-menu">
+                <summary class="tool-btn wide" data-tip="Layout: arrangement, detail and line style"><span>Layout <span class="map-layout-current">Auto</span></span></summary>
+                <div class="map-layout-pop" role="group" aria-label="Map layout options">
+                  <fieldset>
+                    <legend>Arrangement</legend>
+                    <label><input type="radio" name="map-arrangement" value="auto" data-map-option checked /><span><b>Auto</b> readable columns for this screen</span></label>
+                    <label><input type="radio" name="map-arrangement" value="grid" data-map-option /><span><b>Grid</b> three columns</span></label>
+                    <label><input type="radio" name="map-arrangement" value="wide" data-map-option /><span><b>Wide</b> one long row</span></label>
+                    <label><input type="radio" name="map-arrangement" value="column" data-map-option /><span><b>Column</b> tall and narrow</span></label>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Detail</legend>
+                    <label><input type="radio" name="map-density" value="full" data-map-option /><span><b>Full</b> every list on the map</span></label>
+                    <label><input type="radio" name="map-density" value="compact" data-map-option checked /><span><b>Compact</b> lists move to the details drawer</span></label>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Line style</legend>
+                    <label><input type="radio" name="map-edges" value="subtle" data-map-option checked /><span><b>Subtle</b></span></label>
+                    <label><input type="radio" name="map-edges" value="clear" data-map-option /><span><b>Clear</b> bolder, higher-contrast lines</span></label>
+                  </fieldset>
+                </div>
+              </details>
+            </div>
+            <div class="tool-group" role="group" aria-label="Display">
+              <button type="button" class="tool-btn wide" data-arch-active-only aria-pressed="false" title="Active only — show just agents with active work">Active</button>
+              <button type="button" class="tool-btn wide" data-arch-inactive aria-pressed="true" title="All routes — press to hide quiet connections">All routes</button>
+              <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="false" aria-controls="arch-inspector" title="Details drawer — inspect the selection (I)">Details</button>
+            </div>
+            <div class="tool-group" role="group" aria-label="Presentation">
+              <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" title="Full screen (F)">Expand</button>
+              <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" title="Toggle interface motion">Motion</button>
+            </div>
           </div>
         </header>
-        <div class="map-viewport" id="arch-canvas" tabindex="0" role="region" aria-label="Orchestration diagram. Use plus and minus to zoom, 0 to fit, F for full screen, arrow keys to pan, I to toggle the side panel, and Tab to move between agents.">
+        <div class="map-viewport" id="arch-canvas" tabindex="0" role="region" aria-label="Orchestration diagram. Use plus and minus to zoom, R for the readable view, 0 to fit all, C to focus the selection, 1 to reset, F for full screen, arrow keys to pan, I to toggle the details drawer, and Tab to move between agents.">
           <div class="map-world" id="arch-world"></div>
-          <div class="map-hint" id="arch-pan-hint">Drag to pan · Scroll to move · Ctrl+scroll to zoom · <kbd>0</kbd> fit · <kbd>1</kbd> reset · <kbd>F</kbd> full</div>
+          <div class="map-hint" id="arch-pan-hint">Drag to pan · Scroll to move · Ctrl+scroll to zoom · <kbd>R</kbd> read · <kbd>0</kbd> fit all · <kbd>C</kbd> focus · <kbd>1</kbd> reset · <kbd>F</kbd> full</div>
           <div class="map-corner tl" aria-hidden="true"></div><div class="map-corner tr" aria-hidden="true"></div>
           <div class="map-corner bl" aria-hidden="true"></div><div class="map-corner br" aria-hidden="true"></div>
         </div>
+        <aside class="inspector" id="arch-inspector" aria-label="Details drawer" aria-live="polite">
+          <div class="inspector-empty">Select an agent, task or connection to inspect it.</div>
+        </aside>
         <footer class="map-legend">
           <span class="legend-group"><b class="legend-dot tone-cyan"></b>selected</span>
           <span class="legend-group"><b class="legend-dot tone-hermes"></b>Hermes</span>
@@ -355,9 +389,6 @@
         </footer>
       </section>
 
-    <aside class="inspector" id="arch-inspector" aria-label="Selected context" aria-live="polite">
-      <div class="inspector-empty">Select an agent, task or connection to inspect it.</div>
-    </aside>
     <div class="inspector-scrim" id="arch-sheet-scrim" hidden></div>
 
     <section class="activity-card" aria-label="Orchestration activity">

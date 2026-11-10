@@ -14,6 +14,7 @@ const ARCH_UI = {
   mode: 'canvas',
   viewKey: '',
   view: { scale: 1, x: 0, y: 0, manual: false },
+  viewMode: 'read',
   selection: { kind: 'orchestrator', id: 'orchestrator' },
   selectionExplicit: false,
   activity: { name: '', data: null, at: 0, loading: false, error: null, gen: 0 },
@@ -34,6 +35,52 @@ try {
 const ARCH_SESSION = { deploy: null, project: '' };
 let ARCH_OP_GEN = 0;
 let ARCH_EVENTS = [];
+
+// Per-project viewport memory: switching maps restores the previous pan, zoom
+// and selection instead of refitting. Entries are small and bounded by the
+// project count, so no eviction is needed.
+const ARCH_VIEWS = new Map();
+function archSaveView(key) {
+  if (!key) return;
+  ARCH_VIEWS.set(key, {
+    view: { ...ARCH_UI.view },
+    viewMode: ARCH_UI.viewMode,
+    selection: { ...(ARCH_UI.selection || { kind: null, id: null }) },
+    selectionExplicit: !!ARCH_UI.selectionExplicit
+  });
+}
+function archRestoreView(key) {
+  const saved = key ? ARCH_VIEWS.get(key) : null;
+  if (saved) {
+    ARCH_UI.view = { ...saved.view };
+    ARCH_UI.viewMode = saved.viewMode === 'fit' ? 'fit' : 'read';
+    ARCH_UI.selection = { ...saved.selection };
+    ARCH_UI.selectionExplicit = !!saved.selectionExplicit;
+    return true;
+  }
+  ARCH_UI.view = { scale: 1, x: 0, y: 0, manual: false };
+  ARCH_UI.viewMode = 'read';
+  ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+  ARCH_UI.selectionExplicit = false;
+  return false;
+}
+
+// Interface chrome animation (tab indicator, drawer, acknowledgments) runs on
+// GSAP when it is available and motion is allowed, and degrades to an instant
+// final state otherwise. This never touches execution state or packet motion,
+// which arch-motion.js owns.
+function uiAnimAllowed() {
+  if (!ARCH_UI.motion) return false;
+  try {
+    if (!ARCH_UI.motionOverride && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+  } catch {}
+  return true;
+}
+function uiGsap() {
+  if (!uiAnimAllowed()) return null;
+  const g = typeof window !== 'undefined' ? window.gsap : null;
+  return g && typeof g.to === 'function' ? g : null;
+}
 
 // Theme modes: dark | light | system. The boot script in index.html resolves
 // the saved mode before the first paint; this controller keeps the selector,
@@ -1436,9 +1483,21 @@ function renderArchHeader(model) {
   const project = model.project;
   if (heading) heading.textContent = project ? project.name : 'Fleet orchestration';
   if (subtitle) {
+    // The orchestrator subtitle already carries the stack, so it is not
+    // repeated here ("node · node").
     subtitle.textContent = project
-      ? `Project map · ${project.stack || 'project'} · ${model.orchestrator.subtitle}. Hermes coordinates the agents; JEV is an on-demand partner.`
-      : `Fleet map · ${model.orchestrator.subtitle}. Hermes coordinates the agents; JEV is an on-demand partner.`;
+      ? `Project map · ${model.orchestrator.subtitle}`
+      : `Fleet map · ${model.orchestrator.subtitle}`;
+  }
+  const ctxMeta = $('#arch-ctx-meta');
+  if (ctxMeta) {
+    ctxMeta.textContent = project
+      ? `${archProjectLaneCount(project)} lanes · ${project.dispatches} dispatches${S.strategy.projects[project.name]?.apply ? ' · checked' : ''}`
+      : `${S.summary.agents} agents · ${S.summary.projects} projects`;
+  }
+  for (const id of ['arch-project-details', 'arch-project-browser']) {
+    const disclosure = document.getElementById(id);
+    if (disclosure) disclosure.hidden = false;
   }
   archSetStatus(overall, archOverall(model));
   if (meta) {
@@ -1494,6 +1553,17 @@ function renderArchProjects(model) {
     </button>`;
   }).join('');
   rail.innerHTML = fleet + tabs;
+  renderArchPicker(model);
+  const count = $('#arch-browse-count');
+  if (count) count.textContent = `(${S.scan.projects.length})`;
+  const label = $('#arch-project-label');
+  if (label) label.textContent = project ? project.name : 'Fleet overview';
+  const dot = $('#arch-ctx-dot');
+  if (dot) {
+    const checked = project && S.strategy.projects[project.name]?.apply;
+    const lanes = project ? archProjectLaneCount(project) : S.summary.agents;
+    dot.dataset.state = !project ? 'fleet' : checked && lanes ? 'ok' : lanes ? 'warn' : 'empty';
+  }
   const active = rail.querySelector('.project-tab.on');
   if (active) {
     // Keep the open project clear of the rail's edge fade (18px) with a little air.
@@ -2221,13 +2291,42 @@ function archInspectorGate(model) {
     <div class="inspector-note">Gate counts and failure classes are read from the local gate/routing evidence. They are not simulated progress.</div>`;
 }
 
+function archDrawerOpen() {
+  const el = $('#arch-inspector');
+  return !!el && el.dataset.open === 'true' && !archInspectorCollapsed();
+}
+
+function archAnimateDrawer() {
+  const el = $('#arch-inspector');
+  const g = uiGsap();
+  if (!el || !g) return;
+  try {
+    g.fromTo(el,
+      { x: 28, autoAlpha: 0 },
+      { x: 0, autoAlpha: 1, duration: 0.24, ease: 'power2.out', overwrite: 'auto', clearProps: 'transform,opacity,visibility' });
+  } catch {}
+}
+
+function archSyncDetailsButton() {
+  const button = document.querySelector('[data-arch-inspector-toggle]');
+  if (!button) return;
+  const open = archDrawerOpen();
+  button.setAttribute('aria-expanded', open ? 'true' : 'false');
+  button.title = open ? 'Hide details drawer (I)' : 'Show details drawer (I)';
+}
+
 function renderArchInspector() {
   const el = $('#arch-inspector');
   if (!el) return;
   const selection = ARCH_UI.selection || {};
+  const wasOpen = el.dataset.open === 'true';
   el.dataset.open = ARCH_UI.selectionExplicit || (selection.kind && selection.kind !== 'orchestrator') ? 'true' : 'false';
   const scrim = $('#arch-sheet-scrim');
   if (scrim) scrim.hidden = !(ARCH_UI.mode === 'stacked' && el.dataset.open === 'true' && !archInspectorCollapsed());
+  archSyncDetailsButton();
+  // The drawer opens with a short fade and slide; stacked mode keeps its CSS
+  // sheet animation instead so the two never fight over the same element.
+  if (!wasOpen && el.dataset.open === 'true' && !archInspectorCollapsed() && ARCH_UI.mode === 'canvas') archAnimateDrawer();
   const model = ARCH_UI.model;
   if (!model) {
     el.innerHTML = '<div class="inspector-empty">The architecture view is waiting for live state.</div>';
@@ -2281,7 +2380,7 @@ function renderArchInspector() {
         <li class="cyan"><span class="mdot"></span><span class="it">Cyan is selection and active connection, never an execution state.</span></li>
         <li class="violet"><span class="mdot"></span><span class="it">Violet marks the shared Orchestrator; Hermes and JEV keep separate identity accents.</span></li>
       </div></div>
-      <div class="inspector-block"><h4>Map controls</h4><p>Drag the background to pan, scroll to zoom, press <b>0</b> to fit and <b>1</b> to reset. On narrow screens the map becomes a vertical flow.</p></div>`;
+      <div class="inspector-block"><h4>Map controls</h4><p>Drag the background to pan, scroll to move, Ctrl+scroll to zoom. Press <b>R</b> for the readable view, <b>0</b> to fit all, <b>C</b> to focus the selection and <b>1</b> to reset. On narrow screens the map becomes a vertical flow.</p></div>`;
   }
   el.innerHTML = head + `<div class="inspector-body">${body}</div>`;
 }
@@ -2391,12 +2490,18 @@ function selectArchNode(selection) {
   ARCH_UI.selectionExplicit = !!(ARCH_UI.selection.kind);
   applyArchSelection();
   renderArchInspector();
-  if (ARCH_UI.mode !== 'stacked') return;
+  archSaveView(ARCH_UI.viewKey);
+  // Selecting never moves the viewport; closing the drawer returns keyboard
+  // focus to the inspected panel instead of stranding it.
   requestAnimationFrame(() => {
     const inspector = $('#arch-inspector');
     if (ARCH_UI.selection.kind) {
-      const close = inspector && inspector.querySelector('[data-clear-inspector]');
-      if (close) close.focus({ preventScroll: true });
+      // The bottom sheet takes focus when it opens; the desktop drawer leaves
+      // focus where the user put it so selecting never yanks the keyboard.
+      if (ARCH_UI.mode === 'stacked') {
+        const close = inspector && inspector.querySelector('[data-clear-inspector]');
+        if (close) close.focus({ preventScroll: true });
+      }
       return;
     }
     const previousAgent = previous.kind === 'agent' ? previous.id : previous.kind === 'connection' ? previous.agentId : null;
@@ -4052,6 +4157,12 @@ function renderSimHeader(model) {
   if (live) { live.className = 'live-indicator sim'; live.innerHTML = '<i></i><span>simulated</span>'; }
   const conditions = $('#arch-conditions');
   if (conditions) conditions.innerHTML = '';
+  const ctxMeta = $('#arch-ctx-meta');
+  if (ctxMeta) ctxMeta.textContent = `scenario · ${EXEC.sim.title}`;
+  for (const id of ['arch-project-details', 'arch-project-browser']) {
+    const disclosure = document.getElementById(id);
+    if (disclosure) { disclosure.hidden = true; disclosure.open = false; }
+  }
   document.title = 'Simulator · agent2mind command';
 }
 
@@ -4341,11 +4452,14 @@ function archMarkInteracted() {
 
 // Per-viewer presentation preferences. They change geometry only: never
 // selection, execution state or what is dispatched.
-const ARCH_LAYOUT = { arrangement: 'auto', density: 'full', edges: 'subtle', applied: null };
+const ARCH_LAYOUT = { arrangement: 'auto', density: 'compact', edges: 'subtle', applied: null };
 try {
   const a = localStorage.getItem('a2m-map-arrangement');
   if (['auto', 'grid', 'wide', 'column'].includes(a)) ARCH_LAYOUT.arrangement = a;
-  if (localStorage.getItem('a2m-map-density') === 'compact') ARCH_LAYOUT.density = 'compact';
+  // Compact is the default: the map shows operational essentials and the
+  // details drawer carries the lists. An explicit saved Full is respected.
+  const d = localStorage.getItem('a2m-map-density');
+  ARCH_LAYOUT.density = d === 'full' ? 'full' : 'compact';
   if (localStorage.getItem('a2m-map-edges') === 'clear') ARCH_LAYOUT.edges = 'clear';
 } catch {}
 
@@ -4385,7 +4499,13 @@ function archApplyArrangement() {
     world.style.setProperty('--map-w', c.width + 'px');
     world.style.setProperty('--map-cols', String(c.cols));
   };
-  const best = AM.chooseLayout(
+  // Auto arranges for the readable default view: the widest columns that
+  // fit at full size. Explicit arrangements keep their single candidate.
+  // "Fit all" fits whatever arrangement is applied; it never re-chooses.
+  const chooser = ARCH_LAYOUT.arrangement === 'auto' && AM.chooseReadableLayout
+    ? AM.chooseReadableLayout
+    : AM.chooseLayout;
+  const best = chooser(
     AM.layoutCandidates(ARCH_LAYOUT.arrangement, count),
     (c) => { set(c); return { width: world.offsetWidth, height: world.offsetHeight }; },
     { width: viewport.clientWidth, height: viewport.clientHeight }
@@ -4408,8 +4528,14 @@ function archRelayout(animate) {
   archApplyArrangement();
   const now = ARCH_LAYOUT.applied ? ARCH_LAYOUT.applied.cols + ':' + ARCH_LAYOUT.applied.width : '';
   if (ARCH_UI.mode === 'canvas') {
-    ARCH_UI.view.manual = false;
-    fitArchView(animate);
+    // A rearranged map returns to the pinned view: fit-all stays fitted,
+    // everything else returns to the readable view.
+    if (ARCH_UI.viewMode === 'fit') {
+      ARCH_UI.view.manual = false;
+      fitArchView(animate);
+    } else {
+      readableArchView(animate);
+    }
   }
   if (!moving || previous === now) { drawArchEdges(); return; }
   const svg = $('#arch-edges');
@@ -4537,11 +4663,19 @@ function applyArchView(animate) {
   world.classList.toggle('no-transition', !animate);
   world.style.transform = `translate3d(${ARCH_UI.view.x}px, ${ARCH_UI.view.y}px, 0) scale(${ARCH_UI.view.scale})`;
   if (zoom) zoom.textContent = Math.round(ARCH_UI.view.scale * 100) + '%';
+  // Below reading scale the panels drop their quietest rows (metrics, latest
+  // result) so the overview stays scannable. State, task, active counts and
+  // blocker reasons always stay visible.
+  world.dataset.zoomTier = ARCH_UI.mode === 'canvas' && ARCH_UI.view.scale < 0.75 ? 'overview' : 'read';
+  archSaveView(ARCH_UI.viewKey);
   if (animate) {
     setTimeout(() => { if (world) world.classList.add('no-transition'); }, 420);
   }
 }
 
+// Fit all: the optional whole-graph overview. It may shrink a large fleet
+// below reading scale — that is the honest meaning of "fit everything" — and
+// stays pinned through resizes until another view is chosen.
 function fitArchView(animate) {
   if (ARCH_UI.mode !== 'canvas') return;
   const viewport = $('#arch-canvas');
@@ -4559,25 +4693,84 @@ function fitArchView(animate) {
     y: Math.max(18, (vh - h * scale) / 2),
     manual: false
   };
+  ARCH_UI.viewMode = 'fit';
   viewport.scrollLeft = 0;
   viewport.scrollTop = 0;
   applyArchView(animate);
 }
 
-function resetArchView() {
+// Readable view: the default. The orchestration area (Orchestrator, Hermes,
+// JEV and the first worker rows) renders at ~100% anchored at the top; the
+// user pans or scrolls to further workers instead of shrinking everything.
+function readableArchView(animate) {
   if (ARCH_UI.mode !== 'canvas') return;
   const viewport = $('#arch-canvas');
   const world = $('#arch-world');
   if (!viewport || !world) return;
+  const w = world.offsetWidth;
+  const h = world.offsetHeight;
+  const vw = viewport.clientWidth;
+  const vh = viewport.clientHeight;
+  if (!w || !h || !vw || !vh) return;
+  const scale = archClamp(Math.min(1, (vw - 32) / w), 0.55, 1);
   ARCH_UI.view = {
-    scale: 1,
-    x: Math.max(0, (viewport.clientWidth - world.offsetWidth) / 2),
-    y: 0,
+    scale,
+    x: (vw - w * scale) / 2,
+    y: 16,
+    manual: true
+  };
+  ARCH_UI.viewMode = 'read';
+  viewport.scrollLeft = 0;
+  viewport.scrollTop = 0;
+  applyArchView(animate);
+}
+
+function archSelectedElement() {
+  const selection = ARCH_UI.selection || {};
+  const world = $('#arch-world');
+  if (!world) return null;
+  const byAgent = (id) => (id ? world.querySelector(`[data-arch-agent="${String(id).replace(/"/g, '')}"]`) : null);
+  if (selection.kind === 'agent') return byAgent(selection.id);
+  if (selection.kind === 'connection') return byAgent(selection.agentId);
+  if (selection.kind === 'hermes') return world.querySelector('[data-arch-hermes]');
+  if (selection.kind === 'jev') return world.querySelector('[data-arch-jev]');
+  if (selection.kind === 'gate') return world.querySelector('[data-select-gate]');
+  if (selection.kind === 'task' && selection.id) {
+    const hit = (S.capabilities?.agents || []).find((agent) => (agent.tasks || []).includes(selection.id));
+    if (hit) return byAgent(hit.id);
+  }
+  return world.querySelector('[data-arch-orchestrator]');
+}
+
+// Focus selected: center the selected component at the current zoom. This is
+// the only selection-driven camera move, and it only runs on explicit request
+// (Focus button or C) — selecting a panel never moves the viewport by itself.
+function focusArchSelection(animate) {
+  if (ARCH_UI.mode !== 'canvas') return;
+  const viewport = $('#arch-canvas');
+  const world = $('#arch-world');
+  if (!viewport || !world) return;
+  const el = archSelectedElement();
+  if (!el || !el.offsetWidth) return;
+  const r = archOffsetIn(el, world);
+  const scale = ARCH_UI.view.scale || 1;
+  ARCH_UI.view = {
+    scale,
+    x: viewport.clientWidth / 2 - scale * (r.left + r.width / 2),
+    y: viewport.clientHeight / 2 - scale * (r.top + r.height / 2),
     manual: true
   };
   viewport.scrollLeft = 0;
   viewport.scrollTop = 0;
-  applyArchView(true);
+  applyArchView(animate);
+  archMarkInteracted();
+}
+
+// Reset view restores the documented default: the readable view. It touches
+// pan/zoom only — never selection, arrangement, filters or execution state.
+function resetArchView() {
+  if (ARCH_UI.mode !== 'canvas') return;
+  readableArchView(true);
   archMarkInteracted();
 }
 
@@ -4748,6 +4941,8 @@ function scheduleArchLayout() {
     ARCH_LAYOUT_RAF = null;
     if (!archVisible() || !ARCH_UI.model) return;
     if (ARCH_UI.mode === 'canvas') {
+      // A fitted overview re-fits on resize; a readable or hand-placed view
+      // keeps its anchor instead of jumping.
       if (!ARCH_UI.view.manual) { archApplyArrangement(); fitArchView(false); }
       else applyArchView(false);
       drawArchEdges();
@@ -4965,10 +5160,9 @@ function renderArchitecture() {
   const viewChanged = ARCH_UI.viewKey !== viewKey;
   const modeChanged = ARCH_UI.mode !== mode;
   if (viewChanged) {
+    archSaveView(ARCH_UI.viewKey);
     ARCH_UI.viewKey = viewKey;
-    ARCH_UI.view.manual = false;
-    ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
-    ARCH_UI.selectionExplicit = false;
+    archRestoreView(viewKey);
     ARCH_SESSION.deploy = null;
     ARCH_SESSION.project = project ? project.name : '';
   }
@@ -5018,8 +5212,10 @@ function renderArchitecture() {
     if (ARCH_UI.mode === 'canvas') {
       // A manually panned/zoomed view keeps its arrangement; a fitted one re-chooses.
       if (!ARCH_UI.view.manual || !ARCH_LAYOUT.applied) archApplyArrangement();
-      if (!ARCH_UI.view.manual) fitArchView(false);
-      else applyArchView(false);
+      if (!ARCH_UI.view.manual) {
+        if (ARCH_UI.viewMode === 'fit') fitArchView(false);
+        else readableArchView(false);
+      } else applyArchView(false);
       drawArchEdges();
     } else {
       archApplyArrangement();
@@ -5055,18 +5251,22 @@ function archInspectorCollapsed() {
 function archSyncInspector() {
   const root = $('#arch-root');
   if (root) root.dataset.inspector = archInspectorCollapsed() ? 'collapsed' : 'expanded';
-  const button = document.querySelector('[data-arch-inspector-toggle]');
-  if (button) {
-    const collapsed = archInspectorCollapsed();
-    button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-    button.title = collapsed ? 'Show side panel (I)' : 'Hide side panel (I)';
-  }
+  archSyncDetailsButton();
   try { localStorage.setItem('a2m-inspector', archInspectorCollapsed() ? 'collapsed' : 'expanded'); } catch {}
 }
 
 function archToggleInspector() {
   ARCH_UI.inspectorCollapsed = !archInspectorCollapsed();
   archSyncInspector();
+  if (!archInspectorCollapsed()) {
+    // Opening Details always reveals something: with the default overview
+    // selection the drawer would otherwise stay shut.
+    const selection = ARCH_UI.selection || {};
+    if (!selection.kind) ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
+    if (!ARCH_UI.selectionExplicit && !(ARCH_UI.selection.kind && ARCH_UI.selection.kind !== 'orchestrator')) {
+      ARCH_UI.selectionExplicit = true;
+    }
+  }
   renderArchInspector();
   scheduleArchLayout();
   archMarkInteracted();
@@ -5082,7 +5282,9 @@ function archSyncMotion() {
     button.setAttribute('aria-pressed', ARCH_UI.motion ? 'true' : 'false');
     button.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
   }
-  try { localStorage.setItem('a2m-motion', ARCH_UI.motion ? 'on' : 'off'); } catch {}
+  // The stored value is an explicit user choice only (written by the toggle
+  // handler), so a fresh visit keeps following the OS reduced-motion setting
+  // instead of locking to an implicit default.
 }
 
 function initArchitecture() {
@@ -5165,7 +5367,9 @@ function initArchitecture() {
     if (e.target !== canvas) return;
     if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomArch(1.16); }
     else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomArch(0.86); }
+    else if (e.key === 'r' || e.key === 'R') { e.preventDefault(); readableArchView(true); archMarkInteracted(); }
     else if (e.key === '0') { e.preventDefault(); fitArchView(true); archMarkInteracted(); }
+    else if (e.key === 'c' || e.key === 'C') { e.preventDefault(); focusArchSelection(true); }
     else if (e.key === '1') { e.preventDefault(); resetArchView(); }
     else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); archToggleFullscreen(); }
     else if (e.key === 'i' || e.key === 'I') { e.preventDefault(); archToggleInspector(); }
@@ -5191,12 +5395,26 @@ function initArchitecture() {
       zoomArch(direction === 'in' ? 1.16 : 0.86);
       return;
     }
+    if (target.closest('[data-arch-read]')) { readableArchView(true); archMarkInteracted(); return; }
     if (target.closest('[data-arch-fit]')) { fitArchView(true); archMarkInteracted(); return; }
+    if (target.closest('[data-arch-focus]')) { focusArchSelection(true); return; }
     if (target.closest('[data-arch-reset]')) { resetArchView(); return; }
+    if (target.closest('[data-arch-inactive]')) {
+      ARCH_UI.hideInactiveEdges = !ARCH_UI.hideInactiveEdges;
+      const root = $('#arch-root');
+      if (root) {
+        if (ARCH_UI.hideInactiveEdges) root.dataset.hideInactive = 'true';
+        else delete root.dataset.hideInactive;
+      }
+      const btn = target.closest('[data-arch-inactive]');
+      if (btn) btn.setAttribute('aria-pressed', ARCH_UI.hideInactiveEdges ? 'false' : 'true');
+      return;
+    }
     if (target.closest('[data-arch-fullscreen]')) { archToggleFullscreen(); return; }
     if (target.closest('[data-arch-motion]')) {
       ARCH_UI.motion = !ARCH_UI.motion;
       ARCH_UI.motionOverride = true;
+      try { localStorage.setItem('a2m-motion', ARCH_UI.motion ? 'on' : 'off'); } catch {}
       archSyncMotion();
       const motion = execMotion();
       if (motion) motion.clear();
@@ -5239,9 +5457,14 @@ function initArchitecture() {
     if (simCancelButton) { if (EXEC.mode === 'sim') simCancel(simCancelButton.dataset.simCancel); return; }
     const simRetryButton = target.closest('[data-sim-retry]');
     if (simRetryButton) { if (EXEC.mode === 'sim') simRetry(simRetryButton.dataset.simRetry); return; }
+    if (target.closest('#arch-project-trigger')) { archPickerToggle(); return; }
+    const pick = target.closest('[data-arch-pick]');
+    if (pick) { archPickerChoose(pick.dataset.archPick); return; }
     const projectTab = target.closest('[data-arch-project]');
     if (projectTab) {
       selectArchProject(projectTab.dataset.archProject === '__fleet' ? '' : projectTab.dataset.archProject);
+      const browser = $('#arch-project-browser');
+      if (browser) browser.open = false;
       return;
     }
     const selectAgent = target.closest('[data-select-agent]');
@@ -5279,14 +5502,6 @@ function initArchitecture() {
     const t = e.target;
     if (!t || !t.matches) return;
     if (t.matches('[data-map-option]')) archSetLayoutOption(t.name.replace('map-', ''), t.value);
-    else if (t.matches('[data-map-quiet-edges]')) {
-      ARCH_UI.hideInactiveEdges = !!t.checked;
-      const root = $('#arch-root');
-      if (root) {
-        if (ARCH_UI.hideInactiveEdges) root.dataset.hideInactive = 'true';
-        else delete root.dataset.hideInactive;
-      }
-    }
     else if (t.matches('#exec-source')) setExecSource(t.value);
     else if (t.matches('#exec-orca-run')) { EXEC.orcaRun = t.value; EXEC.primed = false; execRetryLive(); }
     else if (t.matches('#exec-sim-scenario')) { EXEC.scenario = t.value; simRestart(); }
@@ -5307,13 +5522,62 @@ function initArchitecture() {
     });
     worldEl.addEventListener('pointerleave', () => archEdgeHover(null, false));
   }
+  // One dropdown at a time: opening Project details or the browser closes
+  // the other and the layout menu.
+  document.addEventListener('toggle', (e) => {
+    const opened = e.target;
+    if (!opened || !opened.open || !(opened.classList.contains('ctx-details') || opened.classList.contains('map-layout-menu'))) return;
+    document.querySelectorAll('.ctx-details[open], .map-layout-menu[open]').forEach((other) => {
+      if (other !== opened) other.open = false;
+    });
+    archPickerClose(false);
+  }, true);
+  const pickerSearch = $('#arch-project-search');
+  if (pickerSearch) {
+    pickerSearch.addEventListener('input', () => renderArchPicker());
+    pickerSearch.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); archPickerMove(1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); archPickerMove(-1); }
+      else if (e.key === 'Enter') { e.preventDefault(); archPickerChoose(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); archPickerClose(true); }
+      else if (e.key === 'Home') { e.preventDefault(); ARCH_PICKER.activeValue = null; archPickerMove(1); }
+      else if (e.key === 'End') { e.preventDefault(); ARCH_PICKER.activeValue = null; archPickerMove(-1); }
+    });
+  }
+  const pickerList = $('#arch-project-options');
+  if (pickerList) {
+    pickerList.addEventListener('mousemove', (e) => {
+      const row = e.target.closest ? e.target.closest('[data-arch-pick]') : null;
+      if (row && ARCH_PICKER.activeValue !== row.dataset.archPick) {
+        ARCH_PICKER.activeValue = row.dataset.archPick;
+        archPickerPaintActive();
+      }
+    });
+  }
+  const pickerTrigger = $('#arch-project-trigger');
+  if (pickerTrigger) {
+    pickerTrigger.addEventListener('keydown', (e) => {
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !archPickerIsOpen()) {
+        e.preventDefault();
+        archPickerOpen();
+      }
+    });
+  }
   document.addEventListener('click', (e) => {
     const menu = document.querySelector('.map-layout-menu[open]');
     if (menu && !menu.contains(e.target)) menu.open = false;
+    const drop = e.target.closest ? e.target.closest('.ctx-details') : null;
+    document.querySelectorAll('.ctx-details[open]').forEach((other) => {
+      if (other !== drop) other.open = false;
+    });
+    if (archPickerIsOpen() && !(e.target.closest && e.target.closest('#arch-project-picker'))) archPickerClose(false);
   });
   document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && archPickerIsOpen()) { archPickerClose(true); return; }
     const menu = document.querySelector('.map-layout-menu[open]');
     if (e.key === 'Escape' && menu) { menu.open = false; menu.querySelector('summary').focus(); return; }
+    const drop = document.querySelector('.ctx-details[open]');
+    if (e.key === 'Escape' && drop) { drop.open = false; const s = drop.querySelector('summary'); if (s) s.focus(); return; }
     if (e.key === 'Escape' && archVisible() && !document.querySelector('.modal:not([hidden])')) {
       const root = $('#arch-root');
       if (root && document.activeElement && root.contains(document.activeElement)) {
@@ -5333,7 +5597,19 @@ function initArchitecture() {
     if (document.hidden) archSetPaused(true);
     else if (archVisible()) archSetPaused(false);
   });
+  const tabsNav = $('#tabs');
+  if (tabsNav) {
+    let tabScrollT = null;
+    tabsNav.addEventListener('scroll', () => {
+      tabsNav.classList.add('no-slide');
+      updateTabIndicator();
+      clearTimeout(tabScrollT);
+      tabScrollT = setTimeout(() => tabsNav.classList.remove('no-slide'), 140);
+    }, { passive: true });
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => updateTabIndicator()).catch(() => {});
   window.addEventListener('resize', () => {
+    updateTabIndicator();
     clearTimeout(ARCH_RESIZE);
     ARCH_RESIZE = setTimeout(() => {
       if (!S || !archVisible()) return;
@@ -5358,21 +5634,167 @@ function initArchitecture() {
 
 function selectArchProject(name) {
   ARCH_OP_GEN++;
+  // The outgoing viewport is saved; renderArchitecture restores the incoming
+  // project's remembered view (or the readable default) via viewChanged.
+  archSaveView(ARCH_UI.viewKey);
   ARCH_PROJECT = name || '';
   ARCH_PLAN = null;
   ARCH_SESSION.deploy = null;
   ARCH_SESSION.project = name || '';
   ARCH_UI.activity = { name: '', data: null, at: 0, loading: false, error: null, gen: ARCH_UI.activity.gen + 1 };
-  ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
-  ARCH_UI.selectionExplicit = false;
-  ARCH_UI.view.manual = false;
-  ARCH_UI.viewKey = name || '__fleet__';
   EXEC.primed = false; // a new scope's existing runs are history, not news
   EXEC.filter = '';
   stopArchActivity();
   const project = archProject();
   document.title = (project ? project.name : 'Fleet') + ' · agent2mind command';
   renderArchitecture();
+  archAcknowledgeProject();
+}
+
+// Brief accent acknowledgment on the project selector. Purely visual, always
+// interruptible: re-selecting restarts the flash instead of queueing one.
+function archAcknowledgeProject() {
+  const wrap = document.querySelector('.ctx-select');
+  if (!wrap) return;
+  wrap.classList.remove('is-ack');
+  void wrap.offsetWidth;
+  wrap.classList.add('is-ack');
+  clearTimeout(archAcknowledgeProject.timer);
+  archAcknowledgeProject.timer = setTimeout(() => wrap.classList.remove('is-ack'), 320);
+}
+
+/* ---------- project picker: one click, search, full keyboard control ------------------------ */
+
+const ARCH_PICKER = { activeValue: null };
+
+function archPickerRows() {
+  const rows = [{
+    value: '__fleet',
+    label: 'Fleet overview',
+    meta: `${S.summary.agents} agents · ${S.summary.projects} projects`,
+    state: 'fleet',
+    current: !ARCH_PROJECT
+  }];
+  for (const p of S.scan.projects) {
+    const lanes = archProjectLaneCount(p);
+    const checked = !!S.strategy.projects[p.name]?.apply;
+    rows.push({
+      value: p.name,
+      label: p.name,
+      meta: `${lanes} lane${lanes === 1 ? '' : 's'} · ${p.dispatches} dsp${checked ? ' · checked' : ''}`,
+      state: checked && lanes ? 'ok' : lanes ? 'warn' : 'empty',
+      current: ARCH_PROJECT === p.name
+    });
+  }
+  return rows;
+}
+
+function archPickerIsOpen() {
+  const drop = $('#arch-picker-drop');
+  return !!drop && !drop.hidden;
+}
+
+// Rebuilds the option list. Skips work when nothing visible changed so polls
+// never steal the list's scroll position from under the user.
+function renderArchPicker() {
+  const list = $('#arch-project-options');
+  const search = $('#arch-project-search');
+  if (!list || !S) return;
+  const filter = (search ? search.value : '').trim().toLowerCase();
+  const visible = archPickerRows().filter((row) => !filter || row.label.toLowerCase().includes(filter));
+  const sig = visible.map((row) => `${row.value}:${row.meta}:${row.current ? 1 : 0}`).join('|');
+  if (list.dataset.sig !== sig) {
+    list.dataset.sig = sig;
+    const st = list.scrollTop;
+    list.innerHTML = visible.length
+      ? visible.map((row, index) => `<li role="option" id="arch-opt-${index}" class="ctx-opt${row.current ? ' is-current' : ''}" data-arch-pick="${esc(row.value)}" aria-selected="${row.current ? 'true' : 'false'}">
+          <span class="ctx-opt-dot" data-state="${row.state}" aria-hidden="true"></span>
+          <span class="ctx-opt-name">${esc(row.label)}</span>
+          <span class="ctx-opt-meta">${esc(row.meta)}</span>
+          ${row.current ? '<span class="ctx-opt-open" aria-hidden="true">open</span>' : ''}
+        </li>`).join('')
+      : '<li class="ctx-opt-empty" aria-hidden="true">No project matches this filter.</li>';
+    list.scrollTop = st;
+  }
+  if (ARCH_PICKER.activeValue == null || !visible.some((row) => row.value === ARCH_PICKER.activeValue)) {
+    const fallback = visible.find((row) => row.current) || visible[0];
+    ARCH_PICKER.activeValue = fallback ? fallback.value : null;
+  }
+  archPickerPaintActive();
+}
+
+function archPickerPaintActive() {
+  const list = $('#arch-project-options');
+  const search = $('#arch-project-search');
+  if (!list) return;
+  let activeId = '';
+  list.querySelectorAll('[data-arch-pick]').forEach((el) => {
+    const on = el.dataset.archPick === ARCH_PICKER.activeValue;
+    el.classList.toggle('is-active', on);
+    if (on) activeId = el.id;
+  });
+  if (search) search.setAttribute('aria-activedescendant', activeId);
+  const active = activeId ? list.querySelector('#' + CSS.escape(activeId)) : null;
+  if (active && archPickerIsOpen()) {
+    const top = active.offsetTop;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + active.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = top + active.offsetHeight - list.clientHeight;
+    }
+  }
+}
+
+function archPickerOpen() {
+  const drop = $('#arch-picker-drop');
+  const trigger = $('#arch-project-trigger');
+  const search = $('#arch-project-search');
+  if (!drop || !trigger || archPickerIsOpen()) return;
+  document.querySelectorAll('.ctx-details[open], .map-layout-menu[open]').forEach((other) => { other.open = false; });
+  ARCH_PICKER.activeValue = ARCH_PROJECT || '__fleet';
+  renderArchPicker();
+  drop.hidden = false;
+  trigger.setAttribute('aria-expanded', 'true');
+  document.querySelector('#arch-project-picker')?.classList.add('is-open');
+  if (search) {
+    search.value = '';
+    renderArchPicker();
+    search.focus();
+  }
+}
+
+function archPickerClose(returnFocus) {
+  const drop = $('#arch-picker-drop');
+  const trigger = $('#arch-project-trigger');
+  if (!drop || drop.hidden) return;
+  drop.hidden = true;
+  document.querySelector('#arch-project-picker')?.classList.remove('is-open');
+  if (trigger) {
+    trigger.setAttribute('aria-expanded', 'false');
+    if (returnFocus) trigger.focus();
+  }
+}
+
+function archPickerToggle() {
+  if (archPickerIsOpen()) archPickerClose(true);
+  else archPickerOpen();
+}
+
+function archPickerMove(delta) {
+  const list = $('#arch-project-options');
+  if (!list) return;
+  const values = [...list.querySelectorAll('[data-arch-pick]')].map((el) => el.dataset.archPick);
+  if (!values.length) return;
+  let index = values.indexOf(ARCH_PICKER.activeValue);
+  index = index < 0 ? (delta > 0 ? 0 : values.length - 1) : (index + delta + values.length) % values.length;
+  ARCH_PICKER.activeValue = values[index];
+  archPickerPaintActive();
+}
+
+function archPickerChoose(value) {
+  const target = value == null ? ARCH_PICKER.activeValue : value;
+  if (target == null) return;
+  archPickerClose(true);
+  selectArchProject(target === '__fleet' ? '' : target);
 }
 
 function openArchProjects() {
@@ -6569,10 +6991,25 @@ function hashTarget(hash) {
   return { tab: TABS.includes(tab) ? tab : 'fleet', mode: '' };
 }
 
+// The selected-tab underline is a single sliding bar rather than a static
+// per-tab underline. Plain style writes plus a CSS transition keep it smooth
+// with or without the GSAP CDN; the transition itself is interruptible.
+function updateTabIndicator() {
+  const nav = $('#tabs');
+  const bar = $('#tab-indicator');
+  const active = nav ? nav.querySelector('.tab.on') : null;
+  if (!nav || !bar || !active) return;
+  document.body.classList.add('tab-indicator-on');
+  bar.style.left = (active.offsetLeft - nav.scrollLeft + 12) + 'px';
+  bar.style.width = Math.max(8, active.offsetWidth - 24) + 'px';
+}
+
 function showTab(name, push, mode) {
   if (!TABS.includes(name)) name = 'fleet';
   const nextMode = name === 'architecture' ? (mode === 'sim' ? 'sim' : 'live') : '';
+  document.body.dataset.tab = name;
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  updateTabIndicator();
   TABS.forEach((t) => { const el = document.getElementById('tab-' + t); if (el) el.hidden = t !== name; });
   if (push) history.replaceState(null, '', '#' + name + (nextMode === 'sim' ? '/simulator' : ''));
   if (name === 'architecture') {

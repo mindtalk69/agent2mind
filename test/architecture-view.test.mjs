@@ -56,12 +56,25 @@ test('the review gate labels metric scope and separates returned from reviewed',
 
 test('inspection filters never touch execution state', () => {
   assert.match(html, /data-arch-active-only/);
-  assert.match(html, /data-map-quiet-edges/);
+  assert.match(html, /data-arch-inactive/);
   assert.match(html, /id="arch-filter-note"/);
   assert.match(app, /function archApplyActiveFilter\(\)/);
   assert.match(app, /data-arch-filter-clear/);
   assert.match(css, /\.arch-root\[data-active-only="true"\] \.agent-panel:not\(\[data-activity="working"\]\)\{display:none\}/);
   assert.match(css, /\.arch-root\[data-hide-inactive="true"\] \.edge-group:not\(/);
+});
+
+test('the project picker opens on one click with search and keyboard control', () => {
+  assert.match(html, /id="arch-project-trigger"/);
+  assert.match(html, /aria-haspopup="listbox"/);
+  assert.match(html, /id="arch-project-options" role="listbox"/);
+  assert.match(html, /id="arch-project-search"/);
+  assert.match(app, /function archPickerOpen\(\)/);
+  assert.match(app, /function archPickerChoose\(value\)/);
+  assert.match(app, /data-arch-pick/);
+  assert.match(app, /aria-activedescendant/);
+  assert.match(css, /\.ctx-picker-drop\[hidden\]\{display:none\}/);
+  assert.match(css, /\.ctx-opt\.is-current \.ctx-opt-name/);
 });
 
 test('hover and keyboard focus emphasize a component’s own paths', () => {
@@ -98,7 +111,13 @@ test('fit and reset clear native scroll so the transform stays truthful', () => 
   assert.match(app.slice(fit, fit + 800), /viewport\.scrollLeft = 0/);
   const reset = app.indexOf('function resetArchView(');
   assert.notEqual(reset, -1, 'resetArchView exists');
-  assert.match(app.slice(reset, reset + 800), /viewport\.scrollTop = 0/);
+  assert.match(app.slice(reset, reset + 400), /readableArchView\(true\)/);
+  const read = app.indexOf('function readableArchView(');
+  assert.notEqual(read, -1, 'readableArchView exists');
+  assert.match(app.slice(read, read + 1000), /viewport\.scrollTop = 0/);
+  const focus = app.indexOf('function focusArchSelection(');
+  assert.notEqual(focus, -1, 'focusArchSelection exists');
+  assert.match(app.slice(focus, focus + 1100), /viewport\.scrollTop = 0/);
   const zoom = app.indexOf('function zoomArch(');
   assert.notEqual(zoom, -1, 'zoomArch exists');
   assert.match(app.slice(zoom, zoom + 1200), /viewport\.scrollLeft/);
@@ -107,7 +126,7 @@ test('fit and reset clear native scroll so the transform stays truthful', () => 
 test('the inspector toggle hides the side panel and widens the map', () => {
   assert.match(html, /data-arch-inspector-toggle/);
   assert.match(html, /aria-controls="arch-inspector"/);
-  assert.match(html, /aria-expanded="true"/);
+  assert.match(html, /data-arch-inspector-toggle[^>]*aria-expanded="/);
   assert.match(css, /\.arch-root\[data-inspector="collapsed"\] \.cmd-grid\{grid-template-columns:minmax\(0,1fr\);grid-template-areas:"map" "activity"\}/);
   assert.match(css, /\.arch-root\[data-inspector="collapsed"\] \.inspector/);
   assert.match(app, /function archToggleInspector\(\)/);
@@ -119,7 +138,7 @@ test('the inspector toggle hides the side panel and widens the map', () => {
 
 test('the panel toggle is reachable from the keyboard', () => {
   assert.match(app, /e\.key === 'i' \|\| e\.key === 'I'/);
-  assert.match(html, /I to toggle the side panel/);
+  assert.match(html, /I to toggle the details drawer/);
 });
 
 test('the orchestration map expands to full screen and back', () => {

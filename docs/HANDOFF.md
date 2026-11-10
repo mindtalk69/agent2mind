@@ -1,5 +1,36 @@
 # Handoff — state of agent2mind
 
+_2026-11-10, project picker: replaced the native datalist input with a one-click command-style
+picker — trigger button with status dot, search field, and one row per map (state dot, lanes,
+dispatches, checked flag, OPEN marker), with Arrow/Enter/Esc/Home/End keyboard control, outside-
+click and mutual-exclusion with the other dropdowns, and per-project viewport memory unchanged.
+Verified in headless Chromium (filter, keyboard, mouse, Esc/outside dismiss, selection preserved).
+Shot at `docs/screenshots/arch-project-picker.png`. `npm test` passes 410/410._
+
+_2026-11-10, Architecture workspace redesign: the orchestration map is now the main surface —
+compact header + sliding tab indicator, one project/context toolbar (searchable selector, status,
+Live/Simulator, single consolidated Refresh), and a tall canvas (measured 208px from the top,
+70% of a 1855×915 viewport, 100% readable zoom) with the inspector as an overlay details drawer.
+New view controls: **Read** (default), **Fit all**, **Focus** (keys R/0/C, Reset = readable
+default); Auto arrangement picks the widest columns fitting at full size (`chooseReadableLayout`,
+tested); compact panels by default with lists in the drawer; per-project viewport+selection memory;
+quiet-routes toggle as **All routes**; motion preference persists only on explicit toggle so fresh
+visits honor OS reduced-motion. Verified in headless Chromium: dark/light/mobile/200%-zoom-proxy/
+simulator/drawer/sheet/reduced-motion, theme switch preserves viewport+selection. Before/after at
+`docs/screenshots/arch-workspace-{before,dark,light,mobile}.png`. `npm test` passes 409/409._
+
+_2026-11-10, Orchestrator-owned recovery policy: rewrote `docs/hermes-supervisor-instructions.txt` as
+the runtime rule set for the Orchestrator decision → Hermes/JEV assignment verification → dispatch →
+evidence → Orchestrator acceptance flow. A confirmed failure now stops at **Awaiting Orchestrator
+decision**; Hermes may recommend, but must not retry, reassign, broaden permissions or weaken
+acceptance criteria on its own. Added the decision package, assignment-assessment record, HIL
+escalation, resume path, truthful display states and communication rules. Updated
+`docs/orchestration-policy.md`, the `src/orchestrator.mjs` contract (regenerated into root `AGENTS.md`
+and `CLAUDE.md`), `src/policy.mjs`, `docs/HERMES.md`, `README.md` and `GUIDE.md`. 8 tests in
+`test/orchestration-policy.test.mjs`; `npm test` passes 408/408. Backend enforcement
+(`planRecovery`, the dashboard display states) remains open by design: the prompt is the runtime rule,
+and the policy says so rather than claiming the backend already enforces it._
+
 _2026-11-10, Hermes supervision prompt: added `docs/hermes-supervisor-instructions.txt` (21 runtime
 behaviour rules distilled from the Orca proactive-supervision task) and
 `tools/hermes-instructions.mjs`, an idempotent injector for `agent.coding_instructions`. It edits only

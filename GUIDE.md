@@ -391,20 +391,36 @@ and the Orca runtime belong to that user. As anyone else the badge says **limite
 unavailable**. To stop or retry a real worker use its coordinator (`agent-dispatch` timeout,
 `orca-ide orchestration worker-stop`); the dashboard never does.
 
-**Fitting the map to your screen.** The map toolbar's **Layout** menu (remembered per browser):
+**Reading the map.** The toolbar above the canvas holds the searchable project selector (Fleet
+overview plus every project), the status pill, the Live/Simulator switch and the single **Refresh
+state** control. **Project details** drops down the repository metadata and condition chips;
+**Browse** opens the project-card browser. Selecting any panel opens the **Details** drawer over
+the map (the **Details** toolbar toggle shows or hides it); on narrow screens it becomes a bottom
+sheet. The drawer never moves your viewport — press **Focus** (or `C`) to center the selection
+explicitly.
 
-- *Arrangement* — **Auto** (default) measures 2–6 agent columns against your screen and picks the
-  largest fit; **Grid** is the classic three columns; **Wide** puts agents in one long row; **Column**
-  is tall and narrow. On a 1920×1080 screen the 9-agent fleet map fits at 77% in Auto vs 64% in Grid.
-- *Detail* — **Compact** moves the Orchestrator's lists and each card's metrics to the side panel
-  (actions stay on the map); with Auto it reaches ~97% on the same screen.
-- *Connections* — **Clear** makes assignment and return lines bolder and higher contrast. In every
-  mode lines keep their on-screen thickness when the map is zoomed out, and hovering a panel lights
-  its own assignment and return lines.
+**Fitting the map to your screen.** The map toolbar groups are **View** (zoom, Read, Fit all,
+Focus, Reset), **Layout**, **Display** (Active only, All routes, Details) and **Presentation**
+(Expand, Motion):
+
+- *View* — **Read** (`R`, the default) shows the orchestration area at reading scale and lets you
+  pan or scroll to more workers; **Fit all** (`0`) is the optional whole-graph overview; **Reset**
+  (`1`) restores the readable default. Each project remembers its own viewport and selection.
+- *Arrangement* (Layout menu, remembered per browser) — **Auto** (default) picks the widest agent
+  columns that fit your screen at full size; **Grid** is the classic three columns; **Wide** puts
+  agents in one long row; **Column** is tall and narrow.
+- *Detail* (Layout menu) — **Compact** (default) keeps operational essentials on the map and moves
+  the Orchestrator's lists and each card's metrics to the details drawer; **Full** puts every list
+  back on the map.
+- *Line style* (Layout menu) and *Display* — **Clear** makes assignment and return lines bolder and
+  higher contrast; **All routes** hides the quiet connections. In every mode lines keep their
+  on-screen thickness when the map is zoomed out, and hovering a panel lights its own assignment
+  and return lines. Below reading zoom the panels drop only their quietest rows; state, task,
+  active counts and blocker reasons always stay visible.
 
 Changing a layout glides the panels to their new places and redraws the lines (instant with
 reduced motion). It never changes the selection, the run state or what is dispatched. A map you
-have panned or zoomed by hand keeps its arrangement until you press **Fit** or pick a layout.
+have panned or zoomed by hand keeps its arrangement until you press **Read** or pick a layout.
 
 **Demonstrating without models.** Click **Simulator** (or open `#architecture/simulator`; `#simulator`
 also works, while `#architecture` opens Live). A persistent amber bar says *Simulator — no models are

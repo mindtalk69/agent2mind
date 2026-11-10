@@ -740,6 +740,26 @@
     return best;
   }
 
+  // Readable-first arrangement for the default map view. Height is irrelevant
+  // here — the readable view anchors on the orchestration area at ~100% and
+  // the user pans or scrolls to more workers — so this picks the widest
+  // candidate that still fits the viewport width at full size. When nothing
+  // fits (an explicitly wide arrangement on a narrow screen), the narrowest
+  // candidate wins so the readable scale stays as large as possible.
+  function chooseReadableLayout(candidates, measure, viewport) {
+    const list = Array.isArray(candidates) ? candidates : [];
+    const room = Math.max(0, finite(viewport && viewport.width, 0) - 32);
+    let fallback = null;
+    let best = null;
+    for (const candidate of list) {
+      const m = typeof measure === 'function' ? measure(candidate) : null;
+      if (!m || !m.width || !m.height) continue;
+      if (!fallback) fallback = { ...candidate };
+      if (m.width <= room && (!best || candidate.cols > best.cols)) best = { ...candidate };
+    }
+    return best || fallback;
+  }
+
   // Strokes and edge labels are drawn in world units; this keeps them at least
   // their designed on-screen size when the map is zoomed out to fit.
   const edgeScale = (scale) => Math.max(1, Math.min(2, 1 / (finite(scale, 1) || 1)));
@@ -761,6 +781,7 @@
     MAP_ARRANGEMENTS,
     layoutCandidates,
     chooseLayout,
+    chooseReadableLayout,
     edgeScale,
     parseArchHash,
     STAGE_STEPS,

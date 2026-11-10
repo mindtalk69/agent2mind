@@ -420,6 +420,20 @@ test('chooseLayout picks the largest fit and keeps fewer columns on a tie', () =
   assert.equal(AM.chooseLayout([], measure(1), { width: 100, height: 100 }), null);
 });
 
+test('chooseReadableLayout picks the widest columns that fit at full size, ignoring height', () => {
+  // A tall world: height must not push the choice toward more columns.
+  const measure = (c) => ({ width: c.width, height: 4000 + Math.ceil(11 / c.cols) * 200 });
+  const wide = AM.chooseReadableLayout(AM.layoutCandidates('auto', 11), measure, { width: 1800, height: 700 });
+  assert.equal(wide.cols, 5, 'a wide screen spreads to the widest fitting columns');
+  const laptop = AM.chooseReadableLayout(AM.layoutCandidates('auto', 11), measure, { width: 1216, height: 700 });
+  assert.equal(laptop.cols, 3, 'a laptop keeps three readable columns instead of shrinking');
+  const short = AM.chooseReadableLayout(AM.layoutCandidates('auto', 11), measure, { width: 1800, height: 300 });
+  assert.equal(short.cols, 5, 'a short viewport does not change the columns');
+  const narrow = AM.chooseReadableLayout(AM.layoutCandidates('auto', 11), measure, { width: 500, height: 900 });
+  assert.equal(narrow.cols, 2, 'when nothing fits, the narrowest candidate keeps the scale largest');
+  assert.equal(AM.chooseReadableLayout([], measure, { width: 1800, height: 700 }), null);
+});
+
 test('edgeScale keeps strokes legible when zoomed out, capped at 2x', () => {
   assert.equal(AM.edgeScale(1), 1);
   assert.equal(AM.edgeScale(1.6), 1);

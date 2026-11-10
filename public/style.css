@@ -812,10 +812,11 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 .inspector{grid-area:inspector}
 .activity-card{grid-area:activity;min-width:0}
 
-/* Inspector collapse: hide the side panel so the map takes the full row. */
+/* Inspector collapse: the details drawer hides so the map takes the full row.
+   The Details toggle highlight lives in the workspace section below, keyed on
+   the drawer's open state (aria-expanded=true means the drawer is visible). */
 .arch-root[data-inspector="collapsed"] .cmd-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"map" "activity"}
 .arch-root[data-inspector="collapsed"] .inspector,.arch-root[data-inspector="collapsed"] .inspector-scrim{display:none}
-.tool-btn[data-arch-inspector-toggle][aria-expanded="false"]{background:var(--selection-soft);border-color:var(--selection-line);color:var(--ink)}
 
 /* Map shell */
 .map-card{
@@ -2488,3 +2489,247 @@ html[data-theme="light"] :is(.card input,.addform input,.pk-search,.pk-custom in
   input:not([type]),input[type="text"],input[type="password"],
   input[type="search"],input[type="number"],input[type="email"],input[type="url"]),
 html[data-theme="light"] :is(.pickerbtn,.vendor-model){color-scheme:light}
+
+/* ==========================================================================
+   Orchestration workspace — the map is the main surface.
+   Compact header + one context toolbar + a tall canvas + a details drawer.
+   Every new surface uses the semantic tokens above so Dark, Light and System
+   follow without per-theme rules.
+   ========================================================================== */
+
+/* Compact application chrome on the Architecture screen. Other tabs keep the
+   roomier header; the global Refresh state hides here because the context
+   toolbar carries the single consolidated refresh (same behavior). */
+body[data-tab="architecture"] .top{padding:8px 20px 6px;gap:14px}
+body[data-tab="architecture"] .workspace-sub{display:none}
+body[data-tab="architecture"] .tab{padding:8px 14px}
+body[data-tab="architecture"] .brand-mark{width:36px;height:36px;border-radius:11px}
+body[data-tab="architecture"] .brand-mark img{width:30px;height:30px}
+body[data-tab="architecture"] .brand h1{font-size:17px}
+body[data-tab="architecture"] .brand p{display:none}
+body[data-tab="architecture"] #rescan{display:none}
+body[data-tab="architecture"] .tabs{margin-top:8px}
+
+/* One sliding selected-tab bar instead of a static per-tab underline. */
+.tabs{position:relative}
+#tab-indicator{
+  position:absolute;bottom:0;left:0;width:0;height:2px;border-radius:2px;pointer-events:none;
+  background-image:linear-gradient(90deg,var(--selection),var(--orchestrator));
+  box-shadow:0 0 14px var(--glow-selection);
+  transition:left var(--dur-med) var(--ease-out),width var(--dur-med) var(--ease-out);
+}
+body.tab-indicator-on .tab.on:after{display:none}
+
+@media(min-width:901px){
+  .arch-root{padding:6px 20px 40px}
+}
+
+/* Context toolbar: selector, status, execution controls, disclosures, refresh. */
+.ctx-toolbar{
+  position:relative;display:flex;align-items:center;gap:10px 12px;
+  padding:10px 0;flex-wrap:wrap;
+}
+.ctx-main{display:flex;align-items:center;gap:8px;flex:1 1 430px;min-width:0;flex-wrap:nowrap}
+@media(max-width:1100px){.ctx-main{flex-wrap:wrap}}
+/* The status line duplicates the meta essentials; it only takes a row slot on
+   ultra-wide screens where the toolbar keeps one row regardless. */
+@media(max-width:1950px){.ctx-status{display:none}}
+.ctx-status{
+  margin:0;font-size:11px;color:var(--dim);line-height:1.4;
+  flex:1 1 150px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.ctx-meta{font:10px var(--mono);color:var(--faint);white-space:nowrap}
+.ctx-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto}
+.ctx-select{position:relative;display:inline-flex;align-items:center}
+.ctx-trigger{
+  appearance:none;display:inline-flex;align-items:center;gap:8px;position:relative;
+  height:32px;min-width:200px;max-width:44vw;padding:0 26px 0 26px;cursor:pointer;
+  background-color:var(--input-bg);border:1px solid var(--border);border-radius:9px;
+  color:var(--ink);font:600 12.5px var(--font);letter-spacing:-.1px;
+  transition:border-color var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out);
+}
+.ctx-trigger:hover{border-color:var(--status-selection-border)}
+.ctx-select.is-open .ctx-trigger{border-color:var(--selection);box-shadow:0 0 0 3px var(--selection-soft)}
+.ctx-trigger-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctx-trigger-chev{position:absolute;right:9px;font-size:9px;color:var(--faint);transition:transform var(--dur-fast) var(--ease-out),color var(--dur-fast)}
+.ctx-select.is-open .ctx-trigger-chev{transform:rotate(180deg);color:var(--selection)}
+.ctx-select-dot{
+  position:absolute;left:9px;width:6px;height:6px;border-radius:50%;
+  background-color:var(--faint);flex:0 0 auto;pointer-events:none;
+}
+.ctx-select-dot[data-state="fleet"]{background-color:var(--selection);box-shadow:0 0 7px var(--glow-selection)}
+.ctx-select-dot[data-state="ok"]{background-color:var(--success);box-shadow:0 0 7px var(--glow-success)}
+.ctx-select-dot[data-state="warn"]{background-color:var(--warning);box-shadow:0 0 7px var(--glow-warning)}
+.ctx-select.is-ack .ctx-trigger{border-color:var(--selection);box-shadow:0 0 0 3px var(--selection-soft)}
+
+/* Project picker dropdown: search on top, one scannable row per map. */
+.ctx-picker-drop{
+  position:absolute;top:calc(100% + 6px);left:0;z-index:45;width:min(330px,calc(100vw - 40px));
+  border:1px solid var(--line);border-radius:14px;overflow:hidden;
+  background-color:var(--surface);
+  background-image:linear-gradient(180deg,var(--surface),var(--surface-2));
+  box-shadow:var(--shadow-panel);
+}
+.ctx-picker-drop[hidden]{display:none}
+.ctx-select.is-open .ctx-picker-drop{animation:dropIn var(--dur-med) var(--ease-out)}
+.ctx-picker-search{
+  display:block;width:100%;box-sizing:border-box;height:34px;margin:0;
+  border:0;border-bottom:1px solid var(--line-soft);
+  background-color:var(--surface-sunken);color:var(--ink);
+  font:12px var(--font);padding:0 12px;
+}
+.ctx-picker-search::placeholder{color:var(--faint)}
+.ctx-picker-search:focus{outline:none;border-bottom-color:var(--selection)}
+.ctx-picker-list{
+  list-style:none;margin:0;padding:6px;max-height:302px;overflow-y:auto;
+  scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) var(--scroll-track);
+}
+.ctx-opt{
+  display:grid;grid-template-columns:10px minmax(0,1fr) auto auto;align-items:center;gap:8px;
+  padding:7px 9px;border:1px solid transparent;border-radius:9px;cursor:pointer;
+  transition:background-color var(--dur-fast) var(--ease-out),border-color var(--dur-fast);
+}
+.ctx-opt:hover,.ctx-opt.is-active{background-color:var(--selection-soft);border-color:var(--selection-line)}
+.ctx-opt-dot{width:6px;height:6px;border-radius:50%;background-color:var(--faint)}
+.ctx-opt-dot[data-state="fleet"]{background-color:var(--selection);box-shadow:0 0 7px var(--glow-selection)}
+.ctx-opt-dot[data-state="ok"]{background-color:var(--success);box-shadow:0 0 7px var(--glow-success)}
+.ctx-opt-dot[data-state="warn"]{background-color:var(--warning);box-shadow:0 0 7px var(--glow-warning)}
+.ctx-opt-name{font-size:12px;font-weight:650;color:var(--ink);letter-spacing:-.1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctx-opt.is-current .ctx-opt-name{color:var(--selection)}
+.ctx-opt-meta{font:9.5px var(--mono);color:var(--faint);white-space:nowrap}
+.ctx-opt-open{
+  font:8px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--selection);
+  border:1px solid var(--selection-line);border-radius:4px;padding:1px 5px;
+  background-color:var(--selection-soft);white-space:nowrap;
+}
+.ctx-opt-empty{padding:14px 12px;font-size:11.5px;color:var(--faint);text-align:center}
+.ctx-picker-foot{
+  display:flex;gap:12px;padding:7px 12px;border-top:1px solid var(--line-soft);
+  font:9px var(--mono);color:var(--faint);
+}
+.ctx-picker-foot kbd{
+  display:inline-block;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;
+  padding:0 4px;margin-right:2px;font:8.5px var(--mono);color:var(--dim);
+  background-color:var(--surface-raised);
+}
+
+/* Project details + project browser: summary buttons in the toolbar, panels
+   drop below it so the canvas keeps its height while either is open. */
+.ctx-details{position:static}
+.ctx-details-btn{list-style:none;gap:6px}
+.ctx-details-btn::-webkit-details-marker{display:none}
+.ctx-details-btn::after{content:"▾";font-size:9px;color:var(--faint);transition:transform var(--dur-fast) var(--ease-out)}
+.ctx-details[open] > .ctx-details-btn::after{transform:rotate(180deg)}
+.ctx-details[open] > .ctx-details-btn{border-color:var(--status-selection-border);color:var(--ink)}
+.ctx-count{font:inherit;color:var(--faint)}
+.ctx-drop{
+  position:absolute;top:calc(100% + 4px);right:0;z-index:40;
+  width:min(620px,calc(100vw - 40px));
+  border:1px solid var(--line);border-radius:14px;
+  background-color:var(--surface);
+  background-image:linear-gradient(180deg,var(--surface),var(--surface-2));
+  box-shadow:var(--shadow-panel);padding:12px 14px;
+}
+.ctx-drop.browser{left:0;right:auto;width:min(920px,calc(100vw - 40px))}
+.ctx-details[open] > .ctx-drop{animation:dropIn var(--dur-med) var(--ease-out)}
+@keyframes dropIn{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
+.ctx-note{margin:0 0 8px;font-size:11px;line-height:1.5;color:var(--dim)}
+.ctx-drop .arch-conditions{margin:0}
+.ctx-drop .project-rail-wrap{
+  margin:0;padding:0;border:0;
+  -webkit-mask-image:none;mask-image:none;
+}
+
+/* Single-column workspace: the map owns the row, activity follows below. */
+.cmd-grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"map" "activity"}
+
+/* Tall canvas: at desktop sizes similar to the reference screenshot the map
+   begins ~180px from the top and owns ~70% of the viewport height. */
+@media(min-width:901px){
+  body[data-tab="architecture"] .map-viewport{height:clamp(430px,calc(100vh - 270px),1200px)}
+  body[data-tab="architecture"] .map-viewport{height:clamp(430px,calc(100dvh - 270px),1200px)}
+  .map-toolbar{flex-wrap:nowrap;padding:8px 14px}
+  .map-tools{flex-wrap:nowrap;min-width:0}
+  .map-legend{flex-wrap:nowrap;overflow:hidden}
+  .map-legend .legend-note{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+}
+@media(min-width:901px) and (max-width:1150px){
+  .map-toolbar-copy .map-meta{display:none}
+  .tool-group{gap:2px;padding-right:4px;margin-right:2px}
+  .tool-btn.wide{padding:0 5px}
+  .map-tools{overflow-x:auto;scrollbar-width:none}
+  .map-tools::-webkit-scrollbar{display:none}
+}
+.tabs.no-slide #tab-indicator{transition:none}
+
+/* Grouped map tools: View · Layout · Display · Presentation. */
+.tool-group{
+  display:flex;align-items:center;gap:3px;flex:0 0 auto;
+  padding-right:7px;margin-right:4px;border-right:1px solid var(--line-soft);
+}
+.tool-group:last-child{border-right:0;padding-right:0;margin-right:0}
+.tool-btn[data-arch-active-only][aria-pressed="true"],
+.tool-btn[data-arch-inspector-toggle][aria-expanded="true"]{
+  background-color:var(--selection-soft);border-color:var(--selection-line);color:var(--ink);
+}
+.tool-btn[data-arch-inactive][aria-pressed="false"]{color:var(--faint)}
+
+/* Focus tooltips for the icon-only controls (zoom, Layout): the same text
+   sighted mouse users get from the label appears on keyboard focus. */
+.tool-btn[data-tip]{position:relative}
+.tool-btn[data-tip]::after{
+  content:attr(data-tip);position:absolute;top:calc(100% + 8px);left:50%;z-index:20;
+  transform:translateX(-50%) translateY(-2px);white-space:nowrap;pointer-events:none;
+  background-color:var(--surface-raised);border:1px solid var(--line);border-radius:6px;
+  box-shadow:var(--shadow-soft);padding:4px 8px;font:10px var(--mono);color:var(--ink);
+  opacity:0;transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out);
+}
+.tool-btn[data-tip]:hover::after,.tool-btn[data-tip]:focus-visible::after{
+  opacity:1;transform:translateX(-50%);
+}
+
+/* Visible keyboard focus across the new chrome. */
+.tool-btn:focus-visible,.tab:focus-visible,.project-tab:focus-visible,
+.ctx-details-btn:focus-visible,.ctx-trigger:focus-visible,.map-layout-menu summary:focus-visible{
+  outline:2px solid var(--selection);outline-offset:2px;
+}
+.ctx-picker-search:focus-visible{outline:2px solid var(--selection);outline-offset:-2px}
+.tab:focus-visible{outline-offset:-2px}
+
+/* Details drawer: overlays the map on desktop, scrolls independently. Shut by
+   default — it opens when something is selected or Details is pressed. */
+.inspector[data-open="false"]{display:none}
+@media(min-width:901px){
+  #arch-inspector{
+    position:absolute;top:60px;right:12px;bottom:52px;z-index:6;
+    width:min(368px,34%);min-height:0;max-height:none;margin:0;
+  }
+}
+
+/* Compact density keeps JEV's one-line boundary note so the panel does not go
+   hollow; the role grid still lives in the drawer. */
+[data-density="compact"] .coord-panel.jev .coord-desc{display:-webkit-box}
+
+/* Overview zoom drops the quietest panel rows; state, task, active counts and
+   blocker reasons always stay on the map. */
+.map-world[data-zoom-tier="overview"] .agent-latest,
+.map-world[data-zoom-tier="overview"] .agent-metrics{display:none}
+
+/* Identity-aware selection: the outline stays cyan (selection) while the glow
+   carries the coordinator identity, so the legend keeps its meaning. */
+.coord-panel.hermes.is-selected{box-shadow:0 0 24px var(--glow-hermes)}
+.coord-panel.jev.is-selected{box-shadow:0 0 24px var(--glow-jev)}
+
+/* Narrow screens: the toolbar stacks, the canvas keeps its gestures hidden,
+   and the sheet keeps working as before. */
+@media(max-width:900px){
+  .map-tools{max-width:100%;overflow-x:auto;scrollbar-width:thin}
+  .map-tools [data-arch-read],.map-tools [data-arch-focus]{display:none}
+  .ctx-toolbar{align-items:stretch;flex-direction:column}
+  .ctx-main{flex:1 1 auto}
+  .ctx-actions{margin-left:0}
+  .ctx-trigger{width:100%;max-width:none}
+  .ctx-select{flex:1 1 auto}
+  .ctx-picker-drop{left:0;right:0;width:auto}
+  .ctx-drop,.ctx-drop.browser{left:0;right:0;width:auto}
+}
