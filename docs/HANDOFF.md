@@ -6,7 +6,7 @@ behaviour rules distilled from the Orca proactive-supervision task) and
 that YAML list, refuses an unexpected profile shape, dry-runs by default, and writes a 600 backup.
 The task's backend parts (reconciliation timers, fleet validator, report delivery, UI activity states,
 tests) remain implementation work; the prompt alone does not create them. 4 tests in
-`test/hermes-instructions.test.mjs`; `npm test` passes 393/393._
+`test/hermes-instructions.test.mjs`. The orca profile turned out to have no `agent.coding_instructions` list, so the tool gained an opt-in `--create-key` that inserts the list inside the existing `agent:` block (it still refuses without the flag). `npm test` passes 394/394._
 
 _2026-11-10, provider bindings now set the model: `bindProvider` wrote only `providerModels`, so a
 Cline → SumoPod bind saved the provider but left `agent.model` (and therefore the card, lane and

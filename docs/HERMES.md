@@ -197,7 +197,8 @@ default, 600 backup, refuses an unexpected YAML shape:
 ```bash
 sudo -u orca -H node /home/mlk/projects/agent2mind/tools/hermes-instructions.mjs \
   --config /home/orca/.hermes/config.yaml \
-  --file /home/mlk/projects/agent2mind/docs/hermes-supervisor-instructions.txt
+  --file /home/mlk/projects/agent2mind/docs/hermes-supervisor-instructions.txt \
+  --create-key      # only when the profile has no agent.coding_instructions yet
 # then repeat with --apply and restart Hermes
 ```
 

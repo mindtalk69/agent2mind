@@ -48,6 +48,16 @@ test('an unexpected profile shape refuses instead of guessing', () => {
   assert.throws(() => injectInstructions('agent:\n  default: x\n', ['r']), /coding_instructions/);
 });
 
+test('--create-key inserts the list inside agent: when the profile has no key', () => {
+  const raw = 'agent:\n  default: x\nother: true\n';
+  assert.throws(() => injectInstructions(raw, ['r']), /create-key/);
+  const out = injectInstructions(raw, ['r'], { createKey: true });
+  assert.equal(out.created, true);
+  assert.deepEqual(out.text.split('\n').slice(0, 5), [
+    'agent:', '  default: x', '  coding_instructions:', '    - "r"', 'other: true'
+  ]);
+});
+
 test('the CLI dry-runs by default and writes with a 600 backup on --apply', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-hermes-'));
   const config = path.join(dir, 'config.yaml');

@@ -8,10 +8,11 @@ import path from 'node:path';
 import { backupFile } from '../src/backup.mjs';
 import { injectInstructions } from '../src/hermes-instructions.mjs';
 
-const USAGE = `usage: node tools/hermes-instructions.mjs --config <config.yaml> --file <instructions.txt> [--apply]
+const USAGE = `usage: node tools/hermes-instructions.mjs --config <config.yaml> --file <instructions.txt> [--create-key] [--apply]
 
   --config <path>  Hermes profile config (for example /home/orca/.hermes/config.yaml)
   --file <path>    one instruction per line; blank lines and # comments are ignored
+  --create-key     add agent.coding_instructions if the block exists but the key does not
   --apply          write (a 600 backup is created); default is a dry run`;
 
 const argv = process.argv.slice(2);
@@ -35,7 +36,7 @@ const instructions = fs.readFileSync(filePath, 'utf8')
 
 let result;
 try {
-  result = injectInstructions(fs.readFileSync(configPath, 'utf8'), instructions);
+  result = injectInstructions(fs.readFileSync(configPath, 'utf8'), instructions, { createKey: has('--create-key') });
 } catch (e) {
   console.error(`hermes-instructions: ${e.message}`);
   console.error(`hermes-instructions: no file was written (${configPath})`);
@@ -43,7 +44,7 @@ try {
 }
 
 if (!has('--apply')) {
-  console.log(`${configPath}: ${result.added.length} instruction(s) would be added, ${result.skipped} already present`);
+  console.log(`${configPath}: ${result.added.length} instruction(s) would be ${result.created ? 'added under a new coding_instructions key' : 'added'}, ${result.skipped} already present`);
   for (const text of result.added) console.log('  + ' + text);
   console.log('dry run — pass --apply to write with a 600 backup');
   process.exit(0);
