@@ -559,6 +559,7 @@ evidence about *this account's* install, not a roster membership test — `herme
 | Control | Meaning | How it is used |
 |---|---|---|
 | **model** picker | Model written into `<ID>_FLAGS`. | Auto-saves after 400ms; **Apply** writes files. |
+| **provider** (top of the model picker) | Binds a registered provider + model to the agent. | Only adapters that accept the agent are listed; `no key` means the vault entry is missing. Saved to strategy via the bind API; **Apply** writes the config. |
 | **extra flags** | Raw CLI flags appended after the model flag. | Auto-save, then Apply; Preview shows the composed command. |
 | **×** | Removes only the roster entry. | History remains; a later scan can offer the binary again. |
 | **provider mark** | 24×24 brand mark, bottom-right. | Read-only; follows the selected model. |

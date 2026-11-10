@@ -62,6 +62,8 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 ### 4.1 Change a model for an agent
 
 1. **Fleet** → find the agent card → **model** dropdown (type to search; options show price and context).
+   The same picker now has a **Provider** row: choose a registered provider and a model and it binds
+   both (the key itself stays under **Providers & credentials**).
 2. Press **Save** (or let the 400ms auto-save finish) and wait for **strategy saved**. This is the
    `data/strategy.json` write; a failed save now shows an error instead of a false success.
 3. Press **Preview plan**. Every file change is listed with old → new line counts.

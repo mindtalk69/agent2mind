@@ -364,6 +364,8 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--code-fg);
 .modal-head .src{margin-left:6px}
 .pk-search{margin:12px 16px 0;padding:9px 11px;border-radius:9px;border:1px solid #223049;background:#0a0f16;color:#dbe6f7;font-size:13px;font-family:ui-monospace,Menlo,monospace}
 .pk-search:focus{outline:none;border-color:var(--accent)}
+.pk-bind{display:flex;gap:10px;align-items:center;padding:8px 16px 0;flex-wrap:wrap}
+.pk-bind select{background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:7px;padding:5px 8px;font-size:12px;min-width:230px}
 .pk-filters{display:flex;gap:12px;align-items:center;padding:10px 16px;flex-wrap:wrap}
 .pk-filters select{background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:7px;padding:5px 8px;font-size:12px}
 .pk-list{overflow:auto;padding:0 8px 8px;flex:1;min-height:200px}
@@ -1459,6 +1461,7 @@ html[data-theme="light"] .card select,
 html[data-theme="light"] .card input,
 html[data-theme="light"] .arch-select,
 html[data-theme="light"] .pk-search,
+html[data-theme="light"] .pk-bind select,
 html[data-theme="light"] .pk-filters select,
 html[data-theme="light"] .pk-custom input,
 html[data-theme="light"] .pickerbtn,

@@ -834,7 +834,7 @@ function modelRows(a) {
 function openPicker(agentId) {
   const a = S.scan.agents.find((x) => x.id === agentId);
   if (!a) return;
-  PK = { agent: agentId, search: "", freeOnly: false, provider: "", sort: "name" };
+  PK = { agent: agentId, search: "", freeOnly: false, provider: "", sort: "name", bindProvider: (S.strategy.agents.find((x) => x.id === agentId) || {}).provider || "native" };
   const catalogCount = S.openrouter?.models?.count || 0;
   const searchHint = catalogCount ? `search ${catalogCount} models — name, provider, id…` : 'search models — name, provider, id…';
   const el = $("#picker");
@@ -846,6 +846,7 @@ function openPicker(agentId) {
     ' <span class="src">' + esc(a.openrouter === "vendor" ? "vendor-locked" : "native + openrouter") + '</span></div>',
     '    <button class="x" data-close>×</button></div>',
     '  <input id="pk-search" class="pk-search" placeholder="' + esc(searchHint) + '" autocomplete="off" />',
+    '  <div class="pk-bind"><label class="src" for="pk-bind-provider">provider</label><select id="pk-bind-provider"></select><span class="src" id="pk-bind-note"></span></div>',
     '  <div class="pk-filters">',
     '    <label class="chk"><input type="checkbox" id="pk-free" /> free only</label>',
     '    <select id="pk-provider"><option value="">all providers</option></select>',
@@ -863,7 +864,36 @@ function openPicker(agentId) {
 function renderPicker() {
   const a = S.scan.agents.find((x) => x.id === PK.agent);
   if (!a) return;
-  const all = modelRows(a);
+  let all = modelRows(a);
+  // Provider binding lives in the same picker: only adapters that accept this
+  // agent are offered, and a missing vault key is called out before binding.
+  const bindable = ((S.providers && S.providers.providers) || []).filter((p) => (p.adapters || []).includes(a.id));
+  const bindSel = $('#pk-bind-provider');
+  if (bindSel && !bindSel.dataset.ready) {
+    bindSel.innerHTML = '<option value="native">native (agent config)</option>' + bindable.map((p) =>
+      '<option value="' + esc(p.id) + '">' + esc(p.label || p.id) +
+      (p.credential && p.credential.found ? '' : ' · no key') + '</option>').join('');
+    bindSel.value = PK.bindProvider || 'native';
+    bindSel.dataset.ready = '1';
+    bindSel.onchange = () => { PK.bindProvider = bindSel.value; renderPicker(); };
+  }
+  const bound = bindable.find((p) => p.id === PK.bindProvider);
+  const bindNote = $('#pk-bind-note');
+  if (bindNote) bindNote.textContent = !bound ? '' : (bound.credential && bound.credential.found
+    ? 'key ready · ' + (bound.kindLabel || bound.kind)
+    : 'no key in the vault — save it under Providers & credentials');
+  if (bound) {
+    // OpenCode addresses a custom provider as <provider>/<model>; the other
+    // adapters take the provider-side id directly.
+    const prefix = a.id === 'opencode' ? bound.id + '/' : '';
+    all = (bound.models || []).map((m) => ({
+      value: prefix + m.id,
+      label: m.label || m.id,
+      provider: bound.label || bound.id,
+      price: '',
+      context: 0
+    }));
+  }
   const provSel = $("#pk-provider");
   if (provSel && provSel.options.length <= 1) {
     const provs = [...new Set(all.map((r) => r.provider))].sort();
@@ -6437,10 +6467,21 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest("[data-close]")) return closePicker();
   const choose = e.target.closest("[data-choose]");
   if (choose) {
-    const st = S.strategy.agents.find((x) => x.id === PK.agent);
-    if (st) { st.model = choose.dataset.choose; save(); }
-    const id = PK.agent; closePicker(); renderFleet();
-    toast(id + " → " + choose.dataset.choose);
+    const id = PK.agent;
+    const value = choose.dataset.choose;
+    const provider = PK.bindProvider || "native";
+    closePicker(); renderFleet();
+    if (provider !== "native") {
+      const model = id === "opencode" && value.startsWith(provider + "/") ? value.slice(provider.length + 1) : value;
+      const out = await providerPost("/api/providers", { action: "bind", agent: id, provider, model });
+      if (out.error) return toast(out.error);
+      await load(true);
+      toast(id + " → " + provider + " / " + model);
+    } else {
+      const st = S.strategy.agents.find((x) => x.id === id);
+      if (st) { st.model = value; save(); }
+      toast(id + " → " + value);
+    }
     return;
   }
   if (e.target.id === "pk-custom-ok") {

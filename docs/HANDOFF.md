@@ -1,5 +1,12 @@
 # Handoff — state of agent2mind
 
+_2026-11-10, provider in the Fleet picker: the model modal now carries a **Provider** row. It lists
+`native` plus only providers whose `adapters` include that agent, shows `no key` when the vault entry
+is missing, and switches the model list to that provider’s models. Choosing a model under a provider
+calls the existing `POST /api/providers` `{action:"bind"}` and reloads; `native` keeps the old
+strategy save. No backend change — `providerState` already exposed `adapters` and
+`credential.found`. 3 tests in `test/picker-provider.test.mjs`; `npm test` passes 386/386._
+
 _2026-11-10, Cline provider binding: Cline 3.0.74 (shared `.agents/bin/cline`) was already rostered
 but `dispatchable: false`. Added a cline adapter: provider kinds map to Cline ids (`openai`,
 `openai-native` for OpenAI-compatible kinds, `openrouter`, `anthropic`), a binding writes
