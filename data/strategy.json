@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-10T10:32:17.159Z",
+  "updated": "2026-11-10T20:23:18.795Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": 3,
@@ -263,7 +263,8 @@
         "opencode",
         "codebuddy",
         "goose",
-        "kimi"
+        "kimi",
+        "cline"
       ],
       "lanes": {
         "codex": {
