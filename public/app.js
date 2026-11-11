@@ -1667,17 +1667,19 @@ function archAgentCard(card, index) {
   const selected = ARCH_UI.selection.kind === 'agent' && ARCH_UI.selection.id === card.id;
   const stateColor = archToneVar(card.tone);
   const reason = card.state === 'failed' || card.state === 'waiting';
-  const task = card.task || card.reason || 'Awaiting dispatch';
-  const metrics = (card.metrics || []).slice(0, 3).map((m) => `<span class="metric-chip ${archTone(m.tone)}"><b>${esc(m.label)}</b> ${esc(m.value)}</span>`).join('');
-  const progress = card.progress
+  const summary = EM ? execSummaryFor(card.id) : null;
+  const status = panelExecStatus(card, summary);
+  const superseded = execCapacitySuperseded(card, summary, status);
+  const task = superseded ? execIdleLine(card) : (card.task || card.reason || 'Awaiting dispatch');
+  const taskTitle = superseded ? '' : (card.reason || card.task || '');
+  const metrics = (card.metrics || []).slice(0, 3).map((m) => `<span class="metric-chip ${archTone(m.tone)}"${m.hint ? ` title="${esc(m.hint)}"` : ''}><b>${esc(m.label)}</b> ${esc(m.value)}</span>`).join('');
+  const progress = card.progress && !superseded
     ? `<div class="agent-progress ${card.progress.kind}" role="progressbar" aria-label="${esc(card.progress.label)}" ${card.progress.kind === 'complete' ? 'aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"' : ''} aria-valuetext="${esc(card.progress.label)}"><i></i></div>`
     : '';
   // Simulated panels have no real agent behind them, so no Verify action.
   const action = !card.sim && (card.state === 'failed' || card.state === 'waiting')
     ? `<button type="button" class="agent-action" data-verify="${esc(card.id)}" title="Run static checks and see copyable manual steps">Verify</button>`
     : '';
-  const summary = EM ? execSummaryFor(card.id) : null;
-  const status = panelExecStatus(card, summary);
   const phase = ((index % 8) * 0.32).toFixed(2);
   const reasonIcon = reason ? `<span class="${card.state === 'failed' ? 'bad-dot' : 'warn-dot'}" aria-hidden="true"></span>` : '';
   const model = card.model ? esc(card.model) : 'no model selected';
@@ -1692,7 +1694,7 @@ function archAgentCard(card, index) {
       <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${avail}
     </div>
     <div class="agent-model"><b>model</b>${model}</div>
-    <div class="agent-task ${reason ? 'is-reason' : ''}" title="${esc(card.reason || card.task || '')}">${reasonIcon}${esc(task)}</div>
+    <div class="agent-task ${reason ? 'is-reason' : ''}" title="${esc(taskTitle)}">${reasonIcon}${esc(task)}</div>
     ${progress}
     <div class="agent-foot">
       <div class="agent-metrics">${metrics || '<span class="metric-chip">no metrics yet</span>'}</div>
@@ -2953,7 +2955,16 @@ function applyArchSelection() {
     group.classList.toggle('is-related', related);
     group.classList.toggle('is-dim', dim);
     group.setAttribute('aria-pressed', active ? 'true' : 'false');
-    const live = !!(target && target.state === 'running' && target.pending);
+    // Edge liveness follows authoritative run evidence in scope, never the
+    // fleet-wide capacity guess: otherwise an idle card keeps an animated,
+    // emphasized route permanently. Without the run model, keep the card
+    // guess rather than dropping the treatment entirely.
+    const edgeSummary = EM ? execSummaryFor(id) : null;
+    const edgePrimary = edgeSummary ? edgeSummary.primary : null;
+    const edgeStale = EXEC.mode === 'live' && (execStoreStale() || EXEC.conn === 'reconnecting' || EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable');
+    const live = edgePrimary
+      ? (!EXEC_TERMINAL.has(edgePrimary.state) && !edgeStale)
+      : (edgeSummary ? false : (!!(target && target.state === 'running' && target.pending) && !edgeStale));
     const completed = !!(target && target.state === 'completed');
     const failed = !!(target && target.state === 'failed');
     group.classList.toggle('is-live', live);
@@ -3467,6 +3478,22 @@ function panelExecStatus(card, summary) {
     historyTask = summary.latest;
   }
   return { chip, availability, activity, execState, activeCount, historyTask, unknown, primary, stale, fresh };
+}
+
+// Live authority over the capacity guess: the model task line and the
+// indeterminate bar describe fleet-wide process evidence, while the header
+// follows the project-scoped run summary. Fresh live data with no active
+// work in scope supersedes the guess so the whole card reads idle in scope.
+function execCapacitySuperseded(card, summary, status) {
+  const liveActive = !!(summary && summary.primary && !EXEC_TERMINAL.has(summary.primary.state));
+  const liveFresh = EXEC.mode === 'live' && !!summary && !status.stale && !status.unknown;
+  return liveFresh && !liveActive && !!card.capacityGuess;
+}
+
+function execIdleLine(card) {
+  return ARCH_PROJECT
+    ? (card.laneSeen ? 'Ready · observed in this project' : 'Ready · project lane')
+    : 'Ready · awaiting dispatch';
 }
 
 // Shared identity pass: every displayed panel gets its stable, theme-aware
@@ -4557,6 +4584,22 @@ function execPatchCard(el, task) {
     }
   } else if (count) {
     count.remove();
+  }
+  // Live authority over the capacity guess (see execCapacitySuperseded).
+  // Anything not superseded is left alone: a stale backend, an active run
+  // or a missing summary is already carried by the chip and the strip, and
+  // the task line matches its siblings as a static scope note.
+  if (execCapacitySuperseded(card, summary, status)) {
+    const line = el.querySelector('.agent-task');
+    const bar = el.querySelector('.agent-progress');
+    const idleLine = execIdleLine(card);
+    if (line && el.dataset.idleSig !== idleLine) {
+      el.dataset.idleSig = idleLine;
+      line.className = 'agent-task';
+      line.title = '';
+      line.textContent = idleLine;
+    }
+    if (bar) bar.hidden = true;
   }
   if (EXEC.mode === 'sim') {
     el.dataset.agentState = card.state;

@@ -120,7 +120,7 @@
     return null;
   }
 
-  function metricsFor({ health, capacity, lane }) {
+  function metricsFor({ health, capacity, lane, project }) {
     const metrics = [];
     if (health && finite(health.dispatches) > 0) {
       metrics.push({ label: 'dispatches', value: String(finite(health.dispatches)) });
@@ -131,7 +131,10 @@
     }
     if (capacity) {
       if (finite(capacity.activeRuns) > 0) {
-        metrics.push({ label: 'active', value: String(finite(capacity.activeRuns)), tone: 'cyan' });
+        // Process/worktree evidence spans every project, so a project-map card
+        // says so explicitly instead of implying project-local work.
+        metrics.push({ label: 'active', value: String(finite(capacity.activeRuns)), tone: 'cyan',
+          hint: project ? 'fleet-wide active runs (machine process evidence)' : '' });
       }
       const headroom = capacity.tokenHeadroom;
       if (headroom && headroom !== 'unknown') {
@@ -183,6 +186,7 @@
     let task = '';
     let progress = null;
     let pending = false;
+    let capacityGuess = false;
 
     if (opts.missing) {
       state = 'failed';
@@ -214,9 +218,14 @@
     } else if (capacity && (finite(capacity.activeRuns) > 0 || capacity.status === 'busy')) {
       state = 'running';
       const runs = finite(capacity.activeRuns, 0);
-      task = runs > 0 ? `Active capacity · ${runs} run${runs === 1 ? '' : 's'}` : 'Active capacity';
-      progress = { kind: 'indeterminate', label: 'Active; task detail not exposed' };
+      // Capacity evidence is fleet-wide (machine processes and worktrees), so a
+      // project-map card labels the scope instead of implying project-local work.
+      task = runs > 0
+        ? `Active capacity · ${runs} run${runs === 1 ? '' : 's'}${project ? ' · fleet-wide' : ''}`
+        : (project ? 'Active capacity · fleet-wide' : 'Active capacity');
+      progress = { kind: 'indeterminate', label: project ? 'Fleet-wide activity; task detail not exposed' : 'Active; task detail not exposed' };
       pending = true;
+      capacityGuess = true;
     } else if (planned && project && planState && planState.plan && !planState.applied) {
       state = 'queued';
       task = `Queued by layout · ${short((entry && (entry.reason || entry.lane)) || (lane && lane.lane) || 'worker', 80)}`;
@@ -248,11 +257,12 @@
       task,
       progress,
       pending,
+      capacityGuess,
       planned,
       planEntry: entry,
       taskIds: Array.isArray(cap && cap.tasks) ? cap.tasks.slice() : Array.isArray(agent.tasks) ? agent.tasks.slice() : [],
       latest: latestFor({ id, health, activity, project }),
-      metrics: metricsFor({ health, capacity, lane }),
+      metrics: metricsFor({ health, capacity, lane, project }),
       capacity,
       health,
       laneSeen: !!(lane && lane.seen),

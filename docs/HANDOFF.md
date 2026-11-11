@@ -1,5 +1,26 @@
 # Handoff — state of agent2mind
 
+_2026-11-11, light-theme readability polish (dark preserved): the map keeps its layout, agent
+colors, execution behavior and animations; all visual changes are light-scoped tokens or
+`html[data-theme="light"]` overrides. Canvas grid reduced to a whisper (`--map-grid` .05→.022,
+`--body-grid` .035→.02), agent cards are white with identity kept on the icon tile, accent strip
+and dot, and inactive routes are thin dotted (assignment) / solid (result) lines without glow —
+emphasis returns only on selection, focus or real execution. Essential text is larger (agent name
+15px, status chip 9.5px, task/strip 12–12.5px, legend/hints 10px) and `--faint`/`--edge-label`
+darkened to #46536A (7.8:1 on white). Separately fixed a real state inconsistency the polish
+exposed: capacity evidence is fleet-wide (machine processes + worktrees) but rendered as
+project-local task text, an indeterminate bar and permanent `is-live` route animation beside an
+Idle header. Project-map cards now label the guess "· fleet-wide", fresh live data supersedes the
+guess line/bar (`execCapacitySuperseded`/`execIdleLine`), and edge liveness follows the in-scope
+run summary. Verified: `npm test` 474/474 (2 new regression tests), headless Chromium matrix
+(idle/working/waiting/failed/history, selection + drawer open/closed, sim mid-run and end-state,
+reduced motion + Motion off, 125% zoom, Readable framing with orchestrator at 36px, keyboard pan
+preserved across live ticks), and a pixel diff showing dark before/after identical except sync
+timestamps (332px, 0.02%). Before/after at
+`docs/screenshots/light-readability-{before,after}.png` plus `-dark-` pair. Pre-existing,
+untouched: Orca source reads Disconnected/stale on this host (identical on the clean tree), and
+the context toolbar crowds at 125% zoom._
+
 _2026-11-11, live execution synchronization: the Architecture view now reads one authoritative,
 revisioned execution state instead of each panel polling its own guess. `src/live-state.mjs` normalizes
 agent-dispatch worktrees and read-only Orca snapshots into a canonical lifecycle (`queued` →

@@ -452,3 +452,29 @@ test('hash routing gives the simulator a stable address and keeps Live the defau
   assert.deepEqual(AM.parseArchHash(''), { tab: 'fleet', mode: '' });
   assert.deepEqual(AM.parseArchHash('#unknown'), { tab: 'fleet', mode: '' });
 });
+
+test('fleet-wide capacity evidence is labelled on project maps, plain on fleet overview', () => {
+  const busy = { status: 'busy', activeRuns: 2, tokenHeadroom: 'unknown' };
+  const scoped = AM.deriveAgent({
+    agent: agent(),
+    strategyAgent: strategyAgent(),
+    capability: { capacity: busy },
+    project: { name: 'demo', stack: 'node' }
+  });
+  assert.equal(scoped.state, 'running');
+  assert.equal(scoped.capacityGuess, true);
+  assert.match(scoped.task, /2 runs · fleet-wide/);
+  assert.match(scoped.progress.label, /Fleet-wide activity/);
+  const metric = scoped.metrics.find((m) => m.label === 'active');
+  assert.equal(metric.value, '2');
+  assert.match(metric.hint, /fleet-wide/);
+
+  const fleet = AM.deriveAgent({
+    agent: agent(),
+    strategyAgent: strategyAgent(),
+    capability: { capacity: busy }
+  });
+  assert.equal(fleet.task, 'Active capacity · 2 runs');
+  assert.equal(fleet.progress.label, 'Active; task detail not exposed');
+  assert.equal(fleet.metrics.find((m) => m.label === 'active').hint, '');
+});

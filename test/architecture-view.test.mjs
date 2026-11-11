@@ -230,3 +230,13 @@ test('the failed-task count drills into its agents and the project record', () =
   assert.match(css, /\.exec-fail-link\{/);
   assert.match(css, /\.exec-failure\{/);
 });
+
+test('edge liveness and capacity task lines follow the run summary, not the capacity guess', () => {
+  assert.match(app, /function execCapacitySuperseded\(card, summary, status\)/);
+  assert.match(app, /function execIdleLine\(card\)/);
+  assert.match(app, /const superseded = execCapacitySuperseded\(card, summary, status\)/);
+  assert.match(app, /task = superseded \? execIdleLine\(card\)/);
+  assert.match(app, /card\.progress && !superseded/);
+  assert.match(app, /const edgeSummary = EM \? execSummaryFor\(id\) : null/);
+  assert.match(app, /const live = edgePrimary/);
+});
