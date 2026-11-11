@@ -482,6 +482,8 @@ Type=oneshot
 # Clear the trigger before restarting so the path unit cannot loop.
 ExecStartPre=-/bin/rm -f /home/orca/.config/agent2mind/restart-request
 ExecStart=/bin/systemctl restart agent2mind.service
+# Hermes gateway is mlk's user unit; the leading '-' keeps a Hermes failure from blocking the restart.
+ExecStart=-/usr/sbin/runuser -u mlk -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user restart hermes-gateway.service
 EOF
 
 sudo tee /etc/systemd/system/agent2mind-restart.path >/dev/null <<'EOF'
@@ -506,6 +508,9 @@ If the service runs with a non-default `AGENT2MIND_STATE`, use that directory in
 the trigger is missing.
 
 After that: **Restart service → Restart agent2mind**. The page polls `/api/service` until the PID changes.
+The same root helper also restarts `hermes-gateway.service` for the `mlk` user so Hermes reloads its MCP
+tools; a Hermes failure is ignored so the dashboard restart still succeeds. To skip it, install the unit
+without the second `ExecStart`, or set `A2M_HERMES_RESTART=off` before regenerating the setup.
 Manual fallback, also as a sudo-capable host user: `sudo systemctl restart agent2mind`.
 
 ### Which shell user for what

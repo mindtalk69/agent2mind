@@ -62,3 +62,18 @@ test('serviceSetup is copyable and names both units', () => {
   assert.match(text, /systemctl restart agent2mind\.service/);
   assert.match(text, /sudo-capable host user/);
 });
+
+test('serviceSetup restarts the Hermes user gateway with the dashboard', () => {
+  const text = serviceSetup('/home/orca/.config/agent2mind/restart-request', 'agent2mind.service', {
+    hermesUser: 'mlk', hermesUid: '1000', hermesUnit: 'hermes-gateway.service'
+  });
+  assert.match(text, /runuser -u mlk/);
+  assert.match(text, /XDG_RUNTIME_DIR=\/run\/user\/1000/);
+  assert.match(text, /systemctl --user restart hermes-gateway\.service/);
+  assert.match(text, /Hermes failure from blocking/);
+  const off = serviceSetup('/tmp/restart-request', 'agent2mind.service', { hermesRestart: false });
+  assert.doesNotMatch(off, /runuser|hermes-gateway/);
+  const custom = serviceSetup('/tmp/restart-request', 'agent2mind.service', { hermesUser: 'orca', hermesUid: '988', hermesUnit: 'h.service' });
+  assert.match(custom, /runuser -u orca/);
+  assert.match(custom, /systemctl --user restart h\.service/);
+});

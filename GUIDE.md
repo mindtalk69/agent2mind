@@ -99,14 +99,16 @@ If it says **flag unverified**, the agent's `--help` never advertised a model fl
 
 Applying to a ticked project also inserts the same Claude/JEV/Hermes orchestrator block into its
 `CLAUDE.md` and `AGENTS.md` (marker-delimited; hand-written text is preserved). The block tells
-Claude to use Opus for difficult work, Sonnet for moderate work, JEV for independent probability
-checks, Hermes for context/spec/capability lookup, and `docs/agents/fleet.json` as the routing
-source of truth. It also carries the “Where the lasting rules live” table and points to
-`docs/orchestration-policy.md`, the canonical policy for assignment, completion, blockers, retries,
-recovery and stopping conditions. It also carries the delegation-first rule: the Orchestrator
-coordinates and integrates, queues while capable lanes are busy, and implements directly only through
-a recorded exception (`strategy.policy.delegation`, `src/delegation.mjs`). `recommend_model` returns
-the same decision (`delegate`, `queue`, `blocked`, `orchestrator-exception`), and
+Claude to use Opus for difficult work, Sonnet for moderate work, JEV for independent suitability and
+probability checks, Hermes for assignment verification, dispatch and reliable delivery, and
+`docs/agents/fleet.json` as the routing source of truth. It also carries the “Where the lasting rules
+live” table and points to `docs/orchestration-policy.md`, the canonical policy for decision ownership,
+assignment verification, completion, failure return, escalation and stopping conditions. A confirmed
+failure returns to the Orchestrator: Hermes recommends and JEV advises, but neither retries or
+reassigns on its own. The block also carries the delegation-first rule: the Orchestrator coordinates
+and integrates, queues while capable lanes are busy, and implements directly only through a recorded
+exception (`strategy.policy.delegation`, `src/delegation.mjs`). `recommend_model` returns the same
+decision (`delegate`, `queue`, `blocked`, `orchestrator-exception`), and
 `node src/cli.mjs assign <project> --task <task.json>` evaluates and records it.
 `node src/cli.mjs policy <project>|--all [--yes]` places only that policy and the root-instruction
 pointer.
@@ -262,6 +264,8 @@ Description=Restart agent2mind after a dashboard request
 Type=oneshot
 ExecStartPre=-/bin/rm -f /home/orca/.config/agent2mind/restart-request
 ExecStart=/bin/systemctl restart agent2mind.service
+# Hermes gateway is mlk's user unit; the leading '-' keeps a Hermes failure from blocking the restart.
+ExecStart=-/usr/sbin/runuser -u mlk -- env XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user restart hermes-gateway.service
 EOF
 
 sudo tee /etc/systemd/system/agent2mind-restart.path >/dev/null <<'EOF'
@@ -281,9 +285,11 @@ sudo systemctl enable --now agent2mind-restart.path
 systemctl is-active agent2mind-restart.path   # expect: active
 ```
 
-Then click **Restart service → Restart agent2mind**. The page waits for a new PID and reloads. The trigger can
-only restart `agent2mind.service`; it cannot run arbitrary commands. Manual fallback as `mlk` with
-sudo: `sudo systemctl restart agent2mind`.
+Then click **Restart service → Restart agent2mind**. The page waits for a new PID and reloads. The root helper
+restarts `agent2mind.service` and then `hermes-gateway.service` for `mlk` (the leading `-` tolerates a
+Hermes failure) so Hermes reloads its MCP tools. It cannot run arbitrary commands. If Hermes is not used,
+omit the second `ExecStart`; change `A2M_HERMES_USER`/`A2M_HERMES_UNIT`/`A2M_HERMES_UID` before
+regenerating the setup. Manual fallback as `mlk` with sudo: `sudo systemctl restart agent2mind`.
 
 ## 5. Reading the dashboard
 
@@ -572,7 +578,7 @@ Environment overrides: `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
 | `~/.config/goose/config.yaml` | the active provider's `model:` (+ any `*_MODEL`/`*_DEPLOYMENT_NAME` naming the old model) when goose uses a custom provider; fallback providers untouched; `GOOSE_FLAGS` drops `--model` | `.agent2mind.bak.<ts>` |
 | `~/.profile`, `~/.bashrc` | muse's `export MUSE_FLAGS=…` line, replaced in place | `.agent2mind.bak.<ts>` |
 | `<project>/docs/agents/fleet.json` | lane map, merged into existing | `.agent2mind.bak.<ts>` |
-| `<project>/docs/orchestration-policy.md` | canonical coordination policy; created once, never overwritten | none (create-only) |
+| `<project>/docs/orchestration-policy.md` | canonical coordination policy: decision ownership, assignment verification, failure return, escalation; created once, never overwritten | none (create-only) |
 | `~/.claude/CLAUDE.md` | lane table between `agent2mind:lanes` markers (opt-in) | `.agent2mind.bak.<ts>` |
 | `data/agents.json`, `data/strategy.json` | the roster and the strategy (versioned) | git |
 

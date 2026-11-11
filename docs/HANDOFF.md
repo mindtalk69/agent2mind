@@ -29,7 +29,7 @@ boot every 30 s, independent of browser subscriptions, and records deduplicated 
 JEV-result, overdue-dispatch-ack and open-decision notifications to the coordination log/inbox and
 `/api/coordination`. `planRecovery()` now requires an explicit Orchestrator decision for reassignment,
 decomposition and escalation.
-Verified with `npm test` (466/466), `node tools/live-demo.mjs` over CDP (19 steps, screenshots and
+Verified with `npm test` (467/467), `node tools/live-demo.mjs` over CDP (19 steps, screenshots and
 `transcript.json` under `docs/screenshots/live-demo/`: objective sent → Hermes ack → JEV checking →
 JEV returned, assignment verification, dispatching, running, waiting, verifying, awaiting review,
 dispatch acknowledgment, task detail, result reported, backend kill/restart, reconnect, completion,
