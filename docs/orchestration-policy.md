@@ -3,9 +3,13 @@
 **Status:** canonical. `AGENTS.md` and `CLAUDE.md` in this project point here. Every fleet project gets
 its own copy of this file; the copy is the project contract, not a second source of truth.
 
-**Applies to:** the Orchestrator (the human/Claude lead), Hermes (scheduling and context), JEV
-(independent probability/gate check and recovery advice), and every worker agent. It applies to both
-the `mlk` checkout (Claude Code TUI) and the `orca` checkout (Orca / the service account).
+**Applies to:** the Orchestrator (the human/Claude lead), Hermes (assignment verification and
+delivery), JEV (independent suitability assessment), and every worker agent. It applies to both the
+`mlk` checkout (Claude Code TUI) and the `orca` checkout (Orca / the service account), and to the
+runtime rules injected into the Hermes profile's `agent.coding_instructions`.
+
+This policy supersedes earlier instructions that let Hermes independently retry or reassign a failed
+task. A failure now returns to the Orchestrator before any recovery action.
 
 ## Where the lasting rules live
 
@@ -13,104 +17,220 @@ the `mlk` checkout (Claude Code TUI) and the `orca` checkout (Orca / the service
 |---|---|
 | Root `AGENTS.md` | Shared repository rules and coordination responsibilities for agents that read it. |
 | Root `CLAUDE.md` | Claude Code instructions pointing to the same coordination policy. |
-| `docs/orchestration-policy.md` | The canonical, detailed policy: assignment, completion, blockers, retries, and stopping conditions. |
-| Backend scheduler | The actual code that detects availability, claims tasks, and dispatches work. |
-| Individual task brief | Each worker’s specific assignment and acceptance criteria. |
+| `docs/orchestration-policy.md` | This canonical policy: decision ownership, assignment verification, completion, failure return, escalation, and stopping conditions. |
+| Hermes profile `agent.coding_instructions` | The runtime rules injected from `docs/hermes-supervisor-instructions.txt`; this is the copy Hermes actually loads. |
+| Backend scheduler | The code that checks capacity, claims tasks, records assessments, and dispatches work. |
+| Individual task brief | Each worker’s specific assignment, `Files:` allowlist, acceptance criteria, and verification command. |
 
 A rule that only exists in a chat prompt is not a lasting rule. Put it in one of these places, and keep
 the backend scheduler as the thing that enforces dispatch behavior. Root `AGENTS.md` and `CLAUDE.md`
-must both point here; a link alone is not proof that a runner loaded the file. Verify the runner’s
-instruction-loading path, and start a new session after changing the contract.
+must both point here; the Hermes profile must carry the injected runtime rules. A link alone is not
+proof that a runner loaded the file. Verify the runner’s instruction-loading path, and start a new
+session after changing the contract.
 
-## Operating rule
+## Decision ownership
 
-**No eligible agent should remain idle while suitable, authorized work is ready.**
+The system works only when each actor stays in its lane. Recommendations, authorizations, and
+approvals are different things and must be labeled as such.
 
-Do not invent tasks merely to keep agents busy. When no executable work exists, show the reason:
+| Actor | Owns | Does not own |
+|---|---|---|
+| **Orchestrator** (human / Claude lead) | The objective and acceptance criteria, the structured task decision, priorities and dependencies, scope changes, the recovery choice, acceptance of the result, and escalation to the human. | Routine dispatch, assignment verification, or implementation except through the recorded exception path. |
+| **Hermes** | Capacity, availability, dependency, workspace-ownership, and integration-health checks; JEV suitability review; dispatch; execution monitoring; completion validation; reliable reporting and delivery. | Deciding scope, retrying a failure, replacing a worker, broadening permissions, or weakening acceptance criteria. |
+| **JEV** | Independent assessment of whether the selected agent, model, and supported execution mode fit the task and acceptance criteria; advice on failure cause and recovery options. | Dispatch, implementation, or authorizing recovery. JEV acceptance is evidence, not permission. |
+| **Workers** | Implementation and task-specific verification, reviewable changes, and concise handoffs. | Expanding the objective, dispatching other workers, or merging. |
 
-- No ready tasks.
-- Waiting for dependencies.
-- Awaiting review or approval.
-- No compatible agent.
-- Objective complete.
-- Backend unavailable.
+A conversational answer that requires no execution does not need a worker task. Every executable task
+must pass through Hermes’s assignment process. The Orchestrator must not routinely bypass Hermes and
+dispatch directly to workers.
 
-Available agents must not be presented as working unless execution has actually started. A dispatch
-command that was sent is not execution; a queued task is not execution; a silent log is not failure.
+## Standard task flow
 
-## Responsibilities
+For each executable task:
 
-### Orchestrator (human / Claude lead)
+1. The user objective or question reaches the Orchestrator.
+2. The Orchestrator determines the answer or required action.
+3. The Orchestrator issues a structured task decision to Hermes.
+4. Hermes checks the assignment conditions and asks JEV to assess suitability.
+5. Hermes dispatches to the qualified agent.
+6. The agent executes and returns evidence.
+7. Hermes validates the completion requirements.
+8. The Orchestrator accepts the result or decides the next action.
 
-- Owns the user-approved objective and the prioritized backlog.
-- Supplies a bounded work package to Hermes.
-- Receives completion, blocker, and review summaries.
-- Advances to the next **already authorized** objective when completion criteria are satisfied.
-- Requests user input when continuing would require new scope, permissions, or a decision.
-- Keeps approval, review, and judgement that has not been pre-authorized.
+Steps 3–8 are one task identity. Attempts are linked under that identity, never recreated as a new
+task.
 
-### Hermes
+## Orchestrator decision package
 
-- Breaks authorized work into executable tasks where supported.
-- Tracks dependencies, capabilities, resource conflicts, and availability.
-- Assigns ready tasks to suitable agents.
-- Rechecks the queue when agents become available.
-- Collects results and routes them through existing review requirements.
-- Reports objective completion only after required work and review are complete.
-- Owns the recovery process and the assignment decision when a task fails.
-- Dispatches only through the backend scheduler; it does not invent work or edit worker files.
-  For pre-approved objectives, automatic dispatch is expected. Anything that needs new scope,
-  permission, or judgement goes back to the Orchestrator.
+For each executable task, the Orchestrator provides:
 
-### JEV
+| Field | What it states |
+|---|---|
+| Objective and expected deliverable | What must be true when the task is accepted. |
+| Scope and exclusions | The files, interfaces, environments, and actions in scope; what is explicitly out. |
+| Acceptance criteria | The checks the result must satisfy, distinct from “the worker said done”. |
+| Priority and dependencies | Ordering, prerequisites, and what may proceed in parallel. |
+| Required capabilities | Lanes, models, execution modes, or specialist skills the task needs. |
+| Applicable permissions and execution limits | What the agent may do, and the time/cost/concurrency bounds. |
+| Verification and review requirements | The commands to run and the independent review the result needs. |
 
-- Preserve its actual implemented responsibility: an independent probability/gate check, not a
-  dispatcher and not a worker.
-- On request, provide recovery advice: assess the failure evidence, recommend retry, replacement,
-  task decomposition, or escalation; identify the capability/execution mode needed; suggest
-  verification appropriate to the failure.
-- JEV is consulted for complex failures, failed verification, or uncertain agent suitability — not
-  for every minor interruption, and not for every task.
-- Do not invent a mandatory approval role for JEV and do not change its authority. If JEV is
-  unavailable, use the established safe fallback or mark the task blocked with an explanation.
-  Silence is never approval.
+Hermes may clarify the package or propose decomposition. It must not silently change the objective or
+expand the scope. A material scope change goes back to the Orchestrator, and then to the human if it
+changes the approved objective or acceptance criteria.
 
-### Worker agents
+## Assignment verification: Hermes and JEV
 
-- Execute bounded assignments.
-- Report progress, results, blockers, failures, and cancellation accurately.
-- Become available after confirmed release of their assignment.
-- Never independently expand the objective just to stay occupied.
-- Stay inside the `Files:` list of the brief. Do not push, merge, rebase, or switch branches.
+### Hermes checks
+
+Before dispatch, Hermes verifies:
+
+- capacity and current availability;
+- dependencies, including prerequisite tasks and required reviews;
+- workspace ownership and isolation;
+- integration health and connectivity;
+- that no active assignment already owns the task;
+- that configured concurrency and spending limits permit execution.
+
+### JEV assesses
+
+JEV assesses whether the selected agent, model, and supported execution mode fit the task and its
+acceptance criteria. It reports capability evidence, suitability, constraints, and uncertainty. JEV is
+not a dispatcher and does not authorize recovery.
+
+### Assignment assessment record
+
+Every task carries an assessment record:
+
+| Field | Content |
+|---|---|
+| Selected agent and configuration | Agent id, lane, model, flags, and execution mode. |
+| Capability evidence | The matrix or routing-log evidence that the agent can do this work. |
+| Suitability rationale | Why this agent/model/mode fits the task and acceptance criteria. |
+| Constraints or uncertainty | Capacity, permission, context, workspace, or review limits. |
+| JEV assessment reference | The fresh check id, or the valid JEV-reviewed matching policy that covers this routine assignment. |
+| Dispatch eligibility | `eligible`, `queued`, `held`, or `not-eligible`, with the reason. |
+
+For routine work, a valid JEV-reviewed matching policy may satisfy the assessment without a new model
+call. Reuse it only while the task requirements and fleet state still match.
+
+Reevaluate the assignment when:
+
+- task requirements or acceptance criteria change;
+- fleet configuration, lanes, models, or permissions change;
+- an agent’s observed capability or health changes;
+- relevant failure evidence appears.
+
+Do not dispatch an uncertain assignment without either a suitable assessment or an explicit
+Orchestrator exception within existing authority. If no agent qualifies, Hermes reports the gap and
+recommends options to the Orchestrator; it does not dispatch an unsuitable agent to keep a lane busy.
+
+## Execution and completion
+
+Hermes monitors execution, performs bounded follow-ups, and keeps the Orchestrator informed of
+meaningful changes. It distinguishes:
+
+- **Worker execution finished** — the process returned.
+- **Required verification passed** — the brief’s commands ran and passed.
+- **Required review accepted** — the independent reviewer approved the result.
+- **Result integrated** — the change is combined and the combined behavior is verified, where
+  applicable.
+- **Task accepted by the Orchestrator** — the Orchestrator accepted the result against the decision
+  package.
+
+A worker saying “done” does not automatically satisfy all acceptance criteria. Continue unrelated
+authorized work while a specific task awaits review or a decision.
+
+## Failure returns to the Orchestrator
+
+A confirmed agent failure is not a licence for Hermes to recover on its own. Hermes must:
+
+- preserve the failed attempt and useful artifacts;
+- establish that execution has stopped (a dispatched command is not a stopped worker);
+- gather a concise failure summary and verification evidence;
+- consult JEV about probable cause and suitable recovery options;
+- send a recovery recommendation to the Orchestrator;
+- mark the task **“Awaiting Orchestrator decision.”**
+
+Hermes must not independently retry the failed task, replace its worker, broaden permissions, or
+weaken acceptance criteria.
+
+The Orchestrator chooses:
+
+- retry with a justified adjustment;
+- reassign through Hermes and JEV;
+- split or clarify the task;
+- resolve an authorized prerequisite;
+- defer or cancel the task;
+- escalate to HIL;
+- perform a bounded direct implementation only under the existing last-resort policy.
+
+Represent recovery authorization explicitly. The decision record states the task id, the chosen
+option, the authority (the Orchestrator or a named preauthorized recovery policy), the scope of the
+authorization, and the evidence it rests on. If a preauthorized recovery policy applies, record that
+policy as the authority for the decision; do not disguise it as an independent Hermes decision.
+
+User cancellation must never trigger recovery. Cancellation stops further retries and reassignment;
+the task is preserved as cancelled unless the user explicitly restarts it.
+
+## Human-in-the-loop escalation
+
+Escalate to the human when:
+
+- a required decision changes scope or acceptance criteria;
+- permission or authorization is missing;
+- alternatives involve a material tradeoff outside delegated authority;
+- recovery limits are exhausted;
+- evidence is insufficient to continue responsibly;
+- an action requires human approval under existing rules.
+
+Do not escalate routine decisions already within the Orchestrator’s authority.
+
+Present one concise decision package:
+
+- what failed or requires a decision;
+- what has already been attempted;
+- the impact on the objective;
+- the recommended option and why;
+- the alternatives and their consequences;
+- the exact decision needed.
+
+Keep the affected task paused while awaiting the answer. Silence is not approval. Continue independent
+authorized tasks where possible; a human decision pauses only the work that depends on it.
+
+## Resume through the same assignment path
+
+After an Orchestrator or human decision:
+
+1. Record the decision and its scope.
+2. Give Hermes the revised instructions.
+3. Hermes and JEV revalidate the assignment.
+4. Release or transfer previous ownership safely.
+5. Dispatch the new attempt.
+6. Resume verification and reporting under the same task identity.
+
+Preserve task identity and link all attempts. Prevent duplicate execution and protect partial work.
+Apply the human decision only to its stated scope; do not treat one approval as unlimited
+authorization.
 
 ## Delegation-first
 
 The Orchestrator coordinates and integrates. It does not take over implementation merely because a
-task is difficult, a worker is busy, or doing it directly looks convenient.
+task is difficult, a worker is busy, or doing it directly looks convenient. Difficulty alone is not
+evidence that a worker cannot do the task.
 
-### Who owns what
-
-| Actor | Owns | Does not own |
-|---|---|---|
-| **Orchestrator** (human / Claude lead) | The authorized objective and acceptance criteria, priorities, dependencies, cross-task decisions, work packages to Hermes, verification and integration oversight, completion/blocker reporting, and the exception record below. | Implementation, except through the recorded exception path. |
-| **Hermes** | Matching tasks to capable agents and supported execution modes, dispatch, ownership tracking, recovery, and a current capability/availability registry. | Editing worker files, inventing work, or deciding scope. |
-| **JEV** | The independent probability/gate check, plus advice on difficult assignments, failed approaches and replacement options. | Dispatch or implementation; it is not a mandatory approval for every task. |
-| **Workers** | Implementation and task-specific verification, reviewable changes, and concise handoffs. | Expanding the objective, dispatching other workers, or merging. |
-
-### Difficulty is not evidence of incapability
-
-Before proposing direct Orchestrator implementation, Hermes and JEV consider, from existing evidence:
+Before proposing direct Orchestrator implementation, use the existing evidence in
+`docs/agents/fleet.json`, `tasks/ROUTING-LOG.md`, and the live matrix to check for:
 
 - a better-matched available agent (lane, model, provider, permissions);
 - a supported alternative model or execution mode;
 - smaller subtasks with explicit interfaces;
 - a bounded investigation or prototype;
 - a specialist implementer paired with an independent reviewer;
-- reassignment informed by the failed attempt.
+- reassignment informed by the failed attempt, after the Orchestrator authorizes it.
 
-Use the routing log, capability snapshots and live capacity instead of re-running every agent. Bound
-exploration by the configured time, cost and attempt limits. **An agent being busy does not mean it is
-incapable**: queue the work unless an existing urgency policy justifies another choice.
+Use the routing log, capability snapshots, and live capacity instead of re-running every agent. Bound
+exploration by the configured time, cost, and attempt limits. **An agent being busy does not mean it
+is incapable**: queue the work unless an existing urgency policy justifies another choice.
 
 ### Direct implementation gate
 
@@ -144,18 +264,19 @@ Before starting:
 
 - confirm the previous worker stopped or is isolated (a dispatched command is not a stopped worker);
 - transfer the task claim and workspace ownership safely;
-- preserve useful changes, logs, artifacts and failure evidence;
+- preserve useful changes, logs, artifacts, and failure evidence;
 - prevent duplicate execution.
 
 Show **“Orchestrator implementing — exception”** with a one-line reason in the dashboard. The
 dashboard reads the latest `exception` record and keeps the banner until an `exception-closed` record
-or the review window passes. Delegate independent verification where feasible. When the exception task completes, return the Orchestrator to
-coordination automatically. Scheduler monitoring and cancellation stay responsive during direct
-implementation; one implementation session must not halt fleet coordination.
+or the review window passes. Delegate independent verification where feasible. When the exception
+task completes, return the Orchestrator to coordination automatically. Scheduler monitoring and
+cancellation stay responsive during direct implementation; one implementation session must not halt
+fleet coordination.
 
 ### Blocked, not bypassed
 
-If all actors share the same missing permission, unavailable service or unclear requirement, mark the
+If all actors share the same missing permission, unavailable service, or unclear requirement, mark the
 task **blocked** and request the necessary input. Do not bypass the blocker and do not treat an
 unavailable tool as approval. Already authorized, bounded work does not need fresh user approval;
 approval is required only when the action needs it under existing permissions or exceeds authorized
@@ -217,28 +338,35 @@ Optional evidence flags are `sharedBlocker` (string or `{kind, detail}`), `cance
 `orchestratorException` (or the `--exception <file>` argument). An accepted exception records the
 gate `condition` (`no-capable-worker`, `delegated-approaches-failed`, `recovery-budget-exhausted`, or
 `reserved-integration`) so the decision can be audited. The `assign` CLI exits `0` for
-`delegate`, `3` for `queue`, `4` for `blocked` and `5` for `orchestrator-exception`.
+`delegate`, `3` for `queue`, `4` for `blocked`, and `5` for `orchestrator-exception`.
+
+`planRecovery()` in `src/delegation.mjs` ranks recovery options. It produces Hermes’s recommendation
+to the Orchestrator, not authorization to dispatch: a retry or reassignment needs the Orchestrator’s
+recorded decision first. `maxDelegatedRecoveryAttempts` bounds how many attempts are permitted; it is
+not permission to start another one.
 
 The backend surfaces are the `assign` CLI, the capability MCP server (`recommend_model` returns
-`delegation.decision`) and `bin/agent-project` for lane validation. The instruction files and this
-document reference the same policy; neither replaces the backend. Editing only prose does not change
-dispatch behavior, and editing only the backend does not teach the runners.
+`delegation.decision`), and `bin/agent-project` for lane validation. The instruction files, the Hermes
+profile prompt, and this document reference the same policy; none replaces the backend. Editing only
+prose does not change dispatch behavior, and editing only the backend does not teach the runners.
 
 `integrationConcurrency` and `integrationOwner` are scheduler controls. `evaluateIntegration()` is
 stateless: it validates the evidence for one merge or publish, not how many integrations run at once.
 
 ## Decision records
 
-Assignment decisions, exceptions, recovery actions and integration outcomes are appended as one JSON
-object per line to `~/.config/agent2mind/assignments.jsonl` (override with
-`AGENT2MIND_ASSIGNMENT_LOG`; mode 600). The default path also mirrors each record to the repo's
-`data/assignments.jsonl` (mode 644, gitignored; `AGENT2MIND_SHARED_ASSIGNMENT_LOG` moves it) so the
-service-account dashboard can read the coordinator's decisions. `assignmentRecord()` writes
+Assignment decisions, assignment assessments, recovery decisions, exceptions, and integration
+outcomes are appended as one JSON object per line to `~/.config/agent2mind/assignments.jsonl`
+(override with `AGENT2MIND_ASSIGNMENT_LOG`; mode 600). The default path also mirrors each record to
+the repo’s `data/assignments.jsonl` (mode 644, gitignored; `AGENT2MIND_SHARED_ASSIGNMENT_LOG` moves it)
+so the service-account dashboard can read the coordinator’s decisions. `assignmentRecord()` writes
 assignment/exception decisions; `integrationRecord()` writes merge/publish gates with their pending
-checks, reviews and conflicts.
+checks, reviews, and conflicts.
 
 A record carries the timestamp, actor, task id, decision, selected agent/model, concise reasons,
-requirements, outcome and the validated exception record when one exists.
+requirements, outcome, and the validated exception record when one exists. When the backend record has
+no dedicated field for an assessment reference or a recovery authorization, put the reference in the
+task brief and the record’s evidence fields; never present a recommendation as an authorization.
 
 Close an exception with `node src/cli.mjs assign --complete <task-id>`; the next dashboard refresh
 hides the **“Orchestrator implementing — exception”** banner and returns the Orchestrator to
@@ -249,15 +377,16 @@ write the same private log instead.
 Private reasoning is never recorded. The log is for inspection and audit: what was decided, on which
 evidence, and what the next required step is.
 
-## Task lifecycle
+## Task lifecycle and display states
 
 Persistent task identifiers are used end to end. Lifecycle states:
 
-`pending → ready → claimed → dispatching → running → awaiting-review → completed`
+`pending → ready → awaiting-assessment → qualified → claimed → dispatching → running → verifying → awaiting-review → accepted`
 
-with terminal or paused branches `blocked`, `failed`, and `cancelled`. `waiting` means the worker is
-alive but parked on a human prompt or a decision gate. `cancelling` means the operator asked to stop
-and the backend stop is not yet confirmed.
+with terminal or paused branches `blocked`, `failed`, `cancelled`, `awaiting-orchestrator`,
+`awaiting-human`, `recovering`, and `deferred`. `waiting` means the worker is alive but parked on a
+human prompt or a decision gate. `cancelling` means the operator asked to stop and the backend stop is
+not yet confirmed.
 
 Assignment acceptance is separate from running:
 
@@ -266,6 +395,21 @@ Assignment acceptance is separate from running:
 - `running` — the backend reports an execution that actually started.
 
 Only `running` may drive a “working” animation.
+
+The dashboard shows the truthful display states below. The owner column says which actor can move the
+task out of that state.
+
+| Display state | Meaning | Owner of the next move |
+|---|---|---|
+| Awaiting assignment verification | Hermes has the package; capacity/JEV assessment is not complete. | Hermes + JEV |
+| Qualified and queued | The assignment is eligible, but capacity or dependencies delay dispatch. | Hermes / scheduler |
+| Running | Execution actually started. | Worker |
+| Verifying result | Execution finished; verification and required review are in progress. | Hermes + reviewer |
+| Awaiting Orchestrator decision | A failure or blocker needs the Orchestrator’s choice. | Orchestrator |
+| Awaiting human decision | The Orchestrator escalated a decision to the human. | Human |
+| Recovering | An authorized recovery attempt is being prepared or dispatched. | Hermes |
+| Accepted | The Orchestrator accepted the result against the decision package. | Orchestrator |
+| Blocked | A shared permission, environment, or requirement blocks progress. | Human / Orchestrator |
 
 ## Scheduling
 
@@ -279,6 +423,7 @@ Reevaluate assignments when:
 - an agent connects or becomes available;
 - a task completes, fails, or is cancelled;
 - dependencies or required reviews resolve;
+- task requirements, fleet configuration, or workflow evidence change;
 - a paused scheduler resumes;
 - backend connectivity is restored.
 
@@ -291,6 +436,8 @@ whether agents are idle.
 Before assigning work, verify:
 
 - the task is within authorized scope;
+- the assignment has a JEV assessment reference or a valid matching policy, or an authorized
+  exception;
 - dependencies and required permissions are satisfied;
 - the agent has appropriate capabilities;
 - the agent has available execution capacity;
@@ -300,8 +447,8 @@ Before assigning work, verify:
 
 Use persistent task identifiers, atomic claims, and idempotent dispatch handling. Protect against
 duplicate assignment from simultaneous events or multiple scheduler instances. A claim is written
-before an external dispatch call and reconciled after it; the critical section never spans a worker
-or model call.
+before an external dispatch call and reconciled after it; the critical section never spans a worker or
+model call.
 
 When a dispatch acknowledgment is ambiguous, reconcile with the backend before retrying. Do not launch
 a duplicate worker. Absence of proof that a mutation landed is not proof that it did not.
@@ -323,14 +470,14 @@ backend health evidence, configurable timeouts, and bounded recovery policies.
 
 Objective completion is explicit:
 
-- Required tasks completed.
-- Required verification passed.
-- Required reviews resolved.
-- No unresolved failures or blockers that prevent acceptance.
-- No pending Orca decision gate for the objective.
+- required tasks accepted by the Orchestrator;
+- required verification passed;
+- required reviews resolved;
+- no unresolved failures or blockers that prevent acceptance;
+- no pending decision gate for the objective.
 
-Hermes sends the Orchestrator a concise completion summary with evidence (task ids, results, review
-state, verification output).
+Hermes sends the Orchestrator a concise completion summary with evidence (task ids, results, assessment
+references, review state, verification output).
 
 If another approved objective is queued and automatic continuation is enabled, the Orchestrator gives
 it to Hermes and scheduling continues. If no approved objective remains, stop dispatching and show:
@@ -340,88 +487,20 @@ it to Hermes and scheduling continues. If no approved objective remains, stop di
 Do not recursively generate additional objectives, refactors, or maintenance work without
 authorization.
 
-## Failure recovery and reassignment
+## Communication and persistence
 
-When an agent fails a task, Hermes promptly evaluates recovery, consults JEV where useful, and assigns
-a suitable replacement when authorized. This is part of the backend scheduler, not a dashboard
-animation or a chat-only promise.
+Decision records are delivered through the actual supported channel, not only written to the
+dashboard. Persist undelivered reports, deduplicate delivery, and recover them after a restart. A
+dashboard update alone is not delivery.
 
-### Detect and classify from backend evidence
+When reporting, state which actor made the decision:
 
-Distinguish at least:
+- **“Hermes recommends …”** for a proposed assignment, recovery option, or next action.
+- **“Orchestrator authorized …”** for a decision within the Orchestrator’s authority.
+- **“Human approved …”** for an explicit human answer.
 
-- Agent or model execution failure.
-- Rate limit or temporary provider outage.
-- Context exhaustion.
-- Incorrect output or failed verification.
-- Missing capability or unsuitable execution mode.
-- Environment or dependency failure.
-- Missing permission.
-- Ambiguous requirements.
-
-Silence or a disconnected dashboard is not sufficient evidence of failure. Confirm the execution
-state before replacing a worker.
-
-### Recover without duplicating work
-
-Before dispatching a replacement:
-
-- Confirm the previous execution has stopped or been safely isolated.
-- Release or transfer its task claim and workspace ownership (`planOwnershipTransfer()` refuses the
-  transfer while the previous worker is not stopped or isolated).
-- Preserve useful changes, logs, and verification results.
-- Check for partial external actions before repeating them.
-- Create a new attempt under the same logical task.
-
-Do not overwrite unfinished changes or run two agents against the same mutable workspace
-unintentionally.
-
-The replacement brief must contain: the original objective and acceptance criteria, the failure
-summary and supporting evidence, completed and remaining work, relevant artifacts or changes,
-approaches already tried, and the required verification and constraints. Exclude secrets and
-unnecessary raw logs.
-
-### Choose the right replacement
-
-Select from actual registered agents and supported configurations. Consider task requirements and
-capabilities, supported model and execution mode, available capacity, provider health and rate
-limits, relevant prior outcomes when evidence exists, context requirements, and configured cost and
-retry limits.
-
-Execution mode is a real supported setting (planning, implementation, review, or a supported reasoning
-configuration). Never invent model names, modes, capabilities, or permissions. Do not assume the
-largest model is always correct. Recovery never grants broader permissions.
-
-### Bound automatic recovery
-
-Retry and reassignment limits are configurable and conservative. Count attempts across all agents so
-switching agents cannot create an infinite loop. Use backoff for temporary provider failures. Avoid
-cycling a task between the same agents without new evidence.
-
-Pause and report a blocker when:
-
-- a required permission is missing;
-- the requirement needs user clarification;
-- the environment cannot support execution;
-- no suitable replacement is available;
-- recovery would exceed authorized scope or configured limits;
-- the recovery budget is exhausted.
-
-Cancellation by the user never triggers automatic replacement.
-
-### Make recovery visible
-
-Show accurate states such as “Failure detected” → “Assessing recovery” → “Replacement queued” →
-“Running”, with an evidence-based explanation:
-
-- “Reassigned to Agent B: required capability available.”
-- “Retry delayed: provider rate limit.”
-- “Blocked: required permission missing.”
-
-Animate a Hermes–JEV consultation only when it actually occurs. Animate dispatch to the replacement
-only when dispatched, and show its working animation only after execution starts. Preserve the
-original failed attempt in task history and link the replacement attempt to it instead of erasing the
-failure.
+Do not collapse those three into a generic “approved” label. Do not present a recommendation as an
+authorization, or an authorization as a human approval.
 
 ## Persistent repository instructions
 
@@ -431,15 +510,35 @@ Put lasting rules in these places, and keep them consistent across projects:
    read it. Keep this file’s project-specific commands and worker protocol.
 2. **Root `CLAUDE.md`** — Claude Code instructions pointing to the same coordination policy.
 3. **`docs/orchestration-policy.md`** — this canonical, detailed policy.
-4. **Backend scheduler** — the code that detects availability, claims tasks, and dispatches work. Do
-   not move runtime policy into prose and assume it is enforced.
-5. **Individual task brief** — the worker’s specific assignment, `Files:` allowlist, acceptance
+4. **Hermes profile `agent.coding_instructions`** — the runtime rules injected from
+   `docs/hermes-supervisor-instructions.txt`. The injector is additive: remove superseded lines from
+   an existing profile when the policy changes.
+5. **Backend scheduler** — the code that checks availability, claims tasks, records assessments, and
+   dispatches work. Do not move runtime policy into prose and assume it is enforced.
+6. **Individual task brief** — the worker’s specific assignment, `Files:` allowlist, acceptance
    criteria, verification command, and reporting requirements.
 
 Use each runner’s supported instruction-loading mechanism. Verify that the relevant tools actually
 load the file; a link alone must not be assumed to load instructions. `mlk` and `orca` each keep their
-own checkouts and MCP registrations, so run `bootstrap` for each account/checkout that should carry
-these rules.
+own checkouts, MCP registrations, and Hermes homes, so run `bootstrap` for each account/checkout that
+should carry these rules and inject the prompt into the Hermes profile that actually runs.
+
+## Verification checklist
+
+Before calling the policy implemented, verify:
+
+- every executable task passes through Hermes;
+- every assignment has a valid JEV assessment or an authorized exception;
+- a failure routes to the Orchestrator before any recovery;
+- a necessary HIL decision pauses only the affected work;
+- a human answer resumes the correct task and scope;
+- no duplicate attempt or silent permission expansion occurs;
+- the Orchestrator remains delegation-first.
+
+The `assign` and `recommend_model` gates enforce delegation eligibility today; the JEV-assessment
+requirement is carried by the Hermes prompt and the decision record until the backend records a
+dedicated assessment field. The rest are runtime behavior; a dashboard label or a prompt line alone
+is not proof.
 
 ## Controls and dashboard
 
@@ -448,6 +547,9 @@ Expose clear scheduling states:
 - Automatic dispatch enabled.
 - Scheduling paused.
 - Waiting for ready work.
+- Awaiting assignment verification.
+- Awaiting Orchestrator decision.
+- Awaiting human decision.
 - Blocked.
 - Objective complete.
 
@@ -458,24 +560,31 @@ Reuse existing controls where possible. Distinguish:
 
 Show an understandable reason on idle or unavailable panels. Display the ready-task count and active
 assignments without implying that every agent must always be busy. Drive the existing animation from
-actual events: Orchestrator hands work to Hermes, Hermes dispatches to an agent, the agent
-acknowledges and starts, results return, review resolves, Hermes reports completion.
+actual events: the Orchestrator hands work to Hermes, Hermes and JEV assess the assignment, Hermes
+dispatches to an agent, the agent acknowledges and starts, results return, review resolves, Hermes
+reports completion, and the Orchestrator accepts or decides the next action.
+
+Animate a Hermes–JEV consultation only when it actually occurs. Animate dispatch to a replacement
+only when the Orchestrator authorized it and dispatch actually happened. Show a recovery working
+animation only after execution starts. Preserve the original failed attempt in task history and link
+the replacement attempt to it instead of erasing the failure.
 
 ## Simulation and verification
 
-The isolated simulator demonstrates scheduler behavior without models, CLIs, credentials, or Orca:
-queued tasks reaching idle agents, a completed agent receiving the next ready task, dependency gates,
-two events racing for one task, disconnect/reconnect without duplicate execution, failed dispatch with
-bounded recovery, pause preventing assignments, objective completion advancing to the next approved
-objective, and an empty backlog ending calmly.
+The isolated simulator must demonstrate scheduler behavior without models, CLIs, credentials, or
+Orca: queued tasks reaching idle agents, a completed agent receiving the next ready task, dependency
+gates, two events racing for one task, disconnect/reconnect without duplicate execution, failed
+dispatch stopping at **Awaiting Orchestrator decision**, pause preventing assignments, objective
+completion advancing to the next approved objective, and an empty backlog ending calmly.
 
-Tests cover task claiming, concurrency limits, dependency gates, pause behavior, reconciliation,
-failure classification, recovery/reassignment, admission control, and authorized continuation. The
-delegation gate adds:
+The policy’s verification work must cover task claiming, concurrency limits, dependency gates, pause
+behavior, reconciliation, failure classification, assignment verification, Orchestrator-authorized
+recovery, admission control, and authorized continuation. The required behavioral checks are:
 
 - a difficult task is assigned to a capable worker;
 - busy workers cause queuing rather than automatic takeover;
-- failure triggers bounded reassignment or decomposition;
+- a failure stops at **Awaiting Orchestrator decision** instead of auto-reassigning;
+- an explicit Orchestrator decision can retry, reassign, decompose, defer, or escalate;
 - a justified exception allows scoped Orchestrator implementation;
 - an incomplete exception record is blocked;
 - a shared permission or environment blocker prevents takeover;
@@ -483,6 +592,10 @@ delegation gate adds:
 - worker changes survive ownership transfer;
 - required review and merge authorization cannot be skipped;
 - the Orchestrator returns to coordination after exception work.
+
+The existing `test/delegation.test.mjs` still asserts `planRecovery()`’s old `reassign` action. Update
+that test when the backend enforcement lands; until then the prompt is the runtime rule and that test
+is not proof of the new policy.
 
 Live Orca and standalone behavior is verified separately from simulated behavior; the dashboard must
 not present simulated evidence as live.
@@ -493,6 +606,8 @@ not present simulated evidence as live.
 - Briefs: `tasks/TEMPLATE.md`; each brief has a `Files:` allowlist and a `## How to verify` command.
 - History: `tasks/ROUTING-LOG.md` (append-only).
 - Commands and worker protocol: root `AGENTS.md` / `CLAUDE.md`.
+- Runtime Hermes rules: Hermes profile `agent.coding_instructions` from
+  `docs/hermes-supervisor-instructions.txt`.
 - The scheduler is dispatcher-agnostic: Orca orchestration or `agent-dispatch` through
   `bin/agent-project`.
 
@@ -504,9 +619,16 @@ not present simulated evidence as live.
   timeout or by cleaning its worktree; the scheduler reports that limitation instead of claiming the
   worker stopped.
 - JEV advice depends on a readable key. If JEV is unavailable, the scheduler uses the documented safe
-  fallback or blocks; it never treats silence as approval.
+  fallback or holds the assignment; it never treats silence as approval.
 - The delegation gate is enforced at the assignment surfaces this repository owns (`assign`,
   `recommend_model`, lane validation). `agent-dispatch` and Orca are external: their dispatch loop
   must call the same decision or the runtime guarantee is incomplete.
+- `planRecovery()` ranks recovery options but is not wired into the external dispatch loop. The
+  Orchestrator decision is the authorization; a caller must not treat the helper’s `reassign` output
+  as permission to dispatch.
+- The Hermes prompt injector only adds lines. Re-injecting a changed policy does not delete the old
+  lines from an existing profile; the profile must be reconciled when the policy changes.
+- Not every display state in this document is wired into the dashboard yet. The policy names the
+  truthful state; the backend and UI must expose it before the label is trustworthy.
 - A link in `AGENTS.md` / `CLAUDE.md` is not proof of instruction loading. Verify the runner’s loading
   path after editing this policy, and start a new session when the contract changes.

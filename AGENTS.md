@@ -7,7 +7,7 @@ It is a zero-dependency Node ≥ 20 ESM app; `public/` is the dashboard, `src/` 
 ## Start here
 
 - `docs/HANDOFF.md` — current state, machine facts, and open items. Read it first.
-- `docs/orchestration-policy.md` — canonical coordination, recovery and stopping policy.
+- `docs/orchestration-policy.md` — canonical decision, assignment-verification, failure-return and stopping policy.
 - `docs/LLM-WIKI.md` — the LLM-wiki pattern and the key map this repo follows.
 - `GUIDE.md` — one-page operator guide (run, dashboard, models, remote).
 - `README.md` — the external surface: what it reads, writes, and how to run it.
@@ -27,7 +27,7 @@ an agent, lane, model, price, capability, or test result.
 |---|---|
 | Root `AGENTS.md` | Shared repository rules and coordination responsibilities for agents that read it. |
 | Root `CLAUDE.md` | Claude Code instructions pointing to the same coordination policy. |
-| `docs/orchestration-policy.md` | The canonical, detailed policy: assignment, completion, blockers, retries, and stopping conditions. |
+| `docs/orchestration-policy.md` | The canonical, detailed policy: decision ownership, assignment verification, completion, failure return, escalation, and stopping conditions. |
 | Backend scheduler | The actual code that detects availability, claims tasks, and dispatches work. |
 | Individual task brief | Each worker’s specific assignment and acceptance criteria. |
 
@@ -43,8 +43,8 @@ Two facts are not a contradiction:
   that the binary is broken or "not dispatching". A lane's `usedHere` flag (older files wrote
   `dispatches`) is history — has this project used it — not permission. Each lane also carries
   `ready` and `dispatchable` as machine facts, so `usedHere: false` is not `dispatchable: false`.
-- **`onlyCoordinatorDispatches`** means workers never dispatch work themselves; Claude dispatches to
-  them. It says nothing about whether they can receive a task.
+- **`onlyCoordinatorDispatches`** means workers never dispatch work themselves; the Orchestrator
+  decides and Hermes dispatches to them. It says nothing about whether they can receive a task.
 
 Report the two facts separately — "ready, but no lane assigned in this project" — instead of calling
 either source wrong. To get both from **your checkout**, call `fleet_capabilities` with
@@ -91,31 +91,31 @@ model the capability matrix marks unavailable.
 
 ### 2. Give JEV its job
 
-JEV is the independent probability/gate check, **not** a dispatcher and **not** a worker.
+JEV is the independent suitability and probability check, **not** a dispatcher and **not** a worker.
 
-- For a high-impact, ambiguous, or expensive decision, ask JEV to check the proposed task and
-  decision with `mcp_agent2mind_jev_check_decision` or
-  `mcp__agent2mind__jev_check_decision` when available.
+- Every assignment needs a JEV assessment: a fresh check, or a valid JEV-reviewed matching policy for
+  routine work. Record the reference in the assignment assessment.
+- Ask JEV to check the selected agent, model, execution mode and acceptance criteria with
+  `mcp_agent2mind_jev_check_decision` or `mcp__agent2mind__jev_check_decision` when available.
 - If the JEV tool is absent, set `JEV: unavailable` and use `gate-push` for the diff gate; never
-  invent a probability.
-- If JEV returns `escalate`, `no_api_key`, an error, or no answer, treat the decision as
-  **unverified**: ask the human/Claude lead or stop. Silence is never approval.
-- On request, JEV also advises on failure recovery: assess the evidence and recommend retry,
-  replacement, task decomposition, or escalation. This does not make JEV a mandatory approval for
-  every task, and its authority is otherwise unchanged.
+  invent a probability. Hold the assignment instead of treating silence as suitability.
+- If JEV returns `escalate`, `no_api_key`, an error, or no answer, treat the assignment as
+  **unverified**: hold it and ask the human/Orchestrator, or do not dispatch. Silence is never
+  approval.
+- On a confirmed failure, JEV also advises on probable cause and recovery options. That advice is
+  evidence for the Orchestrator’s decision, not authorization to retry or reassign.
 - JEV acceptance is evidence, not permission to skip tests, scope, or review.
 
 ### 3. Give Hermes its job
 
-Hermes owns **context, recall, spec/contract lint, capability lookup and the backend scheduler’s
-assignment decision**. It dispatches only approved, ready tasks through the scheduler; it does not
-invent work and does not edit worker files. For pre-approved objectives, automatic dispatch is
-expected; anything needing new scope, permission, or judgement goes back to the Orchestrator.
+Hermes owns **context, recall, spec/contract lint, capability lookup, assignment verification and
+reliable delivery**. It checks capacity, availability, dependencies, workspace ownership and
+integration health; obtains JEV’s suitability assessment; dispatches only qualified, approved tasks;
+monitors execution; validates returned evidence; and reports to you. It does not invent work, edit
+worker files, or decide scope.
 
 - Ask Hermes for relevant prior decisions, routing-log evidence, project vocabulary, missing
   acceptance criteria and conflicts with existing docs.
-- Ask Hermes for the recovery decision when a task fails: classify the backend evidence, consult JEV
-  for complex or uncertain failures, choose a supported replacement, and preserve useful work.
 - Ask Hermes for the current best agent/model with `mcp_agent2mind_fleet_capabilities` /
   `mcp_agent2mind_recommend_model` (or the `mcp__agent2mind__*` names in Claude Code/Orca) when
   available. It must use the live matrix and report `generatedAt`/`staleSeconds`; never rely on
@@ -124,6 +124,24 @@ expected; anything needing new scope, permission, or judgement goes back to the 
   to every agent, not only the currently selected one. Unknown headroom or reset time is **unknown**,
   not idle and not a reason to invent a number.
 - Models can be switched off/on, added, removed or repriced. Re-check after any change.
+- **Every executable task passes through Hermes.** Do not routinely dispatch directly to workers; a
+  conversational answer that needs no execution does not need a worker task.
+- **A failure returns to you, not to Hermes.** On a confirmed failure Hermes preserves the attempt
+  and useful artifacts, confirms execution stopped, gathers a concise failure summary, consults JEV
+  about cause and options, and sends you a recovery recommendation marked **Awaiting Orchestrator
+  decision**. Hermes must not retry, replace the worker, broaden permissions, or weaken acceptance
+  criteria on its own.
+- **You choose recovery**: retry with a justified adjustment, reassign through Hermes and JEV, split
+  or clarify the task, resolve an authorized prerequisite, defer or cancel, escalate to HIL, or take
+  a bounded direct implementation only under the last-resort policy. Record which authority made the
+  decision; a preauthorized recovery policy is the authority, not an independent Hermes decision.
+- **Escalate to the human** when the decision changes scope or acceptance criteria, permission is
+  missing, alternatives carry a material tradeoff outside your authority, recovery limits are
+  exhausted, evidence is insufficient, or an action needs human approval. Present one concise
+  decision package: what failed, what was attempted, impact, recommendation, alternatives, and the
+  exact decision. Pause only the affected task; silence is not approval.
+- A worker’s “done” is a claim, not acceptance. Distinguish execution finished, verification passed,
+  review accepted, result integrated, and your acceptance.
 
 ### 4. Ask for external model feedback
 
@@ -208,10 +226,12 @@ prepare the concrete, reviewable result and request approval — never bypass pr
 3. Choose one **enabled** worker whose lane matches the task in `fleet.json`. If no lane matches,
    keep the task with Claude and say so; never promote an agent just because it is dispatchable.
    Respect `maxConcurrent`; run independent tasks in parallel, but serialize shared files and
-   dependent tasks. Once an objective is approved, the scheduler may dispatch its ready tasks
-   automatically; Claude retains approval of scope and the final review, not a manual click per task.
-4. Send only high-impact/ambiguous decisions to JEV and only context/spec/capability questions to
-   Hermes. Claude keeps ownership of scope approval and the final review, not every routine dispatch.
+   dependent tasks. Once an objective is approved, Hermes verifies each ready assignment with JEV
+   and the scheduler may dispatch it; Claude retains approval of scope and final acceptance, not a
+   manual click per task.
+4. Hermes verifies every assignment with JEV; routine work may rely on a valid JEV-reviewed matching
+   policy. Claude keeps ownership of scope approval, the recovery decision, and final acceptance,
+   not every routine dispatch.
 5. Record each task in `tasks/<branch>.md` using the project's brief template, and each dispatch in
    `tasks/ROUTING-LOG.md`.
 6. No task may leave the plan unassigned: either a worker owns it, or Claude retains it and states
@@ -233,6 +253,8 @@ verify:      <command>
 depends on:  <task ids or none>
 delegation:  <delegate | queue | orchestrator-exception | blocked + evidence>
 JEV:         <accept | escalate | unavailable + reason>
+assessment:  <JEV reference or matching policy; dispatch eligibility>
+recovery:    <none | Hermes recommendation + Orchestrator decision>
 Hermes:      <context/spec/capability findings>
 external:    <Context7/AA/modelgrep findings + fetchedAt, or unavailable>
 review:      <what Claude will check before merge>
@@ -245,7 +267,7 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (354 tests)
+npm test                         # node:test suite (408 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups

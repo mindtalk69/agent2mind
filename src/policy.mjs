@@ -19,7 +19,7 @@ every runner reads the same contract.
 |---|---|
 | Root \`AGENTS.md\` | Shared repository rules and coordination responsibilities for agents that read it. |
 | Root \`CLAUDE.md\` | Claude Code instructions pointing to the same coordination policy. |
-| \`docs/orchestration-policy.md\` | The canonical, detailed policy: assignment, completion, blockers, retries, and stopping conditions. |
+| \`docs/orchestration-policy.md\` | The canonical, detailed policy: decision ownership, assignment verification, completion, failure return, escalation, and stopping conditions. |
 | Backend scheduler | The actual code that detects availability, claims tasks, and dispatches work. |
 | Individual task brief | Each worker’s specific assignment and acceptance criteria. |
 
@@ -32,13 +32,13 @@ unavailable.
 
 ## Roles
 
-- **Orchestrator** owns the approved objective and prioritized backlog, supplies a bounded work
-  package, and advances only to already authorized objectives.
-- **Hermes** decomposes authorized work, tracks dependencies/capabilities/availability, assigns ready
-  tasks, rechecks the queue, collects results, and reports completion only after required work and
-  review. Hermes owns recovery and reassignment.
-- **JEV** keeps its existing independent probability/gate role and advises on recovery when asked. It
-  is not a mandatory approval for every task.
+- **Orchestrator** owns the approved objective and prioritized backlog, issues the structured task
+  decision, decides recovery and scope changes, accepts results, and escalates to the human.
+- **Hermes** verifies capacity, dependencies, workspace and integration health, obtains JEV’s
+  suitability assessment, dispatches ready tasks, validates evidence, and reports. On failure it
+  recommends; it never retries or reassigns on its own.
+- **JEV** assesses whether the selected agent/model/mode fits the task and acceptance criteria, and
+  advises on failure cause and options. It is evidence, not authorization.
 - **Workers** execute bounded assignments, report accurately, and never expand the objective.
 
 ## Delegation-first
@@ -55,11 +55,12 @@ allow it.
 
 ## Safety
 
-Use persistent task ids, atomic claims, idempotent dispatch, and backend evidence. Confirm the
-previous worker stopped or is isolated before reassignment. Do not retry on silence. Count attempts
-across agents. Cancellation never triggers automatic replacement. Pause on missing permission,
-ambiguous requirements, an unsupported environment, no suitable replacement, or an exhausted recovery
-budget.
+Use persistent task ids, atomic claims, idempotent dispatch, and backend evidence. A confirmed failure
+returns to the Orchestrator; recovery requires an explicit Orchestrator decision or a named
+preauthorized policy. Confirm the previous worker stopped or is isolated before reassignment. Do not
+retry on silence. Count attempts across agents. Cancellation never triggers automatic replacement.
+Pause on missing permission, ambiguous requirements, an unsupported environment, no suitable
+replacement, or an exhausted recovery budget.
 
 ## Completion
 
@@ -138,13 +139,13 @@ Read it before planning, dispatching, or recovering a failed task.
 |---|---|
 | Root \`AGENTS.md\` | Shared repository rules and coordination responsibilities for agents that read it. |
 | Root \`CLAUDE.md\` | Claude Code instructions pointing to the same coordination policy. |
-| \`docs/orchestration-policy.md\` | The canonical, detailed policy: assignment, completion, blockers, retries, and stopping conditions. |
+| \`docs/orchestration-policy.md\` | The canonical, detailed policy: decision ownership, assignment verification, completion, failure return, escalation, and stopping conditions. |
 | Backend scheduler | The actual code that detects availability, claims tasks, and dispatches work. |
 | Individual task brief | Each worker’s specific assignment and acceptance criteria. |
 
-Automatic dispatch is allowed only for operator-approved objectives. Hermes assigns ready tasks and
-owns recovery; JEV advises on complex failures without becoming a mandatory approval; workers stay
-inside their brief.
+Automatic dispatch is allowed only for operator-approved objectives. Hermes verifies each assignment
+with JEV and dispatches it; JEV assesses suitability. A failure returns to the Orchestrator, and
+Hermes must not retry or reassign until the Orchestrator decides. Workers stay inside their brief.
 
 Delegation-first: the Orchestrator coordinates and integrates and does not implement because a task is
 difficult or a worker is busy. Queue while capable lanes are busy. Direct implementation is
