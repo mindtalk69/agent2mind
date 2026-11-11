@@ -31,10 +31,20 @@ test('cards render in model order without re-sorting on status changes', () => {
   assert.doesNotMatch(app.slice(sim, sim + 900), /\.sort\(/);
 });
 
-test('JEV shows the latest real exchange or a clean standby', () => {
+test('coordination panels are painted from recorded handoffs, not dashboard guesses', () => {
+  assert.match(app, /function execPaintCoordination\(\)/);
+  assert.match(app, /AM\.deriveCoordination\(/);
+  assert.match(app, /LIVE\.coordinationFor\(store/);
+  assert.match(app, /function execCoordinationSummary\(project\)/);
+  assert.match(app, /not observed/);
+  assert.match(app, /data-arch-hermes/);
+  assert.match(app, /#arch-jev-latest/);
+});
+
+test('JEV shows the latest real exchange or an explicit not-observed state', () => {
   assert.match(app, /function jevLatestInner\(\)/);
   assert.match(app, /EM\.latestCollabEvent\(store\.events\)/);
-  assert.match(app, /Standby — no exchanges recorded/);
+  assert.match(app, /Not observed — no JEV check is recorded in this view/);
   assert.match(app, /id="arch-jev-latest"/);
   assert.match(app, /function execPaintJevLatest\(\)/);
   assert.doesNotMatch(app, /jev-collab-note/);

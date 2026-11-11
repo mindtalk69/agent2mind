@@ -309,7 +309,7 @@ export function planRecovery({ task = {}, workers = [], policy = {}, evidence = 
     return { action: 'blocked', attempts, budget, reason: `shared blocker: ${blocker.detail}`, requires: ['human-input'] };
   }
   if (attempts >= budget) {
-    return { action: 'blocked', attempts, budget, reason: `recovery budget exhausted (${attempts}/${budget}); preserve evidence and report instead of retrying`, requires: ['decomposition-or-human-decision'] };
+    return { action: 'blocked', attempts, budget, reason: `recovery budget exhausted (${attempts}/${budget}); preserve evidence and report instead of retrying`, requires: ['orchestrator-decision', 'decomposition-or-human-decision'], authority: 'orchestrator', decisionRequired: true };
   }
   const required = {
     capabilities: list(task.capabilities ?? task.capability),
@@ -329,7 +329,9 @@ export function planRecovery({ task = {}, workers = [], policy = {}, evidence = 
       attempts,
       budget,
       reason: queued ? `${pick.id} is the best untried lane and is busy; queue the replacement` : `${pick.id} is an untried capable lane`,
-      requires: queued ? ['wait-for-capacity'] : []
+      requires: ['orchestrator-decision', ...(queued ? ['wait-for-capacity'] : [])],
+      authority: 'orchestrator',
+      decisionRequired: true
     };
   }
   if (task.decomposable === true) {
@@ -338,7 +340,9 @@ export function planRecovery({ task = {}, workers = [], policy = {}, evidence = 
       attempts,
       budget,
       reason: 'no untried capable lane remains; split the task at an explicit interface instead of repeating the same attempt',
-      requires: ['subtasks-with-explicit-interfaces']
+      requires: ['orchestrator-decision', 'subtasks-with-explicit-interfaces'],
+      authority: 'orchestrator',
+      decisionRequired: true
     };
   }
   return {
@@ -347,7 +351,9 @@ export function planRecovery({ task = {}, workers = [], policy = {}, evidence = 
     attempts,
     budget,
     reason: 'no untried capable lane and the task is not decomposed; ask JEV and the human lead for a replacement or decomposition',
-    requires: ['replacement-decision']
+    requires: ['orchestrator-decision', 'replacement-decision'],
+    authority: 'orchestrator',
+    decisionRequired: true
   };
 }
 

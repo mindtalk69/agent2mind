@@ -11,6 +11,7 @@ import { canBind, providerFlags, providerEnv } from '../src/provider-adapters.mj
 import { providerEnvKey, providerGooseId } from '../src/provider-kinds.mjs';
 import { readProviderKey } from '../src/provider-vault.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog } from '../src/delegation.mjs';
+import { recordCoordination } from '../src/coordination.mjs';
 
 const q = (s) => /^[A-Za-z0-9_./:=@+-]+$/.test(String(s)) ? String(s) : `'${String(s).replace(/'/g, "'\\''")}'`;
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
@@ -185,9 +186,42 @@ function main() {
   }
   if (!fs.existsSync(dispatcher)) { console.error(`agent-project: dispatcher not found: ${dispatcher}`); return 2; }
   try { appendAssignmentRecord(defaultAssignmentLog(), assignmentRecord(gate, { task: { id: taskId }, actor: 'dispatcher' })); } catch {}
+  // This is the real dispatch boundary. Record the request and the dispatcher's
+  // answer; a zero exit is an acknowledgment, not proof that a worker is live
+  // or that the result was accepted.
+  const briefText = (() => { try { return fs.readFileSync(brief, 'utf8'); } catch { return ''; } })();
+  const objective = (briefText.match(/^#\s+(.+)$/m) || [])[1] || path.basename(brief, '.md');
+  const requested = recordCoordination({
+    type: 'dispatch.requested',
+    project: path.basename(project),
+    objective,
+    taskId,
+    agent: result.lane.agent,
+    from: 'hermes',
+    to: result.lane.agent,
+    actor: 'dispatcher',
+    status: 'requested',
+    detail: `dispatch requested through ${dispatcher}`,
+    data: { branch, model: result.model || null, dispatcher }
+  });
+  const correlationId = requested.event && requested.event.correlationId;
+  const handoffId = requested.event && requested.event.handoffId;
   const run = spawnSync(dispatcher, args, { stdio: 'inherit', env, cwd: project });
-  if (run.error) { console.error('agent-project: ' + run.error.message); return 2; }
-  return run.status == null ? 2 : run.status;
+  if (run.error) {
+    recordCoordination({ type: 'dispatch.failed', project: path.basename(project), objective, taskId, agent: result.lane.agent, correlationId, handoffId, actor: 'dispatcher', status: 'failed', detail: run.error.message, data: { branch, error: run.error.code || 'spawn_error' } });
+    console.error('agent-project: ' + run.error.message);
+    return 2;
+  }
+  if (run.status == null) {
+    recordCoordination({ type: 'dispatch.failed', project: path.basename(project), objective, taskId, agent: result.lane.agent, correlationId, handoffId, actor: 'dispatcher', status: 'failed', detail: 'dispatcher terminated without an exit status', data: { branch, signal: run.signal || null } });
+    return 2;
+  }
+  if (run.status === 0) {
+    recordCoordination({ type: 'dispatch.acknowledged', project: path.basename(project), objective, taskId, agent: result.lane.agent, correlationId, handoffId, actor: 'dispatcher', status: 'acknowledged', detail: opts.bg ? 'dispatcher accepted the detached run' : 'dispatcher exited 0; worker execution is tracked by its status file', data: { branch, exit: 0, detached: !!opts.bg } });
+  } else {
+    recordCoordination({ type: 'dispatch.failed', project: path.basename(project), objective, taskId, agent: result.lane.agent, correlationId, handoffId, actor: 'dispatcher', status: 'failed', detail: `dispatcher exited ${run.status}`, data: { branch, exit: run.status } });
+  }
+  return run.status;
 }
 
 process.exit(main());

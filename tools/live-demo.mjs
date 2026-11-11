@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { recordCoordination } from '../src/coordination.mjs';
 
 // Repeatable live-synchronization demonstration.
 //
@@ -98,13 +99,22 @@ function writeRun(worktrees, state, extra = '', log = LOG(state === 'setup' ? 's
   fs.writeFileSync(path.join(dir, '.agent.log'), log);
 }
 
+const coord = (input) => recordCoordination(input, {
+  file: path.join(WORK, 'coordination.jsonl'),
+  shared: path.join(WORK, 'shared-coordination.jsonl'),
+  inbox: path.join(WORK, 'coordination-inbox.jsonl')
+});
+
 function startServer(projectsRoot) {
   const env = {
     ...process.env,
     PORT: String(PORT),
     HOST: '127.0.0.1',
     AGENT2MIND_PROJECT_ROOTS: projectsRoot,
-    AGENT2MIND_STATE: path.join(WORK, 'state')
+    AGENT2MIND_STATE: path.join(WORK, 'state'),
+    AGENT2MIND_COORDINATION_LOG: path.join(WORK, 'coordination.jsonl'),
+    AGENT2MIND_SHARED_COORDINATION_LOG: path.join(WORK, 'shared-coordination.jsonl'),
+    AGENT2MIND_COORDINATION_INBOX: path.join(WORK, 'coordination-inbox.jsonl')
   };
   const child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   child.output = '';
@@ -190,7 +200,11 @@ function snapshotExpression() {
     disconnected: !document.querySelector('#exec-disconnected')?.hidden,
     panels: [...document.querySelectorAll('[data-arch-agent]')].map((el) => ({ id: el.dataset.archAgent, activity: el.dataset.activity, state: el.dataset.execState, chip: el.querySelector('.state-chip')?.textContent?.trim(), strip: el.querySelector('[data-exec-strip]')?.textContent?.trim() })),
     review: document.querySelector('#arch-gate-pending b')?.textContent,
-    heading: document.querySelector('#arch-heading')?.textContent
+    heading: document.querySelector('#arch-heading')?.textContent,
+    hermes: document.querySelector('[data-arch-hermes] .state-chip')?.textContent?.trim(),
+    hermesDetail: document.querySelector('[data-arch-hermes] .cco-activity')?.textContent?.trim(),
+    jev: document.querySelector('[data-arch-jev] .state-chip')?.textContent?.trim(),
+    jevLatest: document.querySelector('#arch-jev-latest')?.textContent?.trim()
   })`;
 }
 
@@ -230,15 +244,45 @@ async function main() {
     return state;
   };
 
+  // Real coordination records, written outside the browser. They arrive in the
+  // same live stream as worker execution and drive the Hermes/JEV panels.
+  const objective = coord({ type: 'objective.submitted', project: 'demo-live', objective: 'Demo handoff: synchronize the dashboard', actor: 'claude' });
+  const correlationId = objective.event.correlationId;
+  await sleep(2000);
+  let state = await capture('c01-objective-sent', 'objective sent is not the same as Hermes acknowledging it');
+  if (!/Awaiting Hermes acknowledgment/i.test(state.hermes || '')) throw new Error('Hermes did not show awaiting acknowledgment: ' + state.hermes);
+
+  coord({ type: 'hermes.acknowledged', project: 'demo-live', correlationId, actor: 'hermes', detail: 'objective received' });
+  await sleep(2000);
+  state = await capture('c02-hermes-ack', 'Hermes acknowledgment is observed');
+  if (!/Coordinating/i.test(state.hermes || '')) throw new Error('Hermes did not show coordinating: ' + state.hermes);
+
+  coord({ type: 'jev.check.requested', project: 'demo-live', correlationId, actor: 'hermes', from: 'hermes', to: 'jev', detail: 'routing check for the dashboard handoff' });
+  await sleep(2000);
+  state = await capture('c03-jev-checking', 'JEV check in progress');
+  if (!/Checking/i.test(state.jev || '')) throw new Error('JEV did not show checking: ' + state.jev);
+
+  coord({ type: 'jev.check.completed', project: 'demo-live', correlationId, actor: 'jev', from: 'jev', to: 'hermes', detail: 'JEV accepted the routing', data: { verdict: 'accept', probability: 0.84, confidence: 0.78, inScope: 0.91 } });
+  await sleep(2000);
+  state = await capture('c04-jev-returned', 'JEV result is observed, not inferred');
+  if (!/accept/i.test(state.jev || '')) throw new Error('JEV did not show the returned verdict: ' + state.jev);
+
   writeRun(worktrees, 'assignment');
   await sleep(2200);
-  let state = await capture('01-verifying-assignment', 'assignment verification is not running');
+  state = await capture('01-verifying-assignment', 'assignment verification is not running');
   if (state.panels.find((p) => p.id === 'codex')?.activity === 'working') throw new Error('assignment verification must not show a working animation');
 
+  coord({ type: 'dispatch.requested', project: 'demo-live', correlationId, taskId: 'demo/agent-codex-demo@2026-01-01T10:00:00+07:00', agent: 'codex', actor: 'hermes', detail: 'dispatch requested for the demo task' });
   writeRun(worktrees, 'assigned');
   await sleep(2200);
   state = await capture('02-dispatching', 'dispatch requested, not running');
   if (state.panels.find((p) => p.id === 'codex')?.activity === 'working') throw new Error('dispatch request must not show a working animation');
+  if (!/Awaiting dispatch acknowledgment/i.test(state.hermes || '')) throw new Error('Hermes did not show the dispatch wait: ' + state.hermes);
+
+  coord({ type: 'dispatch.acknowledged', project: 'demo-live', correlationId, taskId: 'demo/agent-codex-demo@2026-01-01T10:00:00+07:00', agent: 'codex', actor: 'dispatcher', detail: 'dispatcher accepted the run' });
+  await sleep(2000);
+  state = await capture('c05-dispatch-ack', 'dispatch acknowledgment is observed');
+  if (!/Dispatched/i.test(state.hermes || '')) throw new Error('Hermes did not show dispatched: ' + state.hermes);
 
   writeRun(worktrees, 'running');
   await sleep(2200);
@@ -297,6 +341,10 @@ async function main() {
   writeRun(worktrees, 'done', ' exit=0 commits=2 finished=2026-01-01T10:09:00+07:00');
   await sleep(2400);
   state = await capture('11-completed-after-restart', 'completion still arrives after restart');
+  coord({ type: 'result.reported', project: 'demo-live', correlationId, taskId: 'demo/agent-codex-demo@2026-01-01T10:00:00+07:00', agent: 'codex', actor: 'hermes', detail: 'result reported to the Orchestrator; acceptance is separate' });
+  await sleep(2000);
+  state = await capture('c06-result-reported', 'result reported is separate from acceptance');
+  if (!/Result reported/i.test(state.hermes || '')) throw new Error('Hermes did not show the reported result: ' + state.hermes);
 
   // Fleet scope: the same records, with a separate fleet count.
   await cdp.evaluate("selectArchProject('')");

@@ -35,6 +35,7 @@ import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
 import { researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
+import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -167,6 +168,24 @@ function liveScan() {
   LIVE_SCAN = { at: Date.now(), scan };
   return scan;
 }
+let COORDINATION_CACHE = { key: '', at: 0, value: null };
+function collectCoordinationLive() {
+  const read = readCoordination({ limit: 1000 });
+  const last = read.events.length ? read.events[read.events.length - 1] : null;
+  const key = read.events.length + '|' + (last ? last.id : '');
+  if (COORDINATION_CACHE.value && COORDINATION_CACHE.key === key && Date.now() - COORDINATION_CACHE.at < 1000) return COORDINATION_CACHE.value;
+  const fleet = deriveCoordination(read.events);
+  const projects = {};
+  for (const project of new Set(read.events.map((event) => event.project).filter(Boolean))) {
+    const derived = deriveCoordination(read.events, { project });
+    const { recent, ...summary } = derived;
+    projects[project] = summary;
+  }
+  const value = { ...fleet, projects, warnings: read.warnings };
+  COORDINATION_CACHE = { key, at: Date.now(), value };
+  return value;
+}
+
 async function collectDispatchLive() {
   const scan = liveScan();
   const raw = listRuns(scan.projects);
@@ -175,6 +194,7 @@ async function collectDispatchLive() {
     availability: agentAvailabilityFromScan(scan),
     gates: [],
     scopeKind: 'project',
+    coordination: collectCoordinationLive(),
     context: runtimeContext(),
     dispatcher: { path: P_DISPATCH, present: fs.existsSync(P_DISPATCH) },
     orca: null,
@@ -195,6 +215,7 @@ async function collectOrcaLive(run) {
     gates: normalized.gates,
     scopeKind: 'run',
     runId: normalized.runId,
+    coordination: collectCoordinationLive(),
     context: runtimeContext(),
     dispatcher: null,
     orca: {
@@ -221,14 +242,18 @@ function liveFeed(source, run) {
       runId: run || null,
       scopeKind: source === 'orca' ? 'run' : 'project',
       collect: source === 'orca' ? () => collectOrcaLive(run) : collectDispatchLive,
-      pollMs: 1500,
-      orcaPollMs: 3000,
+      pollMs: 1000,
+      orcaPollMs: 2000,
       heartbeatMs: 15000
     });
     LIVE_FEEDS.set(key, feed);
   }
   return feed;
 }
+
+const COORDINATION_SUPERVISOR = startCoordinationSupervisor({
+  onReport: (result) => console.log('  coordination supervisor: ' + result.appended.length + ' notification(s)')
+});
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
@@ -245,6 +270,20 @@ const server = http.createServer(async (req, res) => {
       const location = next.pathname + (next.search || '');
       res.writeHead(302, { 'set-cookie': 'a2m=' + encodeURIComponent(TOKEN) + '; HttpOnly; SameSite=Strict; Path=/', location });
       return res.end();
+    }
+    // Coordination records are readable independently of the execution
+    // stream: an agent or CLI can inspect handoffs and the supervisor inbox
+    // without holding a browser subscription.
+    if (url.pathname === '/api/coordination' && req.method === 'GET') {
+      return json(res, 200, {
+        ok: true,
+        source: 'coordination jsonl (shared mirror + service log)',
+        ...collectCoordinationLive(),
+        inbox: readCoordinationInbox({ limit: 50 })
+      });
+    }
+    if (url.pathname === '/api/coordination/inbox' && req.method === 'GET') {
+      return json(res, 200, { ok: true, ...readCoordinationInbox({ limit: Number(url.searchParams.get('limit') || 50) }) });
     }
     // Live execution state. One authoritative, revisioned record per task;
     // /api/live/state is the incremental reader, /api/live/stream is the SSE

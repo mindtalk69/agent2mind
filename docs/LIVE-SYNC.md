@@ -29,9 +29,9 @@ second. The existing polling path is preserved and now reads the same endpoint i
 
 | path | interval | notes |
 |---|---|---|
-| SSE | push, normally < 1 s | server reads the source every 1.5 s (dispatch) or 3 s (Orca); a reconnect starts with a fresh snapshot |
+| SSE | push, normally < 1 s | server reads worker/coordination sources every 1 s (dispatch) or 2 s (Orca); a reconnect starts with a fresh snapshot |
 | stream reconciliation | every 10 s | reads `?since=<seq>` from the same feed and requests a snapshot on a gap |
-| polling fallback | 2 s active / 5 s idle / 10 s hidden | exponential backoff to 20 s after failures; used when `EventSource` is unavailable or the endpoint is absent |
+| polling fallback | 1.5 s active / 4 s idle / 10 s hidden | exponential backoff to 20 s after failures; used when `EventSource` is unavailable or the endpoint is absent |
 | legacy `/api/runs` | 3–4 s | only when `/api/live/state` returns 404, so an older server keeps working |
 | heartbeat | 15 s | proves connectivity and confirms the client's revision; it is **not** evidence that a task is progressing |
 
@@ -39,6 +39,57 @@ The stale threshold is 30 s. The connection pill shows `Connected` with the last
 synchronization time, `Reconnecting…`, `Stale`, or `Disconnected · stale`. A stale/disconnected state
 retains the last known records, labels them, stops working animations, and marks agent execution
 `unknown` instead of converting it to idle or completed.
+
+## Coordination records
+
+Worker execution is not coordination. An objective can be sent, acknowledged and checked before a
+task row exists, and a CLI conversation can happen without any dashboard control. `src/coordination.mjs`
+records those edges in an append-only JSONL log; the live feed merges that log with worker tasks.
+
+```text
+objective.submitted ─▶ hermes.acknowledged ─▶ jev.check.requested
+                                                     │
+                       dispatch.requested ◀── assignment.authorized
+                              │                      ├─ jev.check.completed
+                              │                      └─ jev.check.failed
+                       dispatch.acknowledged ─▶ result.reported
+```
+
+* **Identity before tasks.** Every objective gets a `correlationId` and a derived `handoffId`
+  (`project/objective/correlation`). Later events may carry only the correlation id; they inherit the
+  original handoff identity. `taskId`/`attemptId` are added when they exist.
+* **Sent ≠ received.** `objective.submitted` alone renders **Awaiting Hermes acknowledgment**. A
+  Hermes acknowledgment advances it; a dispatch request without an acknowledgment renders
+  **Awaiting dispatch acknowledgment**; only an acknowledgment renders **Dispatched**.
+* **JEV is observed, not assumed.** `jev.check.requested` renders **Checking**;
+  `jev.check.completed` renders **JEV returned: accept/escalate** with the recorded probability;
+  `jev.check.failed` renders the error. With no record, JEV shows **Not observed**, never Standby.
+* **Missing instrumentation is visible.** Hermes with no exchange shows **Not observed**, and dashboard
+  plan/apply/deploy activity is explicitly not presented as Hermes activity.
+* **Same stream, same order.** Coordination changes travel in the same snapshot/patch as worker tasks
+  (`coordination` field, `seq`/`revision`/`bootId`). A snapshot marks coordination history as seen and
+  emits no animation. A patch emits only the effects for newly received events: Hermes ack →
+  Orchestrator→Hermes pulse; JEV request/result → Hermes↔JEV packets; dispatch acknowledgment →
+  assignment packet; result report → result edge. Objective submission and “not observed” never
+  animate.
+* **Sources.** `src/jev.mjs` records every real check (requested/completed/failed), including the MCP
+  `jev_check_decision` path. `bin/agent-project` records the real dispatch request and the
+  dispatcher's acknowledgment/failure. `node src/cli.mjs assign` records assignment
+  authorized/rejected; `node src/cli.mjs coordinate --type …` and the MCP `coordination_record` tool
+  record objective/ack/handoff/result/decision events from the Orchestrator/Hermes.
+  `coordination_state` and `coordination_inbox` read them back without a browser.
+* **Supervision is not a dashboard subscription.** The server starts
+  `startCoordinationSupervisor()` at boot. Every 30 s it appends one deduplicated notification per
+  stale condition: objective without Hermes acknowledgment (2 min), JEV request without result
+  (2 min), dispatch request without acknowledgment (2 min), failure without an Orchestrator decision
+  (5 min). Notifications are persisted in the coordination log and
+  `AGENT2MIND_COORDINATION_INBOX`, and exposed at `GET /api/coordination` and
+  `GET /api/coordination/inbox`; they do not stop when the browser closes. A follow-up needs a human,
+  Hermes or the Orchestrator to consume the inbox and record the decision.
+* **Files.** Primary `$AGENT2MIND_STATE/coordination.jsonl` (600) and the shared mirror
+  `data/coordination.jsonl` (644, gitignored) let a coordinator account and the orca service see the
+  same records. The service keeps its own supervisor reports; it may not be able to append to the
+  coordinator-owned mirror.
 
 ## Lifecycle vocabulary
 
@@ -113,11 +164,13 @@ node tools/live-demo.mjs        # headless Chromium + disposable fixture
 feed ordering/recovery. `test/live-store.test.mjs` covers the browser store: duplicate/stale/gap
 handling, late attempts, reconnects, heartbeats, bounded buffers, output and live/sim isolation.
 `test/live-sync.test.mjs` runs complete transitions through feed → client → derived views.
+`test/coordination.test.mjs` covers handoff identity, sent/acknowledged stages, JEV results, project
+scoping, supervisor dedupe/inbox, pre-task browser events and the recovery-decision requirement.
 
 `tools/live-demo.mjs` creates `.harnesskit/live-demo`, starts a private dashboard on port 7417, drives
 headless Chromium over CDP, changes only `.agent-status` files and writes screenshots plus
-`transcript.json` to `docs/screenshots/live-demo/`. It covers assignment verification → dispatching →
-running → waiting → verifying → awaiting review → completed, opens the task inspector, kills and
-restarts the backend, verifies `Disconnected · stale`, restores state, switches to fleet scope and
-finally proves the simulator is separately labelled. No page reload is used after the initial
+`transcript.json` to `docs/screenshots/live-demo/`. It covers objective sent → Hermes acknowledgment → JEV checking → JEV returned, then assignment
+verification → dispatching → running → waiting → verifying → awaiting review → completed, dispatch
+acknowledgment, result reported, the task inspector, a backend kill/restart, `Disconnected · stale`,
+state restoration, fleet scope and the separately labelled simulator. No page reload is used after the initial
 navigation. Override the browser with `CHROME_BIN` and the port with `--port`.

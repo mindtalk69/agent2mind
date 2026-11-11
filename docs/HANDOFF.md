@@ -9,18 +9,31 @@ unknown stays unknown), with stable task/attempt/agent ids, separate availabilit
 facts, attempt history, review state and counts derived from the same records. A server feed (`seq` +
 `revision` + `bootId`) is exposed at `/api/live/state` (incremental `since`) and `/api/live/stream`
 (SSE, snapshot-before-patch, 15 s heartbeat); the existing 3–4 s polling path is preserved only as a
-compatibility fallback, otherwise incremental polling is 2 s active / 5 s idle / 10 s hidden with
-backoff to 20 s. `public/live-store.js` is the single browser store: duplicate/stale seq is ignored, a
+compatibility fallback, otherwise incremental polling is 1.5 s active / 4 s idle / 10 s hidden with
+backoff to 20 s; worker and coordination sources are read every 1 s (dispatch) or 2 s (Orca). `public/live-store.js` is the single browser store: duplicate/stale seq is ignored, a
 gap forces a fresh snapshot, late previous-attempt updates cannot overwrite the current attempt, and a
 snapshot/reconnect produces no per-task animation backlog. The connection pill shows connected,
 reconnecting, stale or disconnected plus last successful sync; stale state is retained and labelled,
 working animations stop, and agent execution becomes unknown rather than idle/completed. Counts, run
 line, review gate, current-task list, inspector, timeline and the source-level lifecycle labels all
 read that store; a completed exit remains unaccepted until review. See `docs/LIVE-SYNC.md`.
-Verified with `npm test` (452/452), `node tools/live-demo.mjs` over CDP (13 steps, screenshots and
-`transcript.json` under `docs/screenshots/live-demo/`: assignment verification, dispatching, running,
-waiting, verifying, awaiting review, task detail, backend kill/restart, reconnect, completion, fleet
-and simulator), and a hard-reload-free browser run. The service needs a restart to serve the new
+Coordination is now separate from worker execution: `src/coordination.mjs` records
+objective/acknowledgment/JEV-request-result/assignment/dispatch/result events with a stable
+correlation + handoff id before any task exists. The same live feed carries them, the Hermes/JEV
+panels derive **Awaiting Hermes acknowledgment / Coordinating / Checking / returned / Not observed**
+from those records (never from dashboard plan/apply state or a silent Standby), and snapshots do not
+replay their animations. `src/jev.mjs` publishes real checks, `bin/agent-project` publishes the
+dispatch request and acknowledgment, the CLI `assign` publishes assignment decisions, and MCP exposes
+`coordination_record`, `coordination_state` and `coordination_inbox`. A backend supervisor runs at
+boot every 30 s, independent of browser subscriptions, and records deduplicated overdue-ack, overdue
+JEV-result, overdue-dispatch-ack and open-decision notifications to the coordination log/inbox and
+`/api/coordination`. `planRecovery()` now requires an explicit Orchestrator decision for reassignment,
+decomposition and escalation.
+Verified with `npm test` (466/466), `node tools/live-demo.mjs` over CDP (19 steps, screenshots and
+`transcript.json` under `docs/screenshots/live-demo/`: objective sent → Hermes ack → JEV checking →
+JEV returned, assignment verification, dispatching, running, waiting, verifying, awaiting review,
+dispatch acknowledgment, task detail, result reported, backend kill/restart, reconnect, completion,
+fleet and simulator), and a hard-reload-free browser run. The service needs a restart to serve the new
 `/api/live/*` routes; `public/` changes are read per request._
 
 _2026-11-10, compact coordination + docked drawer: the Orchestrator container is a ~181px

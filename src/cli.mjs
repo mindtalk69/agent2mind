@@ -11,6 +11,7 @@ import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs
 import { renderPolicy, upsertPolicyPointer, POLICY_REL } from './policy.mjs';
 import { validateLane, readFleet } from './lane.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException } from './delegation.mjs';
+import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from './coordination.mjs';
 import { buildCapacity } from './capacity.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
@@ -136,6 +137,51 @@ if (cmd === 'lane') {
   for (const w of r.warnings) console.log('  warn:  ' + w);
   process.exit(r.ok ? 0 : 2);
 }
+if (cmd === 'coordinate') {
+  const usage = 'usage: node src/cli.mjs coordinate --type <event> [--project p] [--objective text] [--correlation id] [--handoff id] [--task id] [--agent id] [--detail text] [--actor who] [--json]';
+  const valueOf = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] || '' : '');
+  const type = valueOf('--type');
+  if (!type) { console.error(usage); process.exit(2); }
+  const result = recordCoordination({
+    type,
+    project: valueOf('--project') || null,
+    objective: valueOf('--objective') || null,
+    objectiveId: valueOf('--objective-id') || null,
+    correlationId: valueOf('--correlation') || null,
+    handoffId: valueOf('--handoff') || null,
+    taskId: valueOf('--task') || null,
+    attemptId: valueOf('--attempt') || null,
+    agent: valueOf('--agent') || null,
+    from: valueOf('--from') || null,
+    to: valueOf('--to') || null,
+    status: valueOf('--status') || null,
+    detail: valueOf('--detail') || null,
+    requires: valueOf('--requires') ? valueOf('--requires').split(',') : [],
+    actor: valueOf('--actor') || 'orchestrator'
+  });
+  if (process.argv.includes('--json')) { console.log(JSON.stringify(result, null, 2)); process.exit(result.ok ? 0 : 2); }
+  if (!result.ok) { console.error(`coordinate: ${result.error || 'could not record event'}`); for (const warning of result.warnings || []) console.error(`  warn: ${warning}`); process.exit(2); }
+  console.log(`recorded ${result.event.type}  ${result.event.correlationId}`);
+  console.log(`handoff  ${result.event.handoffId}`);
+  if (result.event.project) console.log(`project  ${result.event.project}`);
+  for (const warning of result.warnings || []) console.log(`warn     ${warning}`);
+  process.exit(0);
+}
+if (cmd === 'coordination') {
+  const project = process.argv.includes('--project') ? process.argv[process.argv.indexOf('--project') + 1] || null : null;
+  const events = readCoordination({ project, limit: 1000 }).events;
+  const derived = deriveCoordination(events, { project });
+  const inbox = readCoordinationInbox({ limit: 20 });
+  if (process.argv.includes('--json')) { console.log(JSON.stringify({ ...derived, inbox: inbox.events }, null, 2)); process.exit(0); }
+  console.log(`observed ${derived.observed ? 'yes' : 'no'}  handoffs ${derived.counts.handoffs}  notifications ${derived.counts.notifications}`);
+  console.log(`Hermes   ${derived.hermes.stateLabel} — ${derived.hermes.detail}`);
+  console.log(`JEV      ${derived.jev.stateLabel} — ${derived.jev.detail}`);
+  for (const handoff of derived.handoffs.slice(0, 10)) {
+    console.log(`handoff  ${handoff.objective || handoff.id} — ${handoff.stateLabel}${handoff.requires.length ? '  [' + handoff.requires.join(', ') + ']' : ''}`);
+  }
+  for (const note of inbox.events.slice(0, 10)) console.log(`inbox    ${note.at} ${note.severity || ''} ${note.detail || ''}`);
+  process.exit(0);
+}
 if (cmd === 'assign') {
   // Delegation-first gate for one task. The decision is recorded; the
   // Orchestrator cannot turn "hard" into "mine" without an exception record.
@@ -151,6 +197,7 @@ if (cmd === 'assign') {
     console.log(`outcome  ${closed.outcome}`);
     console.log(`mode     ${closed.orchestratorMode}`);
     console.log(`record   ${defaultAssignmentLog()}`);
+    try { recordCoordination({ type: 'orchestrator.decision', taskId, status: 'closed', actor: 'orchestrator', detail: `exception closed: ${closed.outcome}`, data: { decision: 'complete-exception', outcome: closed.outcome } }); } catch {}
     process.exit(0);
   }
   const target = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
@@ -208,13 +255,28 @@ if (cmd === 'assign') {
   const record = assignmentRecord(gate, { task, actor: 'orchestrator' });
   let logged = null;
   let logError = null;
+  let coordination = null;
   if (!process.argv.includes('--no-record')) {
     try { logged = defaultAssignmentLog(); appendAssignmentRecord(logged, record); }
     catch (e) { logError = String((e && e.message) || e); }
+    try {
+      coordination = recordCoordination({
+        type: gate.decision === 'blocked' ? 'assignment.rejected' : 'assignment.authorized',
+        project: project.name,
+        objective: task.title || task.id || null,
+        taskId: task.id || null,
+        agent: gate.selected ? gate.selected.agent : null,
+        actor: 'orchestrator',
+        status: gate.decision,
+        detail: gate.decision === 'blocked' ? gate.reasons.join('; ') : `assignment ${gate.decision}`,
+        requires: gate.requires,
+        data: { decision: gate.decision, reasons: gate.reasons, eligible: gate.eligible, selected: gate.selected || null }
+      });
+    } catch (e) { logError = logError || String((e && e.message) || e); }
   }
   const codes = { delegate: 0, queue: 3, blocked: 4, 'orchestrator-exception': 5 };
   if (process.argv.includes('--json')) {
-    console.log(JSON.stringify({ project: project.name, task: task.id || null, decision: gate.decision, gate, record, log: logged, logError }, null, 2));
+    console.log(JSON.stringify({ project: project.name, task: task.id || null, decision: gate.decision, gate, record, coordination: coordination && coordination.event || null, log: logged, logError }, null, 2));
     process.exit(codes[gate.decision] ?? 1);
   }
   console.log(`project  ${project.name}`);
@@ -570,4 +632,4 @@ if (cmd === 'export') {
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|coordinate|coordination|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { recordCoordination } from './coordination.mjs';
 
 function keyPath() {
   return process.env.JEV_KEY_FILE || '/etc/jev/api-key';
@@ -14,15 +15,48 @@ function readKey() {
 // Independent probability check for a routing decision. This is deliberately
 // separate from gate-push: that binary scores a git diff against a brief, not
 // an arbitrary "which agent/model should take this task" decision.
-export async function checkDecision({ task, decision, candidates = [] } = {}) {
+export async function checkDecision({ task, decision, candidates = [], coordination = null } = {}) {
   if (!task || !decision) return { ok: false, error: 'task and decision are required' };
+  const context = coordination && typeof coordination === 'object' ? coordination : {};
+  const base = {
+    project: context.project || null,
+    objective: between(task),
+    objectiveId: context.objectiveId || null,
+    correlationId: context.correlationId || null,
+    handoffId: context.handoffId || null,
+    taskId: context.taskId || null,
+    attemptId: context.attemptId || null,
+    agent: context.agent || null,
+    actor: context.actor || 'hermes',
+    from: context.from || 'hermes',
+    to: context.to || 'jev'
+  };
+  const requested = recordCoordination({
+    type: 'jev.check.requested',
+    ...base,
+    status: 'requested',
+    detail: context.detail || `routing check requested for ${between(decision, 240)}`,
+    data: {
+      task: between(task, 2000),
+      decision: between(decision, 1000),
+      candidates: (Array.isArray(candidates) ? candidates : []).slice(0, 20)
+    }
+  }, coordination && coordination.recordOptions ? coordination.recordOptions : undefined);
+  const correlationId = (requested.event && requested.event.correlationId) || context.correlationId || null;
+  const handoffId = (requested.event && requested.event.handoffId) || context.handoffId || null;
+  const recorded = (event) => ({ correlationId, handoffId, requestedEventId: requested.event ? requested.event.id : null, resultEventId: event && event.id ? event.id : null, recorded: !!requested.ok });
   const found = readKey();
   if (!found.key) {
     const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    const failed = recordCoordination({
+      type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed',
+      detail: 'JEV key is not readable for this account', data: { error: 'no_api_key', uid }
+    });
     return {
       ok: false, error: 'no_api_key',
       uid, keyPath: found.path || keyPath(), keySource: found.source, readError: found.readError || null,
-      hint: `No readable JEV key for uid ${uid} at ${found.path || keyPath()}. Set TYPESAFE_API_KEY in the MCP env, or grant this account read access to that file.`
+      hint: `No readable JEV key for uid ${uid} at ${found.path || keyPath()}. Set TYPESAFE_API_KEY in the MCP env, or grant this account read access to that file.`,
+      coordination: recorded(failed.event)
     };
   }
   const key = found.key;
@@ -53,10 +87,21 @@ export async function checkDecision({ task, decision, candidates = [] } = {}) {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(60000)
     });
-  } catch (e) { return { ok: false, error: 'api_error', detail: String((e && e.message) || e) }; }
+  } catch (e) {
+    const detail = String((e && e.message) || e);
+    const failed = recordCoordination({ type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed', detail, data: { error: 'api_error' } });
+    return { ok: false, error: 'api_error', detail, coordination: recorded(failed.event) };
+  }
   let body;
-  try { body = await res.json(); } catch { return { ok: false, error: 'bad_response', status: res.status }; }
-  if (!res.ok) return { ok: false, error: 'api_error', status: res.status, detail: body };
+  try { body = await res.json(); }
+  catch {
+    const failed = recordCoordination({ type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed', detail: `JEV returned HTTP ${res.status} without JSON`, data: { error: 'bad_response', status: res.status } });
+    return { ok: false, error: 'bad_response', status: res.status, coordination: recorded(failed.event) };
+  }
+  if (!res.ok) {
+    const failed = recordCoordination({ type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed', detail: `JEV returned HTTP ${res.status}`, data: { error: 'api_error', status: res.status, body } });
+    return { ok: false, error: 'api_error', status: res.status, detail: body, coordination: recorded(failed.event) };
+  }
   const a = body.answers || {};
   const best = a.best || {};
   const probs = best.probabilities || {};
@@ -68,6 +113,15 @@ export async function checkDecision({ task, decision, candidates = [] } = {}) {
     && inScope != null && inScope >= 0.7
     && (level === 'best' || level === 'plausible')
     ? 'accept' : 'escalate';
+  const completed = recordCoordination({
+    type: 'jev.check.completed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'completed',
+    detail: verdict === 'accept' ? 'JEV accepted the routing check' : 'JEV requires review',
+    data: {
+      verdict, level, probability: top[1] ?? null, confidence, inScope,
+      reasons: verdict === 'accept' ? ['JEV probability and scope checks pass'] : ['JEV confidence/scope/criteria require review'],
+      usage: body.usage || null
+    }
+  });
   return {
     ok: true,
     verdict,
@@ -76,6 +130,11 @@ export async function checkDecision({ task, decision, candidates = [] } = {}) {
     confidence,
     inScope,
     reasons: verdict === 'accept' ? ['JEV probability and scope checks pass'] : ['JEV confidence/scope/criteria require review'],
-    usage: body.usage || null
+    usage: body.usage || null,
+    coordination: recorded(completed.event)
   };
+}
+
+function between(value, max = 4000) {
+  return String(value == null ? '' : value).slice(0, max);
 }

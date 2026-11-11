@@ -374,12 +374,12 @@ test('Hermes states follow real coordination activity and never invent progress'
 test('JEV stays an on-demand partner with no invented live activity', () => {
   const jev = AM.deriveJev({ planState: { plan: { agents: [] }, applied: false } });
   assert.equal(jev.role, 'Orchestration Partner');
-  assert.equal(jev.state, 'idle');
-  assert.equal(jev.stateLabel, 'Standby');
+  assert.equal(jev.state, 'unknown');
+  assert.equal(jev.stateLabel, 'Not observed');
   assert.equal(jev.active, false);
   assert.equal(jev.hasLiveActivity, false);
   assert.match(jev.roleDetail, /does not dispatch, supervise or approve every task/);
-  assert.match(jev.detail, /No live JEV exchange/);
+  assert.match(jev.detail, /JEV status is unknown|No JEV check is recorded/);
 });
 
 test('the shared Orchestrator exposes its two cooperating roles and a static collaboration link', () => {
@@ -395,7 +395,7 @@ test('the shared Orchestrator exposes its two cooperating roles and a static col
   assert.equal(view.coordination.jev.role, 'Orchestration Partner');
   assert.equal(view.coordination.collaboration.live, false);
   assert.equal(view.coordination.collaboration.direction, 'bidirectional');
-  assert.match(view.coordination.summary, /Hermes ready · JEV standby/);
+  assert.match(view.coordination.summary, /Hermes ready · JEV not observed/);
 });
 
 test('layout candidates: grid is today\'s 1000px three-up, wide is one row, auto never exceeds the panel count', () => {

@@ -47,11 +47,12 @@ test('MCP server lists capability tools and returns a recommendation', () => {
     JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'demo' } } }),
     JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { project: 'nope' } } }),
     JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'fleet_capabilities', arguments: { projectRoot: local } } }),
-    JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'report_capability', arguments: { agent: 'muse', model: 'muse-wonder-1.0', taskType: 'docs', claim: 'Modelgrep headroom looks fine', source: 'https://modelgrep.com/api/v1/models/muse-wonder-1.0', fetchedAt: '2026-01-02T00:00:00.000Z' } } })
+    JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'report_capability', arguments: { agent: 'muse', model: 'muse-wonder-1.0', taskType: 'docs', claim: 'Modelgrep headroom looks fine', source: 'https://modelgrep.com/api/v1/models/muse-wonder-1.0', fetchedAt: '2026-01-02T00:00:00.000Z' } } }),
+    JSON.stringify({ jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'coordination_record', arguments: { type: 'objective.submitted', project: 'demo', objective: 'Exercise the coordination surface', actor: 'claude' } } })
   ].join('\n') + '\n';
   const out = execFileSync(process.execPath, ['mcp/capabilities.mjs'], {
     input, encoding: 'utf8', timeout: 10000,
-    env: { ...process.env, AGENT2MIND_CAPABILITIES: file, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '' }
+    env: { ...process.env, AGENT2MIND_CAPABILITIES: file, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_COORDINATION_LOG: path.join(dir, 'coordination.jsonl'), AGENT2MIND_SHARED_COORDINATION_LOG: path.join(dir, 'shared-coordination.jsonl'), AGENT2MIND_COORDINATION_INBOX: path.join(dir, 'inbox.jsonl') }
   });
   const msgs = out.trim().split('\n').map((l) => JSON.parse(l));
   const init = msgs.find((m) => m.id === 1);
@@ -59,6 +60,9 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   const list = msgs.find((m) => m.id === 2);
   assert.ok(list.result.tools.some((t) => t.name === 'recommend_model'));
   assert.ok(list.result.tools.some((t) => t.name === 'model_feedback'));
+  assert.ok(list.result.tools.some((t) => t.name === 'coordination_record'));
+  assert.ok(list.result.tools.some((t) => t.name === 'coordination_state'));
+  assert.ok(list.result.tools.some((t) => t.name === 'coordination_inbox'));
   const call = msgs.find((m) => m.id === 3);
   const payload = JSON.parse(call.result.content[0].text);
   assert.equal(payload.recommendations[0].agent, 'codex');
@@ -109,6 +113,10 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   assert.equal(init.result.serverInfo.version, '1.2.0');
 
   const report = JSON.parse(msgs.find((m) => m.id === 7).result.content[0].text);
+  const coord = JSON.parse(msgs.find((m) => m.id === 8).result.content[0].text);
+  assert.equal(coord.ok, true);
+  assert.equal(coord.event.type, 'objective.submitted');
+  assert.match(coord.event.handoffId, /^demo\/exercise-the-coordination-surface\//);
   assert.equal(report.ok, true);
   assert.equal(report.status, 'unverified_no_key');
   assert.equal(report.jev.error, 'no_api_key');

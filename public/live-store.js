@@ -46,6 +46,12 @@
   const MISSED_CAP = 50;
   const ARCHIVE_CAP = 200;
   const SEEN_CAP = 1200;
+  const COORDINATION_TYPES = new Set([
+    'objective.submitted', 'hermes.acknowledged', 'jev.check.requested', 'jev.check.completed',
+    'jev.check.failed', 'assignment.verified', 'assignment.authorized', 'assignment.rejected',
+    'dispatch.requested', 'dispatch.acknowledged', 'dispatch.failed', 'handoff.received',
+    'result.reported', 'orchestrator.decision', 'notification', 'supervision.report'
+  ]);
   const DEFAULT_STALE_AFTER = 15000;
 
   const nowIso = () => new Date().toISOString();
@@ -65,6 +71,8 @@
       seq: 0,
       tasks: {},
       order: [],
+      coordination: null,
+      coordinationSeen: {},
       archived: {},
       // EM-compatible assignment map: agent id -> most recent task id.
       agents: {},
@@ -224,6 +232,9 @@
     store.revision = num(snapshot.revision) || 0;
     store.seq = num(snapshot.seq) || 0;
     store.gates = Array.isArray(snapshot.gates) ? snapshot.gates : [];
+    store.coordination = snapshot.coordination || null;
+    store.coordinationSeen = {};
+    for (const event of ((snapshot.coordination && snapshot.coordination.recent) || [])) if (event && event.id) store.coordinationSeen[event.id] = 1;
     const announced = snapshot.connection && snapshot.connection.state && snapshot.connection.state !== 'connected'
       ? snapshot.connection.state
       : 'connected';
@@ -322,6 +333,95 @@
     return effects;
   }
 
+  const COORDINATION_LEGACY = {
+    'objective.submitted': 'coordination.objective',
+    'hermes.acknowledged': 'orchestrator.dispatch',
+    'jev.check.requested': 'collab',
+    'jev.check.completed': 'collab',
+    'jev.check.failed': 'collab',
+    'assignment.verified': 'coordination.assignment',
+    'assignment.authorized': 'coordination.assignment',
+    'assignment.rejected': 'coordination.assignment',
+    'dispatch.requested': 'coordination.dispatch',
+    'dispatch.acknowledged': 'coordination.dispatch',
+    'dispatch.failed': 'coordination.dispatch',
+    'handoff.received': 'coordination.handoff',
+    'result.reported': 'coordination.result',
+    'orchestrator.decision': 'coordination.decision',
+    notification: 'notification',
+    'supervision.report': 'notification'
+  };
+
+  function coordinationEffectsFor(event) {
+    if (!event) return [];
+    if (event.type === 'hermes.acknowledged') return [{ kind: 'orchestrator-dispatch', to: 'hermes', project: event.project || null, label: event.detail || event.objective || 'objective acknowledged', handoffId: event.handoffId }];
+    if (event.type === 'jev.check.requested') return [{ kind: 'collab', from: 'hermes', project: event.project || null, label: event.detail || 'routing check requested', handoffId: event.handoffId }];
+    if (event.type === 'jev.check.completed' || event.type === 'jev.check.failed') return [{ kind: 'collab', from: 'jev', project: event.project || null, label: event.detail || 'JEV check returned', handoffId: event.handoffId }];
+    if (event.type === 'dispatch.acknowledged' && event.agent) return [{ kind: 'assign', agent: event.agent, taskId: event.taskId || null, project: event.project || null, label: event.detail || event.objective || 'dispatch acknowledged' }];
+    if (event.type === 'result.reported' && event.agent) return [{ kind: 'return', agent: event.agent, taskId: event.taskId || null, project: event.project || null, label: event.detail || event.objective || 'result reported' }];
+    return [];
+  }
+
+  function applyCoordinationEvent(store, event, opts = {}) {
+    if (!event || !event.id || !event.type) return { applied: false, effects: [] };
+    if (store.coordinationSeen[event.id]) return { applied: false, reason: 'duplicate', effects: [] };
+    store.coordinationSeen[event.id] = 1;
+    const effects = opts.initial ? [] : coordinationEffectsFor(event);
+    const type = COORDINATION_LEGACY[event.type] || 'coordination.event';
+    const task = event.taskId ? store.tasks[event.taskId] : null;
+    // A result report does not replace the worker's terminal transition; it is
+    // a separate coordination fact shown in the timeline.
+    const filtered = effects.filter((effect) => !(effect.kind === 'return' && task && isTerminal(task)));
+    addEvent(store, {
+      id: `coord:${event.id}`,
+      type,
+      at: event.at || nowIso(),
+      project: event.project || null,
+      correlationId: event.correlationId || null,
+      handoffId: event.handoffId || null,
+      taskId: event.taskId || null,
+      agent: event.agent || null,
+      from: event.from || null,
+      to: event.to || null,
+      label: event.detail || event.objective || '',
+      detail: event.detail || event.objective || '',
+      title: event.type,
+      tone: type === 'notification' ? (event.severity === 'high' ? 'coral' : 'amber') : type === 'collab' ? 'violet' : 'cyan',
+      coordinationType: event.type,
+      severity: event.severity || null,
+      requires: event.requires || []
+    });
+    return { applied: true, effects: filtered };
+  }
+
+  function coordinationFor(store, { project = null } = {}) {
+    const all = store && store.coordination;
+    if (!all) return null;
+    if (!project) return all;
+    if (!all.projects) return { ...all, recent: (all.recent || []).filter((event) => !event.project || event.project === project) };
+    const scoped = all.projects[project];
+    if (scoped) return { ...scoped, recent: (all.recent || []).filter((event) => !event.project || event.project === project) };
+    return {
+      ...all,
+      project,
+      observed: false,
+      handoffs: [],
+      notifications: (all.notifications || []).filter((event) => !event.project || event.project === project),
+      counts: { handoffs: 0, awaitingAck: 0, checking: 0, awaitingDispatchAck: 0, awaitingDecision: 0, results: 0, notifications: 0, unresolved: 0 },
+      hermes: {
+        observed: false, state: 'unknown', stateLabel: 'Not observed', tone: 'idle', active: false,
+        detail: 'No coordination exchange is recorded for this project; dashboard planning is not Hermes activity.',
+        handoffId: null, requires: ['instrumentation']
+      },
+      jev: {
+        observed: false, state: 'unknown', stateLabel: 'Not observed', tone: 'idle', active: false,
+        detail: 'No JEV check is recorded for this project.', check: null, requires: ['instrumentation']
+      },
+      collaboration: { live: false, label: 'Not observed', direction: 'bidirectional' },
+      recent: (all.recent || []).filter((event) => event.project === project)
+    };
+  }
+
   function applyPatch(store, patch, opts = {}) {
     if (!isLive(store)) return { applied: false, reason: 'store is not live', effects: [] };
     if (!patch || patch.source === 'simulation') return { applied: false, reason: 'not a live patch', effects: [] };
@@ -418,6 +518,14 @@
     }
     const ids = Object.keys(store.archived);
     for (const id of ids.slice(0, Math.max(0, ids.length - ARCHIVE_CAP))) delete store.archived[id];
+    const coordinationEffects = [];
+    if (patch.coordination) {
+      store.coordination = patch.coordination;
+      for (const event of (patch.coordination.recent || [])) {
+        const applied = applyCoordinationEvent(store, event);
+        coordinationEffects.push(...(applied.effects || []));
+      }
+    }
     store.seq = seq;
     if (num(patch.revision) != null) store.revision = Number(patch.revision);
     store.lastSyncAt = patch.lastSyncAt || patch.at || nowIso();
@@ -437,7 +545,7 @@
     if (Array.isArray(patch.agents)) rebuildAgentRecords(store, patch.agents);
     rebuildAssignmentMap(store);
     remember(store);
-    return { applied: true, effects, changes, seq };
+    return { applied: true, effects: [...effects, ...coordinationEffects], changes, coordination: patch.coordination ? store.coordination : undefined, seq };
   }
 
   function applyConnection(store, message) {
@@ -525,9 +633,14 @@
     if (!isLive(store) || (event.source && event.source !== 'live')) return { applied: false, reason: 'source mismatch', effects: [] };
     if (event.id && store.seen[event.id]) return { applied: false, reason: 'duplicate', effects: [] };
     if (event.id) store.seen[event.id] = 1;
+    // Coordination has its own identity and may precede any worker task. It is
+    // allowed to update the timeline and effects without a task record.
+    if (event.coordination === true || COORDINATION_TYPES.has(event.type) || event.correlationId || event.handoffId) {
+      return applyCoordinationEvent(store, event, { initial: !!event.initial });
+    }
     const task = event.taskId ? store.tasks[event.taskId] : null;
     if (!task) {
-      // A local event may arrive before the authoritative task record. Keep it
+      // A local task event may arrive before the authoritative record. Keep it
       // out of state rather than creating a guessed task.
       return { applied: false, reason: 'unknown task', effects: [] };
     }
@@ -832,9 +945,9 @@
   }
 
   const api = {
-    SCHEMA_VERSION, LIFECYCLE, TERMINAL, ACTIVE, EVENT_CAP, OUTPUT_CAP, DEFAULT_STALE_AFTER,
+    SCHEMA_VERSION, LIFECYCLE, TERMINAL, ACTIVE, EVENT_CAP, OUTPUT_CAP, DEFAULT_STALE_AFTER, COORDINATION_TYPES,
     createStore, stage, stageLabel, stageTone, isTerminal, isActive,
-    applySnapshot, applyPatch, applyConnection, touchHeartbeat, applyServerMessage, applyLocalEvent,
+    applySnapshot, applyPatch, applyConnection, touchHeartbeat, applyServerMessage, applyLocalEvent, applyCoordinationEvent, coordinationFor,
     countsFor, reviewGate, agentStates, agentSummary, orchestratorSummary, scopeTasks,
     freshness, lastSyncLabel, notifications, animatable
   };

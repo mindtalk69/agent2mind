@@ -506,14 +506,37 @@
       tone = 'amber';
       detail = 'Layout is ready; apply to save the lanes before dispatch.';
     }
+    // Coordination records outrank dashboard guesses. With none in this view
+    // the honest answer is "Not observed", not Ready/Idle.
+    const coordination = opts.coordination || null;
+    const observed = coordination && coordination.observed;
+    if (coordination) {
+      const c = coordination.hermes || null;
+      if (observed && c) {
+        state = c.state || 'unknown';
+        stateLabel = c.stateLabel || 'Unknown';
+        tone = c.tone || 'idle';
+        detail = c.detail || 'coordination exchange recorded';
+      } else {
+        state = 'unknown';
+        stateLabel = 'Not observed';
+        tone = 'idle';
+        detail = stage.active || deployments.length
+          ? 'A dashboard control is in flight; no Hermes coordination exchange is recorded in this view.'
+          : 'No Hermes coordination exchange is recorded in this view; record one with coordination_record.';
+      }
+    }
+    const coordinatedActive = coordination && observed && coordination.hermes ? !!coordination.hermes.active : false;
     return {
       role: 'Agent Coordinator',
       roleDetail: 'Arranges task lanes and assignments, keeps the execution order, and receives returns for the agent-model layer.',
       state,
       stateLabel,
       tone,
-      active: state === 'running',
+      active: coordination ? coordinatedActive : state === 'running',
       detail,
+      coordination: coordination || null,
+      handoffs: coordination && Array.isArray(coordination.handoffs) ? coordination.handoffs : [],
       assignments,
       order,
       orderSource,
@@ -531,43 +554,72 @@
 
   function deriveJev(input) {
     const opts = input || {};
-    const planState = opts.planState || null;
-    const hasPlan = !!(planState && planState.plan);
+    const coordination = opts.coordination || null;
+    const check = coordination && coordination.jev ? coordination.jev : null;
+    if (check && check.observed) {
+      return {
+        role: 'Orchestration Partner',
+        roleDetail: 'Independent routing check, invoked on demand. JEV does not dispatch, supervise or approve every task.',
+        state: check.state || 'unknown',
+        stateLabel: check.stateLabel || 'Unknown',
+        tone: check.tone || 'idle',
+        active: !!check.active,
+        detail: check.detail || 'check recorded',
+        activity: check.stateLabel || 'Check recorded',
+        hasLiveActivity: true,
+        hasPlan: !!(opts.planState && opts.planState.plan),
+        scope: 'probability and scope check only',
+        observed: true,
+        check: check.check || null,
+        requires: check.requires || []
+      };
+    }
     return {
       role: 'Orchestration Partner',
       roleDetail: 'Independent routing check, invoked on demand. JEV does not dispatch, supervise or approve every task.',
-      state: 'idle',
-      stateLabel: 'Standby',
+      state: 'unknown',
+      stateLabel: 'Not observed',
       tone: 'idle',
       active: false,
-      detail: 'No live JEV exchange is recorded in this view.',
-      activity: 'On demand',
+      detail: coordination
+        ? 'No JEV check is recorded in this view; silence is not a decision or an approval.'
+        : 'No coordination stream is connected; JEV status is unknown.',
+      activity: 'Not observed',
       hasLiveActivity: false,
-      hasPlan,
-      scope: 'probability and scope check only'
+      hasPlan: !!(opts.planState && opts.planState.plan),
+      scope: 'probability and scope check only',
+      observed: false,
+      check: null,
+      requires: ['instrumentation']
     };
   }
 
   function deriveCoordination(input) {
     const opts = input || {};
     const stage = opts.stage || deriveStage(opts.planState);
-    const hermes = deriveHermes({ ...opts, stage });
-    const jev = deriveJev(opts);
+    const coordination = opts.coordination || null;
+    const hermes = deriveHermes({ ...opts, stage, coordination });
+    const jev = deriveJev({ ...opts, coordination });
+    const live = !!(coordination && coordination.observed && coordination.collaboration && coordination.collaboration.live);
     const collaboration = {
-      live: false,
-      label: 'routing check · on demand',
-      detail: 'No live Hermes–JEV exchange recorded in this view.',
+      live,
+      label: live && coordination.collaboration.label ? coordination.collaboration.label : 'no observed exchange',
+      detail: live
+        ? (coordination.jev && coordination.jev.detail) || 'A real coordination exchange is recorded.'
+        : 'No live Hermes–JEV exchange is recorded in this view. Sent is not the same as received.',
       direction: 'bidirectional'
     };
     const summaryBits = [
       `Hermes ${hermes.stateLabel.toLowerCase()}`,
       `JEV ${jev.stateLabel.toLowerCase()}`
     ];
-    if (hermes.assignedCount) summaryBits.push(`${hermes.assignedCount} assignment${hermes.assignedCount === 1 ? '' : 's'}`);
+    if (coordination && coordination.counts && coordination.counts.handoffs) summaryBits.push(`${coordination.counts.handoffs} handoff${coordination.counts.handoffs === 1 ? '' : 's'}`);
+    else if (hermes.assignedCount) summaryBits.push(`${hermes.assignedCount} assignment${hermes.assignedCount === 1 ? '' : 's'}`);
     return {
       hermes,
       jev,
       collaboration,
+      coordination,
       summary: summaryBits.join(' · ')
     };
   }
@@ -608,6 +660,7 @@
     const stage = deriveStage(planState);
     const availability = deriveAvailability(cards);
     const execution = opts.execution || null;
+    const coordination = opts.coordination || null;
     const taskIndex = opts.taskIndex || deriveTaskIndex(opts.capabilities);
     const checked = !!opts.projectChecked;
     const blocked = !!(planState && planState.routing && !planState.routing.ok);
@@ -622,12 +675,13 @@
       stage,
       steps: STAGE_STEPS,
       modelLabel: opts.controller === 'fable' ? 'Fable' : 'Opus 5.5',
-      objective: deriveObjective({ project, planState, summary: opts.summary, projectChecked: checked, lanes: opts.lanes }),
+      objective: (coordination && coordination.handoffs && coordination.handoffs[0] && coordination.handoffs[0].objective)
+        || deriveObjective({ project, planState, summary: opts.summary, projectChecked: checked, lanes: opts.lanes }),
       summaryText: summarizeRun(opts),
       availability,
       execution,
       tasks: taskIndex.slice(0, 4).map((task) => ({ id: task.id, available: task.available, busy: task.busy, total: task.agents.length })),
-      coordination: deriveCoordination({ cards, planState, stage, taskIndex }),
+      coordination: deriveCoordination({ cards, planState, stage, taskIndex, coordination }),
       blockers: opts.blockers || [],
       handoffs: opts.handoffs || [],
       active: stage.active,
@@ -673,6 +727,18 @@
         tone: 'amber',
         detail: exec && exec.total ? `${exec.running} running in the last known state` : 'waiting for authoritative state'
       };
+    }
+    const coord = opts.coordination || null;
+    const noExecutionTasks = !exec || !exec.total;
+    if (coord && noExecutionTasks && ((coord.hermes && coord.hermes.active) || (coord.jev && coord.jev.active))) {
+      return {
+        label: coord.jev && coord.jev.active ? 'JEV checking' : 'Coordinating',
+        tone: 'cyan',
+        detail: (coord.jev && coord.jev.active ? coord.jev.detail : coord.hermes && coord.hermes.detail) || 'a recorded coordination exchange is in progress'
+      };
+    }
+    if (coord && coord.hermes && coord.hermes.observed && coord.hermes.state === 'waiting' && noExecutionTasks) {
+      return { label: coord.hermes.stateLabel, tone: 'amber', detail: coord.hermes.detail || 'awaiting coordination' };
     }
     if (exec && exec.total) {
       if (exec.failed > 0) return { label: 'Attention', tone: 'coral', detail: `${exec.failed} failed · ${exec.running} running` };

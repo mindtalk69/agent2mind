@@ -1,0 +1,567 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import * as P from './paths.mjs';
+import { redactSecrets } from './strategy.mjs';
+
+// Coordination records are edges of the orchestration graph, not worker runs.
+//
+//   objective.submitted ──▶ hermes.acknowledged ──▶ jev.check.requested
+//        │                                             │
+//        └──────────── dispatch.requested ◀── assignment.authorized
+//                              │
+//                       dispatch.acknowledged ──▶ result.reported
+//
+// A worker task can start without any of these events (the dispatcher is not
+// instrumented at that boundary), and an objective can be sent before a task
+// exists. That is why coordination records have their own correlated identity
+// and are not guesses derived from a task list.
+//
+// Records are append-only JSONL. The coordinator account writes a private log
+// plus a shared mirror the orca service can read; the service writes its own
+// log. Nothing here mutates a worker, dispatches work or accepts a result.
+
+export const SCHEMA_VERSION = 1;
+
+export const EVENT_TYPES = Object.freeze([
+  'objective.submitted',
+  'hermes.acknowledged',
+  'jev.check.requested',
+  'jev.check.completed',
+  'jev.check.failed',
+  'assignment.verified',
+  'assignment.authorized',
+  'assignment.rejected',
+  'dispatch.requested',
+  'dispatch.acknowledged',
+  'dispatch.failed',
+  'handoff.received',
+  'result.reported',
+  'orchestrator.decision',
+  'notification',
+  'supervision.report'
+]);
+
+const TYPE_SET = new Set(EVENT_TYPES);
+const COORDINATION_TYPES = new Set(EVENT_TYPES);
+const HANDOFF_TYPES = new Set(EVENT_TYPES.filter((type) => type !== 'notification' && type !== 'supervision.report'));
+const DEFAULT_STALE = Object.freeze({
+  ackMs: 2 * 60 * 1000,
+  checkMs: 2 * 60 * 1000,
+  dispatchMs: 2 * 60 * 1000,
+  decisionMs: 5 * 60 * 1000,
+  activeMs: 10 * 60 * 1000
+});
+const MAX_EVENTS = 2000;
+const MAX_RETURNED = 500;
+
+const text = (value, max = 4000) => (value == null ? '' : redactSecrets(String(value)).slice(0, max).trim());
+const iso = (value, fallback = null) => {
+  if (value == null || value === '') return fallback;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? fallback : date.toISOString();
+};
+const slug = (value, max = 60) => {
+  const out = String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return out.slice(0, max) || 'objective';
+};
+const str = (value) => (value == null || value === '' ? null : String(value));
+const list = (value) => (Array.isArray(value) ? value.map(String).filter(Boolean) : value == null || value === '' ? [] : [String(value)]);
+
+export function defaultCoordinationLog() {
+  return process.env.AGENT2MIND_COORDINATION_LOG || path.join(P.STATE_DIR, 'coordination.jsonl');
+}
+
+export function sharedCoordinationLog() {
+  return process.env.AGENT2MIND_SHARED_COORDINATION_LOG || path.join(P.ROOT, 'data', 'coordination.jsonl');
+}
+
+// Supervisor reports are persisted separately so an inbox read does not have
+// to replay every coordination event. The service account may not be able to
+// write the repo's shared mirror; the private state path is always tried.
+export function coordinationInboxPath() {
+  return process.env.AGENT2MIND_COORDINATION_INBOX || path.join(P.STATE_DIR, 'coordination-inbox.jsonl');
+}
+
+function append(file, event, mode = 0o600) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.appendFileSync(file, JSON.stringify(event) + '\n', { mode });
+  try { fs.chmodSync(file, mode); } catch {}
+}
+
+function readLines(file, warnings) {
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); }
+  catch (e) {
+    if (e && e.code !== 'ENOENT') warnings.push(`${file}: ${e.code || e.message}`);
+    return [];
+  }
+  const out = [];
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const event = JSON.parse(line);
+      if (event && event.type) out.push(event);
+    } catch { /* a torn final line is ignored; append-only logs stay readable */ }
+  }
+  return out;
+}
+
+export function normalizeCoordinationEvent(input = {}, { now = new Date() } = {}) {
+  const type = text(input.type, 80);
+  if (!TYPE_SET.has(type)) return { ok: false, error: `unknown coordination event type: ${type || '(missing)'}`, allowed: EVENT_TYPES };
+  const at = iso(input.at, now.toISOString());
+  const correlationId = text(input.correlationId, 160) || `corr-${randomUUID()}`;
+  const project = text(input.project, 160) || null;
+  const objective = text(input.objective, 2000) || null;
+  const objectiveId = text(input.objectiveId, 160) || (objective ? slug(objective) : correlationId);
+  const handoffId = text(input.handoffId, 240) || `${project || 'fleet'}/${objectiveId}/${correlationId}`;
+  const id = text(input.id, 240) || `${correlationId}:${type}:${at}:${randomUUID().slice(0, 8)}`;
+  const event = {
+    schemaVersion: SCHEMA_VERSION,
+    id,
+    type,
+    at,
+    project,
+    objective,
+    objectiveId,
+    correlationId,
+    handoffId,
+    taskId: str(input.taskId),
+    attemptId: str(input.attemptId),
+    agent: str(input.agent),
+    from: str(input.from),
+    to: str(input.to),
+    status: str(input.status),
+    detail: text(input.detail, 1200) || null,
+    requires: list(input.requires),
+    actor: text(input.actor, 80) || 'unknown',
+    severity: text(input.severity, 40) || null,
+    data: input.data && typeof input.data === 'object' ? JSON.parse(redactSecrets(JSON.stringify(input.data))) : null
+  };
+  // Drop nulls so the log stays compact and easy to read.
+  for (const key of Object.keys(event)) if (event[key] == null) delete event[key];
+  return { ok: true, event };
+}
+
+// Append one record. Primary and shared writes are independent: a permission
+// failure in the shared mirror must not lose the event in the writer's log.
+export function recordCoordination(input = {}, { file = defaultCoordinationLog(), shared = sharedCoordinationLog(), now = new Date() } = {}) {
+  if (process.env.AGENT2MIND_COORDINATION === 'off') return { ok: false, disabled: true, error: 'coordination recording is disabled' };
+  // A late event often carries only the correlation id. Inherit the handoff
+  // identity from the first record for that correlation instead of minting a
+  // second handoff from a missing objective.
+  let enriched = input;
+  if (input && input.correlationId) {
+    const prior = readCoordination({ file, shared, correlationId: String(input.correlationId), limit: 200 }).events;
+    const anchor = prior.find((event) => event.type === 'objective.submitted') || prior[0];
+    if (anchor) {
+      enriched = { ...input };
+      for (const key of ['project', 'objective', 'objectiveId', 'handoffId']) {
+        if ((enriched[key] == null || enriched[key] === '') && anchor[key]) enriched[key] = anchor[key];
+      }
+    }
+  }
+  const normalized = normalizeCoordinationEvent(enriched, { now });
+  if (!normalized.ok) return normalized;
+  const event = normalized.event;
+  const warnings = [];
+  let wrote = false;
+  const written = new Set();
+  for (const [target, mode] of [[file, 0o600], [shared, 0o644]]) {
+    if (!target) continue;
+    const resolved = path.resolve(target);
+    if (written.has(resolved)) continue;
+    written.add(resolved);
+    try { append(resolved, event, mode); wrote = true; }
+    catch (e) { warnings.push(`${resolved}: ${e.code || e.message}`); }
+  }
+  return { ok: wrote, event, file, shared, warnings };
+}
+
+export function readCoordination({
+  file = defaultCoordinationLog(),
+  shared = sharedCoordinationLog(),
+  limit = MAX_RETURNED,
+  project = null,
+  correlationId = null,
+  since = null
+} = {}) {
+  const warnings = [];
+  const seen = new Map();
+  for (const target of [shared, file]) {
+    if (!target) continue;
+    for (const event of readLines(path.resolve(target), warnings)) {
+      if (!event.id) continue;
+      if (project && event.project && event.project !== project) continue;
+      if (correlationId && event.correlationId !== correlationId) continue;
+      if (since && String(event.at || '') < String(since)) continue;
+      seen.set(event.id, event);
+    }
+  }
+  const events = [...seen.values()]
+    .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')) || String(a.id).localeCompare(String(b.id)))
+    .slice(-Math.max(1, Math.min(Number(limit) || MAX_RETURNED, MAX_EVENTS)));
+  return { events, warnings, sources: [shared, file].filter(Boolean) };
+}
+
+/* ---------- derivation ---------------------------------------------------------------------- */
+
+function statusFor(group) {
+  const flags = group.flags;
+  if (flags.cancelled) return { status: 'cancelled', label: 'Cancelled', tone: 'idle', requires: [] };
+  if (flags.resultAt) return { status: 'result-reported', label: 'Result reported', tone: 'mint', requires: [] };
+  if (flags.dispatchAckAt) return { status: 'dispatch-acknowledged', label: 'Dispatch acknowledged', tone: 'cyan', requires: ['result'] };
+  if (flags.dispatchFailedAt) return { status: 'dispatch-failed', label: 'Dispatch failed', tone: 'coral', requires: ['orchestrator-decision'] };
+  if (flags.dispatchRequestedAt) return { status: 'dispatch-requested', label: 'Awaiting dispatch acknowledgment', tone: 'amber', requires: ['dispatch-ack'] };
+  if (flags.assignmentRejectedAt) return { status: 'assignment-rejected', label: 'Assignment rejected', tone: 'coral', requires: ['orchestrator-decision'] };
+  if (flags.assignmentAuthorizedAt) return { status: 'assignment-authorized', label: 'Assignment authorized', tone: 'violet', requires: ['dispatch-ack'] };
+  if (flags.jevFailedAt) return { status: 'jev-failed', label: 'JEV check failed', tone: 'coral', requires: ['hermes-decision'] };
+  if (flags.jevCompletedAt) {
+    const verdict = group.events.filter((e) => e.type === 'jev.check.completed').slice(-1)[0];
+    const value = verdict && verdict.data && verdict.data.verdict;
+    return { status: 'jev-completed', label: `JEV returned${value ? ': ' + value : ''}`, tone: value === 'escalate' ? 'amber' : 'mint', requires: ['assignment'] };
+  }
+  if (flags.jevRequestedAt) return { status: 'jev-requested', label: 'JEV check in progress', tone: 'cyan', requires: ['jev-result'] };
+  if (flags.ackAt) return { status: 'acknowledged', label: 'Hermes acknowledged', tone: 'cyan', requires: ['assignment'] };
+  if (flags.sentAt) return { status: 'awaiting-ack', label: 'Awaiting Hermes acknowledgment', tone: 'amber', requires: ['hermes-ack'] };
+  return { status: 'recorded', label: 'Recorded', tone: 'idle', requires: [] };
+}
+
+function handoffFrom(group, now) {
+  const events = group.events;
+  const flags = group.flags;
+  const first = events[0];
+  const last = events[events.length - 1];
+  const status = statusFor(group);
+  const lastAt = Date.parse(last.at || '') || now;
+  const ageMs = Math.max(0, now - lastAt);
+  const activeMs = group.staleMs.activeMs;
+  const agent = [...events].reverse().map((e) => e.agent).find(Boolean) || null;
+  const taskId = [...events].reverse().map((e) => e.taskId).find(Boolean) || null;
+  const attemptId = [...events].reverse().map((e) => e.attemptId).find(Boolean) || null;
+  return {
+    id: first.handoffId || first.correlationId || first.id,
+    handoffId: first.handoffId || null,
+    correlationId: first.correlationId || null,
+    project: first.project || null,
+    objective: first.objective || null,
+    objectiveId: first.objectiveId || null,
+    agent,
+    taskId,
+    attemptId,
+    status: status.status,
+    stateLabel: status.label,
+    tone: status.tone,
+    requires: status.requires,
+    sentAt: flags.sentAt,
+    acknowledgedAt: flags.ackAt,
+    checkRequestedAt: flags.jevRequestedAt,
+    checkCompletedAt: flags.jevCompletedAt,
+    dispatchRequestedAt: flags.dispatchRequestedAt,
+    dispatchAcknowledgedAt: flags.dispatchAckAt,
+    resultAt: flags.resultAt,
+    lastAt: last.at || null,
+    lastType: last.type,
+    lastDetail: last.detail || null,
+    ageMs,
+    stale: status.requires.length > 0 && ageMs > activeMs,
+    active: ['acknowledged', 'jev-requested'].includes(status.status) && ageMs <= activeMs,
+    eventCount: events.length,
+    events: events.slice(-12).map((e) => ({
+      id: e.id, type: e.type, at: e.at, actor: e.actor, status: e.status || null,
+      detail: e.detail || null, agent: e.agent || null, taskId: e.taskId || null
+    }))
+  };
+}
+
+export function deriveCoordination(events, { project = null, now = Date.now(), staleMs = {} } = {}) {
+  const thresholds = { ...DEFAULT_STALE, ...(staleMs || {}) };
+  const scoped = (Array.isArray(events) ? events : []).filter((event) => {
+    if (!event || !event.type) return false;
+    if (project && event.project && event.project !== project) return false;
+    return true;
+  });
+  const groups = new Map();
+  for (const event of scoped) {
+    if (!HANDOFF_TYPES.has(event.type)) continue;
+    const key = event.correlationId || event.handoffId || event.id;
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, events: [], flags: {}, staleMs: thresholds };
+      groups.set(key, group);
+    }
+    group.events.push(event);
+    switch (event.type) {
+      case 'objective.submitted': group.flags.sentAt = group.flags.sentAt || event.at; break;
+      case 'hermes.acknowledged': group.flags.ackAt = event.at; break;
+      case 'jev.check.requested': group.flags.jevRequestedAt = event.at; break;
+      case 'jev.check.completed': group.flags.jevCompletedAt = event.at; break;
+      case 'jev.check.failed': group.flags.jevFailedAt = event.at; break;
+      case 'assignment.verified': group.flags.assignmentVerifiedAt = event.at; break;
+      case 'assignment.authorized': group.flags.assignmentAuthorizedAt = event.at; break;
+      case 'assignment.rejected': group.flags.assignmentRejectedAt = event.at; break;
+      case 'dispatch.requested': group.flags.dispatchRequestedAt = event.at; break;
+      case 'dispatch.acknowledged': group.flags.dispatchAckAt = event.at; break;
+      case 'dispatch.failed': group.flags.dispatchFailedAt = event.at; break;
+      case 'result.reported': group.flags.resultAt = event.at; break;
+      case 'orchestrator.decision': group.flags.decisionAt = event.at; break;
+      case 'handoff.received': group.flags.handoffAt = event.at; break;
+      default: break;
+    }
+  }
+  const handoffs = [...groups.values()]
+    .map((group) => handoffFrom(group, now))
+    .sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')) || String(a.id).localeCompare(String(b.id)));
+  const latest = handoffs[0] || null;
+  const observed = handoffs.length > 0;
+  let hermes;
+  if (!observed) {
+    hermes = {
+      observed: false, state: 'unknown', stateLabel: 'Not observed', tone: 'idle', active: false,
+      detail: 'No coordination exchange is recorded in this view; dashboard planning does not prove Hermes activity.',
+      handoffId: null, requires: ['instrumentation']
+    };
+  } else if (latest.status === 'awaiting-ack') {
+    hermes = { observed: true, state: 'waiting', stateLabel: 'Awaiting Hermes acknowledgment', tone: 'amber', active: false, detail: latest.objective || latest.lastDetail || 'objective sent', handoffId: latest.id, requires: latest.requires };
+  } else if (latest.status === 'dispatch-requested') {
+    hermes = { observed: true, state: 'waiting', stateLabel: 'Awaiting dispatch acknowledgment', tone: 'amber', active: false, detail: latest.objective || latest.lastDetail || 'dispatch requested', handoffId: latest.id, requires: latest.requires };
+  } else if (latest.status === 'dispatch-failed') {
+    hermes = { observed: true, state: 'failed', stateLabel: 'Dispatch failed', tone: 'coral', active: false, detail: latest.lastDetail || 'dispatch failed', handoffId: latest.id, requires: latest.requires };
+  } else if (latest.status === 'result-reported') {
+    hermes = { observed: true, state: 'completed', stateLabel: 'Result reported', tone: 'mint', active: false, detail: latest.lastDetail || latest.objective || 'result reported', handoffId: latest.id, requires: [] };
+  } else if (latest.status === 'dispatch-acknowledged' || latest.status === 'acknowledged' || latest.status === 'assignment-authorized' || latest.status === 'jev-requested' || latest.status === 'jev-completed') {
+    const dispatched = latest.status === 'dispatch-acknowledged';
+    hermes = {
+      observed: true,
+      state: dispatched ? 'running' : latest.active ? 'running' : 'waiting',
+      stateLabel: dispatched ? 'Dispatched' : 'Coordinating',
+      tone: dispatched ? 'cyan' : latest.active ? 'cyan' : 'amber',
+      active: latest.active,
+      detail: latest.objective || latest.lastDetail || latest.stateLabel,
+      handoffId: latest.id,
+      requires: latest.requires
+    };
+  } else {
+    hermes = { observed: true, state: 'waiting', stateLabel: latest.stateLabel, tone: latest.tone, active: false, detail: latest.lastDetail || latest.objective || '', handoffId: latest.id, requires: latest.requires };
+  }
+
+  const checkEvents = scoped.filter((event) => ['jev.check.requested', 'jev.check.completed', 'jev.check.failed'].includes(event.type));
+  const lastCheckEvent = checkEvents[checkEvents.length - 1] || null;
+  let jev;
+  if (!lastCheckEvent) {
+    jev = {
+      observed: false, state: 'unknown', stateLabel: 'Not observed', tone: 'idle', active: false,
+      detail: 'No JEV check is recorded in this view; silence is not a decision or an approval.',
+      check: null, requires: ['instrumentation']
+    };
+  } else {
+    const related = checkEvents.filter((event) => event.correlationId === lastCheckEvent.correlationId);
+    const requested = related.filter((event) => event.type === 'jev.check.requested').slice(-1)[0] || null;
+    const completed = related.filter((event) => event.type === 'jev.check.completed').slice(-1)[0] || null;
+    const failed = related.filter((event) => event.type === 'jev.check.failed').slice(-1)[0] || null;
+    const lastAt = Date.parse((failed || completed || requested || lastCheckEvent).at || '') || now;
+    const ageMs = Math.max(0, now - lastAt);
+    const check = {
+      correlationId: lastCheckEvent.correlationId || null,
+      handoffId: lastCheckEvent.handoffId || null,
+      project: lastCheckEvent.project || null,
+      requestedAt: requested ? requested.at : null,
+      completedAt: completed ? completed.at : null,
+      failedAt: failed ? failed.at : null,
+      verdict: completed && completed.data ? completed.data.verdict || null : null,
+      probability: completed && completed.data ? completed.data.probability ?? null : null,
+      confidence: completed && completed.data ? completed.data.confidence ?? null : null,
+      inScope: completed && completed.data ? completed.data.inScope ?? null : null,
+      error: failed ? (failed.data && failed.data.error) || failed.detail || 'check failed' : null,
+      ageMs
+    };
+    if (completed) {
+      jev = { observed: true, state: 'completed', stateLabel: `JEV returned${check.verdict ? ': ' + check.verdict : ''}`, tone: check.verdict === 'escalate' ? 'amber' : 'mint', active: false, detail: check.verdict ? `verdict ${check.verdict}${check.probability != null ? ' · probability ' + check.probability : ''}` : 'check completed', check, requires: check.verdict === 'escalate' ? ['hermes-decision'] : [] };
+    } else if (failed) {
+      jev = { observed: true, state: 'failed', stateLabel: 'JEV check failed', tone: 'coral', active: false, detail: check.error, check, requires: ['hermes-decision'] };
+    } else if (requested) {
+      const active = ageMs <= thresholds.activeMs;
+      jev = { observed: true, state: active ? 'running' : 'waiting', stateLabel: active ? 'Checking' : 'Check overdue', tone: active ? 'cyan' : 'amber', active, detail: lastCheckEvent.detail || lastCheckEvent.objective || 'JEV check requested', check, requires: ['jev-result'] };
+    } else {
+      jev = { observed: true, state: 'unknown', stateLabel: 'Unknown', tone: 'idle', active: false, detail: 'check record has no usable stage', check, requires: ['instrumentation'] };
+    }
+  }
+
+  const notifications = scoped
+    .filter((event) => event.type === 'notification' || event.type === 'supervision.report')
+    .slice(-50)
+    .reverse()
+    .map((event) => ({
+      id: event.id, type: event.type, at: event.at, project: event.project || null,
+      correlationId: event.correlationId || null, handoffId: event.handoffId || null,
+      severity: event.severity || 'warning', detail: event.detail || null,
+      requires: event.requires || [], actor: event.actor || 'supervisor',
+      dedupeKey: event.data && event.data.dedupeKey ? event.data.dedupeKey : null
+    }));
+  const counts = {
+    handoffs: handoffs.length,
+    awaitingAck: handoffs.filter((h) => h.status === 'awaiting-ack').length,
+    checking: jev.state === 'running' ? 1 : 0,
+    awaitingDispatchAck: handoffs.filter((h) => h.status === 'dispatch-requested').length,
+    awaitingDecision: handoffs.filter((h) => h.status === 'jev-failed' || h.status === 'dispatch-failed').length,
+    results: handoffs.filter((h) => h.status === 'result-reported').length,
+    notifications: notifications.length,
+    unresolved: notifications.filter((n) => n.requires && n.requires.length).length
+  };
+  return {
+    schemaVersion: SCHEMA_VERSION,
+    generatedAt: new Date(now).toISOString(),
+    project: project || null,
+    observed,
+    hermes,
+    jev,
+    collaboration: {
+      live: observed && jev.observed,
+      label: jev.observed ? jev.stateLabel : 'Not observed',
+      direction: 'bidirectional'
+    },
+    handoffs,
+    notifications,
+    counts,
+    recent: scoped.filter((event) => HANDOFF_TYPES.has(event.type) || event.type === 'notification').slice(-100)
+  };
+}
+
+export function coordinationEffects(events) {
+  const effects = [];
+  for (const event of events || []) {
+    if (!event || !event.type) continue;
+    if (event.type === 'hermes.acknowledged') {
+      effects.push({ kind: 'orchestrator-dispatch', to: 'hermes', label: event.detail || event.objective || 'objective acknowledged', handoffId: event.handoffId, correlationId: event.correlationId });
+    } else if (event.type === 'jev.check.requested') {
+      effects.push({ kind: 'collab', from: 'hermes', label: event.detail || 'routing check requested', handoffId: event.handoffId, correlationId: event.correlationId });
+    } else if (event.type === 'jev.check.completed' || event.type === 'jev.check.failed') {
+      effects.push({ kind: 'collab', from: 'jev', label: event.detail || (event.data && event.data.verdict ? `JEV: ${event.data.verdict}` : 'JEV check returned'), handoffId: event.handoffId, correlationId: event.correlationId });
+    } else if (event.type === 'dispatch.acknowledged') {
+      effects.push({ kind: 'assign', agent: event.agent || null, taskId: event.taskId || null, label: event.detail || event.objective || 'dispatch acknowledged', handoffId: event.handoffId });
+    } else if (event.type === 'result.reported') {
+      effects.push({ kind: 'return', agent: event.agent || null, taskId: event.taskId || null, label: event.detail || event.objective || 'result reported', handoffId: event.handoffId });
+    }
+  }
+  return effects;
+}
+
+/* ---------- supervision --------------------------------------------------------------------- */
+
+const severityFor = (requires) => (requires.includes('orchestrator-decision') || requires.includes('hermes-decision') ? 'high' : 'warning');
+
+function notificationFor(handoff, condition, requires, ageMs) {
+  return {
+    type: 'notification',
+    project: handoff.project || null,
+    objective: handoff.objective || null,
+    objectiveId: handoff.objectiveId || null,
+    correlationId: handoff.correlationId,
+    handoffId: handoff.id,
+    taskId: handoff.taskId,
+    agent: handoff.agent,
+    status: 'open',
+    severity: severityFor(requires),
+    detail: condition,
+    requires,
+    actor: 'supervisor',
+    data: { dedupeKey: `${handoff.correlationId}:${requires.join('+')}`, condition, handoffStatus: handoff.status, ageMs, lastAt: handoff.lastAt }
+  };
+}
+
+// Pure enough for tests: read the append-only log, derive handoffs, append one
+// notification per unresolved condition. Dedupe keys are read from earlier
+// notification records, so repeated supervisor ticks do not spam the log.
+export function superviseCoordination({
+  now = Date.now(),
+  events = null,
+  file = defaultCoordinationLog(),
+  shared = sharedCoordinationLog(),
+  inbox = coordinationInboxPath(),
+  staleMs = {},
+  record = recordCoordination
+} = {}) {
+  const thresholds = { ...DEFAULT_STALE, ...(staleMs || {}) };
+  const all = Array.isArray(events) ? events : readCoordination({ file, shared, limit: MAX_EVENTS }).events;
+  const derived = deriveCoordination(all, { now, staleMs: thresholds });
+  const existing = new Set(all.filter((event) => event.type === 'notification').map((event) => event.data && event.data.dedupeKey).filter(Boolean));
+  const appended = [];
+  for (const handoff of derived.handoffs) {
+    const age = Number(handoff.ageMs) || 0;
+    let condition = null;
+    let requires = [];
+    if (handoff.status === 'awaiting-ack' && age > thresholds.ackMs) {
+      condition = `objective sent ${Math.round(age / 1000)}s ago; Hermes has not acknowledged it`;
+      requires = ['hermes-ack'];
+    } else if (handoff.status === 'jev-requested' && age > thresholds.checkMs) {
+      condition = `JEV check requested ${Math.round(age / 1000)}s ago; no result is recorded`;
+      requires = ['jev-result'];
+    } else if (handoff.status === 'dispatch-requested' && age > thresholds.dispatchMs) {
+      condition = `dispatch requested ${Math.round(age / 1000)}s ago; no acknowledgment is recorded`;
+      requires = ['dispatch-ack'];
+    } else if ((handoff.status === 'jev-failed' || handoff.status === 'dispatch-failed') && age > thresholds.decisionMs) {
+      condition = `${handoff.stateLabel} ${Math.round(age / 1000)}s ago; the decision is still open`;
+      requires = ['orchestrator-decision'];
+    }
+    if (!condition) continue;
+    const candidate = notificationFor(handoff, condition, requires, age);
+    const key = candidate.data.dedupeKey;
+    if (existing.has(key)) continue;
+    const result = record(candidate, { file, shared, inbox, now: new Date(now) });
+    if (result && result.ok) {
+      existing.add(key);
+      appended.push(result.event);
+    }
+  }
+  // Reports are also written to the inbox path when it differs from the main
+  // log, so a consumer does not have to parse coordination history.
+  for (const event of appended) {
+    try {
+      const target = path.resolve(inbox);
+      if (target !== path.resolve(file) && target !== path.resolve(shared)) append(target, event, 0o644);
+    } catch { /* delivery is best effort; the primary log is authoritative */ }
+  }
+  return { ok: true, checkedAt: new Date(now).toISOString(), handoffs: derived.handoffs.length, appended };
+}
+
+export function startCoordinationSupervisor({ intervalMs = 30000, staleMs = {}, onReport = null } = {}) {
+  let timer = null;
+  let stopped = false;
+  let last = null;
+  let running = false;
+  const tick = () => {
+    if (stopped || running) return;
+    running = true;
+    try {
+      last = superviseCoordination({ staleMs });
+      if (onReport && last.appended.length) onReport(last);
+    } catch (e) {
+      last = { ok: false, error: String((e && e.message) || e) };
+    } finally {
+      running = false;
+    }
+  };
+  timer = setInterval(tick, intervalMs);
+  timer.unref?.();
+  const warmup = setTimeout(tick, 2500);
+  warmup.unref?.();
+  return {
+    stop() { stopped = true; clearInterval(timer); clearTimeout(warmup); },
+    status() { return { running: !stopped, intervalMs, last }; }
+  };
+}
+
+export function readCoordinationInbox({ file = coordinationInboxPath(), limit = 50 } = {}) {
+  const warnings = [];
+  const events = readLines(path.resolve(file), warnings)
+    .filter((event) => event.type === 'notification' || event.type === 'supervision.report')
+    .slice(-Math.max(1, Math.min(Number(limit) || 50, 200)))
+    .reverse();
+  return { events, warnings, file };
+}
+
+export const COORDINATION_EVENT_TYPES = [...COORDINATION_TYPES];
+export const COORDINATION_STALE_DEFAULTS = DEFAULT_STALE;
+export const COORDINATION_EVENT_CAP = MAX_EVENTS;

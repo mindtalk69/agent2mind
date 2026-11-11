@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { recommendFromCapabilities } from '../src/capabilities.mjs';
 import { evaluateAssignment } from '../src/delegation.mjs';
 import { checkDecision } from '../src/jev.mjs';
+import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from '../src/coordination.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SNAPSHOT = process.env.AGENT2MIND_CAPABILITIES || path.join(ROOT, 'data', 'capabilities.json');
@@ -136,9 +137,66 @@ function toolList() {
         properties: {
           task: { type: 'string', description: 'The task being routed.' },
           decision: { type: 'string', description: 'The proposed agent/model and why.' },
-          candidates: { type: 'array', items: { type: 'string' }, description: 'Optional candidate agent/model list.' }
+          candidates: { type: 'array', items: { type: 'string' }, description: 'Optional candidate agent/model list.' },
+          project: { type: 'string', description: 'Project this check belongs to.' },
+          correlationId: { type: 'string', description: 'Objective/handoff correlation id. Reuse it so request and result share one live record.' },
+          taskId: { type: 'string', description: 'Worker task id when one exists.' },
+          agent: { type: 'string', description: 'Candidate agent, when already selected.' },
+          actor: { type: 'string', description: 'Who requested the check; defaults to hermes.' }
         },
         required: ['task', 'decision'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'coordination_record',
+      description: 'Record one real coordination exchange: objective.submitted, hermes.acknowledged, jev.check.requested/completed/failed, assignment.verified/authorized/rejected, dispatch.requested/acknowledged/failed, handoff.received, result.reported, or orchestrator.decision. Use one correlationId per objective; a handoff id is derived from project/objective/correlation. This is the source of the dashboard Hermes/JEV panels and timeline; do not record activity that did not happen.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          type: { type: 'string', description: 'One of the coordination event types.' },
+          project: { type: 'string', description: 'Project name.' },
+          objective: { type: 'string', description: 'Shared objective, when starting a handoff.' },
+          objectiveId: { type: 'string', description: 'Optional stable objective id.' },
+          correlationId: { type: 'string', description: 'Stable id linking all events for one objective.' },
+          handoffId: { type: 'string', description: 'Optional explicit handoff id; normally derived.' },
+          taskId: { type: 'string', description: 'Worker task id, when assigned.' },
+          attemptId: { type: 'string', description: 'Attempt id, when known.' },
+          agent: { type: 'string', description: 'Worker or recipient agent.' },
+          from: { type: 'string', description: 'Sender, e.g. claude or hermes.' },
+          to: { type: 'string', description: 'Recipient, e.g. hermes or jev.' },
+          status: { type: 'string', description: 'Optional stage/status, e.g. sent, acknowledged, authorized, reported.' },
+          detail: { type: 'string', description: 'One-line human-readable detail.' },
+          requires: { type: 'array', items: { type: 'string' }, description: 'Blocks still open, e.g. hermes-ack.' },
+          severity: { type: 'string', description: 'For notifications: info, warning, high.' },
+          actor: { type: 'string', description: 'Who recorded or performed the action.' },
+          data: { type: 'object', description: 'Bounded evidence; never secrets or private reasoning.' }
+        },
+        required: ['type'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'coordination_state',
+      description: 'Read the derived coordination state: observed handoffs, Hermes status, JEV check status, pending requirements and supervisor notifications. Use it to distinguish sent from acknowledged and to check whether a JEV consultation actually returned.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          project: { type: 'string', description: 'Only this project.' },
+          correlationId: { type: 'string', description: 'Only this objective/handoff.' },
+          limit: { type: 'number', description: 'Maximum events to read (1-500).' }
+        },
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'coordination_inbox',
+      description: 'Read supervisor notifications: objectives awaiting Hermes acknowledgment, JEV checks without results, dispatch requests without acknowledgments, and failures awaiting an Orchestrator decision. Supervision runs in the backend even when no dashboard is open.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          limit: { type: 'number', description: 'Maximum notifications (1-100).' }
+        },
         additionalProperties: false
       }
     }
@@ -185,12 +243,50 @@ async function modelgrepFeedback(model, taskType = '') {
   return value;
 }
 
+function projectFromCwd() {
+  try { return path.basename(process.cwd()); } catch { return null; }
+}
+
 async function callTool(name, args) {
+  if (name === 'coordination_record') {
+    const result = recordCoordination({
+      type: args.type, project: args.project, objective: args.objective,
+      objectiveId: args.objectiveId, correlationId: args.correlationId, handoffId: args.handoffId,
+      taskId: args.taskId, attemptId: args.attemptId, agent: args.agent,
+      from: args.from, to: args.to, status: args.status, detail: args.detail,
+      requires: args.requires, severity: args.severity, actor: args.actor || 'coordinator',
+      data: args.data
+    });
+    if (!result.ok) return textResult({ ...result, context: baseContext(null) }, true);
+    const read = readCoordination({ project: args.project || null, correlationId: result.event.correlationId, limit: 500 });
+    const derived = deriveCoordination(read.events, { project: args.project || null });
+    return textResult({ ok: true, event: result.event, handoff: derived.handoffs[0] || null, hermes: derived.hermes, jev: derived.jev, context: baseContext(null) });
+  }
+  if (name === 'coordination_state') {
+    const read = readCoordination({ project: args.project || null, correlationId: args.correlationId || null, limit: args.limit || 500 });
+    const derived = deriveCoordination(read.events, { project: args.project || null });
+    return textResult({ ...derived, warnings: read.warnings, context: baseContext(null) });
+  }
+  if (name === 'coordination_inbox') {
+    const inbox = readCoordinationInbox({ limit: args.limit || 50 });
+    return textResult({ ...inbox, context: baseContext(null) });
+  }
   if (name === 'model_feedback') {
     return textResult({ ...(await modelgrepFeedback(args.model, args.taskType)), context: baseContext(null) });
   }
   if (name === 'jev_check_decision') {
-    const res = await checkDecision({ task: args.task, decision: args.decision, candidates: args.candidates || [] });
+    const res = await checkDecision({
+      task: args.task,
+      decision: args.decision,
+      candidates: args.candidates || [],
+      coordination: {
+        project: args.project || projectFromCwd(),
+        correlationId: args.correlationId || null,
+        taskId: args.taskId || null,
+        agent: args.agent || null,
+        actor: args.actor || 'hermes'
+      }
+    });
     return textResult({ ...res, context: baseContext(null) });
   }
   if (name === 'report_capability') {
@@ -209,7 +305,13 @@ async function callTool(name, args) {
     const jev = await checkDecision({
       task: `Capability evidence: ${claim}`,
       decision,
-      candidates: [model ? `${agent}/${model}` : agent]
+      candidates: [model ? `${agent}/${model}` : agent],
+      coordination: {
+        project: projectFromCwd(),
+        actor: 'hermes',
+        agent,
+        detail: `capability evidence check for ${agent}${model ? '/' + model : ''}`
+      }
     });
     const valid = !!(jev.ok && jev.verdict === 'accept');
     const status = jev.error === 'no_api_key' ? 'unverified_no_key' : valid ? 'validated' : 'unverified';

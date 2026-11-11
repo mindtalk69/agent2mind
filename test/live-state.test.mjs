@@ -213,6 +213,34 @@ test('feed emits ordered snapshots/patches, ignores no-op reads, and never repla
   assert.equal(feed.snapshot().seq, recovered.snapshot.seq);
 });
 
+test('coordination changes are part of the same ordered feed', async () => {
+  let coordination = { observed: false, hermes: { observed: false, stateLabel: 'Not observed' }, jev: { observed: false, stateLabel: 'Not observed' }, recent: [] };
+  const feed = createLiveFeed({
+    source: 'dispatch',
+    collect: async () => ({ tasks: [normalizeDispatchTask(run({ state: 'running' }))], availability: [availability()], coordination }),
+    pollMs: 60_000
+  });
+  const messages = [];
+  feed.subscribe((message) => messages.push(message));
+  const snapshot = await feed.ready();
+  assert.equal(snapshot.coordination.observed, false);
+  assert.equal(feed.snapshot().coordination.observed, false);
+
+  coordination = {
+    observed: true,
+    hermes: { observed: true, stateLabel: 'Awaiting Hermes acknowledgment' },
+    jev: { observed: false, stateLabel: 'Not observed' },
+    recent: [{ id: 'c1', type: 'objective.submitted', project: 'p', at: '2026-01-01T10:00:00Z' }]
+  };
+  await feed.refresh();
+  const patch = messages.find((message) => message.type === 'patch');
+  assert.ok(patch, 'a coordination-only change emits a patch');
+  assert.equal(patch.coordination.observed, true);
+  assert.equal(patch.coordination.recent[0].id, 'c1');
+  assert.equal(feed.snapshot().coordination.recent[0].id, 'c1');
+  feed.stop();
+});
+
 test('feed heartbeat carries connectivity and revision but never advances state', async () => {
   const feed = createLiveFeed({
     source: 'dispatch',

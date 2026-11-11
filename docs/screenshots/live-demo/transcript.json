@@ -1,10 +1,150 @@
 [
   {
+    "step": "c01-objective-sent",
+    "expected": "objective sent is not the same as Hermes acknowledging it",
+    "state": {
+      "conn": "Live · synced 11:27:54",
+      "connTitle": "Connected. Last successful synchronization 11:27:54. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch no agent-dispatch runs in this scope",
+      "counts": "1 handoff · Awaiting Hermes acknowledgmentdemo-live · no worker tasks yet",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live",
+      "hermes": "Awaiting Hermes acknowledgment",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "Not observed",
+      "jevLatest": "Not observed — no JEV check is recorded in this view"
+    }
+  },
+  {
+    "step": "c02-hermes-ack",
+    "expected": "Hermes acknowledgment is observed",
+    "state": {
+      "conn": "Live · synced 11:27:56",
+      "connTitle": "Connected. Last successful synchronization 11:27:56. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch no agent-dispatch runs in this scope",
+      "counts": "1 handoff · Coordinatingdemo-live · no worker tasks yet",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live",
+      "hermes": "Coordinating",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "Not observed",
+      "jevLatest": "Not observed — no JEV check is recorded in this view"
+    }
+  },
+  {
+    "step": "c03-jev-checking",
+    "expected": "JEV check in progress",
+    "state": {
+      "conn": "Live · synced 11:27:58",
+      "connTitle": "Connected. Last successful synchronization 11:27:58. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch no agent-dispatch runs in this scope",
+      "counts": "1 handoff · Coordinating · Checkingdemo-live · no worker tasks yet",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live",
+      "hermes": "Coordinating",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "Checking",
+      "jevLatest": "Hermes → JEV · routing check for the dashboard handoff · just now"
+    }
+  },
+  {
+    "step": "c04-jev-returned",
+    "expected": "JEV result is observed, not inferred",
+    "state": {
+      "conn": "Live · synced 11:28:00",
+      "connTitle": "Connected. Last successful synchronization 11:28:00. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch no agent-dispatch runs in this scope",
+      "counts": "1 handoff · Coordinating · JEV returned: acceptdemo-live · no worker tasks yet",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live",
+      "hermes": "Coordinating",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
+    }
+  },
+  {
     "step": "01-verifying-assignment",
     "expected": "assignment verification is not running",
     "state": {
-      "conn": "Live · synced 03:19:30",
-      "connTitle": "Connected. Last successful synchronization 03:19:30. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:03",
+      "connTitle": "Connected. Last successful synchronization 11:28:03. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 verifying assignment",
       "counts": "1 verifying assignmentdemo-live",
       "stale": false,
@@ -27,15 +167,19 @@
         }
       ],
       "review": "0",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Coordinating",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
     "step": "02-dispatching",
     "expected": "dispatch requested, not running",
     "state": {
-      "conn": "Live · synced 03:19:31",
-      "connTitle": "Connected. Last successful synchronization 03:19:31. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:05",
+      "connTitle": "Connected. Last successful synchronization 11:28:05. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 dispatching/queued",
       "counts": "1 dispatching/queueddemo-live",
       "stale": false,
@@ -58,15 +202,54 @@
         }
       ],
       "review": "0",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Awaiting dispatch acknowledgment",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
+    }
+  },
+  {
+    "step": "c05-dispatch-ack",
+    "expected": "dispatch acknowledgment is observed",
+    "state": {
+      "conn": "Live · synced 11:28:08",
+      "connTitle": "Connected. Last successful synchronization 11:28:08. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 dispatching/queued",
+      "counts": "1 dispatching/queueddemo-live",
+      "stale": false,
+      "staleWhy": "Showing the last known state; live updates are paused.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "queued",
+          "state": "assigned",
+          "chip": "Dispatching",
+          "strip": "Dispatchingagent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "0",
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
     "step": "03-running",
     "expected": "confirmed running",
     "state": {
-      "conn": "Live · synced 03:19:34",
-      "connTitle": "Connected. Last successful synchronization 03:19:34. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:10",
+      "connTitle": "Connected. Last successful synchronization 11:28:10. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 running",
       "counts": "1 runningdemo-live",
       "stale": false,
@@ -89,15 +272,19 @@
         }
       ],
       "review": "0",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
     "step": "04-waiting",
     "expected": "waiting stops the working animation",
     "state": {
-      "conn": "Live · synced 03:19:36",
-      "connTitle": "Connected. Last successful synchronization 03:19:36. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:13",
+      "connTitle": "Connected. Last successful synchronization 11:28:13. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 waiting/verifying",
       "counts": "1 waiting/verifyingdemo-live",
       "stale": false,
@@ -120,15 +307,19 @@
         }
       ],
       "review": "0",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
     "step": "05-verifying-results",
     "expected": "result verification",
     "state": {
-      "conn": "Live · synced 03:19:39",
-      "connTitle": "Connected. Last successful synchronization 03:19:39. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:15",
+      "connTitle": "Connected. Last successful synchronization 11:28:15. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 waiting/verifying",
       "counts": "1 waiting/verifyingdemo-live",
       "stale": false,
@@ -151,15 +342,19 @@
         }
       ],
       "review": "0",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
     "step": "06-awaiting-review",
     "expected": "awaiting review is not acceptance",
     "state": {
-      "conn": "Live · synced 03:19:40",
-      "connTitle": "Connected. Last successful synchronization 03:19:40. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:17",
+      "connTitle": "Connected. Last successful synchronization 11:28:17. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 awaiting decision",
       "counts": "1 awaiting decisiondemo-live",
       "stale": false,
@@ -182,7 +377,11 @@
         }
       ],
       "review": "1",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
@@ -200,8 +399,8 @@
     "step": "08-running-before-restart",
     "expected": "confirmed running",
     "state": {
-      "conn": "Live · synced 03:19:44",
-      "connTitle": "Connected. Last successful synchronization 03:19:44. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:21",
+      "connTitle": "Connected. Last successful synchronization 11:28:21. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 running",
       "counts": "1 runningdemo-live",
       "stale": false,
@@ -224,7 +423,11 @@
         }
       ],
       "review": "0",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
@@ -232,11 +435,11 @@
     "expected": "disconnected, last known state retained",
     "state": {
       "conn": "Disconnected · stale",
-      "connTitle": "No authoritative update since 03:19:44. the event stream has been unavailable for several retries · source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
-      "run": "Live dispatch 1 running · last known state from 03:19:44",
-      "counts": "1 runningdemo-live · last known 03:19:44",
+      "connTitle": "No authoritative update since 11:28:21. the event stream has been unavailable for several retries · source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 running · last known state from 11:28:21",
+      "counts": "1 runningdemo-live · last known 11:28:21",
       "stale": false,
-      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "staleWhy": "Showing last known state from 11:28:21 — the event stream was interrupted; EventSource is retrying. Live updates are paused; no task is assumed idle or completed.",
       "disconnected": true,
       "panels": [
         {
@@ -255,19 +458,23 @@
         }
       ],
       "review": "0",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
     "step": "10-reconnected",
     "expected": "state restored from a fresh snapshot",
     "state": {
-      "conn": "Live · synced 03:20:10",
-      "connTitle": "Connected. Last successful synchronization 03:20:10. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:51",
+      "connTitle": "Connected. Last successful synchronization 11:28:51. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 running",
       "counts": "1 runningdemo-live",
       "stale": false,
-      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "staleWhy": "Showing last known state from 11:28:21 — the event stream was interrupted; EventSource is retrying. Live updates are paused; no task is assumed idle or completed.",
       "disconnected": false,
       "panels": [
         {
@@ -286,19 +493,23 @@
         }
       ],
       "review": "0",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
     "step": "11-completed-after-restart",
     "expected": "completion still arrives after restart",
     "state": {
-      "conn": "Live · synced 03:20:17",
-      "connTitle": "Connected. Last successful synchronization 03:20:17. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:54",
+      "connTitle": "Connected. Last successful synchronization 11:28:54. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 completed",
       "counts": "1 completeddemo-live",
       "stale": false,
-      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "staleWhy": "Showing last known state from 11:28:21 — the event stream was interrupted; EventSource is retrying. Live updates are paused; no task is assumed idle or completed.",
       "disconnected": false,
       "panels": [
         {
@@ -317,19 +528,58 @@
         }
       ],
       "review": "1",
-      "heading": "demo-live"
+      "heading": "demo-live",
+      "hermes": "Dispatched",
+      "hermesDetail": "Demo handoff: synchronize the dashboard",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
+    }
+  },
+  {
+    "step": "c06-result-reported",
+    "expected": "result reported is separate from acceptance",
+    "state": {
+      "conn": "Live · synced 11:28:56",
+      "connTitle": "Connected. Last successful synchronization 11:28:56. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "run": "Live dispatch 1 completed",
+      "counts": "1 completeddemo-live",
+      "stale": false,
+      "staleWhy": "Showing last known state from 11:28:21 — the event stream was interrupted; EventSource is retrying. Live updates are paused; no task is assumed idle or completed.",
+      "disconnected": false,
+      "panels": [
+        {
+          "id": "codex",
+          "activity": "idle",
+          "state": "completed",
+          "chip": "Idle",
+          "strip": "Last resultCompleted · 2026-01-01agent-codex-demoEditing src/demo.mjs"
+        },
+        {
+          "id": "pi",
+          "activity": "idle",
+          "state": "",
+          "chip": "Idle",
+          "strip": ""
+        }
+      ],
+      "review": "1",
+      "heading": "demo-live",
+      "hermes": "Result reported",
+      "hermesDetail": "result reported to the Orchestrator; acceptance is separate",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
     "step": "12-fleet",
     "expected": "fleet view",
     "state": {
-      "conn": "Live · synced 03:20:18",
-      "connTitle": "Connected. Last successful synchronization 03:20:18. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
+      "conn": "Live · synced 11:28:57",
+      "connTitle": "Connected. Last successful synchronization 11:28:57. source: agent-dispatch · stream · reconciles every 20s · no Orca terminal variables in the server environment · server user mlk · server runs as mlk, not orca; worktrees owned by orca may be unreadable",
       "run": "Live dispatch 1 completed",
       "counts": "1 completedfleet",
       "stale": false,
-      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "staleWhy": "Showing last known state from 11:28:21 — the event stream was interrupted; EventSource is retrying. Live updates are paused; no task is assumed idle or completed.",
       "disconnected": false,
       "panels": [
         {
@@ -411,7 +661,11 @@
         }
       ],
       "review": "1",
-      "heading": "Fleet orchestration"
+      "heading": "Fleet orchestration",
+      "hermes": "Result reported",
+      "hermesDetail": "result reported to the Orchestrator; acceptance is separate",
+      "jev": "JEV returned: accept",
+      "jevLatest": "JEV → Hermes · JEV accepted the routing · just now"
     }
   },
   {
@@ -421,7 +675,7 @@
       "connTitle": "Scripted demonstration; no models, CLIs or credentials are used",
       "run": "Simulated run 1 assigned",
       "stale": false,
-      "staleWhy": "Showing last known state from 03:19:44 — Failed to fetch. Live updates are paused; no task is assumed idle or completed.",
+      "staleWhy": "Showing last known state from 11:28:21 — the event stream was interrupted; EventSource is retrying. Live updates are paused; no task is assumed idle or completed.",
       "disconnected": false,
       "panels": [
         {
@@ -453,7 +707,9 @@
           "strip": ""
         }
       ],
-      "heading": "Simulator"
+      "heading": "Simulator",
+      "hermes": "Coordinating",
+      "jev": "On demand"
     }
   }
 ]

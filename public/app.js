@@ -1375,6 +1375,7 @@ function buildArchModel() {
     cards,
     taskIndex,
     execution: execLiveExecutionSummary(),
+    coordination: execCoordinationSummary(project ? project.name : null),
     summary: S.summary,
     gate: S.gate,
     blockers,
@@ -1430,7 +1431,8 @@ function archOverall(model) {
     availability: model.orchestrator.availability,
     cards: model.cards,
     summary: S.summary,
-    execution: model.orchestrator.execution || null
+    execution: model.orchestrator.execution || null,
+    coordination: model.orchestrator.coordination && model.orchestrator.coordination.coordination
   });
 }
 
@@ -1887,7 +1889,7 @@ function archOrchestratorHtml(model) {
     ? `<div class="orch-exception" role="status" aria-live="polite"><b>${esc(orchestrator.exception.label)}</b><span>${esc(orchestrator.exception.reason || 'bounded direct implementation; review and verification still required')}</span>${orchestrator.exception.taskId ? `<code>${esc(orchestrator.exception.taskId)}</code>` : ''}</div>`
     : '';
   const parentGlyph = orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting';
-  const counts = archCountsLine(orchestrator.availability, project ? project.name : 'fleet', orchestrator.execution);
+  const counts = archCountsLine(orchestrator.availability, project ? project.name : 'fleet', orchestrator.execution, orchestrator.coordination && orchestrator.coordination.coordination);
   const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
   return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
     <div class="cco-top">
@@ -1953,9 +1955,18 @@ function archOrchestratorHtml(model) {
   </section>`;
 }
 
-function archCountsLine(availability, scope, execution) {
+function archCountsLine(availability, scope, execution, coordination) {
   const c = execution && execution.scope;
   if (execution && execution.freshness && execution.freshness.state === 'connected' && c && !c.total) {
+    const coord = coordination || null;
+    if (coord && coord.observed) {
+      const bits = [];
+      if (coord.counts && coord.counts.handoffs) bits.push(`<b class="cyan">${coord.counts.handoffs} handoff${coord.counts.handoffs === 1 ? '' : 's'}</b>`);
+      if (coord.hermes && coord.hermes.observed) bits.push(`<b class="amber">${esc(coord.hermes.stateLabel)}</b>`);
+      if (coord.jev && coord.jev.observed) bits.push(`<b class="violet">${esc(coord.jev.stateLabel)}</b>`);
+      if (coord.counts && coord.counts.notifications) bits.push(`<b class="amber">${coord.counts.notifications} supervision</b>`);
+      return `${bits.join(' · ')}<span class="cco-scope">${esc(scope)} · no worker tasks yet</span>`;
+    }
     return `<span class="cco-scope">${esc(scope)} · no tasks in the current state</span>`;
   }
   if (c && (c.total || (execution.freshness && execution.freshness.stale))) {
@@ -1988,16 +1999,75 @@ function archCountsLine(availability, scope, execution) {
 // Counts, review totals and the overall status are painted from the same
 // store the task views use. Execution updates call this directly; a full map
 // re-render is neither needed nor wanted.
+function execPaintCoordination() {
+  const model = ARCH_UI.model;
+  if (!model || model.sim || !AM) return;
+  const raw = execCoordinationSummary(model.project ? model.project.name : null);
+  const derived = AM.deriveCoordination({
+    cards: model.cards,
+    planState: model.planState,
+    stage: model.orchestrator.stage,
+    coordination: raw
+  });
+  model.orchestrator.coordination = derived;
+  const h = derived.hermes;
+  const j = derived.jev;
+  const updatePanel = (selector, summary, suffix) => {
+    const panel = document.querySelector(selector);
+    if (!panel) return;
+    const chip = panel.querySelector('.state-chip');
+    if (chip) {
+      const glyph = summary.state === 'running' ? 'running' : summary.state === 'failed' ? 'failed' : summary.state === 'completed' ? 'completed' : summary.state === 'waiting' ? 'waiting' : 'idle';
+      chip.className = 'state-chip ' + archTone(summary.tone);
+      chip.innerHTML = archStateGlyph(glyph) + esc(summary.stateLabel);
+      chip.title = summary.detail || '';
+    }
+    if (!suffix) {
+      const activity = panel.querySelector('.cco-activity');
+      if (activity) {
+        activity.innerHTML = `<span class="coord-live ${summary.active ? 'on' : ''}" aria-hidden="true"></span>${esc(summary.detail || summary.stateLabel || '')}`;
+        activity.title = summary.detail || '';
+      }
+    }
+    panel.dataset.activity = summary.active ? 'working' : summary.state === 'waiting' ? 'waiting' : summary.state === 'failed' ? 'failed' : summary.state === 'completed' ? 'completed' : 'idle';
+    panelFxSync(panel);
+    if (suffix) {
+      const latest = panel.querySelector(suffix);
+      if (latest) latest.innerHTML = jevLatestInner();
+    }
+  };
+  updatePanel('[data-arch-hermes]', h);
+  updatePanel('[data-arch-jev]', j, '#arch-jev-latest');
+  const handoffObjective = raw && raw.handoffs && raw.handoffs[0] && raw.handoffs[0].objective;
+  if (handoffObjective) {
+    const objectiveEl = document.querySelector('#arch-world .cco-objective');
+    if (objectiveEl && objectiveEl.textContent !== handoffObjective) {
+      objectiveEl.textContent = handoffObjective;
+      objectiveEl.title = handoffObjective;
+    }
+  }
+  const link = document.querySelector('#arch-world .collab-link');
+  if (link) {
+    link.dataset.collaborationLive = derived.collaboration.live ? 'true' : 'false';
+    link.setAttribute('aria-label', derived.collaboration.live ? 'Hermes and JEV have a recorded exchange' : 'Hermes and JEV collaborate on demand; no exchange is recorded');
+    const small = link.querySelector('small');
+    if (small) small.textContent = derived.collaboration.live ? 'recorded' : 'on demand';
+  }
+  // The container status line is the overall execution summary, painted by
+  // execPaintOrchestratorSummary; the Hermes/JEV chips carry coordination.
+}
+
 function execPaintOrchestratorSummary() {
   const model = ARCH_UI.model;
   if (!model || model.sim) return;
+  execPaintCoordination();
   const execution = execLiveExecutionSummary();
   if (!execution) return;
   model.orchestrator.execution = execution;
   const scopeName = model.project ? model.project.name : 'fleet';
   const el = document.querySelector('#arch-world .cco-counts');
   if (el) {
-    const html = archCountsLine(model.orchestrator.availability, scopeName, execution);
+    const html = archCountsLine(model.orchestrator.availability, scopeName, execution, model.orchestrator.coordination && model.orchestrator.coordination.coordination);
     if (el.dataset.sig !== html) {
       el.dataset.sig = html;
       el.innerHTML = html;
@@ -2442,9 +2512,14 @@ function archInspectorHermes(model) {
   const tasks = h.tasks.length
     ? archTaskChips(h.tasks)
     : '<p>No live task vocabulary in this map.</p>';
+  const handoffs = (h.handoffs || []).slice(0, 6).map((handoff) => `<li class="${archTone(handoff.tone)}"><span class="mdot"></span><b>${esc(handoff.objective || handoff.id)}</b><span>${esc(handoff.stateLabel || handoff.status)}</span><em>${esc((handoff.requires || []).join(', ') || 'no open requirement')}</em></li>`).join('');
+  const handoffBlock = handoffs
+    ? `<div class="inspector-block"><h4>Observed handoffs</h4><ul class="exec-assign">${handoffs}</ul><p class="exec-note">“Sent” is not “received”. An objective stays awaiting acknowledgment until a Hermes acknowledgment record arrives.</p></div>`
+    : '<div class="inspector-block"><h4>Observed handoffs</h4><p class="exec-note">No Hermes coordination exchange is recorded in this view. Dashboard plan/apply/deploy activity is not Hermes activity.</p></div>';
   return `<div class="inspector-banner ${archTone(h.tone)}"><span class="bd"></span><span><b>${esc(h.stateLabel)}</b> — ${esc(h.detail)}</span></div>
     <div class="inspector-fields">${fields}</div>
     ${archInspectorDockActions(model)}
+    ${handoffBlock}
     <div class="inspector-block"><h4>Assignments</h4><div style="display:flex;flex-direction:column;gap:5px">${assignments}</div></div>
     <details class="inspector-sec" data-sec="hermes-tasks"><summary>Managed task lanes</summary><div class="inspector-sec-body">${tasks}</div></details>
     <details class="inspector-sec" data-sec="hermes-order"><summary>${h.orderSource === 'plan' ? 'Execution order (plan)' : 'Map order (saved lanes)'}</summary><div class="inspector-sec-body">${order}</div></details>
@@ -2455,18 +2530,27 @@ function archInspectorHermes(model) {
 function archInspectorJev() {
   const store = execStore();
   const ev = EM && store && typeof EM.latestCollabEvent === 'function' ? EM.latestCollabEvent(store.events) : null;
-  return `<div class="inspector-banner ${ev ? 'cyan' : 'idle'}"><span class="bd"></span><span><b>Latest exchange</b> — ${ev ? 'a real routing check is recorded' : 'standby, nothing recorded'}.</span></div>
-    <div class="inspector-block"><h4>Latest exchange</h4>${jevLatestInner()}</div>
+  const coordination = execCoordinationSummary(ARCH_PROJECT || null);
+  const j = coordination && coordination.jev;
+  const observed = !!(j && j.observed);
+  const check = (j && j.check) || null;
+  return `<div class="inspector-banner ${observed ? archTone(j.tone) : 'idle'}"><span class="bd"></span><span><b>${esc(observed ? j.stateLabel : 'Not observed')}</b> — ${esc(observed ? (j.detail || 'a real check is recorded') : 'no JEV check is recorded in this view; silence is not approval')}.</span></div>
+    <div class="inspector-block"><h4>${observed ? 'Latest check' : 'Latest exchange'}</h4>${jevLatestInner()}</div>
     <div class="inspector-fields">
       <div class="inspector-field"><span>role</span><b>Orchestration Partner</b></div>
       <div class="inspector-field"><span>mode</span><b>on demand</b></div>
       <div class="inspector-field"><span>scope</span><b>probability + scope check</b></div>
       <div class="inspector-field"><span>direct agent dispatch</span><b class="warn">none</b></div>
       <div class="inspector-field"><span>collaboration</span><b>Hermes ↔ JEV</b></div>
-      <div class="inspector-field"><span>live activity</span><b>${ev ? 'recorded' : 'not exposed'}</b></div>
+      <div class="inspector-field"><span>live activity</span><b>${observed ? 'recorded' : 'not observed'}</b></div>
+      ${check ? `<div class="inspector-field"><span>verdict</span><b class="${check.verdict === 'escalate' ? 'warn' : check.verdict === 'accept' ? 'ok' : ''}">${esc(check.verdict || 'unknown')}</b></div>` : ''}
+      ${check && check.probability != null ? `<div class="inspector-field"><span>probability</span><b>${esc(String(check.probability))}</b></div>` : ''}
+      ${check && check.error ? `<div class="inspector-field"><span>error</span><b class="bad">${esc(check.error)}</b></div>` : ''}
+      ${check && check.requestedAt ? `<div class="inspector-field"><span>requested</span><b>${esc(archRecordedTime(check.requestedAt))}</b></div>` : ''}
+      ${check && (check.completedAt || check.failedAt) ? `<div class="inspector-field"><span>returned</span><b>${esc(archRecordedTime(check.completedAt || check.failedAt))}</b></div>` : ''}
     </div>
     <details class="inspector-sec" data-sec="jev-role"><summary>What JEV is</summary><div class="inspector-sec-body"><p>JEV is an independent routing check invoked on demand. Its existing decision tool returns a probability and scope verdict; it is not a dispatcher, supervisor or approval for every task.</p></div></details>
-    <details class="inspector-sec" data-sec="jev-activity"><summary>Observed activity</summary><div class="inspector-sec-body"><p>${ev ? 'The exchange above is the latest recorded routing check.' : 'No live JEV exchange is exposed by the dashboard.'} The review-gate counts below the map are a separate gate-push record and are not presented here as JEV decisions.</p></div></details>
+    <details class="inspector-sec" data-sec="jev-activity"><summary>Observed activity</summary><div class="inspector-sec-body"><p>${observed ? 'The check above is derived from the recorded coordination events, not from a dashboard guess.' : 'No JEV request is recorded for this scope. The review-gate counts below the map are a separate gate-push record and are not presented as JEV decisions.'}</p></div></details>
     <details class="inspector-sec" data-sec="jev-boundary"><summary>Collaboration boundary</summary><div class="inspector-sec-body"><p>The Hermes–JEV link is bidirectional in the architecture, but it only lights up on a real recorded exchange. No JEV → agent edges exist, because the application does not support direct JEV dispatch.</p></div></details>`;
 }
 
@@ -2513,6 +2597,8 @@ function archInspectorOrchestrator(model) {
     ${staleBanner}
     <div class="inspector-fields">${fields}</div>
     <div class="inspector-block"><h4>Current tasks <span class="cco-scope">${esc(execCurrentScope().project || (EXEC.source === 'orca' ? 'run' : 'fleet'))}</span></h4>${execTaskListHtml()}</div>
+    ${c.coordination && c.coordination.observed ? `<div class="inspector-block"><h4>Coordination <span class="cco-scope">${esc(c.coordination.counts ? c.coordination.counts.handoffs + ' handoffs' : 'observed')}</span></h4>${archMiniList((c.coordination.handoffs || []).slice(0, 5).map((handoff) => ({ text: `${handoff.objective || handoff.id} — ${handoff.stateLabel || handoff.status}`, tone: handoff.tone, detail: (handoff.requires || []).join(', ') })), 'No handoffs observed', 'idle')}</div>` : `<div class="inspector-block"><h4>Coordination</h4><p class="exec-note">No coordination exchange is recorded in this view. Hermes and JEV are shown as not observed.</p></div>`}
+    ${c.coordination && c.coordination.notifications && c.coordination.notifications.length ? `<div class="inspector-block"><h4>Supervision notifications <span class="cco-scope">${c.coordination.notifications.length}</span></h4>${archMiniList(c.coordination.notifications.slice(0, 6).map((note) => ({ text: note.detail || note.id, tone: note.severity === 'high' ? 'coral' : 'amber', detail: (note.requires || []).join(', ') })), 'No notifications', 'amber')}<p class="exec-note">Recorded by the backend supervisor, not by the browser. Open notifications are durable reports; they do not change the task by themselves.</p></div>` : ''}
     ${reviewList}
     <div class="inspector-block"><h4>Shared objective</h4><p>${esc(o.objective)}</p></div>
     <div class="inspector-block"><h4>Blockers</h4>${blockers}</div>
@@ -3166,6 +3252,7 @@ const EXEC = {
   resyncing: false,
   staleAfter: 30000,
   lastHeartbeatAt: 0,
+  coordinationDirty: false,
   newOutput: 0,
   contentBusy: false,
   streamRetryTimer: null,
@@ -3261,6 +3348,13 @@ function execLiveExecutionSummary() {
   const scope = execCurrentScope();
   const summary = LIVE.orchestratorSummary(store, scope);
   return { ...summary, freshness: execLiveFreshness() };
+}
+
+function execCoordinationSummary(project) {
+  if (EXEC.mode !== 'live' || !LIVE) return null;
+  const store = execLive();
+  if (!execIsLiveStore(store)) return null;
+  return LIVE.coordinationFor(store, { project: EXEC.source === 'orca' ? null : (project || null) });
 }
 
 
@@ -3522,7 +3616,7 @@ function execRunLine() {
 function execTransportText() {
   if (EXEC.transport === 'stream') return 'stream · reconciles every 20s';
   if (EXEC.transport === 'legacy') return 'legacy polling · every 3–4s';
-  if (EXEC.transport === 'polling') return 'incremental polling · ~2s active / 5s idle / 10s hidden';
+  if (EXEC.transport === 'polling') return 'incremental polling · ~1.5s active / 4s idle / 10s hidden';
   return 'connecting';
 }
 
@@ -3705,8 +3799,8 @@ function setExecSource(source) {
 
 // One reader for both transports. Every update lands in the same LIVE store;
 // the poll fallback and the stream therefore cannot disagree about a task.
-const LIVE_POLL_ACTIVE = 2000;
-const LIVE_POLL_IDLE = 5000;
+const LIVE_POLL_ACTIVE = 1500;
+const LIVE_POLL_IDLE = 4000;
 const LIVE_POLL_HIDDEN = 10000;
 const LIVE_POLL_MAX = 20000;
 const LIVE_RECONCILE = 10000;
@@ -3838,6 +3932,7 @@ function execApplyServerMessage(message) {
   EXEC.conn = connState === 'connected' ? 'connected' : connState === 'unavailable' ? 'unavailable' : connState === 'disconnected' ? 'disconnected' : 'reconnecting';
   const snapshot = message.snapshot || (message.type === 'snapshot' ? message : null);
   if (snapshot) execAdoptSnapshotMeta(snapshot);
+  if (result.coordination) EXEC.coordinationDirty = true;
   for (const task of message.tasks || []) {
     if (task && task.dispatch && task.agent) EXEC.orcaDispatch[task.id] = task.dispatch;
     if (task && task.lifecycle === 'running') EXEC.sawRunning.add(task.id);
@@ -3848,7 +3943,8 @@ function execApplyServerMessage(message) {
     EXEC.primed = true;
     execQueue([]);
   } else {
-    execQueue(result.effects || []);
+    const effects = (result.effects || []).filter((fx) => !fx.project || !ARCH_PROJECT || fx.project === ARCH_PROJECT);
+    execQueue(effects);
   }
   execReadLiveContent(store);
   execPaintHeader();
@@ -4371,6 +4467,10 @@ function execPaint(effects) {
   // scroll position is preserved by execRerenderInspector. Output-only bursts
   // do not rebuild the panel.
   if (ARCH_UI.selection.kind === 'exec-task' && effects.some((fx) => fx.kind !== 'output')) execRerenderInspector();
+  if (EXEC.coordinationDirty) {
+    EXEC.coordinationDirty = false;
+    if (['orchestrator', 'hermes', 'jev'].includes(ARCH_UI.selection.kind)) execRerenderInspector();
+  }
   const now = Date.now();
   if (structural || now - EXEC.timelineAt > 1500) { EXEC.timelineAt = now; renderArchActivity(); }
   execAnimate(effects);
@@ -4512,7 +4612,7 @@ function execInspectorTracks(effects) {
   // The failures list, current task list and review gate follow structural
   // events; output-only bursts skip them.
   if (sel.kind === 'failures' || sel.kind === 'exec-task') return true;
-  if (EXEC.mode === 'live' && (sel.kind === 'orchestrator' || sel.kind === 'gate')) return true;
+  if (EXEC.mode === 'live' && (sel.kind === 'orchestrator' || sel.kind === 'gate' || sel.kind === 'hermes' || sel.kind === 'jev')) return true;
   if (EXEC.mode === 'sim' && ['orchestrator', 'hermes', 'jev', 'gate'].includes(sel.kind)) return true;
   const agent = sel.kind === 'agent' ? sel.id : sel.kind === 'connection' ? sel.agentId : null;
   return !!agent && effects.some((fx) => fx.agent === agent || fx.from === agent);
@@ -4785,6 +4885,14 @@ function execFlash(agent, cls, ms) {
 
 function execCollab(fx) {
   const fromJev = (fx.from || (fx.direction === 'left' ? 'jev' : 'hermes')) === 'jev';
+  const handoffObjective = raw && raw.handoffs && raw.handoffs[0] && raw.handoffs[0].objective;
+  if (handoffObjective) {
+    const objectiveEl = document.querySelector('#arch-world .cco-objective');
+    if (objectiveEl && objectiveEl.textContent !== handoffObjective) {
+      objectiveEl.textContent = handoffObjective;
+      objectiveEl.title = handoffObjective;
+    }
+  }
   const link = document.querySelector('#arch-world .collab-link');
   const text = $('#exec-collab-label');
   if (text) { text.textContent = fromJev ? 'decision' : 'routing check'; text.title = fx.label || ''; }
@@ -5049,7 +5157,14 @@ function simHermesActivity() {
 function jevLatestInner() {
   const store = execStore();
   const ev = EM && store && typeof EM.latestCollabEvent === 'function' ? EM.latestCollabEvent(store.events) : null;
-  if (!ev) return '<p class="coord-quiet">Standby — no exchanges recorded</p>';
+  if (!ev) {
+    const coordination = execCoordinationSummary(ARCH_PROJECT || null);
+    const jev = coordination && coordination.jev;
+    if (jev && jev.observed) {
+      return `<p><b>${esc(jev.stateLabel)}</b> · ${esc(jev.detail || 'JEV check recorded')}</p>`;
+    }
+    return '<p class="coord-quiet">Not observed — no JEV check is recorded in this view</p>';
+  }
   const dir = ev.from === 'jev' ? 'JEV → Hermes' : 'Hermes → JEV';
   const when = ev.at && typeof ev.at === 'string' && EM.timeAgo ? EM.timeAgo(ev.at) : '';
   return `<p><b>${esc(dir)}</b> · ${esc(ev.label || 'routing check')}${when ? ` · <span class="coord-quiet">${esc(when)}</span>` : ''}</p>`;
@@ -5456,6 +5571,13 @@ function execEventText(ev, store) {
     case 'cancel.requested': return { title: 'cancelling', detail: ev.reason || '', tone: 'amber', agent: who };
     case 'cancel.confirmed': return { title: 'cancelled', detail: ev.reason || '', tone: 'idle', agent: who };
     case 'state.sync': return { title: ev.title || 'State restored', detail: ev.detail || '', tone: ev.tone || 'mint' };
+    case 'coordination.objective': return { title: 'objective sent', detail: ev.detail || ev.label || '', tone: 'violet', agent: who };
+    case 'coordination.assignment': return { title: ev.label || 'assignment recorded', detail: ev.detail || '', tone: 'violet', agent: who };
+    case 'coordination.dispatch': return { title: ev.label || 'dispatch recorded', detail: ev.detail || '', tone: ev.tone || 'cyan', agent: who };
+    case 'coordination.handoff': return { title: 'handoff received', detail: ev.detail || '', tone: 'cyan', agent: who };
+    case 'coordination.result': return { title: 'result reported', detail: ev.detail || ev.label || '', tone: 'mint', agent: who };
+    case 'coordination.decision': return { title: 'Orchestrator decision', detail: ev.detail || '', tone: 'amber', agent: who };
+    case 'notification': return { title: 'Supervision', detail: ev.detail || ev.label || '', tone: ev.tone || 'amber', agent: who };
     case 'task.removed': return { title: 'no longer reported', detail: ev.detail || label, tone: 'idle', agent: who };
     case 'connection': return { title: ev.title || (ev.state === 'connected' ? 'Connected' : ev.state === 'reconnecting' ? 'Reconnecting' : 'Connection lost'), detail: ev.detail || '', tone: ev.tone || 'coral' };
     case 'task.state': return { title: 'state changed', detail: ev.to || '', tone: ev.tone || 'idle', agent: who };
@@ -5477,7 +5599,8 @@ function execTimelineHtml() {
   for (let i = store.events.length - 1; i >= 0 && rows.length < 40; i--) {
     const ev = store.events[i];
     if (ev.type === 'output' || ev.type === 'tool.ended' || ev.type === 'task.queued') continue;
-    if (ev.taskId && !scoped.has(ev.taskId)) continue;
+    if (ev.project && ARCH_PROJECT && ev.project !== ARCH_PROJECT) continue;
+    if (ev.taskId && !scoped.has(ev.taskId) && !ev.correlationId) continue;
     const task = ev.taskId ? store.tasks[ev.taskId] : null;
     if (filter.startsWith('agent:') && (!task || task.agent !== filter.slice(6))) continue;
     if (filter.startsWith('task:') && ev.taskId !== filter.slice(5)) continue;
@@ -5502,7 +5625,7 @@ function execTimelineHtml() {
   const missed = !sim && store.missed && store.missed.updates
     ? `<div class="event-empty">Reconnected: ${store.missed.updates} update(s) were not replayed as animation; the current snapshot is authoritative.</div>`
     : '';
-  return `<section class="timeline-group exec-timeline"><h4>${sim ? 'Simulated execution events' : `Live execution events · ${esc(EXEC_SOURCES[EXEC.source])} · ${esc(scopeLabel)}`}
+  return `<section class="timeline-group exec-timeline"><h4>${sim ? 'Simulated execution events' : `Live execution & coordination · ${esc(EXEC_SOURCES[EXEC.source])} · ${esc(scopeLabel)}`}
       <label class="exec-filter"><span class="sr-only">Filter execution events</span><select data-exec-filter class="a2m-select sm">${options.join('')}</select></label></h4>
     ${missed}${rows.length ? `<ol class="timeline">${rows.join('')}</ol>` : `<div class="event-empty">${empty}</div>`}</section>`;
 }

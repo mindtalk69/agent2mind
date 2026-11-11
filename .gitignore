@@ -14,3 +14,5 @@ openrouter.key
 .harnesskit/
 
 data/providers.json
+data/coordination.jsonl
+data/coordination-inbox.jsonl

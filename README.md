@@ -197,8 +197,9 @@ It creates a repo that is fleet-ready on day one:
 - `.agent-setup.sh` — the right dependency step for the stack (`pnpm install`, `venv + pip`, `flutter pub get`, `go mod download`); agent-dispatch runs it instead of guessing
 - `AGENTS.md` + `CLAUDE.md` — worker protocol and lead commands, both scanned from the repo, with the
   LLM-wiki key map so an agent knows which file is `schema`, `index`, `log` or `glossary`
-- `docs/orchestration-policy.md` — the canonical coordination policy: assignment, completion,
-  blockers, retries, recovery and stopping conditions (root `AGENTS.md`/`CLAUDE.md` point to it)
+- `docs/orchestration-policy.md` — the canonical coordination policy: decision ownership, assignment
+  verification, completion, failure return, escalation and stopping conditions (root
+  `AGENTS.md`/`CLAUDE.md` point to it)
 - `CONTEXT.md` — the glossary skeleton: the one document a scan can seed but not fill
 - optional `git init` + first commit, and registration in the strategy with `apply=true`
 
@@ -248,7 +249,7 @@ it carries the key map, the log-entry pattern, and the ingest/query/lint loop.
 | `glossary` | `CONTEXT.md` | the project's own language | a human/LLM, incrementally |
 | `log` | `tasks/ROUTING-LOG.md` | dispatch rows + `## [date] <op> \| title` wiki entries | every dispatch / ingest, append-only |
 | `index` | `docs/agents/LADDER.md` | the compiled order per task type | `ladder --write`, derived |
-| `policy` | `docs/orchestration-policy.md` | assignment, delegation-first gate, integration, completion, blockers, retries, recovery, stopping conditions | `bootstrap` / `policy`, once, then human-owned |
+| `policy` | `docs/orchestration-policy.md` | decision ownership, assignment verification, delegation-first gate, integration, completion, failure return, escalation, stopping conditions | `bootstrap` / `policy`, once, then human-owned |
 
 The codebase is the raw source: read it, never rewrite it to fit the docs. Wiki log entries use the
 parseable key `## [YYYY-MM-DD] <ingest|query|lint> | <title>`; dispatch rows keep their column format,
@@ -657,6 +658,27 @@ The Orca monitor refuses every mutating verb and never calls `orchestration chec
 the coordinator's messages). Live never draws a Hermes–JEV exchange, tool call or dependency the
 backend does not report, and “Working” means the process/worker is live, not that inference is visible.
 
+### Coordination records and supervision
+
+Worker execution and coordination are separate facts. `src/coordination.mjs` records
+`objective.submitted`, `hermes.acknowledged`, `jev.check.requested/completed/failed`,
+`assignment.authorized/rejected`, `dispatch.requested/acknowledged/failed`,
+`handoff.received`, `result.reported` and `orchestrator.decision` in an append-only JSONL log with a
+stable `correlationId` and `handoffId` that exist **before** any task row. The same live feed
+(`/api/live/state`, `/api/live/stream`) carries those records; the Hermes panel reads
+**Awaiting Hermes acknowledgment / Coordinating / Awaiting dispatch acknowledgment / Dispatched /
+Result reported**, and the JEV panel reads **Checking / JEV returned: accept|escalate / check failed /
+Not observed**. An objective that was sent but not acknowledged is never shown as received, and a view
+with no records says **Not observed** rather than Ready or Standby. A snapshot restores coordination
+state without replaying its animation.
+
+Real JEV checks (`src/jev.mjs`), the real dispatch boundary (`bin/agent-project`), CLI `assign` and
+the MCP tools `coordination_record` / `coordination_state` / `coordination_inbox` publish these
+records. The backend also runs a supervisor at boot, independent of browser subscriptions: every 30 s
+it appends one deduplicated notification per overdue acknowledgment, JEV result, dispatch
+acknowledgment or open decision, persisted in the coordination log/inbox and exposed at
+`GET /api/coordination` and `GET /api/coordination/inbox`.
+
 **Simulator** is a deterministic, client-only demonstration (`public/exec-model.js`): the
 Orchestrator dispatches the objective to Hermes and context to JEV, Hermes and JEV exchange routing
 checks over parallel paths, Hermes assigns tasks, agents run concurrently beside one idle panel with
@@ -672,10 +694,11 @@ reduced motion replaces travel with static directional highlights.
 
 ## Hermes capability routing
 
-Hermes should choose a worker from a **live agent×model matrix**, not from a remembered model list.
-`src/capabilities.mjs` builds that matrix from the current scan, strategy, health and OpenRouter
-catalog; the dashboard refreshes it and the server also refreshes it every 60 seconds. The snapshot is
-`data/capabilities.json` (gitignored), exposed at `GET /api/capabilities?taskType=core`.
+Hermes verifies a worker from a **live agent×model matrix**, then asks JEV to assess the match; it does
+not route from a remembered model list. `src/capabilities.mjs` builds that matrix from the current
+scan, strategy, health and OpenRouter catalog; the dashboard refreshes it and the server also refreshes
+it every 60 seconds. The snapshot is `data/capabilities.json` (gitignored), exposed at
+`GET /api/capabilities?taskType=core`.
 
 The MCP server in `mcp/capabilities.mjs` gives Hermes:
 
@@ -685,7 +708,9 @@ The MCP server in `mcp/capabilities.mjs` gives Hermes:
 - `mcp_agent2mind_recommend_model`
 - `mcp_agent2mind_model_feedback` — external modelgrep evidence, source-stamped
 - `mcp_agent2mind_report_capability` — wraps a worker's evidence and asks JEV to validate the routing
-- `mcp_agent2mind_jev_check_decision`
+- `mcp_agent2mind_jev_check_decision` — records the request and the returned verdict/failure in the coordination log
+- `mcp_agent2mind_coordination_record` — record an objective, acknowledgment, assignment, dispatch, handoff, result or decision with one correlation id
+- `mcp_agent2mind_coordination_state` / `coordination_inbox` — read observed handoffs, Hermes/JEV state and supervisor reports
 
 Artificial Analysis is configured separately as `mcp__artificial_analysis__*` and is the preferred
 external source for benchmarks, speed, pricing and context. `mcp_agent2mind_model_feedback`
@@ -716,9 +741,12 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
   and policy — `dispatchable` in the live matrix is machine support, not a lane;
 - use **Opus** for difficult/ambiguous/high-risk planning and review, **Sonnet** for moderate,
   well-scoped work;
-- give JEV the independent probability/gate check and treat `escalate`/`no_api_key`/error as
+- give JEV the independent suitability/probability check and treat `escalate`/`no_api_key`/error as
   unverified, never approval;
-- give Hermes context, recall, spec lint and live capability lookup, never dispatch;
+- give Hermes assignment verification, dispatch and reliable delivery; it does not decide scope or
+  recover a failure on its own;
+- return a confirmed failure to the Orchestrator, who chooses retry, reassignment, decomposition,
+  deferral, cancellation, escalation or a bounded last-resort exception;
 - decompose every task with an owner, `Files:` allowlist, verify command and dependencies;
 - delegate first: difficult work goes to a capable worker, and the Orchestrator implements directly
   only through a recorded, bounded exception (`strategy.policy.delegation`);

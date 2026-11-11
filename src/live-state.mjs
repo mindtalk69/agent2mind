@@ -562,6 +562,7 @@ function publicSnapshot(feed, extra = {}) {
     run: feed.run || null,
     tasks: clone(feed.tasks),
     agents: clone(feed.agents),
+    coordination: feed.coordination ? clone(feed.coordination) : null,
     gates: clone(feed.gates),
     review: clone(feed.review),
     counts: clone(feed.counts),
@@ -588,7 +589,7 @@ export function createLiveFeed({
   const feed = {
     source, project, runId, scopeKind, bootId,
     seq: 0, revision: 0, initialized: false,
-    tasks: [], agents: [], gates: [], review: null, counts: null,
+    tasks: [], agents: [], gates: [], review: null, counts: null, coordination: null, coordinationSig: null,
     byId: new Map(), signatures: new Map(),
     connection: { state: 'connecting', at: null, detail: '', since: null },
     lastSyncAt: null, lastReadAt: null, lastError: null,
@@ -666,6 +667,11 @@ export function createLiveFeed({
       feed.agents = buildAgents();
       feed.review = reviewFromTasks(nextTasks);
       feed.counts = buildCounts();
+      const nextCoordination = raw.coordination === undefined ? feed.coordination : raw.coordination;
+      const nextCoordinationSig = nextCoordination ? JSON.stringify(nextCoordination) : null;
+      const coordinationChanged = nextCoordinationSig !== feed.coordinationSig;
+      feed.coordination = nextCoordination;
+      feed.coordinationSig = nextCoordinationSig;
       const recovered = wasDown && wasInitialized;
       if (!feed.initialized) {
         feed.initialized = true;
@@ -691,7 +697,7 @@ export function createLiveFeed({
         emit(message);
         return { ok: true, recovered: true };
       }
-      if (!changed.length && !removed.length && !connectionChanged) {
+      if (!changed.length && !removed.length && !connectionChanged && !coordinationChanged) {
         if (!feed.connection.since) feed.connection.since = feed.lastSyncAt;
         return { ok: true, changed: false };
       }
@@ -710,6 +716,7 @@ export function createLiveFeed({
         agents: feed.agents,
         review: feed.review,
         counts: feed.counts,
+        coordination: coordinationChanged ? feed.coordination : undefined,
         connection: { ...feed.connection }
       };
       remember(message);
