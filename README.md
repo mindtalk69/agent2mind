@@ -697,6 +697,23 @@ acknowledgment. Each working panel runs its own managed timeline (icon orbit, pe
 badge pulse); execution state, communication effects and selection stay independent, and
 reduced motion replaces travel with static directional highlights.
 
+### Project sweeps on a schedule
+
+A repeating project sweep is a Hermes cron job, not a dashboard subscription. The planner is
+project-agnostic: it uses `<project>/docs/agents/SWEEP.md` (preferred) or the older
+`/srv/orca/briefs/<project>/sweep.md`, checks that the brief is readable by the account running the
+planner, and prints one named job per project. It creates nothing by default:
+
+```bash
+node src/cli.mjs sweeps                  # dry run for every scanned project
+node src/cli.mjs sweeps sapa-bnn         # one project
+node src/cli.mjs sweeps --script > /tmp/hermes-sweeps.sh
+node src/cli.mjs sweeps --apply --yes    # explicit persistent-job creation
+```
+
+Start from `docs/SWEEP-BRIEF-TEMPLATE.md`; keep the brief project-specific, bounded and idempotent.
+`docs/SWEEP-SCHEDULE.md` covers account/readability, gateway restarts, overlap and pausing.
+
 ## Hermes capability routing
 
 Hermes verifies a worker from a **live agent×model matrix**, then asks JEV to assess the match; it does

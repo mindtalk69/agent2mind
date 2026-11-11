@@ -17,7 +17,12 @@ reconnecting, stale or disconnected plus last successful sync; stale state is re
 working animations stop, and agent execution becomes unknown rather than idle/completed. Counts, run
 line, review gate, current-task list, inspector, timeline and the source-level lifecycle labels all
 read that store; a completed exit remains unaccepted until review. See `docs/LIVE-SYNC.md`.
-Coordination is now separate from worker execution: `src/coordination.mjs` records
+Project sweeps are no longer a sapa-bnn-only command. `src/sweeps.mjs` + `node src/cli.mjs sweeps`
+plan a named Hermes cron job per project from a readable project-local `docs/agents/SWEEP.md` (fallback
+`/srv/orca/briefs/<project>/sweep.md`), print the exact create/pause commands, and create persistent
+jobs only with an explicit `--apply --yes`. `docs/SWEEP-BRIEF-TEMPLATE.md` and
+`docs/SWEEP-SCHEDULE.md` cover the brief, gateway-account readability, load/overlap and restart
+behavior. Coordination is now separate from worker execution: `src/coordination.mjs` records
 objective/acknowledgment/JEV-request-result/assignment/dispatch/result events with a stable
 correlation + handoff id before any task exists. The same live feed carries them, the Hermes/JEV
 panels derive **Awaiting Hermes acknowledgment / Coordinating / Checking / returned / Not observed**
@@ -29,7 +34,7 @@ boot every 30 s, independent of browser subscriptions, and records deduplicated 
 JEV-result, overdue-dispatch-ack and open-decision notifications to the coordination log/inbox and
 `/api/coordination`. `planRecovery()` now requires an explicit Orchestrator decision for reassignment,
 decomposition and escalation.
-Verified with `npm test` (467/467), `node tools/live-demo.mjs` over CDP (19 steps, screenshots and
+Verified with `npm test` (472/472), `node tools/live-demo.mjs` over CDP (19 steps, screenshots and
 `transcript.json` under `docs/screenshots/live-demo/`: objective sent → Hermes ack → JEV checking →
 JEV returned, assignment verification, dispatching, running, waiting, verifying, awaiting review,
 dispatch acknowledgment, task detail, result reported, backend kill/restart, reconnect, completion,

@@ -291,6 +291,20 @@ Hermes failure) so Hermes reloads its MCP tools. It cannot run arbitrary command
 omit the second `ExecStart`; change `A2M_HERMES_USER`/`A2M_HERMES_UNIT`/`A2M_HERMES_UID` before
 regenerating the setup. Manual fallback as `mlk` with sudo: `sudo systemctl restart agent2mind`.
 
+### Project sweeps on a schedule
+
+Hermes cron jobs can run a bounded sweep for any project. The planner does not hard-code `sapa-bnn`:
+
+```bash
+node src/cli.mjs sweeps --json
+node src/cli.mjs sweeps sapa-bnn
+node src/cli.mjs sweeps --script > /tmp/hermes-sweeps.sh
+```
+
+It prefers `<project>/docs/agents/SWEEP.md` and falls back to `/srv/orca/briefs/<project>/sweep.md`.
+Run it as the Hermes gateway account so readability is real; run `--apply --yes` only after reviewing
+the printed jobs. See `docs/SWEEP-SCHEDULE.md` and start from `docs/SWEEP-BRIEF-TEMPLATE.md`.
+
 ## 5. Reading the dashboard
 
 | panel | what it means | act when |

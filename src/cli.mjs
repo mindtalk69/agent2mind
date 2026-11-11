@@ -12,6 +12,7 @@ import { renderPolicy, upsertPolicyPointer, POLICY_REL } from './policy.mjs';
 import { validateLane, readFleet } from './lane.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException } from './delegation.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from './coordination.mjs';
+import { planSweeps, sweepShellScript, sweepSummary } from './sweeps.mjs';
 import { buildCapacity } from './capacity.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
@@ -20,6 +21,7 @@ import * as PR from './provider-registry.mjs';
 import { providerKeyInfo, readProviderKey, saveProviderKey, removeProviderKey, testProviderCredential } from './provider-vault.mjs';
 import { providerEnvKey } from './provider-kinds.mjs';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import * as P from './paths.mjs';
 
@@ -136,6 +138,42 @@ if (cmd === 'lane') {
   for (const e of r.errors) console.log('  error: ' + e);
   for (const w of r.warnings) console.log('  warn:  ' + w);
   process.exit(r.ok ? 0 : 2);
+}
+if (cmd === 'sweeps') {
+  const valueOf = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] || '' : '');
+  const target = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
+  const projects = target ? scan.projects.filter((project) => project.name === target) : scan.projects;
+  if (target && !projects.length) { console.error(`unknown project: ${target}`); process.exit(2); }
+  const plan = planSweeps(projects, {
+    interval: valueOf('--interval') || undefined,
+    brief: valueOf('--brief') || undefined,
+    briefRoot: valueOf('--brief-root') || undefined
+  });
+  if (process.argv.includes('--script')) { process.stdout.write(sweepShellScript(plan)); process.exit(0); }
+  if (process.argv.includes('--json')) { console.log(JSON.stringify({ ...plan, summary: sweepSummary(plan) }, null, 2)); process.exit(plan.ready ? 0 : 4); }
+  console.log(`sweeps   ${plan.ready} ready · ${plan.missing} missing · every ${plan.interval}`);
+  for (const row of plan.projects) {
+    console.log(`\n[${row.status}] ${row.project}`);
+    if (row.brief) console.log(`  brief    ${row.brief}`);
+    if (row.reason) console.log(`  reason   ${row.reason}`);
+    if (row.command) {
+      console.log(`  start    ${row.command}`);
+      console.log(`  pause    ${row.stop}`);
+    }
+  }
+  if (process.argv.includes('--apply')) {
+    if (!process.argv.includes('--yes')) { console.error('\n--apply creates persistent Hermes cron jobs; re-run with --yes after reviewing the commands above.'); process.exit(2); }
+    if (!plan.ready) { console.error('\nno project has a readable sweep brief; nothing to apply.'); process.exit(4); }
+    for (const row of plan.projects.filter((candidate) => candidate.status === 'ready')) {
+      const run = spawnSync('hermes', row.args, { stdio: 'inherit' });
+      if (run.error) { console.error(`\n${row.project}: cannot run hermes: ${run.error.message}`); process.exit(2); }
+      if (run.status !== 0) { console.error(`\n${row.project}: hermes exited ${run.status}`); process.exit(run.status || 1); }
+    }
+    console.log('\nafter the gateway reloads: hermes cron list   # verify names, pause with the printed command');
+  } else {
+    console.log('\nThis is a dry run. Add --script for a reviewable shell script, or --apply --yes to create the jobs.');
+  }
+  process.exit(plan.ready ? 0 : 4);
 }
 if (cmd === 'coordinate') {
   const usage = 'usage: node src/cli.mjs coordinate --type <event> [--project p] [--objective text] [--correlation id] [--handoff id] [--task id] [--agent id] [--detail text] [--actor who] [--json]';
@@ -632,4 +670,4 @@ if (cmd === 'export') {
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|coordinate|coordination|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|coordinate|coordination|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
