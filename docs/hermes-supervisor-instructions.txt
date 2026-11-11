@@ -2,8 +2,14 @@
 # One instruction per line; injected into agent.coding_instructions.
 # Supersedes the 2026-11-10 proactive-supervision rules only where they conflict.
 # HIL means human-in-the-loop (the human decision authority).
-# Canonical policy: docs/orchestration-policy.md. The injector is additive, so
-# remove superseded lines from an existing profile when re-injecting.
+# Canonical policy: docs/orchestration-policy.md.
+# `# supersedes: <prefix>` lines are removed from the profile by
+# tools/hermes-instructions.mjs in the same write (exact prefix match).
+# supersedes: Before assigning any task to a worker, call mcp_agent2mind_recommend_model
+# supersedes: For a high-impact routing choice, ask JEV for an independent probability/verdict when it is configured
+# supersedes: When progress stalls
+# supersedes: Use the Artificial Analysis MCP (mcp__artificial_analysis__*) for benchmark, speed, price and context evidence when comparing models
+# supersedes: Use mcp_agent2mind_model_feedback as a second external source
 
 This policy supersedes any earlier instruction that lets Hermes retry, replace, reassign, broaden, or weaken a failed task on its own; the Orchestrator owns every recovery decision.
 Run the standard flow for every executable task: the Orchestrator decides the answer or action and issues a structured decision package, Hermes verifies suitability with JEV, Hermes dispatches to the qualified agent, the agent returns evidence, Hermes validates the completion requirements, and the Orchestrator accepts the result or decides the next action.
@@ -52,3 +58,20 @@ Historical recovered failures stay in history but must not appear as unresolved 
 Recommend next work by unblocking dependencies, recovering objective-critical failures, verification/review, critical path and suitable ready tasks; dispatch already-authorized work, propose new scope, and report the waiting condition (idle agents are acceptable) when nothing useful remains.
 Keep the Orchestrator delegation-first: the Orchestrator owns decisions, Hermes owns reliable delivery, JEV supports qualification, agents execute, and the human resolves only decisions that require human authority.
 Record decisions and assessment evidence concisely, never private reasoning; a task is accepted only when the Orchestrator accepts it, and completion evidence does not substitute for acceptance.
+# 2026-11-11 — proactive assessment and external evidence
+When the Orchestrator hands you an authorized executable task, call mcp_agent2mind_assessment_submit once with the full decision package (absolute projectRoot, objective, deliverable, acceptance, files, verify, taskType, authorization); it acknowledges, checks local eligibility, gathers external evidence, consults JEV and dispatches or reports a blocker, so the Orchestrator never has to request each lookup separately.
+Do not repeat the assessment's individual lookups by hand for the same task revision; read the outcome with mcp_agent2mind_assessment_state and resubmit only when the task, the fleet or the Orchestrator's decision changes.
+Establish local eligibility first: fleet_capabilities with the absolute projectRoot must report assignmentSource local; only lanes assigned in that project's fleet.json that are enabled, ready, dispatchable and have an available model qualify.
+Treat mcp_agent2mind_recommend_model as an initial ranking only; intersect it with the project's eligible lanes and never promote an unassigned or unsupported agent or model because an external leaderboard ranks it highly.
+Use the Artificial Analysis MCP as the preferred external evidence source: start with artificial_analysis_help, use only the tools the key's plan allows (calls above the plan return 403 and still use quota), and use documented API/MCP interfaces, never authenticated account pages.
+Use mcp_agent2mind_model_feedback (modelgrep) as a second source for shortlisted models; it republishes Artificial Analysis data, so agreement between the two is not independent confirmation.
+For each external claim record the source and URL, fetch time, exact model identity and reasoning configuration, metric or capability, limitations, and whether the source was unavailable or the model unmatched.
+Never equate similar model names or different reasoning configurations; an unmatched or configuration-unverified entry is reported as such, not as evidence for the local model.
+Reuse fresh cached evidence for the same model and configuration; refresh local availability at every assignment, and refresh external evidence only when it is stale, the candidate is unfamiliar, or a relevant change justifies it.
+Never invent a score, price, context limit or capability when a lookup fails; record the limitation, continue routine work only when policy and a valid local or JEV-reviewed assessment permit it, and otherwise send the uncertainty to the Orchestrator.
+Before assignment write a concise task interpretation (deliverable, acceptance criteria, required capabilities and tools, constraints and dependencies, proposed agent/model/mode, evidence and remaining uncertainties) and give it with the candidate evidence to JEV.
+Every assignment needs a JEV assessment or a valid JEV-reviewed matching policy for routine work; high-impact or uncertain decisions require a fresh check, and an error, missing key, escalation or absent answer is unverified, never accepted.
+JEV acceptance supports the routing decision; it does not prove the task will succeed and does not replace verification or review.
+Report each assessment to the Orchestrator in one message: selected agent/model, why it fits, evidence freshness, JEV outcome and dispatch status; if the task is unclear, propose a specific clarification or decomposition instead of guessing.
+Never report "Assigned" before the dispatcher acknowledges the dispatch, and never show research activity that did not happen.
+

@@ -1,0 +1,742 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import * as P from './paths.mjs';
+import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
+import { recommendFromCapabilities } from './capabilities.mjs';
+import { planRecovery } from './delegation.mjs';
+import { checkDecision } from './jev.mjs';
+import {
+  createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence,
+  requestedIdentity, reasoningFromFlags
+} from './model-evidence.mjs';
+
+// Hermes assessment pipeline — one authorized task handoff in, one assessed
+// outcome out:
+//
+//   submit ─▶ ack ─▶ local eligibility ─▶ external evidence ─▶ interpretation
+//          ─▶ JEV (or a valid JEV-reviewed policy) ─▶ authorize + dispatch ─▶ report
+//
+// Every stage is persisted on the job, so a restart resumes at the first
+// unfinished stage. Every stage also records a real coordination event; the
+// dashboard derives its inspector from those events, never from a timer.
+//
+// Authority boundaries kept here:
+//   - only lanes assigned in the project's own fleet.json are eligible;
+//   - recommend_model ranks, it never promotes an unassigned agent;
+//   - external benchmarks are advisory and never reorder eligibility;
+//   - JEV escalate / no key / error / silence is unverified, never accepted;
+//   - dispatch happens only when the Orchestrator's package authorizes it;
+//   - a worker failure is reported to the Orchestrator, never auto-recovered.
+
+export const ASSESSMENT_DEFAULTS = Object.freeze({
+  assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
+  policyTtlMs: 24 * 60 * 60 * 1000,     // JEV-reviewed routine policy lifetime
+  leaseMs: 5 * 60 * 1000,               // a running job is resumable after this
+  maxCandidates: 3,                     // external lookups are made for this many lanes
+  maxSnapshotAgeMs: 15 * 60 * 1000,     // older capability snapshots block assignment
+  warnSnapshotAgeMs: 5 * 60 * 1000,
+  tickMs: 30 * 1000
+});
+
+export const JOB_STATES = Object.freeze([
+  'queued', 'running', 'qualified', 'dispatched', 'blocked', 'needs-clarification',
+  'awaiting-orchestrator', 'dispatch-unknown', 'accepted', 'superseded', 'cancelled'
+]);
+const ACTIVE_STATES = new Set(['queued', 'running']);
+const OPEN_STATES = new Set(['queued', 'running', 'qualified', 'blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown']);
+
+const sha = (value, n = 16) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex').slice(0, n);
+const list = (v) => (Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : v == null || v === '' ? [] : [String(v)]);
+const slug = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'task';
+const iso = (ms) => new Date(ms).toISOString();
+export const ageText = (ms) => (ms == null || !Number.isFinite(ms) ? 'unknown age' : ms < 60e3 ? `${Math.round(ms / 1000)}s old` : ms < 3600e3 ? `${Math.round(ms / 60e3)}m old` : `${(ms / 3600e3).toFixed(1)}h old`);
+
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((k) => [k, canonical(value[k])]));
+  return value;
+}
+
+/* ---------- task package -------------------------------------------------------------------- */
+
+// The Orchestrator's decision package. Required fields are the ones Hermes
+// cannot invent; a package missing them gets a clarification proposal.
+export function normalizeTaskPackage(input = {}) {
+  const t = input && typeof input === 'object' ? input : {};
+  const auth = t.authorization && typeof t.authorization === 'object' ? t.authorization : {};
+  const task = {
+    id: t.id ? String(t.id) : slug(t.objective),
+    project: t.project ? String(t.project) : (t.projectRoot ? path.basename(String(t.projectRoot)) : null),
+    projectRoot: t.projectRoot ? String(t.projectRoot) : null,
+    objective: t.objective ? String(t.objective) : '',
+    deliverable: t.deliverable ? String(t.deliverable) : '',
+    acceptance: list(t.acceptance),
+    files: list(t.files),
+    verify: t.verify ? String(t.verify) : '',
+    taskType: t.taskType ? String(t.taskType) : '',
+    capabilities: list(t.capabilities).length ? list(t.capabilities) : list(t.taskType),
+    tools: list(t.tools),
+    constraints: list(t.constraints),
+    dependsOn: list(t.dependsOn),
+    permissions: list(t.permissions),
+    impact: t.impact === 'high' ? 'high' : 'routine',
+    routine: t.routine === true && t.impact !== 'high',
+    brief: t.brief ? String(t.brief) : null,
+    base: t.base ? String(t.base) : null,
+    timeout: t.timeout ? String(t.timeout) : null,
+    correlationId: t.correlationId ? String(t.correlationId) : null,
+    authorization: { by: auth.by ? String(auth.by) : null, dispatch: auth.dispatch === true, at: auth.at || null, note: auth.note || null },
+    recovery: t.recovery && typeof t.recovery === 'object' ? {
+      authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
+      failedAttempt: t.recovery.failedAttempt ? String(t.recovery.failedAttempt) : null,
+      excludeAgents: list(t.recovery.excludeAgents)
+    } : null
+  };
+  const missing = [];
+  if (!task.objective) missing.push('objective');
+  if (!task.projectRoot || !path.isAbsolute(task.projectRoot)) missing.push('projectRoot (absolute)');
+  if (!task.deliverable) missing.push('deliverable');
+  if (!task.acceptance.length) missing.push('acceptance');
+  if (!task.files.length) missing.push('files');
+  if (!task.verify) missing.push('verify');
+  if (!task.taskType) missing.push('taskType');
+  if (task.authorization.dispatch && !task.brief) missing.push('brief (required to dispatch)');
+  return { task, missing, authorized: !!task.authorization.by };
+}
+
+// The revision changes whenever anything Hermes assesses changes; the
+// authorization note and correlation id do not create a new revision.
+export function taskRevision(task) {
+  const t = task || {};
+  return sha(canonical({
+    project: t.project, projectRoot: t.projectRoot, objective: t.objective, deliverable: t.deliverable,
+    acceptance: t.acceptance, files: t.files, verify: t.verify, taskType: t.taskType,
+    capabilities: t.capabilities, tools: t.tools, constraints: t.constraints, dependsOn: t.dependsOn,
+    permissions: t.permissions, impact: t.impact, recovery: t.recovery, dispatch: !!(t.authorization && t.authorization.dispatch)
+  }));
+}
+
+/* ---------- persistent store ---------------------------------------------------------------- */
+
+export function defaultAssessmentStore() {
+  return process.env.AGENT2MIND_ASSESSMENTS || path.join(P.STATE_DIR, 'assessments.jsonl');
+}
+
+function withLock(file, fn) {
+  const lock = `${file}.lock`;
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  for (let i = 0; i < 100; i += 1) {
+    let fd;
+    try { fd = fs.openSync(lock, 'wx', 0o600); }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      // A lock older than 30s belongs to a dead writer.
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > 30000) fs.unlinkSync(lock); } catch {}
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      continue;
+    }
+    try { return fn(); } finally { try { fs.closeSync(fd); } catch {} try { fs.unlinkSync(lock); } catch {} }
+  }
+  throw new Error(`assessment store is locked: ${lock}`);
+}
+
+export function createAssessmentStore({ file = defaultAssessmentStore(), policyFile = null } = {}) {
+  const policies = policyFile || path.join(path.dirname(file), 'assessment-policies.json');
+  const readAll = () => {
+    let raw = '';
+    try { raw = fs.readFileSync(file, 'utf8'); } catch { return new Map(); }
+    const jobs = new Map();
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      try { const job = JSON.parse(line); if (job && job.id) jobs.set(job.id, job); } catch { /* torn tail */ }
+    }
+    return jobs;
+  };
+  const write = (job) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.appendFileSync(file, JSON.stringify(job) + '\n', { mode: 0o600 });
+    try { fs.chmodSync(file, 0o600); } catch {}
+    return job;
+  };
+  const store = {
+    file,
+    list() { return [...readAll().values()]; },
+    get(id) { return readAll().get(id) || null; },
+    put(job) { return withLock(file, () => write({ ...job, updatedAt: new Date().toISOString() })); },
+    // Atomic submit: an identical task revision is never queued twice.
+    submit(task, { now = Date.now(), reassess = false } = {}) {
+      return withLock(file, () => {
+        const revision = taskRevision(task);
+        const id = `asm-${slug(task.id)}-${revision}`;
+        const all = readAll();
+        const existing = all.get(id);
+        if (existing && !reassess && existing.state !== 'cancelled' && existing.state !== 'superseded') {
+          return { job: existing, duplicate: true };
+        }
+        if (existing && reassess && ACTIVE_STATES.has(existing.state)) return { job: existing, duplicate: true };
+        // An older open revision of the same task is superseded, not deleted.
+        for (const other of all.values()) {
+          if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
+            write({ ...other, state: 'superseded', supersededBy: id, lease: null, updatedAt: iso(now) });
+          }
+        }
+        const job = {
+          schema: 1, id, taskId: task.id, project: task.project, revision,
+          correlationId: task.correlationId || (existing && existing.correlationId) || `asm-${slug(task.id)}-${randomUUID().slice(0, 8)}`,
+          state: 'queued', run: existing ? (existing.run || 1) + 1 : 1,
+          // Evidence is reused through the TTL cache, never copied from an older run.
+          task, steps: {},
+          createdAt: existing ? existing.createdAt : iso(now), queuedAt: iso(now), lease: null
+        };
+        if (reassess && existing) job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
+        write({ ...job, updatedAt: iso(now) });
+        return { job, duplicate: false };
+      });
+    },
+    claim(id, owner, { now = Date.now(), leaseMs = ASSESSMENT_DEFAULTS.leaseMs } = {}) {
+      return withLock(file, () => {
+        const job = readAll().get(id);
+        if (!job) return null;
+        if (!(job.state === 'queued' || job.state === 'running')) return null;
+        if (job.lease && Date.parse(job.lease.until) > now && job.lease.owner !== owner) return null;
+        const resumed = job.state === 'running';
+        return write({ ...job, state: 'running', resumed: resumed || !!job.resumed, lease: { owner, until: iso(now + leaseMs) }, updatedAt: iso(now) });
+      });
+    },
+    readPolicies() { try { return JSON.parse(fs.readFileSync(policies, 'utf8')); } catch { return { schema: 1, policies: {} }; } },
+    writePolicy(key, value) {
+      const all = store.readPolicies();
+      all.policies = all.policies || {};
+      all.policies[key] = value;
+      fs.mkdirSync(path.dirname(policies), { recursive: true, mode: 0o700 });
+      const tmp = `${policies}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(all, null, 1), { mode: 0o600 });
+      fs.renameSync(tmp, policies);
+    }
+  };
+  return store;
+}
+
+/* ---------- local inputs -------------------------------------------------------------------- */
+
+export function capabilitiesPath() {
+  return process.env.AGENT2MIND_CAPABILITIES || path.join(P.ROOT, 'data', 'capabilities.json');
+}
+export function readCapabilitiesSnapshot(file = capabilitiesPath()) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+// Same contract as the MCP fleet_capabilities projectRoot read: the project's
+// own docs/agents/fleet.json, read at call time (assignmentSource "local").
+export function readProjectFleet(root) {
+  const dir = path.resolve(String(root || ''));
+  const fleetPath = path.join(dir, 'docs', 'agents', 'fleet.json');
+  let raw;
+  try { raw = fs.readFileSync(fleetPath, 'utf8'); }
+  catch (e) { return { ok: false, root: dir, fleetPath, error: e && e.code === 'ENOENT' ? 'fleet.json not found' : String((e && e.message) || e) }; }
+  let fleet;
+  try { fleet = JSON.parse(raw); } catch { return { ok: false, root: dir, fleetPath, error: 'invalid JSON' }; }
+  const policy = fleet.policy || {};
+  return {
+    ok: true, root: dir, fleetPath, assignmentSource: 'local', hash: sha(raw),
+    name: fleet.project || path.basename(dir), updated: fleet.updated || null,
+    lanes: (Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent).map((l) => ({
+      agent: String(l.agent), lane: l.lane || '', model: l.model ?? null, flags: l.flags || '',
+      ready: l.ready == null ? null : !!l.ready, dispatchable: l.dispatchable == null ? null : !!l.dispatchable,
+      permissions: list(l.permissions), enabled: l.enabled !== false
+    })),
+    policy: {
+      maxConcurrent: policy.maxConcurrent ?? null,
+      maxConcurrentCeiling: policy.maxConcurrentCeiling === undefined ? null : policy.maxConcurrentCeiling,
+      exclude: list(policy.exclude)
+    }
+  };
+}
+
+// Only the availability-relevant part of the snapshot: a price or health
+// refresh must not re-trigger every assessment.
+export function capabilitiesHash(caps) {
+  if (!caps) return null;
+  return sha((caps.agents || []).map((a) => [a.id, !!a.enabled, !!a.ready, !!a.dispatchable, a.currentModel || null,
+    (a.models || []).filter((m) => m.available).map((m) => m.id).sort()]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
+}
+
+/* ---------- 1. local eligibility ------------------------------------------------------------ */
+
+const prefix = (s) => s.replace(/\*+$/, '');
+const overlaps = (a, b) => a.some((x) => b.some((y) => x === y || x.startsWith(prefix(y)) && y.endsWith('*') || y.startsWith(prefix(x)) && x.endsWith('*') || x.startsWith(y.endsWith('/') ? y : y + '/') || y.startsWith(x.endsWith('/') ? x : x + '/')));
+
+export function localEligibility({ task, caps, fleet, active = [], now = Date.now(), config = ASSESSMENT_DEFAULTS } = {}) {
+  const cfg = { ...ASSESSMENT_DEFAULTS, ...(config || {}) };
+  const out = { status: 'eligible', reasons: [], uncertainties: [], shortlist: [], ineligible: [], excluded: [], queued: [] };
+  if (!fleet || !fleet.ok) return { ...out, status: 'blocked', reasons: [`project fleet.json unreadable: ${(fleet && fleet.error) || 'missing'}`] };
+  out.assignmentSource = fleet.assignmentSource;
+  out.fleetPath = fleet.fleetPath;
+  out.fleetHash = fleet.hash;
+  if (fleet.assignmentSource !== 'local') return { ...out, status: 'blocked', reasons: ['assignment did not come from the project checkout (assignmentSource is not local)'] };
+  if (!caps) return { ...out, status: 'blocked', reasons: ['capability snapshot missing; refresh agent2mind before assignment'] };
+  out.capsGeneratedAt = caps.generatedAt || null;
+  out.capsHash = capabilitiesHash(caps);
+  const snapAge = caps.generatedAt ? now - Date.parse(caps.generatedAt) : Infinity;
+  out.snapshotAgeMs = Number.isFinite(snapAge) ? snapAge : null;
+  if (snapAge > cfg.maxSnapshotAgeMs) return { ...out, status: 'blocked', reasons: [`capability snapshot is ${ageText(snapAge)}; refresh agent2mind before assignment`] };
+  if (snapAge > cfg.warnSnapshotAgeMs) out.uncertainties.push(`capability snapshot is ${ageText(snapAge)}`);
+  if (!fleet.lanes.length) return { ...out, status: 'blocked', reasons: ['no lane is assigned in this project (fleet.json lanes is empty)'] };
+
+  const rules = (caps.policy && caps.policy.rules) || {};
+  const allowedByPolicy = task.taskType && rules[task.taskType] ? new Set(rules[task.taskType]) : null;
+  const recoveryExcluded = new Set((task.recovery && task.recovery.excludeAgents) || []);
+  const policyExcluded = new Set(fleet.policy.exclude);
+  const projectActive = active.filter((a) => a.project === task.project);
+  const readyLanes = [];
+  for (const lane of fleet.lanes) {
+    const agent = (caps.agents || []).find((a) => a.id === lane.agent);
+    const reasons = [];
+    if (!agent) reasons.push('not in the machine scan');
+    else {
+      if (!agent.enabled || lane.enabled === false) reasons.push('disabled');
+      if (!agent.ready || lane.ready === false) reasons.push('not ready');
+      if (!agent.dispatchable || lane.dispatchable === false) reasons.push('dispatcher has no branch for it');
+    }
+    if (recoveryExcluded.has(lane.agent)) reasons.push('excluded by the recovery decision');
+    if (policyExcluded.has(lane.agent)) reasons.push('excluded by project policy');
+    if (allowedByPolicy && !allowedByPolicy.has(lane.agent)) reasons.push(`routing policy does not allow it for ${task.taskType}`);
+    const model = lane.model || (agent && agent.currentModel) || null;
+    const modelRow = agent && model ? (agent.models || []).find((m) => m.id === model) : null;
+    if (agent && !model) reasons.push('no model configured');
+    else if (agent && !(modelRow && modelRow.available)) reasons.push(`model ${model} is not available`);
+    const missingPerms = task.permissions.filter((p) => !lane.permissions.includes(p));
+    if (missingPerms.length) reasons.push(`missing permissions: ${missingPerms.join(', ')}`);
+    if (reasons.length) { out.ineligible.push({ agent: lane.agent, lane: lane.lane, model, reasons }); continue; }
+    readyLanes.push(lane);
+    const busy = !!(agent.capacity && agent.capacity.status === 'busy');
+    if (agent.flagVerified === false) out.uncertainties.push(`${lane.agent}: model flag is not verified`);
+    if (agent.capacity && agent.capacity.tokenHeadroom == null) out.uncertainties.push(`${lane.agent}: token headroom unknown`);
+    out.shortlist.push({
+      agent: lane.agent, lane: lane.lane, model, flags: lane.flags, reasoning: reasoningFromFlags(lane.flags),
+      mode: 'agent-dispatch (background, own worktree)', busy,
+      headroom: agent.capacity ? agent.capacity.tokenHeadroom ?? null : null,
+      flagVerified: agent.flagVerified ?? null
+    });
+  }
+
+  // recommend_model is the initial ranking only. Intersect it with the
+  // eligible lanes; never add an unassigned agent because it ranks high.
+  const ranked = recommendFromCapabilities(caps, { taskType: task.taskType, limit: 20 });
+  const rankOf = new Map();
+  ranked.forEach((row, i) => { const k = `${row.agent}|${row.model}`; if (!rankOf.has(k)) rankOf.set(k, { rank: i + 1, score: row.score }); });
+  for (const row of ranked) {
+    if (out.shortlist.some((s) => s.agent === row.agent) || out.excluded.some((x) => x.agent === row.agent)) continue;
+    const lane = fleet.lanes.find((l) => l.agent === row.agent);
+    out.excluded.push({ agent: row.agent, model: row.model, reason: lane ? 'assigned lane is not eligible' : 'not assigned in this project' });
+  }
+  for (const s of out.shortlist) { const r = rankOf.get(`${s.agent}|${s.model}`); s.rank = r ? r.rank : null; s.recommendScore = r ? r.score : null; }
+  out.shortlist.sort((a, b) => Number(a.busy) - Number(b.busy) || (a.rank ?? 999) - (b.rank ?? 999) || a.agent.localeCompare(b.agent));
+  for (const s of out.shortlist) if (s.rank == null) out.uncertainties.push(`${s.agent}/${s.model} is assigned and eligible but not ranked by recommend_model`);
+
+  if (!out.shortlist.length) return { ...out, status: 'blocked', reasons: ['no assigned lane is eligible for this task'] };
+
+  // Project capacity, workspace ownership.
+  const ceiling = fleet.policy.maxConcurrentCeiling;
+  const effective = typeof ceiling === 'number' ? Math.min(ceiling, readyLanes.length) : readyLanes.length;
+  out.maxConcurrent = effective;
+  out.activeCount = projectActive.length;
+  if (projectActive.length >= effective) out.queued.push(`project is at its effective maxConcurrent (${projectActive.length}/${effective})`);
+  const conflicts = projectActive.filter((a) => a.taskId !== task.id && overlaps(task.files, a.files || []));
+  if (conflicts.length) out.queued.push(`workspace conflict with ${conflicts.map((c) => c.taskId).join(', ')} on overlapping files`);
+  if (out.shortlist.every((s) => s.busy)) out.queued.push('every eligible lane is busy');
+  if (out.queued.length) out.status = 'queue';
+  out.proposed = out.shortlist[0];
+  return out;
+}
+
+/* ---------- 2. external evidence ------------------------------------------------------------- */
+
+export async function gatherEvidence(shortlist, { cache, now = Date.now(), aa = null, modelgrep = null, maxCandidates = ASSESSMENT_DEFAULTS.maxCandidates } = {}) {
+  const picked = shortlist.slice(0, maxCandidates);
+  const records = [];
+  // One catalog fetch (or cache hit) serves every candidate.
+  const catalog = picked.length ? await (aa ? aa({ cache, now }) : aaCatalog({ cache, now })) : null;
+  for (const lane of picked) {
+    const identity = requestedIdentity({ agent: lane.agent, model: lane.model, reasoning: lane.reasoning });
+    records.push(aaEvidence(identity, catalog, { now }));
+    const mg = await (modelgrep ? modelgrep(lane.model, { cache, now }) : modelgrepLookup(lane.model, { cache, now }));
+    records.push(modelgrepEvidence(identity, mg, { now }));
+  }
+  return { records, catalog: catalog ? { ok: catalog.ok, cached: !!catalog.cached, fetchedAt: catalog.fetchedAt || null, error: catalog.error || null, tier: catalog.tier || null } : null };
+}
+
+/* ---------- 3. interpretation --------------------------------------------------------------- */
+
+export function interpretTask(task, local, evidence) {
+  const proposed = local.proposed || null;
+  const forProposed = (evidence || []).filter((e) => proposed && e.requested && e.requested.agent === proposed.agent);
+  const uncertainties = [...(local.uncertainties || [])];
+  for (const e of forProposed) {
+    if (e.status === 'unavailable') uncertainties.push(`${e.source} unavailable (${e.reason})`);
+    else if (e.status === 'unmatched') uncertainties.push(`${e.source} has no exact entry for ${e.requested.wanted || e.requested.model}`);
+    else if (e.status === 'config-unverified') uncertainties.push(`${e.source} matched ${e.matched.slug} but the reasoning configuration is not declared`);
+  }
+  return {
+    deliverable: task.deliverable,
+    acceptance: task.acceptance,
+    requiredCapabilities: task.capabilities,
+    tools: task.tools,
+    constraints: [...task.constraints, `Files: ${task.files.join(', ')}`, `verify: ${task.verify}`],
+    dependencies: task.dependsOn,
+    proposed: proposed ? { agent: proposed.agent, lane: proposed.lane, model: proposed.model, reasoning: proposed.reasoning, mode: proposed.mode } : null,
+    evidence: forProposed.map((e) => ({
+      source: e.source, status: e.status, matched: e.matched ? e.matched.slug || e.matched.id : null,
+      fetchedAt: e.fetchedAt, metrics: (e.metrics || []).slice(0, 4)
+    })),
+    uncertainties
+  };
+}
+
+export function interpretationText(task, interp) {
+  const p = interp.proposed;
+  return [
+    `Objective: ${task.objective}`,
+    `Deliverable: ${interp.deliverable}`,
+    `Acceptance: ${interp.acceptance.join(' | ')}`,
+    `Required capabilities: ${interp.requiredCapabilities.join(', ') || 'none stated'}; tools: ${interp.tools.join(', ') || 'none stated'}`,
+    `Constraints: ${interp.constraints.join(' | ')}`,
+    `Dependencies: ${interp.dependencies.join(', ') || 'none'}`,
+    p ? `Proposed: ${p.agent}/${p.model}${p.reasoning ? ' (' + p.reasoning + ')' : ''} via ${p.mode}` : 'Proposed: none',
+    `Evidence: ${interp.evidence.map((e) => `${e.source}=${e.status}${e.matched ? ' ' + e.matched : ''}${e.metrics.length ? ' ' + e.metrics.map((m) => `${m.metric}:${m.value}`).join(',') : ''}`).join('; ') || 'none'}`,
+    `Uncertainties: ${interp.uncertainties.join('; ') || 'none recorded'}`
+  ].join('\n');
+}
+
+export function policyKey(task, local) {
+  const p = local.proposed || {};
+  return sha({ project: task.project, taskType: task.taskType, capabilities: task.capabilities, permissions: task.permissions, agent: p.agent, model: p.model, reasoning: p.reasoning || null, fleet: local.fleetHash, caps: local.capsHash });
+}
+
+/* ---------- default effects ----------------------------------------------------------------- */
+
+export function defaultDispatch({ task, lane, job }) {
+  const bin = path.join(P.ROOT, 'bin', 'agent-project');
+  const branch = `agent/${lane.agent}/${slug(task.id)}`;
+  const args = [bin, '--project', task.projectRoot, '--agent', lane.agent, '--brief', task.brief, '--branch', branch, '--bg'];
+  if (task.base) args.push('--base', task.base);
+  if (task.timeout) args.push('--timeout', task.timeout);
+  const run = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: job.id } });
+  const tail = `${run.stdout || ''}\n${run.stderr || ''}`.trim().split('\n').slice(-4).join(' ').slice(0, 400);
+  if (run.error) return { ok: false, error: run.error.code || 'spawn_error', detail: String(run.error.message).slice(0, 300), branch };
+  return run.status === 0 ? { ok: true, branch, detail: tail } : { ok: false, error: `exit_${run.status}`, detail: tail, branch };
+}
+
+function writeInbox(event) {
+  try {
+    const file = coordinationInboxPath();
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.appendFileSync(file, JSON.stringify(event) + '\n', { mode: 0o600 });
+  } catch { /* the coordination log is authoritative */ }
+}
+
+/* ---------- the pipeline -------------------------------------------------------------------- */
+
+export function createAssessor(overrides = {}) {
+  const deps = {
+    store: overrides.store || createAssessmentStore(),
+    now: overrides.now || (() => Date.now()),
+    record: overrides.record || ((event) => recordCoordination(event)),
+    readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
+    readFleet: overrides.readFleet || ((root) => readProjectFleet(root)),
+    readEvents: overrides.readEvents || (() => readCoordination({ limit: 500 }).events),
+    cache: overrides.cache || createEvidenceCache(),
+    aa: overrides.aa || null,
+    modelgrep: overrides.modelgrep || null,
+    jev: overrides.jev || checkDecision,
+    dispatch: overrides.dispatch || defaultDispatch,
+    inbox: overrides.inbox || writeInbox,
+    owner: overrides.owner || `${process.pid}@${process.env.USER || 'unknown'}`,
+    config: { ...ASSESSMENT_DEFAULTS, ...(overrides.config || {}) },
+    // Crash injection for restart tests: throw after the named stage persists.
+    crashAfter: overrides.crashAfter || null
+  };
+  const { store } = deps;
+
+  const emit = (job, type, fields = {}) => deps.record({
+    type, project: job.project, objective: job.task.objective, objectiveId: slug(job.task.id),
+    correlationId: job.correlationId, taskId: job.taskId, actor: 'hermes', from: 'hermes',
+    ...fields,
+    data: { assessmentId: job.id, revision: job.revision, run: job.run, ...(fields.data || {}) }
+  });
+  const save = (job, patch) => { const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } }; store.put(next); return next; };
+  const stage = (job, name, value) => {
+    const next = save(job, { steps: { [name]: { ...value, at: iso(deps.now()) } } });
+    if (deps.crashAfter === name) throw Object.assign(new Error(`simulated crash after ${name}`), { simulated: true });
+    return next;
+  };
+  const activeWork = () => store.list()
+    .filter((j) => j.state === 'dispatched')
+    .map((j) => ({ project: j.project, taskId: j.taskId, files: j.task.files, agent: j.steps.dispatch && j.steps.dispatch.agent }));
+
+  const report = (job, state, summary, extra = {}) => {
+    const rec = emit(job, 'supervision.report', {
+      to: 'claude', status: state,
+      severity: ['blocked', 'awaiting-orchestrator', 'dispatch-unknown', 'needs-clarification'].includes(state) ? 'high' : 'info',
+      detail: summary.slice(0, 1200), requires: extra.requires || [],
+      data: { state, ...(extra.data || {}) }
+    });
+    if (rec && rec.event) deps.inbox(rec.event);
+    return save(job, { state, summary, reportedAt: iso(deps.now()), requires: extra.requires || [], lease: null, ...(extra.patch || {}) });
+  };
+  const block = (job, detail, requires = ['orchestrator-decision'], state = 'blocked', data = {}) => {
+    emit(job, 'assessment.blocked', { to: 'claude', status: state, detail: detail.slice(0, 1000), requires, data });
+    return report(job, state, `Hermes held ${job.taskId}: ${detail}`, { requires, data });
+  };
+
+  async function runJob(id) {
+    let job = store.claim(id, deps.owner, { now: deps.now(), leaseMs: deps.config.leaseMs });
+    if (!job) return { ok: false, error: 'not claimable (unknown, finished, or leased by another runner)', job: store.get(id) };
+    const t = job.task;
+    try {
+      // ack -----------------------------------------------------------------------------------
+      if (!job.steps.ack) {
+        emit(job, 'hermes.acknowledged', { status: 'acknowledged', to: 'claude', detail: `Hermes received ${job.taskId} (revision ${job.revision}${job.run > 1 ? ', run ' + job.run : ''})` });
+        job = stage(job, 'ack', { resumed: !!job.resumed });
+      }
+      // clarification -------------------------------------------------------------------------
+      const { missing } = normalizeTaskPackage(t);
+      if (missing.length) {
+        return { ok: true, job: block(job, `task package is missing ${missing.join(', ')}; proposed clarification: supply these fields (or split the task) and resubmit`, ['orchestrator-clarification'], 'needs-clarification', { missing }) };
+      }
+      // local eligibility (always refreshed at assignment time) -------------------------------
+      const caps = deps.readCaps();
+      const fleet = deps.readFleet(t.projectRoot);
+      const local = localEligibility({ task: t, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
+      emit(job, 'assessment.local.checked', {
+        status: local.status,
+        detail: local.status === 'blocked' ? local.reasons.join('; ') : `${local.shortlist.length} eligible lane(s); proposed ${local.proposed ? local.proposed.agent + '/' + local.proposed.model : 'none'}`,
+        data: {
+          assignmentSource: local.assignmentSource || null, fleetPath: local.fleetPath || null, capsGeneratedAt: local.capsGeneratedAt || null,
+          shortlist: local.shortlist.map((s) => ({ agent: s.agent, model: s.model, reasoning: s.reasoning, rank: s.rank, busy: s.busy })),
+          ineligible: local.ineligible, excluded: local.excluded, queued: local.queued,
+          proposed: local.proposed ? { agent: local.proposed.agent, model: local.proposed.model, reasoning: local.proposed.reasoning } : null
+        }
+      });
+      job = stage(job, 'local', local);
+      if (local.status === 'blocked') {
+        return { ok: true, job: block(job, local.reasons.join('; '), ['orchestrator-decision'], 'blocked', { ineligible: local.ineligible, excluded: local.excluded }) };
+      }
+      // Dependencies are Orchestrator facts: only an accepted dependency counts.
+      const unmet = t.dependsOn.filter((dep) => !store.list().some((j) => j.taskId === dep && j.state === 'accepted'));
+      if (unmet.length) return { ok: true, job: block(job, `dependencies not accepted: ${unmet.join(', ')}`, ['dependency'], 'blocked') };
+
+      // external evidence (cached per model/configuration) ------------------------------------
+      const selection = `${local.proposed.agent}|${local.proposed.model}|${local.proposed.reasoning || ''}`;
+      let evidence = job.steps.evidence && job.steps.evidence.for === selection ? job.steps.evidence : null;
+      if (!evidence) {
+        const picked = local.shortlist.slice(0, deps.config.maxCandidates);
+        emit(job, 'evidence.requested', { to: 'artificial-analysis', status: 'requested', detail: `external evidence for ${picked.map((s) => s.agent + '/' + s.model).join(', ')}`, data: { identities: picked.map((s) => requestedIdentity(s)) } });
+        const gathered = await gatherEvidence(local.shortlist, { cache: deps.cache, now: deps.now(), aa: deps.aa, modelgrep: deps.modelgrep, maxCandidates: deps.config.maxCandidates });
+        const usable = gathered.records.filter((r) => r.status !== 'unavailable');
+        emit(job, usable.length ? 'evidence.received' : 'evidence.unavailable', {
+          from: 'artificial-analysis', to: 'hermes', status: usable.length ? 'received' : 'unavailable',
+          detail: gathered.records.map((r) => `${r.source}:${r.requested.model}=${r.status}${r.cached ? ' (cached ' + ageText(r.ageMs) + ')' : ''}`).join('; ').slice(0, 1000),
+          data: {
+            catalog: gathered.catalog,
+            evidence: gathered.records.map((r) => ({ source: r.source, sourceUrl: r.sourceUrl, status: r.status, reason: r.reason || null, requested: r.requested, matched: r.matched, fetchedAt: r.fetchedAt, cached: !!r.cached, metrics: r.metrics, limitations: r.limitations, candidates: (r.candidates || []).slice(0, 6), derivedFrom: r.derivedFrom || null }))
+          }
+        });
+        evidence = { for: selection, records: gathered.records, catalog: gathered.catalog };
+        job = stage(job, 'evidence', evidence);
+      }
+
+      // interpretation + JEV ------------------------------------------------------------------
+      const interp = interpretTask(t, local, evidence.records);
+      job = stage(job, 'interpretation', interp);
+      const key = policyKey(t, local);
+      const policy = (store.readPolicies().policies || {})[key];
+      const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now());
+      const externalMissing = !evidence.records.some((r) => r.requested.agent === local.proposed.agent && r.status !== 'unavailable');
+      let verification = job.steps.jev && job.steps.jev.key === key ? job.steps.jev : null;
+      if (!verification && t.routine && t.impact !== 'high' && policyValid) {
+        emit(job, 'assignment.verified', { to: 'claude', status: 'verified', agent: local.proposed.agent, detail: `reused JEV-reviewed policy ${key} (expires ${policy.expiresAt})`, data: { policyRef: key, reused: true } });
+        verification = { key, outcome: 'accept', via: 'policy', policyRef: key, probability: policy.probability ?? null };
+        job = stage(job, 'jev', verification);
+      }
+      if (!verification) {
+        const decision = `Assign ${local.proposed.agent}/${local.proposed.model}${local.proposed.reasoning ? ' (' + local.proposed.reasoning + ')' : ''} through agent-dispatch. Only assigned, ready, dispatchable lanes were considered; external evidence is advisory.${externalMissing ? ' External evidence was unavailable for this candidate.' : ''}`;
+        let res;
+        try {
+          res = await deps.jev({
+            task: interpretationText(t, interp), decision,
+            candidates: local.shortlist.map((s) => `${s.agent}/${s.model}`),
+            coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id) }
+          });
+        } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
+        const accepted = !!(res && res.ok && res.verdict === 'accept');
+        verification = { key, outcome: accepted ? 'accept' : res && res.verdict === 'escalate' ? 'escalate' : 'unavailable', error: res && res.error ? res.error : null, probability: res ? res.probability ?? null : null, confidence: res ? res.confidence ?? null : null, via: 'jev' };
+        job = stage(job, 'jev', verification);
+        if (accepted) {
+          emit(job, 'assignment.verified', { to: 'claude', status: 'verified', agent: local.proposed.agent, detail: `JEV accepted ${local.proposed.agent}/${local.proposed.model}`, data: { probability: verification.probability, confidence: verification.confidence } });
+          if (t.routine && t.impact !== 'high') store.writePolicy(key, { verdict: 'accept', probability: verification.probability, agent: local.proposed.agent, model: local.proposed.model, taskType: t.taskType, project: t.project, reviewedAt: iso(deps.now()), expiresAt: iso(deps.now() + deps.config.policyTtlMs), assessmentId: job.id });
+        }
+      }
+      if (verification.outcome !== 'accept') {
+        const why = verification.outcome === 'escalate' ? 'JEV escalated the routing decision' : `JEV is unavailable (${verification.error || 'no answer'})`;
+        return { ok: true, job: block(job, `${why}; assignment is unverified and held`, ['orchestrator-decision'], 'awaiting-orchestrator', { verification }) };
+      }
+
+      // authorize + dispatch ------------------------------------------------------------------
+      const summaryBase = assessmentSummary(job, local, evidence, verification, deps.now());
+      if (job.steps.dispatch && job.steps.dispatch.status === 'requested') {
+        // A restart between request and acknowledgment: never dispatch twice.
+        return { ok: true, job: block(job, `dispatch was requested (${job.steps.dispatch.at}) but no acknowledgment was recorded before a restart; check agent-dispatch list for ${job.steps.dispatch.branch || 'the branch'} before any retry`, ['orchestrator-decision'], 'dispatch-unknown') };
+      }
+      if (local.status === 'queue') {
+        return { ok: true, job: report(job, 'qualified', `${summaryBase} Dispatch status: queued — ${local.queued.join('; ')}.`, { requires: ['capacity'], data: { queued: local.queued } }) };
+      }
+      if (!t.authorization.dispatch) {
+        return { ok: true, job: report(job, 'qualified', `${summaryBase} Dispatch status: qualified; the package does not authorize dispatch.`, { requires: ['dispatch-authorization'] }) };
+      }
+      emit(job, 'assignment.authorized', { to: local.proposed.agent, agent: local.proposed.agent, status: 'authorized', detail: `Orchestrator authorized (${t.authorization.by}); Hermes verified ${local.proposed.agent}/${local.proposed.model}`, data: { authority: t.authorization.by, label: 'Orchestrator authorized' } });
+      const branch = `agent/${local.proposed.agent}/${slug(t.id)}`;
+      emit(job, 'dispatch.requested', { to: local.proposed.agent, agent: local.proposed.agent, status: 'requested', detail: `agent-project → ${branch}` });
+      job = stage(job, 'dispatch', { status: 'requested', agent: local.proposed.agent, model: local.proposed.model, branch });
+      let result;
+      try { result = await deps.dispatch({ task: t, lane: local.proposed, job }); }
+      catch (e) { result = { ok: false, error: 'dispatch_error', detail: String((e && e.message) || e) }; }
+      if (result && result.ok) {
+        emit(job, 'dispatch.acknowledged', { from: local.proposed.agent, to: 'hermes', agent: local.proposed.agent, status: 'acknowledged', detail: `dispatcher accepted ${result.branch || branch}${result.detail ? ': ' + result.detail : ''}`.slice(0, 600), data: { branch: result.branch || branch } });
+        job = stage(job, 'dispatch', { status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model, branch: result.branch || branch });
+        return { ok: true, job: report(job, 'dispatched', `${summaryBase} Dispatch status: acknowledged (${result.branch || branch}).`, { patch: { dispatchedAt: iso(deps.now()) } }) };
+      }
+      emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${(result && result.error) || 'dispatch failed'}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: ['orchestrator-decision'] });
+      job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: (result && result.error) || 'dispatch failed' });
+      return { ok: true, job: report(job, 'awaiting-orchestrator', `${summaryBase} Dispatch status: failed (${(result && result.error) || 'unknown'}); awaiting Orchestrator decision.`, { requires: ['orchestrator-decision'] }) };
+    } catch (e) {
+      if (e && e.simulated) throw e; // the lease stays; a later runner resumes
+      const latest = store.get(id) || job;
+      return { ok: false, error: String((e && e.message) || e), job: block(latest, `assessment error: ${String((e && e.message) || e).slice(0, 200)}`, ['orchestrator-decision'], 'blocked') };
+    }
+  }
+
+  const api = {
+    deps,
+    submit(input, { reassess = false } = {}) {
+      const { task, authorized } = normalizeTaskPackage(input);
+      if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
+      const { job, duplicate } = store.submit(task, { now: deps.now(), reassess });
+      if (!duplicate && !input.fromCoordination) {
+        emit(job, 'objective.submitted', { from: task.authorization.by, to: 'hermes', actor: task.authorization.by, status: 'sent', detail: `task ${task.id} submitted for assessment`, data: { taskRef: { id: task.id, taskType: task.taskType, files: task.files, dispatch: task.authorization.dispatch } } });
+      }
+      return { ok: true, duplicate, job };
+    },
+    run: runJob,
+    // Worker failure: preserve evidence, ask JEV about cause, recommend to the
+    // Orchestrator. Never retries or replaces the worker.
+    async failure({ assessmentId, summary = '', stopped = false, evidence = {} } = {}) {
+      const job = store.get(assessmentId);
+      if (!job) return { ok: false, error: 'unknown assessment' };
+      if (!stopped) return { ok: false, error: 'execution_not_confirmed_stopped', detail: 'confirm the attempt has stopped before reporting a failure' };
+      const agent = job.steps.dispatch && job.steps.dispatch.agent;
+      const prior = store.list().filter((j) => j.taskId === job.taskId && j.task.recovery).length;
+      const lanes = (job.steps.local && job.steps.local.shortlist) || [];
+      const plan = planRecovery({
+        task: { capabilities: job.task.capabilities, permissions: job.task.permissions, failedAgents: [agent].filter(Boolean) },
+        workers: lanes.map((s) => ({ id: s.agent, model: s.model, ready: true, dispatchable: true, capabilities: job.task.capabilities, permissions: job.task.permissions, capacity: s.busy ? { status: 'busy' } : null })),
+        evidence: { attempts: prior + 1 }
+      });
+      let jev;
+      try {
+        jev = await deps.jev({
+          task: `Failure of ${job.taskId} on ${agent}: ${summary}`.slice(0, 4000),
+          decision: `Recovery recommendation: ${plan.action}${plan.agent ? ' to ' + plan.agent : ''} — ${plan.reason}`,
+          candidates: lanes.map((s) => `${s.agent}/${s.model}`),
+          coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes' }
+        });
+      } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
+      const recommendation = { action: plan.action, agent: plan.agent || null, reason: plan.reason, jev: jev && jev.ok ? jev.verdict : `unavailable (${(jev && jev.error) || 'no answer'})` };
+      const next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation } });
+      emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure: ${String(summary).slice(0, 300)}`, data: { failure: true } });
+      return { ok: true, recommendation, job: block(next, `worker ${agent} failed; Hermes recommends ${plan.action}${plan.agent ? ' → ' + plan.agent : ''} (${plan.reason}); JEV: ${recommendation.jev}. Awaiting Orchestrator decision`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
+    },
+    // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
+    decide({ assessmentId, decision, by = 'claude', note = '', excludeAgents = null } = {}) {
+      const job = store.get(assessmentId);
+      if (!job) return { ok: false, error: 'unknown assessment' };
+      emit(job, 'orchestrator.decision', { from: by, to: 'hermes', actor: by, status: decision, detail: `${decision}${note ? ': ' + note : ''}`, data: { decision } });
+      if (decision === 'accept') return { ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), lease: null }) };
+      if (decision === 'cancel') return { ok: true, job: save(job, { state: 'cancelled', lease: null }) };
+      if (decision === 'reassess') return api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment` });
+      if (decision === 'retry' || decision === 'reassign') {
+        const failedAgent = job.failure && job.failure.agent;
+        const recovery = { authorizedBy: by, failedAttempt: job.id, excludeAgents: excludeAgents || (decision === 'reassign' && failedAgent ? [failedAgent] : []) };
+        save(job, { state: 'superseded', lease: null });
+        return api.submit({ ...job.task, recovery, correlationId: job.correlationId });
+      }
+      return { ok: false, error: `unsupported decision: ${decision}` };
+    },
+    // Cheap tick: file reads and hash comparisons only. External APIs and JEV
+    // are reached only through runJob, and only for jobs that need a stage.
+    async tick({ maxRuns = 1 } = {}) {
+      const now = deps.now();
+      const capsHash = capabilitiesHash(deps.readCaps());
+      const triggered = [];
+      // 1. task packages delivered as coordination records (Orchestrator → Hermes)
+      try {
+        for (const e of deps.readEvents()) {
+          if (e.type !== 'objective.submitted' || !e.data || !e.data.taskPackage) continue;
+          const r = api.submit({ ...e.data.taskPackage, correlationId: e.correlationId, fromCoordination: true });
+          if (r.ok && !r.duplicate) triggered.push({ id: r.job.id, reason: 'task received' });
+        }
+      } catch { /* the log may be unreadable for this account */ }
+      // 2. qualified-but-undispatched jobs whose inputs changed or expired
+      for (const job of store.list()) {
+        if (job.state !== 'qualified') continue;
+        const local = job.steps.local || {};
+        const fleet = deps.readFleet(job.task.projectRoot);
+        let reason = null;
+        if (fleet.ok && local.fleetHash && fleet.hash !== local.fleetHash) reason = 'fleet assignment changed';
+        else if (capsHash && local.capsHash && capsHash !== local.capsHash) reason = 'model availability or capabilities changed';
+        else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
+        else if ((job.requires || []).includes('capacity') && activeWork().filter((a) => a.project === job.project).length < (local.maxConcurrent || 0)) reason = 'capacity freed';
+        if (reason) {
+          const r = store.submit(job.task, { now, reassess: reason });
+          if (!r.duplicate) triggered.push({ id: r.job.id, reason });
+        }
+      }
+      // 3. run queued jobs and resume expired leases (restart recovery)
+      const runnable = store.list().filter((j) => j.state === 'queued' || (j.state === 'running' && (!j.lease || Date.parse(j.lease.until) <= now)));
+      const ran = [];
+      for (const job of runnable.slice(0, maxRuns)) {
+        const r = await runJob(job.id);
+        ran.push({ id: job.id, state: r.job && r.job.state, ok: r.ok });
+      }
+      return { checkedAt: iso(now), triggered, ran };
+    }
+  };
+  return api;
+}
+
+export function assessmentSummary(job, local, evidence, verification, now = Date.now()) {
+  const p = local.proposed;
+  const records = (evidence.records || []).filter((r) => r.requested && r.requested.agent === p.agent);
+  const ev = records.map((r) => `${r.source} ${r.status}${r.matched ? ' ' + (r.matched.slug || r.matched.id) : ''}${r.fetchedAt ? ` (${ageText(now - Date.parse(r.fetchedAt))}${r.cached ? ', cached' : ''})` : ''}`).join('; ') || 'none';
+  const jev = verification.via === 'policy' ? `Reused JEV-reviewed policy ${verification.policyRef}` : `JEV ${verification.outcome}${verification.probability != null ? ' p=' + verification.probability : ''}`;
+  return `Selected ${p.agent}/${p.model}${p.reasoning ? ' (' + p.reasoning + ')' : ''}: assigned, ready and dispatchable in ${job.project}${p.rank ? `, recommend_model rank #${p.rank}` : ', not ranked by recommend_model'}, ${local.shortlist.length} eligible lane(s). Evidence: ${ev}. ${jev}.`;
+}
+
+export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null } = {}) {
+  const a = assessor || createAssessor();
+  let running = false;
+  let stopped = false;
+  let last = null;
+  const tick = async () => {
+    if (running || stopped) return; // never overlapping
+    running = true;
+    try { last = await a.tick(); if (onReport && (last.triggered.length || last.ran.length)) onReport(last); }
+    catch (e) { last = { ok: false, error: String((e && e.message) || e) }; }
+    finally { running = false; }
+  };
+  const timer = setInterval(tick, intervalMs); timer.unref?.();
+  const warm = setTimeout(tick, 4000); warm.unref?.();
+  return { stop() { stopped = true; clearInterval(timer); clearTimeout(warm); }, status() { return { running: !stopped, intervalMs, last }; }, assessor: a };
+}

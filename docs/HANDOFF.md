@@ -1,5 +1,19 @@
 # Handoff — state of agent2mind
 
+_2026-11-11, Hermes proactive assessment: one authorized task package now drives
+ack → local eligibility → external evidence → interpretation → JEV/policy → dispatch-or-blocker →
+report, persisted in `assessments.jsonl` and published as coordination events
+(`src/assessment.mjs`, `src/model-evidence.mjs`, MCP `assessment_*`, `node src/cli.mjs hermes …`,
+service supervisor, inspector “Latest Hermes assessment”). modelgrep no longer equates a search hit
+with the requested model. Live-verified as `mlk` against sapa-bnn with `dispatch: false`: real AA
+catalog (734 entries, 4 pages, free tier 100→90 calls), all three candidates `config-unverified`
+(lanes declare no effort), modelgrep down (502/timeout → unavailable), real JEV **escalate** (p≈0.37)
+→ held for the Orchestrator; duplicate submit returned the existing job; a second task reused the
+cached catalog (quota unchanged); agent2mind (no lanes) blocked. Not live-verified: an actual
+dispatch (needs an explicit go-ahead), the orca profile/gateway (unreadable from mlk), restart of a
+real runner. Pending: apply the instructions to the active profile(s), restart gateways so agent2mind
+registers the new tools, restart agent2mind.service for the supervisor. Verified: `npm test` 502/502._
+
 _2026-11-11, SumoPod endpoint: the registered `sumopod` provider had
 `endpoint: https://ai.sumopod.com` (no `/v1`), so Cline's `providers.json`,
 `SUMOPOD_BASE_URL` and model discovery would have called the wrong path. The registry now

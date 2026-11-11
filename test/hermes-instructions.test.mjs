@@ -82,3 +82,26 @@ test('the CLI dry-runs by default and writes with a 600 backup on --apply', () =
   assert.equal(again.status, 0);
   assert.match(again.stdout, /already up to date/);
 });
+
+test('superseded instructions are removed in the same write, listed ones are kept', async () => {
+  const { injectInstructions, parseInstructionFile, readInstructionLines } = await import('../src/hermes-instructions.mjs');
+  const raw = ['agent:', '  coding_instructions:', '    - "Before assigning any task to a worker, call mcp_agent2mind_recommend_model with the task type."', '    - "Context7 is docs only."', 'other: 1', ''].join('\n');
+  const file = parseInstructionFile('# supersedes: Before assigning any task\n# a comment\nNew rule one.\nContext7 is docs only.\n');
+  assert.deepEqual(file.supersedes, ['Before assigning any task']);
+  const r = injectInstructions(raw, file.entries, { remove: file.supersedes });
+  assert.equal(r.removed.length, 1);
+  assert.deepEqual(readInstructionLines(r.text), ['Context7 is docs only.', 'New rule one.']);
+  assert.match(r.text, /^other: 1$/m);
+  const again = injectInstructions(r.text, file.entries, { remove: file.supersedes });
+  assert.equal(again.added.length + again.removed.length, 0, 'idempotent');
+});
+
+test('canonical instructions file supersedes the old recommend-first and optional-JEV lines', async () => {
+  const fs = await import('node:fs');
+  const { parseInstructionFile } = await import('../src/hermes-instructions.mjs');
+  const { entries, supersedes } = parseInstructionFile(fs.readFileSync(new URL('../docs/hermes-supervisor-instructions.txt', import.meta.url), 'utf8'));
+  assert.ok(supersedes.some((p) => p.startsWith('Before assigning any task to a worker, call mcp_agent2mind_recommend_model')));
+  assert.ok(entries.some((e) => e.includes('mcp_agent2mind_assessment_submit')));
+  assert.ok(entries.some((e) => /artificial_analysis_help/.test(e)));
+  for (const p of supersedes) assert.ok(!entries.some((e) => e.startsWith(p)), `entry still starts with superseded prefix: ${p}`);
+});

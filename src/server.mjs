@@ -36,6 +36,7 @@ import { verifyAgent } from './verify.mjs';
 import { researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
 import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
+import { startAssessmentSupervisor } from './assessment.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -255,6 +256,12 @@ const COORDINATION_SUPERVISOR = startCoordinationSupervisor({
   onReport: (result) => console.log('  coordination supervisor: ' + result.appended.length + ' notification(s)')
 });
 
+// Hermes assessment supervisor: cheap file/hash checks every 30s; external
+// lookups and JEV run only for a queued, resumable or changed assessment.
+const ASSESSMENT_SUPERVISOR = process.env.A2M_ASSESSMENTS === 'off' ? null : startAssessmentSupervisor({
+  onReport: (result) => console.log(`  assessment supervisor: ${result.triggered.length} triggered, ${result.ran.length} run`)
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   res.setHeader('cache-control', 'no-store');
@@ -281,6 +288,13 @@ const server = http.createServer(async (req, res) => {
         ...collectCoordinationLive(),
         inbox: readCoordinationInbox({ limit: 50 })
       });
+    }
+    if (url.pathname === '/api/assessments' && req.method === 'GET') {
+      if (!ASSESSMENT_SUPERVISOR) return json(res, 200, { ok: true, enabled: false, assessments: [] });
+      const store = ASSESSMENT_SUPERVISOR.assessor.deps.store;
+      const rows = store.list().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 50)
+        .map((j) => ({ id: j.id, taskId: j.taskId, project: j.project, revision: j.revision, state: j.state, requires: j.requires || [], summary: j.summary || null, updatedAt: j.updatedAt || null, stages: Object.keys(j.steps || {}) }));
+      return json(res, 200, { ok: true, enabled: true, store: store.file, supervisor: ASSESSMENT_SUPERVISOR.status(), assessments: rows });
     }
     if (url.pathname === '/api/coordination/inbox' && req.method === 'GET') {
       return json(res, 200, { ok: true, ...readCoordinationInbox({ limit: Number(url.searchParams.get('limit') || 50) }) });

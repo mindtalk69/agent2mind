@@ -1,0 +1,347 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createAssessor, createAssessmentStore, localEligibility, readProjectFleet, taskRevision, normalizeTaskPackage } from '../src/assessment.mjs';
+import { createEvidenceCache, aaCatalog, matchIdentity, requestedIdentity, modelgrepLookup, sameModelId } from '../src/model-evidence.mjs';
+import { deriveCoordination } from '../src/coordination.mjs';
+
+// All tests here are MOCKED: no network, no JEV key, no dispatcher.
+
+const NOW = Date.parse('2026-11-11T15:00:00.000Z');
+
+function fixture({ lanes = null } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-asm-'));
+  const root = path.join(dir, 'proj');
+  fs.mkdirSync(path.join(root, 'docs', 'agents'), { recursive: true });
+  const fleet = {
+    project: 'proj', policy: { exclude: ['claude'], maxConcurrentCeiling: null },
+    lanes: lanes || [
+      { agent: 'codex', lane: 'core', model: 'gpt-5.6-sol', flags: '-c model_reasoning_effort=high' },
+      { agent: 'pi', lane: 'tests', model: 'zlm-5.3-flash' }
+    ]
+  };
+  fs.writeFileSync(path.join(root, 'docs', 'agents', 'fleet.json'), JSON.stringify(fleet));
+  fs.writeFileSync(path.join(root, 'brief.md'), '# brief\n');
+  return { dir, root, fleetFile: path.join(root, 'docs', 'agents', 'fleet.json') };
+}
+
+const agent = (id, model, extra = {}) => ({
+  id, lane: 'x', enabled: true, ready: true, dispatchable: true, currentModel: model, flagVerified: true,
+  tasks: ['core'], health: { score: 0.9, dispatches: 5 }, capacity: { status: 'idle', tokenHeadroom: 0.8 },
+  models: [{ id: model, available: true, context: 200000 }], ...extra
+});
+const caps = (agents = null) => ({
+  generatedAt: new Date(NOW - 30e3).toISOString(),
+  policy: { rules: { core: ['codex', 'pi', 'muse'] } },
+  agents: agents || [agent('codex', 'gpt-5.6-sol'), agent('pi', 'zlm-5.3-flash'), agent('muse', 'muse-wonder')]
+});
+
+const AA_ENTRIES = [
+  { id: 'a1', slug: 'gpt-5-6-sol-high', name: 'GPT-5.6 Sol (High)', model_creator: { name: 'OpenAI' }, evaluations: { artificial_analysis_coding_index: 61.2 }, pricing: { price_1m_input_tokens: 2, price_1m_output_tokens: 8 } },
+  { id: 'a2', slug: 'gpt-5-6-sol-low', name: 'GPT-5.6 Sol (Low)', evaluations: {} },
+  { id: 'a3', slug: 'zlm-5-3-flash', name: 'ZLM 5.3 Flash (Medium)', evaluations: { artificial_analysis_coding_index: 40 } }
+];
+function fakeAaClient({ entries = AA_ENTRIES } = {}) {
+  const calls = { n: 0, help: 0 };
+  return {
+    calls,
+    async listTools() { return [{ name: 'artificial_analysis_help' }, { name: 'aa_language_models_free' }]; },
+    async call(name) {
+      if (name === 'artificial_analysis_help') { calls.help += 1; return '# help'; }
+      calls.n += 1;
+      return JSON.stringify({ tier: 'free', intelligence_index_version: 5, pagination: { has_more: false }, data: entries });
+    }
+  };
+}
+const mgOk = async (model, { now }) => ({ ok: true, fetchedAt: new Date(now).toISOString(), model: { id: `openai/${model}`, name: model, context_length: 400000, pricing: { prompt: 2 } } });
+const mgDown = async () => ({ ok: false, error: 'modelgrep_unreachable' });
+const jevAccept = async () => ({ ok: true, verdict: 'accept', probability: 0.82, confidence: 0.8 });
+
+function setup(opts = {}) {
+  const f = fixture(opts);
+  const events = [];
+  const store = createAssessmentStore({ file: path.join(f.dir, 'assessments.jsonl') });
+  const cache = createEvidenceCache({ file: path.join(f.dir, 'cache.json') });
+  const aaClient = fakeAaClient();
+  const dispatched = [];
+  const jevCalls = [];
+  const assessor = createAssessor({
+    store, cache, now: () => NOW,
+    record: (e) => { const event = { ...e, id: `${events.length}`, at: new Date(NOW).toISOString() }; events.push(event); return { ok: true, event }; },
+    readCaps: () => caps(),
+    readFleet: (root) => readProjectFleet(root),
+    readEvents: () => [],
+    aa: opts.aa || (({ cache: c, now: n }) => aaCatalog({ client: aaClient, cache: c, now: n })),
+    modelgrep: opts.modelgrep || mgOk,
+    jev: async (args) => { jevCalls.push(args); return (opts.jev || jevAccept)(args); },
+    dispatch: async ({ lane }) => { dispatched.push(lane.agent); return { ok: true, branch: `agent/${lane.agent}/t1` }; },
+    inbox: () => {},
+    crashAfter: opts.crashAfter || null,
+    owner: 'runner-1'
+  });
+  const pkg = (extra = {}) => ({
+    id: 't1', project: 'proj', projectRoot: f.root, objective: 'Add parser', deliverable: 'parser module with tests',
+    acceptance: ['npm test green'], files: ['src/parser.mjs', 'test/parser.test.mjs'], verify: 'npm test',
+    taskType: 'core', brief: path.join(f.root, 'brief.md'), routine: true,
+    authorization: { by: 'claude', dispatch: true }, ...extra
+  });
+  const secondRunner = (overrides = {}) => createAssessor({
+    store, cache, now: () => NOW + 10 * 60e3, owner: 'runner-2',
+    record: (e) => { const event = { ...e, id: `r2-${events.length}`, at: new Date(NOW + 600e3).toISOString() }; events.push(event); return { ok: true, event }; },
+    readCaps: () => ({ ...caps(), generatedAt: new Date(NOW + 9 * 60e3).toISOString() }),
+    readFleet: readProjectFleet, readEvents: () => [],
+    aa: ({ cache: c, now: n }) => aaCatalog({ client: aaClient, cache: c, now: n }), modelgrep: mgOk,
+    jev: jevAccept, dispatch: async ({ lane }) => { dispatched.push(lane.agent); return { ok: true }; }, inbox: () => {},
+    ...overrides
+  });
+  return { f, events, store, cache, aaClient, dispatched, jevCalls, assessor, pkg, secondRunner, types: () => events.map((e) => e.type) };
+}
+
+test('end-to-end (mocked): one handoff → ack, shortlist, evidence, JEV, dispatch acknowledged, report', async () => {
+  const s = setup();
+  const sub = s.assessor.submit(s.pkg());
+  assert.equal(sub.ok, true);
+  const r = await s.assessor.run(sub.job.id);
+  assert.equal(r.job.state, 'dispatched');
+  assert.deepEqual(s.dispatched, ['codex']);
+  const types = s.types();
+  for (const want of ['objective.submitted', 'hermes.acknowledged', 'assessment.local.checked', 'evidence.requested', 'evidence.received', 'assignment.verified', 'assignment.authorized', 'dispatch.requested', 'dispatch.acknowledged', 'supervision.report']) {
+    assert.ok(types.includes(want), `missing ${want}`);
+  }
+  assert.ok(types.indexOf('dispatch.acknowledged') > types.indexOf('assignment.authorized'));
+  const local = r.job.steps.local;
+  assert.equal(local.assignmentSource, 'local');
+  assert.ok(local.excluded.some((x) => x.agent === 'muse' && x.reason === 'not assigned in this project'), 'unassigned muse must not be promoted');
+  const aa = r.job.steps.evidence.records.find((e) => e.source === 'artificial-analysis' && e.requested.agent === 'codex');
+  assert.equal(aa.status, 'matched');
+  assert.equal(aa.matched.slug, 'gpt-5-6-sol-high');
+  assert.ok(aa.sourceUrl && aa.fetchedAt);
+  assert.match(r.job.summary, /Selected codex\/gpt-5\.6-sol \(high\)/);
+  assert.match(r.job.summary, /JEV accept/);
+  assert.match(r.job.summary, /acknowledged/);
+  assert.equal(s.aaClient.calls.help, 1, 'help is read before data');
+  const derived = deriveCoordination(s.events, { now: NOW });
+  assert.equal(derived.assessments[0].assessmentId, r.job.id);
+  assert.equal(derived.assessments[0].dispatch.status, 'acknowledged');
+  assert.deepEqual(derived.assessments[0].pending, []);
+});
+
+test('fresh cache: a second assessment reuses evidence without another AA call', async () => {
+  const s = setup();
+  await s.assessor.run(s.assessor.submit(s.pkg({ authorization: { by: 'claude', dispatch: false } })).job.id);
+  const before = s.aaClient.calls.n;
+  const r = await s.assessor.run(s.assessor.submit(s.pkg({ id: 't2', files: ['src/other.mjs'], authorization: { by: 'claude', dispatch: false } })).job.id);
+  assert.equal(s.aaClient.calls.n, before, 'no new AA data call');
+  const aa = r.job.steps.evidence.records.find((e) => e.source === 'artificial-analysis');
+  assert.equal(aa.cached, true);
+  assert.equal(r.job.state, 'qualified');
+  assert.equal(s.jevCalls.length, 1, 'routine + accepted → policy reuse');
+  assert.equal(r.job.steps.jev.via, 'policy');
+});
+
+test('high-impact work never reuses a routine policy', async () => {
+  const s = setup();
+  await s.assessor.run(s.assessor.submit(s.pkg({ authorization: { by: 'claude', dispatch: false } })).job.id);
+  await s.assessor.run(s.assessor.submit(s.pkg({ id: 't3', impact: 'high', authorization: { by: 'claude', dispatch: false } })).job.id);
+  assert.equal(s.jevCalls.length, 2);
+});
+
+test('missing AA credentials: recorded as unavailable, no invented score, JEV told', async () => {
+  const s = setup({ aa: async () => aaCatalog({ key: null, cache: createEvidenceCache({ file: null }) }) });
+  const r = await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
+  const aa = r.job.steps.evidence.records.find((e) => e.source === 'artificial-analysis');
+  assert.equal(aa.status, 'unavailable');
+  assert.equal(aa.reason, 'no_credentials');
+  assert.deepEqual(aa.metrics, []);
+  assert.ok(r.job.steps.interpretation.uncertainties.some((u) => /artificial-analysis unavailable/.test(u)));
+  assert.match(s.jevCalls[0].task, /artificial-analysis=unavailable/);
+});
+
+test('modelgrep unavailable: limitation recorded, assessment still uses AA', async () => {
+  const s = setup({ modelgrep: mgDown });
+  const r = await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
+  const mg = r.job.steps.evidence.records.find((e) => e.source === 'modelgrep');
+  assert.equal(mg.status, 'unavailable');
+  assert.ok(s.types().includes('evidence.received'));
+  assert.equal(r.job.state, 'dispatched');
+});
+
+test('model-name mismatch: similar AA configurations are candidates, never a match', () => {
+  const m = matchIdentity(requestedIdentity({ model: 'gpt-5.6-sol', reasoning: 'medium' }), AA_ENTRIES);
+  assert.equal(m.status, 'unmatched');
+  assert.ok(m.candidates.includes('gpt-5-6-sol-high'));
+  assert.equal(matchIdentity(requestedIdentity({ model: 'gpt-5.6' }), AA_ENTRIES).status, 'unmatched', 'gpt-5.6 is not gpt-5.6-sol');
+  assert.equal(matchIdentity(requestedIdentity({ model: 'zlm-5.3-flash' }), AA_ENTRIES).status, 'config-unverified');
+  assert.equal(sameModelId('openai/gpt-5.6-sol', 'gpt-5.6-sol'), true);
+  assert.equal(sameModelId('openai/gpt-5.6-sol-mini', 'gpt-5.6-sol'), false);
+});
+
+test('modelgrep never takes the first search row for a different name', async () => {
+  const fetchImpl = async (url) => (String(url).includes('?q=')
+    ? { ok: true, status: 200, json: async () => ({ data: [{ id: 'openai/gpt-5.6-sol-mini' }] }) }
+    : { ok: false, status: 404, json: async () => ({}) });
+  const r = await modelgrepLookup('gpt-5.6-sol', { fetchImpl });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'unmatched');
+  assert.deepEqual(r.candidates, ['openai/gpt-5.6-sol-mini']);
+});
+
+test('a failed AA lookup backs off instead of refetching every assessment', async () => {
+  const cache = createEvidenceCache({ file: null });
+  let calls = 0;
+  const client = { async listTools() { calls += 1; throw Object.assign(new Error('boom'), { code: 'http_503' }); } };
+  assert.equal((await aaCatalog({ client, cache, now: NOW })).error, 'http_503');
+  assert.equal((await aaCatalog({ client, cache, now: NOW + 60e3 })).error, 'backoff');
+  assert.equal(calls, 1);
+});
+
+test('JEV unavailable: assignment is unverified and held, never dispatched', async () => {
+  const s = setup({ jev: async () => ({ ok: false, error: 'no_api_key' }) });
+  const r = await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
+  assert.equal(r.job.state, 'awaiting-orchestrator');
+  assert.deepEqual(s.dispatched, []);
+  assert.ok(!s.types().includes('assignment.authorized'));
+  assert.ok(s.types().includes('assessment.blocked'));
+  assert.match(r.job.summary, /unverified and held/);
+});
+
+test('JEV escalate is not acceptance and does not create a reusable policy', async () => {
+  const s = setup({ jev: async () => ({ ok: true, verdict: 'escalate', probability: 0.4 }) });
+  const r = await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
+  assert.equal(r.job.state, 'awaiting-orchestrator');
+  assert.deepEqual(s.store.readPolicies().policies, {});
+});
+
+test('no eligible project lane: blocked with a reason; no external call, no JEV', async () => {
+  const s = setup({ lanes: [] });
+  const r = await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
+  assert.equal(r.job.state, 'blocked');
+  assert.match(r.job.summary, /no lane is assigned/);
+  assert.ok(!s.types().includes('evidence.requested'));
+  assert.equal(s.jevCalls.length, 0);
+});
+
+test('duplicate submission of the same revision is not queued twice', () => {
+  const s = setup();
+  const a = s.assessor.submit(s.pkg());
+  const b = s.assessor.submit(s.pkg());
+  assert.equal(b.duplicate, true);
+  assert.equal(a.job.id, b.job.id);
+  assert.equal(s.store.list().filter((j) => j.taskId === 't1').length, 1);
+  const changed = s.assessor.submit(s.pkg({ acceptance: ['npm test green', 'node --check'] }));
+  assert.equal(changed.duplicate, false);
+  assert.notEqual(changed.job.revision, a.job.revision);
+  assert.equal(s.store.get(a.job.id).state, 'superseded');
+});
+
+test('unauthorized package is refused; incomplete package gets a clarification proposal', async () => {
+  const s = setup();
+  assert.equal(s.assessor.submit({ ...s.pkg(), authorization: {} }).error, 'not_authorized');
+  const r = await s.assessor.run(s.assessor.submit(s.pkg({ acceptance: [] })).job.id);
+  assert.equal(r.job.state, 'needs-clarification');
+  assert.match(r.job.summary, /missing acceptance/);
+});
+
+test('restart during assessment: a new runner resumes after the lease without repeating finished stages', async () => {
+  const s = setup({ crashAfter: 'evidence' });
+  const id = s.assessor.submit(s.pkg()).job.id;
+  await assert.rejects(() => s.assessor.run(id), /simulated crash/);
+  assert.equal(s.store.get(id).state, 'running');
+  assert.equal((await s.secondRunner({ now: () => NOW + 60e3 }).run(id)).ok, false, 'lease still held');
+  const aaCalls = s.aaClient.calls.n;
+  const tick = await s.secondRunner().tick();
+  assert.equal(tick.ran[0].id, id);
+  assert.equal(s.store.get(id).state, 'dispatched');
+  assert.equal(s.aaClient.calls.n, aaCalls, 'evidence stage was not repeated');
+  assert.equal(s.types().filter((x) => x === 'hermes.acknowledged').length, 1, 'ack not repeated');
+});
+
+test('restart between dispatch request and acknowledgment never dispatches twice', async () => {
+  const s = setup({ crashAfter: 'dispatch' });
+  const id = s.assessor.submit(s.pkg()).job.id;
+  await assert.rejects(() => s.assessor.run(id), /simulated crash/);
+  await s.secondRunner({ dispatch: async () => { throw new Error('must not dispatch'); } }).tick();
+  assert.equal(s.store.get(id).state, 'dispatch-unknown');
+  assert.deepEqual(s.dispatched, []);
+});
+
+test('failed worker: evidence preserved, recommendation sent, no replacement until the Orchestrator decides', async () => {
+  const s = setup();
+  const id = s.assessor.submit(s.pkg()).job.id;
+  await s.assessor.run(id);
+  assert.equal((await s.assessor.failure({ assessmentId: id, summary: 'tests failed' })).error, 'execution_not_confirmed_stopped');
+  const f = await s.assessor.failure({ assessmentId: id, summary: 'npm test failed in parser.test.mjs', stopped: true, evidence: { log: 'tail' } });
+  assert.equal(f.job.state, 'awaiting-orchestrator');
+  assert.equal(f.recommendation.action, 'reassign');
+  assert.equal(f.recommendation.agent, 'pi');
+  assert.equal(s.store.get(id).failure.evidence.log, 'tail');
+  assert.deepEqual(s.dispatched, ['codex'], 'Hermes did not replace the worker');
+  const d = s.assessor.decide({ assessmentId: id, decision: 'reassign', by: 'claude' });
+  assert.equal(d.ok, true);
+  const r = await s.assessor.run(d.job.id);
+  assert.equal(r.job.state, 'dispatched');
+  assert.deepEqual(s.dispatched, ['codex', 'pi']);
+  assert.ok(r.job.steps.local.ineligible.some((x) => x.agent === 'codex' && x.reasons.includes('excluded by the recovery decision')));
+});
+
+test('tick triggers reassessment only on real changes and makes no external call itself', async () => {
+  const s = setup();
+  await s.assessor.run(s.assessor.submit(s.pkg({ authorization: { by: 'claude', dispatch: false } })).job.id);
+  const calls = s.aaClient.calls.n;
+  const quiet = await s.assessor.tick();
+  assert.deepEqual(quiet.triggered, []);
+  assert.deepEqual(quiet.ran, []);
+  assert.equal(s.aaClient.calls.n, calls);
+  const fleet = JSON.parse(fs.readFileSync(s.f.fleetFile, 'utf8'));
+  fleet.lanes.reverse();
+  fs.writeFileSync(s.f.fleetFile, JSON.stringify(fleet));
+  const changed = await s.assessor.tick();
+  assert.equal(changed.triggered[0].reason, 'fleet assignment changed');
+  assert.equal(s.aaClient.calls.n, calls, 'cached evidence reused');
+});
+
+test('tick picks up a task package delivered through the coordination log, once', async () => {
+  const s = setup();
+  s.assessor.deps.readEvents = () => [{ type: 'objective.submitted', correlationId: 'c-1', data: { taskPackage: s.pkg() } }];
+  const tick = await s.assessor.tick();
+  assert.equal(tick.triggered[0].reason, 'task received');
+  assert.equal(tick.ran[0].state, 'dispatched');
+  assert.deepEqual((await s.assessor.tick()).triggered, []);
+});
+
+test('localEligibility blocks a stale snapshot and a non-local assignment source', () => {
+  const f = fixture();
+  const fleet = readProjectFleet(f.root);
+  const { task } = normalizeTaskPackage({ projectRoot: f.root, objective: 'x', taskType: 'core', authorization: { by: 'claude' } });
+  assert.equal(localEligibility({ task, caps: { ...caps(), generatedAt: new Date(NOW - 3600e3).toISOString() }, fleet, now: NOW }).status, 'blocked');
+  assert.equal(localEligibility({ task, caps: caps(), fleet: { ...fleet, assignmentSource: 'snapshot' }, now: NOW }).status, 'blocked');
+  assert.ok(taskRevision(task));
+});
+
+test('AA page parser strips the appended usage line and keeps the quota', async () => {
+  const { parseAaPage, errorCode } = await import('../src/model-evidence.mjs');
+  const r = parseAaPage('{"tier":"free","data":[]}\nArtificial Analysis API usage: tier=free; mcp_calls=97/100 remaining; resets=2026-11-12T15:33:40.000Z');
+  assert.deepEqual(r.body, { tier: 'free', data: [] });
+  assert.deepEqual(r.usage, { tier: 'free', remaining: 97, limit: 100, resetsAt: '2026-11-12T15:33:40.000Z' });
+  const timeout = new DOMException('timed out', 'TimeoutError');
+  assert.equal(errorCode(timeout), 'timeout', 'numeric DOMException code 23 is not a label');
+});
+
+test('AA paging stops before the quota reserve is spent', async () => {
+  let pages = 0;
+  const client = {
+    async listTools() { return [{ name: 'aa_language_models_free' }]; },
+    async call() { pages += 1; return `{"tier":"free","pagination":{"has_more":true},"data":[{"slug":"m${pages}"}]}\nArtificial Analysis API usage: tier=free; mcp_calls=10/100 remaining; resets=2026-11-12T00:00:00.000Z`; }
+  };
+  const r = await aaCatalog({ client, cache: createEvidenceCache({ file: null }), now: NOW });
+  assert.equal(r.ok, false);
+  assert.equal(r.error, 'quota_low');
+  assert.equal(pages, 1);
+});
+
+test('a truncated AA page is reported as truncated, not parsed', async () => {
+  const { parseAaPage } = await import('../src/model-evidence.mjs');
+  assert.throws(() => parseAaPage('{"data":[{"id":"34\n\n…truncated at 74899 of 95889 characters. Narrow the request with fields.\nArtificial Analysis API usage: tier=free; mcp_calls=95/100 remaining'), /truncated/);
+});

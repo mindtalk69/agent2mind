@@ -26,6 +26,7 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 
 const cmd = process.argv[2] || 'scan';
+if (cmd === 'hermes') await import('./hermes-cli.mjs'); // exits; needs no machine scan
 const scan = scanAll();
 const rows = [];
 for (const p of scan.projects) { try { rows.push(...parseRoutingLog(fs.readFileSync(path.join(p.dir, 'tasks', 'ROUTING-LOG.md'), 'utf8'))); } catch {} }

@@ -8,7 +8,9 @@ import { policyPointer } from '../src/policy.mjs';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-const prompt = read('docs/hermes-supervisor-instructions.txt');
+const promptFile = read('docs/hermes-supervisor-instructions.txt');
+// Instruction entries only: `# supersedes:` directives deliberately quote old lines.
+const prompt = promptFile.split('\n').filter((l) => !l.trim().startsWith('#')).join('\n');
 const policy = read('docs/orchestration-policy.md');
 const block = orchestratorBlock();
 const pointer = policyPointer();
@@ -50,6 +52,7 @@ test('the Hermes prompt removes the old independent-recovery rules', () => {
   ]) {
     assert.equal(prompt.includes(forbidden), false, `prompt still contains ${forbidden}`);
   }
+  assert.match(promptFile, /^# supersedes: When progress stalls$/m, 'the old stall-recovery line is removed from live profiles');
 });
 
 test('the Hermes prompt keeps the operational supervision rules', () => {

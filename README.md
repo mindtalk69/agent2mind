@@ -733,6 +733,12 @@ The MCP server in `mcp/capabilities.mjs` gives Hermes:
 - `mcp_agent2mind_jev_check_decision` — records the request and the returned verdict/failure in the coordination log
 - `mcp_agent2mind_coordination_record` — record an objective, acknowledgment, assignment, dispatch, handoff, result or decision with one correlation id
 - `mcp_agent2mind_coordination_state` / `coordination_inbox` — read observed handoffs, Hermes/JEV state and supervisor reports
+- `mcp_agent2mind_assessment_submit` — hand Hermes **one** authorized task package; it acknowledges, checks local
+  eligibility, fetches Artificial Analysis + modelgrep evidence (cached), consults JEV and dispatches or reports a blocker
+- `mcp_agent2mind_assessment_state` / `assessment_failure` / `assessment_decide` — read assessments, report a confirmed
+  worker failure (recommendation only), record the Orchestrator's accept/cancel/reassess/retry/reassign decision
+
+CLI: `node src/cli.mjs hermes submit --task task.json | state | tick | failure | decide | runtime` (see docs/HERMES.md).
 
 Artificial Analysis is configured separately as `mcp__artificial_analysis__*` and is the preferred
 external source for benchmarks, speed, pricing and context. `mcp_agent2mind_model_feedback`
