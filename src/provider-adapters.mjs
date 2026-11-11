@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey } from './provider-kinds.mjs';
+import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey, canonicalEndpoint } from './provider-kinds.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 // Keep this module dependency-free apart from node/providers so it can be used
@@ -320,7 +320,7 @@ export function clineProviderId(provider) {
 
 function clineBaseUrl(provider) {
   if (['openai', 'openrouter', 'anthropic'].includes(provider.kind)) return '';
-  return String(provider.endpoint || provider.baseUrl || kindMeta(provider.kind).baseUrl || '').trim().replace(/\/+$/, '');
+  return canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || kindMeta(provider.kind).baseUrl);
 }
 
 function clineEnvKey(kind) {
@@ -369,7 +369,7 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
   const meta = kindMeta(provider.kind);
   const endpoint = provider.kind === 'azure-foundry'
     ? foundryGooseEndpoint(provider.endpoint || provider.baseUrl)
-    : String(provider.endpoint || provider.baseUrl || meta.baseUrl || '').trim();
+    : canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || meta.baseUrl);
   if (endpoint) out[providerEndpointKey(provider)] = endpoint;
   if (keyValue) out[providerEnvKey(provider)] = keyValue;
   else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;

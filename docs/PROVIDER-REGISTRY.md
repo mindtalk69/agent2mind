@@ -444,6 +444,9 @@ is gitignored, so a fresh checkout registers them before binding.
   base URL `https://ai.sumopod.com/v1` (Bearer key). Model ids are account-specific, so the registry
   entry starts empty; press **Fetch models** after the key is saved. The docs describe the API as
   text-only.
+- **Endpoint normalization.** A first-party provider saved as only its origin is canonicalized to the
+  kind's versioned path on write and read (`https://ai.sumopod.com` → `.../v1`); model discovery uses
+  the same canonical URL. A custom host is left untouched.
 - **What Apply writes.** `goose` updates `providers.<id>.model` (and `active_provider`) in
   `~/.config/goose/config.yaml`, leaving an existing `base_url`/`api_key` untouched. `opencode`
   writes an OpenAI-compatible block in `opencode.json` with `apiKey: "{env:…}"` so the secret stays

@@ -36,6 +36,15 @@ function fleetProjects(scan) {
     name: p.name,
     hasFleet: !!p.hasFleet,
     updated: p.fleetUpdated || null,
+    // The project's assigned limit and the optional throttle are separate facts:
+    // the limit is its ready + dispatchable lanes (or the lower of that and a
+    // numeric ceiling). Neither counts tooling, which is not an agent lane.
+    maxConcurrent: p.fleet?.policy?.maxConcurrent ?? null,
+    // An explicit null means "no ceiling"; only a missing field falls back to the
+    // old convention where maxConcurrent itself was the ceiling.
+    maxConcurrentCeiling: p.fleet?.policy?.maxConcurrentCeiling === undefined
+      ? (p.fleet?.policy?.maxConcurrent ?? null)
+      : p.fleet.policy.maxConcurrentCeiling,
     lanes: (Array.isArray(p.fleet?.lanes) ? p.fleet.lanes : [])
       .filter((l) => l && l.agent)
       .map((l) => ({

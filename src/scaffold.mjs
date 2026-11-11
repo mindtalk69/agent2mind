@@ -116,7 +116,9 @@ This file is the chronological evidence of which agent works here and what chang
 `;
 
 function lanesFor(strategy, ids) {
-  const use = ids && ids.length ? ids : strategy.agents.filter((a) => a.enabled).map((a) => a.id);
+  // An explicit list is the project's assignment. An empty list means none:
+  // selecting no worker must not scaffold the whole enabled roster.
+  const use = Array.isArray(ids) ? ids : strategy.agents.filter((a) => a.enabled).map((a) => a.id);
   return use.filter((id) => AGENTS.some((a) => a.id === id)).map((id) => {
     const a = strategy.agents.find((x) => x.id === id) || {};
     return { agent: id, lane: a.lane, model: a.model || null, flags: compose(a) || null, verified: null };
@@ -140,6 +142,12 @@ export function scaffold({ name, stack = 'node', root, git = true, lanes = [], s
   };
 
   const laneList = lanesFor(strategy, lanes);
+  // A new project starts with the lanes the operator selected. They are declared,
+  // not yet scanned. There is no ceiling by default; a numeric strategy cap is
+  // applied as a throttle when one is set.
+  const rawCeiling = strategy.policy && strategy.policy.maxConcurrent;
+  const n = Number(rawCeiling);
+  const ceiling = rawCeiling == null || rawCeiling === 'auto' || !Number.isFinite(n) || n < 0 ? null : Math.floor(n);
 
   put('README.md', `# ${name}\n\nFleet-managed project. Briefs live in \`tasks/\`, the lane map in \`docs/agents/fleet.json\`.\n\n## Dispatch\n\n\`\`\`bash\nagent-dispatch run codex agent/codex/first-task tasks/agent-codex-first-task.md --bg\n\`\`\`\n`);
   put('tasks/TEMPLATE.md', BRIEF_TEMPLATE);
@@ -147,7 +155,12 @@ export function scaffold({ name, stack = 'node', root, git = true, lanes = [], s
   put('docs/agents/fleet.json', JSON.stringify({
     schema: 1, source: 'agent2mind', project: name, stack: st,
     updated: new Date().toISOString(), reviewed: new Date().toISOString().slice(0, 10),
-    policy: strategy.policy, lanes: laneList
+    policy: {
+      ...strategy.policy,
+      maxConcurrent: ceiling == null ? laneList.length : Math.min(ceiling, laneList.length),
+      maxConcurrentCeiling: ceiling
+    },
+    lanes: laneList
   }, null, 2) + '\n');
   put('.agent-setup.sh', SETUP[st], 0o755);
   put('.gitignore', stack === 'node'
@@ -244,11 +257,7 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
     const same = normalize(raw) === normalize(merged);
     entries.push({ file: fleetRel, action: same ? 'skip' : 'replace', content: same ? null : merged, note: same ? 'lane map up to date' : 'lane map merged from the strategy' });
   } else {
-    add(fleetRel, JSON.stringify({
-      schema: 1, source: 'agent2mind', project, stack: p.stack,
-      updated: new Date().toISOString(), reviewed: new Date().toISOString().slice(0, 10),
-      policy: strategy.policy, lanes: lanesFor(strategy, ((strategy.projects && strategy.projects[project]) || {}).agents || [])
-    }, null, 2) + String.fromCharCode(10), 'lane map');
+    add(fleetRel, JSON.stringify(fleetNext, null, 2) + String.fromCharCode(10), 'lane map');
   }
   add('.agent-setup.sh', p.stack === 'python' ? pythonHook(dir) : SETUP[p.stack] || SETUP.other, 'dependency step for ' + p.stack);
 

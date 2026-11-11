@@ -67,7 +67,18 @@ function readLocalFleet(root) {
       usedHere: !!(l.usedHere ?? l.dispatches),
       verified: l.verified || null
     }));
-  return { ok: true, root: dir, fleetPath, name: fleet.project || path.basename(dir), updated: fleet.updated || null, lanes };
+  const policy = fleet.policy || {};
+  return {
+    ok: true, root: dir, fleetPath, name: fleet.project || path.basename(dir), updated: fleet.updated || null, lanes,
+    // The project's assigned limit and the fleet ceiling are separate facts. A
+    // missing policy is unknown, not unlimited; an explicit 0 means no lanes.
+    policy: {
+      maxConcurrent: policy.maxConcurrent ?? null,
+      maxConcurrentCeiling: policy.maxConcurrentCeiling === undefined
+        ? (policy.maxConcurrent ?? null)
+        : policy.maxConcurrentCeiling
+    }
+  };
 }
 function toolList() {
   return [
@@ -439,11 +450,19 @@ async function callTool(name, args) {
       });
     }
     if (assignment) agents.sort((a, b) => Number(b.assigned) - Number(a.assigned) || a.id.localeCompare(b.id));
+    const cap = local?.policy
+      || (snapshotProject ? {
+        maxConcurrent: snapshotProject.maxConcurrent ?? null,
+        maxConcurrentCeiling: snapshotProject.maxConcurrentCeiling === undefined
+          ? (snapshotProject.maxConcurrent ?? null)
+          : snapshotProject.maxConcurrentCeiling
+      } : null);
     const project = assignment ? {
       name: local ? local.name : assignment.name,
       updated: local ? local.updated : assignment.updated,
       lanes: assignment.lanes,
       source: assignmentSource,
+      ...(cap ? { maxConcurrent: cap.maxConcurrent, maxConcurrentCeiling: cap.maxConcurrentCeiling } : {}),
       ...(local ? { root: local.root, fleetPath: local.fleetPath } : {})
     } : null;
     const warnings = [];
@@ -465,7 +484,11 @@ async function callTool(name, args) {
     return textResult({
       generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null,
       ...(project ? { project } : {}),
-      projects: projects.map((p) => ({ name: p.name, hasFleet: p.hasFleet, updated: p.updated, lanes: p.lanes.length })),
+      projects: projects.map((p) => ({
+        name: p.name, hasFleet: p.hasFleet, updated: p.updated, lanes: p.lanes.length,
+        maxConcurrent: p.maxConcurrent ?? null,
+        maxConcurrentCeiling: p.maxConcurrentCeiling === undefined ? (p.maxConcurrent ?? null) : p.maxConcurrentCeiling
+      })),
       ...(assignmentSource === 'snapshot' ? { warning: 'assignment came from the service scan, not this workspace; pass projectRoot to read this checkout' } : {}),
       ...(nameMismatch ? { warning: `projectRoot fleet names "${local.name}", not "${projectName}"` } : {}),
       warnings,

@@ -107,6 +107,21 @@ export const PROVIDER_KINDS = {
   }
 };
 
+// A first-party kind has a known API path (`/v1`, `/api/v1`, …). If the
+// registry stores only the origin (the SumoPod entry did), adapters would call
+// `https://ai.sumopod.com/chat/completions` instead of `/v1/...`. Fill in the
+// known path only when the host is the kind's own host; a custom gateway on
+// another host is left untouched.
+export function canonicalEndpoint(kind, value) {
+  const text = String(value || '').trim().replace(/\/+$/, '');
+  const meta = PROVIDER_KINDS[kind];
+  if (!text || !meta || !meta.baseUrl) return text;
+  let given, base;
+  try { given = new URL(text); base = new URL(meta.baseUrl); } catch { return text; }
+  if (given.origin !== base.origin || (given.pathname && given.pathname !== '/')) return text;
+  const path = base.pathname.replace(/\/+$/, '');
+  return path && path !== '/' ? base.origin + path : text;
+}
 
 // Foundry/OpenAI v1 endpoints use /v1 paths and reject the dated api-version
 // query parameter. Keep this check in one place for adapters and probes.

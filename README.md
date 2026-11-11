@@ -776,7 +776,9 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
   never routed around;
 - treat integration as a first-class task: merge only after required checks, reviews, combined-behavior
   verification and authorization pass;
-- respect `onlyCoordinatorDispatches` and `maxConcurrent`;
+- respect `onlyCoordinatorDispatches` and the project's effective `maxConcurrent` (its assigned,
+  ready and dispatchable lanes; an optional numeric ceiling throttles it; an empty lane list means
+  nothing to dispatch);
 - report the required handoff fields or stop rather than guessing.
 
 The same gate runs in the backend (`src/delegation.mjs`): `recommend_model` returns

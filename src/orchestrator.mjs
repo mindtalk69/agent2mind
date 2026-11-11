@@ -207,7 +207,9 @@ prepare the concrete, reviewable result and request approval — never bypass pr
 
 ### 6. Distribute every task properly
 
-1. Check \`policy.onlyCoordinatorDispatches\`, \`policy.maxConcurrent\`, and the excluded coordinators.
+1. Check \`policy.onlyCoordinatorDispatches\`, the project's effective \`policy.maxConcurrent\` (no fleet
+   ceiling by default; a numeric \`policy.maxConcurrentCeiling\` throttles it), and the excluded
+   coordinators.
 2. Decompose into the smallest independent tasks. Every task must have:
    - objective and acceptance criteria;
    - an explicit \`Files:\` allowlist;
@@ -215,10 +217,12 @@ prepare the concrete, reviewable result and request approval — never bypass pr
    - its dependencies and one owner.
 3. Choose one **enabled** worker whose lane matches the task in \`fleet.json\`. If no lane matches,
    keep the task with Claude and say so; never promote an agent just because it is dispatchable.
-   Respect \`maxConcurrent\`; run independent tasks in parallel, but serialize shared files and
-   dependent tasks. Once an objective is approved, Hermes verifies each ready assignment with JEV
-   and the scheduler may dispatch it; Claude retains approval of scope and final acceptance, not a
-   manual click per task.
+   Respect the project's effective \`maxConcurrent\`: by default it is the number of assigned lanes
+   that are both ready and dispatchable; when a numeric ceiling is set, it is the lower of the two.
+   An empty lane list means no worker is assigned here, so nothing in this project is dispatchable.
+   Run independent tasks in parallel, but serialize shared files and dependent tasks. Once an
+   objective is approved, Hermes verifies each ready assignment with JEV and the scheduler may
+   dispatch it; Claude retains approval of scope and final acceptance, not a manual click per task.
 4. Hermes verifies every assignment with JEV; routine work may rely on a valid JEV-reviewed matching
    policy. Claude keeps ownership of scope approval, the recovery decision, and final acceptance,
    not every routine dispatch.

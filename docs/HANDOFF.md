@@ -1,5 +1,33 @@
 # Handoff — state of agent2mind
 
+_2026-11-11, SumoPod endpoint: the registered `sumopod` provider had
+`endpoint: https://ai.sumopod.com` (no `/v1`), so Cline's `providers.json`,
+`SUMOPOD_BASE_URL` and model discovery would have called the wrong path. The registry now
+canonicalizes an origin-only first-party endpoint to the kind's versioned path on write and read;
+the stored entry is `https://ai.sumopod.com/v1`. Cline writes
+`baseUrl: https://ai.sumopod.com/v1` with the bound model (currently
+`deepseek-v4.1-flash-1017`), and discovery hits `/v1/models`. A custom host is untouched. Also
+verified against the installed Cline 3.0.74: its own `cline auth -p openai-native …` writes the same
+`providers.openai-native.settings` shape (`provider`, `apiKey`, `model`, `baseUrl`), checked in an
+isolated `--data-dir` run so the real profile was not touched. Verified: `npm test` 478/478._
+
+_2026-11-11, per-project concurrency: `strategy.policy.maxConcurrent` is now an optional fleet-wide
+throttle and `null` means **no ceiling** (the default). The fleet/roster plus the project assignment
+are the bound. Every generated `docs/agents/fleet.json` records the project's effective limit — all
+assigned lanes that are ready and dispatchable, or the lower of that and a numeric throttle — plus
+`policy.maxConcurrentCeiling` (`null` when there is none). The three registrations stay separate: the
+fleet/roster is the registered agents and their mechanism facts, a project records which of them it
+needs, and tooling (RTK, jCodeMunch, TokenEconomizer) is a third-party per-project registration that
+is never an agent lane. An empty project assignment is zero lanes, not the enabled roster:
+`fleetJson()`/`laneBlock()` no longer expand it, the generated table says “no lanes assigned”, and the
+effective limit is `0` (never read as unlimited). agent2mind itself has no assigned lanes, so its
+fleet advertises 0 with no ceiling. `fleet_capabilities` exposes both numbers per project, and the
+orchestrator/Hermes instructions carry the rule. Verified: `npm test` 477/477. Remaining: restart the
+service so the running dashboard loads the new generator, then **Preview plan → Apply** as `orca` to
+regenerate the assigned project fleets — sapa-bnn should become 10 (all dispatchable assigned lanes)
+and sim-koreksi 6. The `mlk` checkout cannot write those sibling project directories (read-only
+here), so their fleets still say 3 until that Apply runs._
+
 _2026-11-11, light-theme readability polish (dark preserved): the map keeps its layout, agent
 colors, execution behavior and animations; all visual changes are light-scoped tokens or
 `html[data-theme="light"]` overrides. Canvas grid reduced to a whisper (`--map-grid` .05→.022,

@@ -13,6 +13,27 @@ const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const mkdirp = (d) => fs.mkdirSync(d, { recursive: true });
 
+// `strategy.policy.maxConcurrent` is an optional fleet-wide throttle. The
+// default is no ceiling: the fleet/roster and the project assignment already
+// bound how many workers can run. A project records the effective limit it may
+// run, so a project with three ready lanes does not advertise eleven. An empty
+// project assignment is a real state, not a licence to run the whole roster.
+export const DEFAULT_MAX_CONCURRENT = null;
+function ceilingOf(policy) {
+  const raw = policy && policy.maxConcurrent;
+  if (raw == null || raw === '' || raw === 'auto') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+}
+const runnableLanes = (lanes) => (Array.isArray(lanes) ? lanes : [])
+  .filter((l) => l && l.enabled !== false && l.ready === true && l.dispatchable !== false).length;
+export function effectiveMaxConcurrent(ceiling, lanes) {
+  const runnable = runnableLanes(lanes);
+  if (ceiling == null) return runnable;
+  const cap = Math.max(0, Math.floor(Number(ceiling) || 0));
+  return Math.min(cap, runnable);
+}
+
 export function defaultStrategy(scan) {
   const agents = scan.agents.map((a) => ({
     id: a.id, enabled: true, lane: a.lane,
@@ -28,7 +49,7 @@ export function defaultStrategy(scan) {
   return {
     version: 1, updated: TS(), source: 'agent2mind',
     policy: {
-      maxConcurrent: 3,
+      maxConcurrent: DEFAULT_MAX_CONCURRENT,
       onlyCoordinatorDispatches: true,
       exclude: ['claude'],
       laneRule: 'a lane exists only after ~3 logged dispatches',
@@ -89,6 +110,11 @@ export function validateStrategy(s) {
     for (const [provider, model] of Object.entries(a.providerModels || {})) {
       if (/\s/.test(String(model || ''))) errors.push(`${a.id}: ${provider} model must be one token`);
     }
+  }
+  const maxConcurrent = s.policy && s.policy.maxConcurrent;
+  if (maxConcurrent != null && maxConcurrent !== 'auto'
+    && !(Number.isFinite(Number(maxConcurrent)) && Number(maxConcurrent) >= 0)) {
+    errors.push('policy.maxConcurrent must be null (no ceiling), "auto", or a non-negative number');
   }
   return errors;
 }
@@ -218,39 +244,48 @@ function replaceOrAppend(raw, varName, value) {
 
 export function fleetJson(s, projectName, scan) {
   const cfg = s.projects[projectName] || {};
-  const wanted = (cfg.agents && cfg.agents.length ? cfg.agents : s.agents.filter((a) => a.enabled).map((a) => a.id));
+  // Three layers stay separate: the fleet/roster supplies registered agents and
+  // their mechanism facts (ready, dispatcher support); this project supplies the
+  // agents it needs; tooling is a third-party registration and never a lane.
+  // An empty assignment is a real state: no worker has a lane here. Do not fall
+  // back to the enabled roster — that made "unassigned" look like "every agent".
+  const wanted = Array.isArray(cfg.agents) ? cfg.agents : [];
   const defaultAgent = wanted[0];
   const defaultLane = cfg.defaultLane || (s.agents.find((a) => a.id === defaultAgent) || {}).lane || null;
   const runtime = {
     ...(defaultLane ? { defaultLane } : {}),
     ...(cfg.dispatcher ? { dispatcher: cfg.dispatcher } : {})
   };
+  const ceiling = ceilingOf(s.policy);
+  const lanes = wanted.map((id) => {
+    const a = s.agents.find((x) => x.id === id) || {};
+    const seen = scan.agents.find((x) => x.id === id) || {};
+    const ov = (cfg.lanes && cfg.lanes[id]) || {};
+    const merged = { ...a, model: ov.model || a.model, effort: ov.effort || a.effort };
+    const laneProvider = ov.provider || a.provider || 'native';
+    const laneFallback = Array.isArray(ov.providerFallback) ? ov.providerFallback : (a.providerFallback || []);
+    return {
+      agent: id, enabled: a.enabled !== false, lane: a.lane || seen.lane, model: merged.model, effort: merged.effort || null,
+      ...(laneProvider !== 'native' || laneFallback.length ? {
+        provider: laneProvider,
+        providerFallback: laneFallback,
+        providerModels: { ...(a.providerModels || {}), ...(ov.providerModels || {}) }
+      } : {}),
+      fallbackModels: Array.isArray(ov.fallback) ? ov.fallback : [],
+      flags: compose(merged),
+      ready: !!seen.ready, verified: seen.ready ? TS().slice(0, 10) : null,
+      dispatchable: seen.id ? seen.dispatchable !== false : null,
+      usedHere: (scan.projects.find((p) => p.name === projectName)?.agentsUsed || []).includes(id)
+    };
+  });
   return {
     schema: 1, source: 'agent2mind', updated: s.updated, reviewed: TS().slice(0, 10),
     ...(cfg.controller ? { controller: cfg.controller } : {}),
-    policy: s.policy,
+    // The ceiling is an optional throttle; the effective number is what this
+    // project's assigned, registered lanes can actually run right now.
+    policy: { ...(s.policy || {}), maxConcurrent: effectiveMaxConcurrent(ceiling, lanes), maxConcurrentCeiling: ceiling },
     ...(Object.keys(runtime).length ? { runtime } : {}),
-    lanes: wanted.map((id) => {
-      const a = s.agents.find((x) => x.id === id) || {};
-      const seen = scan.agents.find((x) => x.id === id) || {};
-      const ov = (cfg.lanes && cfg.lanes[id]) || {};
-      const merged = { ...a, model: ov.model || a.model, effort: ov.effort || a.effort };
-      const laneProvider = ov.provider || a.provider || 'native';
-      const laneFallback = Array.isArray(ov.providerFallback) ? ov.providerFallback : (a.providerFallback || []);
-      return {
-        agent: id, lane: a.lane || seen.lane, model: merged.model, effort: merged.effort || null,
-        ...(laneProvider !== 'native' || laneFallback.length ? {
-          provider: laneProvider,
-          providerFallback: laneFallback,
-          providerModels: { ...(a.providerModels || {}), ...(ov.providerModels || {}) }
-        } : {}),
-        fallbackModels: Array.isArray(ov.fallback) ? ov.fallback : [],
-        flags: compose(merged),
-        ready: !!seen.ready, verified: seen.ready ? TS().slice(0, 10) : null,
-        dispatchable: seen.id ? seen.dispatchable !== false : null,
-        usedHere: (scan.projects.find((p) => p.name === projectName)?.agentsUsed || []).includes(id)
-      };
-    })
+    lanes
   };
 }
 
@@ -277,17 +312,42 @@ export function mergeFleet(existingRaw, generated) {
   return { ...old, ...generated, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
 }
 
-export function laneBlock(s, ids) {
-  const keep = ids && ids.length ? new Set(ids) : null;
+export function laneBlock(s, ids, { maxConcurrent, ceiling } = {}) {
+  // `ids` undefined means the global roster block. An explicit array is this
+  // project's assignment, and an empty array really means "no lanes assigned" —
+  // it must not expand to the whole enabled roster.
+  const keep = Array.isArray(ids) ? new Set(ids) : null;
   const rows = s.agents.filter((a) => a.enabled && (!keep || keep.has(a.id))).map((a) => {
     const d = AGENTS.find((x) => x.id === a.id) || {};
     return `| \`${a.id}\` | ${a.model || '—'} | ${a.lane} | \`${compose(a) || '—'}\` |`;
   });
+  const none = keep && rows.length === 0;
+  const hasRows = rows.length > 0;
+  if (none) rows.push('| _none_ | — | no lanes assigned in this project | — |');
+  const global = !Array.isArray(ids);
+  const configured = ceiling !== undefined ? ceiling : ceilingOf(s.policy);
+  const declared = rows.length;
+  const limit = maxConcurrent != null
+    ? maxConcurrent
+    : (global ? null : (configured == null ? declared : Math.min(configured, declared)));
+  let scope;
+  if (!hasRows) scope = 'No lanes assigned (0 concurrent)';
+  else if (global) {
+    scope = configured == null
+      ? 'No fleet ceiling; each project runs its assigned, ready + dispatchable lanes'
+      : `Max ${configured} concurrent`;
+  } else if (configured == null) {
+    scope = `Max ${limit} concurrent (no ceiling)`;
+  } else if (limit === configured) {
+    scope = `Max ${limit} concurrent`;
+  } else {
+    scope = `Max ${limit} concurrent (ceiling ${configured})`;
+  }
   return [
     '<!-- agent2mind:lanes:start -->',
     '| Worker | Model | Lane | Flags |', '|---|---|---|---|', ...rows,
     '',
-    `_Generated by agent2mind on ${TS().slice(0, 10)}. Max ${s.policy.maxConcurrent} concurrent; one coordinator dispatches._`,
+    `_Generated by agent2mind on ${TS().slice(0, 10)}. ${scope}; one coordinator dispatches._`,
     '<!-- agent2mind:lanes:end -->'
   ].join('\n');
 }
@@ -435,14 +495,18 @@ export function buildPlan(s, scan, opts = {}) {
     if (!proj) continue;
     const file = path.join(proj.dir, 'docs', 'agents', 'fleet.json');
     const before = read(file) || '';
-    const after = JSON.stringify(mergeFleet(before, fleetJson(s, name, scan)), null, 2) + '\n';
+    const fleet = mergeFleet(before, fleetJson(s, name, scan));
+    const after = JSON.stringify(fleet, null, 2) + '\n';
     if (before !== after && (!before || withoutFleetStamp(before) !== withoutFleetStamp(after))) {
       changes.push({ target: `project:${name}`, kind: 'fleet.json', file, before, after });
     }
 
     // Keep the generated schema docs' lane tables in sync with the strategy.
     // Only marker-delimited blocks are touched; hand-written text is never rewritten.
-    const block = laneBlock(s, Array.isArray(cfg.agents) ? cfg.agents : []);
+    const block = laneBlock(s, Array.isArray(cfg.agents) ? cfg.agents : [], {
+      maxConcurrent: fleet.policy.maxConcurrent,
+      ceiling: fleet.policy.maxConcurrentCeiling
+    });
     for (const docName of ['CLAUDE.md', 'AGENTS.md']) {
       const doc = path.join(proj.dir, docName);
       const raw = read(doc);
@@ -499,7 +563,8 @@ export function applyPlan(plan, { confirm = false } = {}) {
 export function exportMarkdown(s, scan, health, spend, gate) {
   const L = [];
   L.push('# Agent fleet strategy', '', `_Generated by agent2mind on ${TS().slice(0, 10)} · machine \`${scan.home}\` · orca ${scan.orca || 'n/a'}_`, '');
-  L.push('## Policy', '', `- Max concurrent: **${s.policy.maxConcurrent}**`, `- Only the coordinator dispatches: **${s.policy.onlyCoordinatorDispatches}**`, `- Excluded from model management: ${(s.policy.exclude || []).map((x) => `\`${x}\``).join(', ') || 'none'}`, `- ${s.policy.laneRule}`, '');
+  const ceiling = ceilingOf(s.policy);
+  L.push('## Policy', '', `- Max concurrent ceiling: ${ceiling == null ? '**none** (each project runs its assigned, ready + dispatchable lanes; set a number to throttle)' : `**${ceiling}** (project limit = min(ceiling, ready + dispatchable lanes))`}`, `- Only the coordinator dispatches: **${s.policy.onlyCoordinatorDispatches}**`, `- Excluded from model management: ${(s.policy.exclude || []).map((x) => `\`${x}\``).join(', ') || 'none'}`, `- ${s.policy.laneRule}`, '');
   L.push('## Roster', '', '| Worker | Lane | Model | Flags | Ready | Health | Dispatches |', '|---|---|---|---|---|---|---|');
   for (const a of s.agents) {
     const seen = scan.agents.find((x) => x.id === a.id) || {};

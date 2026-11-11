@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PROVIDER_KINDS } from '../src/provider-kinds.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { PROVIDER_KINDS, canonicalEndpoint } from '../src/provider-kinds.mjs';
 import { discoverProviderModels } from '../src/provider-discovery.mjs';
-import { canBind, opencodeConfig, providerEnv } from '../src/provider-adapters.mjs';
-import { validateProvider } from '../src/provider-registry.mjs';
+import { canBind, opencodeConfig, providerConfigChange, providerEnv } from '../src/provider-adapters.mjs';
+import { validateProvider, normalizeProvider, loadProviders } from '../src/provider-registry.mjs';
 
 test('opencode-go and sumopod are first-class provider kinds', () => {
   const oc = PROVIDER_KINDS['opencode-go'];
@@ -34,7 +37,7 @@ test('model discovery uses the right URL and Bearer key for both providers', asy
   assert.equal(calls[0].url, 'https://opencode.ai/inference/go/v1/models');
   assert.equal(calls[0].headers.authorization, 'Bearer go-key');
 
-  const sumo = await discoverProviderModels({ kind: 'sumopod' }, 'sumo-key', { fetchImpl });
+  const sumo = await discoverProviderModels({ kind: 'sumopod', endpoint: 'https://ai.sumopod.com' }, 'sumo-key', { fetchImpl });
   assert.equal(sumo.ok, true);
   assert.equal(calls[1].url, 'https://ai.sumopod.com/v1/models');
   assert.equal(calls[1].headers.authorization, 'Bearer sumo-key');
@@ -75,4 +78,36 @@ test('providerEnv falls back to the kind base URL and vault env name', () => {
     SUMOPOD_BASE_URL: 'https://ai.sumopod.com/v1',
     SUMOPOD_API_KEY: 'k'
   });
+});
+
+test('an origin-only first-party endpoint is filled with the kind path on write and read', () => {
+  assert.equal(canonicalEndpoint('sumopod', 'https://ai.sumopod.com'), 'https://ai.sumopod.com/v1');
+  assert.equal(canonicalEndpoint('sumopod', 'https://ai.sumopod.com/'), 'https://ai.sumopod.com/v1');
+  assert.equal(canonicalEndpoint('sumopod', 'https://ai.sumopod.com/v1'), 'https://ai.sumopod.com/v1');
+  assert.equal(canonicalEndpoint('sumopod', 'https://proxy.example.com'), 'https://proxy.example.com');
+  assert.equal(canonicalEndpoint('opencode-go', 'https://opencode.ai'), 'https://opencode.ai/inference/go/openai/v1');
+  assert.equal(canonicalEndpoint('azure-foundry', 'https://x.services.ai.azure.com'), 'https://x.services.ai.azure.com');
+
+  assert.equal(normalizeProvider({ id: 'sumopod', kind: 'sumopod', endpoint: 'https://ai.sumopod.com' }).endpoint,
+    'https://ai.sumopod.com/v1');
+
+  // The exact bug: an origin-only stored endpoint reached Cline's config and env.
+  const sumo = { id: 'sumopod', kind: 'sumopod', endpoint: 'https://ai.sumopod.com' };
+  assert.equal(providerEnv(sumo, { keyValue: 'k', agentId: 'cline' }).SUMOPOD_BASE_URL, 'https://ai.sumopod.com/v1');
+  const cline = JSON.parse(providerConfigChange('cline', sumo, {
+    model: 'deepseek-v4.1-flash:netra', home: '/tmp/x', readFile: () => null
+  }).after);
+  assert.equal(cline.providers['openai-native'].settings.baseUrl, 'https://ai.sumopod.com/v1');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-prov-'));
+  try {
+    const file = path.join(dir, 'providers.json');
+    fs.writeFileSync(file, JSON.stringify({
+      version: 1,
+      providers: [{ id: 'sumopod', kind: 'sumopod', endpoint: 'https://ai.sumopod.com', models: [] }]
+    }));
+    assert.equal(loadProviders({ file }).providers[0].endpoint, 'https://ai.sumopod.com/v1');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

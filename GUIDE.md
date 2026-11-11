@@ -113,6 +113,12 @@ decision (`delegate`, `queue`, `blocked`, `orchestrator-exception`), and
 `node src/cli.mjs policy <project>|--all [--yes]` places only that policy and the root-instruction
 pointer.
 
+The generated `fleet.json` also carries the project's concurrency: `policy.maxConcurrent` is the
+effective limit — all assigned lanes that are ready and dispatchable, or the lower of that and an
+optional numeric throttle — and `policy.maxConcurrentCeiling` echoes the throttle (`null` when there
+is none). An empty lane list means zero lanes, not the whole enabled roster, so a project with no
+assigned workers advertises `0`.
+
 ### 4.3 Apply the strategy to more projects
 
 **Projects** → tick the projects. The **agents** column shows the saved `fleet.json` lanes (or strategy

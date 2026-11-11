@@ -13,7 +13,7 @@ const scan = {
   ],
   projects: [{
     name: 'demo', hasFleet: true, fleetUpdated: '2026-01-01T00:00:00.000Z',
-    fleet: { lanes: [
+    fleet: { policy: { maxConcurrent: 2, maxConcurrentCeiling: 8 }, lanes: [
       { agent: 'codex', lane: 'core implementation', model: 'gpt-5', dispatches: false },
       { agent: 'dsh', lane: 'long-tail fixes', model: 'deepseek-v4-pro', usedHere: true }
     ] }
@@ -50,6 +50,8 @@ test('project lanes distinguish assignment history from machine dispatchability'
   assert.equal(demo.hasFleet, true);
   assert.equal(demo.lanes.find((l) => l.agent === 'codex').usedHere, false);
   assert.equal(demo.lanes.find((l) => l.agent === 'dsh').usedHere, true);
+  assert.equal(demo.maxConcurrent, 2);
+  assert.equal(demo.maxConcurrentCeiling, 8);
   assert.equal(caps.agents.find((a) => a.id === 'codex').dispatchable, true);
 });
 
@@ -104,4 +106,20 @@ test('observed model evidence is attached without replacing the configured model
   const rec = recommendFromCapabilities(withObs, { taskType: 'core' });
   assert.equal(rec[0].observedModel, 'gpt-5');
   assert.equal(rec[0].modelMatches, true);
+});
+
+test('an explicit null ceiling is preserved instead of falling back to the effective limit', () => {
+  const c = buildCapabilities({
+    scan: {
+      agents: [],
+      projects: [{ name: 'p', hasFleet: true, fleet: { policy: { maxConcurrent: 4, maxConcurrentCeiling: null }, lanes: [] } }]
+    },
+    strategy: { agents: [] },
+    health: { agents: {} },
+    openrouter: { models: { models: [] } },
+    policy: { maxAgents: 0, coordinators: [], rules: {} },
+    generatedAt: '2026-01-01T00:00:00.000Z'
+  });
+  assert.equal(c.projects[0].maxConcurrent, 4);
+  assert.equal(c.projects[0].maxConcurrentCeiling, null);
 });

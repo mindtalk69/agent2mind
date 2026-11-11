@@ -34,6 +34,7 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   fs.mkdirSync(path.join(local, 'docs', 'agents'), { recursive: true });
   fs.writeFileSync(path.join(local, 'docs', 'agents', 'fleet.json'), JSON.stringify({
     project: 'demo', updated: '2026-02-02T00:00:00.000Z',
+    policy: { maxConcurrent: 2, maxConcurrentCeiling: 8 },
     lanes: [
       { agent: 'dsh', lane: 'long-tail fixes', model: 'deepseek-v4-pro', usedHere: true, dispatchable: true, ready: true },
       { agent: 'goose', lane: 'core implementation', model: null, usedHere: false }
@@ -95,6 +96,8 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   assert.equal(locallyScoped.context.assignmentSource, 'local');
   assert.equal(locallyScoped.context.projectRoot, local);
   assert.equal(locallyScoped.project.source, 'local');
+  assert.equal(locallyScoped.project.maxConcurrent, 2);
+  assert.equal(locallyScoped.project.maxConcurrentCeiling, 8);
   const localCodex = locallyScoped.agents.find((a) => a.id === 'codex');
   assert.equal(localCodex.assigned, false);
   assert.equal(localCodex.dispatchable, true);

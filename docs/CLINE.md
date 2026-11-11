@@ -35,6 +35,14 @@ cline auth -p openai-native -k <SUMOPOD_API_KEY> \
   -m <model-id> -b https://ai.sumopod.com/v1
 ```
 
+Verified against the installed Cline 3.0.74: `cline auth -p openai-native …` writes the same
+`providers.openai-native.settings` shape (`provider`, `apiKey`, `model`, `baseUrl`), and an isolated
+`--data-dir` run was used to check it without touching the real profile.
+
+An origin-only endpoint for a first-party kind is normalized to its versioned path on write and read
+(`https://ai.sumopod.com` → `https://ai.sumopod.com/v1`), so both `providers.json` and the env carry
+the OpenAI-compatible URL. A custom gateway on another host is left untouched.
+
 Then choose **Cline → provider** in the dashboard. `providerFlags('cline', …)` adds `-P <id>` to the
 lane command; the model comes from the lane/strategy model.
 

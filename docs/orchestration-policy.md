@@ -431,6 +431,28 @@ A configurable, lightweight reconciliation check recovers missed events. It insp
 state (Orca task/worker lists, `agent-dispatch` status files); it never invokes a model just to ask
 whether agents are idle.
 
+### Concurrency and assignment
+
+Three registrations stay distinct. The **fleet/roster** (`data/agents.json`, the live scan) says which
+agents are registered and what their mechanism facts are: ready, dispatcher support, model. A
+**project** says which of those registered agents it needs; that assignment is the lane list in the
+project's `docs/agents/fleet.json`. **Tooling** (RTK, jCodeMunch, TokenEconomizer) is a third-party
+registration for a project and is not an agent lane.
+
+`strategy.policy.maxConcurrent` is an optional fleet-wide **throttle**; `null` (the default) means
+no ceiling. Each project's fleet records the **effective** limit it may run:
+
+```text
+effective = assigned lanes that are both ready and dispatchable   # no ceiling
+effective = min(numeric ceiling, those lanes)                     # optional throttle
+```
+
+The fleet echoes the throttle as `policy.maxConcurrentCeiling` (`null` when there is none). Use the
+effective number for dispatch. An empty `agents` array means no lanes are assigned: the fleet has no
+lanes and the effective limit is `0`. Never expand an empty assignment to the whole enabled roster,
+and never treat `0` as unlimited. The Hermes gateway's own run cap and provider capacity remain the
+hard limits; the fleet number is not a second machine-capacity guard.
+
 ### Safe dispatch
 
 Before assigning work, verify:

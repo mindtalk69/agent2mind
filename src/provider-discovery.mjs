@@ -1,11 +1,11 @@
-import { foundryBaseUrl, foundryEndpointKind, isV1Endpoint, kindMeta } from './provider-kinds.mjs';
+import { foundryBaseUrl, foundryEndpointKind, isV1Endpoint, kindMeta, canonicalEndpoint } from './provider-kinds.mjs';
 import { fetchWithAuth } from './provider-http.mjs';
 
 const clean = (v) => String(v == null ? '' : v).trim();
 
 function endpointFor(provider, key) {
   const kind = provider.kind;
-  const base = clean(provider.endpoint || provider.baseUrl).replace(/\/+$/, '');
+  const base = canonicalEndpoint(kind, clean(provider.endpoint || provider.baseUrl)).replace(/\/+$/, '');
   const version = clean(provider.apiVersion);
   const v1 = isV1Endpoint(base);
   switch (kind) {

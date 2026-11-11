@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
-import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey } from './provider-kinds.mjs';
+import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint } from './provider-kinds.mjs';
 import { ADAPTERS, canBind, providerEnv } from './provider-adapters.mjs';
 import { providerKeyInfo, providerKeyFile } from './provider-vault.mjs';
 
@@ -18,7 +18,14 @@ export function loadProviders({ file = providersFile() } = {}) {
   let j;
   try { j = JSON.parse(raw); } catch { return { version: 1, providers: [] }; }
   if (!j || !Array.isArray(j.providers)) return { version: 1, providers: [] };
-  return { version: 1, ...j, providers: j.providers };
+  // Heal an origin-only first-party endpoint on read as well as on write, so an
+  // older providers.json still points the adapters at /v1.
+  const providers = j.providers.map((p) => {
+    if (!p || typeof p !== 'object') return p;
+    const endpoint = canonicalEndpoint(p.kind, p.endpoint || p.baseUrl);
+    return endpoint && endpoint !== p.endpoint ? { ...p, endpoint } : p;
+  });
+  return { version: 1, ...j, providers };
 }
 
 export function saveProviders(data, { file = providersFile(), backup = true } = {}) {
@@ -99,8 +106,8 @@ export function normalizeProvider(raw) {
     id,
     label: String(raw.label || meta.label).trim(),
     kind: raw.kind,
-    endpoint: String(raw.endpoint || raw.baseUrl || '').trim(),
-    ...(raw.baseUrl && raw.baseUrl !== raw.endpoint ? { baseUrl: String(raw.baseUrl).trim() } : {}),
+    endpoint: canonicalEndpoint(raw.kind, raw.endpoint || raw.baseUrl),
+    ...(raw.baseUrl && raw.baseUrl !== raw.endpoint ? { baseUrl: canonicalEndpoint(raw.kind, raw.baseUrl) } : {}),
     ...(raw.apiVersion ? { apiVersion: String(raw.apiVersion).trim() } : {}),
     ...(raw.wireApi ? { wireApi: String(raw.wireApi) } : {}),
     ...(raw.gooseId ? { gooseId: String(raw.gooseId) } : {}),

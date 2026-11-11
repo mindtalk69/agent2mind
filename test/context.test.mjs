@@ -264,7 +264,7 @@ test('bootstrap appends a lane block with a 600 backup', () => {
   const scan = { projects: [{ name: 'demo', dir, stack: 'node' }], agents: [] };
   const strategy = {
     agents: [{ id: 'codex', enabled: true, lane: 'core', model: 'gpt-x', modelFlag: '--model', baseFlags: '' }],
-    projects: {},
+    projects: { demo: { agents: ['codex'] } },
     policy: { maxConcurrent: 3 }
   };
   const plan = bootstrapPlan({ project: 'demo', strategy, scan });

@@ -62,6 +62,9 @@ test('strategy validation rejects whitespace in a model id and newlines in flags
   assert.deepEqual(S.validateStrategy({ agents: [{ id: 'muse', model: 'muse-wonder-1.0', baseFlags: '--disable-sandbox' }] }), []);
   assert.match(S.validateStrategy({ agents: [{ id: 'muse', model: 'Muse Wonder' }] }).join(' '), /one token/);
   assert.match(S.validateStrategy({ agents: [{ id: 'muse', baseFlags: 'a\nb' }] }).join(' '), /single line/);
+  assert.deepEqual(S.validateStrategy({ agents: [], policy: { maxConcurrent: null } }), []);
+  assert.deepEqual(S.validateStrategy({ agents: [], policy: { maxConcurrent: 6 } }), []);
+  assert.match(S.validateStrategy({ agents: [], policy: { maxConcurrent: 'lots' } }).join(' '), /maxConcurrent/);
   assert.throws(
     () => S.saveStrategy({ agents: [{ id: 'muse', model: 'Muse Wonder' }], projects: {}, policy: {} }),
     /invalid strategy/
@@ -88,7 +91,7 @@ test('plan ignores fleet.json timestamp drift, but catches a real edit', () => {
   const fleet = {
     schema: 1, source: 'agent2mind', updated: '2019-01-01T00:00:00.000Z',
     reviewed: new Date().toISOString().slice(0, 10),
-    policy: { maxConcurrent: 3 }, lanes: []
+    policy: { maxConcurrent: 0, maxConcurrentCeiling: 3 }, lanes: []
   };
   fs.writeFileSync(file, JSON.stringify(fleet, null, 2) + '\n');
 
@@ -242,4 +245,71 @@ test('a project dispatcher is carried into fleet.json and preserved on merge', (
   assert.equal(merged.runtime.dispatcher, '/home/orca/bin/agent-dispatch');
   const preserved = S.mergeFleet(JSON.stringify({ runtime: { dispatcher: '/private/dispatch' }, lanes: [] }), { ...fj, runtime: { defaultLane: 'core implementation' } });
   assert.equal(preserved.runtime.dispatcher, '/private/dispatch');
+});
+
+test('an empty project assignment has no lanes and no concurrency', () => {
+  const s = {
+    policy: { maxConcurrent: 8 },
+    agents: [
+      { id: 'codex', enabled: true, lane: 'core implementation', model: 'gpt-5' },
+      { id: 'dsh', enabled: true, lane: 'long-tail fixes', model: 'deepseek-v4-pro' }
+    ],
+    projects: { demo: { apply: true, agents: [] } }
+  };
+  const scan = {
+    agents: [
+      { id: 'codex', lane: 'core implementation', ready: true, dispatchable: true },
+      { id: 'dsh', lane: 'long-tail fixes', ready: true, dispatchable: true }
+    ],
+    projects: [{ name: 'demo', agentsUsed: ['codex'] }]
+  };
+  const fj = S.fleetJson(s, 'demo', scan);
+  assert.deepEqual(fj.lanes, []);
+  assert.equal(fj.policy.maxConcurrent, 0);
+  assert.equal(fj.policy.maxConcurrentCeiling, 8);
+
+  const block = S.laneBlock(s, [], { maxConcurrent: 0, ceiling: 8 });
+  assert.match(block, /No lanes assigned \(0 concurrent\)/);
+  assert.doesNotMatch(block, /`codex`/);
+  assert.doesNotMatch(block, /`dsh`/);
+
+  // The fleet-wide roster block (no project ids) still lists every enabled worker.
+  const global = S.laneBlock(s);
+  assert.match(global, /`codex`/);
+  assert.match(global, /Max 8 concurrent/);
+});
+
+test('effective maxConcurrent is the ceiling capped by ready, dispatchable assigned lanes', () => {
+  const ids = Array.from({ length: 10 }, (_, i) => `a${i}`);
+  const base = {
+    policy: { maxConcurrent: 8 },
+    agents: ids.map((id) => ({ id, enabled: true, lane: 'core', model: 'm' })),
+    projects: { demo: { apply: true, agents: ids } }
+  };
+  // 0..7 ready, but a7 has no dispatcher branch → 7 eligible, under the 8 ceiling.
+  const scan = {
+    agents: ids.map((id, i) => ({ id, ready: i < 8, dispatchable: i !== 7 })),
+    projects: [{ name: 'demo', agentsUsed: [] }]
+  };
+  const fj = S.fleetJson(base, 'demo', scan);
+  assert.equal(fj.lanes.length, 10);
+  assert.equal(fj.policy.maxConcurrent, 7);
+  assert.equal(fj.policy.maxConcurrentCeiling, 8);
+
+  const low = S.fleetJson({ ...base, policy: { maxConcurrent: 3 } }, 'demo', scan);
+  assert.equal(low.policy.maxConcurrent, 3);
+  assert.equal(low.policy.maxConcurrentCeiling, 3);
+
+  // No ceiling: the project's runnable assigned lanes are the limit.
+  const auto = S.fleetJson({ ...base, policy: { maxConcurrent: null } }, 'demo', scan);
+  assert.equal(auto.policy.maxConcurrent, 7);
+  assert.equal(auto.policy.maxConcurrentCeiling, null);
+  assert.match(S.laneBlock(base, ids, { maxConcurrent: auto.policy.maxConcurrent, ceiling: null }),
+    /Max 7 concurrent \(no ceiling\)/);
+
+  const none = S.fleetJson({ ...base, policy: { maxConcurrent: 8 } }, 'demo', {
+    agents: ids.map((id) => ({ id, ready: false, dispatchable: true })),
+    projects: []
+  });
+  assert.equal(none.policy.maxConcurrent, 0);
 });

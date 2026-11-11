@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "updated": "2026-11-10T20:23:18.795Z",
+  "updated": "2026-11-11T12:54:00.292Z",
   "source": "agent2mind",
   "policy": {
-    "maxConcurrent": 3,
+    "maxConcurrent": null,
     "onlyCoordinatorDispatches": true,
     "exclude": [
       "claude"
@@ -165,7 +165,7 @@
       "id": "cline",
       "enabled": true,
       "lane": "core implementation",
-      "model": "",
+      "model": "deepseek-v4.1-flash-1017",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
@@ -174,7 +174,7 @@
       "provider": "sumopod",
       "providerFallback": [],
       "providerModels": {
-        "sumopod": "deepseek-v4.1-flash:netra"
+        "sumopod": "deepseek-v4.1-flash-1017"
       }
     },
     {

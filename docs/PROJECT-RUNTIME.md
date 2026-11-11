@@ -108,6 +108,11 @@ patch either dispatcher copy, and it does not write the fleet.
 
 - Projects inline assignment and bulk assignment are available on the Projects tab; they write
   `strategy.json`, and you still click Preview/Apply to write `fleet.json` and docs.
-- `maxConcurrent` remains global.
+- `maxConcurrent` is an optional fleet-wide throttle in `strategy.json`; `null` (the default) means
+  no ceiling. Each project's `fleet.json` records the effective limit it may run: by default every
+  assigned lane that is both ready and dispatchable; when a numeric ceiling is set, the lower of the
+  two. The ceiling is echoed as `policy.maxConcurrentCeiling` (or `null`). An empty project assignment
+  means zero lanes and a limit of `0`, never the whole enabled roster. Tooling registrations are not
+  lanes and never count.
 - Orca Deploy uses its own plan path; it should consume the same fleet, not a second agent list.
 - Native agent auth (Codex/Agy/Grok/etc.) stays agent-owned; the wrapper only passes model flags.

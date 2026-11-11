@@ -2,13 +2,27 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-11-04T23:05:00.000Z",
-  "reviewed": "2026-11-04",
+  "updated": "2026-11-11T12:41:15.685Z",
+  "reviewed": "2026-11-11",
   "policy": {
-    "maxConcurrent": 3,
+    "maxConcurrent": 0,
     "onlyCoordinatorDispatches": true,
-    "exclude": ["claude"],
-    "laneRule": "a lane exists only after ~3 logged dispatches"
+    "exclude": [
+      "claude"
+    ],
+    "laneRule": "a lane exists only after ~3 logged dispatches",
+    "note": "Model + flags are set here and applied with Apply. env.sh wins over agent-dispatch defaults.",
+    "delegation": {
+      "delegationFirst": true,
+      "directOrchestratorExecution": "exception-only",
+      "maxDelegatedRecoveryAttempts": 2,
+      "maxDirectExecutionMinutes": 30,
+      "maxDirectExecutionCostUsd": 5,
+      "requireReviewForOrchestratorChanges": true,
+      "integrationConcurrency": 1,
+      "integrationOwner": "worker"
+    },
+    "maxConcurrentCeiling": null
   },
   "lanes": []
 }
