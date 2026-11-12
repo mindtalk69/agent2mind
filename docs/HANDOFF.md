@@ -1121,6 +1121,23 @@ to load the route.
 9. **Provider model discovery** — the same restart loads codex/grok caches and live `agy models`; hard
    refresh and check the agy dropdown. `agy` now defaults to the first paid-plan model and keeps
    `--dangerously-skip-permissions` when the model is applied.
+10. **Next build: CSRF / DNS-rebinding guard (all POSTs).** Without `A2M_TOKEN`, `authorized()` only
+    checks for a loopback peer, and the operator's own browser is a loopback peer. So any web page they
+    open can send a `text/plain` POST, which needs no CORS preflight, to `127.0.0.1:7317/api/admin/run`
+    or any other write route. `body()` parses it without checking content-type. `Host` is never
+    validated, so DNS rebinding also works. Fix in one place at the top of the handler for
+    POST/PUT/DELETE: (a) `Host` must be `127.0.0.1|localhost|[::1]:PORT` or the configured `HOST`;
+    (b) a present `Origin` must match it; (c) require `content-type: application/json`. Return 403 and
+    add a regression test (foreign `Origin` → 403, `text/plain` → 403, same-origin JSON → 200).
+    `public/app.js` already sends JSON. Pair it with a `SameSite=Strict` check on the `a2m` cookie.
+    The admin actions themselves need no change: fixed allowlist, no sudo, no browser-supplied args.
+    If an "install CLI" action is ever added, make it an allowlist of exact `pkg@version` entries.
+11. **Version / build badge** — the header chip beside "Fleet command" shows `v<version> · <sha>`, and
+    hovering it shows branch, commit time, start time and Node version. The footer shows the full
+    label. Both turn amber with "restart" when the checkout HEAD moved past the commit the service
+    started from. Served by `GET /api/version` (`src/build-info.mjs`). Git runs with
+    `-c safe.directory=<root>` because orca serves mlk's checkout. Packaged installs without `.git`
+    can set `A2M_BUILD`.
 
 ## Next session, first three commands
 

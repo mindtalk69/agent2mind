@@ -41,6 +41,7 @@
       <div class="brand-line">
         <h1>agent2mind</h1>
         <span class="brand-tag">Fleet command</span>
+        <span id="build-badge" class="build-badge" hidden></span>
       </div>
       <p>observe · orchestrate · configure · apply</p>
     </div>
@@ -415,7 +416,7 @@
 
 <footer class="foot">
   <span>models and flags are written to <code>~/.config/agent2mind/env.sh</code> (source it in the coordinator shell; agent-dispatch reads the environment) plus each project's <code>docs/agents/fleet.json</code>.</span>
-  <span id="stamp"></span>
+  <span class="foot-meta"><span id="build-line" class="build-line"></span><span id="stamp"></span></span>
 </footer>
 <div id="picker" class="modal" hidden></div>
 <div id="diagram" class="modal" hidden></div>

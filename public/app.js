@@ -8461,6 +8461,33 @@ let ARCH_RESIZE = null;
 initTheme();
 initArchitecture();
 renderTopStatus();
+loadBuild();
+
+// Version + running build: a quiet chip beside the brand, and the full line in
+// the footer. It turns amber when the checkout moved past the running commit,
+// which means the service still serves old code until it is restarted.
+async function loadBuild() {
+  let b;
+  try { b = await fetch('/api/version').then((r) => (r.ok ? r.json() : null)); } catch { b = null; }
+  if (!b) return;
+  const badge = $('#build-badge');
+  const short = (b.version ? 'v' + b.version : 'v?') + (b.commit ? ' · ' + b.commit + (b.dirty ? '+' : '') : '');
+  badge.textContent = b.restartNeeded ? short + ' · restart' : short;
+  badge.classList.toggle('stale', !!b.restartNeeded);
+  const started = b.startedAt ? new Date(b.startedAt).toLocaleString() : 'unknown';
+  badge.title = [
+    'version ' + (b.version || 'unknown'),
+    'build ' + (b.commit || 'unknown') + (b.branch ? ' on ' + b.branch : '') + (b.dirty ? ' (uncommitted changes)' : ''),
+    b.committedAt ? 'committed ' + new Date(b.committedAt).toLocaleString() : null,
+    'running since ' + started + ' · node ' + b.node,
+    b.restartNeeded ? 'checkout is at ' + b.pendingCommit + ': restart agent2mind to load it' : null
+  ].filter(Boolean).join('\n');
+  badge.setAttribute('aria-label', 'agent2mind ' + b.label);
+  badge.hidden = false;
+  const line = $('#build-line');
+  line.textContent = b.label;
+  line.classList.toggle('stale', !!b.restartNeeded);
+}
 
 async function providerPost(url, body) {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });

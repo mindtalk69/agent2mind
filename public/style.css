@@ -2915,3 +2915,19 @@ body.tab-indicator-on .tab.on:after{display:none}
 /* Readable-view label shortens where the toolbar runs out of room. */
 .tool-btn .tool-short{display:none}
 @media(max-width:1350px){.tool-btn .tool-long{display:none}.tool-btn .tool-short{display:inline}}
+
+/* Version + build: quiet chip beside the brand, full line in the footer.
+   Neutral by default; amber (warning tokens) when a restart is needed. */
+.build-badge{
+  font:10px/1 var(--mono);letter-spacing:.02em;color:var(--faint);
+  border:1px solid var(--line-soft);border-radius:999px;padding:3px 7px;
+  background-color:var(--control-bg);white-space:nowrap;cursor:default;
+}
+.build-badge.stale,.build-line.stale{color:var(--warning);border-color:color-mix(in srgb,var(--warning) 45%,var(--line-soft))}
+.build-badge.stale{background-color:color-mix(in srgb,var(--warning) 10%,var(--control-bg))}
+.foot-meta{display:flex;gap:14px;flex-wrap:wrap}
+.build-line{font-family:var(--mono)}
+html[data-theme="light"] .build-badge{color:var(--text-secondary);background-color:var(--surface-raised,var(--control-bg))}
+html[data-theme="light"] .build-badge.stale{color:var(--warning);background-color:color-mix(in srgb,var(--warning) 8%,#fff)}
+/* Phones: the brand row is tight, so the footer line carries the build. */
+@media(max-width:700px){.build-badge{display:none}}

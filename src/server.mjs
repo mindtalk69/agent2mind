@@ -38,6 +38,7 @@ import { readAssignmentRecords } from './delegation.mjs';
 import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
 import { startAssessmentSupervisor } from './assessment.mjs';
 import { createAdminActions } from './admin-actions.mjs';
+import { createBuildInfo, buildLabel } from './build-info.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -265,6 +266,8 @@ const ASSESSMENT_SUPERVISOR = process.env.A2M_ASSESSMENTS === 'off' ? null : sta
 
 // Allowlisted admin actions, run as this dashboard's own account (no sudo).
 const ADMIN = createAdminActions();
+// Version + the commit this process started from (captured once, at boot).
+const BUILD = createBuildInfo();
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
@@ -915,6 +918,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/service' && req.method === 'GET') {
       return json(res, 200, { ok: true, ...SVC.serviceStatus(), setup: SVC.serviceSetup() });
+    }
+    if (url.pathname === '/api/version' && req.method === 'GET') {
+      const b = BUILD();
+      return json(res, 200, { ok: true, ...b, label: buildLabel(b) });
     }
     if (url.pathname === '/api/admin/actions' && req.method === 'GET') {
       return json(res, 200, { ok: true, account: ADMIN.account.user, hermesHome: ADMIN.account.hermesHome, actions: ADMIN.list() });
