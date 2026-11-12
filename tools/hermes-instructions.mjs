@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { backupFile } from '../src/backup.mjs';
-import { injectInstructions } from '../src/hermes-instructions.mjs';
+import { injectInstructions, parseInstructionFile } from '../src/hermes-instructions.mjs';
 
 const USAGE = `usage: node tools/hermes-instructions.mjs --config <config.yaml> --file <instructions.txt> [--create-key] [--apply]
 
@@ -28,15 +28,13 @@ const configPath = value('--config');
 const filePath = value('--file');
 if (!configPath || !filePath) { console.error(USAGE); process.exit(2); }
 
-const instructions = fs.readFileSync(filePath, 'utf8')
-  .split('\n')
-  .map((l) => l.trim())
-  .filter((l) => l && !l.startsWith('#'));
+// `# supersedes: <prefix>` lines name older instructions to remove.
+const { entries: instructions, supersedes } = parseInstructionFile(fs.readFileSync(filePath, 'utf8'));
 
 
 let result;
 try {
-  result = injectInstructions(fs.readFileSync(configPath, 'utf8'), instructions, { createKey: has('--create-key') });
+  result = injectInstructions(fs.readFileSync(configPath, 'utf8'), instructions, { createKey: has('--create-key'), remove: supersedes });
 } catch (e) {
   console.error(`hermes-instructions: ${e.message}`);
   console.error(`hermes-instructions: no file was written (${configPath})`);
@@ -44,17 +42,18 @@ try {
 }
 
 if (!has('--apply')) {
-  console.log(`${configPath}: ${result.added.length} instruction(s) would be ${result.created ? 'added under a new coding_instructions key' : 'added'}, ${result.skipped} already present`);
+  console.log(`${configPath}: ${result.added.length} instruction(s) would be ${result.created ? 'added under a new coding_instructions key' : 'added'}, ${result.removed.length} superseded removed, ${result.skipped} already present`);
+  for (const text of result.removed) console.log('  - ' + text);
   for (const text of result.added) console.log('  + ' + text);
   console.log('dry run — pass --apply to write with a 600 backup');
   process.exit(0);
 }
-if (!result.added.length) {
+if (!result.added.length && !result.removed.length) {
   console.log(`${configPath}: already up to date (${result.skipped} instruction(s) present)`);
   process.exit(0);
 }
 
 const backup = backupFile(configPath);
 fs.writeFileSync(configPath, result.text);
-console.log(`${configPath}: added ${result.added.length} instruction(s); backup ${backup || '(none: new file)'}`);
+console.log(`${configPath}: added ${result.added.length}, removed ${result.removed.length} superseded instruction(s); backup ${backup || '(none: new file)'}`);
 console.log('restart Hermes to load them');

@@ -27,6 +27,11 @@ export const SCHEMA_VERSION = 1;
 export const EVENT_TYPES = Object.freeze([
   'objective.submitted',
   'hermes.acknowledged',
+  'assessment.local.checked',
+  'evidence.requested',
+  'evidence.received',
+  'evidence.unavailable',
+  'assessment.blocked',
   'jev.check.requested',
   'jev.check.completed',
   'jev.check.failed',
@@ -217,6 +222,11 @@ function statusFor(group) {
   if (flags.dispatchRequestedAt) return { status: 'dispatch-requested', label: 'Awaiting dispatch acknowledgment', tone: 'amber', requires: ['dispatch-ack'] };
   if (flags.assignmentRejectedAt) return { status: 'assignment-rejected', label: 'Assignment rejected', tone: 'coral', requires: ['orchestrator-decision'] };
   if (flags.assignmentAuthorizedAt) return { status: 'assignment-authorized', label: 'Assignment authorized', tone: 'violet', requires: ['dispatch-ack'] };
+  if (flags.blockedAt && (!flags.unblockedAt || flags.unblockedAt < flags.blockedAt)) {
+    const blocked = group.events.filter((e) => e.type === 'assessment.blocked').slice(-1)[0];
+    return { status: 'assessment-blocked', label: `Blocked${blocked && blocked.detail ? ': ' + blocked.detail : ''}`.slice(0, 160), tone: 'coral', requires: (blocked && blocked.requires && blocked.requires.length) ? blocked.requires : ['orchestrator-decision'] };
+  }
+  if (flags.assignmentVerifiedAt && (!flags.jevRequestedAt || flags.assignmentVerifiedAt >= flags.jevRequestedAt)) return { status: 'assignment-verified', label: 'Qualified — awaiting dispatch authority', tone: 'violet', requires: ['dispatch-authorization'] };
   if (flags.jevFailedAt) return { status: 'jev-failed', label: 'JEV check failed', tone: 'coral', requires: ['hermes-decision'] };
   if (flags.jevCompletedAt) {
     const verdict = group.events.filter((e) => e.type === 'jev.check.completed').slice(-1)[0];
@@ -224,6 +234,9 @@ function statusFor(group) {
     return { status: 'jev-completed', label: `JEV returned${value ? ': ' + value : ''}`, tone: value === 'escalate' ? 'amber' : 'mint', requires: ['assignment'] };
   }
   if (flags.jevRequestedAt) return { status: 'jev-requested', label: 'JEV check in progress', tone: 'cyan', requires: ['jev-result'] };
+  if (flags.evidenceRequestedAt && !(flags.evidenceDoneAt && flags.evidenceDoneAt >= flags.evidenceRequestedAt)) return { status: 'researching', label: 'Requesting external evidence', tone: 'cyan', requires: ['evidence'] };
+  if (flags.evidenceDoneAt) return { status: 'evidence-received', label: 'External evidence recorded', tone: 'cyan', requires: ['jev-result'] };
+  if (flags.localCheckedAt) return { status: 'eligibility-checked', label: 'Local eligibility checked', tone: 'cyan', requires: ['evidence'] };
   if (flags.ackAt) return { status: 'acknowledged', label: 'Hermes acknowledged', tone: 'cyan', requires: ['assignment'] };
   if (flags.sentAt) return { status: 'awaiting-ack', label: 'Awaiting Hermes acknowledgment', tone: 'amber', requires: ['hermes-ack'] };
   return { status: 'recorded', label: 'Recorded', tone: 'idle', requires: [] };
@@ -267,7 +280,7 @@ function handoffFrom(group, now) {
     lastDetail: last.detail || null,
     ageMs,
     stale: status.requires.length > 0 && ageMs > activeMs,
-    active: ['acknowledged', 'jev-requested'].includes(status.status) && ageMs <= activeMs,
+    active: ['acknowledged', 'eligibility-checked', 'researching', 'evidence-received', 'jev-requested'].includes(status.status) && ageMs <= activeMs,
     eventCount: events.length,
     events: events.slice(-12).map((e) => ({
       id: e.id, type: e.type, at: e.at, actor: e.actor, status: e.status || null,
@@ -295,7 +308,15 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
     group.events.push(event);
     switch (event.type) {
       case 'objective.submitted': group.flags.sentAt = group.flags.sentAt || event.at; break;
-      case 'hermes.acknowledged': group.flags.ackAt = event.at; break;
+      case 'hermes.acknowledged':
+        group.flags.ackAt = event.at;
+        if (group.flags.blockedAt) group.flags.unblockedAt = event.at;
+        break;
+      case 'assessment.local.checked': group.flags.localCheckedAt = event.at; break;
+      case 'evidence.requested': group.flags.evidenceRequestedAt = event.at; break;
+      case 'evidence.received':
+      case 'evidence.unavailable': group.flags.evidenceDoneAt = event.at; break;
+      case 'assessment.blocked': group.flags.blockedAt = event.at; break;
       case 'jev.check.requested': group.flags.jevRequestedAt = event.at; break;
       case 'jev.check.completed': group.flags.jevCompletedAt = event.at; break;
       case 'jev.check.failed': group.flags.jevFailedAt = event.at; break;
@@ -306,7 +327,10 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
       case 'dispatch.acknowledged': group.flags.dispatchAckAt = event.at; break;
       case 'dispatch.failed': group.flags.dispatchFailedAt = event.at; break;
       case 'result.reported': group.flags.resultAt = event.at; break;
-      case 'orchestrator.decision': group.flags.decisionAt = event.at; break;
+      case 'orchestrator.decision':
+        group.flags.decisionAt = event.at;
+        if (group.flags.blockedAt) group.flags.unblockedAt = event.at;
+        break;
       case 'handoff.received': group.flags.handoffAt = event.at; break;
       default: break;
     }
@@ -331,12 +355,14 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
     hermes = { observed: true, state: 'failed', stateLabel: 'Dispatch failed', tone: 'coral', active: false, detail: latest.lastDetail || 'dispatch failed', handoffId: latest.id, requires: latest.requires };
   } else if (latest.status === 'result-reported') {
     hermes = { observed: true, state: 'completed', stateLabel: 'Result reported', tone: 'mint', active: false, detail: latest.lastDetail || latest.objective || 'result reported', handoffId: latest.id, requires: [] };
-  } else if (latest.status === 'dispatch-acknowledged' || latest.status === 'acknowledged' || latest.status === 'assignment-authorized' || latest.status === 'jev-requested' || latest.status === 'jev-completed') {
+  } else if (latest.status === 'assessment-blocked') {
+    hermes = { observed: true, state: 'blocked', stateLabel: 'Blocked — awaiting Orchestrator decision', tone: 'coral', active: false, detail: latest.lastDetail || latest.objective || 'assessment blocked', handoffId: latest.id, requires: latest.requires };
+  } else if (['dispatch-acknowledged', 'acknowledged', 'assignment-authorized', 'assignment-verified', 'jev-requested', 'jev-completed', 'eligibility-checked', 'researching', 'evidence-received'].includes(latest.status)) {
     const dispatched = latest.status === 'dispatch-acknowledged';
     hermes = {
       observed: true,
       state: dispatched ? 'running' : latest.active ? 'running' : 'waiting',
-      stateLabel: dispatched ? 'Dispatched' : 'Coordinating',
+      stateLabel: dispatched ? 'Dispatched' : latest.status === 'researching' ? 'Researching' : latest.status === 'assignment-verified' ? 'Qualified' : 'Coordinating',
       tone: dispatched ? 'cyan' : latest.active ? 'cyan' : 'amber',
       active: latest.active,
       detail: latest.objective || latest.lastDetail || latest.stateLabel,
@@ -405,7 +431,7 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
     awaitingAck: handoffs.filter((h) => h.status === 'awaiting-ack').length,
     checking: jev.state === 'running' ? 1 : 0,
     awaitingDispatchAck: handoffs.filter((h) => h.status === 'dispatch-requested').length,
-    awaitingDecision: handoffs.filter((h) => h.status === 'jev-failed' || h.status === 'dispatch-failed').length,
+    awaitingDecision: handoffs.filter((h) => h.status === 'jev-failed' || h.status === 'dispatch-failed' || h.status === 'assessment-blocked').length,
     results: handoffs.filter((h) => h.status === 'result-reported').length,
     notifications: notifications.length,
     unresolved: notifications.filter((n) => n.requires && n.requires.length).length
@@ -423,10 +449,65 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
       direction: 'bidirectional'
     },
     handoffs,
+    assessments: deriveAssessments(scoped, now),
     notifications,
     counts,
     recent: scoped.filter((event) => HANDOFF_TYPES.has(event.type) || event.type === 'notification').slice(-100)
   };
+}
+
+// Assessment view for the inspector, derived only from recorded events so it
+// works across accounts (the shared mirror carries every stage).
+const ASSESSMENT_STAGES = ['hermes.acknowledged', 'assessment.local.checked', 'evidence.requested', 'evidence.received', 'evidence.unavailable', 'jev.check.requested', 'jev.check.completed', 'jev.check.failed', 'assignment.verified', 'assessment.blocked', 'assignment.authorized', 'dispatch.requested', 'dispatch.acknowledged', 'dispatch.failed', 'supervision.report'];
+export function deriveAssessments(events, now = Date.now()) {
+  const byId = new Map();
+  const byCorrelation = new Map();
+  for (const event of events || []) {
+    const id = event && event.data && event.data.assessmentId;
+    if (id && event.correlationId) byCorrelation.set(event.correlationId, id);
+  }
+  for (const event of events || []) {
+    if (!event || !ASSESSMENT_STAGES.includes(event.type)) continue;
+    // JEV events are written by jev.mjs without assessment data; join them by correlation.
+    const id = (event.data && event.data.assessmentId) || byCorrelation.get(event.correlationId);
+    if (!id) continue;
+    let a = byId.get(id);
+    if (!a) {
+      a = { assessmentId: id, project: event.project || null, objective: event.objective || null, objectiveId: event.objectiveId || null, taskId: event.taskId || null, correlationId: event.correlationId || null, revision: null, stages: {}, evidence: [], jev: null, selected: null, dispatch: null, blocked: null, report: null, firstAt: event.at, lastAt: event.at };
+      byId.set(id, a);
+    }
+    a.lastAt = event.at;
+    if (event.data && event.data.revision) a.revision = event.data.revision;
+    a.stages[event.type] = event.at;
+    if (event.type === 'evidence.received' || event.type === 'evidence.unavailable') {
+      a.evidence = []; // the latest run's evidence replaces earlier runs
+      for (const row of (event.data && event.data.evidence) || []) {
+        a.evidence.push({ source: row.source, status: row.status, model: row.requested && row.requested.model, matched: row.matched ? row.matched.slug || row.matched.id : null, fetchedAt: row.fetchedAt || null, cached: !!row.cached, ageMs: row.fetchedAt ? Math.max(0, now - Date.parse(row.fetchedAt)) : null });
+      }
+    }
+    if (event.type === 'assessment.local.checked' && event.data) a.selected = event.data.proposed || a.selected;
+    if (event.type === 'jev.check.completed') a.jev = { outcome: (event.data && event.data.verdict) || 'completed', probability: event.data ? event.data.probability ?? null : null, at: event.at };
+    if (event.type === 'jev.check.failed') a.jev = { outcome: 'unavailable', error: (event.data && event.data.error) || event.detail || null, at: event.at };
+    if (event.type === 'assignment.verified' && event.data && event.data.policyRef) a.jev = { outcome: 'policy-reused', policyRef: event.data.policyRef, at: event.at };
+    if (event.type === 'assessment.blocked') a.blocked = { detail: event.detail || null, requires: event.requires || [], at: event.at };
+    if (event.type === 'dispatch.acknowledged') a.dispatch = { status: 'acknowledged', at: event.at, detail: event.detail || null };
+    if (event.type === 'dispatch.failed') a.dispatch = { status: 'failed', at: event.at, detail: event.detail || null };
+    if (event.type === 'dispatch.requested' && !a.dispatch) a.dispatch = { status: 'requested', at: event.at };
+    if (event.type === 'supervision.report') a.report = { detail: event.detail || null, at: event.at };
+  }
+  const order = ['hermes.acknowledged', 'assessment.local.checked', 'evidence', 'jev', 'dispatch'];
+  return [...byId.values()].map((a) => {
+    const done = {
+      'hermes.acknowledged': !!a.stages['hermes.acknowledged'],
+      'assessment.local.checked': !!a.stages['assessment.local.checked'],
+      evidence: !!(a.stages['evidence.received'] || a.stages['evidence.unavailable']),
+      jev: !!(a.stages['jev.check.completed'] || a.stages['jev.check.failed'] || a.stages['assignment.verified']),
+      dispatch: !!(a.dispatch && a.dispatch.status !== 'requested')
+    };
+    const pending = a.blocked ? [] : order.filter((k) => !done[k]);
+    const ages = a.evidence.map((e) => e.ageMs).filter((n) => n != null);
+    return { ...a, pending, evidenceAgeMs: ages.length ? Math.max(...ages) : null };
+  }).sort((x, y) => String(y.lastAt || '').localeCompare(String(x.lastAt || ''))).slice(0, 20);
 }
 
 export function coordinationEffects(events) {
@@ -501,7 +582,7 @@ export function superviseCoordination({
     } else if (handoff.status === 'dispatch-requested' && age > thresholds.dispatchMs) {
       condition = `dispatch requested ${Math.round(age / 1000)}s ago; no acknowledgment is recorded`;
       requires = ['dispatch-ack'];
-    } else if ((handoff.status === 'jev-failed' || handoff.status === 'dispatch-failed') && age > thresholds.decisionMs) {
+    } else if ((handoff.status === 'jev-failed' || handoff.status === 'dispatch-failed' || handoff.status === 'assessment-blocked') && age > thresholds.decisionMs) {
       condition = `${handoff.stateLabel} ${Math.round(age / 1000)}s ago; the decision is still open`;
       requires = ['orchestrator-decision'];
     }

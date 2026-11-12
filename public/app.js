@@ -2568,6 +2568,36 @@ function execTaskListHtml(limit = 10) {
   </button>`).join('')}${tasks.length > limit ? `<span class="exec-note">+${tasks.length - limit} more task(s) in this scope.</span>` : ''}</div>`;
 }
 
+// Latest Hermes assessment, derived server-side from recorded events only
+// (src/coordination.mjs deriveAssessments). No event, no block.
+function archAgeText(ms) {
+  if (ms == null || !Number.isFinite(ms)) return 'age unknown';
+  if (ms < 60e3) return Math.round(ms / 1000) + 's old';
+  if (ms < 3600e3) return Math.round(ms / 60e3) + 'm old';
+  return (ms / 3600e3).toFixed(1) + 'h old';
+}
+function archAssessmentBlock(coordination) {
+  const list = coordination && Array.isArray(coordination.assessments) ? coordination.assessments : [];
+  if (!list.length) return '';
+  const a = list[0];
+  const sel = a.selected ? `${a.selected.agent}/${a.selected.model}${a.selected.reasoning ? ' (' + a.selected.reasoning + ')' : ''}` : '—';
+  const jev = a.jev ? (a.jev.outcome + (a.jev.probability != null ? ' · p=' + a.jev.probability : '')) : 'not yet';
+  const dispatch = a.blocked ? 'blocked' : a.dispatch ? a.dispatch.status : 'not requested';
+  const tone = (v) => (v === 'accept' || v === 'policy-reused' || v === 'acknowledged' ? 'good' : v === 'blocked' || v === 'failed' || v === 'unavailable' || v === 'escalate' ? 'bad' : '');
+  const fields = [
+    ['task', `${a.taskId || '—'} · rev ${a.revision || '—'}`, ''],
+    ['selected', sel, ''],
+    ['evidence age', a.evidence.length ? archAgeText(a.evidenceAgeMs) : 'none recorded', a.evidence.length ? '' : 'warn'],
+    ['JEV', jev, tone(a.jev && a.jev.outcome)],
+    ['dispatch', dispatch, tone(dispatch)],
+    ['pending', a.pending.length ? a.pending.join(', ') : 'none', a.pending.length ? 'warn' : '']
+  ].map(([label, value, t]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${t}">${esc(value)}</b></div>`).join('');
+  const ev = a.evidence.slice(-6).map((e) => `<li class="${e.status === 'matched' ? 'mint' : e.status === 'unavailable' ? 'coral' : 'amber'}"><span class="mdot"></span><b>${esc(e.source)}</b><span>${esc(`${e.model || '—'} → ${e.status}${e.matched ? ' ' + e.matched : ''} · ${e.fetchedAt ? archAgeText(e.ageMs) : 'no fetch'}${e.cached ? ' · cached' : ''}`)}</span></li>`).join('');
+  const blocked = a.blocked ? `<p class="bad">${esc(a.blocked.detail || 'blocked')}</p>` : '';
+  const report = a.report && a.report.detail ? `<p>${esc(a.report.detail)}</p>` : '';
+  return `<div class="inspector-block"><h4>Latest Hermes assessment <span class="cco-scope">${esc(a.project || 'fleet')}</span></h4><div class="inspector-fields">${fields}</div>${ev ? `<ul class="exec-assign">${ev}</ul>` : ''}${blocked}${report}</div>`;
+}
+
 function archInspectorOrchestrator(model) {
   const o = model.orchestrator;
   const c = o.coordination;
@@ -2601,6 +2631,7 @@ function archInspectorOrchestrator(model) {
     <div class="inspector-block"><h4>Current tasks <span class="cco-scope">${esc(execCurrentScope().project || (EXEC.source === 'orca' ? 'run' : 'fleet'))}</span></h4>${execTaskListHtml()}</div>
     ${c.coordination && c.coordination.observed ? `<div class="inspector-block"><h4>Coordination <span class="cco-scope">${esc(c.coordination.counts ? c.coordination.counts.handoffs + ' handoffs' : 'observed')}</span></h4>${archMiniList((c.coordination.handoffs || []).slice(0, 5).map((handoff) => ({ text: `${handoff.objective || handoff.id} — ${handoff.stateLabel || handoff.status}`, tone: handoff.tone, detail: (handoff.requires || []).join(', ') })), 'No handoffs observed', 'idle')}</div>` : `<div class="inspector-block"><h4>Coordination</h4><p class="exec-note">No coordination exchange is recorded in this view. Hermes and JEV are shown as not observed.</p></div>`}
     ${c.coordination && c.coordination.notifications && c.coordination.notifications.length ? `<div class="inspector-block"><h4>Supervision notifications <span class="cco-scope">${c.coordination.notifications.length}</span></h4>${archMiniList(c.coordination.notifications.slice(0, 6).map((note) => ({ text: note.detail || note.id, tone: note.severity === 'high' ? 'coral' : 'amber', detail: (note.requires || []).join(', ') })), 'No notifications', 'amber')}<p class="exec-note">Recorded by the backend supervisor, not by the browser. Open notifications are durable reports; they do not change the task by themselves.</p></div>` : ''}
+    ${archAssessmentBlock(c.coordination)}
     ${reviewList}
     <div class="inspector-block"><h4>Shared objective</h4><p>${esc(o.objective)}</p></div>
     <div class="inspector-block"><h4>Blockers</h4>${blockers}</div>

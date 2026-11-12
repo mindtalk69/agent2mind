@@ -5,6 +5,8 @@ import { recommendFromCapabilities } from '../src/capabilities.mjs';
 import { evaluateAssignment } from '../src/delegation.mjs';
 import { checkDecision } from '../src/jev.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from '../src/coordination.mjs';
+import { modelgrepLookup, createEvidenceCache } from '../src/model-evidence.mjs';
+import { createAssessor } from '../src/assessment.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SNAPSHOT = process.env.AGENT2MIND_CAPABILITIES || path.join(ROOT, 'data', 'capabilities.json');
@@ -20,7 +22,7 @@ function age(caps) {
   const t = Date.parse(caps && caps.generatedAt || '');
   return Number.isFinite(t) ? Math.max(0, Math.round((Date.now() - t) / 1000)) : null;
 }
-const MCP_VERSION = '1.2.0';
+const MCP_VERSION = '1.3.0';
 
 function keyInfo() {
   const keyPath = process.env.JEV_KEY_FILE || '/etc/jev/api-key';
@@ -160,6 +162,66 @@ function toolList() {
       }
     },
     {
+      name: 'assessment_submit',
+      description: 'Hand Hermes ONE authorized executable task. Hermes acknowledges it, checks local eligibility from <projectRoot>/docs/agents/fleet.json (assignmentSource local), ranks with recommend_model, fetches external evidence (Artificial Analysis first, then modelgrep; cached), writes a task interpretation, asks JEV (or reuses a valid JEV-reviewed routine policy), and dispatches through agent-project only when authorization.dispatch is true. Returns the assessment and a concise report. A duplicate of the same task revision returns the existing assessment instead of running twice. Do not run the individual lookups by hand for this task.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          task: {
+            type: 'object',
+            description: 'Decision package: id, project, projectRoot (absolute), objective, deliverable, acceptance[], files[], verify, taskType, capabilities[], tools[], constraints[], dependsOn[], permissions[], impact (routine|high), routine (bool), brief (path, required to dispatch), base, timeout, authorization {by, dispatch}.'
+          },
+          wait: { type: 'boolean', description: 'Run the assessment now and return the outcome (default true). false only queues it for the backend supervisor.' }
+        },
+        required: ['task'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'assessment_state',
+      description: 'Read Hermes assessments: state, stages, evidence (source, URL, fetchedAt, matched identity, limitations), JEV outcome, dispatch status and the latest report. Pass assessmentId for one, or project for a list.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          assessmentId: { type: 'string' },
+          project: { type: 'string' },
+          limit: { type: 'number' }
+        },
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'assessment_failure',
+      description: 'Report a confirmed worker failure for an assessment. Hermes preserves the evidence, asks JEV about cause, and sends the Orchestrator a recovery recommendation marked Awaiting Orchestrator decision. It never retries or replaces the worker. stopped must be true (execution confirmed stopped).',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          assessmentId: { type: 'string' },
+          summary: { type: 'string' },
+          stopped: { type: 'boolean' },
+          evidence: { type: 'object' }
+        },
+        required: ['assessmentId', 'summary', 'stopped'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'assessment_decide',
+      description: 'Record an Orchestrator decision on an assessment: accept, cancel, reassess, retry (same lanes), or reassign (excludes the failed agent). retry/reassign/reassess start a new, recorded recovery assessment; only the Orchestrator (or human) may call this.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          assessmentId: { type: 'string' },
+          decision: { type: 'string', enum: ['accept', 'cancel', 'reassess', 'retry', 'reassign'] },
+          by: { type: 'string', description: 'claude or human' },
+          note: { type: 'string' },
+          excludeAgents: { type: 'array', items: { type: 'string' } }
+        },
+        required: ['assessmentId', 'decision', 'by'],
+        additionalProperties: false
+      }
+    },
+    {
       name: 'coordination_record',
       description: 'Record one real coordination exchange: objective.submitted, hermes.acknowledged, jev.check.requested/completed/failed, assignment.verified/authorized/rejected, dispatch.requested/acknowledged/failed, handoff.received, result.reported, or orchestrator.decision. Use one correlationId per objective; a handoff id is derived from project/objective/correlation. This is the source of the dashboard Hermes/JEV panels and timeline; do not record activity that did not happen.',
       inputSchema: {
@@ -213,52 +275,70 @@ function toolList() {
     }
   ];
 }
-const FEEDBACK_CACHE = new Map();
-const FEEDBACK_TTL_MS = 5 * 60 * 1000;
-
+// Exact-id lookup shared with the Hermes assessment pipeline. A near name is
+// returned as `unmatched` with candidates, never as the requested model.
 async function modelgrepFeedback(model, taskType = '') {
-  const id = String(model || '').replace(/^openrouter\//, '').trim();
-  if (!id) return { ok: false, error: 'model is required' };
-  const cached = FEEDBACK_CACHE.get(id);
-  if (cached && Date.now() - cached.at < FEEDBACK_TTL_MS) return { ...cached.value, cached: true };
-  const pathId = id.split('/').map(encodeURIComponent).join('/');
-  const headers = { accept: 'application/json' };
-  let res;
-  try {
-    res = await fetch(`https://modelgrep.com/api/v1/models/${pathId}`, { headers, signal: AbortSignal.timeout(10000) });
-  } catch (e) { return { ok: false, error: 'modelgrep_unreachable', detail: String((e && e.message) || e) }; }
-  let payload = null;
-  if (res.ok) { try { payload = (await res.json()).data; } catch {} }
-  if (!payload) {
-    try {
-      const q = await fetch(`https://modelgrep.com/api/v1/models?q=${encodeURIComponent(id)}&limit=5`, { headers, signal: AbortSignal.timeout(10000) });
-      if (q.ok) {
-        const rows = (await q.json()).data || [];
-        payload = rows.find((m) => m.id === id) || rows[0] || null;
-      }
-    } catch {}
-  }
-  if (!payload) return { ok: false, error: 'not_found', model: id };
-  const value = {
-    ok: true, source: 'https://modelgrep.com/api/v1/models', fetchedAt: new Date().toISOString(),
-    taskType: taskType || null,
-    model: {
-      id: payload.id, name: payload.name, maker: payload.maker,
-      context_length: payload.context_length, max_output: payload.max_output,
-      pricing: payload.pricing, performance: payload.performance,
-      capabilities: payload.capabilities, benchmarks: payload.benchmarks,
-      url: payload.url
-    }
-  };
-  FEEDBACK_CACHE.set(id, { at: Date.now(), value });
-  return value;
+  const r = await modelgrepLookup(model, { cache: createEvidenceCache() });
+  return { ...r, taskType: taskType || null };
 }
+
+let ASSESSOR = null;
+const assessor = () => (ASSESSOR ||= createAssessor());
 
 function projectFromCwd() {
   try { return path.basename(process.cwd()); } catch { return null; }
 }
 
+function compactJob(job, full = false) {
+  if (!job) return null;
+  const st = job.steps || {};
+  const evidence = ((st.evidence && st.evidence.records) || []).map((r) => ({
+    source: r.source, sourceUrl: r.sourceUrl, status: r.status, reason: r.reason || null,
+    requested: r.requested, matched: r.matched, fetchedAt: r.fetchedAt, cached: !!r.cached,
+    metrics: r.metrics, limitations: r.limitations, ...(r.candidates && r.candidates.length ? { candidates: r.candidates.slice(0, 6) } : {})
+  }));
+  return {
+    id: job.id, taskId: job.taskId, project: job.project, revision: job.revision, run: job.run,
+    state: job.state, requires: job.requires || [], summary: job.summary || null,
+    correlationId: job.correlationId, updatedAt: job.updatedAt || null,
+    proposed: st.local && st.local.proposed ? { agent: st.local.proposed.agent, model: st.local.proposed.model, reasoning: st.local.proposed.reasoning } : null,
+    local: st.local ? { status: st.local.status, assignmentSource: st.local.assignmentSource, reasons: st.local.reasons, queued: st.local.queued, ineligible: st.local.ineligible, excluded: st.local.excluded, uncertainties: st.local.uncertainties } : null,
+    evidence,
+    interpretation: full ? st.interpretation || null : undefined,
+    jev: st.jev || null,
+    dispatch: st.dispatch || null,
+    failure: job.failure || null
+  };
+}
+
 async function callTool(name, args) {
+  if (name === 'assessment_submit') {
+    const a = assessor();
+    const sub = a.submit(args.task || {});
+    if (!sub.ok) return textResult({ ...sub, context: baseContext(null) }, true);
+    let job = sub.job;
+    if (args.wait !== false && !sub.duplicate) job = (await a.run(job.id)).job || a.deps.store.get(job.id);
+    return textResult({ ok: true, duplicate: sub.duplicate, assessment: compactJob(job), context: baseContext(null) });
+  }
+  if (name === 'assessment_state') {
+    const store = assessor().deps.store;
+    if (args.assessmentId) {
+      const job = store.get(String(args.assessmentId));
+      return job ? textResult({ assessment: compactJob(job, true), context: baseContext(null) }) : textResult({ error: 'unknown assessment' }, true);
+    }
+    const rows = store.list().filter((j) => !args.project || j.project === args.project)
+      .sort((x, y) => String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')))
+      .slice(0, Math.max(1, Math.min(50, Number(args.limit) || 10)));
+    return textResult({ assessments: rows.map((j) => compactJob(j)), context: baseContext(null) });
+  }
+  if (name === 'assessment_failure') {
+    const r = await assessor().failure({ assessmentId: args.assessmentId, summary: args.summary, stopped: args.stopped === true, evidence: args.evidence || {} });
+    return textResult({ ...r, job: r.job ? compactJob(r.job) : undefined, context: baseContext(null) }, !r.ok);
+  }
+  if (name === 'assessment_decide') {
+    const r = assessor().decide({ assessmentId: args.assessmentId, decision: args.decision, by: args.by, note: args.note || '', excludeAgents: args.excludeAgents || null });
+    return textResult({ ...r, job: r.job ? compactJob(r.job) : undefined, context: baseContext(null) }, !r.ok);
+  }
   if (name === 'coordination_record') {
     const result = recordCoordination({
       type: args.type, project: args.project, objective: args.objective,

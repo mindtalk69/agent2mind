@@ -336,6 +336,11 @@
   const COORDINATION_LEGACY = {
     'objective.submitted': 'coordination.objective',
     'hermes.acknowledged': 'orchestrator.dispatch',
+    'assessment.local.checked': 'coordination.assessment',
+    'evidence.requested': 'coordination.assessment',
+    'evidence.received': 'coordination.assessment',
+    'evidence.unavailable': 'coordination.assessment',
+    'assessment.blocked': 'coordination.assessment',
     'jev.check.requested': 'collab',
     'jev.check.completed': 'collab',
     'jev.check.failed': 'collab',

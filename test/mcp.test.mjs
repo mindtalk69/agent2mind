@@ -64,6 +64,7 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   assert.ok(list.result.tools.some((t) => t.name === 'coordination_record'));
   assert.ok(list.result.tools.some((t) => t.name === 'coordination_state'));
   assert.ok(list.result.tools.some((t) => t.name === 'coordination_inbox'));
+  for (const name of ['assessment_submit', 'assessment_state', 'assessment_failure', 'assessment_decide']) assert.ok(list.result.tools.some((t) => t.name === name), name);
   const call = msgs.find((m) => m.id === 3);
   const payload = JSON.parse(call.result.content[0].text);
   assert.equal(payload.recommendations[0].agent, 'codex');
@@ -113,7 +114,7 @@ test('MCP server lists capability tools and returns a recommendation', () => {
   // The name-only lookup keeps the snapshot, but says so.
   assert.equal(scoped.context.assignmentSource, 'snapshot');
   assert.match(scoped.warning, /pass projectRoot/);
-  assert.equal(init.result.serverInfo.version, '1.2.0');
+  assert.equal(init.result.serverInfo.version, '1.3.0');
 
   const report = JSON.parse(msgs.find((m) => m.id === 7).result.content[0].text);
   const coord = JSON.parse(msgs.find((m) => m.id === 8).result.content[0].text);

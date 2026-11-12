@@ -5,6 +5,74 @@ to assess the match. It does not route from a remembered model list. The matrix 
 scan/strategy/health/catalog state whenever the dashboard state refreshes and by the server's
 60-second capability timer.
 
+## Assessment pipeline (2026-11-11)
+
+The Orchestrator hands Hermes one authorized task package (`assessment_submit`, `node src/cli.mjs
+hermes submit --task <task.json>`, or an `objective.submitted` coordination record whose
+`data.taskPackage` holds the package). Hermes then runs, without further prompting:
+
+| stage | what happens | event |
+|---|---|---|
+| acknowledge | job persisted in `$AGENT2MIND_STATE/assessments.jsonl` (600), revision = hash of the package | `hermes.acknowledged` |
+| local eligibility | `<projectRoot>/docs/agents/fleet.json` (assignmentSource `local`) ∩ snapshot readiness/dispatchability/available model ∩ routing policy ∩ permissions; `recommend_model` only ranks; project maxConcurrent and `Files:` overlap queue the task | `assessment.local.checked` |
+| external evidence | AA free model list (help first, quota-aware) + modelgrep for up to 3 shortlisted lanes, exact identity only, TTL cache | `evidence.requested` → `evidence.received` / `evidence.unavailable` |
+| interpretation | deliverable, acceptance, capabilities/tools, constraints/dependencies, proposed agent/model/mode, evidence, uncertainties | (stored on the job) |
+| JEV | fresh `jev_check_decision`, or a valid JEV-reviewed routine policy (`assessment-policies.json`, 24 h, keyed by project/task type/agent/model/fleet hash/availability hash); never for `impact: high` | `jev.check.*`, `assignment.verified` |
+| dispatch | only when `authorization.dispatch` is true and nothing is queued: `bin/agent-project … --bg`; "assigned" only after the dispatcher returns 0 | `assignment.authorized`, `dispatch.requested`, `dispatch.acknowledged` / `dispatch.failed` |
+| report | one line to the Orchestrator: selected agent/model, why, evidence freshness, JEV outcome, dispatch status | `supervision.report` (+ inbox) |
+
+Holds: JEV escalate / `no_api_key` / error → `awaiting-orchestrator`; no eligible lane → `blocked`;
+missing package fields → `needs-clarification` with the missing list; restart between dispatch request
+and acknowledgment → `dispatch-unknown` (never re-dispatched). A confirmed worker failure
+(`assessment_failure`, `stopped: true`) stores the evidence, ranks recovery with `planRecovery`, asks
+JEV, and waits; only `assessment_decide` (Orchestrator/human) starts a recovery assessment.
+
+**Triggers.** The service runs `startAssessmentSupervisor` every 30 s (`A2M_ASSESSMENTS=off` disables
+it). A tick only reads files and compares hashes: new task packages in the coordination log, a
+qualified job whose fleet.json hash or availability hash changed, an expired assessment (6 h), freed
+capacity, a queued job, or an expired lease (restart). Models, JEV and external APIs are reached only
+by a job that needs that stage; overlapping ticks are skipped, and the lease (5 min) prevents two
+runners from assessing the same revision.
+
+**External evidence rules.** AA is called through its MCP (`https://mcp.artificialanalysis.ai/mcp`,
+`x-api-key`), never by scraping account pages. The key's tier is read from each response's usage
+line (`mcp_calls=N/100 remaining` on the free tier); paging stops while ≤10 calls remain. Only
+`aa_language_models_free` is used: Pro/Commercial tools return 403 below their plan **and still use
+quota**. A 200-row page must stay under the 75 000-character MCP limit, so the field projection is
+fixed (measured: 15 fields ≈ 96 k → truncated); a truncated page fails as `truncated`. AA lists each
+reasoning configuration as its own entry (`gpt-6-1-sol-xhigh/high/medium/low`), so a lane that does not
+declare its effort is recorded as `config-unverified`, a different configuration as `unmatched`
+(near names listed as candidates). modelgrep matches the exact id (provider prefix aside) and is
+marked as derived from AA/OpenRouter — agreement is not independent confirmation. Failures back off
+exponentially (10 min → 6 h); nothing is substituted for a failed lookup.
+
+### Runtime audit — four separate facts
+
+`node src/cli.mjs hermes runtime` (as the account that runs Hermes) reports, without printing a key:
+credential configured · MCP connected (from `logs/agent.log` registration) · evidence tool called by the
+Hermes LLM (session transcripts) · evidence used in an assessment (`assessments.jsonl`).
+
+Observed 2026-11-11 22:58 WIB as `mlk`: gateway pid 1714 (started 2026-11-10 00:59), AA credential in
+`/home/mlk/.hermes/.env`, AA MCP connected (15 tools), **0** AA tool calls by the Hermes LLM, 6 AA
+records used by assessments run from this checkout; the gateway's agent2mind MCP registered **5** tools
+(it predates the coordination/assessment tools → restart needed); **4** coding_instructions, 0 of the
+canonical policy lines. A second gateway runs as `orca` (since 2026-11-11 11:53); its profile is not
+readable from `mlk` — audit it with
+`sudo -u orca -H node /home/mlk/projects/agent2mind/src/cli.mjs hermes runtime`.
+
+### Applying the instructions
+
+`docs/hermes-supervisor-instructions.txt` now carries `# supersedes: <prefix>` directives; the injector
+removes those entries in the same write as it adds the new ones (dry run by default, 600 backup):
+
+```bash
+node tools/hermes-instructions.mjs --config ~/.hermes/config.yaml --file docs/hermes-supervisor-instructions.txt          # dry run
+node tools/hermes-instructions.mjs --config ~/.hermes/config.yaml --file docs/hermes-supervisor-instructions.txt --apply  # write
+```
+
+Then restart that account's gateway and confirm with `hermes runtime` that the policy lines are
+present and agent2mind registers the assessment tools.
+
 ## What Context7 does — and does not do
 
 Context7 is a documentation MCP server (`resolve-library-id` + `query-docs`). It supplies current
