@@ -1,5 +1,14 @@
 # Handoff — state of agent2mind
 
+_2026-11-12, dashboard admin actions: Service modal → **Hermes admin actions** (audit, preview/apply
+instructions, restart gateway) run as the dashboard account — orca under systemd — so the orca
+profile can be updated without a shell or sudo. Allowlisted ids only; confirm + single-use preview
+token for writes; logged to `admin-actions.jsonl`. Verified: `npm test` 508/508; API guards and a
+headless-Chromium render against a throwaway mlk loopback instance (read actions only). Not verified
+live as orca: needs `sudo systemctl restart agent2mind` first (the running service predates the
+endpoints). The mlk profile already has the instructions (applied 2026-11-12, gateway restarted, 12
+agent2mind tools). Reinstall the restart trigger from the modal once to drop the stray unit lines._
+
 _2026-11-11, Hermes proactive assessment: one authorized task package now drives
 ack → local eligibility → external evidence → interpretation → JEV/policy → dispatch-or-blocker →
 report, persisted in `assessments.jsonl` and published as coordination events

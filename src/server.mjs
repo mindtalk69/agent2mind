@@ -37,6 +37,7 @@ import { researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
 import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
 import { startAssessmentSupervisor } from './assessment.mjs';
+import { createAdminActions } from './admin-actions.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -261,6 +262,9 @@ const COORDINATION_SUPERVISOR = startCoordinationSupervisor({
 const ASSESSMENT_SUPERVISOR = process.env.A2M_ASSESSMENTS === 'off' ? null : startAssessmentSupervisor({
   onReport: (result) => console.log(`  assessment supervisor: ${result.triggered.length} triggered, ${result.ran.length} run`)
 });
+
+// Allowlisted admin actions, run as this dashboard's own account (no sudo).
+const ADMIN = createAdminActions();
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
@@ -911,6 +915,15 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/service' && req.method === 'GET') {
       return json(res, 200, { ok: true, ...SVC.serviceStatus(), setup: SVC.serviceSetup() });
+    }
+    if (url.pathname === '/api/admin/actions' && req.method === 'GET') {
+      return json(res, 200, { ok: true, account: ADMIN.account.user, hermesHome: ADMIN.account.hermesHome, actions: ADMIN.list() });
+    }
+    if (url.pathname === '/api/admin/run' && req.method === 'POST') {
+      const b = await body(req);
+      // Only these three fields are read; any command, path or argument is ignored.
+      const out = ADMIN.run(String(b.action || ''), { confirm: b.confirm === true, previewToken: typeof b.previewToken === 'string' ? b.previewToken : null });
+      return json(res, out.ok ? 200 : (out.status || 400), out);
     }
     if (url.pathname === '/api/service/restart' && req.method === 'POST') {
       const status = SVC.serviceStatus();

@@ -374,9 +374,66 @@ function serviceModalHtml(d) {
                <pre class="service-setup" id="service-setup">${esc(setup)}</pre>
                <div class="docs-row"><button class="btn ghost mini" data-copy-service-setup>Copy setup commands</button></div>
              </div>`}
+        ${can ? `<details class="docs-sec"><summary><b>Reinstall restart trigger</b> <span class="src">needs sudo once · fixes a mis-pasted unit</span></summary>
+               <div class="docs-row"><span class="why">Re-running these commands overwrites both units with clean copies (for example after stray <code>EOF</code> lines were pasted into the service unit).</span></div>
+               <pre class="service-setup" id="service-setup">${esc(setup)}</pre>
+               <div class="docs-row"><button class="btn ghost mini" data-copy-service-setup>Copy setup commands</button></div>
+             </details>` : ''}
+        <div class="docs-sec" id="admin-actions"><b>Hermes admin actions</b>
+          <div class="docs-row"><span class="spinner"></span><span class="why">Loading the allowlisted actions…</span></div>
+        </div>
       </div>
       <div class="docs-foot"><span class="src">${can ? 'restart is asynchronous; this page reconnects by itself' : 'viewing this panel changes no files'}</span><button class="btn" data-close-service>Close</button></div>
     </div>`;
+}
+
+// Allowlisted admin actions run by the dashboard as its own account (no
+// sudo). The browser sends only an action id, a confirmation and the preview
+// token for an apply; src/admin-actions.mjs owns what each id does.
+const ADMIN_UI = { previewToken: null, output: '', running: null };
+function adminActionsHtml(d) {
+  const acts = (d && d.actions) || [];
+  const rows = acts.map((a) => {
+    const needsPreview = a.requires === 'hermes-instructions-preview' && !ADMIN_UI.previewToken;
+    const disabled = ADMIN_UI.running || needsPreview;
+    const last = a.last ? `<span class="src ${a.last.ok ? 'good' : 'bad'}">${esc(a.last.ok ? 'ok' : (a.last.error || 'failed'))} · ${esc(new Date(a.last.at).toLocaleTimeString())} · ${esc(a.last.summary || '')}</span>` : '';
+    return `<div class="docs-row"><span class="why"><b>${esc(a.label)}</b>${a.kind === 'write' ? ' <span class="src bad">writes</span>' : ''} — ${esc(a.detail)}${needsPreview ? ' <span class="src">(preview first)</span>' : ''}<br>${last}</span>
+      <button class="btn ${a.kind === 'write' ? 'danger' : 'ghost'} mini" data-admin-action="${esc(a.id)}"${disabled ? ' disabled' : ''}>${ADMIN_UI.running === a.id ? 'running…' : esc(a.label)}</button></div>`;
+  }).join('');
+  return `<b>Hermes admin actions</b> <span class="src">as <b>${esc((d && d.account) || '?')}</b> · ${esc((d && d.hermesHome) || '')}</span>
+    <div class="docs-row"><span class="why">Fixed allowlist, no sudo: the dashboard runs these as its own account. Writes need a confirmation; Apply only writes the change you previewed. Every run is logged.</span></div>
+    ${rows}
+    ${ADMIN_UI.output ? `<pre class="service-setup" id="admin-output">${esc(ADMIN_UI.output)}</pre>` : ''}`;
+}
+async function loadAdminActions() {
+  const el = $('#admin-actions');
+  if (!el) return;
+  try {
+    const d = await fetch('/api/admin/actions').then((r) => r.json());
+    el.innerHTML = adminActionsHtml(d);
+  } catch (e) {
+    el.innerHTML = `<b>Hermes admin actions</b><div class="docs-row"><span class="why">unavailable: ${esc(String(e.message || e))}</span></div>`;
+  }
+}
+async function runAdminAction(id) {
+  const write = id === 'hermes-instructions-apply' || id === 'hermes-gateway-restart';
+  if (write && !window.confirm(id === 'hermes-instructions-apply'
+    ? 'Apply the previewed Hermes instructions to this account\'s profile? A 600 backup is written first.'
+    : 'Restart this account\'s Hermes gateway? Running Hermes conversations are interrupted.')) return;
+  ADMIN_UI.running = id;
+  await loadAdminActions();
+  let out;
+  try {
+    const r = await fetch('/api/admin/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: id, confirm: write, previewToken: id === 'hermes-instructions-apply' ? ADMIN_UI.previewToken : null }) });
+    out = await r.json();
+  } catch (e) { out = { ok: false, summary: String(e.message || e) }; }
+  ADMIN_UI.running = null;
+  if (id === 'hermes-instructions-preview') ADMIN_UI.previewToken = out.ok ? out.previewToken || null : null;
+  if (id === 'hermes-instructions-apply' && out.ok) ADMIN_UI.previewToken = null;
+  if (out.error === 'preview_stale' || out.error === 'preview_required') ADMIN_UI.previewToken = null;
+  ADMIN_UI.output = [out.summary || out.error || '', out.output || ''].filter(Boolean).join('\n\n');
+  toast(`${id}: ${out.ok ? 'ok' : (out.error || 'failed')}`);
+  await loadAdminActions();
 }
 
 async function openServiceModal() {
@@ -390,6 +447,7 @@ async function openServiceModal() {
   try {
     const d = await fetch('/api/service').then((r) => r.json());
     el.innerHTML = serviceModalHtml(d);
+    loadAdminActions();
   } catch (e) {
     el.innerHTML = `<div class="modal-bg"></div><div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="service-title">
       <div class="modal-head"><b id="service-title">agent2mind service</b><span class="src">unreachable</span><button class="x" data-close-service>×</button></div>
@@ -8695,6 +8753,12 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('#service-restart')) {
     e.preventDefault();
     return restartService();
+  }
+  const adminBtn = e.target.closest('[data-admin-action]');
+  if (adminBtn) {
+    e.preventDefault();
+    if (!adminBtn.disabled) runAdminAction(adminBtn.dataset.adminAction);
+    return;
   }
   const copySetup = e.target.closest('[data-copy-service-setup]');
   if (copySetup) {

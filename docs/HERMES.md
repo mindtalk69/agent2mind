@@ -60,6 +60,22 @@ canonical policy lines. A second gateway runs as `orca` (since 2026-11-11 11:53)
 readable from `mlk` — audit it with
 `sudo -u orca -H node /home/mlk/projects/agent2mind/src/cli.mjs hermes runtime`.
 
+### Dashboard admin actions (no shell, no sudo)
+
+**Service → Hermes admin actions** runs a fixed allowlist as the dashboard's own account (orca under
+systemd, so these act on `/home/orca/.hermes`): *Audit Hermes runtime*, *Preview Hermes instructions*,
+*Apply Hermes instructions*, *Restart Hermes gateway* (`systemctl --user restart hermes-gateway.service`
+with that account's `XDG_RUNTIME_DIR`). The browser sends only `{action, confirm, previewToken}` to
+`POST /api/admin/run`; there is no command, path or argument field. Writes need a confirmation; Apply
+writes only the change a Preview showed (single-use token, 15 min, refused if the profile or the
+instructions file changed since), with a 600 backup. Each run is appended to
+`$AGENT2MIND_STATE/admin-actions.jsonl` (600). Root-only work stays on the existing root path unit
+(Restart agent2mind); the modal also shows **Reinstall restart trigger** — re-running those commands once
+with sudo overwrites the units cleanly (the installed `agent2mind-restart.service` contained stray
+`EOF` / `sudo systemctl daemon-reload` lines from a paste). Implementation: `src/admin-actions.mjs`,
+`src/hermes-runtime.mjs`. If orca's gateway is not an orca *user* unit, the restart action reports the
+systemctl error instead of claiming success.
+
 ### Applying the instructions
 
 `docs/hermes-supervisor-instructions.txt` now carries `# supersedes: <prefix>` directives; the injector
