@@ -7,7 +7,10 @@ token for writes; logged to `admin-actions.jsonl`. Verified: `npm test` 508/508;
 headless-Chromium render against a throwaway mlk loopback instance (read actions only). Not verified
 live as orca: needs `sudo systemctl restart agent2mind` first (the running service predates the
 endpoints). The mlk profile already has the instructions (applied 2026-11-12, gateway restarted, 12
-agent2mind tools). Reinstall the restart trigger from the modal once to drop the stray unit lines._
+agent2mind tools). Reinstall the restart trigger from the modal once to drop the stray unit lines.
+Merged to `main` 2026-11-12 (`834266b`); branch deleted. Next for the operator: restart agent2mind,
+hard-reload `:7317`, then Service → Hermes admin actions: Audit → Preview → Apply → Restart Hermes
+gateway → Audit (expect 62/62 policy lines and assessment tools for orca)._
 
 _2026-11-11, Hermes proactive assessment: one authorized task package now drives
 ack → local eligibility → external evidence → interpretation → JEV/policy → dispatch-or-blocker →
