@@ -25,6 +25,24 @@ test('opencode-go and sumopod are first-class provider kinds', () => {
   assert.deepEqual(validateProvider({ id: 'sumopod', kind: 'sumopod' }), []);
 });
 
+test('fixed-endpoint kinds prefill a concrete URL; templates stay hints', () => {
+  assert.equal(PROVIDER_KINDS.openai.endpointDefault, 'https://api.openai.com/v1');
+  assert.equal(PROVIDER_KINDS.openrouter.endpointDefault, 'https://openrouter.ai/api/v1');
+  assert.equal(PROVIDER_KINDS.anthropic.endpointDefault, 'https://api.anthropic.com');
+  assert.equal(PROVIDER_KINDS['opencode-go'].endpointDefault, PROVIDER_KINDS['opencode-go'].baseUrl);
+  assert.equal(PROVIDER_KINDS.sumopod.endpointDefault, PROVIDER_KINDS.sumopod.baseUrl);
+
+  // <resource> templates and the custom-gateway example must never be typed in.
+  for (const id of ['azure-foundry', 'azure-openai', 'custom-openai']) {
+    assert.equal(PROVIDER_KINDS[id].endpointDefault, undefined, `${id} stays a placeholder`);
+  }
+  for (const [id, meta] of Object.entries(PROVIDER_KINDS)) {
+    if (meta.endpointDefault == null) continue;
+    assert.doesNotMatch(meta.endpointDefault, /[<>]|example\.com/, `${id} is not a template or example`);
+    assert.equal(new URL(meta.endpointDefault).protocol, 'https:', `${id} is https`);
+  }
+});
+
 test('model discovery uses the right URL and Bearer key for both providers', async () => {
   const calls = [];
   const fetchImpl = async (url, opts) => {

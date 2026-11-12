@@ -27,7 +27,8 @@ export const TYPES = [
   { id: 'api', label: 'API & integration', re: /\bapi\b|integration|endpoint|\broutes?\b|\bdb\b|\bsql\b|loader/i },
   { id: 'tail', label: 'long-tail fixes', re: /\btail\b|\bfix\b|\bbug\b/i },
   { id: 'migration', label: 'migration', re: /migrat/i },
-  { id: 'research', label: 'research & spikes', re: /research|spike|riset|explor|prototype|\beval/i }
+  { id: 'research', label: 'research & spikes', re: /research|spike|riset|explor|prototype|\beval/i },
+  { id: 'review', label: 'review & second opinion', re: /\breview\b|second[ -]?opinion|audit/i }
 ];
 
 // Failures that are the worker's own doing. Billing/auth/model problems are the

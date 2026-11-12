@@ -544,7 +544,15 @@ function applyProviderKindHints() {
   if (labelUntouched && meta.label) label.value = meta.label;
   if (env && (!env.value.trim() || env.value === (prevMeta.envKey || ''))) env.value = meta.envKey || '';
   const endpoint = form.querySelector('[name="endpoint"]');
-  if (endpoint && meta.endpointPlaceholder) endpoint.placeholder = meta.endpointPlaceholder;
+  if (endpoint) {
+    const prevDefault = prevMeta.endpointDefault || '';
+    const untouched = !endpoint.value.trim() || endpoint.value === prevDefault;
+    if (meta.endpointPlaceholder) endpoint.placeholder = meta.endpointPlaceholder;
+    // A fixed-endpoint kind is a real value, not a hint: put it in the field so
+    // Tab/submit carries it. Azure's <resource> template and the custom-gateway
+    // example stay placeholders — typing those would submit a wrong endpoint.
+    if (untouched) endpoint.value = meta.endpointDefault || '';
+  }
   if (env) {
     env.placeholder = meta.envKey || 'from the kind';
     env.title = 'The environment variable the agent reads. This is a name, not the secret.';
@@ -561,6 +569,16 @@ function applyProviderKindHints() {
     if (list) list.innerHTML = '';
   }
   form.dataset.kind = meta.id || '';
+}
+
+// Tab is how a keyboard user accepts a visible default. On leaving an empty
+// endpoint field, fill the kind's concrete default; templates stay placeholders.
+function fillProviderEndpointDefault(input) {
+  if (!input || input.value.trim()) return;
+  const form = input.closest('#provider-form');
+  const sel = form && form.querySelector('[data-provider-kind]');
+  const meta = sel ? providerKind(sel.value) : {};
+  if (meta.endpointDefault) input.value = meta.endpointDefault;
 }
 
 
@@ -8766,6 +8784,10 @@ document.addEventListener('change', (e) => {
 document.addEventListener('focusin', (e) => {
   if (!e.target.closest('#provider-form')) return;
   if (e.target.matches('input[type="text"], input[type="password"], input:not([type])')) e.target.select();
+});
+
+document.addEventListener('focusout', (e) => {
+  if (e.target.matches && e.target.matches('#provider-form [name="endpoint"]')) fillProviderEndpointDefault(e.target);
 });
 
 

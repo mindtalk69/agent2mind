@@ -7,6 +7,7 @@ import * as P from './paths.mjs';
 // one file and restarts agent2mind.service when it changes; the dashboard only
 // writes that file. No arbitrary command ever crosses the privilege boundary.
 export const SERVICE_UNIT = 'agent2mind.service';
+export const RESTART_SERVICE_UNIT = 'agent2mind-restart.service';
 export const RESTART_PATH_UNIT = 'agent2mind-restart.path';
 export const HERMES_GATEWAY_UNIT = process.env.A2M_HERMES_UNIT || 'hermes-gateway.service';
 export const HERMES_GATEWAY_USER = process.env.A2M_HERMES_USER || 'mlk';
@@ -27,6 +28,7 @@ export function serviceStatus({
   spawnImpl = spawnSync,
   file = RESTART_FILE(),
   unit = SERVICE_UNIT,
+  restartUnit = RESTART_SERVICE_UNIT,
   pathUnit = RESTART_PATH_UNIT,
   exists = (p) => { try { return fs.existsSync(p); } catch { return false; } }
 } = {}) {
@@ -35,17 +37,28 @@ export function serviceStatus({
   };
   const show = run(['show', unit, '--property=ActiveState,SubState,MainPID,ExecMainStartTimestamp', '--no-pager']);
   const props = parseSystemctlShow(show && show.stdout);
+  const restartShow = run(['show', restartUnit, '--property=NeedDaemonReload,ExecStart', '--no-pager']);
+  const restartProps = parseSystemctlShow(restartShow && restartShow.stdout);
   const pathState = run(['is-active', pathUnit]);
   const triggerActive = !!pathState && pathState.status === 0 && String(pathState.stdout || '').trim() === 'active';
   const triggerInstalled = triggerActive || exists('/etc/systemd/system/' + pathUnit) || exists('/lib/systemd/system/' + pathUnit);
   const active = props.ActiveState === 'active';
+  const needsDaemonReload = restartProps.NeedDaemonReload === 'yes';
+  const includesHermes = /hermes-gateway/i.test(String(restartProps.ExecStart || ''));
   return {
     unit,
     active,
     sub: props.SubState || null,
     pid: Number(props.MainPID) || null,
     since: props.ExecMainStartTimestamp || null,
-    trigger: { unit: pathUnit, active: triggerActive, installed: triggerInstalled },
+    trigger: {
+      unit: pathUnit,
+      active: triggerActive,
+      installed: triggerInstalled,
+      restartUnit,
+      includesHermes,
+      needsDaemonReload
+    },
     restartFile: file,
     canRestart: triggerActive,
     checkedAt: new Date().toISOString()

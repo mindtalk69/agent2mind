@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { discoverAgents } from '../src/discovery.mjs';
+import { discoverAgents, DISCOVERABLE } from '../src/discovery.mjs';
 
 const known = [
   { id: 'novel', bin: 'novel', lane: 'core implementation', flag: '--model', flagVerified: false, openrouter: 'vendor' },
@@ -89,4 +89,24 @@ test('a known headless contract is discovered with subcommand help', () => {
   assert.deepEqual(helpArgs, ['run', '--help']);
   assert.equal(out[0].flagVerified, true);
   assert.equal(out[0].headless.command, 'goose run -t "$prompt"');
+});
+
+test('qwen is offered when the .agents/bin launcher resolves', () => {
+  const out = discoverAgents({
+    roster: [],
+    whichFn: (bin) => (bin === 'qwen' ? '/repo/.agents/bin/qwen' : null),
+    probeFn: () => ({
+      found: true, path: '/repo/.agents/bin/qwen', modelFlag: '--model',
+      effortFlag: null, version: '0.26.1', providerLine: '', help: '--approval-mode yolo'
+    })
+  });
+  assert.deepEqual(out.map((c) => c.id), ['qwen']);
+  assert.equal(out[0].headless.command, 'qwen --approval-mode yolo "$prompt"');
+  assert.equal(out[0].dispatchable, false, 'no dispatcher branch yet');
+});
+
+test('interactive-only CLIs are not offered as candidates', () => {
+  const ids = DISCOVERABLE.map((k) => k.id);
+  assert.equal(ids.includes('freebuff'), false);
+  assert.equal(ids.includes('minimax-code'), false);
 });

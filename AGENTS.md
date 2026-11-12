@@ -118,8 +118,13 @@ worker files, or decide scope.
   acceptance criteria and conflicts with existing docs.
 - Ask Hermes for the current best agent/model with `mcp_agent2mind_fleet_capabilities` /
   `mcp_agent2mind_recommend_model` (or the `mcp__agent2mind__*` names in Claude Code/Orca) when
-  available. It must use the live matrix and report `generatedAt`/`staleSeconds`; never rely on
-  remembered model names. If the tools are absent, use `fleet.json` plus the ladder/log and say so.
+  available. Pass `projectRoot` so recommendations are scoped to the project's assigned lanes and
+  configured models, and check `checks.eligibleByTask` and `checks.unusedAssignedLanes`. It must use
+  the live matrix and report `generatedAt`/`staleSeconds`; never rely on remembered model names. If
+  the tools are absent, use `fleet.json` plus the ladder/log and say so.
+- Classify each task by its real codebase surface (`ui`, `api`, `tests`, `perf`, `tail`, `docs`,
+  `migration`, `research`, `review`, or `core`) instead of defaulting every task to `core`, so
+  specialist and under-utilized lanes receive matching work rather than funneling everything to `codex`.
 - Capacity fields — idle/busy, active runs, provider, token/credit headroom and reset time — apply
   to every agent, not only the currently selected one. Unknown headroom or reset time is **unknown**,
   not idle and not a reason to invent a number.
@@ -227,6 +232,11 @@ prepare the concrete, reviewable result and request approval — never bypass pr
    - its dependencies and one owner.
 3. Choose one **enabled** worker whose lane matches the task in `fleet.json`. If no lane matches,
    keep the task with Claude and say so; never promote an agent just because it is dispatchable.
+   Do not concentrate all dispatches on `codex`: route specialist tasks (`ui`, `api`, `tests`,
+   `perf`, `tail`, `docs`, `migration`, `research`, `review`) to their matching specialist lanes,
+   distribute independent tasks across ready assigned lanes in parallel up to `maxConcurrent`, and
+   give assigned lanes with `usedHere: false` bounded work so the whole project fleet builds ladder
+   evidence.
    Respect the project's effective `maxConcurrent`: by default it is the number of assigned lanes
    that are both ready and dispatchable; when a numeric ceiling is set, it is the lower of the two.
    An empty lane list means no worker is assigned here, so nothing in this project is dispatchable.

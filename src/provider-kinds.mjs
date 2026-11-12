@@ -1,6 +1,9 @@
 // The one place that knows what a provider kind means: the credential env
 // names, the endpoint field, the Goose provider id and the Codex wire API.
 // Registry, vault and adapters all read this table instead of guessing.
+// endpointDefault is a concrete value the form may prefill; endpointPlaceholder
+// stays a hint (a <resource> template or an example gateway) and is never typed
+// into the field, because submitting it would store a wrong endpoint.
 export const PROVIDER_KINDS = {
   'azure-foundry': {
     label: 'Azure AI Foundry',
@@ -32,6 +35,7 @@ export const PROVIDER_KINDS = {
     endpointKey: 'OPENAI_HOST',
     endpointLabel: 'Base URL (optional)',
     endpointPlaceholder: 'https://api.openai.com/v1',
+    endpointDefault: 'https://api.openai.com/v1',
     authModes: ['api-key'],
     gooseId: 'openai',
     codexWireApi: 'responses',
@@ -44,6 +48,7 @@ export const PROVIDER_KINDS = {
     endpointKey: 'OPENROUTER_HOST',
     endpointLabel: 'Base URL (optional)',
     endpointPlaceholder: 'https://openrouter.ai/api/v1',
+    endpointDefault: 'https://openrouter.ai/api/v1',
     authModes: ['api-key'],
     gooseId: 'openrouter',
     codexWireApi: 'chat',
@@ -56,6 +61,7 @@ export const PROVIDER_KINDS = {
     endpointKey: 'ANTHROPIC_HOST',
     endpointLabel: 'Base URL (optional)',
     endpointPlaceholder: 'https://api.anthropic.com',
+    endpointDefault: 'https://api.anthropic.com',
     authModes: ['api-key'],
     gooseId: 'anthropic',
     codexWireApi: 'chat',
@@ -82,6 +88,7 @@ export const PROVIDER_KINDS = {
     endpointKey: 'OPENCODE_GO_BASE_URL',
     endpointLabel: 'Base URL (optional)',
     endpointPlaceholder: 'https://opencode.ai/inference/go/openai/v1',
+    endpointDefault: 'https://opencode.ai/inference/go/openai/v1',
     baseUrl: 'https://opencode.ai/inference/go/openai/v1',
     modelsUrl: 'https://opencode.ai/inference/go/v1/models',
     authModes: ['api-key'],
@@ -98,6 +105,7 @@ export const PROVIDER_KINDS = {
     endpointKey: 'SUMOPOD_BASE_URL',
     endpointLabel: 'Base URL (optional)',
     endpointPlaceholder: 'https://ai.sumopod.com/v1',
+    endpointDefault: 'https://ai.sumopod.com/v1',
     baseUrl: 'https://ai.sumopod.com/v1',
     authModes: ['api-key'],
     gooseId: 'sumopod',

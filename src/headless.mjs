@@ -20,6 +20,14 @@ export const HEADLESS = {
     command: 'cline --yolo --json "$prompt"',
     docs: 'https://docs.cline.bot/usage/cli-overview'
   },
+  // Qwen Code 0.26.1: the positional query is one-shot by default; -p/--prompt
+  // still works but is deprecated. --approval-mode yolo is the long form of -y.
+  qwen: {
+    helpArgs: ['--help'],
+    required: ['--approval-mode', 'yolo'],
+    command: 'qwen --approval-mode yolo "$prompt"',
+    docs: 'https://github.com/QwenLM/qwen-code'
+  },
   // Three different things, verified against `grok help` on grok 1.0.62:
   //   -p/--single      one-shot prompt, prints the answer and exits  (dispatch uses this)
   //   grok agent …     the ACP server with no interactive UI (stdio / serve / headless

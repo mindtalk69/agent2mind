@@ -89,7 +89,11 @@ Before dispatch, Hermes verifies:
 - workspace ownership and isolation;
 - integration health and connectivity;
 - that no active assignment already owns the task;
-- that configured concurrency and spending limits permit execution.
+- that configured concurrency and spending limits permit execution;
+- that task classification reflects the actual codebase surface (`ui`, `api`, `tests`, `perf`, `tail`,
+  `docs`, `migration`, `research`, `review`, or `core`) instead of defaulting everything to `core`, so
+  specialist and under-utilized assigned lanes (`usedHere: false`) receive work matching their lane and
+  configured model rather than concentrating every dispatch on `codex`.
 
 ### JEV assesses
 

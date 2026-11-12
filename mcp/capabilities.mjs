@@ -101,11 +101,14 @@ function toolList() {
     },
     {
       name: 'recommend_model',
-      description: 'Recommend the best current agent/model pair for a task type, using readiness, dispatcher support, health, context, price, idle/busy state, provider and token/credit headroom. Also returns delegation.decision: delegate, queue (a capable lane is busy — wait, do not take over), or blocked (no eligible worker; the Orchestrator needs a recorded exception to implement). Re-run this after models or agents become busy; the snapshot is generated from live scan state.',
+      description: 'Recommend the best current agent/model pair for a task type, using readiness, dispatcher support, specialist lane match, configured lane model, health, fleet load distribution, context, price, idle/busy state, provider and token/credit headroom. Pass projectRoot (preferred) or project to scope recommendations to the project\'s assigned fleet.json lanes and models. Also returns delegation.decision: delegate, queue (a capable lane is busy — wait, do not take over), or blocked (no eligible worker; the Orchestrator needs a recorded exception to implement). Re-run this after models or agents become busy; the snapshot is generated from live scan state.',
       inputSchema: {
         type: 'object',
         properties: {
-          taskType: { type: 'string', description: 'Routing task type from data/routing-policy.json.' },
+          taskType: { type: 'string', description: 'Routing task type from data/routing-policy.json (core, ui, api, tests, perf, tail, docs, migration, research, review).' },
+          projectRoot: { type: 'string', description: 'Optional absolute workspace path; scopes recommendations to <projectRoot>/docs/agents/fleet.json lanes and models.' },
+          project: { type: 'string', description: 'Optional project name from the service snapshot (fallback when projectRoot is unknown).' },
+          excludeAgents: { type: 'array', items: { type: 'string' }, description: 'Optional agent ids to exclude (e.g. already dispatched in parallel or failed).' },
           limit: { type: 'number', description: 'Maximum recommendations (1-20, default 5).' }
         },
         additionalProperties: false
@@ -424,9 +427,44 @@ async function callTool(name, args) {
   const staleSeconds = age(caps);
   if (name === 'recommend_model') {
     const taskType = String(args.taskType || '');
-    let rows = taskType && caps.recommendations ? caps.recommendations[taskType] : null;
-    if (!rows) rows = recommendFromCapabilities(caps, { taskType, limit: args.limit });
-    const capped = rows.slice(0, Math.max(1, Math.min(20, Number(args.limit) || 5)));
+    const projectRootArg = args.projectRoot ? String(args.projectRoot) : '';
+    const projectName = args.project ? String(args.project) : '';
+    const excludeAgents = Array.isArray(args.excludeAgents) ? args.excludeAgents.map(String) : null;
+    const projects = Array.isArray(caps.projects) ? caps.projects : [];
+    let local = null;
+    if (projectRootArg) {
+      local = readLocalFleet(projectRootArg);
+      if (!local.ok) {
+        return textResult({
+          error: 'project root has no readable fleet.json',
+          projectRoot: local.root, fleetPath: local.fleetPath, detail: local.error,
+          context: baseContext(caps)
+        }, true);
+      }
+    }
+    const snapshotProject = !local && projectName ? projects.find((p) => p.name === projectName) : null;
+    if (projectName && !local && !snapshotProject) {
+      return textResult({
+        error: 'unknown project', project: projectName,
+        knownProjects: projects.map((p) => p.name),
+        context: baseContext(caps)
+      }, true);
+    }
+    const assignment = local || snapshotProject || null;
+    const assignmentSource = local ? 'local' : snapshotProject ? 'snapshot' : null;
+    const max = Math.max(1, Math.min(20, Number(args.limit) || 5));
+    let rows = (!assignment && !excludeAgents && max <= 5 && taskType && caps.recommendations)
+      ? caps.recommendations[taskType]
+      : null;
+    if (!rows) {
+      rows = recommendFromCapabilities(caps, {
+        taskType, limit: max,
+        lanes: assignment ? assignment.lanes : null,
+        onlyAssigned: !!assignment,
+        excludeAgents
+      });
+    }
+    const capped = rows.slice(0, max);
     // The gate is a backend decision, not prose: a capable busy lane means
     // queue, and no eligible lane means blocked until an exception is recorded.
     const seen = new Set();
@@ -448,12 +486,28 @@ async function callTool(name, args) {
     });
     return textResult({
       generatedAt: caps.generatedAt, staleSeconds, taskType: taskType || null,
+      ...(assignment ? {
+        project: {
+          name: local ? local.name : assignment.name,
+          source: assignmentSource,
+          lanes: (assignment.lanes || []).length,
+          ...(local ? { root: local.root, fleetPath: local.fleetPath } : {})
+        }
+      } : {}),
       recommendations: capped,
       delegation: {
         decision: gate.decision, selected: gate.selected, eligible: gate.eligible,
         reasons: gate.reasons, requires: gate.requires, policy: gate.policy
       },
-      context: baseContext(caps)
+      context: {
+        ...baseContext(caps),
+        ...(assignment ? {
+          projectRoot: local ? local.root : null,
+          projectName: local ? local.name : assignment.name,
+          fleetPath: local ? local.fleetPath : null,
+          assignmentSource
+        } : {})
+      }
     });
   }
   if (name === 'fleet_capabilities') {
@@ -556,6 +610,14 @@ async function callTool(name, args) {
       assignedNotDispatchable: agents.filter((a) => a.assigned && a.known && a.dispatchable === false).map((a) => a.id),
       assignedWithoutModel: agents.filter((a) => a.assigned && a.known && !a.currentModel).map((a) => a.id),
       assignedWithoutAvailableModel: agents.filter((a) => a.assigned && a.known && !(a.models || []).some((m) => m.available)).map((a) => a.id),
+      unusedAssignedLanes: agents.filter((a) => a.assigned && a.known && a.ready && a.dispatchable && !a.usedHere && (a.models || []).some((m) => m.available)).map((a) => a.id),
+      eligibleByTask: Object.fromEntries(
+        Object.keys(caps.policy?.rules || {}).map((t) => [
+          t,
+          recommendFromCapabilities(caps, { taskType: t, limit: 10, lanes: assignment.lanes, onlyAssigned: true })
+            .map((r) => `${r.agent}/${r.model}`)
+        ])
+      ),
       dispatchableNotAssigned: agents.filter((a) => a.known && a.dispatchable === true && !a.assigned).map((a) => a.id),
       modelMismatches: agents
         .filter((a) => a.assigned && a.known && a.observedModel && a.currentModel && a.observedModel !== a.currentModel)

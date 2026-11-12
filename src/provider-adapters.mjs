@@ -56,6 +56,18 @@ export const ADAPTERS = {
     experimental: ['opencode-go', 'sumopod'],
     writes: '~/.cline/data/settings/providers.json + env',
     note: 'Custom OpenAI-compatible providers use Cline\'s openai-native id; the key is stored once per account by `cline auth` (or supplied through the provider env).'
+  },
+  qwen: {
+    id: 'qwen',
+    label: 'Qwen Code',
+    // Verified on Qwen Code 0.26.1: `--auth-type openai` and the CLI's own hint
+    // ("set environment variables: OPENAI_API_KEY, OPENAI_BASE_URL,
+    // OPENAI_MODEL"). Azure and Anthropic auth paths are not verified, so they
+    // are refused rather than offered and tested later.
+    supports: ['native', 'openai', 'custom-openai', 'openrouter', 'opencode-go', 'sumopod'],
+    experimental: [],
+    writes: 'env only (OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL); ~/.qwen/settings.json is not written',
+    note: 'Qwen Code reads an OpenAI-compatible provider from the environment, so one triple serves every supported kind. Provider files stay manual.'
   }
 };
 
@@ -367,6 +379,16 @@ export function clineConfig(raw, provider, { model = '', home = process.env.HOME
 export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
   const out = {};
   const meta = kindMeta(provider.kind);
+  // Qwen Code consumes one OpenAI-compatible triple from the environment; the
+  // kind-specific names (OPENROUTER_HOST, SUMOPOD_BASE_URL, …) are not read.
+  if (agentId === 'qwen') {
+    const base = canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || meta.baseUrl || meta.endpointDefault);
+    if (base) out.OPENAI_BASE_URL = base;
+    if (keyValue) out.OPENAI_API_KEY = keyValue;
+    else if (keyFile) out.OPENAI_API_KEY = `$(cat "${keyFile}" 2>/dev/null)`;
+    if (model) out.OPENAI_MODEL = model;
+    return out;
+  }
   const endpoint = provider.kind === 'azure-foundry'
     ? foundryGooseEndpoint(provider.endpoint || provider.baseUrl)
     : canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || meta.baseUrl);

@@ -345,3 +345,18 @@ test('a truncated AA page is reported as truncated, not parsed', async () => {
   const { parseAaPage } = await import('../src/model-evidence.mjs');
   assert.throws(() => parseAaPage('{"data":[{"id":"34\n\n…truncated at 74899 of 95889 characters. Narrow the request with fields.\nArtificial Analysis API usage: tier=free; mcp_calls=95/100 remaining'), /truncated/);
 });
+
+test('parallel tasks distribute across idle eligible lanes instead of piling onto codex', async () => {
+  const s = setup();
+  const r1 = await s.assessor.run(s.assessor.submit(s.pkg({ id: 't1', files: ['src/a.mjs'] })).job.id);
+  assert.equal(r1.job.state, 'dispatched');
+  assert.equal(r1.job.steps.dispatch.agent, 'codex');
+
+  // While t1 is active on codex, an independent task t2 on non-overlapping files
+  // treats codex as busy and routes to the next idle eligible worker (pi).
+  const r2 = await s.assessor.run(s.assessor.submit(s.pkg({ id: 't2', files: ['src/b.mjs'] })).job.id);
+  assert.equal(r2.job.state, 'dispatched');
+  assert.equal(r2.job.steps.dispatch.agent, 'pi');
+  assert.deepEqual(s.dispatched, ['codex', 'pi']);
+});
+

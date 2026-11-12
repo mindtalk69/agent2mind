@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-11T17:43:55.698Z",
+  "updated": "2026-11-12T07:32:52.142Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -187,6 +187,22 @@
       "baseFlags": "",
       "extraFlags": "",
       "note": ""
+    },
+    {
+      "id": "qwen",
+      "enabled": true,
+      "lane": "core implementation",
+      "model": "qwen3.8-flash",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": "",
+      "provider": "opencode-go",
+      "providerFallback": [],
+      "providerModels": {
+        "opencode-go": "qwen3.8-flash"
+      }
     }
   ],
   "projects": {
@@ -264,7 +280,8 @@
         "codebuddy",
         "goose",
         "kimi",
-        "cline"
+        "cline",
+        "qwen"
       ],
       "lanes": {
         "codex": {
@@ -291,6 +308,9 @@
           "providerModels": {
             "opencode-go": "glm-5.3-flash"
           }
+        },
+        "qwen": {
+          "model": "qwen3.8-flash"
         }
       }
     },

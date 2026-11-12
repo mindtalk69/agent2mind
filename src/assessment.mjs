@@ -7,6 +7,7 @@ import { recordCoordination, readCoordination, coordinationInboxPath } from './c
 import { recommendFromCapabilities } from './capabilities.mjs';
 import { planRecovery } from './delegation.mjs';
 import { checkDecision } from './jev.mjs';
+import { canonicalTypes } from './ladder.mjs';
 import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence,
   requestedIdentity, reasoningFromFlags
@@ -245,6 +246,7 @@ export function readProjectFleet(root) {
     lanes: (Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent).map((l) => ({
       agent: String(l.agent), lane: l.lane || '', model: l.model ?? null, flags: l.flags || '',
       ready: l.ready == null ? null : !!l.ready, dispatchable: l.dispatchable == null ? null : !!l.dispatchable,
+      usedHere: l.usedHere == null && l.dispatches == null ? null : !!(l.usedHere ?? l.dispatches),
       permissions: list(l.permissions), enabled: l.enabled !== false
     })),
     policy: {
@@ -302,7 +304,8 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     }
     if (recoveryExcluded.has(lane.agent)) reasons.push('excluded by the recovery decision');
     if (policyExcluded.has(lane.agent)) reasons.push('excluded by project policy');
-    if (allowedByPolicy && !allowedByPolicy.has(lane.agent)) reasons.push(`routing policy does not allow it for ${task.taskType}`);
+    const laneMatchesTask = task.taskType ? canonicalTypes(lane.lane || (agent && agent.lane) || '').includes(task.taskType) : false;
+    if (allowedByPolicy && !allowedByPolicy.has(lane.agent) && !laneMatchesTask) reasons.push(`routing policy does not allow it for ${task.taskType}`);
     const model = lane.model || (agent && agent.currentModel) || null;
     const modelRow = agent && model ? (agent.models || []).find((m) => m.id === model) : null;
     if (agent && !model) reasons.push('no model configured');
@@ -311,12 +314,14 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     if (missingPerms.length) reasons.push(`missing permissions: ${missingPerms.join(', ')}`);
     if (reasons.length) { out.ineligible.push({ agent: lane.agent, lane: lane.lane, model, reasons }); continue; }
     readyLanes.push(lane);
-    const busy = !!(agent.capacity && agent.capacity.status === 'busy');
-    if (agent.flagVerified === false) out.uncertainties.push(`${lane.agent}: model flag is not verified`);
+    const activeOnLane = projectActive.some((a) => a.taskId !== task.id && a.agent === lane.agent);
+    const busy = !!(agent.capacity && agent.capacity.status === 'busy') || activeOnLane;
+    if (agent.flagVerified === false && (agent.flag || !model)) out.uncertainties.push(`${lane.agent}: model flag is not verified`);
     if (agent.capacity && agent.capacity.tokenHeadroom == null) out.uncertainties.push(`${lane.agent}: token headroom unknown`);
     out.shortlist.push({
       agent: lane.agent, lane: lane.lane, model, flags: lane.flags, reasoning: reasoningFromFlags(lane.flags),
       mode: 'agent-dispatch (background, own worktree)', busy,
+      laneMatch: laneMatchesTask,
       headroom: agent.capacity ? agent.capacity.tokenHeadroom ?? null : null,
       flagVerified: agent.flagVerified ?? null
     });
@@ -324,7 +329,7 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
 
   // recommend_model is the initial ranking only. Intersect it with the
   // eligible lanes; never add an unassigned agent because it ranks high.
-  const ranked = recommendFromCapabilities(caps, { taskType: task.taskType, limit: 20 });
+  const ranked = recommendFromCapabilities(caps, { taskType: task.taskType, limit: 20, lanes: fleet.lanes });
   const rankOf = new Map();
   ranked.forEach((row, i) => { const k = `${row.agent}|${row.model}`; if (!rankOf.has(k)) rankOf.set(k, { rank: i + 1, score: row.score }); });
   for (const row of ranked) {
@@ -333,7 +338,7 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     out.excluded.push({ agent: row.agent, model: row.model, reason: lane ? 'assigned lane is not eligible' : 'not assigned in this project' });
   }
   for (const s of out.shortlist) { const r = rankOf.get(`${s.agent}|${s.model}`); s.rank = r ? r.rank : null; s.recommendScore = r ? r.score : null; }
-  out.shortlist.sort((a, b) => Number(a.busy) - Number(b.busy) || (a.rank ?? 999) - (b.rank ?? 999) || a.agent.localeCompare(b.agent));
+  out.shortlist.sort((a, b) => Number(a.busy) - Number(b.busy) || (a.rank ?? 999) - (b.rank ?? 999) || (b.recommendScore ?? -999) - (a.recommendScore ?? -999) || a.agent.localeCompare(b.agent));
   for (const s of out.shortlist) if (s.rank == null) out.uncertainties.push(`${s.agent}/${s.model} is assigned and eligible but not ranked by recommend_model`);
 
   if (!out.shortlist.length) return { ...out, status: 'blocked', reasons: ['no assigned lane is eligible for this task'] };

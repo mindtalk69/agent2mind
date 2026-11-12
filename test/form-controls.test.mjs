@@ -79,3 +79,11 @@ test('every live dropdown and text input is covered by a unified context', () =>
     assert.ok(app.includes(marker), `${marker} is still rendered`);
   }
 });
+
+test('the provider endpoint default is a typed value, not only a hint', () => {
+  // The kind change writes the concrete default into the field, and leaving an
+  // empty field on Tab fills it, so submit carries the visible value.
+  assert.match(app, /endpoint\.value = meta\.endpointDefault/);
+  assert.match(app, /function fillProviderEndpointDefault/);
+  assert.match(app, /focusout[\s\S]{0,160}fillProviderEndpointDefault/);
+});

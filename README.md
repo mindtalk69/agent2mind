@@ -328,7 +328,7 @@ is the one-shot prompt dispatch uses; `grok agent …` is Grok's ACP server (std
 over the WebSocket relay) — no interactive UI, but it speaks a protocol rather than taking a prompt;
 and `--agent <NAME>` only picks an agent profile, leaving the TUI interactive. Unverified
 agents remain manual-only and **Verify** shows the exact outside steps. The list covers the
-roster defaults plus Kimi, Freebuff, Cline and MiniMax Code; those four stay **dispatch
+roster defaults plus Kimi, Cline and Qwen Code; Cline and Qwen Code stay **dispatch
 unsupported** until `agent-dispatch` has branches for them. Goose has a `goose)` branch that passes `${GOOSE_FLAGS:-}`; its provider/model still live in
 `~/.config/goose`, so agent2mind now reads that config and writes it only through an explicit provider
 binding. A new agent lands
@@ -352,12 +352,14 @@ orca service executes it through the repo ACL — without a `/usr/local/bin` sym
 An agent with no binary on PATH is registered but shown as **not ready** — that is the honest state.
 Its history starts at zero, which is the "a lane exists only after ~3 logged dispatches" rule.
 
-**Models vs agents.** Qwen and MiniMax are *models*; **Kimi** is both a model family and the separate
-Kimi Code CLI. Use the models through `pi` / `opencode`; the CLI is discoverable under `.agents/bin` and
-gained a shared `agent-dispatch` branch on 2026-11-10 (its first lane is in `sapa-bnn` — see
-[`docs/KIMI.md`](docs/KIMI.md) for the per-account login). The
-Fleet models row keeps Qwen, MiniMax and Kimi visible with family colors even when the catalog lacks an
-id — a catalog miss is amber **not in catalog**, never hidden. Add a CLI only when it
+**Models vs agents.** Qwen and MiniMax are *models*; **Kimi** and **Qwen Code** are also separate
+CLIs. Use the models through `pi` / `opencode`; both CLIs are discoverable under `.agents/bin` —
+Kimi gained a shared `agent-dispatch` branch on 2026-11-10 (its first lane is in `sapa-bnn` — see
+[`docs/KIMI.md`](docs/KIMI.md) for the per-account login), while Qwen Code was added on 2026-11-12
+and is detected but still non-dispatchable. The separate `qwencloud` binary from
+`@qwencloud/qwencloud-cli` is QwenCloud's account/model CLI, not a coding agent, and never appears
+in discovery. The Fleet models row keeps Qwen, MiniMax and Kimi visible with family colors even when
+the catalog lacks an id — a catalog miss is amber **not in catalog**, never hidden. Add a CLI only when it
 brings something the model cannot — its own tool loop, sandbox or context handling — because a new agent
 also costs an install, an auth flow, a flag probe and a lane with no history.
 
@@ -383,8 +385,11 @@ models, and agents are assigned a provider plus one of **that provider's** model
 
 Dashboard **Fleet → Providers & credentials**:
 
-1. Pick a kind and **register the provider account**. **id and label are prefilled** from the kind;
-   tabbing into a textbox selects the template so typing replaces it. If the id already exists,
+1. Pick a kind and **register the provider account**. **id and label are prefilled** from the kind,
+   and so is the endpoint for a kind with a fixed base URL (OpenAI, OpenRouter, Anthropic, OpenCode
+   Go, SumoPod) — the visible value is what submit carries. Azure's `<resource>` template and the
+   custom-gateway example stay placeholders and are never typed in. Tabbing into a textbox selects
+   the template so typing replaces it. If the id already exists,
    registration auto-suffixes it (`azure-foundry-1`), and a duplicate label gets ` (2)`. Models are
    optional at this point.
 2. Add its models: press **Test key & fetch models** in the form, or **Fetch models** on the provider
@@ -445,6 +450,12 @@ node src/cli.mjs plan
 | `goose` | `~/.config/goose/config.yaml` `active_provider` / `providers.<id>` for the primary |
 | `pi` | `~/.pi/agent/settings.json` plus `models.json` for a Foundry/OpenRouter binding |
 | `opencode` | `~/.config/opencode/opencode.json` custom provider plus env |
+| `qwen` | env only (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`); `~/.qwen/settings.json` stays manual |
+
+Qwen Code has no settings writer yet, so a binding is env-only: Apply exports the reference and
+labels the provider file as manual instead of pretending to edit `~/.qwen/settings.json`. The
+supported kinds are the verified OpenAI-compatible set (`openai`, `custom-openai`, `openrouter`,
+`opencode-go`, `sumopod`); Azure and Anthropic are refused until their auth paths are tested.
 
 `env.sh` carries **references** to the vault (`$(cat .../providers/<id>.key)`), never the key. Apply
 also writes the same references into the service account's `~/.profile` and `~/.bashrc`, so

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-10T04:24:42.534Z",
+  "updated": "2026-11-12T06:05:29.556Z",
   "agents": [
     {
       "id": "codex",
@@ -192,6 +192,32 @@
         "docs": "https://docs.cline.bot/usage/cli-overview",
         "command": "cline --yolo --json \"$prompt\"",
         "checkedAt": "2026-11-10T04:24:42.533Z"
+      }
+    },
+    {
+      "id": "qwen",
+      "bin": "qwen",
+      "lane": "core implementation",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": true,
+      "flagNote": "qwen --help: -m/--model; positional query or -p/--prompt for headless",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "Qwen Code CLI — own auth; no Orca id or dispatcher branch",
+      "source": "scan",
+      "addedAt": "2026-11-12T06:05:29.555Z",
+      "dispatchable": false,
+      "headless": {
+        "helpArgs": [
+          "--help"
+        ],
+        "required": [
+          "--approval-mode",
+          "yolo"
+        ],
+        "command": "qwen --approval-mode yolo \"$prompt\"",
+        "docs": "https://github.com/QwenLM/qwen-code"
       }
     }
   ]

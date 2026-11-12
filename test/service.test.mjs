@@ -18,8 +18,11 @@ test('parseSystemctlShow reads systemctl key=value output', () => {
 test('serviceStatus reports active unit and active restart trigger', () => {
   const spawnImpl = (cmd, args) => {
     assert.equal(cmd, 'systemctl');
-    if (args[0] === 'show') {
+    if (args[0] === 'show' && args[1] === 'agent2mind.service') {
       return { status: 0, stdout: 'ActiveState=active\nSubState=running\nMainPID=4242\nExecMainStartTimestamp=Sun 2026-11-09 14:00:00 WIB\n' };
+    }
+    if (args[0] === 'show' && args[1] === 'agent2mind-restart.service') {
+      return { status: 0, stdout: 'NeedDaemonReload=no\nExecStart={ path=/usr/sbin/runuser ; argv[]=/usr/sbin/runuser -u mlk -- systemctl --user restart hermes-gateway.service }\n' };
     }
     if (args[0] === 'is-active') return { status: 0, stdout: 'active\n' };
     return { status: 1, stdout: '' };
@@ -29,6 +32,8 @@ test('serviceStatus reports active unit and active restart trigger', () => {
   assert.equal(out.sub, 'running');
   assert.equal(out.pid, 4242);
   assert.equal(out.trigger.active, true);
+  assert.equal(out.trigger.includesHermes, true);
+  assert.equal(out.trigger.needsDaemonReload, false);
   assert.equal(out.canRestart, true);
   assert.equal(out.restartFile, '/tmp/restart-request');
 });

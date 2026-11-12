@@ -1,5 +1,58 @@
 # Handoff — state of agent2mind
 
+_2026-11-12, Hermes fleet distribution & specialist routing: fixed six causes that made Hermes and
+`recommend_model` repeatedly privilege `codex` over other registered fleet lanes. Expanded
+`data/routing-policy.json` (and added `review` to `src/ladder.mjs`) so all registered workers
+(`goose`, `dsh`, `opencode`, `agy`, `pi`, `grok`, `muse`, `kimi`, `codebuddy`, `qwen`, `cline`) have
+matching task rules. In `src/capabilities.mjs`, profile-managed models (`flag: ""` on `dsh`) and
+bound `strategy.agents[].providerModels` are now marked `verified` and `available`, negative
+OpenRouter sentinel prices (`-1000000` on `openrouter/auto`) are sanitized to `null`, and `scoreRow`
+prioritizes the agent's configured `currentModel` / project `fleetModel`, specialist lane fit,
+untested/under-utilized lanes (`usedHere: false`), and healthy token headroom while penalizing heavy
+dispatch concentration. `mcp/capabilities.mjs` (`recommend_model` and `fleet_capabilities`) now scopes
+recommendations to `projectRoot` / `project` and exposes `checks.unusedAssignedLanes` and
+`checks.eligibleByTask`. In `src/assessment.mjs`, `localEligibility` ranks with `lanes: fleet.lanes`
+and treats lanes with an active `dispatched` task in the project as `busy: true` so parallel tasks
+spread across idle workers. Updated `docs/hermes-supervisor-instructions.txt`, `src/orchestrator.mjs`,
+`docs/orchestration-policy.md`, `AGENTS.md`, `CLAUDE.md`, and `src/service.mjs` (`includesHermes` /
+`needsDaemonReload`). Reinstalled `/etc/systemd/system/agent2mind-restart.service`, ran
+`daemon-reload`, and restarted both `agent2mind.service` and `hermes-gateway.service`. Verified:
+`npm test` 523/523._
+
+_2026-11-12, qwen provider binding: Qwen Code now has a provider adapter, so it appears in Agent
+bindings (the table is built from `ADAPTERS`, not from the roster). Verified support is the
+OpenAI-compatible set (`native`, `openai`, `custom-openai`, `openrouter`, `opencode-go`, `sumopod`);
+Azure and Anthropic are refused because their auth paths were not tested on Qwen Code 0.26.1.
+`providerEnv` maps any of those kinds to the one triple Qwen reads — `OPENAI_API_KEY`,
+`OPENAI_BASE_URL`, `OPENAI_MODEL` — and there is no settings writer, so Apply writes env only and
+reports `~/.qwen/settings.json` as manual. Covered by `test/qwen-provider.test.mjs`. Verified:
+`npm test` 521/521. Still dispatch-unsupported (no `agent-dispatch` branch); restart the service to
+load the adapter._
+
+_2026-11-12, provider endpoint prefill: a kind with a fixed base URL (OpenAI, OpenRouter, Anthropic,
+OpenCode Go, SumoPod) now writes that URL into the endpoint field on kind change and on Tab-out of
+an empty field, instead of leaving a placeholder-looking default that submit rejected. Azure's
+`<resource>` template and the custom-gateway example have no `endpointDefault` and stay
+placeholders, so a template can never be saved as an endpoint. The default lives in
+`src/provider-kinds.mjs`, reaches the client through the existing `/api/providers` `kinds` payload,
+and is covered by `test/providers-go-sumopod.test.mjs` plus the form-controls assertion. Verified:
+`npm test` 517/517._
+
+_2026-11-12, Qwen Code detected: `qwen` (Qwen Code 0.26.1, installed under mlk's nvm) is now in
+`DISCOVERABLE` with a `HEADLESS.qwen` contract (`qwen --approval-mode yolo "$prompt"`) and a
+launcher at `.agents/bin/qwen`, so the orca service resolves it without inheriting mlk's PATH.
+`data/agents.json` gained the roster row (mode-600 backup
+`agents.json.agent2mind.bak.2026-11-12T06-05-29-555Z`), taking the roster from 11 to 12; after
+`sudo systemctl restart agent2mind` the Fleet shows qwen **ready · dispatch unsupported**. No
+dispatcher branch yet: `/usr/local/bin/agent-dispatch` has no `qwen)` case, so `dispatchable: false`
+is the honest state. Discovery stayed a curated allowlist — Freebuff and MiniMax Code were removed
+from it, so qwen is the only non-default CLI it can offer (and it is skipped once rostered); unknown
+binaries on PATH are never probed. The separate `qwencloud` from `@qwencloud/qwencloud-cli` is
+QwenCloud's account/model CLI, not a coding agent, and stays out of discovery. Verified: `npm test`
+515/515; `scanAgents()` under a service-like PATH/HOME resolves
+`/home/mlk/projects/agent2mind/.agents/bin/qwen` and probes `--model`/0.26.1. Not verified live as
+orca: needs the restart._
+
 _2026-11-12, dashboard admin actions: Service modal → **Hermes admin actions** (audit, preview/apply
 instructions, restart gateway) run as the dashboard account — orca under systemd — so the orca
 profile can be updated without a shell or sudo. Allowlisted ids only; confirm + single-use preview

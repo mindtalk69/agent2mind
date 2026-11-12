@@ -74,4 +74,10 @@ Every assignment needs a JEV assessment or a valid JEV-reviewed matching policy 
 JEV acceptance supports the routing decision; it does not prove the task will succeed and does not replace verification or review.
 Report each assessment to the Orchestrator in one message: selected agent/model, why it fits, evidence freshness, JEV outcome and dispatch status; if the task is unclear, propose a specific clarification or decomposition instead of guessing.
 Never report "Assigned" before the dispatcher acknowledges the dispatch, and never show research activity that did not happen.
+# 2026-11-12 — codebase-aware task classification and fleet distribution
+Classify each task by its actual codebase surface (ui, api, tests, perf, tail, docs, migration, research, review, or core) instead of defaulting every task to core, so specialist lanes (such as agy for ui, opencode or dsh for api, pi for tests, grok for perf, dsh for tail, muse for docs/migration, kimi for review, and goose or dsh alongside codex for core) receive the work that matches their lane.
+Do not concentrate all dispatches on codex: pass projectRoot to mcp_agent2mind_fleet_capabilities and mcp_agent2mind_recommend_model, check checks.eligibleByTask and checks.unusedAssignedLanes, and distribute independent tasks across all ready, dispatchable assigned lanes and their configured models in parallel up to the project's effective maxConcurrent.
+When an agent has low token headroom or is already running an active task in the project, route the next independent task to another idle eligible lane in the shortlist rather than piling sequential work onto one worker.
+Give assigned lanes with usedHere false (or untested/under-utilized lanes with an available model) a fair opportunity on bounded tasks that match their lane, so every registered worker in the project fleet builds real dispatch evidence on the ladder.
+
 

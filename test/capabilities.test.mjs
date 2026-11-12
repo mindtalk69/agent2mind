@@ -123,3 +123,71 @@ test('an explicit null ceiling is preserved instead of falling back to the effec
   assert.equal(c.projects[0].maxConcurrent, 4);
   assert.equal(c.projects[0].maxConcurrentCeiling, null);
 });
+
+test('profile-managed agents (flag "") and provider-bound models are available, and negative sentinel prices are ignored', () => {
+  const c = buildCapabilities({
+    scan: {
+      agents: [
+        { id: 'codex', lane: 'core implementation', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['gpt-6.1-sol'], model: { value: 'gpt-6.1-sol' } },
+        { id: 'dsh', lane: 'long-tail fixes', ready: true, dispatchable: true, flag: '', flagVerified: false, models: ['deepseek-v4-pro', 'deepseek-flash'], model: { value: 'deepseek-v4-pro' } },
+        { id: 'goose', lane: 'core implementation', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['glm-5.3-flash'], model: { value: 'glm-5.3-flash' } },
+        { id: 'pi', lane: 'tests & CI', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['openrouter/openrouter/auto', 'nvidia/nemotron:free'], model: { value: 'nvidia/nemotron:free' } },
+        { id: 'agy', lane: 'UI & frontend', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['gemini-4-argon'], model: { value: 'gemini-4-argon' } }
+      ]
+    },
+    strategy: {
+      agents: [
+        { id: 'codex', enabled: true, model: 'gpt-6.1-sol' },
+        { id: 'dsh', enabled: true, model: 'deepseek-v4-pro' },
+        { id: 'goose', enabled: true, model: 'glm-5.3-flash', providerId: 'opencode-go', providerModels: { 'azure-openai': 'gpt-5.6-sol', 'opencode-go': 'glm-5.3-flash' } },
+        { id: 'pi', enabled: true, model: 'nvidia/nemotron:free' },
+        { id: 'agy', enabled: true, model: 'gemini-4-argon' }
+      ]
+    },
+    health: {
+      agents: {
+        codex: { score: 97, dispatches: 118, reasons: { billing: 1 } },
+        dsh: { score: 92, dispatches: 18 },
+        goose: { score: null, dispatches: 0 },
+        pi: { score: 75, dispatches: 4 },
+        agy: { score: 75, dispatches: 1 }
+      }
+    },
+    openrouter: {
+      models: {
+        models: [
+          { id: 'openrouter/auto', context: 2000000, promptPerM: -1000000, completionPerM: -1000000, free: false },
+          { id: 'nvidia/nemotron:free', context: 262000, promptPerM: 0, completionPerM: 0, free: true }
+        ]
+      }
+    },
+    policy: {
+      maxAgents: 3, coordinators: ['claude'],
+      rules: {
+        core: ['codex', 'goose', 'dsh'],
+        ui: ['agy', 'codex'],
+        tests: ['pi', 'dsh', 'codex'],
+        tail: ['dsh', 'pi', 'goose']
+      }
+    }
+  });
+  const dsh = c.agents.find((a) => a.id === 'dsh');
+  assert.equal(dsh.models.find((m) => m.id === 'deepseek-v4-pro').available, true, 'profile-managed dsh model must be available');
+  const goose = c.agents.find((a) => a.id === 'goose');
+  assert.equal(goose.models.find((m) => m.id === 'gpt-5.6-sol').available, true, 'provider-bound model must be verified and available');
+
+  const pi = c.agents.find((a) => a.id === 'pi');
+  const autoRow = pi.models.find((m) => m.id === 'openrouter/openrouter/auto');
+  assert.equal(autoRow.promptPerM, null, 'negative sentinel price must be sanitized to null');
+
+  const uiRec = recommendFromCapabilities(c, { taskType: 'ui' });
+  assert.equal(uiRec[0].agent, 'agy', 'UI specialist lane outranks high-dispatch codex on ui tasks');
+
+  const testRec = recommendFromCapabilities(c, { taskType: 'tests' });
+  assert.equal(testRec[0].agent, 'pi', 'tests specialist lane outranks codex on tests tasks');
+  assert.equal(testRec[0].model, 'nvidia/nemotron:free', 'configured model is recommended instead of openrouter/auto');
+
+  const tailRec = recommendFromCapabilities(c, { taskType: 'tail' });
+  assert.equal(tailRec[0].agent, 'dsh', 'tail specialist lane dsh ranks #1 on tail tasks');
+});
+

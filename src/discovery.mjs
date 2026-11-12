@@ -4,10 +4,11 @@ import { HEADLESS } from './headless.mjs';
 
 // CLIs we are willing to auto-discover. This is deliberately a short, curated
 // list, not a scan of every executable on PATH: registering an unknown binary as
-// a coding agent would put a stranger on the roster. Cline, Freebuff and
-// MiniMax Code are included because they are installed locally, but stay
-// non-dispatchable until agent-dispatch grows branches for them; Kimi and Goose
-// have branches now (Kimi's was installed 2026-11-10).
+// a coding agent would put a stranger on the roster. Only CLIs that can take a
+// headless prompt belong here — an interactive-only TUI (Freebuff) or a CLI with
+// no dispatcher contract (MiniMax Code) is not offered at all, so the Fleet never
+// shows a candidate it could not run. Kimi and Goose have dispatcher branches;
+// Qwen Code and Cline are detected but stay non-dispatchable until one exists.
 export const DISCOVERABLE = [
   ...DEFAULT_AGENTS.map((a) => ({ ...a, dispatchable: true })),
   {
@@ -33,17 +34,10 @@ export const DISCOVERABLE = [
     dispatchable: false
   },
   {
-    id: 'freebuff', bin: 'freebuff', lane: 'core implementation', catalog: null,
-    flag: '', flagVerified: false,
-    flagNote: 'Freebuff is an interactive TUI; no headless command or model flag yet',
-    openrouter: 'vendor', orNote: 'Freebuff — manual TUI; no Orca agent id or dispatcher branch',
-    dispatchable: false
-  },
-  {
-    id: 'minimax-code', bin: 'mcode', lane: 'core implementation', catalog: null,
-    flag: '--model', flagVerified: false,
-    flagNote: 'MiniMax Code needs mcode login/provider setup; agent-dispatch has no mcode branch',
-    openrouter: 'vendor', orNote: 'MiniMax Code — install as orca; no dispatcher branch',
+    id: 'qwen', bin: 'qwen', lane: 'core implementation', catalog: null,
+    flag: '--model', flagVerified: true, headless: HEADLESS.qwen,
+    flagNote: 'qwen --help: -m/--model; positional query or -p/--prompt for headless',
+    openrouter: 'vendor', orNote: 'Qwen Code CLI — own auth; no Orca id or dispatcher branch',
     dispatchable: false
   }
 ];

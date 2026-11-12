@@ -4,8 +4,10 @@ import * as P from './paths.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { buildCapacity } from './capacity.mjs';
 import { delegationPolicy } from './delegation.mjs';
+import { canonicalTypes } from './ladder.mjs';
 
 const ORID = (id) => String(id || '').replace(/^openrouter\//, '');
+const cleanPrice = (v) => (Number.isFinite(v) && v >= 0 ? v : null);
 
 function catalogIndex(openrouter) {
   const rows = (openrouter && openrouter.models && openrouter.models.models) || [];
@@ -16,8 +18,8 @@ function modelMeta(index, id) {
   const m = index.get(ORID(id)) || index.get(id);
   return m ? {
     context: m.context ?? null,
-    promptPerM: m.promptPerM ?? null,
-    completionPerM: m.completionPerM ?? null,
+    promptPerM: cleanPrice(m.promptPerM),
+    completionPerM: cleanPrice(m.completionPerM),
     free: !!m.free
   } : { context: null, promptPerM: null, completionPerM: null, free: false };
 }
@@ -62,39 +64,93 @@ function fleetProjects(scan) {
   }));
 }
 
-function scoreRow(agent, row) {
+function scoreRow(agent, row, { taskType = '', ruleRank = -1, fleetLane = '', fleetModel = null, usedHere = null, activeCount = 0 } = {}) {
   const h = agent.health || {};
   let score = Number.isFinite(h.score) ? h.score : 50;
   const reasons = [];
   if (Number.isFinite(h.score)) reasons.push(`health ${h.score}`);
+  if (!Number.isFinite(h.score) && (h.dispatches || 0) === 0) {
+    score += 18;
+    reasons.push('untested lane opportunity');
+  } else if ((h.dispatches || 0) > 0 && (h.dispatches || 0) < 5 && (h.score ?? 50) >= 65) {
+    score += 10;
+    reasons.push('under-utilized lane');
+  } else if ((h.dispatches || 0) >= 25) {
+    const loadPenalty = Math.min(15, Math.floor((h.dispatches - 20) / 8));
+    score -= loadPenalty;
+    reasons.push(`high dispatch share (${h.dispatches})`);
+  }
+  if (fleetModel ? row.id === fleetModel : row.current) {
+    score += 20;
+    reasons.push(fleetModel ? 'project lane model' : 'configured model');
+  }
+  if (taskType) {
+    const laneTypes = canonicalTypes(fleetLane || agent.lane || '');
+    if (laneTypes.includes(taskType)) {
+      if (taskType === 'core') { score += 10; reasons.push('lane matches core'); }
+      else { score += 25; reasons.push(`specialist lane for ${taskType}`); }
+    }
+    if (ruleRank >= 0) {
+      const rankBonus = Math.max(0, 12 - ruleRank * 3);
+      if (rankBonus > 0) { score += rankBonus; reasons.push(`policy #${ruleRank + 1} for ${taskType}`); }
+    }
+  }
+  if (usedHere === false) {
+    score += 6;
+    reasons.push('unused in project');
+  }
+  if (activeCount > 0) {
+    score -= Math.min(24, activeCount * 12);
+    reasons.push(`${activeCount} active in project`);
+  }
   if (row.free) { score += 5; reasons.push('free tier'); }
   if (row.context) { score += Math.min(15, row.context / 100000); reasons.push(`${Math.round(row.context / 1000)}k context`); }
-  if (agent.flagVerified) score += 5; else { score -= 10; reasons.push('flag unverified'); }
+  if (agent.flagVerified) score += 5;
+  else if (!agent.flag && agent.currentModel) { score += 2; reasons.push('profile-managed model'); }
+  else { score -= 10; reasons.push('flag unverified'); }
   if (!agent.dispatchable) { score -= 100; reasons.push('no dispatcher branch'); }
-  if (Number.isFinite(row.promptPerM)) { score -= Math.min(10, row.promptPerM * 2); reasons.push(`$${row.promptPerM}/1M in`); }
+  if (Number.isFinite(row.promptPerM) && row.promptPerM >= 0) { score -= Math.min(10, row.promptPerM * 2); reasons.push(`$${row.promptPerM}/1M in`); }
   const c = agent.capacity;
   if (c) {
     if (c.status === 'busy') { score -= 12 + Math.min(12, c.activeRuns * 3); reasons.push(`${c.activeRuns} active`); }
     else if (c.status === 'idle') { score += 6; reasons.push('idle'); }
     if (c.tokenHeadroom === 'exhausted') { score -= 30; reasons.push('token capacity exhausted'); }
-    else if (c.tokenHeadroom === 'low') { score -= 12; reasons.push('token capacity low'); }
+    else if (c.tokenHeadroom === 'low') { score -= 22; reasons.push('token capacity low'); }
     if (c.credits && Number.isFinite(c.credits.remaining)) reasons.push(`credits ${c.credits.remaining}`);
   }
   return { score: Math.round(score * 10) / 10, reasons };
 }
 
-export function recommendFromCapabilities(caps, { taskType = '', limit = 5 } = {}) {
+export function recommendFromCapabilities(caps, { taskType = '', limit = 5, lanes = null, onlyAssigned = false, excludeAgents = null, activeAgents = null } = {}) {
   const rules = caps.policy?.rules || {};
-  const allowed = taskType && rules[taskType] ? new Set(rules[taskType]) : null;
+  const ruleList = taskType && Array.isArray(rules[taskType]) ? rules[taskType] : null;
+  const allowed = ruleList ? new Set(ruleList) : null;
+  const excluded = Array.isArray(excludeAgents) ? new Set(excludeAgents) : null;
+  const laneMap = Array.isArray(lanes) ? new Map(lanes.filter((l) => l && l.agent).map((l) => [l.agent, l])) : null;
+  const activeMap = activeAgents instanceof Map ? activeAgents : null;
   const rows = [];
   for (const a of caps.agents || []) {
     if (!a.enabled || !a.ready || !a.dispatchable) continue;
-    if (allowed && !allowed.has(a.id)) continue;
+    if (excluded && excluded.has(a.id)) continue;
+    const lane = laneMap ? laneMap.get(a.id) : null;
+    if (onlyAssigned && laneMap && !lane) continue;
+    const laneMatchesTask = taskType ? canonicalTypes((lane && lane.lane) || a.lane || '').includes(taskType) : false;
+    if (allowed && !allowed.has(a.id) && !(lane && laneMatchesTask)) continue;
+    const ruleRank = ruleList ? ruleList.indexOf(a.id) : -1;
+    const activeCount = activeMap ? (activeMap.get(a.id) || 0) : 0;
     for (const m of a.models || []) {
       if (!m.id || !m.available) continue;
-      const ranked = scoreRow(a, m);
+      const ranked = scoreRow(a, m, {
+        taskType, ruleRank,
+        fleetLane: lane ? lane.lane : '',
+        fleetModel: lane ? lane.model : null,
+        usedHere: lane && lane.usedHere != null ? !!lane.usedHere : null,
+        activeCount
+      });
       rows.push({
-        agent: a.id, model: m.id, lane: a.lane, taskType: taskType || null,
+        agent: a.id, model: m.id, lane: (lane && lane.lane) || a.lane, taskType: taskType || null,
+        laneMatch: laneMatchesTask,
+        ...(lane ? { assigned: true, fleetLane: lane.lane || null, fleetModel: lane.model || null, usedHere: !!lane.usedHere } : {}),
         score: ranked.score, reasons: ranked.reasons,
         context: m.context, free: m.free,
         promptPerM: m.promptPerM, completionPerM: m.completionPerM,
@@ -138,14 +194,18 @@ export function buildCapabilities({ scan, strategy, health, openrouter, observed
     const s = strat.get(a.id) || {};
     const current = s.model || a.model?.value || null;
     const obs = (observed && observed.byAgent && observed.byAgent[a.id]) || null;
-    const ids = [...new Set([...(a.models || []), current].filter(Boolean))];
+    const boundModels = s.providerModels && typeof s.providerModels === 'object'
+      ? Object.values(s.providerModels).filter(Boolean)
+      : [];
+    const advertisedList = [...new Set([...(a.advertised || a.models || []), ...boundModels])];
+    const ids = [...new Set([...(a.models || []), ...boundModels, current].filter(Boolean))];
     const models = ids.map((id) => {
       const meta = modelMeta(index, id);
-      const verified = (a.advertised || a.models || []).includes(id);
+      const verified = advertisedList.includes(id);
       return {
         id,
         current: id === current,
-        available: !!a.ready && a.dispatchable !== false && !!a.flag && verified,
+        available: !!a.ready && a.dispatchable !== false && (!!a.flag || verified) && verified,
         verified,
         reason: verified ? 'advertised by the agent' : 'not advertised by this agent',
         context: meta.context,
