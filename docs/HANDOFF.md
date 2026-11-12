@@ -11,8 +11,16 @@ catalog (734 entries, 4 pages, free tier 100→90 calls), all three candidates `
 → held for the Orchestrator; duplicate submit returned the existing job; a second task reused the
 cached catalog (quota unchanged); agent2mind (no lanes) blocked. Not live-verified: an actual
 dispatch (needs an explicit go-ahead), the orca profile/gateway (unreadable from mlk), restart of a
-real runner. Pending: apply the instructions to the active profile(s), restart gateways so agent2mind
-registers the new tools, restart agent2mind.service for the supervisor. Verified: `npm test` 502/502._
+real runner. Merged to `main` 2026-11-12 (`ae41d97`, branch deleted). Pending, in order:
+(1) `sudo systemctl restart agent2mind` so the service starts the assessment supervisor;
+(2) `node tools/hermes-instructions.mjs --config <profile>/config.yaml --file docs/hermes-supervisor-instructions.txt`
+dry run, then `--apply` — the mlk profile has only 4 old lines (2 superseded, 62 to add); the orca
+profile needs `sudo -u orca -H …` and was never audited (`sudo -u orca -H node src/cli.mjs hermes runtime`);
+(3) restart each Hermes gateway (mlk's registered only 5 agent2mind tools); (4) save the AA key for
+orca via the dashboard Spend → Artificial Analysis → Test & save if `hermes runtime` shows none;
+(5) a first real dispatch needs an explicit go-ahead. Lanes that should match an AA entry must
+declare their reasoning effort in fleet.json flags, otherwise evidence stays `config-unverified`.
+Verified: `npm test` 502/502._
 
 _2026-11-11, SumoPod endpoint: the registered `sumopod` provider had
 `endpoint: https://ai.sumopod.com` (no `/v1`), so Cline's `providers.json`,
