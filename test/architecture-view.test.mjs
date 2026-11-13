@@ -240,3 +240,29 @@ test('edge liveness and capacity task lines follow the run summary, not the capa
   assert.match(app, /const edgeSummary = EM \? execSummaryFor\(id\) : null/);
   assert.match(app, /const live = edgePrimary/);
 });
+
+test('the map hint reads as themed UI and dismisses with a restore path', () => {
+  assert.match(html, /id="arch-pan-hint"/);
+  assert.match(html, /data-arch-hint-close/);
+  assert.match(html, /data-arch-hint/);
+  assert.match(css, /\.map-hint\{[^}]*color:var\(--ink\)/);
+  assert.match(css, /\.map-hint-close\{[^}]*pointer-events:auto/);
+  assert.match(css, /\.arch-root\[data-hint="hidden"\] \.map-hint\{display:none\}/);
+  assert.match(app, /a2m-map-hint/);
+  assert.match(app, /function archSyncHint\(\)/);
+  assert.match(app, /data-arch-hint-close/);
+});
+
+test('the hint and corner marks overlay the viewport instead of scrolling with it', () => {
+  assert.match(css, /\.map-frame\{position:relative/);
+  assert.match(css, /\.map-card:fullscreen \.map-frame/);
+  const frame = html.indexOf('class="map-frame"');
+  const viewport = html.indexOf('<div class="map-viewport"');
+  const hint = html.indexOf('id="arch-pan-hint"');
+  const corner = html.indexOf('map-corner tl');
+  assert.ok(frame !== -1 && viewport !== -1 && hint !== -1 && corner !== -1);
+  assert.ok(frame < viewport && viewport < hint && viewport < corner);
+  // The viewport closes (world close + viewport close) before the overlays start.
+  assert.equal((html.slice(viewport, hint).match(/<\/div>/g) || []).length, 2);
+  assert.equal((html.slice(viewport, corner).match(/<\/div>/g) || []).length, 3);
+});

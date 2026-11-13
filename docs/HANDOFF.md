@@ -1,5 +1,21 @@
 # Handoff — state of agent2mind
 
+_2026-11-13, map hint pinned to the visible corner: the pill and corner marks were
+`position:absolute` children of the scrolling `.map-viewport`, so they rode with the
+content (measured in headless Chromium: 400px of scroll moved the pill 400px) and
+landed on top of agent cards. They now live in a non-scrolling `.map-frame` wrapper,
+measured `moved=0` for the same scroll, with fullscreen flex rules retargeted to the
+frame. Covered by the viewport-overlay structural test. Verified: `npm test` 525/525._
+
+_2026-11-13, map hint reads as themed UI: the "Drag to pan · Scroll to move …" pill
+used low-contrast glass styling with no dismiss control, so its reappearance after the
+6s fade looked like a rendering bug. It now uses solid theme tokens (`--surface`,
+`--line-strong`, `--ink`), carries a "Tips" label and a × close button (`data-arch-hint-close`,
+`pointer-events: auto` while the pill itself stays click-through), persists dismissal in
+`localStorage` (`a2m-map-hint`), and restores via a "Tips" toggle (`data-arch-hint`) in the
+Display toolbar group. Covered by the new `architecture-view` test. Verified: `npm test`
+524/524._
+
 _2026-11-12, Hermes fleet distribution & specialist routing: fixed six causes that made Hermes and
 `recommend_model` repeatedly privilege `codex` over other registered fleet lanes. Expanded
 `data/routing-policy.json` (and added `review` to `src/ladder.mjs`) so all registered workers

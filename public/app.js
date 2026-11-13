@@ -5800,6 +5800,28 @@ function archMarkInteracted() {
   ARCH_UI.interactTimer = setTimeout(() => root.classList.remove('has-interacted'), 6000);
 }
 
+const ARCH_HINT_KEY = 'a2m-map-hint';
+
+function archHintHidden() {
+  try { return localStorage.getItem(ARCH_HINT_KEY) === 'hidden'; } catch { return false; }
+}
+
+function archSyncHint() {
+  const root = $('#arch-root');
+  const hidden = archHintHidden();
+  if (root) root.dataset.hint = hidden ? 'hidden' : 'shown';
+  const btn = document.querySelector('[data-arch-hint]');
+  if (btn) btn.setAttribute('aria-pressed', hidden ? 'false' : 'true');
+}
+
+function archSetHint(hidden) {
+  try {
+    if (hidden) localStorage.setItem(ARCH_HINT_KEY, 'hidden');
+    else localStorage.removeItem(ARCH_HINT_KEY);
+  } catch {}
+  archSyncHint();
+}
+
 /* ---------- map arrangement: layout options, fit and re-arrangement motion ------------------- */
 
 // Per-viewer presentation preferences. They change geometry only: never
@@ -6565,6 +6587,7 @@ function renderArchitecture() {
   root.dataset.motion = ARCH_UI.motion ? 'on' : 'off';
   root.dataset.paused = ARCH_UI.paused ? 'true' : 'false';
   archSyncInspector();
+  archSyncHint();
   if (modeChanged || viewChanged) root.classList.remove('has-interacted');
   let model;
   try {
@@ -6800,6 +6823,8 @@ function initArchitecture() {
       zoomArch(direction === 'in' ? 1.16 : 0.86);
       return;
     }
+    if (target.closest('[data-arch-hint-close]')) { archSetHint(true); return; }
+    if (target.closest('[data-arch-hint]')) { archSetHint(!archHintHidden()); return; }
     if (target.closest('[data-arch-read]')) { readableArchView(true); archMarkInteracted(); return; }
     if (target.closest('[data-arch-fit]')) { fitArchView(true); archMarkInteracted(); return; }
     if (target.closest('[data-arch-focus]')) { focusArchSelection(true); return; }

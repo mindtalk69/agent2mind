@@ -370,6 +370,7 @@
               <button type="button" class="tool-btn wide" data-arch-active-only aria-pressed="false" title="Active only — show just agents with active work">Active</button>
               <button type="button" class="tool-btn wide" data-arch-inactive aria-pressed="true" title="All routes — press to hide quiet connections">All routes</button>
               <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="false" aria-controls="arch-inspector" title="Details drawer — inspect the selection (I)">Details</button>
+              <button type="button" class="tool-btn wide" data-arch-hint aria-pressed="true" title="Map tips — show or hide the control hints">Tips</button>
             </div>
             <div class="tool-group" role="group" aria-label="Presentation">
               <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" title="Full screen (F)">Expand</button>
@@ -377,9 +378,11 @@
             </div>
           </div>
         </header>
-        <div class="map-viewport" id="arch-canvas" tabindex="0" role="region" aria-label="Orchestration diagram. Use plus and minus to zoom, R for the readable view, 0 to fit all, C to focus the selection, 1 to reset, F for full screen, arrow keys to pan, I to toggle the details drawer, and Tab to move between agents.">
-          <div class="map-world" id="arch-world"></div>
-          <div class="map-hint" id="arch-pan-hint">Drag to pan · Scroll to move · Ctrl+scroll to zoom · <kbd>R</kbd> read · <kbd>0</kbd> fit all · <kbd>C</kbd> focus · <kbd>1</kbd> reset · <kbd>F</kbd> full</div>
+        <div class="map-frame">
+          <div class="map-viewport" id="arch-canvas" tabindex="0" role="region" aria-label="Orchestration diagram. Use plus and minus to zoom, R for the readable view, 0 to fit all, C to focus the selection, 1 to reset, F for full screen, arrow keys to pan, I to toggle the details drawer, and Tab to move between agents.">
+            <div class="map-world" id="arch-world"></div>
+          </div>
+          <div class="map-hint" id="arch-pan-hint" role="status"><span class="map-hint-label">Tips</span><span>Drag to pan · Scroll to move · Ctrl+scroll to zoom · <kbd>R</kbd> read · <kbd>0</kbd> fit all · <kbd>C</kbd> focus · <kbd>1</kbd> reset · <kbd>F</kbd> full</span><button type="button" class="map-hint-close" data-arch-hint-close aria-label="Dismiss map tips">×</button></div>
           <div class="map-corner tl" aria-hidden="true"></div><div class="map-corner tr" aria-hidden="true"></div>
           <div class="map-corner bl" aria-hidden="true"></div><div class="map-corner br" aria-hidden="true"></div>
         </div>

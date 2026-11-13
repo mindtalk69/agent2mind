@@ -839,6 +839,9 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 .tool-btn.motion[aria-pressed="false"]{color:var(--faint);background:var(--status-failed-bg);border-color:var(--status-failed-border)}
 .tool-btn[data-arch-fullscreen][aria-pressed="true"]{background:var(--selection-soft);border-color:var(--selection-line);color:var(--ink)}
 .zoom-label{min-width:39px;text-align:center;font:10px var(--mono);color:var(--ink);font-variant-numeric:tabular-nums}
+/* Non-scrolling positioning frame: the hint and corner marks live here so they
+   stay pinned to the visible viewport corner instead of riding with scrolled content. */
+.map-frame{position:relative;min-width:0}
 .map-viewport{
   position:relative;height:clamp(680px,90vh,1000px);overflow:auto;cursor:grab;outline:none;touch-action:pan-x pan-y;
   scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) var(--scroll-track);scrollbar-gutter:stable;overscroll-behavior:contain;
@@ -854,23 +857,30 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 .map-viewport.is-panning{cursor:grabbing}
 /* Full-screen orchestration map: the card fills the screen, the viewport takes the spare height. */
 .map-card:fullscreen{border:0;border-radius:0;display:flex;flex-direction:column;background:linear-gradient(160deg,var(--surface),var(--surface-2))}
-.map-card:fullscreen .map-viewport{flex:1;height:auto;min-height:0}
+.map-card:fullscreen .map-frame,.map-card.is-fallback-full .map-frame{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+.map-card:fullscreen .map-viewport,.map-card.is-fallback-full .map-viewport{flex:1 1 auto;height:auto;min-height:0}
 .map-card::backdrop{background:var(--map-bg)}
 /* Fallback when the Fullscreen API is unavailable: a fixed overlay under modal layer (60). */
 .map-card.is-fallback-full{position:fixed;inset:0;z-index:58;border-radius:0;display:flex;flex-direction:column}
-.map-card.is-fallback-full .map-viewport{flex:1;height:auto;min-height:0}
 .map-world{
   position:relative;width:1000px;padding:20px;transform-origin:0 0;
   transition:transform var(--dur-slow) var(--ease-out);will-change:transform;
 }
 .map-world.no-transition{transition:none}
 .map-hint{
-  position:absolute;left:14px;bottom:12px;z-index:5;font-size:9.5px;color:var(--text-secondary);
-  background:var(--surface-glass-strong);border:1px solid var(--line-soft);border-radius:8px;padding:5px 8px;
-  backdrop-filter:blur(8px);pointer-events:none;transition:opacity var(--dur-med);white-space:nowrap;
+  position:absolute;left:14px;bottom:12px;z-index:5;display:flex;align-items:center;gap:8px;
+  font-size:9.5px;color:var(--ink);
+  background:var(--surface);border:1px solid var(--line-strong);border-radius:8px;padding:5px 6px 5px 9px;
+  box-shadow:var(--shadow-soft);pointer-events:none;transition:opacity var(--dur-med);white-space:nowrap;
 }
-.map-hint kbd{display:inline-block;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;padding:0 4px;margin:0 1px;font:8.5px var(--mono);color:var(--dim);background:var(--surface-raised)}
+.map-hint-label{font-size:9px;font-weight:600;color:var(--text-secondary)}
+.map-hint kbd{display:inline-block;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;padding:0 4px;margin:0 1px;font:8.5px var(--mono);color:var(--ink);background:var(--input-bg)}
+.map-hint-close{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--text-secondary);font-size:12px;line-height:1;cursor:pointer;padding:0}
+.map-hint-close:hover{color:var(--ink);border-color:var(--line);background:var(--surface-raised)}
+.map-hint-close:focus-visible{outline:2px solid var(--selection);outline-offset:1px}
 .arch-root.has-interacted .map-hint{opacity:0}
+.arch-root[data-hint="hidden"] .map-hint{display:none}
+.tool-btn[data-arch-hint][aria-pressed="false"]{color:var(--faint)}
 .map-corner{position:absolute;width:14px;height:14px;border-color:var(--selection-line);border-style:solid;pointer-events:none;z-index:4}
 .map-corner.tl{top:9px;left:9px;border-width:1px 0 0 1px;border-top-left-radius:3px}
 .map-corner.tr{top:9px;right:9px;border-width:1px 1px 0 0;border-top-right-radius:3px}
