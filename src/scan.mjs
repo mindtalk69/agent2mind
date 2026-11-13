@@ -249,6 +249,23 @@ export function readKimiConfig(file = path.join(P.HOME, '.kimi-code', 'config.to
   return { file, present, model: m ? m[1] : null };
 }
 
+// CodeBuddy has no verified --model flag; the model the CLI runs is the `model` key in
+// ~/.codebuddy/settings.json (written by its own /model picker). Read it so the lane
+// reports a real model instead of "assigned without a model". Each account has its own
+// file, so mlk and orca can legitimately report different values.
+export function readCodebuddySettings(file = path.join(P.HOME, '.codebuddy', 'settings.json')) {
+  const raw = read(file);
+  const present = raw != null;
+  let model = null;
+  if (present) {
+    try {
+      const j = JSON.parse(raw);
+      if (j && typeof j.model === 'string' && j.model.trim()) model = j.model.trim();
+    } catch { /* unreadable settings: present, but no model */ }
+  }
+  return { file, present, model };
+}
+
 export function orcaVersion() {
   try { return execFileSync('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
 }
@@ -316,6 +333,7 @@ export function scanAgents() {
   const goose = readGooseConfig();
   const gooseManaged = gooseModelInConfig(goose);
   const kimi = readKimiConfig();
+  const codebuddy = readCodebuddySettings();
 
   return AGENTS.map((def) => {
     const binPath = which(def.bin);
@@ -338,7 +356,9 @@ export function scanAgents() {
             ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
             : def.id === 'kimi' && kimi.model
               ? { value: kimi.model, source: '~/.kimi-code/config.toml' }
-              : catModels.length
+              : def.id === 'codebuddy' && codebuddy.model
+                ? { value: codebuddy.model, source: '~/.codebuddy/settings.json' }
+                : catModels.length
                 ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
                 : provider.length
                   ? { value: provider[0], source: 'provider catalog' }
@@ -353,6 +373,7 @@ export function scanAgents() {
     if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
     if (def.id === 'goose' && gooseManaged && !advertised.includes(goose.model)) advertised.unshift(goose.model);
     if (def.id === 'kimi' && kimi.model && !advertised.includes(kimi.model)) advertised.unshift(kimi.model);
+    if (def.id === 'codebuddy' && codebuddy.model && !advertised.includes(codebuddy.model)) advertised.unshift(codebuddy.model);
     let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     return {
@@ -365,7 +386,8 @@ export function scanAgents() {
       // codex/goose: the file that owns the model, and whether it overrides --model.
       configFile: def.id === 'codex' && codex.present ? codex.file
         : def.id === 'goose' && goose.present ? goose.file
-          : def.id === 'kimi' && kimi.present ? kimi.file : null,
+          : def.id === 'kimi' && kimi.present ? kimi.file
+            : def.id === 'codebuddy' && codebuddy.present ? codebuddy.file : null,
       configManaged: def.id === 'codex' ? codexManaged : def.id === 'goose' ? gooseManaged : false,
       // aiProvider, not `provider`: the dashboard's Architecture view treats `provider`
       // as the agent's identity (logo, accent), which must stay codex.
