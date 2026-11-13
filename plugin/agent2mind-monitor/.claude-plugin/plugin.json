@@ -1,0 +1,5 @@
+{
+  "name": "agent2mind-monitor",
+  "version": "0.1.0",
+  "description": "Show live Claude Code session activity on the agent2mind orchestration map."
+}

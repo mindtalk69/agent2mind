@@ -2442,6 +2442,111 @@ html[data-theme="light"] .bind-table input{background-color:var(--input-bg);colo
 .service-tile .mono{font-family:var(--mono);font-size:11px}
 .service-setup{margin:8px 0 0;background:var(--surface-sunken);border:1px solid var(--line);border-radius:10px;padding:10px;white-space:pre-wrap;font:11px/1.45 var(--mono);color:var(--text-primary);max-height:280px;overflow:auto}
 
+/* ==========================================================================
+   Effects layer (public/arch-fx.js)
+   State-driven feedback: every animation below is started by a real change in
+   the map. Colors come from the theme tokens; motion off, reduced motion and a
+   paused map fall back to a static mark or to nothing.
+   ========================================================================== */
+/* Ambient field: behind the scroll container, so it holds still while panning. */
+.map-fx{position:absolute;inset:0;z-index:0;pointer-events:none;overflow:hidden;border-radius:inherit}
+.map-fx canvas{position:absolute;top:0;left:0;display:block}
+.map-frame.has-fx{
+  background-color:var(--map-bg);
+  background-image:
+    radial-gradient(820px 440px at 50% 0%,var(--map-glow-b),transparent 68%),
+    radial-gradient(700px 380px at 14% 48%,var(--map-glow-a),transparent 70%),
+    linear-gradient(var(--map-grid) 1px,transparent 1px),
+    linear-gradient(90deg,var(--map-grid) 1px,transparent 1px);
+  background-size:auto,auto,44px 44px,44px 44px;
+}
+.map-frame.has-fx .map-viewport{position:relative;z-index:1;background:transparent}
+.map-frame.has-fx:after{
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:radial-gradient(120% 90% at 50% 45%,transparent 58%,color-mix(in srgb,var(--body-fade) 62%,transparent));
+}
+html[data-theme="light"] .map-frame.has-fx:after{display:none}
+
+/* Pointer spotlight: the panel under the cursor lights from where it is touched. */
+html[data-theme="dark"] .agent-panel{
+  background:
+    radial-gradient(260px circle at var(--mx,-400px) var(--my,-400px),var(--identity-soft,var(--selection-soft)),transparent 68%),
+    linear-gradient(165deg,var(--identity-tint),var(--surface) 58%);
+}
+html[data-theme="light"] .agent-panel{
+  background:
+    radial-gradient(260px circle at var(--mx,-400px) var(--my,-400px),color-mix(in srgb,var(--identity-accent,var(--selection)) 9%,transparent),transparent 68%),
+    var(--surface);
+}
+
+/* HUD frame: corner brackets on the review gate, where every result lands.
+   The orchestrator container stays quiet by design (see architecture-view test). */
+.gate-panel:after{
+  --hud:color-mix(in srgb,var(--success) 55%,transparent);
+  content:"";position:absolute;inset:5px;pointer-events:none;border-radius:inherit;z-index:0;opacity:.7;
+  background:
+    linear-gradient(var(--hud),var(--hud)) top left/14px 1px no-repeat,
+    linear-gradient(var(--hud),var(--hud)) top left/1px 14px no-repeat,
+    linear-gradient(var(--hud),var(--hud)) top right/14px 1px no-repeat,
+    linear-gradient(var(--hud),var(--hud)) top right/1px 14px no-repeat,
+    linear-gradient(var(--hud),var(--hud)) bottom left/14px 1px no-repeat,
+    linear-gradient(var(--hud),var(--hud)) bottom left/1px 14px no-repeat,
+    linear-gradient(var(--hud),var(--hud)) bottom right/14px 1px no-repeat,
+    linear-gradient(var(--hud),var(--hud)) bottom right/1px 14px no-repeat;
+  border-radius:4px;transition:inset var(--dur-med) var(--ease-out),opacity var(--dur-med);
+}
+.gate-panel:hover:after{inset:3px;opacity:1}
+/* Live routes read as current, quiet routes stay quiet. */
+.edge-group.is-live .edge,.edge.is-live{stroke-dasharray:2 5 12 5;animation:edgeFlow 1.5s linear infinite;filter:drop-shadow(0 0 4px var(--glow-selection))}
+html[data-theme="light"] .edge-group.is-live .edge,html[data-theme="light"] .edge.is-live{filter:none}
+.a2m-ghost{pointer-events:none}
+
+/* A value that changed in place. */
+.fx-flash{animation:fxFlash .9s var(--ease-out)}
+.state-chip.fx-flash{animation:fxFlash .9s var(--ease-out),fxDecode .42s var(--ease-out)}
+.gate-stat.fx-flash b,.agent-active-count.fx-flash{animation:fxDigit .5s var(--ease-out)}
+.gate-stat.fx-flash{animation:none}
+.fx-tick{animation:fxTick .5s var(--ease-out)}
+/* An agent whose execution state moved. */
+.fx-shift{animation:fxShift .95s var(--ease-out)}
+
+@keyframes fxFlash{
+  0%{filter:brightness(1.55) saturate(1.3);box-shadow:0 0 0 1px var(--status-selection-border),0 0 16px var(--glow-selection)}
+  60%{filter:none}
+}
+@keyframes fxDecode{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes fxDigit{0%{transform:translateY(-55%);opacity:0;color:var(--selection)}60%{transform:none;opacity:1}}
+@keyframes fxTick{0%{color:var(--text-primary);text-shadow:0 0 8px var(--glow-selection)}}
+@keyframes fxShift{
+  0%{box-shadow:0 0 0 0 var(--fx-color,var(--selection)),0 0 34px -2px var(--fx-color,var(--selection))}
+  100%{box-shadow:0 0 0 16px transparent,0 0 0 0 transparent}
+}
+html[data-theme="light"] .fx-flash{animation-name:fxFlashLight}
+html[data-theme="light"] .state-chip.fx-flash{animation-name:fxFlashLight,fxDecode}
+@keyframes fxFlashLight{0%{box-shadow:0 0 0 2px var(--status-selection-border);background-color:var(--status-selection-bg)}}
+
+/* Claude Code sessions (hook feed) inside the orchestrator panel. */
+.claude-strip{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;margin-top:6px;font-size:10.5px;color:var(--text-secondary)}
+.claude-strip:empty{display:none}
+.claude-label{font:600 8.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--status-orchestrator-fg)}
+.claude-none,.claude-more{font:9.5px var(--mono);color:var(--faint)}
+.claude-chip{display:inline-flex;align-items:center;gap:5px;max-width:320px;padding:2px 7px;border:1px solid var(--status-idle-border);border-radius:999px;background-color:var(--status-idle-bg);color:var(--status-idle-fg)}
+.claude-chip i{width:5px;height:5px;border-radius:50%;background-color:currentColor;flex:0 0 auto}
+.claude-chip b{color:var(--text-primary);font-weight:600}
+.claude-chip .claude-what{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.claude-chip em{font:normal 9px var(--mono);color:var(--faint)}
+.claude-chip.cyan{color:var(--status-running-fg);border-color:var(--status-running-border);background-color:var(--status-running-bg)}
+.claude-chip.cyan i{animation:statusPulse 2.6s var(--ease-in-out) infinite}
+.claude-chip.amber{color:var(--status-waiting-fg);border-color:var(--status-waiting-border);background-color:var(--status-waiting-bg)}
+
+/* Static alternatives: the change is still marked, nothing moves. */
+.arch-root[data-motion="off"] .map-fx{display:none}
+.arch-root[data-motion="off"] .fx-flash,.arch-root[data-motion="off"] .fx-shift{box-shadow:0 0 0 1px var(--status-selection-border)}
+@media (prefers-reduced-motion: reduce){
+  body:not(.motion-forced) .map-fx{display:none}
+  body:not(.motion-forced) .fx-flash,body:not(.motion-forced) .fx-shift{box-shadow:0 0 0 1px var(--status-selection-border)!important}
+}
+
 /* ---------- one theme for every form control ---------- */
 /* Every dropdown, text input and select-like button shares one theme: token
    background/border/text, one drawn chevron, one hover/focus/disabled

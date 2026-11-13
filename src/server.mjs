@@ -39,6 +39,7 @@ import { readCoordination, deriveCoordination, readCoordinationInbox, startCoord
 import { startAssessmentSupervisor } from './assessment.mjs';
 import { createAdminActions } from './admin-actions.mjs';
 import { createBuildInfo, buildLabel } from './build-info.mjs';
+import { createClaudeMonitor } from './claude-hooks.mjs';
 
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -171,6 +172,8 @@ function liveScan() {
   LIVE_SCAN = { at: Date.now(), scan };
   return scan;
 }
+// Claude Code sessions reported by the hook script; see src/claude-hooks.mjs.
+const CLAUDE = createClaudeMonitor();
 let COORDINATION_CACHE = { key: '', at: 0, value: null };
 function collectCoordinationLive() {
   const read = readCoordination({ limit: 1000 });
@@ -189,6 +192,12 @@ function collectCoordinationLive() {
   return value;
 }
 
+// Claude Code sessions ride the coordination record, so they share its
+// snapshot/patch ordering and need no second stream.
+function collectCoordinationWithClaude() {
+  return { ...collectCoordinationLive(), claude: CLAUDE.summary() };
+}
+
 async function collectDispatchLive() {
   const scan = liveScan();
   const raw = listRuns(scan.projects);
@@ -197,7 +206,7 @@ async function collectDispatchLive() {
     availability: agentAvailabilityFromScan(scan),
     gates: [],
     scopeKind: 'project',
-    coordination: collectCoordinationLive(),
+    coordination: collectCoordinationWithClaude(),
     context: runtimeContext(),
     dispatcher: { path: P_DISPATCH, present: fs.existsSync(P_DISPATCH) },
     orca: null,
@@ -218,7 +227,7 @@ async function collectOrcaLive(run) {
     gates: normalized.gates,
     scopeKind: 'run',
     runId: normalized.runId,
-    coordination: collectCoordinationLive(),
+    coordination: collectCoordinationWithClaude(),
     context: runtimeContext(),
     dispatcher: null,
     orca: {
@@ -305,6 +314,16 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/coordination/inbox' && req.method === 'GET') {
       return json(res, 200, { ok: true, ...readCoordinationInbox({ limit: Number(url.searchParams.get('limit') || 50) }) });
+    }
+    if (url.pathname === '/api/hooks/claude' && req.method === 'POST') {
+      const result = CLAUDE.ingest(await body(req));
+      if (!result.accepted) return json(res, 400, { error: result.reason });
+      // Push now instead of waiting for the next poll; idle feeds stay idle.
+      for (const feed of LIVE_FEEDS.values()) if (feed.subscribers) feed.refresh().catch(() => {});
+      return json(res, 200, {});
+    }
+    if (url.pathname === '/api/claude/sessions' && req.method === 'GET') {
+      return json(res, 200, CLAUDE.summary());
     }
     // Live execution state. One authoritative, revisioned record per task;
     // /api/live/state is the incremental reader, /api/live/stream is the SSE

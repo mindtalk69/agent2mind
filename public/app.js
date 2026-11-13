@@ -1987,6 +1987,7 @@ function archOrchestratorHtml(model) {
       <p class="cco-objective" title="${esc(orchestrator.objective)}">${esc(orchestrator.objective)}</p>
       <div class="cco-counts">${counts}</div>
       <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
+      <div class="claude-strip" id="arch-claude" aria-label="Claude Code sessions">${claudeStripHtml()}</div>
     </div>
     <div class="cco-coords" aria-label="Hermes and JEV inside the Orchestrator">
       <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-expand-root="hermes" data-activity="${hermes.state === 'running' ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
@@ -2135,10 +2136,40 @@ function execPaintCoordination() {
   // execPaintOrchestratorSummary; the Hermes/JEV chips carry coordination.
 }
 
+/* Claude Code sessions reported by the hook script (src/claude-hooks.mjs).
+   They arrive inside the coordination record of the live feed. */
+function claudeSummary() {
+  const store = EXEC.mode === 'live' ? execLive() : null;
+  return (store && store.coordination && store.coordination.claude) || null;
+}
+function claudeStripHtml() {
+  if (EXEC.mode !== 'live') return '';
+  const c = claudeSummary();
+  if (!c || !c.observed) {
+    return '<span class="claude-none" title="Run: node src/cli.mjs claude-hooks --yes in a project, then start a Claude Code session there">Claude Code · not observed — no hook event received</span>';
+  }
+  const tone = { working: 'cyan', waiting: 'amber', idle: 'idle', unknown: 'amber', ended: 'idle' };
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const chips = (c.sessions || []).slice(0, 4).map((s) => {
+    const what = s.activity + (s.target ? ' · ' + s.target : '');
+    const title = `${s.project || 'session'} · ${what} · ${plural(s.prompts, 'prompt')}, ${plural(s.tools, 'tool call')}, ${plural(s.subagents, 'subagent')} · last event ${archTime(s.lastAt)}`;
+    return `<span class="claude-chip ${tone[s.state] || 'idle'}" data-claude-state="${esc(s.state)}" title="${esc(title)}"><i aria-hidden="true"></i><b>${esc(s.project || 'session')}</b><span class="claude-what">${esc(what)}</span><em title="tool calls">${s.tools}</em></span>`;
+  }).join('');
+  const more = (c.sessions || []).length > 4 ? `<span class="claude-more">+${c.sessions.length - 4}</span>` : '';
+  return `<span class="claude-label">Claude Code</span>${chips || '<span class="claude-none">no open session</span>'}${more}`;
+}
+function execPaintClaude() {
+  const el = $('#arch-claude');
+  if (!el) return;
+  const html = claudeStripHtml();
+  if (el.dataset.sig !== html) { el.dataset.sig = html; el.innerHTML = html; }
+}
+
 function execPaintOrchestratorSummary() {
   const model = ARCH_UI.model;
   if (!model || model.sim) return;
   execPaintCoordination();
+  execPaintClaude();
   const execution = execLiveExecutionSummary();
   if (!execution) return;
   model.orchestrator.execution = execution;
@@ -2167,6 +2198,9 @@ function execPaintOrchestratorSummary() {
       chip.innerHTML = archStateGlyph(execOverallGlyph(overall)) + esc(overall.label);
     }
   }
+  // The page-level pill reads the same derivation; without this it kept the
+  // pre-snapshot "Connecting…" text until the next full render.
+  archSetStatus($('#arch-overall'), overall);
   renderTopStatus();
 }
 
@@ -5035,14 +5069,6 @@ function execFlash(agent, cls, ms) {
 
 function execCollab(fx) {
   const fromJev = (fx.from || (fx.direction === 'left' ? 'jev' : 'hermes')) === 'jev';
-  const handoffObjective = raw && raw.handoffs && raw.handoffs[0] && raw.handoffs[0].objective;
-  if (handoffObjective) {
-    const objectiveEl = document.querySelector('#arch-world .cco-objective');
-    if (objectiveEl && objectiveEl.textContent !== handoffObjective) {
-      objectiveEl.textContent = handoffObjective;
-      objectiveEl.title = handoffObjective;
-    }
-  }
   const link = document.querySelector('#arch-world .collab-link');
   const text = $('#exec-collab-label');
   if (text) { text.textContent = fromJev ? 'decision' : 'routing check'; text.title = fx.label || ''; }

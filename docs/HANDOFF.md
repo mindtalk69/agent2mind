@@ -1,5 +1,30 @@
 # Handoff — state of agent2mind
 
+_2026-11-13, Claude Code session monitor: `src/claude-hooks.mjs` ingests Claude Code hook payloads
+(`POST /api/hooks/claude`), keeps one in-memory record per session (event, tool name, short target —
+never prompt text, tool input or output; asserted in `test/claude-hooks.test.mjs`) and attaches the
+summary to the live coordination record, so the Orchestrator panel shows each session as
+working / waiting / idle / unknown / ended. `plugin/agent2mind-monitor/` holds the hook script and a
+plugin manifest; `node src/cli.mjs claude-hooks` installs the hooks into a project or globally
+(dry run by default, backup, idempotent, removable). Verified on Windows with the real hook script
+against a running dashboard using hand-written payloads; not yet verified with a real Claude Code
+session or through a plugin marketplace install, and hooks are not installed anywhere yet._
+
+_2026-11-13, state-driven effects layer + three fixes: `public/arch-fx.js` observes `#arch-world`
+and turns real changes into feedback — a value that changed gets a short highlight, an agent whose
+execution state moved gets a ring and a ripple in the state's token color, packet arrivals and
+settles ripple at the recipient, and an ambient field behind the map paces with the number of
+working agents and freezes grey when the source is stale or disconnected. It never writes text or
+state (asserted in `test/arch-fx.test.mjs`); motion off, reduced motion and a paused map get a
+static mark or nothing. Packets gained a comet tail (`arch-motion.js`). Fixed: (1) `execCollab`
+read an undefined `raw`, so every Hermes↔JEV exchange threw and dropped that frame's effects;
+(2) the page-level status pill kept "Connecting…" after the first live snapshot; (3) `paths.mjs`
+built `ROOT` from a URL pathname, which is `C:\C:\…` on Windows and made 40 test files fail to
+load. Operator contract: no lanes are assigned in `docs/agents/fleet.json` and the agent2mind MCP
+was unreachable, so this was a recorded Orchestrator exception with `JEV: unavailable`.
+Verified: `npm test` on Windows 508 pass / 25 fail — the 25 are POSIX-only expectations (mode 600,
+`/` separators, LF) that predate this change; run `npm test` on mlk-server before merging._
+
 _2026-11-13, map hint pinned to the visible corner: the pill and corner marks were
 `position:absolute` children of the scrolling `.map-viewport`, so they rode with the
 content (measured in headless Chromium: 400px of scroll moved the pill 400px) and

@@ -1,10 +1,11 @@
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 // AGENT2MIND_AGENT_HOME lets the dashboard inspect another user's agent configs
 // (here: orca owns every agent install, so the server runs as orca and reads its own home).
 export const HOME = process.env.AGENT2MIND_AGENT_HOME || process.env.HOME || os.homedir();
-export const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const STATE_DIR = process.env.AGENT2MIND_STATE || path.join(HOME, '.config', 'agent2mind');
 export const ENV_FILE = path.join(STATE_DIR, 'env.sh');
 export const DATA_FILE = path.join(ROOT, 'data', 'strategy.json');
