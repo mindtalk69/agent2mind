@@ -335,7 +335,9 @@ binding. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
 verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
 A vendor-managed CLI with no model flag/catalog — CodeBuddy — shows **vendor-managed** instead of a
-model picker; configure its model in the vendor CLI itself. Goose accepts `--model`/`--provider` on
+model picker; configure its model in the vendor CLI itself. agent2mind reads that choice from
+`~/.codebuddy/settings.json` (`model`) for the account running the scan and reports it as the lane's
+current model, without passing a `--model` flag. Goose accepts `--model`/`--provider` on
 `goose run`, but its provider and auth still live in `~/.config/goose`.
 
 **Verify** on any card runs read-only static checks: binary, CLI startup, model flag, advertised
