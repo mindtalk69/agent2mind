@@ -27,6 +27,10 @@ import * as P from './paths.mjs';
 
 const cmd = process.argv[2] || 'scan';
 if (cmd === 'hermes') await import('./hermes-cli.mjs'); // exits; needs no machine scan
+if (cmd === 'claude-hooks') { // exits; needs no machine scan
+  const { runClaudeHooksCli } = await import('./claude-hooks.mjs');
+  process.exit(runClaudeHooksCli(process.argv.slice(3), { home: P.HOME }));
+}
 const scan = scanAll();
 const rows = [];
 for (const p of scan.projects) { try { rows.push(...parseRoutingLog(fs.readFileSync(path.join(p.dir, 'tasks', 'ROUTING-LOG.md'), 'utf8'))); } catch {} }
@@ -671,4 +675,4 @@ if (cmd === 'export') {
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|coordinate|coordination|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|coordinate|coordination|claude-hooks|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');

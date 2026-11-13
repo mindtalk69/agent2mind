@@ -23,6 +23,8 @@
   const BURST_WINDOW_MS = 350;
   const MAX_PACKETS_TOTAL = 12;
   const MAX_PACKETS_PER_EDGE = 2;
+  const GHOSTS = 5;
+  const GHOST_STEP = 0.022;
 
   // Longer connections get more travel time, clamped to the motion budget.
   function packetDuration(lengthPx) {
@@ -213,6 +215,16 @@
       head.setAttribute('r', '3');
       head.setAttribute('class', 'a2m-head');
       group.appendChild(trail);
+      // Comet tail: fading ghosts behind the head show direction at a glance.
+      const ghosts = [];
+      for (let i = 0; i < GHOSTS; i++) {
+        const ghost = d.createElementNS(NS, 'circle');
+        ghost.setAttribute('r', String(Math.max(0.8, 2.6 - i * 0.42)));
+        ghost.setAttribute('class', 'a2m-trail a2m-ghost');
+        ghost.style.opacity = String(Math.max(0.06, 0.5 - i * 0.1));
+        group.appendChild(ghost);
+        ghosts.push(ghost);
+      }
       group.appendChild(head);
       let tag = null;
       let tagBg = null;
@@ -262,6 +274,16 @@
         if (back) {
           trail.setAttribute('cx', String(back.x));
           trail.setAttribute('cy', String(back.y));
+        }
+        for (let i = 0; i < ghosts.length; i++) {
+          try {
+            const q = reverse ? 1 - p : p;
+            const off = (i + 1) * GHOST_STEP;
+            const qg = Math.max(0, Math.min(1, reverse ? q + off : q - off));
+            const g = pathEl.getPointAtLength(qg * len);
+            ghosts[i].setAttribute('cx', String(g.x));
+            ghosts[i].setAttribute('cy', String(g.y));
+          } catch { break; }
         }
       };
 

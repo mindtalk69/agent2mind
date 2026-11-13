@@ -150,6 +150,43 @@ gate's historical accept/escalate counts remain all-time routing evidence and ar
 * Live/simulation is labelled in the header, the simulator controls and the map overlay. Simulation
   events never enter live records.
 
+## Visual feedback is a reader of the same state
+
+`public/arch-fx.js` adds no state and no transport. It observes the map the store just painted and
+compares one settled paint with the next, once per frame, whether the change arrived as a full
+repaint or an in-place patch:
+
+| what really changed | what you see |
+|---|---|
+| a chip, task line, model, count or gate number | a short highlight on that value |
+| an agent's `data-exec-state` | a ring on the panel and a ripple in that state's token color |
+| a packet arrived / a task settled | a ripple at the recipient |
+| number of working agents | the pace of the ambient field |
+| source stale, disconnected or unavailable | the field stops and turns grey — never "calm" |
+
+A different scope (project, source, simulator) is a new picture, not news, and highlights nothing.
+The layer never writes text or a state attribute, so it cannot show a value the backend did not
+report. Motion off, reduced motion and a paused map get a static outline or nothing.
+
+## Claude Code sessions
+
+Claude Code is observed through its own hooks, not inferred. `plugin/agent2mind-monitor/scripts/hook.mjs`
+posts each hook payload to `POST /api/hooks/claude`; `src/claude-hooks.mjs` reduces it to one record
+per session and the server attaches the summary to the coordination record as `coordination.claude`.
+It therefore shares the snapshot/patch ordering of everything else, and the endpoint refreshes every
+subscribed feed so a hook event reaches the map without waiting for the next poll.
+
+* **Stored:** event name, session id, project folder name, tool name, a short target (file basename
+  or the first word of a shell command), counters. **Never stored:** prompt text, tool input, tool
+  output, transcript paths.
+* **States:** `working` (prompt submitted / tool running), `waiting` (notification), `idle` (turn
+  finished), `ended`, and `unknown` when a working session sends nothing for 15 minutes.
+* **No hooks, no claim.** Until the first event the map says **Claude Code · not observed**.
+* **Memory only.** A restart forgets sessions; the next event from a running session recreates it.
+* **Install:** `node src/cli.mjs claude-hooks [--global | --project <dir>] [--remove] [--yes]`
+  (dry run by default, existing settings backed up, other hooks kept). `GET /api/claude/sessions`
+  reads the same summary without a browser.
+
 ## Verification
 
 ```bash
