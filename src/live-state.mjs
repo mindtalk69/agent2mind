@@ -93,6 +93,26 @@ export function lifecycleFor(rawState, { terminal = false, result = '' } = {}) {
   return 'unknown';
 }
 
+const CATEGORY_MAP = Object.freeze({
+  ui: 'implementation',
+  api: 'implementation',
+  core: 'implementation',
+  perf: 'implementation',
+  tail: 'implementation',
+  migration: 'implementation',
+  research: 'research',
+  tests: 'testing',
+  review: 'review',
+  docs: 'documentation',
+  integration: 'integration'
+});
+
+export function categoryFor(taskType) {
+  if (typeof taskType !== 'string') return null;
+  const key = taskType.trim().toLowerCase();
+  return CATEGORY_MAP[key] || null;
+}
+
 export function stage(task) {
   return LIFECYCLE[task && task.lifecycle] || LIFECYCLE.unknown;
 }
@@ -109,8 +129,10 @@ export function deriveReviewState(lifecycle, raw = {}) {
 
 function taskBase({ id, project, runId, worktree, agent, label, lifecycle, assignedAt, startedAt, endedAt,
   exit, commits, reason, dependsOn, attempt, attemptId, attempts, sourceKind, log, updatedAt, dispatch,
-  statusRaw, uncertain, accepted, verification, review, projectScope }) {
+  statusRaw, uncertain, accepted, verification, review, projectScope, taskType, categorySource }) {
   const spec = LIFECYCLE[lifecycle] ? lifecycle : 'unknown';
+  const cleanType = typeof taskType === 'string' && taskType.trim() ? taskType.trim().toLowerCase() : null;
+  const category = categoryFor(cleanType);
   return {
     id: String(id),
     source: 'live',
@@ -122,6 +144,9 @@ function taskBase({ id, project, runId, worktree, agent, label, lifecycle, assig
     dispatch: dispatch || null,
     agent: agent || null,
     label: label || id,
+    taskType: category ? cleanType : null,
+    category,
+    categorySource: category ? (categorySource || null) : null,
     lifecycle: spec,
     state: LIFECYCLE[spec].panel,
     stageLabel: LIFECYCLE[spec].label,
@@ -186,7 +211,8 @@ export function normalizeDispatchTask(run, { now = new Date() } = {}) {
     endedAt: finished, exit: run.exit, commits: run.commits, reason, dependsOn: run.dependsOn,
     attempt: 1, attemptId: `${run.id}#1`, attempts: [], log,
     updatedAt: later(finished, later(log && log.mtime, started)) || now.toISOString(),
-    statusRaw: state, verification, review, accepted: run.accepted === true
+    statusRaw: state, verification, review, accepted: run.accepted === true,
+    taskType: run.taskType || null, categorySource: 'brief'
   });
   if (lifecycle === 'completed' && state === 'done' && run.commits != null) {
     task.reason = `agent exited with code ${run.exit == null ? 0 : run.exit} · ${run.commits} commit(s) ahead of ${run.base || 'base'} (result not yet reviewed)`;
@@ -274,7 +300,8 @@ export function normalizeOrcaTask(task, { runId, worker, gate, now = new Date() 
     exit: null, commits: null, reason, dependsOn: task.deps || [],
     attempt: 1, attemptId, attempts: [], updatedAt: later(updated, started) || now.toISOString(),
     statusRaw: status, uncertain, verification, review,
-    log: null
+    log: null,
+    taskType: task.taskType || null, categorySource: 'orca'
   });
 }
 

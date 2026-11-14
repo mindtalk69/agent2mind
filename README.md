@@ -805,10 +805,23 @@ The same gate runs in the backend (`src/delegation.mjs`): `recommend_model` retu
 each dispatched lane is recorded. Decisions are appended to
 `~/.config/agent2mind/assignments.jsonl` (600; `AGENT2MIND_ASSIGNMENT_LOG` overrides the path) and
 mirrored to the gitignored `data/assignments.jsonl` (644) so the service-account dashboard can read
-the coordinator's records. While
-an exception is current, the Architecture view shows **“Orchestrator implementing — exception”** with
+the coordinator's records. While an exception is current, the Architecture view shows **“Orchestrator implementing — exception”** with
 its reason on the Orchestrator panel; `node src/cli.mjs assign --complete <task-id>` closes it and
 returns the Orchestrator to coordination. Integration gates are recorded with `integrationRecord()`.
+
+### Architecture Character view
+
+Worker panels on the Architecture map offer an optional **Character view** (`public/agent-character.js`,
+`public/character-art.js`): a frameless 2.5D SVG holo-workstation with five deterministic robot
+archetypes (`orbital-drone`, `rounded-explorer`, `geometric-sentinel`, `floating-prism`,
+`compact-assistant`), per-agent (`[data-char-toggle]`) and global (`[data-char-all]`) toggles persisted
+in `localStorage` (`a2m-characters/v1`), and a model badge reusing existing provider glyphs from
+`public/logos.js` (or `#char-badge-neutral` when unknown). Poses (`idle`, `queued`, `working`, `paused`,
+`decision`, `settled`, `fault`, `unknown`), workstation props (keyboard, desktop monitor, notebook), and
+task-type telemetry are driven strictly by real execution states and declared `Type:` / `taskType`
+categories (`implementation`, `research`, `testing`, `review`, `documentation`, `integration`, or
+`neutral` when undeclared) — never inferred from task labels, branch names, or output. Orchestrator,
+Hermes, and JEV panels remain unchanged.
 
 The matrix marks a model available only when the agent is ready, dispatchable, **and** the agent
 actually advertises that model. A model typed into strategy but not advertised by the CLI stays

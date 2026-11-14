@@ -277,3 +277,16 @@ test('summaries respect the project scope and stay empty for unknown agents', ()
   assert.equal(EM.agentSummaryText(EM.agentRunSummary(store, 'ghost')), '');
   assert.deepEqual(EM.tasksForAgent(store, 'pi').map((t) => t.id), [run().id]);
 });
+
+test('task.assigned stores validated simulation category and categorySource', () => {
+  const store = EM.createStore('simulation');
+  EM.applyEvent(store, { source: 'simulation', id: 'e1', type: 'task.assigned', taskId: 'T1', agent: 'sim-a', category: 'testing' });
+  EM.applyEvent(store, { source: 'simulation', id: 'e2', type: 'task.assigned', taskId: 'T2', agent: 'sim-b' });
+  EM.applyEvent(store, { source: 'simulation', id: 'e3', type: 'task.assigned', taskId: 'T3', agent: 'sim-c', category: 'not-a-category' });
+  assert.equal(store.tasks.T1.category, 'testing');
+  assert.equal(store.tasks.T1.categorySource, 'simulation');
+  assert.equal(store.tasks.T2.category, null);
+  assert.equal(store.tasks.T2.categorySource, null);
+  assert.equal(store.tasks.T3.category, null);
+  assert.equal(store.tasks.T3.categorySource, null);
+});

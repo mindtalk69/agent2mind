@@ -293,6 +293,7 @@
       <select id="exec-sim-scenario" class="a2m-select">
         <option value="standard">Parallel feature run</option>
         <option value="recovery">Failure, retry and cancellation</option>
+        <option value="characters">Character demo</option>
       </select>
     </label>
     <button type="button" class="btn mini" data-sim="play" aria-pressed="false">Play</button>
@@ -362,6 +363,11 @@
                     <legend>Line style</legend>
                     <label><input type="radio" name="map-edges" value="subtle" data-map-option checked /><span><b>Subtle</b></span></label>
                     <label><input type="radio" name="map-edges" value="clear" data-map-option /><span><b>Clear</b> bolder, higher-contrast lines</span></label>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Agent panels</legend>
+                    <label><input type="checkbox" data-char-all aria-checked="false" /><span><b>Character view</b> for all worker agents<small class="map-opt-help">Applies to agents added later, until you change one individually.</small></span></label>
+                    <div class="map-perf-note" id="arch-char-perf-note" hidden>Animation reduced for performance</div>
                   </fieldset>
                 </div>
               </details>
@@ -440,6 +446,8 @@
 <script src="/arch-motion.js" defer></script>
 <script src="/arch-fx.js" defer></script>
 <script src="/agent-identity.js" defer></script>
+<script src="/character-art.js" defer></script>
+<script src="/agent-character.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

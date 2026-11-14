@@ -1731,6 +1731,22 @@ function archProviderGlyph(card) {
   return `<svg class="agent-logo t-${esc(card.provider)}" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">${glyph}</svg>`;
 }
 
+function archCharBadgeInfo(card) {
+  if (ACHAR && typeof ACHAR.badgeFor === 'function') {
+    return ACHAR.badgeFor({ provider: card.provider, model: card.model }, LOGOS);
+  }
+  const text = card.model ? String(card.model) : 'Model not configured';
+  const glyph = card.model && card.provider && LOGOS[card.provider] ? card.provider : null;
+  return { glyph, text, neutral: !glyph };
+}
+
+function archCharBadgeInner(badge) {
+  if (!badge.neutral && badge.glyph && LOGOS[badge.glyph]) {
+    return `<svg class="agent-logo t-${esc(badge.glyph)}" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true">${LOGOS[badge.glyph]}</svg>`;
+  }
+  return '<svg class="agent-logo char-logo-neutral" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#char-badge-neutral"/></svg>';
+}
+
 function archLatestHtml(card) {
   if (!card.latest) return '<div class="agent-latest"><span class="ldot"></span><span class="ltext">No recorded result yet</span></div>';
   const tone = archToneVar(card.latest.tone);
@@ -1758,22 +1774,32 @@ function archAgentCard(card, index) {
     : '';
   const phase = ((index % 8) * 0.32).toFixed(2);
   const reasonIcon = reason ? `<span class="${card.state === 'failed' ? 'bad-dot' : 'warn-dot'}" aria-hidden="true"></span>` : '';
-  const model = card.model ? esc(card.model) : 'no model selected';
+  const charBadge = archCharBadgeInfo(card);
+  const model = esc(charBadge.text);
   const aria = `${card.id}. ${status.chip.label}. ${task}${card.reason && card.reason !== task ? '. ' + card.reason : ''}`;
   const avail = status.availability ? `<span class="agent-avail" title="Agent availability from the machine scan">${esc(status.availability)}</span>` : '';
   const activeCount = status.activeCount ? `<span class="agent-active-count" title="${status.activeCount} live run${status.activeCount === 1 ? '' : 's'} in this scope"><i aria-hidden="true"></i>${status.activeCount} active</span>` : '';
-  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}">
+  const charView = archCharViewFor(card.id);
+  const charArch = ACHAR ? ACHAR.archetypeFor(card.id) : 'rounded-explorer';
+  const charPose = ACHAR ? ACHAR.poseFor(archPoseInput(card, status, status.primary)) : { base: 'idle', activity: null, variant: 0 };
+  const charArtId = CART && typeof CART.has === 'function' && CART.has(charArch) ? charArch : 'rounded-explorer';
+  const charBodyInner = CART && typeof CART.render === 'function'
+    ? CART.render(charArtId)
+    : `<use href="#char-${esc(charArtId)}"/>`;
+  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}" data-view="${esc(charView)}" data-char-archetype="${esc(charArch)}" data-char-provider="${esc(card.provider || '')}" data-char-base="${esc(charPose.base)}" data-char-activity="${esc(charPose.activity || '')}" data-char-variant="${esc(String(charPose.variant))}">
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
       <span class="agent-logo-wrap">${archProviderGlyph(card)}<span class="orbit-ring" aria-hidden="true"></span></span>
       <span class="agent-id"><b>${esc(card.id)}</b><span>${esc(card.lane)}</span></span>
       <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${avail}
     </div>
+    <div class="char-stage" aria-hidden="true"${charView === 'character' ? '' : ' hidden'}><div class="char-react"><svg class="char-body" viewBox="0 0 96 76" focusable="false">${charBodyInner}</svg></div><span class="char-platform"></span><span class="char-badge" data-char-neutral="${charBadge.neutral ? 'true' : 'false'}" title="${esc(charBadge.text)}">${archCharBadgeInner(charBadge)}</span></div>
     <div class="agent-model"><b>model</b>${model}</div>
     <div class="agent-task ${reason ? 'is-reason' : ''}" title="${esc(taskTitle)}">${reasonIcon}${esc(task)}</div>
     ${progress}
     <div class="agent-foot">
       <div class="agent-metrics">${metrics || '<span class="metric-chip">no metrics yet</span>'}</div>
+      <label class="char-toggle"><input type="checkbox" data-char-toggle="${esc(card.id)}"${charView === 'character' ? ' checked' : ''}> Character view</label>
       ${activeCount}
       ${action}
       <button type="button" class="agent-details" data-inspect="agent" data-inspect-agent="${esc(card.id)}" aria-label="Open details for ${esc(card.id)}">Details</button>
@@ -2438,6 +2464,7 @@ function renderArchMap(model) {
     ${archEdgesSvg()}`;
   applyArchSelection();
   identityEnsureFor(model);
+  archSyncCharactersAfterRender();
   panelFxSyncAll();
   archApplyActiveFilter();
   execPaintJevLatest();
@@ -2576,6 +2603,9 @@ function archInspectorAgent(card, model) {
   const planned = planEntry
     ? `<details class="inspector-sec" data-sec="agent-plan"><summary>Controller assignment</summary><div class="inspector-sec-body"><p>${esc(planEntry.model || card.model || 'no model')}${planEntry.effort ? ' · effort ' + esc(planEntry.effort) : ''}</p><div class="mono">${esc(planEntry.reason || 'No planner note recorded.')}</div></div></details>`
     : '';
+  const charDisclaimer = archCharViewFor(card.id) === 'character'
+    ? '<div class="inspector-note">Original illustration · not an official provider mascot</div>'
+    : '';
   return `<div class="inspector-banner ${archTone(card.tone)}"><span class="bd"></span><span><b>${esc(card.stateLabel)}</b>${card.reason ? ' — ' + esc(card.reason) : card.task ? ' — ' + esc(card.task) : ''}</span></div>
     ${card.progress ? `<div class="agent-progress ${card.progress.kind}" role="progressbar" aria-label="${esc(card.progress.label)}" ${card.progress.kind === 'complete' ? 'aria-valuenow="100" aria-valuemin="0" aria-valuemax="100"' : ''}><i></i></div>` : ''}
     <div class="inspector-fields">${archAgentFields(card)}</div>
@@ -2586,6 +2616,7 @@ function archInspectorAgent(card, model) {
     ${latest}
     ${planned}
     ${archProjectRecord(card, model)}
+    ${charDisclaimer}
     <div class="inspector-note">Task assignment leaves Hermes (<b>Hermes</b> → <b>${esc(card.id)}</b>); results return through the review gate. The plan model only affects layout generation and never replaces Hermes or JEV.</div>`;
 }
 
@@ -3376,6 +3407,200 @@ const EM = (typeof window !== 'undefined' && window.EXEC_MODEL) || null;
 const LIVE = (typeof window !== 'undefined' && window.LIVE_STATE) || null;
 const MOTION = (typeof window !== 'undefined' && window.ARCH_MOTION) || null;
 const AID = (typeof window !== 'undefined' && window.AGENT_IDENTITY) || null;
+const ACHAR = (typeof window !== 'undefined' && window.AGENT_CHARACTER) || null;
+const CART = (typeof window !== 'undefined' && window.CHARACTER_ART) || null;
+let CHAR_PREFS = null;
+let CHAR_CTRL = null;
+let CHAR_UNAVAILABLE = false;
+let CHAR_WARNED = false;
+
+function archCharArt() {
+  return (typeof window !== 'undefined' && window.CHARACTER_ART) || CART || null;
+}
+
+function archCharLib() {
+  return (typeof window !== 'undefined' && window.AGENT_CHARACTER) || ACHAR || null;
+}
+
+function archFallbackCharToCards(err) {
+  CHAR_UNAVAILABLE = true;
+  if (!CHAR_WARNED && typeof console !== 'undefined' && typeof console.warn === 'function') {
+    CHAR_WARNED = true;
+    console.warn('Character view unavailable; falling back to card view.', err || '');
+  }
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => {
+    el.dataset.view = 'card';
+    const stage = el.querySelector('.char-stage');
+    if (stage) stage.hidden = true;
+  });
+  document.querySelectorAll('[data-char-toggle], [data-char-all]').forEach((input) => {
+    input.checked = false;
+    input.indeterminate = false;
+    input.disabled = true;
+    input.title = 'Character view unavailable';
+    const label = input.closest('label');
+    if (label) label.title = 'Character view unavailable';
+  });
+}
+
+function archCharPrefs() {
+  if (CHAR_UNAVAILABLE) return null;
+  const lib = archCharLib();
+  if (!CHAR_PREFS && lib && typeof lib.createPrefs === 'function') {
+    try {
+      CHAR_PREFS = lib.createPrefs();
+    } catch (err) {
+      archFallbackCharToCards(err);
+      return null;
+    }
+  }
+  return CHAR_PREFS;
+}
+
+function archCharController() {
+  if (CHAR_UNAVAILABLE) return null;
+  const lib = archCharLib();
+  if (!CHAR_CTRL && lib && typeof lib.createController === 'function') {
+    try {
+      CHAR_CTRL = lib.createController({
+        root: $('#arch-root'),
+        prefs: archCharPrefs(),
+        onResume: (el) => archApplyCharacter(el, null, null, { replay: true })
+      });
+    } catch (err) {
+      archFallbackCharToCards(err);
+      return null;
+    }
+  }
+  return CHAR_CTRL;
+}
+
+function archCharViewFor(agentId) {
+  if (CHAR_UNAVAILABLE) return 'card';
+  const prefs = archCharPrefs();
+  return prefs ? prefs.viewFor(agentId) : 'card';
+}
+
+function archEnsureCharSheet() {
+  if (typeof document === 'undefined' || CHAR_UNAVAILABLE) return false;
+  const art = archCharArt();
+  const lib = archCharLib();
+  if (!art || typeof art.sheet !== 'function' || !lib) {
+    archFallbackCharToCards(new Error('character-art.js or agent-character.js unavailable'));
+    return false;
+  }
+  if (document.getElementById('char-sprite-sheet')) return true;
+  try {
+    const raw = art.sheet();
+    if (!raw || typeof raw !== 'string') throw new Error('empty character sprite sheet');
+    const wrap = document.createElement('div');
+    wrap.innerHTML = raw;
+    const svg = wrap.firstElementChild;
+    if (!svg || !document.body) throw new Error('invalid character sprite sheet element');
+    document.body.appendChild(svg);
+    return true;
+  } catch (err) {
+    archFallbackCharToCards(err);
+    return false;
+  }
+}
+
+function archPoseInput(card, status, primaryTask) {
+  const primary = primaryTask || (status && status.primary) || null;
+  const known = !(status && status.unknown);
+  const freshnessLabel = (status && status.fresh && status.fresh.label) || (status && status.unknown ? 'State unknown' : '');
+  const activeCount = status ? (status.activeCount || 0) : 0;
+  let state = '';
+  if (primary && !EXEC_TERMINAL.has(primary.state)) {
+    state = primary.lifecycle || primary.state || '';
+  } else if (card && card.state === 'running' && status && status.activity === 'working') {
+    state = 'running';
+  }
+  const lastTask = (status && status.historyTask) || (primary && EXEC_TERMINAL.has(primary.state) ? primary : null);
+  const lastResult = lastTask ? (lastTask.lifecycle || lastTask.state || null) : (card && card.state === 'failed' ? 'failed' : null);
+  return {
+    state,
+    known,
+    freshnessLabel,
+    lastResult,
+    activeCount,
+    category: primary ? (primary.category || null) : null,
+    attemptId: primary ? (primary.attemptId || `${primary.id}#${primary.attempt || 1}`) : null,
+    verification: primary ? (primary.verification || null) : null,
+    tool: primary ? (primary.tool || null) : null,
+    reason: (primary && primary.reason) || (card && card.reason) || '',
+    stateLabel: status && status.chip ? status.chip.label : (card && card.stateLabel) || ''
+  };
+}
+
+function archApplyCharacter(el, status, primaryTask, opts) {
+  if (!el || !ACHAR) return;
+  const id = el.dataset && el.dataset.archAgent;
+  if (!id) return;
+  const card = (ARCH_UI.model && ARCH_UI.model.cards || []).find((c) => c.id === id)
+    || { id, state: el.dataset.agentState || 'idle', stateLabel: 'Idle', tone: 'idle' };
+  const resolvedStatus = status || panelExecStatus(card, EM ? execSummaryFor(id) : null);
+  const pose = ACHAR.poseFor(archPoseInput(card, resolvedStatus, primaryTask));
+  const badge = archCharBadgeInfo(card);
+  el.dataset.charProvider = card.provider || '';
+  const badgeEl = el.querySelector ? el.querySelector('.char-badge') : null;
+  const badgeSig = `${badge.glyph || ''}|${badge.text}|${badge.neutral ? '1' : '0'}`;
+  if (badgeEl && badgeEl.dataset.sig !== badgeSig) {
+    badgeEl.dataset.sig = badgeSig;
+    badgeEl.dataset.charNeutral = badge.neutral ? 'true' : 'false';
+    badgeEl.title = badge.text;
+    badgeEl.innerHTML = archCharBadgeInner(badge);
+  }
+  const modelEl = el.querySelector ? el.querySelector('.agent-model') : null;
+  if (modelEl && modelEl.dataset.modelText !== badge.text) {
+    modelEl.dataset.modelText = badge.text;
+    modelEl.innerHTML = `<b>model</b>${esc(badge.text)}`;
+  }
+  const ctrl = archCharController();
+  if (ctrl) ctrl.applyPose(el, pose, { replay: !!(opts && opts.replay) });
+}
+
+function archDisplayedWorkerIds() {
+  if (typeof document !== 'undefined') {
+    const domIds = [...document.querySelectorAll('#arch-world [data-arch-agent]')].map((el) => el.dataset.archAgent).filter(Boolean);
+    if (domIds.length) return domIds;
+  }
+  return ((ARCH_UI.model && ARCH_UI.model.cards) || []).map((c) => c.id).filter(Boolean);
+}
+
+function archSyncGlobalCharControl() {
+  if (typeof document === 'undefined') return;
+  const input = document.querySelector('[data-char-all]');
+  if (!input) return;
+  const prefs = archCharPrefs();
+  const gState = prefs ? prefs.globalState(archDisplayedWorkerIds()) : 'none';
+  input.checked = gState === 'all';
+  input.indeterminate = gState === 'mixed';
+  input.setAttribute('aria-checked', gState === 'mixed' ? 'mixed' : gState === 'all' ? 'true' : 'false');
+}
+
+function archSyncCharactersAfterRender() {
+  if (typeof document === 'undefined') return;
+  try {
+    if (!archEnsureCharSheet()) return;
+    const ctrl = archCharController();
+    const prefs = archCharPrefs();
+    if (!ctrl || !prefs) {
+      archFallbackCharToCards(new Error('character controller unavailable'));
+      return;
+    }
+    document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => {
+      const id = el.dataset.archAgent;
+      const view = prefs.viewFor(id);
+      if (view === 'character') ctrl.setView(el, 'character', { animate: false });
+      archApplyCharacter(el, null, null, { replay: true });
+    });
+    archSyncGlobalCharControl();
+  } catch (err) {
+    archFallbackCharToCards(err);
+  }
+}
 const EXEC_SOURCES = { dispatch: 'agent-dispatch', orca: 'Orca runs' };
 const EXEC = {
   mode: 'live', // 'live' | 'sim' — only the operator switches it, never a failure
@@ -3933,6 +4158,8 @@ function setExecMode(mode, opts = {}) {
   }
   const motion = execMotion();
   if (motion) motion.clear();
+  const charCtrl = archCharController();
+  if (charCtrl) charCtrl.reset();
   EXEC.mode = next;
   EXEC.filter = '';
   ARCH_UI.selection = { kind: 'orchestrator', id: 'orchestrator' };
@@ -3954,6 +4181,8 @@ function setExecMode(mode, opts = {}) {
 
 function setExecSource(source) {
   if (!EXEC_SOURCES[source] || EXEC.source === source) return;
+  const charCtrl = archCharController();
+  if (charCtrl) charCtrl.reset();
   EXEC.source = source;
   try { localStorage.setItem('a2m-exec-source', source); } catch {}
   EXEC.conn = 'connecting';
@@ -4517,6 +4746,8 @@ function simReset(scenario) {
   if (!EM) return;
   const motion = execMotion();
   if (motion) motion.clear();
+  const charCtrl = archCharController();
+  if (charCtrl) charCtrl.reset();
   if (EXEC.raf) cancelAnimationFrame(EXEC.raf);
   EXEC.raf = null;
   EXEC.scenario = EM.SCENARIOS[scenario] ? scenario : 'standard';
@@ -4610,7 +4841,8 @@ function execPaint(effects) {
     ARCH_UI.model.cards = simCards();
     execPaintSimPanels();
   } else if (ARCH_UI.model.sim) return;
-  document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => execPatchCard(el, execTaskFor(el.dataset.archAgent)));
+  const isReplay = !effects || !effects.length || effects.some((fx) => fx.kind === 'snapshot' || fx.kind === 'sync');
+  document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => execPatchCard(el, execTaskFor(el.dataset.archAgent), { replay: isReplay }));
   const line = $('#exec-run-line');
   if (line) line.innerHTML = execRunLine();
   execEdgeClasses();
@@ -4653,7 +4885,7 @@ function execStripSignature(summary, conn) {
     latest && latest !== task ? latest.id + latest.state : '', conn].join('|');
 }
 
-function execPatchCard(el, task) {
+function execPatchCard(el, task, opts) {
   const summary = EM ? execSummaryFor(el.dataset.archAgent) : null;
   const card = (ARCH_UI.model.cards || []).find((c) => c.id === el.dataset.archAgent)
     || { id: el.dataset.archAgent, state: el.dataset.agentState || 'idle', stateLabel: 'Idle', tone: 'idle', task: '' };
@@ -4751,6 +4983,7 @@ function execPatchCard(el, task) {
       if (text) text.textContent = card.task;
     }
   }
+  archApplyCharacter(el, status, primary, opts);
   panelFxSync(el);
 }
 
@@ -5027,7 +5260,7 @@ function panelFxResize(el) {
 // stale timelines, start missing ones. State always leads; motion follows.
 function execReconcileFx() {
   if (!archVisible() || !ARCH_UI.model) { panelFxClear(); return; }
-  document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => execPatchCard(el, execTaskFor(el.dataset.archAgent)));
+  document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => execPatchCard(el, execTaskFor(el.dataset.archAgent), { replay: true }));
   if (EXEC.mode === 'sim') execPaintSimPanels();
   panelFxSyncAll();
 }
@@ -5488,6 +5721,7 @@ function renderSimMap(model) {
     ${archEdgesSvg()}`;
   applyArchSelection();
   identityEnsureFor(model);
+  archSyncCharactersAfterRender();
   panelFxSyncAll();
   archApplyActiveFilter();
 }
@@ -5530,6 +5764,7 @@ function execInspectorTask(task) {
       ${row(orca ? 'Task' : live ? 'Worktree' : 'Task', task.label)}
       ${live && !orca ? row('Project', task.project) : row('Task id', orca ? task.id.split(':').pop() : task.id)}
       ${row('Stage', live && task.lifecycle ? execTaskLabel(task) : '')}
+      <div class="exec-kv"><span>Category</span><b>${task.category ? `Category: ${esc(task.category)}${task.categorySource ? ' (' + esc(task.categorySource) + ')' : ''}` : 'Category: not declared'}</b></div>
       ${row('Dispatch', dispatch)}
       ${row('Attempt', task.attempt > 1 ? task.attempt : '')}
       ${row('Verification', task.verification && task.verification !== 'none' ? task.verification : '')}
@@ -5697,8 +5932,11 @@ function simInspector(selection) {
     const extra = selection.kind === 'connection'
       ? `<div class="inspector-block"><h4>${selection.edgeKind === 'dispatch' ? 'Assignment path' : 'Result path'}</h4><p>${selection.edgeKind === 'dispatch' ? 'Hermes assigns work to this agent through the dispatch port.' : 'This agent returns its result to result collection.'}</p></div>`
       : '';
+    const charNote = selection.kind === 'agent' && archCharViewFor(id) === 'character'
+      ? '<div class="inspector-note">Original illustration · not an official provider mascot</div>'
+      : '';
     return head(selection.kind === 'agent' ? 'Simulated agent' : 'Simulated connection', agent ? agent.label : id, agent ? `${agent.lane} · ${agent.model}` : '')
-      + `<div class="inspector-body">${banner}${extra}${task ? execInspectorTask(task) + execOtherRuns(summary) : '<div class="inspector-block"><p>No task assigned yet.</p></div>'}</div>`;
+      + `<div class="inspector-body">${banner}${extra}${task ? execInspectorTask(task) + execOtherRuns(summary) : '<div class="inspector-block"><p>No task assigned yet.</p></div>'}${charNote}</div>`;
   }
   if (selection.kind === 'hermes') {
     return head('Agent Coordinator', 'Hermes', 'simulation · arranges and assigns work')
@@ -6074,6 +6312,8 @@ function applyArchView(animate) {
   // result) so the overview stays scannable. State, task, active counts and
   // blocker reasons always stay visible.
   world.dataset.zoomTier = ARCH_UI.mode === 'canvas' && ARCH_UI.view.scale < 0.75 ? 'overview' : 'read';
+  const charCtrl = archCharController();
+  if (charCtrl && typeof charCtrl.syncZoomTier === 'function') charCtrl.syncZoomTier(world);
   archSaveView(ARCH_UI.viewKey);
   if (animate) {
     setTimeout(() => { if (world) world.classList.add('no-transition'); }, 420);
@@ -6607,6 +6847,8 @@ function renderArchitecture() {
     archRestoreView(viewKey);
     ARCH_SESSION.deploy = null;
     ARCH_SESSION.project = project ? project.name : '';
+    const charCtrl = archCharController();
+    if (charCtrl) charCtrl.reset();
   }
   ARCH_UI.mode = mode;
   root.dataset.mode = mode;
@@ -6723,7 +6965,12 @@ function archToggleInspector(opener) {
 
 function archSyncMotion() {
   const root = $('#arch-root');
-  if (root) root.dataset.motion = ARCH_UI.motion ? 'on' : 'off';
+  if (root) {
+    root.dataset.motion = ARCH_UI.motion ? 'on' : 'off';
+    const perfNote = typeof document !== 'undefined' ? document.getElementById('arch-char-perf-note') : null;
+    const perfReduced = !!(perfNote && !perfNote.hidden);
+    root.dataset.charMotion = ARCH_UI.motion && !perfReduced ? 'full' : 'static';
+  }
   document.body.classList.toggle('motion-off', !ARCH_UI.motion);
   document.body.classList.toggle('motion-forced', !!(ARCH_UI.motion && ARCH_UI.motionOverride));
   const button = document.querySelector('[data-arch-motion]');
@@ -6977,6 +7224,27 @@ function initArchitecture() {
       EXEC.speed = Number(t.value) || 1;
       if (EXEC.clock) EXEC.clock = { ...EXEC.clock, speed: EXEC.speed };
     } else if (t.matches('[data-exec-filter]')) { EXEC.filter = t.value; renderArchActivity(); }
+    else if (t.matches('[data-char-toggle]')) {
+      const id = t.dataset.charToggle;
+      const view = t.checked ? 'character' : 'card';
+      const prefs = archCharPrefs();
+      const ctrl = archCharController();
+      if (prefs) prefs.setAgent(id, view);
+      const panel = t.closest('[data-arch-agent]');
+      if (ctrl && panel) ctrl.setView(panel, view, { animate: !!ARCH_UI.motion });
+      archSyncGlobalCharControl();
+      if (ARCH_UI.selection && ARCH_UI.selection.kind === 'agent' && ARCH_UI.selection.id === id) renderArchInspector();
+    } else if (t.matches('[data-char-all]')) {
+      const view = t.checked ? 'character' : 'card';
+      const prefs = archCharPrefs();
+      const ctrl = archCharController();
+      if (prefs) prefs.setAll(view);
+      document.querySelectorAll('#arch-world [data-arch-agent]').forEach((panel) => {
+        if (ctrl) ctrl.setView(panel, view, { animate: !!ARCH_UI.motion });
+      });
+      archSyncGlobalCharControl();
+      if (ARCH_UI.selection && ARCH_UI.selection.kind === 'agent') renderArchInspector();
+    }
   });
   const railEl = $('#arch-projects');
   if (railEl) railEl.addEventListener('scroll', archRailEdges, { passive: true });

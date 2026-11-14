@@ -1,5 +1,29 @@
 # Handoff — state of agent2mind
 
+_2026-11-14, Architecture Character view + frameless holo-workstation props: added optional 2.5D SVG
+Character view for worker panels on the Architecture map (`public/agent-character.js`,
+`public/character-art.js`) plus real task category mapping (`categoryFor` in `src/live-state.mjs` and
+`src/runs.mjs`, threaded through `public/live-store.js`, `public/exec-model.js`, and `tasks/TEMPLATE.md`).
+Each worker maps deterministically via FNV-1a (`archetypeFor`) to one of five original robot archetypes
+(`orbital-drone`, `rounded-explorer`, `geometric-sentinel`, `floating-prism`, `compact-assistant`) with
+both full and `-flat` overview silhouettes, provider badge from `public/logos.js` (or
+`#char-badge-neutral`), per-agent (`[data-char-toggle]`) and tri-state global (`[data-char-all]`)
+toggles persisted in `localStorage` (`a2m-characters/v1`), and an open frameless holo-workstation layout
+with 2.5D keyboard, desktop monitor, and notebook accessories plus task-type HUD telemetry (`CODE // IMPL`,
+`SCAN // RESEARCH`, `TEST // VERIFY`, `AUDIT // REVIEW`, `DOCS // SCRIBE`, `SYNC // INTEGRATE`).
+CSS keyframes animate inner `.char-part-*` / `.char-acc-*` SVG groups while GSAP drives one-shot
+transition reactions (`acknowledge`, `success`, `fault`, `wind-down`) on `.char-react` after a 250ms
+burst debounce. Offscreen/hidden panels pause via `IntersectionObserver` + `visibilitychange`; a 2s
+frame-time sampler (`perfVerdict`) degrades to `data-char-motion="static"` with `#arch-char-perf-note`
+when median frame time exceeds 24ms. Added `SCENARIOS.characters` ("Character demo") and
+`syntheticCharacterFleet(60)` in `public/exec-model.js`, plus captured stills and WebM in
+`docs/screenshots/character-demo-*.png` and `docs/screenshots/character-demo.webm`. Recorded under
+operator-authorised Orchestrator exception (`character-view`). Verified: `npm test` 575/575; headless
+Chromium (`mlk-server` Linux, Node v22.x) 15/15 browser checklist pass, outer panel geometry locked at
+`304×195px` in both views (`edgesEqual: true`), real 12-panel fleet median frame time `16.7ms`
+(`verdict: ok`), 60-agent synthetic fleet under software headless rendering `150ms` (`verdict: reduce`,
+triggers static fallback)._
+
 _2026-11-13, Claude Code session monitor: `src/claude-hooks.mjs` ingests Claude Code hook payloads
 (`POST /api/hooks/claude`), keeps one in-memory record per session (event, tool name, short target —
 never prompt text, tool input or output; asserted in `test/claude-hooks.test.mjs`) and attaches the

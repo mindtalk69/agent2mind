@@ -266,3 +266,33 @@ test('the hint and corner marks overlay the viewport instead of scrolling with i
   assert.equal((html.slice(viewport, hint).match(/<\/div>/g) || []).length, 2);
   assert.equal((html.slice(viewport, corner).match(/<\/div>/g) || []).length, 3);
 });
+
+test('agent panel includes character toggle and stage while reusing card nameplate and details button', () => {
+  assert.match(html, /<script src="\/agent-identity\.js" defer><\/script>\s*<script src="\/character-art\.js" defer><\/script>\s*<script src="\/agent-character\.js" defer><\/script>/);
+  const start = app.indexOf('function archAgentCard(');
+  assert.notEqual(start, -1);
+  const fnBody = app.slice(start, app.indexOf('\nfunction ', start + 1));
+  assert.match(fnBody, /data-view="\$\{/);
+  assert.match(fnBody, /data-char-archetype="\$\{/);
+  assert.match(fnBody, /data-char-toggle="\$\{esc\(card\.id\)\}"/);
+  assert.match(fnBody, /class="char-stage"[^>]*aria-hidden="true"/);
+  assert.equal((fnBody.match(/class="agent-details"/g) || []).length, 1);
+  assert.equal((fnBody.match(/class="state-chip /g) || []).length, 1);
+  assert.match(app, /function archApplyCharacter\(el, status, primaryTask/);
+});
+
+test('global character control, mascot disclaimer and declared task category in inspector', () => {
+  assert.match(html, /<input[^>]*type="checkbox"[^>]*data-char-all/);
+  assert.match(html, /Applies to agents added later, until you change one individually\./);
+  assert.match(app, /Original illustration · not an official provider mascot/);
+  assert.match(app, /Category: \$\{esc\(task\.category\)\}\$\{task\.categorySource \? ' \(' \+ esc\(task\.categorySource\) \+ '\)' : ''\}/);
+  assert.match(app, /Category: not declared/);
+});
+
+test('stylesheet includes reduced-motion, static-motion and overview zoom rules for character stage', () => {
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.char-stage[\s\S]*?animation:\s*none/);
+  assert.match(css, /\[data-char-motion="static"\][\s\S]*?\.char-stage[\s\S]*?animation:\s*none/);
+  assert.match(css, /\[data-zoom-tier="overview"\][\s\S]*?\.char-stage/);
+});
+
+

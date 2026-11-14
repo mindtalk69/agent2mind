@@ -297,6 +297,30 @@ Hermes failure) so Hermes reloads its MCP tools. It cannot run arbitrary command
 omit the second `ExecStart`; change `A2M_HERMES_USER`/`A2M_HERMES_UNIT`/`A2M_HERMES_UID` before
 regenerating the setup. Manual fallback as `mlk` with sudo: `sudo systemctl restart agent2mind`.
 
+### 4.10 Architecture Character view & task categories
+
+On the **Architecture** tab, each worker panel can switch between its standard card and a 2.5D
+**Character view** holo-workstation:
+
+- **One agent:** tick **Character view** in the bottom bar of that worker's panel.
+- **All agents:** open **More map options** above the map and tick **Show all agents as characters**
+  (tri-state: all on, all off, or mixed when you override individual agents). Your choice is saved in
+  browser `localStorage` (`a2m-characters/v1`).
+- **Declare task category in briefs:** add an explicit `Type:` line near the top of your task brief
+  (see `tasks/TEMPLATE.md`), for example:
+  ```markdown
+  Type: core
+  ```
+  Supported `Type:` values map to character activities (`core`/`ui`/`api`/`perf`/`tail` →
+  `implementation`, `research` → `research`, `tests`/`verification` → `testing`, `review` → `review`,
+  `docs` → `documentation`, `migration`/`integration` → `integration`). Without a declared `Type:`
+  (or Orca `taskType`), a working character uses its `neutral` working pose — categories are never
+  guessed from titles or branch names.
+- **Try the Character demo scenario:** switch the Architecture toolbar from **Live** to **Simulator**
+  and choose **Character demo** in the scenario picker to preview all five archetypes, categories,
+  workstation accessories (keyboard, desktop monitor, notebook), waiting/blocked reasons, completion
+  and fault transitions without touching live state.
+
 ### Project sweeps on a schedule
 
 Hermes cron jobs can run a bounded sweep for any project. The planner does not hard-code `sapa-bnn`:

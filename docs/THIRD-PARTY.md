@@ -64,6 +64,16 @@ The same manifest is used by the CLI, the HTTP API and the dashboard popup:
 - **Bootstrap script:** `bin/install-tooling.sh --yes` is refused for the same reason; use
   `--yes --accept-third-party`.
 
+## UI & Character view assets
+
+No new runtime dependencies are added for the Architecture **Character view**:
+
+- All five 2.5D robot archetypes (`orbital-drone`, `rounded-explorer`, `geometric-sentinel`,
+  `floating-prism`, `compact-assistant`), flat zoom-tier silhouettes, workstation props (keyboard,
+  desktop monitor, notebook), and `#char-badge-neutral` are original inline SVG artwork in
+  `public/character-art.js` (`Original illustration · not an official provider mascot`).
+- Provider badges on characters reuse the existing glyph paths in `public/logos.js`.
+
 ## Disclaimer
 
 THESE THIRD-PARTY PROJECTS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,

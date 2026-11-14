@@ -169,6 +169,11 @@
     if (existing.outputBytes) next.outputBytes = existing.outputBytes;
     if (existing.truncated) next.truncated = existing.truncated;
     if (existing.tool && !next.tool && next.lifecycle === 'running') next.tool = existing.tool;
+    if (existing.category && next.category == null) {
+      next.category = existing.category;
+      if (existing.taskType && next.taskType == null) next.taskType = existing.taskType;
+      if (existing.categorySource && next.categorySource == null) next.categorySource = existing.categorySource;
+    }
     if (Array.isArray(existing.attempts) && existing.attempts.length) {
       const seen = new Set((next.attempts || []).map((a) => a && a.id));
       next.attempts = [...existing.attempts.filter((a) => a && !seen.has(a.id)), ...(next.attempts || [])].slice(-ATTEMPT_CAP);

@@ -53,6 +53,11 @@ export const worktreeBase = (projectDir) => path.join(path.dirname(projectDir), 
 
 const readSafe = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 
+export function parseBriefType(text) {
+  const m = String(text || '').match(/^\s*\**Type:\**\s*([a-z-]+)\s*$/im);
+  return m ? m[1].toLowerCase() : null;
+}
+
 // agent-dispatch writes `== setup (<date>) ==` before dependency install and
 // `== <agent> (<date>) ==` before the agent itself. The last marker is the
 // only phase the log can defend; everything else in it is free text.
@@ -87,6 +92,7 @@ export function listRuns(projects, { tailBytes = 16384 } = {}) {
       const status = parseAgentStatus(readSafe(path.join(base, slug, '.agent-status')));
       if (!status) continue;
       const logFile = path.join(base, slug, '.agent.log');
+      const taskType = parseBriefType(readSafe(path.join(base, slug, '.agent-task.md')));
       const tail = tailOf(logFile, tailBytes);
       let mtime = null;
       try { mtime = fs.statSync(logFile).mtime.toISOString(); } catch {}
@@ -95,6 +101,7 @@ export function listRuns(projects, { tailBytes = 16384 } = {}) {
         project: p.name,
         worktree: slug,
         ...status,
+        taskType,
         terminal: TERMINAL.has(status.state),
         log: { bytes: tail.size, mtime, ...(logPhase(tail.text, status.agent) || { phase: null, at: null }) }
       });

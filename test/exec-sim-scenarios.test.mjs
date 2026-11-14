@@ -87,3 +87,32 @@ test('live adapters never invent orchestrator dispatch or collab', () => {
   assert.equal(live.filter((e) => e.type === 'collab').length, 0);
   assert.equal(live.filter((e) => e.type === 'orchestrator.dispatch').length, 0);
 });
+
+test('characters scenario demonstrates idle, implementation completion, waiting+failed testing, running research, and live rejection', () => {
+  const { sim, store, seen } = playToEnd('characters');
+  assert.equal(sim.title, 'Character demo');
+  assert.ok(sim.agents.length >= 4);
+  assert.ok(sim.events.every((e) => e.source === 'simulation'));
+
+  const tasks = Object.values(store.tasks);
+  assert.ok(tasks.some((t) => t.state === 'completed' && t.category === 'implementation'));
+  assert.ok(tasks.some((t) => t.state === 'failed' && t.category === 'testing'));
+  assert.ok(tasks.some((t) => t.state === 'running' && t.category === 'research'));
+  assert.ok(seen.has('task.waiting'));
+
+  const categories = new Set(tasks.map((t) => t.category).filter(Boolean));
+  assert.ok(categories.size >= 3);
+
+  const idle = sim.agents.filter((a) => !store.agents[a.id]);
+  assert.ok(idle.length >= 1);
+
+  const liveStore = EM.createStore('live');
+  const res = EM.applyAll(liveStore, sim.events);
+  assert.equal(res.applied, 0);
+  assert.equal(Object.keys(liveStore.tasks).length, 0);
+
+  const fleet60 = EM.syntheticCharacterFleet(60);
+  assert.equal(fleet60.agents.length, 60);
+  assert.ok(fleet60.events.every((e) => e.source === 'simulation'));
+});
+

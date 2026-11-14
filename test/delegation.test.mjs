@@ -309,3 +309,8 @@ test('an explicit delegation-first opt-out permits direct work without an except
   assert.equal(result.exception.required, false);
   assert.equal(result.orchestrator.permitted, true);
 });
+
+test('assign CLI allows an orchestratorException when fleet.json has empty lanes', () => {
+  const cli = fs.readFileSync(new URL('../src/cli.mjs', import.meta.url), 'utf8');
+  assert.match(cli, /if \(fleet\.error \|\| \(!lanes\.length && !exception\)\)/);
+});

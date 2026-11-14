@@ -11,3 +11,5 @@ Wiki log entries (LLM Wiki pattern; ignored by parseRoutingLog):
 Adopted the LLM-wiki key map (`schema` / `index` / `log` / `glossary`), added `docs/LLM-WIKI.md`,
 and recorded the current working-tree state in `docs/HANDOFF.md`. No agent dispatch has run against
 this repository yet; the ladder stays absent until one does.
+
+2026-11-14 | claude | ui | public/agent-character.js,public/character-art.js,public/app.js,public/style.css,public/index.html,public/exec-model.js,public/live-store.js,src/live-state.mjs,src/runs.mjs | pass | orchestrator exception, operator-authorised

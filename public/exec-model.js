@@ -29,6 +29,7 @@
   };
   const OUTPUT_CAP = 48000;
   const EVENT_CAP = 400;
+  const CATEGORIES = new Set(['implementation', 'research', 'testing', 'review', 'documentation', 'integration']);
 
   function createStore(source) {
     return {
@@ -50,6 +51,7 @@
     if (!task) {
       task = store.tasks[ev.taskId] = {
         id: ev.taskId, agent: ev.agent || null, label: ev.label || ev.taskId, project: ev.project || null,
+        taskType: null, category: null, categorySource: null,
         state: 'queued', reason: '', output: '', outputBytes: 0, truncated: false, attempt: 1,
         assignedAt: null, startedAt: null, endedAt: null, exit: null, commits: null,
         dependsOn: ev.dependsOn || [], tool: null, handoffFrom: null, retryable: false
@@ -58,6 +60,12 @@
     }
     if (ev.agent && !task.agent) task.agent = ev.agent;
     if (ev.label && task.label === task.id) task.label = ev.label;
+    if (ev.taskType && !task.taskType) task.taskType = ev.taskType;
+    const cat = typeof ev.category === 'string' && CATEGORIES.has(ev.category) ? ev.category : null;
+    if (cat && !task.category) {
+      task.category = cat;
+      task.categorySource = store.source === 'simulation' ? 'simulation' : (ev.categorySource || null);
+    }
     // An agent panel shows its most recently assigned task (see task.assigned).
     if (task.agent && !store.agents[task.agent]) store.agents[task.agent] = task.id;
     return task;
@@ -367,9 +375,9 @@
       [320, 'orchestrator.dispatch', { to: 'jev', label: 'Context → JEV' }],
       [700, 'collab', { from: 'hermes', label: 'routing check · 3 tasks, 3 agents' }],
       [1600, 'collab', { from: 'jev', label: 'accept · all routes within policy' }],
-      [2300, 'task.assigned', { taskId: 'T1', agent: 'sim-a', label: 'Token-bucket middleware' }],
-      [2500, 'task.assigned', { taskId: 'T2', agent: 'sim-b', label: 'Rate-limit tests' }],
-      [2700, 'task.assigned', { taskId: 'T3', agent: 'sim-c', label: 'Document the limits', dependsOn: ['T1'] }],
+      [2300, 'task.assigned', { taskId: 'T1', agent: 'sim-a', label: 'Token-bucket middleware', category: 'implementation' }],
+      [2500, 'task.assigned', { taskId: 'T2', agent: 'sim-b', label: 'Rate-limit tests', category: 'testing' }],
+      [2700, 'task.assigned', { taskId: 'T3', agent: 'sim-c', label: 'Document the limits', dependsOn: ['T1'], category: 'documentation' }],
       [2900, 'task.waiting', { taskId: 'T3', reason: 'waiting for T1 — needs the middleware options' }],
       [3100, 'agent.started', { taskId: 'T1' }],
       [3300, 'agent.started', { taskId: 'T2' }],
@@ -428,9 +436,82 @@
     ];
   }
 
+  function charactersScript() {
+    return [
+      [0, 'run.started', { objective: 'Demonstrate character poses, declared categories and transitions across the fleet' }],
+      [150, 'orchestrator.dispatch', { to: 'hermes', label: 'Objective → Hermes' }],
+      [320, 'orchestrator.dispatch', { to: 'jev', label: 'Context → JEV' }],
+      [680, 'collab', { from: 'hermes', label: 'routing check · 4 tasks across implementation, testing, research, documentation' }],
+      [1400, 'collab', { from: 'jev', label: 'accept · categories and lanes matched' }],
+      [2000, 'task.assigned', { taskId: 'T1', agent: 'sim-a', label: 'Implement rate-limit middleware', category: 'implementation' }],
+      [2200, 'task.assigned', { taskId: 'T2', agent: 'sim-b', label: 'Verify rate-limit edge cases', dependsOn: ['T1'], category: 'testing' }],
+      [2400, 'task.assigned', { taskId: 'T3', agent: 'sim-c', label: 'Survey upstream token-bucket docs', category: 'research' }],
+      [2600, 'task.assigned', { taskId: 'T4', agent: 'sim-d', label: 'Draft operator guide updates', category: 'documentation' }],
+      [2800, 'task.waiting', { taskId: 'T2', reason: 'waiting for T1 middleware interface' }],
+      [3000, 'agent.started', { taskId: 'T1' }],
+      [3200, 'agent.started', { taskId: 'T3' }],
+      [3400, 'agent.started', { taskId: 'T4' }],
+      [3700, 'tool.started', { taskId: 'T1', label: 'edit src/limit.mjs' }],
+      [4100, 'output', { taskId: 'T1', text: lines('Implementing TokenBucket middleware…') }],
+      [4400, 'tool.started', { taskId: 'T3', label: 'search docs/rate-limits' }],
+      [4800, 'output', { taskId: 'T3', text: lines('Comparing sliding window vs token bucket.') }],
+      [5200, 'tool.ended', { taskId: 'T1' }],
+      [5600, 'task.completed', { taskId: 'T1', reason: 'middleware committed and verified' }],
+      [5800, 'handoff', { taskId: 'T2', from: 'T1', fromAgent: 'sim-a' }],
+      [6000, 'agent.started', { taskId: 'T2' }],
+      [6400, 'tool.started', { taskId: 'T2', label: 'run node --test' }],
+      [7200, 'output', { taskId: 'T2', text: lines('✖ burst boundary test failed (exit 1)') }],
+      [7500, 'task.failed', { taskId: 'T2', reason: '1 of 14 tests failed (simulated)', retryable: true }],
+      [8000, 'output', { taskId: 'T4', text: lines('Updated GUIDE.md rate-limit section.') }],
+      [8400, 'task.completed', { taskId: 'T4', reason: 'operator guide updated' }],
+      [8800, 'output', { taskId: 'T3', text: lines('Continuing deep-dive benchmark analysis…') }]
+    ];
+  }
+
+  function syntheticCharacterFleet(count = 60) {
+    const n = Math.max(1, Math.min(200, Number(count) || 60));
+    const cats = ['implementation', 'testing', 'research', 'review', 'documentation', 'integration'];
+    const agents = [];
+    const raw = [
+      [0, 'run.started', { objective: `Synthetic ${n}-agent character load test (simulation only)` }],
+      [100, 'orchestrator.dispatch', { to: 'hermes', label: 'Objective → Hermes' }],
+      [200, 'orchestrator.dispatch', { to: 'jev', label: 'Context → JEV' }]
+    ];
+    for (let i = 0; i < n; i++) {
+      const id = `sim-${String(i + 1).padStart(2, '0')}`;
+      const cat = cats[i % cats.length];
+      agents.push({ id, label: `Agent ${i + 1}`, lane: cat, model: `demo-model-${(i % 6) + 1}` });
+      if (i % 10 === 9) continue; // 10% remain idle
+      const tid = `S${i + 1}`;
+      raw.push([300 + i * 10, 'task.assigned', { taskId: tid, agent: id, label: `Synthetic ${cat} #${i + 1}`, category: cat }]);
+      if (i % 10 === 8) {
+        raw.push([1000 + i * 10, 'task.waiting', { taskId: tid, reason: 'waiting for upstream dependency' }]);
+      } else {
+        raw.push([1000 + i * 10, 'agent.started', { taskId: tid }]);
+        if (i % 3 === 0) raw.push([1600 + i * 10, 'tool.started', { taskId: tid, label: `tool-${cat}` }]);
+      }
+    }
+    const events = raw.map(([t, type, data], idx) => ({
+      ...data,
+      source: 'simulation',
+      id: `sim:synthetic:${idx}`,
+      type,
+      at: t,
+      agent: data.agent || null
+    }));
+    return {
+      id: 'synthetic-60',
+      title: `Synthetic ${n}-agent fleet`,
+      agents,
+      events,
+      duration: events.length ? events[events.length - 1].at : 0
+    };
+  }
+
   const SCENARIOS = {
     standard: { id: 'standard', title: 'Parallel feature run', agents: [SIM_AGENTS[0], SIM_AGENTS[1], SIM_AGENTS[2], SIM_AGENTS[4]], script: () => baseScript().concat(happyTail()) },
-    recovery: { id: 'recovery', title: 'Failure, retry and cancellation', agents: SIM_AGENTS, script: () => baseScript().concat(recoveryTail()) }
+    recovery: { id: 'recovery', title: 'Failure, retry and cancellation', agents: SIM_AGENTS, script: () => baseScript().concat(recoveryTail()) },
+    characters: { id: 'characters', title: 'Character demo', agents: SIM_AGENTS, script: () => charactersScript() }
   };
 
   function createSimulation(id) {
@@ -464,7 +545,7 @@
     RANK, TERMINAL, LABELS, TONES, OUTPUT_CAP, SCENARIOS, SIM_AGENTS,
     createStore, applyEvent, applyAll, snapshotEvents, outputEvent, orcaLevel, orcaEvents, orcaOutputEvent, summarize, taskForAgent,
     tasksForAgent, agentRunSummary, agentSummaryText, timeAgo, latestCollabEvent,
-    createSimulation, createClock, stepClock
+    createSimulation, createClock, stepClock, syntheticCharacterFleet
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.EXEC_MODEL = api;

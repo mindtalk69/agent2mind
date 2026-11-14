@@ -267,13 +267,13 @@ if (cmd === 'assign') {
   if (task.taskType && !task.capabilities) task.capabilities = [task.taskType];
   const fleet = readFleet(project.dir);
   const lanes = fleet.fleet && Array.isArray(fleet.fleet.lanes) ? fleet.fleet.lanes.filter((l) => l && l.agent) : [];
-  if (!lanes.length) {
+  if (fleet.error || (!lanes.length && !exception)) {
     console.error(`assign: ${project.name} has no usable lane (${fleet.error || 'empty lanes'}); no worker can be assigned here`);
     process.exit(4);
   }
   const routing = loadRoutingPolicy();
   const allowed = task.taskType && routing.rules && routing.rules[task.taskType] ? new Set(routing.rules[task.taskType]) : null;
-  const capacity = buildCapacity({ agents: scan.agents, strategy: strategy.agents, projects: scan.projects });
+  const capacity = lanes.length ? buildCapacity({ agents: scan.agents, strategy: strategy.agents, projects: scan.projects }) : {};
   const workers = lanes
     .filter((l) => !allowed || allowed.has(l.agent))
     .map((l) => {

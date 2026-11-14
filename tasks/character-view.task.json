@@ -1,0 +1,52 @@
+{
+  "id": "character-view",
+  "title": "Optional state-driven Character view for worker panels on the Architecture map",
+  "taskType": "ui",
+  "orchestratorException": {
+    "taskId": "character-view",
+    "reason": "agent2mind has no assigned worker lanes in docs/agents/fleet.json (lanes: []), so no eligible worker can be dispatched for this repository; operator authorised an Orchestrator exception on 2026-11-14.",
+    "alternatives": [
+      "codex: ready globally, but no lane assigned in agent2mind docs/agents/fleet.json",
+      "agy: ready globally, but no lane assigned in agent2mind docs/agents/fleet.json",
+      "dsh: ready globally, but no lane assigned in agent2mind docs/agents/fleet.json"
+    ],
+    "advantage": "Direct step-by-step TDD implementation on branch feat/character-view with an operator visual checkpoint at Task 3 before drawing the remaining archetypes.",
+    "files": [
+      "src/cli.mjs",
+      "src/live-state.mjs",
+      "src/runs.mjs",
+      "public/exec-model.js",
+      "tasks/TEMPLATE.md",
+      "test/delegation.test.mjs",
+      "test/live-state.test.mjs",
+      "test/task-category.test.mjs",
+      "test/exec-model.test.mjs",
+      "public/agent-character.js",
+      "test/agent-character.test.mjs",
+      "public/character-art.js",
+      "public/app.js",
+      "public/style.css",
+      "public/index.html",
+      "test/architecture-view.test.mjs",
+      "test/exec-sim-scenarios.test.mjs",
+      "README.md",
+      "GUIDE.md",
+      "docs/THIRD-PARTY.md",
+      "docs/HANDOFF.md",
+      "tasks/ROUTING-LOG.md"
+    ],
+    "acceptance": [
+      "Per-agent and global tri-state Character view toggles persist in a2m-characters/v1 and default cleanly on corrupt/blocked storage",
+      "Five original SVG robot archetypes map deterministically from agent ID and keep outer panel width/height identical to card view",
+      "Task category derives strictly from declared Type: / taskType and drives working activity loops without writing to stores",
+      "Stale/disconnected sources show unknown pose and never animate working loops",
+      "npm test and node --check pass across all changed files"
+    ],
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "npm test",
+    "review": "operator checkpoint at Task 3 and final verification sweep at Task 8"
+  }
+}

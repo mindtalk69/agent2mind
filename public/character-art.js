@@ -1,0 +1,312 @@
+/*
+ * Original 2.5D SVG robot symbol sheet for Character view.
+ *
+ * Pure module: attaches `window.CHARACTER_ART` in the browser and exports
+ * under `node:test`. No external assets, no provider mascots. Shading uses
+ * shared gradients referencing `--identity-accent`, `--char-trim` and theme
+ * surface/border tokens.
+ */
+(function (root) {
+  'use strict';
+
+  const DEFINED = new Set([
+    'orbital-drone',
+    'rounded-explorer',
+    'geometric-sentinel',
+    'floating-prism',
+    'compact-assistant'
+  ]);
+
+  function defs() {
+    return `<defs>
+      <linearGradient id="char-grad-shell" x1="0" y1="0" x2="0.25" y2="1">
+        <stop offset="0%" stop-color="color-mix(in srgb, var(--identity-accent, #79ADFF) 32%, var(--surface-2, #152038))"/>
+        <stop offset="58%" stop-color="color-mix(in srgb, var(--identity-accent, #79ADFF) 14%, var(--surface, #0E1628))"/>
+        <stop offset="100%" stop-color="color-mix(in srgb, #000 28%, var(--surface, #0E1628))"/>
+      </linearGradient>
+      <linearGradient id="char-grad-rim" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="color-mix(in srgb, var(--identity-accent, #79ADFF) 78%, #ffffff)"/>
+        <stop offset="55%" stop-color="var(--identity-accent, #79ADFF)"/>
+        <stop offset="100%" stop-color="color-mix(in srgb, var(--identity-accent, #79ADFF) 42%, var(--line, #24324B))"/>
+      </linearGradient>
+      <radialGradient id="char-grad-spec" cx="0.34" cy="0.24" r="0.62">
+        <stop offset="0%" stop-color="rgba(255,255,255,0.46)"/>
+        <stop offset="48%" stop-color="color-mix(in srgb, var(--identity-accent, #79ADFF) 24%, transparent)"/>
+        <stop offset="100%" stop-color="rgba(255,255,255,0)"/>
+      </radialGradient>
+    </defs>`;
+  }
+
+  function accessoryGroup() {
+    return `<g class="char-part-accessory">
+      <g class="char-acc-desktop" transform="translate(2,18)">
+        <polygon points="0,4 22,0 22,18 0,22" fill="color-mix(in srgb, var(--surface, #0E1628) 88%, #020611)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.25" stroke-linejoin="round"/>
+        <polygon class="char-acc-screen-glow" points="2,5.6 20,2.2 20,16 2,19.4" fill="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 22%, transparent)"/>
+        <line class="char-acc-code-1" x1="4" y1="7.5" x2="15" y2="5.5" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.2" stroke-linecap="round"/>
+        <line class="char-acc-code-2" x1="4" y1="11" x2="18" y2="8.4" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 75%, #ffffff)" stroke-width="1.1" stroke-linecap="round"/>
+        <line class="char-acc-code-3" x1="4" y1="14.5" x2="12" y2="13" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
+        <path d="M9,20.5 L12,25 L6,26.5 L16,24.5" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
+      </g>
+      <g class="char-acc-keyboard" transform="translate(27,56)">
+        <polygon points="4,0 38,0 42,8 0,8" fill="color-mix(in srgb, var(--surface-2, #152038) 90%, #050b16)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.15" stroke-linejoin="round"/>
+        <line class="char-acc-keys-row1" x1="6" y1="2.8" x2="36" y2="2.8" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.3" stroke-dasharray="2.5 1.8" stroke-linecap="round"/>
+        <line class="char-acc-keys-row2" x1="5" y1="5.4" x2="37" y2="5.4" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 80%, #ffffff)" stroke-width="1.3" stroke-dasharray="3.2 1.8" stroke-linecap="round"/>
+      </g>
+      <g class="char-acc-notebook" transform="translate(69,34)">
+        <polygon points="0,3 11,0 11,15 0,18" fill="color-mix(in srgb, var(--surface, #0E1628) 92%, #071020)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.15" stroke-linejoin="round"/>
+        <polygon points="11,0 23,3 23,18 11,15" fill="color-mix(in srgb, var(--surface-2, #152038) 92%, #09152a)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.15" stroke-linejoin="round"/>
+        <line x1="2.5" y1="6" x2="8.8" y2="4.3" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round"/>
+        <line x1="2.5" y1="9.5" x2="8.8" y2="7.8" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+        <line x1="13.5" y1="4.5" x2="20.2" y2="6.2" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 80%, #ffffff)" stroke-width="1" stroke-linecap="round"/>
+        <line x1="13.5" y1="8" x2="19.5" y2="9.6" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round" opacity="0.85"/>
+        <line x1="13.5" y1="11.5" x2="17.8" y2="12.6" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round" opacity="0.7"/>
+      </g>
+      <circle class="char-acc-orb" cx="78" cy="16" r="3.2" fill="var(--char-trim, var(--identity-accent, #79ADFF))" opacity="0.85"/>
+      <circle class="char-acc-scan" cx="77" cy="18" r="5.5" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.35" stroke-dasharray="6 3"/>
+      <g class="char-acc-doc" transform="translate(72,11)">
+        <rect x="0" y="0" width="9" height="11" rx="1.5" fill="var(--surface, #0E1628)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.2"/>
+        <path d="M2.2 3.5h4.6M2.2 6h4.6M2.2 8.5h3" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round"/>
+      </g>
+      <g class="char-acc-link" transform="translate(70,13)">
+        <circle cx="2.5" cy="5" r="2.4" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.25"/>
+        <circle cx="9" cy="5" r="2.4" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.25"/>
+        <line x1="4.9" y1="5" x2="6.6" y2="5" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.25"/>
+      </g>
+      <path class="char-acc-pass" d="M68 14 l3.2 3.2 l6.5 -6.5" fill="none" stroke="var(--status-completed-fg, #42d6a4)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <g class="char-acc-tool" transform="translate(14,8)">
+        <circle cx="5.5" cy="5.5" r="5" fill="var(--surface, #0E1628)" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.2"/>
+        <path d="M3.7 5.5h3.6M5.5 3.7v3.6" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.3" stroke-linecap="round"/>
+      </g>
+    </g>`;
+  }
+
+  function orbitalDroneSymbol() {
+    return `<symbol id="char-orbital-drone" viewBox="0 0 96 76">
+      <g class="char-part-float">
+        <g class="char-part-thruster">
+          <ellipse cx="48" cy="63" rx="13" ry="3.2" fill="var(--identity-accent, #79ADFF)" opacity="0.26"/>
+          <path d="M41 55 L44 60 L52 60 L55 55 Z" fill="url(#char-grad-rim)" opacity="0.68"/>
+        </g>
+        <g class="char-part-arm char-part-arm-l">
+          <ellipse cx="22" cy="39" rx="7" ry="3.5" transform="rotate(-18 22 39)" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35"/>
+          <circle cx="17" cy="40" r="1.8" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+        </g>
+        <g class="char-part-arm char-part-arm-r">
+          <ellipse cx="74" cy="39" rx="7" ry="3.5" transform="rotate(18 74 39)" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35"/>
+          <circle cx="79" cy="40" r="1.8" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+        </g>
+        <g class="char-part-torso">
+          <ellipse cx="48" cy="39" rx="33" ry="10.5" transform="rotate(-11 48 39)" fill="none" stroke="url(#char-grad-rim)" stroke-width="2" stroke-dasharray="48 8"/>
+          <circle cx="48" cy="36" r="19" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.6"/>
+          <ellipse cx="42" cy="27" rx="11" ry="6" fill="url(#char-grad-spec)"/>
+        </g>
+        <g class="char-part-head">
+          <line x1="48" y1="17" x2="48" y2="10" stroke="url(#char-grad-rim)" stroke-width="1.6" stroke-linecap="round"/>
+          <circle class="char-part-beacon" cx="48" cy="8" r="2.8" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+          <rect class="char-part-visor" x="35" y="29" width="26" height="13" rx="6.5" fill="#091120" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.3"/>
+          <g class="char-part-eyes">
+            <circle cx="48" cy="35.5" r="4.2" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+            <circle cx="46.8" cy="34.2" r="1.3" fill="#ffffff" opacity="0.9"/>
+          </g>
+        </g>
+        ${accessoryGroup()}
+      </g>
+    </symbol>
+    <symbol id="char-orbital-drone-flat" viewBox="0 0 96 76">
+      <ellipse cx="48" cy="39" rx="31" ry="9" transform="rotate(-11 48 39)" fill="none" stroke="var(--identity-accent, #79ADFF)" stroke-width="2" opacity="0.65"/>
+      <circle cx="48" cy="36" r="18" fill="url(#char-grad-shell)" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.8"/>
+      <circle cx="48" cy="36" r="5" fill="var(--identity-accent, #79ADFF)" opacity="0.85"/>
+    </symbol>`;
+  }
+
+  function roundedExplorerSymbol() {
+    return `<symbol id="char-rounded-explorer" viewBox="0 0 96 76">
+      <g class="char-part-float">
+        <g class="char-part-thruster">
+          <ellipse cx="48" cy="63" rx="14" ry="3.6" fill="var(--identity-accent, #79ADFF)" opacity="0.28"/>
+          <path d="M38 56 C40 61, 56 61, 58 56 Z" fill="url(#char-grad-rim)" opacity="0.72"/>
+        </g>
+        <g class="char-part-arm char-part-arm-l">
+          <rect x="16" y="33" width="9" height="16" rx="4.5" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35"/>
+          <circle cx="20.5" cy="46.5" r="2" fill="var(--char-trim, var(--identity-accent, #79ADFF))" opacity="0.85"/>
+        </g>
+        <g class="char-part-arm char-part-arm-r">
+          <rect x="71" y="33" width="9" height="16" rx="4.5" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35"/>
+          <circle cx="75.5" cy="46.5" r="2" fill="var(--char-trim, var(--identity-accent, #79ADFF))" opacity="0.85"/>
+        </g>
+        <g class="char-part-torso">
+          <rect x="25" y="16" width="46" height="41" rx="20" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.6"/>
+          <ellipse cx="42" cy="24" rx="15" ry="7.5" fill="url(#char-grad-spec)"/>
+          <path d="M33 49 H63" stroke="color-mix(in srgb, var(--identity-accent, #79ADFF) 45%, transparent)" stroke-width="1.2" stroke-linecap="round"/>
+        </g>
+        <g class="char-part-head">
+          <line x1="48" y1="16" x2="48" y2="9" stroke="url(#char-grad-rim)" stroke-width="1.8" stroke-linecap="round"/>
+          <circle class="char-part-beacon" cx="48" cy="7.5" r="3" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+          <rect class="char-part-visor" x="31" y="24" width="34" height="16" rx="8" fill="#091120" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.3"/>
+          <g class="char-part-eyes">
+            <rect x="37.5" y="29" width="6.5" height="6" rx="3" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+            <rect x="52" y="29" width="6.5" height="6" rx="3" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+            <circle cx="39.5" cy="30.8" r="1.1" fill="#ffffff" opacity="0.85"/>
+            <circle cx="54" cy="30.8" r="1.1" fill="#ffffff" opacity="0.85"/>
+          </g>
+        </g>
+        ${accessoryGroup()}
+      </g>
+    </symbol>
+    <symbol id="char-rounded-explorer-flat" viewBox="0 0 96 76">
+      <rect x="18" y="34" width="7" height="14" rx="3.5" fill="var(--identity-accent, #79ADFF)" opacity="0.55"/>
+      <rect x="71" y="34" width="7" height="14" rx="3.5" fill="var(--identity-accent, #79ADFF)" opacity="0.55"/>
+      <rect x="26" y="17" width="44" height="40" rx="19" fill="url(#char-grad-shell)" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.8"/>
+      <rect x="33" y="26" width="30" height="13" rx="6.5" fill="var(--identity-accent, #79ADFF)" opacity="0.85"/>
+    </symbol>`;
+  }
+
+  function geometricSentinelSymbol() {
+    return `<symbol id="char-geometric-sentinel" viewBox="0 0 96 76">
+      <g class="char-part-float">
+        <g class="char-part-thruster">
+          <polygon points="40,58 56,58 52,64 44,64" fill="url(#char-grad-rim)" opacity="0.72"/>
+        </g>
+        <g class="char-part-arm char-part-arm-l">
+          <polygon points="17,26 24,22 24,48 17,44" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35" stroke-linejoin="round"/>
+        </g>
+        <g class="char-part-arm char-part-arm-r">
+          <polygon points="79,26 72,22 72,48 79,44" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35" stroke-linejoin="round"/>
+        </g>
+        <g class="char-part-torso">
+          <polygon points="36,13 60,13 68,25 64,56 32,56 28,25" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.6" stroke-linejoin="round"/>
+          <polygon points="37,15 59,15 64,25 32,25" fill="url(#char-grad-spec)"/>
+          <line x1="48" y1="38" x2="48" y2="53" stroke="color-mix(in srgb, var(--identity-accent, #79ADFF) 50%, transparent)" stroke-width="1.3"/>
+        </g>
+        <g class="char-part-head">
+          <polygon class="char-part-beacon" points="48,5 52,11 44,11" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+          <polygon class="char-part-visor" points="32,24 64,24 61,35 35,35" fill="#091120" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.3" stroke-linejoin="round"/>
+          <g class="char-part-eyes">
+            <rect x="38" y="28" width="7" height="3.2" rx="1" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+            <rect x="51" y="28" width="7" height="3.2" rx="1" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+          </g>
+        </g>
+        ${accessoryGroup()}
+      </g>
+    </symbol>
+    <symbol id="char-geometric-sentinel-flat" viewBox="0 0 96 76">
+      <polygon points="36,14 60,14 68,26 64,56 32,56 28,26" fill="url(#char-grad-shell)" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.8" stroke-linejoin="round"/>
+      <polygon points="34,25 62,25 59,34 37,34" fill="var(--identity-accent, #79ADFF)" opacity="0.85"/>
+    </symbol>`;
+  }
+
+  function floatingPrismSymbol() {
+    return `<symbol id="char-floating-prism" viewBox="0 0 96 76">
+      <g class="char-part-float">
+        <g class="char-part-thruster">
+          <ellipse cx="48" cy="64" rx="11" ry="2.8" fill="var(--identity-accent, #79ADFF)" opacity="0.28"/>
+        </g>
+        <g class="char-part-arm char-part-arm-l">
+          <polygon points="19,28 25,36 19,46 14,36" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35" stroke-linejoin="round"/>
+        </g>
+        <g class="char-part-arm char-part-arm-r">
+          <polygon points="77,28 82,36 77,46 71,36" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35" stroke-linejoin="round"/>
+        </g>
+        <g class="char-part-torso">
+          <polygon points="48,12 70,36 48,60 26,36" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.6" stroke-linejoin="round"/>
+          <polygon points="48,14 66,36 48,36" fill="url(#char-grad-spec)"/>
+          <line x1="26" y1="36" x2="70" y2="36" stroke="color-mix(in srgb, var(--identity-accent, #79ADFF) 42%, transparent)" stroke-width="1.1"/>
+        </g>
+        <g class="char-part-head">
+          <circle class="char-part-beacon" cx="48" cy="7.5" r="2.6" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+          <polygon class="char-part-visor" points="48,24 59,36 48,48 37,36" fill="#091120" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.3" stroke-linejoin="round"/>
+          <g class="char-part-eyes">
+            <polygon points="48,30 53,36 48,42 43,36" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+            <circle cx="48" cy="35" r="1.4" fill="#ffffff" opacity="0.9"/>
+          </g>
+        </g>
+        ${accessoryGroup()}
+      </g>
+    </symbol>
+    <symbol id="char-floating-prism-flat" viewBox="0 0 96 76">
+      <polygon points="48,13 70,36 48,59 26,36" fill="url(#char-grad-shell)" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.8" stroke-linejoin="round"/>
+      <polygon points="48,26 57,36 48,46 39,36" fill="var(--identity-accent, #79ADFF)" opacity="0.85"/>
+    </symbol>`;
+  }
+
+  function compactAssistantSymbol() {
+    return `<symbol id="char-compact-assistant" viewBox="0 0 96 76">
+      <g class="char-part-float">
+        <g class="char-part-thruster">
+          <rect x="33" y="55" width="9" height="5" rx="2" fill="url(#char-grad-rim)" opacity="0.78"/>
+          <rect x="54" y="55" width="9" height="5" rx="2" fill="url(#char-grad-rim)" opacity="0.78"/>
+        </g>
+        <g class="char-part-arm char-part-arm-l">
+          <rect x="14" y="34" width="8" height="12" rx="3" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35"/>
+        </g>
+        <g class="char-part-arm char-part-arm-r">
+          <rect x="74" y="34" width="8" height="12" rx="3" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.35"/>
+        </g>
+        <g class="char-part-torso">
+          <rect x="22" y="21" width="52" height="35" rx="9" fill="url(#char-grad-shell)" stroke="url(#char-grad-rim)" stroke-width="1.6"/>
+          <rect x="25" y="23" width="46" height="10" rx="5" fill="url(#char-grad-spec)"/>
+          <rect x="38" y="49" width="20" height="3" rx="1.5" fill="color-mix(in srgb, var(--identity-accent, #79ADFF) 55%, transparent)"/>
+        </g>
+        <g class="char-part-head">
+          <line x1="36" y1="21" x2="33" y2="12" stroke="url(#char-grad-rim)" stroke-width="1.6" stroke-linecap="round"/>
+          <circle class="char-part-beacon" cx="33" cy="10" r="2.8" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+          <rect class="char-part-visor" x="28" y="26" width="40" height="19" rx="5" fill="#091120" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.3"/>
+          <g class="char-part-eyes">
+            <circle cx="40" cy="35.5" r="3.6" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+            <circle cx="56" cy="35.5" r="3.6" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+            <circle cx="39" cy="34.3" r="1.1" fill="#ffffff" opacity="0.88"/>
+            <circle cx="55" cy="34.3" r="1.1" fill="#ffffff" opacity="0.88"/>
+          </g>
+        </g>
+        ${accessoryGroup()}
+      </g>
+    </symbol>
+    <symbol id="char-compact-assistant-flat" viewBox="0 0 96 76">
+      <rect x="22" y="22" width="52" height="34" rx="9" fill="url(#char-grad-shell)" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.8"/>
+      <rect x="29" y="28" width="38" height="15" rx="4" fill="var(--identity-accent, #79ADFF)" opacity="0.85"/>
+    </symbol>`;
+  }
+
+  function neutralBadgeSymbol() {
+    return `<symbol id="char-badge-neutral" viewBox="0 0 24 24">
+      <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <circle cx="12" cy="12" r="2.6" fill="currentColor"/>
+    </symbol>`;
+  }
+
+  function has(archetype) {
+    return DEFINED.has(String(archetype || ''));
+  }
+
+  function sheet() {
+    return `<svg class="char-sprite-sheet" id="char-sprite-sheet" aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">${defs()}${orbitalDroneSymbol()}${roundedExplorerSymbol()}${geometricSentinelSymbol()}${floatingPrismSymbol()}${compactAssistantSymbol()}${neutralBadgeSymbol()}</svg>`;
+  }
+
+  const SYMBOL_LOOKUP = {
+    'orbital-drone': orbitalDroneSymbol,
+    'rounded-explorer': roundedExplorerSymbol,
+    'geometric-sentinel': geometricSentinelSymbol,
+    'floating-prism': floatingPrismSymbol,
+    'compact-assistant': compactAssistantSymbol
+  };
+
+  function render(archetype, opts) {
+    const id = has(archetype) ? String(archetype) : 'rounded-explorer';
+    const flat = !!(opts && opts.flat);
+    const targetId = `char-${id}${flat ? '-flat' : ''}`;
+    const raw = SYMBOL_LOOKUP[id]();
+    const re = new RegExp(`<symbol id="${targetId}"[^>]*>([\\s\\S]*?)<\\/symbol>`);
+    const m = raw.match(re);
+    const inner = m ? m[1] : '';
+    return `<use href="#${targetId}" width="0" height="0" opacity="0" aria-hidden="true"/>${inner}`;
+  }
+
+  const api = {
+    has,
+    sheet,
+    render
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  if (root) root.CHARACTER_ART = api;
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -265,4 +265,8 @@ test('schema and lifecycle vocabulary are stable and complete', () => {
   assert.equal(LIFECYCLE.running.panel, 'running');
   assert.equal(LIFECYCLE.awaiting_review.panel, 'waiting');
   assert.equal(LIFECYCLE.completed.panel, 'completed');
+  const typed = normalizeDispatchTask(run({ taskType: 'ui' }));
+  assert.equal(typed.taskType, 'ui');
+  assert.equal(typed.category, 'implementation');
+  assert.equal(typed.categorySource, 'brief');
 });
