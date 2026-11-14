@@ -412,20 +412,28 @@
         });
         activeTweens.add(tl);
         reactTweens.set(reactWrap, tl);
+        // Reactions target only .char-react; CSS owns loops on inner SVG groups.
+        // Short anticipation -> action -> settle sequences add playfulness without
+        // delaying or changing the underlying execution state.
         if (reaction === 'acknowledge') {
-          tl.to(reactWrap, { y: 3, rotation: -3, duration: 0.1, ease: 'power2.out' })
-            .to(reactWrap, { y: 0, rotation: 0, duration: 0.12, ease: 'power2.out', clearProps: 'transform' });
+          tl.to(reactWrap, { y: 2, scaleX: 1.05, scaleY: 0.94, rotation: -4, duration: 0.09, ease: 'power2.in' })
+            .to(reactWrap, { y: -5, scaleX: 0.96, scaleY: 1.06, rotation: 4, duration: 0.14, ease: 'back.out(2)' })
+            .to(reactWrap, { y: 0, scaleX: 1, scaleY: 1, rotation: 0, duration: 0.18, ease: 'bounce.out', clearProps: 'transform' });
         } else if (reaction === 'success') {
-          tl.to(reactWrap, { y: -6, scale: 1.06, duration: 0.18, ease: 'power2.out' })
-            .to(reactWrap, { y: 0, scale: 1, duration: 0.2, ease: 'power2.inOut', clearProps: 'transform' });
+          tl.to(reactWrap, { y: 2, scaleX: 1.08, scaleY: 0.92, rotation: -3, duration: 0.1, ease: 'power2.in' })
+            .to(reactWrap, { y: -10, scaleX: 0.94, scaleY: 1.08, rotation: 5, duration: 0.18, ease: 'back.out(2.2)' })
+            .to(reactWrap, { y: 0, scaleX: 1.06, scaleY: 0.94, rotation: -2, duration: 0.12, ease: 'power2.in' })
+            .to(reactWrap, { y: -2, scaleX: 1, scaleY: 1, rotation: 0, duration: 0.14, ease: 'power2.out' })
+            .to(reactWrap, { y: 0, duration: 0.16, ease: 'bounce.out', clearProps: 'transform' });
         } else if (reaction === 'fault') {
-          tl.to(reactWrap, { x: -4, duration: 0.075, ease: 'power1.inOut' })
-            .to(reactWrap, { x: 4, duration: 0.075, ease: 'power1.inOut' })
-            .to(reactWrap, { x: -2, duration: 0.075, ease: 'power1.inOut' })
-            .to(reactWrap, { x: 0, duration: 0.075, ease: 'power1.out', clearProps: 'transform' });
+          tl.to(reactWrap, { x: -3, y: 2, scaleX: 1.04, scaleY: 0.96, rotation: -5, duration: 0.07, ease: 'power1.inOut' })
+            .to(reactWrap, { x: 4, rotation: 5, duration: 0.075, ease: 'power1.inOut' })
+            .to(reactWrap, { x: -3, rotation: -3, duration: 0.075, ease: 'power1.inOut' })
+            .to(reactWrap, { x: 2, rotation: 2, duration: 0.075, ease: 'power1.inOut' })
+            .to(reactWrap, { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, duration: 0.16, ease: 'power2.out', clearProps: 'transform' });
         } else if (reaction === 'wind-down') {
-          tl.to(reactWrap, { opacity: 0.65, y: 2, duration: 0.16, ease: 'power1.out' })
-            .to(reactWrap, { opacity: 1, y: 0, duration: 0.16, ease: 'power1.inOut', clearProps: 'opacity,transform' });
+          tl.to(reactWrap, { y: 3, scaleX: 1.03, scaleY: 0.96, rotation: 0, duration: 0.16, ease: 'power2.out' })
+            .to(reactWrap, { y: 0, scaleX: 1, scaleY: 1, duration: 0.22, ease: 'power2.inOut', clearProps: 'transform' });
         }
       } catch {}
     };

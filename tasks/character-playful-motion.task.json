@@ -1,0 +1,70 @@
+{
+  "id": "character-playful-motion",
+  "title": "Add playful but controlled character choreography",
+  "taskType": "ui",
+  "permissions": [],
+  "evidence": {
+    "base": "aa3e6c4",
+    "difficulty": "moderate",
+    "impact": "low: decorative motion must not alter task state, obscure status, or bypass motion/performance safeguards",
+    "JEV": "unavailable: no JEV MCP tool is exposed in this session",
+    "external": "unavailable: no external model-evidence tool is exposed; not needed for this local SVG/CSS motion task",
+    "review": "independent reviewer pending: no review lane is assigned in this project",
+    "skills": "lean-build; narrow existing CSS/GSAP seams, observable acceptance, no new subsystem"
+  },
+  "acceptance": [
+    "Working characters use visible multi-phase squash-and-stretch, anticipation and follow-through while task category remains the owner of task-specific activity",
+    "The five archetypes have distinct but bounded working-motion amplitude or character without changing panel geometry",
+    "Thruster/platform and task props provide coordinated secondary motion without moving workstation anchors",
+    "Queued, success, fault and wind-down reactions are expressive, short, and remain separate from CSS loop targets",
+    "Only real running tasks show working loops; replay, stale/unknown, paused, offscreen, reduced-motion, motion-off and static-performance behavior remain unchanged",
+    "Focused tests and npm test pass; a headless-browser animation matrix confirms active loops and transition reactions if Chromium is available"
+  ],
+  "files": [
+    "public/agent-character.js",
+    "public/style.css",
+    "test/agent-character.test.mjs",
+    "test/architecture-view.test.mjs",
+    "docs/HANDOFF.md",
+    "tasks/ROUTING-LOG.md",
+    "tasks/character-playful-motion.task.json"
+  ],
+  "limits": {
+    "minutes": 30,
+    "costUsd": 5
+  },
+  "orchestratorException": {
+    "taskId": "character-playful-motion",
+    "reason": "agent2mind has no assigned worker lanes in docs/agents/fleet.json (lanes: []), so no eligible worker or independent review lane can be dispatched for this repository. The operator selected the playful/game-like animation upgrade in this session.",
+    "alternatives": [
+      "codex: prior routing evidence says ready globally, but no lane is assigned in agent2mind docs/agents/fleet.json",
+      "agy: prior routing evidence says ready globally, but no lane is assigned in agent2mind docs/agents/fleet.json",
+      "dsh: prior routing evidence says ready globally, but no lane is assigned in agent2mind docs/agents/fleet.json",
+      "Queue for a worker or independent reviewer: unavailable until the project assigns an eligible lane"
+    ],
+    "advantage": "Reuse the proven state-to-pose mapper, unitless duration variables, inner SVG animation groups and separate GSAP reaction wrapper. Add choreography at those existing seams and verify computed animations, avoiding new artwork, dependencies, WebGL or state writes.",
+    "files": [
+      "public/agent-character.js",
+      "public/style.css",
+      "test/agent-character.test.mjs",
+      "test/architecture-view.test.mjs",
+      "docs/HANDOFF.md",
+      "tasks/ROUTING-LOG.md",
+      "tasks/character-playful-motion.task.json"
+    ],
+    "acceptance": [
+      "Working characters use visible multi-phase squash-and-stretch, anticipation and follow-through while task category remains the owner of task-specific activity",
+      "The five archetypes have distinct but bounded working-motion amplitude or character without changing panel geometry",
+      "Thruster/platform and task props provide coordinated secondary motion without moving workstation anchors",
+      "Queued, success, fault and wind-down reactions are expressive, short, and remain separate from CSS loop targets",
+      "Only real running tasks show working loops; replay, stale/unknown, paused, offscreen, reduced-motion, motion-off and static-performance behavior remain unchanged",
+      "Focused tests and npm test pass; a headless-browser animation matrix confirms active loops and transition reactions if Chromium is available"
+    ],
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "node --test test/agent-character.test.mjs test/architecture-view.test.mjs && npm test; headless-Chromium computed-animation/reaction matrix when a browser executable is available",
+    "review": "Independent reviewer pending because no review lane is assigned; inspect full diff plus focused/full tests and browser evidence, without counting self-review as independent review"
+  }
+}

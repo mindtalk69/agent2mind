@@ -3248,10 +3248,23 @@ html[data-theme="light"] .agent-panel[data-view="character"] .agent-foot{
 }
 .agent-panel[data-view="character"] .agent-details{opacity:1;pointer-events:auto}
 
-.agent-panel{--char-var-dur:1;--char-var-dir:normal}
+.agent-panel{
+  --char-var-dur:1;--char-var-dir:normal;
+  --char-lift:-6px;--char-tilt:2deg;
+  --char-squash-x:1.05;--char-squash-y:.94;
+  --char-stretch-x:.96;--char-stretch-y:1.06;
+}
 .agent-panel[data-char-variant="0"]{--char-var-dur:0.85;--char-var-dir:normal}
 .agent-panel[data-char-variant="1"]{--char-var-dur:1;--char-var-dir:reverse}
 .agent-panel[data-char-variant="2"]{--char-var-dur:1.15;--char-var-dir:alternate}
+/* Shared keyframes, different motion signatures: energetic drone, bouncy explorer,
+   precise sentinel, smooth prism and friendly assistant. Transform-only motion
+   keeps the panel geometry unchanged and compositor-friendly. */
+.agent-panel[data-char-archetype="orbital-drone"]{--char-lift:-5px;--char-tilt:5deg;--char-squash-x:1.03;--char-squash-y:.96;--char-stretch-x:.98;--char-stretch-y:1.03}
+.agent-panel[data-char-archetype="rounded-explorer"]{--char-lift:-7px;--char-tilt:2deg;--char-squash-x:1.08;--char-squash-y:.9;--char-stretch-x:.95;--char-stretch-y:1.07}
+.agent-panel[data-char-archetype="geometric-sentinel"]{--char-lift:-3.5px;--char-tilt:4deg;--char-squash-x:1.03;--char-squash-y:.96;--char-stretch-x:.98;--char-stretch-y:1.04}
+.agent-panel[data-char-archetype="floating-prism"]{--char-lift:-6px;--char-tilt:6deg;--char-squash-x:1.02;--char-squash-y:.98;--char-stretch-x:.96;--char-stretch-y:1.08}
+.agent-panel[data-char-archetype="compact-assistant"]{--char-lift:-5px;--char-tilt:3deg;--char-squash-x:1.09;--char-squash-y:.9;--char-stretch-x:.95;--char-stretch-y:1.06}
 
 .char-part-float,.char-part-head,.char-part-torso,.char-part-arm-l,.char-part-arm-r,.char-part-beacon,.char-part-eyes,.char-acc-orb,.char-acc-scan,.char-acc-doc,.char-acc-link,.char-acc-desktop,.char-acc-keyboard,.char-acc-notebook,.char-acc-pass,.char-acc-tool{transform-box:fill-box;transform-origin:center}
 
@@ -3260,16 +3273,29 @@ html[data-theme="light"] .agent-panel[data-view="character"] .agent-foot{
   94%{transform:translateY(-2px)}
 }
 @keyframes charQueuedPulse{
-  0%,100%{transform:translateY(-1px)}
-  50%{transform:translateY(-3.5px)}
+  0%,100%{transform:translateY(-1px) rotate(0) scale(1)}
+  28%{transform:translateY(1px) rotate(-2deg) scale(1.04,.96)}
+  58%{transform:translateY(-4px) rotate(2deg) scale(.98,1.03)}
+  78%{transform:translateY(-1px) rotate(0) scale(1.02,.98)}
 }
 @keyframes charBeaconBlink{
   0%,100%{opacity:.55;transform:scale(.92)}
   50%{opacity:1;transform:scale(1.12)}
 }
-@keyframes charWorkHover{
-  0%,100%{transform:translateY(-1.5px) rotate(-1deg)}
-  50%{transform:translateY(-5px) rotate(1deg)}
+@keyframes charWorkPlayful{
+  0%,100%{transform:translateY(-1px) rotate(0) scale(1)}
+  16%{transform:translateY(1px) rotate(calc(-1 * var(--char-tilt, 2deg))) scale(var(--char-squash-x, 1.05),var(--char-squash-y, .94))}
+  38%{transform:translateY(var(--char-lift, -6px)) rotate(var(--char-tilt, 2deg)) scale(var(--char-stretch-x, .96),var(--char-stretch-y, 1.06))}
+  58%{transform:translateY(var(--char-lift, -6px)) rotate(0) scale(1)}
+  78%{transform:translateY(0) rotate(calc(-.5 * var(--char-tilt, 2deg))) scale(var(--char-squash-x, 1.05),var(--char-squash-y, .94))}
+  90%{transform:translateY(-2px) rotate(0) scale(1)}
+}
+@keyframes charThrusterFollow{
+  0%,100%{transform:scale(.96);opacity:.58}
+  16%{transform:scale(1.12);opacity:.9}
+  38%,58%{transform:scale(.78);opacity:.4}
+  78%{transform:scale(1.16);opacity:.95}
+  90%{transform:scale(.94);opacity:.62}
 }
 @keyframes charNeutralArmL{
   0%,100%{transform:rotate(6deg) translateY(0)}
@@ -3320,8 +3346,10 @@ html[data-theme="light"] .agent-panel[data-view="character"] .agent-foot{
   50%{transform:scaleX(1.04) translateY(-3.5px)}
 }
 @keyframes charAccOrbit{
-  0%,100%{transform:translate(0,0) scale(0.92)}
-  50%{transform:translate(-3px,-3px) scale(1.08)}
+  0%,100%{transform:translate(0,0) scale(.92)}
+  32%{transform:translate(-3px,-3px) scale(1.12)}
+  52%{transform:translate(-2px,-4px) scale(1.04)}
+  72%{transform:translate(1px,-1px) scale(.96)}
 }
 @keyframes charAccSpin{
   0%{transform:rotate(0deg)}
@@ -3367,7 +3395,9 @@ html[data-theme="light"] .agent-panel[data-view="character"] .agent-foot{
 }
 @keyframes charPassPop{
   0%,100%{transform:scale(1);opacity:1}
-  50%{transform:scale(1.18);opacity:.92}
+  34%{transform:scale(.88);opacity:.85}
+  58%{transform:scale(1.24);opacity:1}
+  78%{transform:scale(.98);opacity:.94}
 }
 @keyframes charToolBob{
   0%,100%{transform:translateY(0)}
@@ -3392,7 +3422,11 @@ body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="queued
   animation:charBeaconBlink 1.6s var(--ease-in-out) infinite;
 }
 body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"] .char-part-float{
-  animation:charWorkHover calc(1.8s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+  animation:charWorkPlayful calc(1.8s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"] .char-part-thruster{
+  transform-box:fill-box;transform-origin:center;
+  animation:charThrusterFollow calc(1.8s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
 }
 body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="neutral"] .char-part-arm-l{
   animation:charNeutralArmL calc(1.4s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);

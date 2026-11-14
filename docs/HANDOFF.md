@@ -1,5 +1,25 @@
 # Handoff — state of agent2mind
 
+_2026-11-14, playful character choreography: the operator selected playful/game-like motion, delivered
+as controlled 2.5D rather than a new 3D engine. Working robots now use multi-phase anticipation,
+squash-and-stretch, overshoot and landing follow-through; five archetypes have distinct bounded
+lift/tilt/squash signatures, thrusters answer the body loop, queued poses and pass/orb props have
+secondary motion, and GSAP acknowledgment/success/fault/wind-down reactions use short multi-stage
+timelines on the separate `.char-react` wrapper (`public/style.css`, `public/agent-character.js`).
+Task-state mapping and category ownership are unchanged; no dependencies, artwork format, panel
+geometry or store writes changed. Recorded under Orchestrator exception (`character-playful-motion`;
+no assigned implementation or review lanes). Verified: focused tests 52/52 (2 new assertions in
+`test/architecture-view.test.mjs`); all tests readable by this account 577/577; `git diff --check`
+clean; headless-Chromium matrix 10/10 covering real Character demo running/non-running states,
+changing transforms, all 7 activities × all 5 archetypes, unchanged geometry, 4 reactions + replay
+suppression, motion-off/reduced-motion/static/offscreen pause and zero browser exceptions. Evidence:
+`/tmp/a2m-playful-matrix.json` and `/tmp/a2m-playful-working.png`. Full `npm test` cannot complete
+in this account because seven unrelated pre-existing test files are mode 600 owned by mlk and return
+EACCES (`bind-model`, `cline-provider`, `coordinators`, `dispatch-patch`, `kimi-config`,
+`picker-provider`, `plan-route`); rerun as mlk for the complete suite. **Independent review remains
+pending**; self-review and browser checks are not counted as independent review. Static `public/`
+files need a hard reload, not a service restart._
+
 _2026-11-14, capability-based implementation + independent review policy: the canonical policy now
 requires risk/capability classification before cost optimization, exact external-evidence provenance,
 a separate eligible reviewer session/task reserved in the dependency graph, risk-scaled review depth,

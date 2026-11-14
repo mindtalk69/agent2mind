@@ -8,6 +8,7 @@ const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 const art = fs.readFileSync(path.join(ROOT, 'public', 'character-art.js'), 'utf8');
+const characterController = fs.readFileSync(path.join(ROOT, 'public', 'agent-character.js'), 'utf8');
 
 test('panel headers derive from current runs, never the stale availability guess', () => {
   assert.match(app, /function panelExecStatus\(card, summary\)/);
@@ -330,6 +331,31 @@ test('task-true motion details: eyes, code, keys, screen, props and stage accent
     assert.match(css, new RegExp(`@keyframes ${kf}\\b`), kf);
   }
   assert.match(css, /\.char-part-eyes\{[^}]*animation:/);
+});
+
+test('playful working choreography adds squash, stretch and secondary follow-through per archetype', () => {
+  assert.match(css, /@keyframes charWorkPlayful\b[\s\S]*?scale\(var\(--char-squash-x/);
+  assert.match(css, /@keyframes charWorkPlayful\b[\s\S]*?scale\(var\(--char-stretch-x/);
+  assert.match(css, /@keyframes charThrusterFollow\b/);
+  assert.match(css, /data-char-base="working"[\s\S]*?\.char-part-thruster\{[^}]*animation:charThrusterFollow/);
+  for (const archetype of ['orbital-drone', 'rounded-explorer', 'geometric-sentinel', 'floating-prism', 'compact-assistant']) {
+    const selector = new RegExp(`data-char-archetype="${archetype}"\\]\\{([^}]+)\\}`);
+    const match = css.match(selector);
+    assert.ok(match, `${archetype} has its own motion signature`);
+    assert.match(match[1], /--char-lift:/);
+    assert.match(match[1], /--char-tilt:/);
+    assert.match(match[1], /--char-squash-x:/);
+  }
+});
+
+test('playful transition reactions stay on the separate GSAP wrapper', () => {
+  for (const reaction of ['acknowledge', 'success', 'fault', 'wind-down']) {
+    assert.match(characterController, new RegExp(`reaction === '${reaction}'`), reaction);
+  }
+  assert.match(characterController, /scaleX:\s*1\.08,\s*scaleY:\s*0?\.92/);
+  assert.match(characterController, /y:\s*-10/);
+  assert.match(characterController, /clearProps:\s*'transform'/);
+  assert.doesNotMatch(css, /\.char-react\{[^}]*animation:/);
 });
 
 
