@@ -1,0 +1,72 @@
+{
+  "id": "capability-review-policy",
+  "title": "Add capability-based implementation and independent review policy",
+  "taskType": "docs",
+  "capabilities": ["docs"],
+  "acceptance": [
+    "The canonical policy covers task classification, capability-first selection, external evidence, independent review, scaled review depth, evidence-based review briefs, findings handling, and outcome tracking",
+    "Generated AGENTS.md and CLAUDE.md contracts, Hermes runtime rules, and task brief templates carry the operational requirements without duplicating the full canonical policy",
+    "Policy regression tests cover the new requirements and the full npm test suite passes",
+    "The absence of an assigned independent reviewer is recorded as a remaining review gate"
+  ],
+  "files": [
+    "docs/orchestration-policy.md",
+    "docs/hermes-supervisor-instructions.txt",
+    "docs/HERMES.md",
+    "docs/HANDOFF.md",
+    "src/orchestrator.mjs",
+    "src/policy.mjs",
+    "src/scaffold.mjs",
+    "src/context.mjs",
+    "tasks/TEMPLATE.md",
+    "tasks/ROUTING-LOG.md",
+    "tasks/capability-review-policy.task.json",
+    "test/orchestration-policy.test.mjs",
+    "test/scaffold.test.mjs",
+    "README.md",
+    "GUIDE.md",
+    "AGENTS.md",
+    "CLAUDE.md"
+  ],
+  "verify": "npm test",
+  "limits": { "minutes": 30, "costUsd": 5 },
+  "orchestratorException": {
+    "taskId": "capability-review-policy",
+    "reason": "The local docs/agents/fleet.json has no assigned implementation or review lanes; JEV escalated the proposed exception and the user explicitly authorized proceeding on 2026-11-14.",
+    "alternatives": [
+      "muse: globally ready and docs-capable, but not assigned to agent2mind",
+      "kimi: globally ready and review-capable, but not assigned to agent2mind and currently busy",
+      "dsh: globally ready and docs/review-capable, but not assigned to agent2mind",
+      "Hold all work until implementation and review lanes are assigned; the user chose not to wait"
+    ],
+    "advantage": "Make a bounded documentation and template-string update using the existing generator and regression-test conventions, without changing scheduler behavior or model configuration.",
+    "files": [
+      "docs/orchestration-policy.md",
+      "docs/hermes-supervisor-instructions.txt",
+      "docs/HERMES.md",
+      "docs/HANDOFF.md",
+      "src/orchestrator.mjs",
+      "src/policy.mjs",
+      "src/scaffold.mjs",
+      "src/context.mjs",
+      "tasks/TEMPLATE.md",
+      "tasks/ROUTING-LOG.md",
+      "tasks/capability-review-policy.task.json",
+      "test/orchestration-policy.test.mjs",
+      "test/scaffold.test.mjs",
+      "README.md",
+      "GUIDE.md",
+      "AGENTS.md",
+      "CLAUDE.md"
+    ],
+    "acceptance": [
+      "All eight policy areas are represented in the canonical policy and operational templates",
+      "npm test passes",
+      "No scheduler behavior or model configuration changes",
+      "Independent review remains explicitly pending"
+    ],
+    "limits": { "minutes": 30, "costUsd": 5 },
+    "verification": "npm test plus a scoped git diff review",
+    "review": "Independent review is unavailable because this checkout has no assigned review lane; the user authorized deterministic verification with that gate left open."
+  }
+}

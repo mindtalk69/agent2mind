@@ -17,7 +17,7 @@ an agent, lane, model, price, capability, or test result.
 |---|---|
 | Root \`AGENTS.md\` | Shared repository rules and coordination responsibilities for agents that read it. |
 | Root \`CLAUDE.md\` | Claude Code instructions pointing to the same coordination policy. |
-| \`docs/orchestration-policy.md\` | The canonical, detailed policy: plan-first preparation, decision ownership, assignment verification, completion, failure return, escalation, and stopping conditions. |
+| \`docs/orchestration-policy.md\` | The canonical, detailed policy: plan-first preparation, capability-based assignment, independent review, decision ownership, completion, failure return, escalation, and stopping conditions. |
 | Backend scheduler | The actual code that detects availability, claims tasks, and dispatches work. |
 | Individual task brief | Each worker’s specific assignment and acceptance criteria. |
 
@@ -47,6 +47,13 @@ conventions (\`tasks/TEMPLATE.md\`), not a second planning system. Each executab
 objective, \`Files:\` allowlist, acceptance criteria, verification command, dependencies and required
 capabilities. A compact brief is enough for a small, well-understood task. “Firm” means clear
 acceptance criteria and executable assignments, not that every detail is known before work starts.
+
+Classify each task by required capabilities, complexity and ambiguity, incorrect-result impact,
+verification needs and review depth; a small diff can still be high-risk. Hermes filters for assigned,
+enabled lanes with supported models/flags, tools, permissions, environment, capacity and workspace
+compatibility before comparing relevant outcomes, external evaluations, latency and cost. Use a
+cheaper or faster model only when it satisfies those requirements. Reserve a separate reviewer session
+and task in the dependency graph; the implementer's self-check is not independent review.
 
 Plan lifecycle (stable id + integer revision):
 \`clarifying → planning → draft → validating → decision-review (if required) → ready → authorized →
@@ -218,9 +225,11 @@ Use external evidence to challenge, not replace, the local capability matrix:
 - **Context7** (\`mcp_context7_*\`) is for library/API documentation only. It is not evidence of
   model capability, availability, speed or cost.
 
-Record what you used and when. External data is advisory: it never overrides local readiness,
-dispatcher support or \`fleet.json\`. If the lookup fails or the model is absent, mark
-\`external: unavailable\` and do not invent a score.
+Record source, \`fetchedAt\`, benchmark version and exact model/configuration, and reuse fresh cached
+evidence. Prefer task-relevant metrics over general rankings; coding benchmarks do not prove review
+skill, and evidence repeated by aggregators is not independent confirmation. External data is advisory:
+it never overrides local readiness, dispatcher support or \`fleet.json\`. If the lookup fails or the
+model is absent, mark \`external: unavailable\` and do not invent a score.
 
 Workers that can call modelgrep, Artificial Analysis or Context7 (including Muse) must return
 findings as an evidence envelope: claim, source URL, \`fetchedAt\`, candidate agent/model. Before
@@ -311,7 +320,14 @@ prepare the concrete, reviewable result and request approval — never bypass pr
 6. No task may leave the plan unassigned: either a worker owns it, or Claude retains it and states
    why.
 7. Review every result against its brief, the \`Files:\` scope, the verify output, and the JEV/Hermes
-   concerns before merge.
+   concerns before merge. Scale review depth to incorrect-result impact and ambiguity. A required
+   independent reviewer works in a separate session and task, inspects the actual diff and surrounding
+   context, and receives the original objective/criteria, exact base/head or immutable artifacts, and
+   actual test results/limitations. The review distinguishes blocking findings, nonblocking suggestions,
+   checks performed and unverified areas; reviewers do not edit implementation files unless separately
+   assigned. Return findings through Hermes as bounded corrections and re-review materially changed
+   revisions. Resolve disagreements with evidence, not votes. Record both configurations, selection
+   rationale and review outcomes; JEV routing acceptance never replaces code review or final acceptance.
 
 ### 7. Required handoff format
 
@@ -322,19 +338,21 @@ task:        <id>
 plan:        <plan id / compact brief>
 plan-rev:    <authorized revision or n/a>
 difficulty:  difficult | moderate
+impact:      <low | moderate | high + incorrect-result impact>
 model:       Opus | Sonnet
 worker:      <id from fleet.json> / <model from fleet.json>
+reviewer:    <separate session agent/model | pending + reason>
 files:       <Files: allowlist>
 verify:      <command>
-depends on:  <task ids or none>
+depends on:  <task ids or none, including the review task>
 delegation:  <prepare | delegate | queue | orchestrator-exception | blocked + evidence>
 JEV:         <accept | escalate | unavailable | policy + reason>
 assessment:  <JEV reference or matching policy; dispatch eligibility>
 recovery:    <none | Hermes recommendation + Orchestrator decision>
 Hermes:      <context/spec/capability findings>
-external:    <Context7/AA/modelgrep findings + fetchedAt, or unavailable>
+external:    <source/fetchedAt/benchmark version/exact model+configuration, or unavailable>
 skills:      <skill used + source/artifact/verification, or not used>
-review:      <what Claude will check before merge>
+review:      <depth; exact base/head; blocking/nonblocking findings; checks; unverified areas>
 \`\`\`
 
 If any required field cannot be filled from real project/fleet evidence, stop and ask; do not guess.

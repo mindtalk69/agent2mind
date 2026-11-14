@@ -164,6 +164,45 @@ test('root AGENTS.md and CLAUDE.md carry the current contract without the old ru
   }
 });
 
+test('capability-based implementation and independent review span the policy chain', () => {
+  for (const needle of [
+    'Capability-based implementation and independent review',
+    'Classify the work and match capability first',
+    'benchmark version',
+    'separate reviewer session and task',
+    'Scale review effort to the work',
+    'evidence-based brief',
+    'approval for an old revision',
+    'false-positive findings',
+    'retains final acceptance'
+  ]) {
+    assert.ok(policy.includes(needle), `policy missing ${needle}`);
+  }
+  for (const needle of [
+    'incorrect-result impact',
+    'before comparing relevant outcomes',
+    'Reserve a separate reviewer session',
+    "implementer's self-check is not independent review",
+    'reviewer:'
+  ]) {
+    assert.ok(block.includes(needle), `orchestrator contract missing ${needle}`);
+  }
+  for (const needle of [
+    'benchmark version',
+    'separate reviewer session and task',
+    'exact base and head revisions',
+    'obtain review of the new revision',
+    'false-positive findings'
+  ]) {
+    assert.ok(prompt.includes(needle), `Hermes prompt missing ${needle}`);
+  }
+  assert.ok(pointer.includes('independent review'));
+  const brief = read('tasks/TEMPLATE.md');
+  for (const needle of ['Incorrect-result impact', 'Independent reviewer', 'exact base revision', 'Review evidence']) {
+    assert.ok(brief.includes(needle), `brief template missing ${needle}`);
+  }
+});
+
 test('HERMES.md documents the supersession and additive injection', () => {
   const hermes = read('docs/HERMES.md');
   for (const needle of [

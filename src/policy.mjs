@@ -197,7 +197,7 @@ Read it before planning, dispatching, or recovering a failed task.
 |---|---|
 | Root \`AGENTS.md\` | Shared repository rules and coordination responsibilities for agents that read it. |
 | Root \`CLAUDE.md\` | Claude Code instructions pointing to the same coordination policy. |
-| \`docs/orchestration-policy.md\` | The canonical, detailed policy: plan-first preparation, decision ownership, assignment verification, completion, failure return, escalation, and stopping conditions. |
+| \`docs/orchestration-policy.md\` | The canonical, detailed policy: plan-first preparation, capability-based assignment, independent review, decision ownership, completion, failure return, escalation, and stopping conditions. |
 | Backend scheduler | The actual code that detects availability, claims tasks, and dispatches work. |
 | Individual task brief | Each worker’s specific assignment and acceptance criteria. |
 
@@ -216,6 +216,11 @@ the canonical policy and returns blocking findings and proposed assignments. The
 blocking findings and authorizes an explicit plan revision within the user-approved scope. Draft plans
 and obsolete revisions must not dispatch. Existing authorization does not require repetitive human
 approval.
+
+Classify required capabilities, ambiguity, incorrect-result impact and review depth before comparing
+cost or external rankings among eligible candidates. Required independent review is a separate session
+and task in the dependency graph, with exact base/head evidence and re-review after material changes.
+The implementer's self-check and JEV routing acceptance do not replace that review.
 
 Hermes dispatches ready tasks from the authorized revision through the scheduler, rechecking dynamic
 eligibility and ownership before execution. Workers follow their task briefs and report scope-changing

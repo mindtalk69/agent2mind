@@ -797,6 +797,10 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
   deferral, cancellation, escalation or a bounded last-resort exception;
 - decompose every task with an owner, `Files:` allowlist, verify command and dependencies; a
   nontrivial task cites its plan id and authorized revision;
+- classify capability needs, ambiguity, incorrect-result impact and review depth before comparing
+  cost or external rankings among locally eligible implementers;
+- reserve a separate, appropriately capable reviewer session and task, with exact base/head evidence,
+  findings-driven corrections and re-review of materially changed revisions;
 - delegate implementation: production code changes go to a capable worker, and the Orchestrator
   implements directly only through a recorded, bounded exception (`strategy.policy.delegation`);
 - queue while capable lanes are busy; a shared permission/environment/requirement blocker is reported,

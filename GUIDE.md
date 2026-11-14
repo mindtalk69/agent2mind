@@ -117,6 +117,14 @@ records it. `node src/cli.mjs workplan <draft|submit|validate|authorize|gate|ame
 the plan lifecycle; `node src/cli.mjs policy <project>|--all [--yes]` places the policy and the
 root-instruction pointer.
 
+Implementation and review are separate assignments. The policy requires capability and local
+eligibility checks before cost or leaderboard comparisons, and reserves a separate reviewer session
+and task in the dependency graph when independent review is required. Review briefs carry exact
+base/head revisions or immutable artifacts, the diff and surrounding context, actual test results and
+known limitations. Blocking findings return through Hermes as bounded corrections, and materially
+changed code requires new review rather than reusing approval for an older revision. See
+`docs/orchestration-policy.md` for the risk-based review depths and evidence format.
+
 The generated `fleet.json` also carries the project's concurrency: `policy.maxConcurrent` is the
 effective limit — all assigned lanes that are ready and dispatchable, or the lower of that and an
 optional numeric throttle — and `policy.maxConcurrentCeiling` echoes the throttle (`null` when there

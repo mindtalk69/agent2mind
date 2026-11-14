@@ -11,6 +11,15 @@ Files:
 - path/to/file.ts
 - path/to/file.test.ts
 
+## Classification and review
+- Required capabilities, tools, permissions and environment: ...
+- Complexity and ambiguity: ...
+- Incorrect-result impact: <low | moderate | high + concrete impact>
+- Review depth: <routine | moderate | high-impact + rationale>
+- Independent reviewer: <agent/model in a separate session and task, or pending + reason>
+- Base: <exact base revision>
+- Head or immutable artifact: <fill at review handoff>
+
 ## Scope
 - In scope:
   - ...
@@ -26,6 +35,12 @@ Files:
 # the exact commands that must pass
 npm test
 ```
+
+## Review evidence
+- Actual test results: ...
+- Dependencies, assumptions and known limitations: ...
+- Reviewers inspect the diff and surrounding context directly; report blocking findings, nonblocking
+  suggestions, checks performed, and unverified areas. Do not modify implementation files.
 
 ## Constraints
 - No new dependencies unless listed here

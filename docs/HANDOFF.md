@@ -1,5 +1,21 @@
 # Handoff — state of agent2mind
 
+_2026-11-14, capability-based implementation + independent review policy: the canonical policy now
+requires risk/capability classification before cost optimization, exact external-evidence provenance,
+a separate eligible reviewer session/task reserved in the dependency graph, risk-scaled review depth,
+evidence-based review briefs with exact base/head revisions and actual test results, bounded correction
+tasks, revision-specific re-review, evidence-based disagreement resolution, and review-outcome tracking.
+Updated the generated orchestrator/pointer contracts, root AGENTS/CLAUDE, scaffold and root brief
+templates, Hermes runtime instruction source, README/GUIDE/HERMES, and policy/scaffold regression tests.
+Recorded as `capability-review-policy` under Orchestrator exception (no assigned lanes); JEV returned
+`escalate` (p=0.45) and the operator explicitly authorized proceeding. Verified: focused policy/scaffold
+tests 12/12; `npm test` 602/602; `git diff --check` clean. **Independent review remains pending** —
+no review lane is assigned here, so self-review and tests are not being counted as that requirement.
+The backend does not automatically create reviewer sessions or review-quality metrics; this change is
+the policy/template/runtime contract, not new scheduler enforcement. Hermes injector dry-run reports
+10 additions / 83 already present / 0 superseded; the mlk profile has not been applied or restarted.
+Other managed project copies have not been refreshed._
+
 _2026-11-14, character working-state animations repaired + task-true motion: every working loop
 was silently dropped because `--char-var-dur` carried an `s` unit inside `calc(Xs * var(...))`
 (invalid CSS), so all seven working activities rendered frozen — proven in headless Chromium

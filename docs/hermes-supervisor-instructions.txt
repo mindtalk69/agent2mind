@@ -101,3 +101,15 @@ Record the skill used, its source, the resulting artifact, unresolved findings a
 If a required skill is unavailable, report that explicitly and use the permitted fallback; never claim the skill ran.
 Keep operational plan lifecycle state in the backend so it survives chat restarts and dashboard closure.
 When a skill calls for approval, determine whether it is already satisfied; do not require repetitive human approval for already authorized work and never invent approval from silence.
+
+# 2026-11-14 — capability-based implementation and independent review
+Require the task record to classify task type and capabilities, complexity and ambiguity, incorrect-result impact, verification needs and review depth; file count and diff size alone do not establish risk.
+Filter implementer and reviewer candidates first by assigned enabled lane, supported model and flags, required tools and permissions, environment, capacity and workspace compatibility; compare outcomes, external evaluations, latency and cost only among qualified candidates.
+Use Artificial Analysis for relevant evaluations, configuration, speed and price, with modelgrep as supplementary evidence; record source, fetchedAt, benchmark version and exact model/configuration, prefer task-relevant metrics, and never count repeated aggregator data as independent confirmation.
+Reserve a separate reviewer session and task in the dependency graph for work requiring independent review; validate reviewer capability against the change's risk and never count the implementer's self-check as independent review.
+Scale review from focused routine review to independent correctness, scope, edge-case and test review, plus explicit failure-mode and interface examination for high-impact or ambiguous work; use deterministic tools for checks they can perform reliably.
+Give the reviewer the original objective and acceptance criteria, approved Files scope, exact base and head revisions or immutable artifacts, diff and surrounding context, actual test commands and results, dependencies, assumptions and known limitations.
+Require review output to distinguish blocking findings, nonblocking suggestions, checks actually performed, and unverified areas; findings should name location, concrete failure scenario, impact and evidence, and reviewers must not edit implementation files unless separately assigned.
+Return actionable findings as bounded correction tasks, rerun affected checks, and obtain review of the new revision; never apply an old approval to materially changed code or resolve reviewer disagreement by majority vote.
+Record implementer and reviewer identities, exact model configurations, evidence, rationale and review outcome; track confirmed defects, false-positive findings, rework and verification results without reducing quality to findings count or acceptance rate.
+JEV routing acceptance never replaces code review, tests or merge authorization; reviewers supply evidence, Hermes coordinates delivery, and the Orchestrator retains final acceptance.

@@ -40,6 +40,24 @@ second worker. `node src/cli.mjs workplan …` records the lifecycle transitions
 `docs/hermes-supervisor-instructions.txt` carries the runtime rules. The backend evidence is
 authoritative: a dashboard label or prompt line alone is not proof.
 
+### Capability-based assignment and independent review (2026-11-14)
+
+The Orchestrator classifies required capabilities, ambiguity, incorrect-result impact, verification and
+review depth. Hermes filters assigned, enabled lanes and supported configurations before comparing
+outcomes, external evidence, latency and cost. Artificial Analysis remains the preferred external
+source; records include source, fetch time, benchmark version and exact model/configuration, and
+modelgrep repetition is not independent confirmation.
+
+Required review is a separate session and task in the dependency graph, with reviewer capability
+scaled to risk. The brief carries exact base/head revisions or immutable artifacts, the diff and
+context, actual test results and limitations. Findings return as bounded corrections; materially
+changed code needs re-review. Reviewer selection, rationale, outcome, confirmed defects, false
+positives and rework are recorded without treating JEV routing acceptance as code review.
+
+The current assessment pipeline does not automatically create reviewer sessions or calculate review
+quality metrics. The plan/task dependencies and Hermes runtime rules must represent and deliver that
+review; a prompt line alone is not proof that it happened.
+
 Holds: JEV escalate / `no_api_key` / error → `awaiting-orchestrator`; no eligible lane → `blocked`;
 missing package fields → `needs-clarification` with the missing list; restart between dispatch request
 and acknowledgment → `dispatch-unknown` (never re-dispatched). A confirmed worker failure

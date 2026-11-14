@@ -323,6 +323,102 @@ Do not dispatch an uncertain assignment without either a suitable assessment or 
 Orchestrator exception within existing authority. If no agent qualifies, Hermes reports the gap and
 recommends options to the Orchestrator; it does not dispatch an unsuitable agent to keep a lane busy.
 
+## Capability-based implementation and independent review
+
+Implementation and review are separate responsibilities. Select both from task requirements, risk,
+current local availability and evidence, not from a fixed preference for the most expensive model or
+the highest general leaderboard rank.
+
+### Classify the work and match capability first
+
+Before choosing an implementer, the Orchestrator records:
+
+- task type and required capabilities, tools, permissions and environment;
+- complexity and ambiguity;
+- the potential impact of an incorrect result;
+- verification requirements and feasible deterministic checks;
+- required review depth and any specialist review the risk justifies.
+
+A small code change can still be high-risk. File count, lines changed and estimated effort do not by
+themselves determine the task's risk or review depth.
+
+Hermes first filters candidates using the current project `fleet.json` and live capability matrix:
+assigned and enabled lane, supported model and flags, required tools and permissions, environment,
+capacity, and workspace compatibility. Only among qualified candidates does it compare relevant local
+outcomes, current external evaluations, latency and cost. A faster or more economical model is suitable
+for bounded routine work only when it meets the same capability requirements; policy-required reviewer
+or implementer strength is never silently downgraded. Unknown capability, availability or price stays
+unknown.
+
+Use the configured Artificial Analysis MCP for relevant available evaluations, model configuration,
+speed and pricing evidence, with modelgrep as supplementary evidence through the existing integration.
+Record source, `fetchedAt`, benchmark version, exact model and configuration, and reuse fresh cached
+evidence. Prefer task-relevant metrics over a general intelligence ranking: coding benchmark strength
+does not prove security-review skill, domain expertise or reliable defect detection. Evidence repeated
+by multiple aggregators is not independent confirmation. External rankings never override project
+assignment, local availability, permissions or verified tool support.
+
+### Assign an independent reviewer
+
+Work requiring independent review gets a separate reviewer session and task, linked to but distinct
+from the implementation attempt. Reserve that capacity while planning substantial work and put review
+in the task dependency graph; it is not an optional step after implementation.
+
+The reviewer needs sufficient capability for the change's complexity and risk. For complex or
+high-impact work, prefer a qualified model with strong task-relevant evidence and demonstrated review
+performance. A different model family can add a useful second perspective, but diversity alone does
+not establish competence; the same model in an independent session may be appropriate. The
+implementer's self-check never counts as the required independent review. Reviewers inspect evidence
+and report findings; they do not modify implementation files unless that work is separately assigned.
+
+Scale review effort to the work:
+
+- **Routine, low-impact:** required automated checks and focused review proportional to the change.
+- **Moderate:** independent review of correctness, scope, edge cases and tests.
+- **High-impact or ambiguous:** strong relevant reviewer capability, explicit examination of failure
+  modes and affected interfaces, and additional specialist review when justified by the risk.
+
+Use deterministic tools for formatting, compilation, static checks and test execution. Do not spend
+model calls merely to repeat checks code can perform reliably.
+
+### Give the reviewer an evidence-based brief
+
+The review brief contains:
+
+- the original objective and acceptance criteria;
+- the approved `Files:` scope;
+- exact base and head revisions or immutable artifact references;
+- the diff and relevant surrounding context;
+- test commands and their actual results;
+- dependencies, assumptions and known limitations.
+
+The reviewer inspects the work directly rather than accepting the implementer's summary. Review output
+distinguishes **blocking findings**, **nonblocking suggestions**, **checks actually performed**, and
+**unverified areas and limitations**. Each finding should include a location, concrete failure
+scenario, impact and supporting evidence where possible. “No findings” is not a guarantee of
+correctness.
+
+### Resolve findings and re-review the new revision
+
+Send actionable findings back through Hermes as bounded correction tasks. After changes, rerun
+affected checks and obtain the required review of the new revision; approval for an old revision does
+not carry over to materially changed code. When reviewers disagree, the Orchestrator resolves the
+disagreement using evidence or requests a targeted additional review, not by majority vote alone.
+Worker failure continues through the existing Orchestrator-owned recovery decision process.
+
+### Preserve authority and track review outcomes
+
+The Orchestrator defines review requirements and may nominate an implementer or reviewer. Hermes
+validates that nomination against actual eligibility before dispatch. JEV assesses routing decisions
+where policy requires it; JEV routing acceptance does not replace code review, tests or merge
+authorization.
+
+Record the selected implementer and reviewer, exact model configurations, evidence, rationale and
+review outcome. Track useful local outcomes such as confirmed defects found, false-positive findings,
+rework and verification results; do not reduce reviewer quality to findings count or acceptance rate.
+Reviewers supply evidence, Hermes coordinates delivery and records progress, and the Orchestrator
+retains final acceptance.
+
 ## Execution and completion
 
 Hermes monitors execution, performs bounded follow-ups, and keeps the Orchestrator informed of
@@ -805,6 +901,11 @@ Before calling the policy implemented, verify:
 - a human answer resumes the correct task and scope;
 - cancellation prevents further dispatch and never triggers recovery;
 - no duplicate attempt or silent permission expansion occurs;
+- capability, risk and review-depth classification precedes cost optimization;
+- required review has a separate eligible reviewer session and task reserved in the dependency graph;
+- the review brief identifies exact base/head revisions or immutable artifacts and actual test results;
+- materially changed code receives the required re-review instead of reusing an older approval;
+- reviewer outcomes record checks, findings, limitations and rework without inventing quality scores;
 - the Orchestrator remains delegation-first for production code.
 
 `src/plan.mjs` enforces plan lifecycle readiness and the dispatch gate; `src/assessment.mjs` calls the

@@ -43,6 +43,12 @@ test('scaffold writes the selected lanes into fleet.json and both schema docs', 
     assert.match(policy, /# Orchestration policy — demo/);
     assert.match(policy, /Where the lasting rules live/);
     assert.match(policy, /Objective complete — awaiting next task/);
+    assert.match(policy, /Capability-based implementation and independent review/);
+    const brief = fs.readFileSync(path.join(dir, 'tasks', 'TEMPLATE.md'), 'utf8');
+    assert.match(brief, /Incorrect-result impact/);
+    assert.match(brief, /Independent reviewer/);
+    assert.match(brief, /exact base revision/);
+    assert.match(brief, /Review evidence/);
     assert.match(agents, /docs\/orchestration-policy\.md/);
     assert.doesNotMatch(context, /sim-koreksi/);
   } finally {
