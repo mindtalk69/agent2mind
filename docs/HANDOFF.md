@@ -1,5 +1,22 @@
 # Handoff — state of agent2mind
 
+_2026-11-14, character working-state animations repaired + task-true motion: every working loop
+was silently dropped because `--char-var-dur` carried an `s` unit inside `calc(Xs * var(...))`
+(invalid CSS), so all seven working activities rendered frozen — proven in headless Chromium
+(working/* matrix: zero animations before, full loops after, variant-scaled durations correct).
+`--char-var-dur` is now unitless (`public/style.css`); positioned accessories were wrapped so the
+animated `char-acc-*` class sits on an inner group without a `transform` attribute
+(`public/character-art.js`), which keeps the doc/link/desktop/keyboard/notebook/tool props in
+place (rect drift ≤2px, animation amplitude only). Added twelve task-true loops: eye blink,
+beacon glow, code flicker (staggered), keyboard march (seamless dash period), screen glow,
+notebook bob, doc float + line shimmer, link pulse, pass pop, tool bob, beam shimmer and
+platform pulse; the paused/static/motion-off/reduced-motion kill-switches now cover the
+`.char-stage:after` beam pseudo-element too. Recorded under Orchestrator exception
+(`character-animation-fix`; no lanes assigned). Verified: `node --test` 601/601 (4 new
+assertions in `test/architecture-view.test.mjs`); headless-Chromium CDP animation matrix +
+working-state screenshots. Note: /home filled to 100% twice during this work (Docker/containerd
+share the volume); only regenerable npm cache was cleared, the operator should prune Docker._
+
 _2026-11-14, plan-first preparation and dispatch: added `src/plan.mjs` (stable plan id + integer
 revision; Clarifying → Planning → Draft → Validating → Decision review → Ready → Authorized →
 Executing → Verifying → Accepted, plus Needs revision/Blocked/Cancelled; Hermes validation for brief

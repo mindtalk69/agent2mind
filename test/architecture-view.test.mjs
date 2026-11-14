@@ -7,6 +7,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
+const art = fs.readFileSync(path.join(ROOT, 'public', 'character-art.js'), 'utf8');
 
 test('panel headers derive from current runs, never the stale availability guess', () => {
   assert.match(app, /function panelExecStatus\(card, summary\)/);
@@ -293,6 +294,42 @@ test('stylesheet includes reduced-motion, static-motion and overview zoom rules 
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*?\.char-stage[\s\S]*?animation:\s*none/);
   assert.match(css, /\[data-char-motion="static"\][\s\S]*?\.char-stage[\s\S]*?animation:\s*none/);
   assert.match(css, /\[data-zoom-tier="overview"\][\s\S]*?\.char-stage/);
+});
+
+test('character working loops multiply a unitless duration factor, never two time values', () => {
+  // calc(1.8s * 1s) is invalid CSS and drops the whole declaration, which
+  // silently froze every working-state loop. The factor must stay unitless.
+  const defs = [...css.matchAll(/--char-var-dur:([^;}]+)/g)].map((m) => m[1].trim());
+  assert.ok(defs.length >= 4, `expected base + 3 variant --char-var-dur definitions, saw ${defs.length}`);
+  for (const v of defs) assert.match(v, /^\d+(\.\d+)?$/, `unitless factor, saw "${v}"`);
+  assert.match(css, /calc\(1\.8s \* var\(--char-var-dur/);
+});
+
+test('animated accessory groups carry no transform attribute that CSS motion would override', () => {
+  // A CSS transform animation on the same element replaces the SVG transform
+  // attribute, so positioned accessories must be wrapped: placement outside,
+  // animation class inside.
+  const tags = art.match(/<[^>]*char-acc-[a-z0-9-]+[^>]*>/g) || [];
+  assert.ok(tags.length > 0, 'expected char-acc-* elements in character-art.js');
+  for (const t of tags) assert.doesNotMatch(t, /transform=/, `no transform attribute on ${t.slice(0, 80)}`);
+  for (const cls of ['char-acc-desktop', 'char-acc-keyboard', 'char-acc-notebook', 'char-acc-doc', 'char-acc-link', 'char-acc-tool']) {
+    assert.match(art, new RegExp(`class="${cls}"`), `${cls} still exists`);
+  }
+});
+
+test('every working activity wires its own animation loop', () => {
+  for (const act of ['neutral', 'implementation', 'research', 'testing', 'review', 'documentation', 'integration']) {
+    assert.match(css, new RegExp(`data-char-activity="${act}"[\\s\\S]{0,2000}?animation:`), act);
+  }
+});
+
+test('task-true motion details: eyes, code, keys, screen, props and stage accents animate', () => {
+  for (const kf of ['charEyeBlink', 'charCodeFlicker', 'charKeysMarch', 'charScreenGlow', 'charNotebookBob',
+    'charDocFloat', 'charLinkPulse', 'charPassPop', 'charToolBob', 'charBeamShimmer',
+    'charPlatformPulse', 'charBeaconGlow']) {
+    assert.match(css, new RegExp(`@keyframes ${kf}\\b`), kf);
+  }
+  assert.match(css, /\.char-part-eyes\{[^}]*animation:/);
 });
 
 

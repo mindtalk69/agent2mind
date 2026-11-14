@@ -39,20 +39,20 @@
 
   function accessoryGroup() {
     return `<g class="char-part-accessory">
-      <g class="char-acc-desktop" transform="translate(2,18)">
+      <g transform="translate(2,18)"><g class="char-acc-desktop">
         <polygon points="0,4 22,0 22,18 0,22" fill="color-mix(in srgb, var(--surface, #0E1628) 88%, #020611)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.25" stroke-linejoin="round"/>
         <polygon class="char-acc-screen-glow" points="2,5.6 20,2.2 20,16 2,19.4" fill="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 22%, transparent)"/>
         <line class="char-acc-code-1" x1="4" y1="7.5" x2="15" y2="5.5" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.2" stroke-linecap="round"/>
         <line class="char-acc-code-2" x1="4" y1="11" x2="18" y2="8.4" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 75%, #ffffff)" stroke-width="1.1" stroke-linecap="round"/>
         <line class="char-acc-code-3" x1="4" y1="14.5" x2="12" y2="13" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.1" stroke-linecap="round" opacity="0.8"/>
         <path d="M9,20.5 L12,25 L6,26.5 L16,24.5" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.85"/>
-      </g>
-      <g class="char-acc-keyboard" transform="translate(27,56)">
+      </g></g>
+      <g transform="translate(27,56)"><g class="char-acc-keyboard">
         <polygon points="4,0 38,0 42,8 0,8" fill="color-mix(in srgb, var(--surface-2, #152038) 90%, #050b16)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.15" stroke-linejoin="round"/>
-        <line class="char-acc-keys-row1" x1="6" y1="2.8" x2="36" y2="2.8" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.3" stroke-dasharray="2.5 1.8" stroke-linecap="round"/>
-        <line class="char-acc-keys-row2" x1="5" y1="5.4" x2="37" y2="5.4" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 80%, #ffffff)" stroke-width="1.3" stroke-dasharray="3.2 1.8" stroke-linecap="round"/>
-      </g>
-      <g class="char-acc-notebook" transform="translate(69,34)">
+        <line class="char-acc-keys-row1" x1="6" y1="2.8" x2="36" y2="2.8" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.3" stroke-dasharray="2.5 2.5" stroke-linecap="round"/>
+        <line class="char-acc-keys-row2" x1="5" y1="5.4" x2="37" y2="5.4" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 80%, #ffffff)" stroke-width="1.3" stroke-dasharray="3 2" stroke-linecap="round"/>
+      </g></g>
+      <g transform="translate(69,34)"><g class="char-acc-notebook">
         <polygon points="0,3 11,0 11,15 0,18" fill="color-mix(in srgb, var(--surface, #0E1628) 92%, #071020)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.15" stroke-linejoin="round"/>
         <polygon points="11,0 23,3 23,18 11,15" fill="color-mix(in srgb, var(--surface-2, #152038) 92%, #09152a)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.15" stroke-linejoin="round"/>
         <line x1="2.5" y1="6" x2="8.8" y2="4.3" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round"/>
@@ -60,23 +60,23 @@
         <line x1="13.5" y1="4.5" x2="20.2" y2="6.2" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 80%, #ffffff)" stroke-width="1" stroke-linecap="round"/>
         <line x1="13.5" y1="8" x2="19.5" y2="9.6" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round" opacity="0.85"/>
         <line x1="13.5" y1="11.5" x2="17.8" y2="12.6" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round" opacity="0.7"/>
-      </g>
+      </g></g>
       <circle class="char-acc-orb" cx="78" cy="16" r="3.2" fill="var(--char-trim, var(--identity-accent, #79ADFF))" opacity="0.85"/>
       <circle class="char-acc-scan" cx="77" cy="18" r="5.5" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.35" stroke-dasharray="6 3"/>
-      <g class="char-acc-doc" transform="translate(72,11)">
+      <g transform="translate(72,11)"><g class="char-acc-doc">
         <rect x="0" y="0" width="9" height="11" rx="1.5" fill="var(--surface, #0E1628)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.2"/>
         <path d="M2.2 3.5h4.6M2.2 6h4.6M2.2 8.5h3" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round"/>
-      </g>
-      <g class="char-acc-link" transform="translate(70,13)">
+      </g></g>
+      <g transform="translate(70,13)"><g class="char-acc-link">
         <circle cx="2.5" cy="5" r="2.4" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.25"/>
         <circle cx="9" cy="5" r="2.4" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.25"/>
         <line x1="4.9" y1="5" x2="6.6" y2="5" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.25"/>
-      </g>
+      </g></g>
       <path class="char-acc-pass" d="M68 14 l3.2 3.2 l6.5 -6.5" fill="none" stroke="var(--status-completed-fg, #42d6a4)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-      <g class="char-acc-tool" transform="translate(14,8)">
+      <g transform="translate(14,8)"><g class="char-acc-tool">
         <circle cx="5.5" cy="5.5" r="5" fill="var(--surface, #0E1628)" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.2"/>
         <path d="M3.7 5.5h3.6M5.5 3.7v3.6" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.3" stroke-linecap="round"/>
-      </g>
+      </g></g>
     </g>`;
   }
 

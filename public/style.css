@@ -3248,12 +3248,12 @@ html[data-theme="light"] .agent-panel[data-view="character"] .agent-foot{
 }
 .agent-panel[data-view="character"] .agent-details{opacity:1;pointer-events:auto}
 
-.agent-panel{--char-var-dur:1s;--char-var-dir:normal}
-.agent-panel[data-char-variant="0"]{--char-var-dur:0.85s;--char-var-dir:normal}
-.agent-panel[data-char-variant="1"]{--char-var-dur:1s;--char-var-dir:reverse}
-.agent-panel[data-char-variant="2"]{--char-var-dur:1.15s;--char-var-dir:alternate}
+.agent-panel{--char-var-dur:1;--char-var-dir:normal}
+.agent-panel[data-char-variant="0"]{--char-var-dur:0.85;--char-var-dir:normal}
+.agent-panel[data-char-variant="1"]{--char-var-dur:1;--char-var-dir:reverse}
+.agent-panel[data-char-variant="2"]{--char-var-dur:1.15;--char-var-dir:alternate}
 
-.char-part-float,.char-part-head,.char-part-torso,.char-part-arm-l,.char-part-arm-r,.char-part-beacon,.char-acc-orb,.char-acc-scan,.char-acc-doc,.char-acc-link,.char-acc-desktop,.char-acc-keyboard,.char-acc-notebook{transform-box:fill-box;transform-origin:center}
+.char-part-float,.char-part-head,.char-part-torso,.char-part-arm-l,.char-part-arm-r,.char-part-beacon,.char-part-eyes,.char-acc-orb,.char-acc-scan,.char-acc-doc,.char-acc-link,.char-acc-desktop,.char-acc-keyboard,.char-acc-notebook,.char-acc-pass,.char-acc-tool{transform-box:fill-box;transform-origin:center}
 
 @keyframes charIdleFloat{
   0%,88%,100%{transform:translateY(0)}
@@ -3327,6 +3327,60 @@ html[data-theme="light"] .agent-panel[data-view="character"] .agent-foot{
   0%{transform:rotate(0deg)}
   100%{transform:rotate(360deg)}
 }
+@keyframes charEyeBlink{
+  0%,91%,100%{transform:scaleY(1)}
+  94%,96%{transform:scaleY(.08)}
+}
+@keyframes charBeaconGlow{
+  0%,100%{opacity:.7;transform:scale(.95)}
+  50%{opacity:1;transform:scale(1.15)}
+}
+@keyframes charCodeFlicker{
+  0%,100%{opacity:1}
+  30%{opacity:.35}
+  55%{opacity:.85}
+  75%{opacity:.5}
+}
+@keyframes charKeysMarch{
+  0%{stroke-dashoffset:0}
+  100%{stroke-dashoffset:-10}
+}
+@keyframes charScreenGlow{
+  0%,100%{opacity:.55}
+  50%{opacity:1}
+}
+@keyframes charNotebookBob{
+  0%,100%{transform:translateY(0) rotate(0deg)}
+  50%{transform:translateY(-2.5px) rotate(-2deg)}
+}
+@keyframes charDocFloat{
+  0%,100%{transform:translateY(0)}
+  50%{transform:translateY(-2.5px)}
+}
+@keyframes charDocLines{
+  0%,100%{opacity:1}
+  50%{opacity:.45}
+}
+@keyframes charLinkPulse{
+  0%,100%{transform:scale(1);opacity:.85}
+  50%{transform:scale(1.12);opacity:1}
+}
+@keyframes charPassPop{
+  0%,100%{transform:scale(1);opacity:1}
+  50%{transform:scale(1.18);opacity:.92}
+}
+@keyframes charToolBob{
+  0%,100%{transform:translateY(0)}
+  50%{transform:translateY(-2px)}
+}
+@keyframes charBeamShimmer{
+  0%,100%{opacity:.75}
+  50%{opacity:1}
+}
+@keyframes charPlatformPulse{
+  0%,100%{opacity:.8}
+  50%{opacity:1}
+}
 
 body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="idle"] .char-part-float{
   animation:charIdleFloat 24s var(--ease-in-out) infinite;
@@ -3361,19 +3415,70 @@ body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="workin
 body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="review"] .char-part-head{
   animation:charReviewNod calc(1.6s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
 }
-body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="documentation"] .char-part-arm-r,
-body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="documentation"] .char-acc-doc{
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="documentation"] .char-part-arm-r{
   animation:charDocsScribe calc(1.1s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
 }
-body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="integration"] .char-part-torso,
-body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="integration"] .char-acc-link{
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="documentation"] .char-acc-doc{
+  animation:charDocFloat calc(1.6s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="documentation"] .char-acc-doc path{
+  animation:charDocLines calc(1.6s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="integration"] .char-part-torso{
   animation:charIntegrationSync calc(1.35s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="integration"] .char-acc-link{
+  animation:charLinkPulse calc(1.35s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
 }
 body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"] .char-acc-orb{
   animation:charAccOrbit calc(1.5s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
 }
 body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"] .char-acc-scan{
   animation:charAccSpin calc(4.2s * var(--char-var-dur, 1)) linear infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"] .char-part-eyes{
+  animation:charEyeBlink calc(4.6s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"] .char-part-beacon{
+  animation:charBeaconGlow calc(2.2s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"] .char-platform{
+  animation:charPlatformPulse calc(2.6s * var(--char-var-dur, 1)) var(--ease-in-out) infinite;
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"] .char-stage:after{
+  animation:charBeamShimmer calc(2.6s * var(--char-var-dur, 1)) var(--ease-in-out) infinite;
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="implementation"] .char-acc-code-1{
+  animation:charCodeFlicker calc(1.3s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="implementation"] .char-acc-code-2{
+  animation:charCodeFlicker calc(1.3s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+  animation-delay:-.45s;
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="implementation"] .char-acc-code-3{
+  animation:charCodeFlicker calc(1.3s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+  animation-delay:-.9s;
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="implementation"] .char-acc-keys-row1,
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="implementation"] .char-acc-keys-row2{
+  animation:charKeysMarch calc(1.6s * var(--char-var-dur, 1)) linear infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="implementation"] .char-acc-screen-glow,
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="testing"] .char-acc-screen-glow,
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="integration"] .char-acc-screen-glow{
+  animation:charScreenGlow calc(2s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="research"] .char-acc-notebook,
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="review"] .char-acc-notebook,
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-activity="documentation"] .char-acc-notebook,
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="decision"] .char-acc-notebook{
+  animation:charNotebookBob calc(2.2s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="working"][data-char-pass="true"] .char-acc-pass{
+  animation:charPassPop calc(1.6s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
+}
+body:not(.motion-off) .agent-panel[data-view="character"][data-char-tool="true"] .char-acc-tool{
+  animation:charToolBob calc(1.4s * var(--char-var-dur, 1)) var(--ease-in-out) infinite var(--char-var-dir, normal);
 }
 body:not(.motion-off) .agent-panel[data-view="character"][data-char-base="paused"] .char-part-float{
   animation:charPausedBreathe 3.2s var(--ease-in-out) infinite;
@@ -3425,12 +3530,15 @@ html[data-theme="light"] .agent-panel[data-view="character"]:not([data-char-base
   display:none!important;
 }
 
-.agent-panel[data-char-paused="true"] .char-stage *{
+.agent-panel[data-char-paused="true"] .char-stage *,
+.agent-panel[data-char-paused="true"] .char-stage:after{
   animation-play-state:paused!important;
 }
 
 .arch-root[data-char-motion="static"] .char-stage *,
-body.motion-off:not(.motion-forced) .char-stage *{
+.arch-root[data-char-motion="static"] .char-stage:after,
+body.motion-off:not(.motion-forced) .char-stage *,
+body.motion-off:not(.motion-forced) .char-stage:after{
   animation:none!important;
 }
 
@@ -3456,7 +3564,8 @@ body.motion-off:not(.motion-forced) .agent-panel[data-view="character"][data-cha
 }
 
 @media (prefers-reduced-motion: reduce){
-  body:not(.motion-forced) .char-stage *{
+  body:not(.motion-forced) .char-stage *,
+  body:not(.motion-forced) .char-stage:after{
     animation:none!important;
   }
   body:not(.motion-forced) .agent-panel[data-view="character"][data-char-base="working"] .char-part-float{
