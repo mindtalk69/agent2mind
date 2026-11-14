@@ -52,8 +52,31 @@
     return 'idle';
   }
 
-  function deriveStage(planState) {
+  function deriveStage(planState, recordedPlan) {
     const state = planState || null;
+    const recorded = recordedPlan && recordedPlan.observed ? recordedPlan : null;
+    if (recorded && !(state && (state.loading || state.applying || state.deploying))) {
+      const labels = {
+        clarifying: 'Clarifying objective',
+        planning: 'Preparing plan',
+        draft: 'Plan saved — not submitted',
+        validating: 'Validating plan',
+        'decision-review': 'Decision review',
+        ready: 'Ready for execution',
+        authorized: 'Authorized for execution',
+        executing: 'Executing authorized plan',
+        verifying: 'Verifying plan results',
+        accepted: 'Plan accepted',
+        'needs-revision': 'Resolving plan findings',
+        blocked: 'Plan blocked',
+        cancelled: 'Plan cancelled'
+      };
+      const label = labels[recorded.state] || recorded.stateLabel || 'Plan recorded';
+      const tone = recorded.tone || 'violet';
+      const active = ['clarifying', 'planning', 'validating', 'decision-review', 'executing', 'verifying'].includes(recorded.state) && recorded.ageMs != null && recorded.ageMs <= 10 * 60 * 1000;
+      const step = recorded.state === 'executing' ? 2 : recorded.state === 'verifying' || recorded.state === 'accepted' ? 3 : 1;
+      return { key: recorded.state === 'executing' ? 'execute' : recorded.state === 'cancelled' ? 'observe' : 'plan', label, tone, step, active, error: recorded.state === 'blocked' || recorded.state === 'needs-revision', plan: recorded };
+    }
     if (state && state.error) {
       return { key: 'blocked', label: 'Blocked', tone: 'coral', step: 1, active: false, error: true };
     }
@@ -606,8 +629,8 @@
 
   function deriveCoordination(input) {
     const opts = input || {};
-    const stage = opts.stage || deriveStage(opts.planState);
     const coordination = opts.coordination || null;
+    const stage = opts.stage || deriveStage(opts.planState, coordination && coordination.plan);
     const hermes = deriveHermes({ ...opts, stage, coordination });
     const jev = deriveJev({ ...opts, coordination });
     const live = !!(coordination && coordination.observed && coordination.collaboration && coordination.collaboration.live);
@@ -625,11 +648,15 @@
     ];
     if (coordination && coordination.counts && coordination.counts.handoffs) summaryBits.push(`${coordination.counts.handoffs} handoff${coordination.counts.handoffs === 1 ? '' : 's'}`);
     else if (hermes.assignedCount) summaryBits.push(`${hermes.assignedCount} assignment${hermes.assignedCount === 1 ? '' : 's'}`);
+    if (coordination && coordination.plan && coordination.plan.observed) {
+      summaryBits.push(`plan ${coordination.plan.stateLabel || coordination.plan.state}${coordination.plan.revision != null ? ' r' + coordination.plan.revision : ''}`);
+    }
     return {
       hermes,
       jev,
       collaboration,
       coordination,
+      plan: coordination && coordination.plan ? coordination.plan : null,
       summary: summaryBits.join(' · ')
     };
   }
@@ -667,10 +694,10 @@
     const cards = opts.cards || [];
     const project = opts.project || null;
     const planState = opts.planState || null;
-    const stage = deriveStage(planState);
+    const coordination = opts.coordination || null;
+    const stage = deriveStage(planState, coordination && coordination.plan);
     const availability = deriveAvailability(cards);
     const execution = opts.execution || null;
-    const coordination = opts.coordination || null;
     const taskIndex = opts.taskIndex || deriveTaskIndex(opts.capabilities);
     const checked = !!opts.projectChecked;
     const blocked = !!(planState && planState.routing && !planState.routing.ok);
@@ -692,6 +719,7 @@
       execution,
       tasks: taskIndex.slice(0, 4).map((task) => ({ id: task.id, available: task.available, busy: task.busy, total: task.agents.length })),
       coordination: deriveCoordination({ cards, planState, stage, taskIndex, coordination }),
+      plan: coordination && coordination.plan ? coordination.plan : null,
       blockers: opts.blockers || [],
       handoffs: opts.handoffs || [],
       active: stage.active,

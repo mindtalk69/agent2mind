@@ -1,5 +1,24 @@
 # Handoff — state of agent2mind
 
+_2026-11-14, plan-first preparation and dispatch: added `src/plan.mjs` (stable plan id + integer
+revision; Clarifying → Planning → Draft → Validating → Decision review → Ready → Authorized →
+Executing → Verifying → Accepted, plus Needs revision/Blocked/Cancelled; Hermes validation for brief
+completeness, cycles, file conflicts, fleet lanes, capacity, permissions, verification and prior
+failure evidence; blocking/advisory findings; JEV assessment tracked separately; explicit
+per-revision authorization; one dispatch gate; amendment isolation; failure return; cancellation;
+skill-use records). `src/assessment.mjs` now calls the plan gate before Hermes dispatches and refuses
+draft/stale/cancelled revisions, missing required assessments and duplicate dispatch; `src/delegation.mjs`
+separates preparation (inspect/clarify/plan/define/brief, including bounded investigations with scope +
+budget + deliverable) from production implementation. Added `workplan` CLI actions, plan coordination
+events and `/api/plans`, plan state + revision + findings + authorization in the dashboard inspector,
+and managed-section policy generation that preserves project-specific constraints. Updated the
+canonical policy, the generated orchestrator/pointer contracts, the Hermes runtime instructions,
+README/GUIDE, and added `test/plan.test.mjs` plus an assessment plan-gate integration test. Distributed the canonical policy and
+pointer blocks to the 12 managed projects found in the scan with `policy --all --yes --refresh`
+(`altrovis-website` is not on disk); Bedool-specific Flutter/Rive constraints were written into its
+project-specific section and survive a refresh. The mlk Hermes profile received the plan-first runtime
+rules and the old standard-flow line was superseded (600 backup); the orca profile is not readable from mlk. Verified: `npm test` 597/597._
+
 _2026-11-14, Architecture Character view + frameless holo-workstation props: added optional 2.5D SVG
 Character view for worker panels on the Architecture map (`public/agent-character.js`,
 `public/character-art.js`) plus real task category mapping (`categoryFor` in `src/live-state.mjs` and

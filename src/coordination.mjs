@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as P from './paths.mjs';
 import { redactSecrets } from './strategy.mjs';
+import { PLAN_STATE_LABELS, PLAN_TONES, ORCHESTRATOR_PLAN_LABELS, HERMES_PLAN_LABELS } from './plan.mjs';
 
 // Coordination records are edges of the orchestration graph, not worker runs.
 //
@@ -44,13 +45,26 @@ export const EVENT_TYPES = Object.freeze([
   'handoff.received',
   'result.reported',
   'orchestrator.decision',
+  'plan.preparation',
+  'plan.drafted',
+  'plan.submitted',
+  'plan.validated',
+  'plan.decision.reviewed',
+  'plan.authorized',
+  'plan.amended',
+  'plan.task.dispatched',
+  'plan.task.verifying',
+  'plan.task.accepted',
+  'plan.task.failed',
+  'plan.accepted',
+  'plan.cancelled',
   'notification',
   'supervision.report'
 ]);
 
 const TYPE_SET = new Set(EVENT_TYPES);
 const COORDINATION_TYPES = new Set(EVENT_TYPES);
-const HANDOFF_TYPES = new Set(EVENT_TYPES.filter((type) => type !== 'notification' && type !== 'supervision.report'));
+const HANDOFF_TYPES = new Set(EVENT_TYPES.filter((type) => type !== 'notification' && type !== 'supervision.report' && !type.startsWith('plan.')));
 const DEFAULT_STALE = Object.freeze({
   ackMs: 2 * 60 * 1000,
   checkMs: 2 * 60 * 1000,
@@ -289,6 +303,140 @@ function handoffFrom(group, now) {
   };
 }
 
+// Plans are their own coordination stream. A plan record carries the revision
+// and the state transition; task execution events carry only the task, so a
+// plan can be "Authorized" without pretending a worker is running.
+export function derivePlan(events, { now = Date.now(), staleMs = {} } = {}) {
+  const thresholds = { ...DEFAULT_STALE, ...(staleMs || {}) };
+  const planEvents = (Array.isArray(events) ? events : []).filter((event) => event && typeof event.type === 'string' && event.type.startsWith('plan.'));
+  if (!planEvents.length) {
+    return {
+      observed: false, id: null, revision: null, state: 'none', stateLabel: 'No plan recorded', tone: 'idle',
+      orchestratorLabel: 'Preparing plan', hermesLabel: 'No plan submitted', blocking: [], advisory: [],
+      authorization: null, jev: null, tasks: [], counts: {}, lastAt: null, hermes: null
+    };
+  }
+  const groups = new Map();
+  for (const event of planEvents) {
+    const key = (event.data && event.data.planId) || event.handoffId || event.correlationId || event.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(event);
+  }
+  const [id, group] = [...groups.entries()].sort((a, b) => {
+    const at = (rows) => String((rows[rows.length - 1] || {}).at || '');
+    return at(b[1]).localeCompare(at(a[1])) || String(a[0]).localeCompare(String(b[0]));
+  })[0];
+  const ordered = group.slice().sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+  let revision = null;
+  let state = 'draft';
+  let findings = [];
+  let authorization = null;
+  let jev = null;
+  let project = null;
+  let objective = null;
+  const tasks = new Map();
+  for (const event of ordered) {
+    const data = event.data && typeof event.data === 'object' ? event.data : {};
+    if (event.project) project = event.project;
+    if (event.objective) objective = event.objective;
+    if (data.revision != null) revision = Number(data.revision);
+    if (data.findings) findings = data.findings;
+    if (data.authorization) authorization = data.authorization;
+    if (data.jev) jev = data.jev;
+    if (data.task && (data.task.id || data.task.taskId)) {
+      const taskId = data.task.id || data.task.taskId;
+      tasks.set(taskId, { ...(tasks.get(taskId) || {}), ...data.task, id: taskId, at: event.at });
+    }
+    switch (event.type) {
+      case 'plan.preparation': state = data.phase === 'planning' ? 'planning' : 'clarifying'; break;
+      case 'plan.drafted': state = 'draft'; break;
+      case 'plan.submitted': state = 'validating'; break;
+      case 'plan.validated': state = data.state || ((data.blocking || []).length ? 'needs-revision' : 'ready'); break;
+      case 'plan.decision.reviewed': state = data.state || 'ready'; break;
+      case 'plan.authorized': state = 'authorized'; break;
+      case 'plan.amended': state = 'needs-revision'; break;
+      case 'plan.task.dispatched': state = 'executing'; break;
+      case 'plan.task.verifying': state = 'verifying'; break;
+      case 'plan.task.accepted': state = tasks.size && [...tasks.values()].every((task) => task.state === 'accepted') ? 'verifying' : 'executing'; break;
+      case 'plan.task.failed': state = data.state || 'executing'; break;
+      case 'plan.accepted': state = 'accepted'; break;
+      case 'plan.cancelled': state = 'cancelled'; break;
+      default: break;
+    }
+    if (data.state && ['plan.validated', 'plan.task.failed', 'plan.task.accepted', 'plan.amended', 'plan.decision.reviewed'].includes(event.type)) state = data.state;
+  }
+  const last = ordered[ordered.length - 1];
+  const lastAt = last.at || null;
+  const ageMs = lastAt ? Math.max(0, now - (Date.parse(lastAt) || now)) : null;
+  const blocking = (findings || []).filter((f) => f && f.severity === 'blocking' && !f.resolved);
+  const advisory = (findings || []).filter((f) => f && f.severity === 'advisory' && !f.resolved);
+  const stateLabel = PLAN_STATE_LABELS[state] || state;
+  const tone = PLAN_TONES[state] || 'idle';
+  const taskRows = [...tasks.values()].map((task) => ({
+    id: task.id,
+    state: task.state || 'queued',
+    agent: task.agent || null,
+    attempt: task.attempt == null ? null : Number(task.attempt),
+    revision: task.revision == null ? revision : Number(task.revision),
+    at: task.at || null
+  }));
+  const count = (value) => taskRows.filter((task) => task.state === value).length;
+  const active = ageMs != null && ageMs <= thresholds.activeMs;
+  const failedTask = taskRows.find((task) => task.state === 'awaiting-orchestrator' || task.state === 'awaiting-human');
+  const hermesState = state === 'validating'
+    ? { state: active ? 'running' : 'waiting', stateLabel: active ? 'Validating plan' : 'Plan validation overdue', tone: active ? 'cyan' : 'amber', active, requires: ['plan-result'] }
+    : state === 'decision-review'
+      ? { state: 'waiting', stateLabel: 'Awaiting decision review', tone: 'amber', active: false, requires: ['jev-result'] }
+      : state === 'ready' || state === 'authorized'
+        ? { state: 'waiting', stateLabel: 'Qualifying assignments', tone: 'violet', active: false, requires: taskRows.some((task) => task.state === 'queued') ? ['capacity'] : [] }
+        : state === 'executing'
+          ? { state: active ? 'running' : 'waiting', stateLabel: failedTask ? 'Awaiting Orchestrator decision' : 'Dispatching approved revision', tone: failedTask ? 'coral' : active ? 'cyan' : 'amber', active: active && !failedTask, requires: failedTask ? ['orchestrator-decision'] : ['execution'] }
+          : state === 'verifying'
+            ? { state: 'running', stateLabel: 'Validating returned evidence', tone: 'amber', active: active, requires: ['review'] }
+            : state === 'accepted'
+              ? { state: 'completed', stateLabel: 'Plan accepted', tone: 'mint', active: false, requires: [] }
+              : state === 'cancelled'
+                ? { state: 'idle', stateLabel: 'Cancelled', tone: 'idle', active: false, requires: ['operator-restart'] }
+                : state === 'needs-revision' || state === 'blocked'
+                  ? { state: 'waiting', stateLabel: 'Awaiting revised plan', tone: state === 'blocked' ? 'coral' : 'amber', active: false, requires: ['revision'] }
+                  : { state: 'unknown', stateLabel: 'No plan submitted', tone: 'idle', active: false, requires: ['plan'] };
+  return {
+    observed: true,
+    id,
+    revision,
+    project,
+    objective,
+    state,
+    stateLabel,
+    tone,
+    orchestratorLabel: ORCHESTRATOR_PLAN_LABELS[state] || stateLabel,
+    hermesLabel: HERMES_PLAN_LABELS[state] || hermesState.stateLabel,
+    blocking,
+    advisory,
+    authorization,
+    jev: jev || (blocking.length ? { state: 'blocked', required: true } : null),
+    tasks: taskRows,
+    counts: {
+      tasks: taskRows.length,
+      queued: count('queued') + count('ready'),
+      dispatched: count('dispatched'),
+      running: count('running'),
+      verifying: count('verifying'),
+      accepted: count('accepted'),
+      paused: count('needs-revision') + count('blocked'),
+      awaitingDecision: count('awaiting-orchestrator') + count('awaiting-human')
+    },
+    lastAt,
+    ageMs,
+    hermes: {
+      observed: true,
+      ...hermesState,
+      detail: `${stateLabel}${revision != null ? ` · revision ${revision}` : ''}${blocking.length ? ` · ${blocking.length} blocking` : ''}`,
+      handoffId: id
+    }
+  };
+}
+
 export function deriveCoordination(events, { project = null, now = Date.now(), staleMs = {} } = {}) {
   const thresholds = { ...DEFAULT_STALE, ...(staleMs || {}) };
   const scoped = (Array.isArray(events) ? events : []).filter((event) => {
@@ -372,6 +520,12 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
   } else {
     hermes = { observed: true, state: 'waiting', stateLabel: latest.stateLabel, tone: latest.tone, active: false, detail: latest.lastDetail || latest.objective || '', handoffId: latest.id, requires: latest.requires };
   }
+  // A plan transition can be newer than the latest task handoff. It outranks a
+  // dashboard guess but not a real worker execution event.
+  const plan = derivePlan(scoped, { now, staleMs: thresholds });
+  if (plan.observed && plan.hermes && (!latest || String(plan.lastAt || '') >= String(latest.lastAt || ''))) {
+    hermes = { ...hermes, ...plan.hermes, planId: plan.id, planRevision: plan.revision };
+  }
 
   const checkEvents = scoped.filter((event) => ['jev.check.requested', 'jev.check.completed', 'jev.check.failed'].includes(event.type));
   const lastCheckEvent = checkEvents[checkEvents.length - 1] || null;
@@ -434,13 +588,17 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
     awaitingDecision: handoffs.filter((h) => h.status === 'jev-failed' || h.status === 'dispatch-failed' || h.status === 'assessment-blocked').length,
     results: handoffs.filter((h) => h.status === 'result-reported').length,
     notifications: notifications.length,
-    unresolved: notifications.filter((n) => n.requires && n.requires.length).length
+    unresolved: notifications.filter((n) => n.requires && n.requires.length).length,
+    plans: plan.observed ? 1 : 0,
+    planBlocking: plan.blocking ? plan.blocking.length : 0,
+    planTasks: plan.counts ? plan.counts.tasks || 0 : 0
   };
   return {
     schemaVersion: SCHEMA_VERSION,
     generatedAt: new Date(now).toISOString(),
     project: project || null,
     observed,
+    plan,
     hermes,
     jev,
     collaboration: {
@@ -452,7 +610,7 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
     assessments: deriveAssessments(scoped, now),
     notifications,
     counts,
-    recent: scoped.filter((event) => HANDOFF_TYPES.has(event.type) || event.type === 'notification').slice(-100)
+    recent: scoped.filter((event) => HANDOFF_TYPES.has(event.type) || event.type === 'notification' || event.type.startsWith('plan.')).slice(-100)
   };
 }
 

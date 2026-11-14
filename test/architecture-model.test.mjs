@@ -198,6 +198,26 @@ test('stage transitions follow real plan activity, not timers', () => {
   assert.equal(AM.deriveStage(null).active, false);
 });
 
+test('a recorded plan drives preparation labels instead of pretending a worker is running', () => {
+  const base = { observed: true, revision: 3, ageMs: 0, blocking: [], tasks: [], counts: { tasks: 0 } };
+  const planning = AM.deriveStage(null, { ...base, state: 'planning', stateLabel: 'Planning', tone: 'amber' });
+  assert.equal(planning.label, 'Preparing plan');
+  assert.equal(planning.active, true);
+  const draft = AM.deriveStage(null, { ...base, state: 'draft', stateLabel: 'Draft', tone: 'idle' });
+  assert.equal(draft.label, 'Plan saved — not submitted');
+  assert.equal(draft.active, false);
+  const revision = AM.deriveStage(null, { ...base, state: 'needs-revision', stateLabel: 'Needs revision', tone: 'coral' });
+  assert.equal(revision.label, 'Resolving plan findings');
+  assert.equal(revision.error, true);
+  const ready = AM.deriveStage(null, { ...base, state: 'ready', stateLabel: 'Ready for execution', tone: 'violet' });
+  assert.equal(ready.label, 'Ready for execution');
+  const executing = AM.deriveStage(null, { ...base, state: 'executing', stateLabel: 'Executing', tone: 'cyan' });
+  assert.equal(executing.key, 'execute');
+  const accepted = AM.deriveStage(null, { ...base, state: 'accepted', stateLabel: 'Accepted', tone: 'mint' });
+  assert.equal(accepted.key, 'plan');
+  assert.equal(accepted.active, false);
+});
+
 test('orchestrator exposes the plan gate and only real action availability', () => {
   const planState = {
     plan: { rationale: 'Use the observed project history.', agents: [{ id: 'codex' }] },

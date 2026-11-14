@@ -6,6 +6,9 @@ import * as P from './paths.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { recommendFromCapabilities } from './capabilities.mjs';
 import { planRecovery } from './delegation.mjs';
+import {
+  createPlanStore, dispatchGate, markDispatched, recordFailure, recordTaskAssessment
+} from './plan.mjs';
 import { checkDecision } from './jev.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
@@ -28,7 +31,8 @@ import {
 //   - recommend_model ranks, it never promotes an unassigned agent;
 //   - external benchmarks are advisory and never reorder eligibility;
 //   - JEV escalate / no key / error / silence is unverified, never accepted;
-//   - dispatch happens only when the Orchestrator's package authorizes it;
+//   - dispatch happens only when the Orchestrator's package authorizes it and,
+//     for plan-backed work, the current plan revision's dispatch gate passes;
 //   - a worker failure is reported to the Orchestrator, never auto-recovered.
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
@@ -87,6 +91,12 @@ export function normalizeTaskPackage(input = {}) {
     brief: t.brief ? String(t.brief) : null,
     base: t.base ? String(t.base) : null,
     timeout: t.timeout ? String(t.timeout) : null,
+    planId: t.planId ? String(t.planId) : null,
+    planRevision: (() => {
+      const n = Number(t.planRevision);
+      return t.planRevision == null || t.planRevision === '' || !Number.isFinite(n) || n < 1 ? null : Math.floor(n);
+    })(),
+    planTaskId: t.planTaskId ? String(t.planTaskId) : null,
     correlationId: t.correlationId ? String(t.correlationId) : null,
     authorization: { by: auth.by ? String(auth.by) : null, dispatch: auth.dispatch === true, at: auth.at || null, note: auth.note || null },
     recovery: t.recovery && typeof t.recovery === 'object' ? {
@@ -103,6 +113,7 @@ export function normalizeTaskPackage(input = {}) {
   if (!task.files.length) missing.push('files');
   if (!task.verify) missing.push('verify');
   if (!task.taskType) missing.push('taskType');
+  if (task.planId && task.planRevision == null) missing.push('planRevision (required with planId)');
   if (task.authorization.dispatch && !task.brief) missing.push('brief (required to dispatch)');
   return { task, missing, authorized: !!task.authorization.by };
 }
@@ -115,7 +126,8 @@ export function taskRevision(task) {
     project: t.project, projectRoot: t.projectRoot, objective: t.objective, deliverable: t.deliverable,
     acceptance: t.acceptance, files: t.files, verify: t.verify, taskType: t.taskType,
     capabilities: t.capabilities, tools: t.tools, constraints: t.constraints, dependsOn: t.dependsOn,
-    permissions: t.permissions, impact: t.impact, recovery: t.recovery, dispatch: !!(t.authorization && t.authorization.dispatch)
+    permissions: t.permissions, impact: t.impact, recovery: t.recovery, dispatch: !!(t.authorization && t.authorization.dispatch),
+    planId: t.planId, planRevision: t.planRevision, planTaskId: t.planTaskId
   }));
 }
 
@@ -447,6 +459,7 @@ function writeInbox(event) {
 export function createAssessor(overrides = {}) {
   const deps = {
     store: overrides.store || createAssessmentStore(),
+    planStore: overrides.planStore || createPlanStore(),
     now: overrides.now || (() => Date.now()),
     record: overrides.record || ((event) => recordCoordination(event)),
     readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
@@ -500,6 +513,8 @@ export function createAssessor(overrides = {}) {
     let job = store.claim(id, deps.owner, { now: deps.now(), leaseMs: deps.config.leaseMs });
     if (!job) return { ok: false, error: 'not claimable (unknown, finished, or leased by another runner)', job: store.get(id) };
     const t = job.task;
+    let plan = null;
+    let planTaskId = t.planTaskId || t.id;
     try {
       // ack -----------------------------------------------------------------------------------
       if (!job.steps.ack) {
@@ -595,11 +610,61 @@ export function createAssessor(overrides = {}) {
         // A restart between request and acknowledgment: never dispatch twice.
         return { ok: true, job: block(job, `dispatch was requested (${job.steps.dispatch.at}) but no acknowledgment was recorded before a restart; check agent-dispatch list for ${job.steps.dispatch.branch || 'the branch'} before any retry`, ['orchestrator-decision'], 'dispatch-unknown') };
       }
+      // Plan-backed work is checked before capacity and package authorization,
+      // so a cancelled or obsolete plan is reported truthfully even while a
+      // lane is busy. The dispatch is recorded only after both checks pass.
+      let planGate = null;
+      if (t.planId) {
+        plan = deps.planStore.get(t.planId);
+        if (!plan) {
+          return { ok: true, job: block(job, `plan ${t.planId} was not found; Hermes cannot dispatch a task from a missing plan`, ['orchestrator-decision'], 'awaiting-orchestrator', { planId: t.planId }) };
+        }
+        const linked = recordTaskAssessment(plan, {
+          taskId: planTaskId,
+          assessment: {
+            source: 'jev', outcome: verification.outcome, via: verification.via,
+            policyRef: verification.policyRef || null, probability: verification.probability ?? null,
+            detail: `Hermes assessment ${job.id}`, at: iso(deps.now())
+          }
+        });
+        if (!linked.ok) {
+          return { ok: true, job: block(job, `plan task ${planTaskId} is not in plan ${t.planId}`, ['orchestrator-decision'], 'awaiting-orchestrator', { planId: t.planId, planTaskId }) };
+        }
+        plan = deps.planStore.put(linked.plan);
+        planGate = dispatchGate(plan, { taskId: planTaskId, revision: t.planRevision });
+        if (!planGate.ok) {
+          if (planGate.duplicate) {
+            return { ok: true, job: report(job, 'superseded', `${summaryBase} Dispatch status: task ${planTaskId} is already dispatched from revision ${planGate.revision}; duplicate authorization did not create a second execution.`, { requires: [], data: { duplicate: true, planGate } }) };
+          }
+          if (planGate.queue) {
+            return { ok: true, job: report(job, 'qualified', `${summaryBase} Dispatch status: queued — ${planGate.blockers.map((b) => b.detail).join('; ')}.`, { requires: planGate.requires, data: { planGate } }) };
+          }
+          return { ok: true, job: block(job, `plan dispatch gate: ${planGate.blockers.map((b) => `${b.code}: ${b.detail}`).join('; ')}`, planGate.requires || ['orchestrator-decision'], 'awaiting-orchestrator', { planGate }) };
+        }
+      }
       if (local.status === 'queue') {
         return { ok: true, job: report(job, 'qualified', `${summaryBase} Dispatch status: queued — ${local.queued.join('; ')}.`, { requires: ['capacity'], data: { queued: local.queued } }) };
       }
       if (!t.authorization.dispatch) {
         return { ok: true, job: report(job, 'qualified', `${summaryBase} Dispatch status: qualified; the package does not authorize dispatch.`, { requires: ['dispatch-authorization'] }) };
+      }
+      if (planGate) {
+        const marked = markDispatched(plan, {
+          taskId: planTaskId, agent: local.proposed.agent, model: local.proposed.model,
+          attemptId: job.id, at: iso(deps.now())
+        });
+        if (!marked.ok) {
+          return { ok: true, job: block(job, `plan dispatch gate could not record the dispatch: ${marked.error}`, ['orchestrator-decision'], 'awaiting-orchestrator', { planId: t.planId }) };
+        }
+        if (marked.duplicate) {
+          return { ok: true, job: report(job, 'superseded', `${summaryBase} Dispatch status: task ${planTaskId} was already dispatched; duplicate authorization did not create a second execution.`, { requires: [], data: { duplicate: true } }) };
+        }
+        plan = deps.planStore.put(marked.plan);
+        emit(job, 'plan.task.dispatched', {
+          agent: local.proposed.agent, taskId: planTaskId, status: 'dispatched',
+          detail: `plan ${plan.id} revision ${plan.revision}: ${planTaskId} → ${local.proposed.agent}/${local.proposed.model}`,
+          data: { planId: plan.id, revision: plan.revision, state: plan.state, task: { id: planTaskId, state: 'dispatched', agent: local.proposed.agent, attempt: marked.task.attempt, revision: plan.revision } }
+        });
       }
       emit(job, 'assignment.authorized', { to: local.proposed.agent, agent: local.proposed.agent, status: 'authorized', detail: `Orchestrator authorized (${t.authorization.by}); Hermes verified ${local.proposed.agent}/${local.proposed.model}`, data: { authority: t.authorization.by, label: 'Orchestrator authorized' } });
       const branch = `agent/${local.proposed.agent}/${slug(t.id)}`;
@@ -614,6 +679,24 @@ export function createAssessor(overrides = {}) {
         return { ok: true, job: report(job, 'dispatched', `${summaryBase} Dispatch status: acknowledged (${result.branch || branch}).`, { patch: { dispatchedAt: iso(deps.now()) } }) };
       }
       emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${(result && result.error) || 'dispatch failed'}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: ['orchestrator-decision'] });
+      if (plan) {
+        // A failed dispatch never started a worker, so it is stopped by
+        // definition; preserve the evidence and return the decision to the
+        // Orchestrator. Hermes does not retry.
+        const failed = recordFailure(plan, {
+          taskId: planTaskId, agent: local.proposed.agent, stopped: true,
+          summary: `dispatch failed: ${(result && result.error) || 'unknown'}${result && result.detail ? ': ' + result.detail : ''}`,
+          evidence: [job.id, `dispatch requested at ${iso(deps.now())}`]
+        });
+        if (failed.ok) {
+          plan = deps.planStore.put(failed.plan);
+          emit(job, 'plan.task.failed', {
+            agent: local.proposed.agent, taskId: planTaskId, status: 'failed',
+            detail: failed.detail,
+            data: { planId: plan.id, revision: plan.revision, state: plan.state, task: { id: planTaskId, state: 'awaiting-orchestrator', agent: local.proposed.agent, attempt: failed.task.attempt }, failure: failed.task.failure }
+          });
+        }
+      }
       job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: (result && result.error) || 'dispatch failed' });
       return { ok: true, job: report(job, 'awaiting-orchestrator', `${summaryBase} Dispatch status: failed (${(result && result.error) || 'unknown'}); awaiting Orchestrator decision.`, { requires: ['orchestrator-decision'] }) };
     } catch (e) {

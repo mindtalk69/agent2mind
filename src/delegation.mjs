@@ -32,7 +32,17 @@ export const DELEGATION_DEFAULTS = Object.freeze({
   integrationOwner: 'worker'
 });
 
-export const DECISIONS = Object.freeze(['delegate', 'queue', 'orchestrator-exception', 'blocked']);
+// Preparation is not an implementation exception. The Orchestrator may inspect,
+// clarify, investigate, plan, define interfaces and acceptance criteria, and
+// prepare briefs without delegating. Production code changes still go through
+// a worker or the recorded exception path.
+export const PREPARATION_ACTIONS = Object.freeze([
+  'inspect', 'clarify', 'investigate', 'plan', 'interfaces', 'acceptance',
+  'briefs', 'review-findings', 'research', 'prototype'
+]);
+export const EXECUTABLE_INVESTIGATIONS = Object.freeze(['investigate', 'research', 'prototype']);
+
+export const DECISIONS = Object.freeze(['prepare', 'delegate', 'queue', 'orchestrator-exception', 'blocked']);
 
 const POLICY_KEYS = Object.keys(DELEGATION_DEFAULTS);
 
@@ -114,6 +124,39 @@ function selectedOf(worker) {
   return worker ? { agent: worker.id, model: worker.model || null, lane: worker.lane || null } : null;
 }
 
+// "Preparation" is a bounded category, not a word that can be attached to an
+// implementation. A preparation task may write a plan, interface, acceptance
+// criteria or brief; it may not produce production code. Executable
+// investigations additionally need scope, owner, budget and deliverable.
+export function validatePreparation(task = {}) {
+  const t = task && typeof task === 'object' ? task : {};
+  const action = text(t.action || t.preparationAction).toLowerCase();
+  const errors = [];
+  const warnings = [];
+  if (t.producesCode === true || t.implementation === true || t.changeType === 'code' || action === 'implement') {
+    errors.push('preparation cannot change production code; delegate the implementation or record a direct-implementation exception');
+  }
+  if (action && !PREPARATION_ACTIONS.includes(action)) {
+    errors.push(`unknown preparation action: ${action}`);
+  }
+  if (!text(t.objective ?? t.deliverable)) errors.push('preparation needs a stated objective or deliverable');
+  const executable = t.executableInvestigation === true || EXECUTABLE_INVESTIGATIONS.includes(action);
+  if (executable) {
+    if (!list(t.files ?? t.scope).length) errors.push('an executable investigation needs an explicit scope (Files:)');
+    if (!text(t.owner || t.assignedTo)) warnings.push('record the investigation owner; the Orchestrator is the default');
+    if (!(Number(t.limits && t.limits.minutes) > 0)) errors.push('an executable investigation needs a positive limits.minutes budget');
+    if (!text(t.deliverable ?? t.output)) errors.push('an executable investigation needs a named deliverable');
+  }
+  return { valid: errors.length === 0, errors, warnings, action: action || null, executable };
+}
+
+export function isPreparationTask(task = {}) {
+  const t = task && typeof task === 'object' ? task : {};
+  if (t.preparation === true || t.kind === 'preparation' || t.phase === 'preparation') return true;
+  const action = text(t.action || t.preparationAction).toLowerCase();
+  return PREPARATION_ACTIONS.includes(action) && t.implementation !== true && t.producesCode !== true;
+}
+
 export function evaluateAssignment({ task = {}, workers = [], orchestrator = {}, policy = {}, evidence = {} } = {}) {
   const p = delegationPolicy(policy);
   const required = {
@@ -163,6 +206,26 @@ export function evaluateAssignment({ task = {}, workers = [], orchestrator = {},
     return done('blocked', {
       reasons: ['task is cancelled; cancellation stops recovery and reassignment'],
       requires: ['operator-restart']
+    });
+  }
+  if (isPreparationTask(task)) {
+    const preparation = validatePreparation(task);
+    if (!preparation.valid) {
+      return done('blocked', {
+        blocked: { kind: 'invalid-preparation', detail: preparation.errors.join('; ') },
+        reasons: preparation.errors,
+        requires: ['preparation-scope']
+      });
+    }
+    return done('prepare', {
+      preparation: true,
+      selected: { agent: 'claude', model: null, lane: 'preparation' },
+      reasons: [
+        `preparation (${preparation.action || 'coordination'}) is a normal Orchestrator duty, not a direct-implementation exception`,
+        'production code changes remain delegation-first'
+      ],
+      requires: preparation.warnings.length ? ['record-owner', 'deliverable'] : ['deliverable'],
+      orchestrator: { ...orch, permitted: true }
     });
   }
 

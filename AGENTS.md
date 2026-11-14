@@ -7,7 +7,7 @@ It is a zero-dependency Node ≥ 20 ESM app; `public/` is the dashboard, `src/` 
 ## Start here
 
 - `docs/HANDOFF.md` — current state, machine facts, and open items. Read it first.
-- `docs/orchestration-policy.md` — canonical decision, assignment-verification, failure-return and stopping policy.
+- `docs/orchestration-policy.md` — canonical plan-first preparation, decision, assignment-verification, failure-return and stopping policy.
 - `docs/LLM-WIKI.md` — the LLM-wiki pattern and the key map this repo follows.
 - `GUIDE.md` — one-page operator guide (run, dashboard, models, remote).
 - `README.md` — the external surface: what it reads, writes, and how to run it.
@@ -27,13 +27,79 @@ an agent, lane, model, price, capability, or test result.
 |---|---|
 | Root `AGENTS.md` | Shared repository rules and coordination responsibilities for agents that read it. |
 | Root `CLAUDE.md` | Claude Code instructions pointing to the same coordination policy. |
-| `docs/orchestration-policy.md` | The canonical, detailed policy: decision ownership, assignment verification, completion, failure return, escalation, and stopping conditions. |
+| `docs/orchestration-policy.md` | The canonical, detailed policy: plan-first preparation, decision ownership, assignment verification, completion, failure return, escalation, and stopping conditions. |
 | Backend scheduler | The actual code that detects availability, claims tasks, and dispatches work. |
 | Individual task brief | Each worker’s specific assignment and acceptance criteria. |
 
-Read `docs/orchestration-policy.md` before assigning work. This block and `CLAUDE.md` point to the
-same canonical policy; neither is a substitute for the backend scheduler. A link alone is not proof
-that a runner loaded the file — verify the runner’s instruction-loading path.
+Read `docs/orchestration-policy.md` before planning or assigning work. This block and `CLAUDE.md`
+point to the same canonical policy; neither is a substitute for the backend scheduler. A link alone
+is not proof that a runner loaded the file — verify the runner’s instruction-loading path.
+
+## Plan-first preparation and dispatch
+
+The flow is: **Orchestrator prepares → Hermes checks feasibility → JEV reviews relevant decisions →
+Orchestrator finalizes → Hermes dispatches the approved revision.**
+
+The Orchestrator may directly inspect relevant code and documentation, clarify the objective and
+constraints, investigate architectural relationships, write the implementation plan, define
+interfaces/dependencies/acceptance criteria, prepare bounded worker briefs and verification
+requirements, review Hermes/JEV findings and revise the plan, and review/integrate completed results
+within existing authority. These are normal coordination duties and do **not** require a
+direct-implementation exception.
+
+Production code changes remain delegation-first. Calling work “preparation” must not become a way to
+implement the feature without delegation: a preparation record that changes production code is
+invalid. Delegate bounded research or prototypes when useful, and give any executable investigation a
+clear scope, owner, budget and deliverable.
+
+For nontrivial work, record a versioned plan using this project’s existing plan and task-brief
+conventions (`tasks/TEMPLATE.md`), not a second planning system. Each executable task specifies its
+objective, `Files:` allowlist, acceptance criteria, verification command, dependencies and required
+capabilities. A compact brief is enough for a small, well-understood task. “Firm” means clear
+acceptance criteria and executable assignments, not that every detail is known before work starts.
+
+Plan lifecycle (stable id + integer revision):
+`clarifying → planning → draft → validating → decision-review (if required) → ready → authorized →
+executing → verifying → accepted`, with `needs-revision`, `blocked` and `cancelled`. JEV assessment
+is tracked separately as required/pending/accepted/escalated/unavailable/policy. Saving a plan never
+dispatches; validation does not authorize; dispatch does not mean execution started; execution does
+not mean acceptance.
+
+Hermes validates brief completeness, dependency cycles, file conflicts and workspace isolation, local
+`docs/agents/fleet.json` lanes, supported agents/models/flags/modes, capacity, permissions,
+verification feasibility, and prior decisions or failure evidence. Findings are **blocking** or
+**advisory**, and a rejection returns concrete revisions or alternatives. Busy qualified lanes queue;
+they are not a blocking finding. Hermes obtains JEV assessment where required by the canonical policy.
+JEV provides evidence, not scope authorization, and silence is never approval.
+
+The Orchestrator resolves blocking findings, records why material recommendations were accepted or
+rejected, and authorizes one revision within the user-approved scope. Existing authorization does not
+require repetitive human approval; ask only for new scope, permission, a material unresolved tradeoff,
+or another existing human-approval requirement. Bound revision rounds instead of looping.
+
+Hermes dispatches only from the current authorized revision. Before each dispatch it rechecks
+availability, current model/configuration, dependencies, workspace ownership, permissions, and
+cancellation/pause state. Do not dispatch a draft or obsolete revision, and do not duplicate a task
+when the same authorization arrives again. If only availability changed, adjust scheduling; if scope,
+approach or required capability materially changed, return the affected task to the Orchestrator.
+
+The plan may evolve as evidence arrives. Workers report discoveries without silently expanding scope.
+Hermes identifies affected tasks and requests a bounded amendment; pause only the affected tasks and
+continue independent authorized work. Completed work is preserved by revision. On confirmed failure,
+preserve artifacts and evidence, have Hermes and JEV prepare recovery options, let the Orchestrator
+authorize the decision, and have Hermes revalidate before the next attempt. Preparing or revising a
+plan is not a direct-implementation exception; a last-resort implementation still is.
+
+Use installed skills where they fit preparation, diagnosis, review or verification, and read the
+selected `SKILL.md` before applying it. Skills guide the work; this contract and the backend remain
+authoritative for scope, permissions, ownership, scheduling, recovery and acceptance. A skill must not
+become a competing scheduler or dispatch the same assignments. Record the skill, source, artifact,
+unresolved findings and verification evidence; a skill invocation does not complete a stage. If a
+required skill is unavailable, say so and use the permitted fallback.
+
+Backend enforcement: `src/plan.mjs` owns the lifecycle and dispatch gate; `src/assessment.mjs`
+calls the gate before dispatch; `src/delegation.mjs` separates preparation from implementation; the
+`workplan` CLI records transitions. A dashboard label or prompt line alone is not proof.
 
 Two facts are not a contradiction:
 
@@ -175,17 +241,19 @@ assigned agent with no model (`assignedWithoutModel`) or no available model
 (`assignedWithoutAvailableModel`), treat that lane as unable to handle the task and keep it with
 Claude or choose another assigned lane; never invent a model for it.
 
-### 5. Delegate first — direct implementation is an exception
+### 5. Delegate first — preparation is not an implementation exception
 
-Difficulty alone is not evidence that a worker cannot do the task. Before implementing anything
-yourself, check the evidence in `docs/agents/fleet.json`, `tasks/ROUTING-LOG.md` and the live matrix
-for: a better-matched ready lane, a supported model or execution mode, smaller subtasks with explicit
-interfaces, a bounded investigation or prototype, a specialist implementer paired with an independent
-reviewer, and reassignment informed by the failed attempt. Use the history that exists instead of
-re-running every agent. Queue work while a capable lane is busy — an agent being busy does not mean it
-is incapable.
+Preparation is yours: inspect, clarify, investigate, write the plan, define interfaces and acceptance
+criteria, and prepare worker briefs. None of that needs an exception. Difficulty alone is not evidence
+that a worker cannot do the task. Before implementing production code yourself, check the evidence in
+`docs/agents/fleet.json`, `tasks/ROUTING-LOG.md` and the live matrix for: a better-matched ready lane,
+a supported model or execution mode, smaller subtasks with explicit interfaces, a bounded
+investigation or prototype, a specialist implementer paired with an independent reviewer, and
+reassignment informed by the failed attempt. Use the history that exists instead of re-running every
+agent. Queue work while a capable lane is busy — an agent being busy does not mean it is incapable.
 
-Direct Orchestrator implementation is allowed only when evidence shows at least one of:
+Direct Orchestrator implementation of production code is allowed only when evidence shows at least
+one of:
 
 - no eligible worker has the required capability or access, and the Orchestrator does;
 - delegated approaches failed within `policy.delegation.maxDelegatedRecoveryAttempts`, and the
@@ -197,7 +265,7 @@ task id, why delegation is unsuitable, which alternatives you evaluated, your co
 approach, the exact `Files:` scope, acceptance criteria, `limits.minutes` / `limits.costUsd` within the
 policy maxima, verification, and review. `node src/cli.mjs assign <project> --task <task.json>` applies
 this gate in the backend and records the decision; `recommend_model` returns the same
-`delegation.decision` (`delegate`, `queue`, `blocked`, `orchestrator-exception`). If all actors share
+`delegation.decision` (`prepare`, `delegate`, `queue`, `blocked`, `orchestrator-exception`). If all actors share
 the same missing permission, unavailable service or unclear requirement, mark the task **blocked** and
 request the input — never route around the blocker. Already authorized, bounded work does not need
 fresh approval; ask only when the action needs it under existing permissions or exceeds authorized
@@ -230,6 +298,8 @@ prepare the concrete, reviewable result and request approval — never bypass pr
    - an explicit `Files:` allowlist;
    - a `## How to verify` command;
    - its dependencies and one owner.
+   For plan-backed work, cite the plan id and current authorized revision. A task from a draft,
+   cancelled or obsolete revision is not dispatchable.
 3. Choose one **enabled** worker whose lane matches the task in `fleet.json`. If no lane matches,
    keep the task with Claude and say so; never promote an agent just because it is dispatchable.
    Do not concentrate all dispatches on `codex`: route specialist tasks (`ui`, `api`, `tests`,
@@ -259,18 +329,21 @@ For each task, report:
 
 ```text
 task:        <id>
+plan:        <plan id / compact brief>
+plan-rev:    <authorized revision or n/a>
 difficulty:  difficult | moderate
 model:       Opus | Sonnet
 worker:      <id from fleet.json> / <model from fleet.json>
 files:       <Files: allowlist>
 verify:      <command>
 depends on:  <task ids or none>
-delegation:  <delegate | queue | orchestrator-exception | blocked + evidence>
-JEV:         <accept | escalate | unavailable + reason>
+delegation:  <prepare | delegate | queue | orchestrator-exception | blocked + evidence>
+JEV:         <accept | escalate | unavailable | policy + reason>
 assessment:  <JEV reference or matching policy; dispatch eligibility>
 recovery:    <none | Hermes recommendation + Orchestrator decision>
 Hermes:      <context/spec/capability findings>
 external:    <Context7/AA/modelgrep findings + fetchedAt, or unavailable>
+skills:      <skill used + source/artifact/verification, or not used>
 review:      <what Claude will check before merge>
 ```
 
@@ -281,14 +354,15 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (408 tests)
+npm test                         # node:test suite (597 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups
 node src/cli.mjs context <proj>  # scan + lint a project's docs
 node src/cli.mjs ladder <proj>   # compiled worker order per task type
 node src/cli.mjs lane <proj>     # validate a project lane against the live scan
-node src/cli.mjs assign <proj> --task <task.json>  # delegation gate; records the decision
+node src/cli.mjs assign <proj> --task <task.json>  # preparation/delegation gate; records the decision
+node src/cli.mjs workplan <action>  # draft→validate→authorize→dispatch plan lifecycle
 bin/agent-project <proj> --lane <lane> --brief <task.md>  # dispatch with that lane
 node src/cli.mjs lane <proj> --agent goose --dispatcher ~/bin/agent-dispatch  # private copy
 node src/cli.mjs bootstrap <p>   # fill missing project docs (dry run; --yes writes)
@@ -338,7 +412,9 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - `src/strategy.mjs` — strategy, plan, apply, backups, export.
 - `src/context.mjs` — project scan, `CLAUDE.md` / `AGENTS.md` / `CONTEXT.md` generation, doc lint.
 - `src/orchestrator.mjs` — Claude/JEV/Hermes orchestrator contract inserted into both generated docs.
-- `src/delegation.mjs` — delegation-first assignment/exception/recovery/integration gate and decision log.
+- `src/plan.mjs` — plan lifecycle, Hermes validation, JEV review records, authorization and dispatch gate.
+- `src/assessment.mjs` — Hermes assessment pipeline; calls the plan gate before dispatch.
+- `src/delegation.mjs` — preparation/delegation-first assignment/exception/recovery/integration gate and decision log.
 - `src/ladder.mjs` — routing-log evidence → ordered rungs + `LADDER.md`.
 - `src/tooling.mjs` — RTK + jCodeMunch project files, status and apply.
 - `src/mcp-register.mjs` — user-level jCodeMunch MCP registration for installed agent CLIs.
@@ -352,8 +428,9 @@ ignored by `parseRoutingLog()`; dispatch rows keep `YYYY-MM-DD | agent | lane | 
 - **Zero runtime dependencies.** Do not add one for something Node already does.
 - **Node ≥ 20, ESM.** Keep `.mjs` and `node:test` + `node:assert/strict`.
 - **No invented data.** Parse real files; never guess a price, a model, or a history entry.
-- **Delegate first.** The lead coordinates and integrates; direct implementation is exception-only,
-  bounded by `strategy.policy.delegation` and recorded through `src/delegation.mjs`.
+- **Prepare first, delegate implementation.** The lead inspects, clarifies, plans, defines interfaces
+  and acceptance criteria, and prepares briefs without an exception. Production code changes remain
+  delegation-first, bounded by `strategy.policy.delegation` and recorded through `src/delegation.mjs`.
 - **Writes get backups.** Existing targets are backed up with mode `600` via `src/backup.mjs`.
   Never write `/usr/local/bin/agent-dispatch`; propose the sudo command instead.
 - **Tests before commit.** `npm test` must be green; add a regression test for each bug fix.
@@ -405,5 +482,5 @@ This server runs the **front door** surface: three tools reach every jCodeMunch 
 |---|---|---|---|
 | _none_ | — | no lanes assigned in this project | — |
 
-_Generated by agent2mind on 2026-11-11. No lanes assigned (0 concurrent); one coordinator dispatches._
+_Generated by agent2mind on 2026-11-14. No lanes assigned (0 concurrent); one coordinator dispatches._
 <!-- agent2mind:lanes:end -->

@@ -8,7 +8,7 @@ import { scanProject, renderClaude, renderAgents, renderContext } from './contex
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { backupFile, stamp } from './backup.mjs';
-import { renderPolicy, upsertPolicyPointer } from './policy.mjs';
+import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc } from './policy.mjs';
 
 const STACKS = {
   node:    { setup: 'node',    hint: 'package.json detected' },
@@ -269,7 +269,19 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
   }
 
   const facts = scanProject(dir, { stack: p.stack });
-  add('docs/orchestration-policy.md', renderPolicy(facts), 'canonical coordination policy (never overwritten)');
+  const policyRel = 'docs/orchestration-policy.md';
+  if (exists(policyRel)) {
+    const raw = fs.readFileSync(rel(policyRel), 'utf8');
+    const refreshed = upsertPolicyDoc(raw, facts);
+    entries.push({
+      file: policyRel,
+      action: refreshed.changed ? 'replace' : 'skip',
+      content: refreshed.changed ? refreshed.content : null,
+      note: refreshed.reason
+    });
+  } else {
+    entries.push({ file: policyRel, action: 'create', content: renderPolicy(facts), note: 'canonical coordination policy' });
+  }
   const lanes = ((strategy.projects && strategy.projects[project]) || {}).agents || [];
   const block = laneBlock(strategy, lanes);
 

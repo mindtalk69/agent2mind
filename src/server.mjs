@@ -36,6 +36,7 @@ import { verifyAgent } from './verify.mjs';
 import { researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
 import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
+import { createPlanStore, planSummary } from './plan.mjs';
 import { startAssessmentSupervisor } from './assessment.mjs';
 import { createAdminActions } from './admin-actions.mjs';
 import { createBuildInfo, buildLabel } from './build-info.mjs';
@@ -311,6 +312,17 @@ const server = http.createServer(async (req, res) => {
       const rows = store.list().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 50)
         .map((j) => ({ id: j.id, taskId: j.taskId, project: j.project, revision: j.revision, state: j.state, requires: j.requires || [], summary: j.summary || null, updatedAt: j.updatedAt || null, stages: Object.keys(j.steps || {}) }));
       return json(res, 200, { ok: true, enabled: true, store: store.file, supervisor: ASSESSMENT_SUPERVISOR.status(), assessments: rows });
+    }
+    if (url.pathname === '/api/plans' && req.method === 'GET') {
+      const store = createPlanStore();
+      const plans = store.list().map(planSummary).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+      return json(res, 200, { ok: true, store: store.file, plans });
+    }
+    if (url.pathname.startsWith('/api/plans/') && req.method === 'GET') {
+      const id = decodeURIComponent(url.pathname.slice('/api/plans/'.length));
+      const plan = createPlanStore().get(id);
+      if (!plan) return json(res, 404, { ok: false, error: 'plan not found', id });
+      return json(res, 200, { ok: true, plan: planSummary(plan) });
     }
     if (url.pathname === '/api/coordination/inbox' && req.method === 'GET') {
       return json(res, 200, { ok: true, ...readCoordinationInbox({ limit: Number(url.searchParams.get('limit') || 50) }) });

@@ -18,8 +18,27 @@ hermes submit --task <task.json>`, or an `objective.submitted` coordination reco
 | external evidence | AA free model list (help first, quota-aware) + modelgrep for up to 3 shortlisted lanes, exact identity only, TTL cache | `evidence.requested` → `evidence.received` / `evidence.unavailable` |
 | interpretation | deliverable, acceptance, capabilities/tools, constraints/dependencies, proposed agent/model/mode, evidence, uncertainties | (stored on the job) |
 | JEV | fresh `jev_check_decision`, or a valid JEV-reviewed routine policy (`assessment-policies.json`, 24 h, keyed by project/task type/agent/model/fleet hash/availability hash); never for `impact: high` | `jev.check.*`, `assignment.verified` |
-| dispatch | only when `authorization.dispatch` is true and nothing is queued: `bin/agent-project … --bg`; "assigned" only after the dispatcher returns 0 | `assignment.authorized`, `dispatch.requested`, `dispatch.acknowledged` / `dispatch.failed` |
+| plan gate | a plan-backed package must carry `planId`, `planRevision` and (usually) `planTaskId`; `src/plan.mjs` refuses drafts, cancelled plans, stale revisions, unresolved blocking findings, missing required assessments, dependency waits, workspace conflicts and duplicate dispatch | `plan.task.dispatched` / `assessment.blocked` |
+| dispatch | only when `authorization.dispatch` is true, the plan gate passed (when a plan is used), and nothing is queued: `bin/agent-project … --bg`; "assigned" only after the dispatcher returns 0 | `assignment.authorized`, `dispatch.requested`, `dispatch.acknowledged` / `dispatch.failed` |
 | report | one line to the Orchestrator: selected agent/model, why, evidence freshness, JEV outcome, dispatch status | `supervision.report` (+ inbox) |
+
+### Plan-first dispatch gate (2026-11-14)
+
+The Orchestrator now prepares a versioned plan and hands it to Hermes for executability validation.
+Hermes checks brief completeness, dependency cycles, file conflicts, project lanes, supported
+agents/models/flags, capacity, permissions, verification feasibility and prior failure evidence, and
+classifies findings as blocking or advisory. JEV reviews decisions the canonical policy requires; the
+assessment pipeline records the evidence on the plan task. The Orchestrator resolves blocking findings
+and authorizes one revision.
+
+A plan-backed task package adds `planId`, `planRevision` and `planTaskId`. Before dispatch,
+`src/assessment.mjs` calls `dispatchGate()` from `src/plan.mjs`. It refuses a draft, cancelled,
+needs-revision or obsolete revision; it also refuses missing acceptance criteria, unresolved blocking
+findings, a required JEV assessment that was not obtained, unmet dependencies, an overlapping active
+workspace, and a duplicate authorization. A repeated authorization returns the existing attempt, not a
+second worker. `node src/cli.mjs workplan …` records the lifecycle transitions; the Hermes prompt in
+`docs/hermes-supervisor-instructions.txt` carries the runtime rules. The backend evidence is
+authoritative: a dashboard label or prompt line alone is not proof.
 
 Holds: JEV escalate / `no_api_key` / error → `awaiting-orchestrator`; no eligible lane → `blocked`;
 missing package fields → `needs-clarification` with the missing list; restart between dispatch request

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { scanProject, renderClaude, renderAgents, renderContext, lintDocs } from '../src/context.mjs';
 import { bootstrapPlan, bootstrapApply } from '../src/scaffold.mjs';
-import { policyPointer, upsertPolicyPointer } from '../src/policy.mjs';
+import { policyPointer, upsertPolicyPointer, upsertPolicyDoc, renderPolicy, POLICY_BODY_START, PROJECT_SPECIFIC_START, PROJECT_SPECIFIC_END } from '../src/policy.mjs';
 
 function fixture(files = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-context-'));
@@ -57,6 +57,8 @@ test('renderClaude carries detected commands and points at the rest of the set',
   assert.match(md, /docs\/orchestration-policy\.md/);
   assert.match(md, /dispatcher-agnostic/);
   assert.match(md, /Delegate first/);
+  assert.match(md, /## Plan first/);
+  assert.match(md, /Do not dispatch a draft or obsolete revision/);
   assert.match(md, /<!-- lanes -->/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -68,6 +70,7 @@ test('renderAgents keeps the scope rule and does not invent a command', () => {
   assert.match(md, /Work only inside the files named in your brief/);
   assert.match(md, /docs\/orchestration-policy\.md/);
   assert.match(md, /Delegate first/);
+  assert.match(md, /Plan before dispatch/);
   assert.match(md, /`npm test`/);
   assert.doesNotMatch(md, /pnpm/);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -90,6 +93,37 @@ test('renderContext seeds a glossary but never invents terms', () => {
   assert.match(md, /## Ubiquitous language/);
   assert.match(md, /no terms captured yet/);
   assert.doesNotMatch(md, /Laporan|Pengaduan/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a generated policy copy refreshes its managed body and preserves project-specific constraints', () => {
+  const dir = nodeFixture();
+  const facts = scanProject(dir);
+  const first = renderPolicy(facts, { date: '2026-11-01' });
+  assert.match(first, /## Project-specific constraints/);
+  assert.ok(first.includes(POLICY_BODY_START));
+  const custom = first.replace(
+    new RegExp(`${PROJECT_SPECIFIC_START}[\\s\\S]*?${PROJECT_SPECIFIC_END}`),
+    `${PROJECT_SPECIFIC_START}\nFlutter 3.47.0 is pinned; Rive probes require Windows.\n${PROJECT_SPECIFIC_END}`
+  );
+  const refreshed = upsertPolicyDoc(custom, facts, { date: '2026-11-14' });
+  assert.equal(refreshed.managed, true);
+  assert.equal(refreshed.changed, true);
+  assert.match(refreshed.content, /Flutter 3\.47\.0 is pinned; Rive probes require Windows\./);
+  assert.match(refreshed.content, /Plan-first preparation and dispatch/);
+  assert.match(refreshed.content, /policy-body:start/);
+  assert.doesNotMatch(refreshed.content, /2026-11-01/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a hand-written policy is never overwritten by the generator', () => {
+  const dir = nodeFixture();
+  const facts = scanProject(dir);
+  const hand = '# Orchestration policy — demo\n\nHand-written rule.\n';
+  const result = upsertPolicyDoc(hand, facts);
+  assert.equal(result.managed, false);
+  assert.equal(result.changed, false);
+  assert.match(result.content, /Hand-written rule/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

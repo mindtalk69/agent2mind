@@ -105,13 +105,17 @@ probability checks, Hermes for assignment verification, dispatch and reliable de
 live” table and points to `docs/orchestration-policy.md`, the canonical policy for decision ownership,
 assignment verification, completion, failure return, escalation and stopping conditions. A confirmed
 failure returns to the Orchestrator: Hermes recommends and JEV advises, but neither retries or
-reassigns on its own. The block also carries the delegation-first rule: the Orchestrator coordinates
-and integrates, queues while capable lanes are busy, and implements directly only through a recorded
-exception (`strategy.policy.delegation`, `src/delegation.mjs`). `recommend_model` returns the same
-decision (`delegate`, `queue`, `blocked`, `orchestrator-exception`), and
-`node src/cli.mjs assign <project> --task <task.json>` evaluates and records it.
-`node src/cli.mjs policy <project>|--all [--yes]` places only that policy and the root-instruction
-pointer.
+reassigns on its own. The block also carries the plan-first workflow: the Orchestrator may inspect,
+clarify, investigate, write the plan, define interfaces and acceptance criteria, and prepare briefs
+without a direct-implementation exception; production code changes remain delegation-first. Hermes
+validates the plan, JEV reviews required decisions, the Orchestrator authorizes one revision, and
+Hermes dispatches only from it. Draft plans and obsolete revisions cannot dispatch. The delegation
+gate still records direct implementation through a `strategy.policy.delegation` exception
+(`src/delegation.mjs`); `recommend_model` returns `prepare`, `delegate`, `queue`, `blocked`, or
+`orchestrator-exception`, and `node src/cli.mjs assign <project> --task <task.json>` evaluates and
+records it. `node src/cli.mjs workplan <draft|submit|validate|authorize|gate|amend|cancel>` records
+the plan lifecycle; `node src/cli.mjs policy <project>|--all [--yes]` places the policy and the
+root-instruction pointer.
 
 The generated `fleet.json` also carries the project's concurrency: `policy.maxConcurrent` is the
 effective limit — all assigned lanes that are ready and dispatchable, or the lower of that and an
@@ -600,11 +604,13 @@ node src/cli.mjs export > docs/STRATEGY.md   # run as the service user for accur
 node src/cli.mjs ladder sim-koreksi          # ordered fallback rungs per task type, with citations
 node src/cli.mjs ladder sim-koreksi --write  # → <project>/docs/agents/LADDER.md (needs local history)
 node src/cli.mjs context sim-koreksi         # scan one project's docs, then lint them
-node src/cli.mjs assign sim-koreksi --task tasks/T-1.json  # delegation gate (records the decision)
+node src/cli.mjs assign sim-koreksi --task tasks/T-1.json  # delegation/preparation gate (records the decision)
+node src/cli.mjs workplan list               # plan revisions, states, blocking findings
+node src/cli.mjs workplan draft --file tasks/plan.json  # save a draft; never dispatches
 node src/cli.mjs bootstrap sim-koreksi       # fill missing schema/glossary/setup files (--yes writes)
 node src/cli.mjs policy sim-koreksi          # only the orchestration policy + root pointer (--yes writes)
 node src/cli.mjs policy --all --yes          # place it in every fleet project
-node src/cli.mjs policy --all --yes --refresh  # regenerate existing copies too (600 backups)
+node src/cli.mjs policy --all --yes --refresh  # refresh managed policy bodies; keep project-specific sections
 node src/cli.mjs new my-app --stack=python --lanes=codex,pi
 node src/cli.mjs stacks                # available stacks
 ```
@@ -622,7 +628,7 @@ Environment overrides: `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME`,
 | `~/.config/goose/config.yaml` | the active provider's `model:` (+ any `*_MODEL`/`*_DEPLOYMENT_NAME` naming the old model) when goose uses a custom provider; fallback providers untouched; `GOOSE_FLAGS` drops `--model` | `.agent2mind.bak.<ts>` |
 | `~/.profile`, `~/.bashrc` | muse's `export MUSE_FLAGS=…` line, replaced in place | `.agent2mind.bak.<ts>` |
 | `<project>/docs/agents/fleet.json` | lane map, merged into existing | `.agent2mind.bak.<ts>` |
-| `<project>/docs/orchestration-policy.md` | canonical coordination policy: decision ownership, assignment verification, failure return, escalation; created once, never overwritten | none (create-only) |
+| `<project>/docs/orchestration-policy.md` | plan-first coordination policy: preparation, decision ownership, assignment verification, failure return, escalation; managed body refreshed, project-specific section preserved; hand-written policy left alone | `.agent2mind.bak.<ts>` on refresh |
 | `~/.claude/CLAUDE.md` | lane table between `agent2mind:lanes` markers (opt-in) | `.agent2mind.bak.<ts>` |
 | `data/agents.json`, `data/strategy.json` | the roster and the strategy (versioned) | git |
 

@@ -197,9 +197,10 @@ It creates a repo that is fleet-ready on day one:
 - `.agent-setup.sh` — the right dependency step for the stack (`pnpm install`, `venv + pip`, `flutter pub get`, `go mod download`); agent-dispatch runs it instead of guessing
 - `AGENTS.md` + `CLAUDE.md` — worker protocol and lead commands, both scanned from the repo, with the
   LLM-wiki key map so an agent knows which file is `schema`, `index`, `log` or `glossary`
-- `docs/orchestration-policy.md` — the canonical coordination policy: decision ownership, assignment
-  verification, completion, failure return, escalation and stopping conditions (root
-  `AGENTS.md`/`CLAUDE.md` point to it)
+- `docs/orchestration-policy.md` — the canonical coordination policy: plan-first preparation, decision
+  ownership, assignment verification, completion, failure return, escalation and stopping conditions
+  (root `AGENTS.md`/`CLAUDE.md` point to it). The generated project copy refreshes its managed body and
+  keeps a project-specific constraints section outside the markers.
 - `CONTEXT.md` — the glossary skeleton: the one document a scan can seed but not fill
 - optional `git init` + first commit, and registration in the strategy with `apply=true`
 
@@ -229,11 +230,13 @@ node src/cli.mjs ladder sim-koreksi --write  # → <project>/docs/agents/LADDER.
 node src/cli.mjs context sim-koreksi         # scan one project's docs + lint them
 node src/cli.mjs lane sim-koreksi --lane "core implementation"  # validate a project lane
 node src/cli.mjs assign sim-koreksi --task tasks/T-1.json  # delegation gate; records its decision
+node src/cli.mjs workplan list               # plan lifecycle records, revisions and blocking findings
+node src/cli.mjs workplan draft --file tasks/plan.json  # save a draft (never dispatches)
 bin/agent-project sim-koreksi --lane "core implementation" --brief tasks/t.md  # dispatch with that lane
 node src/cli.mjs bootstrap sim-koreksi       # fill whatever is missing (dry run; --yes writes)
 node src/cli.mjs policy sim-koreksi          # only the orchestration policy + root docs (dry run)
 node src/cli.mjs policy --all --yes          # place/refresh root pointers in every fleet project
-node src/cli.mjs policy --all --yes --refresh  # also regenerate existing policy copies (600 backups)
+node src/cli.mjs policy --all --yes --refresh  # refresh managed policy bodies, preserve project-specific sections (600 backups)
 ```
 
 ## Project documents and the LLM-wiki pattern
@@ -249,7 +252,7 @@ it carries the key map, the log-entry pattern, and the ingest/query/lint loop.
 | `glossary` | `CONTEXT.md` | the project's own language | a human/LLM, incrementally |
 | `log` | `tasks/ROUTING-LOG.md` | dispatch rows + `## [date] <op> \| title` wiki entries | every dispatch / ingest, append-only |
 | `index` | `docs/agents/LADDER.md` | the compiled order per task type | `ladder --write`, derived |
-| `policy` | `docs/orchestration-policy.md` | decision ownership, assignment verification, delegation-first gate, integration, completion, failure return, escalation, stopping conditions | `bootstrap` / `policy`, once, then human-owned |
+| `policy` | `docs/orchestration-policy.md` | plan-first preparation, decision ownership, assignment verification, delegation-first gate, integration, completion, failure return, escalation, stopping conditions | `bootstrap` / `policy`; managed body generated, project-specific section human-owned |
 
 The codebase is the raw source: read it, never rewrite it to fit the docs. Wiki log entries use the
 parseable key `## [YYYY-MM-DD] <ingest|query|lint> | <title>`; dispatch rows keep their column format,
@@ -261,8 +264,10 @@ touches the code.
 description. `bootstrap --all` plans every scanned project in the strategy (skipping this repo) and still writes
 nothing without `--yes`. It never overwrites a hand-written `CLAUDE.md`, `AGENTS.md` or `CONTEXT.md` — it
 only fills what is missing, appends the lane block between markers, and inserts the
-`docs/orchestration-policy.md` pointer. `policy <project>|--all [--yes]` is the narrower command: it
-places only that policy and the root-instruction pointer, leaving every other project file alone. `context` is the read-only audit:
+`docs/orchestration-policy.md` pointer. For an existing generated policy copy it refreshes the managed
+body and preserves the project-specific constraints section; a hand-written policy is left alone.
+`policy <project>|--all [--yes]` is the narrower command: it places only that policy and the
+root-instruction pointer, leaving every other project file alone. `context` is the read-only audit:
 it prints the scan, checks that paths the docs promise still exist, that the glossary has terms, and
 that the ladder is newer than the log it was built from. A missing ladder is not a lint failure: it is
 derived and intentionally absent until the project has its own dispatches.
@@ -780,6 +785,8 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
 
 - treat `docs/agents/fleet.json` as the project-assignment source of truth for lanes, models, flags
   and policy — `dispatchable` in the live matrix is machine support, not a lane;
+- prepare first: inspect, clarify, investigate, write the plan, define interfaces and acceptance
+  criteria, and prepare worker briefs; preparation needs no direct-implementation exception;
 - use **Opus** for difficult/ambiguous/high-risk planning and review, **Sonnet** for moderate,
   well-scoped work;
 - give JEV the independent suitability/probability check and treat `escalate`/`no_api_key`/error as
@@ -788,9 +795,10 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
   recover a failure on its own;
 - return a confirmed failure to the Orchestrator, who chooses retry, reassignment, decomposition,
   deferral, cancellation, escalation or a bounded last-resort exception;
-- decompose every task with an owner, `Files:` allowlist, verify command and dependencies;
-- delegate first: difficult work goes to a capable worker, and the Orchestrator implements directly
-  only through a recorded, bounded exception (`strategy.policy.delegation`);
+- decompose every task with an owner, `Files:` allowlist, verify command and dependencies; a
+  nontrivial task cites its plan id and authorized revision;
+- delegate implementation: production code changes go to a capable worker, and the Orchestrator
+  implements directly only through a recorded, bounded exception (`strategy.policy.delegation`);
 - queue while capable lanes are busy; a shared permission/environment/requirement blocker is reported,
   never routed around;
 - treat integration as a first-class task: merge only after required checks, reviews, combined-behavior
@@ -801,8 +809,13 @@ The source is `src/orchestrator.mjs`. It tells Claude to:
 - report the required handoff fields or stop rather than guessing.
 
 The same gate runs in the backend (`src/delegation.mjs`): `recommend_model` returns
-`delegation.decision`, `node src/cli.mjs assign <project> --task <task.json>` evaluates one task, and
-each dispatched lane is recorded. Decisions are appended to
+`delegation.decision` (`prepare`, `delegate`, `queue`, `blocked`, `orchestrator-exception`),
+`node src/cli.mjs assign <project> --task <task.json>` evaluates one task, and each dispatched lane is
+recorded. `src/plan.mjs` adds the plan-first lifecycle and the dispatch gate used by the assessment
+pipeline: drafts, stale revisions, cancellation, missing required assessments, unresolved blocking
+findings, dependency waits and duplicate authorization cannot reach the dispatcher. `node src/cli.mjs
+workplan …` records the transitions and `/api/plans` exposes the current revision, findings, JEV state
+and authorization. Decisions are appended to
 `~/.config/agent2mind/assignments.jsonl` (600; `AGENT2MIND_ASSIGNMENT_LOG` overrides the path) and
 mirrored to the gitignored `data/assignments.jsonl` (644) so the service-account dashboard can read
 the coordinator's records. While an exception is current, the Architecture view shows **“Orchestrator implementing — exception”** with

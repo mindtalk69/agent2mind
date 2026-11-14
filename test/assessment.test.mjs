@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore, localEligibility, readProjectFleet, taskRevision, normalizeTaskPackage } from '../src/assessment.mjs';
 import { createEvidenceCache, aaCatalog, matchIdentity, requestedIdentity, modelgrepLookup, sameModelId } from '../src/model-evidence.mjs';
 import { deriveCoordination } from '../src/coordination.mjs';
+import { createPlanStore, draftPlan, validatePlan, applyValidation, authorizePlan, amendPlan } from '../src/plan.mjs';
 
 // All tests here are MOCKED: no network, no JEV key, no dispatcher.
 
@@ -63,12 +64,13 @@ function setup(opts = {}) {
   const f = fixture(opts);
   const events = [];
   const store = createAssessmentStore({ file: path.join(f.dir, 'assessments.jsonl') });
+  const planStore = opts.planStore || createPlanStore({ file: path.join(f.dir, 'plans.jsonl') });
   const cache = createEvidenceCache({ file: path.join(f.dir, 'cache.json') });
   const aaClient = fakeAaClient();
   const dispatched = [];
   const jevCalls = [];
   const assessor = createAssessor({
-    store, cache, now: () => NOW,
+    store, planStore, cache, now: () => NOW,
     record: (e) => { const event = { ...e, id: `${events.length}`, at: new Date(NOW).toISOString() }; events.push(event); return { ok: true, event }; },
     readCaps: () => caps(),
     readFleet: (root) => readProjectFleet(root),
@@ -96,7 +98,7 @@ function setup(opts = {}) {
     jev: jevAccept, dispatch: async ({ lane }) => { dispatched.push(lane.agent); return { ok: true }; }, inbox: () => {},
     ...overrides
   });
-  return { f, events, store, cache, aaClient, dispatched, jevCalls, assessor, pkg, secondRunner, types: () => events.map((e) => e.type) };
+  return { f, events, store, planStore, cache, aaClient, dispatched, jevCalls, assessor, pkg, secondRunner, types: () => events.map((e) => e.type) };
 }
 
 test('end-to-end (mocked): one handoff → ack, shortlist, evidence, JEV, dispatch acknowledged, report', async () => {
@@ -360,3 +362,46 @@ test('parallel tasks distribute across idle eligible lanes instead of piling ont
   assert.deepEqual(s.dispatched, ['codex', 'pi']);
 });
 
+
+test('a plan-backed assessment cannot bypass the plan revision dispatch gate', async () => {
+  const s = setup();
+  const planTask = {
+    id: 't1', objective: 'Add parser', taskType: 'core', capabilities: ['core'],
+    files: ['src/parser.mjs', 'test/parser.test.mjs'], acceptance: ['npm test green'], verify: 'npm test', dependsOn: []
+  };
+  const draft = s.planStore.draft({
+    id: 'plan-gate', project: 'proj', projectRoot: s.f.root,
+    objective: 'Add parser', outcome: 'Parser is covered', scope: { authorizedBy: 'user' },
+    tasks: [planTask]
+  });
+  const blocked = s.assessor.submit(s.pkg({ id: 't1', planId: draft.id, planRevision: 1, planTaskId: 't1' }));
+  const blockedRun = await s.assessor.run(blocked.job.id);
+  assert.equal(blockedRun.job.state, 'awaiting-orchestrator');
+  assert.deepEqual(s.dispatched, []);
+  assert.match(blockedRun.job.summary, /draft|validation/);
+
+  const worker = { id: 'codex', ready: true, dispatchable: true, enabled: true, capabilities: ['core'], permissions: [], capacity: { status: 'idle' } };
+  const validation = validatePlan(draft, { workers: [worker] });
+  assert.equal(validation.ok, true);
+  const authorized = authorizePlan(applyValidation(draft, validation), { by: 'claude' });
+  assert.equal(authorized.ok, true);
+  s.planStore.put(authorized.plan);
+
+  const dispatched = s.assessor.submit(s.pkg({ id: 't2', planId: draft.id, planRevision: 1, planTaskId: 't1' }));
+  const dispatchedRun = await s.assessor.run(dispatched.job.id);
+  assert.equal(dispatchedRun.job.state, 'dispatched');
+  assert.deepEqual(s.dispatched, ['codex']);
+  const after = s.planStore.get(draft.id);
+  assert.equal(after.state, 'executing');
+  assert.equal(after.tasks[0].state, 'dispatched');
+  assert.equal(after.tasks[0].attempt, 1);
+
+  const amended = amendPlan(authorized.plan, {}, { affectedTaskIds: ['t1'], reason: 'new evidence' });
+  assert.equal(amended.ok, true);
+  s.planStore.put(amended.plan);
+  const stale = s.assessor.submit(s.pkg({ id: 't3', planId: draft.id, planRevision: 1, planTaskId: 't1', files: ['src/other.mjs'] }));
+  const staleRun = await s.assessor.run(stale.job.id);
+  assert.equal(staleRun.job.state, 'awaiting-orchestrator');
+  assert.deepEqual(s.dispatched, ['codex'], 'a stale plan revision must not launch a second worker');
+  assert.match(staleRun.job.summary, /stale-revision/);
+});

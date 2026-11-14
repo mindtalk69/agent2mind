@@ -8,9 +8,14 @@ import { thirdPartyText } from './third-party.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
-import { renderPolicy, upsertPolicyPointer, POLICY_REL } from './policy.mjs';
+import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
 import { validateLane, readFleet } from './lane.mjs';
-import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException } from './delegation.mjs';
+import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException, isPreparationTask } from './delegation.mjs';
+import {
+  createPlanStore, draftPlan, startPreparation, submitPlan, validatePlan, applyValidation, finalizePlan,
+  authorizePlan, dispatchGate, markDispatched, markTaskAccepted, amendPlan, cancelPlan, recordDecisionReview,
+  recordSkillUse, planSummary, acceptPlan, defaultPlanStore
+} from './plan.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from './coordination.mjs';
 import { planSweeps, sweepShellScript, sweepSummary } from './sweeps.mjs';
 import { buildCapacity } from './capacity.mjs';
@@ -267,7 +272,7 @@ if (cmd === 'assign') {
   if (task.taskType && !task.capabilities) task.capabilities = [task.taskType];
   const fleet = readFleet(project.dir);
   const lanes = fleet.fleet && Array.isArray(fleet.fleet.lanes) ? fleet.fleet.lanes.filter((l) => l && l.agent) : [];
-  if (fleet.error || (!lanes.length && !exception)) {
+  if (fleet.error || (!lanes.length && !exception && !isPreparationTask(task))) {
     console.error(`assign: ${project.name} has no usable lane (${fleet.error || 'empty lanes'}); no worker can be assigned here`);
     process.exit(4);
   }
@@ -317,7 +322,7 @@ if (cmd === 'assign') {
       });
     } catch (e) { logError = logError || String((e && e.message) || e); }
   }
-  const codes = { delegate: 0, queue: 3, blocked: 4, 'orchestrator-exception': 5 };
+  const codes = { prepare: 0, delegate: 0, queue: 3, blocked: 4, 'orchestrator-exception': 5 };
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify({ project: project.name, task: task.id || null, decision: gate.decision, gate, record, coordination: coordination && coordination.event || null, log: logged, logError }, null, 2));
     process.exit(codes[gate.decision] ?? 1);
@@ -332,6 +337,269 @@ if (cmd === 'assign') {
   if (logged) console.log(`record   ${logged}`);
   if (logError) console.log(`record   not written: ${logError}`);
   process.exit(codes[gate.decision] ?? 1);
+}
+if (cmd === 'workplan') {
+  // Plan-first preparation and dispatch lifecycle. A saved plan is not
+  // validated, validation is not authorization, and only an authorized
+  // revision can pass the dispatch gate.
+  const usage = [
+    'usage: node src/cli.mjs workplan draft --file <plan.json>',
+    '       node src/cli.mjs workplan prepare <plan-id> --phase clarifying|planning',
+    '       node src/cli.mjs workplan submit <plan-id>',
+    '       node src/cli.mjs workplan validate <plan-id>',
+    '       node src/cli.mjs workplan review <plan-id> --outcome accept|escalate|unavailable [--task T1]',
+    '       node src/cli.mjs workplan authorize <plan-id> --revision <n> [--by claude] [--authority text] [--human]',
+    '       node src/cli.mjs workplan gate <plan-id> --task <task-id> [--revision <n>]',
+    '       node src/cli.mjs workplan mark-dispatched <plan-id> --task <task-id> [--agent id]',
+    '       node src/cli.mjs workplan accept-task <plan-id> --task <task-id> [--result text]',
+    '       node src/cli.mjs workplan amend <plan-id> --file <patch.json> --affected <task,ids> --reason <text>',
+    '       node src/cli.mjs workplan skill <plan-id> --skill <name> [--source path] [--artifact path] [--task id] [--finding text] [--verify text]',
+    '       node src/cli.mjs workplan cancel <plan-id> [--reason text]',
+    '       node src/cli.mjs workplan accept <plan-id>',
+    '       node src/cli.mjs workplan show <plan-id> | list [--json]'
+  ].join('\n');
+  const flag = (name, fallback = '') => {
+    const i = process.argv.indexOf('--' + name);
+    return i >= 0 && process.argv[i + 1] != null && !String(process.argv[i + 1]).startsWith('--') ? process.argv[i + 1] : fallback;
+  };
+  const json = process.argv.includes('--json');
+  const action = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : 'list';
+  const idArg = process.argv[4] && !process.argv[4].startsWith('--') ? process.argv[4] : null;
+  const store = createPlanStore();
+  const emit = (plan, type, extra = {}) => {
+    try {
+      return recordCoordination({
+        type,
+        project: plan.project,
+        objective: plan.objective,
+        objectiveId: plan.id,
+        correlationId: plan.id,
+        handoffId: plan.id,
+        actor: extra.actor || 'orchestrator',
+        taskId: extra.taskId || null,
+        status: extra.status || plan.state,
+        detail: extra.detail || `${type} · ${plan.id} revision ${plan.revision} · ${plan.state}`,
+        data: { planId: plan.id, revision: plan.revision, state: plan.state, ...(extra.data || {}) }
+      });
+    } catch { return null; }
+  };
+  const finish = (plan, extra = {}) => {
+    const summary = planSummary(plan);
+    if (json) { console.log(JSON.stringify({ ok: extra.ok !== false, plan: summary, ...extra }, null, 2)); process.exit(extra.exitCode || 0); }
+    console.log(`plan     ${summary.id} · revision ${summary.revision}`);
+    console.log(`state    ${summary.stateLabel}`);
+    if (summary.tone) console.log(`tone     ${summary.tone}`);
+    console.log(`tasks    ${summary.counts.tasks} · queued ${summary.counts.queued} · running ${summary.counts.running} · accepted ${summary.counts.accepted} · paused ${summary.counts.paused}`);
+    console.log(`JEV      ${summary.jev.state}${summary.jev.required ? ' (required)' : ''}`);
+    if (summary.authorization) console.log(`auth     ${summary.authorization.by} · revision ${summary.authorization.revision}`);
+    for (const finding of summary.blocking) console.log(`blocking ${finding.code}: ${finding.detail}`);
+    for (const finding of summary.advisory.slice(0, 5)) console.log(`advisory ${finding.code}: ${finding.detail}`);
+    if (extra.detail) console.log(extra.detail);
+    for (const warning of extra.warnings || []) console.log(`warn     ${warning}`);
+    process.exit(extra.exitCode || 0);
+  };
+  const need = (plan) => {
+    if (plan) return plan;
+    console.error(`workplan: no plan "${idArg || ''}" (store ${store.file})`);
+    process.exit(2);
+  };
+  const readJson = (file) => {
+    try { return JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')); }
+    catch (e) { console.error(`workplan: cannot read ${file}: ${e.message}`); process.exit(2); }
+  };
+  const save = (plan) => { const saved = store.put(plan); return saved; };
+  const fleetFor = (plan) => {
+    if (!plan.projectRoot) return { fleet: null, workers: null };
+    const found = readFleet(plan.projectRoot);
+    if (found.error) return { fleet: { ok: false, error: found.error }, workers: [] };
+    const lanes = (found.fleet.lanes || []).filter((lane) => lane && lane.agent);
+    const capacity = lanes.length ? buildCapacity({ agents: scan.agents, strategy: strategy.agents, projects: scan.projects }) : {};
+    return {
+      fleet: {
+        ok: true,
+        assignmentSource: 'local',
+        lanes: lanes.map((lane) => ({
+          agent: lane.agent, lane: lane.lane || '', model: lane.model ?? null,
+          ready: lane.ready == null ? true : !!lane.ready,
+          dispatchable: lane.dispatchable == null ? true : !!lane.dispatchable,
+          enabled: lane.enabled !== false,
+          permissions: Array.isArray(lane.permissions) ? lane.permissions : []
+        }))
+      },
+      workers: lanes.map((lane) => {
+        const agent = scan.agents.find((a) => a.id === lane.agent) || {};
+        const model = lane.model || (agent.model && agent.model.value) || null;
+        const modelRow = model ? (agent.models || []).find((row) => row.id === model) : null;
+        return {
+          id: lane.agent,
+          lane: lane.lane || agent.lane || '',
+          model,
+          modelAvailable: modelRow ? !!modelRow.available : null,
+          ready: !!agent.ready && lane.ready !== false,
+          dispatchable: agent.dispatchable !== false && lane.dispatchable !== false,
+          enabled: lane.enabled !== false,
+          permissions: Array.isArray(lane.permissions) ? lane.permissions : [],
+          capacity: capacity[lane.agent] || null
+        };
+      })
+    };
+  };
+
+  if (action === 'list') {
+    const plans = store.list().map(planSummary).sort((a, b) => String(b.id).localeCompare(String(a.id)));
+    if (json) { console.log(JSON.stringify({ ok: true, store: store.file, plans }, null, 2)); process.exit(0); }
+    console.log(`store ${store.file}`);
+    for (const plan of plans) console.log(`${plan.id.padEnd(36)} r${String(plan.revision).padEnd(3)} ${plan.stateLabel.padEnd(20)} ${plan.counts.tasks} task(s)`);
+    process.exit(0);
+  }
+  if (action === 'show') {
+    const plan = need(store.get(idArg));
+    finish(plan, { detail: `${plan.objective}` });
+  }
+  if (action === 'draft') {
+    const file = flag('file');
+    if (!file) { console.error(usage); process.exit(2); }
+    const raw = readJson(file);
+    const plan = store.draft(raw);
+    emit(plan, 'plan.drafted', { data: { objective: plan.objective, tasks: plan.tasks.map((task) => task.id) } });
+    finish(plan, { detail: `saved to ${store.file}; saving a draft never triggers dispatch` });
+  }
+  if (action === 'prepare') {
+    const plan = need(store.get(idArg));
+    const result = startPreparation(plan, { phase: flag('phase', 'clarifying') });
+    if (!result.ok) { console.error(`workplan: ${result.error}`); process.exit(2); }
+    const saved = save(result.plan);
+    emit(saved, 'plan.preparation', { data: { phase: saved.state } });
+    finish(saved);
+  }
+  if (action === 'submit') {
+    const plan = need(store.get(idArg));
+    const result = submitPlan(plan);
+    if (!result.ok) { console.error(`workplan: ${result.error}`); process.exit(2); }
+    const saved = save(result.plan);
+    emit(saved, 'plan.submitted');
+    finish(saved, { detail: 'submitted to Hermes for executability validation' });
+  }
+  if (action === 'validate') {
+    const plan = need(store.get(idArg));
+    const { fleet, workers } = fleetFor(plan);
+    const evaluation = validatePlan(plan, { fleet, workers, policy: strategy.policy });
+    const next = applyValidation(plan, evaluation);
+    const saved = save(next);
+    emit(saved, 'plan.validated', {
+      data: {
+        findings: evaluation.findings,
+        blocking: evaluation.blocking,
+        advisory: evaluation.advisory,
+        assignments: evaluation.assignments,
+        jev: planSummary(saved).jev
+      },
+      detail: evaluation.ok ? `validated revision ${saved.revision}; ${evaluation.advisory.length} advisory finding(s)` : `needs revision: ${evaluation.blocking.map((f) => f.code).join(', ')}`
+    });
+    finish(saved, { ok: evaluation.ok, exitCode: evaluation.ok ? 0 : 4 });
+  }
+  if (action === 'review') {
+    const plan = need(store.get(idArg));
+    const outcome = flag('outcome', 'accept');
+    const taskId = flag('task') || null;
+    const probability = flag('probability');
+    const next = recordDecisionReview(plan, {
+      source: 'jev', taskId, outcome, probability: probability ? Number(probability) : null,
+      detail: flag('detail') || null, at: new Date().toISOString()
+    });
+    const saved = save(next);
+    emit(saved, 'plan.decision.reviewed', { data: { assessment: { taskId, outcome, probability: probability ? Number(probability) : null }, jev: planSummary(saved).jev } });
+    finish(saved, { ok: outcome === 'accept', exitCode: outcome === 'accept' ? 0 : 4 });
+  }
+  if (action === 'authorize') {
+    const plan = need(store.get(idArg));
+    const result = authorizePlan(plan, {
+      by: flag('by', 'claude'), authority: flag('authority', 'orchestrator'),
+      revision: flag('revision') ? Number(flag('revision')) : null,
+      humanApproval: process.argv.includes('--human')
+    });
+    if (!result.ok) {
+      if (json) console.log(JSON.stringify({ ok: false, error: result.error, detail: result.detail, requires: result.requires }, null, 2));
+      else console.error(`workplan: ${result.error}${result.detail ? ' — ' + result.detail : ''}`);
+      process.exit(4);
+    }
+    const saved = save(result.plan);
+    emit(saved, 'plan.authorized', { data: { authorization: saved.authorization } });
+    finish(saved, { detail: result.duplicate ? 'already authorized; no duplicate execution created' : 'execution authorization recorded for this revision' });
+  }
+  if (action === 'gate') {
+    const plan = need(store.get(idArg));
+    const { workers } = fleetFor(plan);
+    const result = dispatchGate(plan, { taskId: flag('task') || null, revision: flag('revision') ? Number(flag('revision')) : null, workers });
+    if (json) { console.log(JSON.stringify(result, null, 2)); process.exit(result.ok || result.duplicate ? 0 : 4); }
+    if (result.ok) console.log(`dispatch ${result.taskId} → ${result.assignment ? `${result.assignment.agent}/${result.assignment.model}` : 'assigned lane'} (revision ${result.revision})`);
+    else for (const blocker of result.blockers) console.log(`blocked ${blocker.code}: ${blocker.detail}`);
+    for (const finding of result.advisory || []) console.log(`advisory ${finding.code}: ${finding.detail}`);
+    process.exit(result.ok || result.duplicate ? 0 : 4);
+  }
+  if (action === 'mark-dispatched') {
+    const plan = need(store.get(idArg));
+    const { workers } = fleetFor(plan);
+    const gate = dispatchGate(plan, { taskId: flag('task'), workers });
+    if (!gate.ok) {
+      for (const blocker of gate.blockers) console.error(`workplan: ${blocker.code}: ${blocker.detail}`);
+      process.exit(4);
+    }
+    const result = markDispatched(plan, { taskId: flag('task'), agent: flag('agent') || null });
+    if (!result.ok) { console.error(`workplan: ${result.error}`); process.exit(4); }
+    const saved = save(result.plan);
+    if (!result.duplicate) emit(saved, 'plan.task.dispatched', { taskId: flag('task'), data: { task: result.task } });
+    finish(saved, { detail: result.duplicate ? 'task was already dispatched; no duplicate created' : 'dispatch recorded from the authorized revision' });
+  }
+  if (action === 'accept-task') {
+    const plan = need(store.get(idArg));
+    const result = markTaskAccepted(plan, { taskId: flag('task'), result: flag('result') || null });
+    if (!result.ok) { console.error(`workplan: ${result.error}`); process.exit(4); }
+    const saved = save(result.plan);
+    emit(saved, 'plan.task.accepted', { taskId: flag('task'), data: { task: result.task } });
+    finish(saved, { detail: `task ${flag('task')} accepted; the plan still needs final acceptance` });
+  }
+  if (action === 'amend') {
+    const plan = need(store.get(idArg));
+    const patch = flag('file') ? readJson(flag('file')) : {};
+    const result = amendPlan(plan, patch, { reason: flag('reason'), affectedTaskIds: flag('affected').split(',').filter(Boolean) });
+    if (!result.ok) { console.error(`workplan: ${result.error}${result.detail ? ' — ' + result.detail : ''}`); process.exit(4); }
+    const saved = save(result.plan);
+    emit(saved, 'plan.amended', { data: { affectedTaskIds: result.affectedTaskIds, paused: result.paused, amendments: saved.amendments.slice(-1) } });
+    finish(saved, { detail: `amendment ${saved.revision}: ${result.affectedTaskIds.join(', ')} isolated; completed tasks preserved` });
+  }
+  if (action === 'cancel') {
+    const plan = need(store.get(idArg));
+    const result = cancelPlan(plan, { by: flag('by', 'claude'), reason: flag('reason') });
+    const saved = save(result.plan);
+    emit(saved, 'plan.cancelled', { data: { reason: saved.cancelled.reason } });
+    finish(saved, { detail: 'cancelled; no further dispatch will occur' });
+  }
+  if (action === 'accept') {
+    const plan = need(store.get(idArg));
+    for (const task of plan.tasks) {
+      if (task.state === 'accepted') continue;
+      console.error(`workplan: task ${task.id} is ${task.state}, not accepted`);
+      process.exit(4);
+    }
+    const result = acceptPlan(plan, { by: flag('by', 'claude') });
+    const saved = save(result.plan);
+    emit(saved, 'plan.accepted');
+    finish(saved);
+  }
+  if (action === 'skill') {
+    const plan = need(store.get(idArg));
+    const result = recordSkillUse(plan, {
+      skill: flag('skill'), source: flag('source') || null, taskId: flag('task') || null,
+      artifact: flag('artifact') || null, findings: flag('finding') ? [flag('finding')] : [],
+      verification: flag('verify') ? [flag('verify')] : [], status: flag('status', 'used')
+    });
+    if (!result.ok) { console.error(`workplan: ${result.error}`); process.exit(2); }
+    const saved = save(result.plan);
+    finish(saved, { detail: `recorded skill use: ${flag('skill')}` });
+  }
+  console.error(usage);
+  process.exit(2);
 }
 if (cmd === 'bootstrap') {
   const all = process.argv.includes('--all');
@@ -483,10 +751,16 @@ if (cmd === 'policy') {
       console.log(`  create ${POLICY_REL}`);
       if (yes) { fs.mkdirSync(path.dirname(policyFile), { recursive: true }); fs.writeFileSync(policyFile, renderPolicy(facts)); }
     } else if (refresh && path.resolve(project.dir) !== P.ROOT) {
-      planned += 1;
-      console.log(`  refresh ${POLICY_REL}`);
-      if (yes) { backupFile(policyFile); fs.writeFileSync(policyFile, renderPolicy(facts)); }
-    } else console.log(`  skip   ${POLICY_REL}    exists; left alone`);
+      const raw = fs.readFileSync(policyFile, 'utf8');
+      const refreshed = upsertPolicyDoc(raw, facts);
+      if (!refreshed.changed) {
+        console.log(`  skip   ${POLICY_REL}    ${refreshed.reason}`);
+      } else {
+        planned += 1;
+        console.log(`  refresh ${POLICY_REL}    ${refreshed.reason}`);
+        if (yes) { backupFile(policyFile); fs.writeFileSync(policyFile, refreshed.content); }
+      }
+    } else console.log(`  skip   ${POLICY_REL}    exists; use --refresh to update the managed sections`);
     for (const f of ['AGENTS.md', 'CLAUDE.md']) {
       const file = path.join(project.dir, f);
       const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
@@ -675,4 +949,4 @@ if (cmd === 'export') {
   process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|coordinate|coordination|claude-hooks|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|workplan|coordinate|coordination|claude-hooks|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');

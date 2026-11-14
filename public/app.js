@@ -1994,6 +1994,10 @@ function archOrchestratorHtml(model) {
     : '';
   const parentGlyph = orchestrator.active ? 'running' : orchestrator.stage.error ? 'failed' : orchestrator.stage.key === 'gate' ? 'completed' : 'waiting';
   const counts = archCountsLine(orchestrator.availability, project ? project.name : 'fleet', orchestrator.execution, orchestrator.coordination && orchestrator.coordination.coordination);
+  const recordedPlan = coordination && coordination.plan && coordination.plan.observed ? coordination.plan : null;
+  const planChip = recordedPlan
+    ? `<span class="state-chip ${archTone(recordedPlan.tone)}" data-plan-chip title="Current plan revision, blocking findings and execution authorization">Plan · ${esc(recordedPlan.stateLabel)}${recordedPlan.revision != null ? ' · r' + esc(String(recordedPlan.revision)) : ''}${recordedPlan.blocking && recordedPlan.blocking.length ? ' · ' + recordedPlan.blocking.length + ' blocking' : ''}</span>`
+    : '';
   const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
   return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
     <div class="cco-top">
@@ -2001,6 +2005,7 @@ function archOrchestratorHtml(model) {
       <div class="cco-title"><h3>${esc(orchestrator.title)}</h3><span>Orchestrator</span></div>
       <span class="state-chip ${tone}">${archStateGlyph(parentGlyph)}${esc(orchestrator.stage.label)}</span>
       <span class="cco-status" title="${esc(overall.label)} · ${esc(overall.detail)}">${esc(overall.label)} · ${esc(overall.detail)}</span>
+      ${planChip}
       <span class="cco-actions">
         <button type="button" class="cco-btn" data-collapse-all ${anyExpanded ? '' : 'hidden'}>Collapse all</button>
         <button type="button" class="cco-btn" data-expand="orch" aria-expanded="${ARCH_UI.expanded.orch ? 'true' : 'false'}" aria-label="${ARCH_UI.expanded.orch ? 'Collapse' : 'Expand'} the Orchestrator summary">${ARCH_UI.expanded.orch ? 'Collapse' : 'Expand'}</button>
@@ -2066,6 +2071,7 @@ function archCountsLine(availability, scope, execution, coordination) {
     const coord = coordination || null;
     if (coord && coord.observed) {
       const bits = [];
+      if (coord.plan && coord.plan.observed) bits.push(`<b class="${archTone(coord.plan.tone)}">Plan ${esc(coord.plan.stateLabel)}${coord.plan.revision != null ? ' r' + esc(String(coord.plan.revision)) : ''}</b>${coord.plan.blocking && coord.plan.blocking.length ? ` · <b class="coral">${coord.plan.blocking.length} blocking</b>` : ''}`);
       if (coord.counts && coord.counts.handoffs) bits.push(`<b class="cyan">${coord.counts.handoffs} handoff${coord.counts.handoffs === 1 ? '' : 's'}</b>`);
       if (coord.hermes && coord.hermes.observed) bits.push(`<b class="amber">${esc(coord.hermes.stateLabel)}</b>`);
       if (coord.jev && coord.jev.observed) bits.push(`<b class="violet">${esc(coord.jev.stateLabel)}</b>`);
@@ -2076,6 +2082,8 @@ function archCountsLine(availability, scope, execution, coordination) {
   }
   if (c && (c.total || (execution.freshness && execution.freshness.stale))) {
     const bits = [];
+    const coord = coordination || null;
+    if (coord && coord.plan && coord.plan.observed) bits.push(`<b class="${archTone(coord.plan.tone)}">Plan ${esc(coord.plan.stateLabel)}${coord.plan.revision != null ? ' r' + esc(String(coord.plan.revision)) : ''}</b>${coord.plan.blocking && coord.plan.blocking.length ? ` · <b class="coral">${coord.plan.blocking.length} blocking</b>` : ''}`);
     if (c.running) bits.push(`<b class="cyan">${c.running} running</b>`);
     if (c.awaitingReview + c.awaitingOrchestrator + c.awaitingHuman) bits.push(`<b class="amber">${c.awaitingReview + c.awaitingOrchestrator + c.awaitingHuman} awaiting decision</b>`);
     if (c.waiting + c.verifying) bits.push(`<b class="amber">${c.waiting + c.verifying} waiting/verifying</b>`);
@@ -2143,6 +2151,17 @@ function execPaintCoordination() {
   };
   updatePanel('[data-arch-hermes]', h);
   updatePanel('[data-arch-jev]', j, '#arch-jev-latest');
+  const planChipEl = document.querySelector('[data-plan-chip]');
+  if (planChipEl) {
+    const plan = raw && raw.plan && raw.plan.observed ? raw.plan : null;
+    if (!plan) planChipEl.hidden = true;
+    else {
+      planChipEl.hidden = false;
+      planChipEl.className = 'state-chip ' + archTone(plan.tone);
+      planChipEl.innerHTML = `Plan · ${esc(plan.stateLabel)}${plan.revision != null ? ' · r' + esc(String(plan.revision)) : ''}${plan.blocking && plan.blocking.length ? ' · ' + plan.blocking.length + ' blocking' : ''}`;
+      planChipEl.title = 'Current plan revision, blocking findings and execution authorization';
+    }
+  }
   const handoffObjective = raw && raw.handoffs && raw.handoffs[0] && raw.handoffs[0].objective;
   if (handoffObjective) {
     const objectiveEl = document.querySelector('#arch-world .cco-objective');
@@ -2739,6 +2758,33 @@ function archAssessmentBlock(coordination) {
   return `<div class="inspector-block"><h4>Latest Hermes assessment <span class="cco-scope">${esc(a.project || 'fleet')}</span></h4><div class="inspector-fields">${fields}</div>${ev ? `<ul class="exec-assign">${ev}</ul>` : ''}${blocked}${report}</div>`;
 }
 
+function archPlanBlock(coordination) {
+  const plan = coordination && coordination.plan;
+  if (!plan || !plan.observed) return '';
+  const fields = [
+    ['plan', `${plan.id || '—'} · revision ${plan.revision == null ? '—' : plan.revision}`, ''],
+    ['state', plan.stateLabel || plan.state, archTone(plan.tone)],
+    ['tasks', plan.counts ? `${plan.counts.tasks || 0} total · ${plan.counts.running || 0} running · ${plan.counts.accepted || 0} accepted` : '—', ''],
+    ['blocking findings', plan.blocking && plan.blocking.length ? String(plan.blocking.length) : 'none', plan.blocking && plan.blocking.length ? 'bad' : 'ok'],
+    ['advisory findings', plan.advisory && plan.advisory.length ? String(plan.advisory.length) : 'none', plan.advisory && plan.advisory.length ? 'warn' : ''],
+    ['JEV', plan.jev ? `${plan.jev.state || 'unknown'}${plan.jev.required ? ' · required' : ''}${plan.jev.ref ? ' · ' + plan.jev.ref : ''}` : 'not recorded', plan.jev && ['pending', 'escalate', 'unavailable'].includes(plan.jev.state) ? 'warn' : ''],
+    ['authorization', plan.authorization ? `${plan.authorization.by || 'orchestrator'} · revision ${plan.authorization.revision}` : 'not authorized', plan.authorization ? 'ok' : 'warn'],
+    ['last event', plan.lastAt ? archRecordedTime(plan.lastAt) : 'not recorded', '']
+  ].map(([label, value, t]) => `<div class="inspector-field"><span>${esc(label)}</span><b class="${t}">${esc(value)}</b></div>`).join('');
+  const blocking = plan.blocking && plan.blocking.length
+    ? `<div class="inspector-block"><h4>Blocking findings</h4>${archMiniList(plan.blocking.map((finding) => ({ text: `${finding.code}: ${finding.detail}`, tone: 'coral', detail: finding.taskId || 'plan' })), 'None', 'mint')}</div>`
+    : '';
+  const tasks = plan.tasks && plan.tasks.length
+    ? `<details class="inspector-sec" data-sec="plan-tasks"><summary>Plan tasks (${plan.tasks.length})</summary><div class="inspector-sec-body"><div class="mono">${plan.tasks.slice(0, 12).map((task) => `${esc(task.id)} — ${esc(task.state)}${task.agent ? ' · ' + esc(task.agent) : ''}${task.revision != null ? ' · r' + esc(String(task.revision)) : ''}`).join('<br>')}</div></div></details>`
+    : '';
+  return `<div class="inspector-block"><h4>Plan revision <span class="cco-scope">${esc(plan.project || 'fleet')}</span></h4>
+    <div class="inspector-fields">${fields}</div>
+    ${blocking}
+    ${tasks}
+    <p class="exec-note">A saved plan is not validated, validation is not authorization, and dispatch does not mean execution started. The plan record carries the revision.</p>
+  </div>`;
+}
+
 function archInspectorOrchestrator(model) {
   const o = model.orchestrator;
   const c = o.coordination;
@@ -2772,6 +2818,7 @@ function archInspectorOrchestrator(model) {
     <div class="inspector-block"><h4>Current tasks <span class="cco-scope">${esc(execCurrentScope().project || (EXEC.source === 'orca' ? 'run' : 'fleet'))}</span></h4>${execTaskListHtml()}</div>
     ${c.coordination && c.coordination.observed ? `<div class="inspector-block"><h4>Coordination <span class="cco-scope">${esc(c.coordination.counts ? c.coordination.counts.handoffs + ' handoffs' : 'observed')}</span></h4>${archMiniList((c.coordination.handoffs || []).slice(0, 5).map((handoff) => ({ text: `${handoff.objective || handoff.id} — ${handoff.stateLabel || handoff.status}`, tone: handoff.tone, detail: (handoff.requires || []).join(', ') })), 'No handoffs observed', 'idle')}</div>` : `<div class="inspector-block"><h4>Coordination</h4><p class="exec-note">No coordination exchange is recorded in this view. Hermes and JEV are shown as not observed.</p></div>`}
     ${c.coordination && c.coordination.notifications && c.coordination.notifications.length ? `<div class="inspector-block"><h4>Supervision notifications <span class="cco-scope">${c.coordination.notifications.length}</span></h4>${archMiniList(c.coordination.notifications.slice(0, 6).map((note) => ({ text: note.detail || note.id, tone: note.severity === 'high' ? 'coral' : 'amber', detail: (note.requires || []).join(', ') })), 'No notifications', 'amber')}<p class="exec-note">Recorded by the backend supervisor, not by the browser. Open notifications are durable reports; they do not change the task by themselves.</p></div>` : ''}
+    ${archPlanBlock(c.coordination)}
     ${archAssessmentBlock(c.coordination)}
     ${reviewList}
     <div class="inspector-block"><h4>Shared objective</h4><p>${esc(o.objective)}</p></div>

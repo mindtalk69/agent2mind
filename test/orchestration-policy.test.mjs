@@ -19,6 +19,41 @@ const instructions = prompt
   .map((line) => line.trim())
   .filter((line) => line && !line.startsWith('#'));
 
+test('the canonical policy records plan-first preparation, validation and dispatch', () => {
+  for (const needle of [
+    'Plan-first preparation and dispatch',
+    'Preparation is not implementation',
+    'Write a reviewable plan before dispatch',
+    'Plan lifecycle',
+    'Hermes validates executability',
+    'JEV checks the relevant decisions',
+    'The Orchestrator finalizes the plan',
+    'Hermes dispatches the authorized revision',
+    'Learning and failure during execution',
+    'Backend enforcement',
+    'clarifying → planning → draft → validating',
+    'Skills assist, the policy authorizes',
+    'draft plans, cancelled plans and obsolete revisions cannot dispatch',
+    'required JEV checks cannot be silently skipped',
+    'duplicate authorization cannot duplicate execution',
+    'preserved and cited by revision'
+  ]) {
+    assert.ok(policy.includes(needle), `policy missing ${needle}`);
+  }
+});
+
+test('the generated pointer and contract carry the plan-first flow without duplicating implementation', () => {
+  for (const text of [pointer, block]) {
+    assert.ok(text.includes('Plan-first preparation and dispatch'));
+    assert.ok(text.includes('Orchestrator prepares') || text.includes('Orchestrator owns preparation'));
+    assert.ok(text.includes('Hermes'));
+    assert.ok(text.includes('JEV'));
+    assert.ok(text.toLowerCase().includes('do not require a direct-implementation exception') || text.toLowerCase().includes('do **not** require a'));
+  }
+  assert.ok(pointer.includes('Draft plans') || pointer.includes('Draft plans and obsolete revisions must not dispatch'));
+  assert.ok(pointer.includes('failure returns to the Orchestrator'));
+});
+
 test('the Hermes prompt carries the Orchestrator-owned decision flow', () => {
   for (const needle of [
     'the Orchestrator owns every recovery decision',
