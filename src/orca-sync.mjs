@@ -33,7 +33,7 @@ const canWriteDir = (dir) => {
 function searchDirs(home, root, extra = []) {
   const dirs = [
     ...extra,
-    ...(process.env.PATH || '').split(':').filter(Boolean),
+    ...(process.env.PATH || '').split(path.delimiter).filter(Boolean),
     path.join(home, '.local', 'bin'),
     path.join(root, '.agents', 'bin'),
     path.join(home, '.minimax-code', 'bin'),

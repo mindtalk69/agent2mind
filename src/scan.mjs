@@ -16,10 +16,22 @@ const exists = (p) => { try { return fs.statSync(p); } catch { return null; } };
 // path.joins out of PATH and `/api/agents/probe` executes an arbitrary file as orca.
 const BIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/;
 
+// Windows lists executables on PATH with ';' and resolves them through PATHEXT,
+// so a bare `codex` is really `codex.cmd` there. Both are handled here.
+const PATH_EXT = process.platform === 'win32'
+  ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean).map((e) => e.toLowerCase())
+  : [];
+
+function candidates(dir, bin) {
+  const names = [bin];
+  if (PATH_EXT.length) for (const ext of PATH_EXT) names.push(bin + ext);
+  return names.map((name) => path.join(dir, name));
+}
+
 export function which(bin) {
   if (typeof bin !== 'string' || !BIN_NAME.test(bin)) return null;
   const dirs = [
-    ...(process.env.PATH || '').split(':'),
+    ...(process.env.PATH || '').split(path.delimiter),
     path.join(P.HOME, '.local', 'bin'),
     // Repo-local shared installs: the orca service can execute these through the
     // repo ACL even though /home/orca/.local is 700 for the agent shell.
@@ -36,7 +48,7 @@ export function which(bin) {
   ];
   const nvm = path.join(P.HOME, '.nvm', 'versions', 'node');
   try { for (const v of fs.readdirSync(nvm)) dirs.push(path.join(nvm, v, 'bin')); } catch {}
-  for (const d of dirs) { if (!d) continue; const f = path.join(d, bin); if (exists(f)) return f; }
+  for (const d of dirs) { if (!d) continue; for (const f of candidates(d, bin)) if (exists(f)) return f; }
   return null;
 }
 

@@ -22,15 +22,20 @@ const FALLBACK = [
 ];
 
 function findAgy() {
+  const exts = process.platform === 'win32'
+    ? (process.env.PATHEXT || '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean).map((e) => e.toLowerCase())
+    : [''];
   const dirs = [
-    ...(process.env.PATH || '').split(':'),
+    ...(process.env.PATH || '').split(path.delimiter),
     path.join(P.HOME, '.local', 'bin'),
     '/usr/local/bin', '/usr/bin'
   ];
   for (const d of dirs) {
     if (!d) continue;
-    const f = path.join(d, 'agy');
-    try { if (fs.statSync(f).isFile()) return f; } catch {}
+    for (const ext of exts) {
+      const f = path.join(d, 'agy' + ext);
+      try { if (fs.statSync(f).isFile()) return f; } catch {}
+    }
   }
   return null;
 }

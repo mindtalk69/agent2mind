@@ -15,6 +15,8 @@ export const CLAUDE_MD = path.join(HOME, '.claude', 'CLAUDE.md');
 export const CATALOG = path.join(HOME, '.config', 'orca', 'agent-model-catalog.json');
 export const GATE_LOG = process.env.JEV_LOG || '/var/log/jev/gate.jsonl';
 export const DISPATCH = process.env.AGENT2MIND_DISPATCH || '/usr/local/bin/agent-dispatch';
-export const PROJECT_ROOTS = (process.env.AGENT2MIND_PROJECT_ROOTS || path.join(HOME, 'projects')).split(':');
+// path.delimiter, not ':': Windows separates PATH-style lists with ';', and a
+// drive letter (C:\DEV) would otherwise split into 'C' and '\DEV'.
+export const PROJECT_ROOTS = (process.env.AGENT2MIND_PROJECT_ROOTS || path.join(HOME, 'projects')).split(path.delimiter);
 
 export const expand = (p) => (p && p.startsWith('~') ? path.join(HOME, p.slice(1)) : p);
