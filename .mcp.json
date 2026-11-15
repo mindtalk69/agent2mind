@@ -2,11 +2,8 @@
   "mcpServers": {
     "agent2mind": {
       "type": "stdio",
-      "command": "/usr/bin/node",
-      "args": ["/home/mlk/projects/agent2mind/mcp/capabilities.mjs"],
-      "env": {
-        "AGENT2MIND_CAPABILITIES": "/home/mlk/projects/agent2mind/data/capabilities.json"
-      }
+      "command": "node",
+      "args": ["mcp/capabilities.mjs"]
     }
   }
 }
