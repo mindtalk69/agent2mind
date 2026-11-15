@@ -17,6 +17,18 @@
     "lane": "node src/cli.mjs lane"
   },
   "bin": {
+    "agent2mind": "bin/agent2mind.mjs",
     "agent-project": "bin/agent-project"
-  }
+  },
+  "files": [
+    "bin",
+    "src",
+    "public",
+    "mcp",
+    "deploy",
+    "data/agents.json",
+    "data/routing-policy.json",
+    "data/strategy.json",
+    "GUIDE.md"
+  ]
 }
