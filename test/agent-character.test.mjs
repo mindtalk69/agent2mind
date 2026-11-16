@@ -117,6 +117,46 @@ test('reactions fire on real transitions only, never on replay or first sight', 
   assert.equal(reactionFor(undefined, 'settled', { replay: false }), null);
 });
 
+test('native browser reactions follow real transitions and stop on stale state', () => {
+  const calls = [];
+  const scheduled = [];
+  const animation = {
+    finished: Promise.resolve(),
+    cancel() { calls.push('cancel'); }
+  };
+  const reactWrap = {
+    animate(frames, options) {
+      calls.push({ frames, options });
+      return animation;
+    }
+  };
+  const el = {
+    dataset: { archAgent: 'pi' },
+    querySelector(selector) { return selector === '.char-react' ? reactWrap : null; }
+  };
+  const c = createController({ prefs: createPrefs(memoryStore()), schedule(fn) { scheduled.push(fn); return scheduled.length; }, cancel() {} });
+  c.applyPose(el, { base: 'working' });
+  scheduled.shift()();
+  c.applyPose(el, { base: 'settled' });
+  scheduled.shift()();
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].frames.length >= 3);
+  assert.ok(calls[0].options.duration >= 900);
+  c.applyPose(el, { base: 'unknown' }, { replay: true });
+  assert.equal(calls[1], 'cancel');
+  c.destroy();
+});
+
+test('leadership artwork does not change the worker identity pool', () => {
+  assert.equal(ARCHETYPES.length, 5);
+  for (const role of ['orchestrator', 'hermes', 'jev']) {
+    assert.ok(CHARACTER_ART.has(role), role);
+    assert.ok(CHARACTER_ART.render(role).includes('command-head'), role);
+    assert.ok(CHARACTER_ART.render(role, { flat: true }).includes('command-head'), role);
+    assert.ok(!ARCHETYPES.includes(role));
+  }
+});
+
 test('badge: known provider, unknown provider, no model', () => {
   const logos = { openai: '<path/>' };
   assert.deepEqual(badgeFor({ provider: 'openai', model: 'gpt-x' }, logos), { glyph: 'openai', text: 'gpt-x', neutral: false });
@@ -210,6 +250,4 @@ test('perfVerdict evaluates frame samples', () => {
   assert.equal(perfVerdict(Array(60).fill(30)), 'reduce');
   assert.equal(perfVerdict(Array(10).fill(30)), 'ok');
 });
-
-
 

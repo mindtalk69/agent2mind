@@ -9,14 +9,14 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
 
-test('packet duration stays within 350–700ms and grows with length', () => {
-  assert.equal(MO.packetDuration(0), 350);
-  assert.equal(MO.packetDuration(-5), 350);
-  assert.equal(MO.packetDuration(NaN), 350);
-  assert.equal(MO.packetDuration(80), 350);
+test('packet duration stays within 1000–1500ms and grows with length', () => {
+  assert.equal(MO.packetDuration(0), 1000);
+  assert.equal(MO.packetDuration(-5), 1000);
+  assert.equal(MO.packetDuration(NaN), 1000);
+  assert.equal(MO.packetDuration(80), 1000);
   const mid = MO.packetDuration(400);
-  assert.ok(mid > 350 && mid < 700, `mid=${mid}`);
-  assert.equal(MO.packetDuration(5000), 700);
+  assert.ok(mid > 1000 && mid < 1500, `mid=${mid}`);
+  assert.equal(MO.packetDuration(5000), 1500);
   assert.ok(MO.packetDuration(600) >= MO.packetDuration(300));
 });
 
@@ -74,11 +74,11 @@ test('burst keys distinguish directions and agents', () => {
 });
 
 test('motion budgets are restrained', () => {
-  assert.equal(MO.PACKET_MIN_MS, 350);
-  assert.equal(MO.PACKET_MAX_MS, 700);
-  assert.ok(MO.SENDER_MS >= 150 && MO.SENDER_MS <= 220);
-  assert.ok(MO.RECIPIENT_MS >= 200 && MO.RECIPIENT_MS <= 350);
-  assert.ok(MO.SETTLE_MS >= 250 && MO.SETTLE_MS <= 400);
+  assert.equal(MO.PACKET_MIN_MS, 1000);
+  assert.equal(MO.PACKET_MAX_MS, 1500);
+  assert.ok(MO.SENDER_MS >= 250 && MO.SENDER_MS <= 400);
+  assert.ok(MO.RECIPIENT_MS >= 500 && MO.RECIPIENT_MS <= 800);
+  assert.ok(MO.SETTLE_MS >= 900 && MO.SETTLE_MS <= 1300);
   assert.equal(MO.MAX_PACKETS_TOTAL, 12);
   assert.equal(MO.MAX_PACKETS_PER_EDGE, 2);
 });

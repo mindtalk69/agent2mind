@@ -1747,6 +1747,12 @@ function archCharBadgeInner(badge) {
   return '<svg class="agent-logo char-logo-neutral" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#char-badge-neutral"/></svg>';
 }
 
+function archCommandPortrait(role, pose = 'idle') {
+  const art = archCharArt();
+  const inner = art && typeof art.render === 'function' ? art.render(role) : '';
+  return `<span class="coord-mark ${esc(role)} command-portrait" data-command-role="${esc(role)}" data-command-pose="${esc(pose)}" aria-hidden="true"><svg viewBox="0 0 96 96" focusable="false">${inner}</svg></span>`;
+}
+
 function archLatestHtml(card) {
   if (!card.latest) return '<div class="agent-latest"><span class="ldot"></span><span class="ltext">No recorded result yet</span></div>';
   const tone = archToneVar(card.latest.tone);
@@ -2001,7 +2007,7 @@ function archOrchestratorHtml(model) {
   const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
   return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
     <div class="cco-top">
-      <span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span><span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span>
+      ${archCommandPortrait('orchestrator', orchestrator.active ? 'working' : 'idle')}<span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span><span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span>
       <div class="cco-title"><h3>${esc(orchestrator.title)}</h3><span>Orchestrator</span></div>
       <span class="state-chip ${tone}">${archStateGlyph(parentGlyph)}${esc(orchestrator.stage.label)}</span>
       <span class="cco-status" title="${esc(overall.label)} · ${esc(overall.detail)}">${esc(overall.label)} · ${esc(overall.detail)}</span>
@@ -2019,12 +2025,13 @@ function archOrchestratorHtml(model) {
       <div class="cco-counts">${counts}</div>
       <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
       <div class="claude-strip" id="arch-claude" aria-label="Claude Code sessions">${claudeStripHtml()}</div>
+      <div class="process-caption" id="arch-process-caption" role="status" aria-live="polite" hidden></div>
     </div>
     <div class="cco-coords" aria-label="Hermes and JEV inside the Orchestrator">
       <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-expand-root="hermes" data-activity="${hermes.state === 'running' ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
         <h5 id="arch-hermes-title" class="sr-only">Hermes, Agent Coordinator</h5>
         <div class="cco-sum">
-          <span class="coord-mark hermes" aria-hidden="true">H<span class="orbit-ring" aria-hidden="true"></span></span>
+          ${archCommandPortrait('hermes', hermes.active ? 'planning' : 'idle')}
           <div class="cco-id"><b>Hermes</b><span>${esc(hermes.role)}</span></div>
           <span class="state-chip ${archTone(hermes.tone)}">${esc(hermes.stateLabel)}</span>
           <span class="cco-activity" title="${esc(hermes.detail)}"><span class="coord-live ${hermes.active ? 'on' : ''}" aria-hidden="true"></span>${esc(hermes.detail)}</span>
@@ -2049,7 +2056,7 @@ function archOrchestratorHtml(model) {
       <article class="coord-panel jev ${jSelected ? 'is-selected' : ''}" data-arch-jev data-expand-root="jev" data-activity="idle" aria-labelledby="arch-jev-title">
         <h5 id="arch-jev-title" class="sr-only">JEV, Orchestration Partner</h5>
         <div class="cco-sum">
-          <span class="coord-mark jev" aria-hidden="true">J<span class="orbit-ring" aria-hidden="true"></span></span>
+          ${archCommandPortrait('jev', jev.active ? 'checking' : 'idle')}
           <div class="cco-id"><b>JEV</b><span>${esc(jev.role)}</span></div>
           <span class="state-chip ${archTone(jev.tone)}">${esc(jev.stateLabel)}</span>
           <div class="cco-activity" id="arch-jev-latest">${jevLatestInner()}</div>
@@ -2214,6 +2221,7 @@ function execPaintOrchestratorSummary() {
   const model = ARCH_UI.model;
   if (!model || model.sim) return;
   execPaintCoordination();
+  execPaintCommandCharacters();
   execPaintClaude();
   const execution = execLiveExecutionSummary();
   if (!execution) return;
@@ -2247,6 +2255,45 @@ function execPaintOrchestratorSummary() {
   // pre-snapshot "Connecting…" text until the next full render.
   archSetStatus($('#arch-overall'), overall);
   renderTopStatus();
+}
+
+/* Leadership cast: poses derive from the same coordination records the chips
+   read, so a portrait can never claim activity the panel does not show. */
+function execPaintCommandCharacters() {
+  if (!COMMAND_CHARACTERS || !ARCH_UI.model) return;
+  const model = ARCH_UI.model;
+  const fresh = EXEC.mode === 'sim' || EXEC.conn === 'connected';
+  const orch = model.orchestrator;
+  const coord = orch.coordination || {};
+  const roles = [
+    ['orchestrator', { state: orch.stage ? orch.stage.key : 'idle', detail: orch.stage ? orch.stage.label : '' }],
+    ['hermes', coord.hermes || {}],
+    ['jev', coord.jev || {}]
+  ];
+  for (const pair of roles) {
+    const el = document.querySelector('#arch-world [data-command-role="' + pair[0] + '"]');
+    if (!el) continue;
+    const pose = COMMAND_CHARACTERS.poseFor(pair[0], pair[1], fresh);
+    if (el.dataset.commandPose !== pose.pose) {
+      el.dataset.commandPose = pose.pose;
+      el.title = pose.label + ' — ' + pose.detail;
+    }
+  }
+}
+
+let archCaptionTimer = null;
+/* One observable event at a time, readable for ~4s; never a replayed backlog. */
+function archShowProcessCaption(effects) {
+  const el = document.getElementById('arch-process-caption');
+  if (!el || !COMMAND_CHARACTERS) return;
+  const fx = (effects || []).find((f) => f && f.kind && f.kind !== 'output' && f.kind !== 'snapshot' && f.kind !== 'sync');
+  if (!fx) return;
+  const text = COMMAND_CHARACTERS.captionFor(fx);
+  if (!text) return;
+  el.textContent = text;
+  el.hidden = false;
+  if (archCaptionTimer) clearTimeout(archCaptionTimer);
+  archCaptionTimer = setTimeout(() => { el.hidden = true; }, 4200);
 }
 
 function execOverallGlyph(overall) {
@@ -3456,6 +3503,7 @@ const MOTION = (typeof window !== 'undefined' && window.ARCH_MOTION) || null;
 const AID = (typeof window !== 'undefined' && window.AGENT_IDENTITY) || null;
 const ACHAR = (typeof window !== 'undefined' && window.AGENT_CHARACTER) || null;
 const CART = (typeof window !== 'undefined' && window.CHARACTER_ART) || null;
+const COMMAND_CHARACTERS = (typeof window !== 'undefined' && window.COMMAND_CHARACTERS) || null;
 let CHAR_PREFS = null;
 let CHAR_CTRL = null;
 let CHAR_UNAVAILABLE = false;
@@ -4921,6 +4969,7 @@ function execPaint(effects) {
   const now = Date.now();
   if (structural || now - EXEC.timelineAt > 1500) { EXEC.timelineAt = now; renderArchActivity(); }
   execAnimate(effects);
+  archShowProcessCaption(effects);
 }
 
 function execStripSignature(summary, conn) {

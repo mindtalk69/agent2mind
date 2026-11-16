@@ -14,7 +14,10 @@
     'rounded-explorer',
     'geometric-sentinel',
     'floating-prism',
-    'compact-assistant'
+    'compact-assistant',
+    'orchestrator',
+    'hermes',
+    'jev'
   ]);
 
   function defs() {
@@ -267,6 +270,50 @@
     </symbol>`;
   }
 
+  function commandCharacterSymbols() {
+    const portrait = (id, body) => `<symbol id="char-${id}" viewBox="0 0 96 96">${body}</symbol>
+      <symbol id="char-${id}-flat" viewBox="0 0 96 96">${body}</symbol>`;
+    const skin = 'color-mix(in srgb, #d5a67f 82%, var(--surface-2, #152038))';
+    const orchestrator = portrait('orchestrator', `
+      <g class="command-character command-orchestrator">
+        <ellipse cx="48" cy="89" rx="31" ry="5" fill="var(--identity-accent, #79ADFF)" opacity=".15"/>
+        <path class="command-body" d="M25 91V66c0-13 10-20 23-20s23 7 23 20v25z" fill="#080b12" stroke="color-mix(in srgb, #fff 20%, var(--line, #24324B))" stroke-width="1.5"/>
+        <path d="M27 65L43 50l5 20-15-8M69 65L53 50l-5 20 15-8" fill="#121722" stroke="#545b69" stroke-width="1.2"/>
+        <path d="M43 50h10l-5 20z" fill="#f5f5f0"/>
+        <path class="command-prop" d="M45 56l3 3 3-3 2 5-5 4-5-4z" fill="#050609" stroke="#9ca3af" stroke-width=".7"/>
+        <rect x="23" y="68" width="15" height="20" rx="2" fill="#101520" stroke="var(--identity-accent, #79ADFF)" opacity=".86"/>
+        <g class="command-head"><circle cx="48" cy="31" r="19" fill="${skin}" stroke="#3b2a24" stroke-width="1.4"/>
+          <path d="M30 28c2-14 11-20 20-19 10 1 16 7 17 17-8-5-21-8-37 2z" fill="#17191e"/>
+          <path d="M30 29c1 8 2 13 5 18M66 28c0 9-2 15-5 19" stroke="#17191e" stroke-width="3" stroke-linecap="round"/>
+          <g class="command-glasses"><rect x="31" y="28" width="15" height="9" rx="3" fill="#05070b" stroke="#606b7a"/><rect x="50" y="28" width="15" height="9" rx="3" fill="#05070b" stroke="#606b7a"/><path d="M46 32h4" stroke="#606b7a"/><path d="M34 30l7-1" stroke="#fff" opacity=".3"/></g>
+          <path d="M43 42q5 3 10 0" fill="none" stroke="#704e3c" stroke-width="1.2" stroke-linecap="round"/></g>
+        <circle cx="62" cy="58" r="2.2" fill="var(--identity-accent, #79ADFF)"/>
+      </g>`);
+    const hermes = portrait('hermes', `
+      <g class="command-character command-hermes">
+        <ellipse cx="48" cy="89" rx="29" ry="5" fill="#B69AFF" opacity=".16"/>
+        <path class="command-body" d="M24 91V67c0-13 11-21 24-21s24 8 24 21v24z" fill="color-mix(in srgb, #B69AFF 18%, var(--surface-2, #152038))" stroke="#B69AFF" stroke-width="1.5"/>
+        <path d="M36 51l12 14 12-14" fill="#e8e4df" opacity=".92"/>
+        <g class="command-arm"><path d="M62 66q12 1 16 10" fill="none" stroke="${skin}" stroke-width="7" stroke-linecap="round"/><rect class="command-prop" x="65" y="57" width="20" height="25" rx="3" transform="rotate(7 75 69)" fill="#171329" stroke="#B69AFF" stroke-width="1.4"/><path d="M70 63h10M70 68h8M70 73h11" stroke="#B69AFF" stroke-width="1"/></g>
+        <g class="command-head"><circle cx="48" cy="30" r="19" fill="${skin}" stroke="#5d3c2e" stroke-width="1.4"/>
+          <path d="M29 27C31 9 44 7 49 9c8-4 17 7 18 18-5-3-9-7-12-12-7 7-16 10-26 12z" fill="#493025"/>
+          <g class="command-glasses"><rect x="31" y="28" width="14" height="9" rx="2" fill="none" stroke="#382329" stroke-width="2"/><rect x="51" y="28" width="14" height="9" rx="2" fill="none" stroke="#382329" stroke-width="2"/><path d="M45 32h6" stroke="#382329" stroke-width="2"/></g>
+          <circle cx="38" cy="32" r="1.4" fill="#28202a"/><circle cx="58" cy="32" r="1.4" fill="#28202a"/><path d="M43 42q5 4 11 0" fill="none" stroke="#805743" stroke-width="1.2"/></g>
+      </g>`);
+    const jev = portrait('jev', `
+      <g class="command-character command-jev">
+        <ellipse cx="48" cy="89" rx="29" ry="5" fill="#48DDC5" opacity=".16"/>
+        <path class="command-body" d="M24 91V67c0-13 11-21 24-21s24 8 24 21v24z" fill="color-mix(in srgb, #48DDC5 13%, var(--surface-2, #152038))" stroke="#48DDC5" stroke-width="1.5"/>
+        <path d="M35 51l13 14 13-14" fill="#e8e4df" opacity=".9"/><path d="M48 64v27" stroke="#48DDC5" opacity=".5"/>
+        <g class="command-arm"><path d="M34 69q-10 3-14 11" fill="none" stroke="${skin}" stroke-width="7" stroke-linecap="round"/><path class="command-prop" d="M8 62l18 4v22L8 84zM26 66l18-4v22l-18 4z" fill="#0f2022" stroke="#48DDC5" stroke-width="1.4"/><path d="M12 69l10 2M12 74l9 2M30 70l10-2M30 75l9-2" stroke="#48DDC5" stroke-width="1"/></g>
+        <g class="command-head"><circle cx="48" cy="30" r="19" fill="${skin}" stroke="#665047" stroke-width="1.4"/>
+          <path d="M29 29c-1-13 6-22 16-21 5-6 17 2 21 13 2 5 1 8 1 10-5-8-10-12-17-16-4 7-11 12-21 14z" fill="#d8d6d2" stroke="#8b8b89" stroke-width="1"/>
+          <g class="command-glasses"><circle cx="39" cy="32" r="7" fill="none" stroke="#315d5a" stroke-width="2"/><circle cx="58" cy="32" r="7" fill="none" stroke="#315d5a" stroke-width="2"/><path d="M46 32h5" stroke="#315d5a" stroke-width="2"/></g>
+          <circle cx="39" cy="32" r="1.4" fill="#243b3a"/><circle cx="58" cy="32" r="1.4" fill="#243b3a"/><path d="M44 42q4 2 9 0" fill="none" stroke="#805743" stroke-width="1.2"/></g>
+      </g>`);
+    return orchestrator + hermes + jev;
+  }
+
   function neutralBadgeSymbol() {
     return `<symbol id="char-badge-neutral" viewBox="0 0 24 24">
       <polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
@@ -279,7 +326,7 @@
   }
 
   function sheet() {
-    return `<svg class="char-sprite-sheet" id="char-sprite-sheet" aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">${defs()}${orbitalDroneSymbol()}${roundedExplorerSymbol()}${geometricSentinelSymbol()}${floatingPrismSymbol()}${compactAssistantSymbol()}${neutralBadgeSymbol()}</svg>`;
+    return `<svg class="char-sprite-sheet" id="char-sprite-sheet" aria-hidden="true" focusable="false" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">${defs()}${orbitalDroneSymbol()}${roundedExplorerSymbol()}${geometricSentinelSymbol()}${floatingPrismSymbol()}${compactAssistantSymbol()}${commandCharacterSymbols()}${neutralBadgeSymbol()}</svg>`;
   }
 
   const SYMBOL_LOOKUP = {
@@ -287,7 +334,10 @@
     'rounded-explorer': roundedExplorerSymbol,
     'geometric-sentinel': geometricSentinelSymbol,
     'floating-prism': floatingPrismSymbol,
-    'compact-assistant': compactAssistantSymbol
+    'compact-assistant': compactAssistantSymbol,
+    orchestrator: commandCharacterSymbols,
+    hermes: commandCharacterSymbols,
+    jev: commandCharacterSymbols
   };
 
   function render(archetype, opts) {
