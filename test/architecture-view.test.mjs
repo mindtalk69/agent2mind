@@ -47,7 +47,12 @@ test('coordination panels are painted from recorded handoffs, not dashboard gues
 test('leadership cast renders role-specific portraits and evidence-bound poses', () => {
   assert.match(html, /command-characters\.js/);
   assert.match(app, /function archCommandPortrait\(role/);
-  assert.match(app, /COMMAND_CHARACTERS\.poseFor/);
+  // One function feeds both the first render and the live repaint, so a
+  // portrait cannot start out claiming a pose the records do not support.
+  assert.match(app, /function archCommandPoses\(model\)/);
+  assert.match(app, /lib\.poseFor\('orchestrator', \{ stage,[^}]*overall: archOverall\(model\)/);
+  assert.match(app, /archCommandPortrait\('orchestrator', poses && poses\.orchestrator\)/);
+  assert.doesNotMatch(app, /archCommandPortrait\('\w+', \w+\.active \?/);
   assert.match(app, /archCommandPortrait\('orchestrator'/);
   assert.match(app, /archCommandPortrait\('hermes'/);
   assert.match(app, /archCommandPortrait\('jev'/);
@@ -62,6 +67,10 @@ test('Orca compact surface keeps characters and essential operational text visib
   assert.match(compactCss, /\.agent-task/);
   assert.match(compactCss, /\.agent-model/);
   assert.match(compactCss, /\.command-portrait/);
+  // The portraits belong to the dashboard, not to the plugin: their base
+  // style must not depend on the class only the Orca bridge sets.
+  assert.match(css, /^\.coord-mark\.command-portrait\{/m);
+  assert.match(css, /^\.process-caption\{/m);
   assert.match(compactCss, /@media\(max-width:640px\)/);
   assert.doesNotMatch(compactCss, /\.state-chip\{[^}]*display:none/);
 });

@@ -5,6 +5,9 @@
  * a class only the Orca plugin bridge sets. The full-window dashboard never
  * matches these selectors, so its layout is untouched. Compactness never hides
  * operational truth: task, state, model and blocker text stay readable.
+ *
+ * The leadership portraits and the process caption are part of the dashboard
+ * itself and are styled in style.css; this file only tightens them.
  */
 
 /* Header: two tight rows instead of the roomy desktop chrome. */
@@ -22,27 +25,6 @@ body.a2m-orca .meta{gap:6px}
 body.a2m-orca .ctx-toolbar{padding:6px 0;gap:8px 10px}
 body.a2m-orca .ctx-trigger{min-width:150px;max-width:46vw;height:28px;font-size:11.5px}
 body.a2m-orca .ctx-details-btn{padding:3px 8px}
-
-/* Leadership portraits: readable busts beside role and status.
-   Poses come from recorded coordination data; unknown data desaturates. */
-body.a2m-orca .command-portrait{position:relative;width:44px;height:44px;flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;background-color:color-mix(in srgb,var(--surface,#0E1628) 82%,transparent);border:1px solid color-mix(in srgb,var(--char-trim,var(--identity-accent)) 42%,var(--line-soft));border-radius:11px;box-shadow:0 3px 10px rgba(2,7,18,.35);overflow:hidden}
-body.a2m-orca .command-portrait svg{width:100%;height:100%;display:block}
-body.a2m-orca .command-portrait[data-command-pose="unknown"]{filter:saturate(.25);opacity:.72}
-body.a2m-orca .command-portrait[data-command-pose="fault"]{border-color:var(--status-failed-border)}
-body.a2m-orca .command-portrait[data-command-pose="attention"]{border-color:var(--status-waiting-border)}
-@keyframes commandBreathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
-body.a2m-orca .command-portrait[data-command-pose="working"] svg,
-body.a2m-orca .command-portrait[data-command-pose="planning"] svg,
-body.a2m-orca .command-portrait[data-command-pose="checking"] svg{animation:commandBreathe 5.2s var(--ease-in-out) infinite}
-body.motion-off .command-portrait svg{animation:none!important}
-@media (prefers-reduced-motion:reduce){
-  body.a2m-orca .command-portrait svg{animation:none!important}
-}
-
-/* Process caption: one observable event at a time, readable for ~4s. */
-body.a2m-orca .process-caption{display:inline-flex;align-items:center;gap:6px;margin-top:6px;padding:3px 9px;border-radius:7px;font:600 10.5px var(--font);color:var(--dim);background-color:color-mix(in srgb,var(--surface,#0E1628) 88%,transparent);border:1px solid var(--line-soft);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-body.a2m-orca .process-caption[hidden]{display:none}
-body.a2m-orca .process-caption:before{content:"";width:5px;height:5px;border-radius:50%;background-color:var(--cyan);flex:0 0 auto}
 
 /* Agent rows: compact but never clipped — task, model and state stay visible. */
 body.a2m-orca .agent-grid{gap:8px}

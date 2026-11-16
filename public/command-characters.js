@@ -15,33 +15,67 @@
 (function (root) {
   'use strict';
 
+  // The Orchestrator's pose from the stage object arch-model's deriveStage
+  // returns. Its keys are plan | execute | gate | blocked | observe; the longer
+  // names are the recorded plan states, accepted for callers that pass those.
+  function stagePose(data) {
+    const stage = data.stage && typeof data.stage === 'object' ? data.stage : null;
+    const state = data.state || (stage && stage.key) || 'idle';
+    const detail = data.detail || (stage && stage.label) || '';
+    const tone = stage ? stage.tone : data.tone;
+    // A recorded stage that went quiet is not evidence of work in progress.
+    const live = !stage || stage.active !== false;
+    if (['unknown', 'disconnected', 'stale'].includes(state)) {
+      return { pose: 'unknown', label: 'State unknown', detail: detail || 'Connection paused' };
+    }
+    if (state === 'failed' || state === 'blocked' || (stage && stage.error)) {
+      return { pose: 'fault', label: 'Attention', detail: detail || 'Intervention needed' };
+    }
+    if (state === 'awaiting_human' || state === 'decision' || state === 'decision-review') {
+      return { pose: 'attention', label: 'Awaiting decision', detail: detail || 'Operator review requested' };
+    }
+    if (state === 'plan') {
+      if (stage && stage.active) return { pose: 'planning', label: 'Planning', detail: detail || 'Reviewing layout and objectives' };
+      if (tone === 'amber') return { pose: 'attention', label: 'Awaiting decision', detail: detail || 'Operator review requested' };
+      return { pose: 'idle', label: 'Plan recorded', detail: detail || 'Standing by' };
+    }
+    if (['planning', 'clarifying', 'draft'].includes(state)) {
+      return { pose: 'planning', label: 'Planning', detail: detail || 'Reviewing layout and objectives' };
+    }
+    if (state === 'execute' || state === 'executing' || state === 'running') {
+      if (!live) return { pose: 'idle', label: 'Observing', detail: detail || 'Standing by' };
+      return { pose: 'working', label: 'Executing', detail: detail || 'Supervising fleet dispatches' };
+    }
+    if (state === 'gate') {
+      if (tone === 'coral') return { pose: 'fault', label: 'Attention', detail: detail || 'Intervention needed' };
+      if (tone === 'amber') return { pose: 'attention', label: 'Review', detail: detail || 'Some lanes were skipped' };
+      return { pose: 'settled', label: 'Dispatched', detail: detail || 'Plan applied' };
+    }
+    if (state === 'completed' || state === 'ready') {
+      return { pose: 'settled', label: 'Ready', detail: detail || 'All operations nominal' };
+    }
+    return { pose: 'idle', label: 'Observing', detail: detail || 'Standing by' };
+  }
+
+  // `overall` is the status the Orchestrator's own chip shows (plan stage plus
+  // live execution). The portrait may not look calmer than that chip: failed
+  // work is a fault and running work is work, whatever the plan stage says.
+  function withOverall(base, overall) {
+    if (!overall || base.pose === 'unknown') return base;
+    const label = overall.label || base.label;
+    const detail = overall.detail || base.detail;
+    if (overall.tone === 'coral') return { pose: 'fault', label, detail };
+    if (overall.tone === 'amber') return base.pose === 'fault' ? base : { pose: 'attention', label, detail };
+    if (overall.tone === 'cyan') return ['idle', 'settled'].includes(base.pose) ? { pose: 'working', label, detail } : base;
+    return base;
+  }
+
   function poseFor(role, data, isFresh) {
     if (!isFresh || !data) {
       return { pose: 'unknown', label: 'State unknown', detail: 'Waiting for authoritative updates' };
     }
 
-    if (role === 'orchestrator') {
-      const state = data.state || (data.stage && data.stage.key) || 'idle';
-      if (['unknown', 'disconnected', 'stale'].includes(state)) {
-        return { pose: 'unknown', label: 'State unknown', detail: data.detail || 'Connection paused' };
-      }
-      if (state === 'failed' || (data.stage && data.stage.error)) {
-        return { pose: 'fault', label: 'Attention', detail: data.detail || 'Intervention needed' };
-      }
-      if (state === 'awaiting_human' || state === 'decision') {
-        return { pose: 'attention', label: 'Awaiting decision', detail: data.detail || 'Operator review requested' };
-      }
-      if (['planning', 'clarifying', 'draft'].includes(state)) {
-        return { pose: 'planning', label: 'Planning', detail: data.detail || 'Reviewing layout and objectives' };
-      }
-      if (state === 'executing' || state === 'running') {
-        return { pose: 'working', label: 'Executing', detail: data.detail || 'Supervising fleet dispatches' };
-      }
-      if (state === 'completed' || state === 'ready') {
-        return { pose: 'settled', label: 'Ready', detail: data.detail || 'All operations nominal' };
-      }
-      return { pose: 'idle', label: 'Observing', detail: data.detail || 'Standing by' };
-    }
+    if (role === 'orchestrator') return withOverall(stagePose(data), data.overall);
 
     if (role === 'hermes') {
       const coord = data.coordination;
@@ -75,10 +109,15 @@
       }
       const label = data.stateLabel || data.label || 'Checked';
       const detail = data.detail || 'Independent check completed';
+      // A check that failed is a fault whatever its label says; an escalation
+      // is a returned finding that needs a decision.
+      if (data.state === 'failed') {
+        return { pose: 'fault', label, detail };
+      }
       if (['escalate', 'warn', 'amber', 'attention'].includes(data.tone) || label.toLowerCase().includes('escalate')) {
         return { pose: 'attention', label, detail };
       }
-      if (data.tone === 'coral' || data.state === 'failed') {
+      if (data.tone === 'coral') {
         return { pose: 'fault', label, detail };
       }
       return { pose: 'settled', label, detail };
