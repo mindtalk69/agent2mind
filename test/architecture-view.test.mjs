@@ -316,7 +316,8 @@ test('agent panel includes character toggle and stage while reusing card namepla
 });
 
 test('global character control, mascot disclaimer and declared task category in inspector', () => {
-  assert.match(html, /<input[^>]*type="checkbox"[^>]*data-char-all/);
+  assert.match(html, /<button[^>]*data-arch-char-toggle[^>]*aria-pressed="false"/);
+  assert.match(html, /id="arch-char-perf-note" hidden/);
   assert.match(html, /Applies to agents added later, until you change one individually\./);
   assert.match(app, /Original illustration · not an official provider mascot/);
   assert.match(app, /Category: \$\{esc\(task\.category\)\}\$\{task\.categorySource \? ' \(' \+ esc\(task\.categorySource\) \+ '\)' : ''\}/);

@@ -54,6 +54,18 @@ body.a2m-orca .cco-coords .coord-panel{padding:6px 8px}
 /* Map chrome: drop what a narrow rail cannot use. */
 body.a2m-orca .map-legend .legend-note{display:none}
 
+/* Layout toolbar in the narrow rail: wrap across the full width instead of
+   scrolling horizontally, so every control stays visible and tappable. */
+body.a2m-orca .map-toolbar{flex-wrap:wrap}
+body.a2m-orca .map-tools{flex-wrap:wrap;overflow:visible;max-width:100%}
+body.a2m-orca .tool-group{flex-wrap:wrap}
+
+/* Layout board in the narrow rail: two columns so options stay tappable
+   without an internal scroll; one column on very small widths. */
+body.a2m-orca .map-layout-pop{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+body.a2m-orca .map-layout-pop fieldset + fieldset{border-left:0;padding-left:0}
+body.a2m-orca[data-mode="stacked"] .map-layout-pop{grid-template-columns:repeat(2,minmax(0,1fr))}
+
 @media(max-width:640px){
   body.a2m-orca .cco-coords{grid-template-columns:1fr}
   body.a2m-orca .command-portrait{width:38px;height:38px}

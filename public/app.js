@@ -3551,6 +3551,11 @@ function archFallbackCharToCards(err) {
     const label = input.closest('label');
     if (label) label.title = 'Character view unavailable';
   });
+  document.querySelectorAll('[data-arch-char-toggle]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.disabled = true;
+    btn.title = 'Character view unavailable';
+  });
 }
 
 function archCharPrefs() {
@@ -3680,13 +3685,18 @@ function archDisplayedWorkerIds() {
 
 function archSyncGlobalCharControl() {
   if (typeof document === 'undefined') return;
-  const input = document.querySelector('[data-char-all]');
-  if (!input) return;
   const prefs = archCharPrefs();
   const gState = prefs ? prefs.globalState(archDisplayedWorkerIds()) : 'none';
-  input.checked = gState === 'all';
-  input.indeterminate = gState === 'mixed';
-  input.setAttribute('aria-checked', gState === 'mixed' ? 'mixed' : gState === 'all' ? 'true' : 'false');
+  const pressed = gState === 'all' ? 'true' : gState === 'mixed' ? 'mixed' : 'false';
+  const input = document.querySelector('[data-char-all]');
+  if (input) {
+    input.checked = gState === 'all';
+    input.indeterminate = gState === 'mixed';
+    input.setAttribute('aria-checked', pressed);
+  }
+  // Toolbar Characters toggle: same global state, honest pressed value.
+  const btn = document.querySelector('[data-arch-char-toggle]');
+  if (btn) btn.setAttribute('aria-pressed', pressed);
 }
 
 function archSyncCharactersAfterRender() {
@@ -7242,6 +7252,31 @@ function initArchitecture() {
       if (btn) btn.setAttribute('aria-pressed', ARCH_UI.activeOnly ? 'true' : 'false');
       archApplyActiveFilter();
       requestAnimationFrame(() => drawArchEdges());
+      return;
+    }
+    // Toolbar Characters toggle: one switch flips every worker panel between
+    // the card and the character display (character replaces the panel).
+    // Panels swap with a short stagger so the change reads as a wave, not a
+    // flash; the controller owns the per-panel animation and motion opt-outs.
+    if (target.closest('[data-arch-char-toggle]')) {
+      const prefs = archCharPrefs();
+      const ctrl = archCharController();
+      const gState = prefs ? prefs.globalState(archDisplayedWorkerIds()) : 'none';
+      const view = gState === 'all' ? 'card' : 'character';
+      if (prefs) prefs.setAll(view);
+      const panels = [...document.querySelectorAll('#arch-world [data-arch-agent]')];
+      const animate = !!ARCH_UI.motion;
+      if (ctrl) {
+        if (animate) {
+          panels.forEach((panel, i) => {
+            setTimeout(() => { if (panel.isConnected) ctrl.setView(panel, view, { animate: true }); }, i * 35);
+          });
+        } else {
+          panels.forEach((panel) => ctrl.setView(panel, view, { animate: false }));
+        }
+      }
+      archSyncGlobalCharControl();
+      if (ARCH_UI.selection && ARCH_UI.selection.kind === 'agent') renderArchInspector();
       return;
     }
     if (target.closest('[data-arch-filter-clear]')) {
