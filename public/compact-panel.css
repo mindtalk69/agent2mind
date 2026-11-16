@@ -1,0 +1,76 @@
+/*
+ * agent2mind — Orca compact command center.
+ *
+ * Loaded by the shared dashboard, but every rule is scoped to `body.a2m-orca`,
+ * a class only the Orca plugin bridge sets. The full-window dashboard never
+ * matches these selectors, so its layout is untouched. Compactness never hides
+ * operational truth: task, state, model and blocker text stay readable.
+ *
+ * The leadership portraits and the process caption are part of the dashboard
+ * itself and are styled in style.css; this file only tightens them.
+ */
+
+/* Header: two tight rows instead of the roomy desktop chrome. */
+body.a2m-orca .top{padding:8px 14px 6px;gap:10px}
+body.a2m-orca .brand-mark{width:30px;height:30px;border-radius:9px}
+body.a2m-orca .brand-mark img{width:24px;height:24px}
+body.a2m-orca .brand h1{font-size:15px}
+body.a2m-orca .brand-tag{display:none}
+body.a2m-orca .brand p{display:none}
+body.a2m-orca .workspace{display:none}
+body.a2m-orca .status-pill span{display:none}
+body.a2m-orca .meta{gap:6px}
+
+/* Context toolbar: one compact row of essentials. */
+body.a2m-orca .ctx-toolbar{padding:6px 0;gap:8px 10px}
+body.a2m-orca .ctx-trigger{min-width:150px;max-width:46vw;height:28px;font-size:11.5px}
+body.a2m-orca .ctx-details-btn{padding:3px 8px}
+
+/* Agent rows: compact but never clipped — task, model and state stay visible. */
+body.a2m-orca .agent-grid{gap:8px}
+body.a2m-orca .agent-panel{padding:8px 10px;min-height:0}
+body.a2m-orca .agent-top{padding:2px 4px}
+body.a2m-orca .agent-task{font-size:10px;-webkit-line-clamp:2}
+body.a2m-orca .agent-model{font-size:9.5px}
+body.a2m-orca .agent-foot{padding:2px 6px;gap:6px}
+body.a2m-orca .agent-latest{font-size:9px}
+
+/* Character view inside the narrow panel: smaller stage, same truths.
+   The upstream character view hides the model row; the compact rail restores
+   it because model identity is essential, not secondary. */
+body.a2m-orca .agent-panel[data-view="character"]{padding:4px 6px 6px}
+body.a2m-orca .char-stage{min-height:56px;max-height:66px}
+body.a2m-orca .char-react{width:88px;height:60px}
+body.a2m-orca .char-body{width:84px;height:58px}
+body.a2m-orca .char-platform{width:110px;height:15px}
+body.a2m-orca .agent-panel[data-view="character"] .agent-model{display:flex!important;font-size:9.5px}
+body.a2m-orca .agent-panel[data-view="character"] .agent-task{font-size:10px}
+
+/* Coordination summary: tighter spacing around the cast. */
+body.a2m-orca .orchestrator-panel{padding:10px 12px}
+body.a2m-orca .cco-coords{gap:6px;margin-top:7px}
+body.a2m-orca .cco-coords .coord-panel{padding:6px 8px}
+
+/* Map chrome: drop what a narrow rail cannot use. */
+body.a2m-orca .map-legend .legend-note{display:none}
+
+/* Layout toolbar in the narrow rail: wrap across the full width instead of
+   scrolling horizontally, so every control stays visible and tappable. */
+body.a2m-orca .map-toolbar{flex-wrap:wrap}
+body.a2m-orca .map-tools{flex-wrap:wrap;overflow:visible;max-width:100%}
+body.a2m-orca .tool-group{flex-wrap:wrap}
+
+/* Layout board in the narrow rail: two columns so options stay tappable
+   without an internal scroll; one column on very small widths. */
+body.a2m-orca .map-layout-pop{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+body.a2m-orca .map-layout-pop fieldset + fieldset{border-left:0;padding-left:0}
+body.a2m-orca[data-mode="stacked"] .map-layout-pop{grid-template-columns:repeat(2,minmax(0,1fr))}
+
+@media(max-width:640px){
+  body.a2m-orca .cco-coords{grid-template-columns:1fr}
+  body.a2m-orca .command-portrait{width:38px;height:38px}
+  body.a2m-orca .char-stage{min-height:48px;max-height:56px}
+  body.a2m-orca .char-react{width:76px;height:52px}
+  body.a2m-orca .char-body{width:72px;height:50px}
+  body.a2m-orca .char-platform{width:96px;height:13px}
+}

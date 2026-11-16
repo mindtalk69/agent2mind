@@ -1,0 +1,20 @@
+{
+  "id": "compact-character-command",
+  "title": "Build compact Orca character command center",
+  "taskType": "ui",
+  "permissions": [],
+  "files": ["public/arch-motion.js", "public/agent-character.js", "public/character-art.js", "public/command-characters.js", "public/compact-panel.css", "public/app.js", "public/index.html", "public/style.css", "test/arch-motion.test.mjs", "test/agent-character.test.mjs", "test/command-characters.test.mjs", "test/architecture-view.test.mjs", "docs/HANDOFF.md", "tasks/compact-character-command.task.json"],
+  "acceptance": ["Local character reactions work without GSAP", "Calm motion is readable and never delays authoritative updates", "Three leadership portraits retain distinct roles and observed states", "Compact styling is activated only by Orca", "Stale, replay and reduced-motion behavior remain truthful", "Focused and full checks pass"],
+  "limits": {"minutes": 30, "costUsd": 5},
+  "orchestratorException": {
+    "taskId": "compact-character-command",
+    "reason": "No worker or review lanes assigned in local fleet.json. User approved this source scope and implementation in this session.",
+    "alternatives": ["Assigned UI worker: none in local lanes", "Assigned independent reviewer: none in local lanes", "Separate plugin renderer: would duplicate existing authoritative state and character preferences"],
+    "advantage": "Reuse existing authoritative view-model, persistent character identities and locally bundled SVG; add native reactions and opt-in Orca styling at existing seams.",
+    "files": ["public/arch-motion.js", "public/agent-character.js", "public/character-art.js", "public/command-characters.js", "public/compact-panel.css", "public/app.js", "public/index.html", "public/style.css", "test/arch-motion.test.mjs", "test/agent-character.test.mjs", "test/command-characters.test.mjs", "test/architecture-view.test.mjs", "docs/HANDOFF.md", "tasks/compact-character-command.task.json"],
+    "acceptance": ["No authoritative state writes from motion", "Compact presentation only in Orca", "Fresh recorded leadership activity controls poses", "No replay reactions on initial snapshot or reconnection", "Tests and browser evidence reported accurately"],
+    "limits": {"minutes": 30, "costUsd": 5},
+    "verification": "node --test test/arch-motion.test.mjs test/agent-character.test.mjs test/command-characters.test.mjs test/architecture-view.test.mjs; npm test; Orca visual validation",
+    "review": "Independent review pending: no assigned review lane. Do not treat tests or self-review as independent review."
+  }
+}

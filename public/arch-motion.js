@@ -7,19 +7,19 @@
  * theme-aware visuals. Animation callbacks never change backend task state.
  *
  * Timing (visual only, never delays execution):
- *   sender ack: 150–220ms · packet: 350–700ms by length · recipient: 200–350ms
- *   working orbit: ~2–3s/cycle (CSS) · completion settle: 250–400ms
+ *   sender ack: 320ms · packet: 1000–1500ms by length · recipient: 650ms
+ *   completion settle: 1100ms. State always lands before visual feedback.
  *
  * Browser code attaches it to `window.ARCH_MOTION`; `node:test` imports it directly.
  */
 (function (root) {
   'use strict';
 
-  const PACKET_MIN_MS = 350;
-  const PACKET_MAX_MS = 700;
-  const SENDER_MS = 190;
-  const RECIPIENT_MS = 280;
-  const SETTLE_MS = 320;
+  const PACKET_MIN_MS = 1000;
+  const PACKET_MAX_MS = 1500;
+  const SENDER_MS = 320;
+  const RECIPIENT_MS = 650;
+  const SETTLE_MS = 1100;
   const BURST_WINDOW_MS = 350;
   const MAX_PACKETS_TOTAL = 12;
   const MAX_PACKETS_PER_EDGE = 2;

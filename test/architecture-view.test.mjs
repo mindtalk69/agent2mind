@@ -9,6 +9,7 @@ const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 const art = fs.readFileSync(path.join(ROOT, 'public', 'character-art.js'), 'utf8');
 const characterController = fs.readFileSync(path.join(ROOT, 'public', 'agent-character.js'), 'utf8');
+const compactCss = fs.readFileSync(path.join(ROOT, 'public', 'compact-panel.css'), 'utf8');
 
 test('panel headers derive from current runs, never the stale availability guess', () => {
   assert.match(app, /function panelExecStatus\(card, summary\)/);
@@ -41,6 +42,37 @@ test('coordination panels are painted from recorded handoffs, not dashboard gues
   assert.match(app, /not observed/);
   assert.match(app, /data-arch-hermes/);
   assert.match(app, /#arch-jev-latest/);
+});
+
+test('leadership cast renders role-specific portraits and evidence-bound poses', () => {
+  assert.match(html, /command-characters\.js/);
+  assert.match(app, /function archCommandPortrait\(role/);
+  // One function feeds both the first render and the live repaint, so a
+  // portrait cannot start out claiming a pose the records do not support.
+  assert.match(app, /function archCommandPoses\(model\)/);
+  assert.match(app, /lib\.poseFor\('orchestrator', \{ stage,[^}]*overall: archOverall\(model\)/);
+  assert.match(app, /archCommandPortrait\('orchestrator', poses && poses\.orchestrator\)/);
+  assert.doesNotMatch(app, /archCommandPortrait\('\w+', \w+\.active \?/);
+  assert.match(app, /archCommandPortrait\('orchestrator'/);
+  assert.match(app, /archCommandPortrait\('hermes'/);
+  assert.match(app, /archCommandPortrait\('jev'/);
+  assert.match(app, /function execPaintCommandCharacters\(/);
+  assert.match(app, /COMMAND_CHARACTERS\.captionFor/);
+});
+
+test('Orca compact surface keeps characters and essential operational text visible', () => {
+  assert.match(html, /compact-panel\.css/);
+  assert.match(compactCss, /body\.a2m-orca/);
+  assert.match(compactCss, /\.agent-panel\[data-view="character"\]/);
+  assert.match(compactCss, /\.agent-task/);
+  assert.match(compactCss, /\.agent-model/);
+  assert.match(compactCss, /\.command-portrait/);
+  // The portraits belong to the dashboard, not to the plugin: their base
+  // style must not depend on the class only the Orca bridge sets.
+  assert.match(css, /^\.coord-mark\.command-portrait\{/m);
+  assert.match(css, /^\.process-caption\{/m);
+  assert.match(compactCss, /@media\(max-width:640px\)/);
+  assert.doesNotMatch(compactCss, /\.state-chip\{[^}]*display:none/);
 });
 
 test('JEV shows the latest real exchange or an explicit not-observed state', () => {
@@ -284,7 +316,8 @@ test('agent panel includes character toggle and stage while reusing card namepla
 });
 
 test('global character control, mascot disclaimer and declared task category in inspector', () => {
-  assert.match(html, /<input[^>]*type="checkbox"[^>]*data-char-all/);
+  assert.match(html, /<button[^>]*data-arch-char-toggle[^>]*aria-pressed="false"/);
+  assert.match(html, /id="arch-char-perf-note" hidden/);
   assert.match(html, /Applies to agents added later, until you change one individually\./);
   assert.match(app, /Original illustration · not an official provider mascot/);
   assert.match(app, /Category: \$\{esc\(task\.category\)\}\$\{task\.categorySource \? ' \(' \+ esc\(task\.categorySource\) \+ '\)' : ''\}/);
@@ -357,5 +390,4 @@ test('playful transition reactions stay on the separate GSAP wrapper', () => {
   assert.match(characterController, /clearProps:\s*'transform'/);
   assert.doesNotMatch(css, /\.char-react\{[^}]*animation:/);
 });
-
 
