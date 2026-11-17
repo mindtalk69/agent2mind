@@ -329,6 +329,8 @@ test('agent panel includes character toggle and stage while reusing card namepla
 
 test('global character control, mascot disclaimer and declared task category in inspector', () => {
   assert.match(html, /<button[^>]*data-arch-char-toggle[^>]*aria-pressed="false"/);
+  assert.match(html, /<button[^>]*data-arch-char-toggle[^>]*data-tip="Characters/, 'Characters uses the styled, theme-aware tooltip');
+  assert.doesNotMatch(html, /<button[^>]*data-arch-char-toggle[^>]* title="/, 'no native title competing with it');
   assert.match(html, /id="arch-char-perf-note" hidden/);
   assert.match(html, /Applies to agents added later, until you change one individually\./);
   assert.match(app, /Original illustration · not an official provider mascot/);

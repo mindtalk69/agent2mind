@@ -3554,7 +3554,7 @@ function archFallbackCharToCards(err) {
   document.querySelectorAll('[data-arch-char-toggle]').forEach((btn) => {
     btn.setAttribute('aria-pressed', 'false');
     btn.disabled = true;
-    btn.title = 'Character view unavailable';
+    btn.dataset.tip = 'Character view unavailable';
   });
 }
 
