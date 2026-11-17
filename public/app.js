@@ -247,7 +247,39 @@ const WHY = {
   slow: 'not a failure, but budget the time'
 };
 
+let CAP_PROFILES = null;
+let CAP_LAST_FETCH = 0;
+
+async function fetchCapabilities(refresh) {
+  const now = Date.now();
+  if (!refresh && CAP_PROFILES && (now - CAP_LAST_FETCH < 60000)) return CAP_PROFILES;
+  try {
+    const r = await fetch('/api/capabilities/profiles');
+    if (r.ok) {
+      const data = await r.json();
+      if (data && data.ok) {
+        CAP_PROFILES = data;
+        CAP_LAST_FETCH = now;
+      }
+    }
+  } catch {
+    // keep the last good body; a failed fetch must not break the map: show the empty state
+  }
+  return CAP_PROFILES;
+}
+
+setInterval(() => {
+  fetchCapabilities(false).then(() => {
+    if (ARCH_UI && ARCH_UI.selection && ARCH_UI.selection.kind === 'agent') {
+      renderArchInspector();
+    }
+  }).catch(() => {});
+}, 60000);
+
 async function load(refresh) {
+  try {
+    await fetchCapabilities(!!refresh);
+  } catch {}
   const r = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
   S = await r.json();
   render();
@@ -1857,12 +1889,20 @@ function archAgentCard(card, index) {
   const charBodyInner = CART && typeof CART.render === 'function'
     ? CART.render(charArtId)
     : `<use href="#char-${esc(charArtId)}"/>`;
+  const capProject = archProject();
+  const capSnap = CAP_PROFILES && CAP_PROFILES.snapshot;
+  const capProfile = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.workerFor(capSnap, capProject, card.id)
+    : null;
+  const capMarker = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.markerFor(capProfile, esc)
+    : '';
   return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}" data-view="${esc(charView)}" data-char-archetype="${esc(charArch)}" data-char-provider="${esc(card.provider || '')}" data-char-base="${esc(charPose.base)}" data-char-activity="${esc(charPose.activity || '')}" data-char-variant="${esc(String(charPose.variant))}">
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
       <span class="agent-logo-wrap">${archProviderGlyph(card)}<span class="orbit-ring" aria-hidden="true"></span></span>
       <span class="agent-id"><b>${esc(card.id)}</b><span>${esc(card.lane)}</span></span>
-      <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${avail}
+      <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${capMarker}${avail}
     </div>
     <div class="char-stage" aria-hidden="true"${charView === 'character' ? '' : ' hidden'}><div class="char-react"><svg class="char-body" viewBox="0 0 96 76" focusable="false">${charBodyInner}</svg></div><span class="char-platform"></span><span class="char-badge" data-char-neutral="${charBadge.neutral ? 'true' : 'false'}" title="${esc(charBadge.text)}">${archCharBadgeInner(charBadge)}</span></div>
     <div class="agent-model"><b>model</b>${model}</div>
@@ -2720,6 +2760,17 @@ function archProjectRecord(card, model) {
 
 function archInspectorAgent(card, model) {
   const planEntry = card.planEntry;
+  const project = archProject();
+  const capSnap = CAP_PROFILES && CAP_PROFILES.snapshot;
+  const capProfile = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.workerFor(capSnap, project, card.id)
+    : null;
+  const capHtml = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.inspectorHtml(capProfile, esc, {
+        version: capSnap ? capSnap.version : undefined,
+        needsProject: !project
+      })
+    : '';
   const latest = card.latest
     ? `<div class="inspector-block"><h4>Latest ${card.latest.source === 'project' ? 'project activity' : 'recorded result'}</h4><p>${esc(card.latest.text || 'no note recorded')}</p><div class="mono">${esc(card.latest.date || 'date not recorded')}${card.latest.result ? ' · ' + esc(card.latest.result) : ''}</div></div>`
     : '<div class="inspector-block"><h4>Latest result</h4><p>No result is recorded for this agent yet.</p></div>';
@@ -2739,6 +2790,7 @@ function archInspectorAgent(card, model) {
     ${latest}
     ${planned}
     ${archProjectRecord(card, model)}
+    ${capHtml}
     ${charDisclaimer}
     <div class="inspector-note">Task assignment leaves Hermes (<b>Hermes</b> → <b>${esc(card.id)}</b>); results return through the review gate. The plan model only affects layout generation and never replaces Hermes or JEV.</div>`;
 }
