@@ -59,7 +59,13 @@ function fleetProjects(scan) {
         // `usedHere` is history in this project, not permission. Old fleet files
         // wrote the same boolean as `dispatches`; read both.
         usedHere: !!(l.usedHere ?? l.dispatches),
-        verified: l.verified || null
+        verified: l.verified || null,
+        // Read by the capability registry. Unknown stays null.
+        shell: typeof l.shell === 'boolean' ? l.shell : null,
+        effort: l.effort || null,
+        enabled: l.enabled !== false,
+        caveats: Array.isArray(l.caveats) ? l.caveats : [],
+        note: typeof l.note === 'string' ? l.note : null
       }))
   }));
 }
