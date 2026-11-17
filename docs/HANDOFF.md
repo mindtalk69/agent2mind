@@ -1,5 +1,12 @@
 # Handoff — state of agent2mind
 
+_2026-11-17, map toolbar icons: the four View buttons (Readable view, Fit all, Focus, Reset) now
+carry 12px stroke icons in the existing `tool-icon` style plus the styled `data-tip` tooltip
+instead of a native `title`, matching the Layout/Display/Presentation groups (`public/index.html`).
+Icons inherit `currentColor` and tooltips use theme variables, so both themes recolor them with no
+extra rules. Mirrored by hand to the Orca plugin's vendored copy (the vendor script was not
+re-run). Verified: `node --test` 605/605 (1 new test in `test/architecture-view.test.mjs`)._
+
 _2026-11-16, compact Orca command center + leadership cast: calm motion budgets (packet 1000–1500ms, sender 320ms, recipient 650ms, settle 1100ms — `public/arch-motion.js`), a native Web Animations API reaction fallback so one-shot character reactions work inside the Orca frame where the GSAP CDN is stripped, plus a reaction stop when data goes stale (`public/agent-character.js`); three original leadership portraits — tuxedo Orchestrator, professor Hermes, professor JEV — registered outside the worker archetype pool so worker identities never shift (`public/character-art.js`); an evidence-bound pose and caption engine where JEV stays on-demand-only and unknown data desaturates instead of performing work (`public/command-characters.js`); the portraits wired into the orchestrator container with `execPaintCommandCharacters` and a ~4s one-event process caption (`public/app.js`); and an Orca-only compact stylesheet scoped to `body.a2m-orca` — set by the plugin bridge, keeping task/model/state text visible and restoring the model row the character view hides (`public/compact-panel.css`, `public/index.html`). Recorded under Orchestrator exception `compact-character-command` (no lanes assigned in `docs/agents/fleet.json`; operator approved this scope and implementation in session). Verified: focused suites 71/71 (`arch-motion`, `agent-character`, `command-characters`, `architecture-view`); full `npm test` 612/612; `git diff --check` clean. Independent review remains pending — no review lane is assigned, so tests and self-review are not counted as that requirement. The Orca-side bridge flag and re-vendored panel land in the agent2mind-orca repository. Static `public/` files need a hard reload, not a service restart._
 
 _2026-11-14, playful character choreography: the operator selected playful/game-like motion, delivered

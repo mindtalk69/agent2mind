@@ -339,14 +339,14 @@
               <button type="button" class="tool-btn" data-arch-zoom="out" aria-label="Zoom out" data-tip="Zoom out (−)">−</button>
               <output id="arch-zoom-label" class="zoom-label" aria-label="Zoom level">100%</output>
               <button type="button" class="tool-btn" data-arch-zoom="in" aria-label="Zoom in" data-tip="Zoom in (+)">+</button>
-              <button type="button" class="tool-btn wide" data-arch-read title="Readable view — orchestration area at reading scale (R)"><span class="tool-long">Readable view</span><span class="tool-short" aria-hidden="true">Read</span></button>
-              <button type="button" class="tool-btn wide" data-arch-fit title="Fit all — shrink the whole graph into view (0)">Fit all</button>
-              <button type="button" class="tool-btn wide" data-arch-focus title="Focus selected — center the selected panel (C)">Focus</button>
-              <button type="button" class="tool-btn wide" data-arch-reset title="Reset view — back to the readable default (1)">Reset</button>
+              <button type="button" class="tool-btn wide" data-arch-read data-tip="Readable view — orchestration area at reading scale (R)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="1.5" width="7" height="9" rx="1"/><path d="M4 4h4M4 6h4M4 8h2.5"/></svg><span class="tool-long">Readable view</span><span class="tool-short" aria-hidden="true">Read</span></button>
+              <button type="button" class="tool-btn wide" data-arch-fit data-tip="Fit all — shrink the whole graph into view (0)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="2.5" width="9" height="7" rx="1"/><rect x="4.2" y="4.7" width="3.6" height="2.6" rx="0.5"/></svg><span>Fit all</span></button>
+              <button type="button" class="tool-btn wide" data-arch-focus data-tip="Focus selected — center the selected panel (C)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="6" r="0.6"/><path d="M6 1v1.4M6 9.6V11M1 6h1.4M9.6 6H11"/></svg><span>Focus</span></button>
+              <button type="button" class="tool-btn wide" data-arch-reset data-tip="Reset view — back to the readable default (1)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M10 6a4 4 0 1 1-1.2-2.9"/><path d="M10 1.4v2.6H7.4"/></svg><span>Reset</span></button>
             </div>
             <div class="tool-group" role="group" aria-label="Layout">
               <details class="map-layout-menu">
-                <summary class="tool-btn wide" data-tip="Layout: arrangement, detail and line style"><span>Layout <span class="map-layout-current">Auto</span></span></summary>
+                <summary class="tool-btn wide" data-tip="Layout: arrangement, detail and line style"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1.5" width="4.4" height="9" rx="1"/><rect x="6.6" y="1.5" width="4.4" height="5.6" rx="1"/><rect x="6.6" y="8.3" width="4.4" height="2.2" rx="1"/></svg><span>Layout <span class="map-layout-current">Auto</span></span></summary>
                 <div class="map-layout-pop" role="group" aria-label="Map layout options">
                   <fieldset>
                     <legend>Arrangement</legend>
@@ -370,15 +370,15 @@
               </details>
             </div>
             <div class="tool-group" role="group" aria-label="Display">
-              <button type="button" class="tool-btn wide" data-arch-active-only aria-pressed="false" title="Active only — show just agents with active work">Active</button>
-              <button type="button" class="tool-btn wide" data-arch-inactive aria-pressed="true" title="All routes — press to hide quiet connections">All routes</button>
-              <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="false" aria-controls="arch-inspector" title="Details drawer — inspect the selection (I)">Details</button>
-              <button type="button" class="tool-btn wide" data-arch-hint aria-pressed="true" title="Map tips — show or hide the control hints">Tips</button>
+              <button type="button" class="tool-btn wide" data-arch-active-only aria-pressed="false" data-tip="Active only — show just agents with active work"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h2.2l1.2-3 2 6 1.2-3h2.4"/></svg><span>Active</span></button>
+              <button type="button" class="tool-btn wide" data-arch-inactive aria-pressed="true" data-tip="All routes — press to hide quiet connections"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="2.6" cy="2.8" r="1.3"/><circle cx="2.6" cy="9.2" r="1.3"/><circle cx="9.4" cy="6" r="1.3"/><path d="M3.9 2.8h2.3l2 3.2M3.9 9.2h2.3l2-3.2"/></svg><span>All routes</span></button>
+              <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="false" aria-controls="arch-inspector" data-tip="Details drawer — inspect the selection (I)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/><path d="M7.5 1.5v9"/></svg><span>Details</span></button>
+              <button type="button" class="tool-btn wide" data-arch-hint aria-pressed="true" data-tip="Map tips — show or hide the control hints"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5a3.2 3.2 0 0 0-1.9 5.8c.5.4.9 1 .9 1.7h2c0-.7.4-1.3.9-1.7A3.2 3.2 0 0 0 6 1.5z"/><path d="M4.8 10.5h2.4"/></svg><span>Tips</span></button>
               <button type="button" class="tool-btn wide" data-arch-char-toggle aria-pressed="false" title="Characters — toggle the character display for all worker agents. Applies to agents added later, until you change one individually."><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="3.8" r="2.1"/><path d="M1.9 10.4c.6-2.4 2.2-3.6 4.1-3.6s3.5 1.2 4.1 3.6"/></svg><span>Characters</span></button>
             </div>
             <div class="tool-group" role="group" aria-label="Presentation">
-              <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" title="Full screen (F)">Expand</button>
-              <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" title="Toggle interface motion">Motion</button>
+              <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" data-tip="Full screen (F)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 1.5h-3v3M7.5 1.5h3v3M10.5 7.5v3h-3M1.5 7.5v3h3"/></svg><span data-arch-fullscreen-label>Full view</span></button>
+              <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" data-tip="Motion on — click to reduce"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 3.5l3 2.5-3 2.5z"/><path d="M7 4.5a3 3 0 0 1 0 3M9 3a5.2 5.2 0 0 1 0 6"/></svg><span>Motion</span></button>
             </div>
           </div>
         </header>

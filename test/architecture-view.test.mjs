@@ -216,6 +216,18 @@ test('readable view keeps its name and tooltip', () => {
   assert.match(html, /data-arch-read/);
 });
 
+test('every map view button pairs its label with an icon and a styled tooltip', () => {
+  for (const [attr, label] of [['data-arch-read', 'Readable view'], ['data-arch-fit', 'Fit all'], ['data-arch-focus', 'Focus'], ['data-arch-reset', 'Reset']]) {
+    const at = html.indexOf(attr);
+    assert.notEqual(at, -1, attr + ' exists');
+    const button = html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at));
+    assert.match(button, /<svg class="tool-icon"/, attr + ' has an icon');
+    assert.match(button, /data-tip="/, attr + ' uses the styled, theme-aware tooltip');
+    assert.doesNotMatch(button, / title="/, attr + ' has no native title competing with it');
+    assert.match(button, new RegExp(label), attr + ' keeps its label');
+  }
+});
+
 test('the panel toggle is reachable from the keyboard', () => {
   assert.match(app, /e\.key === 'i' \|\| e\.key === 'I'/);
   assert.match(html, /I to toggle the details drawer/);

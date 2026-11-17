@@ -1619,7 +1619,7 @@ function renderArchHeader(model) {
   const motion = document.querySelector('[data-arch-motion]');
   if (motion) {
     motion.setAttribute('aria-pressed', ARCH_UI.motion ? 'true' : 'false');
-    motion.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
+    motion.dataset.tip = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
   }
   document.body.classList.toggle('run-active', !!model.orchestrator.active);
   document.title = (project ? project.name : 'Fleet') + ' · agent2mind command';
@@ -6584,8 +6584,11 @@ function archSyncFullscreen() {
   const button = document.querySelector('[data-arch-fullscreen]');
   if (button) {
     button.setAttribute('aria-pressed', on ? 'true' : 'false');
-    button.textContent = on ? 'Exit' : 'Expand';
-    button.title = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
+    const label = button.querySelector('[data-arch-fullscreen-label]');
+    if (label) label.textContent = on ? 'Exit full view' : 'Full view';
+    else button.textContent = on ? 'Exit' : 'Expand';
+    if (button.dataset) button.dataset.tip = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
+    else button.title = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
   }
 }
 
@@ -7096,7 +7099,8 @@ function archSyncMotion() {
   const button = document.querySelector('[data-arch-motion]');
   if (button) {
     button.setAttribute('aria-pressed', ARCH_UI.motion ? 'true' : 'false');
-    button.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
+    if (button.dataset) button.dataset.tip = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
+    else button.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
   }
   // The stored value is an explicit user choice only (written by the toggle
   // handler), so a fresh visit keeps following the OS reduced-motion setting
