@@ -1291,6 +1291,12 @@ html.theme-tween *,html.theme-tween *::before,html.theme-tween *::after{
 .state-chip.mint{color:var(--status-completed-fg);border-color:var(--status-completed-border);background:var(--status-completed-bg)}
 .state-chip.coral{color:var(--status-failed-fg);border-color:var(--status-failed-border);background:var(--status-failed-bg)}
 .state-chip.idle{color:var(--status-idle-fg);border-color:var(--status-idle-border);background:var(--status-idle-bg)}
+.cap-marker{
+  display:inline-flex;align-items:center;gap:3px;border:1px solid var(--status-waiting-border);border-radius:999px;
+  padding:2px 5px;background:var(--status-waiting-bg);font:600 7.8px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;
+  color:var(--status-waiting-fg);white-space:nowrap;flex:0 0 auto;
+}
+.cap-marker i{width:3.5px;height:3.5px;border-radius:50%;background:currentColor;flex:0 0 auto}
 .agent-avail{font:600 9px/1 var(--mono);letter-spacing:.04em;color:var(--faint);border:1px dashed var(--line-soft);border-radius:999px;padding:3px 6px;white-space:nowrap}
 .agent-active-count{display:inline-flex;align-items:center;gap:5px;font:650 10px/1 var(--mono);color:var(--dim);white-space:nowrap}
 .agent-active-count i{width:5px;height:5px;border-radius:50%;background:var(--identity-accent);box-shadow:0 0 6px var(--identity-glow)}
@@ -1415,6 +1421,19 @@ html[data-theme="dark"] .gate-stat.attention{box-shadow:0 0 14px -4px var(--glow
 .inspector-conn b{font-size:10.5px;color:var(--ink)}
 .inspector-conn .arrow{color:var(--selection);font-size:12px}
 .inspector-conn span{font-size:8.5px;color:var(--faint);font-family:var(--mono)}
+
+/* Capability evidence in Details drawer */
+.cap-drawer-block .cap-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.cap-drawer-block .cap-header h4{margin:0}
+.cap-version{font:600 8px/1 var(--mono);color:var(--faint);border:1px solid var(--line-soft);border-radius:4px;padding:2px 4px;background:var(--surface-soft)}
+.cap-drawer-block .cap-rows{display:flex;flex-direction:column;gap:5px;margin-top:7px}
+.cap-drawer-block .cap-row{font-size:10px;line-height:1.45;color:var(--dim);display:flex;flex-wrap:wrap;gap:4px;align-items:baseline}
+.cap-drawer-block .cap-lbl{font-size:7.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);font-weight:650;flex:0 0 auto}
+.cap-drawer-block .cap-val{font:9.5px/1.45 var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.cap-drawer-block .cap-missing .cap-val{color:var(--status-waiting-fg)}
+.cap-drawer-block .cap-limits{margin-top:2px;font-size:10px;color:var(--dim)}
+.cap-drawer-block .cap-limit-list{margin:3px 0 0;padding-left:14px;list-style:disc;display:flex;flex-direction:column;gap:2px}
+.cap-drawer-block .cap-limit-list li{font:9px/1.4 var(--mono);color:var(--dim);overflow-wrap:anywhere}
 
 /* Activity timeline */
 .activity-card{border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,var(--surface),var(--surface-2));box-shadow:var(--shadow-panel);overflow:hidden}
@@ -1871,6 +1890,7 @@ html[data-theme="light"] .exec-summary{font-size:10px}
 html[data-theme="light"] .exec-recent{font-size:10px}
 html[data-theme="light"] .metric-chip{font-size:9px}
 html[data-theme="light"] .agent-active-count{font-size:10.5px}
+html[data-theme="light"] .cap-marker{font-size:8.5px;padding:2px 6px}
 html[data-theme="light"] .agent-avail{font-size:9.5px}
 html[data-theme="light"] .agent-latest{font-size:10px}
 html[data-theme="light"] .agent-latest time{font-size:8.5px}

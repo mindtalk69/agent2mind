@@ -79,3 +79,20 @@ test('the dashboard loads the module and wires the drawer, the card and the fetc
   const card = app.slice(app.indexOf('function archAgentCard'), app.indexOf('function archAgentCard') + 6000);
   assert.match(card, /A2M_CAPABILITY\.markerFor\(/);
 });
+
+test('a matching model is marked ok; no snapshot at all is not called "no profile"', () => {
+  const same = prof('p1', 'x', desc({ modelMatch: 'same', observedModel: 'm-config' }));
+  assert.match(C.inspectorHtml(same, esc, {}), /class="ok"[^>]*>same</);
+  const out = C.inspectorHtml(null, esc, { unavailable: true });
+  assert.match(out, /data-capability="none"/);
+  assert.match(out, /no snapshot/i);
+  assert.doesNotMatch(out, /no capability evidence profile for this worker/i);
+});
+
+test('app.js: one fetch path with a shared in-flight promise, a timeout, and no await before the first render', () => {
+  const load = app.slice(app.indexOf('async function load('), app.indexOf('async function load(') + 1500);
+  assert.doesNotMatch(load, /await fetchCapabilities/, 'load() must not wait for the registry');
+  const fetcher = app.slice(app.indexOf('function fetchCapabilities'), app.indexOf('function fetchCapabilities') + 2500);
+  assert.match(fetcher, /AbortSignal\.timeout\(|AbortController/, 'the profiles request has a timeout');
+  assert.match(fetcher, /CAP_INFLIGHT/, 'overlapping calls share one in-flight promise');
+});

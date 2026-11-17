@@ -247,7 +247,71 @@ const WHY = {
   slow: 'not a failure, but budget the time'
 };
 
-async function load(refresh) {
+let CAP_PROFILES = null;
+let CAP_LAST_FETCH = 0;
+let CAP_INFLIGHT = null;
+let CAP_FAILED_AT = 0;
+let CAP_BACKOFF_MS = 60000;
+let CAP_RENDERED_VERSION = null;
+const CAP_TTL_MS = 60000;
+const CAP_BACKOFF_MAX_MS = 15 * 60000;
+
+function capSnapshotVersion() {
+  return CAP_PROFILES && CAP_PROFILES.snapshot ? CAP_PROFILES.snapshot.version : null;
+}
+
+// Re-render the map (cards and drawer) only when the snapshot version changed.
+// An unchanged version re-renders nothing, keeping drawer scroll position and focus.
+function refreshArchForCapabilities() {
+  if (capSnapshotVersion() === CAP_RENDERED_VERSION) return;
+  renderArchitecture();
+}
+
+async function fetchCapabilities(force) {
+  // Overlapping callers share one request.
+  if (CAP_INFLIGHT) return CAP_INFLIGHT;
+  const now = Date.now();
+  // The window applies to every call; only the user Refresh control sets force.
+  if (!force && CAP_PROFILES && (now - CAP_LAST_FETCH < CAP_TTL_MS)) return CAP_PROFILES;
+  // After a failure, wait out the capped backoff (60 s, doubling, max 15 min).
+  if (!force && CAP_FAILED_AT && (now - CAP_FAILED_AT < CAP_BACKOFF_MS)) return CAP_PROFILES;
+  if (force) {
+    CAP_FAILED_AT = 0;
+    CAP_BACKOFF_MS = CAP_TTL_MS;
+  }
+  CAP_INFLIGHT = (async () => {
+    try {
+      const r = await fetch('/api/capabilities/profiles', { signal: AbortSignal.timeout(8000) });
+      const data = r.ok ? await r.json() : null;
+      if (data && data.ok) {
+        CAP_PROFILES = data;
+        CAP_LAST_FETCH = Date.now();
+        CAP_FAILED_AT = 0;
+        CAP_BACKOFF_MS = CAP_TTL_MS;
+        return CAP_PROFILES;
+      }
+      throw new Error('capability profiles unavailable');
+    } catch {
+      // Keep the last good body; retry on an escalating, capped backoff.
+      CAP_BACKOFF_MS = CAP_FAILED_AT
+        ? Math.min(CAP_BACKOFF_MS * 2, CAP_BACKOFF_MAX_MS)
+        : CAP_TTL_MS;
+      CAP_FAILED_AT = Date.now();
+    } finally {
+      CAP_INFLIGHT = null;
+    }
+    return CAP_PROFILES;
+  })();
+  return CAP_INFLIGHT;
+}
+
+setInterval(() => {
+  fetchCapabilities().then(refreshArchForCapabilities).catch(() => {});
+}, 60000);
+
+async function load(refresh, forceCapabilities) {
+  // Do not await the registry: render the map from state first.
+  fetchCapabilities(!!forceCapabilities).then(refreshArchForCapabilities).catch(() => {});
   const r = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
   S = await r.json();
   render();
@@ -1857,12 +1921,20 @@ function archAgentCard(card, index) {
   const charBodyInner = CART && typeof CART.render === 'function'
     ? CART.render(charArtId)
     : `<use href="#char-${esc(charArtId)}"/>`;
+  const capProject = archProject();
+  const capSnap = CAP_PROFILES && CAP_PROFILES.snapshot;
+  const capProfile = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.workerFor(capSnap, capProject, card.id)
+    : null;
+  const capMarker = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.markerFor(capProfile, esc)
+    : '';
   return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}" data-view="${esc(charView)}" data-char-archetype="${esc(charArch)}" data-char-provider="${esc(card.provider || '')}" data-char-base="${esc(charPose.base)}" data-char-activity="${esc(charPose.activity || '')}" data-char-variant="${esc(String(charPose.variant))}">
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
       <span class="agent-logo-wrap">${archProviderGlyph(card)}<span class="orbit-ring" aria-hidden="true"></span></span>
       <span class="agent-id"><b>${esc(card.id)}</b><span>${esc(card.lane)}</span></span>
-      <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${avail}
+      <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${capMarker}${avail}
     </div>
     <div class="char-stage" aria-hidden="true"${charView === 'character' ? '' : ' hidden'}><div class="char-react"><svg class="char-body" viewBox="0 0 96 76" focusable="false">${charBodyInner}</svg></div><span class="char-platform"></span><span class="char-badge" data-char-neutral="${charBadge.neutral ? 'true' : 'false'}" title="${esc(charBadge.text)}">${archCharBadgeInner(charBadge)}</span></div>
     <div class="agent-model"><b>model</b>${model}</div>
@@ -2720,6 +2792,18 @@ function archProjectRecord(card, model) {
 
 function archInspectorAgent(card, model) {
   const planEntry = card.planEntry;
+  const project = archProject();
+  const capSnap = CAP_PROFILES && CAP_PROFILES.snapshot;
+  const capProfile = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.workerFor(capSnap, project, card.id)
+    : null;
+  const capHtml = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.inspectorHtml(capProfile, esc, {
+        version: capSnap ? capSnap.version : undefined,
+        needsProject: !project,
+        unavailable: !!project && !capSnap
+      })
+    : '';
   const latest = card.latest
     ? `<div class="inspector-block"><h4>Latest ${card.latest.source === 'project' ? 'project activity' : 'recorded result'}</h4><p>${esc(card.latest.text || 'no note recorded')}</p><div class="mono">${esc(card.latest.date || 'date not recorded')}${card.latest.result ? ' · ' + esc(card.latest.result) : ''}</div></div>`
     : '<div class="inspector-block"><h4>Latest result</h4><p>No result is recorded for this agent yet.</p></div>';
@@ -2739,6 +2823,7 @@ function archInspectorAgent(card, model) {
     ${latest}
     ${planned}
     ${archProjectRecord(card, model)}
+    ${capHtml}
     ${charDisclaimer}
     <div class="inspector-note">Task assignment leaves Hermes (<b>Hermes</b> → <b>${esc(card.id)}</b>); results return through the review gate. The plan model only affects layout generation and never replaces Hermes or JEV.</div>`;
 }
@@ -7053,6 +7138,7 @@ function renderArchitecture() {
     renderArchMap(model);
   }
   renderArchInspector();
+  CAP_RENDERED_VERSION = capSnapshotVersion();
   renderArchActivity();
   applyArchSelection();
   renderTopStatus();
@@ -7756,7 +7842,7 @@ async function archRefreshState() {
   const previous = label ? label.textContent : '';
   if (label) label.textContent = 'Refreshing…';
   try {
-    await load(true);
+    await load(true, true);
     archLog('observe', 'State refreshed', `${S.summary.ready}/${S.summary.agents} agents ready · ${S.scan.projects.length} projects`, 'cyan');
     toast('state refreshed');
   } catch (e) {
