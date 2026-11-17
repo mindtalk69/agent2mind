@@ -1,0 +1,209 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { requestedIdentity } from '../src/model-evidence.mjs';
+import { buildModelProfile, buildSnapshot, createRegistryStore, refreshRegistry, describeWorker, originOf, createRegistryScheduler } from '../src/capability-registry.mjs';
+import { buildCapabilities } from '../src/capabilities.mjs';
+
+const NOW = Date.parse('2026-11-17T12:00:00Z');
+const H = 3600e3;
+const id = requestedIdentity({ model: 'gpt-6.1-sol' });
+const ev = (source, metrics, extra = {}) => ({ source, status: 'matched', fetchedAt: new Date(NOW - H).toISOString(), metrics, limitations: [], ...extra });
+const down = (source) => ({ source, status: 'unavailable', fetchedAt: null, metrics: [], limitations: ['lookup failed'] });
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'capreg-'));
+
+const caps = (lanes, agents = []) => ({ agents, projects: lanes.map(([name, ls]) => ({ name, fleet: { lanes: ls } })) });
+const lane = (agent, model, extra = {}) => ({ agent, lane: 'core', model, ...extra });
+
+test('republished benchmark is one origin, not two confirmations', () => {
+  const m = buildModelProfile(id, [
+    ev('artificial-analysis', [{ metric: 'artificial_analysis_coding_index', value: 61 }]),
+    ev('modelgrep', [{ metric: 'artificial_analysis_coding_index', value: 61 }], { derivedFrom: ['artificial-analysis'] })
+  ], { now: NOW });
+  const f = m.fields.artificial_analysis_coding_index;
+  assert.deepEqual(f.independentOrigins, ['artificial-analysis']);
+  assert.deepEqual(f.republished, ['modelgrep']);
+  assert.equal(f.value, 61);
+  assert.equal(originOf('modelgrep', 'artificial_analysis_x'), 'artificial-analysis');
+});
+
+test('conflicting origins keep every observation and pick no winner', () => {
+  const m = buildModelProfile(id, [ev('artificial-analysis', [{ metric: 'context_length_tokens', value: 200000 }]), ev('modelgrep', [{ metric: 'context_length_tokens', value: 128000 }])], { now: NOW });
+  const f = m.fields.context_length_tokens;
+  assert.equal(f.conflict, true);
+  assert.equal(f.value, null);
+  assert.equal(f.observations.length, 2);
+});
+
+test('missing data stays null, not zero or verified', () => {
+  const m = buildModelProfile(id, [ev('artificial-analysis', [{ metric: 'price_1m_input_tokens_usd', value: null }])], { now: NOW });
+  assert.equal(m.fields.price_1m_input_tokens_usd.value, null);
+  const none = buildModelProfile(id, [{ source: 'modelgrep', status: 'unmatched', metrics: [], limitations: [] }], { now: NOW });
+  assert.deepEqual(none.fields, {});
+});
+
+test('evidence past its expiry is labelled stale; field expiry overrides source expiry', () => {
+  const old = ev('modelgrep', [{ metric: 'context_length_tokens', value: 1 }, { metric: 'max_output_tokens', value: 2 }], { fetchedAt: new Date(NOW - 5 * H).toISOString() });
+  const m = buildModelProfile(id, [old], { now: NOW, config: { expiryBySource: { modelgrep: 6 * H }, expiryByField: { max_output_tokens: 4 * H } } });
+  assert.equal(m.fields.context_length_tokens.freshness, 'fresh');
+  assert.equal(m.fields.max_output_tokens.freshness, 'stale');
+});
+
+test('source outage carries last good fields forward as stale', () => {
+  const first = buildModelProfile(id, [ev('artificial-analysis', [{ metric: 'artificial_analysis_coding_index', value: 61 }])], { now: NOW });
+  const second = buildModelProfile(id, [down('artificial-analysis')], { now: NOW + H, previous: first });
+  const f = second.fields.artificial_analysis_coding_index;
+  assert.equal(f.value, 61);
+  assert.equal(f.stale, true);
+  assert.match(f.staleReason, /artificial-analysis/);
+});
+
+test('model drift: configured vs observed; unknown observed stays unknown', () => {
+  const agents = [{ id: 'codex', observedModel: 'gpt-6.0', ready: true }, { id: 'pi', ready: true }];
+  const s = buildSnapshot({ caps: caps([['p', [lane('codex', 'gpt-6.1-sol'), lane('pi', 'x')]]], agents), now: NOW });
+  assert.equal(s.workers.find((w) => w.worker === 'codex').modelMatch, 'differs');
+  assert.equal(s.workers.find((w) => w.worker === 'pi').modelMatch, 'unknown');
+});
+
+test('identity: a different reasoning setting is a different model key', () => {
+  const s = buildSnapshot({ caps: caps([['p', [lane('a', 'm', { effort: 'high' }), lane('b', 'm', { effort: 'low' })]]]), now: NOW });
+  assert.equal(Object.keys(s.models).length, 2);
+});
+
+test('project isolation: same worker, different models per project', () => {
+  const s = buildSnapshot({ caps: caps([['p1', [lane('codex', 'm1')]], ['p2', [lane('codex', 'm2')]]]), now: NOW });
+  assert.deepEqual(s.workers.map((w) => [w.key, w.configured.model]), [['p1/codex', 'm1'], ['p2/codex', 'm2']]);
+});
+
+test('required tools: false is missing, absent is unknown, and a user note is untouched', () => {
+  const s = buildSnapshot({ caps: caps([['p', [lane('a', 'm', { shell: false, userNote: 'keep me' }), lane('b', 'm')]]]), now: NOW });
+  const [a, b] = s.workers;
+  assert.deepEqual(a.description.suitability.missingTools, ['shell']);
+  assert.deepEqual(b.description.suitability.unknownTools, ['shell']);
+  assert.equal(a.description.userNote, 'keep me');
+  assert.equal(b.description.suitability.testedOutcomes, 'none logged');
+  assert.equal(describeWorker(a, null).evidenceFreshness, 'no catalog evidence');
+});
+
+test('versions: model change makes a new version, old one superseded and readable; same facts do not', async () => {
+  const store = createRegistryStore({ dir: tmp() });
+  const quiet = { openrouter: async () => ({ ok: false, error: 'x' }), aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: async () => ({ ok: false, error: 'x' }), cache: { get: () => null, put() {}, fail() {} } };
+  const a = await refreshRegistry({ caps: caps([['p', [lane('codex', 'm1')]]]), store, now: NOW, ...quiet });
+  assert.equal(a.changed, true);
+  const same = await refreshRegistry({ caps: caps([['p', [lane('codex', 'm1')]]]), store, now: NOW + H, ...quiet });
+  assert.equal(same.changed, false);
+  assert.equal(same.snapshot.version, a.snapshot.version);
+  const b = await refreshRegistry({ caps: caps([['p', [lane('codex', 'm2')]]]), store, now: NOW + 2 * H, ...quiet });
+  assert.equal(b.changed, true);
+  assert.equal(b.snapshot.previous, a.snapshot.version);
+  const old = store.get(a.snapshot.version);
+  assert.equal(old.supersededBy, b.snapshot.version);
+  assert.equal(old.workers[0].configured.model, 'm1');
+  assert.equal(store.current().version, b.snapshot.version);
+  assert.equal(store.get('../etc/passwd'), null);
+});
+
+test('concurrent refreshes share one run', async () => {
+  let calls = 0;
+  const opts = { caps: caps([['p', [lane('codex', 'm1')]]]), store: createRegistryStore({ dir: tmp() }), now: NOW, openrouter: async () => ({ ok: false, error: 'x' }), cache: { get: () => null, put() {}, fail() {} }, modelgrep: async () => ({ ok: false, error: 'x' }), aa: async () => { calls += 1; return { ok: false, error: 'no_credentials' }; } };
+  await Promise.all([refreshRegistry(opts), refreshRegistry(opts)]);
+  assert.equal(calls, 1);
+});
+
+test('reads lanes from the real capabilities shape, including shell and effort', () => {
+  const real = buildCapabilities({
+    scan: { agents: [{ id: 'pi', ready: true, models: ['m'], model: { value: 'm' } }], projects: [{ name: 'p', hasFleet: true, fleet: { lanes: [{ agent: 'pi', lane: 'tests', model: 'm', shell: true, effort: 'high', caveats: ['402 on big max_tokens'] }] } }] },
+    strategy: { agents: [] }, health: {}, openrouter: {}, policy: { rules: {} }
+  });
+  const s = buildSnapshot({ caps: real, now: NOW });
+  assert.equal(s.workers.length, 1);
+  assert.equal(s.workers[0].advertised.tools.shell, true);
+  assert.equal(s.workers[0].configured.reasoning, 'high');
+  assert.deepEqual(s.workers[0].readiness.caveats, ['402 on big max_tokens']);
+});
+
+test('scheduler: no calls on restart or idle ticks, one on model change, daily pass, manual cooldown', async () => {
+  let t = NOW;
+  const runs = [];
+  const store = createRegistryStore({ dir: tmp() });
+  const fake = async ({ caps: c }) => { runs.push(c.projects[0].fleet.lanes[0].model); return { changed: true, snapshot: { version: 'v' } }; };
+  // a stored snapshot from 1 h ago: a restart must not refresh
+  store.commit(buildSnapshot({ caps: caps([['p', [lane('a', 'm1')]]]), now: NOW - H }), NOW - H);
+  const s = createRegistryScheduler({ store, refresh: fake, refreshMs: 24 * H, cooldownMs: 10 * 60e3, clock: () => t });
+  assert.equal(s.tick(caps([['p', [lane('a', 'm1')]]])), null);
+  assert.equal(s.tick(caps([['p', [lane('a', 'm1')]]])), null);
+  assert.equal(runs.length, 0);
+  await s.tick(caps([['p', [lane('a', 'm2')]]]));
+  assert.deepEqual(runs, ['m2']);
+  t += 23 * H; assert.equal(s.tick(caps([['p', [lane('a', 'm2')]]])), null);
+  t += 2 * H; await s.tick(caps([['p', [lane('a', 'm2')]]]));
+  assert.equal(runs.length, 2);
+  assert.equal((await s.manual(caps([['p', [lane('a', 'm2')]]]))).ok, true);
+  const again = await s.manual(caps([['p', [lane('a', 'm2')]]]));
+  assert.equal(again.error, 'cooldown');
+  assert.equal(runs.length, 3);
+  assert.equal(s.status().refreshHours, 24);
+});
+
+test('modelgrep live shape: boolean pricing flag is not a price, capabilities stay booleans, AA republish dedupes', async () => {
+  const { modelgrepEvidence } = await import('../src/model-evidence.mjs');
+  // trimmed from a live https://modelgrep.com/api/v1/models response, 2026-11-17
+  const lookup = { ok: true, fetchedAt: new Date(NOW - H).toISOString(), model: {
+    id: 'x/m', context_length: 1000000, pricing: { input: 8, output: 40, caching: false, unit: 'usd_per_million_tokens' },
+    capabilities: { tools: true, audio_in: false }, benchmarks: { artificial_analysis: { intelligence: 64.6, coding: null }, design_arena: { elo: 1499, category: '3d' } } } };
+  const mg = modelgrepEvidence(requestedIdentity({ model: 'x/m' }), lookup, { now: NOW });
+  const names = mg.metrics.map((m) => m.metric);
+  assert.ok(!names.includes('pricing.caching'));
+  assert.equal(mg.metrics.find((m) => m.metric === 'pricing.input').unit, 'usd_per_million_tokens');
+  assert.ok(!names.includes('artificial_analysis_coding_index'));
+  const prof = buildModelProfile(id, [ev('artificial-analysis', [{ metric: 'artificial_analysis_intelligence_index', value: 64.6 }]), mg], { now: NOW });
+  assert.equal(prof.fields['capability.audio_in'].value, false);
+  assert.equal(prof.fields['capability.audio_in'].observations[0].kind, 'advertised');
+  assert.deepEqual(prof.fields.artificial_analysis_intelligence_index.independentOrigins, ['artificial-analysis']);
+  assert.deepEqual(prof.fields.design_arena_elo.independentOrigins, ['design-arena']);
+});
+
+test('new lane missing from an old cached AA catalog asks AA again once; a fresh catalog does not', async () => {
+  const run = async (ageMs) => {
+    const calls = [];
+    const aa = async ({ cache }) => {
+      const hit = cache.get('aa:catalog:aa_language_models_free', NOW);
+      calls.push(hit ? 'cached' : 'fetched');
+      return hit ? { ok: true, cached: true, ageMs, fetchedAt: new Date(NOW - ageMs).toISOString(), entries: [] }
+                 : { ok: true, cached: false, fetchedAt: new Date(NOW).toISOString(), entries: [{ slug: 'brand-new', name: 'Brand New' }] };
+    };
+    const cache = { get: () => ({ fresh: true, at: new Date(NOW - ageMs).toISOString() }), put() {}, fail() {} };
+    const out = await refreshRegistry({ caps: caps([['p', [lane('a', 'brand-new')]]]), store: createRegistryStore({ dir: tmp() }), cache, aa, openrouter: async () => ({ ok: false, error: 'x' }), modelgrep: async () => ({ ok: false, error: 'x' }), now: NOW });
+    return { calls, status: Object.values(out.snapshot.models)[0].sources[0].status };
+  };
+  assert.deepEqual(await run(7 * H), { calls: ['cached', 'fetched'], status: 'matched' });
+  assert.deepEqual(await run(1 * H), { calls: ['cached'], status: 'unmatched' });
+});
+
+test('a lane without a model uses the agent model in both refresh and snapshot', async () => {
+  const seen = [];
+  const out = await refreshRegistry({ caps: { agents: [{ id: 'cb', currentModel: 'hy3' }], projects: [{ name: 'p', lanes: [{ agent: 'cb', model: null }] }] },
+    store: createRegistryStore({ dir: tmp() }), cache: { get: () => null, put() {}, fail() {} },
+    openrouter: async () => ({ ok: false, error: 'x' }), aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: async (m) => { seen.push(m); return { ok: false, error: 'x' }; }, now: NOW });
+  assert.deepEqual(seen, ['hy3']);
+  assert.equal(out.snapshot.models.hy3.sources.length, 3);
+});
+
+test('openrouter: exact id only, per-token prices become per-million, modelgrep copy of the price is not a second origin', async () => {
+  const { openrouterEvidence, modelgrepEvidence } = await import('../src/model-evidence.mjs');
+  const cat = { ok: true, fetchedAt: new Date(NOW - H).toISOString(), models: [{ id: 'deepseek/deepseek-v4-pro-0813', pricing: { prompt: '0.000000111', completion: '0.00000444' }, supported_parameters: ['tools'], architecture: { input_modalities: ['text'] }, reasoning: { supported_efforts: ['high', 'low'] } }] };
+  assert.equal(openrouterEvidence(requestedIdentity({ model: 'deepseek-v4-pro' }), cat).status, 'unmatched');
+  const idm = requestedIdentity({ model: 'deepseek/deepseek-v4-pro-0813', reasoning: 'xhigh' });
+  const or = openrouterEvidence(idm, cat);
+  assert.equal(or.metrics.find((m) => m.metric === 'pricing.input').value, 0.111);
+  assert.equal(or.metrics.find((m) => m.metric === 'capability.vision').value, false);
+  assert.ok(or.limitations.some((l) => /xhigh/.test(l)));
+  const mg = modelgrepEvidence(idm, { ok: true, fetchedAt: or.fetchedAt, model: { id: 'deepseek/deepseek-v4-pro-0813', pricing: { input: 0.111, unit: 'usd_per_million_tokens' } } });
+  const prof = buildModelProfile(idm, [or, mg], { now: NOW });
+  assert.deepEqual(prof.fields['pricing.input'].independentOrigins, ['openrouter']);
+  assert.deepEqual(prof.fields['pricing.input'].republished, ['modelgrep']);
+  const mg2 = modelgrepEvidence(idm, { ok: true, fetchedAt: or.fetchedAt, model: { id: 'deepseek/deepseek-v4-pro-0813', pricing: { input: 0.2 } } });
+  assert.equal(buildModelProfile(idm, [or, mg2], { now: NOW }).fields['pricing.input'].conflict, true);
+});

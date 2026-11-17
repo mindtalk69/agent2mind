@@ -428,9 +428,26 @@ export function modelgrepEvidence(identity, lookup, { now = Date.now() } = {}) {
   const metrics = [];
   if (num(m.context_length) != null) metrics.push({ metric: 'context_length_tokens', value: num(m.context_length) });
   if (num(m.max_output) != null) metrics.push({ metric: 'max_output_tokens', value: num(m.max_output) });
+  // Contract checked live 2026-11-17: pricing.unit is "usd_per_million_tokens" and pricing
+  // also carries booleans (caching: false). Only real numbers are prices; a boolean is not 0.
   if (m.pricing && typeof m.pricing === 'object') {
-    for (const [k, v] of Object.entries(m.pricing)) if (num(v) != null) metrics.push({ metric: `pricing.${k}`, value: num(v) });
+    const unit = typeof m.pricing.unit === 'string' ? m.pricing.unit : null;
+    for (const [k, v] of Object.entries(m.pricing)) if (typeof v === 'number' && Number.isFinite(v)) metrics.push({ metric: `pricing.${k}`, value: v, unit });
   }
+  // Advertised by the catalog, not tested here. false is a real "no"; absent stays absent.
+  if (m.capabilities && typeof m.capabilities === 'object') {
+    for (const [k, v] of Object.entries(m.capabilities)) if (typeof v === 'boolean') metrics.push({ metric: `capability.${k}`, value: v, kind: 'advertised' });
+  }
+  // Republished measurements, named as the original source names them so the registry
+  // counts each measurement once (see capability-registry originOf).
+  const aa = m.benchmarks && m.benchmarks.artificial_analysis;
+  if (aa && typeof aa === 'object') {
+    for (const [k, name] of [['intelligence', 'artificial_analysis_intelligence_index'], ['coding', 'artificial_analysis_coding_index'], ['agentic', 'artificial_analysis_agentic_index']]) {
+      if (num(aa[k]) != null) metrics.push({ metric: name, value: num(aa[k]), republishedFrom: 'artificial-analysis' });
+    }
+  }
+  const da = m.benchmarks && m.benchmarks.design_arena;
+  if (da && num(da.elo) != null) metrics.push({ metric: 'design_arena_elo', value: num(da.elo), category: da.category || null, republishedFrom: 'design-arena' });
   if (identity.reasoning) limitations.push(`modelgrep does not distinguish the "${identity.reasoning}" reasoning configuration`);
   return {
     ...base,
@@ -442,4 +459,70 @@ export function modelgrepEvidence(identity, lookup, { now = Date.now() } = {}) {
     metrics,
     limitations
   };
+}
+
+/* ---------- OpenRouter ---------------------------------------------------------------------- */
+
+// Public catalog, no key: GET https://openrouter.ai/api/v1/models. Contract checked live
+// 2026-11-17: pricing is USD per token as strings; supported_parameters lists "tools",
+// "structured_outputs", "reasoning"; reasoning.supported_efforts lists effort names;
+// benchmarks.artificial_analysis republishes AA indexes. The OpenRouter MCP server
+// (https://mcp.openrouter.ai/mcp) needs an interactive OAuth login and a key that expires
+// in 7 days, so the unattended service uses the REST catalog instead.
+export const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models';
+
+export async function openrouterCatalog({ fetchImpl = globalThis.fetch, cache = null, now = Date.now(), timeoutMs = 15000 } = {}) {
+  const key = 'openrouter:catalog';
+  const hit = cache ? cache.get(key, now) : null;
+  if (hit && hit.fresh) return { ...hit.value, cached: true, ageMs: hit.ageMs };
+  if (hit && hit.backoff) return { ok: false, error: 'backoff', retryAfter: hit.retryAfter };
+  try {
+    const res = await fetchImpl(OPENROUTER_MODELS_URL, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw Object.assign(new Error(`http_${res.status}`), { code: `http_${res.status}` });
+    const rows = (await res.json()).data;
+    if (!Array.isArray(rows)) throw Object.assign(new Error('unexpected response shape'), { code: 'bad_shape' });
+    const value = { ok: true, fetchedAt: new Date(now).toISOString(), models: rows.filter((m) => m && typeof m.id === 'string') };
+    if (cache) cache.put(key, value, now);
+    return value;
+  } catch (e) {
+    const code = errorCode(e, 'openrouter_unreachable');
+    if (cache) cache.fail(key, code, now);
+    return { ok: false, error: code };
+  }
+}
+
+const perM = (v) => { const n = num(v); return n == null ? null : Math.round(n * 1e6 * 1e6) / 1e6; };
+
+export function openrouterEvidence(identity, catalog, { now = Date.now() } = {}) {
+  const base = { source: 'openrouter', sourceUrl: OPENROUTER_MODELS_URL, requested: identity, independentOf: [], derivedFrom: [] };
+  if (!catalog || !catalog.ok) return { ...base, status: 'unavailable', reason: (catalog && catalog.error) || 'unavailable', fetchedAt: null, matched: null, metrics: [], limitations: [`OpenRouter catalog lookup failed (${(catalog && catalog.error) || 'unknown'})`] };
+  const wanted = String(identity.model || '').replace(/^openrouter\//, '');
+  const m = catalog.models.find((x) => sameModelId(x.id, wanted));
+  if (!m) {
+    const candidates = catalog.models.map((x) => x.id).filter((x) => x.split('/').pop().startsWith(wanted.split('/').pop())).slice(0, 5);
+    return { ...base, status: 'unmatched', fetchedAt: catalog.fetchedAt, cached: !!catalog.cached, matched: null, candidates, metrics: [], limitations: [`no exact OpenRouter id for "${identity.model}"${candidates.length ? '; similar ids are not the same model' : ''}`] };
+  }
+  const unit = 'usd_per_million_tokens';
+  const sp = Array.isArray(m.supported_parameters) ? m.supported_parameters : null;
+  const metrics = [];
+  const add = (metric, value, extra = {}) => { if (value != null) metrics.push({ metric, value, ...extra }); };
+  add('context_length_tokens', num(m.context_length));
+  add('max_output_tokens', num(m.top_provider && m.top_provider.max_completion_tokens));
+  add('pricing.input', perM(m.pricing && m.pricing.prompt), { unit });
+  add('pricing.output', perM(m.pricing && m.pricing.completion), { unit });
+  add('pricing.cache_read', perM(m.pricing && m.pricing.input_cache_read), { unit });
+  if (sp) {
+    add('capability.tools', sp.includes('tools'), { kind: 'advertised' });
+    add('capability.structured', sp.includes('structured_outputs') || sp.includes('response_format'), { kind: 'advertised' });
+    add('capability.reasoning', sp.includes('reasoning') || sp.includes('include_reasoning'), { kind: 'advertised' });
+  }
+  const inMods = m.architecture && Array.isArray(m.architecture.input_modalities) ? m.architecture.input_modalities : null;
+  if (inMods) add('capability.vision', inMods.includes('image'), { kind: 'advertised' });
+  const aa = m.benchmarks && m.benchmarks.artificial_analysis;
+  if (aa) for (const [k, name] of [['intelligence_index', 'artificial_analysis_intelligence_index'], ['coding_index', 'artificial_analysis_coding_index'], ['agentic_index', 'artificial_analysis_agentic_index']]) add(name, num(aa[k]), { republishedFrom: 'artificial-analysis' });
+  const limitations = ['OpenRouter lists what its providers serve; a coding agent may call the model another way'];
+  const efforts = m.reasoning && Array.isArray(m.reasoning.supported_efforts) ? m.reasoning.supported_efforts : null;
+  if (identity.reasoning && efforts && !efforts.includes(identity.reasoning)) limitations.push(`lane declares reasoning "${identity.reasoning}"; OpenRouter lists ${efforts.join(', ')}`);
+  return { ...base, status: 'matched', fetchedAt: catalog.fetchedAt, cached: !!catalog.cached, ageMs: catalog.ageMs ?? Math.max(0, now - Date.parse(catalog.fetchedAt)),
+    matched: { id: m.id, name: m.name || null, canonical: m.canonical_slug || null, url: `https://openrouter.ai/${m.id}` }, metrics, limitations };
 }

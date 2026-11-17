@@ -22,6 +22,7 @@ import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
+import { createRegistryStore, createRegistryScheduler } from './capability-registry.mjs';
 import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
@@ -153,6 +154,20 @@ function refreshCapabilitiesSnapshot() {
   writeCapabilitiesSnapshot(caps);
   return caps;
 }
+// Capability registry: advisory profiles with provenance. Off with A2M_CAPABILITY_REGISTRY=off.
+const REGISTRY_STORE = createRegistryStore();
+const REGISTRY = process.env.A2M_CAPABILITY_REGISTRY === 'off' ? null : createRegistryScheduler({
+  store: REGISTRY_STORE,
+  refreshMs: (Number(process.env.A2M_CAPABILITY_REFRESH_HOURS) || 24) * 3600e3,
+  log: (m) => console.log('  ' + m)
+});
+
+// A lane added, removed or switched to another model starts a registry pass.
+function registryTick(caps) {
+  if (REGISTRY && caps) { const p = REGISTRY.tick(caps); if (p) p.catch(() => {}); }
+  return caps;
+}
+
 function safeRefreshCapabilities() {
   try { return refreshCapabilitiesSnapshot(); }
   catch (e) { console.error('capabilities refresh failed:', String((e && e.message) || e)); return null; }
@@ -403,7 +418,29 @@ const server = http.createServer(async (req, res) => {
       res.on('error', close);
       return;
     }
-    if (url.pathname === '/api/state') return json(res, 200, state({ refresh: url.searchParams.get('refresh') === '1' }));
+    if (url.pathname === '/api/state') {
+      const fleetRefresh = url.searchParams.get('refresh') === '1';
+      const st = state({ refresh: fleetRefresh });
+      // The dashboard's Refresh is a fleet refresh: re-check capability evidence too
+      // (background; cooldown shared with the manual route).
+      if (fleetRefresh && REGISTRY && st.capabilities) REGISTRY.manual(st.capabilities, 'fleet refresh').catch(() => {});
+      return json(res, 200, st);
+    }
+    if (url.pathname === '/api/capabilities/profiles' && req.method === 'GET') {
+      const version = url.searchParams.get('version');
+      const project = url.searchParams.get('project');
+      const snap = version ? REGISTRY_STORE.get(version) : REGISTRY_STORE.current();
+      if (version && !snap) return json(res, 404, { ok: false, error: 'unknown version' });
+      const scoped = snap && project ? { ...snap, workers: snap.workers.filter((w) => w.project === project) } : snap;
+      return json(res, 200, { ok: true, enabled: !!REGISTRY, status: REGISTRY ? REGISTRY.status() : null, snapshot: scoped || null });
+    }
+    if (url.pathname === '/api/capabilities/profiles/refresh' && req.method === 'POST') {
+      if (!REGISTRY) return json(res, 409, { ok: false, error: 'capability registry is off' });
+      const caps = safeRefreshCapabilities();
+      if (!caps) return json(res, 500, { ok: false, error: 'capabilities could not be built' });
+      const out = await REGISTRY.manual(caps);
+      return json(res, out.ok ? 200 : out.error === 'cooldown' ? 429 : 409, out);
+    }
     if (url.pathname === '/api/capabilities' && req.method === 'GET') {
       const st = state({ refresh: url.searchParams.get('refresh') === '1' });
       const taskType = url.searchParams.get('taskType') || '';
@@ -418,7 +455,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const saved = S.saveStrategy(b.strategy);
       cache = { at: 0, value: null };
-      safeRefreshCapabilities();
+      registryTick(safeRefreshCapabilities());
       return json(res, 200, { ok: true, strategy: saved });
     }
     if (url.pathname === '/api/plan' && req.method === 'POST') {
@@ -453,7 +490,7 @@ const server = http.createServer(async (req, res) => {
       const plan = S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd });
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
-      safeRefreshCapabilities();
+      registryTick(safeRefreshCapabilities());
       return json(res, 200, {
         ...result,
         plan: S.redactPlan(plan),
@@ -473,7 +510,7 @@ const server = http.createServer(async (req, res) => {
       if (!result.ok) return json(res, 400, { error: result.errors.join('; '), errors: result.errors });
       const saved = S.saveStrategy(result.strategy);
       cache = { at: 0, value: null };
-      safeRefreshCapabilities();
+      registryTick(safeRefreshCapabilities());
       return json(res, 200, { ok: true, projects: result.updated, warnings: result.warnings || [], strategy: saved });
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/context') && req.method === 'GET') {
@@ -1002,7 +1039,7 @@ for (const [label, fn] of [['models', OR.refreshModels], ['credits', OR.refreshC
   try { await fn(); } catch (e) { console.log('  openrouter ' + label + ': ' + (e && e.message || e)); }
 }
 
-setInterval(safeRefreshCapabilities, 60000).unref();
+setInterval(() => registryTick(safeRefreshCapabilities()), 60000).unref();
 
 server.listen(PORT, HOST, () => {
   const st = state();

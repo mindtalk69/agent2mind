@@ -1,0 +1,345 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import * as P from './paths.mjs';
+import { requestedIdentity, reasoningFromFlags, aaEvidence, modelgrepEvidence, aaCatalog, modelgrepLookup, createEvidenceCache, openrouterCatalog, openrouterEvidence } from './model-evidence.mjs';
+
+// Capability registry: two linked records, kept apart on purpose.
+//
+//   model profile   what a catalog says about one exact model configuration
+//   worker profile  what one worker in one project is, runs and has done
+//
+// Every model field carries its own provenance. Unknown stays null; it is never
+// turned into false, zero or "verified". The evidence adapters are model-evidence.mjs;
+// this file only joins, versions and labels what they return. Advisory only: nothing
+// here changes a lane, a model or a dispatch.
+
+export const REGISTRY_DEFAULTS = Object.freeze({
+  // Model catalogs change over weeks, not minutes. One background pass a day, plus a
+  // pass when a lane's model changes; both reuse the 24 h evidence cache, so a model
+  // switch usually costs one modelgrep call and no Artificial Analysis calls.
+  refreshMs: 24 * 60 * 60 * 1000,
+  expiryMs: 24 * 60 * 60 * 1000,
+  // AA free tier is 100 MCP calls/day, shared with assessments. A background refresh
+  // stops paging while this many remain, leaving them for assessments.
+  aaReserve: 40,
+  // A cached catalog older than this is fetched again when it lacks a configured model.
+  recheckAfterMs: 6 * 60 * 60 * 1000,
+  expiryBySource: {},              // e.g. { modelgrep: 3600000 }
+  expiryByField: {}                // e.g. { 'pricing.prompt': 3600000 }, wins over source
+});
+
+const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+const iso = (ms) => new Date(ms).toISOString();
+
+// Which measurement a value really came from. modelgrep republishes Artificial Analysis,
+// so an artificial_analysis_* number seen there is the same measurement, not a second one.
+export function originOf(source, metric) {
+  if (source === 'artificial-analysis' || String(metric).startsWith('artificial_analysis_')) return 'artificial-analysis';
+  if (String(metric).startsWith('design_arena_')) return 'design-arena';
+  return source;
+}
+
+function expiryFor(cfg, source, metric) {
+  return cfg.expiryByField[metric] ?? cfg.expiryBySource[source] ?? cfg.expiryMs;
+}
+
+export function freshness(expiresAt, now = Date.now()) {
+  if (!expiresAt) return 'unknown';
+  return now < Date.parse(expiresAt) ? 'fresh' : 'stale';
+}
+
+/* ---------- model profile ------------------------------------------------------------------- */
+
+// evidence: records from aaEvidence / modelgrepEvidence for ONE identity.
+// previous: the same model's profile from the last snapshot, used only to carry
+// fields forward, labelled stale, when a source is down.
+export function buildModelProfile(identity, records, { now = Date.now(), config = {}, previous = null } = {}) {
+  const cfg = { ...REGISTRY_DEFAULTS, ...config };
+  const fields = {};
+  const sources = [];
+  for (const r of records || []) {
+    sources.push({ source: r.source, status: r.status, fetchedAt: r.fetchedAt || null, matched: r.matched || null, limitations: r.limitations || [], derivedFrom: r.derivedFrom || [] });
+    if (r.status !== 'matched' && r.status !== 'config-unverified') continue;
+    for (const m of r.metrics || []) {
+      const origin = originOf(r.source, m.metric);
+      const f = (fields[m.metric] ||= { metric: m.metric, observations: [] });
+      f.observations.push({
+        value: typeof m.value === 'boolean' ? m.value : num(m.value), unit: m.unit || null, benchmarkVersion: m.version || null,
+        kind: m.kind || 'measured',
+        source: r.source, origin, derivedFrom: r.derivedFrom || [], sourceUrl: r.sourceUrl || null,
+        // The measurement date is rarely published. releaseDate is the model's, not the score's.
+        sourceDate: null, modelReleaseDate: (r.matched && r.matched.releaseDate) || null,
+        retrievedAt: r.fetchedAt, expiresAt: iso(Date.parse(r.fetchedAt) + expiryFor(cfg, r.source, m.metric)),
+        identityStatus: r.status
+      });
+    }
+  }
+  for (const f of Object.values(fields)) resolveField(f, now);
+  // Source outage: keep the last good fields, never present them as fresh.
+  const live = new Set(sources.filter((s) => s.status === 'matched' || s.status === 'config-unverified').map((s) => s.source));
+  const down = sources.filter((s) => s.status === 'unavailable').map((s) => s.source);
+  for (const old of Object.values((previous && previous.fields) || {})) {
+    if (fields[old.metric]) continue;
+    if (!old.observations.some((o) => down.includes(o.source) && !live.has(o.source))) continue;
+    fields[old.metric] = { ...old, stale: true, staleReason: `source unavailable: ${down.join(', ')}`, freshness: 'stale' };
+  }
+  return { identity: { model: identity.model, reasoning: identity.reasoning, slug: identity.slug, wanted: identity.wanted }, sources, fields };
+}
+
+// One value per metric, chosen only when the origins agree. Disagreement is kept as a
+// conflict with every observation, and value stays null: no silent winner.
+function resolveField(f, now) {
+  // A source that says it republishes another (modelgrep -> openrouter) is not a second
+  // origin when that source reported the same field. Conflicts still count every value.
+  const present = new Set(f.observations.map((o) => o.origin));
+  for (const o of f.observations) {
+    const up = o.derivedFrom.find((d) => d !== o.origin && present.has(d));
+    if (up && o.origin === o.source) o.origin = up;
+  }
+  const byOrigin = new Map();
+  for (const o of f.observations) if (!byOrigin.has(o.origin)) byOrigin.set(o.origin, o);
+  const distinct = [...byOrigin.values()];
+  f.independentOrigins = distinct.map((o) => o.origin);
+  f.republished = f.observations.filter((o) => o.source !== o.origin).map((o) => o.source);
+  const values = new Set(f.observations.map((o) => o.value));
+  f.conflict = values.size > 1;
+  const pick = distinct[0];
+  f.value = f.conflict || !pick ? null : pick.value;
+  f.unit = f.conflict || !pick ? null : pick.unit;
+  f.benchmarkVersion = f.conflict ? null : pick && pick.benchmarkVersion;
+  f.expiresAt = distinct.map((o) => o.expiresAt).sort()[0] || null;
+  f.freshness = freshness(f.expiresAt, now);
+  f.stale = f.freshness === 'stale';
+}
+
+/* ---------- worker profile ------------------------------------------------------------------ */
+
+// One rule for which model configuration a lane runs, used by both refresh and snapshot.
+export function laneIdentity(lane, agent) {
+  return requestedIdentity({ agent: lane.agent, model: lane.model || (agent && agent.currentModel) || '', reasoning: lane.effort || reasoningFromFlags(lane.flags) || null });
+}
+
+// A lane is the project's own assignment; its model is the configured model.
+// observed* comes from execution records (capabilities.agents[].observedModel). Unknown stays null.
+export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
+  const ident = laneIdentity(lane, agent);
+  const configured = ident.model || null;
+  const observed = (agent && agent.observedModel) || null;
+  const reasoning = ident.reasoning;
+  const health = (agent && agent.health) || {};
+  // Tools are booleans or unknown (null). Only shell is declared by a lane today.
+  const tools = { shell: typeof lane.shell === 'boolean' ? lane.shell : null };
+  return {
+    key: `${project}/${lane.agent}`,
+    project, worker: lane.agent, lane: lane.lane || '',
+    configured: { model: configured, reasoning },
+    observed: { model: observed, at: (agent && agent.observedAt) || null },
+    // 'unknown' when either side is missing; different strings are a real drift, never a typo-match.
+    modelMatch: configured && observed ? (configured === observed ? 'same' : 'differs') : 'unknown',
+    advertised: { tasks: (agent && agent.tasks) || [], tools },
+    readiness: {
+      ready: agent ? !!agent.ready : null, dispatchable: agent ? agent.dispatchable !== false : null,
+      enabled: lane.enabled !== false, flagVerified: agent ? !!agent.flagVerified : null,
+      caveats: lane.caveats || [], capacity: (agent && agent.capacity) || null
+    },
+    // task-tested: counts only. A score with no sample is reported as unknown, not 0.
+    // Health is logged per agent, across every project and model it ran. It is not
+    // evidence for this configuration, and the scope says so.
+    outcomes: { scope: 'agent, all projects and models', dispatches: health.dispatches ?? null, score: health.dispatches ? health.score ?? null : null, reasons: health.reasons || {} },
+    userNote: lane.userNote || lane.note || null,
+    generatedAt: iso(now)
+  };
+}
+
+// Description generated from the profile. Suitability, availability and evidence
+// freshness are three separate lines so no single badge implies the others.
+export function describeWorker(profile, model, now = Date.now()) {
+  const f = (model && model.fields) || {};
+  const fresh = Object.values(f).map((x) => x.freshness);
+  const evidence = !model ? 'no catalog evidence' : !Object.keys(f).length ? 'catalog has no matching entry' : fresh.includes('stale') ? 'some catalog evidence is stale' : 'catalog evidence is within its expiry';
+  const w = profile;
+  return {
+    configuredModel: w.configured.model, observedModel: w.observed.model, modelMatch: w.modelMatch,
+    suitability: {
+      advertisedTasks: w.advertised.tasks,
+      testedOutcomes: w.outcomes.dispatches ? `${w.outcomes.dispatches} logged dispatches (${w.outcomes.scope}; none attributed to this configuration)` : 'none logged',
+      missingTools: Object.entries(w.advertised.tools).filter(([, v]) => v === false).map(([k]) => k),
+      unknownTools: Object.entries(w.advertised.tools).filter(([, v]) => v === null).map(([k]) => k)
+    },
+    availability: w.readiness.ready === null ? 'unknown' : w.readiness.ready && w.readiness.dispatchable && w.readiness.enabled ? 'ready' : 'not ready',
+    limitations: [...w.readiness.caveats, ...(model ? model.sources.flatMap((s) => s.limitations) : [])],
+    evidenceFreshness: evidence,
+    userNote: w.userNote   // kept apart; generation never rewrites it
+  };
+}
+
+/* ---------- snapshot, store, versions ------------------------------------------------------- */
+
+const sha = (o) => crypto.createHash('sha256').update(JSON.stringify(o)).digest('hex');
+
+export function buildSnapshot({ caps, evidenceByModel = {}, previous = null, now = Date.now(), config = {} }) {
+  const agents = new Map(((caps && caps.agents) || []).map((a) => [a.id, a]));
+  const models = {};
+  const workers = [];
+  for (const p of (caps && caps.projects) || []) {
+    for (const lane of projectLanes(p)) {
+      const w = buildWorkerProfile({ project: p.name, lane, agent: agents.get(lane.agent), now });
+      const id = laneIdentity(lane, agents.get(lane.agent));
+      w.modelKey = id.wanted || null;
+      if (id.wanted && !models[id.wanted]) {
+        models[id.wanted] = buildModelProfile(id, evidenceByModel[id.wanted] || [], { now, config, previous: previous && previous.models[id.wanted] });
+      }
+      w.description = describeWorker(w, models[w.modelKey], now);
+      workers.push(w);
+    }
+  }
+  // The version tracks facts that change advice (configuration, observed model, values),
+  // not the clock: a refresh that learns nothing new does not create a version.
+  const facts = {
+    workers: workers.map((w) => [w.key, w.configured, w.observed.model, w.readiness.ready, w.outcomes.dispatches]),
+    models: Object.fromEntries(Object.entries(models).map(([k, m]) => [k, Object.values(m.fields).map((x) => [x.metric, x.value, x.conflict, x.stale])]))
+  };
+  return { schema: 1, generatedAt: iso(now), factsHash: sha(facts), models, workers };
+}
+
+export function defaultRegistryDir() {
+  return process.env.AGENT2MIND_CAPABILITY_DIR || path.join(P.STATE_DIR, 'capability-snapshots');
+}
+
+// Append-only: a snapshot file is never rewritten except to stamp supersession.
+export function createRegistryStore({ dir = defaultRegistryDir() } = {}) {
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return null; } };
+  const write = (f, v) => {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, `${f}.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, JSON.stringify(v, null, 1), { mode: 0o600 });
+    fs.renameSync(tmp, path.join(dir, f));
+  };
+  const file = (v) => `snapshot-${v}.json`;
+  return {
+    dir,
+    current() { const c = read('current.json'); return c ? read(file(c.version)) : null; },
+    get(version) { return /^[0-9a-f]{12}$/.test(String(version)) ? read(file(version)) : null; },
+    list() {
+      try { return fs.readdirSync(dir).filter((f) => /^snapshot-[0-9a-f]{12}\.json$/.test(f)).map((f) => read(f)).filter(Boolean).sort((a, b) => a.generatedAt.localeCompare(b.generatedAt)); } catch { return []; }
+    },
+    // Same facts: refresh the clock-bearing fields of the current version in place.
+    // New facts: write a new version and mark the old one superseded (kept for audit).
+    commit(snap, now = Date.now()) {
+      const cur = this.current();
+      if (cur && cur.factsHash === snap.factsHash) {
+        const next = { ...cur, refreshedAt: iso(now), models: snap.models, workers: snap.workers };
+        write(file(cur.version), next);
+        return { snapshot: next, changed: false };
+      }
+      const version = sha([snap.factsHash, cur && cur.version, snap.generatedAt]).slice(0, 12);
+      const next = { ...snap, version, previous: cur ? cur.version : null, supersededBy: null, supersededAt: null, refreshedAt: snap.generatedAt };
+      if (cur) write(file(cur.version), { ...cur, supersededBy: version, supersededAt: iso(now) });
+      write(file(version), next);
+      write('current.json', { version, at: iso(now) });
+      return { snapshot: next, changed: true, previous: cur ? cur.version : null };
+    }
+  };
+}
+
+/* ---------- refresh ------------------------------------------------------------------------- */
+
+let inflight = null;
+
+// capabilities.json carries lanes at project.lanes; a raw scan at project.fleet.lanes.
+function projectLanes(p) {
+  return (p && (Array.isArray(p.lanes) ? p.lanes : p.fleet && p.fleet.lanes)) || [];
+}
+
+// What a lane is configured to run. A change here is what makes a refresh worth calling.
+export function lanesFingerprint(caps) {
+  return sha(((caps && caps.projects) || []).flatMap((p) => projectLanes(p).map((l) => [p.name, l.agent, l.model, l.effort || null, l.flags || ''])));
+}
+
+// Collect evidence for every distinct configured model once, build, commit. Concurrent
+// callers share one run. Retries, backoff and the last-good record are the evidence
+// cache's job (createEvidenceCache); a failed source yields an 'unavailable' record and
+// buildModelProfile carries the earlier fields forward as stale.
+export function refreshRegistry({ caps, store = createRegistryStore(), cache = createEvidenceCache(), aa = null, modelgrep = null, openrouter = null, now = Date.now(), config = {} } = {}) {
+  const cfg = { ...REGISTRY_DEFAULTS, ...config };
+  if (inflight) return inflight;
+  inflight = (async () => {
+    const previous = store.current();
+    const agents = new Map(((caps && caps.agents) || []).map((a) => [a.id, a]));
+    const pending = new Map();
+    for (const p of (caps && caps.projects) || []) {
+      for (const lane of projectLanes(p)) {
+        const id = laneIdentity(lane, agents.get(lane.agent));
+        if (id.wanted && !pending.has(id.wanted)) pending.set(id.wanted, { id, model: id.model });
+      }
+    }
+    const getCatalog = (c) => (aa ? aa({ cache: c, now }) : aaCatalog({ cache: c, now, config: { minQuotaReserve: cfg.aaReserve } }));
+    let catalog = pending.size ? await getCatalog(cache) : null;
+    // Unsure case: a configured model (often a newly added lane) is missing from a cached
+    // catalog that is old enough to predate it. Ask the source again, once per pass;
+    // failure backoff and the quota reserve still apply.
+    const missing = (cat) => [...pending.values()].some(({ id }) => aaEvidence(id, cat, { now }).status === 'unmatched');
+    if (catalog && catalog.ok && catalog.cached && (catalog.ageMs ?? 0) >= cfg.recheckAfterMs && missing(catalog)) {
+      const fresh = await getCatalog({ ...cache, get: (k, n) => { const r = cache.get(k, n); return r && r.fresh ? null : r; } });
+      if (fresh && fresh.ok) catalog = fresh;
+    }
+    const orCatalog = pending.size ? await (openrouter ? openrouter({ cache, now }) : openrouterCatalog({ cache, now })) : null;
+    const evidenceByModel = {};
+    for (const [key, { id, model }] of pending) {
+      const mg = await (modelgrep ? modelgrep(model, { cache, now }) : modelgrepLookup(model, { cache, now }));
+      evidenceByModel[key] = [aaEvidence(id, catalog, { now }), openrouterEvidence(id, orCatalog, { now }), modelgrepEvidence(id, mg, { now })];
+    }
+    return store.commit(buildSnapshot({ caps, evidenceByModel, previous, now, config: cfg }), now);
+  })().finally(() => { inflight = null; });
+  return inflight;
+}
+
+/* ---------- scheduling ---------------------------------------------------------------------- */
+
+// When to spend network calls. tick() is called with each local capabilities rebuild
+// (cheap, no network) and starts a registry refresh only when:
+//   - a lane's configured model changed since the last pass, or
+//   - the last pass is older than refreshMs (a daily pass by default).
+// A service restart is not a change: the last pass time comes from the stored snapshot.
+// manual() is the refresh button, limited to one run per cooldown.
+export function createRegistryScheduler({ store = createRegistryStore(), refresh = refreshRegistry, refreshMs = REGISTRY_DEFAULTS.refreshMs, cooldownMs = 10 * 60e3, clock = Date.now, log = () => {} } = {}) {
+  const cur = store.current();
+  const st = { lanes: null, lastRunAt: cur ? Date.parse(cur.refreshedAt || cur.generatedAt) : 0, lastReason: null, lastError: null, lastManualAt: 0, running: false };
+  const run = async (caps, reason) => {
+    st.running = true;
+    try {
+      const out = await refresh({ caps, store, now: clock() });
+      Object.assign(st, { lastRunAt: clock(), lastReason: reason, lastError: null });
+      log(`capability registry: ${reason} -> ${out.changed ? 'new version ' + out.snapshot.version : 'no change'}`);
+      return { ok: true, reason, changed: out.changed, version: out.snapshot.version };
+    } catch (e) {
+      // Failed passes wait for the next due time; the evidence cache already backs off per source.
+      Object.assign(st, { lastRunAt: clock(), lastReason: reason, lastError: String((e && e.message) || e).slice(0, 300) });
+      return { ok: false, reason, error: st.lastError };
+    } finally { st.running = false; }
+  };
+  return {
+    tick(caps) {
+      if (!caps || st.running) return null;
+      const fp = lanesFingerprint(caps);
+      const changed = st.lanes !== null && fp !== st.lanes;
+      st.lanes = fp;
+      if (changed) return run(caps, 'lane model changed');
+      if (clock() - st.lastRunAt >= refreshMs) return run(caps, st.lastRunAt ? 'daily refresh' : 'first refresh');
+      return null;
+    },
+    // Fleet refresh button and the manual refresh route share one cooldown.
+    manual(caps, reason = 'manual') {
+      if (st.running) return Promise.resolve({ ok: false, error: 'a refresh is already running' });
+      const wait = st.lastManualAt + cooldownMs - clock();
+      if (wait > 0) return Promise.resolve({ ok: false, error: 'cooldown', retryInSeconds: Math.ceil(wait / 1000) });
+      st.lastManualAt = clock();
+      st.lanes = lanesFingerprint(caps);
+      return run(caps, reason);
+    },
+    status() {
+      return { lastRunAt: st.lastRunAt ? iso(st.lastRunAt) : null, lastReason: st.lastReason, lastError: st.lastError, running: st.running, refreshHours: refreshMs / 3600e3, nextDueAt: st.lastRunAt ? iso(st.lastRunAt + refreshMs) : null };
+    }
+  };
+}
