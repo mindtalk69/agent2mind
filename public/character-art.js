@@ -80,6 +80,31 @@
         <circle cx="5.5" cy="5.5" r="5" fill="var(--surface, #0E1628)" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.2"/>
         <path d="M3.7 5.5h3.6M5.5 3.7v3.6" stroke="var(--identity-accent, #79ADFF)" stroke-width="1.3" stroke-linecap="round"/>
       </g></g>
+      <g class="char-fx-rings" aria-hidden="true">
+        <ellipse class="char-fx-ring char-fx-ring-a" cx="48" cy="63" rx="24" ry="5" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.1" stroke-dasharray="7 4" opacity="0.8"/>
+        <ellipse class="char-fx-ring char-fx-ring-b" cx="48" cy="63" rx="35" ry="7.5" fill="none" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 70%, #ffffff)" stroke-width="1" stroke-dasharray="4 5" opacity="0.55"/>
+        <ellipse class="char-fx-shockwave" cx="48" cy="63" rx="20" ry="4.2" fill="none" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.4" opacity="0"/>
+      </g>
+      <g class="char-fx-sparks" aria-hidden="true">
+        <g transform="translate(36,53)"><g class="char-fx-spark char-fx-spark-l">
+          <path d="M0 0l-3 -1.6M0 0l-2.6 2M0 0l.4 3.2M0 0l3 -1" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.1" stroke-linecap="round"/>
+          <circle cx="0" cy="0" r="1.1" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+        </g></g>
+        <g transform="translate(60,53)"><g class="char-fx-spark char-fx-spark-r">
+          <path d="M0 0l3 -1.6M0 0l2.6 2M0 0l-.4 3.2M0 0l-3 -1" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.1" stroke-linecap="round"/>
+          <circle cx="0" cy="0" r="1.1" fill="var(--char-trim, var(--identity-accent, #79ADFF))"/>
+        </g></g>
+        <g transform="translate(64,40)"><g class="char-fx-miniterm">
+          <rect x="0" y="0" width="14" height="10" rx="1.5" fill="color-mix(in srgb, var(--surface, #0E1628) 88%, #020611)" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1"/>
+          <line x1="2" y1="3" x2="9" y2="3" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round"/>
+          <line x1="2" y1="5.5" x2="12" y2="5.5" stroke="color-mix(in srgb, var(--char-trim, var(--identity-accent, #79ADFF)) 75%, #ffffff)" stroke-width="1" stroke-linecap="round"/>
+          <line x1="2" y1="8" x2="7" y2="8" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1" stroke-linecap="round" opacity="0.8"/>
+        </g></g>
+      </g>
+      <g class="char-fx-laser" aria-hidden="true">
+        <line class="char-fx-beam" x1="8" y1="38" x2="88" y2="38" stroke="var(--char-trim, var(--identity-accent, #79ADFF))" stroke-width="1.4" stroke-linecap="round" stroke-dasharray="10 6" opacity="0"/>
+        <circle class="char-fx-dot" cx="8" cy="38" r="1.6" fill="var(--char-trim, var(--identity-accent, #79ADFF))" opacity="0"/>
+      </g>
     </g>`;
   }
 

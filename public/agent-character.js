@@ -163,6 +163,21 @@
     return { viewFor, setAgent, setAll, globalState, snapshot };
   }
 
+  function inferActivity(src) {
+    const s = src && typeof src === 'object' ? src : {};
+    const lane = String(s.lane || '');
+    const agentId = String(s.agentId || s.agent || '').toLowerCase();
+    const taskText = String(s.taskText || s.task || s.reason || '');
+    const hay = `${lane} ${taskText}`;
+    if (/ui|frontend|core|impl/i.test(hay) || ['codex', 'agy', 'cline', 'qwen'].includes(agentId)) return 'implementation';
+    if (/test|ci|qa|verify/i.test(hay) || agentId === 'pi') return 'testing';
+    if (/perf|refactor|review|audit|second opinion/i.test(hay) || ['grok', 'codebuddy', 'kimi'].includes(agentId)) return 'review';
+    if (/doc|migration|scribe/i.test(hay) || agentId === 'muse') return 'documentation';
+    if (/api|integrat/i.test(hay) || ['opencode', 'goose'].includes(agentId)) return 'integration';
+    if (/research|tail|scan/i.test(hay) || agentId === 'dsh') return 'research';
+    return null;
+  }
+
   function poseFor(input) {
     const src = input && typeof input === 'object' ? input : {};
     const count = Math.max(0, Number(src.activeCount) || 0);
@@ -192,9 +207,11 @@
       else base = 'idle';
     }
 
-    const activity = base === 'working'
-      ? (VALID_CATEGORIES.has(src.category) ? src.category : 'neutral')
-      : null;
+    let activity = null;
+    if (base === 'working') {
+      if (VALID_CATEGORIES.has(src.category)) activity = src.category;
+      else activity = inferActivity(src) || 'neutral';
+    }
 
     const showPass = base === 'working' && activity === 'testing' && src.verification === 'passed';
     const showTool = base === 'working' && !!(src.tool && src.tool.label);
@@ -717,6 +734,7 @@
     variantFor,
     memoryStore,
     createPrefs,
+    inferActivity,
     poseFor,
     reactionFor,
     badgeFor,
