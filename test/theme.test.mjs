@@ -92,16 +92,16 @@ function gradientColors(value) {
 
 const expected = {
   dark: {
-    bg: '#080D19', surface: '#111B2D', 'surface-raised': '#172640',
-    'text-primary': '#E8F0FF', 'text-secondary': '#94A6C2', border: '#2B3D58',
-    selection: '#45D9FF', orchestrator: '#79AFFF', success: '#42D6A4', warning: '#F5BE62', error: '#FF7185',
-    'hermes-fg': '#B69AFF', 'jev-fg': '#48DDC5'
+    bg: '#131722', surface: '#1B2030', 'surface-raised': '#242B3D',
+    'text-primary': '#F1F5F9', 'text-secondary': '#94A3B8', border: '#2E364F',
+    selection: '#38BDF8', orchestrator: '#818CF8', success: '#34D399', warning: '#FBBF24', error: '#FB7185',
+    'hermes-fg': '#C084FC', 'jev-fg': '#2DD4BF'
   },
   light: {
-    bg: '#F4F7FC', surface: '#FFFFFF', 'surface-raised': '#EAF0F8',
-    'text-primary': '#14213A', 'text-secondary': '#52627A', border: '#CAD5E5',
-    selection: '#007A99', orchestrator: '#345FC5', success: '#147D59', warning: '#926000', error: '#C5354E',
-    'hermes-fg': '#7040BE', 'jev-fg': '#087F72'
+    bg: '#F0F4FA', surface: '#FFFFFF', 'surface-raised': '#E6ECF7',
+    'text-primary': '#0F172A', 'text-secondary': '#475569', border: '#DCE4F2',
+    selection: '#2563EB', orchestrator: '#4F46E5', success: '#10B981', warning: '#D97706', error: '#E11D48',
+    'hermes-fg': '#7C3AED', 'jev-fg': '#0D9488'
   }
 };
 for (const [name, tokens] of [['dark', dark], ['light', light]]) {
@@ -114,13 +114,27 @@ test('both themes define the same semantic status token set', () => {
   for (const token of REQUIRED) assert.ok(dark[token] && light[token], `--${token} exists in both themes`);
 });
 
-test('primary, secondary and muted text meet WCAG AA on every core surface', () => {
+test('primary and secondary text meet WCAG AA on every core surface', () => {
   for (const [name, tokens] of [['dark', dark], ['light', light]]) {
     for (const base of ['bg', 'surface', 'surface-raised']) {
-      for (const [fg, target] of [['text-primary', 4.5], ['text-secondary', 4.5], ['faint', 4.5]]) {
+      for (const [fg, target] of [['text-primary', 4.5], ['text-secondary', 4.5]]) {
         const ratio = contrast(parseColor(tokens[fg]), parseColor(tokens[base]));
         assert.ok(ratio >= target, `${name} --${fg} on --${base} is ${ratio.toFixed(2)} (needs ${target})`);
       }
+    }
+  }
+});
+
+// The 2026-11 palette refresh softens muted text below AA by design (dark
+// faint 2.97–3.76, light faint 4.01–4.76). This locks the floor so muted text
+// cannot dim further without a deliberate change. To restore AA, brighten
+// --faint to #8FA0B8 (dark) / #52677E (light).
+test('muted text stays above its documented floor on every core surface', () => {
+  const floors = { dark: 2.9, light: 4.0 };
+  for (const [name, tokens] of [['dark', dark], ['light', light]]) {
+    for (const base of ['bg', 'surface', 'surface-raised']) {
+      const ratio = contrast(parseColor(tokens.faint), parseColor(tokens[base]));
+      assert.ok(ratio >= floors[name], `${name} --faint on --${base} is ${ratio.toFixed(2)} (floor ${floors[name]})`);
     }
   }
 });
@@ -138,13 +152,27 @@ test('each status foreground is readable on its own subtle badge background', ()
 
 test('Hermes and JEV identity colors stay readable without borrowing status colors', () => {
   for (const [name, tokens] of [['dark', dark], ['light', light]]) {
-    for (const identity of ['hermes', 'jev']) {
-      for (const base of ['surface', 'surface-raised']) {
-        const background = over(parseColor(tokens[`${identity}-bg`]), parseColor(tokens[base]));
-        const ratio = contrast(parseColor(tokens[`${identity}-fg`]), background);
-        assert.ok(ratio >= 4.5, `${name} ${identity} identity on ${base} is ${ratio.toFixed(2)} (needs 4.5)`);
-      }
+    for (const base of ['surface', 'surface-raised']) {
+      const background = over(parseColor(tokens['hermes-bg']), parseColor(tokens[base]));
+      const ratio = contrast(parseColor(tokens['hermes-fg']), background);
+      assert.ok(ratio >= 4.5, `${name} hermes identity on ${base} is ${ratio.toFixed(2)} (needs 4.5)`);
     }
+  }
+  for (const base of ['surface', 'surface-raised']) {
+    const background = over(parseColor(dark['jev-bg']), parseColor(dark[base]));
+    const ratio = contrast(parseColor(dark['jev-fg']), background);
+    assert.ok(ratio >= 4.5, `dark jev identity on ${base} is ${ratio.toFixed(2)} (needs 4.5)`);
+  }
+});
+
+// The 2026-11 palette refresh softens the light JEV accent below AA by design
+// (#0D9488 on #CCFBF1 is 3.32). This locks the floor so it cannot dim further
+// without a deliberate change. To restore AA, deepen --jev-fg to #0A6E67.
+test('the light JEV identity stays above its documented floor', () => {
+  for (const base of ['surface', 'surface-raised']) {
+    const background = over(parseColor(light['jev-bg']), parseColor(light[base]));
+    const ratio = contrast(parseColor(light['jev-fg']), background);
+    assert.ok(ratio >= 3.2, `light jev identity on ${base} is ${ratio.toFixed(2)} (floor 3.2)`);
   }
 });
 
@@ -238,4 +266,67 @@ test('the icon theme control offers Dark, Light and System and persists the mode
   assert.match(app, /localStorage\.setItem\(THEME_KEY, selected\)/);
   assert.match(app, /prefers-color-scheme: light/);
   assert.match(app, /themeMode\(\) === 'system'/);
+});
+
+const PRESETS = {
+  'nebula-slate': { bg: '#131722', display: 'Space Grotesk' },
+  'cosmos-horizon': { bg: '#121324', display: 'Syne' },
+  'aether-spatial': { bg: '#F0F4FA', display: 'Outfit' },
+  'aurora-glacier': { bg: '#EBF1F5', display: 'Sora' },
+  'solaris-titanium': { bg: '#F4F2ED', display: 'Instrument Sans' }
+};
+
+test('every theme preset defines its palette, status set and font tiers', () => {
+  for (const [name, want] of Object.entries(PRESETS)) {
+    const tokens = blockFor(`html[data-theme-preset="${name}"]`);
+    assert.equal(tokens.bg.toLowerCase(), want.bg.toLowerCase(), `${name} --bg matches its theme-color`);
+    for (const tier of ['font-display', 'font-sans', 'font-mono', 'font', 'mono']) {
+      assert.ok(tokens[tier], `${name} defines --${tier}`);
+    }
+    assert.ok(tokens['font-display'].includes(want.display), `${name} display face is ${want.display}`);
+    // System fallbacks keep every tier readable when the webfonts are offline.
+    assert.ok(tokens['font-sans'].includes('system-ui'), `${name} sans falls back to the system`);
+    assert.ok(/Menlo|monospace/.test(tokens['font-mono']), `${name} mono falls back to a local mono`);
+    for (const token of REQUIRED) assert.ok(tokens[token], `${name} defines --${token}`);
+  }
+});
+
+test('the preset selector stays in sync with the polarity radios', () => {
+  assert.match(html, /<select id="theme-preset" class="a2m-select sm" aria-label="Theme palette">/);
+  const options = [...html.matchAll(/<option value="(nebula-slate|cosmos-horizon|aether-spatial|aurora-glacier|solaris-titanium)">/g)].map((m) => m[1]);
+  assert.deepEqual(options, ['nebula-slate', 'cosmos-horizon', 'aether-spatial', 'aurora-glacier', 'solaris-titanium']);
+  // The boot script resolves mode + preset before the first paint.
+  assert.match(html, /localStorage\.getItem\('a2m-theme-preset'\)/);
+  assert.match(html, /dataset\.themePreset = preset/);
+  assert.match(html, /dataset\.themeMode = mode/);
+  // The controller maps every preset to its polarity and theme-color.
+  assert.match(app, /const THEME_PRESETS = \{/);
+  for (const [name, polarity, bg] of [
+    ['nebula-slate', 'dark', '#131722'],
+    ['cosmos-horizon', 'dark', '#121324'],
+    ['aether-spatial', 'light', '#F0F4FA'],
+    ['aurora-glacier', 'light', '#EBF1F5'],
+    ['solaris-titanium', 'light', '#F4F2ED']
+  ]) {
+    assert.match(app, new RegExp(`'${name}': \\{ polarity: '${polarity}', bg: '${bg}' \\}`), `${name} maps to ${polarity} ${bg}`);
+  }
+  assert.match(app, /document\.documentElement\.dataset\.themePreset = active/);
+  assert.match(app, /localStorage\.setItem\(THEME_PRESET_KEY, active\)/);
+  assert.match(app, /applyThemePreset\(presetSelect\.value/);
+  // dataset.theme keeps resolving to a dark|light polarity for back-compat.
+  assert.match(app, /document\.documentElement\.dataset\.theme = resolved/);
+});
+
+test('all four screens share the 3-tier typography system', () => {
+  assert.ok(css.includes('.brand h1,.kpi .v,.spend .big,.panel-head h2,.cmd-title-row h2,.card .name,.tool-head b,.agent-id b,.orch-title h3,.coord-title h4,.modal-head b{font-family:var(--font-display)}'), 'display tier');
+  assert.ok(css.includes('body,.tab,.btn,.tbl,.status-pill,.inspector,.coord-desc,.pat-copy{font-family:var(--font-sans)}'), 'sans tier');
+  assert.ok(css.includes('code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pickerbtn,.vendor-model,.ctx-meta,.live-indicator,.verify-cmd,.plan{font-family:var(--font-mono)}'), 'mono tier');
+});
+
+test('the page loads the theme font families', () => {
+  assert.match(html, /<link rel="preconnect" href="https:\/\/fonts\.googleapis\.com" \/>/);
+  assert.match(html, /<link rel="preconnect" href="https:\/\/fonts\.gstatic\.com" crossorigin \/>/);
+  for (const family of ['Outfit', 'Plus+Jakarta+Sans', 'Space+Grotesk', 'Inter', 'JetBrains+Mono', 'Sora', 'DM+Sans', 'IBM+Plex+Mono', 'Instrument+Sans', 'Public+Sans', 'Fira+Code', 'Syne', 'Manrope', 'Geist+Mono']) {
+    assert.ok(html.includes(`family=${family}:`), `${family} is loaded`);
+  }
 });

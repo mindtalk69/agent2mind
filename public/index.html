@@ -4,25 +4,43 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>agent2mind — fleet command</title>
-<meta name="theme-color" content="#080D19" />
+<meta name="theme-color" content="#131722" />
 <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Sora:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&family=Public+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600&family=Syne:wght@600;700;800&family=Manrope:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" />
 <script>
   // Resolve the saved theme before the stylesheet paints. Default is dark;
   // "system" resolves the OS preference and keeps following it at runtime.
+  // The polarity (dark|light) drives dataset.theme for back-compat; the named
+  // preset drives the palette and fonts via dataset.themePreset.
   (function () {
     try {
+      var PRESETS = {
+        'nebula-slate': { polarity: 'dark', bg: '#131722' },
+        'cosmos-horizon': { polarity: 'dark', bg: '#121324' },
+        'aether-spatial': { polarity: 'light', bg: '#F0F4FA' },
+        'aurora-glacier': { polarity: 'light', bg: '#EBF1F5' },
+        'solaris-titanium': { polarity: 'light', bg: '#F4F2ED' }
+      };
       var saved = localStorage.getItem('a2m-theme');
       var mode = saved === 'light' || saved === 'system' ? saved : 'dark';
+      var savedPreset = localStorage.getItem('a2m-theme-preset');
       var resolved = mode === 'system'
         ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
         : mode;
+      var preset = PRESETS[savedPreset] && PRESETS[savedPreset].polarity === resolved
+        ? savedPreset
+        : (resolved === 'light' ? 'aether-spatial' : 'nebula-slate');
       document.documentElement.dataset.theme = resolved;
       document.documentElement.dataset.themeMode = mode;
+      document.documentElement.dataset.themePreset = preset;
       var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', resolved === 'light' ? '#F4F7FC' : '#080D19');
+      if (meta) meta.setAttribute('content', PRESETS[preset].bg);
     } catch (e) {
       document.documentElement.dataset.theme = 'dark';
       document.documentElement.dataset.themeMode = 'dark';
+      document.documentElement.dataset.themePreset = 'nebula-slate';
     }
   }());
 </script>
@@ -71,6 +89,13 @@
         <span class="sr-only">System theme</span>
       </label>
     </div>
+    <select id="theme-preset" class="a2m-select sm" aria-label="Theme palette">
+      <option value="nebula-slate">Nebula Studio (Dark)</option>
+      <option value="cosmos-horizon">Cosmos Horizon (Dark)</option>
+      <option value="aether-spatial">Aether Spatial (Light)</option>
+      <option value="aurora-glacier">Aurora Horizon (Light)</option>
+      <option value="solaris-titanium">Solaris Titanium (Light)</option>
+    </select>
     <button id="service-btn" class="btn ghost" title="agent2mind.service status and one-click restart">Restart service</button>
     <button id="rescan" class="btn ghost">Refresh state</button>
     <a id="export" class="btn primary" href="/api/export" download="STRATEGY.md">Export strategy</a>

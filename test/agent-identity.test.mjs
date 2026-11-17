@@ -75,10 +75,10 @@ test('Hermes and JEV colors are reserved and never allocated', () => {
 
 test('every palette accent stays distinguishable on panel surfaces', () => {
   for (const entry of ID.PALETTE) {
-    for (const base of ['#111B2D', '#172640']) {
+    for (const base of ['#1B2030', '#242B3D']) {
       assert.ok(contrast(entry.dark, base) >= 3, `${entry.id} dark on ${base}`);
     }
-    for (const base of ['#FFFFFF', '#EAF0F8']) {
+    for (const base of ['#FFFFFF', '#E6ECF7']) {
       assert.ok(contrast(entry.light, base) >= 3, `${entry.id} light on ${base}`);
     }
   }

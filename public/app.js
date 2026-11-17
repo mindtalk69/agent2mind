@@ -99,10 +99,21 @@ function uiGsap() {
 }
 
 // Theme modes: dark | light | system. The boot script in index.html resolves
-// the saved mode before the first paint; this controller keeps the selector,
+// the saved mode before the first paint; this controller keeps the selectors,
 // OS follower and theme-color metadata in sync without touching app state.
+// dataset.theme stays a dark|light polarity for back-compat; the named preset
+// in dataset.themePreset picks the palette and fonts.
 const THEME_MODES = new Set(['dark', 'light', 'system']);
 const THEME_KEY = 'a2m-theme';
+const THEME_PRESET_KEY = 'a2m-theme-preset';
+const THEME_PRESETS = {
+  'nebula-slate': { polarity: 'dark', bg: '#131722' },
+  'cosmos-horizon': { polarity: 'dark', bg: '#121324' },
+  'aether-spatial': { polarity: 'light', bg: '#F0F4FA' },
+  'aurora-glacier': { polarity: 'light', bg: '#EBF1F5' },
+  'solaris-titanium': { polarity: 'light', bg: '#F4F2ED' }
+};
+const THEME_DEFAULT_PRESET = { dark: 'nebula-slate', light: 'aether-spatial' };
 const themeMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: light)') : null;
 let themeTweenTimer = null;
 
@@ -111,9 +122,26 @@ function themeMode() {
   return THEME_MODES.has(mode) ? mode : 'dark';
 }
 
+function themePreset() {
+  const preset = document.documentElement.dataset.themePreset;
+  return THEME_PRESETS[preset] ? preset : null;
+}
+
 function themeResolved(mode) {
   if (mode !== 'system') return mode === 'light' ? 'light' : 'dark';
   return themeMedia && themeMedia.matches ? 'light' : 'dark';
+}
+
+// Keep the active preset when its polarity matches, else fall back to the
+// last-used preset of that polarity, else the polarity default.
+function presetForPolarity(polarity) {
+  const current = themePreset();
+  if (current && THEME_PRESETS[current].polarity === polarity) return current;
+  try {
+    const saved = localStorage.getItem(THEME_PRESET_KEY);
+    if (saved && THEME_PRESETS[saved] && THEME_PRESETS[saved].polarity === polarity) return saved;
+  } catch {}
+  return THEME_DEFAULT_PRESET[polarity] || 'nebula-slate';
 }
 
 function themeTransitionAllowed() {
@@ -125,17 +153,24 @@ function syncThemeOptions(mode) {
   document.querySelectorAll('input[name="theme-mode"]').forEach((input) => {
     input.checked = input.value === mode;
   });
+  const select = document.querySelector('#theme-preset');
+  const preset = themePreset();
+  if (select && preset) select.value = preset;
   const group = document.querySelector('.theme-switch');
   if (group) group.setAttribute('aria-label', mode === 'system' ? 'Theme: System, follows the operating system' : `Theme: ${mode}`);
 }
 
-function applyThemeMode(mode, { persist = true, animate = true } = {}) {
+function applyThemeMode(mode, { persist = true, animate = true, preset = null } = {}) {
   const selected = THEME_MODES.has(mode) ? mode : 'dark';
   const resolved = themeResolved(selected);
+  const active = preset && THEME_PRESETS[preset] && THEME_PRESETS[preset].polarity === resolved
+    ? preset
+    : presetForPolarity(resolved);
   document.documentElement.dataset.theme = resolved;
   document.documentElement.dataset.themeMode = selected;
+  document.documentElement.dataset.themePreset = active;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#F4F7FC' : '#080D19');
+  if (meta) meta.setAttribute('content', THEME_PRESETS[active].bg);
   syncThemeOptions(selected);
   // Inline identity accents are theme-specific; repaint them with the switch.
   // Positions, selection and run state are untouched — this is not a re-render.
@@ -144,11 +179,19 @@ function applyThemeMode(mode, { persist = true, animate = true } = {}) {
     if (aid) aid.applyToDocument();
   } catch {}
   if (persist) { try { localStorage.setItem(THEME_KEY, selected); } catch {} }
+  if (persist) { try { localStorage.setItem(THEME_PRESET_KEY, active); } catch {} }
   if (animate && themeTransitionAllowed()) {
     document.documentElement.classList.add('theme-tween');
     clearTimeout(themeTweenTimer);
     themeTweenTimer = setTimeout(() => document.documentElement.classList.remove('theme-tween'), 280);
   }
+}
+
+// A deliberate palette pick carries its polarity: choosing a preset applies
+// that polarity explicitly so both controls stay in sync.
+function applyThemePreset(preset, { persist = true, animate = true } = {}) {
+  if (!THEME_PRESETS[preset]) return;
+  applyThemeMode(THEME_PRESETS[preset].polarity, { persist, animate, preset });
 }
 
 function initTheme() {
@@ -159,6 +202,12 @@ function initTheme() {
       if (input.checked) applyThemeMode(input.value, { persist: true, animate: true });
     });
   });
+  const presetSelect = document.querySelector('#theme-preset');
+  if (presetSelect) {
+    presetSelect.addEventListener('change', () => {
+      applyThemePreset(presetSelect.value, { persist: true, animate: true });
+    });
+  }
   if (themeMedia) {
     const onSystemChange = () => {
       if (themeMode() === 'system') applyThemeMode('system', { persist: false, animate: true });
