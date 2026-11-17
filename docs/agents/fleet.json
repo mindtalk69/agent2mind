@@ -2,10 +2,10 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-11-11T12:41:15.685Z",
-  "reviewed": "2026-11-11",
+  "updated": "2026-11-17T16:00:45.695Z",
+  "reviewed": "2026-11-17",
   "policy": {
-    "maxConcurrent": 0,
+    "maxConcurrent": 1,
     "onlyCoordinatorDispatches": true,
     "exclude": [
       "claude"
@@ -24,5 +24,25 @@
     },
     "maxConcurrentCeiling": null
   },
-  "lanes": []
+  "lanes": [
+    {
+      "agent": "agy",
+      "lane": "UI & frontend",
+      "model": "gemini-3.8-flash-high",
+      "flags": "--dangerously-skip-permissions --model gemini-3.8-flash-high",
+      "worktree": "per-task",
+      "shell": true,
+      "ready": true,
+      "caveats": [
+        "after an UNAUTHENTICATED 401 the user must re-login; do not retry blindly"
+      ],
+      "enabled": true,
+      "effort": null,
+      "fallbackModels": [],
+      "verified": null,
+      "dispatchable": true,
+      "usedHere": false
+    }
+  ],
+  "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane."
 }
