@@ -41,12 +41,14 @@
 
   function inspectorHtml(profile, esc, options) {
     const escape = typeof esc === 'function' ? esc : defaultEsc;
-    const { version, needsProject } = options || {};
+    const { version, needsProject, unavailable } = options || {};
 
     if (!profile || !profile.description) {
       const msg = needsProject
         ? 'Pick a project on the orchestration map to see worker capability evidence.'
-        : 'No capability evidence profile for this worker in this project.';
+        : unavailable
+          ? 'The capability registry has no snapshot yet. It will appear here once a scan is stored.'
+          : 'No capability evidence profile for this worker in this project.';
       return `<div class="inspector-block cap-drawer-block" data-capability="none">
   <h4>Capability evidence</h4>
   <p>${escape(msg)}</p>
@@ -97,7 +99,7 @@
     </div>
     <div class="inspector-field">
       <span>model match</span>
-      <b class="${modelMatch === 'differs' ? 'warn' : modelMatch === 'matches' ? 'ok' : ''}">${escape(modelMatch)}</b>
+      <b class="${modelMatch === 'differs' ? 'warn' : modelMatch === 'same' ? 'ok' : ''}">${escape(modelMatch)}</b>
     </div>
   </div>
   <div class="cap-rows">

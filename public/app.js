@@ -249,37 +249,69 @@ const WHY = {
 
 let CAP_PROFILES = null;
 let CAP_LAST_FETCH = 0;
+let CAP_INFLIGHT = null;
+let CAP_FAILED_AT = 0;
+let CAP_BACKOFF_MS = 60000;
+let CAP_RENDERED_VERSION = null;
+const CAP_TTL_MS = 60000;
+const CAP_BACKOFF_MAX_MS = 15 * 60000;
 
-async function fetchCapabilities(refresh) {
+function capSnapshotVersion() {
+  return CAP_PROFILES && CAP_PROFILES.snapshot ? CAP_PROFILES.snapshot.version : null;
+}
+
+// Re-render the map (cards and drawer) only when the snapshot version changed.
+// An unchanged version re-renders nothing, keeping drawer scroll position and focus.
+function refreshArchForCapabilities() {
+  if (capSnapshotVersion() === CAP_RENDERED_VERSION) return;
+  renderArchitecture();
+}
+
+async function fetchCapabilities(force) {
+  // Overlapping callers share one request.
+  if (CAP_INFLIGHT) return CAP_INFLIGHT;
   const now = Date.now();
-  if (!refresh && CAP_PROFILES && (now - CAP_LAST_FETCH < 60000)) return CAP_PROFILES;
-  try {
-    const r = await fetch('/api/capabilities/profiles');
-    if (r.ok) {
-      const data = await r.json();
+  // The window applies to every call; only the user Refresh control sets force.
+  if (!force && CAP_PROFILES && (now - CAP_LAST_FETCH < CAP_TTL_MS)) return CAP_PROFILES;
+  // After a failure, wait out the capped backoff (60 s, doubling, max 15 min).
+  if (!force && CAP_FAILED_AT && (now - CAP_FAILED_AT < CAP_BACKOFF_MS)) return CAP_PROFILES;
+  if (force) {
+    CAP_FAILED_AT = 0;
+    CAP_BACKOFF_MS = CAP_TTL_MS;
+  }
+  CAP_INFLIGHT = (async () => {
+    try {
+      const r = await fetch('/api/capabilities/profiles', { signal: AbortSignal.timeout(8000) });
+      const data = r.ok ? await r.json() : null;
       if (data && data.ok) {
         CAP_PROFILES = data;
-        CAP_LAST_FETCH = now;
+        CAP_LAST_FETCH = Date.now();
+        CAP_FAILED_AT = 0;
+        CAP_BACKOFF_MS = CAP_TTL_MS;
+        return CAP_PROFILES;
       }
+      throw new Error('capability profiles unavailable');
+    } catch {
+      // Keep the last good body; retry on an escalating, capped backoff.
+      CAP_BACKOFF_MS = CAP_FAILED_AT
+        ? Math.min(CAP_BACKOFF_MS * 2, CAP_BACKOFF_MAX_MS)
+        : CAP_TTL_MS;
+      CAP_FAILED_AT = Date.now();
+    } finally {
+      CAP_INFLIGHT = null;
     }
-  } catch {
-    // keep the last good body; a failed fetch must not break the map: show the empty state
-  }
-  return CAP_PROFILES;
+    return CAP_PROFILES;
+  })();
+  return CAP_INFLIGHT;
 }
 
 setInterval(() => {
-  fetchCapabilities(false).then(() => {
-    if (ARCH_UI && ARCH_UI.selection && ARCH_UI.selection.kind === 'agent') {
-      renderArchInspector();
-    }
-  }).catch(() => {});
+  fetchCapabilities().then(refreshArchForCapabilities).catch(() => {});
 }, 60000);
 
-async function load(refresh) {
-  try {
-    await fetchCapabilities(!!refresh);
-  } catch {}
+async function load(refresh, forceCapabilities) {
+  // Do not await the registry: render the map from state first.
+  fetchCapabilities(!!forceCapabilities).then(refreshArchForCapabilities).catch(() => {});
   const r = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
   S = await r.json();
   render();
@@ -2768,7 +2800,8 @@ function archInspectorAgent(card, model) {
   const capHtml = typeof A2M_CAPABILITY !== 'undefined'
     ? A2M_CAPABILITY.inspectorHtml(capProfile, esc, {
         version: capSnap ? capSnap.version : undefined,
-        needsProject: !project
+        needsProject: !project,
+        unavailable: !!project && !capSnap
       })
     : '';
   const latest = card.latest
@@ -7105,6 +7138,7 @@ function renderArchitecture() {
     renderArchMap(model);
   }
   renderArchInspector();
+  CAP_RENDERED_VERSION = capSnapshotVersion();
   renderArchActivity();
   applyArchSelection();
   renderTopStatus();
@@ -7808,7 +7842,7 @@ async function archRefreshState() {
   const previous = label ? label.textContent : '';
   if (label) label.textContent = 'Refreshing…';
   try {
-    await load(true);
+    await load(true, true);
     archLog('observe', 'State refreshed', `${S.summary.ready}/${S.summary.agents} agents ready · ${S.scan.projects.length} projects`, 'cyan');
     toast('state refreshed');
   } catch (e) {
