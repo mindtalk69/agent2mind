@@ -35,5 +35,5 @@ test('choosing a model under a bound provider calls the existing bind API', () =
 test('the provider row uses the picker palette in both themes', () => {
   assert.match(css, /\.pk-bind\{/);
   assert.match(css, /\.pk-bind select\{/);
-  assert.match(css, /html\[data-theme="light"\] \.pk-bind select/);
+  assert.match(css, /:is\(html\[data-theme="light"\],html\[data-theme-preset\]:not\(\[data-theme-preset="default"\]\)\) \.pk-bind select/);
 });

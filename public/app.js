@@ -98,22 +98,23 @@ function uiGsap() {
   return g && typeof g.to === 'function' ? g : null;
 }
 
-// Theme modes: dark | light | system. The boot script in index.html resolves
-// the saved mode before the first paint; this controller keeps the selectors,
-// OS follower and theme-color metadata in sync without touching app state.
-// dataset.theme stays a dark|light polarity for back-compat; the named preset
-// in dataset.themePreset picks the palette and fonts.
+// Theme modes: dark | light | system, plus an optional named preset. The boot
+// script in index.html resolves both before the first paint; this controller
+// keeps the selectors, OS follower and theme-color metadata in sync without
+// touching app state. dataset.theme stays a dark|light polarity for
+// back-compat; dataset.themePreset names the palette. "default" follows the
+// mode's own palette; a pinned preset forces its own polarity.
 const THEME_MODES = new Set(['dark', 'light', 'system']);
 const THEME_KEY = 'a2m-theme';
 const THEME_PRESET_KEY = 'a2m-theme-preset';
 const THEME_PRESETS = {
-  'nebula-slate': { polarity: 'dark', bg: '#131722' },
+  'default': { polarity: null, darkBg: '#080D19', lightBg: '#F4F7FC' },
+  'perspectives': { polarity: 'dark', bg: '#141218' },
   'cosmos-horizon': { polarity: 'dark', bg: '#121324' },
   'aether-spatial': { polarity: 'light', bg: '#F0F4FA' },
   'aurora-glacier': { polarity: 'light', bg: '#EBF1F5' },
   'solaris-titanium': { polarity: 'light', bg: '#F4F2ED' }
 };
-const THEME_DEFAULT_PRESET = { dark: 'nebula-slate', light: 'aether-spatial' };
 const themeMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: light)') : null;
 let themeTweenTimer = null;
 
@@ -124,24 +125,13 @@ function themeMode() {
 
 function themePreset() {
   const preset = document.documentElement.dataset.themePreset;
-  return THEME_PRESETS[preset] ? preset : null;
+  return THEME_PRESETS[preset] ? preset : 'default';
 }
 
-function themeResolved(mode) {
+function themeResolved(mode, preset = themePreset()) {
+  if (preset !== 'default' && THEME_PRESETS[preset]) return THEME_PRESETS[preset].polarity;
   if (mode !== 'system') return mode === 'light' ? 'light' : 'dark';
   return themeMedia && themeMedia.matches ? 'light' : 'dark';
-}
-
-// Keep the active preset when its polarity matches, else fall back to the
-// last-used preset of that polarity, else the polarity default.
-function presetForPolarity(polarity) {
-  const current = themePreset();
-  if (current && THEME_PRESETS[current].polarity === polarity) return current;
-  try {
-    const saved = localStorage.getItem(THEME_PRESET_KEY);
-    if (saved && THEME_PRESETS[saved] && THEME_PRESETS[saved].polarity === polarity) return saved;
-  } catch {}
-  return THEME_DEFAULT_PRESET[polarity] || 'nebula-slate';
 }
 
 function themeTransitionAllowed() {
@@ -154,23 +144,25 @@ function syncThemeOptions(mode) {
     input.checked = input.value === mode;
   });
   const select = document.querySelector('#theme-preset');
-  const preset = themePreset();
-  if (select && preset) select.value = preset;
+  if (select) select.value = themePreset();
   const group = document.querySelector('.theme-switch');
   if (group) group.setAttribute('aria-label', mode === 'system' ? 'Theme: System, follows the operating system' : `Theme: ${mode}`);
 }
 
-function applyThemeMode(mode, { persist = true, animate = true, preset = null } = {}) {
+function themeColorFor(preset, resolved) {
+  if (preset !== 'default' && THEME_PRESETS[preset]) return THEME_PRESETS[preset].bg;
+  return resolved === 'light' ? THEME_PRESETS.default.lightBg : THEME_PRESETS.default.darkBg;
+}
+
+function applyThemeMode(mode, { persist = true, animate = true } = {}) {
   const selected = THEME_MODES.has(mode) ? mode : 'dark';
-  const resolved = themeResolved(selected);
-  const active = preset && THEME_PRESETS[preset] && THEME_PRESETS[preset].polarity === resolved
-    ? preset
-    : presetForPolarity(resolved);
+  const preset = themePreset();
+  const resolved = themeResolved(selected, preset);
   document.documentElement.dataset.theme = resolved;
   document.documentElement.dataset.themeMode = selected;
-  document.documentElement.dataset.themePreset = active;
+  document.documentElement.dataset.themePreset = preset;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', THEME_PRESETS[active].bg);
+  if (meta) meta.setAttribute('content', themeColorFor(preset, resolved));
   syncThemeOptions(selected);
   // Inline identity accents are theme-specific; repaint them with the switch.
   // Positions, selection and run state are untouched — this is not a re-render.
@@ -179,7 +171,6 @@ function applyThemeMode(mode, { persist = true, animate = true, preset = null } 
     if (aid) aid.applyToDocument();
   } catch {}
   if (persist) { try { localStorage.setItem(THEME_KEY, selected); } catch {} }
-  if (persist) { try { localStorage.setItem(THEME_PRESET_KEY, active); } catch {} }
   if (animate && themeTransitionAllowed()) {
     document.documentElement.classList.add('theme-tween');
     clearTimeout(themeTweenTimer);
@@ -187,15 +178,18 @@ function applyThemeMode(mode, { persist = true, animate = true, preset = null } 
   }
 }
 
-// A deliberate palette pick carries its polarity: choosing a preset applies
-// that polarity explicitly so both controls stay in sync.
 function applyThemePreset(preset, { persist = true, animate = true } = {}) {
-  if (!THEME_PRESETS[preset]) return;
-  applyThemeMode(THEME_PRESETS[preset].polarity, { persist, animate, preset });
+  const name = THEME_PRESETS[preset] ? preset : 'default';
+  document.documentElement.dataset.themePreset = name;
+  if (persist) { try { localStorage.setItem(THEME_PRESET_KEY, name); } catch {} }
+  applyThemeMode(themeMode(), { persist: false, animate });
 }
 
 function initTheme() {
   const mode = themeMode();
+  if (!THEME_PRESETS[document.documentElement.dataset.themePreset]) {
+    document.documentElement.dataset.themePreset = 'default';
+  }
   applyThemeMode(mode, { persist: false, animate: false });
   document.querySelectorAll('input[name="theme-mode"]').forEach((input) => {
     input.addEventListener('change', () => {
