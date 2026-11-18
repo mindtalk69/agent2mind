@@ -142,6 +142,10 @@ export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
     readiness: {
       ready: agent ? !!agent.ready : null, dispatchable: agent ? agent.dispatchable !== false : null,
       enabled: lane.enabled !== false, flagVerified: agent ? !!agent.flagVerified : null,
+      // Can this agent run its configured model? From the agent's advertised models; null when unknown.
+      modelAvailable: agent && Array.isArray(agent.models) && configured
+        ? (agent.models.find((m) => m && m.id === configured) ? !!agent.models.find((m) => m.id === configured).available : false)
+        : null,
       caveats: lane.caveats || [], capacity: (agent && agent.capacity) || null
     },
     // task-tested: counts only. A score with no sample is reported as unknown, not 0.
@@ -385,6 +389,9 @@ export function catalogChecks(snapshot, workerKey, { requiredTools = [] } = {}) 
   const r = worker.readiness;
   add('readiness', r.ready === null ? 'unknown' : r.ready && r.dispatchable && r.enabled ? 'pass' : 'fail', r.ready === null ? 'agent not seen by the scan' : `ready ${r.ready}, dispatchable ${r.dispatchable}, enabled ${r.enabled}`);
 
+  add('model-available', r.modelAvailable === true ? 'pass' : r.modelAvailable === false ? 'fail' : 'unknown',
+    r.modelAvailable === true ? 'the agent advertises its configured model' : r.modelAvailable === false ? `the agent does not advertise ${worker.configured.model}` : 'agent models unknown');
+
   const untested = [
     'task success with this exact configuration',
     ...fields.filter((f) => f.metric.startsWith('capability.') && f.value === true).map((f) => `${f.metric.slice(11)} (advertised by a catalog, not tested here)`)
@@ -424,6 +431,8 @@ export function adviseWorkers(snapshot, project, requirements = {}) {
     const r = w.readiness;
     if (r.enabled === false || r.ready === false || r.dispatchable === false) why.push('not ready or not dispatchable');
     else if (r.ready === null) unsure.push('readiness unknown');
+    if (r.modelAvailable === false) why.push(`agent does not advertise its configured model ${w.configured.model}`);
+    else if (r.modelAvailable == null) unsure.push('model availability for this agent unknown');
     for (const t of req.tools) {
       const v = w.advertised.tools[t];
       if (v === false) why.push(`tool "${t}" unavailable`); else if (v == null) unsure.push(`tool "${t}" not declared`);

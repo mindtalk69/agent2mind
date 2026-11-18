@@ -521,7 +521,7 @@ export function createAssessor(overrides = {}) {
     try {
       // ack -----------------------------------------------------------------------------------
       if (!job.steps.ack) {
-        emit(job, 'hermes.acknowledged', { status: 'acknowledged', to: 'claude', detail: `Hermes received ${job.taskId} (revision ${job.revision}${job.run > 1 ? ', run ' + job.run : ''})` });
+        emit(job, 'hermes.acknowledged', { status: 'acknowledged', to: 'claude', capabilitySnapshot: deps.readRegistryVersion(), detail: `Hermes received ${job.taskId} (revision ${job.revision}${job.run > 1 ? ', run ' + job.run : ''})` });
         job = stage(job, 'ack', { resumed: !!job.resumed });
       }
       // clarification -------------------------------------------------------------------------

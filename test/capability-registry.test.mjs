@@ -275,3 +275,25 @@ test('advice: hard requirements exclude only on known failing values; unknown is
   assert.equal(adviseWorkers(snap, 'nope', {}).none, true);
   assert.equal(adviseWorkers(null, 'p', {}).reason, 'no capability snapshot');
 });
+
+test('advice excludes a worker whose agent cannot run its configured model (e2e finding)', async () => {
+  const { adviseWorkers } = await import('../src/capability-registry.mjs');
+  const agents = [{ id: 'pi', ready: true, dispatchable: true, models: [{ id: 'nemo', available: true }] }];
+  const s1 = buildSnapshot({ caps: caps([['p', [lane('pi', 'nemo', { lane: 'tests & CI' })]]], agents), now: NOW });
+  assert.equal(s1.workers[0].readiness.modelAvailable, true);
+  assert.equal(adviseWorkers(s1, 'p', { taskType: 'tests' }).selected.worker, 'pi');
+  const s2 = buildSnapshot({ caps: caps([['p', [lane('pi', 'deepseek/x', { lane: 'tests & CI' })]]], agents), now: NOW });
+  const a = adviseWorkers(s2, 'p', { taskType: 'tests' });
+  assert.equal(a.none, true);
+  assert.match(a.excluded[0].reasons.join(), /does not advertise its configured model deepseek\/x/);
+  const s3 = buildSnapshot({ caps: caps([['p', [lane('ghost', 'm')]]], []), now: NOW });
+  assert.ok(adviseWorkers(s3, 'p', {}).selected.uncertainties.includes('model availability for this agent unknown'));
+});
+
+test('catalog check reports whether the agent can run its configured model', async () => {
+  const { catalogChecks } = await import('../src/capability-registry.mjs');
+  const agents = [{ id: 'pi', ready: true, dispatchable: true, models: [{ id: 'nemo', available: true }] }];
+  const s = buildSnapshot({ caps: caps([['p', [lane('pi', 'other')]]], agents), now: NOW });
+  const c = catalogChecks(s, 'p/pi').checks.find((x) => x.id === 'model-available');
+  assert.equal(c.status, 'fail');
+});
