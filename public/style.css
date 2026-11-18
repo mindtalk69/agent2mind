@@ -2667,6 +2667,33 @@ html[data-theme="light"] .orbit-ring:after,html[data-theme="light"] .exec-pulse,
 .agent-source{display:block;color:var(--faint);font-size:var(--fs-2,10.5px);line-height:1.35}
 .agent-source.pending{color:var(--amber)}
 
+#assign-validation{margin-top:10px}
+#assign-validation:empty{margin-top:0}
+.assign-val{display:grid;gap:6px;font-size:11.5px;line-height:1.45}
+.assign-val-row{
+  display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;
+  padding:7px 10px;border:1px solid var(--line-soft);border-radius:9px;background:var(--control-bg);
+}
+.assign-val-name{font:600 11.5px var(--mono,ui-monospace,Menlo,monospace);color:var(--ink)}
+.assign-val-badge{
+  font:600 10px var(--mono,ui-monospace,Menlo,monospace);padding:1px 7px;border-radius:999px;
+  border:1px solid var(--status-idle-border);background:var(--status-idle-bg);color:var(--status-idle-fg);
+}
+.assign-val-row[data-verdict="ok"] .assign-val-badge{border-color:var(--status-completed-border);background:var(--status-completed-bg);color:var(--status-completed-fg)}
+.assign-val-row[data-verdict="warn"]{border-color:var(--status-waiting-border)}
+.assign-val-row[data-verdict="warn"] .assign-val-badge{border-color:var(--status-waiting-border);background:var(--status-waiting-bg);color:var(--status-waiting-fg)}
+.assign-val-row[data-verdict="block"]{border-color:var(--status-failed-border)}
+.assign-val-row[data-verdict="block"] .assign-val-badge{border-color:var(--status-failed-border);background:var(--status-failed-bg);color:var(--status-failed-fg)}
+.assign-val-blockers,.assign-val-checks,.assign-val-hints{flex:1 1 100%;margin:0;padding-left:16px;color:var(--dim)}
+.assign-val-blockers{color:var(--error)}
+.assign-val-untested,.assign-val-clear{flex:1 1 100%;color:var(--faint)}
+.assign-val-jevv{
+  padding:6px 10px;border:1px solid var(--jev-border);border-radius:9px;
+  background:var(--jev-bg);color:var(--jev-fg);font-size:11.5px;
+}
+.assign-val-snap,.assign-val-note{color:var(--faint);font-size:10.5px}
+.assign-val-empty,.assign-val-error{color:var(--faint);font-size:11.5px}
+
 html[data-theme="light"] .provider-card{background:var(--surface-2, #f7f9fc);border-color:var(--line)}
 html[data-theme="light"] .provider-card input,
 html[data-theme="light"] .provider-form input,

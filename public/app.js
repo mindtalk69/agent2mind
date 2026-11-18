@@ -1300,6 +1300,37 @@ function projectChecked() {
   return [...document.querySelectorAll('[data-project]')].filter((cb) => cb.checked).map((cb) => cb.dataset.project);
 }
 
+let assignValSeq = 0;
+let assignValWorst = '';
+let assignValTimer = null;
+function queueAssignValidation(debounced) {
+  clearTimeout(assignValTimer);
+  if (debounced) { assignValTimer = setTimeout(() => refreshAssignValidation(false), 400); return; }
+  refreshAssignValidation(false);
+}
+async function refreshAssignValidation(withJev) {
+  const box = $('#assign-validation');
+  const jevBtn = document.querySelector('[data-assign-jev-check]');
+  const projects = projectChecked();
+  const agent = $('#assign-agent') ? $('#assign-agent').value : '';
+  const model = $('#assign-model') ? $('#assign-model').value.trim() : '';
+  if (jevBtn) jevBtn.disabled = projects.length !== 1 || !agent;
+  if (!window.A2M_ASSIGN) return;
+  const target = A2M_ASSIGN.url({ projects, agent, model, jev: !!withJev });
+  if (!target) { assignValWorst = ''; if (box) box.innerHTML = ''; return; }
+  const seq = ++assignValSeq;
+  try {
+    const r = await fetch(target);
+    const body = await r.json();
+    if (seq !== assignValSeq) return;
+    assignValWorst = A2M_ASSIGN.worst(body);
+    if (box) box.innerHTML = A2M_ASSIGN.render(body, esc);
+  } catch (err) {
+    if (seq !== assignValSeq) return;
+    if (box) box.innerHTML = `<div class="assign-val assign-val-error">${esc('assignment check failed: ' + String((err && err.message) || err))}</div>`;
+  }
+}
+
 function updateProjectTools() {
   const sel = $('#assign-agent');
   if (!sel) return;
@@ -1332,6 +1363,8 @@ function updateProjectTools() {
     const fallback = picked && picked.model && (picked.model.value || picked.model);
     input.placeholder = fallback ? `blank keeps ${fallback}` : 'blank keeps the saved model';
   }
+  const jevBtn = document.querySelector('[data-assign-jev-check]');
+  if (jevBtn) jevBtn.disabled = names.length !== 1 || !sel.value;
 }
 
 function renderTooling() {
@@ -8294,7 +8327,7 @@ function toast(msg) {
 }
 
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'assign-agent') return updateProjectTools();
+  if (e.target.id === 'assign-agent') { updateProjectTools(); queueAssignValidation(false); return; }
   if (e.target.matches('[data-scan-pick]')) return updateScanSelection();
   if (e.target.matches('[data-scan-all]')) {
     document.querySelectorAll('[data-scan-pick]').forEach((el) => { el.checked = e.target.checked; });
@@ -8329,6 +8362,7 @@ document.addEventListener('input', (e) => {
   }
   if (e.target.id === 'pk-search') { PK.search = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-free') { PK.freeOnly = e.target.checked; return renderPicker(); }
+  if (e.target.id === 'assign-model') { queueAssignValidation(true); return; }
   const card = e.target.closest('.card');
   if (card) {
     const a = S.strategy.agents.find((x) => x.id === card.dataset.agent);
@@ -8354,6 +8388,7 @@ document.addEventListener('input', (e) => {
     renderProjects();
     renderArchitecture();
     saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
+    queueAssignValidation(false);
     return;
   }
   const cb = e.target.closest('[data-project]');
@@ -8380,6 +8415,7 @@ document.addEventListener('input', (e) => {
     updateProjectTools();
     renderArchitecture();
     saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
+    queueAssignValidation(false);
   }
 });
 
@@ -8851,6 +8887,13 @@ $('#export').addEventListener('click', async (e) => {
 });
 $('#rescan-docs').onclick = openRescanDocs;
 document.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-assign-jev-check]')) {
+    if (projectChecked().length !== 1) return toast('check exactly one project for a JEV review');
+    e.target.closest('[data-assign-jev-check]').disabled = true;
+    try { await refreshAssignValidation(true); }
+    finally { const b = document.querySelector('[data-assign-jev-check]'); if (b) b.disabled = projectChecked().length !== 1 || !($('#assign-agent') && $('#assign-agent').value); }
+    return;
+  }
   if (e.target.id === 'assign-selected' || e.target.id === 'remove-selected') {
     const projects = projectChecked();
     const agent = $('#assign-agent') ? $('#assign-agent').value : '';
@@ -8858,6 +8901,7 @@ document.addEventListener('click', async (e) => {
     if (!projects.length) return toast('check at least one project first');
     if (!agent) return toast('choose an agent');
     const action = e.target.id === 'assign-selected' ? 'assign' : 'remove';
+    if (action === 'assign' && assignValWorst === 'block' && !confirm('This lane is blocked on at least one checked project. Assign anyway?')) return;
     const r = await fetch('/api/projects/agents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ projects, agent, action, ...(action === 'assign' && model ? { model } : {}) })
