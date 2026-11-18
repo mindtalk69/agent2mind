@@ -56,14 +56,16 @@ test('the generated pointer and contract carry the plan-first flow without dupli
 
 test('the Hermes prompt carries the Orchestrator-owned decision flow', () => {
   for (const needle of [
-    'the Orchestrator owns every recovery decision',
+    'who is the last resort',
+    'authorization.recovery.maxAttempts',
+    'Never retry or redirect a task failure',
     'Hermes verifies suitability with JEV',
     'structured decision package',
     'Record an assignment assessment',
     'JEV assessment reference',
     'Do not dispatch an uncertain assignment',
     'Awaiting Orchestrator decision',
-    'do not retry the task, replace its worker, broaden permissions, or weaken acceptance criteria',
+    'never broaden permissions, and never weaken acceptance criteria',
     'Escalate to the human',
     'silence is not approval',
     'Preserve task identity',

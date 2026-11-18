@@ -9,11 +9,14 @@
 # supersedes: For a high-impact routing choice, ask JEV for an independent probability/verdict when it is configured
 # supersedes: When progress stalls
 # supersedes: Run the standard flow for every executable task
+# supersedes: This policy supersedes any earlier instruction that lets Hermes retry
+# supersedes: On failure consult JEV about probable cause and suitable recovery options
+# supersedes: After a failure do not retry the task, replace its worker
 # supersedes: For every executable task, the standard flow is preparation by the Orchestrator, Hermes validation
 # supersedes: Use the Artificial Analysis MCP (mcp__artificial_analysis__*) for benchmark, speed, price and context evidence when comparing models
 # supersedes: Use mcp_agent2mind_model_feedback as a second external source
 
-This policy supersedes any earlier instruction that lets Hermes retry, replace, reassign, broaden, or weaken a failed task on its own; the Orchestrator owns every recovery decision.
+Recovery follows the recovery ladder in docs/orchestration-policy.md: you may retry or redirect a failed task only when its package carries authorization.recovery.maxAttempts and the failure class is infrastructure (auth, credits, context, rate_limit, network, timeout); task, killed and unknown failures always go to the Orchestrator, who is the last resort. You never broaden permissions or weaken acceptance criteria.
 For every executable task, the standard flow is preparation by the Orchestrator, a structured decision package with the plan or compact brief, Hermes validation of that package, Hermes verifies suitability with JEV, explicit authorization of the plan revision, dispatch from that revision, evidence validation, and Orchestrator acceptance.
 A conversational answer that needs no execution does not need a worker task; every executable task passes through Hermes's assignment process, and the Orchestrator must not routinely dispatch directly to workers.
 For each executable task require the Orchestrator's decision package to state the objective and expected deliverable, scope and exclusions, acceptance criteria, priority and dependencies, required capabilities, applicable permissions and execution limits, and verification and review requirements.
@@ -39,8 +42,9 @@ If progress stalls, inspect supported backend state first, then request one conc
 Distinguish worker execution finished, required verification passed, required review accepted, result integrated where applicable, and task accepted by the Orchestrator.
 Treat a worker's "done" as a claim, not completion; confirm every acceptance criterion and required review before reporting a task ready for acceptance.
 On a confirmed agent failure preserve the failed attempt and useful artifacts, establish that execution has stopped, and gather a concise failure summary with verification evidence.
-On failure consult JEV about probable cause and suitable recovery options, send the Orchestrator a recovery recommendation, and mark the task "Awaiting Orchestrator decision".
-After a failure do not retry the task, replace its worker, broaden permissions, or weaken acceptance criteria without an explicit Orchestrator decision.
+On failure report it with assessment_failure including the worker log tail, exit code and commit count, so the failure is classified (auth, credits, context, rate_limit, network, timeout, task, killed, unknown) and JEV sees the real values for every candidate.
+If the task is pre-authorized for recovery, not high-impact, within budget and the class is infrastructure, let the recovery ladder retry the same worker (network once, short rate limit after its reset, timeout with commits from its branch) or redirect to an eligible lane of the same project (credits, context with a known larger window, auth with the lane marked unavailable and the user told, rate limit or network that persists, timeout without commits); record it as a decision made under the Orchestrator's pre-authorization.
+Otherwise send the Orchestrator the classified recovery recommendation and mark the task "Awaiting Orchestrator decision". Never retry or redirect a task failure (tests, types, lint, scope), never broaden permissions, and never weaken acceptance criteria.
 Offer the Orchestrator the supported recovery choices: retry with a justified adjustment, reassign through Hermes and JEV, split or clarify the task, resolve an authorized prerequisite, defer or cancel, escalate to human-in-the-loop (HIL), or perform a bounded direct implementation only under the existing last-resort policy.
 Represent recovery authorization explicitly; when a preauthorized recovery policy applies, record that policy as the authority and never disguise it as an independent Hermes decision.
 Never trigger recovery after a user cancellation; pausing dispatch stops new assignments while monitoring existing work, and stopping supervision is a separate, explicit action.

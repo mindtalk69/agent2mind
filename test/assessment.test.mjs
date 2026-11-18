@@ -278,8 +278,9 @@ test('failed worker: evidence preserved, recommendation sent, no replacement unt
   assert.equal((await s.assessor.failure({ assessmentId: id, summary: 'tests failed' })).error, 'execution_not_confirmed_stopped');
   const f = await s.assessor.failure({ assessmentId: id, summary: 'npm test failed in parser.test.mjs', stopped: true, evidence: { log: 'tail' } });
   assert.equal(f.job.state, 'awaiting-orchestrator');
-  assert.equal(f.recommendation.action, 'reassign');
-  assert.equal(f.recommendation.agent, 'pi');
+  assert.equal(f.recommendation.failureClass, 'task', 'a test failure is the task, not the agent');
+  assert.equal(f.recommendation.route, 'orchestrator');
+  assert.equal(f.recommendation.auto, false);
   assert.equal(s.store.get(id).failure.evidence.log, 'tail');
   assert.deepEqual(s.dispatched, ['codex'], 'Hermes did not replace the worker');
   const d = s.assessor.decide({ assessmentId: id, decision: 'reassign', by: 'claude' });
@@ -449,4 +450,81 @@ test('a cached JEV approval is not reused after the capability snapshot changes'
   version = 'bbbbbbbbbbbb';
   await s.assessor.run(s.assessor.submit(s.pkg({ id: 't3', files: ['src/third.mjs'], authorization: { by: 'claude', dispatch: false } })).job.id);
   assert.equal(s.jevCalls.length, first + 1, 'new snapshot: JEV asked again');
+});
+
+/* ---------- failure classification and pre-authorized recovery ---------- */
+
+test('classifier: real log lines from this server map to the right class, first match wins', async () => {
+  const { classifyFailure } = await import('../src/delegation.mjs');
+  const c = (log, extra = {}) => classifyFailure({ log, ...extra }).class;
+  assert.equal(c('ERROR: Reconnecting... 5/5\nERROR: rate limit exceeded: Your requests to gpt-6.1-sol for gpt-6.1-sol in eastus2 have exceeded token rate limit.'), 'rate_limit');
+  const h = classifyFailure({ log: 'Provider said: HTTP 429: This request would exceed your account\'s rate limit. Please try again later.\nLimit resets at 01:50 (in 49m). usage limit resets in ~49 min' });
+  assert.equal(h.class, 'rate_limit'); assert.equal(h.resetMinutes, 49);
+  assert.equal(c('error (Connect): dns error: failed to lookup address information: Temporary failure in name resolution'), 'network');
+  assert.equal(c('OpenRouter 402: requested max_tokens exceeds what this key affords'), 'credits');
+  assert.equal(c('UNAUTHENTICATED: 401 please re-login'), 'auth');
+  assert.equal(c('', { exitCode: 124, commits: 1 }), 'timeout');
+  assert.equal(c('', { exitCode: 143 }), 'killed');
+  assert.equal(c('ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL', { exitCode: 1 }), 'task');
+  assert.equal(c('something odd', { exitCode: 1 }), 'unknown');
+});
+
+test('ladder: retry, continue, redirect or return, per class', async () => {
+  const { recoveryForFailure: r } = await import('../src/delegation.mjs');
+  assert.equal(r({ class: 'network' }).route, 'same');
+  assert.equal(r({ class: 'network' }, { retriedSame: true }).route, 'other');
+  assert.equal(r({ class: 'rate_limit', resetMinutes: 9 }).route, 'same');
+  assert.equal(r({ class: 'rate_limit', resetMinutes: 49 }).route, 'other');
+  assert.equal(r({ class: 'credits' }).route, 'other');
+  assert.equal(r({ class: 'context' }).needs, 'larger-context');
+  assert.equal(r({ class: 'auth' }).markUnavailable, true);
+  assert.equal(r({ class: 'timeout', commits: 2 }).continueFromBranch, true);
+  assert.equal(r({ class: 'timeout', commits: 0 }).route, 'other');
+  assert.equal(r({ class: 'task' }).route, 'orchestrator');
+  assert.equal(r({ class: 'unknown' }).route, 'orchestrator');
+});
+
+test('pre-authorized: a credits failure is redirected by Hermes at once, failed agent excluded', async () => {
+  const s = setup();
+  const id = s.assessor.submit(s.pkg({ authorization: { by: 'claude', dispatch: true, recovery: { maxAttempts: 2 } } })).job.id;
+  await s.assessor.run(id);
+  const f = await s.assessor.failure({ assessmentId: id, summary: 'worker stopped', log: 'OpenRouter 402 Payment Required', exitCode: 1, stopped: true });
+  assert.equal(f.recommendation.failureClass, 'credits');
+  assert.equal(f.recommendation.auto, true);
+  assert.equal(f.recovery.decision, 'reassign');
+  const r = await s.assessor.run(f.recovery.assessmentId);
+  assert.equal(r.job.state, 'dispatched');
+  assert.deepEqual(s.dispatched, ['codex', 'pi']);
+  assert.ok(s.types().includes('orchestrator.decision'), 'the automatic decision is recorded');
+});
+
+test('no pre-authorization, or high impact: Hermes recommends and waits', async () => {
+  const s = setup();
+  const id = s.assessor.submit(s.pkg()).job.id;
+  await s.assessor.run(id);
+  const f = await s.assessor.failure({ assessmentId: id, summary: 'x', log: '402 Payment Required', stopped: true });
+  assert.equal(f.recommendation.auto, false);
+  assert.equal(f.job.state, 'awaiting-orchestrator');
+  assert.deepEqual(s.dispatched, ['codex']);
+  const s2 = setup();
+  const id2 = s2.assessor.submit(s2.pkg({ impact: 'high', routine: false, authorization: { by: 'claude', dispatch: true, recovery: { maxAttempts: 2 } } })).job.id;
+  await s2.assessor.run(id2);
+  const f2 = await s2.assessor.failure({ assessmentId: id2, summary: 'x', log: '402', stopped: true });
+  assert.equal(f2.recommendation.auto, false);
+});
+
+test('a short rate limit is retried on the same worker after the reset, by the tick', async () => {
+  let now = NOW;
+  const s = setup();
+  const runner = createAssessor({ store: s.store, cache: s.cache, now: () => now, owner: 'r', record: (e) => { s.events.push(e); return { ok: true, event: e }; },
+    readCaps: () => ({ ...caps(), generatedAt: new Date(now).toISOString() }), readRegistryVersion: () => null, readRegistrySnapshot: () => null, readFleet: readProjectFleet, readEvents: () => [],
+    aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: mgOk, jev: jevAccept, dispatch: async ({ lane }) => { s.dispatched.push(lane.agent); return { ok: true }; }, inbox: () => {} });
+  const id = runner.submit(s.pkg({ authorization: { by: 'claude', dispatch: true, recovery: { maxAttempts: 2 } } })).job.id;
+  await runner.run(id);
+  const f = await runner.failure({ assessmentId: id, summary: 'x', log: 'HTTP 429 rate limit; resets in ~5 min', stopped: true });
+  assert.equal(f.job.state, 'awaiting-retry');
+  assert.deepEqual((await runner.tick()).triggered, [], 'not before the reset');
+  now += 7 * 60e3;
+  const t = await runner.tick();
+  assert.match(t.triggered[0].reason, /scheduled rate_limit recovery/);
 });

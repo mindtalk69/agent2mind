@@ -6,7 +6,7 @@ import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { recommendFromCapabilities } from './capabilities.mjs';
-import { planRecovery } from './delegation.mjs';
+import { planRecovery, classifyFailure, recoveryForFailure } from './delegation.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, recordFailure, recordTaskAssessment
 } from './plan.mjs';
@@ -48,7 +48,7 @@ export const ASSESSMENT_DEFAULTS = Object.freeze({
 
 export const JOB_STATES = Object.freeze([
   'queued', 'running', 'qualified', 'dispatched', 'blocked', 'needs-clarification',
-  'awaiting-orchestrator', 'dispatch-unknown', 'accepted', 'superseded', 'cancelled'
+  'awaiting-orchestrator', 'awaiting-retry', 'dispatch-unknown', 'accepted', 'superseded', 'cancelled'
 ]);
 const ACTIVE_STATES = new Set(['queued', 'running']);
 const OPEN_STATES = new Set(['queued', 'running', 'qualified', 'blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown']);
@@ -99,7 +99,11 @@ export function normalizeTaskPackage(input = {}) {
     })(),
     planTaskId: t.planTaskId ? String(t.planTaskId) : null,
     correlationId: t.correlationId ? String(t.correlationId) : null,
-    authorization: { by: auth.by ? String(auth.by) : null, dispatch: auth.dispatch === true, at: auth.at || null, note: auth.note || null },
+    authorization: {
+      by: auth.by ? String(auth.by) : null, dispatch: auth.dispatch === true, at: auth.at || null, note: auth.note || null,
+      // Pre-authorized automatic recovery (orchestrator as last resort). 0 = always ask.
+      recovery: { maxAttempts: Math.max(0, Math.min(2, Math.floor(Number(auth.recovery && auth.recovery.maxAttempts) || 0))) }
+    },
     recovery: t.recovery && typeof t.recovery === 'object' ? {
       authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
       failedAttempt: t.recovery.failedAttempt ? String(t.recovery.failedAttempt) : null,
@@ -730,31 +734,58 @@ export function createAssessor(overrides = {}) {
     run: runJob,
     // Worker failure: preserve evidence, ask JEV about cause, recommend to the
     // Orchestrator. Never retries or replaces the worker.
-    async failure({ assessmentId, summary = '', stopped = false, evidence = {} } = {}) {
+    async failure({ assessmentId, summary = '', stopped = false, evidence = {}, log = '', exitCode = null, commits = null } = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
       if (!stopped) return { ok: false, error: 'execution_not_confirmed_stopped', detail: 'confirm the attempt has stopped before reporting a failure' };
       const agent = job.steps.dispatch && job.steps.dispatch.agent;
       const prior = store.list().filter((j) => j.taskId === job.taskId && j.task.recovery).length;
       const lanes = (job.steps.local && job.steps.local.shortlist) || [];
+      // 1. classify from the worker's own output and exit status
+      const failureClass = classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null, commits: commits ?? evidence.commits ?? null });
+      const retriedSame = !!(job.task.recovery && !(job.task.recovery.excludeAgents || []).length);
+      const route = recoveryForFailure(failureClass, { retriedSame });
+      // 2. candidates: other lanes; a context failure needs a known larger context window
+      let excluded = [agent].filter(Boolean);
+      if (route.needs === 'larger-context') {
+        const ev = jevEvidence(deps.readRegistrySnapshot(), job.project, lanes.map((s) => s.agent));
+        const ctx = (a) => { const c = ev.candidates.find((x) => x.worker === a); return c && c.facts ? c.facts.contextTokens : null; };
+        const mine = ctx(agent);
+        excluded = [...new Set([...excluded, ...lanes.filter((s) => mine == null || ctx(s.agent) == null || ctx(s.agent) <= mine).map((s) => s.agent)])];
+      }
       const plan = planRecovery({
-        task: { capabilities: job.task.capabilities, permissions: job.task.permissions, failedAgents: [agent].filter(Boolean) },
+        task: { capabilities: job.task.capabilities, permissions: job.task.permissions, failedAgents: route.route === 'same' ? [] : excluded },
         workers: lanes.map((s) => ({ id: s.agent, model: s.model, ready: true, dispatchable: true, capabilities: job.task.capabilities, permissions: job.task.permissions, capacity: s.busy ? { status: 'busy' } : null })),
         evidence: { attempts: prior + 1 }
       });
+      // 3. may Hermes act without asking? Only inside the orchestrator's pre-authorization.
+      const allowed = (job.task.authorization.recovery || {}).maxAttempts || 0;
+      const auto = allowed > 0 && prior < allowed && job.task.impact !== 'high' && plan.action !== 'blocked' && plan.action !== 'stopped'
+        && (route.route === 'same' || (route.route === 'other' && plan.action === 'reassign'));
+      const decision = route.route === 'same' ? 'retry' : 'reassign';
+      const target = route.route === 'same' ? agent : plan.agent || null;
       let jev;
       try {
         jev = await deps.jev({
-          task: `Failure of ${job.taskId} on ${agent}: ${summary}`.slice(0, 4000),
-          decision: `Recovery recommendation: ${plan.action}${plan.agent ? ' to ' + plan.agent : ''} — ${plan.reason}`,
+          task: `Failure of ${job.taskId} on ${agent} (${failureClass.class}${failureClass.signal ? ': ' + failureClass.signal : ''}): ${summary}`.slice(0, 4000),
+          decision: `Recovery: ${route.route === 'orchestrator' ? 'return to the orchestrator' : decision + (target ? ' to ' + target : '')} — ${route.why}`,
           candidates: lanes.map((s) => `${s.agent}/${s.model}`),
-          coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes' }
+          evidence: jevEvidence(deps.readRegistrySnapshot(), job.project, lanes.map((s) => s.agent)),
+          coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes', capabilitySnapshot: deps.readRegistryVersion() }
         });
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
-      const recommendation = { action: plan.action, agent: plan.agent || null, reason: plan.reason, jev: jev && jev.ok ? jev.verdict : `unavailable (${(jev && jev.error) || 'no answer'})` };
-      const next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation } });
-      emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure: ${String(summary).slice(0, 300)}`, data: { failure: true } });
-      return { ok: true, recommendation, job: block(next, `worker ${agent} failed; Hermes recommends ${plan.action}${plan.agent ? ' → ' + plan.agent : ''} (${plan.reason}); JEV: ${recommendation.jev}. Awaiting Orchestrator decision`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
+      const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? jev.verdict : `unavailable (${(jev && jev.error) || 'no answer'})`, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
+      const scheduledAt = auto && route.delayMinutes ? iso(deps.now() + route.delayMinutes * 60e3) : null;
+      let next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false } } : {}) } });
+      emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
+      if (auto && !scheduledAt) {
+        // Recovery now, inside the pre-authorization; recorded as Hermes acting for the orchestrator.
+        next = save(next, { failure: { ...next.failure, scheduled: { ...next.failure.scheduled, done: true } } });
+        const r = api.decide({ assessmentId, decision, by: `hermes (pre-authorized by ${job.task.authorization.by || 'orchestrator'})`, note: `${failureClass.class}: ${route.why}`, excludeAgents: route.route === 'same' ? [] : excluded });
+        return { ok: true, recommendation, recovery: r && r.job ? { assessmentId: r.job.id, decision, agent: target } : r };
+      }
+      if (auto) return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); Hermes retries at ${scheduledAt} (${route.why})`, [], 'awaiting-retry', { recommendation }) };
+      return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why}); JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
     decide({ assessmentId, decision, by = 'claude', note = '', excludeAgents = null } = {}) {
@@ -779,6 +810,14 @@ export function createAssessor(overrides = {}) {
       const capsHash = capabilitiesHash(deps.readCaps());
       const registryVersion = deps.readRegistryVersion();
       const triggered = [];
+      // 0. pre-authorized recoveries whose wait (rate-limit reset, network backoff) is over
+      for (const job of store.list()) {
+        const sch = job.failure && job.failure.scheduled;
+        if (!sch || sch.done || job.state !== 'awaiting-retry' || Date.parse(sch.at) > now) continue;
+        save(job, { failure: { ...job.failure, scheduled: { ...sch, done: true } } });
+        const r = api.decide({ assessmentId: job.id, decision: sch.decision, by: `hermes (pre-authorized by ${job.task.authorization.by || 'orchestrator'})`, note: `scheduled ${job.failure.recommendation.failureClass} recovery`, excludeAgents: sch.excludeAgents });
+        if (r && r.ok && r.job) triggered.push({ id: r.job.id, reason: `scheduled ${job.failure.recommendation.failureClass} recovery` });
+      }
       // 1. task packages delivered as coordination records (Orchestrator → Hermes)
       try {
         for (const e of deps.readEvents()) {

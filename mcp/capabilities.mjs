@@ -178,7 +178,7 @@ function toolList() {
         properties: {
           task: {
             type: 'object',
-            description: 'Decision package: id, project, projectRoot (absolute), objective, deliverable, acceptance[], files[], verify, taskType, capabilities[], tools[], constraints[], dependsOn[], permissions[], impact (routine|high), routine (bool), brief (path, required to dispatch), base, timeout, authorization {by, dispatch}.'
+            description: 'Decision package: id, project, projectRoot (absolute), objective, deliverable, acceptance[], files[], verify, taskType, capabilities[], tools[], constraints[], dependsOn[], permissions[], impact (routine|high), routine (bool), brief (path, required to dispatch), base, timeout, authorization {by, dispatch, recovery: {maxAttempts 0-2}} — recovery pre-authorizes Hermes to retry or redirect after a classified failure (network, rate_limit, credits, context, auth, timeout); task failures and unknown causes always return to the Orchestrator.'
           },
           wait: { type: 'boolean', description: 'Run the assessment now and return the outcome (default true). false only queues it for the backend supervisor.' }
         },
@@ -208,7 +208,10 @@ function toolList() {
           assessmentId: { type: 'string' },
           summary: { type: 'string' },
           stopped: { type: 'boolean' },
-          evidence: { type: 'object' }
+          evidence: { type: 'object' },
+          log: { type: 'string', description: 'Tail of the worker .agent.log; used to classify the failure (network, rate_limit, credits, context, auth, timeout, killed, task, unknown).' },
+          exitCode: { type: 'number', description: 'Worker exit code from agent-dispatch (124 = timeout, 143/137 = killed).' },
+          commits: { type: 'number', description: 'Commits the worker made before failing; a timeout with commits continues on the same worker.' }
         },
         required: ['assessmentId', 'summary', 'stopped'],
         additionalProperties: false
@@ -341,7 +344,7 @@ async function callTool(name, args) {
     return textResult({ assessments: rows.map((j) => compactJob(j)), context: baseContext(null) });
   }
   if (name === 'assessment_failure') {
-    const r = await assessor().failure({ assessmentId: args.assessmentId, summary: args.summary, stopped: args.stopped === true, evidence: args.evidence || {} });
+    const r = await assessor().failure({ assessmentId: args.assessmentId, summary: args.summary, stopped: args.stopped === true, evidence: args.evidence || {}, log: typeof args.log === 'string' ? args.log.slice(-200000) : '', exitCode: Number.isFinite(Number(args.exitCode)) && args.exitCode != null ? Number(args.exitCode) : null, commits: Number.isFinite(Number(args.commits)) && args.commits != null ? Number(args.commits) : null });
     return textResult({ ...r, job: r.job ? compactJob(r.job) : undefined, context: baseContext(null) }, !r.ok);
   }
   if (name === 'assessment_decide') {
