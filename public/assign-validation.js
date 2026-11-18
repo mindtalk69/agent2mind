@@ -42,7 +42,8 @@
     const results = (body && body.results) || [];
     let w = 'ok';
     for (const r of results) {
-      if (rank(r && r.verdict) > rank(w)) w = r.verdict;
+      const v = r && (r.verdict === 'ok' || r.verdict === 'warn' || r.verdict === 'block') ? r.verdict : 'warn';
+      if (rank(v) > rank(w)) w = v;
     }
     return w;
   }

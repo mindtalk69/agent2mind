@@ -62,4 +62,5 @@ test('dashboard wiring: script loads before app.js; changes trigger validation; 
 
 test('an unexpected verdict is shown as warn, never ok (fail closed)', () => {
   assert.match(V.render(body([r('p', 'verified')]), esc), /data-verdict="warn"/);
+  assert.equal(V.worst(body([r('a', 'ok'), r('b', 'verified')])), 'warn');
 });
