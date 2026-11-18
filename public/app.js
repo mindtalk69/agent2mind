@@ -9081,6 +9081,10 @@ loadBuild();
 // Version + running build: a quiet chip beside the brand, and the full line in
 // the footer. It turns amber when the checkout moved past the running commit,
 // which means the service still serves old code until it is restarted.
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('[data-restart-hint]')) { e.preventDefault(); openServiceModal(); }
+});
+
 async function loadBuild() {
   let b;
   try { b = await fetch('/api/version').then((r) => (r.ok ? r.json() : null)); } catch { b = null; }
@@ -9102,6 +9106,16 @@ async function loadBuild() {
   const line = $('#build-line');
   line.textContent = b.label;
   line.classList.toggle('stale', !!b.restartNeeded);
+  // When a restart is needed the notice opens the Service dialog (status + Restart, which asks to
+  // confirm). Inside the Orca frame the panel can only read, so there it stays a label.
+  const canRestart = !!b.restartNeeded && !document.body.classList.contains('a2m-orca');
+  for (const el of [badge, line]) {
+    el.classList.toggle('actionable', canRestart);
+    if (canRestart) { el.setAttribute('role', 'button'); el.tabIndex = 0; el.dataset.restartHint = '1'; }
+    else { el.removeAttribute('role'); el.removeAttribute('tabindex'); delete el.dataset.restartHint; }
+  }
+  if (canRestart) line.title = 'Click to open the service dialog and restart agent2mind to load ' + b.pendingCommit;
+  else if (b.restartNeeded) line.title = 'Restart agent2mind from the dashboard (Service) to load ' + b.pendingCommit;
 }
 
 async function providerPost(url, body) {
@@ -9390,7 +9404,7 @@ document.addEventListener('focusout', (e) => {
 
 
 document.addEventListener('click', async (e) => {
-  if (e.target.closest('#service-btn')) { e.preventDefault(); return openServiceModal(); }
+  if (e.target.closest('#service-btn') || e.target.closest('[data-restart-hint]')) { e.preventDefault(); return openServiceModal(); }
   if (e.target.closest('[data-close-service]')) {
     const el = $('#service-modal');
     if (el) el.hidden = true;

@@ -3904,3 +3904,7 @@ body.motion-off .command-portrait svg{animation:none!important}
 .brand h1,.kpi .v,.spend .big,.panel-head h2,.cmd-title-row h2,.card .name,.tool-head b,.agent-id b,.orch-title h3,.coord-title h4,.modal-head b{font-family:var(--font-display)}
 body,.tab,.btn,.tbl,.status-pill,.inspector,.coord-desc,.pat-copy{font-family:var(--font-sans)}
 code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pickerbtn,.vendor-model,.ctx-meta,.live-indicator,.verify-cmd,.plan{font-family:var(--font-mono)}
+
+/* restart-needed notice that opens the Service dialog */
+.actionable[data-restart-hint]{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.actionable[data-restart-hint]:focus-visible{outline:2px solid var(--focus, currentColor);outline-offset:2px}

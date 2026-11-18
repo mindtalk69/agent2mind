@@ -20,3 +20,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-17 | agy | ui | public/capability-view.js,public/app.js,public/index.html,public/style.css | fixed | 7/7 acceptance; fetch throttle/await and 'same' issues found by lead + dsh; fixed by dsh at the user's choice; gate accept (offline-only)
 2026-11-17 | dsh | review | reports/review-capability-drawer.md | merged | deepseek-flash (V4.1 Flash); 2 medium + 5 low findings, all line-cited
 2026-11-17 | dsh | ui fix | public/app.js,public/capability-view.js | merged | 9/9 acceptance, 664/664 suite; stray package-lock.json removed by lead; gate accept (offline-only)
+2026-11-18 | claude | ui (exception, 15 lines) | public/app.js,public/style.css,test/restart-hint.test.mjs | merged | restart-needed notice opens the Service dialog; user request; too small to dispatch
