@@ -282,6 +282,10 @@ export function orcaVersion() {
   try { return execFileSync('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
 }
 
+export function isWorktreeCheckout(dir) {
+  try { return fs.statSync(path.join(dir, '.git')).isFile() && /^gitdir:\s*.+\/worktrees\//m.test(fs.readFileSync(path.join(dir, '.git'), 'utf8')); } catch { return false; }
+}
+
 export function scanProjects() {
   const projects = [];
   for (const root of P.PROJECT_ROOTS) {
@@ -295,6 +299,9 @@ export function scanProjects() {
       const isRepo = !!exists(path.join(dir, '.git'));
       const hasFleetMarker = !!exists(path.join(dir, 'tasks', 'ROUTING-LOG.md')) || !!exists(path.join(dir, 'docs', 'agents', 'fleet.json'));
       if (!isRepo && !hasFleetMarker) continue;
+      // A linked git worktree (".git" is a file pointing at another repo) is a second checkout of
+      // a project already listed, not a project of its own.
+      if (isWorktreeCheckout(dir)) continue;
       let branch = null;
       try { branch = execFileSync('git', ['-C', dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch {}
       const logPath = path.join(dir, 'tasks', 'ROUTING-LOG.md');
