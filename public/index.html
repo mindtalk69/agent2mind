@@ -226,8 +226,10 @@
       <div class="pat-actions">
         <button class="btn primary" id="assign-selected" type="button" title="Assign this worker and optional model to every checked project" disabled>Assign to checked</button>
         <button class="btn danger" id="remove-selected" type="button" title="Remove this worker from every checked project" disabled>Remove</button>
+        <button class="btn ghost mini" data-assign-jev-check type="button" title="Ask JEV about this lane for the checked project (one project only)" disabled>Check with JEV</button>
       </div>
     </div>
+    <div id="assign-validation" aria-live="polite"></div>
   </div>
   <table class="tbl" id="projects"></table>
 </section>
@@ -476,6 +478,7 @@
 <script src="/agent-character.js" defer></script>
 <script src="/command-characters.js" defer></script>
 <script src="/capability-view.js" defer></script>
+<script src="/assign-validation.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>
