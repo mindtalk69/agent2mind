@@ -475,3 +475,38 @@ export function adviseWorkers(snapshot, project, requirements = {}) {
   if (!eligible.length) return { ...out, none: true, reason: 'no registered worker meets the hard requirements' };
   return { ...out, selected: eligible[0], alternatives: eligible.slice(1) };
 }
+
+/* ---------- evidence for JEV ----------------------------------------------------------------- */
+
+// The actual values Hermes sends JEV for each candidate, from one snapshot. null means unknown,
+// never false or zero. Conflicting or stale facts are named, not hidden.
+export function jevEvidence(snapshot, project, agents = [], { requiredTools = [] } = {}) {
+  if (!snapshot) return { capabilitySnapshot: null, note: 'no capability snapshot; facts unknown', candidates: [] };
+  const val = (model, metric) => { const f = field(model, metric); return f && !f.conflict ? f.value : null; };
+  const candidates = [];
+  for (const agent of [...new Set(agents)].slice(0, 8)) {
+    const w = (snapshot.workers || []).find((x) => x.project === project && x.worker === agent);
+    if (!w) { candidates.push({ worker: agent, registered: false }); continue; }
+    const model = w.modelKey ? snapshot.models[w.modelKey] : null;
+    const fields = Object.values((model && model.fields) || {});
+    const checks = catalogChecks(snapshot, w.key, { requiredTools });
+    candidates.push({
+      worker: agent, registered: true, lane: w.lane,
+      configuredModel: w.configured.model, reasoning: w.configured.reasoning, observedModel: w.observed.model, modelMatch: w.modelMatch,
+      canRunConfiguredModel: w.readiness.modelAvailable, ready: w.readiness.ready, dispatchable: w.readiness.dispatchable, caveats: w.readiness.caveats.slice(0, 4),
+      facts: {
+        contextTokens: val(model, 'context_length_tokens'), maxOutputTokens: val(model, 'max_output_tokens'),
+        tools: val(model, 'capability.tools'), structuredOutput: val(model, 'capability.structured'),
+        reasoning: val(model, 'capability.reasoning'), imageInput: val(model, 'capability.vision'),
+        priceInputUsdPerM: val(model, 'pricing.input'), priceOutputUsdPerM: val(model, 'pricing.output'),
+        codingIndex: val(model, 'artificial_analysis_coding_index'), agenticIndex: val(model, 'artificial_analysis_agentic_index')
+      },
+      conflictingFacts: fields.filter((f) => f.conflict).map((f) => f.metric),
+      staleFacts: fields.filter((f) => f.stale).map((f) => f.metric),
+      loggedOutcomes: { dispatches: w.outcomes.dispatches, healthScore: w.outcomes.score, scope: w.outcomes.scope },
+      catalogChecks: checks.checks.map((c) => `${c.id}:${c.status}`),
+      untested: checks.untested.slice(0, 6)
+    });
+  }
+  return { capabilitySnapshot: snapshot.version || null, superseded: !!snapshot.supersededBy, project, note: 'null = unknown (not false); facts are catalog-advertised, not tested on this task', candidates };
+}

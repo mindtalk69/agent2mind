@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { recordCoordination } from './coordination.mjs';
 
@@ -15,9 +16,10 @@ function readKey() {
 // Independent probability check for a routing decision. This is deliberately
 // separate from gate-push: that binary scores a git diff against a brief, not
 // an arbitrary "which agent/model should take this task" decision.
-export async function checkDecision({ task, decision, candidates = [], coordination = null } = {}) {
+export async function checkDecision({ task, decision, candidates = [], coordination = null, evidence = null } = {}) {
   if (!task || !decision) return { ok: false, error: 'task and decision are required' };
   const context = coordination && typeof coordination === 'object' ? coordination : {};
+  const evidenceJson = evidence && typeof evidence === 'object' ? JSON.stringify(evidence).slice(0, 12000) : null;
   const base = {
     project: context.project || null,
     objective: between(task),
@@ -40,7 +42,9 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     data: {
       task: between(task, 2000),
       decision: between(decision, 1000),
-      candidates: (Array.isArray(candidates) ? candidates : []).slice(0, 20)
+      candidates: (Array.isArray(candidates) ? candidates : []).slice(0, 20),
+      // What JEV was shown, so the decision can be audited against the same facts.
+      evidence: evidenceJson ? { capabilitySnapshot: evidence.capabilitySnapshot || null, candidates: (evidence.candidates || []).length, sha256: createHash('sha256').update(evidenceJson).digest('hex') } : null
     }
   }, coordination && coordination.recordOptions ? coordination.recordOptions : undefined);
   const correlationId = (requested.event && requested.event.correlationId) || context.correlationId || null;
@@ -66,12 +70,15 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     state: {
       task: String(task).slice(0, 20000),
       decision: String(decision).slice(0, 10000),
-      candidates: Array.isArray(candidates) ? candidates.slice(0, 20) : []
+      candidates: Array.isArray(candidates) ? candidates.slice(0, 20) : [],
+      ...(evidenceJson ? { evidence: evidenceJson } : {})
     },
     questions: {
       best: {
         type: 'score',
-        instructions: 'Which candidate agent/model is the best fit for this task, given capability, readiness, health, context and cost?',
+        instructions: evidenceJson
+          ? 'Which candidate agent/model is the best fit for this task? Judge from state.evidence, the measured facts per candidate (canRunConfiguredModel, ready, modelMatch, facts, conflictingFacts, catalogChecks, loggedOutcomes). null means unknown, not false; a candidate that cannot run its configured model or is not ready is wrong.'
+          : 'Which candidate agent/model is the best fit for this task, given capability, readiness, health, context and cost?',
         criteria: ['wrong', 'risky', 'plausible', 'best']
       },
       safe: {
@@ -106,6 +113,11 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
   const a = body.answers || {};
   const best = a.best || {};
   const probs = best.probabilities || {};
+  // A reply without both answers is a failed check, never an approval or a verdict.
+  if (!Object.keys(probs).length || !a.safe || !Number.isFinite(Number(a.safe.noul))) {
+    const failed = recordCoordination({ type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed', detail: 'JEV reply is missing the best or safe answer', data: { error: 'malformed_reply', keys: Object.keys(a).slice(0, 10) } });
+    return { ok: false, error: 'malformed_reply', coordination: recorded(failed.event) };
+  }
   const top = Object.entries(probs).sort((x, y) => Number(y[1]) - Number(x[1]))[0] || [null, null];
   const level = best.legend?.[top[0]] || top[0] || null;
   const confidence = Number.isFinite(Number(best.confidence)) ? Number(best.confidence) : null;

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as P from './paths.mjs';
-import { createRegistryStore } from './capability-registry.mjs';
+import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { recommendFromCapabilities } from './capabilities.mjs';
 import { planRecovery } from './delegation.mjs';
@@ -465,7 +465,8 @@ export function createAssessor(overrides = {}) {
     record: overrides.record || ((event) => recordCoordination(event)),
     readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
     // Current capability-registry version, or null when the registry has no snapshot.
-    readRegistryVersion: overrides.readRegistryVersion || (() => { try { const s = createRegistryStore().current(); return s ? s.version : null; } catch { return null; } }),
+    readRegistrySnapshot: overrides.readRegistrySnapshot || (() => { try { return createRegistryStore().current(); } catch { return null; } }),
+    readRegistryVersion: overrides.readRegistryVersion || null,
     readFleet: overrides.readFleet || ((root) => readProjectFleet(root)),
     readEvents: overrides.readEvents || (() => readCoordination({ limit: 500 }).events),
     cache: overrides.cache || createEvidenceCache(),
@@ -481,6 +482,7 @@ export function createAssessor(overrides = {}) {
   };
   const { store } = deps;
 
+  if (!deps.readRegistryVersion) deps.readRegistryVersion = () => { const s = deps.readRegistrySnapshot(); return s ? s.version : null; };
   const emit = (job, type, fields = {}) => deps.record({
     type, project: job.project, objective: job.task.objective, objectiveId: slug(job.task.id),
     correlationId: job.correlationId, taskId: job.taskId, actor: 'hermes', from: 'hermes',
@@ -578,7 +580,9 @@ export function createAssessor(overrides = {}) {
       job = stage(job, 'interpretation', interp);
       const key = policyKey(t, local);
       const policy = (store.readPolicies().policies || {})[key];
-      const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now());
+      // A cached JEV approval only counts for the evidence it saw.
+      const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now()
+        && (policy.registryVersion || null) === (local.registryVersion || null));
       const externalMissing = !evidence.records.some((r) => r.requested.agent === local.proposed.agent && r.status !== 'unavailable');
       let verification = job.steps.jev && job.steps.jev.key === key ? job.steps.jev : null;
       if (!verification && t.routine && t.impact !== 'high' && policyValid) {
@@ -593,7 +597,8 @@ export function createAssessor(overrides = {}) {
           res = await deps.jev({
             task: interpretationText(t, interp), decision,
             candidates: local.shortlist.map((s) => `${s.agent}/${s.model}`),
-            coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id) }
+            evidence: jevEvidence(deps.readRegistrySnapshot(), t.project, local.shortlist.map((s) => s.agent)),
+            coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id), capabilitySnapshot: local.registryVersion }
           });
         } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
         const accepted = !!(res && res.ok && res.verdict === 'accept');
@@ -601,7 +606,7 @@ export function createAssessor(overrides = {}) {
         job = stage(job, 'jev', verification);
         if (accepted) {
           emit(job, 'assignment.verified', { to: 'claude', status: 'verified', agent: local.proposed.agent, detail: `JEV accepted ${local.proposed.agent}/${local.proposed.model}`, data: { probability: verification.probability, confidence: verification.confidence } });
-          if (t.routine && t.impact !== 'high') store.writePolicy(key, { verdict: 'accept', probability: verification.probability, agent: local.proposed.agent, model: local.proposed.model, taskType: t.taskType, project: t.project, reviewedAt: iso(deps.now()), expiresAt: iso(deps.now() + deps.config.policyTtlMs), assessmentId: job.id });
+          if (t.routine && t.impact !== 'high') store.writePolicy(key, { registryVersion: local.registryVersion || null, verdict: 'accept', probability: verification.probability, agent: local.proposed.agent, model: local.proposed.model, taskType: t.taskType, project: t.project, reviewedAt: iso(deps.now()), expiresAt: iso(deps.now() + deps.config.policyTtlMs), assessmentId: job.id });
         }
       }
       if (verification.outcome !== 'accept') {

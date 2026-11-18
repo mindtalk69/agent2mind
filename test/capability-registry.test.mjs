@@ -297,3 +297,50 @@ test('catalog check reports whether the agent can run its configured model', asy
   const c = catalogChecks(s, 'p/pi').checks.find((x) => x.id === 'model-available');
   assert.equal(c.status, 'fail');
 });
+
+test('jevEvidence: real values per candidate, null for unknown, conflicts named', async () => {
+  const { jevEvidence } = await import('../src/capability-registry.mjs');
+  const agents = [{ id: 'pi', ready: true, dispatchable: true, observedModel: 'glm', models: [{ id: 'm1', available: true }], health: { score: 78, dispatches: 44 } }];
+  const snap = buildSnapshot({ caps: caps([['p', [lane('pi', 'm1', { shell: true })]]], agents), now: NOW,
+    evidenceByModel: { m1: [ev('openrouter', [{ metric: 'context_length_tokens', value: 1 }, { metric: 'capability.tools', value: true }]), ev('modelgrep', [{ metric: 'context_length_tokens', value: 2 }])] } });
+  snap.version = 'abcabcabcabc';
+  const e = jevEvidence(snap, 'p', ['pi', 'ghost']);
+  assert.equal(e.capabilitySnapshot, 'abcabcabcabc');
+  const pi = e.candidates[0];
+  assert.equal(pi.canRunConfiguredModel, true);
+  assert.equal(pi.facts.contextTokens, null, 'conflicting value is not picked');
+  assert.deepEqual(pi.conflictingFacts, ['context_length_tokens']);
+  assert.equal(pi.facts.tools, true);
+  assert.equal(pi.facts.priceInputUsdPerM, null);
+  assert.equal(pi.loggedOutcomes.dispatches, 44);
+  assert.ok(pi.catalogChecks.includes('configuration:fail'));
+  assert.deepEqual(e.candidates[1], { worker: 'ghost', registered: false });
+  assert.equal(jevEvidence(null, 'p', ['pi']).capabilitySnapshot, null);
+});
+
+test('checkDecision sends the evidence and treats a malformed reply as failed, not a verdict', async () => {
+  const dir = tmp();
+  process.env.AGENT2MIND_COORDINATION_LOG = path.join(dir, 'c.jsonl');
+  process.env.AGENT2MIND_SHARED_COORDINATION_LOG = path.join(dir, 's.jsonl');
+  process.env.TYPESAFE_API_KEY = 'test-key';
+  const { checkDecision } = await import('../src/jev.mjs');
+  const realFetch = globalThis.fetch;
+  let sent = null;
+  try {
+    globalThis.fetch = async (url, init) => { sent = JSON.parse(init.body); return { ok: true, status: 200, json: async () => ({ answers: { best: {} } }) }; };
+    const r = await checkDecision({ task: 't', decision: 'd', candidates: ['pi'], evidence: { capabilitySnapshot: 'abcabcabcabc', candidates: [{ worker: 'pi' }] }, coordination: { capabilitySnapshot: 'abcabcabcabc' } });
+    assert.equal(r.ok, false);
+    assert.equal(r.error, 'malformed_reply');
+    assert.match(sent.state.evidence, /abcabcabcabc/);
+    assert.match(sent.questions.best.instructions, /state\.evidence/);
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ answers: { best: { probabilities: { a: 0.9 }, legend: { a: 'best' }, confidence: 0.8 }, safe: { noul: 0.9 } } }) });
+    const ok = await checkDecision({ task: 't', decision: 'd', candidates: ['pi'] });
+    assert.equal(ok.verdict, 'accept');
+    const log = fs.readFileSync(process.env.AGENT2MIND_COORDINATION_LOG, 'utf8');
+    assert.match(log, /"sha256"/);
+    assert.match(log, /jev\.check\.failed/);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.TYPESAFE_API_KEY; delete process.env.AGENT2MIND_COORDINATION_LOG; delete process.env.AGENT2MIND_SHARED_COORDINATION_LOG;
+  }
+});

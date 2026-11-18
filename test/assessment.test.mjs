@@ -74,6 +74,7 @@ function setup(opts = {}) {
     record: (e) => { const event = { ...e, id: `${events.length}`, at: new Date(NOW).toISOString() }; events.push(event); return { ok: true, event }; },
     readCaps: () => caps(),
     readRegistryVersion: opts.readRegistryVersion || (() => null),
+    readRegistrySnapshot: opts.readRegistrySnapshot || (() => null),
     readFleet: (root) => readProjectFleet(root),
     readEvents: () => [],
     aa: opts.aa || (({ cache: c, now: n }) => aaCatalog({ client: aaClient, cache: c, now: n })),
@@ -425,4 +426,27 @@ test('no registry snapshot: nothing is recorded or invented', async () => {
   await s.assessor.run(id);
   assert.equal(s.store.get(id).steps.local.registryVersion, null);
   assert.deepEqual((await s.assessor.tick()).triggered, []);
+});
+
+test('JEV receives the real values from the snapshot, and the request names it', async () => {
+  const snap = { version: 'cafecafecafe', supersededBy: null, models: {}, workers: [] };
+  const s = setup({ readRegistryVersion: () => 'cafecafecafe', readRegistrySnapshot: () => snap });
+  await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
+  const call = s.jevCalls[0];
+  assert.equal(call.evidence.capabilitySnapshot, 'cafecafecafe');
+  assert.equal(call.coordination.capabilitySnapshot, 'cafecafecafe');
+  assert.ok(call.evidence.candidates.length >= 1);
+  assert.equal(call.evidence.candidates[0].registered, false, 'not in the snapshot: said, not invented');
+});
+
+test('a cached JEV approval is not reused after the capability snapshot changes', async () => {
+  let version = 'aaaaaaaaaaaa';
+  const s = setup({ readRegistryVersion: () => version });
+  await s.assessor.run(s.assessor.submit(s.pkg({ id: 't1', authorization: { by: 'claude', dispatch: false } })).job.id);
+  const first = s.jevCalls.length;
+  await s.assessor.run(s.assessor.submit(s.pkg({ id: 't2', files: ['src/other.mjs'], authorization: { by: 'claude', dispatch: false } })).job.id);
+  assert.equal(s.jevCalls.length, first, 'same snapshot: policy reused');
+  version = 'bbbbbbbbbbbb';
+  await s.assessor.run(s.assessor.submit(s.pkg({ id: 't3', files: ['src/third.mjs'], authorization: { by: 'claude', dispatch: false } })).job.id);
+  assert.equal(s.jevCalls.length, first + 1, 'new snapshot: JEV asked again');
 });
