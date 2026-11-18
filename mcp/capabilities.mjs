@@ -158,7 +158,8 @@ function toolList() {
           correlationId: { type: 'string', description: 'Objective/handoff correlation id. Reuse it so request and result share one live record.' },
           taskId: { type: 'string', description: 'Worker task id when one exists.' },
           agent: { type: 'string', description: 'Candidate agent, when already selected.' },
-          actor: { type: 'string', description: 'Who requested the check; defaults to hermes.' }
+          actor: { type: 'string', description: 'Who requested the check; defaults to hermes.' },
+          capabilitySnapshot: { type: 'string', description: 'Capability-registry snapshot version (12 hex chars, from GET /api/capabilities/profiles) this decision was checked against.' }
         },
         required: ['task', 'decision'],
         additionalProperties: false
@@ -378,7 +379,8 @@ async function callTool(name, args) {
         correlationId: args.correlationId || null,
         taskId: args.taskId || null,
         agent: args.agent || null,
-        actor: args.actor || 'hermes'
+        actor: args.actor || 'hermes',
+        capabilitySnapshot: args.capabilitySnapshot || null
       }
     });
     return textResult({ ...res, context: baseContext(null) });

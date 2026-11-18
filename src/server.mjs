@@ -22,7 +22,7 @@ import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
-import { createRegistryStore, createRegistryScheduler } from './capability-registry.mjs';
+import { createRegistryStore, createRegistryScheduler, catalogChecks } from './capability-registry.mjs';
 import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
@@ -433,6 +433,15 @@ const server = http.createServer(async (req, res) => {
       if (version && !snap) return json(res, 404, { ok: false, error: 'unknown version' });
       const scoped = snap && project ? { ...snap, workers: snap.workers.filter((w) => w.project === project) } : snap;
       return json(res, 200, { ok: true, enabled: !!REGISTRY, status: REGISTRY ? REGISTRY.status() : null, snapshot: scoped || null });
+    }
+    // JEV's catalog-consistency check for one worker against one exact snapshot version.
+    if (url.pathname === '/api/capabilities/profiles/check' && req.method === 'GET') {
+      const version = url.searchParams.get('version');
+      const snap = version ? REGISTRY_STORE.get(version) : REGISTRY_STORE.current();
+      if (version && !snap) return json(res, 404, { ok: false, error: 'unknown version' });
+      const tools = (url.searchParams.get('tools') || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12);
+      const out = catalogChecks(snap, url.searchParams.get('worker') || '', { requiredTools: tools });
+      return json(res, out.error ? 404 : 200, { ...out, superseded: !!(snap && snap.supersededBy), supersededBy: (snap && snap.supersededBy) || null });
     }
     if (url.pathname === '/api/capabilities/profiles/refresh' && req.method === 'POST') {
       if (!REGISTRY) return json(res, 409, { ok: false, error: 'capability registry is off' });

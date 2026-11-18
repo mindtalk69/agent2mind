@@ -207,3 +207,34 @@ test('openrouter: exact id only, per-token prices become per-million, modelgrep 
   const mg2 = modelgrepEvidence(idm, { ok: true, fetchedAt: or.fetchedAt, model: { id: 'deepseek/deepseek-v4-pro-0813', pricing: { input: 0.2 } } });
   assert.equal(buildModelProfile(idm, [or, mg2], { now: NOW }).fields['pricing.input'].conflict, true);
 });
+
+test('coordination events carry a valid snapshot version only; never invented', async () => {
+  const { normalizeCoordinationEvent } = await import('../src/coordination.mjs');
+  const ok = normalizeCoordinationEvent({ type: 'jev.check.requested', capabilitySnapshot: '5c60c0134c58' });
+  assert.equal(ok.event.capabilitySnapshot, '5c60c0134c58');
+  assert.equal(normalizeCoordinationEvent({ type: 'jev.check.requested', capabilitySnapshot: 'latest' }).event.capabilitySnapshot, undefined);
+  assert.equal(normalizeCoordinationEvent({ type: 'jev.check.requested' }).event.capabilitySnapshot, undefined);
+});
+
+test('catalog checks: scoped, never executed, unknown is not pass, untested listed', async () => {
+  const { catalogChecks } = await import('../src/capability-registry.mjs');
+  const agents = [{ id: 'pi', ready: true, dispatchable: true, observedModel: 'glm', currentModel: 'm1' }];
+  const snap = buildSnapshot({ caps: caps([['p', [lane('pi', 'm1', { shell: true })]]], agents), now: NOW,
+    evidenceByModel: { m1: [ev('openrouter', [{ metric: 'capability.tools', value: true, kind: 'advertised' }, { metric: 'context_length_tokens', value: 1 }]), ev('modelgrep', [{ metric: 'context_length_tokens', value: 2 }])] } });
+  snap.version = 'abcabcabcabc';
+  const r = catalogChecks(snap, 'p/pi', { requiredTools: ['shell', 'browser'] });
+  const st = Object.fromEntries(r.checks.map((c) => [c.id, c.status]));
+  assert.equal(r.scope, 'catalog-consistency');
+  assert.equal(r.executed, false);
+  assert.equal(r.snapshot, 'abcabcabcabc');
+  assert.equal(st.identity, 'pass');
+  assert.equal(st.configuration, 'fail', 'configured m1, observed glm');
+  assert.equal(st.contradictions, 'fail');
+  assert.equal(st['tool:shell'], 'pass');
+  assert.equal(st['tool:browser'], 'unknown');
+  assert.equal(r.ok, false);
+  assert.ok(r.untested.includes('task success with this exact configuration'));
+  assert.ok(r.untested.some((u) => u.startsWith('tools (advertised')));
+  assert.equal(catalogChecks(snap, 'p/nobody').error, 'worker not in this snapshot');
+  assert.equal(catalogChecks(null, 'p/pi').error, 'no snapshot');
+});

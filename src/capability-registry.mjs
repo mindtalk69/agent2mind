@@ -343,3 +343,50 @@ export function createRegistryScheduler({ store = createRegistryStore(), refresh
     }
   };
 }
+
+/* ---------- catalog consistency checks (JEV) ------------------------------------------------- */
+
+// What the catalog evidence in ONE snapshot says about ONE worker. These are consistency
+// checks of recorded evidence, not execution tests: nothing here runs the worker, and the
+// result says so. Every check is pass, fail or unknown; unknown is never counted as pass.
+export function catalogChecks(snapshot, workerKey, { requiredTools = [] } = {}) {
+  const worker = snapshot && (snapshot.workers || []).find((w) => w.key === workerKey);
+  const base = { scope: 'catalog-consistency', snapshot: (snapshot && snapshot.version) || null, worker: workerKey, executed: false, note: 'catalog evidence only; no execution test was run' };
+  if (!worker) return { ...base, ok: false, error: snapshot ? 'worker not in this snapshot' : 'no snapshot', checks: [], untested: [] };
+  const model = worker.modelKey ? snapshot.models[worker.modelKey] : null;
+  const fields = Object.values((model && model.fields) || {});
+  const checks = [];
+  const add = (id, status, detail) => checks.push({ id, status, detail });
+
+  const sources = (model && model.sources) || [];
+  if (sources.some((s) => s.status === 'matched')) add('identity', 'pass', `exact catalog entry: ${sources.filter((s) => s.status === 'matched').map((s) => s.source).join(', ')}`);
+  else if (sources.some((s) => s.status === 'config-unverified')) add('identity', 'unknown', 'base model matched, but the reasoning configuration is not confirmed');
+  else add('identity', 'unknown', `no catalog lists "${worker.configured.model || '(no model)'}"`);
+
+  add('configuration', worker.modelMatch === 'same' ? 'pass' : worker.modelMatch === 'differs' ? 'fail' : 'unknown',
+    worker.modelMatch === 'differs' ? `configured ${worker.configured.model}, observed ${worker.observed.model}` : worker.modelMatch === 'same' ? 'configured model was observed' : 'no run observed for this worker');
+
+  if (!fields.length) add('provenance', 'unknown', 'no catalog fields to check');
+  else {
+    const bad = fields.filter((f) => !f.observations.length || f.observations.some((o) => !o.source || !o.retrievedAt));
+    add('provenance', bad.length ? 'fail' : 'pass', bad.length ? `fields without a source or retrieval time: ${bad.map((f) => f.metric).join(', ')}` : `${fields.length} fields, each with source and retrieval time`);
+  }
+  if (fields.length) {
+    const stale = fields.filter((f) => f.stale);
+    add('freshness', stale.length ? 'fail' : 'pass', stale.length ? `stale: ${stale.map((f) => f.metric).join(', ')}` : 'all fields within their expiry');
+    const conflicts = fields.filter((f) => f.conflict);
+    add('contradictions', conflicts.length ? 'fail' : 'pass', conflicts.length ? `sources disagree on: ${conflicts.map((f) => f.metric).join(', ')}` : 'no conflicting values');
+  }
+  for (const tool of requiredTools) {
+    const v = worker.advertised.tools[tool];
+    add(`tool:${tool}`, v === true ? 'pass' : v === false ? 'fail' : 'unknown', v === true ? 'declared by the lane' : v === false ? 'lane declares it unavailable' : 'not declared by the lane');
+  }
+  const r = worker.readiness;
+  add('readiness', r.ready === null ? 'unknown' : r.ready && r.dispatchable && r.enabled ? 'pass' : 'fail', r.ready === null ? 'agent not seen by the scan' : `ready ${r.ready}, dispatchable ${r.dispatchable}, enabled ${r.enabled}`);
+
+  const untested = [
+    'task success with this exact configuration',
+    ...fields.filter((f) => f.metric.startsWith('capability.') && f.value === true).map((f) => `${f.metric.slice(11)} (advertised by a catalog, not tested here)`)
+  ];
+  return { ...base, ok: !checks.some((c) => c.status === 'fail'), checks, untested };
+}

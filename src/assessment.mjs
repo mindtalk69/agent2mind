@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as P from './paths.mjs';
+import { createRegistryStore } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { recommendFromCapabilities } from './capabilities.mjs';
 import { planRecovery } from './delegation.mjs';
@@ -463,6 +464,8 @@ export function createAssessor(overrides = {}) {
     now: overrides.now || (() => Date.now()),
     record: overrides.record || ((event) => recordCoordination(event)),
     readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
+    // Current capability-registry version, or null when the registry has no snapshot.
+    readRegistryVersion: overrides.readRegistryVersion || (() => { try { const s = createRegistryStore().current(); return s ? s.version : null; } catch { return null; } }),
     readFleet: overrides.readFleet || ((root) => readProjectFleet(root)),
     readEvents: overrides.readEvents || (() => readCoordination({ limit: 500 }).events),
     cache: overrides.cache || createEvidenceCache(),
@@ -530,6 +533,7 @@ export function createAssessor(overrides = {}) {
       const caps = deps.readCaps();
       const fleet = deps.readFleet(t.projectRoot);
       const local = localEligibility({ task: t, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
+      local.registryVersion = deps.readRegistryVersion();
       emit(job, 'assessment.local.checked', {
         status: local.status,
         detail: local.status === 'blocked' ? local.reasons.join('; ') : `${local.shortlist.length} eligible lane(s); proposed ${local.proposed ? local.proposed.agent + '/' + local.proposed.model : 'none'}`,
@@ -767,6 +771,7 @@ export function createAssessor(overrides = {}) {
     async tick({ maxRuns = 1 } = {}) {
       const now = deps.now();
       const capsHash = capabilitiesHash(deps.readCaps());
+      const registryVersion = deps.readRegistryVersion();
       const triggered = [];
       // 1. task packages delivered as coordination records (Orchestrator → Hermes)
       try {
@@ -784,6 +789,7 @@ export function createAssessor(overrides = {}) {
         let reason = null;
         if (fleet.ok && local.fleetHash && fleet.hash !== local.fleetHash) reason = 'fleet assignment changed';
         else if (capsHash && local.capsHash && capsHash !== local.capsHash) reason = 'model availability or capabilities changed';
+        else if (registryVersion && local.registryVersion && registryVersion !== local.registryVersion) reason = `capability evidence changed (snapshot ${local.registryVersion} -> ${registryVersion})`;
         else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
         else if ((job.requires || []).includes('capacity') && activeWork().filter((a) => a.project === job.project).length < (local.maxConcurrent || 0)) reason = 'capacity freed';
         if (reason) {
