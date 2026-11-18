@@ -22,7 +22,8 @@ import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
-import { createRegistryStore, createRegistryScheduler, catalogChecks, adviseWorkers } from './capability-registry.mjs';
+import { createRegistryStore, createRegistryScheduler, catalogChecks, adviseWorkers, validateAssignment, jevEvidence } from './capability-registry.mjs';
+import { checkDecision } from './jev.mjs';
 import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
@@ -433,6 +434,31 @@ const server = http.createServer(async (req, res) => {
       if (version && !snap) return json(res, 404, { ok: false, error: 'unknown version' });
       const scoped = snap && project ? { ...snap, workers: snap.workers.filter((w) => w.project === project) } : snap;
       return json(res, 200, { ok: true, enabled: !!REGISTRY, status: REGISTRY ? REGISTRY.status() : null, snapshot: scoped || null });
+    }
+    // Validate a proposed lane assignment before it is saved (Projects dropdown). Read-only;
+    // &jev=1 additionally asks JEV with the real values (one project only: it is a paid call).
+    if (url.pathname === '/api/capabilities/validate-assignment' && req.method === 'GET') {
+      const q = url.searchParams;
+      const agent = q.get('agent') || '';
+      if (!agent) return json(res, 400, { ok: false, error: 'agent is required' });
+      const projects = (q.get('projects') || '').split(',').map((p) => p.trim()).filter(Boolean);
+      if (!projects.length) return json(res, 400, { ok: false, error: 'projects is required' });
+      const st = state({});
+      const snap = REGISTRY_STORE.current();
+      const out = validateAssignment({ caps: st.capabilities, snapshot: snap, projects, agent, model: q.get('model') || '', catalogModel: q.get('catalogModel') || null });
+      if (q.get('jev') === '1') {
+        if (projects.length !== 1) return json(res, 400, { ok: false, error: 'JEV checks one project at a time' });
+        const r0 = out.results[0];
+        const ev = jevEvidence({ version: snap && snap.version, models: snap ? snap.models : {}, workers: [] }, projects[0], []);
+        out.jev = await checkDecision({
+          task: `Assign ${agent}${out.model ? '/' + out.model : ''} as a lane in project ${projects[0]}`,
+          decision: `Lane assignment ${agent}/${out.model || '(agent default)'}: local verdict ${r0.verdict}; checks ${r0.checks.map((c) => c.id + ':' + c.status).join(', ')}`,
+          candidates: [`${agent}/${out.model || ''}`],
+          evidence: { ...ev, candidates: [{ worker: agent, proposed: true, model: out.model, catalogModel: out.catalogModel, checks: r0.checks, blockers: r0.blockers }] },
+          coordination: { project: projects[0], actor: 'dashboard', capabilitySnapshot: snap && snap.version }
+        });
+      }
+      return json(res, 200, { ok: true, ...out });
     }
     // Advisory routing from registry evidence. Never dispatches.
     if (url.pathname === '/api/capabilities/advise' && req.method === 'GET') {

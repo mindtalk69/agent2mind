@@ -525,3 +525,33 @@ export function jevEvidence(snapshot, project, agents = [], { requiredTools = []
   }
   return { capabilitySnapshot: snapshot.version || null, superseded: !!snapshot.supersededBy, project, note: 'null = unknown (not false); facts are catalog-advertised, not tested on this task', candidates };
 }
+
+/* ---------- validate a proposed lane assignment (Projects dropdown) -------------------------- */
+
+// The checks Hermes's eligibility uses, applied to a lane that does not exist yet. Uses only the
+// current snapshot's evidence (no network); a model the snapshot has never seen is reported as
+// unknown until the next refresh. Verdict: block (cannot run / not ready), warn (anything unknown,
+// failing or unmatched), ok (every check passes).
+export function validateAssignment({ caps, snapshot, projects = [], agent, model, catalogModel = null } = {}) {
+  const a = ((caps && caps.agents) || []).find((x) => x.id === agent) || null;
+  const lane = { agent, lane: (a && a.lane) || '', model: model || (a && a.currentModel) || null, catalogModel: catalogModel || null, shell: true };
+  const id = laneIdentity(lane, a);
+  const modelProfile = (snapshot && id.wanted && snapshot.models && snapshot.models[id.wanted]) || null;
+  return {
+    snapshot: (snapshot && snapshot.version) || null, agent, model: lane.model, catalogModel: lane.catalogModel,
+    note: modelProfile ? 'catalog evidence from the current snapshot' : 'this model is not in the current snapshot; its catalog evidence is unknown until the next registry refresh',
+    results: [...new Set(projects)].slice(0, 20).map((project) => {
+      const w = buildWorkerProfile({ project, lane, agent: a });
+      w.modelKey = id.wanted || null;
+      const mini = { version: snapshot && snapshot.version, models: modelProfile ? { [id.wanted]: modelProfile } : {}, workers: [w] };
+      const cc = catalogChecks(mini, w.key, {});
+      const st = Object.fromEntries(cc.checks.map((c) => [c.id, c.status]));
+      const blockers = [];
+      if (!a) blockers.push(`agent ${agent} is not installed or not scanned`);
+      if (st.readiness === 'fail') blockers.push('agent is not ready, dispatchable or enabled');
+      if (st['model-available'] === 'fail') blockers.push(`agent does not advertise ${lane.model}`);
+      const verdict = blockers.length ? 'block' : cc.checks.some((c) => c.status !== 'pass') ? 'warn' : 'ok';
+      return { project, verdict, blockers, checks: cc.checks, hints: namingHint(w, modelProfile), untested: cc.untested };
+    })
+  };
+}

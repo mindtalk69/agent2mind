@@ -377,3 +377,22 @@ test('a restarted scheduler notices a lane that changed while the service was do
   await s.tick(caps([['p', [lane('a', 'm2')]]]));
   assert.deepEqual(runs, ['m2']);
 });
+
+test('validateAssignment: block when the agent cannot run the model, warn on unknowns, ok when all pass', async () => {
+  const { validateAssignment } = await import('../src/capability-registry.mjs');
+  const agents = [{ id: 'dsh', lane: 'review', ready: true, dispatchable: true, observedModel: 'deepseek-flash', models: [{ id: 'deepseek-flash', available: true }] }];
+  const base = buildSnapshot({ caps: caps([['x', [lane('dsh', 'deepseek-flash', { catalogModel: 'deepseek/v41' })]]], agents), now: NOW,
+    evidenceByModel: { v41: [ev('openrouter', [{ metric: 'context_length_tokens', value: 1000 }]), ev('modelgrep', [{ metric: 'context_length_tokens', value: 1000 }])] } });
+  base.version = 'abcabcabcabc';
+  const c = { agents };
+  const block = validateAssignment({ caps: c, snapshot: base, projects: ['p'], agent: 'dsh', model: 'deepseek-v4-pro' });
+  assert.equal(block.results[0].verdict, 'block');
+  assert.match(block.results[0].blockers.join(), /does not advertise deepseek-v4-pro/);
+  const ok = validateAssignment({ caps: c, snapshot: base, projects: ['p', 'q'], agent: 'dsh', model: 'deepseek-flash', catalogModel: 'deepseek/v41' });
+  assert.deepEqual(ok.results.map((r) => r.verdict), ['ok', 'ok']);
+  const warn = validateAssignment({ caps: c, snapshot: base, projects: ['p'], agent: 'dsh', model: 'deepseek-flash' });
+  assert.equal(warn.results[0].verdict, 'warn', 'no catalog match is a warning, not a pass');
+  assert.match(warn.note, /not in the current snapshot/);
+  const none = validateAssignment({ caps: c, snapshot: base, projects: ['p'], agent: 'ghost', model: 'm' });
+  assert.equal(none.results[0].verdict, 'block');
+});
