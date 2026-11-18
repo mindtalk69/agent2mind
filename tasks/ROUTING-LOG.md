@@ -22,3 +22,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-17 | dsh | ui fix | public/app.js,public/capability-view.js | merged | 9/9 acceptance, 664/664 suite; stray package-lock.json removed by lead; gate accept (offline-only)
 2026-11-18 | claude | ui (exception, 15 lines) | public/app.js,public/style.css,test/restart-hint.test.mjs | merged | restart-needed notice opens the Service dialog; user request; too small to dispatch
 2026-11-18 | muse | ui | public/assign-validation.js,public/app.js,public/index.html,public/style.css | merged | 5/5 acceptance, 691 suite, gate accept; lead fixed fail-open verdict fallback in merge
+2026-11-18 | dsh | core fix | src/capability-registry.mjs | merged | 10/10 acceptance (lead-written on base branch), 706 suite, gate accept
