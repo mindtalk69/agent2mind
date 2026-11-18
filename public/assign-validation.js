@@ -48,7 +48,7 @@
   }
 
   function rowHtml(r, esc) {
-    const verdict = r.verdict === 'block' ? 'block' : r.verdict === 'warn' ? 'warn' : 'ok';
+    const verdict = r.verdict === 'block' ? 'block' : r.verdict === 'ok' ? 'ok' : 'warn'; // unknown values never show as ok
     const blockers = Array.isArray(r.blockers) ? r.blockers : [];
     const hints = Array.isArray(r.hints) ? r.hints : [];
     const checks = Array.isArray(r.checks) ? r.checks : [];

@@ -59,3 +59,7 @@ test('dashboard wiring: script loads before app.js; changes trigger validation; 
   const assign = app.slice(app.indexOf("e.target.id === 'assign-selected' || e.target.id === 'remove-selected'"), app.indexOf("e.target.id === 'assign-selected' || e.target.id === 'remove-selected'") + 1600);
   assert.match(assign, /confirm\(/, 'assigning over a block asks for confirmation');
 });
+
+test('an unexpected verdict is shown as warn, never ok (fail closed)', () => {
+  assert.match(V.render(body([r('p', 'verified')]), esc), /data-verdict="warn"/);
+});
