@@ -430,3 +430,10 @@ test('a model with only the general intelligence index gets half-weight benchmar
   assert.ok(a.uncertainties.some((u) => /general index used at half weight/.test(u)));
   assert.equal(jevEvidence(s, 'p', ['kimi']).candidates[0].facts.intelligenceIndex, 46.5);
 });
+
+test('a lane turning dispatchable (or not) triggers a registry refresh', async () => {
+  const { lanesFingerprint } = await import('../src/capability-registry.mjs');
+  const a = lanesFingerprint(caps([['p', [lane('q', 'm', { dispatchable: false })]]]));
+  const b = lanesFingerprint(caps([['p', [lane('q', 'm', { dispatchable: true })]]]));
+  assert.notEqual(a, b);
+});

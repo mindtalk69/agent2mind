@@ -291,7 +291,7 @@ function projectLanes(p) {
 
 // What a lane is configured to run. A change here is what makes a refresh worth calling.
 export function lanesFingerprint(caps) {
-  return sha(((caps && caps.projects) || []).flatMap((p) => projectLanes(p).map((l) => [p.name, l.agent, l.model, l.catalogModel || null, l.effort || null, l.flags || ''])));
+  return sha(((caps && caps.projects) || []).flatMap((p) => projectLanes(p).map((l) => [p.name, l.agent, l.model, l.catalogModel || null, l.effort || null, l.flags || '', l.ready ?? null, l.dispatchable ?? null, l.enabled ?? null])));
 }
 
 // Collect evidence for every distinct configured model once, build, commit. Concurrent
