@@ -16,3 +16,4 @@ openrouter.key
 data/providers.json
 data/coordination.jsonl
 data/coordination-inbox.jsonl
+package-lock.json
