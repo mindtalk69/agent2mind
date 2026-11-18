@@ -73,6 +73,7 @@ function setup(opts = {}) {
     store, planStore, cache, now: () => NOW,
     record: (e) => { const event = { ...e, id: `${events.length}`, at: new Date(NOW).toISOString() }; events.push(event); return { ok: true, event }; },
     readCaps: () => caps(),
+    readRegistryVersion: opts.readRegistryVersion || (() => null),
     readFleet: (root) => readProjectFleet(root),
     readEvents: () => [],
     aa: opts.aa || (({ cache: c, now: n }) => aaCatalog({ client: aaClient, cache: c, now: n })),
@@ -404,4 +405,24 @@ test('a plan-backed assessment cannot bypass the plan revision dispatch gate', a
   assert.equal(staleRun.job.state, 'awaiting-orchestrator');
   assert.deepEqual(s.dispatched, ['codex'], 'a stale plan revision must not launch a second worker');
   assert.match(staleRun.job.summary, /stale-revision/);
+});
+
+test('a new capability-registry snapshot re-assesses a qualified job; the same snapshot does not', async () => {
+  let version = 'aaaaaaaaaaaa';
+  const s = setup({ readRegistryVersion: () => version });
+  const id = s.assessor.submit(s.pkg({ authorization: { by: 'claude', dispatch: false } })).job.id;
+  await s.assessor.run(id);
+  assert.equal(s.store.get(id).steps.local.registryVersion, 'aaaaaaaaaaaa');
+  assert.deepEqual((await s.assessor.tick()).triggered, []);
+  version = 'bbbbbbbbbbbb';
+  const changed = await s.assessor.tick();
+  assert.match(changed.triggered[0].reason, /capability evidence changed \(snapshot aaaaaaaaaaaa -> bbbbbbbbbbbb\)/);
+});
+
+test('no registry snapshot: nothing is recorded or invented', async () => {
+  const s = setup();
+  const id = s.assessor.submit(s.pkg({ authorization: { by: 'claude', dispatch: false } })).job.id;
+  await s.assessor.run(id);
+  assert.equal(s.store.get(id).steps.local.registryVersion, null);
+  assert.deepEqual((await s.assessor.tick()).triggered, []);
 });

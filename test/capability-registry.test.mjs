@@ -207,3 +207,71 @@ test('openrouter: exact id only, per-token prices become per-million, modelgrep 
   const mg2 = modelgrepEvidence(idm, { ok: true, fetchedAt: or.fetchedAt, model: { id: 'deepseek/deepseek-v4-pro-0813', pricing: { input: 0.2 } } });
   assert.equal(buildModelProfile(idm, [or, mg2], { now: NOW }).fields['pricing.input'].conflict, true);
 });
+
+test('coordination events carry a valid snapshot version only; never invented', async () => {
+  const { normalizeCoordinationEvent } = await import('../src/coordination.mjs');
+  const ok = normalizeCoordinationEvent({ type: 'jev.check.requested', capabilitySnapshot: '5c60c0134c58' });
+  assert.equal(ok.event.capabilitySnapshot, '5c60c0134c58');
+  assert.equal(normalizeCoordinationEvent({ type: 'jev.check.requested', capabilitySnapshot: 'latest' }).event.capabilitySnapshot, undefined);
+  assert.equal(normalizeCoordinationEvent({ type: 'jev.check.requested' }).event.capabilitySnapshot, undefined);
+});
+
+test('catalog checks: scoped, never executed, unknown is not pass, untested listed', async () => {
+  const { catalogChecks } = await import('../src/capability-registry.mjs');
+  const agents = [{ id: 'pi', ready: true, dispatchable: true, observedModel: 'glm', currentModel: 'm1' }];
+  const snap = buildSnapshot({ caps: caps([['p', [lane('pi', 'm1', { shell: true })]]], agents), now: NOW,
+    evidenceByModel: { m1: [ev('openrouter', [{ metric: 'capability.tools', value: true, kind: 'advertised' }, { metric: 'context_length_tokens', value: 1 }]), ev('modelgrep', [{ metric: 'context_length_tokens', value: 2 }])] } });
+  snap.version = 'abcabcabcabc';
+  const r = catalogChecks(snap, 'p/pi', { requiredTools: ['shell', 'browser'] });
+  const st = Object.fromEntries(r.checks.map((c) => [c.id, c.status]));
+  assert.equal(r.scope, 'catalog-consistency');
+  assert.equal(r.executed, false);
+  assert.equal(r.snapshot, 'abcabcabcabc');
+  assert.equal(st.identity, 'pass');
+  assert.equal(st.configuration, 'fail', 'configured m1, observed glm');
+  assert.equal(st.contradictions, 'fail');
+  assert.equal(st['tool:shell'], 'pass');
+  assert.equal(st['tool:browser'], 'unknown');
+  assert.equal(r.ok, false);
+  assert.ok(r.untested.includes('task success with this exact configuration'));
+  assert.ok(r.untested.some((u) => u.startsWith('tools (advertised')));
+  assert.equal(catalogChecks(snap, 'p/nobody').error, 'worker not in this snapshot');
+  assert.equal(catalogChecks(null, 'p/pi').error, 'no snapshot');
+});
+
+test('advice: hard requirements exclude only on known failing values; unknown is an uncertainty', async () => {
+  const { adviseWorkers } = await import('../src/capability-registry.mjs');
+  const agents = [
+    { id: 'codex', ready: true, dispatchable: true, currentModel: 'big', observedModel: 'big', health: { score: 90, dispatches: 40 } },
+    { id: 'pi', ready: true, dispatchable: true, currentModel: 'small', observedModel: 'glm', health: { score: 60, dispatches: 4 } },
+    { id: 'off', ready: false, dispatchable: true, currentModel: 'big' }
+  ];
+  const snap = buildSnapshot({ caps: caps([
+    ['p', [lane('codex', 'big', { lane: 'core implementation', shell: true }), lane('pi', 'small', { lane: 'tests & CI' }), lane('off', 'big', { shell: true })]],
+    ['q', [lane('codex', 'small', { lane: 'core implementation', shell: false })]]
+  ], agents), now: NOW, evidenceByModel: {
+    big: [ev('openrouter', [{ metric: 'context_length_tokens', value: 400000 }, { metric: 'artificial_analysis_coding_index', value: 60 }])],
+    small: [ev('openrouter', [{ metric: 'context_length_tokens', value: 32000 }])]
+  } });
+  snap.version = 'feedfeedfeed';
+  const a = adviseWorkers(snap, 'p', { taskType: 'core', tools: ['shell'], minContext: 100000 });
+  assert.equal(a.snapshot, 'feedfeedfeed');
+  assert.equal(a.selected.worker, 'codex');
+  assert.ok(a.selected.points.some((p) => p.factor === 'lane matches task type' && p.points === 15));
+  assert.ok(a.selected.points.some((p) => /coding_index 60/.test(p.factor) && p.points === 12));
+  const ex = Object.fromEntries(a.excluded.map((e) => [e.worker, e.reasons.join('; ')]));
+  assert.match(ex.pi, /context 32000 < 100000/);
+  assert.match(ex.off, /not ready/);
+  assert.ok(!('pi' in Object.fromEntries(a.alternatives.map((x) => [x.worker, 1]))));
+  // unknown tool stays eligible with an uncertainty; drift costs points
+  const b = adviseWorkers(snap, 'p', { taskType: 'tests', tools: ['shell'] });
+  const pi = [b.selected, ...b.alternatives].find((x) => x.worker === 'pi');
+  assert.ok(pi.uncertainties.includes('tool "shell" not declared'));
+  assert.ok(pi.points.some((p) => p.points === -10));
+  // project isolation: in q, codex has shell false and is excluded
+  const c = adviseWorkers(snap, 'q', { tools: ['shell'] });
+  assert.equal(c.none, true);
+  assert.equal(c.reason, 'no registered worker meets the hard requirements');
+  assert.equal(adviseWorkers(snap, 'nope', {}).none, true);
+  assert.equal(adviseWorkers(null, 'p', {}).reason, 'no capability snapshot');
+});

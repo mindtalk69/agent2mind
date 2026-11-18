@@ -7,6 +7,7 @@ import { checkDecision } from '../src/jev.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from '../src/coordination.mjs';
 import { modelgrepLookup, createEvidenceCache } from '../src/model-evidence.mjs';
 import { createAssessor } from '../src/assessment.mjs';
+import { createRegistryStore, adviseWorkers } from '../src/capability-registry.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SNAPSHOT = process.env.AGENT2MIND_CAPABILITIES || path.join(ROOT, 'data', 'capabilities.json');
@@ -109,7 +110,11 @@ function toolList() {
           projectRoot: { type: 'string', description: 'Optional absolute workspace path; scopes recommendations to <projectRoot>/docs/agents/fleet.json lanes and models.' },
           project: { type: 'string', description: 'Optional project name from the service snapshot (fallback when projectRoot is unknown).' },
           excludeAgents: { type: 'array', items: { type: 'string' }, description: 'Optional agent ids to exclude (e.g. already dispatched in parallel or failed).' },
-          limit: { type: 'number', description: 'Maximum recommendations (1-20, default 5).' }
+          limit: { type: 'number', description: 'Maximum recommendations (1-20, default 5).' },
+          tools: { type: 'array', items: { type: 'string' }, description: 'Optional tools the task needs (e.g. shell); a worker whose lane declares one unavailable is excluded in the registry advice.' },
+          minContext: { type: 'number', description: 'Optional minimum context length in tokens.' },
+          vision: { type: 'boolean', description: 'Optional: the task needs image input.' },
+          maxInputPricePerM: { type: 'number', description: 'Optional budget: maximum input price in USD per 1M tokens.' }
         },
         additionalProperties: false
       }
@@ -158,7 +163,8 @@ function toolList() {
           correlationId: { type: 'string', description: 'Objective/handoff correlation id. Reuse it so request and result share one live record.' },
           taskId: { type: 'string', description: 'Worker task id when one exists.' },
           agent: { type: 'string', description: 'Candidate agent, when already selected.' },
-          actor: { type: 'string', description: 'Who requested the check; defaults to hermes.' }
+          actor: { type: 'string', description: 'Who requested the check; defaults to hermes.' },
+          capabilitySnapshot: { type: 'string', description: 'Capability-registry snapshot version (12 hex chars, from GET /api/capabilities/profiles) this decision was checked against.' }
         },
         required: ['task', 'decision'],
         additionalProperties: false
@@ -378,7 +384,8 @@ async function callTool(name, args) {
         correlationId: args.correlationId || null,
         taskId: args.taskId || null,
         agent: args.agent || null,
-        actor: args.actor || 'hermes'
+        actor: args.actor || 'hermes',
+        capabilitySnapshot: args.capabilitySnapshot || null
       }
     });
     return textResult({ ...res, context: baseContext(null) });
@@ -495,6 +502,13 @@ async function callTool(name, args) {
         }
       } : {}),
       recommendations: capped,
+      // Advisory evidence from the capability registry, against one named snapshot.
+      ...(assignment ? { registry: (() => { try { return adviseWorkers(createRegistryStore().current(), local ? local.name : assignment.name, {
+        taskType, tools: Array.isArray(args.tools) ? args.tools.map(String) : [],
+        minContext: Number.isFinite(Number(args.minContext)) && args.minContext != null ? Number(args.minContext) : null,
+        vision: args.vision === true,
+        maxInputPricePerM: Number.isFinite(Number(args.maxInputPricePerM)) && args.maxInputPricePerM != null ? Number(args.maxInputPricePerM) : null
+      }); } catch (e) { return { scope: 'advisory', none: true, reason: 'registry unreadable: ' + String((e && e.message) || e).slice(0, 200) }; } })() } : {}),
       delegation: {
         decision: gate.decision, selected: gate.selected, eligible: gate.eligible,
         reasons: gate.reasons, requires: gate.requires, policy: gate.policy

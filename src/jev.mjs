@@ -28,6 +28,7 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     attemptId: context.attemptId || null,
     agent: context.agent || null,
     actor: context.actor || 'hermes',
+    capabilitySnapshot: context.capabilitySnapshot || null,
     from: context.from || 'hermes',
     to: context.to || 'jev'
   };
