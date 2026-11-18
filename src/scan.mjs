@@ -80,6 +80,26 @@ export function scanCoordinators({ whichFn = which, coordinators = COORDINATORS 
   });
 }
 
+// Models an agent's own CLI lists (e.g. `opencode models`), cached for 6 h. The Orca model
+// catalog only exists where the Orca desktop app runs; on a server the CLI is the ground truth.
+// A failed or slow listing returns the last good list (or none), never invented ids.
+export function cliModels(def, { file = path.join(P.STATE_DIR, 'cli-models.json'), now = Date.now(), ttlMs = 6 * 3600e3, run = null } = {}) {
+  if (!def || !Array.isArray(def.modelsCmd) || !def.bin) return [];
+  let cache = {};
+  try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
+  const hit = cache[def.id];
+  if (hit && now - Date.parse(hit.at) < ttlMs) return hit.models || [];
+  let models = null;
+  try {
+    const out = run ? run(def.bin, def.modelsCmd) : execFileSync(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    models = [...new Set(String(out).split('\n').map((l) => l.trim()).filter((l) => /^[A-Za-z0-9][\w.:@/-]*$/.test(l)))].slice(0, 1000);
+  } catch { models = null; }
+  if (!models || !models.length) return (hit && hit.models) || [];
+  cache[def.id] = { at: new Date(now).toISOString(), models };
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(cache)); } catch {}
+  return models;
+}
+
 export function readCatalog() {
   const raw = read(P.CATALOG);
   if (!raw) return {};
@@ -385,7 +405,7 @@ export function scanAgents() {
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
-    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id)])];
+    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id), ...cliModels(def)])];
     if (def.catalog === 'pi' && pi?.model && !advertised.includes(pi.model)) advertised.unshift(pi.model);
     // A deployment name configured for a custom provider is the model the agent will use,
     // even when the vendor catalog advertises different ids.

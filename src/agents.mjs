@@ -13,7 +13,7 @@ export const DEFAULT_AGENTS = [
   { id: 'pi',       bin: 'pi',       lane: 'tests & CI',          catalog: 'pi',          flag: '--model', flagVerified: false, flagNote: 'pi keeps its model in ~/.pi/agent/settings.json', settings: '~/.pi/agent/settings.json', openrouter: 'native', orPrefix: '', orNote: 'already an OpenRouter key holder' },
   { id: 'grok',     bin: 'grok',     lane: 'perf & refactor',     catalog: 'grok',        flag: '--model', flagVerified: true,  flagNote: 'grok --help', effort: '--effort', openrouter: 'vendor', orNote: 'xAI auth only' },
   { id: 'muse',     bin: 'muse',     lane: 'docs & migration',    catalog: null,          flag: '--model', flagVerified: true,  flagNote: 'muse --help', effort: '--effort', openrouter: 'vendor', orNote: 'muse --help: provider is meta, echo or local only' },
-  { id: 'opencode', bin: 'opencode', lane: 'API & integration',   catalog: 'opencode2',   flag: '-m',      flagVerified: true,  flagNote: 'proven in routing history', openrouter: 'supported', orPrefix: 'openrouter/', orNote: 'needs OPENROUTER_API_KEY in the environment' },
+  { id: 'opencode', bin: 'opencode', lane: 'API & integration',   catalog: 'opencode2',   modelsCmd: ['models'], flag: '-m',      flagVerified: true,  flagNote: 'proven in routing history', openrouter: 'supported', orPrefix: 'openrouter/', orNote: 'needs OPENROUTER_API_KEY in the environment' },
   { id: 'codebuddy', bin: 'codebuddy', lane: 'review & second opinion', catalog: null,     flag: '', flagVerified: false, flagNote: 'no verified model flag; model lives in ~/.codebuddy/settings.json (Tencent auth only)', openrouter: 'vendor', orNote: 'Tencent CodeBuddy — own auth, no public model catalog' }
 ];
 
