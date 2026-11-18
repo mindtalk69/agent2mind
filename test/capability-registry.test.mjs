@@ -396,3 +396,24 @@ test('validateAssignment: block when the agent cannot run the model, warn on unk
   const none = validateAssignment({ caps: c, snapshot: base, projects: ['p'], agent: 'ghost', model: 'm' });
   assert.equal(none.results[0].verdict, 'block');
 });
+
+test('mapped name: model facts are used, provider facts (price, context, speed) are unknown unless catalogFacts is "all"', async () => {
+  const { jevEvidence, adviseWorkers } = await import('../src/capability-registry.mjs');
+  const agents = [{ id: 'kimi', ready: true, dispatchable: true, models: [{ id: 'kimi-code/k3.1-pro', available: true }] }];
+  const evm = { k: [ev('openrouter', [{ metric: 'context_length_tokens', value: 1048576 }, { metric: 'pricing.input', value: 2 }, { metric: 'artificial_analysis_coding_index', value: 70 }, { metric: 'capability.tools', value: true }])] };
+  const mk = (extra) => { const s = buildSnapshot({ caps: caps([['p', [lane('kimi', 'kimi-code/k3.1-pro', { lane: 'core implementation', catalogModel: 'moonshot/k', ...extra })]]], agents), now: NOW, evidenceByModel: evm }); s.version = 'abcabcabcabc'; return s; };
+  const s = mk({});
+  const c = jevEvidence(s, 'p', ['kimi']).candidates[0];
+  assert.equal(c.catalogFacts, 'model-only');
+  assert.equal(c.facts.codingIndex, 70, 'benchmark is about the model: kept');
+  assert.equal(c.facts.tools, true);
+  assert.equal(c.facts.contextTokens, null, 'served context is the provider\'s: unknown');
+  assert.equal(c.facts.priceInputUsdPerM, null);
+  assert.match(c.providerFactsUnknown, /another provider/);
+  const a = adviseWorkers(s, 'p', { taskType: 'core', minContext: 2000000, maxInputPricePerM: 1 });
+  assert.equal(a.selected.worker, 'kimi', 'unknown provider facts never exclude');
+  assert.ok(a.selected.uncertainties.some((u) => /context length unknown \(served by another provider/.test(u)));
+  const all = jevEvidence(mk({ catalogFacts: 'all' }), 'p', ['kimi']).candidates[0];
+  assert.equal(all.facts.contextTokens, 1048576, 'catalogFacts "all": the lane uses the catalog\'s own provider');
+  assert.equal(adviseWorkers(mk({ catalogFacts: 'all' }), 'p', { minContext: 2000000 }).none, true);
+});

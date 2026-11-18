@@ -19,6 +19,20 @@ Leave `catalogModel` out when `model` already is a catalog id (for example
 - **No guessing.** The registry never matches by a similar name or a display name. A different
   version, quantization, `:free` variant or reasoning setting is a different model.
 
+## Model facts vs provider facts
+
+Mapping a name to a catalog id usually means the catalog's figures come from **another provider**
+of the same model (for example `kimi-code/k3.1-pro` through Kimi Code vs `moonshotai/kimi-k3.1-pro`
+in the catalogs). So with `catalogModel` set, a lane trusts only facts about the model itself:
+
+| Trusted (model) | Unknown for the lane (provider) |
+|---|---|
+| benchmarks, tool calling, structured output, reasoning, image input | price, served context, output limit, speed |
+
+Provider facts then show as unknown with that reason, for Hermes, JEV and routing: they never
+exclude a worker and are never borrowed. If the lane really uses the catalog's own provider, add
+`"catalogFacts": "all"` to trust every fact.
+
 ## How to pick `catalogModel`
 
 1. Find what the alias currently serves in the provider's own docs or pricing page.

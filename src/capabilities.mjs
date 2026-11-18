@@ -66,7 +66,8 @@ function fleetProjects(scan) {
         enabled: l.enabled !== false,
         caveats: Array.isArray(l.caveats) ? l.caveats : [],
         note: typeof l.note === 'string' ? l.note : null,
-        catalogModel: typeof l.catalogModel === 'string' && l.catalogModel ? l.catalogModel : null
+        catalogModel: typeof l.catalogModel === 'string' && l.catalogModel ? l.catalogModel : null,
+        catalogFacts: l.catalogFacts === 'all' ? 'all' : null
       }))
   }));
 }

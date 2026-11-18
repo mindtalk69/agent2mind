@@ -139,7 +139,12 @@ export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
   return {
     key: `${project}/${lane.agent}`,
     project, worker: lane.agent, lane: lane.lane || '',
-    configured: { model: configured, reasoning, catalogModel: lane.catalogModel || null },
+    configured: {
+      model: configured, reasoning, catalogModel: lane.catalogModel || null,
+      // A mapped name usually means another provider serves the catalog's figures: trust only
+      // facts about the model itself unless the lane says the catalog's provider is its own.
+      catalogFacts: lane.catalogFacts === 'all' || !lane.catalogModel ? 'all' : 'model-only'
+    },
     observed: { model: observed, at: (agent && agent.observedAt) || null },
     // 'unknown' when either side is missing; different strings are a real drift, never a typo-match.
     modelMatch: configured && observed ? (configured === observed ? 'same' : 'differs') : 'unknown',
@@ -414,6 +419,16 @@ export function catalogChecks(snapshot, workerKey, { requiredTools = [] } = {}) 
   return { ...base, ok: !checks.some((c) => c.status === 'fail'), checks, untested };
 }
 
+/* ---------- provider-specific facts ------------------------------------------------------------ */
+
+// Price, served context, output limit and speed belong to the provider that serves the model, not
+// to the model. With catalogFacts 'model-only' they are unknown for the lane, never borrowed.
+export const PROVIDER_SPECIFIC = /^(pricing\.|price_1m_|context_length_tokens$|max_output_tokens$|median_output_tokens_per_second$)/;
+export function laneFact(w, model, metric) {
+  if (w && w.configured && w.configured.catalogFacts === 'model-only' && PROVIDER_SPECIFIC.test(metric)) return null;
+  return field(model, metric);
+}
+
 /* ---------- advisory routing (orchestrator) -------------------------------------------------- */
 
 // Points per factor, returned with every recommendation so the ranking can be read.
@@ -452,19 +467,20 @@ export function adviseWorkers(snapshot, project, requirements = {}) {
       const v = w.advertised.tools[t];
       if (v === false) why.push(`tool "${t}" unavailable`); else if (v == null) unsure.push(`tool "${t}" not declared`);
     }
-    const ctx = field(model, 'context_length_tokens');
+    const ctx = laneFact(w, model, 'context_length_tokens');
+    const borrowed = w.configured.catalogFacts === 'model-only' ? ' (served by another provider in the catalog; unknown for this lane)' : '';
     if (req.minContext) {
       if (ctx && ctx.value != null && ctx.value < req.minContext) why.push(`context ${ctx.value} < ${req.minContext}`);
-      else if (!ctx || ctx.value == null) unsure.push(ctx && ctx.conflict ? 'context length conflicts between sources' : 'context length unknown');
+      else if (!ctx || ctx.value == null) unsure.push(ctx && ctx.conflict ? 'context length conflicts between sources' : 'context length unknown' + borrowed);
     }
-    const vis = field(model, 'capability.vision');
+    const vis = laneFact(w, model, 'capability.vision');
     if (req.vision) {
       if (vis && vis.value === false) why.push('no image input (catalog)'); else if (!vis || vis.value == null) unsure.push('image input unknown');
     }
-    const price = field(model, 'pricing.input');
+    const price = laneFact(w, model, 'pricing.input');
     if (req.maxInputPricePerM != null) {
       if (price && price.value != null && price.value > req.maxInputPricePerM) why.push(`input price ${price.value} > ${req.maxInputPricePerM} per 1M`);
-      else if (!price || price.value == null) unsure.push('input price unknown');
+      else if (!price || price.value == null) unsure.push('input price unknown' + borrowed);
     }
     if (why.length) { out.excluded.push({ worker: w.worker, model: w.configured.model, reasons: why }); continue; }
 
@@ -497,7 +513,7 @@ export function adviseWorkers(snapshot, project, requirements = {}) {
 // never false or zero. Conflicting or stale facts are named, not hidden.
 export function jevEvidence(snapshot, project, agents = [], { requiredTools = [] } = {}) {
   if (!snapshot) return { capabilitySnapshot: null, note: 'no capability snapshot; facts unknown', candidates: [] };
-  const val = (model, metric) => { const f = field(model, metric); return f && !f.conflict ? f.value : null; };
+  
   const candidates = [];
   for (const agent of [...new Set(agents)].slice(0, 8)) {
     const w = (snapshot.workers || []).find((x) => x.project === project && x.worker === agent);
@@ -505,6 +521,7 @@ export function jevEvidence(snapshot, project, agents = [], { requiredTools = []
     const model = w.modelKey ? snapshot.models[w.modelKey] : null;
     const fields = Object.values((model && model.fields) || {});
     const checks = catalogChecks(snapshot, w.key, { requiredTools });
+    const val = (_m, metric) => { const f = laneFact(w, model, metric); return f && !f.conflict ? f.value : null; };
     candidates.push({
       worker: agent, registered: true, lane: w.lane,
       configuredModel: w.configured.model, reasoning: w.configured.reasoning, observedModel: w.observed.model, modelMatch: w.modelMatch,
@@ -516,6 +533,8 @@ export function jevEvidence(snapshot, project, agents = [], { requiredTools = []
         priceInputUsdPerM: val(model, 'pricing.input'), priceOutputUsdPerM: val(model, 'pricing.output'),
         codingIndex: val(model, 'artificial_analysis_coding_index'), agenticIndex: val(model, 'artificial_analysis_agentic_index')
       },
+      catalogFacts: w.configured.catalogFacts,
+      providerFactsUnknown: w.configured.catalogFacts === 'model-only' ? 'price, context, output limit and speed are served by another provider in the catalog; unknown for this lane' : null,
       conflictingFacts: fields.filter((f) => f.conflict).map((f) => f.metric),
       staleFacts: fields.filter((f) => f.stale).map((f) => f.metric),
       loggedOutcomes: { dispatches: w.outcomes.dispatches, healthScore: w.outcomes.score, scope: w.outcomes.scope },
