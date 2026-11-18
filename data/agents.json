@@ -84,7 +84,10 @@
       "flagNote": "proven in routing history",
       "openrouter": "supported",
       "orPrefix": "openrouter/",
-      "orNote": "needs OPENROUTER_API_KEY in the environment"
+      "orNote": "needs OPENROUTER_API_KEY in the environment",
+      "modelsCmd": [
+        "models"
+      ]
     },
     {
       "id": "codebuddy",
