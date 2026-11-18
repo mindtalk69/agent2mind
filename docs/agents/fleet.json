@@ -2,7 +2,7 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-11-18T05:05:53.416Z",
+  "updated": "2026-11-18T05:56:08.888Z",
   "reviewed": "2026-11-17",
   "policy": {
     "maxConcurrent": 1,
@@ -61,7 +61,23 @@
       "dispatchable": true,
       "usedHere": false,
       "catalogModel": "deepseek/deepseek-v4.1-flash-1017"
+    },
+    {
+      "agent": "muse",
+      "lane": "UI & frontend",
+      "model": "muse-spark-1.3",
+      "flags": "--disable-approval --trust-workspace --disable-sandbox --model muse-spark-1.3",
+      "worktree": "per-task",
+      "shell": true,
+      "ready": true,
+      "caveats": [],
+      "enabled": true,
+      "effort": null,
+      "fallbackModels": [],
+      "verified": "2026-11-18",
+      "dispatchable": true,
+      "usedHere": false
     }
   ],
-  "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane."
+  "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18."
 }
