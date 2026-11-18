@@ -219,7 +219,8 @@ export function buildSnapshot({ caps, evidenceByModel = {}, previous = null, now
     workers: workers.map((w) => [w.key, w.configured, w.observed.model, w.readiness.ready, w.outcomes.dispatches]),
     models: Object.fromEntries(Object.entries(models).map(([k, m]) => [k, Object.values(m.fields).map((x) => [x.metric, x.value, x.conflict, x.stale])]))
   };
-  return { schema: 1, generatedAt: iso(now), factsHash: sha(facts), models, workers };
+  // The lanes this snapshot was built from: lets a restarted scheduler notice a lane change.
+  return { schema: 1, generatedAt: iso(now), factsHash: sha(facts), lanesFingerprint: lanesFingerprint(caps), models, workers };
 }
 
 export function defaultRegistryDir() {
@@ -324,7 +325,7 @@ export function refreshRegistry({ caps, store = createRegistryStore(), cache = c
 // manual() is the refresh button, limited to one run per cooldown.
 export function createRegistryScheduler({ store = createRegistryStore(), refresh = refreshRegistry, refreshMs = REGISTRY_DEFAULTS.refreshMs, cooldownMs = 10 * 60e3, clock = Date.now, log = () => {} } = {}) {
   const cur = store.current();
-  const st = { lanes: null, lastRunAt: cur ? Date.parse(cur.refreshedAt || cur.generatedAt) : 0, lastReason: null, lastError: null, lastManualAt: 0, running: false };
+  const st = { lanes: (cur && cur.lanesFingerprint) || null, lastRunAt: cur ? Date.parse(cur.refreshedAt || cur.generatedAt) : 0, lastReason: null, lastError: null, lastManualAt: 0, running: false };
   const run = async (caps, reason) => {
     st.running = true;
     try {

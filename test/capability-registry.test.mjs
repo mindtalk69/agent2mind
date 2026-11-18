@@ -368,3 +368,12 @@ test('an unmatched model name gets a fix-it hint with only the similar ids the s
   assert.match(hint[0], /set catalogModel .*similar ids: deepseek\/deepseek-v4\.1-flash-1017/);
   assert.deepEqual(namingHint(w, { sources: [{ status: 'matched' }] }), []);
 });
+
+test('a restarted scheduler notices a lane that changed while the service was down', async () => {
+  const store = createRegistryStore({ dir: tmp() });
+  store.commit(buildSnapshot({ caps: caps([['p', [lane('a', 'm1')]]]), now: NOW - H }), NOW - H);
+  const runs = [];
+  const s = createRegistryScheduler({ store, refresh: async ({ caps: c }) => { runs.push(c.projects[0].fleet.lanes[0].model); return { changed: true, snapshot: { version: 'v' } }; }, clock: () => NOW });
+  await s.tick(caps([['p', [lane('a', 'm2')]]]));
+  assert.deepEqual(runs, ['m2']);
+});
