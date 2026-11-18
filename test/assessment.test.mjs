@@ -542,6 +542,8 @@ test('orchestrator can overrule a JEV escalation for one task; recorded as an ov
   assert.equal(r.job.state, 'dispatched');
   assert.equal(r.job.steps.jev.via, 'orchestrator-override');
   assert.equal(r.job.steps.jev.jevOutcome, 'escalate');
+  assert.match(r.job.summary, /JEV escalate p=0\.5, overruled by claude/);
+  assert.doesNotMatch(r.job.summary, /JEV accept/);
   assert.equal(Object.keys(s.store.readPolicies().policies || {}).length, 0, 'an override never becomes a reusable policy');
   assert.equal(s.assessor.decide({ assessmentId: id, decision: 'authorize', by: 'claude', note: 'again' }).ok, false);
 });

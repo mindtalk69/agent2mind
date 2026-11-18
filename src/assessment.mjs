@@ -869,7 +869,7 @@ export function assessmentSummary(job, local, evidence, verification, now = Date
   const p = local.proposed;
   const records = (evidence.records || []).filter((r) => r.requested && r.requested.agent === p.agent);
   const ev = records.map((r) => `${r.source} ${r.status}${r.matched ? ' ' + (r.matched.slug || r.matched.id) : ''}${r.fetchedAt ? ` (${ageText(now - Date.parse(r.fetchedAt))}${r.cached ? ', cached' : ''})` : ''}`).join('; ') || 'none';
-  const jev = verification.via === 'policy' ? `Reused JEV-reviewed policy ${verification.policyRef}` : `JEV ${verification.outcome}${verification.probability != null ? ' p=' + verification.probability : ''}`;
+  const jev = verification.via === 'policy' ? `Reused JEV-reviewed policy ${verification.policyRef}` : verification.via === 'orchestrator-override' ? `JEV ${verification.jevOutcome}${verification.probability != null ? ' p=' + verification.probability : ''}, overruled by ${verification.overriddenBy}: ${verification.note}` : `JEV ${verification.outcome}${verification.probability != null ? ' p=' + verification.probability : ''}`;
   return `Selected ${p.agent}/${p.model}${p.reasoning ? ' (' + p.reasoning + ')' : ''}: assigned, ready and dispatchable in ${job.project}${p.rank ? `, recommend_model rank #${p.rank}` : ', not ranked by recommend_model'}, ${local.shortlist.length} eligible lane(s). Evidence: ${ev}. ${jev}.`;
 }
 
