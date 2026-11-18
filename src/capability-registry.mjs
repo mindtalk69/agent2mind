@@ -89,21 +89,23 @@ export function buildModelProfile(identity, records, { now = Date.now(), config 
 }
 
 // One value per metric, chosen only when the origins agree. Disagreement is kept as a
-// conflict with every observation, and value stays null: no silent winner.
+// conflict with every observation, and value stays null: no silent winner. A null value
+// means "this source did not report it", so it is not a value and cannot create a conflict.
 function resolveField(f, now) {
   // A source that says it republishes another (modelgrep -> openrouter) is not a second
   // origin when that source reported the same field. Conflicts still count every value.
-  const present = new Set(f.observations.map((o) => o.origin));
-  for (const o of f.observations) {
+  const reported = f.observations.filter((o) => o.value != null);
+  const present = new Set(reported.map((o) => o.origin));
+  for (const o of reported) {
     const up = o.derivedFrom.find((d) => d !== o.origin && present.has(d));
     if (up && o.origin === o.source) o.origin = up;
   }
   const byOrigin = new Map();
-  for (const o of f.observations) if (!byOrigin.has(o.origin)) byOrigin.set(o.origin, o);
+  for (const o of reported) if (!byOrigin.has(o.origin)) byOrigin.set(o.origin, o);
   const distinct = [...byOrigin.values()];
   f.independentOrigins = distinct.map((o) => o.origin);
-  f.republished = f.observations.filter((o) => o.source !== o.origin).map((o) => o.source);
-  const values = new Set(f.observations.map((o) => o.value));
+  f.republished = reported.filter((o) => o.source !== o.origin).map((o) => o.source);
+  const values = new Set(reported.map((o) => o.value));
   f.conflict = values.size > 1;
   const pick = distinct[0];
   f.value = f.conflict || !pick ? null : pick.value;
@@ -126,6 +128,10 @@ export function laneIdentity(lane, agent) {
   return { ...id, sent };
 }
 
+const bool = (v) => (typeof v === 'boolean' ? v : null);
+// A known false on either the lane or the agent excludes; null only when both are unknown.
+const eitherFalse = (a, b) => (a === false || b === false ? false : a === null && b === null ? null : true);
+
 // A lane is the project's own assignment; its model is the configured model.
 // observed* comes from execution records (capabilities.agents[].observedModel). Unknown stays null.
 export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
@@ -134,6 +140,9 @@ export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
   const observed = (agent && agent.observedModel) || null;
   const reasoning = ident.reasoning;
   const health = (agent && agent.health) || {};
+  const listedModel = agent && Array.isArray(agent.models) && configured
+    ? (agent.models.find((m) => m && m.id === configured) || null)
+    : null;
   // Tools are booleans or unknown (null). Only shell is declared by a lane today.
   const tools = { shell: typeof lane.shell === 'boolean' ? lane.shell : null };
   return {
@@ -150,11 +159,14 @@ export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
     modelMatch: configured && observed ? (configured === observed ? 'same' : 'differs') : 'unknown',
     advertised: { tasks: (agent && agent.tasks) || [], tools },
     readiness: {
-      ready: agent ? !!agent.ready : null, dispatchable: agent ? agent.dispatchable !== false : null,
-      enabled: lane.enabled !== false, flagVerified: agent ? !!agent.flagVerified : null,
-      // Can this agent run its configured model? From the agent's advertised models; null when unknown.
+      // The lane carries project-specific machine facts too; a known false at either scope wins.
+      ready: eitherFalse(bool(lane.ready), bool(agent && agent.ready)),
+      dispatchable: eitherFalse(bool(lane.dispatchable), bool(agent && agent.dispatchable)),
+      enabled: lane.enabled !== false, flagVerified: agent ? bool(agent.flagVerified) : null,
+      // Can this agent run its configured model? From the agent's advertised models; a listed
+      // model with no availability field is unknown, not false.
       modelAvailable: agent && Array.isArray(agent.models) && configured
-        ? (agent.models.find((m) => m && m.id === configured) ? !!agent.models.find((m) => m.id === configured).available : false)
+        ? (listedModel ? bool(listedModel.available) : false)
         : null,
       caveats: lane.caveats || [], capacity: (agent && agent.capacity) || null
     },
@@ -378,18 +390,20 @@ export function catalogChecks(snapshot, workerKey, { requiredTools = [] } = {}) 
   const worker = snapshot && (snapshot.workers || []).find((w) => w.key === workerKey);
   const base = { scope: 'catalog-consistency', snapshot: (snapshot && snapshot.version) || null, worker: workerKey, executed: false, note: 'catalog evidence only; no execution test was run' };
   if (!worker) return { ...base, ok: false, error: snapshot ? 'worker not in this snapshot' : 'no snapshot', checks: [], untested: [] };
-  const model = worker.modelKey ? snapshot.models[worker.modelKey] : null;
+  const models = (snapshot && snapshot.models) || {};
+  const model = worker.modelKey ? models[worker.modelKey] : null;
   const fields = Object.values((model && model.fields) || {});
+  const configured = worker.configured || {};
   const checks = [];
   const add = (id, status, detail) => checks.push({ id, status, detail });
 
   const sources = (model && model.sources) || [];
   if (sources.some((s) => s.status === 'matched')) add('identity', 'pass', `exact catalog entry: ${sources.filter((s) => s.status === 'matched').map((s) => s.source).join(', ')}`);
   else if (sources.some((s) => s.status === 'config-unverified')) add('identity', 'unknown', 'base model matched, but the reasoning configuration is not confirmed');
-  else add('identity', 'unknown', `no catalog lists "${worker.configured.model || '(no model)'}"`);
+  else add('identity', 'unknown', `no catalog lists "${configured.model || '(no model)'}"`);
 
   add('configuration', worker.modelMatch === 'same' ? 'pass' : worker.modelMatch === 'differs' ? 'fail' : 'unknown',
-    worker.modelMatch === 'differs' ? `configured ${worker.configured.model}, observed ${worker.observed.model}` : worker.modelMatch === 'same' ? 'configured model was observed' : 'no run observed for this worker');
+    worker.modelMatch === 'differs' ? `configured ${configured.model}, observed ${(worker.observed || {}).model}` : worker.modelMatch === 'same' ? 'configured model was observed' : 'no run observed for this worker');
 
   if (!fields.length) add('provenance', 'unknown', 'no catalog fields to check');
   else {
@@ -402,15 +416,16 @@ export function catalogChecks(snapshot, workerKey, { requiredTools = [] } = {}) 
     const conflicts = fields.filter((f) => f.conflict);
     add('contradictions', conflicts.length ? 'fail' : 'pass', conflicts.length ? `sources disagree on: ${conflicts.map((f) => f.metric).join(', ')}` : 'no conflicting values');
   }
+  const tools = (worker.advertised && worker.advertised.tools) || {};
   for (const tool of requiredTools) {
-    const v = worker.advertised.tools[tool];
+    const v = tools[tool];
     add(`tool:${tool}`, v === true ? 'pass' : v === false ? 'fail' : 'unknown', v === true ? 'declared by the lane' : v === false ? 'lane declares it unavailable' : 'not declared by the lane');
   }
-  const r = worker.readiness;
-  add('readiness', r.ready === null ? 'unknown' : r.ready && r.dispatchable && r.enabled ? 'pass' : 'fail', r.ready === null ? 'agent not seen by the scan' : `ready ${r.ready}, dispatchable ${r.dispatchable}, enabled ${r.enabled}`);
+  const r = worker.readiness || {};
+  add('readiness', r.ready == null ? 'unknown' : r.ready && r.dispatchable && r.enabled ? 'pass' : 'fail', r.ready == null ? 'agent not seen by the scan' : `ready ${r.ready}, dispatchable ${r.dispatchable}, enabled ${r.enabled}`);
 
   add('model-available', r.modelAvailable === true ? 'pass' : r.modelAvailable === false ? 'fail' : 'unknown',
-    r.modelAvailable === true ? 'the agent advertises its configured model' : r.modelAvailable === false ? `the agent does not advertise ${worker.configured.model}` : 'agent models unknown');
+    r.modelAvailable === true ? 'the agent advertises its configured model' : r.modelAvailable === false ? `the agent does not advertise ${configured.model}` : 'agent models unknown');
 
   const untested = [
     'task success with this exact configuration',
@@ -450,40 +465,57 @@ const field = (model, metric) => (model && model.fields && model.fields[metric])
 // listed as an uncertainty: a missing number never becomes a pass or a fail.
 export function adviseWorkers(snapshot, project, requirements = {}) {
   const req = { taskType: '', tools: [], minContext: null, vision: false, maxInputPricePerM: null, ...requirements };
+  // A string is one tool, not a list of characters; a missing requirement is no tools.
+  req.tools = Array.isArray(req.tools) ? req.tools : typeof req.tools === 'string' ? [req.tools] : [];
   const out = { scope: 'advisory', snapshot: (snapshot && snapshot.version) || null, superseded: !!(snapshot && snapshot.supersededBy), project, requirements: req, weights: ADVICE_WEIGHTS, selected: null, alternatives: [], excluded: [], none: false, reason: '' };
   if (!snapshot) return { ...out, none: true, reason: 'no capability snapshot' };
   const workers = (snapshot.workers || []).filter((w) => w.project === project);
   if (!workers.length) return { ...out, none: true, reason: `no lanes registered for project "${project}"` };
+  const models = snapshot.models || {};
   const eligible = [];
   for (const w of workers) {
-    const model = w.modelKey ? snapshot.models[w.modelKey] : null;
+    const model = w.modelKey ? models[w.modelKey] : null;
+    const configured = w.configured || {};
     const why = [];
     const unsure = [];
-    const r = w.readiness;
+    if (!configured.model) {
+      out.excluded.push({ worker: w.worker, model: null, reasons: ['no configured model'] });
+      continue;
+    }
+    const r = w.readiness || {};
     if (r.enabled === false || r.ready === false || r.dispatchable === false) why.push('not ready or not dispatchable');
-    else if (r.ready === null) unsure.push('readiness unknown');
-    if (r.modelAvailable === false) why.push(`agent does not advertise its configured model ${w.configured.model}`);
+    else if (r.ready == null) unsure.push('readiness unknown');
+    if (r.modelAvailable === false) why.push(`agent does not advertise its configured model ${configured.model}`);
     else if (r.modelAvailable == null) unsure.push('model availability for this agent unknown');
+    const tools = (w.advertised && w.advertised.tools) || {};
     for (const t of req.tools) {
-      const v = w.advertised.tools[t];
+      const v = tools[t];
       if (v === false) why.push(`tool "${t}" unavailable`); else if (v == null) unsure.push(`tool "${t}" not declared`);
     }
+    const capacity = (r.capacity && r.capacity.tokenHeadroom) || null;
+    if (capacity === 'exhausted') why.push('capacity exhausted');
+    else if (capacity === 'low') unsure.push('capacity low');
     const ctx = laneFact(w, model, 'context_length_tokens');
-    const borrowed = w.configured.catalogFacts === 'model-only' ? ' (served by another provider in the catalog; unknown for this lane)' : '';
-    if (req.minContext) {
-      if (ctx && ctx.value != null && ctx.value < req.minContext) why.push(`context ${ctx.value} < ${req.minContext}`);
+    const borrowed = configured.catalogFacts === 'model-only' ? ' (served by another provider in the catalog; unknown for this lane)' : '';
+    // A stale value is not current evidence: it can neither exclude nor be treated as fresh.
+    if (req.minContext != null) {
+      if (ctx && ctx.stale) unsure.push(`context length stale${ctx.value != null ? ` (${ctx.value})` : ''}${borrowed}`);
+      else if (ctx && ctx.value != null && ctx.value < req.minContext) why.push(`context ${ctx.value} < ${req.minContext}`);
       else if (!ctx || ctx.value == null) unsure.push(ctx && ctx.conflict ? 'context length conflicts between sources' : 'context length unknown' + borrowed);
     }
     const vis = laneFact(w, model, 'capability.vision');
     if (req.vision) {
-      if (vis && vis.value === false) why.push('no image input (catalog)'); else if (!vis || vis.value == null) unsure.push('image input unknown');
+      if (vis && vis.stale) unsure.push(`image input stale${borrowed}`);
+      else if (vis && vis.value === false) why.push('no image input (catalog)'); else if (!vis || vis.value == null) unsure.push('image input unknown');
     }
-    const price = laneFact(w, model, 'pricing.input');
+    // Artificial Analysis names its per-1M price differently from the modelgrep/openrouter field.
+    const price = laneFact(w, model, 'pricing.input') || laneFact(w, model, 'price_1m_input_tokens_usd');
     if (req.maxInputPricePerM != null) {
-      if (price && price.value != null && price.value > req.maxInputPricePerM) why.push(`input price ${price.value} > ${req.maxInputPricePerM} per 1M`);
+      if (price && price.stale) unsure.push(`input price stale${borrowed}`);
+      else if (price && price.value != null && price.value > req.maxInputPricePerM) why.push(`input price ${price.value} > ${req.maxInputPricePerM} per 1M`);
       else if (!price || price.value == null) unsure.push('input price unknown' + borrowed);
     }
-    if (why.length) { out.excluded.push({ worker: w.worker, model: w.configured.model, reasons: why }); continue; }
+    if (why.length) { out.excluded.push({ worker: w.worker, model: configured.model, reasons: why }); continue; }
 
     const W = ADVICE_WEIGHTS;
     const points = [{ factor: 'base', points: W.base }];
@@ -492,7 +524,16 @@ export function adviseWorkers(snapshot, project, requirements = {}) {
     const usable = (f) => f && f.value != null && !f.conflict;
     const idx = field(model, want);
     const general = field(model, 'artificial_analysis_intelligence_index');
-    if (usable(idx)) {
+    const drift = w.modelMatch === 'differs';
+    if (drift) {
+      // The benchmark belongs to the configured model; it is not evidence for what ran.
+      const bench = usable(idx) ? idx : usable(general) ? general : null;
+      if (bench) {
+        points.push({ factor: `${bench.metric} ${bench.value} (0 points: the running model differs from configured ${configured.model})`, points: 0 });
+        unsure.push(`benchmark ${bench.metric} is not for the running model (configured ${configured.model}, observed ${(w.observed || {}).model}); it differs`);
+      } else if (idx && idx.conflict) unsure.push(`${idx.metric} conflicts between sources`);
+      else unsure.push('no benchmark for this configuration');
+    } else if (usable(idx)) {
       const p = Math.min(W.benchmarkMax, Math.round(idx.value / 5)) * (idx.stale ? 0.5 : 1);
       points.push({ factor: `${idx.metric} ${idx.value}${idx.stale ? ' (stale, halved)' : ''}`, points: p });
     } else if (usable(general)) {
@@ -501,17 +542,17 @@ export function adviseWorkers(snapshot, project, requirements = {}) {
       points.push({ factor: `general intelligence index ${general.value} (no ${want.replace('artificial_analysis_', '').replace('_index', '')} score yet; half weight${general.stale ? ', stale' : ''})`, points: p });
       unsure.push(`no ${want.replace('artificial_analysis_', '').replace(/_index$/, '')} benchmark yet; general index used at half weight`);
     } else unsure.push(idx && idx.conflict ? `${idx.metric} conflicts between sources` : 'no benchmark for this configuration');
-    const o = w.outcomes;
+    const o = w.outcomes || {};
     if (o.dispatches && o.score != null) {
       const p = Math.round(((o.score - 50) / 50) * W.outcomesMax * Math.min(1, o.dispatches / W.outcomesFullAt) * 10) / 10;
       points.push({ factor: `logged outcomes: health ${o.score} over ${o.dispatches} dispatches (${o.scope})`, points: p });
     } else unsure.push('no logged outcomes');
-    if (w.modelMatch === 'differs') points.push({ factor: `observed running ${w.observed.model}, configured ${w.configured.model}`, points: W.drift });
+    if (drift) points.push({ factor: `observed running ${(w.observed || {}).model}, configured ${configured.model}`, points: W.drift });
     else if (w.modelMatch === 'unknown') unsure.push('running model not observed');
     const score = Math.round(points.reduce((a, b) => a + b.points, 0) * 10) / 10;
-    eligible.push({ worker: w.worker, lane: w.lane, model: w.configured.model, score, points, uncertainties: unsure });
+    eligible.push({ worker: w.worker, lane: w.lane, model: configured.model, score, points, uncertainties: unsure });
   }
-  eligible.sort((a, b) => b.score - a.score || a.uncertainties.length - b.uncertainties.length);
+  eligible.sort((a, b) => b.score - a.score || a.uncertainties.length - b.uncertainties.length || a.worker.localeCompare(b.worker) || String(a.lane || '').localeCompare(String(b.lane || '')));
   if (!eligible.length) return { ...out, none: true, reason: 'no registered worker meets the hard requirements' };
   return { ...out, selected: eligible[0], alternatives: eligible.slice(1) };
 }
