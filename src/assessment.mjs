@@ -793,6 +793,16 @@ export function createAssessor(overrides = {}) {
       if (!job) return { ok: false, error: 'unknown assessment' };
       emit(job, 'orchestrator.decision', { from: by, to: 'hermes', actor: by, status: decision, detail: `${decision}${note ? ': ' + note : ''}`, data: { decision } });
       if (decision === 'accept') return { ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), lease: null }) };
+      // The Orchestrator may overrule a JEV escalation (or a JEV outage) for one task. It is recorded
+      // as an override, never as a JEV approval, is never cached as a policy, and the next run still
+      // re-checks eligibility and readiness before it dispatches.
+      if (decision === 'authorize') {
+        if (/^hermes/i.test(String(by))) return { ok: false, error: 'only the Orchestrator can overrule JEV' };
+        const v = job.steps.jev;
+        if (job.state !== 'awaiting-orchestrator' || !v || v.outcome === 'accept') return { ok: false, error: 'nothing to authorize: the task is not held on a JEV escalation or outage' };
+        if (!String(note || '').trim()) return { ok: false, error: 'a note is required to overrule JEV' };
+        return { ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()) } } }) };
+      }
       if (decision === 'cancel') return { ok: true, job: save(job, { state: 'cancelled', lease: null }) };
       if (decision === 'reassess') return api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment` });
       if (decision === 'retry' || decision === 'reassign') {

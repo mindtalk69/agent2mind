@@ -528,3 +528,20 @@ test('a short rate limit is retried on the same worker after the reset, by the t
   const t = await runner.tick();
   assert.match(t.triggered[0].reason, /scheduled rate_limit recovery/);
 });
+
+test('orchestrator can overrule a JEV escalation for one task; recorded as an override, never cached', async () => {
+  const s = setup({ jev: async () => ({ ok: true, verdict: 'escalate', probability: 0.5 }) });
+  const id = s.assessor.submit(s.pkg()).job.id;
+  const held = await s.assessor.run(id);
+  assert.equal(held.job.state, 'awaiting-orchestrator');
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'authorize', by: 'hermes (pre-authorized by claude)', note: 'x' }).ok, false);
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'authorize', by: 'claude' }).error, 'a note is required to overrule JEV');
+  const d = s.assessor.decide({ assessmentId: id, decision: 'authorize', by: 'claude', note: 'low-risk report task; chosen reviewer' });
+  assert.equal(d.ok, true);
+  const r = await s.assessor.run(id);
+  assert.equal(r.job.state, 'dispatched');
+  assert.equal(r.job.steps.jev.via, 'orchestrator-override');
+  assert.equal(r.job.steps.jev.jevOutcome, 'escalate');
+  assert.equal(Object.keys(s.store.readPolicies().policies || {}).length, 0, 'an override never becomes a reusable policy');
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'authorize', by: 'claude', note: 'again' }).ok, false);
+});
