@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-13T15:23:49.941Z",
+  "updated": "2026-11-17T11:19:37.513Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -244,7 +244,7 @@
       "agents": []
     },
     "bedool": {
-      "apply": false,
+      "apply": true,
       "agents": []
     },
     "bestindo": {
@@ -268,7 +268,7 @@
       "agents": []
     },
     "sapa-bnn": {
-      "apply": true,
+      "apply": false,
       "agents": [
         "codex",
         "agy",
