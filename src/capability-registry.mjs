@@ -436,6 +436,7 @@ export const ADVICE_WEIGHTS = Object.freeze({
   base: 50,
   laneMatch: 15,          // the project's lane for this worker names the task type
   benchmarkMax: 15,       // one independent, non-conflicting index, value/5 capped; halved when stale
+  generalFallback: 0.5,   // no coding/agentic score yet: the general intelligence index counts half
   outcomesMax: 15,        // (health - 50) / 50 * 15, scaled by min(1, dispatches / 20)
   outcomesFullAt: 20,
   drift: -10              // the worker was observed running a different model
@@ -487,10 +488,18 @@ export function adviseWorkers(snapshot, project, requirements = {}) {
     const W = ADVICE_WEIGHTS;
     const points = [{ factor: 'base', points: W.base }];
     if (req.taskType && canonicalTypes(w.lane).includes(req.taskType)) points.push({ factor: 'lane matches task type', points: W.laneMatch });
-    const idx = field(model, CODE_TYPES.has(req.taskType) ? 'artificial_analysis_coding_index' : 'artificial_analysis_agentic_index');
-    if (idx && idx.value != null && !idx.conflict) {
+    const want = CODE_TYPES.has(req.taskType) ? 'artificial_analysis_coding_index' : 'artificial_analysis_agentic_index';
+    const usable = (f) => f && f.value != null && !f.conflict;
+    const idx = field(model, want);
+    const general = field(model, 'artificial_analysis_intelligence_index');
+    if (usable(idx)) {
       const p = Math.min(W.benchmarkMax, Math.round(idx.value / 5)) * (idx.stale ? 0.5 : 1);
       points.push({ factor: `${idx.metric} ${idx.value}${idx.stale ? ' (stale, halved)' : ''}`, points: p });
+    } else if (usable(general)) {
+      // A new model often has only the general index at first; it counts half and says so.
+      const p = Math.min(W.benchmarkMax, Math.round(general.value / 5)) * W.generalFallback * (general.stale ? 0.5 : 1);
+      points.push({ factor: `general intelligence index ${general.value} (no ${want.replace('artificial_analysis_', '').replace('_index', '')} score yet; half weight${general.stale ? ', stale' : ''})`, points: p });
+      unsure.push(`no ${want.replace('artificial_analysis_', '').replace(/_index$/, '')} benchmark yet; general index used at half weight`);
     } else unsure.push(idx && idx.conflict ? `${idx.metric} conflicts between sources` : 'no benchmark for this configuration');
     const o = w.outcomes;
     if (o.dispatches && o.score != null) {
@@ -531,7 +540,8 @@ export function jevEvidence(snapshot, project, agents = [], { requiredTools = []
         tools: val(model, 'capability.tools'), structuredOutput: val(model, 'capability.structured'),
         reasoning: val(model, 'capability.reasoning'), imageInput: val(model, 'capability.vision'),
         priceInputUsdPerM: val(model, 'pricing.input'), priceOutputUsdPerM: val(model, 'pricing.output'),
-        codingIndex: val(model, 'artificial_analysis_coding_index'), agenticIndex: val(model, 'artificial_analysis_agentic_index')
+        codingIndex: val(model, 'artificial_analysis_coding_index'), agenticIndex: val(model, 'artificial_analysis_agentic_index'),
+        intelligenceIndex: val(model, 'artificial_analysis_intelligence_index')
       },
       catalogFacts: w.configured.catalogFacts,
       providerFactsUnknown: w.configured.catalogFacts === 'model-only' ? 'price, context, output limit and speed are served by another provider in the catalog; unknown for this lane' : null,

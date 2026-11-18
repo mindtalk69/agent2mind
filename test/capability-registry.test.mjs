@@ -417,3 +417,16 @@ test('mapped name: model facts are used, provider facts (price, context, speed) 
   assert.equal(all.facts.contextTokens, 1048576, 'catalogFacts "all": the lane uses the catalog\'s own provider');
   assert.equal(adviseWorkers(mk({ catalogFacts: 'all' }), 'p', { minContext: 2000000 }).none, true);
 });
+
+test('a model with only the general intelligence index gets half-weight benchmark points, labelled', async () => {
+  const { adviseWorkers, jevEvidence } = await import('../src/capability-registry.mjs');
+  const agents = [{ id: 'kimi', ready: true, dispatchable: true, models: [{ id: 'k', available: true }] }];
+  const s = buildSnapshot({ caps: caps([['p', [lane('kimi', 'k', { lane: 'review & second opinion' })]]], agents), now: NOW,
+    evidenceByModel: { k: [ev('openrouter', [{ metric: 'artificial_analysis_intelligence_index', value: 46.5 }])] } });
+  s.version = 'abcabcabcabc';
+  const a = adviseWorkers(s, 'p', { taskType: 'review' }).selected;
+  const p = a.points.find((x) => /general intelligence index 46\.5/.test(x.factor));
+  assert.equal(p.points, 4.5, 'round(46.5/5)=9, half weight');
+  assert.ok(a.uncertainties.some((u) => /general index used at half weight/.test(u)));
+  assert.equal(jevEvidence(s, 'p', ['kimi']).candidates[0].facts.intelligenceIndex, 46.5);
+});
