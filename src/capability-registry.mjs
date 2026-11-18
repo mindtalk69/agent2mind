@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import * as P from './paths.mjs';
+import { canonicalTypes } from './ladder.mjs';
 import { requestedIdentity, reasoningFromFlags, aaEvidence, modelgrepEvidence, aaCatalog, modelgrepLookup, createEvidenceCache, openrouterCatalog, openrouterEvidence } from './model-evidence.mjs';
 
 // Capability registry: two linked records, kept apart on purpose.
@@ -389,4 +390,79 @@ export function catalogChecks(snapshot, workerKey, { requiredTools = [] } = {}) 
     ...fields.filter((f) => f.metric.startsWith('capability.') && f.value === true).map((f) => `${f.metric.slice(11)} (advertised by a catalog, not tested here)`)
   ];
   return { ...base, ok: !checks.some((c) => c.status === 'fail'), checks, untested };
+}
+
+/* ---------- advisory routing (orchestrator) -------------------------------------------------- */
+
+// Points per factor, returned with every recommendation so the ranking can be read.
+export const ADVICE_WEIGHTS = Object.freeze({
+  base: 50,
+  laneMatch: 15,          // the project's lane for this worker names the task type
+  benchmarkMax: 15,       // one independent, non-conflicting index, value/5 capped; halved when stale
+  outcomesMax: 15,        // (health - 50) / 50 * 15, scaled by min(1, dispatches / 20)
+  outcomesFullAt: 20,
+  drift: -10              // the worker was observed running a different model
+});
+
+const CODE_TYPES = new Set(['core', 'tests', 'perf', 'tail', 'api', 'migration', 'review', 'ui']);
+const field = (model, metric) => (model && model.fields && model.fields[metric]) || null;
+
+// requirements: { taskType, tools: [], minContext, vision, maxInputPricePerM }
+// Hard requirements exclude only on a known failing value. Unknown keeps the worker but is
+// listed as an uncertainty: a missing number never becomes a pass or a fail.
+export function adviseWorkers(snapshot, project, requirements = {}) {
+  const req = { taskType: '', tools: [], minContext: null, vision: false, maxInputPricePerM: null, ...requirements };
+  const out = { scope: 'advisory', snapshot: (snapshot && snapshot.version) || null, superseded: !!(snapshot && snapshot.supersededBy), project, requirements: req, weights: ADVICE_WEIGHTS, selected: null, alternatives: [], excluded: [], none: false, reason: '' };
+  if (!snapshot) return { ...out, none: true, reason: 'no capability snapshot' };
+  const workers = (snapshot.workers || []).filter((w) => w.project === project);
+  if (!workers.length) return { ...out, none: true, reason: `no lanes registered for project "${project}"` };
+  const eligible = [];
+  for (const w of workers) {
+    const model = w.modelKey ? snapshot.models[w.modelKey] : null;
+    const why = [];
+    const unsure = [];
+    const r = w.readiness;
+    if (r.enabled === false || r.ready === false || r.dispatchable === false) why.push('not ready or not dispatchable');
+    else if (r.ready === null) unsure.push('readiness unknown');
+    for (const t of req.tools) {
+      const v = w.advertised.tools[t];
+      if (v === false) why.push(`tool "${t}" unavailable`); else if (v == null) unsure.push(`tool "${t}" not declared`);
+    }
+    const ctx = field(model, 'context_length_tokens');
+    if (req.minContext) {
+      if (ctx && ctx.value != null && ctx.value < req.minContext) why.push(`context ${ctx.value} < ${req.minContext}`);
+      else if (!ctx || ctx.value == null) unsure.push(ctx && ctx.conflict ? 'context length conflicts between sources' : 'context length unknown');
+    }
+    const vis = field(model, 'capability.vision');
+    if (req.vision) {
+      if (vis && vis.value === false) why.push('no image input (catalog)'); else if (!vis || vis.value == null) unsure.push('image input unknown');
+    }
+    const price = field(model, 'pricing.input');
+    if (req.maxInputPricePerM != null) {
+      if (price && price.value != null && price.value > req.maxInputPricePerM) why.push(`input price ${price.value} > ${req.maxInputPricePerM} per 1M`);
+      else if (!price || price.value == null) unsure.push('input price unknown');
+    }
+    if (why.length) { out.excluded.push({ worker: w.worker, model: w.configured.model, reasons: why }); continue; }
+
+    const W = ADVICE_WEIGHTS;
+    const points = [{ factor: 'base', points: W.base }];
+    if (req.taskType && canonicalTypes(w.lane).includes(req.taskType)) points.push({ factor: 'lane matches task type', points: W.laneMatch });
+    const idx = field(model, CODE_TYPES.has(req.taskType) ? 'artificial_analysis_coding_index' : 'artificial_analysis_agentic_index');
+    if (idx && idx.value != null && !idx.conflict) {
+      const p = Math.min(W.benchmarkMax, Math.round(idx.value / 5)) * (idx.stale ? 0.5 : 1);
+      points.push({ factor: `${idx.metric} ${idx.value}${idx.stale ? ' (stale, halved)' : ''}`, points: p });
+    } else unsure.push(idx && idx.conflict ? `${idx.metric} conflicts between sources` : 'no benchmark for this configuration');
+    const o = w.outcomes;
+    if (o.dispatches && o.score != null) {
+      const p = Math.round(((o.score - 50) / 50) * W.outcomesMax * Math.min(1, o.dispatches / W.outcomesFullAt) * 10) / 10;
+      points.push({ factor: `logged outcomes: health ${o.score} over ${o.dispatches} dispatches (${o.scope})`, points: p });
+    } else unsure.push('no logged outcomes');
+    if (w.modelMatch === 'differs') points.push({ factor: `observed running ${w.observed.model}, configured ${w.configured.model}`, points: W.drift });
+    else if (w.modelMatch === 'unknown') unsure.push('running model not observed');
+    const score = Math.round(points.reduce((a, b) => a + b.points, 0) * 10) / 10;
+    eligible.push({ worker: w.worker, lane: w.lane, model: w.configured.model, score, points, uncertainties: unsure });
+  }
+  eligible.sort((a, b) => b.score - a.score || a.uncertainties.length - b.uncertainties.length);
+  if (!eligible.length) return { ...out, none: true, reason: 'no registered worker meets the hard requirements' };
+  return { ...out, selected: eligible[0], alternatives: eligible.slice(1) };
 }

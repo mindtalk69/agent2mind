@@ -238,3 +238,40 @@ test('catalog checks: scoped, never executed, unknown is not pass, untested list
   assert.equal(catalogChecks(snap, 'p/nobody').error, 'worker not in this snapshot');
   assert.equal(catalogChecks(null, 'p/pi').error, 'no snapshot');
 });
+
+test('advice: hard requirements exclude only on known failing values; unknown is an uncertainty', async () => {
+  const { adviseWorkers } = await import('../src/capability-registry.mjs');
+  const agents = [
+    { id: 'codex', ready: true, dispatchable: true, currentModel: 'big', observedModel: 'big', health: { score: 90, dispatches: 40 } },
+    { id: 'pi', ready: true, dispatchable: true, currentModel: 'small', observedModel: 'glm', health: { score: 60, dispatches: 4 } },
+    { id: 'off', ready: false, dispatchable: true, currentModel: 'big' }
+  ];
+  const snap = buildSnapshot({ caps: caps([
+    ['p', [lane('codex', 'big', { lane: 'core implementation', shell: true }), lane('pi', 'small', { lane: 'tests & CI' }), lane('off', 'big', { shell: true })]],
+    ['q', [lane('codex', 'small', { lane: 'core implementation', shell: false })]]
+  ], agents), now: NOW, evidenceByModel: {
+    big: [ev('openrouter', [{ metric: 'context_length_tokens', value: 400000 }, { metric: 'artificial_analysis_coding_index', value: 60 }])],
+    small: [ev('openrouter', [{ metric: 'context_length_tokens', value: 32000 }])]
+  } });
+  snap.version = 'feedfeedfeed';
+  const a = adviseWorkers(snap, 'p', { taskType: 'core', tools: ['shell'], minContext: 100000 });
+  assert.equal(a.snapshot, 'feedfeedfeed');
+  assert.equal(a.selected.worker, 'codex');
+  assert.ok(a.selected.points.some((p) => p.factor === 'lane matches task type' && p.points === 15));
+  assert.ok(a.selected.points.some((p) => /coding_index 60/.test(p.factor) && p.points === 12));
+  const ex = Object.fromEntries(a.excluded.map((e) => [e.worker, e.reasons.join('; ')]));
+  assert.match(ex.pi, /context 32000 < 100000/);
+  assert.match(ex.off, /not ready/);
+  assert.ok(!('pi' in Object.fromEntries(a.alternatives.map((x) => [x.worker, 1]))));
+  // unknown tool stays eligible with an uncertainty; drift costs points
+  const b = adviseWorkers(snap, 'p', { taskType: 'tests', tools: ['shell'] });
+  const pi = [b.selected, ...b.alternatives].find((x) => x.worker === 'pi');
+  assert.ok(pi.uncertainties.includes('tool "shell" not declared'));
+  assert.ok(pi.points.some((p) => p.points === -10));
+  // project isolation: in q, codex has shell false and is excluded
+  const c = adviseWorkers(snap, 'q', { tools: ['shell'] });
+  assert.equal(c.none, true);
+  assert.equal(c.reason, 'no registered worker meets the hard requirements');
+  assert.equal(adviseWorkers(snap, 'nope', {}).none, true);
+  assert.equal(adviseWorkers(null, 'p', {}).reason, 'no capability snapshot');
+});

@@ -535,6 +535,7 @@ export function createAssessor(overrides = {}) {
       const local = localEligibility({ task: t, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
       local.registryVersion = deps.readRegistryVersion();
       emit(job, 'assessment.local.checked', {
+        capabilitySnapshot: local.registryVersion,
         status: local.status,
         detail: local.status === 'blocked' ? local.reasons.join('; ') : `${local.shortlist.length} eligible lane(s); proposed ${local.proposed ? local.proposed.agent + '/' + local.proposed.model : 'none'}`,
         data: {

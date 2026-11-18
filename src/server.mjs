@@ -22,7 +22,7 @@ import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
-import { createRegistryStore, createRegistryScheduler, catalogChecks } from './capability-registry.mjs';
+import { createRegistryStore, createRegistryScheduler, catalogChecks, adviseWorkers } from './capability-registry.mjs';
 import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
@@ -433,6 +433,17 @@ const server = http.createServer(async (req, res) => {
       if (version && !snap) return json(res, 404, { ok: false, error: 'unknown version' });
       const scoped = snap && project ? { ...snap, workers: snap.workers.filter((w) => w.project === project) } : snap;
       return json(res, 200, { ok: true, enabled: !!REGISTRY, status: REGISTRY ? REGISTRY.status() : null, snapshot: scoped || null });
+    }
+    // Advisory routing from registry evidence. Never dispatches.
+    if (url.pathname === '/api/capabilities/advise' && req.method === 'GET') {
+      const q = url.searchParams;
+      const num = (k) => (q.get(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : null);
+      const out = adviseWorkers(REGISTRY_STORE.current(), q.get('project') || '', {
+        taskType: q.get('taskType') || '',
+        tools: (q.get('tools') || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12),
+        minContext: num('minContext'), vision: q.get('vision') === '1', maxInputPricePerM: num('maxInputPricePerM')
+      });
+      return json(res, 200, out);
     }
     // JEV's catalog-consistency check for one worker against one exact snapshot version.
     if (url.pathname === '/api/capabilities/profiles/check' && req.method === 'GET') {
