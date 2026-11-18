@@ -405,7 +405,7 @@ export function scanAgents() {
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
-    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id), ...cliModels(def)])];
+    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id), ...cliModels(binPath ? { ...def, bin: binPath } : def)])];
     if (def.catalog === 'pi' && pi?.model && !advertised.includes(pi.model)) advertised.unshift(pi.model);
     // A deployment name configured for a custom provider is the model the agent will use,
     // even when the vendor catalog advertises different ids.
