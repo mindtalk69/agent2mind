@@ -344,3 +344,27 @@ test('checkDecision sends the evidence and treats a malformed reply as failed, n
     delete process.env.TYPESAFE_API_KEY; delete process.env.AGENT2MIND_COORDINATION_LOG; delete process.env.AGENT2MIND_SHARED_COORDINATION_LOG;
   }
 });
+
+test('catalogModel maps an alias to an exact catalog id; the sent name still decides availability', async () => {
+  const agents = [{ id: 'dsh', ready: true, dispatchable: true, models: [{ id: 'deepseek-flash', available: true }] }];
+  const seen = [];
+  const out = await refreshRegistry({
+    caps: { agents, projects: [{ name: 'p', lanes: [{ agent: 'dsh', model: 'deepseek-flash', catalogModel: 'deepseek/deepseek-v4.1-flash-1017' }] }] },
+    store: createRegistryStore({ dir: tmp() }), cache: { get: () => null, put() {}, fail() {} },
+    aa: async () => ({ ok: false, error: 'no_credentials' }), openrouter: async () => ({ ok: false, error: 'x' }),
+    modelgrep: async (m) => { seen.push(m); return { ok: false, error: 'x' }; }, now: NOW
+  });
+  const w = out.snapshot.workers[0];
+  assert.deepEqual(seen, ['deepseek/deepseek-v4.1-flash-1017'], 'evidence is looked up by the catalog id');
+  assert.equal(w.configured.model, 'deepseek-flash');
+  assert.equal(w.configured.catalogModel, 'deepseek/deepseek-v4.1-flash-1017');
+  assert.equal(w.readiness.modelAvailable, true, 'availability uses the name the agent sends');
+});
+
+test('an unmatched model name gets a fix-it hint with only the similar ids the sources returned', async () => {
+  const { namingHint } = await import('../src/capability-registry.mjs');
+  const w = { configured: { model: 'deepseek-flash', catalogModel: null } };
+  const hint = namingHint(w, { sources: [{ status: 'unmatched', candidates: ['deepseek/deepseek-v4.1-flash-1017'] }, { status: 'unmatched', candidates: [] }] });
+  assert.match(hint[0], /set catalogModel .*similar ids: deepseek\/deepseek-v4\.1-flash-1017/);
+  assert.deepEqual(namingHint(w, { sources: [{ status: 'matched' }] }), []);
+});

@@ -60,7 +60,7 @@ export function buildModelProfile(identity, records, { now = Date.now(), config 
   const fields = {};
   const sources = [];
   for (const r of records || []) {
-    sources.push({ source: r.source, status: r.status, fetchedAt: r.fetchedAt || null, matched: r.matched || null, limitations: r.limitations || [], derivedFrom: r.derivedFrom || [] });
+    sources.push({ source: r.source, status: r.status, fetchedAt: r.fetchedAt || null, matched: r.matched || null, candidates: (r.candidates || []).slice(0, 6), limitations: r.limitations || [], derivedFrom: r.derivedFrom || [] });
     if (r.status !== 'matched' && r.status !== 'config-unverified') continue;
     for (const m of r.metrics || []) {
       const origin = originOf(r.source, m.metric);
@@ -117,15 +117,20 @@ function resolveField(f, now) {
 /* ---------- worker profile ------------------------------------------------------------------ */
 
 // One rule for which model configuration a lane runs, used by both refresh and snapshot.
+// The catalog identity is lane.catalogModel when set (an explicit mapping from the name the agent
+// sends, e.g. DeepSeek's alias "deepseek-flash", to the exact catalog id
+// "deepseek/deepseek-v4.1-flash-1017"); otherwise the configured model itself. Never inferred.
 export function laneIdentity(lane, agent) {
-  return requestedIdentity({ agent: lane.agent, model: lane.model || (agent && agent.currentModel) || '', reasoning: lane.effort || reasoningFromFlags(lane.flags) || null });
+  const sent = lane.model || (agent && agent.currentModel) || '';
+  const id = requestedIdentity({ agent: lane.agent, model: lane.catalogModel || sent, reasoning: lane.effort || reasoningFromFlags(lane.flags) || null });
+  return { ...id, sent };
 }
 
 // A lane is the project's own assignment; its model is the configured model.
 // observed* comes from execution records (capabilities.agents[].observedModel). Unknown stays null.
 export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
   const ident = laneIdentity(lane, agent);
-  const configured = ident.model || null;
+  const configured = ident.sent || null;          // the name the agent is configured to send
   const observed = (agent && agent.observedModel) || null;
   const reasoning = ident.reasoning;
   const health = (agent && agent.health) || {};
@@ -134,7 +139,7 @@ export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
   return {
     key: `${project}/${lane.agent}`,
     project, worker: lane.agent, lane: lane.lane || '',
-    configured: { model: configured, reasoning },
+    configured: { model: configured, reasoning, catalogModel: lane.catalogModel || null },
     observed: { model: observed, at: (agent && agent.observedAt) || null },
     // 'unknown' when either side is missing; different strings are a real drift, never a typo-match.
     modelMatch: configured && observed ? (configured === observed ? 'same' : 'differs') : 'unknown',
@@ -157,6 +162,15 @@ export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
   };
 }
 
+// When no catalog matches the model name, say how to fix it: set catalogModel to one exact id.
+// Candidates are only what the sources themselves returned as similar names; none is chosen.
+export function namingHint(w, model) {
+  const sources = (model && model.sources) || [];
+  if (!sources.length || sources.some((s) => s.status === 'matched' || s.status === 'config-unverified')) return [];
+  const near = [...new Set(sources.flatMap((s) => s.candidates || []))].slice(0, 4);
+  return [`no catalog matches "${w.configured.catalogModel || w.configured.model}"; set catalogModel in this lane to the exact catalog id${near.length ? ' (similar ids: ' + near.join(', ') + ')' : ''} — see docs/MODEL-NAMES.md`];
+}
+
 // Description generated from the profile. Suitability, availability and evidence
 // freshness are three separate lines so no single badge implies the others.
 export function describeWorker(profile, model, now = Date.now()) {
@@ -173,7 +187,7 @@ export function describeWorker(profile, model, now = Date.now()) {
       unknownTools: Object.entries(w.advertised.tools).filter(([, v]) => v === null).map(([k]) => k)
     },
     availability: w.readiness.ready === null ? 'unknown' : w.readiness.ready && w.readiness.dispatchable && w.readiness.enabled ? 'ready' : 'not ready',
-    limitations: [...w.readiness.caveats, ...(model ? model.sources.flatMap((s) => s.limitations) : [])],
+    limitations: [...w.readiness.caveats, ...namingHint(w, model), ...(model ? model.sources.flatMap((s) => s.limitations) : [])],
     evidenceFreshness: evidence,
     userNote: w.userNote   // kept apart; generation never rewrites it
   };
@@ -259,7 +273,7 @@ function projectLanes(p) {
 
 // What a lane is configured to run. A change here is what makes a refresh worth calling.
 export function lanesFingerprint(caps) {
-  return sha(((caps && caps.projects) || []).flatMap((p) => projectLanes(p).map((l) => [p.name, l.agent, l.model, l.effort || null, l.flags || ''])));
+  return sha(((caps && caps.projects) || []).flatMap((p) => projectLanes(p).map((l) => [p.name, l.agent, l.model, l.catalogModel || null, l.effort || null, l.flags || ''])));
 }
 
 // Collect evidence for every distinct configured model once, build, commit. Concurrent

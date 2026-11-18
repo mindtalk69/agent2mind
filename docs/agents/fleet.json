@@ -2,7 +2,7 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-11-17T16:13:26.176Z",
+  "updated": "2026-11-18T05:05:53.416Z",
   "reviewed": "2026-11-17",
   "policy": {
     "maxConcurrent": 1,
@@ -52,14 +52,15 @@
       "shell": true,
       "ready": true,
       "caveats": [
-        "deepseek-flash is DeepSeek's alias; on 2026-11-17 it served DeepSeek-V4.1-Flash-1017 (api-docs.deepseek.com pricing)"
+        "model is DeepSeek's alias deepseek-flash (what dsh sends); catalogModel is the dated id it served on 2026-11-17 (api-docs.deepseek.com pricing). Update catalogModel when the alias moves. See docs/MODEL-NAMES.md"
       ],
       "enabled": true,
       "effort": null,
       "fallbackModels": [],
       "verified": "2026-11-17",
       "dispatchable": true,
-      "usedHere": false
+      "usedHere": false,
+      "catalogModel": "deepseek/deepseek-v4.1-flash-1017"
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane."
