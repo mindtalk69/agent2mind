@@ -110,7 +110,7 @@ const THEME_PRESET_KEY = 'a2m-theme-preset';
 const THEME_PRESETS = {
   'default': { polarity: null, darkBg: '#080D19', lightBg: '#F4F7FC' },
   'perspectives': { polarity: 'dark', bg: '#141218' },
-  'cosmos-horizon': { polarity: 'dark', bg: '#121324' },
+  'cosmos-horizon': { polarity: 'dark', bg: '#1E152A' },
   'aether-spatial': { polarity: 'light', bg: '#F0F4FA' },
   'aurora-glacier': { polarity: 'light', bg: '#EBF1F5' },
   'solaris-titanium': { polarity: 'light', bg: '#F4F2ED' }

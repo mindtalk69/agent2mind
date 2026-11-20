@@ -242,14 +242,14 @@ test('the icon theme control offers Dark, Light and System and persists the mode
 
 const PRESET_BG = {
   'perspectives': '#141218',
-  'cosmos-horizon': '#121324',
+  'cosmos-horizon': '#1E152A',
   'aether-spatial': '#F0F4FA',
   'aurora-glacier': '#EBF1F5',
   'solaris-titanium': '#F4F2ED'
 };
 const PRESET_DISPLAY = {
   'perspectives': 'Google Sans',
-  'cosmos-horizon': 'Syne',
+  'cosmos-horizon': 'Outfit',
   'aether-spatial': 'Outfit',
   'aurora-glacier': 'Sora',
   'solaris-titanium': 'Instrument Sans'
@@ -359,7 +359,7 @@ test('the controller maps every preset to its polarity and theme-color', () => {
   assert.match(app, /'default': \{ polarity: null, darkBg: '#080D19', lightBg: '#F4F7FC' \}/);
   for (const [name, polarity, bg] of [
     ['perspectives', 'dark', '#141218'],
-    ['cosmos-horizon', 'dark', '#121324'],
+    ['cosmos-horizon', 'dark', '#1E152A'],
     ['aether-spatial', 'light', '#F0F4FA'],
     ['aurora-glacier', 'light', '#EBF1F5'],
     ['solaris-titanium', 'light', '#F4F2ED']
