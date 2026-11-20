@@ -1,11 +1,14 @@
 import { decisionEvidence } from './jev.mjs';
 import { readProviderKey } from './provider-vault.mjs';
 
-const endpoint = 'https://fender-2765-resource.openai.azure.com/providers/microsoft/v1/systemone';
+// Defaults for this host; both are overridable so a target or key rotation never needs a code edit.
+const DEFAULT_ENDPOINT = 'https://fender-2765-resource.openai.azure.com/providers/microsoft/v1/systemone';
+const DEFAULT_PROVIDER_ID = 'azure-foundry-1';
 const score = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
 
 async function request(state, questions, config) {
-  const key = config.key ?? readProviderKey('azure-foundry-1', { envKey: 'AZURE_FOUNDRY_KEY' });
+  const endpoint = config.endpoint ?? DEFAULT_ENDPOINT;
+  const key = config.key ?? readProviderKey(config.providerId ?? DEFAULT_PROVIDER_ID, { envKey: 'AZURE_FOUNDRY_KEY' });
   if (!key) return { error: 'no_api_key', detail: 'Azure Foundry key is unavailable' };
   try {
     const response = await (config.fetch ?? globalThis.fetch)(endpoint, {
