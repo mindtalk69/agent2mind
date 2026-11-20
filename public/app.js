@@ -9266,7 +9266,7 @@ let PROVIDER_SELECTED = null;
 let PROVIDER_LOAD = 0;
 function renderStartOverview() {
   const capacities = new Map((S.capabilities?.agents || []).map((a) => [a.id, a.capacity]));
-  $('#start-overview').innerHTML = `<table class="overview-table"><caption>Agent overview</caption><thead><tr><th>Agent</th><th>Model</th><th>Provider</th><th>Token headroom</th></tr></thead><tbody>${S.scan.agents.map((a) => {
+  $('#start-overview').innerHTML = `<table class="overview-table"><caption>Agent overview</caption><thead><tr><th>Agent</th><th>Model</th><th>Provider</th><th>Token headroom</th></tr></thead><tbody>${(S?.scan?.agents || []).map((a) => {
     const c = capacities.get(a.id) || {};
     return `<tr><th>${esc(a.id)}</th><td>${esc(c.model || a.model?.value || 'unknown')}</td><td>${esc(c.provider || 'unknown')}</td><td title="${esc(c.tokenSource || 'Not exposed by agent')}">${esc(c.tokenHeadroom || 'unknown')}</td></tr>`;
   }).join('')}</tbody></table>`;
@@ -9283,7 +9283,7 @@ async function loadProviderCatalog() {
   } catch (error) { if (generation === PROVIDER_LOAD) $('#providers-status').textContent = error.message; }
 }
 function providerCatalogModels(provider) {
-  const models = [...(provider.models || []), ...(PROVIDER_SETUP.models || []).filter((m) => m.providerId === provider.id)];
+  const models = [...(provider.models || []), ...(PROVIDER_SETUP?.models || []).filter((m) => m.providerId === provider.id)];
   return [...new Map(models.map((m) => [typeof m === 'string' ? m : m.id, m])).values()];
 }
 function renderProviderCatalog() {
@@ -9299,7 +9299,7 @@ function renderProviderCatalog() {
   if (PROVIDER_SELECTED) showProviderDetail(PROVIDER_SELECTED);
 }
 function showProviderDetail(id) {
-  const provider = PROVIDER_SETUP.providers.find((p) => p.id === id);
+  const provider = (PROVIDER_SETUP?.providers || []).find((p) => p.id === id);
   const drawer = $('#provider-detail');
   if (!provider) { drawer.hidden = true; PROVIDER_SELECTED = null; return; }
   PROVIDER_SELECTED = id;
