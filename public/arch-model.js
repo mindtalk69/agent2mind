@@ -443,9 +443,11 @@
    * deploy results and recorded per-agent returns.
    *
    * Hermes is the visible coordinator of the agent-model layer. JEV is kept
-   * intentionally neutral: the application exposes an independent routing
-   * check on demand, not a live JEV event stream, so it must not be animated or
-   * described as approving every task.
+   * neutral in what it claims: the application exposes an independent routing
+   * check on demand, not a live JEV event stream, so it is never described as
+   * approving every task. By design (requested by the owner) it does show as
+   * active while workers are running, but only once a JEV check has been
+   * recorded; with no recorded check it never animates (see deriveJev).
    */
   function hasActiveWorkFor(input) {
     const o = input || {};

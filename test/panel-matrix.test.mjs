@@ -38,6 +38,18 @@ test('working agents infer their specialty act from lane and agent id', () => {
   assert.equal(AC.poseFor({ known: true, state: 'waiting', activeCount: 1, lane: 'tests & CI' }).activity, null);
 });
 
+test('activity inference reads whole words, not fragments of them', () => {
+  const infer = (taskText) => AC.inferActivity({ taskText });
+  assert.equal(infer('build the release notes'), null);
+  assert.equal(infer('quick triage of the queue'), null);
+  assert.equal(infer('write a decision record'), null);
+  assert.equal(infer('detail the error handling'), null);
+  assert.equal(infer('add a UI for the plan'), 'implementation');
+  assert.equal(infer('run CI and verify the fix'), 'testing');
+  assert.equal(infer('tail the log and scan for secrets'), 'research');
+  assert.equal(infer('update the docs'), 'documentation');
+});
+
 test('panels inject a full-panel matrix background with live tokens and sig caching', () => {
   assert.match(app, /function archPanelMatrixHtml\(tokens\)/);
   assert.match(app, /function archMatrixTokensForAgent\(card, status, primary\)/);

@@ -169,12 +169,13 @@
     const agentId = String(s.agentId || s.agent || '').toLowerCase();
     const taskText = String(s.taskText || s.task || s.reason || '');
     const hay = `${lane} ${taskText}`;
-    if (/ui|frontend|core|impl/i.test(hay) || ['codex', 'agy', 'cline', 'qwen'].includes(agentId)) return 'implementation';
-    if (/test|ci|qa|verify/i.test(hay) || agentId === 'pi') return 'testing';
-    if (/perf|refactor|review|audit|second opinion/i.test(hay) || ['grok', 'codebuddy', 'kimi'].includes(agentId)) return 'review';
-    if (/doc|migration|scribe/i.test(hay) || agentId === 'muse') return 'documentation';
-    if (/api|integrat/i.test(hay) || ['opencode', 'goose'].includes(agentId)) return 'integration';
-    if (/research|tail|scan/i.test(hay) || agentId === 'dsh') return 'research';
+    // Whole words only: a bare /ui/ or /ci/ also matches "build", "quick", "decision".
+    if (/\b(ui|frontend|core|impl\w*)\b/i.test(hay) || ['codex', 'agy', 'cline', 'qwen'].includes(agentId)) return 'implementation';
+    if (/\b(tests?|testing|ci|qa|verif\w*)\b/i.test(hay) || agentId === 'pi') return 'testing';
+    if (/\b(perf\w*|refactor\w*|review\w*|audit\w*|second opinion)\b/i.test(hay) || ['grok', 'codebuddy', 'kimi'].includes(agentId)) return 'review';
+    if (/\b(docs?|documentation|migrat\w*|scribe)\b/i.test(hay) || agentId === 'muse') return 'documentation';
+    if (/\b(api|integrat\w*)\b/i.test(hay) || ['opencode', 'goose'].includes(agentId)) return 'integration';
+    if (/\b(research\w*|tail|scan\w*)\b/i.test(hay) || agentId === 'dsh') return 'research';
     return null;
   }
 

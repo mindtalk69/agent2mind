@@ -39,15 +39,19 @@ test('Hermes is the only visible agent dispatch point and owns task assignment',
   assert.doesNotMatch(app, /data-edge-kind="jev"/);
 });
 
-test('JEV collaboration is static until a real exchange exists', () => {
+test('the JEV collaboration link is static at rest and moves only for a pulse, live work or a live exchange', () => {
   assert.match(orchestrator, /data-collaboration-live="false"/);
   assert.match(orchestrator, /No live Hermes–JEV exchange is recorded/);
   assert.match(orchestrator, /Never an approval for every task|Not an approval for every task/);
   assert.doesNotMatch(orchestrator, /jev[^`]*data-select-agent/i);
-  // The link never animates at rest. Motion is allowed only under the one-shot
-  // pulse class that a recorded collaboration event sets (see execCollab).
+  // The link never animates at rest. Motion is allowed only under the one-shot pulse
+  // class a recorded collaboration event sets (see execCollab), while workers are
+  // working (data-activity="working", by design), or for a live exchange
+  // (data-collaboration-live="true"). `animation: none` is always fine.
   for (const m of css.matchAll(/([^{}]*\.collab-link[^{}]*)\{([^}]*)\}/g)) {
-    if (/animation:(?!none)/.test(m[2])) assert.match(m[1], /\.collab-link\.(pulse-(left|right))|\.collab-link\[data-/, m[1].trim());
+    if (/animation:(?!\s*none)/.test(m[2])) {
+      assert.match(m[1], /\.collab-link\.pulse-(left|right)|\.collab-link\[data-activity="working"\]|\.collab-link\[data-collaboration-live="true"\]/, m[1].trim());
+    }
   }
   assert.match(app, /else if \(fx\.kind === 'collab'\) execCollab/);
 });
