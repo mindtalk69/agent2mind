@@ -6004,6 +6004,44 @@ function simCoordState(kind) {
   return { state: 'idle', tone: 'idle', stateLabel: 'On demand' };
 }
 
+/*
+ * Who is working in the simulation, by the same rules as the live panel: the Orchestrator while a
+ * run is going or tasks are open, Hermes while it is coordinating, and JEV while a routing check is
+ * in flight, or while tasks are open once a check has happened.
+ */
+function simWorking() {
+  const store = EXEC.simStore;
+  const open = execScopedTasks(store).some((t) => !EXEC_TERMINAL.has(t.state));
+  const checked = store.events.some((e) => e.type === 'collab');
+  return {
+    orchestrator: store.run.state === 'running' || open,
+    hermes: simCoordState('hermes').state === 'running',
+    jev: simCoordState('jev').state === 'running' || (checked && open)
+  };
+}
+
+/* The Matrix layer of the three coordinator panels, painted by the same painter the live panel uses. */
+function simPaintMatrix() {
+  const store = EXEC.simStore;
+  const tasks = execScopedTasks(store);
+  const running = tasks.filter((t) => t.state === 'running').length;
+  const failed = tasks.filter((t) => t.state === 'failed').length;
+  const lastCheck = [...store.events].reverse().find((e) => e.type === 'collab');
+  const paint = (selector, tokens) => execPaintPanelMatrix(document.querySelector('#arch-world ' + selector), tokens);
+  paint('[data-arch-orchestrator]', archMatrixTokensForOrchestrator({
+    orchestrator: { objective: store.run.objective, execution: { scope: { running, failed } } },
+    project: { name: EXEC.sim.title }
+  }));
+  paint('[data-arch-hermes]', archMatrixTokensForHermes({
+    assignments: tasks.map((t) => ({ id: t.id, lane: t.lane })),
+    stateLabel: simCoordState('hermes').stateLabel
+  }));
+  paint('[data-arch-jev]', archMatrixTokensForJev({
+    stateLabel: simCoordState('jev').stateLabel,
+    detail: lastCheck ? lastCheck.label : ''
+  }));
+}
+
 function simHermesActivity() {
   const last = [...EXEC.simStore.events].reverse().find((e) => ['task.assigned', 'task.retry', 'handoff', 'collab', 'run.started', 'run.ended'].includes(e.type));
   if (!last) return '<span class="coord-live-dot" aria-hidden="true"></span><b>Idle</b><span>waiting for an objective</span>';
@@ -6064,7 +6102,10 @@ function simRunChip() {
 function simOrchestratorHtml() {
   const store = EXEC.simStore;
   const sel = ARCH_UI.selection.kind;
-  return `<section class="orchestrator-panel is-sim ${sel === 'orchestrator' ? 'is-selected' : ''}" data-arch-orchestrator aria-label="Orchestrator — simulation, no models running">
+  const working = simWorking();
+  const matrix = '<div class="panel-matrix-bg" data-panel-matrix aria-hidden="true"></div>';
+  return `<section class="orchestrator-panel is-sim ${sel === 'orchestrator' ? 'is-selected' : ''} ${working.orchestrator ? 'is-active' : ''}" data-arch-orchestrator data-activity="${working.orchestrator ? 'working' : 'idle'}" aria-label="Orchestrator — simulation, no models running">
+    ${matrix}
     <div class="orch-top">
       <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator<span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span></span>
       <div class="orch-headline"><h3>${esc(EXEC.sim.title)}</h3><span>simulation · Hermes + JEV · no models running</span></div>
@@ -6077,7 +6118,8 @@ function simOrchestratorHtml() {
       <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
     </div></div>
     <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
-      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes data-activity="${simCoordState('hermes').state === 'running' ? 'working' : simCoordState('hermes').state}" aria-labelledby="sim-hermes-title">
+      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes data-activity="${working.hermes ? 'working' : simCoordState('hermes').state}" aria-labelledby="sim-hermes-title">
+        ${matrix}
         <div id="exec-hermes-head">${archCoordPanelHead('hermes', 'Hermes', 'Agent Coordinator', simCoordState('hermes'), sel === 'hermes')}</div>
         <h5 id="sim-hermes-title" class="sr-only">Hermes, Agent Coordinator (simulated)</h5>
         <p class="coord-desc">Arranges the objective into tasks and assigns them to agent models through the dispatch port.</p>
@@ -6090,7 +6132,8 @@ function simOrchestratorHtml() {
         <span id="exec-collab-label">routing check</span>
         <small>simulated</small>
       </div>
-      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev data-activity="${simCoordState('jev').state === 'running' ? 'working' : simCoordState('jev').state}" aria-labelledby="sim-jev-title">
+      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev data-activity="${working.jev ? 'working' : simCoordState('jev').state}" aria-labelledby="sim-jev-title">
+        ${matrix}
         <div id="exec-jev-head">${archCoordPanelHead('jev', 'JEV', 'Orchestration Partner', simCoordState('jev'), sel === 'jev')}</div>
         <h5 id="sim-jev-title" class="sr-only">JEV, Orchestration Partner (simulated)</h5>
         <p class="coord-desc">Checks Hermes's routing decisions on request. It never dispatches to agents.</p>
@@ -6124,16 +6167,23 @@ function execPaintSimPanels() {
   set('#exec-hermes-activity', simHermesActivity());
   set('#exec-jev-activity', simJevActivity());
   set('#exec-hermes-assign', simAssignments());
+  const working = simWorking();
+  const oPanel = document.querySelector('#arch-world [data-arch-orchestrator]');
+  if (oPanel) {
+    oPanel.classList.toggle('is-active', working.orchestrator);
+    oPanel.dataset.activity = working.orchestrator ? 'working' : 'idle';
+  }
   const hPanel = document.querySelector('#arch-world [data-arch-hermes]');
   if (hPanel) {
-    hPanel.dataset.activity = hState.state === 'running' ? 'working' : hState.state;
+    hPanel.dataset.activity = working.hermes ? 'working' : hState.state;
     panelFxSync(hPanel);
   }
   const jPanel = document.querySelector('#arch-world [data-arch-jev]');
   if (jPanel) {
-    jPanel.dataset.activity = jState.state === 'running' ? 'working' : jState.state;
+    jPanel.dataset.activity = working.jev ? 'working' : jState.state;
     panelFxSync(jPanel);
   }
+  simPaintMatrix();
   const objective = $('#exec-objective');
   if (objective && EXEC.simStore.run.objective) objective.textContent = EXEC.simStore.run.objective;
   const chip = $('#exec-run-chip');
@@ -6175,6 +6225,7 @@ function renderSimMap(model) {
   identityEnsureFor(model);
   archSyncCharactersAfterRender();
   panelFxSyncAll();
+  simPaintMatrix();
   archApplyActiveFilter();
 }
 

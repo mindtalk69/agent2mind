@@ -50,6 +50,27 @@ test('activity inference reads whole words, not fragments of them', () => {
   assert.equal(infer('update the docs'), 'documentation');
 });
 
+test('the simulator coordinators get the matrix layer and a working state, like the live panels', () => {
+  const body = (name, next) => app.slice(app.indexOf('function ' + name), app.indexOf('function ' + next));
+  const html = body('simOrchestratorHtml', 'simGateHtml');
+  // Orchestrator, Hermes and JEV each carry the mount the CSS reads (a direct child of the panel).
+  assert.equal((html.match(/\$\{matrix\}/g) || []).length, 3);
+  assert.match(html, /const matrix = '<div class="panel-matrix-bg" data-panel-matrix aria-hidden="true"><\/div>'/);
+  assert.match(html, /\$\{working\.orchestrator \? 'is-active' : ''\}/);
+  assert.match(html, /data-arch-orchestrator data-activity="\$\{working\.orchestrator \? 'working' : 'idle'\}"/);
+  assert.match(html, /data-arch-hermes data-activity="\$\{working\.hermes \? 'working'/);
+  assert.match(html, /data-arch-jev data-activity="\$\{working\.jev \? 'working'/);
+  // One rule for who is working, shared by the first render and every tick.
+  assert.match(app, /function simWorking\(\)/);
+  assert.match(body('execPaintSimPanels', 'renderSimMap'), /simWorking\(\)[\s\S]*simPaintMatrix\(\)/);
+  assert.match(body('renderSimMap', 'execOutputPre'), /simPaintMatrix\(\)/);
+  // Painted by the live painter, with the live token builders.
+  const paint = body('simPaintMatrix', 'simHermesActivity');
+  for (const fn of ['archMatrixTokensForOrchestrator', 'archMatrixTokensForHermes', 'archMatrixTokensForJev', 'execPaintPanelMatrix']) {
+    assert.ok(paint.includes(fn), fn);
+  }
+});
+
 test('panels inject a full-panel matrix background with live tokens and sig caching', () => {
   assert.match(app, /function archPanelMatrixHtml\(tokens\)/);
   assert.match(app, /function archMatrixTokensForAgent\(card, status, primary\)/);
