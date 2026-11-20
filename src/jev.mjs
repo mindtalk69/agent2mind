@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { parseRoutingLog } from './health.mjs';
 import { recordCoordination } from './coordination.mjs';
 
 function keyPath() {
@@ -15,7 +17,7 @@ function readKey() {
 // Independent probability check for a routing decision. This is deliberately
 // separate from gate-push: that binary scores a git diff against a brief, not
 // an arbitrary "which agent/model should take this task" decision.
-export async function checkDecision({ task, decision, candidates = [], coordination = null } = {}) {
+export async function checkDecision({ task, decision, candidates = [], coordination = null, evidence = {} } = {}) {
   if (!task || !decision) return { ok: false, error: 'task and decision are required' };
   const context = coordination && typeof coordination === 'object' ? coordination : {};
   const base = {
@@ -65,7 +67,8 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     state: {
       task: String(task).slice(0, 20000),
       decision: String(decision).slice(0, 10000),
-      candidates: Array.isArray(candidates) ? candidates.slice(0, 20) : []
+      candidates: Array.isArray(candidates) ? candidates.slice(0, 20) : [],
+      evidence: decisionEvidence(evidence)
     },
     questions: {
       best: {
@@ -107,7 +110,7 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
   const probs = best.probabilities || {};
   const top = Object.entries(probs).sort((x, y) => Number(y[1]) - Number(x[1]))[0] || [null, null];
   const level = best.legend?.[top[0]] || top[0] || null;
-  const confidence = Number.isFinite(Number(best.confidence)) ? Number(best.confidence) : null;
+  const confidence = best.confidence != null && best.confidence !== '' && Number.isFinite(Number(best.confidence)) ? Number(best.confidence) : null;
   const inScope = a.safe && Number.isFinite(Number(a.safe.noul)) ? Number(a.safe.noul) : null;
   const verdict = confidence != null && confidence >= 0.6
     && inScope != null && inScope >= 0.7
@@ -137,4 +140,37 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
 
 function between(value, max = 4000) {
   return String(value == null ? '' : value).slice(0, max);
+}
+
+// Use the supplied live snapshot, and make every missing input explicit.
+export function decisionEvidence(evidence = {}) {
+  const e = evidence && typeof evidence === 'object' ? evidence : {};
+  let rows = null;
+  if (e.projectRoot) {
+    try { rows = parseRoutingLog(fs.readFileSync(path.join(e.projectRoot, 'tasks', 'ROUTING-LOG.md'), 'utf8')); }
+    catch { /* unavailable is evidence too */ }
+  }
+  const limit = Number.isInteger(e.historyLimit) && e.historyLimit > 0 ? e.historyLimit : 5;
+  return {
+    taskType: e.taskType ?? 'unavailable',
+    capabilities: e.capabilities?.length ? e.capabilities : 'unavailable',
+    lanes: Array.isArray(e.lanes) && e.lanes.length ? e.lanes.map((lane) => {
+      const agent = (e.agents || []).find((a) => a.id === lane.agent) || {};
+      const capacity = agent.capacity || {};
+      const history = rows?.filter((r) => r.agent === lane.agent && r.lane === lane.lane)
+        .sort((a, b) => a.date.localeCompare(b.date)).slice(-limit);
+      return {
+        agent: lane.agent ?? 'unavailable', lane: lane.lane ?? 'unavailable',
+        model: agent.currentModel ?? 'unavailable',
+        provider: capacity.provider ?? agent.provider ?? 'unavailable',
+        ready: agent.ready ?? 'unavailable', health: agent.health ?? 'unavailable',
+        capacity: {
+          status: lane.busy === true ? 'busy' : capacity.status ?? 'unavailable',
+          activeRuns: capacity.activeRuns ?? 'unavailable',
+          tokenHeadroom: capacity.tokenHeadroom ?? 'unavailable'
+        },
+        dispatchOutcomes: history?.length ? history : 'unavailable'
+      };
+    }) : 'unavailable'
+  };
 }
