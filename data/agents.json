@@ -174,10 +174,10 @@
       "flagNote": "discovered --model; verify the default model",
       "openrouter": "vendor",
       "orPrefix": "",
-      "orNote": "Cline — headless `cline -y`; agent-dispatch branch present; 2026-11-18 smoke test failed: \"API deployment for this resource does not exist\" (configured deployment deepseek-v4.1-flash-1017 missing on its Azure resource)",
+      "orNote": "Cline — headless `cline -y`; agent-dispatch branch present; Azure deployment gpt-5.6-sol; smoke-tested 2026-11-20 (replied)",
       "source": "scan",
       "addedAt": "2026-11-10T04:24:40.046Z",
-      "dispatchable": false,
+      "dispatchable": true,
       "headless": {
         "helpArgs": [
           "--help"
