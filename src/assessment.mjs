@@ -9,7 +9,7 @@ import { planRecovery } from './delegation.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, recordFailure, recordTaskAssessment
 } from './plan.mjs';
-import { checkDecision } from './jev.mjs';
+import { assess } from './assessor.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
@@ -484,7 +484,7 @@ export function createAssessor(overrides = {}) {
     aa: overrides.aa || null,
     modelgrep: overrides.modelgrep || null,
     ranking: overrides.ranking || modelgrepRanking,
-    jev: overrides.jev || checkDecision,
+    jev: (input) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
     dispatch: overrides.dispatch || defaultDispatch,
     inbox: overrides.inbox || writeInbox,
     owner: overrides.owner || `${process.pid}@${process.env.USER || 'unknown'}`,
@@ -600,14 +600,14 @@ export function createAssessor(overrides = {}) {
       // interpretation + JEV ------------------------------------------------------------------
       const interp = interpretTask(t, local, evidence.records);
       job = stage(job, 'interpretation', interp);
-      const key = policyKey(t, local);
+      const key = `${policyKey(t, local)}:${deps.config.assessor?.provider ?? 'jev'}`;
       const policy = (store.readPolicies().policies || {})[key];
       const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now());
       const externalMissing = !evidence.records.some((r) => r.requested.agent === local.proposed.agent && r.status !== 'unavailable');
       let verification = job.steps.jev && job.steps.jev.key === key ? job.steps.jev : null;
       if (!verification && t.routine && t.impact !== 'high' && policyValid) {
         emit(job, 'assignment.verified', { to: 'claude', status: 'verified', agent: local.proposed.agent, detail: `reused JEV-reviewed policy ${key} (expires ${policy.expiresAt})`, data: { policyRef: key, reused: true } });
-        verification = { key, outcome: 'accept', via: 'policy', policyRef: key, probability: policy.probability ?? null };
+        verification = { key, outcome: 'accept', via: 'policy', policyRef: key, probability: policy.probability ?? null, confidence: policy.confidence ?? null, provider: policy.provider ?? null, model: policy.assessorModel ?? null, fetchedAt: policy.fetchedAt ?? null };
         job = stage(job, 'jev', verification);
       }
       if (!verification) {
@@ -617,15 +617,16 @@ export function createAssessor(overrides = {}) {
           res = await deps.jev({
             task: interpretationText(t, interp), decision,
             candidates: local.shortlist.map((s) => `${s.agent}/${s.model}`),
+            evidence: { projectRoot: t.projectRoot, taskType: t.taskType, capabilities: t.capabilities, lanes: local.shortlist, agents: caps.agents, historyLimit: deps.config.assessor?.historyLimit },
             coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id) }
           });
         } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
-        const accepted = !!(res && res.ok && res.verdict === 'accept');
-        verification = { key, outcome: accepted ? 'accept' : res && res.verdict === 'escalate' ? 'escalate' : 'unavailable', error: res && res.error ? res.error : null, probability: res ? res.probability ?? null : null, confidence: res ? res.confidence ?? null : null, via: 'jev' };
+        const accepted = !!(res && res.ok && res.outcome === 'accept');
+        verification = { key, outcome: accepted ? 'accept' : res && res.ok && res.outcome === 'escalate' ? 'escalate' : 'unavailable', error: res && res.error ? res.error : null, probability: res ? res.probability ?? null : null, confidence: res ? res.confidence ?? null : null, provider: res?.provider ?? null, model: res?.model ?? null, fetchedAt: res?.fetchedAt ?? null, via: res?.via ?? null };
         job = stage(job, 'jev', verification);
         if (accepted) {
           emit(job, 'assignment.verified', { to: 'claude', status: 'verified', agent: local.proposed.agent, detail: `JEV accepted ${local.proposed.agent}/${local.proposed.model}`, data: { probability: verification.probability, confidence: verification.confidence } });
-          if (t.routine && t.impact !== 'high') store.writePolicy(key, { verdict: 'accept', probability: verification.probability, agent: local.proposed.agent, model: local.proposed.model, taskType: t.taskType, project: t.project, reviewedAt: iso(deps.now()), expiresAt: iso(deps.now() + deps.config.policyTtlMs), assessmentId: job.id });
+          if (t.routine && t.impact !== 'high') store.writePolicy(key, { verdict: 'accept', probability: verification.probability, confidence: verification.confidence, provider: verification.provider, assessorModel: verification.model, fetchedAt: verification.fetchedAt, agent: local.proposed.agent, model: local.proposed.model, taskType: t.taskType, project: t.project, reviewedAt: iso(deps.now()), expiresAt: iso(deps.now() + deps.config.policyTtlMs), assessmentId: job.id });
         }
       }
       if (verification.outcome !== 'accept') {
@@ -651,7 +652,7 @@ export function createAssessor(overrides = {}) {
         const linked = recordTaskAssessment(plan, {
           taskId: planTaskId,
           assessment: {
-            source: 'jev', outcome: verification.outcome, via: verification.via,
+            source: verification.provider || 'jev', provider: verification.provider, model: verification.model, confidence: verification.confidence, fetchedAt: verification.fetchedAt, outcome: verification.outcome, via: verification.via,
             policyRef: verification.policyRef || null, probability: verification.probability ?? null,
             detail: `Hermes assessment ${job.id}`, at: iso(deps.now())
           }
@@ -767,10 +768,11 @@ export function createAssessor(overrides = {}) {
           task: `Failure of ${job.taskId} on ${agent}: ${summary}`.slice(0, 4000),
           decision: `Recovery recommendation: ${plan.action}${plan.agent ? ' to ' + plan.agent : ''} — ${plan.reason}`,
           candidates: lanes.map((s) => `${s.agent}/${s.model}`),
+          evidence: { projectRoot: job.task.projectRoot, taskType: job.task.taskType, capabilities: job.task.capabilities, lanes, agents: deps.readCaps()?.agents, historyLimit: deps.config.assessor?.historyLimit },
           coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes' }
         });
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
-      const recommendation = { action: plan.action, agent: plan.agent || null, reason: plan.reason, jev: jev && jev.ok ? jev.verdict : `unavailable (${(jev && jev.error) || 'no answer'})` };
+      const recommendation = { action: plan.action, agent: plan.agent || null, reason: plan.reason, jev: jev && jev.ok ? jev.outcome : `unavailable (${(jev && jev.error) || 'no answer'})` };
       const next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation } });
       emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure: ${String(summary).slice(0, 300)}`, data: { failure: true } });
       return { ok: true, recommendation, job: block(next, `worker ${agent} failed; Hermes recommends ${plan.action}${plan.agent ? ' → ' + plan.agent : ''} (${plan.reason}); JEV: ${recommendation.jev}. Awaiting Orchestrator decision`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };

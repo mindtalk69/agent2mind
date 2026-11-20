@@ -190,6 +190,8 @@ function normalizeFinding(raw = {}, revision = 1) {
   };
 }
 
+const nullableScore = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+
 function normalizeAssessment(raw = {}, revision = 1) {
   const a = raw && typeof raw === 'object' ? raw : {};
   return {
@@ -199,7 +201,11 @@ function normalizeAssessment(raw = {}, revision = 1) {
     outcome: text(a.outcome || a.verdict, 40).toLowerCase() || 'unknown',
     via: text(a.via, 40) || null,
     policyRef: text(a.policyRef, 200) || null,
-    probability: a.probability == null ? null : number(a.probability, 0),
+    provider: text(a.provider, 80) || null,
+    model: text(a.model, 160) || null,
+    confidence: nullableScore(a.confidence),
+    probability: nullableScore(a.probability),
+    fetchedAt: text(a.fetchedAt, 80) || null,
     detail: text(a.detail, 1000) || null,
     revision: a.revision == null ? revision : Math.max(1, Math.floor(number(a.revision, revision))),
     at: iso(a.at)
