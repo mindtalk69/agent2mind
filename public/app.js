@@ -1229,7 +1229,76 @@ function updateProjectTools() {
   }
 }
 
+const TOOLS_UI = { project: '', agent: '', generation: 0, data: null, busy: false };
+function renderToolsGallery(data) {
+  TOOLS_UI.data = data;
+  const host = $('#tools-gallery');
+  const options = (rows, selected, key) => rows.map((row) => `<option value="${esc(row[key])}" ${row[key] === selected ? 'selected' : ''}>${esc(row.name || row.id)}</option>`).join('');
+  host.innerHTML = `<div class="tools-selectors"><label>Project <select id="tools-project" ${TOOLS_UI.busy ? 'disabled' : ''}>${options(S.scan.projects, TOOLS_UI.project, 'name')}</select></label>
+    <label>Agent <select id="tools-agent" ${TOOLS_UI.busy ? 'disabled' : ''}>${options(S.scan.agents, TOOLS_UI.agent, 'id')}</select></label></div>
+    <p class="hint">Effective settings are separate from installation evidence.</p>
+    <div role="status" id="tools-status"></div>` + window.CATALOG.grid(data.tools.map((tool) => window.CATALOG.card({
+      id: tool.id, label: tool.label, kind: tool.icon,
+      body: `<div class="tool-flags"><span class="tag">${esc(tool.kind)}</span><span class="tag">${esc(tool.scopeDefault)}</span>${tool.defaultOn ? '<span class="tag ok">default</span>' : ''}
+        <span class="tag ${tool.enabled ? 'ok' : ''}">${tool.enabled ? 'on' : 'off'}</span></div>
+        <p>${tool.installEvidence.installed === null ? 'Install state unknown' : tool.installEvidence.installed ? 'Setup evidence found' : 'No setup evidence'}</p>
+        <p class="hint">${esc(tool.source)} · ${esc(tool.reason)}</p>
+        <label>Agent override <select data-tool-override="${esc(tool.id)}" ${TOOLS_UI.busy ? 'disabled' : ''}>
+        ${[['inherit', 'Inherit'], ['on', 'On'], ['off', 'Off']].map(([value, label]) => `<option value="${value}" ${value === (tool.override === null ? 'inherit' : tool.override ? 'on' : 'off') ? 'selected' : ''}>${label}</option>`).join('')}</select></label>`
+    })));
+}
+async function loadToolsGallery() {
+  if (TOOLS_UI.busy) return;
+  const generation = ++TOOLS_UI.generation;
+  TOOLS_UI.project = S.scan.projects.some((p) => p.name === TOOLS_UI.project) ? TOOLS_UI.project : S.scan.projects[0]?.name || '';
+  TOOLS_UI.agent = S.scan.agents.some((a) => a.id === TOOLS_UI.agent) ? TOOLS_UI.agent : S.scan.agents[0]?.id || '';
+  if (!TOOLS_UI.project || !TOOLS_UI.agent) { $('#tools-gallery').textContent = 'Select an available project and agent to view tools.'; return; }
+  $('#tools-gallery').textContent = 'Loading tools…';
+  $('#tool-detail').hidden = true;
+  try {
+    const response = await fetch('/api/tools?' + new URLSearchParams({ project: TOOLS_UI.project, agent: TOOLS_UI.agent }));
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    if (generation === TOOLS_UI.generation) renderToolsGallery(data);
+  } catch (error) { if (generation === TOOLS_UI.generation) $('#tools-gallery').textContent = error.message; }
+}
+document.addEventListener('change', async (event) => {
+  if (event.target.id === 'tools-project' || event.target.id === 'tools-agent') {
+    TOOLS_UI[event.target.id === 'tools-project' ? 'project' : 'agent'] = event.target.value;
+    $('#tool-detail').hidden = true;
+    return loadToolsGallery();
+  }
+  const tool = event.target.dataset.toolOverride;
+  if (!tool || TOOLS_UI.busy) return;
+  const enabled = event.target.value === 'inherit' ? null : event.target.value === 'on';
+  TOOLS_UI.busy = true;
+  ++TOOLS_UI.generation;
+  renderToolsGallery(TOOLS_UI.data);
+  try {
+    const response = await fetch('/api/tools/override', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ project: TOOLS_UI.project, agent: TOOLS_UI.agent, tool, enabled }) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    TOOLS_UI.busy = false;
+    renderToolsGallery(data);
+  } catch (error) {
+    TOOLS_UI.busy = false;
+    renderToolsGallery(TOOLS_UI.data);
+    $('#tools-status').textContent = 'Could not save: ' + error.message;
+  }
+});
+document.addEventListener('click', (event) => {
+  if (!event.target.closest('#tools-gallery, #tool-detail')) return;
+  if (event.target.closest('[data-catalog-close]')) { $('#tool-detail').hidden = true; return; }
+  const button = event.target.closest('[data-catalog-detail]');
+  const tool = TOOLS_UI.data?.tools.find((t) => t.id === button?.dataset.catalogDetail);
+  if (tool) {
+    $('#tool-detail').innerHTML = window.CATALOG.detail(tool.label, `<p>${esc(tool.install)}</p><p>${esc(tool.verify)}</p>`);
+    $('#tool-detail').hidden = false;
+  }
+});
 function renderTooling() {
+  loadToolsGallery();
   const el = $('#tooling');
   if (!el) return;
   if (!S.scan.projects.length) { el.innerHTML = '<div class="hint">no projects found</div>'; return; }
