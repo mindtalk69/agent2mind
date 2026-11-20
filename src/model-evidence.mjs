@@ -237,12 +237,12 @@ export function createAaClient({ key, url = AA_MCP_URL, fetchImpl = globalThis.f
 export async function aaCatalog({ client = null, key = undefined, cache = createEvidenceCache(), now = Date.now(), config = EVIDENCE_DEFAULTS, fetchImpl } = {}) {
   const cfg = { ...EVIDENCE_DEFAULTS, ...(config || {}) };
   const cacheKey = `aa:catalog:${AA_FREE_TOOL}`;
+  const apiKey = key === undefined ? readAaKey() : key;
+  if (!client && !apiKey) return { ok: false, error: 'no_credentials', detail: 'no Artificial Analysis key for this account (AA_API_KEY, ~/.config/agent2mind/aa.key, ~/.hermes/.env)' };
   const cached = cache.get(cacheKey, now);
   if (cached && cached.fresh) return { ok: true, cached: true, ageMs: cached.ageMs, fetchedAt: cached.at, ...cached.value };
   if (cached && cached.backoff) return { ok: false, error: 'backoff', detail: cached.error, retryAfter: cached.retryAfter, lastGood: cached.lastGood || null };
 
-  const apiKey = key === undefined ? readAaKey() : key;
-  if (!client && !apiKey) return { ok: false, error: 'no_credentials', detail: 'no Artificial Analysis key for this account (AA_API_KEY, ~/.config/agent2mind/aa.key, ~/.hermes/.env)' };
   const aa = client || createAaClient({ key: apiKey, fetchImpl, timeoutMs: cfg.timeoutMs });
   try {
     const tools = await aa.listTools();
@@ -363,6 +363,51 @@ export function sameModelId(candidate, wanted) {
   if (!c || !w) return false;
   if (c === w) return true;
   return !w.includes('/') && c.split('/').pop() === w;
+}
+
+export const MODELGREP_RANKINGS_URL = 'https://modelgrep.com/api/v1/rankings';
+export const RANKING_TTL_MS = 60 * 60 * 1000;
+
+export async function modelgrepRanking(collection, { fetchImpl = globalThis.fetch, cache = null, now = Date.now(), timeoutMs = 10000 } = {}) {
+  const slug = String(collection || '').trim();
+  const cacheKey = `modelgrep:ranking:${slug}`;
+  const hit = cache ? cache.get(cacheKey, now) : null;
+  if (hit && hit.ok && now - Date.parse(hit.at) < RANKING_TTL_MS) return { ...hit.value, cached: true };
+  if (hit && hit.backoff) return { ok: false, error: hit.error, fetchedAt: hit.at, cached: true };
+  const fetchedAt = new Date(now).toISOString();
+  try {
+    const res = await fetchImpl(`${MODELGREP_RANKINGS_URL}/${encodeURIComponent(slug)}`, {
+      headers: { accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs)
+    });
+    if (!res.ok) throw Object.assign(new Error(`http_${res.status}`), { code: res.status === 404 ? 'empty-collection' : `http_${res.status}` });
+    const body = await res.json();
+    if (!Number.isInteger(body.count) || body.count <= 0 || !Array.isArray(body.data) || !body.data.length) {
+      throw Object.assign(new Error('empty-collection'), { code: 'empty-collection' });
+    }
+    const value = { ok: true, slug, answer: body.answer ?? null, count: body.count, data: body.data, fetchedAt };
+    if (cache) cache.put(cacheKey, value, now);
+    return value;
+  } catch (e) {
+    const error = errorCode(e, 'modelgrep_unreachable');
+    if (cache) cache.fail(cacheKey, error, now);
+    return { ok: false, error, fetchedAt };
+  }
+}
+
+// Collections supply their own order; raw Elo is never a substitute.
+export function orderEvidenceShortlist(shortlist, rankings = []) {
+  const usable = rankings.filter((r) => r.ok && r.count > 0 && r.data?.length);
+  const position = (lane, ranking) => ranking.data.findIndex((row) =>
+    sameModelId(row.id || row.model?.id || row.model, lane.model));
+  return [...shortlist].sort((a, b) => {
+    const capacity = Number(!!a.busy) - Number(!!b.busy);
+    if (capacity) return capacity;
+    for (const ranking of usable) {
+      const ai = position(a, ranking), bi = position(b, ranking);
+      if (ai !== bi) return (ai < 0 ? Infinity : ai) - (bi < 0 ? Infinity : bi);
+    }
+    return 0;
+  });
 }
 
 export async function modelgrepLookup(model, { fetchImpl = globalThis.fetch, cache = null, now = Date.now(), timeoutMs = 10000 } = {}) {
