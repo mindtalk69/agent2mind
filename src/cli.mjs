@@ -9,7 +9,7 @@ import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
-import { validateLane, readFleet } from './lane.mjs';
+import { validateLane, readFleet, selectLane } from './lane.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException, isPreparationTask } from './delegation.mjs';
 import {
   createPlanStore, draftPlan, startPreparation, submitPlan, validatePlan, applyValidation, finalizePlan,
@@ -18,7 +18,7 @@ import {
 } from './plan.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from './coordination.mjs';
 import { planSweeps, sweepShellScript, sweepSummary } from './sweeps.mjs';
-import { buildCapacity } from './capacity.mjs';
+import { buildCapacity, laneFreshness } from './capacity.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
 import * as AA from './keys.mjs';
@@ -136,14 +136,34 @@ if (cmd === 'lane') {
   const lane = process.argv.includes('--lane') ? process.argv[process.argv.indexOf('--lane') + 1] || '' : '';
   const agent = process.argv.includes('--agent') ? process.argv[process.argv.indexOf('--agent') + 1] || '' : '';
   const dispatcher = process.argv.includes('--dispatcher') ? process.argv[process.argv.indexOf('--dispatcher') + 1] || '' : '';
-  const r = validateLane({ projectRoot: project, lane, agent, dispatcher });
+  const found = readFleet(project);
+  const picked = found.error ? { error: found.error } : selectLane(found.fleet, { lane, agent });
+  const observed = scan.agents.find((a) => a.id === picked.lane?.agent);
+  let verificationBackup = null;
+  if (process.argv.includes('--reverify')) {
+    if (picked.error || !observed?.ready || !observed.model?.value) {
+      console.error('lane: cannot reverify: ' + (picked.error || 'ready agent with an observed model required'));
+      process.exit(2);
+    }
+    verificationBackup = backupFile(found.file);
+    picked.lane.model = observed.model.value;
+    picked.lane.verifiedAt = new Date().toISOString();
+    fs.writeFileSync(found.file, JSON.stringify(found.fleet, null, 2) + '\n');
+  }
+  const freshness = picked.lane ? laneFreshness(picked.lane, { liveModel: observed?.model?.value, freshnessDays: found.fleet.policy?.freshnessDays }) : null;
+  const r = validateLane({ projectRoot: project, lane, agent, dispatcher, scan: scan.agents });
   const view = {
     ok: r.ok, projectRoot: r.projectRoot, fleetPath: r.fleetPath, lane: r.lane, agent: r.agent,
-    model: r.model, flags: r.flags, envVar: r.envVar, checks: r.checks, errors: r.errors, warnings: r.warnings
+    freshness, verificationBackup, model: r.model, flags: r.flags, envVar: r.envVar, checks: r.checks, errors: r.errors, warnings: r.warnings
   };
   if (process.argv.includes('--json')) { console.log(JSON.stringify(view, null, 2)); process.exit(r.ok ? 0 : 2); }
   console.log(`${r.ok ? 'ok' : 'blocked'}  ${r.lane ? `${r.lane.agent} / ${r.lane.lane || '(lane)'}` : '(no lane)'}  ${r.model || '(no model)'}`);
   console.log(`fleet: ${r.fleetPath}`);
+  if (freshness) {
+    console.log(`model: ${freshness.model || '(missing)'} · verifiedAt: ${freshness.verifiedAt || '(missing)'} · live model: ${freshness.liveModel || '(unknown)'}`);
+    console.log(`freshness: ${freshness.stale ? freshness.reasons.join('; ') : 'fresh'}`);
+  }
+  if (verificationBackup) console.log('backup: ' + verificationBackup);
   for (const [k, v] of Object.entries(r.checks)) console.log(`  ${v ? 'yes' : 'no '} ${k}`);
   for (const e of r.errors) console.log('  error: ' + e);
   for (const w of r.warnings) console.log('  warn:  ' + w);
@@ -418,8 +438,9 @@ if (cmd === 'workplan') {
       fleet: {
         ok: true,
         assignmentSource: 'local',
+        policy: found.fleet.policy || {},
         lanes: lanes.map((lane) => ({
-          agent: lane.agent, lane: lane.lane || '', model: lane.model ?? null,
+          agent: lane.agent, lane: lane.lane || '', model: lane.model ?? null, verifiedAt: lane.verifiedAt,
           ready: lane.ready == null ? true : !!lane.ready,
           dispatchable: lane.dispatchable == null ? true : !!lane.dispatchable,
           enabled: lane.enabled !== false,
@@ -434,6 +455,9 @@ if (cmd === 'workplan') {
           id: lane.agent,
           lane: lane.lane || agent.lane || '',
           model,
+          verifiedAt: lane.verifiedAt,
+          liveModel: agent.model?.value || null,
+          freshnessDays: found.fleet.policy?.freshnessDays,
           modelAvailable: modelRow ? !!modelRow.available : null,
           ready: !!agent.ready && lane.ready !== false,
           dispatchable: agent.dispatchable !== false && lane.dispatchable !== false,
