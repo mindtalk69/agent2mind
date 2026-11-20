@@ -12,7 +12,7 @@ import {
 import { checkDecision } from './jev.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
-  createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence,
+  createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
   requestedIdentity, reasoningFromFlags
 } from './model-evidence.mjs';
 
@@ -371,18 +371,33 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
 
 /* ---------- 2. external evidence ------------------------------------------------------------- */
 
-export async function gatherEvidence(shortlist, { cache, now = Date.now(), aa = null, modelgrep = null, maxCandidates = ASSESSMENT_DEFAULTS.maxCandidates } = {}) {
-  const picked = shortlist.slice(0, maxCandidates);
+export async function gatherEvidence(shortlist, { cache, now = Date.now(), aa = null, modelgrep = null, ranking = modelgrepRanking, taskType = null, maxCandidates = ASSESSMENT_DEFAULTS.maxCandidates } = {}) {
+  const collections = taskType === 'ui' ? ['design', 'ui-components'] : taskType === 'core' ? ['coding', 'agents'] : [];
+  const rankings = [];
+  for (const collection of collections) {
+    const result = await ranking(collection, { cache, now });
+    rankings.push({ ...result, collection });
+  }
+  const ordered = orderEvidenceShortlist(shortlist, rankings);
+  const picked = ordered.slice(0, maxCandidates);
   const records = [];
   // One catalog fetch (or cache hit) serves every candidate.
   const catalog = picked.length ? await (aa ? aa({ cache, now }) : aaCatalog({ cache, now })) : null;
   for (const lane of picked) {
     const identity = requestedIdentity({ agent: lane.agent, model: lane.model, reasoning: lane.reasoning });
+    for (const r of rankings) records.push({
+      source: 'modelgrep-ranking', sourceUrl: `${MODELGREP_RANKINGS_URL}/${r.collection}`,
+      requested: identity, status: r.ok ? 'matched' : 'unavailable', reason: r.error || null,
+      collection: r.collection, answer: r.answer ?? null, count: r.count ?? null,
+      fetchedAt: r.fetchedAt || null, matched: null, metrics: [],
+      derivedFrom: ['artificial-analysis', 'design-arena'],
+      limitations: ['modelgrep republishes AA and Design Arena data; it is not independent confirmation']
+    });
     records.push(aaEvidence(identity, catalog, { now }));
     const mg = await (modelgrep ? modelgrep(lane.model, { cache, now }) : modelgrepLookup(lane.model, { cache, now }));
     records.push(modelgrepEvidence(identity, mg, { now }));
   }
-  return { records, catalog: catalog ? { ok: catalog.ok, cached: !!catalog.cached, fetchedAt: catalog.fetchedAt || null, error: catalog.error || null, tier: catalog.tier || null } : null };
+  return { records, shortlist: ordered, rankings, catalog: catalog ? { ok: catalog.ok, cached: !!catalog.cached, fetchedAt: catalog.fetchedAt || null, error: catalog.error || null, tier: catalog.tier || null } : null };
 }
 
 /* ---------- 3. interpretation --------------------------------------------------------------- */
@@ -405,7 +420,7 @@ export function interpretTask(task, local, evidence) {
     dependencies: task.dependsOn,
     proposed: proposed ? { agent: proposed.agent, lane: proposed.lane, model: proposed.model, reasoning: proposed.reasoning, mode: proposed.mode } : null,
     evidence: forProposed.map((e) => ({
-      source: e.source, status: e.status, matched: e.matched ? e.matched.slug || e.matched.id : null,
+      source: e.source, status: e.status, collection: e.collection, answer: e.answer, count: e.count, matched: e.matched ? e.matched.slug || e.matched.id : null,
       fetchedAt: e.fetchedAt, metrics: (e.metrics || []).slice(0, 4)
     })),
     uncertainties
@@ -422,7 +437,7 @@ export function interpretationText(task, interp) {
     `Constraints: ${interp.constraints.join(' | ')}`,
     `Dependencies: ${interp.dependencies.join(', ') || 'none'}`,
     p ? `Proposed: ${p.agent}/${p.model}${p.reasoning ? ' (' + p.reasoning + ')' : ''} via ${p.mode}` : 'Proposed: none',
-    `Evidence: ${interp.evidence.map((e) => `${e.source}=${e.status}${e.matched ? ' ' + e.matched : ''}${e.metrics.length ? ' ' + e.metrics.map((m) => `${m.metric}:${m.value}`).join(',') : ''}`).join('; ') || 'none'}`,
+    `Evidence: ${interp.evidence.map((e) => `${e.source}=${e.status}${e.collection ? ` collection=${e.collection} answer=${JSON.stringify(e.answer)} count=${e.count} fetchedAt=${e.fetchedAt}` : ''}${e.matched ? ' ' + e.matched : ''}${e.metrics.length ? ' ' + e.metrics.map((m) => `${m.metric}:${m.value}`).join(',') : ''}`).join('; ') || 'none'}`,
     `Uncertainties: ${interp.uncertainties.join('; ') || 'none recorded'}`
   ].join('\n');
 }
@@ -468,6 +483,7 @@ export function createAssessor(overrides = {}) {
     cache: overrides.cache || createEvidenceCache(),
     aa: overrides.aa || null,
     modelgrep: overrides.modelgrep || null,
+    ranking: overrides.ranking || modelgrepRanking,
     jev: overrides.jev || checkDecision,
     dispatch: overrides.dispatch || defaultDispatch,
     inbox: overrides.inbox || writeInbox,
@@ -563,19 +579,23 @@ export function createAssessor(overrides = {}) {
       if (!evidence) {
         const picked = local.shortlist.slice(0, deps.config.maxCandidates);
         emit(job, 'evidence.requested', { to: 'artificial-analysis', status: 'requested', detail: `external evidence for ${picked.map((s) => s.agent + '/' + s.model).join(', ')}`, data: { identities: picked.map((s) => requestedIdentity(s)) } });
-        const gathered = await gatherEvidence(local.shortlist, { cache: deps.cache, now: deps.now(), aa: deps.aa, modelgrep: deps.modelgrep, maxCandidates: deps.config.maxCandidates });
+        const gathered = await gatherEvidence(local.shortlist, { cache: deps.cache, now: deps.now(), aa: deps.aa, modelgrep: deps.modelgrep, ranking: deps.ranking, taskType: t.taskType, maxCandidates: deps.config.maxCandidates });
         const usable = gathered.records.filter((r) => r.status !== 'unavailable');
         emit(job, usable.length ? 'evidence.received' : 'evidence.unavailable', {
           from: 'artificial-analysis', to: 'hermes', status: usable.length ? 'received' : 'unavailable',
           detail: gathered.records.map((r) => `${r.source}:${r.requested.model}=${r.status}${r.cached ? ' (cached ' + ageText(r.ageMs) + ')' : ''}`).join('; ').slice(0, 1000),
           data: {
-            catalog: gathered.catalog,
+            catalog: gathered.catalog, rankings: gathered.rankings,
             evidence: gathered.records.map((r) => ({ source: r.source, sourceUrl: r.sourceUrl, status: r.status, reason: r.reason || null, requested: r.requested, matched: r.matched, fetchedAt: r.fetchedAt, cached: !!r.cached, metrics: r.metrics, limitations: r.limitations, candidates: (r.candidates || []).slice(0, 6), derivedFrom: r.derivedFrom || null }))
           }
         });
-        evidence = { for: selection, records: gathered.records, catalog: gathered.catalog };
+        evidence = { for: selection, records: gathered.records, catalog: gathered.catalog, rankings: gathered.rankings };
         job = stage(job, 'evidence', evidence);
       }
+
+      local.shortlist = orderEvidenceShortlist(local.shortlist, evidence.rankings);
+      local.proposed = local.shortlist[0];
+      job = stage(job, 'local', local);
 
       // interpretation + JEV ------------------------------------------------------------------
       const interp = interpretTask(t, local, evidence.records);
