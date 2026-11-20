@@ -162,6 +162,8 @@ function normalizeTask(raw = {}, index = 0) {
     state: PLAN_TASK_STATES.includes(state) ? state : 'queued',
     attempt: Math.max(0, Math.floor(number(t.attempt, 0))),
     dispatch: t.dispatch && typeof t.dispatch === 'object' ? clone(t.dispatch) : null,
+    origin: text(t.origin, 80) || null,
+    reviewer: t.reviewer && typeof t.reviewer === 'object' ? clone(t.reviewer) : null,
     result: t.result == null ? null : clone(t.result),
     failure: t.failure && typeof t.failure === 'object' ? clone(t.failure) : null,
     recovery: t.recovery && typeof t.recovery === 'object' ? clone(t.recovery) : null,
@@ -491,6 +493,26 @@ export function jevAssessmentState(plan = {}) {
   };
 }
 
+function reviewError(task) {
+  if (task.impact !== 'high') return null;
+  if (!task.reviewer || !text(task.reviewer.agent)) return 'review-required';
+  if (task.reviewer.agent === task.dispatch?.agent) return 'reviewer-not-independent';
+  if (task.reviewer.outcome !== 'accept') return 'review-rejected';
+  if ((task.reviewer.findings || []).some((f) => f.severity === 'blocking' && f.resolved !== true)) return 'review-findings-unresolved';
+  return null;
+}
+
+export function recordReview(plan, { taskId, agent, outcome, findings = [], at = null } = {}) {
+  const next = clone(normalizePlan(plan, { now: at || Date.now() }));
+  const task = next.tasks.find((row) => row.id === taskId);
+  if (!task) return { ok: false, error: 'task-unknown', plan: next };
+  if (!text(agent)) return { ok: false, error: 'reviewer-required', plan: next };
+  if (!['accept', 'reject'].includes(outcome)) return { ok: false, error: 'invalid-review-outcome', plan: next };
+  if (!Array.isArray(findings)) return { ok: false, error: 'invalid-review-findings', plan: next };
+  task.reviewer = { agent: text(agent, 120), outcome, findings: clone(findings), at: iso(at || Date.now()) };
+  return { ok: true, plan: next, task };
+}
+
 export function validatePlan(plan, { workers = null, fleet = null, policy = {}, now = Date.now() } = {}) {
   const p = plan && typeof plan === 'object' ? normalizePlan(plan, { now }) : null;
   if (Array.isArray(workers) && Array.isArray(fleet?.lanes)) {
@@ -518,6 +540,8 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
 
   for (const task of p.tasks) {
     const label = task.id || '(unnamed task)';
+    const review = task.dispatch ? reviewError(task) : null;
+    if (review) blocking.push(finding(review, `${label} requires an independent accepted review with no unresolved blocking findings`, { taskId: task.id }));
     if (!task.id) blocking.push(finding('task-id-missing', 'every executable task needs a stable id', { taskId: null }));
     if (!task.objective) blocking.push(finding('task-objective-missing', `${label} has no objective`, { taskId: task.id ?? null }));
     if (!task.files.length) blocking.push(finding('files-missing', `${label} has no Files: allowlist`, { taskId: task.id ?? null }));
@@ -814,7 +838,7 @@ export function dispatchGate(plan, {
   const byId = new Map(p.tasks.map((row) => [row.id, row]));
   const pending = (task.dependsOn || []).filter((dep) => {
     const row = byId.get(dep);
-    return !row || row.state !== 'accepted';
+    return !row || (row.state !== 'accepted' && !(task.origin === 'reviewer-gate' && row.state === 'verifying'));
   });
   if (pending.length) return blockedGate(p, 'dependency-pending', `task ${task.id} waits for ${pending.join(', ')}`, { taskId, requires: ['dependency'] });
 
@@ -890,6 +914,20 @@ export function markDispatched(plan, {
     revision: next.revision,
     at: dispatchedAt
   };
+  // A new attempt needs a fresh review; the reviewer task itself is routine.
+  if (task.impact === 'high') {
+    task.reviewer = null;
+    const reviewerId = `review:${task.id}`;
+    if (!next.tasks.some((row) => row.id === reviewerId)) {
+      next.tasks.push(normalizeTask({
+        id: reviewerId, objective: `Independently review ${task.id}: ${task.objective}`,
+        taskType: 'review', capabilities: ['review'], impact: 'routine',
+        dependsOn: [task.id], origin: 'reviewer-gate', files: task.files,
+        acceptance: ['Record an independent review outcome and findings for ' + task.id],
+        verify: task.verify
+      }, next.tasks.length));
+    }
+  }
   next.state = ['ready', 'authorized'].includes(next.state) ? 'executing' : next.state;
   next.execution = { ...(next.execution || {}), startedAt: (next.execution && next.execution.startedAt) || dispatchedAt };
   next.updatedAt = dispatchedAt;
@@ -916,6 +954,8 @@ export function markTaskAccepted(plan, { taskId, result = null, at = null } = {}
   const next = clone(normalizePlan(plan, { now: at || Date.now() }));
   const task = next.tasks.find((row) => row.id === taskId);
   if (!task) return { ok: false, error: 'task-unknown', plan: next };
+  const review = reviewError(task);
+  if (review) return { ok: false, error: review, plan: next };
   task.state = 'accepted';
   task.result = result == null ? task.result : clone(result);
   task.paused = false;
