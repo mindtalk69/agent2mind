@@ -32,6 +32,12 @@ agent2mind uninstall-service --port 7317
 A port other than 7317 gets its own unit name, so two instances can coexist — give the second one
 `--state <dir>`.
 
+Where it keeps its data: from a git checkout, in the repo's `data/`, as before. Installed with npm,
+the package folder is replaced on every upgrade, so strategy, providers, caches and logs live in
+`<state dir>/data` instead (default `~/.config/agent2mind/data`; `--state` or `AGENT2MIND_STATE`
+moves it, and each instance with its own state has its own data). `AGENT2MIND_DATA` overrides the
+folder outright. A fresh install starts from a neutral strategy built from the agents it finds.
+
 The server runs as the account that owns the agents it should manage. By default that is **the
 current account** and its `$HOME`; `A2M_RUN_AS=orca` switches to Orca. The account matters because
 `~/.pi`, `~/.profile`, `~/.bashrc`, the agent binaries and the credential vault all live in that

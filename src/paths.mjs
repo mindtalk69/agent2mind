@@ -8,7 +8,16 @@ export const HOME = process.env.AGENT2MIND_AGENT_HOME || process.env.HOME || os.
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const STATE_DIR = process.env.AGENT2MIND_STATE || path.join(HOME, '.config', 'agent2mind');
 export const ENV_FILE = path.join(STATE_DIR, 'env.sh');
-export const DATA_FILE = path.join(ROOT, 'data', 'strategy.json');
+// Mutable data (strategy, providers, caches, logs). In a git checkout it stays in the repo's data/,
+// as before. Installed from npm the package folder is replaced on every upgrade, so it moves to the
+// state directory instead. AGENT2MIND_DATA overrides both. data/routing-policy.json is read-only and
+// ships with the code, so it is read from ROOT, not from here.
+export const INSTALLED = ROOT.split(path.sep).includes('node_modules');
+export const DATA_DIR = process.env.AGENT2MIND_DATA
+  ? path.resolve(process.env.AGENT2MIND_DATA)
+  : (INSTALLED ? path.join(STATE_DIR, 'data') : path.join(ROOT, 'data'));
+export const dataFile = (name) => path.join(DATA_DIR, name);
+export const DATA_FILE = dataFile('strategy.json');
 export const PROFILE = path.join(HOME, '.profile');
 export const BASHRC = path.join(HOME, '.bashrc');
 export const CLAUDE_MD = path.join(HOME, '.claude', 'CLAUDE.md');

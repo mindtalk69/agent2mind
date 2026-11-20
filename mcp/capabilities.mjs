@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { recommendFromCapabilities } from '../src/capabilities.mjs';
 import { evaluateAssignment } from '../src/delegation.mjs';
 import { checkDecision } from '../src/jev.mjs';
@@ -8,9 +7,9 @@ import { recordCoordination, readCoordination, deriveCoordination, readCoordinat
 import { modelgrepLookup, createEvidenceCache } from '../src/model-evidence.mjs';
 import { createAssessor } from '../src/assessment.mjs';
 import { createRegistryStore, adviseWorkers } from '../src/capability-registry.mjs';
+import * as P from '../src/paths.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SNAPSHOT = process.env.AGENT2MIND_CAPABILITIES || path.join(ROOT, 'data', 'capabilities.json');
+const SNAPSHOT = process.env.AGENT2MIND_CAPABILITIES || P.dataFile('capabilities.json');
 
 function readSnapshot() {
   try { return JSON.parse(fs.readFileSync(SNAPSHOT, 'utf8')); }

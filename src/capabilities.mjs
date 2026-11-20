@@ -267,7 +267,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, observed
   return base;
 }
 
-export function writeCapabilitiesSnapshot(caps, file = path.join(P.ROOT, 'data', 'capabilities.json')) {
+export function writeCapabilitiesSnapshot(caps, file = P.dataFile('capabilities.json')) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(caps, null, 2) + '\n');

@@ -93,7 +93,7 @@ export function defaultCoordinationLog() {
 }
 
 export function sharedCoordinationLog() {
-  return process.env.AGENT2MIND_SHARED_COORDINATION_LOG || path.join(P.ROOT, 'data', 'coordination.jsonl');
+  return process.env.AGENT2MIND_SHARED_COORDINATION_LOG || P.dataFile('coordination.jsonl');
 }
 
 // Supervisor reports are persisted separately so an inbox read does not have

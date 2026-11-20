@@ -240,7 +240,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
 /* ---------- local inputs -------------------------------------------------------------------- */
 
 export function capabilitiesPath() {
-  return process.env.AGENT2MIND_CAPABILITIES || path.join(P.ROOT, 'data', 'capabilities.json');
+  return process.env.AGENT2MIND_CAPABILITIES || P.dataFile('capabilities.json');
 }
 export function readCapabilitiesSnapshot(file = capabilitiesPath()) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }

@@ -205,7 +205,7 @@ export async function codexRateLimits(opts = {}) {
   return value;
 }
 
-export function readCapacityOverrides(file = path.join(P.ROOT, 'data', 'capacity.json')) {
+export function readCapacityOverrides(file = P.dataFile('capacity.json')) {
   try {
     const j = JSON.parse(read(file) || '{}');
     return j && typeof j.agents === 'object' ? j.agents : {};

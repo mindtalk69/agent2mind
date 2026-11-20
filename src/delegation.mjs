@@ -573,7 +573,7 @@ export function defaultAssignmentLog() {
 // works without a shared state directory; it contains decisions and evidence,
 // never private reasoning or secrets.
 export function sharedAssignmentLog() {
-  return process.env.AGENT2MIND_SHARED_ASSIGNMENT_LOG || path.join(P.ROOT, 'data', 'assignments.jsonl');
+  return process.env.AGENT2MIND_SHARED_ASSIGNMENT_LOG || P.dataFile('assignments.jsonl');
 }
 
 function appendLine(target, record, mode) {
