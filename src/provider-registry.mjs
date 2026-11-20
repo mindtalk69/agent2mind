@@ -111,7 +111,7 @@ export function loadModels(options = {}) {
   return (loadProviders(options).models || []).map(normalizeModel);
 }
 
-function normalizeBinding(raw) {
+export function normalizeBinding(raw) {
   if (!raw || !raw.agent || !ID_RE.test(raw.target || '') || !['native', 'provider'].includes(raw.mode)) throw new Error('invalid binding');
   if (raw.mode === 'provider' && !ID_RE.test(raw.providerId || '')) throw new Error('binding requires providerId');
   if (raw.modelId && !MODEL_RE.test(raw.modelId)) throw new Error('invalid binding modelId');
@@ -158,6 +158,19 @@ export function resolveBinding(strategy, agent, { target = 'default', file = pro
   return { ...binding, resolvedTarget };
 }
 
+// Default-target bindings migrated from legacy deployment selections may refer
+// to a deployment absent from the separate model catalog. Named targets stay strict.
+function bindingModel(binding, provider, registry) {
+  if (!binding.modelId || binding.mode === 'native') return null;
+  const model = (registry.models || []).find((m) => m.id === binding.modelId && m.providerId === binding.providerId);
+  if (model) return model;
+  if (binding.target === 'default' && provider) return {
+    id: binding.modelId, providerId: provider.id, deployment: binding.modelId,
+    wireApi: provider.wireApi || kindMeta(provider.kind).codexWireApi || 'responses'
+  };
+  throw new Error(`unknown model: ${binding.modelId}`);
+}
+
 // Pure resolution against supplied records; adapters can pass home explicitly
 // and never fall back to process.env.HOME for a named target.
 export function resolveBindingRecords(binding, target, registry) {
@@ -166,8 +179,7 @@ export function resolveBindingRecords(binding, target, registry) {
   const resolvedTarget = normalizeTarget(target);
   const provider = b.mode === 'native' ? null : registry.providers.find((p) => p.id === b.providerId);
   if (b.mode === 'provider' && !provider) throw new Error(`unknown provider: ${b.providerId}`);
-  const model = b.modelId ? (registry.models || []).find((m) => m.id === b.modelId && m.providerId === b.providerId) : null;
-  if (b.mode === 'provider' && b.modelId && !model) throw new Error(`unknown model: ${b.modelId}`);
+  const model = bindingModel(b, provider, registry);
   return { binding: b, target: resolvedTarget, home: resolvedTarget.home, provider, model };
 }
 
@@ -388,15 +400,6 @@ export function resolveProvider(strategy, agent, { file = providersFile(), fallb
     const binding = resolveBinding(strategy, agent, { target, file });
     const resolvedTarget = binding.resolvedTarget;
     const registry = loadProviders({ file: resolvedTarget.providersPath });
-    // Legacy model selections can be typed deployments absent from the catalog.
-    // Preserve that evidence only for the default target during migration.
-    const legacy = target === 'default' ? (strategy?.agents || []).find((a) => a.id === agent) : null;
-    if (legacy && binding.modelId && legacy.providerModels?.[binding.providerId] === binding.modelId &&
-        !(registry.models || []).some((m) => m.id === binding.modelId && m.providerId === binding.providerId)) {
-      const p = registry.providers.find((p) => p.id === binding.providerId);
-      if (p) registry.models = [...(registry.models || []), { id: binding.modelId, providerId: p.id,
-        deployment: binding.modelId, wireApi: p.wireApi || kindMeta(p.kind).codexWireApi }];
-    }
     const wanted = providerId || (fallback ? binding.fallback[0] : binding.providerId);
     const selected = { ...binding, mode: wanted ? 'provider' : 'native', providerId: wanted || null,
       modelId: wanted === binding.providerId ? binding.modelId : null, fallback: [] };

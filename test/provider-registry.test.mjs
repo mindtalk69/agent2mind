@@ -524,3 +524,21 @@ test('legacy binding migration is pure, idempotent and preserves explicit pairs'
   const native = { agent: 'codex', target: 'default', mode: 'native', providerId: null, modelId: null, fallback: [] };
   assert.deepEqual(migrateBindings({ ...strategy, bindings: [native] }).bindings, [native]);
 });
+
+test('exported normalizeBinding validates and deduplicates fallback', async () => {
+  const { normalizeBinding } = await import('../src/provider-registry.mjs');
+  const binding = { agent: 'codex', target: 'default', mode: 'provider', providerId: 'azure-main', fallback: ['other', 'other'] };
+  assert.deepEqual(normalizeBinding(binding), { ...binding, modelId: null, fallback: ['other'] });
+  assert.throws(() => normalizeBinding({ ...binding, providerId: '' }), /providerId/);
+});
+
+test('record resolution accepts migrated legacy deployment ids without mutating registry', () => {
+  const strategy = migrateBindings({ agents: [{ id: 'codex', provider: 'azure-main', providerModels: { 'azure-main': 'typed-deployment' } }] });
+  const registry = { providers: [azure({ id: 'azure-main', wireApi: 'chat' })], models: [] };
+  const before = JSON.stringify(registry);
+  const result = resolveBindingRecords(strategy.bindings[0], { id: 'default', account: 'operator', home: '/target/home' }, registry);
+  assert.equal(result.model.deployment, 'typed-deployment');
+  assert.equal(result.model.wireApi, 'chat');
+  assert.equal(JSON.stringify(registry), before);
+  assert.throws(() => resolveBindingRecords({ ...strategy.bindings[0], target: 'other' }, { id: 'other', account: 'operator', home: '/target/home' }, registry), /unknown model/);
+});

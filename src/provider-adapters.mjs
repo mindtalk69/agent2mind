@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey, canonicalEndpoint } from './provider-kinds.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
@@ -297,7 +298,7 @@ export function opencodeConfig(raw, provider, { model = '', home = process.env.H
   models[id] = { ...(models[id] || {}), name: models[id]?.name || id };
   j.provider[providerId] = {
     ...prior,
-    npm: '@ai-sdk/openai-compatible',
+    npm: provider.wireApi === 'responses' ? '@ai-sdk/openai' : '@ai-sdk/openai-compatible',
     name: prior.name || provider.label || providerId,
     options: {
       ...(prior.options || {}),
@@ -367,7 +368,6 @@ export function clineConfig(raw, provider, { model = '', home = process.env.HOME
       model: modelId,
       ...(baseUrl ? { baseUrl } : {})
     },
-    updatedAt: new Date().toISOString(),
     tokenSource: prior.tokenSource || 'manual'
   };
   j.version = Number.isFinite(j.version) ? j.version : 1;
@@ -480,4 +480,28 @@ export function providerConfigChanges(agentId, provider, { model = '', home = pr
   if (agentId === 'opencode') return [providerConfigChange(agentId, provider, { model, home, readFile })];
   const one = providerConfigChange(agentId, provider, { model, home, readFile });
   return one ? [one] : [];
+}
+
+// Renderers only read the supplied target's files; applying changes is the caller's job.
+for (const adapter of Object.values(ADAPTERS)) {
+  adapter.managed = adapter.id !== 'qwen';
+  adapter.reason = adapter.managed ? null : 'env-only adapter; configuration is app-managed';
+  adapter.render = ({ provider, model, target, fs: fileSystem = fs }) => {
+    if (!adapter.managed || !provider || provider === 'native' || provider.kind === 'native') {
+      const changes = [];
+      Object.defineProperty(changes, 'reason', { value: adapter.reason || 'native app-managed provider' });
+      return changes;
+    }
+    if (!target || !path.isAbsolute(target.home || '')) throw new Error('target home must be absolute');
+    const selected = typeof model === 'object' && model ? model : null;
+    const effective = selected?.wireApi ? { ...provider, wireApi: selected.wireApi } : provider;
+    const readFile = (file) => {
+      try { return fileSystem.readFileSync(file, 'utf8'); }
+      catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+    };
+    return providerConfigChanges(adapter.id, effective, {
+      model: selected ? selected.deployment || selected.id : model || '', home: target.home, readFile
+    }).map((change) => ({ ...change,
+      hash: createHash('sha256').update(change.before).digest('hex') }));
+  };
 }
