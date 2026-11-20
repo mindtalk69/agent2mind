@@ -41,7 +41,8 @@
       ],
       "verified": "2026-11-20",
       "log_lines": 75,
-      "flags": "--approve-for-me --model gpt-6.1-sol"
+      "flags": "--approve-for-me --model gpt-6.1-sol",
+      "verifiedAt": "2026-11-20T19:04:00.239Z"
     },
     {
       "agent": "muse",
@@ -56,7 +57,8 @@
       ],
       "verified": "2026-11-21",
       "log_lines": 49,
-      "flags": "--disable-approval --trust-workspace --model muse-spark-1.3"
+      "flags": "--disable-approval --trust-workspace --model muse-spark-1.3",
+      "verifiedAt": "2026-11-20T19:04:01.974Z"
     },
     {
       "agent": "agy",
@@ -71,7 +73,81 @@
       ],
       "verified": "2026-11-20",
       "log_lines": 55,
-      "flags": "--dangerously-skip-permissions --model gemini-3.8-flash-high"
+      "flags": "--dangerously-skip-permissions --model gemini-3.8-flash-high",
+      "note": "operator raised the quota 2026-11-21",
+      "verifiedAt": "2026-11-20T19:04:04.017Z"
+    },
+    {
+      "agent": "dsh",
+      "lane": "review",
+      "model": "deepseek-v4-pro",
+      "ready": false,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "review",
+        "core",
+        "research"
+      ],
+      "verified": "2026-11-21",
+      "log_lines": 68,
+      "flags": "--model deepseek-v4-pro",
+      "note": "unauthenticated 2026-11-21: DEEPSEEK_API_KEY missing"
+    },
+    {
+      "agent": "kimi",
+      "lane": "review",
+      "model": "kimi-code/k3.1-pro",
+      "ready": false,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "review",
+        "core",
+        "research"
+      ],
+      "verified": "2026-11-21",
+      "log_lines": 0,
+      "flags": "--model kimi-code/k3.1-pro",
+      "note": "unauthenticated 2026-11-21: --prompt conflicts with the dispatcher --auto default"
+    },
+    {
+      "agent": "grok",
+      "lane": "review",
+      "model": "grok-4.7",
+      "ready": false,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "review",
+        "core",
+        "research"
+      ],
+      "verified": "2026-11-21",
+      "log_lines": 1,
+      "flags": "--always-approve --model grok-4.7",
+      "note": "unauthenticated 2026-11-21: grok not signed in"
+    },
+    {
+      "agent": "opencode",
+      "lane": "review",
+      "model": "opencode-go/glm-5.3-flash",
+      "ready": false,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "review",
+        "core",
+        "research"
+      ],
+      "verified": "2026-11-21",
+      "log_lines": 25,
+      "flags": "-m opencode-go/glm-5.3-flash",
+      "note": "unauthenticated 2026-11-21: providers/opencode-go.key missing"
     }
   ]
 }

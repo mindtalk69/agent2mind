@@ -136,17 +136,21 @@
       "id": "P2-adapter-contract",
       "taskType": "core",
       "impact": "high",
-      "objective": "Make adapters pure renderers with a managed flag and model-level wireApi, so Azure chat vs responses is decided per model.",
+      "objective": "Make adapters pure renderers with a managed flag and model-level wireApi, and extract the legacy deployment-model shim so the pure resolver handles migrated bindings.",
       "deliverable": "render() returns Change[] without touching disk; model.wireApi overrides provider.wireApi; native-only adapters report managed:false and render [].",
       "files": [
         "src/provider-adapters.mjs",
         "src/provider-kinds.mjs",
-        "test/provider-adapters.test.mjs"
+        "src/provider-registry.mjs",
+        "test/provider-adapters.test.mjs",
+        "test/provider-registry.test.mjs"
       ],
       "acceptance": [
         "render() performs no filesystem writes",
         "a model with wireApi responses renders the responses client for opencode",
-        "an unmanaged adapter returns an empty change list and a reason"
+        "an unmanaged adapter returns an empty change list and a reason",
+        "resolveBindingRecords resolves a migrated legacy deployment id instead of throwing (one shared shim with resolveProvider)",
+        "normalizeBinding is exported for adapters and tests"
       ],
       "verify": "npm test",
       "dependsOn": [
