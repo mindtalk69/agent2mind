@@ -26,6 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as P from './paths.mjs';
+import { laneFreshness } from './capacity.mjs';
 
 export const SCHEMA_VERSION = 1;
 
@@ -367,7 +368,8 @@ export function fileConflicts(tasks = []) {
 }
 
 const busyWorker = (worker) => !!(worker && (worker.busy === true || (worker.capacity && worker.capacity.status === 'busy')));
-const workerEligible = (worker, task) => {
+const workerEligible = (worker, task, options = {}) => {
+  if (worker && task.impact === 'high' && laneFreshness(worker, { ...options, liveModel: worker.liveModel ?? worker.capacity?.liveModel, freshnessDays: options.freshnessDays ?? worker.freshnessDays }).stale) return false;
   if (!worker || !worker.id || COORDINATORS.has(worker.id)) return false;
   if (worker.ready === false || worker.dispatchable === false || worker.enabled === false) return false;
   if (worker.modelAvailable === false) return false;
@@ -380,9 +382,9 @@ const workerEligible = (worker, task) => {
 
 // Assignment is a scheduling decision, not a readiness defect. Busy lanes
 // queue; only "no eligible lane" blocks a plan.
-export function assignmentForTask(task, workers = []) {
+export function assignmentForTask(task, workers = [], options = {}) {
   const roster = (Array.isArray(workers) ? workers : []).filter((w) => w && w.id);
-  const eligible = roster.filter((worker) => workerEligible(worker, task));
+  const eligible = roster.filter((worker) => workerEligible(worker, task, options));
   const idle = eligible.find((worker) => !busyWorker(worker));
   if (idle) return { status: 'assigned', agent: idle.id, model: idle.model || null, lane: idle.lane || null, queued: false, eligible: eligible.map((w) => w.id) };
   if (eligible.length) return { status: 'queued', agent: eligible[0].id, model: eligible[0].model || null, lane: eligible[0].lane || null, queued: true, eligible: eligible.map((w) => w.id) };
@@ -491,6 +493,12 @@ export function jevAssessmentState(plan = {}) {
 
 export function validatePlan(plan, { workers = null, fleet = null, policy = {}, now = Date.now() } = {}) {
   const p = plan && typeof plan === 'object' ? normalizePlan(plan, { now }) : null;
+  if (Array.isArray(workers) && Array.isArray(fleet?.lanes)) {
+    workers = workers.map((worker) => {
+      const lane = fleet.lanes.find((lane) => (lane.agent || lane.id) === worker.id && (!worker.lane || lane.lane === worker.lane));
+      return lane ? { ...worker, model: lane.model, verifiedAt: lane.verifiedAt, freshnessDays: fleet.policy?.freshnessDays ?? worker.freshnessDays } : worker;
+    });
+  }
   const blocking = [];
   const advisory = [];
   if (!p) {
@@ -552,10 +560,16 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
   if (Array.isArray(workers) && p.tasks.length) {
     if (!workers.length) blocking.push(finding('no-workers', 'no worker is available or assigned for this plan'));
     for (const task of p.tasks) {
-      const assignment = assignmentForTask(task, workers);
+      const freshnessOptions = { now, freshnessDays: policy.freshnessDays ?? fleet?.policy?.freshnessDays };
+      const stale = workers.filter((worker) => workerEligible(worker, { ...task, impact: 'routine' }))
+        .map((worker) => ({ worker, freshness: laneFreshness(worker, { ...freshnessOptions, freshnessDays: freshnessOptions.freshnessDays ?? worker.freshnessDays, liveModel: worker.liveModel ?? worker.capacity?.liveModel }) }))
+        .filter((row) => row.freshness.stale);
+      const staleDetail = stale.map(({ worker, freshness }) => `lane "${worker.lane || worker.id}" (${worker.id}): ${freshness.reasons.join('; ')}`).join('; ');
+      const assignment = assignmentForTask(task, workers, freshnessOptions);
+      if (stale.length) advisory.push(finding('lane-stale', staleDetail, { severity: 'advisory', taskId: task.id }));
       assignments[task.id || `task-${task.index + 1}`] = assignment;
       if (assignment.status === 'unassigned') {
-        blocking.push(finding('no-eligible-lane', `${task.id || '(unnamed task)'} has no eligible lane for ${(task.capabilities || []).join(', ') || 'the stated work'}`, { taskId: task.id ?? null }));
+        blocking.push(finding('no-eligible-lane', `${task.id || '(unnamed task)'} has no eligible lane for ${(task.capabilities || []).join(', ') || 'the stated work'}${staleDetail ? ': ' + staleDetail : ''}`, { taskId: task.id ?? null }));
       } else if (assignment.status === 'queued') {
         advisory.push(finding('assignment-queued', `${task.id || '(unnamed task)'} is qualified but ${assignment.agent} is busy; queued rather than reassigned`, { severity: 'advisory', taskId: task.id ?? null }));
       }
@@ -763,8 +777,9 @@ function blockedGate(plan, code, detail, extra = {}) {
 // obsolete revision never launches a task, cancellation wins over everything,
 // and an already-dispatched task is a no-op rather than a second execution.
 export function dispatchGate(plan, {
-  taskId = null, revision = null, workers = null, at = null
+  taskId = null, revision = null, workers = null, at = null, policy = {}
 } = {}) {
+  const now = at || Date.now();
   if (!plan) return blockedGate(null, 'plan-missing', 'no plan record; a compact task needs no plan, but a plan dispatch does', { taskId });
   const p = clone(normalizePlan(plan, { now: at || Date.now() }));
   if (p.state === 'cancelled') return blockedGate(p, 'plan-cancelled', 'the plan is cancelled; cancellation prevents further dispatch', { taskId, requires: ['operator-restart'] });
@@ -821,8 +836,8 @@ export function dispatchGate(plan, {
 
   let assignment = task.assignment || null;
   if (Array.isArray(workers)) {
-    assignment = assignmentForTask(task, workers);
-    if (assignment.status === 'unassigned') return blockedGate(p, 'no-eligible-lane', `task ${task.id} has no eligible lane`, { taskId, requires: ['worker'] });
+    assignment = assignmentForTask(task, workers, { now, freshnessDays: policy.freshnessDays });
+    if (assignment.status === 'unassigned') return blockedGate(p, 'no-eligible-lane', `task ${task.id} has no eligible lane: ${workers.map((w) => 'lane ' + (w.lane || w.id) + ': ' + laneFreshness(w, { now, liveModel: w.liveModel ?? w.capacity?.liveModel, freshnessDays: policy.freshnessDays ?? w.freshnessDays }).reasons.join('; ')).join('; ')}`, { taskId, requires: ['worker'] });
     if (assignment.status === 'queued') {
       return {
         ...blockedGate(p, 'assignment-queued', `task ${task.id} is qualified but ${assignment.agent} is busy; queued`, { taskId, requires: ['wait-for-capacity'] }),
@@ -842,7 +857,14 @@ export function dispatchGate(plan, {
     task,
     assignment,
     authorization: p.authorization,
-    advisory: (p.findings || []).filter((f) => f.revision === p.revision && f.severity === 'advisory' && !f.resolved)
+    advisory: [
+      ...(p.findings || []).filter((f) => f.revision === p.revision && f.severity === 'advisory' && !f.resolved),
+      ...(Array.isArray(workers) ? workers.filter((w) => w.id === assignment?.agent && w.lane === assignment?.lane)
+        .flatMap((w) => {
+          const freshness = laneFreshness(w, { now, liveModel: w.liveModel ?? w.capacity?.liveModel, freshnessDays: policy.freshnessDays ?? w.freshnessDays });
+          return freshness.stale ? [finding('lane-stale', `lane "${w.lane || w.id}": ${freshness.reasons.join('; ')}`, { severity: 'advisory', taskId })] : [];
+        }) : [])
+    ]
   };
 }
 

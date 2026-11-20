@@ -276,6 +276,7 @@ export function buildCapacity({
     out[a.id] = {
       agent: a.id,
       model: s.model || a.model?.value || null,
+      liveModel: a.model?.value || null,
       status: activeRuns ? 'busy' : 'idle',
       activeRuns,
       provider: prov.provider,
@@ -294,4 +295,18 @@ export function buildCapacity({
     };
   }
   return out;
+}
+
+// Reading freshness never records a verification.
+export function laneFreshness(lane = {}, { liveModel = null, freshnessDays = 14, now = Date.now() } = {}) {
+  const days = typeof freshnessDays === 'number' && Number.isFinite(freshnessDays) && freshnessDays >= 0 ? freshnessDays : 14;
+  const reasons = [];
+  if (!liveModel) reasons.push('live model is unknown');
+  else if (lane.model !== liveModel) reasons.push(`configured model ${lane.model || '(missing)'} differs from live model ${liveModel}`);
+  const checkedAt = new Date(now).getTime();
+  const verified = Date.parse(lane.verifiedAt);
+  if (!lane.verifiedAt) reasons.push('verifiedAt is missing');
+  else if (!Number.isFinite(verified) || verified > checkedAt) reasons.push('verifiedAt is invalid or in the future');
+  else if (checkedAt - verified > days * 86400000) reasons.push(`verification is older than ${days} days`);
+  return { model: lane.model || null, verifiedAt: lane.verifiedAt || null, liveModel, freshnessDays: days, stale: reasons.length > 0, reasons };
 }
