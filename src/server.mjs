@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, DISPATCH as P_DISPATCH } from './paths.mjs';
+import { ROOT, STATE_DIR, DISPATCH as P_DISPATCH } from './paths.mjs';
 import { scanAll, probeBin } from './scan.mjs';
 import { AGENTS, addAgent, removeAgent } from './agents.mjs';
 import { discoverAgents } from './discovery.mjs';
@@ -10,6 +10,8 @@ import * as S from './strategy.mjs';
 import * as OR from './openrouter.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
 import { inspectTooling, toolingApply } from './tooling.mjs';
+import { TOOL_CATALOG, listState } from './tool-catalog.mjs';
+import { backupFile } from './backup.mjs';
 import { planMcpRegistration, applyMcpRegistration } from './mcp-register.mjs';
 import { thirdPartyPayload } from './third-party.mjs';
 import { projectActivity } from './activity.mjs';
@@ -86,6 +88,25 @@ let cache = { at: 0, value: null };
 // blocks on the app-server handshake. buildCapacity reads the cache.
 codexRateLimits().catch(() => {});
 setInterval(() => codexRateLimits().catch(() => {}), 5 * 60e3).unref();
+
+const toolsFile = path.join(STATE_DIR, 'tools.json');
+function readTools() {
+  try { return JSON.parse(fs.readFileSync(toolsFile, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return { projects: {} }; throw error; }
+}
+function toolsPayload(project, agent, config) {
+  const settings = Object.hasOwn(config.projects || {}, project.name) ? config.projects[project.name] : {};
+  const overrides = settings.agentOverrides?.[agent] || {};
+  const evidence = inspectTooling(project.dir);
+  const installEvidence = {
+    rtk: { installed: evidence.rtk, projectFile: evidence.rtk, codexHook: evidence.codexHook },
+    jcodemunch: { installed: evidence.agentsPolicy || evidence.claudePolicy, agentsPolicy: evidence.agentsPolicy, claudePolicy: evidence.claudePolicy },
+    tokeneconomizer: { installed: evidence.te, ready: evidence.teReady, agents: evidence.teAgents },
+    skills: { installed: null }
+  };
+  return { project: project.name, agent, tools: listState({ projectDefaults: settings.projectDefaults, agentOverrides: overrides })
+    .map((tool) => ({ ...tool, override: overrides[tool.id] ?? null, installEvidence: installEvidence[tool.id] })) };
+}
 
 function allRows(scan) {
   const rows = [];
@@ -630,6 +651,34 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/third-party' && req.method === 'GET') {
       return json(res, 200, thirdPartyPayload());
+    }
+    if ((url.pathname === '/api/tools' && req.method === 'GET') ||
+        (url.pathname === '/api/tools/override' && req.method === 'POST')) {
+      const write = req.method === 'POST';
+      const input = write ? await body(req) : Object.fromEntries(url.searchParams);
+      const scan = scanAll();
+      const project = scan.projects.find((p) => p.name === input.project);
+      if (!project) return json(res, 400, { error: 'unknown project' });
+      if (!AGENTS.some((a) => a.id === input.agent)) return json(res, 400, { error: 'unknown agent' });
+      if (write && !TOOL_CATALOG.some((t) => t.id === input.tool)) return json(res, 400, { error: 'unknown tool' });
+      if (write && input.enabled !== null && typeof input.enabled !== 'boolean') {
+        return json(res, 400, { error: 'enabled must be a boolean or null (inherit)' });
+      }
+      const config = readTools();
+      if (write) {
+        config.projects = Object.assign(Object.create(null), config.projects);
+        const settings = config.projects[project.name] ||= {};
+        settings.agentOverrides ||= {};
+        const overrides = settings.agentOverrides[input.agent] ||= {};
+        if (input.enabled === null) delete overrides[input.tool];
+        else overrides[input.tool] = input.enabled;
+        fs.mkdirSync(STATE_DIR, { recursive: true });
+        backupFile(toolsFile);
+        const temporary = toolsFile + '.tmp';
+        fs.writeFileSync(temporary, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
+        fs.renameSync(temporary, toolsFile);
+      }
+      return json(res, 200, toolsPayload(project, input.agent, config));
     }
     if (url.pathname === '/api/tooling' && req.method === 'POST') {
       const b = await body(req);

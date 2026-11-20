@@ -387,6 +387,7 @@ test('provider setup and apply share authorization and reject unconfirmed writes
   await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
   const port = listener.address().port;
   await new Promise((resolve) => listener.close(resolve));
+  fs.mkdirSync(path.join(dir, 'fixture-project', '.git'), { recursive: true });
   const registry = path.join(dir, 'providers.json');
   fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [{ id: 'fixture', label: 'Fixture', kind: 'openai', endpoint: 'https://example.invalid/v1', models: ['fixture-model'], auth: { mode: 'api-key' } }] }));
   const child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env: { ...process.env,
@@ -419,9 +420,77 @@ test('provider setup and apply share authorization and reject unconfirmed writes
     const preview = await planned.json();
     assert.ok(preview.targets.every((t) => t.changes.every((c) => !('before' in c) && !('after' in c))));
     assert.equal((await fetch(base + '/catalog.js', { headers })).status, 200);
+    const toolsUrl = base + '/api/tools?project=fixture-project&agent=codex';
+    assert.equal((await fetch(toolsUrl)).status, 401);
+    const readTools = async () => {
+      const response = await fetch(toolsUrl, { headers });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const fresh = await readTools();
+    assert.equal(fresh.tools.length, 4);
+    assert.equal(fresh.tools[0].defaultOn, true);
+    assert.equal(fresh.tools[0].enabled, true);
+    assert.equal(fresh.tools[0].override, null);
+    assert.equal(fresh.tools[0].installEvidence.installed, false);
+    fs.writeFileSync(path.join(dir, 'tools.json'), JSON.stringify({ projects: {
+      'fixture-project': { projectDefaults: { rtk: true } }
+    } }));
+    const override = (values) => fetch(base + '/api/tools/override', { method: 'POST', headers,
+      body: JSON.stringify({ project: 'fixture-project', agent: 'codex', tool: 'rtk', ...values }) });
+    const off = await override({ enabled: false });
+    assert.equal(off.status, 200);
+    assert.equal((await off.json()).tools[0].enabled, false);
+    assert.equal((await readTools()).tools[0].source, 'agent-override');
+    assert.equal((await readTools()).tools[0].override, false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'tools.json'))).projects['fixture-project'].agentOverrides.codex.rtk, false);
+    const on = await override({ enabled: true });
+    assert.equal((await on.json()).tools[0].override, true);
+    const inherit = await override({ enabled: null });
+    const inherited = (await inherit.json()).tools[0];
+    assert.equal(inherited.override, null);
+    assert.equal(inherited.enabled, true);
+    assert.equal(inherited.source, 'project-default');
+    assert.equal((await readTools()).tools[0].source, 'project-default');
+    for (const values of [{ tool: 'unknown', enabled: true }, { agent: '__proto__', enabled: false },
+      { enabled: 'false' }, { enabled: 0 }, {}]) {
+      const invalid = await override(values);
+      assert.equal(invalid.status, 400);
+      assert.ok((await invalid.json()).error);
+    }
+
   } finally {
     child.kill();
     await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('tool gallery uses shared cards and server responses for tri-state overrides', async () => {
+  const vm = await import('node:vm');
+  const { listState } = await import('../src/tool-catalog.mjs');
+  const listeners = {};
+  const host = { innerHTML: '' };
+  const context = { window: {}, document: { addEventListener: (name, handler) => { listeners[name] = handler; } },
+    S: { scan: { projects: [{ name: 'fresh' }], agents: [{ id: 'codex' }] } },
+    $: () => host, esc: (v) => context.window.CATALOG.escape(v) };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/catalog.js'), 'utf8'), context);
+  const start = app.indexOf('const TOOLS_UI =');
+  const end = app.indexOf('async function loadToolsGallery()', start);
+  vm.runInNewContext(app.slice(start, end), context);
+  const render = (agentOverrides = {}) => context.renderToolsGallery({ tools: listState({ projectDefaults: { rtk: true }, agentOverrides })
+    .map((tool) => ({ ...tool, override: agentOverrides[tool.id] ?? null, installEvidence: { installed: null } })) });
+  render();
+  assert.equal((host.innerHTML.match(/class="catalog-card"/g) || []).length, 4);
+  assert.match(host.innerHTML, />default<.*?>on</s);
+  assert.match(host.innerHTML, /value="inherit" selected/);
+  assert.match(host.innerHTML, /catalog-letter/);
+  render({ rtk: false });
+  assert.match(host.innerHTML, /value="off" selected/);
+  assert.match(host.innerHTML, /agent-override/);
+  render({ rtk: true });
+  assert.match(host.innerHTML, /value="on" selected/);
+  assert.match(app, /fetch\('\/api\/tools\/override'/);
+  assert.match(app, /renderToolsGallery\(data\)/);
 });

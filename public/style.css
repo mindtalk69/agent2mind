@@ -3619,3 +3619,5 @@ body.motion-off:not(.motion-forced) .agent-panel[data-view="character"][data-cha
 .catalog-detail{margin-top:18px}.catalog-scroll{overflow:auto}.overview-table{width:100%;border-collapse:collapse;text-align:left;font-size:12px}
 .overview-table caption{text-align:left;font-weight:700;padding:10px 0}.overview-table th,.overview-table td{padding:6px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #start-overview{margin-bottom:16px;overflow:auto}#providers-result{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}
+
+.tools-selectors{display:flex;flex-wrap:wrap;gap:16px;margin:16px 0}.tools-selectors label,#tools-gallery .catalog-card label{display:flex;gap:8px;align-items:center}#tools-gallery .catalog-card select{max-width:100%}#tools-status{color:var(--warn)}
