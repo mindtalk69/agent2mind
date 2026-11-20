@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
 import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint } from './provider-kinds.mjs';
@@ -30,7 +31,8 @@ export function loadProviders({ file = providersFile() } = {}) {
 
 export function saveProviders(data, { file = providersFile(), backup = true } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const next = JSON.stringify({ version: 1, updated: new Date().toISOString(), providers: data.providers || [] }, null, 2) + '\n';
+  const next = JSON.stringify({ version: 1, updated: new Date().toISOString(), providers: data.providers || [],
+    models: data.models || [], targets: data.targets || [], bindings: data.bindings || [] }, null, 2) + '\n';
   const before = read(file);
   const saved = backup && before ? backupFile(file) : null;
   // Write-then-rename works even when the other account owns the existing file:
@@ -39,6 +41,134 @@ export function saveProviders(data, { file = providersFile(), backup = true } = 
   fs.writeFileSync(tmp, next, { mode: 0o644 });
   fs.renameSync(tmp, file);
   return { file, backup: saved, providers: data.providers || [] };
+}
+
+// Explicit targets never inherit the service account's HOME. Only the legacy
+// default target uses the existing process-level path configuration.
+export function defaultTarget() {
+  return { id: 'default', account: os.userInfo().username, home: P.HOME,
+    providersPath: providersFile(), statePath: P.STATE_DIR, appliesItself: true };
+}
+
+export function targetPath(target, relative = '') {
+  if (!target || !path.isAbsolute(target.home || '')) throw new Error('target home must be absolute');
+  const home = path.resolve(target.home);
+  const resolved = path.resolve(home, relative);
+  const tail = path.relative(home, resolved);
+  if (tail === '..' || tail.startsWith('..' + path.sep) || path.isAbsolute(tail)) {
+    throw new Error('path escapes target home');
+  }
+  return resolved;
+}
+
+export function normalizeTarget(raw) {
+  if (!raw || !ID_RE.test(raw.id || '') || !String(raw.account || '').trim()) throw new Error('invalid target');
+  const home = targetPath(raw);
+  const target = { id: raw.id, account: String(raw.account), home,
+    providersPath: raw.providersPath && path.isAbsolute(raw.providersPath)
+      ? path.resolve(raw.providersPath) : targetPath({ home }, raw.providersPath || '.config/agent2mind/providers.json'),
+    statePath: targetPath({ home }, raw.statePath || '.config/agent2mind'),
+    appliesItself: raw.appliesItself === true };
+  return target;
+}
+
+export function loadTargets(options = {}) {
+  return (loadProviders(options).targets || []).map(normalizeTarget);
+}
+
+export function saveTargets(targets, options = {}) {
+  const rows = targets.map(normalizeTarget);
+  if (new Set(rows.map((t) => t.id)).size !== rows.length) throw new Error('duplicate target');
+  return saveProviders({ ...loadProviders(options), targets: rows }, options);
+}
+
+export function resolveTarget(strategy, id = 'default', { file = providersFile() } = {}) {
+  const targets = [...(strategy?.targets || []), ...(loadProviders({ file }).targets || [])];
+  const target = targets.find((t) => t.id === id);
+  if (target) return normalizeTarget(target);
+  if (id === 'default') return { ...defaultTarget(), providersPath: file };
+  throw new Error(`unknown target: ${id}`);
+}
+
+export function normalizeModel(raw) {
+  if (!raw || !MODEL_RE.test(raw.id || '') || !ID_RE.test(raw.providerId || '') ||
+      !MODEL_RE.test(raw.deployment || raw.id || '') ||
+      !['responses', 'chat'].includes(raw.wireApi)) throw new Error('invalid model');
+  if (raw.verifiedAt != null && !Number.isFinite(Date.parse(raw.verifiedAt))) throw new Error('invalid model verifiedAt');
+  return { id: raw.id, providerId: raw.providerId, deployment: raw.deployment || raw.id,
+    wireApi: raw.wireApi, source: raw.source || 'manual', verifiedAt: raw.verifiedAt || null };
+}
+
+export function saveModels(models, options = {}) {
+  const data = loadProviders(options);
+  const rows = models.map(normalizeModel);
+  if (new Set(rows.map((m) => m.id)).size !== rows.length) throw new Error('duplicate model');
+  for (const m of rows) if (!data.providers.some((p) => p.id === m.providerId)) throw new Error(`unknown provider: ${m.providerId}`);
+  return saveProviders({ ...data, models: rows }, options);
+}
+
+export function loadModels(options = {}) {
+  return (loadProviders(options).models || []).map(normalizeModel);
+}
+
+function normalizeBinding(raw) {
+  if (!raw || !raw.agent || !ID_RE.test(raw.target || '') || !['native', 'provider'].includes(raw.mode)) throw new Error('invalid binding');
+  if (raw.mode === 'provider' && !ID_RE.test(raw.providerId || '')) throw new Error('binding requires providerId');
+  if (raw.modelId && !MODEL_RE.test(raw.modelId)) throw new Error('invalid binding modelId');
+  const fallback = raw.fallback || [];
+  if (!Array.isArray(fallback) || fallback.some((id) => !ID_RE.test(id) || id === raw.providerId)) throw new Error('invalid binding fallback');
+  return { agent: raw.agent, target: raw.target, mode: raw.mode,
+    providerId: raw.mode === 'native' ? null : raw.providerId,
+    modelId: raw.modelId || null, fallback: [...new Set(fallback)] };
+}
+
+// Keep legacy fields intact for existing callers. Explicit pairs always win,
+// including an explicit native binding that overrides a legacy provider.
+export function migrateBindings(strategy) {
+  const next = clone(strategy || {});
+  next.bindings = (next.bindings || []).map(normalizeBinding);
+  for (const a of next.agents || []) {
+    if (next.bindings.some((b) => b.agent === a.id && b.target === 'default')) continue;
+    const providerId = a.provider && a.provider !== 'native' ? a.provider : null;
+    next.bindings.push(normalizeBinding({ agent: a.id, target: 'default',
+      mode: providerId ? 'provider' : 'native', providerId,
+      modelId: providerId ? a.providerModels?.[providerId] : a.model,
+      fallback: a.providerFallback || [] }));
+  }
+  return next;
+}
+
+export function loadBindings(options = {}) {
+  return (loadProviders(options).bindings || []).map(normalizeBinding);
+}
+
+export function saveBindings(bindings, options = {}) {
+  const rows = bindings.map(normalizeBinding);
+  if (new Set(rows.map((b) => JSON.stringify([b.agent, b.target]))).size !== rows.length) throw new Error('duplicate binding');
+  return saveProviders({ ...loadProviders(options), bindings: rows }, options);
+}
+
+export function resolveBinding(strategy, agent, { target = 'default', file = providersFile() } = {}) {
+  const resolvedTarget = resolveTarget(strategy, target, { file });
+  const explicit = [...(strategy?.bindings || []), ...loadBindings({ file })]
+    .find((b) => b.agent === agent && b.target === target);
+  const binding = explicit ? normalizeBinding(explicit) : target === 'default'
+    ? migrateBindings(strategy).bindings.find((b) => b.agent === agent && b.target === target) : null;
+  if (!binding) throw new Error(`unknown binding: ${agent}/${target}`);
+  return { ...binding, resolvedTarget };
+}
+
+// Pure resolution against supplied records; adapters can pass home explicitly
+// and never fall back to process.env.HOME for a named target.
+export function resolveBindingRecords(binding, target, registry) {
+  const b = normalizeBinding(binding);
+  if (b.target !== target.id) throw new Error('binding target mismatch');
+  const resolvedTarget = normalizeTarget(target);
+  const provider = b.mode === 'native' ? null : registry.providers.find((p) => p.id === b.providerId);
+  if (b.mode === 'provider' && !provider) throw new Error(`unknown provider: ${b.providerId}`);
+  const model = b.modelId ? (registry.models || []).find((m) => m.id === b.modelId && m.providerId === b.providerId) : null;
+  if (b.mode === 'provider' && b.modelId && !model) throw new Error(`unknown model: ${b.modelId}`);
+  return { binding: b, target: resolvedTarget, home: resolvedTarget.home, provider, model };
 }
 
 function modelRows(models) {
@@ -252,7 +382,33 @@ export function providerModelFor(strategy, agent, providerId) {
 
 // Resolve the provider a dispatch should use. `fallback: true` picks the first
 // configured fallback; otherwise the default binding is used.
-export function resolveProvider(strategy, agent, { file = providersFile(), fallback = false, providerId = '' } = {}) {
+export function resolveProvider(strategy, agent, { file = providersFile(), fallback = false, providerId = '', target = 'default' } = {}) {
+  const explicit = [...(strategy?.bindings || []), ...loadBindings({ file })].some((b) => b.agent === agent && b.target === target);
+  if (explicit || target !== 'default') {
+    const binding = resolveBinding(strategy, agent, { target, file });
+    const resolvedTarget = binding.resolvedTarget;
+    const registry = loadProviders({ file: resolvedTarget.providersPath });
+    // Legacy model selections can be typed deployments absent from the catalog.
+    // Preserve that evidence only for the default target during migration.
+    const legacy = target === 'default' ? (strategy?.agents || []).find((a) => a.id === agent) : null;
+    if (legacy && binding.modelId && legacy.providerModels?.[binding.providerId] === binding.modelId &&
+        !(registry.models || []).some((m) => m.id === binding.modelId && m.providerId === binding.providerId)) {
+      const p = registry.providers.find((p) => p.id === binding.providerId);
+      if (p) registry.models = [...(registry.models || []), { id: binding.modelId, providerId: p.id,
+        deployment: binding.modelId, wireApi: p.wireApi || kindMeta(p.kind).codexWireApi }];
+    }
+    const wanted = providerId || (fallback ? binding.fallback[0] : binding.providerId);
+    const selected = { ...binding, mode: wanted ? 'provider' : 'native', providerId: wanted || null,
+      modelId: wanted === binding.providerId ? binding.modelId : null, fallback: [] };
+    const result = resolveBindingRecords(selected, resolvedTarget, registry);
+    const check = canBind(agent, result.provider || 'native');
+    if (!check.ok) throw new Error(check.reason);
+    return { agent, provider: result.provider, kind: result.provider?.kind || 'native',
+      model: result.model?.deployment || (result.provider?.models || [])[0]?.id ||
+        (binding.mode === 'native' ? binding.modelId || '' : ''),
+      source: result.provider ? (fallback ? 'fallback' : 'default') : 'native',
+      experimental: !!check.experimental, target: resolvedTarget, home: resolvedTarget.home };
+  }
   const entry = (strategy && strategy.agents || []).find((a) => a.id === agent) || {};
   const wanted = providerId || (fallback ? (entry.providerFallback || [])[0] : entry.provider);
   if (!wanted || wanted === 'native') return { agent, provider: null, kind: 'native', model: entry.model || '', source: 'native' };

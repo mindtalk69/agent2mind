@@ -8,7 +8,8 @@ import path from 'node:path';
 import {
   loadProviders, validateProvider, normalizeProvider, addProvider,
   providerById, removeProvider, bindProvider, unbindProvider, providerState, providerEnvExports, providersFile,
-  providerRouteId
+  providerRouteId, saveProviders, saveTargets, loadTargets, saveModels, loadModels,
+  saveBindings, loadBindings, migrateBindings, resolveBinding, resolveBindingRecords, targetPath, resolveProvider
 } from '../src/provider-registry.mjs';
 import {
   providerKeyFile, fingerprint, providerKeyInfo, readProviderKey, saveProviderKey,
@@ -477,4 +478,49 @@ test('Pi and OpenCode write the model selected in the binding', () => {
   const opencode = JSON.parse(opencodeConfig('', provider, { model: 'deployment-b', home: '/tmp/a2m-oc' }).after);
   assert.equal(opencode.model, 'azure-foundry/deployment-b');
   assert.deepEqual(Object.keys(opencode.provider['azure-foundry'].models), ['deployment-b']);
+});
+
+
+test('registry entities round-trip and provider updates preserve them', () => {
+  const home = tempDir();
+  const file = path.join(home, 'providers.json');
+  const options = { file };
+  addProvider(azure(), options);
+  const target = { id: 'other', account: 'other', home, providersPath: file,
+    statePath: path.join(home, 'state'), appliesItself: false };
+  saveTargets([target], options);
+  const model = { id: 'model-a', providerId: 'azure-foundry', deployment: 'deployment-a',
+    wireApi: 'responses', source: 'manual', verifiedAt: null };
+  saveModels([model], options);
+  const binding = { agent: 'codex', target: 'other', mode: 'provider',
+    providerId: 'azure-foundry', modelId: 'model-a', fallback: [] };
+  saveBindings([binding], options);
+  addProvider({ id: 'openai-main', kind: 'openai' }, options);
+  assert.deepEqual(loadTargets(options), [target]);
+  assert.deepEqual(loadModels(options), [model]);
+  assert.deepEqual(loadBindings(options), [binding]);
+  const resolved = resolveProvider({}, 'codex', { ...options, target: 'other' });
+  assert.equal(resolved.home, home);
+  assert.equal(resolved.model, 'deployment-a');
+  assert.equal(resolveBinding({}, 'codex', { ...options, target: 'other' }).resolvedTarget.home, home);
+  assert.throws(() => targetPath(target, '../escape'), /escapes/);
+  assert.throws(() => saveTargets([{ ...target, statePath: '/outside' }], options), /escapes/);
+  assert.throws(() => resolveBinding({}, 'codex', { ...options, target: 'missing' }), /unknown target/);
+  assert.throws(() => resolveBindingRecords(binding, { ...target, id: 'wrong' }, loadProviders(options)), /mismatch/);
+});
+
+test('legacy binding migration is pure, idempotent and preserves explicit pairs', () => {
+  const file = path.join(tempDir(), 'providers.json');
+  addProvider(azure(), { file });
+  const strategy = { agents: [{ id: 'codex', model: 'native-model', provider: 'azure-foundry',
+    providerModels: { 'azure-foundry': 'gpt-5.6-sol' }, providerFallback: [] }] };
+  const before = JSON.stringify(strategy);
+  const migrated = migrateBindings(strategy);
+  assert.equal(JSON.stringify(strategy), before);
+  assert.deepEqual(migrateBindings(migrated), migrated);
+  assert.equal(resolveBinding(strategy, 'codex', { file }).modelId, 'gpt-5.6-sol');
+  assert.equal(resolveProvider(strategy, 'codex', { file }).model, 'gpt-5.6-sol');
+  assert.equal(resolveProvider(migrated, 'codex', { file }).model, 'gpt-5.6-sol');
+  const native = { agent: 'codex', target: 'default', mode: 'native', providerId: null, modelId: null, fallback: [] };
+  assert.deepEqual(migrateBindings({ ...strategy, bindings: [native] }).bindings, [native]);
 });
