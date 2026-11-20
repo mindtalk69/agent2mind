@@ -5,8 +5,8 @@ import { AGENTS, byId, envVar } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy } from './delegation.mjs';
-import { providerById, providerEnvExports } from './provider-registry.mjs';
-import { providerConfigChange, providerConfigChanges } from './provider-adapters.mjs';
+import { defaultTarget, providerById, providerEnvExports } from './provider-registry.mjs';
+import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
 import { readCodexConfig, codexModelInConfig, readGooseConfig, gooseModelInConfig } from './scan.mjs';
 
 const TS = () => new Date().toISOString();
@@ -448,26 +448,13 @@ export function buildPlan(s, scan, opts = {}) {
     }
   }
 
-  // Provider configs. Codex gets one profile per bound provider (primary and
-  // fallback); Goose, Pi and OpenCode own a single active provider, so only the
-  // primary is written.
-  for (const a of s.agents) {
-    if (!a.enabled) continue;
-    const primary = a.provider && a.provider !== 'native' ? a.provider : '';
-    const fallbacks = (a.providerFallback || []).filter((id) => id && id !== 'native');
-    const ids = a.id === 'codex'
-      ? [primary, ...fallbacks].filter((id, i, all) => id && all.indexOf(id) === i)
-      : (primary ? [primary] : []);
-    for (const pid of ids) {
-      const provider = providerById(pid);
-      if (!provider) continue;
-      const model = (a.providerModels && a.providerModels[pid]) || a.model || '';
-      let list = [];
-      try { list = providerConfigChanges(a.id, provider, { model, home: P.HOME }); } catch { list = []; }
-      for (const change of list) {
-        if (!change || change.after === change.before) continue;
-        changes.push({ target: `agent:${a.id}`, kind: change.kind, file: change.file, before: change.before || '', after: change.after });
-      }
+  const providerPlan = planProviders({ ...(s.targets?.length ? { targets: s.targets } : {}), agents: s.agents, bindings: s.bindings || [] });
+  for (const entry of providerPlan.targets) {
+    if (providerPlan.pending.some((p) => p.target.id === entry.target.id)) continue;
+    for (const change of entry.changes) {
+      const previous = changes.findIndex((c) => c.file === change.file);
+      if (previous >= 0) changes.splice(previous, 1);
+      changes.push({ ...change, target: `agent:${change.agent}` });
     }
   }
 
@@ -543,21 +530,17 @@ export function buildPlan(s, scan, opts = {}) {
     commands: cmds
   });
 
-  return { changes, privileged, generatedAt: TS() };
+  return { changes, privileged, generatedAt: TS(),
+    ...(providerPlan.pending.length ? { pending: providerPlan.pending } : {}) };
 }
 
-export function applyPlan(plan, { confirm = false } = {}) {
+export function applyPlan(plan, { confirm = false, force = false } = {}) {
   if (!confirm) return { applied: false, reason: 'preview only' };
-  const written = [];
-  const stamp = TS().replace(/[:.]/g, '-');
-  for (const c of plan.changes) {
-    mkdirp(path.dirname(c.file));
-    // Backups can contain whatever the target did (including secrets): keep them 600.
-    if (c.before) { try { fs.writeFileSync(`${c.file}.agent2mind.bak.${stamp}`, c.before, { mode: 0o600 }); } catch {} }
-    fs.writeFileSync(c.file, c.after);
-    written.push({ file: c.file, bytes: Buffer.byteLength(c.after), backup: c.before ? `${c.file}.agent2mind.bak.${stamp}` : null });
-  }
-  return { applied: true, written, at: TS() };
+  const result = applyProviders({ targets: [{ target: defaultTarget(), changes: plan.changes }], pending: plan.pending }, { yes: true, force });
+  return { applied: result.errors.length === 0 && result.refused.length === 0, written: result.written, at: TS(),
+    ...(result.pending.length ? { pending: result.pending } : {}),
+    ...(result.errors.length ? { errors: result.errors } : {}),
+    ...(result.refused.length ? { refused: result.refused } : {}) };
 }
 
 export function exportMarkdown(s, scan, health, spend, gate) {
