@@ -359,3 +359,69 @@ test('playful transition reactions stay on the separate GSAP wrapper', () => {
 });
 
 
+
+test('provider catalog escapes content and keeps a letter fallback beneath product icons', async () => {
+  const vm = await import('node:vm');
+  let errorHandler;
+  const context = { window: {}, document: { addEventListener: (event, handler) => { if (event === 'error') errorHandler = handler; } } };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/catalog.js'), 'utf8'), context);
+  const catalog = context.window.CATALOG;
+  assert.match(catalog.card({ id: 'x"', label: '<unsafe>', kind: 'missing' }), /&lt;unsafe&gt;/);
+  assert.doesNotMatch(catalog.icon('missing', 'X'), /<img/);
+  assert.match(catalog.icon('openai', 'OpenAI'), /catalog-letter/);
+  assert.match(catalog.icon('azure-foundry', 'Azure'), /azure.svg/);
+  let removed = false;
+  errorHandler({ target: { matches: () => true, remove: () => { removed = true; } } });
+  assert.equal(removed, true);
+  assert.match(html, /id="start-overview"/);
+  assert.match(app, /Token headroom/);
+  assert.match(app, /const columns = \['native'/);
+});
+
+test('provider setup and apply share authorization and reject unconfirmed writes', { timeout: 60000 }, async () => {
+  const { spawn } = await import('node:child_process');
+  const os = await import('node:os');
+  const net = await import('node:net');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-p4a-'));
+  const listener = net.createServer();
+  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const registry = path.join(dir, 'providers.json');
+  fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [{ id: 'fixture', label: 'Fixture', kind: 'openai', endpoint: 'https://example.invalid/v1', models: ['fixture-model'], auth: { mode: 'api-key' } }] }));
+  const child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env: { ...process.env,
+    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'p4a-test-token', A2M_ASSESSMENTS: 'off',
+    AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
+    AGENT2MIND_PROVIDERS: registry }, stdio: 'ignore' });
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      try { await fetch(base); ready = true; break; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
+    }
+    assert.ok(ready, 'server started');
+    const headers = { authorization: 'Bearer p4a-test-token', 'content-type': 'application/json' };
+    for (const route of ['/api/apply', '/api/providers/apply']) {
+      assert.equal((await fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"confirm":true}' })).status, 401);
+    }
+    const response = await fetch(base + '/api/setup', { headers });
+    assert.equal(response.status, 200);
+    const setup = await response.json();
+    assert.equal(setup.providers[0].id, 'fixture');
+    assert.equal(setup.providers[0].credentials[0].account, os.userInfo().username);
+    assert.equal(typeof setup.providers[0].credentials[0].found, 'boolean');
+    assert.ok(setup.bindings.every((b) => b.mode === 'native' || b.mode === 'provider'));
+    assert.ok(setup.bindings.some((b) => b.provider === 'native'));
+    assert.ok('pending' in setup.summary);
+    assert.equal((await fetch(base + '/api/providers/apply', { method: 'POST', headers, body: '{}' })).status, 400);
+    const planned = await fetch(base + '/api/providers/plan', { method: 'POST', headers, body: '{}' });
+    assert.equal(planned.status, 200);
+    const preview = await planned.json();
+    assert.ok(preview.targets.every((t) => t.changes.every((c) => !('before' in c) && !('after' in c))));
+    assert.equal((await fetch(base + '/catalog.js', { headers })).status, 200);
+  } finally {
+    child.kill();
+    await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
