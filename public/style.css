@@ -212,30 +212,140 @@ html[data-theme-preset="perspectives"] {
 }
 html[data-theme-preset="cosmos-horizon"] {
   color-scheme: dark;
-  --font-display: "Syne", "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, monospace;
+  --font-display: "Outfit", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
   --font: var(--font-sans);
   --mono: var(--font-mono);
 
-  --bg: #121324; --bg2: #16182D;
-  --surface: #191B30; --surface-2: #151729; --surface-raised: #232642; --surface-sunken: #0E0F1D;
-  --surface-soft: rgba(18, 19, 36, 0.50); --surface-glass: rgba(25, 27, 48, 0.78); --surface-glass-strong: rgba(25, 27, 48, 0.88);
-  --input-bg: #0F101E; --input-color: #EEF2FF; --control-bg: rgba(21, 23, 41, 0.75);
-  --text-primary: #EEF2FF; --text-secondary: #A5B4FC; --faint: #6E78A8;
-  --border: #2C3052; --line-soft: #212440; --line-strong: #3E4472;
-  --selection: #2DD4BF; --orchestrator: #818CF8;
-  --hermes-fg: #E879F9; --hermes-bg: rgba(232, 121, 249, 0.10); --hermes-border: rgba(232, 121, 249, 0.34);
-  --jev-fg: #38BDF8; --jev-bg: rgba(56, 189, 248, 0.10); --jev-border: rgba(56, 189, 248, 0.32);
-  --success: #34D399; --warning: #FBBF24; --error: #FB7185;
-  --status-queued-fg: #C084FC;
-  --map-bg: #15172B; --body-fade: #0E0F1D; --code-bg: #15172B; --code-fg: #E0E7FF;
-  --header-bg: linear-gradient(180deg, rgba(25, 27, 48, 0.90), rgba(18, 19, 36, 0.45));
-  --header-line: rgba(44, 48, 82, 0.70);
-  --button-bg: linear-gradient(180deg, #232642, #191B30);
-  --button-hover-bg: linear-gradient(180deg, #2B2F52, #232642);
-  --button-ghost-bg: rgba(21, 23, 41, 0.68);
-  --button-ghost-hover: rgba(35, 38, 66, 0.85);
+  /* Rich Velvet Mulberry & Warm Amethyst Surfaces (Casual & Colorful — Zero Navy) */
+  --bg: #1E152A;
+  --bg2: #241933;
+  --surface: #2B1E3D;
+  --surface-2: #231832;
+  --surface-raised: #382750;
+  --surface-sunken: #171021;
+  --surface-soft: rgba(43, 30, 61, 0.65);
+  --surface-glass: rgba(43, 30, 61, 0.84);
+  --surface-glass-strong: rgba(56, 39, 80, 0.90);
+  --input-bg: #1A1225;
+  --input-color: #FFF5F7;
+  --control-bg: rgba(43, 30, 61, 0.82);
+  --chip-bg: rgba(56, 39, 80, 0.72);
+  --model-tile-bg: #211630;
+  --model-tile-border: #523B73;
+  --model-tile-color: #FFF5F7;
+
+  /* Warm Cream-Rose Text & Rich Berry Borders */
+  --text-primary: #FFF5F7;
+  --text-secondary: #D8B4E2;
+  --faint: #A37EB8;
+  --border: #523B73;
+  --line-soft: #3D2B57;
+  --line-strong: #6E5099;
+
+  /* Casual Rich Accents: Sunset Peach-Coral, Flamingo Rose, Marigold Gold, Tropical Mint */
+  --selection: #FF9E64;
+  --on-selection: #241006;
+  --orchestrator: #F472B6;
+  --hermes-fg: #FBBF24;
+  --hermes-bg: rgba(251, 191, 36, 0.14);
+  --hermes-border: rgba(251, 191, 36, 0.42);
+  --jev-fg: #34D399;
+  --jev-bg: rgba(52, 211, 153, 0.13);
+  --jev-border: rgba(52, 211, 153, 0.40);
+
+  /* Rich Status Palette */
+  --success: #4ADE80;
+  --warning: #FBBF24;
+  --error: #FB7185;
+  --status-idle-fg: #D8B4E2;
+  --status-idle-bg: rgba(216, 180, 226, 0.10);
+  --status-idle-border: rgba(216, 180, 226, 0.28);
+  --status-running-fg: #FF9E64;
+  --status-running-bg: rgba(255, 158, 100, 0.15);
+  --status-running-border: rgba(255, 158, 100, 0.45);
+  --status-queued-fg: #E879F9;
+  --status-queued-bg: rgba(232, 121, 249, 0.15);
+  --status-queued-border: rgba(232, 121, 249, 0.42);
+  --status-waiting-fg: #FBBF24;
+  --status-waiting-bg: rgba(251, 191, 36, 0.14);
+  --status-waiting-border: rgba(251, 191, 36, 0.40);
+  --status-completed-fg: #4ADE80;
+  --status-completed-bg: rgba(74, 222, 128, 0.13);
+  --status-completed-border: rgba(74, 222, 128, 0.38);
+  --status-failed-fg: #FB7185;
+  --status-failed-bg: rgba(251, 113, 133, 0.15);
+  --status-failed-border: rgba(251, 113, 133, 0.42);
+  --status-selection-fg: #FFF0E5;
+  --status-selection-bg: rgba(255, 158, 100, 0.18);
+  --status-selection-border: rgba(255, 158, 100, 0.55);
+  --status-orchestrator-fg: #FBCFE8;
+  --status-orchestrator-bg: rgba(244, 114, 182, 0.16);
+  --status-orchestrator-border: rgba(244, 114, 182, 0.48);
+
+  /* Sunset Gradient Chrome, Map Canvas & Edges (Overrides all :root cyan/navy) */
+  --primary-bg: linear-gradient(135deg, rgba(255, 158, 100, 0.30), rgba(244, 114, 182, 0.26));
+  --primary-border: rgba(255, 158, 100, 0.58);
+  --primary-fg: #FFF7F0;
+  --selection-soft: rgba(255, 158, 100, 0.14);
+  --selection-line: rgba(255, 158, 100, 0.42);
+  --selection-highlight: rgba(244, 114, 182, 0.32);
+
+  --body-grid: rgba(244, 114, 182, 0.035);
+  --body-glow-a: rgba(255, 158, 100, 0.16);
+  --body-glow-b: rgba(244, 114, 182, 0.16);
+  --body-fade: #160F20;
+
+  --map-bg: #211730;
+  --map-grid: rgba(255, 158, 100, 0.04);
+  --map-glow-a: rgba(255, 158, 100, 0.14);
+  --map-glow-b: rgba(244, 114, 182, 0.14);
+
+  --edge-dispatch: rgba(251, 191, 36, 0.38);
+  --edge-result: rgba(216, 180, 226, 0.26);
+  --edge-related: rgba(255, 158, 100, 0.65);
+  --edge-active: #FF9E64;
+  --edge-label: #D8B4E2;
+  --edge-junction: rgba(244, 114, 182, 0.65);
+
+  --code-bg: #1B1226;
+  --code-fg: #FCE7F3;
+
+  --header-bg: linear-gradient(180deg, rgba(43, 30, 61, 0.92), rgba(30, 21, 42, 0.65));
+  --header-line: rgba(110, 80, 153, 0.55);
+  --button-bg: linear-gradient(180deg, #382750, #2B1E3D);
+  --button-hover-bg: linear-gradient(180deg, #463163, #382750);
+  --button-ghost-bg: rgba(43, 30, 61, 0.72);
+  --button-ghost-hover: rgba(66, 46, 94, 0.90);
+  --tab-hover-bg: rgba(56, 39, 80, 0.60);
+  --tab-active-bg: linear-gradient(180deg, rgba(244, 114, 182, 0.22), rgba(255, 158, 100, 0.08));
+  --logo-container-bg: linear-gradient(145deg, #382750, #241834);
+  --logo-container-border: rgba(255, 158, 100, 0.40);
+
+  --glow-selection: rgba(255, 158, 100, 0.38);
+  --glow-orchestrator: rgba(244, 114, 182, 0.28);
+  --glow-hermes: rgba(251, 191, 36, 0.30);
+  --glow-jev: rgba(52, 211, 153, 0.28);
+  --glow-success: rgba(74, 222, 128, 0.30);
+  --glow-warning: rgba(251, 191, 36, 0.28);
+  --glow-error: rgba(251, 113, 133, 0.30);
+}
+html[data-theme-preset="cosmos-horizon"] .orchestrator-panel {
+  background: linear-gradient(155deg, rgba(244, 114, 182, 0.14), rgba(255, 158, 100, 0.07) 48%, var(--surface));
+  border-color: color-mix(in srgb, var(--orchestrator) 42%, var(--border));
+}
+html[data-theme-preset="cosmos-horizon"] .agent-panel {
+  --identity-tint: color-mix(in srgb, var(--identity-accent) 16%, #312047);
+  --identity-border: color-mix(in srgb, var(--identity-accent) 45%, #5A3E80);
+  background:
+    radial-gradient(260px circle at var(--mx, -400px) var(--my, -400px), var(--selection-soft), transparent 68%),
+    linear-gradient(160deg, var(--identity-tint), #261938 62%, #1F142E);
+  border-color: var(--identity-border);
+}
+html[data-theme-preset="cosmos-horizon"] .gate-panel {
+  background: linear-gradient(180deg, #2F2044, #231833);
+  border-color: #523B73;
 }
 html[data-theme-preset="aether-spatial"] {
   color-scheme: light;
