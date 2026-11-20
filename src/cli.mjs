@@ -14,7 +14,7 @@ import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAs
 import {
   createPlanStore, draftPlan, startPreparation, submitPlan, validatePlan, applyValidation, finalizePlan,
   authorizePlan, dispatchGate, markDispatched, markTaskAccepted, amendPlan, cancelPlan, recordDecisionReview,
-  recordSkillUse, planSummary, acceptPlan, defaultPlanStore
+  recordSkillUse, recordReview, planSummary, acceptPlan, defaultPlanStore
 } from './plan.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from './coordination.mjs';
 import { planSweeps, sweepShellScript, sweepSummary } from './sweeps.mjs';
@@ -371,6 +371,7 @@ if (cmd === 'workplan') {
     '       node src/cli.mjs workplan authorize <plan-id> --revision <n> [--by claude] [--authority text] [--human]',
     '       node src/cli.mjs workplan gate <plan-id> --task <task-id> [--revision <n>]',
     '       node src/cli.mjs workplan mark-dispatched <plan-id> --task <task-id> [--agent id]',
+    '       node src/cli.mjs workplan task-review <plan-id> --task <id> --agent <reviewer> --outcome accept|reject [--finding text ...] [--json]',
     '       node src/cli.mjs workplan accept-task <plan-id> --task <task-id> [--result text]',
     '       node src/cli.mjs workplan amend <plan-id> --file <patch.json> --affected <task,ids> --reason <text>',
     '       node src/cli.mjs workplan skill <plan-id> --skill <name> [--source path] [--artifact path] [--task id] [--finding text] [--verify text]',
@@ -574,6 +575,20 @@ if (cmd === 'workplan') {
     const saved = save(result.plan);
     if (!result.duplicate) emit(saved, 'plan.task.dispatched', { taskId: flag('task'), data: { task: result.task } });
     finish(saved, { detail: result.duplicate ? 'task was already dispatched; no duplicate created' : 'dispatch recorded from the authorized revision' });
+  }
+  if (action === 'task-review') {
+    const plan = need(store.get(idArg));
+    const findings = process.argv.flatMap((arg, i) => arg === '--finding' && process.argv[i + 1] && !process.argv[i + 1].startsWith('--')
+      ? [{ severity: 'blocking', detail: process.argv[i + 1], resolved: false }] : []);
+    const result = recordReview(plan, { taskId: flag('task'), agent: flag('agent'), outcome: flag('outcome'), findings });
+    if (!result.ok) {
+      if (json) console.log(JSON.stringify({ ok: false, error: result.error }));
+      else console.error(`workplan: ${result.error}`);
+      process.exit(4);
+    }
+    const saved = save(result.plan);
+    emit(saved, 'plan.task.reviewed', { taskId: flag('task'), data: { reviewer: result.task.reviewer } });
+    finish(saved, { detail: `review recorded for ${flag('task')}` });
   }
   if (action === 'accept-task') {
     const plan = need(store.get(idArg));

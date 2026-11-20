@@ -529,7 +529,12 @@ export function createAssessor(overrides = {}) {
       // local eligibility (always refreshed at assignment time) -------------------------------
       const caps = deps.readCaps();
       const fleet = deps.readFleet(t.projectRoot);
-      const local = localEligibility({ task: t, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
+      const linkedPlan = t.planId ? deps.planStore.get(t.planId) : null;
+      const linkedTask = linkedPlan?.tasks.find((row) => row.id === planTaskId);
+      const implementer = linkedTask?.origin === 'reviewer-gate'
+        ? linkedPlan.tasks.find((row) => row.id === linkedTask.dependsOn[0])?.dispatch?.agent : null;
+      const eligibleTask = implementer ? { ...t, recovery: { ...t.recovery, excludeAgents: [...(t.recovery?.excludeAgents || []), implementer] } } : t;
+      const local = localEligibility({ task: eligibleTask, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
       emit(job, 'assessment.local.checked', {
         status: local.status,
         detail: local.status === 'blocked' ? local.reasons.join('; ') : `${local.shortlist.length} eligible lane(s); proposed ${local.proposed ? local.proposed.agent + '/' + local.proposed.model : 'none'}`,
@@ -545,7 +550,11 @@ export function createAssessor(overrides = {}) {
         return { ok: true, job: block(job, local.reasons.join('; '), ['orchestrator-decision'], 'blocked', { ineligible: local.ineligible, excluded: local.excluded }) };
       }
       // Dependencies are Orchestrator facts: only an accepted dependency counts.
-      const unmet = t.dependsOn.filter((dep) => !store.list().some((j) => j.taskId === dep && j.state === 'accepted'));
+      const unmet = t.dependsOn.filter((dep) => {
+        const row = linkedPlan?.tasks.find((task) => task.id === dep);
+        if (row && (row.state === 'accepted' || (linkedTask?.origin === 'reviewer-gate' && row.state === 'verifying'))) return false;
+        return !store.list().some((j) => j.taskId === dep && j.state === 'accepted');
+      });
       if (unmet.length) return { ok: true, job: block(job, `dependencies not accepted: ${unmet.join(', ')}`, ['dependency'], 'blocked') };
 
       // external evidence (cached per model/configuration) ------------------------------------
