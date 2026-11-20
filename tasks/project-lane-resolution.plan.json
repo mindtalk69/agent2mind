@@ -1,0 +1,186 @@
+{
+  "id": "project-lane-resolution",
+  "project": "agent2mind",
+  "projectRoot": "/home/mlk/agent2mind",
+  "objective": "Make per-project lane assignment honest for heterogeneous fleets: lane capabilities are required or explicitly generalist, coordinator exclusion is policy rather than code, model pins are reconciled with what Apply writes, and lane coverage is visible before a plan validates.",
+  "outcome": "A project whose lanes are qwen, kimi or Claude gets the right worker per task type, and cannot silently run an all-generalist fleet that lets any idle lane take any task.",
+  "evidence": [
+    "workerEligible filters by capabilities only when a lane declares them (src/plan.mjs:374-375), so an undeclared lane matches every task",
+    "every project lane surveyed on 2026-11-21 declares no capabilities: agent2mind (codex,muse,agy), projects/agent2mind (agy,dsh), sim-koreksi (6 lanes), sapa-bnn (12 lanes)",
+    "COORDINATORS is hardcoded at src/plan.mjs:109 as claude/hermes/jev, so a project cannot add Claude as a worker even with a lane",
+    "lane.model is per project while Apply writes one model per agent globally (src/strategy.mjs), so two projects pinning different models of the same agent conflict",
+    "the deployed instance runs as orca and cannot read /home/mlk/projects, so per-project assignment requires the target/account work"
+  ],
+  "scope": {
+    "in": [
+      "Lane capabilities required, or an explicit generalist opt-in",
+      "Coordinator exclusion moved from code into policy",
+      "Model pin reconciliation between lanes and Apply",
+      "Lane CLI coverage output per capability",
+      "Generated docs updated through their templates",
+      "A bounded decision on whether skills become catalog entries"
+    ],
+    "out": [
+      "The provider registry foundation (separate plan: providers-tooling-foundation)",
+      "Cross-account target writes and the orca checkout deployment",
+      "Implementing the skills plugin itself",
+      "Changing the dispatcher or the orchestrator contract"
+    ]
+  },
+  "approach": "Treat a lane as a typed capability grant rather than a name: require capabilities or an explicit generalist flag, resolve coordinator eligibility from policy, compare the lane's pinned model with the live agent model before high-impact assignment, and expose the resulting coverage through the lane CLI and generated docs.",
+  "interfaces": [
+    "Lane = {agent, lane, model, capabilities[], generalist?, ready, dispatchable, enabled}",
+    "Policy = {coordinators?: string[]} default ['claude','hermes','jev']",
+    "assign(task, lanes) -> {status: assigned|queued|unassigned, reason, eligible[]}",
+    "lane CLI -> {agent, lane, model, coverage: {capability: boolean}, findings[]}"
+  ],
+  "assumptions": [
+    "provider registry P1b (capability freshness) lands before P-L3, or P-L3 carries its own freshness comparison",
+    "a lane without capabilities is a migration problem, not a permanent option",
+    "the operator can edit a project's fleet.json to declare capabilities"
+  ],
+  "questions": [
+    "Should an uncovered capability block a plan (current behaviour) or fall back to the coordinator with a recorded exception?",
+    "Should a generalist lane ever be eligible for high-impact work, or only for routine tasks?",
+    "Do skills belong in the Tooling catalog as plugin entries (scope project/agent, attach, verify readable), or stay a separate subsystem?"
+  ],
+  "risks": [
+    "requiring capabilities breaks existing projects until their fleet.json is updated; migrate or warn first",
+    "allowing Claude as a worker changes the coordinate/execute boundary the orchestrator contract assumes",
+    "model reconciliation can mark many lanes stale at once after an Apply, blocking work until re-verified"
+  ],
+  "tasks": [
+    {
+      "id": "P-L1-lane-capabilities",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Require a lane to declare capabilities or an explicit generalist opt-in, and refuse to assign a task to a lane that does not cover its capability.",
+      "deliverable": "workerEligible and validatePlan treat an undeclared, non-generalist lane as ineligible and name the missing capability in the finding.",
+      "files": [
+        "src/plan.mjs",
+        "src/lane.mjs",
+        "test/lane-capabilities.test.mjs"
+      ],
+      "acceptance": [
+        "a lane with no capabilities and no generalist flag is ineligible for any typed task",
+        "a project whose lanes miss a task capability gets a blocking finding naming the capability",
+        "the lane CLI prints per-capability coverage for the project",
+        "generalist opt-in is explicit and visible in the CLI output"
+      ],
+      "verify": "npm test",
+      "dependsOn": []
+    },
+    {
+      "id": "P-L2-coordinator-policy",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Move coordinator exclusion from the hardcoded set into policy so a project can add Claude as a worker while hermes and jev stay non-workers.",
+      "deliverable": "policy.coordinators defaults to ['claude','hermes','jev'] and is overridable per project; eligibility reads it instead of the constant.",
+      "files": [
+        "src/plan.mjs",
+        "src/strategy.mjs",
+        "test/coordinator-policy.test.mjs"
+      ],
+      "acceptance": [
+        "the default behaviour is unchanged for every existing project",
+        "a project that removes claude from coordinators can assign it a lane",
+        "hermes and jev are never eligible, even if a project lists them",
+        "an invalid coordinators value is reported, not silently ignored"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P-L1-lane-capabilities"
+      ]
+    },
+    {
+      "id": "P-L3-model-reconciliation",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Treat the lane's pinned model as a requirement: compare it with the live agent model and block high-impact assignment when they diverge or the verification is stale.",
+      "deliverable": "Assignment reports model mismatch and staleness; Apply that changes a pinned model marks the affected lanes stale; routine work may continue with an advisory.",
+      "files": [
+        "src/plan.mjs",
+        "src/strategy.mjs",
+        "src/cli.mjs",
+        "test/lane-model-reconciliation.test.mjs"
+      ],
+      "acceptance": [
+        "a lane whose live model differs from lane.model is ineligible for high-impact work until re-verified",
+        "an Apply that changes a pinned model marks the affected lanes stale",
+        "routine tasks proceed with an advisory instead of blocking",
+        "the lane CLI shows model, verifiedAt and the mismatch reason"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P-L2-coordinator-policy"
+      ]
+    },
+    {
+      "id": "P-L4-docs",
+      "taskType": "docs",
+      "impact": "routine",
+      "objective": "Update the generators and operator docs so lane capabilities, coordinator policy and model reconciliation are documented and regenerated consistently.",
+      "deliverable": "AGENTS.md and CLAUDE.md are regenerated from their templates with the new rules; README, GUIDE and HANDOFF describe them; no generated block is hand-edited.",
+      "files": [
+        "src/context.mjs",
+        "src/orchestrator.mjs",
+        "README.md",
+        "GUIDE.md",
+        "docs/HANDOFF.md",
+        "test/context.test.mjs"
+      ],
+      "acceptance": [
+        "regenerating AGENTS.md and CLAUDE.md produces the lane capability and coordinator rules",
+        "the generated blocks are not edited by hand",
+        "HANDOFF records the change and any project that still needs capabilities declared"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P-L3-model-reconciliation"
+      ]
+    },
+    {
+      "id": "P-L5-skills-plugin-research",
+      "taskType": "research",
+      "impact": "routine",
+      "objective": "Decide whether skills become catalog entries in the Tooling plugin model: scope project or agent, attach and detach, and a verify step that the agent can read the skill.",
+      "deliverable": "docs/skills-plugin.md compares a catalog entry with a separate skills subsystem, names the data shape and the verification, and recommends one.",
+      "files": [
+        "docs/skills-plugin.md"
+      ],
+      "acceptance": [
+        "the memo names the catalog entry shape, scope and attach semantics",
+        "it states how a skill is verified as readable by the agent",
+        "it lists what would break if skills stayed a separate subsystem",
+        "it recommends one option and what is not decided"
+      ],
+      "verify": "test -s docs/skills-plugin.md",
+      "dependsOn": []
+    }
+  ],
+  "acceptance": [
+    "a project with qwen, kimi or Claude lanes gets the task types its lanes declare",
+    "an undeclared lane cannot silently take any task",
+    "model pins and Apply agree, or the lane is visibly stale",
+    "the generated docs carry the rules"
+  ],
+  "verification": [
+    "npm test",
+    "node src/cli.mjs lane <project> shows capability coverage and model status",
+    "node src/cli.mjs plan on a project with declared lanes produces no no-eligible-lane finding",
+    "regenerate AGENTS.md/CLAUDE.md and diff against the templates"
+  ],
+  "integration": [
+    "merge in dependency order P-L1 -> P-L2 -> P-L3 -> P-L4",
+    "P-L5 is independent",
+    "land after providers-tooling-foundation P1b so freshness has one implementation, not two"
+  ],
+  "review": [
+    "independent review in a separate session before merge",
+    "P-L1, P-L2 and P-L3 are high-impact and get a reviewer from a different model family than the implementer"
+  ],
+  "stopping": [
+    "stop if requiring capabilities would block existing projects without a migration path",
+    "stop if allowing Claude as a worker needs a change to the orchestrator contract beyond policy"
+  ]
+}

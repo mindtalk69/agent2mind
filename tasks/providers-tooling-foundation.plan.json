@@ -1,0 +1,517 @@
+{
+  "id": "providers-tooling-foundation",
+  "project": "agent2mind",
+  "projectRoot": "/home/mlk/agent2mind",
+  "objective": "Make the provider registry the single source of truth for model supply and tool attachment: targets, models, per-account credentials, per-agent bindings, a Providers tab and a Tooling gallery, with plan/apply/verify behind one small interface.",
+  "outcome": "An operator registers a provider once, registers its models, binds any agent in any local account, previews and applies the config, and verifies it \u2014 with native agents untouched and cross-account writes explicit.",
+  "evidence": [
+    "agent2mind.service runs as User=orca from /home/orca/projects/agent2mind with NoNewPrivileges=yes",
+    "bindProvider() writes strategy.agents[i].provider and apply renders into process.env.HOME, so a binding only reaches the service account home",
+    "wireApi is validated per provider in provider-kinds/registry while the Azure deployment needs the responses API per model",
+    "Orca's opencode reads /home/orca/.config/opencode/opencode.json (glm default) while the mlk shell reads /home/mlk/.config/opencode/opencode.json",
+    "ADAPTERS declares supports/writes/note but 'native' read-only behaviour is by omission, not by contract",
+    "JevBench v1.6.1 open board: H2O-Lightning-4B v1.1 (h2oai/h2o-lightning-4b@193ad740925b176a3b70a5a13a7cff2f2fadd01e) open rank 5, capability 74.996, calibration 89.953, composite 72.523, self-hosted vLLM; source_sha256 5cd8c1332226ea9c179883d2285c0d8b8cc593ae38f2645197364a7ddd9c83c1",
+    "host GPU is healthy: 01:00.0 NVIDIA device, driver 580.196.07 loaded via DKMS for 6.8.0-149, secure boot off; the agent sandbox simply does not bind /dev/nvidia*",
+    "h2oai/h2o-lightning-4b is public and un-gated, license apache-2.0, 4.66B params BF16 (~9.3 GB), repo head sha 659fc412de8486dbc2477b0d1cb4121e97e72471 (modified 2026-11-01); it ships serve.sh, h2o_lightning_shim.py and two pinned vLLM 0.30 patches, so serving is not plain vLLM",
+    "Jev Arena (MIT, local evaluation lab) Full v2 on RTX 5090/32GB, 4,635 shared references: Jev 95.23%, Winnow 12B 94.61%, Decider 4B v2 94.46%, Nimble 9B 92.34%, Plumb 4B 89.54%; p50 serial ~47-56 ms for the local 4B-12B profiles vs 245 ms for hosted Jev; H2O-Lightning-4B is not in Arena's roster"
+  ],
+  "scope": {
+    "in": [
+      "Target, Model, Credential and Binding entities in the registry",
+      "Pure adapter rendering plus a single apply/verify/drift module",
+      "New Providers tab and a Tooling gallery sharing one card component",
+      "Seed tool catalog with RTK on by default and project scope with agent override",
+      "Deployment to the orca checkout and a two-target rollout",
+      "A geography map on the start overview: where the hosts and provider endpoints actually are",
+      "A research spike for the geo data sources, accuracy and caching"
+    ],
+    "out": [
+      "Scheduler, dispatch gate and orchestrator contract",
+      "Remote or multi-host targets beyond local accounts",
+      "Vault key format or secret storage changes",
+      "Herdr, T3 and VS Code surfaces (designed for, not built)",
+      "Packet-level origin tracing; the map shows host and endpoint locations, not every individual request",
+      "A map rendering dependency \u2014 the map is hand-drawn SVG, no tile server",
+      "local assessor (H2O-Lightning-4B): deferred to a follow-up plan until a host model service exists and JEV accepts the assignment",
+      "binding Azure into the orca account: deferred, it needs a human decision about writing another account's config",
+      "P6 targets rollout: deferred to a follow-up that carries the human decision about per-account config writes"
+    ]
+  },
+  "approach": "Promote Provider/Model/Credential/Target/Binding to first-class registry records; adapters become pure renderers; one apply module owns writes, backups, drift and ownership; lanes carry a freshness stamp so model churn cannot silently pass; high-impact work gets an independent reviewer task before the orchestrator accepts; the dashboard renders Providers and Tooling from one catalog-card component.",
+  "interfaces": [
+    "ProviderRegistry.state() | plan({targets,agents}) | apply(plan) | verify(agent,target)",
+    "Adapter.render({provider,model,target}) -> Change[] ; Adapter.managed -> boolean",
+    "Target = {id, account, home, providersPath, statePath, appliesItself}",
+    "Binding = {agent, target, mode: native|provider, providerId, modelId, fallback[]}",
+    "Tool catalog entry = {id, label, icon, kind, scopeDefault, defaultOn, install, verify}",
+    "Lane = {agent, model, verifiedAt, capabilities}; eligibility = ready \u2227 modelAvailable \u2227 fresh",
+    "Reviewer task = {taskId, reviewerAgent, briefRef, diffRef, findings[]}; blocks acceptance when findings are blocking"
+  ],
+  "assumptions": [
+    "orca and mlk are the only local target accounts in scope",
+    "each account keeps its own state dir and key vault",
+    "provider metadata can be shared by one path both instances read"
+  ],
+  "questions": [
+    "Should the shared registry live in /srv/agent2mind or in the orca checkout with an ACL granting mlk write?",
+    "Is project the default scope for skills/harnesses, with per-agent override? (recommended yes)",
+    "Should the map plot the hosts running agents, the provider endpoints, or both with arcs? (recommended both, hosts + endpoints)",
+    "Which challengers should the harness replay first: MAI Decision 1.1 (Azure, lowest friction), GPT-6 Luna (OpenAI Decisions API), Clef-Flash (Workers AI), or a local decima-small? (recommended MAI + GPT-6 Luna)",
+    "Local serving path: build llama.cpp on CPU now, or wait for the NVIDIA driver and use vLLM? (CPU works today; no driver is loaded)",
+    "Local assessor serving: vLLM on 127.0.0.1:8081 as a host service, supervised separately from the agent sandbox? (recommended)",
+    "If H2O passes shadow, should JEV stay as the fallback assessor, or should both run until the local service proves stable for a week?",
+    "Pin the local assessor to the JevBench-measured revision 193ad740 or the current repo head 659fc412? (recommended: pin 193ad740 for comparability, then re-measure on 659fc412 before swapping)",
+    "Is the 5080 exclusively for model serving, or shared with a desktop/other workloads? That decides BF16 (~11 GB) versus FP8 (~6 GB, needs re-validation)",
+    "Disk: Arena's full roster wants 150-200 GB and this host has about 32 GB free. Run a 2-3 profile roster, or free space first?",
+    "Jev Arena (P10d) is deferred; H2O-Lightning-4B stays the local candidate of record until it is measured there. Confirm that ordering?",
+    "P6 was deferred: create targets after the foundation lands, or fold it into the same follow-up as the orca binding?"
+  ],
+  "risks": [
+    "two installed copies drift if only one is deployed",
+    "writing another account's config requires that account's apply, not privilege escalation",
+    "drift detection can refuse legitimate hand edits unless --force is offered",
+    "a local decision model may be evidence but must never authorize when every hosted assessor is unavailable",
+    "the agent sandbox cannot see /dev/nvidia*, so the local model must be a host service, never a process inside the agent",
+    "the local gate now depends on GPU availability on the same box that runs the agents; VRAM contention or a driver update takes it down (fail-closed, but disruptive)",
+    "Arena's GPU path is verified on Windows/5090 32 GB; profiles sized for 32 GB may not fit 16 GB, and its Linux path was CI-tested without weights",
+    "a freshness window that is too short causes re-verification churn; too long lets a degraded model take work",
+    "a reviewer from the same model family as the implementer shares its blind spots"
+  ],
+  "tasks": [
+    {
+      "id": "P1-registry-domain",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Add Target and Model as first-class registry entities and key bindings by (agent, target), migrating existing strategy.agents entries to the default target.",
+      "deliverable": "provider-registry.mjs loads/saves providers, models, targets and bindings; resolve keeps today's behaviour for the default target.",
+      "files": [
+        "src/provider-registry.mjs",
+        "src/provider-kinds.mjs",
+        "test/provider-registry.test.mjs"
+      ],
+      "acceptance": [
+        "a strategy without targets resolves to the default-target binding",
+        "an explicit target binding round-trips through save/load",
+        "no code path renders outside the resolved target home",
+        "existing provider tests still pass"
+      ],
+      "verify": "npm test",
+      "dependsOn": [],
+      "assessment": {
+        "id": "jev:P1-registry-domain:12",
+        "source": "jev",
+        "taskId": "P1-registry-domain",
+        "outcome": "accept",
+        "via": "api",
+        "probability": 0.94,
+        "detail": "level=best confidence=0.91 inScope=0.84 (api.typesafe.ai /v1/systemone, jev-latest)",
+        "revision": 12,
+        "at": "2026-11-20T17:03:56.448785Z"
+      }
+    },
+    {
+      "id": "P1b-capability-freshness",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Detect model drift per lane: compare the lane's configured model with the live agent model and stamp verifiedAt, so a changed or aging lane cannot silently take high-impact work.",
+      "deliverable": "Eligibility marks a lane stale when lane.model differs from the live model or verifiedAt is older than the window; stale lanes need a smoke re-verification first.",
+      "files": [
+        "src/plan.mjs",
+        "src/cli.mjs",
+        "src/capacity.mjs",
+        "test/fleet-freshness.test.mjs"
+      ],
+      "acceptance": [
+        "a lane whose live model changed is not eligible for high-impact work until re-verified",
+        "the freshness window is configurable and defaults conservatively",
+        "a stale lane produces a finding, never a silent pass",
+        "re-verification updates verifiedAt and the live model"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P1-registry-domain"
+      ]
+    },
+    {
+      "id": "P2-adapter-contract",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Make adapters pure renderers with a managed flag and model-level wireApi, so Azure chat vs responses is decided per model.",
+      "deliverable": "render() returns Change[] without touching disk; model.wireApi overrides provider.wireApi; native-only adapters report managed:false and render [].",
+      "files": [
+        "src/provider-adapters.mjs",
+        "src/provider-kinds.mjs",
+        "test/provider-adapters.test.mjs"
+      ],
+      "acceptance": [
+        "render() performs no filesystem writes",
+        "a model with wireApi responses renders the responses client for opencode",
+        "an unmanaged adapter returns an empty change list and a reason"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P1-registry-domain"
+      ],
+      "assessment": {
+        "id": "jev:P2-adapter-contract:12",
+        "source": "jev",
+        "taskId": "P2-adapter-contract",
+        "outcome": "accept",
+        "via": "api",
+        "probability": 0.94,
+        "detail": "level=best confidence=0.91 inScope=0.86 (api.typesafe.ai /v1/systemone, jev-latest)",
+        "revision": 12,
+        "at": "2026-11-20T17:03:56.448785Z"
+      }
+    },
+    {
+      "id": "P3-apply-module",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Extract plan/apply/verify into one module with drift hashing, 600 backups and per-target ownership checks.",
+      "deliverable": "src/provider-apply.mjs exposes plan({targets,agents}), apply(plan) and verify(agent,target); strategy.mjs delegates to it.",
+      "files": [
+        "src/provider-apply.mjs",
+        "src/strategy.mjs",
+        "test/provider-apply.test.mjs"
+      ],
+      "acceptance": [
+        "plan() is pure and returns the exact file changes",
+        "apply() backs up existing files with mode 600",
+        "a target the process does not own returns a pending plan and writes nothing",
+        "unmanaged on-disk drift is refused unless forced"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P1-registry-domain",
+        "P2-adapter-contract"
+      ],
+      "assessment": {
+        "id": "jev:P3-apply-module:12",
+        "source": "jev",
+        "taskId": "P3-apply-module",
+        "outcome": "accept",
+        "via": "api",
+        "probability": 0.94,
+        "detail": "level=best confidence=0.91 inScope=0.82 (api.typesafe.ai /v1/systemone, jev-latest)",
+        "revision": 12,
+        "at": "2026-11-20T17:03:56.448785Z"
+      }
+    },
+    {
+      "id": "P3b-reviewer-gate",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Model an independent reviewer as a real task in the dependency graph for high-impact work, placed between the Hermes evidence check and orchestrator acceptance.",
+      "deliverable": "High-impact tasks gain a reviewer task whose agent differs from the implementer; acceptance is blocked until its findings are resolved.",
+      "files": [
+        "src/plan.mjs",
+        "src/assessment.mjs",
+        "test/reviewer-gate.test.mjs"
+      ],
+      "acceptance": [
+        "a high-impact task cannot be accepted without a reviewer record whose agent differs from the implementer",
+        "the reviewer task is created automatically with the original brief, diff refs and test results",
+        "routine tasks skip the gate",
+        "blocking reviewer findings keep the task from acceptance until resolved"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P3-apply-module",
+        "P1b-capability-freshness"
+      ]
+    },
+    {
+      "id": "P3c-evidence-shortlist",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Order candidate lanes per task type with Artificial Analysis and modelgrep evidence before JEV, recording the source, collection, answer and fetchedAt.",
+      "deliverable": "model-evidence.mjs gains modelgrepRanking(); the assessment shortlist uses design/ui-components for UI and coding/agents for core, only when a collection has rows; empty or missing evidence is unavailable.",
+      "files": [
+        "src/model-evidence.mjs",
+        "src/assessment.mjs",
+        "test/model-evidence.test.mjs"
+      ],
+      "acceptance": [
+        "ranking responses are cached about an hour and recorded with answer, slug, count and fetchedAt",
+        "an empty collection yields external unavailable, never a raw-Elo fallback",
+        "shortlist order never overrides local readiness or the JEV decision",
+        "the modelgrep path needs no key; an AA failure is recorded as unavailable"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P3b-reviewer-gate"
+      ]
+    },
+    {
+      "id": "P4a-providers-ui",
+      "taskType": "ui",
+      "impact": "high",
+      "objective": "Add the Providers tab as product cards plus models, per-account key status, a routing matrix and plan/apply/verify; show each agent's model and token headroom above the fold on start.",
+      "deliverable": "Providers tab and a start overview backed entirely by API routes; the shared catalog card renders provider products with icons and a letter-tile fallback.",
+      "files": [
+        "src/server.mjs",
+        "public/index.html",
+        "public/app.js",
+        "public/catalog.js",
+        "public/style.css",
+        "public/icons/providers/",
+        "test/architecture-view.test.mjs"
+      ],
+      "acceptance": [
+        "no dashboard action exists only in public/app.js; every mutation has an API route",
+        "each provider card shows key status per account and bound-agent count",
+        "the start view shows agent, model, provider and token headroom without a click",
+        "a missing icon falls back to a letter tile"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P3-apply-module"
+      ],
+      "assessment": {
+        "id": "jev:P4a-providers-ui:12",
+        "source": "jev",
+        "taskId": "P4a-providers-ui",
+        "outcome": "accept",
+        "via": "api",
+        "probability": 0.76,
+        "detail": "level=best confidence=0.63 inScope=0.77 (api.typesafe.ai /v1/systemone, jev-latest)",
+        "revision": 12,
+        "at": "2026-11-20T17:03:56.448785Z"
+      }
+    },
+    {
+      "id": "P4b-core-tool-catalog",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Add the seeded tool catalog as a module: RTK on by default, then jCodeMunch, TokenEconomizer and Skills, with project default scope and agent override resolved in one function.",
+      "deliverable": "src/tool-catalog.mjs seeds the four entries and resolveEffective() applies agent override, then project default, then catalog default.",
+      "files": [
+        "src/tool-catalog.mjs",
+        "src/tooling.mjs",
+        "test/tool-catalog.test.mjs"
+      ],
+      "acceptance": [
+        "RTK resolves on for a fresh project and is marked default",
+        "an agent-level off beats a project-level on; inherit falls through",
+        "native agents are never attached",
+        "Herdr and T3 are absent from the catalog"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P4a-providers-ui"
+      ]
+    },
+    {
+      "id": "P4b-ui-tooling-gallery",
+      "taskType": "ui",
+      "impact": "high",
+      "objective": "Render the Tooling gallery on the shared catalog card: project state per tool, tri-state agent override, RTK marked default.",
+      "deliverable": "The Tooling tab reads the catalog module and renders cards, status chips and the tri-state toggle; no new tool implementations.",
+      "files": [
+        "public/index.html",
+        "public/app.js",
+        "public/catalog.js",
+        "public/style.css",
+        "public/icons/tools/",
+        "test/architecture-view.test.mjs"
+      ],
+      "acceptance": [
+        "RTK shows as default and on; each card shows install state per project",
+        "the tri-state toggle writes through an API route, not app.js only",
+        "a missing icon falls back to a letter tile"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P4b-core-tool-catalog"
+      ]
+    },
+    {
+      "id": "P5-docs-deploy",
+      "taskType": "docs",
+      "impact": "routine",
+      "objective": "Update README, GUIDE and HANDOFF for the new model, make the migration idempotent, and deploy the same revision to the orca checkout.",
+      "deliverable": "docs match behaviour, a migration test proves re-running is safe, and both checkouts report the same version.",
+      "files": [
+        "README.md",
+        "GUIDE.md",
+        "docs/HANDOFF.md",
+        "test/migration.test.mjs"
+      ],
+      "acceptance": [
+        "docs describe targets, two tabs and the catalog defaults",
+        "migration re-runs without duplicating bindings",
+        "the orca checkout revision equals the working checkout revision"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P4a-providers-ui",
+        "P4b-ui-tooling-gallery",
+        "P3b-reviewer-gate"
+      ]
+    },
+    {
+      "id": "P10a-assessor-interface",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Make the decision check pluggable behind one assessor interface with JEV as the default adapter, so another decision model can be evaluated without touching the call sites.",
+      "deliverable": "src/assessor.mjs exposes assess({task, decision, candidates}) and dispatches to the JEV adapter; assessment records carry provider, model, confidence and source.",
+      "files": [
+        "src/assessor.mjs",
+        "src/jev.mjs",
+        "src/assessment.mjs",
+        "src/plan.mjs",
+        "test/assessor.test.mjs"
+      ],
+      "acceptance": [
+        "JEV remains the default and behaves exactly as today",
+        "an assessment records which provider and model produced it",
+        "confidence is stored separately; a probability is never invented when the model does not return one",
+        "an unavailable assessor yields outcome unavailable, never accept",
+        "the JEV payload carries live evidence: current model, ready/health, capacity, last N dispatch outcomes and task type"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P3c-evidence-shortlist"
+      ],
+      "assessment": {
+        "id": "jev:P10a-assessor-interface:12",
+        "source": "jev",
+        "taskId": "P10a-assessor-interface",
+        "outcome": "accept",
+        "via": "api",
+        "probability": 0.92,
+        "detail": "level=best confidence=0.86 inScope=0.88 (api.typesafe.ai /v1/systemone, jev-latest)",
+        "revision": 12,
+        "at": "2026-11-20T17:03:56.448785Z"
+      }
+    },
+    {
+      "id": "P10b-mai-decision-adapter",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Add MAI Decision 1.1 as the first challenger assessor through Azure Foundry, plus a replay harness that can score any assessor over stored decisions before anyone switches the policy.",
+      "deliverable": "src/mai-decision.mjs implements the assessor interface; docs/assessor-comparison.md reports agreement, disagreements and false accepts per model over the same decision sample.",
+      "files": [
+        "src/mai-decision.mjs",
+        "src/assessor.mjs",
+        "test/mai-decision.test.mjs",
+        "docs/assessor-comparison.md"
+      ],
+      "acceptance": [
+        "the live endpoint request/response shape is verified before the adapter is written; an incompatible API fails with a clear unsupported error",
+        "shadow mode records both assessments and never lets the shadow silently override the primary",
+        "the comparison report is reproducible from stored assessments",
+        "the policy switch happens only after a human reads the report",
+        "the replay harness takes a list of assessors, so GPT-6 Luna, Clef-Flash or a local decision model can be compared without new wiring"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P10a-assessor-interface",
+        "P1-registry-domain"
+      ],
+      "assessment": {
+        "id": "jev:P10b-mai-decision-adapter:12",
+        "source": "jev",
+        "taskId": "P10b-mai-decision-adapter",
+        "outcome": "accept",
+        "via": "api",
+        "probability": 0.92,
+        "detail": "level=best confidence=0.88 inScope=0.82 (api.typesafe.ai /v1/systemone, jev-latest)",
+        "revision": 12,
+        "at": "2026-11-20T17:03:56.448785Z"
+      }
+    },
+    {
+      "id": "P10d-arena-harness",
+      "taskType": "research",
+      "impact": "routine",
+      "objective": "Run Jev Arena locally on a minimal roster to get on-hardware accuracy, latency, memory and option-order evidence instead of building a second comparison harness.",
+      "deliverable": "Arena runs on this host for at least two profiles that fit 16 GB; docs/arena-harness.md records measured VRAM and p50 per profile plus what was not measured.",
+      "files": [
+        "docs/arena-harness.md"
+      ],
+      "acceptance": [
+        "GPU access works for the account that runs Arena (Docker + NVIDIA Container Toolkit)",
+        "a Smoke preset run completes for at least two profiles that fit in 16 GB of VRAM",
+        "measured VRAM and p50 are recorded per profile",
+        "the roster choice, disk used, and everything unmeasured are stated"
+      ],
+      "verify": "test -s docs/assessor-comparison.md",
+      "dependsOn": [
+        "P10a-assessor-interface"
+      ]
+    },
+    {
+      "id": "P9a-geo-spike",
+      "taskType": "research",
+      "impact": "routine",
+      "objective": "Choose the sources for a geography map and state its honest limits: host public-IP geolocation, tailnet/DERP relay regions, provider endpoint regions and the Azure resource region.",
+      "deliverable": "docs/dashboard-map-spike.md with a source/accuracy/cache/privacy table and one recommendation.",
+      "files": [
+        "docs/dashboard-map-spike.md"
+      ],
+      "acceptance": [
+        "every plotted field names its real source, or is dropped",
+        "offline and unknown states are defined, never guessed",
+        "the lookup needs no paid key, or the key goes to the vault",
+        "cache TTL and what is sent over the wire are written down"
+      ],
+      "verify": "test -s docs/dashboard-map-spike.md",
+      "dependsOn": []
+    },
+    {
+      "id": "P9b-geo-map",
+      "taskType": "ui",
+      "impact": "routine",
+      "objective": "Render the geography map on the start overview: equirectangular SVG, a marker per known host and provider endpoint, arcs from host to endpoint, and an explicit unknown state.",
+      "deliverable": "src/geo.mjs resolves and caches coordinates; the start overview draws markers and arcs from that cache only.",
+      "files": [
+        "src/geo.mjs",
+        "src/server.mjs",
+        "public/index.html",
+        "public/app.js",
+        "public/style.css",
+        "public/icons/providers/",
+        "test/geo.test.mjs"
+      ],
+      "acceptance": [
+        "the map draws a point only when a coordinate is known; otherwise it shows unknown",
+        "coordinates are cached and refreshed in the background, never on the page request path",
+        "no tile server and no new runtime dependency; the map is inline SVG",
+        "a failed lookup leaves the previous cached point and marks it stale"
+      ],
+      "verify": "npm test",
+      "dependsOn": [
+        "P9a-geo-spike",
+        "P4b-ui-tooling-gallery"
+      ]
+    }
+  ],
+  "acceptance": [
+    "providers, models, targets and bindings are one registry with one plan/apply/verify interface",
+    "Providers and Tooling render from one card component but remain separate modules",
+    "native agents are never written",
+    "both local accounts can reach the state the dashboard shows"
+  ],
+  "verification": [
+    "npm test",
+    "node --check on every changed .mjs file",
+    "dashboard smoke: provider card key status, tooling RTK default on, start view shows model and token headroom",
+    "P6 run in each account with opencode2 --standalone"
+  ],
+  "integration": [
+    "merge in dependency order P1 -> P1b -> P2 -> P3 -> P3b -> P3c -> P4a -> P4b-core -> P4b-ui -> P5",
+    "P9a is independent and may land any time; P9b follows P4b-ui",
+    "P6 targets and the orca binding are deferred to a follow-up revision"
+  ],
+  "review": [
+    "independent review in a separate session before merge",
+    "P1, P2, P3, P4a, P4b and P6 are high-impact and get a separate reviewer",
+    "reviewer inspects the diff and the real config output, not just tests"
+  ],
+  "stopping": [
+    "stop if a target cannot apply without weakening NoNewPrivileges",
+    "stop if the shared registry path cannot be made writable by both accounts without exposing unrelated files"
+  ]
+}
