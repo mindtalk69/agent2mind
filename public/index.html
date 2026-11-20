@@ -78,6 +78,7 @@
 
 <nav class="tabs" id="tabs">
   <button class="tab on" data-tab="fleet">Fleet</button>
+  <button class="tab" data-tab="providers">Providers</button>
   <button class="tab" data-tab="projects">Projects</button>
   <button class="tab" data-tab="tooling">Tooling</button>
   <button class="tab" data-tab="architecture">Architecture</button>
@@ -85,6 +86,7 @@
 </nav>
 
 <div class="tabpane" id="tab-fleet">
+<section id="start-overview" aria-label="Agent overview"></section>
 <section class="kpis" id="kpis"></section>
 
 <section class="panel">
@@ -161,6 +163,17 @@
 </div>
 </div>
 
+<div class="tabpane" id="tab-providers" hidden>
+<section class="panel">
+<div class="panel-head"><h2>Providers</h2><button class="btn ghost" id="providers-manage">Manage providers</button></div>
+<p class="hint">Local account only. Plan before applying configuration changes.</p>
+<div class="actions"><button class="btn" data-provider-view="cards">Catalog</button><button class="btn" data-provider-view="routing">Routing</button><button class="btn" data-provider-operation="plan">Plan changes</button></div>
+<p id="providers-status" role="status"></p>
+<div id="providers-catalog"></div><div id="providers-routing" hidden></div>
+<aside id="provider-detail" class="catalog-detail" hidden aria-label="Provider details"></aside>
+<pre id="providers-result" aria-live="polite"></pre>
+</section>
+</div>
 <div class="tabpane" id="tab-projects" hidden>
 <section class="panel">
   <div class="panel-head">
@@ -448,6 +461,7 @@
 <script src="/agent-identity.js" defer></script>
 <script src="/character-art.js" defer></script>
 <script src="/agent-character.js" defer></script>
+<script src="/catalog.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>

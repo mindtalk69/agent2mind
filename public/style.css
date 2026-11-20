@@ -3609,3 +3609,13 @@ body.motion-off:not(.motion-forced) .agent-panel[data-view="character"][data-cha
     transform:translateY(-1.5px) rotate(3deg);
   }
 }
+
+/* Shared catalog surfaces, usable by provider and future product catalogs. */
+.catalog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin:16px 0}
+.catalog-card,.catalog-detail{border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--panel)}
+.catalog-card h3{margin:10px 0}.catalog-card ul{padding-left:20px}.catalog-endpoint{overflow-wrap:anywhere;font-size:12px}
+.catalog-icon{position:relative;display:inline-grid;width:40px;height:40px;place-items:center;border-radius:10px;background:var(--line)}
+.catalog-letter{font-size:22px;font-weight:700}.catalog-icon img{position:absolute;inset:0;width:40px;height:40px;border-radius:10px}
+.catalog-detail{margin-top:18px}.catalog-scroll{overflow:auto}.overview-table{width:100%;border-collapse:collapse;text-align:left;font-size:12px}
+.overview-table caption{text-align:left;font-weight:700;padding:10px 0}.overview-table th,.overview-table td{padding:6px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#start-overview{margin-bottom:16px;overflow:auto}#providers-result{white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}

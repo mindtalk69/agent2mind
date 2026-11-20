@@ -219,6 +219,8 @@ function render() {
   renderKPIs();
   renderFleet();
   renderProviderSummary();
+  renderStartOverview();
+  loadProviderCatalog();
   renderReasons();
   renderSpend();
   renderProjects();
@@ -8785,9 +8787,10 @@ $('#apply').onclick = async () => {
   }
   else toast(out.reason || 'not applied');
 };
-const TABS = ['fleet', 'projects', 'tooling', 'architecture'];
+const TABS = ['fleet', 'providers', 'projects', 'tooling', 'architecture'];
 
 function hashTarget(hash) {
+  if (String(hash || '').replace(/^#/, '').split('/')[0] === 'providers') return { tab: 'providers', mode: '' };
   if (AM && AM.parseArchHash) return AM.parseArchHash(hash);
   const tab = String(hash || '').replace(/^#/, '').split('/')[0];
   return { tab: TABS.includes(tab) ? tab : 'fleet', mode: '' };
@@ -9186,3 +9189,87 @@ document.addEventListener('click', async (e) => {
 
 
 load(false).then(refreshServiceBadge).catch(() => {});
+
+
+// Catalog state is server-owned; this view only selects and renders records.
+let PROVIDER_SETUP = null;
+let PROVIDER_SELECTED = null;
+let PROVIDER_LOAD = 0;
+function renderStartOverview() {
+  const capacities = new Map((S.capabilities?.agents || []).map((a) => [a.id, a.capacity]));
+  $('#start-overview').innerHTML = `<table class="overview-table"><caption>Agent overview</caption><thead><tr><th>Agent</th><th>Model</th><th>Provider</th><th>Token headroom</th></tr></thead><tbody>${S.scan.agents.map((a) => {
+    const c = capacities.get(a.id) || {};
+    return `<tr><th>${esc(a.id)}</th><td>${esc(c.model || a.model?.value || 'unknown')}</td><td>${esc(c.provider || 'unknown')}</td><td title="${esc(c.tokenSource || 'Not exposed by agent')}">${esc(c.tokenHeadroom || 'unknown')}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+async function loadProviderCatalog() {
+  const generation = ++PROVIDER_LOAD;
+  try {
+    const response = await fetch('/api/setup');
+    if (!response.ok) throw new Error(`Setup unavailable (${response.status})`);
+    const setup = await response.json();
+    if (generation !== PROVIDER_LOAD) return;
+    PROVIDER_SETUP = setup;
+    renderProviderCatalog();
+  } catch (error) { if (generation === PROVIDER_LOAD) $('#providers-status').textContent = error.message; }
+}
+function providerCatalogModels(provider) {
+  const models = [...(provider.models || []), ...(PROVIDER_SETUP.models || []).filter((m) => m.providerId === provider.id)];
+  return [...new Map(models.map((m) => [typeof m === 'string' ? m : m.id, m])).values()];
+}
+function renderProviderCatalog() {
+  const setup = PROVIDER_SETUP;
+  const C = window.CATALOG;
+  $('#providers-status').textContent = `${setup.providers.length} providers · ${setup.summary.changes} pending file changes · ${setup.summary.findings.length} findings`;
+  $('#providers-catalog').innerHTML = C.grid(setup.providers.map((p) => C.card({ id: p.id, label: p.label || p.name || p.id, kind: p.kind,
+    body: `<p>${esc(p.kindLabel || p.kind)}</p><p class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</p><ul>${(p.credentials || []).map((c) => `<li>${esc(c.account)}: ${p.auth?.mode === 'azure-cli' ? 'App-managed authentication' : c.found ? 'Key present' : 'Key missing'}${c.masked ? ' · ' + esc(c.masked) : ''}</li>`).join('')}</ul><p>${providerCatalogModels(p).length} models · ${p.agents.length} bound agents</p>`
+  }))) || '<p>No providers registered.</p>';
+  if (!setup.providers.length) $('#providers-catalog').innerHTML = '<p>No providers registered. Use Manage providers to register one.</p>';
+  const columns = ['native', ...setup.providers.map((p) => p.id)];
+  $('#providers-routing').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Current routing · local account</caption><thead><tr><th>Agent</th>${columns.map((id) => `<th>${esc(id)}</th>`).join('')}</tr></thead><tbody>${setup.bindings.map((b) => `<tr><th>${esc(b.agent)}</th>${columns.map((id) => `<td>${b.provider === id ? `<strong>Current · ${esc(b.model || 'app default')}</strong>` : b.fallback.includes(id) ? `Fallback · ${esc(S.strategy.agents.find((a) => a.id === b.agent)?.providerModels?.[id] || 'unknown')}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  if (PROVIDER_SELECTED) showProviderDetail(PROVIDER_SELECTED);
+}
+function showProviderDetail(id) {
+  const provider = PROVIDER_SETUP.providers.find((p) => p.id === id);
+  const drawer = $('#provider-detail');
+  if (!provider) { drawer.hidden = true; PROVIDER_SELECTED = null; return; }
+  PROVIDER_SELECTED = id;
+  drawer.hidden = false;
+  drawer.innerHTML = window.CATALOG.detail(provider.label || provider.id,
+    `<h4>Models</h4><ul>${providerCatalogModels(provider).map((m) => `<li>${esc(typeof m === 'string' ? m : m.id)}${m.deployment ? ' · ' + esc(m.deployment) : ''}</li>`).join('') || '<li>No models registered</li>'}</ul><div class="actions"><button class="btn" data-provider-operation="test">Test key</button><button class="btn" data-provider-operation="discover">Discover models</button><button class="btn" data-provider-operation="plan">Plan</button>${provider.agents.map((agent) => `<button class="btn" data-provider-operation="verify" data-verify-agent="${esc(agent)}">Verify ${esc(agent)}</button>`).join('')}</div>`);
+}
+document.addEventListener('click', async (event) => {
+  const view = event.target.closest('[data-provider-view]');
+  if (view) {
+    $('#providers-catalog').hidden = view.dataset.providerView !== 'cards';
+    $('#providers-routing').hidden = view.dataset.providerView !== 'routing';
+    return;
+  }
+  if (event.target.closest('#providers-manage')) return openProvidersModal();
+  const selected = event.target.closest('[data-catalog-detail]');
+  if (selected) return showProviderDetail(selected.dataset.catalogDetail);
+  if (event.target.closest('[data-catalog-close]')) { $('#provider-detail').hidden = true; PROVIDER_SELECTED = null; return; }
+  const button = event.target.closest('[data-provider-operation]');
+  if (!button) return;
+  const operation = button.dataset.providerOperation;
+  if (operation === 'apply' && !confirm('Apply the current server plan to local agent configs?')) return;
+  button.disabled = true;
+  try {
+    const endpoint = ['test', 'discover'].includes(operation)
+      ? `/api/providers/${encodeURIComponent(PROVIDER_SELECTED)}/${operation}` : `/api/providers/${operation}`;
+    const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(operation === 'apply' ? { confirm: true } : operation === 'verify' ? { agent: button.dataset.verifyAgent } : {}) });
+    const result = await response.json();
+    $('#providers-result').textContent = JSON.stringify(result, null, 2);
+    $('#providers-status').textContent = response.ok ? `${operation} completed` : result.error || `${operation} failed`;
+    const old = $('#provider-apply-current');
+    if (old) old.remove();
+    if (operation === 'plan' && response.ok && !result.findings.length) {
+      const apply = document.createElement('button');
+      apply.id = 'provider-apply-current'; apply.className = 'btn'; apply.textContent = 'Apply current plan'; apply.dataset.providerOperation = 'apply';
+      $('#providers-result').before(apply);
+    }
+    if (response.ok && ['apply', 'discover'].includes(operation)) { await load(true); }
+  } catch (error) { $('#providers-status').textContent = error.message; }
+  finally { button.disabled = false; }
+});

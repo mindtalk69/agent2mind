@@ -27,6 +27,7 @@ import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
 import * as PR from './provider-registry.mjs';
 import * as PV from './provider-vault.mjs';
+import * as PA from './provider-apply.mjs';
 import * as SVC from './service.mjs';
 import * as PD from './provider-discovery.mjs';
 import { providerEnvKey } from './provider-kinds.mjs';
@@ -850,6 +851,52 @@ const server = http.createServer(async (req, res) => {
         models: m.status === 'fulfilled' ? { count: m.value.count, free: m.value.free } : { error: String(m.reason && m.reason.message || m.reason) },
         credits: c.status === 'fulfilled' ? c.value : { ok: false, error: String(c.reason && c.reason.message || c.reason) }
       });
+    }
+    // These routes share the handler's token/loopback authorization gate.
+    if (url.pathname === '/api/setup' && req.method === 'GET') {
+      const current = state();
+      const target = PR.resolveTarget(current.strategy);
+      const registry = PR.loadProviders();
+      const bindings = current.strategy.agents.map((agent) => {
+        const binding = PR.resolveBinding(current.strategy, agent.id);
+        return { agent: agent.id, provider: binding.providerId || 'native',
+          mode: binding.mode, model: binding.modelId || agent.model || null,
+          fallback: binding.fallback, target: target.id };
+      });
+      const preview = PA.plan({ targets: [target], agents: current.strategy.agents,
+        bindings: current.strategy.bindings || [] });
+      return json(res, 200, { ok: true, ...current.providers,
+        providers: current.providers.providers.map((provider) => ({ ...provider,
+          agents: bindings.filter((b) => b.provider === provider.id || b.fallback.includes(provider.id)).map((b) => b.agent),
+          credentials: [{ target: target.id, account: target.account, ...provider.credential }] })),
+        models: registry.models || [], targets: [target], bindings,
+        capabilities: current.capabilities || null,
+        summary: { drift: current.summary.drift, pending: preview.pending,
+          changes: preview.targets.reduce((n, t) => n + t.changes.length, 0), findings: preview.findings } });
+    }
+    if (req.method === 'POST' && ['/api/providers/plan', '/api/providers/apply', '/api/providers/verify'].includes(url.pathname)) {
+      const b = await body(req);
+      const scan = scanAll();
+      const strategy = S.loadStrategy(scan);
+      const target = PR.resolveTarget(strategy);
+      if (url.pathname === '/api/providers/verify') {
+        const agent = strategy.agents.find((a) => a.id === b.agent);
+        if (!agent) return json(res, 400, { error: 'unknown agent' });
+        return json(res, 200, await PA.verify(agent, target));
+      }
+      // Never accept client-supplied targets, paths, rendered files or force.
+      const preview = PA.plan({ targets: [target], agents: strategy.agents, bindings: strategy.bindings || [] });
+      if (url.pathname === '/api/providers/plan') {
+        // Do not expose before/after config text, which may contain credentials.
+        return json(res, 200, { targets: preview.targets.map((t) => ({ target: t.target.id,
+          changes: t.changes.map((c) => ({ file: c.file, agent: c.agent })), skipped: t.skipped })),
+          pending: preview.pending, findings: preview.findings });
+      }
+      if (b.confirm !== true) return json(res, 400, { error: 'apply requires confirm: true' });
+      if (preview.findings.length) return json(res, 409, { error: 'resolve plan findings before applying', findings: preview.findings });
+      const result = PA.apply(preview, { yes: true });
+      cache = { at: 0, value: null };
+      return json(res, 200, result);
     }
     if (url.pathname === '/api/providers' && req.method === 'GET') {
       return json(res, 200, { ok: true, ...PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
