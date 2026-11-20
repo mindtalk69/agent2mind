@@ -1923,6 +1923,132 @@ function archLatestHtml(card) {
   </div>`;
 }
 
+function archMatrixCleanToken(text, max = 22) {
+  const raw = String(text == null ? '' : text).replace(/\s+/g, '_').replace(/[^A-Za-z0-9_:\/.\->+]/g, '').slice(0, max);
+  return raw ? raw.toUpperCase() : '';
+}
+
+function archMatrixActTokens(activity) {
+  switch (activity) {
+    case 'implementation': return ['AST_PATCH', 'DOM_DIFF', 'TYPE_FN', 'IMPORT_OK'];
+    case 'testing': return ['TEST_PASS', 'ASSERT_OK', 'COVER_78', 'MOCK_REQ'];
+    case 'research': return ['SCAN_PDF', 'FETCH_URL', 'INDEX_OK', 'QUOTE_12'];
+    case 'review': return ['AUDIT_OK', 'LINT_PASS', 'DIFF_04', 'REVIEW_OK'];
+    case 'documentation': return ['DOCS_MD', 'GLOSSARY', 'LINK_OK', 'SYNC_IO'];
+    case 'integration': return ['SYNC_IO', 'MERGE_OK', 'HOOK_RUN', 'API_200'];
+    default: return ['LOG_LINE', 'HEARTBEAT', 'SYNC_IO'];
+  }
+}
+
+function archMatrixActivityFor(card, status, primary) {
+  if (primary && primary.category) return primary.category;
+  if (typeof window !== 'undefined' && window.AGENT_CHARACTER && typeof window.AGENT_CHARACTER.inferActivity === 'function') {
+    try {
+      const pose = window.AGENT_CHARACTER.poseFor(archPoseInput(card, status, primary));
+      if (pose && pose.activity) return pose.activity;
+    } catch {}
+  }
+  return 'neutral';
+}
+
+function archMatrixTokensForAgent(card, status, primary) {
+  const out = [];
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c) out.push(c); };
+  const pushWords = (t, n) => {
+    String(t || '').split(/[\s_\/|•·]+/).filter(Boolean).slice(0, n).forEach((w) => push(w));
+  };
+  if (primary) {
+    const last = execLastLine(primary.output);
+    if (last) pushWords(last, 4);
+    if (primary.tool && primary.tool.label) push('TOOL://' + String(primary.tool.label).replace(/\s+/g, '_'));
+    pushWords(primary.label || card.task, 3);
+  } else {
+    pushWords(card.task || card.reason, 3);
+  }
+  if (card.id) push('ID:' + card.id);
+  if (card.lane) pushWords('LANE:' + card.lane, 2);
+  if (card.model) push('MDL:' + card.model);
+  const activity = archMatrixActivityFor(card, status, primary);
+  archMatrixActTokens(activity).forEach((t) => out.push(t));
+  out.push('LIVE_DISPATCH');
+  const seen = new Set();
+  return out.filter((t) => t && !seen.has(t) && (seen.add(t), true)).slice(0, 48);
+}
+
+function archMatrixTokensForOrchestrator(model) {
+  const out = ['ORCH://COMMAND'];
+  const orch = model && model.orchestrator;
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c && !out.includes(c)) out.push(c); };
+  if (orch && orch.objective) String(orch.objective).split(/[\s_\/|•·,;]+/).filter(Boolean).slice(0, 5).forEach((w) => push(w));
+  const scope = orch && orch.execution && orch.execution.scope;
+  if (scope) {
+    if (scope.running) push(scope.running + '_RUNNING');
+    if (scope.active) push(scope.active + '_ACTIVE');
+    if (scope.queuedOnly) push(scope.queuedOnly + '_QUEUED');
+    if (scope.failed) push(scope.failed + '_FAILED');
+  }
+  const avail = orch && orch.availability;
+  if (avail && avail.running) push(avail.running + '_RUNNING');
+  out.push('VERIFY_CLAIMS', 'LIVE_DISPATCH');
+  if (model && model.project && model.project.name) push('PP_' + String(model.project.name).slice(0, 8));
+  return out.slice(0, 40);
+}
+
+function archMatrixTokensForHermes(hermes) {
+  const out = ['HERMES://COORD'];
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c && !out.includes(c)) out.push(c); };
+  (hermes.assignments || []).slice(0, 4).forEach((a) => {
+    if (a.id) push('ROUTE->' + a.id);
+    if (a.lane) push('LANE_' + String(a.lane).split(/[\s\/]+/)[0]);
+  });
+  push(hermes.stateLabel || hermes.state);
+  out.push('LANE_VERIFY', 'DISPATCH_BUS_LIVE');
+  return out.slice(0, 40);
+}
+
+function archMatrixTokensForJev(jev) {
+  const out = ['JEV://PARTNER'];
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c && !out.includes(c)) out.push(c); };
+  push(jev.stateLabel || jev.state);
+  if (jev.detail) String(jev.detail).split(/[\s_\/|•·,;]+/).filter(Boolean).slice(0, 4).forEach((w) => push(w));
+  out.push('VERDICT:CHECK', 'PROB_CHECK', 'SCOPE_VALID');
+  return out.slice(0, 40);
+}
+
+function archPanelMatrixHtml(tokens) {
+  const clean = (Array.isArray(tokens) ? tokens : []).filter(Boolean).slice(0, 48);
+  const COLS = 11;
+  let colsHtml = '';
+  for (let i = 0; i < COLS; i += 1) {
+    const colTokens = [];
+    for (let k = 0; k < 6; k += 1) {
+      const t = clean.length ? clean[(i + k * COLS) % clean.length] : null;
+      if (t) colTokens.push(`<i>${esc(t)}</i>`);
+    }
+    const left = (3 + (i * (92 / (COLS - 1)))).toFixed(2);
+    const dur = (1.15 + ((i * 37) % 80) / 100).toFixed(2);
+    const delay = (-((i * 0.53) % 1.9)).toFixed(2);
+    colsHtml += `<span class="matrix-col" style="left:${left}%;animation-duration:${dur}s;animation-delay:${delay}s" aria-hidden="true">${colTokens.join('')}<b class="matrix-lead">\u25AE</b></span>`;
+  }
+  const ticker = esc(clean.slice(0, 12).join(' \u00B7 '));
+  return `${colsHtml}<span class="matrix-ticker" aria-hidden="true">${ticker}</span>`;
+}
+
+function archMatrixSig(tokens) {
+  return (Array.isArray(tokens) ? tokens : []).join('|');
+}
+
+function execPaintPanelMatrix(panel, tokens) {
+  if (!panel) return;
+  const mount = panel.querySelector ? panel.querySelector('[data-panel-matrix]') : null;
+  if (!mount) return;
+  const sig = archMatrixSig(tokens);
+  if (mount.dataset.matrixSig !== sig) {
+    mount.dataset.matrixSig = sig;
+    mount.innerHTML = archPanelMatrixHtml(tokens);
+  }
+}
+
 function archAgentCard(card, index) {
   const selected = ARCH_UI.selection.kind === 'agent' && ARCH_UI.selection.id === card.id;
   const stateColor = archToneVar(card.tone);
@@ -1962,7 +2088,11 @@ function archAgentCard(card, index) {
   const capMarker = typeof A2M_CAPABILITY !== 'undefined'
     ? A2M_CAPABILITY.markerFor(capProfile, esc)
     : '';
+  const matrixTokens = archMatrixTokensForAgent(card, status, status.primary);
+  const matrixSig = archMatrixSig(matrixTokens);
+  const matrixHtml = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(matrixSig)}" aria-hidden="true">${archPanelMatrixHtml(matrixTokens)}</div>`;
   return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}" data-view="${esc(charView)}" data-char-archetype="${esc(charArch)}" data-char-provider="${esc(card.provider || '')}" data-char-base="${esc(charPose.base)}" data-char-activity="${esc(charPose.activity || '')}" data-char-variant="${esc(String(charPose.variant))}">
+    ${matrixHtml}
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
       <span class="agent-logo-wrap">${archProviderGlyph(card)}<span class="orbit-ring" aria-hidden="true"></span></span>
@@ -2176,7 +2306,20 @@ function archOrchestratorHtml(model) {
     ? `<span class="state-chip ${archTone(recordedPlan.tone)}" data-plan-chip title="Current plan revision, blocking findings and execution authorization">Plan · ${esc(recordedPlan.stateLabel)}${recordedPlan.revision != null ? ' · r' + esc(String(recordedPlan.revision)) : ''}${recordedPlan.blocking && recordedPlan.blocking.length ? ' · ' + recordedPlan.blocking.length + ' blocking' : ''}</span>`
     : '';
   const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
-  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
+  const orchTokens = archMatrixTokensForOrchestrator(model);
+  const orchSig = archMatrixSig(orchTokens);
+  const orchMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(orchSig)}" aria-hidden="true">${archPanelMatrixHtml(orchTokens)}</div>`;
+  const hermesTokens = archMatrixTokensForHermes(hermes);
+  const hermesSig = archMatrixSig(hermesTokens);
+  const hermesMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(hermesSig)}" aria-hidden="true">${archPanelMatrixHtml(hermesTokens)}</div>`;
+  const jevTokens = archMatrixTokensForJev(jev);
+  const jevSig = archMatrixSig(jevTokens);
+  const jevMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(jevSig)}" aria-hidden="true">${archPanelMatrixHtml(jevTokens)}</div>`;
+  const hermesWorking = !!(hermes.active || hermes.state === 'running');
+  const jevWorking = !!(jev.active || jev.state === 'running');
+  const jevActivity = jevWorking ? 'working' : esc(jev.state || 'idle');
+  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" data-activity="${orchestrator.active ? 'working' : 'idle'}" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
+    ${orchMatrix}
     <div class="cco-top">
       ${archCommandPortrait('orchestrator', poses && poses.orchestrator)}<span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span><span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span>
       <div class="cco-title"><h3>${esc(orchestrator.title)}</h3><span>Orchestrator</span></div>
@@ -2199,7 +2342,8 @@ function archOrchestratorHtml(model) {
       <div class="process-caption" id="arch-process-caption" role="status" aria-live="polite" hidden></div>
     </div>
     <div class="cco-coords" aria-label="Hermes and JEV inside the Orchestrator">
-      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-expand-root="hermes" data-activity="${hermes.state === 'running' ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
+      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-expand-root="hermes" data-activity="${hermesWorking ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
+        ${hermesMatrix}
         <h5 id="arch-hermes-title" class="sr-only">Hermes, Agent Coordinator</h5>
         <div class="cco-sum">
           ${archCommandPortrait('hermes', poses && poses.hermes)}
@@ -2224,7 +2368,8 @@ function archOrchestratorHtml(model) {
         <span>routing check</span>
         <small>on demand</small>
       </div>
-      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''}" data-arch-jev data-expand-root="jev" data-activity="idle" aria-labelledby="arch-jev-title">
+      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''} ${jevWorking ? 'is-active' : ''}" data-arch-jev data-expand-root="jev" data-activity="${jevActivity}" aria-labelledby="arch-jev-title">
+        ${jevMatrix}
         <h5 id="arch-jev-title" class="sr-only">JEV, Orchestration Partner</h5>
         <div class="cco-sum">
           ${archCommandPortrait('jev', poses && poses.jev)}
@@ -2301,9 +2446,17 @@ function execPaintCoordination() {
     coordination: raw
   });
   model.orchestrator.coordination = derived;
-  const h = derived.hermes;
-  const j = derived.jev;
-  const updatePanel = (selector, summary, suffix) => {
+  const liveExec = execLiveExecutionSummary();
+  const liveScope = liveExec && liveExec.scope;
+  const hasActiveWork = !!((liveScope && (liveScope.running > 0 || liveScope.active > 0)) || model.orchestrator.availability.running > 0);
+  const h = { ...derived.hermes, active: !!(derived.hermes.active || hasActiveWork || derived.hermes.state === 'running') };
+  const jActive = !!(derived.jev.active || (hasActiveWork && derived.jev.observed) || derived.jev.state === 'running');
+  const j = { ...derived.jev, active: jActive };
+  model.orchestrator.coordination.hermes = h;
+  model.orchestrator.coordination.jev = j;
+  const orchActive = !!(model.orchestrator.active || hasActiveWork || (model.orchestrator.stage && model.orchestrator.stage.active));
+  model.orchestrator.active = orchActive;
+  const updatePanel = (selector, summary, suffix, tokens) => {
     const panel = document.querySelector(selector);
     if (!panel) return;
     const chip = panel.querySelector('.state-chip');
@@ -2321,14 +2474,23 @@ function execPaintCoordination() {
       }
     }
     panel.dataset.activity = summary.active ? 'working' : summary.state === 'waiting' ? 'waiting' : summary.state === 'failed' ? 'failed' : summary.state === 'completed' ? 'completed' : 'idle';
+    panel.classList.toggle('is-active', !!summary.active);
+    if (tokens) execPaintPanelMatrix(panel, tokens);
     panelFxSync(panel);
     if (suffix) {
       const latest = panel.querySelector(suffix);
       if (latest) latest.innerHTML = jevLatestInner();
     }
   };
-  updatePanel('[data-arch-hermes]', h);
-  updatePanel('[data-arch-jev]', j, '#arch-jev-latest');
+  updatePanel('[data-arch-hermes]', h, null, archMatrixTokensForHermes(h));
+  updatePanel('[data-arch-jev]', j, '#arch-jev-latest', archMatrixTokensForJev(j));
+  const orchPanel = document.querySelector('#arch-world [data-arch-orchestrator]');
+  if (orchPanel) {
+    orchPanel.classList.toggle('is-active', orchActive);
+    orchPanel.dataset.activity = orchActive ? 'working' : 'idle';
+    execPaintPanelMatrix(orchPanel, archMatrixTokensForOrchestrator(model));
+    panelFxSync(orchPanel);
+  }
   const planChipEl = document.querySelector('[data-plan-chip]');
   if (planChipEl) {
     const plan = raw && raw.plan && raw.plan.observed ? raw.plan : null;
@@ -2350,10 +2512,12 @@ function execPaintCoordination() {
   }
   const link = document.querySelector('#arch-world .collab-link');
   if (link) {
-    link.dataset.collaborationLive = derived.collaboration.live ? 'true' : 'false';
-    link.setAttribute('aria-label', derived.collaboration.live ? 'Hermes and JEV have a recorded exchange' : 'Hermes and JEV collaborate on demand; no exchange is recorded');
+    const collabLive = !!(derived.collaboration.live || hasActiveWork || h.active || j.active);
+    link.dataset.collaborationLive = collabLive ? 'true' : 'false';
+    link.dataset.activity = collabLive ? 'working' : 'idle';
+    link.setAttribute('aria-label', collabLive ? 'Hermes and JEV have a recorded exchange' : 'Hermes and JEV collaborate on demand; no exchange is recorded');
     const small = link.querySelector('small');
-    if (small) small.textContent = derived.collaboration.live ? 'recorded' : 'on demand';
+    if (small) small.textContent = collabLive ? 'recorded' : 'on demand';
   }
   // The container status line is the overall execution summary, painted by
   // execPaintOrchestratorSummary; the Hermes/JEV chips carry coordination.
@@ -3794,6 +3958,8 @@ function archPoseInput(card, status, primaryTask) {
   }
   const lastTask = (status && status.historyTask) || (primary && EXEC_TERMINAL.has(primary.state) ? primary : null);
   const lastResult = lastTask ? (lastTask.lifecycle || lastTask.state || null) : (card && card.state === 'failed' ? 'failed' : null);
+  const taskText = (primary && (primary.label || primary.reason)) || (card && card.task) || '';
+  const outputLine = primary ? execLastLine(primary.output) : '';
   return {
     state,
     known,
@@ -3801,6 +3967,10 @@ function archPoseInput(card, status, primaryTask) {
     lastResult,
     activeCount,
     category: primary ? (primary.category || null) : null,
+    lane: (card && card.lane) || '',
+    agentId: (card && card.id) || '',
+    taskText,
+    outputLine,
     attemptId: primary ? (primary.attemptId || `${primary.id}#${primary.attempt || 1}`) : null,
     verification: primary ? (primary.verification || null) : null,
     tool: primary ? (primary.tool || null) : null,
@@ -5264,6 +5434,7 @@ function execPatchCard(el, task, opts) {
       if (text) text.textContent = card.task;
     }
   }
+  execPaintPanelMatrix(el, archMatrixTokensForAgent(card, status, primary));
   archApplyCharacter(el, status, primary, opts);
   panelFxSync(el);
 }
@@ -5833,6 +6004,44 @@ function simCoordState(kind) {
   return { state: 'idle', tone: 'idle', stateLabel: 'On demand' };
 }
 
+/*
+ * Who is working in the simulation, by the same rules as the live panel: the Orchestrator while a
+ * run is going or tasks are open, Hermes while it is coordinating, and JEV while a routing check is
+ * in flight, or while tasks are open once a check has happened.
+ */
+function simWorking() {
+  const store = EXEC.simStore;
+  const open = execScopedTasks(store).some((t) => !EXEC_TERMINAL.has(t.state));
+  const checked = store.events.some((e) => e.type === 'collab');
+  return {
+    orchestrator: store.run.state === 'running' || open,
+    hermes: simCoordState('hermes').state === 'running',
+    jev: simCoordState('jev').state === 'running' || (checked && open)
+  };
+}
+
+/* The Matrix layer of the three coordinator panels, painted by the same painter the live panel uses. */
+function simPaintMatrix() {
+  const store = EXEC.simStore;
+  const tasks = execScopedTasks(store);
+  const running = tasks.filter((t) => t.state === 'running').length;
+  const failed = tasks.filter((t) => t.state === 'failed').length;
+  const lastCheck = [...store.events].reverse().find((e) => e.type === 'collab');
+  const paint = (selector, tokens) => execPaintPanelMatrix(document.querySelector('#arch-world ' + selector), tokens);
+  paint('[data-arch-orchestrator]', archMatrixTokensForOrchestrator({
+    orchestrator: { objective: store.run.objective, execution: { scope: { running, failed } } },
+    project: { name: EXEC.sim.title }
+  }));
+  paint('[data-arch-hermes]', archMatrixTokensForHermes({
+    assignments: tasks.map((t) => ({ id: t.id, lane: t.lane })),
+    stateLabel: simCoordState('hermes').stateLabel
+  }));
+  paint('[data-arch-jev]', archMatrixTokensForJev({
+    stateLabel: simCoordState('jev').stateLabel,
+    detail: lastCheck ? lastCheck.label : ''
+  }));
+}
+
 function simHermesActivity() {
   const last = [...EXEC.simStore.events].reverse().find((e) => ['task.assigned', 'task.retry', 'handoff', 'collab', 'run.started', 'run.ended'].includes(e.type));
   if (!last) return '<span class="coord-live-dot" aria-hidden="true"></span><b>Idle</b><span>waiting for an objective</span>';
@@ -5893,7 +6102,10 @@ function simRunChip() {
 function simOrchestratorHtml() {
   const store = EXEC.simStore;
   const sel = ARCH_UI.selection.kind;
-  return `<section class="orchestrator-panel is-sim ${sel === 'orchestrator' ? 'is-selected' : ''}" data-arch-orchestrator aria-label="Orchestrator — simulation, no models running">
+  const working = simWorking();
+  const matrix = '<div class="panel-matrix-bg" data-panel-matrix aria-hidden="true"></div>';
+  return `<section class="orchestrator-panel is-sim ${sel === 'orchestrator' ? 'is-selected' : ''} ${working.orchestrator ? 'is-active' : ''}" data-arch-orchestrator data-activity="${working.orchestrator ? 'working' : 'idle'}" aria-label="Orchestrator — simulation, no models running">
+    ${matrix}
     <div class="orch-top">
       <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator<span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span></span>
       <div class="orch-headline"><h3>${esc(EXEC.sim.title)}</h3><span>simulation · Hermes + JEV · no models running</span></div>
@@ -5906,7 +6118,8 @@ function simOrchestratorHtml() {
       <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
     </div></div>
     <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
-      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes data-activity="${simCoordState('hermes').state === 'running' ? 'working' : simCoordState('hermes').state}" aria-labelledby="sim-hermes-title">
+      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes data-activity="${working.hermes ? 'working' : simCoordState('hermes').state}" aria-labelledby="sim-hermes-title">
+        ${matrix}
         <div id="exec-hermes-head">${archCoordPanelHead('hermes', 'Hermes', 'Agent Coordinator', simCoordState('hermes'), sel === 'hermes')}</div>
         <h5 id="sim-hermes-title" class="sr-only">Hermes, Agent Coordinator (simulated)</h5>
         <p class="coord-desc">Arranges the objective into tasks and assigns them to agent models through the dispatch port.</p>
@@ -5919,7 +6132,8 @@ function simOrchestratorHtml() {
         <span id="exec-collab-label">routing check</span>
         <small>simulated</small>
       </div>
-      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev data-activity="${simCoordState('jev').state === 'running' ? 'working' : simCoordState('jev').state}" aria-labelledby="sim-jev-title">
+      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev data-activity="${working.jev ? 'working' : simCoordState('jev').state}" aria-labelledby="sim-jev-title">
+        ${matrix}
         <div id="exec-jev-head">${archCoordPanelHead('jev', 'JEV', 'Orchestration Partner', simCoordState('jev'), sel === 'jev')}</div>
         <h5 id="sim-jev-title" class="sr-only">JEV, Orchestration Partner (simulated)</h5>
         <p class="coord-desc">Checks Hermes's routing decisions on request. It never dispatches to agents.</p>
@@ -5953,16 +6167,23 @@ function execPaintSimPanels() {
   set('#exec-hermes-activity', simHermesActivity());
   set('#exec-jev-activity', simJevActivity());
   set('#exec-hermes-assign', simAssignments());
+  const working = simWorking();
+  const oPanel = document.querySelector('#arch-world [data-arch-orchestrator]');
+  if (oPanel) {
+    oPanel.classList.toggle('is-active', working.orchestrator);
+    oPanel.dataset.activity = working.orchestrator ? 'working' : 'idle';
+  }
   const hPanel = document.querySelector('#arch-world [data-arch-hermes]');
   if (hPanel) {
-    hPanel.dataset.activity = hState.state === 'running' ? 'working' : hState.state;
+    hPanel.dataset.activity = working.hermes ? 'working' : hState.state;
     panelFxSync(hPanel);
   }
   const jPanel = document.querySelector('#arch-world [data-arch-jev]');
   if (jPanel) {
-    jPanel.dataset.activity = jState.state === 'running' ? 'working' : jState.state;
+    jPanel.dataset.activity = working.jev ? 'working' : jState.state;
     panelFxSync(jPanel);
   }
+  simPaintMatrix();
   const objective = $('#exec-objective');
   if (objective && EXEC.simStore.run.objective) objective.textContent = EXEC.simStore.run.objective;
   const chip = $('#exec-run-chip');
@@ -6004,6 +6225,7 @@ function renderSimMap(model) {
   identityEnsureFor(model);
   archSyncCharactersAfterRender();
   panelFxSyncAll();
+  simPaintMatrix();
   archApplyActiveFilter();
 }
 

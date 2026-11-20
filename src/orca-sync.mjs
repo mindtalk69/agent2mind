@@ -52,7 +52,7 @@ function searchDirs(home, root, extra = []) {
 
 // Plan only; never writes. A missing binary is reported, not guessed. A target
 // that already exists is a conflict, not something we overwrite.
-export function planOrcaSync(scan, strategy, { home = P.HOME, root = P.ROOT, extraDirs = [] } = {}) {
+export function planOrcaSync(scan, strategy, { home = P.HOME, root = P.ROOT, dataDir = P.DATA_DIR, extraDirs = [] } = {}) {
   const hasStrategy = !!(strategy && Array.isArray(strategy.agents));
   const enabled = new Set(
     (hasStrategy ? strategy.agents : [])
@@ -101,7 +101,7 @@ export function planOrcaSync(scan, strategy, { home = P.HOME, root = P.ROOT, ext
     type: 'stdio',
     command: process.execPath,
     args: [script],
-    env: { AGENT2MIND_CAPABILITIES: path.join(root, 'data', 'capabilities.json') }
+    env: { AGENT2MIND_CAPABILITIES: path.join(dataDir, 'capabilities.json') }
   };
   let existing = null;
   try { existing = JSON.parse(fs.readFileSync(claudeConfig, 'utf8')); } catch (e) {

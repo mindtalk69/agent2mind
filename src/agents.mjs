@@ -4,7 +4,7 @@ import * as P from './paths.mjs';
 
 // The roster is data, not code: data/agents.json. The defaults below seed it once.
 // flag / flagVerified come from `<bin> --help` probes on this machine (2026-10-26).
-const REG = path.join(P.ROOT, 'data', 'agents.json');
+const REG = P.dataFile('agents.json');
 
 export const DEFAULT_AGENTS = [
   { id: 'codex',    bin: 'codex',    lane: 'core implementation', catalog: 'codex',       flag: '--model', flagVerified: true,  flagNote: 'codex --help', openrouter: 'proxy',     orPrefix: '',          orNote: 'OpenAI-native: needs a model_providers block + base_url, not just --model' },
