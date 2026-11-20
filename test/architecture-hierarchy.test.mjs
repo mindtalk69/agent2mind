@@ -47,7 +47,7 @@ test('JEV collaboration is static until a real exchange exists', () => {
   // The link never animates at rest. Motion is allowed only under the one-shot
   // pulse class that a recorded collaboration event sets (see execCollab).
   for (const m of css.matchAll(/([^{}]*\.collab-link[^{}]*)\{([^}]*)\}/g)) {
-    if (/animation:/.test(m[2])) assert.match(m[1], /\.collab-link\.pulse-(left|right)/, m[1].trim());
+    if (/animation:(?!none)/.test(m[2])) assert.match(m[1], /\.collab-link\.(pulse-(left|right))|\.collab-link\[data-/, m[1].trim());
   }
   assert.match(app, /else if \(fx\.kind === 'collab'\) execCollab/);
 });

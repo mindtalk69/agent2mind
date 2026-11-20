@@ -350,7 +350,11 @@ test('character working loops multiply a unitless duration factor, never two tim
   const defs = [...css.matchAll(/--char-var-dur:([^;}]+)/g)].map((m) => m[1].trim());
   assert.ok(defs.length >= 4, `expected base + 3 variant --char-var-dur definitions, saw ${defs.length}`);
   for (const v of defs) assert.match(v, /^\d+(\.\d+)?$/, `unitless factor, saw "${v}"`);
-  assert.match(css, /calc\(1\.8s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(1s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(0\.5s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(0\.32s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(0\.4s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(0\.38s \* var\(--char-var-dur/);
 });
 
 test('animated accessory groups carry no transform attribute that CSS motion would override', () => {
