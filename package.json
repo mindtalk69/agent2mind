@@ -2,6 +2,7 @@
   "name": "agent2mind",
   "version": "0.1.0",
   "type": "module",
+  "license": "MIT",
   "description": "Master agent fleet strategy: observe every coding agent, diagnose why it fails, set model + flags, apply per project.",
   "repository": { "type": "git", "url": "git+https://github.com/mindtalk69/agent2mind.git" },
   "homepage": "https://github.com/mindtalk69/agent2mind#readme",
