@@ -543,7 +543,7 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
   if (Array.isArray(workers) && Array.isArray(fleet?.lanes)) {
     workers = workers.map((worker) => {
       const lane = fleet.lanes.find((lane) => (lane.agent || lane.id) === worker.id && (!worker.lane || lane.lane === worker.lane));
-      return lane ? { ...worker, capabilities: lane.capabilities, generalist: lane.generalist === true, model: lane.model, verifiedAt: lane.verifiedAt, freshnessDays: fleet.policy?.freshnessDays ?? worker.freshnessDays } : worker;
+      return lane ? { ...worker, capabilities: lane.capabilities, generalist: lane.generalist === true, model: lane.model, liveModel: worker.liveModel ?? worker.capacity?.liveModel ?? null, verifiedAt: lane.verifiedAt, staleReason: lane.staleReason, freshnessDays: fleet.policy?.freshnessDays ?? worker.freshnessDays } : worker;
     });
   }
   const blocking = [];
@@ -616,7 +616,7 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
       const stale = workers.filter((worker) => workerEligible(worker, { ...task, impact: 'routine' }, freshnessOptions))
         .map((worker) => ({ worker, freshness: laneFreshness(worker, { ...freshnessOptions, freshnessDays: freshnessOptions.freshnessDays ?? worker.freshnessDays, liveModel: worker.liveModel ?? worker.capacity?.liveModel }) }))
         .filter((row) => row.freshness.stale);
-      const staleDetail = stale.map(({ worker, freshness }) => `lane "${worker.lane || worker.id}" (${worker.id}): ${freshness.reasons.join('; ')}`).join('; ');
+      const staleDetail = stale.map(({ worker, freshness }) => `lane "${worker.lane || worker.id}" (${worker.id}): ${[...freshness.reasons, worker.staleReason].filter(Boolean).join('; ')}`).join('; ');
       const assignment = assignmentForTask(task, workers, freshnessOptions);
       if (stale.length) advisory.push(finding('lane-stale', staleDetail, { severity: 'advisory', taskId: task.id }));
       assignments[task.id || `task-${task.index + 1}`] = assignment;
