@@ -5106,7 +5106,10 @@ function execApplyServerMessage(message) {
   } else {
     const effects = (result.effects || []).filter((fx) => !fx.project || !ARCH_PROJECT || fx.project === ARCH_PROJECT);
     execQueue(effects);
+    geoLiveEffects(result.effects);
   }
+  // Re-evaluate which agents are busy on the map (no-op when the key is unchanged).
+  try { if (S && $('#geo-map-host')) renderGeoPanel(); } catch { /* map is optional */ }
   execReadLiveContent(store);
   execPaintHeader();
   return result;
@@ -10127,13 +10130,72 @@ function renderDashKPIs() {
     `<div class="kpi kpi-tokens"><div class="v">${esc(human(spendTotal.total || 0))}</div><div class="l">Tokens</div>${days.length ? dashSpark(days, 1) : '<div class="s">no gate history yet</div>'}<div class="s">${esc(human(spendTotal.input || 0) + ' in / ' + human(spendTotal.output || 0) + ' out')}</div></div>`;
 }
 
+// Map project filter: '' = whole fleet. Persisted per browser; falls back to
+// the Architecture project the first time, and to '' if the project is gone.
+let GEO_PROJECT = (() => {
+  try { return localStorage.getItem('a2m-geo-project') || ''; } catch { return ''; }
+})();
+
+function geoProjectName() {
+  const names = (S?.scan?.projects || []).map((p) => p.name);
+  if (GEO_PROJECT && !names.includes(GEO_PROJECT)) GEO_PROJECT = '';
+  return GEO_PROJECT;
+}
+
+// Agents with an active task in the selected project (live dispatch store);
+// the whole-fleet capacity view when no project is selected.
+function geoBusy() {
+  const project = geoProjectName();
+  if (!project) return dashBusy();
+  const store = EXEC.lives?.dispatch;
+  const busy = new Set();
+  if (!LIVE || !store) return busy;
+  for (const task of LIVE.scopeTasks(store, { project, scopeKind: 'project' })) {
+    if (task.agent && LIVE.isActive(task)) busy.add(task.agent);
+  }
+  return busy;
+}
+
+let GEO_SELECT_SIG = '';
+function syncGeoProjectSelect() {
+  const sel = $('#geo-project');
+  if (!sel) return;
+  const project = geoProjectName();
+  const names = (S?.scan?.projects || []).map((p) => p.name);
+  const html = '<option value="">All projects</option>' +
+    names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  if (GEO_SELECT_SIG !== html) { sel.innerHTML = html; GEO_SELECT_SIG = html; }
+  sel.value = project;
+}
+
+// Live task effects for the selected project drive the map: a new assignment
+// bursts along the agent's arc, a failure pulses its provider.
+function geoLiveEffects(effects) {
+  const project = geoProjectName();
+  if (!project || !window.A2MGeoMap || !$('#geo-map-host')) return;
+  const store = EXEC.lives?.dispatch;
+  const bindings = PROVIDER_SETUP?.bindings || [];
+  for (const fx of effects || []) {
+    const task = store?.tasks?.[fx.taskId];
+    if (!fx.agent || !task || task.project !== project) continue;
+    try {
+      if (fx.kind === 'assign') A2MGeoMap.burst(fx.agent);
+      else if (fx.kind === 'fail') {
+        const b = bindings.find((x) => x.agent === fx.agent);
+        if (b && b.provider) A2MGeoMap.pulse(b.provider);
+      }
+    } catch { /* decorative */ }
+  }
+}
+
 function renderGeoPanel() {
   const host = $('#geo-map-host');
   if (!host) return;
+  syncGeoProjectSelect();
   const geo = PROVIDER_SETUP?.geo;
   const providers = PROVIDER_SETUP?.providers || [];
   const bindings = PROVIDER_SETUP?.bindings || [];
-  const ctx = { busy: dashBusy(), agentMeta: dashAgentMeta(),
+  const ctx = { busy: geoBusy(), agentMeta: dashAgentMeta(),
     selectedAgent: DASH_HIGHLIGHT, onAgentClick: dashAgentClick };
   let ok = false;
   try {
@@ -10162,7 +10224,9 @@ function renderGeoPanel() {
   if (last && lastKey !== DASH_LAST_ASSIGN) {
     DASH_LAST_ASSIGN = lastKey;
     const agent = last.selected && (last.selected.agent || last.selected.id);
-    if (agent && window.A2MGeoMap && ok) {
+    // Assignment records carry no project; with a project selected the live
+    // task effects (geoLiveEffects) drive bursts instead.
+    if (agent && window.A2MGeoMap && ok && !geoProjectName()) {
       if (last.decision === 'blocked') {
         const b = bindings.find((x) => x.agent === agent);
         if (b && b.provider) A2MGeoMap.pulse(b.provider);
@@ -10316,6 +10380,13 @@ document.addEventListener('click', (e) => {
     syncGeoButtons();
     return;
   }
+});
+
+document.addEventListener('change', (e) => {
+  if (!(e.target && e.target.id === 'geo-project')) return;
+  GEO_PROJECT = e.target.value || '';
+  try { localStorage.setItem('a2m-geo-project', GEO_PROJECT); } catch { /* private mode */ }
+  renderGeoPanel();
 });
 
 async function loadProviderCatalog() {
