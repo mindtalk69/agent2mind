@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchestrator — decision loop (6s seamless)</title>
+<style>
+  /* Transparent stage: no background rect anywhere. On the dashboard this
+     sits directly on the navy surface (#0E1628). */
+  html, body { margin: 0; padding: 0; background: transparent; }
+  .stage { width: 320px; height: 320px; }
+  svg { display: block; width: 320px; height: 320px; overflow: visible; }
+  .pivot { transform-box: fill-box; }
+  .loop { animation-duration: 6s; animation-timing-function: linear; animation-iteration-count: infinite; }
+
+  /* Head: study card A (left) -> study card B (right) -> nod x2 -> settle. */
+  @keyframes oc-head {
+    0%, 100% { transform: rotate(0deg); }
+    8% { transform: rotate(-4deg); }
+    20% { transform: rotate(-4deg); }
+    32% { transform: rotate(4deg); }
+    46% { transform: rotate(4deg); }
+    52% { transform: rotate(1deg); }
+    57% { transform: rotate(1deg) translateY(3px); }
+    62% { transform: rotate(1deg); }
+    67% { transform: rotate(1deg) translateY(3px); }
+    72% { transform: rotate(0deg); }
+  }
+  .oc-head { transform-origin: 50% 88%; animation-name: oc-head; }
+
+  /* Glint on the sunglasses follows the gaze. */
+  @keyframes oc-glint {
+    0%, 100% { transform: translateX(0); opacity: .35; }
+    8%, 20% { transform: translateX(-7px); opacity: .55; }
+    32%, 46% { transform: translateX(7px); opacity: .55; }
+    52%, 100% { transform: translateX(0); opacity: .35; }
+  }
+  .oc-glint { animation-name: oc-glint; }
+
+  /* Chosen card slides forward (toward viewer), holds, then eases back. */
+  @keyframes oc-card {
+    0%, 44%, 100% { transform: translateY(0) scale(1); }
+    54%, 70% { transform: translateY(12px) scale(1.07); }
+    80% { transform: translateY(0) scale(1); }
+  }
+  .oc-card { transform-origin: 50% 50%; animation-name: oc-card; }
+
+  @keyframes oc-card-edge {
+    0%, 46%, 100% { opacity: .25; }
+    56%, 72% { opacity: 1; }
+  }
+  .oc-card-edge { animation-name: oc-card-edge; }
+
+  /* Right hand rides the card forward and back. */
+  @keyframes oc-hand {
+    0%, 44%, 100% { transform: translate(0, 0); }
+    54%, 70% { transform: translate(-6px, 12px); }
+    80% { transform: translate(0, 0); }
+  }
+  .oc-hand { animation-name: oc-hand; }
+
+  /* Slow breathing + a tiny settle after the nod. */
+  @keyframes oc-torso {
+    0%, 100% { transform: scaleY(1); }
+    30% { transform: scaleY(1.012); }
+    60% { transform: scaleY(1.004); }
+    80% { transform: scaleY(1); }
+  }
+  .oc-torso { transform-origin: 50% 100%; animation-name: oc-torso; }
+</style>
+</head>
+<body>
+<div class="stage">
+<svg viewBox="0 0 320 320" role="img" aria-label="Orchestrator decision loop">
+  <defs>
+    <linearGradient id="oc-suit" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#1a2338"/>
+      <stop offset="55%" stop-color="#0b0e14"/>
+      <stop offset="100%" stop-color="#06080d"/>
+    </linearGradient>
+    <linearGradient id="oc-face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e3b78c"/>
+      <stop offset="100%" stop-color="#c08a5e"/>
+    </linearGradient>
+    <linearGradient id="oc-desk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#182238"/>
+      <stop offset="100%" stop-color="#0e1526"/>
+    </linearGradient>
+  </defs>
+
+  <!-- grounding accent glow (no backdrop) -->
+  <ellipse cx="160" cy="306" rx="104" ry="9" fill="#79AFFF" opacity=".14"/>
+
+  <!-- desk -->
+  <polygon points="28,252 292,252 312,314 8,314" fill="url(#oc-desk)" stroke="#2a3a58" stroke-width="2" stroke-linejoin="round"/>
+  <line x1="28" y1="252" x2="292" y2="252" stroke="#3a4c74" stroke-width="2"/>
+
+  <!-- card A (left, unchosen) -->
+  <g transform="translate(48,196)">
+    <rect x="0" y="0" width="92" height="50" rx="7" fill="#182238" stroke="#3a4a6b" stroke-width="2"/>
+    <line x1="10" y1="13" x2="66" y2="13" stroke="#7d8aa5" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="24" x2="82" y2="24" stroke="#525f7d" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="35" x2="52" y2="35" stroke="#525f7d" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <!-- card B (right, chosen): slides forward -->
+  <g class="pivot loop oc-card">
+    <g transform="translate(180,196)">
+      <rect x="0" y="0" width="92" height="50" rx="7" fill="#182238" stroke="#3a4a6b" stroke-width="2"/>
+      <rect class="pivot loop oc-card-edge" x="0" y="0" width="92" height="50" rx="7" fill="none" stroke="#79AFFF" stroke-width="3"/>
+      <line x1="10" y1="13" x2="66" y2="13" stroke="#9fb4d8" stroke-width="3" stroke-linecap="round"/>
+      <line x1="10" y1="24" x2="82" y2="24" stroke="#5f7194" stroke-width="3" stroke-linecap="round"/>
+      <line x1="10" y1="35" x2="52" y2="35" stroke="#5f7194" stroke-width="3" stroke-linecap="round"/>
+      <rect x="70" y="8" width="12" height="12" rx="3" fill="#79AFFF" opacity=".85"/>
+    </g>
+  </g>
+
+  <!-- torso -->
+  <g class="pivot loop oc-torso">
+    <path d="M78 314 V238 C78 198 118 182 160 182 C202 182 242 198 242 238 V314 Z"
+          fill="url(#oc-suit)" stroke="#2c3a55" stroke-width="2"/>
+    <!-- shirt + tie -->
+    <polygon points="146,184 174,184 160,244" fill="#edf0f2"/>
+    <polygon points="155,190 165,190 162,224 160,232 158,224" fill="#22314f" stroke="#79AFFF" stroke-width="1"/>
+    <circle cx="160" cy="206" r="2.6" fill="#79AFFF"/>
+    <!-- lapels -->
+    <path d="M146 184 L128 210 L142 236 L150 200 Z" fill="#161d2e" stroke="#33405c" stroke-width="1.2"/>
+    <path d="M174 184 L192 210 L178 236 L170 200 Z" fill="#161d2e" stroke="#33405c" stroke-width="1.2"/>
+    <!-- cyan rim light, key from upper left -->
+    <path d="M242 238 C242 198 202 182 160 182" fill="none" stroke="#79AFFF" stroke-width="2.5" opacity=".5"/>
+  </g>
+
+  <!-- left hand resting on desk -->
+  <g transform="translate(88,258)">
+    <rect x="-16" y="-8" width="34" height="20" rx="9" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+  </g>
+
+  <!-- right hand: pushes the chosen card -->
+  <g class="pivot loop oc-hand">
+    <g transform="translate(226,258)">
+      <rect x="-16" y="-8" width="34" height="20" rx="9" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+      <path d="M-16 -2 H18" stroke="#b57e56" stroke-width="1.4"/>
+    </g>
+  </g>
+
+  <!-- head -->
+  <g class="pivot loop oc-head">
+    <circle cx="160" cy="122" r="42" fill="url(#oc-face)" stroke="#4a3428" stroke-width="2"/>
+    <ellipse cx="122" cy="126" rx="5" ry="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.4"/>
+    <ellipse cx="198" cy="126" rx="5" ry="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.4"/>
+    <!-- hair -->
+    <path d="M120 112 C122 82 140 68 160 68 C182 68 198 84 200 110 C186 100 172 96 160 98 C146 100 132 104 120 112 Z" fill="#14161c"/>
+    <path d="M120 108 C121 120 122 128 124 134 L130 132 C128 124 127 116 127 108 Z" fill="#14161c"/>
+    <path d="M200 108 C199 120 198 128 196 134 L190 132 C192 124 193 116 193 108 Z" fill="#14161c"/>
+    <!-- sunglasses -->
+    <rect x="126" y="110" width="30" height="17" rx="6" fill="#05070b" stroke="#6b7688" stroke-width="2"/>
+    <rect x="164" y="110" width="30" height="17" rx="6" fill="#05070b" stroke="#6b7688" stroke-width="2"/>
+    <path d="M156 117 H164" stroke="#6b7688" stroke-width="2"/>
+    <g class="pivot loop oc-glint">
+      <line x1="132" y1="124" x2="144" y2="112" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
+      <line x1="170" y1="124" x2="182" y2="112" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round"/>
+    </g>
+    <!-- mouth: small, decisive -->
+    <path d="M150 160 Q160 163 170 160" fill="none" stroke="#7a4a36" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>
+</div>
+</body>
+</html>

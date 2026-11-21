@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JEV — review loop (6s seamless, verdict-neutral)</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  .stage { width: 320px; height: 320px; }
+  svg { display: block; width: 320px; height: 320px; overflow: visible; }
+  .pivot { transform-box: fill-box; }
+  .loop { animation-duration: 6s; animation-timing-function: linear; animation-iteration-count: infinite; }
+
+  /* Lean in to compare, hold to think, settle back. Wraps head + torso + arms. */
+  @keyframes je-lean {
+    0%, 8%, 100% { transform: translateY(0) rotate(0deg); }
+    20%, 58% { transform: translateY(7px) rotate(1.4deg); }
+    72% { transform: translateY(0) rotate(0deg); }
+  }
+  .je-lean { transform-origin: 50% 100%; animation-name: je-lean; }
+
+  /* Head: scan left doc -> scan right doc -> think (tilt, eyes up) -> level. */
+  @keyframes je-head {
+    0%, 8%, 100% { transform: rotate(0deg); }
+    16% { transform: rotate(-3deg); }
+    30% { transform: rotate(3deg); }
+    44% { transform: rotate(3deg); }
+    52% { transform: rotate(-3deg) translateY(-2px); }
+    62% { transform: rotate(-3deg) translateY(-2px); }
+    72% { transform: rotate(0deg); }
+  }
+  .je-head { transform-origin: 50% 88%; animation-name: je-head; }
+
+  /* Pupils: scan, lift while thinking, settle. */
+  @keyframes je-pupils {
+    0%, 10%, 100% { transform: translate(0, 0); }
+    18% { transform: translate(-4px, 0); }
+    32% { transform: translate(4px, 0); }
+    44% { transform: translate(4px, 0); }
+    52%, 62% { transform: translate(0, -3px); }
+    72% { transform: translate(0, 0); }
+  }
+  .je-pupils { animation-name: je-pupils; }
+
+  @keyframes je-blink {
+    0%, 6%, 10%, 74%, 78%, 100% { transform: scaleY(1); }
+    8%, 76% { transform: scaleY(.08); }
+  }
+  .je-blink { transform-origin: 50% 50%; animation-name: je-blink; }
+
+  /* Stylus hand: trace doc line -> lift -> move to tablet -> tap -> return. */
+  @keyframes je-hand {
+    0%, 12%, 100% { transform: translate(0, 0); }
+    24% { transform: translate(16px, -2px); }
+    36% { transform: translate(40px, 2px); }
+    44% { transform: translate(40px, -8px); }
+    54% { transform: translate(96px, 34px); }
+    62%, 68% { transform: translate(96px, 40px); }
+    78% { transform: translate(0, 0); }
+  }
+  .je-hand { animation-name: je-hand; }
+
+  /* Neutral finding mark: a dot + underline, verdict-free. Fades in, then out. */
+  @keyframes je-mark {
+    0%, 60%, 100% { opacity: 0; }
+    68%, 84% { opacity: 1; }
+  }
+  .je-mark { animation-name: je-mark; }
+
+  /* Tablet wakes faintly while marked. */
+  @keyframes je-tabedge {
+    0%, 60%, 100% { opacity: .3; }
+    68%, 84% { opacity: 1; }
+  }
+  .je-tabedge { animation-name: je-tabedge; }
+
+  @keyframes je-torso {
+    0%, 100% { transform: scaleY(1); }
+    35% { transform: scaleY(1.012); }
+    70% { transform: scaleY(1.003); }
+  }
+  .je-torso { transform-origin: 50% 100%; animation-name: je-torso; }
+</style>
+</head>
+<body>
+<div class="stage">
+<svg viewBox="0 0 320 320" role="img" aria-label="JEV review loop">
+  <defs>
+    <linearGradient id="je-hoodie" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#1d4a4c"/>
+      <stop offset="55%" stop-color="#14373a"/>
+      <stop offset="100%" stop-color="#0c2426"/>
+    </linearGradient>
+    <linearGradient id="je-face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e3b78c"/>
+      <stop offset="100%" stop-color="#c08a5e"/>
+    </linearGradient>
+  </defs>
+
+  <ellipse cx="160" cy="306" rx="104" ry="9" fill="#48DDC5" opacity=".13"/>
+
+  <!-- desk -->
+  <polygon points="28,252 292,252 312,314 8,314" fill="#101a2e" stroke="#2a3a58" stroke-width="2" stroke-linejoin="round"/>
+  <line x1="28" y1="252" x2="292" y2="252" stroke="#3a4c74" stroke-width="2"/>
+
+  <!-- document A (left, traced) -->
+  <g transform="translate(40,192)">
+    <rect x="0" y="0" width="100" height="56" rx="7" fill="#141f36" stroke="#3a4a6b" stroke-width="2"/>
+    <line x1="10" y1="14" x2="90" y2="14" stroke="#7d8aa5" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="26" x2="90" y2="26" stroke="#525f7d" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="38" x2="66" y2="38" stroke="#48DDC5" stroke-width="3" stroke-linecap="round" opacity=".7"/>
+  </g>
+
+  <!-- document B (right, compared) -->
+  <g transform="translate(180,192)">
+    <rect x="0" y="0" width="100" height="56" rx="7" fill="#141f36" stroke="#3a4a6b" stroke-width="2"/>
+    <line x1="10" y1="14" x2="90" y2="14" stroke="#7d8aa5" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="26" x2="90" y2="26" stroke="#525f7d" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="38" x2="60" y2="38" stroke="#525f7d" stroke-width="3" stroke-linecap="round"/>
+  </g>
+
+  <!-- tablet (neutral finding target) -->
+  <g transform="translate(196,256)">
+    <rect x="0" y="0" width="84" height="44" rx="8" fill="#101828" stroke="#3a4a6b" stroke-width="2"/>
+    <rect class="pivot loop je-tabedge" x="0" y="0" width="84" height="44" rx="8" fill="none" stroke="#48DDC5" stroke-width="2.5"/>
+    <line x1="10" y1="12" x2="58" y2="12" stroke="#3a4a6b" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="22" x2="48" y2="22" stroke="#3a4a6b" stroke-width="3" stroke-linecap="round"/>
+    <g class="pivot loop je-mark">
+      <circle cx="64" cy="30" r="4" fill="#48DDC5"/>
+      <line x1="10" y1="34" x2="50" y2="34" stroke="#48DDC5" stroke-width="3" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <!-- leaning character -->
+  <g class="pivot loop je-lean">
+    <g class="pivot loop je-torso">
+      <path d="M78 314 V238 C78 198 118 182 160 182 C202 182 242 198 242 238 V314 Z"
+            fill="url(#je-hoodie)" stroke="#48DDC5" stroke-width="2"/>
+      <!-- hood behind neck -->
+      <path d="M118 196 C120 176 138 166 160 166 C182 166 200 176 202 196 C188 188 174 184 160 184 C146 184 132 188 118 196 Z"
+            fill="#0c2426" stroke="#48DDC5" stroke-width="1.6"/>
+      <line x1="160" y1="200" x2="160" y2="314" stroke="#48DDC5" stroke-width="1.6" opacity=".55"/>
+      <path d="M242 238 C242 198 202 182 160 182" fill="none" stroke="#48DDC5" stroke-width="2.5" opacity=".5"/>
+    </g>
+
+    <!-- left hand steadying doc A -->
+    <g transform="translate(66,258)">
+      <rect x="-15" y="-8" width="32" height="19" rx="9" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+    </g>
+
+    <!-- right hand with stylus: traces, then marks tablet -->
+    <g class="pivot loop je-hand">
+      <g transform="translate(118,232)">
+        <rect x="-14" y="-4" width="30" height="18" rx="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+        <rect x="10" y="-14" width="6" height="26" rx="3" fill="#48DDC5" stroke="#0e3a3c" stroke-width="1.2" transform="rotate(18 13 -1)"/>
+      </g>
+    </g>
+
+    <!-- head -->
+    <g class="pivot loop je-head">
+      <circle cx="160" cy="122" r="42" fill="url(#je-face)" stroke="#4a3428" stroke-width="2"/>
+      <ellipse cx="122" cy="126" rx="5" ry="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.4"/>
+      <ellipse cx="198" cy="126" rx="5" ry="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.4"/>
+      <path d="M122 106 C126 82 142 70 158 72 C166 62 188 70 194 88 C198 98 197 104 196 108 C186 96 174 92 164 94 C154 84 138 88 132 96 C127 99 124 102 122 106 Z"
+            fill="#d8d6d2" stroke="#8b8b89" stroke-width="1.4"/>
+      <!-- round glasses -->
+      <circle cx="142" cy="120" r="14" fill="none" stroke="#2e5b57" stroke-width="3"/>
+      <circle cx="178" cy="120" r="14" fill="none" stroke="#2e5b57" stroke-width="3"/>
+      <path d="M156 120 H164" stroke="#2e5b57" stroke-width="3"/>
+      <g class="pivot loop je-blink">
+        <g class="pivot loop je-pupils">
+          <circle cx="142" cy="121" r="3.4" fill="#22332f"/>
+          <circle cx="178" cy="121" r="3.4" fill="#22332f"/>
+        </g>
+      </g>
+      <path d="M150 160 Q160 163 170 160" fill="none" stroke="#7a4a36" stroke-width="2" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>
+</div>
+</body>
+</html>

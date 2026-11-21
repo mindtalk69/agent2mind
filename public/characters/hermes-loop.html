@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hermes — dispatch loop (6s seamless)</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  .stage { width: 320px; height: 320px; }
+  svg { display: block; width: 320px; height: 320px; overflow: visible; }
+  .pivot { transform-box: fill-box; }
+  .loop { animation-duration: 6s; animation-timing-function: linear; animation-iteration-count: infinite; }
+
+  /* Head: check clipboard (down) -> level typing -> glance at monitor -> reset. */
+  @keyframes he-head {
+    0%, 100% { transform: rotate(0deg) translateY(0); }
+    6% { transform: rotate(3deg) translateY(3px); }
+    20% { transform: rotate(3deg) translateY(3px); }
+    28% { transform: rotate(0deg) translateY(0); }
+    42% { transform: rotate(0deg) translateY(0); }
+    52% { transform: rotate(-5deg) translateY(-1px); }
+    68% { transform: rotate(-5deg) translateY(-1px); }
+    78% { transform: rotate(0deg) translateY(0); }
+  }
+  .he-head { transform-origin: 50% 88%; animation-name: he-head; }
+
+  /* Pupils drift toward the monitor during the confirm glance. */
+  @keyframes he-pupils {
+    0%, 44%, 100% { transform: translate(0, 0); }
+    54%, 68% { transform: translate(-4px, -1px); }
+    78% { transform: translate(0, 0); }
+  }
+  .he-pupils { animation-name: he-pupils; }
+
+  /* Blinks. */
+  @keyframes he-blink {
+    0%, 10%, 14%, 60%, 64%, 100% { transform: scaleY(1); }
+    12%, 62% { transform: scaleY(.08); }
+  }
+  .he-blink { transform-origin: 50% 50%; animation-name: he-blink; }
+
+  /* Typing burst: hands alternate. */
+  @keyframes he-type-l {
+    0%, 24%, 42%, 100% { transform: translateY(0); }
+    27%, 31%, 35%, 39% { transform: translateY(-4px); }
+    29%, 33%, 37% { transform: translateY(0); }
+  }
+  .he-type-l { animation-name: he-type-l; }
+  @keyframes he-type-r {
+    0%, 24%, 42%, 100% { transform: translateY(0); }
+    26%, 30%, 34%, 38% { transform: translateY(0); }
+    28%, 32%, 36%, 40% { transform: translateY(-4px); }
+  }
+  .he-type-r { animation-name: he-type-r; }
+
+  /* Key rows flash while typing. */
+  @keyframes he-keys {
+    0%, 24%, 42%, 100% { opacity: .45; }
+    27%, 33%, 39% { opacity: 1; }
+    30%, 36% { opacity: .6; }
+  }
+  .he-keys { animation-name: he-keys; }
+
+  /* Right hand leaves keys, taps dispatch, returns. */
+  @keyframes he-taphand {
+    0%, 40%, 100% { transform: translate(0, 0); }
+    46%, 52% { transform: translate(28px, -34px); }
+    60% { transform: translate(0, 0); }
+  }
+  .he-taphand { animation-name: he-taphand; }
+
+  /* Violet glow answers the tap, then fades. */
+  @keyframes he-glow {
+    0%, 43%, 100% { opacity: .12; transform: scale(1); }
+    49%, 55% { opacity: .95; transform: scale(1.35); }
+    66% { opacity: .3; transform: scale(1.1); }
+  }
+  .he-glow { transform-origin: 50% 50%; animation-name: he-glow; }
+
+  @keyframes he-btn {
+    0%, 44%, 100% { transform: scale(1); }
+    49% { transform: scale(.88); }
+    56% { transform: scale(1); }
+  }
+  .he-btn { transform-origin: 50% 50%; animation-name: he-btn; }
+
+  /* Monitor confirm bar fills during the glance, drains on reset. */
+  @keyframes he-confirm {
+    0%, 52%, 100% { transform: scaleX(.18); }
+    66% { transform: scaleX(1); }
+    80% { transform: scaleX(1); }
+  }
+  .he-confirm { transform-origin: 0% 50%; animation-name: he-confirm; }
+
+  @keyframes he-torso {
+    0%, 100% { transform: scaleY(1); }
+    30% { transform: scaleY(1.012); }
+    65% { transform: scaleY(1.005); }
+  }
+  .he-torso { transform-origin: 50% 100%; animation-name: he-torso; }
+</style>
+</head>
+<body>
+<div class="stage">
+<svg viewBox="0 0 320 320" role="img" aria-label="Hermes dispatch loop">
+  <defs>
+    <linearGradient id="he-robe" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#3a2d5e"/>
+      <stop offset="55%" stop-color="#241d3d"/>
+      <stop offset="100%" stop-color="#161226"/>
+    </linearGradient>
+    <linearGradient id="he-face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e3b78c"/>
+      <stop offset="100%" stop-color="#c08a5e"/>
+    </linearGradient>
+    <radialGradient id="he-glowg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#B69AFF" stop-opacity=".9"/>
+      <stop offset="100%" stop-color="#B69AFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <ellipse cx="160" cy="306" rx="104" ry="9" fill="#B69AFF" opacity=".14"/>
+
+  <!-- monitor (confirm target, upper left) -->
+  <g transform="translate(18,26)">
+    <rect x="0" y="0" width="112" height="72" rx="8" fill="#101828" stroke="#3a4a6b" stroke-width="2"/>
+    <rect x="8" y="10" width="96" height="8" rx="4" fill="#2a3a58"/>
+    <rect x="8" y="24" width="96" height="8" rx="4" fill="#2a3a58"/>
+    <rect x="8" y="38" width="96" height="10" rx="5" fill="#232f4c"/>
+    <g class="pivot loop he-confirm">
+      <rect x="8" y="38" width="96" height="10" rx="5" fill="#B69AFF" opacity=".9"/>
+    </g>
+    <rect x="46" y="72" width="20" height="10" fill="#2a3a58"/>
+    <rect x="28" y="82" width="56" height="6" rx="3" fill="#2a3a58"/>
+  </g>
+
+  <!-- torso -->
+  <g class="pivot loop he-torso">
+    <path d="M78 314 V238 C78 198 118 182 160 182 C202 182 242 198 242 238 V314 Z"
+          fill="url(#he-robe)" stroke="#B69AFF" stroke-width="2"/>
+    <polygon points="146,184 174,184 160,222" fill="#e8e4df" opacity=".95"/>
+    <path d="M242 238 C242 198 202 182 160 182" fill="none" stroke="#B69AFF" stroke-width="2.5" opacity=".55"/>
+  </g>
+
+  <!-- clipboard in left hand -->
+  <g transform="translate(46,168)">
+    <rect x="0" y="0" width="62" height="80" rx="6" fill="#171329" stroke="#B69AFF" stroke-width="2"/>
+    <rect x="20" y="-6" width="22" height="12" rx="3" fill="#3a2d5e" stroke="#B69AFF" stroke-width="1.5"/>
+    <line x1="9" y1="16" x2="53" y2="16" stroke="#B69AFF" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="9" y1="28" x2="44" y2="28" stroke="#6f5da3" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="9" y1="40" x2="50" y2="40" stroke="#6f5da3" stroke-width="2.5" stroke-linecap="round"/>
+    <line x1="9" y1="52" x2="38" y2="52" stroke="#6f5da3" stroke-width="2.5" stroke-linecap="round"/>
+    <rect x="-8" y="52" width="26" height="18" rx="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+  </g>
+
+  <!-- compact keyboard -->
+  <g transform="translate(176,262)">
+    <polygon points="8,0 92,0 100,26 0,26" fill="#141a2c" stroke="#4a5a7f" stroke-width="2" stroke-linejoin="round"/>
+    <g class="pivot loop he-keys">
+      <line x1="12" y1="8" x2="88" y2="8" stroke="#B69AFF" stroke-width="2.5" stroke-dasharray="4 3" stroke-linecap="round"/>
+      <line x1="10" y1="17" x2="90" y2="17" stroke="#B69AFF" stroke-width="2.5" stroke-dasharray="5 3" stroke-linecap="round"/>
+    </g>
+  </g>
+
+  <!-- typing hands -->
+  <g class="pivot loop he-type-l">
+    <g transform="translate(200,256)">
+      <rect x="-14" y="-7" width="28" height="16" rx="7" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+    </g>
+  </g>
+  <g class="pivot loop he-taphand">
+    <g transform="translate(244,256)">
+      <rect x="-14" y="-7" width="28" height="16" rx="7" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+    </g>
+  </g>
+
+  <!-- dispatch button + violet glow -->
+  <g transform="translate(258,196)">
+    <circle class="pivot loop he-glow" cx="0" cy="0" r="30" fill="url(#he-glowg)"/>
+    <g class="pivot loop he-btn">
+      <rect x="-16" y="-16" width="32" height="32" rx="9" fill="#1b1533" stroke="#B69AFF" stroke-width="2.5"/>
+      <circle cx="0" cy="0" r="6" fill="#B69AFF"/>
+    </g>
+  </g>
+
+  <!-- head -->
+  <g class="pivot loop he-head">
+    <circle cx="160" cy="122" r="42" fill="url(#he-face)" stroke="#4a3428" stroke-width="2"/>
+    <ellipse cx="122" cy="126" rx="5" ry="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.4"/>
+    <ellipse cx="198" cy="126" rx="5" ry="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.4"/>
+    <path d="M121 108 C124 84 140 70 160 70 C180 70 196 84 199 106 C188 96 176 92 166 94 C158 84 142 84 134 94 C128 97 124 102 121 108 Z" fill="#4a3025"/>
+    <!-- glasses -->
+    <rect x="128" y="110" width="28" height="17" rx="4" fill="none" stroke="#2c1f3a" stroke-width="3"/>
+    <rect x="164" y="110" width="28" height="17" rx="4" fill="none" stroke="#2c1f3a" stroke-width="3"/>
+    <path d="M156 117 H164" stroke="#2c1f3a" stroke-width="3"/>
+    <!-- eyes -->
+    <g class="pivot loop he-blink">
+      <g class="pivot loop he-pupils">
+        <circle cx="142" cy="119" r="3.4" fill="#241a30"/>
+        <circle cx="178" cy="119" r="3.4" fill="#241a30"/>
+      </g>
+    </g>
+    <path d="M150 160 Q160 164 170 160" fill="none" stroke="#7a4a36" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>
+</div>
+</body>
+</html>

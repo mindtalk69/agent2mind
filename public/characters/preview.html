@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent2mind character loops — preview</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; background: #0E1628; color: #cfd8ea;
+    font: 14px/1.5 system-ui, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; color: #fff; }
+  p.sub { margin: 0 0 20px; color: #8ea0c2; }
+  .row { display: flex; gap: 20px; flex-wrap: wrap; }
+  figure { margin: 0; background: transparent; }
+  figure.navy { background: #0E1628; border: 1px solid #24324B; border-radius: 12px; }
+  figure.checker { border-radius: 12px; border: 1px solid #24324B;
+    background: repeating-conic-gradient(#1b2740 0 25%, #0e1628 0 50%) 0 0 / 32px 32px; }
+  figcaption { padding: 8px 4px 0; color: #8ea0c2; font-size: 13px; }
+  figcaption b { color: #fff; font-weight: 600; }
+  iframe { display: block; width: 320px; height: 320px; border: 0; background: transparent; }
+  pre { background: #0a1120; border: 1px solid #24324B; border-radius: 8px;
+    padding: 12px 14px; overflow-x: auto; color: #cfd8ea; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Character loops</h1>
+  <p class="sub">Three self-contained 6&nbsp;s seamless loops (SVG + CSS, transparent background, no text or logos in the artwork). Top row sits on dashboard navy; bottom row proves transparency over a checkerboard.</p>
+  <div class="row">
+    <figure class="navy"><iframe src="orchestrator-loop.html" title="Orchestrator loop"></iframe><figcaption><b>Orchestrator</b> · cyan · studies two cards, slides one forward, nods</figcaption></figure>
+    <figure class="navy"><iframe src="hermes-loop.html" title="Hermes loop"></iframe><figcaption><b>Hermes</b> · violet · checks clipboard, types, taps dispatch, confirms</figcaption></figure>
+    <figure class="navy"><iframe src="jev-loop.html" title="JEV loop"></iframe><figcaption><b>JEV</b> · teal · compares documents, traces, marks a neutral finding</figcaption></figure>
+  </div>
+  <div class="row" style="margin-top:20px">
+    <figure class="checker"><iframe src="orchestrator-loop.html" title="Orchestrator transparency check"></iframe><figcaption>Transparency check</figcaption></figure>
+    <figure class="checker"><iframe src="hermes-loop.html" title="Hermes transparency check"></iframe><figcaption>Transparency check</figcaption></figure>
+    <figure class="checker"><iframe src="jev-loop.html" title="JEV transparency check"></iframe><figcaption>Transparency check</figcaption></figure>
+  </div>
+  <h2 style="font-size:15px;color:#fff;margin:28px 0 8px">Dashboard embed</h2>
+  <pre>&lt;iframe src="/characters/orchestrator-loop.html" width="160" height="160"
+  style="border:0;background:transparent" title="Orchestrator"&gt;&lt;/iframe&gt;</pre>
+</main>
+</body>
+</html>
