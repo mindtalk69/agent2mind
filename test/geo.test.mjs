@@ -181,3 +181,54 @@ test('setup and geo routes return cache-only snapshots behind the existing token
     await new Promise((resolve) => child.exitCode !== null || child.signalCode ? resolve() : child.once('exit', resolve));
   }
 });
+
+
+test('world map embeds detailed Natural Earth coastlines, borders and 30 degree graticules', () => {
+  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const functions = app.slice(app.indexOf('function renderGeoMap('), app.indexOf('async function loadProviderCatalog()'));
+  const html = vm.runInNewContext(functions + '\nrenderGeoMap(null);', { esc: String });
+  const land = html.match(/<g class="geo-land"><path d="([^"]+)"/)[1];
+  const borders = html.match(/<g class="geo-borders"><path d="([^"]+)"/)[1];
+  assert.equal((land.match(/M/g) || []).length, 124);
+  assert.equal((borders.match(/M/g) || []).length, 308);
+  assert.ok(land.length > 30000);
+  assert.ok(borders.length > 15000);
+  for (const data of [land, borders]) {
+    const coords = data.match(/-?\d+(?:\.\d+)?/g).map(Number);
+    coords.forEach((n, i) => assert.ok(n >= 0 && n <= (i % 2 ? 360 : 720), 'projected coordinate stays inside map'));
+  }
+  for (const y of [60, 120, 180, 240, 300]) assert.ok(html.includes(`M0 ${y}H720`));
+  for (const x of [60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660]) assert.ok(html.includes(`M${x} 0V360`));
+  assert.match(html, /class="geo-equator" d="M0 180H720M360 0V360"/);
+  assert.equal((html.match(/<circle /g) || []).length, 0);
+  assert.match(html, /Unknown location: geography snapshot unavailable/);
+});
+
+test('dashboard summarizes snapshots and renders observed tokens with safe fallbacks', () => {
+  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const functions = app.slice(app.indexOf('function renderGeoMap('), app.indexOf('async function loadProviderCatalog()'));
+  let html;
+  const context = vm.createContext({
+    S: { scan: { agents: [{ id: 'codex', ready: true, model: { value: 'scan-model' } }, { id: '<pi>', ready: false, dispatchable: false }],
+      coordinators: [{ id: 'hermes' }], projects: [{ hasFleet: true }, { fleetAgents: ['codex'] }, {}] },
+      providers: { providers: [{ models: ['fallback'] }], bindings: [{ provider: 'fallback' }] },
+      capabilities: { agents: [{ id: 'codex', capacity: { status: 'idle', provider: 'example', tokenHeadroom: '50%', tokenSource: '<source>' } }] },
+      spend: { total: { total: 1234567, input: 1230000, output: 4567 }, byAgent: { codex: { input: 2000, output: 30 } } } },
+    PROVIDER_SETUP: { providers: [{ models: ['a', 'b'] }, {}], bindings: [{ provider: 'example' }, { provider: 'native' }, {}] },
+    esc: (s) => String(s).replaceAll('<', '&lt;'), $: () => ({ set innerHTML(value) { html = value; } })
+  });
+  vm.runInContext(functions + '\nrenderStartOverview();', context);
+  for (const text of ['dashboard-kpis', 'dashboard-main-grid', 'Fleet ready', '1/2', '1 coordinators · 1 dispatchable', '2 models · 1 bound agents',
+    '2 project fleets · 0 dispatches', '1.23M', '1.23M in / 4.6k out', 'Agent overview &amp; tokens', '<th>Status</th>', '<th>Observed tokens</th>',
+    'idle', 'scan-model', 'example', '50%', '&lt;source>', '2.0k (2.0k in / 30 out)', '&lt;pi>', 'setup required', 'Not exposed by agent']) assert.ok(html.includes(text), text);
+  assert.ok(!html.includes('<pi>'));
+  context.S.summary = { ready: 0, agents: 0, projects: 0, dispatches: 42 };
+  context.PROVIDER_SETUP = null;
+  vm.runInContext('renderStartOverview()', context);
+  assert.ok(html.includes('0/0'));
+  assert.ok(html.includes('1 models · 1 bound agents'));
+  assert.ok(html.includes('42 dispatches'));
+  context.S = null;
+  vm.runInContext('renderStartOverview()', context);
+  assert.ok(html.includes('0/0'));
+});

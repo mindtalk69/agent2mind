@@ -106,7 +106,8 @@
 </header>
 
 <nav class="tabs" id="tabs">
-  <button class="tab on" data-tab="fleet">Fleet</button>
+  <button class="tab on" data-tab="dashboard">Dashboard</button>
+  <button class="tab" data-tab="fleet">Fleet</button>
   <button class="tab" data-tab="providers">Providers</button>
   <button class="tab" data-tab="projects">Projects</button>
   <button class="tab" data-tab="tooling">Tooling</button>
@@ -114,8 +115,11 @@
   <span class="tab-indicator" id="tab-indicator" aria-hidden="true"></span>
 </nav>
 
-<div class="tabpane" id="tab-fleet">
+<div class="tabpane" id="tab-dashboard">
 <section id="start-overview" aria-label="Fleet geography and agent overview"></section>
+</div>
+
+<div class="tabpane" id="tab-fleet" hidden>
 <section class="kpis" id="kpis"></section>
 
 <section class="panel">
