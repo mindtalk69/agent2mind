@@ -6,6 +6,23 @@ import { scanAgents } from './scan.mjs';
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
 
+export const KNOWN_CAPABILITIES = Object.freeze(['core', 'ui', 'api', 'tests', 'perf', 'tail', 'docs', 'migration', 'research', 'review']);
+
+export function laneCoverage(fleetOrLanes, capabilities = KNOWN_CAPABILITIES) {
+  const rows = Array.isArray(fleetOrLanes) ? fleetOrLanes : fleetOrLanes?.lanes;
+  const lanes = (Array.isArray(rows) ? rows : [])
+    .filter((lane) => lane && lane.enabled !== false && lane.ready !== false && lane.dispatchable !== false);
+  const byCapability = Object.fromEntries(capabilities.map((cap) => [cap, lanes
+    .filter((lane) => lane.generalist === true || (Array.isArray(lane.capabilities) && lane.capabilities.includes(cap)))
+    .map((lane) => lane.agent)]));
+  return {
+    coverage: Object.fromEntries(capabilities.map((cap) => [cap, byCapability[cap].length > 0])),
+    byCapability,
+    undeclared: lanes.filter((lane) => lane.generalist !== true && !(Array.isArray(lane.capabilities) && lane.capabilities.length)).map((lane) => lane.agent),
+    generalists: lanes.filter((lane) => lane.generalist === true).map((lane) => lane.agent)
+  };
+}
+
 // The shared dispatcher is root-owned. A project may point at a private copy
 // (Goose, for example) through runtime.dispatcher or --dispatcher.
 export function dispatcherHasAgent(file, agent) {
@@ -67,7 +84,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
   const errors = [];
   const warnings = [];
   const checks = { fleet: !!found.fleet, lane: false, registered: false, ready: false, dispatchable: false, dispatcher: null, model: false, modelAdvertised: false, flagVerified: false };
-  const base = { ok: false, projectRoot: path.resolve(projectRoot), fleetPath: found.file, fleet: found.fleet, lane: null, agent: null, model: null, flags: '', envVar: null, errors, warnings, checks };
+  const base = { ok: false, projectRoot: path.resolve(projectRoot), fleetPath: found.file, fleet: found.fleet, coverage: laneCoverage(found.fleet), lane: null, agent: null, model: null, flags: '', envVar: null, errors, warnings, checks };
   if (found.error) { errors.push(found.error); return base; }
   const picked = selectLane(found.fleet, { lane, agent });
   if (picked.error) { errors.push(picked.error); return { ...base, checks: { ...checks, fleet: true } }; }
@@ -82,7 +99,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
     : effectiveFlags;
   const out = {
     ...base,
-    lane: { agent: row.agent, lane: row.lane || '', model: model || '', flags: finalFlags, fallbackModels: row.fallbackModels || [], provider: row.provider || 'native', providerFallback: row.providerFallback || [], providerModels: row.providerModels || {}, usedHere: !!row.usedHere },
+    lane: { agent: row.agent, lane: row.lane || '', capabilities: Array.isArray(row.capabilities) ? row.capabilities : [], generalist: row.generalist === true, model: model || '', flags: finalFlags, fallbackModels: row.fallbackModels || [], provider: row.provider || 'native', providerFallback: row.providerFallback || [], providerModels: row.providerModels || {}, usedHere: !!row.usedHere },
     agent: match ? {
       id: match.id, lane: match.lane, bin: match.bin, binPath: match.binPath,
       ready: !!match.ready, dispatchable: match.dispatchable !== false,
@@ -122,6 +139,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
     if (!match.flag && model) warnings.push(`${match.id} has no model flag; model "${model}" is informational`);
   }
   if (!finalFlags) warnings.push('lane has no flags; the dispatcher will use its default flags');
+  if (!out.lane.capabilities.length && !out.lane.generalist) warnings.push('lane has no declared capabilities or generalist opt-in; ineligible for typed tasks');
   out.checks.dispatchable = dispatcher ? !!branch : !!(match && match.dispatchable !== false);
   out.ok = errors.length === 0;
   return out;

@@ -154,11 +154,14 @@ if (cmd === 'lane') {
   const r = validateLane({ projectRoot: project, lane, agent, dispatcher, scan: scan.agents });
   const view = {
     ok: r.ok, projectRoot: r.projectRoot, fleetPath: r.fleetPath, lane: r.lane, agent: r.agent,
+    capabilities: r.lane?.capabilities || [], generalist: !!r.lane?.generalist, coverage: r.coverage,
     freshness, verificationBackup, model: r.model, flags: r.flags, envVar: r.envVar, checks: r.checks, errors: r.errors, warnings: r.warnings
   };
   if (process.argv.includes('--json')) { console.log(JSON.stringify(view, null, 2)); process.exit(r.ok ? 0 : 2); }
   console.log(`${r.ok ? 'ok' : 'blocked'}  ${r.lane ? `${r.lane.agent} / ${r.lane.lane || '(lane)'}` : '(no lane)'}  ${r.model || '(no model)'}`);
   console.log(`fleet: ${r.fleetPath}`);
+  console.log(`capabilities: ${r.lane?.generalist ? 'generalist (explicit opt-in)' : r.lane?.capabilities?.length ? r.lane.capabilities.join(', ') : '(none declared — ineligible for typed tasks)'}`);
+  console.log(`coverage: ${Object.entries(r.coverage.coverage).map(([cap, covered]) => `${cap}=${covered ? 'yes' : 'no'}`).join(' ')}`);
   if (freshness) {
     console.log(`model: ${freshness.model || '(missing)'} · verifiedAt: ${freshness.verifiedAt || '(missing)'} · live model: ${freshness.liveModel || '(unknown)'}`);
     console.log(`freshness: ${freshness.stale ? freshness.reasons.join('; ') : 'fresh'}`);
@@ -442,6 +445,8 @@ if (cmd === 'workplan') {
         policy: found.fleet.policy || {},
         lanes: lanes.map((lane) => ({
           agent: lane.agent, lane: lane.lane || '', model: lane.model ?? null, verifiedAt: lane.verifiedAt,
+          capabilities: Array.isArray(lane.capabilities) ? lane.capabilities : [],
+          generalist: lane.generalist === true,
           ready: lane.ready == null ? true : !!lane.ready,
           dispatchable: lane.dispatchable == null ? true : !!lane.dispatchable,
           enabled: lane.enabled !== false,
@@ -454,6 +459,8 @@ if (cmd === 'workplan') {
         const modelRow = model ? (agent.models || []).find((row) => row.id === model) : null;
         return {
           id: lane.agent,
+          capabilities: Array.isArray(lane.capabilities) ? lane.capabilities : [],
+          generalist: lane.generalist === true,
           lane: lane.lane || agent.lane || '',
           model,
           verifiedAt: lane.verifiedAt,

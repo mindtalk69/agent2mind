@@ -4,7 +4,7 @@ import { laneFreshness } from '../src/capacity.mjs';
 import { assignmentForTask, validatePlan, draftPlan, dispatchGate } from '../src/plan.mjs';
 
 const now = Date.parse('2026-11-21T12:00:00Z');
-const worker = { id: 'codex', lane: 'core', model: 'configured', liveModel: 'configured', verifiedAt: new Date(now - 86400000).toISOString(), ready: true, dispatchable: true };
+const worker = { id: 'codex', lane: 'core', capabilities: ['core'], model: 'configured', liveModel: 'configured', verifiedAt: new Date(now - 86400000).toISOString(), ready: true, dispatchable: true };
 const task = { id: 'T1', objective: 'Implement', files: ['src/a.mjs'], acceptance: ['works'], verify: 'npm test', capabilities: ['core'], impact: 'high', assessment: { outcome: 'accept' } };
 const plan = (impact = 'high') => draftPlan({ id: 'freshness', objective: 'Safe assignment', tasks: [{ ...task, impact }] }, { now });
 
@@ -47,7 +47,7 @@ test('routine stale lanes produce advisory and remain assignable without mutatio
 });
 
 test('fleet metadata feeds eligibility and dispatch rechecks live changes', () => {
-  const fleet = { lanes: [{ agent: worker.id, lane: worker.lane, model: worker.model }], policy: { freshnessDays: 14 } };
+  const fleet = { lanes: [{ agent: worker.id, lane: worker.lane, capabilities: ['core'], model: worker.model }], policy: { freshnessDays: 14 } };
   assert.equal(validatePlan(plan(), { workers: [worker], fleet, now }).assignments.T1.status, 'unassigned');
   const authorized = { ...plan(), state: 'authorized', authorization: { by: 'lead', revision: 1 }, assessments: [{ outcome: 'accept', source: 'jev', revision: 1 }] };
   const result = dispatchGate(authorized, { taskId: 'T1', workers: [{ ...worker, liveModel: 'new' }], at: now });
@@ -68,7 +68,7 @@ test('lane CLI reads without writes and explicitly reverifies with a private bac
   fs.writeFileSync(path.join(root, 'bin', 'codex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
   fs.writeFileSync(path.join(root, '.codex', 'config.toml'), 'model = "observed-model"\nmodel_provider = "fixture"\n');
   const file = path.join(root, 'docs', 'agents', 'fleet.json');
-  const original = JSON.stringify({ lanes: [{ agent: 'codex', lane: 'core', model: 'old-model' }] });
+  const original = JSON.stringify({ lanes: [{ agent: 'codex', lane: 'core', capabilities: ['core'], model: 'old-model' }] });
   fs.writeFileSync(file, original);
   const env = { ...process.env, AGENT2MIND_AGENT_HOME: root, AGENT2MIND_STATE: path.join(root, 'state'), AGENT2MIND_PROJECT_ROOTS: path.join(root, 'projects'), AGENT2MIND_DISPATCH: path.join(root, 'missing-dispatch'), PATH: path.join(root, 'bin') + path.delimiter + process.env.PATH };
   const run = (...flags) => {
