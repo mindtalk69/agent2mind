@@ -24,6 +24,65 @@ The project documents follow the [LLM Wiki pattern](https://gist.github.com/karp
 see [docs/LLM-WIKI.md](docs/LLM-WIKI.md) for the key map (`schema` / `index` / `log` / `glossary`) and
 the `## [YYYY-MM-DD] <op> | <title>` log-entry pattern.
 
+### Start overview, Providers and Tooling
+
+The start overview shows agent model, provider and token headroom without opening a
+card. The inline SVG geography map plots known host/provider coordinates and binding
+arcs. It reads a background cache; unknown locations stay unknown, failed refreshes
+keep the previous point marked stale. Relay proxies and approximate endpoint ingress
+are labeled evidence, not inference locations or live traffic. See
+[geography sources and privacy](docs/dashboard-map-spike.md).
+
+Open **Providers** for product cards, per-account key status, the routing matrix and
+a detail drawer with test/discover/plan/apply/verify controls. Records have separate jobs:
+`Target` selects the account/home and registry/vault paths; `Model` selects the provider,
+deployment and `wireApi`; `Credential` stays in that account's vault; `Binding` selects
+native or provider mode for a unique `(agent, target)` pair. Explicit bindings win over
+legacy defaults. `migrateBindings` preserves them on repeated runs; registry `version: 1`
+and strategy schema metadata remain stable.
+
+Provider configuration uses the read-only, pure `adapter.render()` contract in
+`src/provider-adapters.mjs`. `src/provider-apply.mjs` supplies `plan`, `apply`, `verify`:
+preview changes, apply with confirmation, then verify credentials/endpoints. Apply
+checks the drift hash and makes `0600` backups of existing files. Native/app-managed
+configuration produces no writes. Unowned or non-self-applying targets remain pending;
+run Apply as the owning account. An explicit force can override drift, never ownership.
+The corresponding API routes are `/api/providers/plan`, `/api/providers/apply`,
+`/api/providers/verify`.
+
+Open **Tooling** for the shared `public/catalog.js` gallery: **RTK is on by default**;
+jCodeMunch, TokenEconomizer and Skills start off. Select a project and agent to set
+**on / off / inherit**. `POST /api/tools/override` accepts project, agent, tool and
+`enabled` (`true`, `false`, or `null` for inherit). Agent overrides beat project defaults,
+which beat catalog defaults; native app-managed agents are excluded. Desired state
+does not itself install the tool; use the tooling setup action for installation.
+
+### Keep assignments fresh and reviewable
+
+P1b uses `verifiedAt`, a default 14-day freshness window and live model drift checks.
+Run `node src/cli.mjs lane <project> --lane <name>` to inspect; add `--reverify` to
+back up fleet.json and record a ready agent's observed model and timestamp. Check the
+observed model first: reverification updates the lane model as well as its freshness.
+
+P3b adds an independent `review:<taskId>` task for high-impact work. Acceptance needs
+an accepting reviewer other than the implementer. Record the review with:
+
+```bash
+node src/cli.mjs workplan task-review <plan-id> --task <id> --agent <reviewer> --outcome accept
+```
+
+Use `--outcome reject` and `--finding` for blocking findings. Passing tests alone
+cannot satisfy independent review. P3c's `modelgrepRanking` orders the eligible
+shortlist by collection order (one-hour cache); missing evidence stays unavailable,
+and external rankings cannot make an unready/unassigned lane eligible.
+
+P10a exposes the pluggable assessor in `src/assessor.mjs`; JEV remains primary.
+P10b's `src/mai-decision.mjs` adds MAI Decision 1.1 through Azure Foundry.
+Probability and confidence are separate nullable fields. `provider: 'both'` returns
+JEV with a MAI shadow, which cannot authorize work or override JEV. Read
+[the comparison and replay instructions](docs/assessor-comparison.md) before any
+human decision to switch policy; the live smoke is availability evidence only.
+
 ## 2. Prerequisites (all already true on mlk-server)
 
 | need | check |
