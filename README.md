@@ -61,6 +61,78 @@ unit can set them in the environment file instead. Provider metadata is shared i
 and vice versa — save it in the account that runs the agents.
 
 
+## Registry, catalog tabs and start overview
+
+The provider registry separates records from account-specific files:
+
+| Record | Meaning |
+|---|---|
+| `Target` | An account, absolute home, registry `providersPath`, credential `statePath`, and `appliesItself` ownership flag. Named targets never inherit the service account's home. |
+| `Model` | A registry id, `providerId`, deployment, `wireApi` (`responses` or `chat`), source and `verifiedAt`. |
+| `Credential` | Per-account vault material, exposed only as presence, mask and fingerprint; secrets remain outside registry metadata. |
+| `Binding` | One `(agent, target)` pair: `native` or `provider`, optional model and ordered provider fallbacks. Explicit pairs override legacy agent fields. |
+
+`src/provider-registry.mjs` exports `migrateBindings` (the strategy-binding migration):
+it retains legacy `strategy.agents[].provider`, `providerFallback` and `providerModels`,
+adds missing default-target bindings, and preserves explicit native/provider bindings on re-runs.
+Registry files use `version: 1`; migration preserves the strategy's schema metadata.
+
+Adapters in `src/provider-adapters.mjs` expose the pure, read-only
+`adapter.render({ provider, model, target, fs })` contract. Rendering returns proposed
+file changes with before/after text and a SHA-256 drift hash, without writing or probing.
+`managed: false` and native authentication return no configuration changes.
+`src/provider-apply.mjs` owns `plan`, `apply` and `verify`: planning reads target files,
+Apply requires `yes: true`, checks the pre-change hash, and backs up existing files
+with mode `0600` before writing. Drift is refused unless explicitly forced. Targets
+owned by another account, or not self-applying, stay pending even with force; that
+account must apply its own plan. Verify probes credentials/endpoints read-only and
+reports missing credentials or unreachable endpoints. The dashboard exposes this via
+`/api/providers/plan`, `/api/providers/apply` and `/api/providers/verify`.
+
+The **Providers** tab uses product cards with icons (letter fallback), per-account key
+status, model and bound-agent counts, a routing matrix, and a detail drawer for
+credential testing, model discovery, plan/apply/verify. The **Tooling** tab shares
+`public/catalog.js` cards and lists **RTK (default on)**, jCodeMunch, TokenEconomizer
+and Skills. Effective state resolves agent override → project default → catalog
+default; native app-managed agents are excluded. Agent overrides are tri-state
+**on / off / inherit**, saved through `POST /api/tools/override` with
+`{ project, agent, tool, enabled: true | false | null }`. Inherit removes the override.
+Catalog enablement describes desired state; installation/attachment remains a tooling action.
+
+The start overview shows each agent's model, provider and token headroom above the
+fold. Its inline SVG geography map (`src/geo.mjs`) plots only known coordinates
+and binding arcs, with explicit unknown/stale states. Coordinates come from declared
+locations, static region evidence or background observations; page requests read
+cached data without DNS or geolocation calls. Failed refreshes retain the previous
+point marked stale. Relay locations are proxies and endpoint locations are logical
+regions or approximate ingress, not proof of inference location or live traffic.
+See [the geography source/privacy notes](docs/dashboard-map-spike.md).
+
+## Freshness, review and assessor evidence
+
+P1b checks a lane's `verifiedAt` against a default **14-day** window and detects
+model drift. Inspect with `node src/cli.mjs lane <project> --lane <name>`;
+`--reverify` backs up fleet.json and records the ready agent's observed model and
+current verification timestamp. Reverification can change the configured lane model.
+
+P3b creates `review:<taskId>` for high-impact dispatches and prevents task acceptance
+without an accepting independent reviewer. Record the result with
+`node src/cli.mjs workplan task-review <plan-id> --task <id> --agent <reviewer> --outcome accept|reject`.
+Tests and implementer self-review do not satisfy that gate.
+
+P3c uses `modelgrepRanking` collections to order the eligible evidence shortlist,
+with a one-hour ranking cache. It follows collection order rather than substituting
+raw Elo. Missing or empty evidence is unavailable; external rankings never override
+local lane readiness or assignment. Artificial Analysis access is key-gated.
+
+P10a's pluggable `src/assessor.mjs` keeps JEV as the default and records assessor
+provider/model, source, probability and confidence separately; missing scores remain
+null. P10b adds `src/mai-decision.mjs` for **MAI Decision 1.1** via Azure Foundry.
+`assess(input, { provider: 'both' })` returns the JEV primary plus a MAI `shadow`;
+the shadow cannot override it. Stored-decision replay supports comparison before a
+human policy decision. The recorded smoke proves endpoint availability only; there
+is no live routing comparison corpus. See [assessor comparison and replay](docs/assessor-comparison.md).
+
 ## Which agents can actually use OpenRouter
 
 Verified against each CLI on this machine — not assumed:
@@ -69,7 +141,7 @@ Verified against each CLI on this machine — not assumed:
 |---|---|---|
 | `pi` | **yes, native** | its model already *is* an OpenRouter slug, and the key is in `~/.pi/agent/auth.json` |
 | `opencode` | **yes** | `-m openrouter/<slug>`, key from `OPENROUTER_API_KEY` (env.sh references pi's copy, never duplicates it) |
-| `codex` | needs a provider block | OpenAI-native: `--model` alone cannot switch providers; needs `model_providers.*.base_url`. Not offered until proven. |
+| `codex` | experimental adapter | OpenRouter requires a provider profile; the registry adapter renders it and selects it with `--profile`. `--model` alone cannot switch providers. |
 | `agy` | no | antigravity — Google auth only |
 | `grok` | no | xAI auth only |
 | `muse` | no | `muse --help`: provider is `meta`, `echo` or `local` |
@@ -77,8 +149,8 @@ Verified against each CLI on this machine — not assumed:
 | `codebuddy` | no | Tencent CodeBuddy — own auth, no public model catalog |
 | `claude` | excluded | by policy |
 
-So OpenRouter covers 2 of 8 lanes — and they happen to be the two that kept breaking on billing and
-model churn (pi: three 402s; opencode: minimax-free removed, then deepseek-free).
+Pi and OpenCode support OpenRouter; Codex also has an experimental registry adapter.
+The adapter support matrix determines which bindings are offered.
 
 The dashboard reads the key from where it already lives and shows **live credits** from
 `GET /api/v1/key`. Key precedence: `OPENROUTER_API_KEY` → `~/.config/agent2mind/openrouter.key` (mode 600,

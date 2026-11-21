@@ -1,5 +1,56 @@
 # Handoff — state of agent2mind
 
+## 2026-11-21 — providers-tooling-foundation and P5 documentation
+
+The landed foundation stack comprises P1 registry domain, P1b capability freshness,
+P2 pure adapters, P3 provider plan/apply/verify, P3b independent reviewer gate,
+P3c evidence shortlist, P4a Providers/start overview, P4b-core tool catalog and
+P4b-ui Tooling gallery, P10a pluggable assessor and P10b MAI Decision 1.1.
+P9a supplies the geography source/privacy study; P9b adds the cached inline SVG
+map (`1326e04` and `9abf34b` respectively). These are the completed slices of the
+P1–P10b plan, not a claim that every numbered follow-up shipped: P6 target setup
+and P10d Arena remain outside this task. P5 updates README/GUIDE and adds repeated
+migration/registry regression coverage in `test/migration.test.mjs`; its changes
+are prepared on `agent/codex/p5-docs-deploy`, not yet integrated into main.
+
+Five retrospective independent reviews are recorded in `46df2ca` and
+`tasks/ROUTING-LOG.md`: P4b-core, P4b-ui, P1b, P3b and P3c, all accepted by agy
+(`gemini-4-argon`) with zero blocking findings; nonblocking counts are 3, 2, 3,
+3 and 2. Their recorded focused verification counts are 9/9, 38/38, 23/23,
+22/22 and 29/29 respectively. Earlier full-suite evidence includes P10a 651/651
+and P10b 656/656. These are historical reports, not P5 rerun counts.
+
+The main reconciliation merge is `b5c0ce6`: its actual direction is **main into
+feat/providers-tooling-foundation**, with parents `46df2ca` and `7414232`.
+At P5 inspection, `/home/orca/projects/agent2mind` is on main at `9abf34b`,
+the same base revision as this P5 worktree; both report package version `0.1.0`.
+The Orca checkout has untracked `docs/agents/LADDER.md` and P5/P9a/P9b task briefs,
+which were left in place. `/home/mlk/projects/agent2mind` separately reports
+`c1266f1`; it is not revision-aligned. No other checkout, branch or running
+service was changed by P5. Publishing these documentation changes to main and
+refreshing the running service are integration work for the lead.
+
+Migration coverage uses the actual exported `migrateBindings` helper (called
+`migrateStrategyBindings` in the brief): legacy provider/default/fallback/model
+fields migrate without mutating the input; repeated migration and registry saves
+retain unique `(agent, target)` pairs and stable plans; explicit native/provider
+bindings survive; two temporary checkout/target fixtures retain strategy schema 1
+and registry version 1 while resolving only their own homes. These fixtures prove
+target isolation, not deployment or live credential access.
+
+P5 verification: `node --test test/migration.test.mjs` passed; direct execution
+(`node test/migration.test.mjs`) reports all 4 cases passing. Full suite:
+`PATH=/usr/bin:/bin npm test` passed **789/789**, zero failures/cancellations,
+using system Node v22.23.4 with execution permissions for local HTTP servers.
+The restricted sandbox run could not bind localhost; the first unsandboxed run
+with the interactive agent PATH timed out the existing provider HTTP test
+(788 pass, 1 cancelled). With the standard system PATH that test passed 41/41
+and the full suite passed as above. `node --check test/migration.test.mjs` and
+`git diff --check` passed; package.json defines no lint script. No production
+code, generated marker blocks or package-lock.json changed. Independent P5
+review/final integration remains with the lead; this worker's checks are self-review.
+
+
 _2026-11-17, map toolbar icons: the four View buttons (Readable view, Fit all, Focus, Reset) now
 carry 12px stroke icons in the existing `tool-icon` style plus the styled `data-tip` tooltip
 instead of a native `title`, matching the Layout/Display/Presentation groups (`public/index.html`).
