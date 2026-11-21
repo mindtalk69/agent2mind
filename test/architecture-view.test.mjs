@@ -819,4 +819,14 @@ test('provider binding controls save and refresh the assignment modal', async ()
   await click('[data-provider-bind]');
   assert.deepEqual(events, ['Cannot bind']);
   assert.match(app, /closest\('#providers-assign'\)\) return openProviderBindModal\(\)/);
+  assert.match(html, /id="provider-plan-modal" class="modal" hidden/);
+  const planModalCode = app.slice(app.indexOf('function closeProviderPlanModal()'), app.indexOf('function showProviderDetail('));
+  const planHost = { hidden: true, innerHTML: '' };
+  const planCtx = vm.createContext({ $: (id) => (id === '#provider-plan-modal' ? planHost : null), esc: (s) => String(s ?? '') });
+  vm.runInNewContext(planModalCode, planCtx);
+  planCtx.openProviderPlanModal('plan', { targets: [{ target: 'default', changes: [{ agent: 'codex', file: '/tmp/config.toml' }] }], findings: [] }, true);
+  assert.equal(planHost.hidden, false);
+  assert.match(planHost.innerHTML, /1 pending file change\(s\)/);
+  assert.match(planHost.innerHTML, /id="provider-apply-current"/);
+  assert.match(planHost.innerHTML, /\/tmp\/config\.toml/);
 });

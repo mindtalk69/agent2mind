@@ -9969,6 +9969,48 @@ function renderProviderCatalog() {
   $('#providers-routing').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Current routing · local account</caption><thead><tr><th>Agent</th>${columns.map((id) => `<th>${esc(id)}</th>`).join('')}</tr></thead><tbody>${setup.bindings.map((b) => `<tr><th>${esc(b.agent)}</th>${columns.map((id) => `<td>${b.provider === id ? `<strong>Current · ${esc(b.model || 'app default')}</strong>` : b.fallback.includes(id) ? `Fallback · ${esc(S.strategy.agents.find((a) => a.id === b.agent)?.providerModels?.[id] || 'unknown')}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   if (PROVIDER_SELECTED) showProviderDetail(PROVIDER_SELECTED);
 }
+function closeProviderPlanModal() {
+  const el = $('#provider-plan-modal');
+  if (el) el.hidden = true;
+}
+
+function providerPlanModalHtml(operation, result, ok) {
+  const targets = Array.isArray(result?.targets) ? result.targets : [];
+  const findings = Array.isArray(result?.findings) ? result.findings : [];
+  const changes = targets.flatMap((t) => (t.changes || []).map((c) => ({ target: t.target, ...c })));
+  const summary = operation === 'plan'
+    ? (ok ? `${changes.length} pending file change(s) · ${findings.length} finding(s)` : (result?.error || 'Plan failed'))
+    : (ok ? `${operation} completed` : (result?.error || `${operation} failed`));
+  const canApply = operation === 'plan' && ok && !findings.length;
+  const rows = changes.length
+    ? `<table class="bind-table"><thead><tr><th>Target</th><th>Agent</th><th>File</th></tr></thead><tbody>${changes.map((c) => `<tr><td>${esc(c.target || 'default')}</td><td><b>${esc(c.agent || '—')}</b></td><td><code>${esc(c.file || '—')}</code></td></tr>`).join('')}</tbody></table>`
+    : `<div class="provider-note">${operation === 'plan' ? 'No pending file changes.' : ''}</div>`;
+  const findingList = findings.length
+    ? `<div class="provider-error">${findings.map((f) => esc(typeof f === 'string' ? f : (f.detail || f.reason || JSON.stringify(f)))).join('<br>')}</div>`
+    : '';
+  return `<div class="modal-bg" data-close-provider-plan></div>
+    <div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="provider-plan-title">
+      <div class="modal-head"><b id="provider-plan-title">Provider ${esc(operation)}</b><span class="src">${esc(summary)}</span><button class="x" data-close-provider-plan title="close">×</button></div>
+      <div class="docs-body">
+        ${findingList}
+        ${rows}
+        <details class="provider-advanced"><summary>Raw ${esc(operation)} response</summary><pre class="service-setup">${esc(JSON.stringify(result, null, 2))}</pre></details>
+      </div>
+      <div class="docs-foot">
+        <span class="src">Apply writes local agent configs with backups; never includes secrets.</span>
+        ${canApply ? '<button class="btn mini" id="provider-apply-current" type="button" data-provider-operation="apply">Apply current plan</button>' : ''}
+        <button class="btn ghost mini" type="button" data-close-provider-plan>Close</button>
+      </div>
+    </div>`;
+}
+
+function openProviderPlanModal(operation, result, ok) {
+  const el = $('#provider-plan-modal');
+  if (!el) return;
+  el.innerHTML = providerPlanModalHtml(operation, result, ok);
+  el.hidden = false;
+}
+
 function showProviderDetail(id) {
   const provider = (PROVIDER_SETUP?.providers || []).find((p) => p.id === id);
   const drawer = $('#provider-detail');
@@ -10013,6 +10055,7 @@ document.addEventListener('click', async (event) => {
   }
   if (event.target.closest('#providers-manage')) return openProvidersModal();
   if (event.target.closest('#providers-assign')) return openProviderBindModal();
+  if (event.target.closest('[data-close-provider-plan]')) return closeProviderPlanModal();
   const selected = event.target.closest('[data-catalog-detail]');
   if (selected) return showProviderDetail(selected.dataset.catalogDetail);
   if (event.target.closest('[data-catalog-close]')) { $('#provider-detail').hidden = true; PROVIDER_SELECTED = null; return; }
@@ -10027,14 +10070,11 @@ document.addEventListener('click', async (event) => {
     const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify(operation === 'apply' ? { confirm: true } : operation === 'verify' ? { agent: button.dataset.verifyAgent } : {}) });
     const result = await response.json();
-    $('#providers-result').textContent = JSON.stringify(result, null, 2);
     $('#providers-status').textContent = response.ok ? `${operation} completed` : result.error || `${operation} failed`;
-    const old = $('#provider-apply-current');
-    if (old) old.remove();
-    if (operation === 'plan' && response.ok && !result.findings.length) {
-      const apply = document.createElement('button');
-      apply.id = 'provider-apply-current'; apply.className = 'btn'; apply.textContent = 'Apply current plan'; apply.dataset.providerOperation = 'apply';
-      $('#providers-result').before(apply);
+    if (['plan', 'apply'].includes(operation)) {
+      openProviderPlanModal(operation, result, response.ok);
+    } else {
+      $('#providers-result').textContent = JSON.stringify(result, null, 2);
     }
     if (response.ok && ['apply', 'discover'].includes(operation)) { await load(true); }
   } catch (error) { $('#providers-status').textContent = error.message; }
