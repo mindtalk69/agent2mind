@@ -88,13 +88,23 @@ test('overview renders SVG points/arcs, stale and unknown text without plotting 
   let html = '';
   const snapshot = buildGeoSnapshot({ host, providers, bindings: [{ agent: 'codex', provider: 'azure' }], file: fixture(t) });
   snapshot.endpoints[0].stale = true;
-  const context = vm.createContext({ S: { scan: { agents: [] } }, PROVIDER_SETUP: { geo: snapshot }, esc: (s) => String(s).replaceAll('<', '&lt;'), $: () => ({ set innerHTML(value) { html = value; } }) });
+  const seen = {};
+  const el = (id) => ({ set innerHTML(v) { seen[id] = v; }, get innerHTML() { return seen[id] || ''; },
+    set textContent(v) { seen[id + ':text'] = v; }, hidden: false,
+    setAttribute() {}, classList: { toggle() {}, add() {}, remove() {} } });
+  const context = vm.createContext({ S: { scan: { agents: [] } }, PROVIDER_SETUP: { geo: snapshot },
+    esc: (s) => String(s).replaceAll('<', '&lt;'), human: (n) => String(n ?? 0),
+    window: {}, document: { addEventListener() {}, getElementById: () => null },
+    $: (id) => { if (!(id in seen)) { seen[id] = ''; } return el(id); } });
   vm.runInContext(functions + '\nrenderStartOverview();', context);
+  html = seen['#geo-map-host'] || '';
   assert.match(html, /viewBox="0 0 720 360"/);
   assert.match(html, /geo-marker-host/); assert.match(html, /geo-marker-endpoint/);
-  assert.match(html, /class="geo-arc/); assert.match(html, /Unknown location: opaque/);
-  assert.match(html, /Stale location: azure/);
+  assert.match(html, /class="geo-arc/);
   assert.equal((html.match(/<circle /g) || []).length, 3);
+  const badge = seen['#geo-unknown'] || '';
+  assert.match(badge, /Unknown location: opaque/);
+  assert.match(badge, /Stale location: azure/);
 });
 
 test('regional Azure subdomains resolve, opaque names and unverified API hosts stay unknown', (t) => {
@@ -185,7 +195,7 @@ test('setup and geo routes return cache-only snapshots behind the existing token
 
 test('world map embeds detailed Natural Earth coastlines, borders and 30 degree graticules', () => {
   const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  const functions = app.slice(app.indexOf('function renderGeoMap('), app.indexOf('async function loadProviderCatalog()'));
+  const functions = app.slice(app.indexOf('function renderGeoMap('), app.indexOf('function renderStartOverview'));
   const html = vm.runInNewContext(functions + '\nrenderGeoMap(null);', { esc: String });
   const land = html.match(/<g class="geo-land"><path d="([^"]+)"/)[1];
   const borders = html.match(/<g class="geo-borders"><path d="([^"]+)"/)[1];
@@ -207,28 +217,45 @@ test('world map embeds detailed Natural Earth coastlines, borders and 30 degree 
 test('dashboard summarizes snapshots and renders observed tokens with safe fallbacks', () => {
   const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const functions = app.slice(app.indexOf('function renderGeoMap('), app.indexOf('async function loadProviderCatalog()'));
-  let html;
-  const context = vm.createContext({
-    S: { scan: { agents: [{ id: 'codex', ready: true, model: { value: 'scan-model' } }, { id: '<pi>', ready: false, dispatchable: false }],
-      coordinators: [{ id: 'hermes' }], projects: [{ hasFleet: true }, { fleetAgents: ['codex'] }, {}] },
-      providers: { providers: [{ models: ['fallback'] }], bindings: [{ provider: 'fallback' }] },
-      capabilities: { agents: [{ id: 'codex', capacity: { status: 'idle', provider: 'example', tokenHeadroom: '50%', tokenSource: '<source>' } }] },
-      spend: { total: { total: 1234567, input: 1230000, output: 4567 }, byAgent: { codex: { input: 2000, output: 30 } } } },
-    PROVIDER_SETUP: { providers: [{ models: ['a', 'b'] }, {}], bindings: [{ provider: 'example' }, { provider: 'native' }, {}] },
-    esc: (s) => String(s).replaceAll('<', '&lt;'), $: () => ({ set innerHTML(value) { html = value; } })
-  });
+  const seen = {};
+  const el = (id) => ({ set innerHTML(v) { seen[id] = v; }, get innerHTML() { return seen[id] || ''; },
+    set textContent(v) { seen[id + ':text'] = v; }, hidden: false,
+    setAttribute() {}, classList: { toggle() {}, add() {}, remove() {} } });
+  const stub = (S, setup) => vm.createContext({ S, PROVIDER_SETUP: setup,
+    esc: (s) => String(s).replaceAll('<', '&lt;'),
+    human: (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n ?? 0)),
+    window: {}, document: { addEventListener() {}, getElementById: () => null },
+    $: (id) => { if (!(id in seen)) seen[id] = ''; return el(id); } });
+  const context = stub({
+    scan: { agents: [{ id: 'codex', ready: true, model: { value: 'scan-model' } }, { id: '<pi>', ready: false, dispatchable: false }],
+      coordinators: [{ id: 'hermes' }] },
+    capabilities: { agents: [
+      { id: 'codex', capacity: { status: 'busy', activeRuns: 2, provider: 'example', tokenHeadroom: 'ok', tokenSource: '<source>' } },
+      { id: '<pi>', capacity: { status: 'idle', tokenHeadroom: 'low' } } ] },
+    summary: { ready: 1, agents: 2, drift: ['codex'] },
+    health: { agents: { codex: { lastDate: '2026-11-20', byResult: { merged: 2 }, lastNote: 'did the thing' } } },
+    assignments: [{ at: '2026-11-21T10:00:00Z', decision: 'delegate', taskId: 't1', selected: { agent: 'codex' }, actor: 'orchestrator', reasons: [] }],
+    gate: { byDay: { '2026-11-20': { tokens: 100, accept: 1, escalate: 0 } } },
+    spend: { total: { total: 1234567, input: 1230000, output: 4567 }, byAgent: { codex: { input: 2000, output: 30 } } }
+  }, { providers: [{ models: ['a', 'b'] }, {}], bindings: [{ agent: 'codex', provider: 'example' }, { agent: 'pi', provider: 'native' }] });
   vm.runInContext(functions + '\nrenderStartOverview();', context);
-  for (const text of ['dashboard-kpis', 'dashboard-main-grid', 'Fleet ready', '1/2', '1 coordinators · 1 dispatchable', '2 models · 1 bound agents',
-    '2 project fleets · 0 dispatches', '1.23M', '1.23M in / 4.6k out', 'Agent overview &amp; tokens', '<th>Status</th>', '<th>Observed tokens</th>',
-    'idle', 'scan-model', 'example', '50%', '&lt;source>', '2.0k (2.0k in / 30 out)', '&lt;pi>', 'setup required', 'Not exposed by agent']) assert.ok(html.includes(text), text);
-  assert.ok(!html.includes('<pi>'));
-  context.S.summary = { ready: 0, agents: 0, projects: 0, dispatches: 42 };
-  context.PROVIDER_SETUP = null;
-  vm.runInContext('renderStartOverview()', context);
-  assert.ok(html.includes('0/0'));
-  assert.ok(html.includes('1 models · 1 bound agents'));
-  assert.ok(html.includes('42 dispatches'));
-  context.S = null;
-  vm.runInContext('renderStartOverview()', context);
-  assert.ok(html.includes('0/0'));
+  const kpis = seen['#dash-kpis'] || '';
+  for (const text of ['Fleet ready', '1/2', 'Busy now', 'Attention', 'Providers', 'Tokens', '1.23M',
+    '1.23M in / 4.6k out', '2 bindings · 1 bound agents']) assert.ok(kpis.includes(text), text);
+  const table = seen['#dash-agent-table'] || '';
+  for (const text of ['<th>Status</th>', '<th>Observed tokens</th>', '<th>Trend</th>',
+    'busy', 'scan-model', 'example', 'low', '&lt;source>', '2.0k (2.0k in / 30 out)',
+    '&lt;pi>', 'setup required', 'Not exposed by agent', 'drift']) assert.ok(table.includes(text), text);
+  assert.ok(!table.includes('<pi>'), 'agent id is escaped');
+  // Busy agents sort first.
+  assert.ok(table.indexOf('dash-agent-codex') < table.indexOf('dash-agent-&lt;pi>'), 'busy first');
+  const feed = seen['#activity-feed'] || '';
+  for (const text of ['delegate · t1 → codex', 'dispatch · codex — merged 2']) assert.ok(feed.includes(text), text);
+  assert.ok((seen['#coord-list'] || '').includes('hermes'), 'coordinators listed');
+  assert.ok(String(seen['#drift-chip:text'] || '').includes('codex'), 'drift chip names the drifted agent');
+  // Missing summarize state still renders zeros, never throws.
+  const empty = stub({ scan: { agents: [] } }, null);
+  vm.runInContext(functions + '\nDASH_FILTER=null;renderStartOverview();', empty);
+  assert.ok((seen['#dash-kpis'] || '').includes('0/0'));
+  assert.ok((seen['#dash-agent-table'] || '').includes('no agents match') || (seen['#dash-agent-table'] || '').includes('<tbody></tbody>'));
 });

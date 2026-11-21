@@ -422,8 +422,10 @@ test('provider catalog escapes content and keeps a letter fallback beneath produ
   let removed = false;
   errorHandler({ target: { matches: () => true, remove: () => { removed = true; } } });
   assert.equal(removed, true);
-  assert.match(html, /id="start-overview"/);
-  assert.match(app, /Token headroom/);
+  assert.match(html, /id="dash-kpis"/);
+  assert.match(html, /id="geo-map-host"/);
+  assert.match(html, /id="activity-feed"/);
+  assert.match(app, /Headroom/);
   assert.match(app, /const columns = \['native'/);
 });
 
@@ -629,12 +631,16 @@ test('Dashboard is the default page and Fleet retains its management layout', ()
     ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture']);
   assert.match(nav, /class="tab on" data-tab="dashboard"/);
   const dashboard = html.slice(html.indexOf('<div class="tabpane" id="tab-dashboard"'), html.indexOf('<div class="tabpane" id="tab-fleet"'));
-  assert.match(dashboard, /id="start-overview"/);
+  assert.match(dashboard, /id="dash-kpis"/);
+  assert.match(dashboard, /id="geo-map-host"/);
+  assert.match(dashboard, /Globe \| Flat|id="geo-proj-globe"/);
+  assert.match(dashboard, /id="activity-feed"/);
+  assert.match(dashboard, /id="dash-agent-table"/);
   assert.doesNotMatch(dashboard, /id="kpis"/);
-  for (const content of ['Why it breaks', 'Spend observed']) assert.ok(dashboard.includes(content), content);
+  for (const content of ['Why it breaks', 'Spend over time', 'Fleet map', 'Live activity']) assert.ok(dashboard.includes(content), content);
   const fleet = html.slice(html.indexOf('<div class="tabpane" id="tab-fleet"'), html.indexOf('<div class="tabpane" id="tab-providers"'));
   assert.match(fleet, /id="tab-fleet" hidden/);
-  assert.doesNotMatch(fleet, /id="start-overview"/);
+  assert.doesNotMatch(fleet, /id="dash-kpis"/);
   for (const content of ['id="kpis"', '<h2>Fleet</h2>']) assert.ok(fleet.includes(content), content);
 });
 

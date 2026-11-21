@@ -47,6 +47,8 @@
 <link rel="stylesheet" href="/compact-panel.css" />
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js" defer></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.7.0/dist/maplibre-gl.css" />
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.7.0/dist/maplibre-gl.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -99,9 +101,15 @@
         <option value="solaris-titanium">Solaris Titanium · Light</option>
       </select>
     </label>
-    <button id="service-btn" class="btn ghost" title="agent2mind.service status and one-click restart">Restart service</button>
-    <button id="rescan" class="btn ghost">Refresh state</button>
+    <a id="drift-chip" class="drift-chip" href="#dash-agents" hidden title="Observed model differs from strategy — jump to the drifted agent">DRIFT</a>
     <a id="export" class="btn primary" href="/api/export" download="STRATEGY.md">Export strategy</a>
+    <details class="overflow-menu" id="header-menu">
+      <summary class="btn ghost" aria-label="More actions" title="More actions">···</summary>
+      <div class="overflow-pop" role="menu">
+        <button id="service-btn" class="btn ghost" role="menuitem" title="agent2mind.service status and one-click restart">Restart service</button>
+        <button id="rescan" class="btn ghost" role="menuitem">Refresh state</button>
+      </div>
+    </details>
   </div>
 </header>
 
@@ -116,14 +124,42 @@
 </nav>
 
 <div class="tabpane" id="tab-dashboard">
-<section id="start-overview" aria-label="Fleet geography and agent overview"></section>
-<div class="two">
-  <section class="panel">
+<div id="dash-kpis" class="kpis dash-kpis" role="status" aria-label="Fleet key indicators"></div>
+<div class="dash-grid">
+  <section class="panel dash-map" aria-label="Fleet map">
+    <div class="panel-head geo-head">
+      <h2>Fleet map</h2>
+      <span class="hint">host ring = orchestrators · arcs = busy agents</span>
+      <div class="seg" role="group" aria-label="Map projection">
+        <button type="button" id="geo-proj-globe" aria-pressed="true" title="Globe projection (slow auto-rotate when idle)">Globe</button>
+        <button type="button" id="geo-proj-flat" aria-pressed="false" title="Flat Mercator projection">Flat</button>
+      </div>
+      <button type="button" id="geo-motion" class="btn ghost mini" aria-pressed="false" title="Reduce motion: static arcs, no particles or auto-rotate">reduce motion</button>
+    </div>
+    <div id="geo-map-host" class="geo-map-host" role="region" aria-label="Host and provider map"></div>
+    <p class="geo-disclaimer">Approximate locations · configured bindings · no traffic or model-location inference</p>
+    <ul id="geo-unknown" class="geo-location-status" aria-live="polite"></ul>
+  </section>
+  <aside class="panel dash-feed" aria-label="Live activity">
+    <div class="panel-head"><h2>Live activity</h2><span class="hint" id="feed-meta"></span></div>
+    <div id="coord-list" class="coord-list"></div>
+    <ol id="activity-feed" class="activity-feed"></ol>
+  </aside>
+  <section class="panel dash-agents" id="dash-agents" aria-label="Agents">
+    <div class="panel-head">
+      <h2>Agents</h2>
+      <span class="hint" id="dash-agent-filter-note"></span>
+      <button type="button" id="dash-agent-clear" class="btn ghost mini" hidden>clear filter</button>
+    </div>
+    <div id="dash-agent-table" class="dash-agent-table"></div>
+  </section>
+  <section class="panel dash-why" aria-label="Why it breaks">
     <div class="panel-head"><h2>Why it breaks</h2><span class="hint" id="fleet-note"></span></div>
+    <div class="why-legend" aria-label="Failure class legend"><span><b class="dot why-brief"></b> brief / scope</span><span><b class="dot why-external"></b> external: billing · auth · model</span></div>
     <div id="reasons" class="reasons"></div>
   </section>
-  <section class="panel">
-    <div class="panel-head"><h2>Spend observed</h2><span class="hint">tokens are real, money is not invented</span></div>
+  <section class="panel dash-spend" aria-label="Spend over time">
+    <div class="panel-head"><h2>Spend over time</h2><span class="hint">tokens are real, money is not invented</span></div>
     <div id="spend" class="spend"></div>
   </section>
 </div>
@@ -497,6 +533,8 @@
 <div id="provider-remove-modal" class="modal remove-modal" hidden></div>
 <div id="service-modal" class="modal" hidden></div>
 <div id="toast" class="toast"></div>
+<script src="/geo-regions.js" defer></script>
+<script src="/geo-map.js" defer></script>
 <script src="/logos.js" defer></script>
 <script src="/arch-model.js" defer></script>
 <script src="/exec-model.js" defer></script>
