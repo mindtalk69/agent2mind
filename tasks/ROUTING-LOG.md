@@ -46,3 +46,6 @@ this repository yet; the ladder stays absent until one does.
 2026-11-21 | agy | review | tasks/p1b-capability-freshness.review.md | merged | P1b independent retro review (gemini-4-argon); accept, 0 blocking, 3 nonblocking; 23/23 suite
 2026-11-21 | agy | review | tasks/p3b-reviewer-gate.review.md | merged | P3b independent retro review (gemini-4-argon); accept, 0 blocking, 3 nonblocking; 22/22 suite
 2026-11-21 | agy | review | tasks/p3c-evidence-shortlist.review.md | merged | P3c independent retro review (gemini-4-argon); accept, 0 blocking, 2 nonblocking; 29/29 suite
+2026-11-21 | codex | research | docs/dashboard-map-spike.md | merged | P9a geography map data sources, accuracy, 24h cache TTL, wire privacy and P9b interface spec; 1326e04
+2026-11-21 | codex | ui | src/geo.mjs,src/server.mjs,public/index.html,public/app.js,public/style.css,test/geo.test.mjs | merged | P9b start-overview inline SVG equirectangular geography map + background cache + unknown/stale states; 9abf34b; 52/52 geo+arch suite
+2026-11-21 | codex | docs | README.md,GUIDE.md,docs/HANDOFF.md,test/migration.test.mjs | merged | P5 docs update (README, GUIDE, HANDOFF) + idempotent migration regression suite (4/4 migration, 789/789 full suite)

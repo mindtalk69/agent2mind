@@ -10,8 +10,9 @@ P9a supplies the geography source/privacy study; P9b adds the cached inline SVG
 map (`1326e04` and `9abf34b` respectively). These are the completed slices of the
 P1–P10b plan, not a claim that every numbered follow-up shipped: P6 target setup
 and P10d Arena remain outside this task. P5 updates README/GUIDE and adds repeated
-migration/registry regression coverage in `test/migration.test.mjs`; its changes
-are prepared on `agent/codex/p5-docs-deploy`, not yet integrated into main.
+migration/registry regression coverage in `test/migration.test.mjs`, merged into
+`main` on `/home/orca/projects/agent2mind` alongside the P9a/P9b/P5 briefs and
+routing-log rows.
 
 Five retrospective independent reviews are recorded in `46df2ca` and
 `tasks/ROUTING-LOG.md`: P4b-core, P4b-ui, P1b, P3b and P3c, all accepted by agy
