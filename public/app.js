@@ -2223,10 +2223,18 @@ function archCommandPoseTitle(pose) {
 }
 
 function archCommandPortrait(role, pose) {
-  const art = archCharArt();
-  const inner = art && typeof art.render === 'function' ? art.render(role) : '';
   const shown = pose || { pose: 'unknown', label: 'State unknown', detail: '' };
-  return `<span class="coord-mark ${esc(role)} command-portrait" data-command-role="${esc(role)}" data-command-pose="${esc(shown.pose)}" title="${esc(archCommandPoseTitle(shown))}" aria-hidden="true"><svg viewBox="0 0 96 96" focusable="false">${inner}</svg></span>`;
+  // The 6s seamless loop for this role (public/characters/<role>-loop.html).
+  return `<span class="coord-mark ${esc(role)} command-portrait" data-command-role="${esc(role)}" data-command-pose="${esc(shown.pose)}" title="${esc(archCommandPoseTitle(shown))}" aria-hidden="true"><iframe src="/characters/${esc(role)}-loop.html" tabindex="-1" loading="eager" onload="archSyncLoop(this.parentNode)"></iframe></span>`;
+}
+
+// A loop only plays while the role's state is known; unknown (stale or
+// disconnected) holds the first frame instead of implying live work.
+function archSyncLoop(portrait) {
+  try {
+    const doc = portrait && portrait.querySelector('iframe')?.contentDocument;
+    if (doc) doc.documentElement.classList.toggle('paused', portrait.dataset.commandPose === 'unknown');
+  } catch { /* cross-origin or not loaded yet: the loop just keeps playing */ }
 }
 
 function archLatestHtml(card) {
@@ -2916,7 +2924,7 @@ function execPaintCommandCharacters() {
     if (!el) continue;
     const pose = poses[role];
     const title = archCommandPoseTitle(pose);
-    if (el.dataset.commandPose !== pose.pose) el.dataset.commandPose = pose.pose;
+    if (el.dataset.commandPose !== pose.pose) { el.dataset.commandPose = pose.pose; archSyncLoop(el); }
     if (el.title !== title) el.title = title;
   }
 }

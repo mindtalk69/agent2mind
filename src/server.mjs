@@ -323,7 +323,8 @@ const BUILD = createBuildInfo();
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   res.setHeader('cache-control', 'no-store');
-  res.setHeader('x-frame-options', 'DENY');
+  // Same-origin only: the Architecture tab embeds /characters/*-loop.html.
+  res.setHeader('x-frame-options', 'SAMEORIGIN');
   res.setHeader('referrer-policy', 'no-referrer');
   try {
     if (!authorized(req, url)) {

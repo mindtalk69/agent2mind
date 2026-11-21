@@ -98,6 +98,9 @@
     65% { transform: scaleY(1.005); }
   }
   .he-torso { transform-origin: 50% 100%; animation-name: he-torso; }
+  /* Host page pauses the loop when its state is unknown; honour reduced motion. */
+  html.paused *, html.paused { animation-play-state: paused !important; }
+  @media (prefers-reduced-motion: reduce) { * { animation-play-state: paused !important; } }
 </style>
 </head>
 <body>
