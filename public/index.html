@@ -198,11 +198,12 @@
 
 <div class="tabpane" id="tab-providers" hidden>
 <section class="panel">
-<div class="panel-head"><h2>Providers</h2><button class="btn ghost" id="providers-manage">Manage providers</button></div>
+<div class="panel-head"><h2>Providers</h2><button class="btn ghost" id="providers-manage">+ Register provider</button></div>
 <p class="hint">Local account only. Plan before applying configuration changes.</p>
-<div class="actions"><button class="btn" data-provider-view="cards">Catalog</button><button class="btn" data-provider-view="routing">Routing</button><button class="btn" data-provider-operation="plan">Plan changes</button></div>
+<div class="actions"><button class="btn" data-provider-view="cards" aria-pressed="true">Catalog cards</button><button class="btn" data-provider-view="list" aria-pressed="false">List view</button><button class="btn" data-provider-view="routing" aria-pressed="false">Routing matrix</button><button class="btn" data-provider-operation="plan">Plan changes</button></div>
 <p id="providers-status" role="status"></p>
-<div id="providers-catalog"></div><div id="providers-routing" hidden></div>
+<div id="providers-catalog"></div><div id="providers-list" hidden></div><div id="providers-routing" hidden></div>
+<div id="providers-directory"></div>
 <aside id="provider-detail" class="catalog-detail" hidden aria-label="Provider details"></aside>
 <pre id="providers-result" aria-live="polite"></pre>
 </section>

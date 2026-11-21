@@ -1054,6 +1054,20 @@ const server = http.createServer(async (req, res) => {
         return json(res, 400, { error: String((e && e.message) || e) });
       }
     }
+    if (url.pathname === '/api/providers/validate' && req.method === 'POST') {
+      const b = await body(req);
+      const errors = PR.validateProvider(b.provider);
+      if (errors.length) return json(res, 400, { ok: false, error: errors.join('; ') });
+      const candidate = PR.normalizeProvider(b.provider);
+      const key = String(b.key || '').trim() || PV.readProviderKey(candidate.id, { envKey: providerEnvKey(candidate) }) || '';
+      const validation = await PV.validateProviderRegistration(candidate, { key, method: b.method || candidate.registrationMethod || 'api-key' });
+      let discovery = null;
+      if (validation.ok && (key || ['azure-cli', 'none'].includes(candidate.auth.mode))) {
+        try { discovery = await PD.discoverProviderModels(candidate, key); }
+        catch { discovery = { ok: false, error: 'Model discovery unavailable for this authentication mode; enter models manually.' }; }
+      }
+      return json(res, validation.ok ? 200 : 400, { ...validation, validation, models: discovery?.models || [], discovery });
+    }
     if (url.pathname === '/api/providers/discover' && req.method === 'POST') {
       const b = await body(req);
       try {
@@ -1083,10 +1097,16 @@ const server = http.createServer(async (req, res) => {
           });
           S.saveStrategy(bound.strategy);
           out = { bound: { agent: b.agent, provider: bound.provider ? bound.provider.id : 'native', fallback: bound.fallback.map((p) => p.id), model: bound.model } };
-        } else if (b.action === 'update') {
-          out = { provider: PR.updateProvider(b.id, b.provider || {}) };
         } else {
-          out = { provider: PR.addProvider(b.provider || {}) };
+          const candidate = b.action === 'update'
+            ? PR.normalizeProvider({ ...PR.providerById(b.id), ...b.provider, id: b.id })
+            : PR.normalizeProvider(b.provider || {});
+          delete candidate.validation;
+          if (b.validate === true) {
+            candidate.validation = await PV.validateProviderRegistration(candidate, { key: b.key || '', method: candidate.registrationMethod || 'api-key' });
+            if (!candidate.validation.ok) return json(res, 400, { error: candidate.validation.detail });
+          }
+          out = { provider: b.action === 'update' ? PR.updateProvider(b.id, candidate) : PR.addProvider(candidate) };
         }
         cache = { at: 0, value: null };
         return json(res, 200, { ok: true, ...out, providers: PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
@@ -1102,6 +1122,7 @@ const server = http.createServer(async (req, res) => {
       try {
         if (b.action === 'remove') {
           const removed = PV.removeProviderKey(provider.id);
+          PR.updateProvider(provider.id, { validation: undefined });
           cache = { at: 0, value: null };
           return json(res, 200, { ok: true, ...removed, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
         }
@@ -1115,6 +1136,7 @@ const server = http.createServer(async (req, res) => {
           }
         }
         const saved = PV.saveProviderKey(provider.id, key);
+        PR.updateProvider(provider.id, { validation: { ok: test?.ok === true, status: test?.ok ? 'accepted' : 'unverified', method: provider.registrationMethod || 'api-key', validatedAt: new Date().toISOString(), detail: test?.ok ? 'Credential and endpoint validated' : 'Key saved without successful live validation' } });
         cache = { at: 0, value: null };
         return json(res, 200, { ok: true, saved, test, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
       } catch (e) {
@@ -1127,7 +1149,9 @@ const server = http.createServer(async (req, res) => {
       const provider = ensureProvider(id, b.provider);
       if (!provider) { const known = PR.loadProviders().providers.map((p) => p.id); return json(res, 404, { error: `provider not registered: ${id}`, hint: known.length ? `registered: ${known.join(', ')}` : 'no providers registered yet; use Register provider' }); }
       const key = PV.readProviderKey(provider.id, { envKey: providerEnvKey(provider) });
-      const test = key ? await PV.testProviderCredential(provider, key) : { ok: false, error: 'no stored key' };
+      const test = await PV.validateProviderRegistration(provider, { key: key || '', method: provider.registrationMethod || (provider.auth?.mode === 'azure-cli' ? 'cli' : 'api-key') });
+      PR.updateProvider(provider.id, { validation: test });
+      cache = { at: 0, value: null };
       return json(res, test.ok ? 200 : 400, { ok: test.ok, test, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
     }
     if (url.pathname === '/api/service' && req.method === 'GET') {

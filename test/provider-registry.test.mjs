@@ -6,14 +6,14 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import {
-  loadProviders, validateProvider, normalizeProvider, addProvider,
+  loadProviders, validateProvider, normalizeProvider, addProvider, updateProvider,
   providerById, removeProvider, bindProvider, unbindProvider, providerState, providerEnvExports, providersFile,
   providerRouteId, saveProviders, saveTargets, loadTargets, saveModels, loadModels,
   saveBindings, loadBindings, migrateBindings, resolveBinding, resolveBindingRecords, targetPath, resolveProvider
 } from '../src/provider-registry.mjs';
 import {
   providerKeyFile, fingerprint, providerKeyInfo, readProviderKey, saveProviderKey,
-  removeProviderKey, testProviderCredential, validateProviderKey
+  removeProviderKey, testProviderCredential, validateProviderKey, validateProviderRegistration
 } from '../src/provider-vault.mjs';
 import { canBind, codexProfile, gooseConfig, providerEnv, providerFlags, piSettings, piModels, opencodeConfig, providerConfigChanges } from '../src/provider-adapters.mjs';
 import { foundryBaseUrl, foundryGooseEndpoint } from '../src/provider-kinds.mjs';
@@ -541,4 +541,74 @@ test('record resolution accepts migrated legacy deployment ids without mutating 
   assert.equal(result.model.wireApi, 'chat');
   assert.equal(JSON.stringify(registry), before);
   assert.throws(() => resolveBindingRecords({ ...strategy.bindings[0], target: 'other' }, { id: 'other', account: 'operator', home: '/target/home' }, registry), /unknown model/);
+});
+
+
+test('registration metadata round-trips and status includes CLI and keyless gateways', () => {
+  const stateDir = tempDir();
+  const file = path.join(stateDir, 'providers.json');
+  const validation = { ok: true, status: 'accepted', method: 'browser', validatedAt: '2026-11-21T00:00:00.000Z', detail: 'Live check passed' };
+  const p = addProvider({ id: 'browser-key', kind: 'openai', registrationMethod: 'browser', validation }, { file });
+  assert.deepEqual(p.validation, validation);
+  assert.deepEqual(updateProvider(p.id, { label: 'Renamed' }, { file }).validation, validation);
+  assert.equal(updateProvider(p.id, { endpoint: 'https://different.example/v1' }, { file }).validation, undefined);
+  updateProvider(p.id, { validation }, { file });
+  addProvider({ id: 'local-gateway', kind: 'custom-openai', endpoint: 'http://localhost:8080/v1', registrationMethod: 'endpoint', auth: { mode: 'none' } }, { file });
+  addProvider(azure({ id: 'cli-azure', models: [], auth: { mode: 'azure-cli' } }), { file });
+  addProvider({ id: 'unverified', kind: 'openai', models: ['model'] }, { file });
+  addProvider({ id: 'empty-provider', kind: 'openai' }, { file });
+  const state = providerState({ agents: [] }, {}, { file, stateDir, env: {} });
+  assert.deepEqual(state.providers.map((p) => p.validationStatus), ['accepted', 'accepted', 'accepted', 'registered', 'needs-setup']);
+  assert.ok(!state.checks.missingCredential.includes('local-gateway'));
+  assert.throws(() => normalizeProvider({ id: 'invalid-method', kind: 'openai', registrationMethod: 'unknown' }), /registrationMethod/);
+  assert.throws(() => normalizeProvider({ id: 'invalid-result', kind: 'openai', validation: { ok: 'true' } }), /validation/);
+});
+
+test('live credential probes cover Go, SumoPod and unauthenticated custom endpoints', async () => {
+  for (const [provider, expected] of [
+    [{ kind: 'opencode-go' }, 'https://opencode.ai/inference/go/v1/models'],
+    [{ kind: 'sumopod' }, 'https://ai.sumopod.com/v1/models'],
+    [{ kind: 'sumopod', endpoint: 'https://ai.sumopod.com' }, 'https://ai.sumopod.com/v1/models'],
+    [{ kind: 'custom-openai', endpoint: 'http://localhost:8080/v1', auth: { mode: 'none' } }, 'http://localhost:8080/v1/models']
+  ]) {
+    const calls = [];
+    const result = await testProviderCredential(provider, provider.auth?.mode === 'none' ? '' : 'test-secret', {
+      fetchImpl: async (url, options) => { calls.push({ url, options }); return { ok: true, status: 200 }; }
+    });
+    assert.equal(result.ok, true);
+    assert.equal(calls[0].url, expected);
+    assert.equal(calls[0].options.method, 'GET');
+    if (provider.auth?.mode === 'none') assert.deepEqual(calls[0].options.headers, {});
+    else assert.equal(calls[0].options.headers.authorization, 'Bearer test-secret');
+  }
+});
+
+test('all registration methods validate structure, effective secrets, failures and app-managed auth', async () => {
+  const stateDir = tempDir();
+  saveProviderKey('shell-key', 'vault-secret', { stateDir });
+  const provider = { id: 'shell-key', kind: 'openai' };
+  for (const method of ['api-key', 'browser', 'endpoint', 'cli']) {
+    let auth;
+    const out = await validateProviderRegistration(provider, { method, stateDir, env: {}, fetchImpl: async (_url, options) => {
+      auth = options.headers.authorization; return { ok: true, status: 200 };
+    } });
+    assert.equal(auth, 'Bearer vault-secret');
+    assert.equal(out.valid, true);
+    assert.equal(out.status, 'accepted');
+    assert.equal(out.method, method);
+    assert.ok(Date.parse(out.validatedAt));
+    assert.doesNotMatch(JSON.stringify(out), /vault-secret/);
+  }
+  const rejected = await validateProviderRegistration(provider, { key: 'rejected-secret', stateDir, env: {}, fetchImpl: async () => ({ ok: false, status: 401 }) });
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.status, 'invalid');
+  assert.match(rejected.detail, /key rejected/);
+  const cli = await validateProviderRegistration(azure({ auth: { mode: 'azure-cli' } }), { method: 'cli', stateDir, env: {}, fetchImpl: () => assert.fail('app-managed CLI does not probe with a key') });
+  assert.equal(cli.valid, true);
+  assert.match(cli.detail, /app-managed/);
+  const local = { id: 'local-endpoint', kind: 'custom-openai', endpoint: 'http://localhost:8000/v1', auth: { mode: 'none' } };
+  assert.equal((await validateProviderRegistration(local, { method: 'endpoint', stateDir, env: {} })).valid, true);
+  assert.equal((await validateProviderRegistration({ ...local, endpoint: 'file:///etc/passwd' }, { method: 'endpoint', stateDir, env: {} })).valid, false);
+  assert.equal((await validateProviderRegistration(local, { method: 'unknown', stateDir, env: {} })).valid, false);
+  assert.equal((await validateProviderRegistration({ ...provider, id: 'missing-key' }, { method: 'endpoint', stateDir, env: {} })).valid, false);
 });

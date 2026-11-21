@@ -678,6 +678,41 @@ function applyProviderKindHints() {
     if (list) list.innerHTML = '';
   }
   form.dataset.kind = meta.id || '';
+  updateProviderRegistrationHints();
+}
+
+const PROVIDER_METHOD_LABELS = { 'api-key': 'API Key', cli: 'Command Shell / CLI', browser: 'Browser Portal', endpoint: 'Endpoint' };
+
+function providerFormRecord(form) {
+  const data = Object.fromEntries(new FormData(form));
+  return { id: String(data.id || '').trim(), kind: data.kind, label: data.label,
+    endpoint: data.endpoint, apiVersion: data.apiVersion, wireApi: data.wireApi || undefined,
+    models: String(data.models || '').split(',').map((id) => id.trim()).filter(Boolean).map((id) => ({ id })),
+    registrationMethod: data.registrationMethod || 'api-key', auth: { mode: data.authMode || 'api-key', envKey: data.envKey || undefined } };
+}
+
+function updateProviderRegistrationHints() {
+  const form = $('#provider-form');
+  if (!form) return;
+  const meta = providerKind(form.elements.namedItem('kind').value);
+  const method = form.elements.namedItem('registrationMethod').value;
+  const auth = form.elements.namedItem('authMode');
+  const selected = auth.value;
+  const modes = (meta.authModes || ['api-key']).filter((mode) => mode !== 'azure-cli' || method === 'cli');
+  auth.innerHTML = modes.map((mode) => `<option value="${esc(mode)}">${esc(mode)}</option>`).join('');
+  auth.value = modes.includes(selected) ? selected : modes[0];
+  const id = form.elements.namedItem('id').value;
+  const safeId = /^[a-z][a-z0-9-]{1,31}$/.test(id) ? id : meta.id;
+  // The id is validated before insertion into a copyable command. No command runs in the browser/server.
+  $('#provider-cli-cmd').textContent = auth.value === 'azure-cli' ? 'az login && az account show'
+    : (meta.cliHint?.startsWith('az login') ? providerKind('openai').cliHint : meta.cliHint || '').replaceAll('<id>', safeId);
+  const portal = $('#provider-browser-link');
+  const url = meta.portalUrl || meta.docs || '';
+  portal.hidden = !url;
+  if (url) portal.href = url;
+  else portal.removeAttribute('href');
+  form.querySelectorAll('[data-registration-panel]').forEach((el) => { el.hidden = el.dataset.registrationPanel !== method; });
+  $('#provider-validate-btn').textContent = method === 'cli' ? 'Validate CLI / Shell Setup' : 'Validate registration';
 }
 
 // Tab is how a keyboard user accepts a visible default. On leaving an empty
@@ -836,15 +871,16 @@ function providerCardsHtml(state) {
     return '<div class="docs-row"><span class="why">No providers yet. Register Azure AI Foundry, OpenAI, OpenRouter or a custom OpenAI-compatible endpoint below.</span></div>';
   }
   return state.providers.map((p) => `<div class="provider-card">
-    <div class="hd"><b class="name">${esc(p.id)}</b><span class="tag">${esc(p.kindLabel || p.kind)}</span></div>
+    <div class="hd">${window.CATALOG.icon(p.kind, p.label || p.id)}<b class="name">${esc(p.id)}</b><span class="tag">${esc(p.kindLabel || p.kind)}</span></div>
+    <div class="src">${p.validationStatus === 'accepted' ? 'Accepted · Valid' : p.validationStatus === 'registered' ? 'Registered · Needs validation' : 'Needs setup'}</div>
     <div class="src">${esc(p.endpoint || 'default endpoint')}</div>
     <div class="src">models: ${(p.models || []).length ? (p.models || []).slice(0, 6).map((m) => esc(m.id)).join(', ') + ((p.models || []).length > 6 ? ` +${(p.models || []).length - 6} more` : '') : '<span class="tag warn">none yet</span>'}</div>
-    <div class="src">credential: ${p.credential && p.credential.found ? `${esc(p.credential.masked)} · fp ${esc(p.credential.fingerprint)}` : '<span class="tag warn">missing</span>'}</div>
+    <div class="src">credential: ${p.auth?.mode === 'none' ? 'not required' : p.auth?.mode === 'azure-cli' ? 'app-managed' : p.credential && p.credential.found ? `${esc(p.credential.masked)} · fp ${esc(p.credential.fingerprint)}` : '<span class="tag warn">missing</span>'}</div>
     <div class="src">agents: ${(p.agents || []).join(', ') || '—'}</div>
     <div class="row" style="gap:6px;margin-top:4px">
       <input type="password" data-key-input="${esc(p.id)}" placeholder="paste key to set/replace" autocomplete="off" />
       <button class="btn ghost mini" data-provider-key="${esc(p.id)}">Save key</button>
-      <button class="btn ghost mini" data-provider-test="${esc(p.id)}" ${p.credential && p.credential.found ? '' : 'disabled title="Save a key first"'}>Test</button>
+      <button class="btn ghost mini" data-provider-test="${esc(p.id)}">Validate</button>
       <button class="btn ghost mini" data-provider-models="${esc(p.id)}" ${p.credential && p.credential.found ? '' : 'disabled title="Save a key first"'}>Fetch models</button>
     </div>
     <details class="provider-card-manage">
@@ -896,7 +932,22 @@ function providerModalHtml() {
         <div class="provider-grid">${providerCardsHtml(state)}</div>
         <div class="docs-sec"><b>1 · Register provider</b>
           <form id="provider-form" class="provider-form" method="post" autocomplete="off">
+            <label class="wide">Registration Method<select name="registrationMethod">
+              <option value="api-key">API Key + Endpoint</option><option value="cli">Command Shell / CLI</option>
+              <option value="browser">Browser Sign-In / Portal</option><option value="endpoint">Endpoint / Gateway Only</option>
+            </select></label>
+            <div class="wide provider-method-panel" data-registration-panel="cli" hidden>
+              <p>Run in the server account's terminal. Set API_KEY first for key authentication. Shell exports in another terminal are not visible to the running server; the vault file is.</p>
+              <pre id="provider-cli-cmd"></pre><button type="button" class="btn ghost" data-copy-provider-cli>Copy command</button>
+              <p>Azure CLI / Entra credentials are managed by the consuming app; this check confirms configuration only.</p>
+            </div>
+            <div class="wide provider-method-panel" data-registration-panel="browser" hidden>
+              <a id="provider-browser-link" class="btn ghost" target="_blank" rel="noopener noreferrer">Open Provider Portal in Browser</a>
+              <p>Sign in to the official portal, then paste the key and endpoint below to validate.</p>
+            </div>
+            <div class="wide provider-method-panel" data-registration-panel="endpoint" hidden>Enter the gateway URL, wire API and optional models. Custom gateways support authentication mode none.</div>
             <label>kind<select name="kind" data-provider-kind>${kinds}</select></label>
+            <label>authentication mode<select name="authMode"><option value="api-key">api-key</option></select></label>
             <label>id<input name="id" required value="${esc(first.id)}" pattern="[a-z][a-z0-9\\-]{1,31}" title="lowercase letters, digits and dashes" /></label>
             <label>label<input name="label" value="${esc(first.label)}" /></label>
             <label>endpoint<input name="endpoint" placeholder="${esc(first.endpointPlaceholder || 'https://…')}" /></label>
@@ -910,9 +961,11 @@ function providerModalHtml() {
             </details>
             <label class="wide">API key (secret)<input name="key" type="password" autocomplete="off" placeholder="paste once; stored 600, never shown again" title="The secret value. Stored in the 600 vault and never returned by the API." /></label>
             <div class="wide provider-actions">
+              <button class="btn" type="button" id="provider-validate-btn">Validate registration</button>
               <button class="btn ghost" type="button" id="provider-discover">Test key &amp; fetch models</button>
               <span class="src" id="provider-discover-note">Validate the key and list the resource's deployments/models without saving.</span>
             </div>
+            <div id="provider-validation-banner" class="wide provider-validation" role="status" hidden></div>
             <div class="wide provider-model-picker" id="provider-model-picker" hidden>
               <div class="provider-model-head">
                 <b>Fetched models / deployments</b>
@@ -946,7 +999,7 @@ function providerModalHtml() {
 function providerFormSnapshot() {
   const form = $('#provider-form');
   if (!form) return null;
-  const out = { __providerId: form.dataset.providerId || '', __submitLabel: '', __error: '' };
+  const out = { __editId: form.dataset.editId || '', __providerId: form.dataset.providerId || '', __submitLabel: '', __error: '' };
   const error = form.querySelector('.provider-error');
   if (error) out.__error = error.textContent || '';
   for (const el of form.querySelectorAll('input,select')) {
@@ -969,12 +1022,14 @@ function restoreProviderForm(snap) {
     if (el.type === 'checkbox') el.checked = !!value;
     else el.value = value;
   }
+  if (snap.__editId) form.dataset.editId = snap.__editId;
   if (snap.__providerId) form.dataset.providerId = snap.__providerId;
   const submit = form.querySelector('button[type="submit"]');
   if (submit && snap.__submitLabel) submit.textContent = snap.__submitLabel;
   const kindSelect = form.querySelector('[name="kind"]');
   if (kindSelect) form.dataset.kind = kindSelect.value;
   applyProviderKindHints();
+  if (snap.authMode) { form.elements.namedItem('authMode').value = snap.authMode; updateProviderRegistrationHints(); }
   if (snap.__error) providerFormError(snap.__error);
 }
 
@@ -9483,6 +9538,37 @@ document.addEventListener('click', async (e) => {
     closeProvidersModal();
     return;
   }
+  if (e.target.closest('[data-copy-provider-cli]')) {
+    e.preventDefault();
+    const ok = await copyText($('#provider-cli-cmd').textContent);
+    return toast(ok ? 'Command copied' : 'Copy failed; select the command manually');
+  }
+  if (e.target.closest('#provider-validate-btn')) {
+    e.preventDefault();
+    const form = $('#provider-form');
+    if (!form.reportValidity()) return;
+    const provider = providerFormRecord(form);
+    const btn = $('#provider-validate-btn');
+    const banner = $('#provider-validation-banner');
+    const signature = JSON.stringify(Object.fromEntries(new FormData(form)));
+    btn.disabled = true;
+    banner.hidden = false;
+    banner.className = 'wide provider-validation';
+    banner.textContent = 'Validating…';
+    try {
+      const out = await providerPost('/api/providers/validate', { provider, method: provider.registrationMethod, key: form.elements.namedItem('key').value });
+      if (signature !== JSON.stringify(Object.fromEntries(new FormData(form)))) return;
+      form.dataset.validated = out.ok ? 'true' : 'false';
+      banner.className = `wide provider-validation ${out.ok ? 'valid' : 'invalid'}`;
+      banner.textContent = out.ok ? `Accepted · Valid — ${out.detail}` : `Validation failed — ${out.detail || out.error || 'Check endpoint and credentials'}`;
+      if (out.ok && out.models?.length) renderDiscoveredModels(out.models);
+    } catch {
+      delete form.dataset.validated;
+      banner.className = 'wide provider-validation invalid';
+      banner.textContent = 'Validation unavailable. Check the dashboard connection and retry.';
+    } finally { btn.disabled = false; }
+    return;
+  }
   if (e.target.closest('#provider-discover')) {
     e.preventDefault();
     const form = $('#provider-form');
@@ -9559,7 +9645,8 @@ document.addEventListener('click', async (e) => {
     const out = await providerPost(`/api/providers/${encodeURIComponent(id)}/test`, { provider: providerData });
     test.disabled = false;
     const reason = [out.test && out.test.error, out.test && out.test.hint, out.error].filter(Boolean).join(' — ');
-    toast(out.ok ? `${id}: key ok` : `${id}: ${reason || 'test failed'}`);
+    toast(out.ok ? `${id}: Accepted · Valid` : `${id}: ${reason || out.test?.detail || 'test failed'}`);
+    await load(true);
     return;
   }
   const saveKey = e.target.closest('[data-provider-key]');
@@ -9626,88 +9713,38 @@ document.addEventListener('submit', async (e) => {
   const checkedModels = [...document.querySelectorAll('#provider-model-list input:checked')]
     .map((el) => el.dataset.modelId).filter(Boolean);
   if (checkedModels.length) data.models = checkedModels.join(', ');
-  const existingId = form.dataset.providerId || '';
-  const keyPayload = { key: data.key, test: data.test === 'on' };
-
-  // A provider can be registered while its key test failed. Keep the form
-  // open and let the operator fix the key without re-registering.
-  if (existingId) {
-    if (!data.key) return providerFormError('Paste the key again, then press Save key.');
-    let keyOut = await providerPost(`/api/providers/${encodeURIComponent(existingId)}/key`, keyPayload);
-    if (keyOut.error) {
-      const reason = [keyOut.detail && keyOut.detail.error, keyOut.detail && keyOut.detail.hint, keyOut.error].filter(Boolean).join(' — ');
-      if (confirm(`Key test failed (${reason}). Save it unverified anyway?`)) {
-        keyOut = await providerPost(`/api/providers/${encodeURIComponent(existingId)}/key`, { ...keyPayload, force: true });
+  const provider = providerFormRecord(form);
+  if (checkedModels.length) provider.models = checkedModels.map((id) => ({ id }));
+  const editing = form.dataset.editId || form.dataset.providerId || '';
+  if (!editing) {
+    provider.id = uniqueProviderId(provider.id);
+    provider.label = uniqueProviderLabel(provider.label || providerKind(provider.kind).label || provider.kind);
+  }
+  const submit = form.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  try {
+    const out = await providerPost('/api/providers', { action: editing ? 'update' : 'add', id: editing, provider,
+      validate: form.dataset.validated === 'true', key: data.key });
+    if (out.error) return providerFormError(out.error);
+    // Preserve the registered id if a subsequent key write fails, so retry updates rather than duplicates.
+    form.dataset.providerId = provider.id;
+    if (data.key && provider.auth.mode === 'api-key') {
+      const keyPayload = { key: data.key, test: data.test === 'on' };
+      let keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, keyPayload);
+      if (keyOut.error && confirm(`Key test failed. Save unverified anyway? ${keyOut.error}`)) {
+        keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, { ...keyPayload, force: true });
+      }
+      if (keyOut.error) {
+        await load(true);
+        return providerFormError(`Provider registered, but key not saved: ${keyOut.detail?.hint || keyOut.error}. Correct the key and save again.`);
       }
     }
-    if (keyOut.error) {
-      return providerFormError('Key not saved: ' + ((keyOut.detail && keyOut.detail.error) || keyOut.error));
-    }
-    toast(`key saved for ${existingId} ${(keyOut.key && keyOut.key.masked) || ''}`);
+    toast(`provider ${provider.id} saved`);
     await load(true);
     await openProvidersModal();
     focusProviderBindings();
-    return;
-  }
-
-  const provider = {
-    id: String(data.id || '').trim(),
-    kind: data.kind,
-    label: data.label,
-    endpoint: data.endpoint,
-    apiVersion: data.apiVersion,
-    models: String(data.models || '').split(',').map((x) => x.trim()).filter(Boolean),
-    wireApi: data.wireApi || undefined,
-    auth: { mode: 'api-key', envKey: data.envKey || undefined }
-  };
-  if (!provider.label) provider.label = (providerKind(provider.kind) || {}).label || provider.kind;
-  const usedId = uniqueProviderId(provider.id);
-  if (usedId !== provider.id) {
-    toast(`id ${provider.id} already used; registering as ${usedId}`);
-    provider.id = usedId;
-    const idInput = form.querySelector('[name="id"]');
-    if (idInput) idInput.value = usedId;
-  }
-  const usedLabel = uniqueProviderLabel(provider.label);
-  if (usedLabel !== provider.label) {
-    provider.label = usedLabel;
-    const labelInput = form.querySelector('[name="label"]');
-    if (labelInput) labelInput.value = usedLabel;
-  }
-  const out = await providerPost('/api/providers', { action: 'add', provider });
-  if (out.error) {
-    providerFormError(out.error);
-    return toast(out.error);
-  }
-  if (data.key) {
-    let keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, keyPayload);
-    if (keyOut.error) {
-      const reason = [keyOut.detail && keyOut.detail.error, keyOut.detail && keyOut.detail.hint, keyOut.error].filter(Boolean).join(' — ');
-      if (confirm(`Key test failed (${reason}). Save it unverified anyway?`)) {
-        keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, { ...keyPayload, force: true });
-      }
-    }
-    if (keyOut.error) {
-      const reason = [keyOut.detail && keyOut.detail.error, keyOut.detail && keyOut.detail.hint, keyOut.error].filter(Boolean).join(' — ');
-      form.dataset.providerId = provider.id;
-      const submit = form.querySelector('button[type="submit"]');
-      if (submit) submit.textContent = 'Save key';
-      providerFormError(`Provider ${provider.id} is registered, but the key was not saved: ${reason}. Correct the key and press Save key, or Close and use the card.`);
-      await load(true);
-      return openProvidersModal({ preserve: true });
-    }
-    toast(`provider ${provider.id} registered · key ${(keyOut.key && keyOut.key.masked) || 'saved'}`);
-    if (!provider.models.length) {
-      const discovered = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/discover`, {});
-      if (discovered.ok) toast(`${discovered.count} model(s) fetched for ${provider.id}`);
-      else toast(`registered; fetch models later: ${discovered.error || 'discovery failed'}`);
-    }
-  } else {
-    toast(`provider ${provider.id} registered without a key`);
-  }
-  await load(true);
-  await openProvidersModal();
-  focusProviderBindings();
+  } catch { providerFormError('Unable to save. Check the dashboard connection and retry.'); }
+  finally { submit.disabled = false; }
 });
 
 document.addEventListener('keydown', (e) => {
@@ -9721,11 +9758,21 @@ document.addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (e.target.closest('#provider-form') && !e.target.closest('#provider-model-picker')) {
+    delete $('#provider-form').dataset.validated;
+    $('#provider-validation-banner').hidden = true;
+    if (e.target.name === 'id') updateProviderRegistrationHints();
+  }
   if (e.target.id === 'provider-model-filter') filterProviderModels();
 });
 
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-provider-kind]')) applyProviderKindHints();
+  if (e.target.closest('#provider-form') && e.target.matches('select')) {
+    delete $('#provider-form').dataset.validated;
+    $('#provider-validation-banner').hidden = true;
+    if (['kind', 'registrationMethod', 'authMode'].includes(e.target.name)) updateProviderRegistrationHints();
+  }
   if (e.target.closest('#provider-model-list')) syncProviderModels();
   const bind = e.target.closest('[data-bind-provider]');
   if (bind) {
@@ -9863,10 +9910,15 @@ function renderProviderCatalog() {
   const setup = PROVIDER_SETUP;
   const C = window.CATALOG;
   $('#providers-status').textContent = `${setup.providers.length} providers · ${setup.summary.changes} pending file changes · ${setup.summary.findings.length} findings`;
-  $('#providers-catalog').innerHTML = C.grid(setup.providers.map((p) => C.card({ id: p.id, label: p.label || p.name || p.id, kind: p.kind,
-    body: `<p>${esc(p.kindLabel || p.kind)}</p><p class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</p><ul>${(p.credentials || []).map((c) => `<li>${esc(c.account)}: ${p.auth?.mode === 'azure-cli' ? 'App-managed authentication' : c.found ? 'Key present' : 'Key missing'}${c.masked ? ' · ' + esc(c.masked) : ''}</li>`).join('')}</ul><p>${providerCatalogModels(p).length} models · ${p.agents.length} bound agents</p>`
+  const providers = setup.providers;
+  const badge = (p) => `<span class="tag ${p.validationStatus === 'accepted' ? 'good' : 'warn'}">${p.validationStatus === 'accepted' ? 'Accepted · Valid' : p.validationStatus === 'registered' ? 'Registered · Needs validation' : 'Needs setup'}</span>`;
+  const method = (p) => PROVIDER_METHOD_LABELS[p.registrationMethod || (p.auth?.mode === 'azure-cli' ? 'cli' : p.auth?.mode === 'none' ? 'endpoint' : 'api-key')];
+  const actions = (p, models = false) => `<button class="btn ghost mini" data-provider-test="${esc(p.id)}">Validate</button>${models ? `<button class="btn ghost mini" data-provider-models="${esc(p.id)}">Fetch models</button>` : ''}<button class="btn ghost mini" data-edit-provider="${esc(p.id)}">${models ? 'Configure / Key' : 'Configure'}</button>`;
+  $('#providers-catalog').innerHTML = C.grid(providers.map((p) => C.card({ id: p.id, label: p.label || p.name || p.id, kind: p.kind,
+    body: `${badge(p)} <span class="tag">${esc(method(p))}</span><p>${esc(p.kindLabel || p.kind)}</p><p class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</p><p>Credential: ${p.auth?.mode === 'none' ? 'Not required' : p.auth?.mode === 'azure-cli' ? 'App-managed' : p.credential?.found ? 'Key present' : 'Missing'}</p><p>${providerCatalogModels(p).length} models · Bound agents: ${esc((p.agents || []).join(', ') || 'none')}</p><div class="provider-card-actions">${actions(p, true)}</div>`
   }))) || '<p>No providers registered.</p>';
-  if (!setup.providers.length) $('#providers-catalog').innerHTML = '<p>No providers registered. Use Manage providers to register one.</p>';
+  $('#providers-list').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Registered providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${providers.map((p) => `<tr><th>${C.icon(p.kind, p.label || p.id)}${esc(p.label || p.id)}<div class="src">${esc(p.id)}</div></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td>${actions(p)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>`;
+  $('#providers-directory').innerHTML = `<h3>Available Providers to Register</h3>${C.grid((setup.kinds || S?.providers?.kinds || []).map((k) => `<article class="catalog-card">${C.icon(k.id, k.label)}<h3>${esc(k.label)}</h3><p class="catalog-endpoint">${esc(k.endpointDefault || k.endpointLabel || k.label)}</p><p>${(k.registrationMethods || []).map((m) => `<span class="tag">${esc(PROVIDER_METHOD_LABELS[m])}</span>`).join(' ')}</p><button class="btn ghost" data-register-kind="${esc(k.id)}">Register ${esc(k.label)}…</button></article>`))}`;
   const columns = ['native', ...setup.providers.map((p) => p.id)];
   $('#providers-routing').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Current routing · local account</caption><thead><tr><th>Agent</th>${columns.map((id) => `<th>${esc(id)}</th>`).join('')}</tr></thead><tbody>${setup.bindings.map((b) => `<tr><th>${esc(b.agent)}</th>${columns.map((id) => `<td>${b.provider === id ? `<strong>Current · ${esc(b.model || 'app default')}</strong>` : b.fallback.includes(id) ? `Fallback · ${esc(S.strategy.agents.find((a) => a.id === b.agent)?.providerModels?.[id] || 'unknown')}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   if (PROVIDER_SELECTED) showProviderDetail(PROVIDER_SELECTED);
@@ -9885,6 +9937,27 @@ document.addEventListener('click', async (event) => {
   if (view) {
     $('#providers-catalog').hidden = view.dataset.providerView !== 'cards';
     $('#providers-routing').hidden = view.dataset.providerView !== 'routing';
+    $('#providers-list').hidden = view.dataset.providerView !== 'list';
+    document.querySelectorAll('[data-provider-view]').forEach((button) => button.setAttribute('aria-pressed', String(button === view)));
+    return;
+  }
+  const register = event.target.closest('[data-register-kind]');
+  const edit = event.target.closest('[data-edit-provider]');
+  if (register || edit) {
+    await openProvidersModal();
+    const form = $('#provider-form');
+    if (edit) {
+      const p = (S.providers?.providers || []).find((p) => p.id === edit.dataset.editProvider);
+      if (!p) return;
+      restoreProviderForm({ __editId: p.id, kind: p.kind, id: p.id, label: p.label, endpoint: p.endpoint || '', apiVersion: p.apiVersion || '', models: (p.models || []).map((m) => m.id).join(', '), wireApi: p.wireApi || '', envKey: p.auth?.envKey || '', registrationMethod: p.registrationMethod || (p.auth?.mode === 'azure-cli' ? 'cli' : 'api-key'), authMode: p.auth?.mode || 'api-key' });
+      form.elements.namedItem('id').readOnly = true;
+      form.querySelector('button[type="submit"]').textContent = 'Save provider';
+    } else {
+      form.elements.namedItem('kind').value = register.dataset.registerKind;
+      applyProviderKindHints();
+      form.elements.namedItem('id').value = uniqueProviderId(register.dataset.registerKind);
+      updateProviderRegistrationHints();
+    }
     return;
   }
   if (event.target.closest('#providers-manage')) return openProvidersModal();

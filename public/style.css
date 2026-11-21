@@ -4297,3 +4297,15 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 .geo-location-status:empty{display:none}
 @media(max-width:1000px){.dashboard-main-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:700px){#start-overview{padding:16px 12px}.dashboard-kpis{margin:0}}
+
+/* Provider registration methods and directory share the existing catalog layout. */
+.provider-method-panel { padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
+#provider-cli-cmd { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.provider-validation { padding: 12px; border: 1px solid currentColor; border-radius: 8px; }
+.provider-validation.valid, #tab-providers .tag.good { color: var(--green, #238650); }
+.provider-validation.invalid { color: var(--red, #c74343); }
+.provider-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#providers-list .catalog-icon { display: inline-flex; vertical-align: middle; margin-right: 8px; }
+#providers-directory { margin-top: 24px; }
+#providers-directory .tag { display: inline-block; margin: 2px; }
+#tab-providers [aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; }

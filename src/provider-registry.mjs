@@ -219,6 +219,8 @@ export function validateProvider(raw) {
   if (raw.auth && raw.auth.mode && meta && !meta.authModes.includes(raw.auth.mode)) {
     errors.push(`auth.mode must be one of: ${meta.authModes.join(', ')}`);
   }
+  if (raw.registrationMethod != null && !['api-key', 'cli', 'browser', 'endpoint'].includes(raw.registrationMethod)) errors.push('invalid registrationMethod');
+  if (raw.validation != null && (typeof raw.validation !== 'object' || typeof raw.validation.ok !== 'boolean' || !['status', 'method', 'validatedAt'].every((k) => typeof raw.validation[k] === 'string'))) errors.push('invalid validation record');
   const endpoint = String(raw.endpoint || raw.baseUrl || '').trim();
   if (endpoint && !validUrl(endpoint)) errors.push('endpoint must be an http(s) URL');
   if (meta && ['azure-foundry', 'azure-openai', 'custom-openai'].includes(raw.kind) && !endpoint) {
@@ -257,6 +259,8 @@ export function normalizeProvider(raw) {
       mode: (raw.auth && raw.auth.mode) || meta.authModes[0],
       envKey: (raw.auth && raw.auth.envKey) || meta.envKey
     },
+    ...(raw.registrationMethod ? { registrationMethod: raw.registrationMethod } : {}),
+    ...(raw.validation ? { validation: { ok: raw.validation.ok, status: raw.validation.status, method: raw.validation.method, validatedAt: raw.validation.validatedAt, ...(raw.validation.detail ? { detail: String(raw.validation.detail) } : {}) } } : {}),
     models: modelRows(raw.models),
     source: raw.source === 'import' ? 'import' : 'manual',
     createdAt: raw.createdAt || new Date().toISOString(),
@@ -296,7 +300,9 @@ export function updateProvider(id, raw, { file = providersFile() } = {}) {
   const data = loadProviders({ file });
   const idx = data.providers.findIndex((p) => p.id === String(id || '').trim().toLowerCase());
   if (idx < 0) throw new Error('unknown provider: ' + id);
-  const next = normalizeProvider({ ...data.providers[idx], ...raw, id: data.providers[idx].id });
+  const previous = data.providers[idx];
+  const changed = ['kind', 'endpoint', 'apiVersion', 'wireApi', 'auth', 'registrationMethod'].some((k) => k in raw && JSON.stringify(raw[k]) !== JSON.stringify(previous[k]));
+  const next = normalizeProvider({ ...previous, ...(changed ? { validation: undefined } : {}), ...raw, id: previous.id });
   next.createdAt = data.providers[idx].createdAt || next.createdAt;
   data.providers[idx] = next;
   saveProviders(data, { file });
@@ -482,6 +488,7 @@ export function providerState(strategy, scan, { file = providersFile(), stateDir
       })).filter((x) => x.ok);
       return {
         ...p,
+        validationStatus: p.validation?.ok === true || (key.found && (p.models || []).length > 0) || ['azure-cli', 'none'].includes(p.auth?.mode) ? 'accepted' : key.found || (p.models || []).length > 0 ? 'registered' : 'needs-setup',
         kindLabel: meta.label,
         envKey: providerEnvKey(p),
         endpointKey: meta.endpointKey,
@@ -492,7 +499,7 @@ export function providerState(strategy, scan, { file = providersFile(), stateDir
         docs: meta.docs
       };
     } catch (e) {
-      return { ...p, kindLabel: String(p.kind || 'invalid'), error: String((e && e.message) || e), credential: { found: false }, agents: [], adapters: [] };
+      return { ...p, validationStatus: 'needs-setup', kindLabel: String(p.kind || 'invalid'), error: String((e && e.message) || e), credential: { found: false }, agents: [], adapters: [] };
     }
   });
   const bindings = Object.values(ADAPTERS).map((adapter) => {
@@ -526,7 +533,7 @@ export function providerState(strategy, scan, { file = providersFile(), stateDir
     providers,
     bindings,
     checks: {
-      missingCredential: providers.filter((p) => !p.credential.found && (p.auth?.mode || 'api-key') !== 'azure-cli').map((p) => p.id),
+      missingCredential: providers.filter((p) => !p.credential.found && !['azure-cli', 'none'].includes(p.auth?.mode || 'api-key')).map((p) => p.id),
       missingModels: providers.filter((p) => !(p.models || []).length).map((p) => p.id),
       unbound: bindings.filter((b) => b.provider === 'native').map((b) => b.agent),
       unsupported: bindings.filter((b) => !b.ok).map((b) => b.agent)
