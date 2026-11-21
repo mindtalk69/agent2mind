@@ -382,7 +382,9 @@ const workerEligible = (worker, task, options = {}) => {
   if (worker.ready === false || worker.dispatchable === false || worker.enabled === false) return false;
   if (worker.modelAvailable === false) return false;
   const caps = list(worker.capabilities ?? worker.capability);
-  if (caps.length && !(task.capabilities || []).every((c) => caps.includes(c))) return false;
+  const taskCaps = list(task.capabilities);
+  const required = taskCaps.length ? taskCaps : list(task.taskType);
+  if (required.length && worker.generalist !== true && (!caps.length || !required.every((c) => caps.includes(c)))) return false;
   const perms = list(worker.permissions);
   if (perms.length && !(task.permissions || []).every((p) => perms.includes(p))) return false;
   return true;
@@ -524,7 +526,7 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
   if (Array.isArray(workers) && Array.isArray(fleet?.lanes)) {
     workers = workers.map((worker) => {
       const lane = fleet.lanes.find((lane) => (lane.agent || lane.id) === worker.id && (!worker.lane || lane.lane === worker.lane));
-      return lane ? { ...worker, model: lane.model, verifiedAt: lane.verifiedAt, freshnessDays: fleet.policy?.freshnessDays ?? worker.freshnessDays } : worker;
+      return lane ? { ...worker, capabilities: lane.capabilities, generalist: lane.generalist === true, model: lane.model, verifiedAt: lane.verifiedAt, freshnessDays: fleet.policy?.freshnessDays ?? worker.freshnessDays } : worker;
     });
   }
   const blocking = [];
@@ -599,7 +601,8 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
       if (stale.length) advisory.push(finding('lane-stale', staleDetail, { severity: 'advisory', taskId: task.id }));
       assignments[task.id || `task-${task.index + 1}`] = assignment;
       if (assignment.status === 'unassigned') {
-        blocking.push(finding('no-eligible-lane', `${task.id || '(unnamed task)'} has no eligible lane for ${(task.capabilities || []).join(', ') || 'the stated work'}${staleDetail ? ': ' + staleDetail : ''}`, { taskId: task.id ?? null }));
+        const undeclared = (fleet?.lanes || workers).some((lane) => lane.generalist !== true && !list(lane.capabilities ?? lane.capability).length);
+        blocking.push(finding('no-eligible-lane', `${task.id || '(unnamed task)'} has no eligible lane for ${(task.capabilities || []).join(', ') || task.taskType || 'the stated work'}${undeclared ? '; undeclared non-generalist lanes are ineligible' : ''}${staleDetail ? ': ' + staleDetail : ''}`, { taskId: task.id ?? null }));
       } else if (assignment.status === 'queued') {
         advisory.push(finding('assignment-queued', `${task.id || '(unnamed task)'} is qualified but ${assignment.agent} is busy; queued rather than reassigned`, { severity: 'advisory', taskId: task.id ?? null }));
       }
