@@ -978,6 +978,7 @@ function providerModalHtml() {
               <div class="provider-model-list" id="provider-model-list"></div>
               <div class="src">Selecting updates the models field; you can still edit it.</div>
             </div>
+            <div class="wide src">Apply writes config and env references only; no key enters git, fleet.json or the plan.</div>
             <div class="wide provider-actions">
               <button class="btn" type="submit">Register provider</button>
               <button class="btn ghost" type="button" data-cancel-providers>Cancel</button>
@@ -986,7 +987,6 @@ function providerModalHtml() {
           </form>
         </div>
       </div>
-      <div class="docs-foot"><span class="src">Apply writes config and env references only; no key enters git, fleet.json or the plan.</span><button class="btn" data-close-providers>Close</button></div>
     </div>`;
 }
 
