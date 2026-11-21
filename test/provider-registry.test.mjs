@@ -644,3 +644,24 @@ test('provider support research caches documentation by agent and provider kind 
   assert.equal(absent.ok, false);
   assert.equal(absent.source, 'none');
 });
+
+test('provider location persists as region or coordinates, reaches the geo snapshot and can be cleared', async () => {
+  const { buildGeoSnapshot } = await import('../src/geo.mjs');
+  const dir = tempDir();
+  const file = path.join(dir, 'providers.json');
+  const cacheFile = path.join(dir, 'geo-cache.json');
+  addProvider(azure({ id: 'az', endpoint: 'https://custom.services.ai.azure.com/openai/v1', region: 'southeastasia' }), { file });
+  addProvider(azure({ id: 'gw', kind: 'custom-openai', endpoint: 'https://gw.example.com/v1', geo: { lat: -6.2, lon: 106.85, label: 'Jakarta' } }), { file });
+  const snap = buildGeoSnapshot({ providers: loadProviders({ file }).providers, host: { hostname: 'h' }, file: cacheFile });
+  const at = (id) => snap.endpoints.find((e) => e.id === id);
+  assert.equal(at('az').status, 'known');
+  assert.equal(at('az').lat, 1.35);
+  assert.equal(at('gw').location, 'Jakarta');
+
+  assert.throws(() => normalizeProvider(azure({ region: 'atlantis' })), /region must be a known cloud region/);
+  assert.throws(() => normalizeProvider(azure({ geo: { lat: 99, lon: 0 } })), /geo must be/);
+
+  // The server sends region '' and geo null to clear a saved location.
+  updateProvider('az', { region: '', geo: null }, { file });
+  assert.equal('region' in providerById('az', { file }) , false);
+});

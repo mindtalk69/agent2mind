@@ -6,6 +6,7 @@ import { backupFile } from './backup.mjs';
 import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint } from './provider-kinds.mjs';
 import { ADAPTERS, canBind, providerEnv } from './provider-adapters.mjs';
 import { providerKeyInfo, providerKeyFile } from './provider-vault.mjs';
+import { CLOUD_REGIONS, projectEquirectangular } from './geo.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
@@ -231,6 +232,9 @@ export function validateProvider(raw) {
   if (raw.auth && raw.auth.envKey != null && String(raw.auth.envKey).trim() && !/^[A-Z][A-Z0-9_]*$/.test(String(raw.auth.envKey))) {
     errors.push('auth.envKey must be an uppercase environment name');
   }
+  // Where the provider runs, for the dashboard map: a known cloud region or declared coordinates.
+  if (raw.region != null && String(raw.region).trim() && !Object.hasOwn(CLOUD_REGIONS, String(raw.region).trim().toLowerCase())) errors.push('region must be a known cloud region such as southeastasia or us-east-1');
+  if (raw.geo != null && !projectEquirectangular(raw.geo)) errors.push('geo must be { lat, lon } within -90..90 and -180..180');
   if (raw.gooseId != null && String(raw.gooseId).trim() && !/^[a-z][a-z0-9_]*$/.test(String(raw.gooseId))) errors.push('gooseId must be a lowercase identifier');
   let models = [];
   try { models = modelRows(raw.models); } catch (e) { errors.push(String(e.message || e)); }
@@ -255,6 +259,8 @@ export function normalizeProvider(raw) {
     ...(raw.apiVersion ? { apiVersion: String(raw.apiVersion).trim() } : {}),
     ...(raw.wireApi ? { wireApi: String(raw.wireApi) } : {}),
     ...(raw.gooseId ? { gooseId: String(raw.gooseId) } : {}),
+    ...(raw.region && String(raw.region).trim() ? { region: String(raw.region).trim().toLowerCase() } : {}),
+    ...(raw.geo ? { geo: { lat: Number(raw.geo.lat), lon: Number(raw.geo.lon), ...(raw.geo.label ? { label: String(raw.geo.label).trim().slice(0, 60) } : {}) } } : {}),
     auth: {
       mode: (raw.auth && raw.auth.mode) || meta.authModes[0],
       envKey: (raw.auth && raw.auth.envKey) || meta.envKey

@@ -683,9 +683,25 @@ function applyProviderKindHints() {
 
 const PROVIDER_METHOD_LABELS = { 'api-key': 'API Key', cli: 'Command Shell / CLI', browser: 'Browser Portal', endpoint: 'Endpoint' };
 
+// The form's single "location" text is a known cloud region ("southeastasia") or
+// "lat, lon, label". The server stores it as `region` or `geo`; always send both
+// so clearing the field clears the saved location.
+function providerLocationFromText(text) {
+  const value = String(text || '').trim();
+  if (!value) return { region: '', geo: null };
+  if (/^[a-z][a-z0-9-]*$/i.test(value)) return { region: value.toLowerCase(), geo: null };
+  const [lat, lon, ...label] = value.split(',');
+  return { region: '', geo: { lat: Number(lat), lon: Number(lon), label: label.join(',').trim() } };
+}
+function providerLocationText(provider) {
+  if (provider?.region) return provider.region;
+  const g = provider?.geo;
+  return g ? [g.lat, g.lon, g.label].filter((v) => v != null && v !== '').join(', ') : '';
+}
+
 function providerFormRecord(form) {
   const data = Object.fromEntries(new FormData(form));
-  return { id: String(data.id || '').trim(), kind: data.kind, label: data.label,
+  return { id: String(data.id || '').trim(), kind: data.kind, label: data.label, ...providerLocationFromText(data.location),
     endpoint: data.endpoint, apiVersion: data.apiVersion, wireApi: data.wireApi || undefined,
     models: String(data.models || '').split(',').map((id) => id.trim()).filter(Boolean).map((id) => ({ id })),
     registrationMethod: data.registrationMethod || 'api-key', auth: { mode: data.authMode || 'api-key', envKey: data.envKey || undefined } };
@@ -955,6 +971,8 @@ function providerModalHtml() {
             <label>endpoint<input name="endpoint" placeholder="${esc(first.endpointPlaceholder || 'https://…')}" /></label>
             <label>api version (optional)<input name="apiVersion" placeholder="optional" title="Leave blank for Foundry project endpoints and /v1 endpoints; legacy Azure OpenAI uses 2025-04-01-preview." /></label>
             <label>models (optional)<input name="models" placeholder="fetch deployments, or type comma-separated" title="comma-separated model ids or deployment names; you can fetch them from the card after registering" /></label>
+            <label>map location (optional)<input name="location" list="geo-region-list" placeholder="region (southeastasia) or lat, lon, label" title="Where this provider runs, so the dashboard map can place it. A cloud region such as southeastasia or us-east-1, or coordinates like 1.35, 103.82, Singapore." /></label>
+            <datalist id="geo-region-list">${Object.keys(window.A2MGeoRegions?.CLOUD_REGIONS || {}).map((r) => `<option value="${esc(r)}"></option>`).join('')}</datalist>
             <label>wire API<select name="wireApi"><option value="">auto</option><option value="responses">responses</option><option value="chat">chat</option></select></label>
             <details class="provider-advanced wide">
               <summary>Advanced — env variable name</summary>
@@ -10221,7 +10239,9 @@ function renderGeoPanel() {
     const stale = (geo && geo.endpoints || []).filter((p) => p && p.stale && p.status === 'known');
     if (geo && (geo.host || {}).stale) stale.unshift(geo.host);
     badge.innerHTML = items.map((p) =>
-      `<li>Unknown location: ${esc(p.label || p.id)} (${esc(p.reason || 'no location evidence')})</li>`).join('') +
+      `<li>Unknown location: ${esc(p.label || p.id)} (${esc(p.reason || 'no location evidence')})${
+        providers.some((x) => x.id === p.id)
+          ? ` <button type="button" class="btn ghost" data-edit-provider="${esc(p.id)}">Set location</button>` : ''}</li>`).join('') +
       stale.map((p) => `<li>Stale location: ${esc(p.label || p.id)}${p.fetchedAt ? ' · observed ' + esc(new Date(p.fetchedAt).toISOString()) : ''}</li>`).join('');
   }
   syncGeoButtons();
@@ -10518,7 +10538,7 @@ document.addEventListener('click', async (event) => {
     if (edit) {
       const p = (S.providers?.providers || []).find((p) => p.id === edit.dataset.editProvider);
       if (!p) return;
-      restoreProviderForm({ __editId: p.id, kind: p.kind, id: p.id, label: p.label, endpoint: p.endpoint || '', apiVersion: p.apiVersion || '', models: (p.models || []).map((m) => m.id).join(', '), wireApi: p.wireApi || '', envKey: p.auth?.envKey || '', registrationMethod: p.registrationMethod || (p.auth?.mode === 'azure-cli' ? 'cli' : 'api-key'), authMode: p.auth?.mode || 'api-key' });
+      restoreProviderForm({ __editId: p.id, kind: p.kind, id: p.id, label: p.label, endpoint: p.endpoint || '', apiVersion: p.apiVersion || '', models: (p.models || []).map((m) => m.id).join(', '), wireApi: p.wireApi || '', envKey: p.auth?.envKey || '', registrationMethod: p.registrationMethod || (p.auth?.mode === 'azure-cli' ? 'cli' : 'api-key'), authMode: p.auth?.mode || 'api-key', location: providerLocationText(p) });
       form.elements.namedItem('id').readOnly = true;
       form.querySelector('button[type="submit"]').textContent = 'Save provider';
     } else {

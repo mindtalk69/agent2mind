@@ -1180,7 +1180,7 @@ const server = http.createServer(async (req, res) => {
             candidate.validation = await PV.validateProviderRegistration(candidate, { key: b.key || '', method: candidate.registrationMethod || 'api-key' });
             if (!candidate.validation.ok) return json(res, 400, { error: candidate.validation.detail });
           }
-          out = { provider: b.action === 'update' ? PR.updateProvider(b.id, candidate) : PR.addProvider(candidate) };
+          out = { provider: b.action === 'update' ? PR.updateProvider(b.id, { ...candidate, region: candidate.region ?? '', geo: candidate.geo ?? null }) : PR.addProvider(candidate) };
         }
         cache = { at: 0, value: null };
         return json(res, 200, { ok: true, ...out, providers: PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
