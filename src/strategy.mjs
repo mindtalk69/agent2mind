@@ -305,6 +305,18 @@ export function mergeFleet(existingRaw, generated) {
   const lanes = generated.lanes.map((l) => {
     const prev = byId[l.agent] || {};
     const merged = { ...clean(prev), ...l, caveats: prev.caveats ?? [] };
+    if (prev.model && (prev.model ?? null) !== (l.model ?? null)) {
+      delete merged.verifiedAt;
+      merged.verified = null;
+      merged.staleReason = `model changed from ${prev.model} to ${l.model}; reverify required`;
+    } else if (byId[l.agent] && (prev.model ?? null) === (l.model ?? null)) {
+      // Generated dates are not evidence of live verification, including on a
+      // second Apply after a pin change.
+      if (prev.verifiedAt === undefined) delete merged.verifiedAt;
+      else merged.verifiedAt = prev.verifiedAt;
+      merged.verified = prev.verified;
+      if (merged.verifiedAt) delete merged.staleReason;
+    }
     // A catalog mapping describes one model. When the lane's model changes it no longer applies:
     // keeping it would hand Hermes and JEV another model's evidence. Mapping notes go with it.
     if (Object.prototype.hasOwnProperty.call(l, 'model') && (prev.model ?? null) !== (l.model ?? null) && !Object.prototype.hasOwnProperty.call(l, 'catalogModel')) {

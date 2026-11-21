@@ -148,14 +148,17 @@ if (cmd === 'lane') {
     verificationBackup = backupFile(found.file);
     picked.lane.model = observed.model.value;
     picked.lane.verifiedAt = new Date().toISOString();
+    delete picked.lane.staleReason;
     fs.writeFileSync(found.file, JSON.stringify(found.fleet, null, 2) + '\n');
   }
   const freshness = picked.lane ? laneFreshness(picked.lane, { liveModel: observed?.model?.value, freshnessDays: found.fleet.policy?.freshnessDays }) : null;
+  const modelMismatch = !!(freshness && picked.lane?.model && freshness.liveModel && picked.lane.model !== freshness.liveModel);
+  const staleReason = freshness?.stale ? freshness.reasons.join('; ') : null;
   const r = validateLane({ projectRoot: project, lane, agent, dispatcher, scan: scan.agents });
   const view = {
     ok: r.ok, projectRoot: r.projectRoot, fleetPath: r.fleetPath, lane: r.lane, agent: r.agent,
     capabilities: r.lane?.capabilities || [], generalist: !!r.lane?.generalist, coverage: r.coverage,
-    freshness, verificationBackup, model: r.model, flags: r.flags, envVar: r.envVar, checks: r.checks, errors: r.errors, warnings: r.warnings
+    freshness, modelMismatch, staleReason, verificationBackup, model: r.model, flags: r.flags, envVar: r.envVar, checks: r.checks, errors: r.errors, warnings: r.warnings
   };
   if (process.argv.includes('--json')) { console.log(JSON.stringify(view, null, 2)); process.exit(r.ok ? 0 : 2); }
   console.log(`${r.ok ? 'ok' : 'blocked'}  ${r.lane ? `${r.lane.agent} / ${r.lane.lane || '(lane)'}` : '(no lane)'}  ${r.model || '(no model)'}`);
@@ -165,6 +168,7 @@ if (cmd === 'lane') {
   if (freshness) {
     console.log(`model: ${freshness.model || '(missing)'} · verifiedAt: ${freshness.verifiedAt || '(missing)'} · live model: ${freshness.liveModel || '(unknown)'}`);
     console.log(`freshness: ${freshness.stale ? freshness.reasons.join('; ') : 'fresh'}`);
+    console.log(`modelMismatch: ${modelMismatch} · staleReason: ${staleReason ?? '(none)'}`);
   }
   if (verificationBackup) console.log('backup: ' + verificationBackup);
   for (const [k, v] of Object.entries(r.checks)) console.log(`  ${v ? 'yes' : 'no '} ${k}`);
