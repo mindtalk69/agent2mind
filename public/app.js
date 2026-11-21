@@ -985,14 +985,25 @@ function providerModalHtml() {
             </div>
           </form>
         </div>
-        <div class="docs-sec" id="provider-bindings"><b>2 · Assign provider and model to agents</b>
+      </div>
+      <div class="docs-foot"><span class="src">Apply writes config and env references only; no key enters git, fleet.json or the plan.</span><button class="btn" data-close-providers>Close</button></div>
+    </div>`;
+}
+
+function providerBindModalHtml() {
+  const state = providerStateOrEmpty();
+  return `<div class="modal-bg" data-close-provider-bind></div>
+    <div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="provider-bind-title">
+      <div class="modal-head"><b id="provider-bind-title">Assign providers to agents</b><span class="src">${(state.providers || []).length} registered · per-agent binding</span><button class="x" data-close-provider-bind title="close">×</button></div>
+      <div class="docs-body">
+        <div class="docs-sec" id="provider-bindings"><b>Assign provider and model to agents</b>
           <div class="provider-note">Pick a provider for each agent first; the model column then lists only that provider's fetched/checked models. A model cannot be chosen while the agent is native.</div>
           <table class="bind-table"><thead><tr><th>agent</th><th>provider</th><th>fallback</th><th>model</th><th></th></tr></thead>
             <tbody>${providerBindingRows(state)}</tbody></table>
           <div class="provider-note">Codex writes one profile per provider; Goose writes the active provider into config.yaml. Apply previews every file and never includes the key.</div>
         </div>
       </div>
-      <div class="docs-foot"><span class="src">Apply writes config and env references only; no key enters git, fleet.json or the plan.</span><button class="btn" data-close-providers>Close</button></div>
+      <div class="docs-foot"><span class="src">Save binds the agent in strategy.json; use Plan changes / Apply to write config files.</span><button class="btn ghost mini" type="button" id="provider-bind-back">Manage providers</button><button class="btn mini" type="button" data-close-provider-bind>Done</button></div>
     </div>`;
 }
 
@@ -1071,6 +1082,25 @@ async function openProvidersModal({ preserve = false } = {}) {
   if (snap) restoreProviderForm(snap);
   const first = $('#provider-form [name="id"]');
   if (first && !snap) first.focus();
+}
+
+function closeProviderBindModal() {
+  const el = $('#provider-bind-modal');
+  if (el) el.hidden = true;
+}
+
+async function openProviderBindModal() {
+  const el = $('#provider-bind-modal');
+  if (!el) return;
+  if (!S.providers) {
+    try {
+      const r = await fetch('/api/providers');
+      if (r.ok) S.providers = await r.json();
+    } catch {}
+  }
+  el.innerHTML = providerBindModalHtml();
+  el.hidden = false;
+  focusProviderBindings();
 }
 
 function focusProviderBindings() {
@@ -9524,6 +9554,14 @@ async function providerPost(url, body) {
 
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#open-providers')) { e.preventDefault(); return openProvidersModal(); }
+  if (e.target.closest('[data-close-provider-bind]')) {
+    closeProviderBindModal();
+    return;
+  }
+  if (e.target.closest('#provider-bind-back')) {
+    closeProviderBindModal();
+    return openProvidersModal();
+  }
   if (e.target.closest('[data-close-providers]')) {
     closeProvidersModal();
     return;
@@ -9694,7 +9732,7 @@ document.addEventListener('click', async (e) => {
     if (out.error) return toast(out.error);
     toast(`${agent} → ${provider}${fallback ? ' · fallback ' + fallback : ''}`);
     await load(true);
-    return openProvidersModal({ preserve: true });
+    return openProviderBindModal();
   }
 });
 
@@ -9736,10 +9774,10 @@ document.addEventListener('submit', async (e) => {
         return providerFormError(`Provider registered, but key not saved: ${keyOut.detail?.hint || keyOut.error}. Correct the key and save again.`);
       }
     }
-    toast(`provider ${provider.id} saved`);
+    toast(`provider ${provider.id} validated & saved`);
     await load(true);
-    await openProvidersModal();
-    focusProviderBindings();
+    closeProvidersModal();
+    await openProviderBindModal();
   } catch { providerFormError('Unable to save. Check the dashboard connection and retry.'); }
   finally { submit.disabled = false; }
 });
@@ -9960,6 +9998,7 @@ document.addEventListener('click', async (event) => {
     return;
   }
   if (event.target.closest('#providers-manage')) return openProvidersModal();
+  if (event.target.closest('#providers-assign')) return openProviderBindModal();
   const selected = event.target.closest('[data-catalog-detail]');
   if (selected) return showProviderDetail(selected.dataset.catalogDetail);
   if (event.target.closest('[data-catalog-close]')) { $('#provider-detail').hidden = true; PROVIDER_SELECTED = null; return; }
