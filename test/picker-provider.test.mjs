@@ -20,7 +20,8 @@ test('the Fleet model picker offers provider binding for adapters that accept th
   assert.match(app, /S\.providers\.providers/);
   assert.match(app, /\(p\.adapters \|\| \[\]\)\.includes\(a\.id\)/);
   assert.match(app, /no key in the vault/);
-  assert.match(app, /bindProvider: \(S\.strategy\.agents\.find/);
+  assert.match(app, /bindProvider: "all"/);
+  assert.match(app, /S\.strategy\.agents\.find/);
 });
 
 test('choosing a model under a bound provider calls the existing bind API', () => {

@@ -1285,7 +1285,8 @@ function modelRows(a) {
 function openPicker(agentId) {
   const a = S.scan.agents.find((x) => x.id === agentId);
   if (!a) return;
-  PK = { agent: agentId, search: "", freeOnly: false, provider: "", sort: "name", bindProvider: (S.strategy.agents.find((x) => x.id === agentId) || {}).provider || "native" };
+  const currentProv = (S.strategy.agents.find((x) => x.id === agentId) || {}).provider || "native";
+  PK = { agent: agentId, search: "", freeOnly: false, provider: "", sort: "name", bindProvider: "all", currentProvider: currentProv };
   const catalogCount = S.openrouter?.models?.count || 0;
   const searchHint = catalogCount ? `search ${catalogCount} models — name, provider, id…` : 'search models — name, provider, id…';
   const el = $("#picker");
@@ -1315,45 +1316,74 @@ function openPicker(agentId) {
 function renderPicker() {
   const a = S.scan.agents.find((x) => x.id === PK.agent);
   if (!a) return;
-  let all = modelRows(a);
-  // Provider binding lives in the same picker: only adapters that accept this
-  // agent are offered, and a missing vault key is called out before binding.
   const bindable = ((S.providers && S.providers.providers) || []).filter((p) => (p.adapters || []).includes(a.id));
   const bindSel = $('#pk-bind-provider');
   if (bindSel && !bindSel.dataset.ready) {
-    bindSel.innerHTML = '<option value="native">native (agent config)</option>' + bindable.map((p) =>
+    bindSel.innerHTML = '<option value="all">all compatible providers + native</option><option value="native">native (agent config)</option>' + bindable.map((p) =>
       '<option value="' + esc(p.id) + '">' + esc(p.label || p.id) +
       (p.credential && p.credential.found ? '' : ' · no key') + '</option>').join('');
-    bindSel.value = PK.bindProvider || 'native';
+    bindSel.value = PK.bindProvider || 'all';
     bindSel.dataset.ready = '1';
-    bindSel.onchange = () => { PK.bindProvider = bindSel.value; renderPicker(); };
+    bindSel.onchange = () => { PK.bindProvider = bindSel.value; PK.provider = ''; renderPicker(); };
   }
-  const bound = bindable.find((p) => p.id === PK.bindProvider);
+  const bound = PK.bindProvider === 'all' ? null : bindable.find((p) => p.id === PK.bindProvider);
   const bindNote = $('#pk-bind-note');
-  if (bindNote) bindNote.textContent = !bound ? '' : (bound.credential && bound.credential.found
-    ? 'key ready · ' + (bound.kindLabel || bound.kind)
-    : 'no key in the vault — save it under Providers & credentials');
-  if (bound) {
-    // OpenCode addresses a custom provider as <provider>/<model>; the other
-    // adapters take the provider-side id directly.
-    const prefix = a.id === 'opencode' ? bound.id + '/' : '';
-    all = (bound.models || []).map((m) => ({
+  if (bindNote) {
+    if (PK.bindProvider === 'all') {
+      bindNote.textContent = `current: ${PK.currentProvider || 'native'} · showing native${bindable.length ? ` + ${bindable.length} provider(s)` : ''}`;
+    } else if (!bound) {
+      bindNote.textContent = '';
+    } else {
+      bindNote.textContent = bound.credential && bound.credential.found
+        ? 'key ready · ' + (bound.kindLabel || bound.kind)
+        : 'no key in the vault — save it under Providers & credentials';
+    }
+  }
+  const providerRows = (p) => {
+    const prefix = a.id === 'opencode' ? p.id + '/' : '';
+    const models = (p.models && p.models.length)
+      ? p.models
+      : (p.kind === 'openrouter' ? (S.openrouter?.models?.models || []) : []);
+    return models.map((m) => ({
       value: prefix + m.id,
-      label: m.label || m.id,
-      provider: bound.label || bound.id,
-      price: '',
-      context: 0
+      label: m.label || m.name || m.id,
+      provider: p.label || p.id,
+      bindProvider: p.id,
+      price: m.free ? 'free' : (m.promptPerM != null ? fmt$(m.promptPerM) + ' / ' + fmt$(m.completionPerM) : ''),
+      free: !!m.free,
+      context: m.context || 0,
+      sortPrice: m.promptPerM
     }));
+  };
+  let all = [];
+  if (PK.bindProvider === 'all') {
+    const base = modelRows(a).map((r) => {
+      const orBound = r.provider !== 'native' ? bindable.find((p) => p.kind === 'openrouter') : null;
+      return { ...r, bindProvider: orBound ? orBound.id : 'native' };
+    });
+    const seen = new Set(base.map((r) => `${r.bindProvider}::${r.value}`));
+    all = [...base];
+    for (const p of bindable) {
+      for (const r of providerRows(p)) {
+        const key = `${r.bindProvider}::${r.value}`;
+        if (!seen.has(key)) { seen.add(key); all.push(r); }
+      }
+    }
+  } else if (bound) {
+    all = providerRows(bound);
+  } else {
+    all = modelRows(a).map((r) => ({ ...r, bindProvider: 'native' }));
   }
   const provSel = $("#pk-provider");
-  if (provSel && provSel.options.length <= 1) {
+  if (provSel) {
     const provs = [...new Set(all.map((r) => r.provider))].sort();
+    if (PK.provider && !provs.includes(PK.provider)) PK.provider = '';
     provSel.innerHTML = '<option value="">all providers</option>' + provs.map((p) => '<option value="' + esc(p) + '">' + esc(p) + '</option>').join("");
     provSel.value = PK.provider;
   }
   const q = PK.search.toLowerCase();
   let rows = all.filter((r) => (!PK.freeOnly || r.free) && (!PK.provider || r.provider === PK.provider) &&
-    (!q || r.value.toLowerCase().includes(q) || String(r.label).toLowerCase().includes(q)));
+    (!q || r.value.toLowerCase().includes(q) || String(r.label).toLowerCase().includes(q) || String(r.provider).toLowerCase().includes(q)));
   rows.sort((x, y) => PK.sort === "price" ? (x.sortPrice ?? 1e9) - (y.sortPrice ?? 1e9)
     : PK.sort === "context" ? (y.context || 0) - (x.context || 0)
     : x.value.localeCompare(y.value));
@@ -1361,9 +1391,10 @@ function renderPicker() {
   const shown = rows.slice(0, 300);
   $("#pk-list").innerHTML = shown.map((r) => {
     const ctx = r.context ? (r.context >= 1000 ? Math.round(r.context / 1000) + "k ctx" : r.context + " ctx") : "";
-    return '<button class="pk-row' + (r.value === current ? " on" : "") + '" data-choose="' + esc(r.value) + '">' +
+    const metaParts = [r.provider, r.price, ctx].filter(Boolean);
+    return '<button class="pk-row' + (r.value === current ? " on" : "") + '" data-choose="' + esc(r.value) + '" data-choose-provider="' + esc(r.bindProvider || 'native') + '">' +
       '<span class="pk-name">' + esc(r.label || r.value) + '<em>' + esc(r.value) + '</em></span>' +
-      '<span class="pk-meta">' + esc(r.price) + '<i>' + esc(ctx) + '</i></span></button>';
+      '<span class="pk-meta">' + esc(metaParts.slice(0, 2).join(' · ')) + (metaParts[2] ? '<i>' + esc(metaParts[2]) + '</i>' : '') + '</span></button>';
   }).join("") || '<div class="src" style="padding:14px">nothing matches</div>';
   $("#pk-count").textContent = rows.length + " of " + all.length + (rows.length > 300 ? " · showing 300" : "");
 }
@@ -9464,7 +9495,9 @@ document.addEventListener('click', async (e) => {
   if (choose) {
     const id = PK.agent;
     const value = choose.dataset.choose;
-    const provider = PK.bindProvider || "native";
+    const chosenProvider = choose.dataset.chooseProvider || PK.bindProvider || "native";
+    const provider = chosenProvider === "all" ? "native" : chosenProvider;
+    const st = S.strategy.agents.find((x) => x.id === id);
     closePicker(); renderFleet();
     if (provider !== "native") {
       const model = id === "opencode" && value.startsWith(provider + "/") ? value.slice(provider.length + 1) : value;
@@ -9472,8 +9505,12 @@ document.addEventListener('click', async (e) => {
       if (out.error) return toast(out.error);
       await load(true);
       toast(id + " → " + provider + " / " + model);
+    } else if (st && st.provider && st.provider !== "native") {
+      const out = await providerPost("/api/providers", { action: "bind", agent: id, provider: "native", model: value });
+      if (out.error) return toast(out.error);
+      await load(true);
+      toast(id + " → native / " + value);
     } else {
-      const st = S.strategy.agents.find((x) => x.id === id);
       if (st) { st.model = value; save(); }
       toast(id + " → " + value);
     }
