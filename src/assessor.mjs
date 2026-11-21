@@ -1,3 +1,4 @@
+import { assessH2o } from './h2o-decision.mjs';
 import { assessMai } from './mai-decision.mjs';
 import { checkDecision } from './jev.mjs';
 
@@ -5,14 +6,22 @@ import { checkDecision } from './jev.mjs';
 export const nullableScore = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
 
 export async function assess(input = {}, config = {}) {
-  const provider = config.provider ?? 'jev';
+  const rawProvider = config.provider ?? process.env.A2M_ASSESSOR_PROVIDER ?? 'jev';
+  const provider = rawProvider === 'h2o' ? 'h2o-lightning' : rawProvider;
   if (provider === 'mai-decision') return assessMai(input, config);
-  if (provider === 'both') {
-    const [primary, shadow] = await Promise.all([
-      assess(input, { ...config, provider: 'jev' }),
-      assess(input, { ...config, provider: 'mai-decision' })
+  if (provider === 'h2o-lightning') return assessH2o(input, config);
+  if (provider === 'all' || provider === 'both' || (provider === 'jev' && config.shadow)) {
+    // Clear shadow on recursive calls so JEV remains the sole primary.
+    const primaryConfig = { ...config, provider: 'jev', shadow: false };
+    const names = provider === 'all' ? ['mai-decision', 'h2o-lightning']
+      : [typeof config.shadow === 'string' ? config.shadow : 'mai-decision'];
+    const [primary, ...results] = await Promise.all([
+      assess(input, primaryConfig),
+      ...names.map(name => assess(input, { ...config, provider: name, shadow: false }))
     ]);
-    return { ...primary, shadow };
+    return provider === 'all'
+      ? { ...primary, shadow: results[0], shadows: Object.fromEntries(names.map((name, i) => [name, results[i]])) }
+      : { ...primary, shadow: results[0] };
   }
   if (provider !== 'jev') return { ok: false, error: 'unknown-assessor' };
   let result;
