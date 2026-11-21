@@ -257,6 +257,11 @@ export function fleetJson(s, projectName, scan) {
     ...(cfg.dispatcher ? { dispatcher: cfg.dispatcher } : {})
   };
   const ceiling = ceilingOf(s.policy);
+  const policy = {
+    ...(s.policy || {}),
+    ...(Object.hasOwn(cfg.policy || {}, 'coordinators') ? { coordinators: cfg.policy.coordinators } : {})
+  };
+  if (Array.isArray(policy.coordinators)) policy.exclude = [...policy.coordinators];
   const lanes = wanted.map((id) => {
     const a = s.agents.find((x) => x.id === id) || {};
     const seen = scan.agents.find((x) => x.id === id) || {};
@@ -283,7 +288,7 @@ export function fleetJson(s, projectName, scan) {
     ...(cfg.controller ? { controller: cfg.controller } : {}),
     // The ceiling is an optional throttle; the effective number is what this
     // project's assigned, registered lanes can actually run right now.
-    policy: { ...(s.policy || {}), maxConcurrent: effectiveMaxConcurrent(ceiling, lanes), maxConcurrentCeiling: ceiling },
+    policy: { ...policy, maxConcurrent: effectiveMaxConcurrent(ceiling, lanes), maxConcurrentCeiling: ceiling },
     ...(Object.keys(runtime).length ? { runtime } : {}),
     lanes
   };
@@ -317,7 +322,12 @@ export function mergeFleet(existingRaw, generated) {
     return merged;
   });
   const runtime = { ...(old.runtime || {}), ...(generated.runtime || {}) };
-  return { ...old, ...generated, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
+  const policy = { ...generated.policy };
+  if (!Object.hasOwn(policy, 'coordinators') && Object.hasOwn(old.policy || {}, 'coordinators')) {
+    policy.coordinators = old.policy.coordinators;
+  }
+  if (Array.isArray(policy.coordinators)) policy.exclude = [...policy.coordinators];
+  return { ...old, ...generated, policy, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
 }
 
 export function laneBlock(s, ids, { maxConcurrent, ceiling } = {}) {

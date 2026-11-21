@@ -107,7 +107,22 @@ export const HERMES_PLAN_LABELS = Object.freeze({
   cancelled: 'Cancelled'
 });
 
-const COORDINATORS = new Set(['claude', 'hermes', 'jev']);
+export const NON_WORKER_COORDINATORS = Object.freeze(['hermes', 'jev']);
+export const DEFAULT_COORDINATORS = Object.freeze(['claude', 'hermes', 'jev']);
+
+export function resolveCoordinators(policy) {
+  const value = policy?.coordinators;
+  if (value == null) return { coordinators: new Set(DEFAULT_COORDINATORS), error: null };
+  if (!Array.isArray(value) || !Array.from(value).every((id) => typeof id === 'string' && id.trim() !== '' && id === id.trim() && id === id.toLowerCase())) {
+    return { coordinators: new Set(DEFAULT_COORDINATORS), error: 'policy.coordinators must be an array of non-empty lowercase strings' };
+  }
+  const coordinators = new Set([...value, ...NON_WORKER_COORDINATORS]);
+  const missing = NON_WORKER_COORDINATORS.filter((id) => !value.includes(id));
+  return { coordinators, error: missing.length ? `policy.coordinators must include non-worker coordinators: ${missing.join(', ')}` : null };
+}
+
+const nonWorkerLanes = (lanes) => (Array.isArray(lanes) ? lanes : [])
+  .some((lane) => NON_WORKER_COORDINATORS.includes(lane?.agent) || NON_WORKER_COORDINATORS.includes(lane?.id));
 const FINDING_SEVERITIES = new Set(['blocking', 'advisory']);
 const RECOVERY_DECISIONS = new Set(['retry', 'reassign', 'split', 'defer', 'cancel', 'escalate']);
 
@@ -377,8 +392,10 @@ export function fileConflicts(tasks = []) {
 
 const busyWorker = (worker) => !!(worker && (worker.busy === true || (worker.capacity && worker.capacity.status === 'busy')));
 const workerEligible = (worker, task, options = {}) => {
+  const resolved = resolveCoordinators(options.policy);
+  const coordinators = options.coordinators ?? resolved.coordinators;
+  if (!worker || !worker.id || NON_WORKER_COORDINATORS.includes(worker.id) || resolved.error || coordinators.has(worker.id)) return false;
   if (worker && task.impact === 'high' && laneFreshness(worker, { ...options, liveModel: worker.liveModel ?? worker.capacity?.liveModel, freshnessDays: options.freshnessDays ?? worker.freshnessDays }).stale) return false;
-  if (!worker || !worker.id || COORDINATORS.has(worker.id)) return false;
   if (worker.ready === false || worker.dispatchable === false || worker.enabled === false) return false;
   if (worker.modelAvailable === false) return false;
   const caps = list(worker.capabilities ?? worker.capability);
@@ -531,6 +548,9 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
   }
   const blocking = [];
   const advisory = [];
+  const { coordinators, error: coordinatorError } = resolveCoordinators({ coordinators: policy?.coordinators ?? fleet?.policy?.coordinators });
+  if (coordinatorError) blocking.push(finding('invalid-coordinators', coordinatorError));
+  if (nonWorkerLanes(fleet?.lanes) || nonWorkerLanes(workers)) blocking.push(finding('invalid-coordinators', 'hermes and jev are non-worker coordinators and cannot have worker lanes'));
   if (!p) {
     return { ok: false, state: 'blocked', findings: [finding('plan-missing', 'no plan record was supplied', { source: 'hermes' })], blocking: [finding('plan-missing', 'no plan record was supplied', { source: 'hermes' })], advisory: [], assignments: {}, requires: ['plan'] };
   }
@@ -592,8 +612,8 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
   if (Array.isArray(workers) && p.tasks.length) {
     if (!workers.length) blocking.push(finding('no-workers', 'no worker is available or assigned for this plan'));
     for (const task of p.tasks) {
-      const freshnessOptions = { now, freshnessDays: policy.freshnessDays ?? fleet?.policy?.freshnessDays };
-      const stale = workers.filter((worker) => workerEligible(worker, { ...task, impact: 'routine' }))
+      const freshnessOptions = { now, coordinators, freshnessDays: policy?.freshnessDays ?? fleet?.policy?.freshnessDays };
+      const stale = workers.filter((worker) => workerEligible(worker, { ...task, impact: 'routine' }, freshnessOptions))
         .map((worker) => ({ worker, freshness: laneFreshness(worker, { ...freshnessOptions, freshnessDays: freshnessOptions.freshnessDays ?? worker.freshnessDays, liveModel: worker.liveModel ?? worker.capacity?.liveModel }) }))
         .filter((row) => row.freshness.stale);
       const staleDetail = stale.map(({ worker, freshness }) => `lane "${worker.lane || worker.id}" (${worker.id}): ${freshness.reasons.join('; ')}`).join('; ');
@@ -868,8 +888,10 @@ export function dispatchGate(plan, {
   }
 
   let assignment = task.assignment || null;
+  const { coordinators, error: coordinatorError } = resolveCoordinators(policy);
+  if (coordinatorError || nonWorkerLanes(workers)) return blockedGate(p, 'invalid-coordinators', coordinatorError || 'hermes and jev cannot have worker lanes', { taskId });
   if (Array.isArray(workers)) {
-    assignment = assignmentForTask(task, workers, { now, freshnessDays: policy.freshnessDays });
+    assignment = assignmentForTask(task, workers, { now, coordinators, policy, freshnessDays: policy?.freshnessDays });
     if (assignment.status === 'unassigned') return blockedGate(p, 'no-eligible-lane', `task ${task.id} has no eligible lane: ${workers.map((w) => 'lane ' + (w.lane || w.id) + ': ' + laneFreshness(w, { now, liveModel: w.liveModel ?? w.capacity?.liveModel, freshnessDays: policy.freshnessDays ?? w.freshnessDays }).reasons.join('; ')).join('; ')}`, { taskId, requires: ['worker'] });
     if (assignment.status === 'queued') {
       return {
@@ -878,6 +900,10 @@ export function dispatchGate(plan, {
         assignment
       };
     }
+  }
+
+  if (assignment?.agent && (NON_WORKER_COORDINATORS.includes(assignment.agent) || coordinators.has(assignment.agent))) {
+    return blockedGate(p, 'no-eligible-lane', `task ${task.id} is assigned to excluded coordinator ${assignment.agent}`, { taskId, requires: ['worker'] });
   }
 
   return {
