@@ -515,7 +515,7 @@ if (cmd === 'workplan') {
   if (action === 'validate') {
     const plan = need(store.get(idArg));
     const { fleet, workers } = fleetFor(plan);
-    const evaluation = validatePlan(plan, { fleet, workers, policy: strategy.policy });
+    const evaluation = validatePlan(plan, { fleet, workers, policy: { ...strategy.policy, ...fleet?.policy } });
     const next = applyValidation(plan, evaluation);
     const saved = save(next);
     emit(saved, 'plan.validated', {
@@ -561,8 +561,8 @@ if (cmd === 'workplan') {
   }
   if (action === 'gate') {
     const plan = need(store.get(idArg));
-    const { workers } = fleetFor(plan);
-    const result = dispatchGate(plan, { taskId: flag('task') || null, revision: flag('revision') ? Number(flag('revision')) : null, workers });
+    const { fleet, workers } = fleetFor(plan);
+    const result = dispatchGate(plan, { taskId: flag('task') || null, revision: flag('revision') ? Number(flag('revision')) : null, workers, policy: { ...strategy.policy, ...fleet?.policy } });
     if (json) { console.log(JSON.stringify(result, null, 2)); process.exit(result.ok || result.duplicate ? 0 : 4); }
     if (result.ok) console.log(`dispatch ${result.taskId} → ${result.assignment ? `${result.assignment.agent}/${result.assignment.model}` : 'assigned lane'} (revision ${result.revision})`);
     else for (const blocker of result.blockers) console.log(`blocked ${blocker.code}: ${blocker.detail}`);
@@ -571,8 +571,8 @@ if (cmd === 'workplan') {
   }
   if (action === 'mark-dispatched') {
     const plan = need(store.get(idArg));
-    const { workers } = fleetFor(plan);
-    const gate = dispatchGate(plan, { taskId: flag('task'), workers });
+    const { fleet, workers } = fleetFor(plan);
+    const gate = dispatchGate(plan, { taskId: flag('task'), workers, policy: { ...strategy.policy, ...fleet?.policy } });
     if (!gate.ok) {
       for (const blocker of gate.blockers) console.error(`workplan: ${blocker.code}: ${blocker.detail}`);
       process.exit(4);
