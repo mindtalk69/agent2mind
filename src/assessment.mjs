@@ -3,9 +3,10 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as P from './paths.mjs';
+import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { recommendFromCapabilities } from './capabilities.mjs';
-import { planRecovery } from './delegation.mjs';
+import { planRecovery, classifyFailure, recoveryForFailure } from './delegation.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, recordFailure, recordTaskAssessment
 } from './plan.mjs';
@@ -47,7 +48,7 @@ export const ASSESSMENT_DEFAULTS = Object.freeze({
 
 export const JOB_STATES = Object.freeze([
   'queued', 'running', 'qualified', 'dispatched', 'blocked', 'needs-clarification',
-  'awaiting-orchestrator', 'dispatch-unknown', 'accepted', 'superseded', 'cancelled'
+  'awaiting-orchestrator', 'awaiting-retry', 'dispatch-unknown', 'accepted', 'superseded', 'cancelled'
 ]);
 const ACTIVE_STATES = new Set(['queued', 'running']);
 const OPEN_STATES = new Set(['queued', 'running', 'qualified', 'blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown']);
@@ -98,7 +99,11 @@ export function normalizeTaskPackage(input = {}) {
     })(),
     planTaskId: t.planTaskId ? String(t.planTaskId) : null,
     correlationId: t.correlationId ? String(t.correlationId) : null,
-    authorization: { by: auth.by ? String(auth.by) : null, dispatch: auth.dispatch === true, at: auth.at || null, note: auth.note || null },
+    authorization: {
+      by: auth.by ? String(auth.by) : null, dispatch: auth.dispatch === true, at: auth.at || null, note: auth.note || null,
+      // Pre-authorized automatic recovery (orchestrator as last resort). 0 = always ask.
+      recovery: { maxAttempts: Math.max(0, Math.min(2, Math.floor(Number(auth.recovery && auth.recovery.maxAttempts) || 0))) }
+    },
     recovery: t.recovery && typeof t.recovery === 'object' ? {
       authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
       failedAttempt: t.recovery.failedAttempt ? String(t.recovery.failedAttempt) : null,
@@ -235,7 +240,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
 /* ---------- local inputs -------------------------------------------------------------------- */
 
 export function capabilitiesPath() {
-  return process.env.AGENT2MIND_CAPABILITIES || path.join(P.ROOT, 'data', 'capabilities.json');
+  return process.env.AGENT2MIND_CAPABILITIES || P.dataFile('capabilities.json');
 }
 export function readCapabilitiesSnapshot(file = capabilitiesPath()) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
@@ -478,6 +483,9 @@ export function createAssessor(overrides = {}) {
     now: overrides.now || (() => Date.now()),
     record: overrides.record || ((event) => recordCoordination(event)),
     readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
+    // Current capability-registry version, or null when the registry has no snapshot.
+    readRegistrySnapshot: overrides.readRegistrySnapshot || (() => { try { return createRegistryStore().current(); } catch { return null; } }),
+    readRegistryVersion: overrides.readRegistryVersion || null,
     readFleet: overrides.readFleet || ((root) => readProjectFleet(root)),
     readEvents: overrides.readEvents || (() => readCoordination({ limit: 500 }).events),
     cache: overrides.cache || createEvidenceCache(),
@@ -494,6 +502,7 @@ export function createAssessor(overrides = {}) {
   };
   const { store } = deps;
 
+  if (!deps.readRegistryVersion) deps.readRegistryVersion = () => { const s = deps.readRegistrySnapshot(); return s ? s.version : null; };
   const emit = (job, type, fields = {}) => deps.record({
     type, project: job.project, objective: job.task.objective, objectiveId: slug(job.task.id),
     correlationId: job.correlationId, taskId: job.taskId, actor: 'hermes', from: 'hermes',
@@ -534,7 +543,7 @@ export function createAssessor(overrides = {}) {
     try {
       // ack -----------------------------------------------------------------------------------
       if (!job.steps.ack) {
-        emit(job, 'hermes.acknowledged', { status: 'acknowledged', to: 'claude', detail: `Hermes received ${job.taskId} (revision ${job.revision}${job.run > 1 ? ', run ' + job.run : ''})` });
+        emit(job, 'hermes.acknowledged', { status: 'acknowledged', to: 'claude', capabilitySnapshot: deps.readRegistryVersion(), detail: `Hermes received ${job.taskId} (revision ${job.revision}${job.run > 1 ? ', run ' + job.run : ''})` });
         job = stage(job, 'ack', { resumed: !!job.resumed });
       }
       // clarification -------------------------------------------------------------------------
@@ -551,7 +560,9 @@ export function createAssessor(overrides = {}) {
         ? linkedPlan.tasks.find((row) => row.id === linkedTask.dependsOn[0])?.dispatch?.agent : null;
       const eligibleTask = implementer ? { ...t, recovery: { ...t.recovery, excludeAgents: [...(t.recovery?.excludeAgents || []), implementer] } } : t;
       const local = localEligibility({ task: eligibleTask, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
+      local.registryVersion = deps.readRegistryVersion();
       emit(job, 'assessment.local.checked', {
+        capabilitySnapshot: local.registryVersion,
         status: local.status,
         detail: local.status === 'blocked' ? local.reasons.join('; ') : `${local.shortlist.length} eligible lane(s); proposed ${local.proposed ? local.proposed.agent + '/' + local.proposed.model : 'none'}`,
         data: {
@@ -602,7 +613,9 @@ export function createAssessor(overrides = {}) {
       job = stage(job, 'interpretation', interp);
       const key = `${policyKey(t, local)}:${deps.config.assessor?.provider ?? 'jev'}`;
       const policy = (store.readPolicies().policies || {})[key];
-      const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now());
+      // A cached JEV approval only counts for the evidence it saw.
+      const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now()
+        && (policy.registryVersion || null) === (local.registryVersion || null));
       const externalMissing = !evidence.records.some((r) => r.requested.agent === local.proposed.agent && r.status !== 'unavailable');
       let verification = job.steps.jev && job.steps.jev.key === key ? job.steps.jev : null;
       if (!verification && t.routine && t.impact !== 'high' && policyValid) {
@@ -617,8 +630,11 @@ export function createAssessor(overrides = {}) {
           res = await deps.jev({
             task: interpretationText(t, interp), decision,
             candidates: local.shortlist.map((s) => `${s.agent}/${s.model}`),
-            evidence: { projectRoot: t.projectRoot, taskType: t.taskType, capabilities: t.capabilities, lanes: local.shortlist, agents: caps.agents, historyLimit: deps.config.assessor?.historyLimit },
-            coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id) }
+            evidence: {
+              ...jevEvidence(deps.readRegistrySnapshot(), t.project, local.shortlist.map((s) => s.agent)),
+              projectRoot: t.projectRoot, taskType: t.taskType, capabilities: t.capabilities, lanes: local.shortlist, agents: caps.agents, historyLimit: deps.config.assessor?.historyLimit
+            },
+            coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id), capabilitySnapshot: local.registryVersion }
           });
         } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
         const accepted = !!(res && res.ok && res.outcome === 'accept');
@@ -626,7 +642,7 @@ export function createAssessor(overrides = {}) {
         job = stage(job, 'jev', verification);
         if (accepted) {
           emit(job, 'assignment.verified', { to: 'claude', status: 'verified', agent: local.proposed.agent, detail: `JEV accepted ${local.proposed.agent}/${local.proposed.model}`, data: { probability: verification.probability, confidence: verification.confidence } });
-          if (t.routine && t.impact !== 'high') store.writePolicy(key, { verdict: 'accept', probability: verification.probability, confidence: verification.confidence, provider: verification.provider, assessorModel: verification.model, fetchedAt: verification.fetchedAt, agent: local.proposed.agent, model: local.proposed.model, taskType: t.taskType, project: t.project, reviewedAt: iso(deps.now()), expiresAt: iso(deps.now() + deps.config.policyTtlMs), assessmentId: job.id });
+          if (t.routine && t.impact !== 'high') store.writePolicy(key, { registryVersion: local.registryVersion || null, verdict: 'accept', probability: verification.probability, confidence: verification.confidence, provider: verification.provider, assessorModel: verification.model, fetchedAt: verification.fetchedAt, agent: local.proposed.agent, model: local.proposed.model, taskType: t.taskType, project: t.project, reviewedAt: iso(deps.now()), expiresAt: iso(deps.now() + deps.config.policyTtlMs), assessmentId: job.id });
         }
       }
       if (verification.outcome !== 'accept') {
@@ -750,32 +766,61 @@ export function createAssessor(overrides = {}) {
     run: runJob,
     // Worker failure: preserve evidence, ask JEV about cause, recommend to the
     // Orchestrator. Never retries or replaces the worker.
-    async failure({ assessmentId, summary = '', stopped = false, evidence = {} } = {}) {
+    async failure({ assessmentId, summary = '', stopped = false, evidence = {}, log = '', exitCode = null, commits = null } = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
       if (!stopped) return { ok: false, error: 'execution_not_confirmed_stopped', detail: 'confirm the attempt has stopped before reporting a failure' };
       const agent = job.steps.dispatch && job.steps.dispatch.agent;
       const prior = store.list().filter((j) => j.taskId === job.taskId && j.task.recovery).length;
       const lanes = (job.steps.local && job.steps.local.shortlist) || [];
+      // 1. classify from the worker's own output and exit status
+      const failureClass = classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null, commits: commits ?? evidence.commits ?? null });
+      const retriedSame = !!(job.task.recovery && !(job.task.recovery.excludeAgents || []).length);
+      const route = recoveryForFailure(failureClass, { retriedSame });
+      // 2. candidates: other lanes; a context failure needs a known larger context window
+      let excluded = [agent].filter(Boolean);
+      if (route.needs === 'larger-context') {
+        const ev = jevEvidence(deps.readRegistrySnapshot(), job.project, lanes.map((s) => s.agent));
+        const ctx = (a) => { const c = ev.candidates.find((x) => x.worker === a); return c && c.facts ? c.facts.contextTokens : null; };
+        const mine = ctx(agent);
+        excluded = [...new Set([...excluded, ...lanes.filter((s) => mine == null || ctx(s.agent) == null || ctx(s.agent) <= mine).map((s) => s.agent)])];
+      }
       const plan = planRecovery({
-        task: { capabilities: job.task.capabilities, permissions: job.task.permissions, failedAgents: [agent].filter(Boolean) },
+        task: { capabilities: job.task.capabilities, permissions: job.task.permissions, failedAgents: route.route === 'same' ? [] : excluded },
         workers: lanes.map((s) => ({ id: s.agent, model: s.model, ready: true, dispatchable: true, capabilities: job.task.capabilities, permissions: job.task.permissions, capacity: s.busy ? { status: 'busy' } : null })),
         evidence: { attempts: prior + 1 }
       });
+      // 3. may Hermes act without asking? Only inside the orchestrator's pre-authorization.
+      const allowed = (job.task.authorization.recovery || {}).maxAttempts || 0;
+      const auto = allowed > 0 && prior < allowed && job.task.impact !== 'high' && plan.action !== 'blocked' && plan.action !== 'stopped'
+        && (route.route === 'same' || (route.route === 'other' && plan.action === 'reassign'));
+      const decision = route.route === 'same' ? 'retry' : 'reassign';
+      const target = route.route === 'same' ? agent : plan.agent || null;
       let jev;
       try {
         jev = await deps.jev({
-          task: `Failure of ${job.taskId} on ${agent}: ${summary}`.slice(0, 4000),
-          decision: `Recovery recommendation: ${plan.action}${plan.agent ? ' to ' + plan.agent : ''} — ${plan.reason}`,
+          task: `Failure of ${job.taskId} on ${agent} (${failureClass.class}${failureClass.signal ? ': ' + failureClass.signal : ''}): ${summary}`.slice(0, 4000),
+          decision: `Recovery: ${route.route === 'orchestrator' ? 'return to the orchestrator' : decision + (target ? ' to ' + target : '')} — ${route.why}`,
           candidates: lanes.map((s) => `${s.agent}/${s.model}`),
-          evidence: { projectRoot: job.task.projectRoot, taskType: job.task.taskType, capabilities: job.task.capabilities, lanes, agents: deps.readCaps()?.agents, historyLimit: deps.config.assessor?.historyLimit },
-          coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes' }
+          evidence: {
+            ...jevEvidence(deps.readRegistrySnapshot(), job.project, lanes.map((s) => s.agent)),
+            projectRoot: job.task.projectRoot, taskType: job.task.taskType, capabilities: job.task.capabilities, lanes, agents: deps.readCaps()?.agents, historyLimit: deps.config.assessor?.historyLimit
+          },
+          coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes', capabilitySnapshot: deps.readRegistryVersion() }
         });
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
-      const recommendation = { action: plan.action, agent: plan.agent || null, reason: plan.reason, jev: jev && jev.ok ? jev.outcome : `unavailable (${(jev && jev.error) || 'no answer'})` };
-      const next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation } });
-      emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure: ${String(summary).slice(0, 300)}`, data: { failure: true } });
-      return { ok: true, recommendation, job: block(next, `worker ${agent} failed; Hermes recommends ${plan.action}${plan.agent ? ' → ' + plan.agent : ''} (${plan.reason}); JEV: ${recommendation.jev}. Awaiting Orchestrator decision`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
+      const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? (jev.outcome || jev.verdict) : `unavailable (${(jev && jev.error) || 'no answer'})`, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
+      const scheduledAt = auto && route.delayMinutes ? iso(deps.now() + route.delayMinutes * 60e3) : null;
+      let next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false } } : {}) } });
+      emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
+      if (auto && !scheduledAt) {
+        // Recovery now, inside the pre-authorization; recorded as Hermes acting for the orchestrator.
+        next = save(next, { failure: { ...next.failure, scheduled: { ...next.failure.scheduled, done: true } } });
+        const r = api.decide({ assessmentId, decision, by: `hermes (pre-authorized by ${job.task.authorization.by || 'orchestrator'})`, note: `${failureClass.class}: ${route.why}`, excludeAgents: route.route === 'same' ? [] : excluded });
+        return { ok: true, recommendation, recovery: r && r.job ? { assessmentId: r.job.id, decision, agent: target } : r };
+      }
+      if (auto) return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); Hermes retries at ${scheduledAt} (${route.why})`, [], 'awaiting-retry', { recommendation }) };
+      return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why}); JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
     decide({ assessmentId, decision, by = 'claude', note = '', excludeAgents = null } = {}) {
@@ -783,6 +828,16 @@ export function createAssessor(overrides = {}) {
       if (!job) return { ok: false, error: 'unknown assessment' };
       emit(job, 'orchestrator.decision', { from: by, to: 'hermes', actor: by, status: decision, detail: `${decision}${note ? ': ' + note : ''}`, data: { decision } });
       if (decision === 'accept') return { ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), lease: null }) };
+      // The Orchestrator may overrule a JEV escalation (or a JEV outage) for one task. It is recorded
+      // as an override, never as a JEV approval, is never cached as a policy, and the next run still
+      // re-checks eligibility and readiness before it dispatches.
+      if (decision === 'authorize') {
+        if (/^hermes/i.test(String(by))) return { ok: false, error: 'only the Orchestrator can overrule JEV' };
+        const v = job.steps.jev;
+        if (job.state !== 'awaiting-orchestrator' || !v || v.outcome === 'accept') return { ok: false, error: 'nothing to authorize: the task is not held on a JEV escalation or outage' };
+        if (!String(note || '').trim()) return { ok: false, error: 'a note is required to overrule JEV' };
+        return { ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()) } } }) };
+      }
       if (decision === 'cancel') return { ok: true, job: save(job, { state: 'cancelled', lease: null }) };
       if (decision === 'reassess') return api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment` });
       if (decision === 'retry' || decision === 'reassign') {
@@ -798,7 +853,16 @@ export function createAssessor(overrides = {}) {
     async tick({ maxRuns = 1 } = {}) {
       const now = deps.now();
       const capsHash = capabilitiesHash(deps.readCaps());
+      const registryVersion = deps.readRegistryVersion();
       const triggered = [];
+      // 0. pre-authorized recoveries whose wait (rate-limit reset, network backoff) is over
+      for (const job of store.list()) {
+        const sch = job.failure && job.failure.scheduled;
+        if (!sch || sch.done || job.state !== 'awaiting-retry' || Date.parse(sch.at) > now) continue;
+        save(job, { failure: { ...job.failure, scheduled: { ...sch, done: true } } });
+        const r = api.decide({ assessmentId: job.id, decision: sch.decision, by: `hermes (pre-authorized by ${job.task.authorization.by || 'orchestrator'})`, note: `scheduled ${job.failure.recommendation.failureClass} recovery`, excludeAgents: sch.excludeAgents });
+        if (r && r.ok && r.job) triggered.push({ id: r.job.id, reason: `scheduled ${job.failure.recommendation.failureClass} recovery` });
+      }
       // 1. task packages delivered as coordination records (Orchestrator → Hermes)
       try {
         for (const e of deps.readEvents()) {
@@ -815,6 +879,7 @@ export function createAssessor(overrides = {}) {
         let reason = null;
         if (fleet.ok && local.fleetHash && fleet.hash !== local.fleetHash) reason = 'fleet assignment changed';
         else if (capsHash && local.capsHash && capsHash !== local.capsHash) reason = 'model availability or capabilities changed';
+        else if (registryVersion && local.registryVersion && registryVersion !== local.registryVersion) reason = `capability evidence changed (snapshot ${local.registryVersion} -> ${registryVersion})`;
         else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
         else if ((job.requires || []).includes('capacity') && activeWork().filter((a) => a.project === job.project).length < (local.maxConcurrent || 0)) reason = 'capacity freed';
         if (reason) {
@@ -839,7 +904,7 @@ export function assessmentSummary(job, local, evidence, verification, now = Date
   const p = local.proposed;
   const records = (evidence.records || []).filter((r) => r.requested && r.requested.agent === p.agent);
   const ev = records.map((r) => `${r.source} ${r.status}${r.matched ? ' ' + (r.matched.slug || r.matched.id) : ''}${r.fetchedAt ? ` (${ageText(now - Date.parse(r.fetchedAt))}${r.cached ? ', cached' : ''})` : ''}`).join('; ') || 'none';
-  const jev = verification.via === 'policy' ? `Reused JEV-reviewed policy ${verification.policyRef}` : `JEV ${verification.outcome}${verification.probability != null ? ' p=' + verification.probability : ''}`;
+  const jev = verification.via === 'policy' ? `Reused JEV-reviewed policy ${verification.policyRef}` : verification.via === 'orchestrator-override' ? `JEV ${verification.jevOutcome}${verification.probability != null ? ' p=' + verification.probability : ''}, overruled by ${verification.overriddenBy}: ${verification.note}` : `JEV ${verification.outcome}${verification.probability != null ? ' p=' + verification.probability : ''}`;
   return `Selected ${p.agent}/${p.model}${p.reasoning ? ' (' + p.reasoning + ')' : ''}: assigned, ready and dispatchable in ${job.project}${p.rank ? `, recommend_model rank #${p.rank}` : ', not ranked by recommend_model'}, ${local.shortlist.length} eligible lane(s). Evidence: ${ev}. ${jev}.`;
 }
 

@@ -402,6 +402,17 @@ test('JEV stays an on-demand partner with no invented live activity', () => {
   assert.match(jev.detail, /JEV status is unknown|No JEV check is recorded/);
 });
 
+test('JEV shows as active while workers run, but only once a check is recorded', () => {
+  const running = [{ id: 'codex', state: 'running' }];
+  const idle = [{ id: 'codex', state: 'idle' }];
+  const observed = { jev: { observed: true, state: 'accepted', stateLabel: 'Accepted', tone: 'ok', active: false } };
+  assert.equal(AM.deriveJev({ coordination: observed, cards: running }).active, true);
+  assert.equal(AM.deriveJev({ coordination: observed, cards: idle }).active, false);
+  // No recorded check: workers running must not make JEV look busy.
+  assert.equal(AM.deriveJev({ coordination: null, cards: running }).active, false);
+  assert.equal(AM.deriveJev({ coordination: null, cards: running }).hasLiveActivity, false);
+});
+
 test('the shared Orchestrator exposes its two cooperating roles and a static collaboration link', () => {
   const view = AM.deriveOrchestrator({
     project: { name: 'demo', stack: 'node' },

@@ -84,7 +84,10 @@
       "flagNote": "proven in routing history",
       "openrouter": "supported",
       "orPrefix": "openrouter/",
-      "orNote": "needs OPENROUTER_API_KEY in the environment"
+      "orNote": "needs OPENROUTER_API_KEY in the environment",
+      "modelsCmd": [
+        "models"
+      ]
     },
     {
       "id": "codebuddy",
@@ -171,10 +174,10 @@
       "flagNote": "discovered --model; verify the default model",
       "openrouter": "vendor",
       "orPrefix": "",
-      "orNote": "Cline — headless `cline --yolo --json`; no Orca id or dispatcher branch",
+      "orNote": "Cline — headless `cline -y`; agent-dispatch branch present; Azure deployment gpt-5.6-sol; smoke-tested 2026-11-20 (replied)",
       "source": "scan",
       "addedAt": "2026-11-10T04:24:40.046Z",
-      "dispatchable": false,
+      "dispatchable": true,
       "headless": {
         "helpArgs": [
           "--help"
@@ -204,10 +207,10 @@
       "flagNote": "qwen --help: -m/--model; positional query or -p/--prompt for headless",
       "openrouter": "vendor",
       "orPrefix": "",
-      "orNote": "Qwen Code CLI — own auth; no Orca id or dispatcher branch",
+      "orNote": "Qwen Code CLI — own auth; agent-dispatch branch present; smoke-tested 2026-11-18 (headless -p replied)",
       "source": "scan",
       "addedAt": "2026-11-12T06:05:29.555Z",
-      "dispatchable": false,
+      "dispatchable": true,
       "headless": {
         "helpArgs": [
           "--help"

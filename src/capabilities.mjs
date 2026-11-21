@@ -59,7 +59,15 @@ function fleetProjects(scan) {
         // `usedHere` is history in this project, not permission. Old fleet files
         // wrote the same boolean as `dispatches`; read both.
         usedHere: !!(l.usedHere ?? l.dispatches),
-        verified: l.verified || null
+        verified: l.verified || null,
+        // Read by the capability registry. Unknown stays null.
+        shell: typeof l.shell === 'boolean' ? l.shell : null,
+        effort: l.effort || null,
+        enabled: l.enabled !== false,
+        caveats: Array.isArray(l.caveats) ? l.caveats : [],
+        note: typeof l.note === 'string' ? l.note : null,
+        catalogModel: typeof l.catalogModel === 'string' && l.catalogModel ? l.catalogModel : null,
+        catalogFacts: l.catalogFacts === 'all' ? 'all' : null
       }))
   }));
 }
@@ -259,7 +267,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, observed
   return base;
 }
 
-export function writeCapabilitiesSnapshot(caps, file = path.join(P.ROOT, 'data', 'capabilities.json')) {
+export function writeCapabilitiesSnapshot(caps, file = P.dataFile('capabilities.json')) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(caps, null, 2) + '\n');

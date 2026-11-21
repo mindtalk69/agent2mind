@@ -443,10 +443,21 @@
    * deploy results and recorded per-agent returns.
    *
    * Hermes is the visible coordinator of the agent-model layer. JEV is kept
-   * intentionally neutral: the application exposes an independent routing
-   * check on demand, not a live JEV event stream, so it must not be animated or
-   * described as approving every task.
+   * neutral in what it claims: the application exposes an independent routing
+   * check on demand, not a live JEV event stream, so it is never described as
+   * approving every task. By design (requested by the owner) it does show as
+   * active while workers are running, but only once a JEV check has been
+   * recorded; with no recorded check it never animates (see deriveJev).
    */
+  function hasActiveWorkFor(input) {
+    const o = input || {};
+    const scope = o.execution && o.execution.scope;
+    if (scope && (Number(scope.running) > 0 || Number(scope.active) > 0)) return true;
+    if (o.availability && Number(o.availability.running) > 0) return true;
+    if (Array.isArray(o.cards) && o.cards.some((c) => c && c.state === 'running')) return true;
+    return false;
+  }
+
   function deriveHermes(input) {
     const opts = input || {};
     const cards = opts.cards || [];
@@ -560,13 +571,15 @@
       }
     }
     const coordinatedActive = coordination && observed && coordination.hermes ? !!coordination.hermes.active : false;
+    const hasActiveWork = hasActiveWorkFor({ execution: opts.execution, availability: opts.availability, cards });
+    const baseActive = coordination ? coordinatedActive : state === 'running';
     return {
       role: 'Agent Coordinator',
       roleDetail: 'Arranges task lanes and assignments, keeps the execution order, and receives returns for the agent-model layer.',
       state,
       stateLabel,
       tone,
-      active: coordination ? coordinatedActive : state === 'running',
+      active: !!(baseActive || hasActiveWork || state === 'running'),
       detail,
       coordination: coordination || null,
       handoffs: coordination && Array.isArray(coordination.handoffs) ? coordination.handoffs : [],
@@ -590,13 +603,14 @@
     const coordination = opts.coordination || null;
     const check = coordination && coordination.jev ? coordination.jev : null;
     if (check && check.observed) {
+      const hasActiveWork = hasActiveWorkFor({ execution: opts.execution, availability: opts.availability, cards: opts.cards });
       return {
         role: 'Orchestration Partner',
         roleDetail: 'Independent routing check, invoked on demand. JEV does not dispatch, supervise or approve every task.',
         state: check.state || 'unknown',
         stateLabel: check.stateLabel || 'Unknown',
         tone: check.tone || 'idle',
-        active: !!check.active,
+        active: !!(check.active || hasActiveWork),
         detail: check.detail || 'check recorded',
         activity: check.stateLabel || 'Check recorded',
         hasLiveActivity: true,
@@ -704,6 +718,7 @@
     const plan = planState && planState.plan;
     const deployResults = (planState && planState.deployed) || [];
     const deployFailed = deployResults.some((d) => d && !d.ok);
+    const hasActiveWork = hasActiveWorkFor({ execution, availability, cards });
     return {
       title: project ? project.name : 'Fleet coordination',
       subtitle: project
@@ -718,11 +733,11 @@
       availability,
       execution,
       tasks: taskIndex.slice(0, 4).map((task) => ({ id: task.id, available: task.available, busy: task.busy, total: task.agents.length })),
-      coordination: deriveCoordination({ cards, planState, stage, taskIndex, coordination }),
+      coordination: deriveCoordination({ cards, planState, stage, taskIndex, coordination, execution, availability }),
       plan: coordination && coordination.plan ? coordination.plan : null,
       blockers: opts.blockers || [],
       handoffs: opts.handoffs || [],
-      active: stage.active,
+      active: !!(stage.active || hasActiveWork),
       error: stage.error,
       exception: deriveException(opts.assignments, opts.now),
       can: {
@@ -927,6 +942,7 @@
     deriveHandoffs,
     deriveObjective,
     deriveOrchestrator,
+    hasActiveWorkFor,
     deriveHermes,
     deriveJev,
     deriveCoordination,

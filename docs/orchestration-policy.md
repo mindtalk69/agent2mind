@@ -9,8 +9,10 @@ agent. It applies to both the
 `mlk` checkout (Claude Code TUI) and the `orca` checkout (Orca / the service account), and to the
 runtime rules injected into the Hermes profile's `agent.coding_instructions`.
 
-This policy supersedes earlier instructions that let Hermes independently retry or reassign a failed
-task. A failure now returns to the Orchestrator before any recovery action. It also supersedes the
+Failure recovery follows the recovery ladder below (decided by the user on 2026-11-18): Hermes may retry
+or redirect a failed task **only** when the Orchestrator pre-authorized recovery for that task and the
+failure is classified as an infrastructure failure. Task failures and unknown causes return to the
+Orchestrator, who acts as the last resort. This policy also supersedes the
 earlier reading of “direct implementation is exception-only” that treated planning, investigation and
 brief preparation as implementation. Preparation is a normal Orchestrator duty; production code
 changes remain delegation-first.
@@ -240,8 +242,28 @@ Hermes identifies affected tasks and requests a bounded plan amendment. Pause on
 the changed assumption; continue independent authorized work where appropriate. Completed work is
 preserved and cited by revision; it is not redone because a later task changed.
 
-On confirmed failure: preserve artifacts and evidence; Hermes and JEV prepare recovery options; the
-Orchestrator authorizes the recovery decision; Hermes revalidates and dispatches the next attempt.
+On confirmed failure: preserve artifacts and evidence, then classify the failure from the worker's own
+output and exit status (`classifyFailure` in `src/delegation.mjs`, first match wins):
+
+| Class | Typical signal | Recovery | Who decides |
+|---|---|---|---|
+| `auth` | 401, UNAUTHENTICATED, re-login | mark the lane unavailable, tell the user, redirect | Hermes, if pre-authorized |
+| `credits` | 402, quota, out of credits | redirect to another eligible lane | Hermes, if pre-authorized |
+| `context` | context length exceeded | redirect to a lane with a known larger context | Hermes, if pre-authorized |
+| `rate_limit` | 429, rate limit, at capacity | retry the same worker after a short reset (≤ 15 min), otherwise redirect | Hermes, if pre-authorized |
+| `network` | DNS, connection reset, 502/503/504 | one retry on the same worker after backoff, then redirect | Hermes, if pre-authorized |
+| `timeout` | agent-dispatch exit 124 | with commits: continue on the same worker; without: redirect | Hermes, if pre-authorized |
+| `task` | tests, types, lint, scope | never redirected; needs a fix spec | Orchestrator |
+| `killed`, `unknown` | exit 137/143, no known signal | stop and report | Orchestrator |
+
+Hermes acts without asking only when **all** hold: the task package carries
+`authorization.recovery.maxAttempts` (1 or 2), the task is not high-impact, the recovery budget is not
+used up, and the class routes to the same worker or to a lane that passes local eligibility. Redirect
+targets come only from the project's own lanes, chosen with registry evidence and checked by JEV with
+the real values; the failed worker's run is stopped before the next attempt starts, so two workers never
+hold the same files. Every automatic recovery is recorded as an `orchestrator.decision` by
+`hermes (pre-authorized by …)`, with the failure class, its signal and the capability snapshot.
+Otherwise Hermes and JEV prepare the recovery recommendation and the Orchestrator decides.
 Direct Orchestrator implementation remains a recorded last-resort exception. Preparing or revising the
 plan is not such an exception. Cancellation prevents further dispatch and never triggers recovery.
 

@@ -6,27 +6,45 @@
 <title>agent2mind — fleet command</title>
 <meta name="theme-color" content="#080D19" />
 <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&family=DM+Sans:wght@400;500;600;700&family=Roboto+Flex:wght@400;500;600;700&family=Roboto+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Sora:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Instrument+Sans:wght@400;500;600;700&family=Public+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500;600&family=Syne:wght@600;700;800&family=Manrope:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" />
 <script>
   // Resolve the saved theme before the stylesheet paints. Default is dark;
   // "system" resolves the OS preference and keeps following it at runtime.
+  // A pinned preset (anything but "default") forces its own polarity.
   (function () {
     try {
+      var PRESETS = {
+        'perspectives': { polarity: 'dark', bg: '#141218' },
+        'cosmos-horizon': { polarity: 'dark', bg: '#1E152A' },
+        'aether-spatial': { polarity: 'light', bg: '#F0F4FA' },
+        'aurora-glacier': { polarity: 'light', bg: '#EBF1F5' },
+        'solaris-titanium': { polarity: 'light', bg: '#F4F2ED' }
+      };
       var saved = localStorage.getItem('a2m-theme');
       var mode = saved === 'light' || saved === 'system' ? saved : 'dark';
-      var resolved = mode === 'system'
-        ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
-        : mode;
+      var preset = localStorage.getItem('a2m-theme-preset') || 'default';
+      if (!PRESETS[preset]) preset = 'default';
+      var resolved = preset !== 'default'
+        ? PRESETS[preset].polarity
+        : (mode === 'system'
+          ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+          : mode);
       document.documentElement.dataset.theme = resolved;
       document.documentElement.dataset.themeMode = mode;
+      document.documentElement.dataset.themePreset = preset;
       var meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute('content', resolved === 'light' ? '#F4F7FC' : '#080D19');
+      if (meta) meta.setAttribute('content', preset !== 'default' ? PRESETS[preset].bg : (resolved === 'light' ? '#F4F7FC' : '#080D19'));
     } catch (e) {
       document.documentElement.dataset.theme = 'dark';
       document.documentElement.dataset.themeMode = 'dark';
+      document.documentElement.dataset.themePreset = 'default';
     }
   }());
 </script>
 <link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/compact-panel.css" />
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js" defer></script>
 </head>
@@ -70,6 +88,17 @@
         <span class="sr-only">System theme</span>
       </label>
     </div>
+    <label class="theme-preset-wrap" title="Theme palette preset">
+      <span class="sr-only">Theme palette</span>
+      <select id="theme-preset" class="a2m-select sm" aria-label="Theme palette">
+        <option value="default" selected>Default (Fleet Classic)</option>
+        <option value="perspectives">Perspectives · Google AI</option>
+        <option value="cosmos-horizon">Cosmos Horizon · Dark</option>
+        <option value="aether-spatial">Aether Spatial · Light</option>
+        <option value="aurora-glacier">Aurora Horizon · Light</option>
+        <option value="solaris-titanium">Solaris Titanium · Light</option>
+      </select>
+    </label>
     <button id="service-btn" class="btn ghost" title="agent2mind.service status and one-click restart">Restart service</button>
     <button id="rescan" class="btn ghost">Refresh state</button>
     <a id="export" class="btn primary" href="/api/export" download="STRATEGY.md">Export strategy</a>
@@ -210,8 +239,10 @@
       <div class="pat-actions">
         <button class="btn primary" id="assign-selected" type="button" title="Assign this worker and optional model to every checked project" disabled>Assign to checked</button>
         <button class="btn danger" id="remove-selected" type="button" title="Remove this worker from every checked project" disabled>Remove</button>
+        <button class="btn ghost mini" data-assign-jev-check type="button" title="Ask JEV about this lane for the checked project (one project only)" disabled>Check with JEV</button>
       </div>
     </div>
+    <div id="assign-validation" aria-live="polite"></div>
   </div>
   <table class="tbl" id="projects"></table>
 </section>
@@ -354,14 +385,14 @@
               <button type="button" class="tool-btn" data-arch-zoom="out" aria-label="Zoom out" data-tip="Zoom out (−)">−</button>
               <output id="arch-zoom-label" class="zoom-label" aria-label="Zoom level">100%</output>
               <button type="button" class="tool-btn" data-arch-zoom="in" aria-label="Zoom in" data-tip="Zoom in (+)">+</button>
-              <button type="button" class="tool-btn wide" data-arch-read title="Readable view — orchestration area at reading scale (R)"><span class="tool-long">Readable view</span><span class="tool-short" aria-hidden="true">Read</span></button>
-              <button type="button" class="tool-btn wide" data-arch-fit title="Fit all — shrink the whole graph into view (0)">Fit all</button>
-              <button type="button" class="tool-btn wide" data-arch-focus title="Focus selected — center the selected panel (C)">Focus</button>
-              <button type="button" class="tool-btn wide" data-arch-reset title="Reset view — back to the readable default (1)">Reset</button>
+              <button type="button" class="tool-btn wide" data-arch-read data-tip="Readable view — orchestration area at reading scale (R)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="1.5" width="7" height="9" rx="1"/><path d="M4 4h4M4 6h4M4 8h2.5"/></svg><span class="tool-long">Readable view</span><span class="tool-short" aria-hidden="true">Read</span></button>
+              <button type="button" class="tool-btn wide" data-arch-fit data-tip="Fit all — shrink the whole graph into view (0)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="2.5" width="9" height="7" rx="1"/><rect x="4.2" y="4.7" width="3.6" height="2.6" rx="0.5"/></svg><span>Fit all</span></button>
+              <button type="button" class="tool-btn wide" data-arch-focus data-tip="Focus selected — center the selected panel (C)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="6" r="0.6"/><path d="M6 1v1.4M6 9.6V11M1 6h1.4M9.6 6H11"/></svg><span>Focus</span></button>
+              <button type="button" class="tool-btn wide" data-arch-reset data-tip="Reset view — back to the readable default (1)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M10 6a4 4 0 1 1-1.2-2.9"/><path d="M10 1.4v2.6H7.4"/></svg><span>Reset</span></button>
             </div>
             <div class="tool-group" role="group" aria-label="Layout">
               <details class="map-layout-menu">
-                <summary class="tool-btn wide" data-tip="Layout: arrangement, detail and line style"><span>Layout <span class="map-layout-current">Auto</span></span></summary>
+                <summary class="tool-btn wide" data-tip="Layout: arrangement, detail and line style"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1.5" width="4.4" height="9" rx="1"/><rect x="6.6" y="1.5" width="4.4" height="5.6" rx="1"/><rect x="6.6" y="8.3" width="4.4" height="2.2" rx="1"/></svg><span>Layout <span class="map-layout-current">Auto</span></span></summary>
                 <div class="map-layout-pop" role="group" aria-label="Map layout options">
                   <fieldset>
                     <legend>Arrangement</legend>
@@ -380,23 +411,20 @@
                     <label><input type="radio" name="map-edges" value="subtle" data-map-option checked /><span><b>Subtle</b></span></label>
                     <label><input type="radio" name="map-edges" value="clear" data-map-option /><span><b>Clear</b> bolder, higher-contrast lines</span></label>
                   </fieldset>
-                  <fieldset>
-                    <legend>Agent panels</legend>
-                    <label><input type="checkbox" data-char-all aria-checked="false" /><span><b>Character view</b> for all worker agents<small class="map-opt-help">Applies to agents added later, until you change one individually.</small></span></label>
-                    <div class="map-perf-note" id="arch-char-perf-note" hidden>Animation reduced for performance</div>
-                  </fieldset>
+                  <div class="map-perf-note" id="arch-char-perf-note" hidden>Animation reduced for performance</div>
                 </div>
               </details>
             </div>
             <div class="tool-group" role="group" aria-label="Display">
-              <button type="button" class="tool-btn wide" data-arch-active-only aria-pressed="false" title="Active only — show just agents with active work">Active</button>
-              <button type="button" class="tool-btn wide" data-arch-inactive aria-pressed="true" title="All routes — press to hide quiet connections">All routes</button>
-              <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="false" aria-controls="arch-inspector" title="Details drawer — inspect the selection (I)">Details</button>
-              <button type="button" class="tool-btn wide" data-arch-hint aria-pressed="true" title="Map tips — show or hide the control hints">Tips</button>
+              <button type="button" class="tool-btn wide" data-arch-active-only aria-pressed="false" data-tip="Active only — show just agents with active work"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h2.2l1.2-3 2 6 1.2-3h2.4"/></svg><span>Active</span></button>
+              <button type="button" class="tool-btn wide" data-arch-inactive aria-pressed="true" data-tip="All routes — press to hide quiet connections"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="2.6" cy="2.8" r="1.3"/><circle cx="2.6" cy="9.2" r="1.3"/><circle cx="9.4" cy="6" r="1.3"/><path d="M3.9 2.8h2.3l2 3.2M3.9 9.2h2.3l2-3.2"/></svg><span>All routes</span></button>
+              <button type="button" class="tool-btn wide" data-arch-inspector-toggle aria-expanded="false" aria-controls="arch-inspector" data-tip="Details drawer — inspect the selection (I)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/><path d="M7.5 1.5v9"/></svg><span>Details</span></button>
+              <button type="button" class="tool-btn wide" data-arch-hint aria-pressed="true" data-tip="Map tips — show or hide the control hints"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1.5a3.2 3.2 0 0 0-1.9 5.8c.5.4.9 1 .9 1.7h2c0-.7.4-1.3.9-1.7A3.2 3.2 0 0 0 6 1.5z"/><path d="M4.8 10.5h2.4"/></svg><span>Tips</span></button>
+              <button type="button" class="tool-btn wide" data-arch-char-toggle aria-pressed="false" data-tip="Characters — toggle the character display for all worker agents. Applies to agents added later, until you change one individually."><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="3.8" r="2.1"/><path d="M1.9 10.4c.6-2.4 2.2-3.6 4.1-3.6s3.5 1.2 4.1 3.6"/></svg><span>Characters</span></button>
             </div>
             <div class="tool-group" role="group" aria-label="Presentation">
-              <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" title="Full screen (F)">Expand</button>
-              <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" title="Toggle interface motion">Motion</button>
+              <button type="button" class="tool-btn wide" data-arch-fullscreen aria-pressed="false" data-tip="Full screen (F)"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 1.5h-3v3M7.5 1.5h3v3M10.5 7.5v3h-3M1.5 7.5v3h3"/></svg><span data-arch-fullscreen-label>Full view</span></button>
+              <button type="button" class="tool-btn wide motion" data-arch-motion aria-pressed="true" data-tip="Motion on — click to reduce"><svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 3.5l3 2.5-3 2.5z"/><path d="M7 4.5a3 3 0 0 1 0 3M9 3a5.2 5.2 0 0 1 0 6"/></svg><span>Motion</span></button>
             </div>
           </div>
         </header>
@@ -464,6 +492,9 @@
 <script src="/agent-identity.js" defer></script>
 <script src="/character-art.js" defer></script>
 <script src="/agent-character.js" defer></script>
+<script src="/command-characters.js" defer></script>
+<script src="/capability-view.js" defer></script>
+<script src="/assign-validation.js" defer></script>
 <script src="/catalog.js" defer></script>
 <script src="/app.js" defer></script>
 </body>

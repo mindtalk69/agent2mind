@@ -573,7 +573,7 @@ export function defaultAssignmentLog() {
 // works without a shared state directory; it contains decisions and evidence,
 // never private reasoning or secrets.
 export function sharedAssignmentLog() {
-  return process.env.AGENT2MIND_SHARED_ASSIGNMENT_LOG || path.join(P.ROOT, 'data', 'assignments.jsonl');
+  return process.env.AGENT2MIND_SHARED_ASSIGNMENT_LOG || P.dataFile('assignments.jsonl');
 }
 
 function appendLine(target, record, mode) {
@@ -618,4 +618,65 @@ export function readAssignmentRecords(file = defaultAssignmentLog()) {
   // The banner wants the latest decision; a stable sort keeps equal timestamps
   // in append order.
   return unique.sort((a, b) => String((a && a.at) || '').localeCompare(String((b && b.at) || '')));
+}
+
+/* ---------- failure classification and the recovery ladder ---------------------------------- */
+
+// Signals taken from real worker logs on this server (.agent.log, 2026-10/11): Azure/codex
+// "exceeded token rate limit", Anthropic "HTTP 429 ... Limit resets at", "dns error: failed to
+// lookup address", "Reconnecting... 5/5", OpenRouter 402 on :free keys, agy UNAUTHENTICATED,
+// agent-dispatch exit 124 (timeout) and 143 (killed). First matching class wins, in this order,
+// because one log often holds several (a rate limit also prints "Reconnecting").
+const FAILURE_RULES = [
+  ['auth', /\b401\b|unauthenticated|unauthori[sz]ed|invalid api key|please (re-?)?log ?in|login required|authentication failed/i],
+  ['credits', /\b402\b|insufficient (credits|funds|balance|quota)|payment required|out of credits|billing|exceeded your current quota|credit balance/i],
+  ['context', /context (length|window)( exceeded| is too| too)|maximum context|prompt is too long|too many tokens|max_tokens .{0,40}(exceed|too large)|input too long/i],
+  ['rate_limit', /\b429\b|rate.?limit|too many requests|usage limit|at capacity|overloaded|limit resets/i],
+  ['network', /dns error|failed to lookup address|name resolution|econnreset|econnrefused|etimedout|enotfound|socket hang up|fetch failed|reconnecting\.\.\.|network error|\b50[234]\b|bad gateway|service unavailable|gateway time-?out|error connecting to/i]
+];
+const TASK_RULE = /err_pnpm_recursive_(run|exec)_first_fail|tests? failed|failing tests?|assertionerror|npm err! test|# fail [1-9]|exit code [1-9].{0,20}test|type ?error.{0,20}(ts|tsc)|tsc .{0,30}error|lint(ing)? (failed|errors?)/i;
+
+export function classifyFailure({ log = '', exitCode = null, commits = null } = {}) {
+  const text = String(log || '').slice(-200000);
+  const at = (re) => { const m = text.match(re); return m ? m[0].slice(0, 160) : null; };
+  for (const [cls, re] of FAILURE_RULES) {
+    const signal = at(re);
+    if (!signal) continue;
+    const out = { class: cls, signal, exitCode, commits };
+    if (cls === 'rate_limit') {
+      const m = text.match(/resets? in ~?(\d+)\s*(m|min|minutes?|h|hours?)\b/i);
+      out.resetMinutes = m ? Number(m[1]) * (/^h/i.test(m[2]) ? 60 : 1) : null;
+    }
+    return out;
+  }
+  if (Number(exitCode) === 124) return { class: 'timeout', signal: 'exit 124 (agent-dispatch timeout)', exitCode, commits };
+  if (Number(exitCode) === 137 || Number(exitCode) === 143) return { class: 'killed', signal: `exit ${exitCode} (killed by a signal)`, exitCode, commits };
+  const task = at(TASK_RULE);
+  if (task) return { class: 'task', signal: task, exitCode, commits };
+  return { class: 'unknown', signal: null, exitCode, commits };
+}
+
+// What Hermes may do for each class. `same` = the failed worker again; `other` = a different
+// eligible lane; `orchestrator` = stop and report. A task failure is never redirected: a spec or
+// code problem fails on any agent, so it goes back to the orchestrator for a fix spec.
+export function recoveryForFailure(failure, { retriedSame = false, maxShortWaitMinutes = 15 } = {}) {
+  const c = failure && failure.class;
+  const commits = Number(failure && failure.commits) || 0;
+  switch (c) {
+    case 'network': return retriedSame ? { route: 'other', why: 'network or provider failed again on the same worker' } : { route: 'same', delayMinutes: 2, why: 'network or provider error is usually temporary; one retry with backoff' };
+    case 'rate_limit': {
+      const wait = failure.resetMinutes;
+      if (!retriedSame && wait != null && wait <= maxShortWaitMinutes) return { route: 'same', delayMinutes: wait + 1, why: `rate limit resets in ${wait} min` };
+      return { route: 'other', why: wait != null ? `rate limit resets in ${wait} min; another lane is faster` : 'rate limited with no reset time; use another lane' };
+    }
+    case 'credits': return { route: 'other', why: 'out of credits or quota; the same worker will fail the same way' };
+    case 'context': return { route: 'other', needs: 'larger-context', why: 'the task does not fit this model\'s context; needs a larger context window' };
+    case 'auth': return { route: 'other', markUnavailable: true, notifyUser: true, why: 'authentication failed; a retry cannot fix a login' };
+    case 'timeout': return commits > 0
+      ? { route: 'same', continueFromBranch: true, why: `timed out with ${commits} commit(s); continue from the worker's branch` }
+      : { route: 'other', why: 'timed out with no commits; try a different lane' };
+    case 'task': return { route: 'orchestrator', why: 'the task itself failed (tests, types, scope); needs a fix spec, not another agent' };
+    case 'killed': return { route: 'orchestrator', why: 'the run was killed by a signal; the cause is outside the worker' };
+    default: return { route: 'orchestrator', why: 'failure cause is unknown; do not guess' };
+  }
 }

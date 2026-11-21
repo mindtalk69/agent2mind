@@ -93,7 +93,7 @@ export function defaultCoordinationLog() {
 }
 
 export function sharedCoordinationLog() {
-  return process.env.AGENT2MIND_SHARED_COORDINATION_LOG || path.join(P.ROOT, 'data', 'coordination.jsonl');
+  return process.env.AGENT2MIND_SHARED_COORDINATION_LOG || P.dataFile('coordination.jsonl');
 }
 
 // Supervisor reports are persisted separately so an inbox read does not have
@@ -157,6 +157,9 @@ export function normalizeCoordinationEvent(input = {}, { now = new Date() } = {}
     requires: list(input.requires),
     actor: text(input.actor, 80) || 'unknown',
     severity: text(input.severity, 40) || null,
+    // The capability-registry snapshot this event was decided against (12 hex chars).
+    // Absent when the sender did not name one; never filled in here.
+    capabilitySnapshot: /^[0-9a-f]{12}$/.test(String(input.capabilitySnapshot || '')) ? String(input.capabilitySnapshot) : null,
     data: input.data && typeof input.data === 'object' ? JSON.parse(redactSecrets(JSON.stringify(input.data))) : null
   };
   // Drop nulls so the log stays compact and easy to read.

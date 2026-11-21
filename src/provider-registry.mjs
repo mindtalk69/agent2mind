@@ -11,7 +11,7 @@ const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { r
 const ID_RE = /^[a-z][a-z0-9-]{1,31}$/;
 const MODEL_RE = /^[^\s]+$/;
 
-export const providersFile = () => process.env.AGENT2MIND_PROVIDERS || path.join(P.ROOT, 'data', 'providers.json');
+export const providersFile = () => process.env.AGENT2MIND_PROVIDERS || P.dataFile('providers.json');
 
 export function loadProviders({ file = providersFile() } = {}) {
   const raw = read(file);

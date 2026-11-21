@@ -98,11 +98,23 @@ function uiGsap() {
   return g && typeof g.to === 'function' ? g : null;
 }
 
-// Theme modes: dark | light | system. The boot script in index.html resolves
-// the saved mode before the first paint; this controller keeps the selector,
-// OS follower and theme-color metadata in sync without touching app state.
+// Theme modes: dark | light | system, plus an optional named preset. The boot
+// script in index.html resolves both before the first paint; this controller
+// keeps the selectors, OS follower and theme-color metadata in sync without
+// touching app state. dataset.theme stays a dark|light polarity for
+// back-compat; dataset.themePreset names the palette. "default" follows the
+// mode's own palette; a pinned preset forces its own polarity.
 const THEME_MODES = new Set(['dark', 'light', 'system']);
 const THEME_KEY = 'a2m-theme';
+const THEME_PRESET_KEY = 'a2m-theme-preset';
+const THEME_PRESETS = {
+  'default': { polarity: null, darkBg: '#080D19', lightBg: '#F4F7FC' },
+  'perspectives': { polarity: 'dark', bg: '#141218' },
+  'cosmos-horizon': { polarity: 'dark', bg: '#1E152A' },
+  'aether-spatial': { polarity: 'light', bg: '#F0F4FA' },
+  'aurora-glacier': { polarity: 'light', bg: '#EBF1F5' },
+  'solaris-titanium': { polarity: 'light', bg: '#F4F2ED' }
+};
 const themeMedia = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: light)') : null;
 let themeTweenTimer = null;
 
@@ -111,7 +123,13 @@ function themeMode() {
   return THEME_MODES.has(mode) ? mode : 'dark';
 }
 
-function themeResolved(mode) {
+function themePreset() {
+  const preset = document.documentElement.dataset.themePreset;
+  return THEME_PRESETS[preset] ? preset : 'default';
+}
+
+function themeResolved(mode, preset = themePreset()) {
+  if (preset !== 'default' && THEME_PRESETS[preset]) return THEME_PRESETS[preset].polarity;
   if (mode !== 'system') return mode === 'light' ? 'light' : 'dark';
   return themeMedia && themeMedia.matches ? 'light' : 'dark';
 }
@@ -125,17 +143,26 @@ function syncThemeOptions(mode) {
   document.querySelectorAll('input[name="theme-mode"]').forEach((input) => {
     input.checked = input.value === mode;
   });
+  const select = document.querySelector('#theme-preset');
+  if (select) select.value = themePreset();
   const group = document.querySelector('.theme-switch');
   if (group) group.setAttribute('aria-label', mode === 'system' ? 'Theme: System, follows the operating system' : `Theme: ${mode}`);
 }
 
+function themeColorFor(preset, resolved) {
+  if (preset !== 'default' && THEME_PRESETS[preset]) return THEME_PRESETS[preset].bg;
+  return resolved === 'light' ? THEME_PRESETS.default.lightBg : THEME_PRESETS.default.darkBg;
+}
+
 function applyThemeMode(mode, { persist = true, animate = true } = {}) {
   const selected = THEME_MODES.has(mode) ? mode : 'dark';
-  const resolved = themeResolved(selected);
+  const preset = themePreset();
+  const resolved = themeResolved(selected, preset);
   document.documentElement.dataset.theme = resolved;
   document.documentElement.dataset.themeMode = selected;
+  document.documentElement.dataset.themePreset = preset;
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', resolved === 'light' ? '#F4F7FC' : '#080D19');
+  if (meta) meta.setAttribute('content', themeColorFor(preset, resolved));
   syncThemeOptions(selected);
   // Inline identity accents are theme-specific; repaint them with the switch.
   // Positions, selection and run state are untouched — this is not a re-render.
@@ -151,14 +178,30 @@ function applyThemeMode(mode, { persist = true, animate = true } = {}) {
   }
 }
 
+function applyThemePreset(preset, { persist = true, animate = true } = {}) {
+  const name = THEME_PRESETS[preset] ? preset : 'default';
+  document.documentElement.dataset.themePreset = name;
+  if (persist) { try { localStorage.setItem(THEME_PRESET_KEY, name); } catch {} }
+  applyThemeMode(themeMode(), { persist: false, animate });
+}
+
 function initTheme() {
   const mode = themeMode();
+  if (!THEME_PRESETS[document.documentElement.dataset.themePreset]) {
+    document.documentElement.dataset.themePreset = 'default';
+  }
   applyThemeMode(mode, { persist: false, animate: false });
   document.querySelectorAll('input[name="theme-mode"]').forEach((input) => {
     input.addEventListener('change', () => {
       if (input.checked) applyThemeMode(input.value, { persist: true, animate: true });
     });
   });
+  const presetSelect = document.querySelector('#theme-preset');
+  if (presetSelect) {
+    presetSelect.addEventListener('change', () => {
+      applyThemePreset(presetSelect.value, { persist: true, animate: true });
+    });
+  }
   if (themeMedia) {
     const onSystemChange = () => {
       if (themeMode() === 'system') applyThemeMode('system', { persist: false, animate: true });
@@ -204,7 +247,71 @@ const WHY = {
   slow: 'not a failure, but budget the time'
 };
 
-async function load(refresh) {
+let CAP_PROFILES = null;
+let CAP_LAST_FETCH = 0;
+let CAP_INFLIGHT = null;
+let CAP_FAILED_AT = 0;
+let CAP_BACKOFF_MS = 60000;
+let CAP_RENDERED_VERSION = null;
+const CAP_TTL_MS = 60000;
+const CAP_BACKOFF_MAX_MS = 15 * 60000;
+
+function capSnapshotVersion() {
+  return CAP_PROFILES && CAP_PROFILES.snapshot ? CAP_PROFILES.snapshot.version : null;
+}
+
+// Re-render the map (cards and drawer) only when the snapshot version changed.
+// An unchanged version re-renders nothing, keeping drawer scroll position and focus.
+function refreshArchForCapabilities() {
+  if (capSnapshotVersion() === CAP_RENDERED_VERSION) return;
+  renderArchitecture();
+}
+
+async function fetchCapabilities(force) {
+  // Overlapping callers share one request.
+  if (CAP_INFLIGHT) return CAP_INFLIGHT;
+  const now = Date.now();
+  // The window applies to every call; only the user Refresh control sets force.
+  if (!force && CAP_PROFILES && (now - CAP_LAST_FETCH < CAP_TTL_MS)) return CAP_PROFILES;
+  // After a failure, wait out the capped backoff (60 s, doubling, max 15 min).
+  if (!force && CAP_FAILED_AT && (now - CAP_FAILED_AT < CAP_BACKOFF_MS)) return CAP_PROFILES;
+  if (force) {
+    CAP_FAILED_AT = 0;
+    CAP_BACKOFF_MS = CAP_TTL_MS;
+  }
+  CAP_INFLIGHT = (async () => {
+    try {
+      const r = await fetch('/api/capabilities/profiles', { signal: AbortSignal.timeout(8000) });
+      const data = r.ok ? await r.json() : null;
+      if (data && data.ok) {
+        CAP_PROFILES = data;
+        CAP_LAST_FETCH = Date.now();
+        CAP_FAILED_AT = 0;
+        CAP_BACKOFF_MS = CAP_TTL_MS;
+        return CAP_PROFILES;
+      }
+      throw new Error('capability profiles unavailable');
+    } catch {
+      // Keep the last good body; retry on an escalating, capped backoff.
+      CAP_BACKOFF_MS = CAP_FAILED_AT
+        ? Math.min(CAP_BACKOFF_MS * 2, CAP_BACKOFF_MAX_MS)
+        : CAP_TTL_MS;
+      CAP_FAILED_AT = Date.now();
+    } finally {
+      CAP_INFLIGHT = null;
+    }
+    return CAP_PROFILES;
+  })();
+  return CAP_INFLIGHT;
+}
+
+setInterval(() => {
+  fetchCapabilities().then(refreshArchForCapabilities).catch(() => {});
+}, 60000);
+
+async function load(refresh, forceCapabilities) {
+  // Do not await the registry: render the map from state first.
+  fetchCapabilities(!!forceCapabilities).then(refreshArchForCapabilities).catch(() => {});
   const r = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
   S = await r.json();
   render();
@@ -1195,6 +1302,37 @@ function projectChecked() {
   return [...document.querySelectorAll('[data-project]')].filter((cb) => cb.checked).map((cb) => cb.dataset.project);
 }
 
+let assignValSeq = 0;
+let assignValWorst = '';
+let assignValTimer = null;
+function queueAssignValidation(debounced) {
+  clearTimeout(assignValTimer);
+  if (debounced) { assignValTimer = setTimeout(() => refreshAssignValidation(false), 400); return; }
+  refreshAssignValidation(false);
+}
+async function refreshAssignValidation(withJev) {
+  const box = $('#assign-validation');
+  const jevBtn = document.querySelector('[data-assign-jev-check]');
+  const projects = projectChecked();
+  const agent = $('#assign-agent') ? $('#assign-agent').value : '';
+  const model = $('#assign-model') ? $('#assign-model').value.trim() : '';
+  if (jevBtn) jevBtn.disabled = projects.length !== 1 || !agent;
+  if (!window.A2M_ASSIGN) return;
+  const target = A2M_ASSIGN.url({ projects, agent, model, jev: !!withJev });
+  if (!target) { assignValWorst = ''; if (box) box.innerHTML = ''; return; }
+  const seq = ++assignValSeq;
+  try {
+    const r = await fetch(target);
+    const body = await r.json();
+    if (seq !== assignValSeq) return;
+    assignValWorst = A2M_ASSIGN.worst(body);
+    if (box) box.innerHTML = A2M_ASSIGN.render(body, esc);
+  } catch (err) {
+    if (seq !== assignValSeq) return;
+    if (box) box.innerHTML = `<div class="assign-val assign-val-error">${esc('assignment check failed: ' + String((err && err.message) || err))}</div>`;
+  }
+}
+
 function updateProjectTools() {
   const sel = $('#assign-agent');
   if (!sel) return;
@@ -1227,6 +1365,8 @@ function updateProjectTools() {
     const fallback = picked && picked.model && (picked.model.value || picked.model);
     input.placeholder = fallback ? `blank keeps ${fallback}` : 'blank keeps the saved model';
   }
+  const jevBtn = document.querySelector('[data-assign-jev-check]');
+  if (jevBtn) jevBtn.disabled = names.length !== 1 || !sel.value;
 }
 
 const TOOLS_UI = { project: '', agent: '', generation: 0, data: null, busy: false };
@@ -1690,7 +1830,7 @@ function renderArchHeader(model) {
   const motion = document.querySelector('[data-arch-motion]');
   if (motion) {
     motion.setAttribute('aria-pressed', ARCH_UI.motion ? 'true' : 'false');
-    motion.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
+    motion.dataset.tip = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
   }
   document.body.classList.toggle('run-active', !!model.orchestrator.active);
   document.title = (project ? project.name : 'Fleet') + ' · agent2mind command';
@@ -1818,12 +1958,166 @@ function archCharBadgeInner(badge) {
   return '<svg class="agent-logo char-logo-neutral" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><use href="#char-badge-neutral"/></svg>';
 }
 
+/* Leadership cast: poses derive from the same coordination records the chips
+   read, so a portrait can never claim activity the panel does not show. The
+   first render and every live repaint go through this one function. */
+function archCommandPoses(model) {
+  const lib = (typeof window !== 'undefined' && window.COMMAND_CHARACTERS) || null;
+  const orch = model && model.orchestrator;
+  if (!lib || !orch) return null;
+  const fresh = !!model.sim || EXEC.mode === 'sim' || EXEC.conn === 'connected';
+  const coord = orch.coordination || {};
+  const stage = orch.stage || null;
+  return {
+    orchestrator: lib.poseFor('orchestrator', { stage, state: stage ? stage.key : 'idle', detail: stage ? stage.label : '', overall: archOverall(model) }, fresh),
+    hermes: lib.poseFor('hermes', coord.hermes || {}, fresh),
+    jev: lib.poseFor('jev', coord.jev || {}, fresh)
+  };
+}
+
+function archCommandPoseTitle(pose) {
+  return pose.detail && pose.detail !== pose.label ? pose.label + ' — ' + pose.detail : pose.label;
+}
+
+function archCommandPortrait(role, pose) {
+  const art = archCharArt();
+  const inner = art && typeof art.render === 'function' ? art.render(role) : '';
+  const shown = pose || { pose: 'unknown', label: 'State unknown', detail: '' };
+  return `<span class="coord-mark ${esc(role)} command-portrait" data-command-role="${esc(role)}" data-command-pose="${esc(shown.pose)}" title="${esc(archCommandPoseTitle(shown))}" aria-hidden="true"><svg viewBox="0 0 96 96" focusable="false">${inner}</svg></span>`;
+}
+
 function archLatestHtml(card) {
   if (!card.latest) return '<div class="agent-latest"><span class="ldot"></span><span class="ltext">No recorded result yet</span></div>';
   const tone = archToneVar(card.latest.tone);
   return `<div class="agent-latest" style="--tone:${tone}" title="${esc(card.latest.text)}">
     <span class="ldot"></span><span class="ltext">${esc(card.latest.text)}</span>${card.latest.date ? `<time>${esc(card.latest.date)}</time>` : ''}
   </div>`;
+}
+
+function archMatrixCleanToken(text, max = 22) {
+  const raw = String(text == null ? '' : text).replace(/\s+/g, '_').replace(/[^A-Za-z0-9_:\/.\->+]/g, '').slice(0, max);
+  return raw ? raw.toUpperCase() : '';
+}
+
+function archMatrixActTokens(activity) {
+  switch (activity) {
+    case 'implementation': return ['AST_PATCH', 'DOM_DIFF', 'TYPE_FN', 'IMPORT_OK'];
+    case 'testing': return ['TEST_PASS', 'ASSERT_OK', 'COVER_78', 'MOCK_REQ'];
+    case 'research': return ['SCAN_PDF', 'FETCH_URL', 'INDEX_OK', 'QUOTE_12'];
+    case 'review': return ['AUDIT_OK', 'LINT_PASS', 'DIFF_04', 'REVIEW_OK'];
+    case 'documentation': return ['DOCS_MD', 'GLOSSARY', 'LINK_OK', 'SYNC_IO'];
+    case 'integration': return ['SYNC_IO', 'MERGE_OK', 'HOOK_RUN', 'API_200'];
+    default: return ['LOG_LINE', 'HEARTBEAT', 'SYNC_IO'];
+  }
+}
+
+function archMatrixActivityFor(card, status, primary) {
+  if (primary && primary.category) return primary.category;
+  if (typeof window !== 'undefined' && window.AGENT_CHARACTER && typeof window.AGENT_CHARACTER.inferActivity === 'function') {
+    try {
+      const pose = window.AGENT_CHARACTER.poseFor(archPoseInput(card, status, primary));
+      if (pose && pose.activity) return pose.activity;
+    } catch {}
+  }
+  return 'neutral';
+}
+
+function archMatrixTokensForAgent(card, status, primary) {
+  const out = [];
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c) out.push(c); };
+  const pushWords = (t, n) => {
+    String(t || '').split(/[\s_\/|•·]+/).filter(Boolean).slice(0, n).forEach((w) => push(w));
+  };
+  if (primary) {
+    const last = execLastLine(primary.output);
+    if (last) pushWords(last, 4);
+    if (primary.tool && primary.tool.label) push('TOOL://' + String(primary.tool.label).replace(/\s+/g, '_'));
+    pushWords(primary.label || card.task, 3);
+  } else {
+    pushWords(card.task || card.reason, 3);
+  }
+  if (card.id) push('ID:' + card.id);
+  if (card.lane) pushWords('LANE:' + card.lane, 2);
+  if (card.model) push('MDL:' + card.model);
+  const activity = archMatrixActivityFor(card, status, primary);
+  archMatrixActTokens(activity).forEach((t) => out.push(t));
+  out.push('LIVE_DISPATCH');
+  const seen = new Set();
+  return out.filter((t) => t && !seen.has(t) && (seen.add(t), true)).slice(0, 48);
+}
+
+function archMatrixTokensForOrchestrator(model) {
+  const out = ['ORCH://COMMAND'];
+  const orch = model && model.orchestrator;
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c && !out.includes(c)) out.push(c); };
+  if (orch && orch.objective) String(orch.objective).split(/[\s_\/|•·,;]+/).filter(Boolean).slice(0, 5).forEach((w) => push(w));
+  const scope = orch && orch.execution && orch.execution.scope;
+  if (scope) {
+    if (scope.running) push(scope.running + '_RUNNING');
+    if (scope.active) push(scope.active + '_ACTIVE');
+    if (scope.queuedOnly) push(scope.queuedOnly + '_QUEUED');
+    if (scope.failed) push(scope.failed + '_FAILED');
+  }
+  const avail = orch && orch.availability;
+  if (avail && avail.running) push(avail.running + '_RUNNING');
+  out.push('VERIFY_CLAIMS', 'LIVE_DISPATCH');
+  if (model && model.project && model.project.name) push('PP_' + String(model.project.name).slice(0, 8));
+  return out.slice(0, 40);
+}
+
+function archMatrixTokensForHermes(hermes) {
+  const out = ['HERMES://COORD'];
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c && !out.includes(c)) out.push(c); };
+  (hermes.assignments || []).slice(0, 4).forEach((a) => {
+    if (a.id) push('ROUTE->' + a.id);
+    if (a.lane) push('LANE_' + String(a.lane).split(/[\s\/]+/)[0]);
+  });
+  push(hermes.stateLabel || hermes.state);
+  out.push('LANE_VERIFY', 'DISPATCH_BUS_LIVE');
+  return out.slice(0, 40);
+}
+
+function archMatrixTokensForJev(jev) {
+  const out = ['JEV://PARTNER'];
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c && !out.includes(c)) out.push(c); };
+  push(jev.stateLabel || jev.state);
+  if (jev.detail) String(jev.detail).split(/[\s_\/|•·,;]+/).filter(Boolean).slice(0, 4).forEach((w) => push(w));
+  out.push('VERDICT:CHECK', 'PROB_CHECK', 'SCOPE_VALID');
+  return out.slice(0, 40);
+}
+
+function archPanelMatrixHtml(tokens) {
+  const clean = (Array.isArray(tokens) ? tokens : []).filter(Boolean).slice(0, 48);
+  const COLS = 11;
+  let colsHtml = '';
+  for (let i = 0; i < COLS; i += 1) {
+    const colTokens = [];
+    for (let k = 0; k < 6; k += 1) {
+      const t = clean.length ? clean[(i + k * COLS) % clean.length] : null;
+      if (t) colTokens.push(`<i>${esc(t)}</i>`);
+    }
+    const left = (3 + (i * (92 / (COLS - 1)))).toFixed(2);
+    const dur = (1.15 + ((i * 37) % 80) / 100).toFixed(2);
+    const delay = (-((i * 0.53) % 1.9)).toFixed(2);
+    colsHtml += `<span class="matrix-col" style="left:${left}%;animation-duration:${dur}s;animation-delay:${delay}s" aria-hidden="true">${colTokens.join('')}<b class="matrix-lead">\u25AE</b></span>`;
+  }
+  const ticker = esc(clean.slice(0, 12).join(' \u00B7 '));
+  return `${colsHtml}<span class="matrix-ticker" aria-hidden="true">${ticker}</span>`;
+}
+
+function archMatrixSig(tokens) {
+  return (Array.isArray(tokens) ? tokens : []).join('|');
+}
+
+function execPaintPanelMatrix(panel, tokens) {
+  if (!panel) return;
+  const mount = panel.querySelector ? panel.querySelector('[data-panel-matrix]') : null;
+  if (!mount) return;
+  const sig = archMatrixSig(tokens);
+  if (mount.dataset.matrixSig !== sig) {
+    mount.dataset.matrixSig = sig;
+    mount.innerHTML = archPanelMatrixHtml(tokens);
+  }
 }
 
 function archAgentCard(card, index) {
@@ -1857,12 +2151,24 @@ function archAgentCard(card, index) {
   const charBodyInner = CART && typeof CART.render === 'function'
     ? CART.render(charArtId)
     : `<use href="#char-${esc(charArtId)}"/>`;
+  const capProject = archProject();
+  const capSnap = CAP_PROFILES && CAP_PROFILES.snapshot;
+  const capProfile = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.workerFor(capSnap, capProject, card.id)
+    : null;
+  const capMarker = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.markerFor(capProfile, esc)
+    : '';
+  const matrixTokens = archMatrixTokensForAgent(card, status, status.primary);
+  const matrixSig = archMatrixSig(matrixTokens);
+  const matrixHtml = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(matrixSig)}" aria-hidden="true">${archPanelMatrixHtml(matrixTokens)}</div>`;
   return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}" data-view="${esc(charView)}" data-char-archetype="${esc(charArch)}" data-char-provider="${esc(card.provider || '')}" data-char-base="${esc(charPose.base)}" data-char-activity="${esc(charPose.activity || '')}" data-char-variant="${esc(String(charPose.variant))}">
+    ${matrixHtml}
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
       <span class="agent-logo-wrap">${archProviderGlyph(card)}<span class="orbit-ring" aria-hidden="true"></span></span>
       <span class="agent-id"><b>${esc(card.id)}</b><span>${esc(card.lane)}</span></span>
-      <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${avail}
+      <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${capMarker}${avail}
     </div>
     <div class="char-stage" aria-hidden="true"${charView === 'character' ? '' : ' hidden'}><div class="char-react"><svg class="char-body" viewBox="0 0 96 76" focusable="false">${charBodyInner}</svg></div><span class="char-platform"></span><span class="char-badge" data-char-neutral="${charBadge.neutral ? 'true' : 'false'}" title="${esc(charBadge.text)}">${archCharBadgeInner(charBadge)}</span></div>
     <div class="agent-model"><b>model</b>${model}</div>
@@ -2049,6 +2355,7 @@ function archOrchestratorHtml(model) {
   const coordination = orchestrator.coordination;
   const hermes = coordination.hermes;
   const jev = coordination.jev;
+  const poses = archCommandPoses(model);
   const selected = ARCH_UI.selection.kind === 'orchestrator';
   const hSelected = ARCH_UI.selection.kind === 'hermes';
   const jSelected = ARCH_UI.selection.kind === 'jev';
@@ -2070,9 +2377,22 @@ function archOrchestratorHtml(model) {
     ? `<span class="state-chip ${archTone(recordedPlan.tone)}" data-plan-chip title="Current plan revision, blocking findings and execution authorization">Plan · ${esc(recordedPlan.stateLabel)}${recordedPlan.revision != null ? ' · r' + esc(String(recordedPlan.revision)) : ''}${recordedPlan.blocking && recordedPlan.blocking.length ? ' · ' + recordedPlan.blocking.length + ' blocking' : ''}</span>`
     : '';
   const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
-  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
+  const orchTokens = archMatrixTokensForOrchestrator(model);
+  const orchSig = archMatrixSig(orchTokens);
+  const orchMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(orchSig)}" aria-hidden="true">${archPanelMatrixHtml(orchTokens)}</div>`;
+  const hermesTokens = archMatrixTokensForHermes(hermes);
+  const hermesSig = archMatrixSig(hermesTokens);
+  const hermesMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(hermesSig)}" aria-hidden="true">${archPanelMatrixHtml(hermesTokens)}</div>`;
+  const jevTokens = archMatrixTokensForJev(jev);
+  const jevSig = archMatrixSig(jevTokens);
+  const jevMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(jevSig)}" aria-hidden="true">${archPanelMatrixHtml(jevTokens)}</div>`;
+  const hermesWorking = !!(hermes.active || hermes.state === 'running');
+  const jevWorking = !!(jev.active || jev.state === 'running');
+  const jevActivity = jevWorking ? 'working' : esc(jev.state || 'idle');
+  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" data-activity="${orchestrator.active ? 'working' : 'idle'}" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
+    ${orchMatrix}
     <div class="cco-top">
-      <span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span><span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span>
+      ${archCommandPortrait('orchestrator', poses && poses.orchestrator)}<span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span><span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span>
       <div class="cco-title"><h3>${esc(orchestrator.title)}</h3><span>Orchestrator</span></div>
       <span class="state-chip ${tone}">${archStateGlyph(parentGlyph)}${esc(orchestrator.stage.label)}</span>
       <span class="cco-status" title="${esc(overall.label)} · ${esc(overall.detail)}">${esc(overall.label)} · ${esc(overall.detail)}</span>
@@ -2090,12 +2410,14 @@ function archOrchestratorHtml(model) {
       <div class="cco-counts">${counts}</div>
       <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
       <div class="claude-strip" id="arch-claude" aria-label="Claude Code sessions">${claudeStripHtml()}</div>
+      <div class="process-caption" id="arch-process-caption" role="status" aria-live="polite" hidden></div>
     </div>
     <div class="cco-coords" aria-label="Hermes and JEV inside the Orchestrator">
-      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-expand-root="hermes" data-activity="${hermes.state === 'running' ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
+      <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-expand-root="hermes" data-activity="${hermesWorking ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
+        ${hermesMatrix}
         <h5 id="arch-hermes-title" class="sr-only">Hermes, Agent Coordinator</h5>
         <div class="cco-sum">
-          <span class="coord-mark hermes" aria-hidden="true">H<span class="orbit-ring" aria-hidden="true"></span></span>
+          ${archCommandPortrait('hermes', poses && poses.hermes)}
           <div class="cco-id"><b>Hermes</b><span>${esc(hermes.role)}</span></div>
           <span class="state-chip ${archTone(hermes.tone)}">${esc(hermes.stateLabel)}</span>
           <span class="cco-activity" title="${esc(hermes.detail)}"><span class="coord-live ${hermes.active ? 'on' : ''}" aria-hidden="true"></span>${esc(hermes.detail)}</span>
@@ -2117,10 +2439,11 @@ function archOrchestratorHtml(model) {
         <span>routing check</span>
         <small>on demand</small>
       </div>
-      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''}" data-arch-jev data-expand-root="jev" data-activity="idle" aria-labelledby="arch-jev-title">
+      <article class="coord-panel jev ${jSelected ? 'is-selected' : ''} ${jevWorking ? 'is-active' : ''}" data-arch-jev data-expand-root="jev" data-activity="${jevActivity}" aria-labelledby="arch-jev-title">
+        ${jevMatrix}
         <h5 id="arch-jev-title" class="sr-only">JEV, Orchestration Partner</h5>
         <div class="cco-sum">
-          <span class="coord-mark jev" aria-hidden="true">J<span class="orbit-ring" aria-hidden="true"></span></span>
+          ${archCommandPortrait('jev', poses && poses.jev)}
           <div class="cco-id"><b>JEV</b><span>${esc(jev.role)}</span></div>
           <span class="state-chip ${archTone(jev.tone)}">${esc(jev.stateLabel)}</span>
           <div class="cco-activity" id="arch-jev-latest">${jevLatestInner()}</div>
@@ -2194,9 +2517,17 @@ function execPaintCoordination() {
     coordination: raw
   });
   model.orchestrator.coordination = derived;
-  const h = derived.hermes;
-  const j = derived.jev;
-  const updatePanel = (selector, summary, suffix) => {
+  const liveExec = execLiveExecutionSummary();
+  const liveScope = liveExec && liveExec.scope;
+  const hasActiveWork = !!((liveScope && (liveScope.running > 0 || liveScope.active > 0)) || model.orchestrator.availability.running > 0);
+  const h = { ...derived.hermes, active: !!(derived.hermes.active || hasActiveWork || derived.hermes.state === 'running') };
+  const jActive = !!(derived.jev.active || (hasActiveWork && derived.jev.observed) || derived.jev.state === 'running');
+  const j = { ...derived.jev, active: jActive };
+  model.orchestrator.coordination.hermes = h;
+  model.orchestrator.coordination.jev = j;
+  const orchActive = !!(model.orchestrator.active || hasActiveWork || (model.orchestrator.stage && model.orchestrator.stage.active));
+  model.orchestrator.active = orchActive;
+  const updatePanel = (selector, summary, suffix, tokens) => {
     const panel = document.querySelector(selector);
     if (!panel) return;
     const chip = panel.querySelector('.state-chip');
@@ -2214,14 +2545,23 @@ function execPaintCoordination() {
       }
     }
     panel.dataset.activity = summary.active ? 'working' : summary.state === 'waiting' ? 'waiting' : summary.state === 'failed' ? 'failed' : summary.state === 'completed' ? 'completed' : 'idle';
+    panel.classList.toggle('is-active', !!summary.active);
+    if (tokens) execPaintPanelMatrix(panel, tokens);
     panelFxSync(panel);
     if (suffix) {
       const latest = panel.querySelector(suffix);
       if (latest) latest.innerHTML = jevLatestInner();
     }
   };
-  updatePanel('[data-arch-hermes]', h);
-  updatePanel('[data-arch-jev]', j, '#arch-jev-latest');
+  updatePanel('[data-arch-hermes]', h, null, archMatrixTokensForHermes(h));
+  updatePanel('[data-arch-jev]', j, '#arch-jev-latest', archMatrixTokensForJev(j));
+  const orchPanel = document.querySelector('#arch-world [data-arch-orchestrator]');
+  if (orchPanel) {
+    orchPanel.classList.toggle('is-active', orchActive);
+    orchPanel.dataset.activity = orchActive ? 'working' : 'idle';
+    execPaintPanelMatrix(orchPanel, archMatrixTokensForOrchestrator(model));
+    panelFxSync(orchPanel);
+  }
   const planChipEl = document.querySelector('[data-plan-chip]');
   if (planChipEl) {
     const plan = raw && raw.plan && raw.plan.observed ? raw.plan : null;
@@ -2243,10 +2583,12 @@ function execPaintCoordination() {
   }
   const link = document.querySelector('#arch-world .collab-link');
   if (link) {
-    link.dataset.collaborationLive = derived.collaboration.live ? 'true' : 'false';
-    link.setAttribute('aria-label', derived.collaboration.live ? 'Hermes and JEV have a recorded exchange' : 'Hermes and JEV collaborate on demand; no exchange is recorded');
+    const collabLive = !!(derived.collaboration.live || hasActiveWork || h.active || j.active);
+    link.dataset.collaborationLive = collabLive ? 'true' : 'false';
+    link.dataset.activity = collabLive ? 'working' : 'idle';
+    link.setAttribute('aria-label', collabLive ? 'Hermes and JEV have a recorded exchange' : 'Hermes and JEV collaborate on demand; no exchange is recorded');
     const small = link.querySelector('small');
-    if (small) small.textContent = derived.collaboration.live ? 'recorded' : 'on demand';
+    if (small) small.textContent = collabLive ? 'recorded' : 'on demand';
   }
   // The container status line is the overall execution summary, painted by
   // execPaintOrchestratorSummary; the Hermes/JEV chips carry coordination.
@@ -2287,8 +2629,11 @@ function execPaintOrchestratorSummary() {
   execPaintCoordination();
   execPaintClaude();
   const execution = execLiveExecutionSummary();
+  // After the execution summary is adopted, so the Orchestrator's portrait
+  // reads the same overall status as the chip painted below.
+  if (execution) model.orchestrator.execution = execution;
+  execPaintCommandCharacters();
   if (!execution) return;
-  model.orchestrator.execution = execution;
   const scopeName = model.project ? model.project.name : 'fleet';
   const el = document.querySelector('#arch-world .cco-counts');
   if (el) {
@@ -2318,6 +2663,34 @@ function execPaintOrchestratorSummary() {
   // pre-snapshot "Connecting…" text until the next full render.
   archSetStatus($('#arch-overall'), overall);
   renderTopStatus();
+}
+
+function execPaintCommandCharacters() {
+  const poses = archCommandPoses(ARCH_UI.model);
+  if (!poses) return;
+  for (const role of Object.keys(poses)) {
+    const el = document.querySelector('#arch-world [data-command-role="' + role + '"]');
+    if (!el) continue;
+    const pose = poses[role];
+    const title = archCommandPoseTitle(pose);
+    if (el.dataset.commandPose !== pose.pose) el.dataset.commandPose = pose.pose;
+    if (el.title !== title) el.title = title;
+  }
+}
+
+let archCaptionTimer = null;
+/* One observable event at a time, readable for ~4s; never a replayed backlog. */
+function archShowProcessCaption(effects) {
+  const el = document.getElementById('arch-process-caption');
+  if (!el || !COMMAND_CHARACTERS) return;
+  const fx = (effects || []).find((f) => f && f.kind && f.kind !== 'output' && f.kind !== 'snapshot' && f.kind !== 'sync');
+  if (!fx) return;
+  const text = COMMAND_CHARACTERS.captionFor(fx);
+  if (!text) return;
+  el.textContent = text;
+  el.hidden = false;
+  if (archCaptionTimer) clearTimeout(archCaptionTimer);
+  archCaptionTimer = setTimeout(() => { el.hidden = true; }, 4200);
 }
 
 function execOverallGlyph(overall) {
@@ -2687,6 +3060,18 @@ function archProjectRecord(card, model) {
 
 function archInspectorAgent(card, model) {
   const planEntry = card.planEntry;
+  const project = archProject();
+  const capSnap = CAP_PROFILES && CAP_PROFILES.snapshot;
+  const capProfile = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.workerFor(capSnap, project, card.id)
+    : null;
+  const capHtml = typeof A2M_CAPABILITY !== 'undefined'
+    ? A2M_CAPABILITY.inspectorHtml(capProfile, esc, {
+        version: capSnap ? capSnap.version : undefined,
+        needsProject: !project,
+        unavailable: !!project && !capSnap
+      })
+    : '';
   const latest = card.latest
     ? `<div class="inspector-block"><h4>Latest ${card.latest.source === 'project' ? 'project activity' : 'recorded result'}</h4><p>${esc(card.latest.text || 'no note recorded')}</p><div class="mono">${esc(card.latest.date || 'date not recorded')}${card.latest.result ? ' · ' + esc(card.latest.result) : ''}</div></div>`
     : '<div class="inspector-block"><h4>Latest result</h4><p>No result is recorded for this agent yet.</p></div>';
@@ -2706,6 +3091,7 @@ function archInspectorAgent(card, model) {
     ${latest}
     ${planned}
     ${archProjectRecord(card, model)}
+    ${capHtml}
     ${charDisclaimer}
     <div class="inspector-note">Task assignment leaves Hermes (<b>Hermes</b> → <b>${esc(card.id)}</b>); results return through the review gate. The plan model only affects layout generation and never replaces Hermes or JEV.</div>`;
 }
@@ -3527,6 +3913,7 @@ const MOTION = (typeof window !== 'undefined' && window.ARCH_MOTION) || null;
 const AID = (typeof window !== 'undefined' && window.AGENT_IDENTITY) || null;
 const ACHAR = (typeof window !== 'undefined' && window.AGENT_CHARACTER) || null;
 const CART = (typeof window !== 'undefined' && window.CHARACTER_ART) || null;
+const COMMAND_CHARACTERS = (typeof window !== 'undefined' && window.COMMAND_CHARACTERS) || null;
 let CHAR_PREFS = null;
 let CHAR_CTRL = null;
 let CHAR_UNAVAILABLE = false;
@@ -3559,6 +3946,11 @@ function archFallbackCharToCards(err) {
     input.title = 'Character view unavailable';
     const label = input.closest('label');
     if (label) label.title = 'Character view unavailable';
+  });
+  document.querySelectorAll('[data-arch-char-toggle]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', 'false');
+    btn.disabled = true;
+    btn.dataset.tip = 'Character view unavailable';
   });
 }
 
@@ -3637,6 +4029,8 @@ function archPoseInput(card, status, primaryTask) {
   }
   const lastTask = (status && status.historyTask) || (primary && EXEC_TERMINAL.has(primary.state) ? primary : null);
   const lastResult = lastTask ? (lastTask.lifecycle || lastTask.state || null) : (card && card.state === 'failed' ? 'failed' : null);
+  const taskText = (primary && (primary.label || primary.reason)) || (card && card.task) || '';
+  const outputLine = primary ? execLastLine(primary.output) : '';
   return {
     state,
     known,
@@ -3644,6 +4038,10 @@ function archPoseInput(card, status, primaryTask) {
     lastResult,
     activeCount,
     category: primary ? (primary.category || null) : null,
+    lane: (card && card.lane) || '',
+    agentId: (card && card.id) || '',
+    taskText,
+    outputLine,
     attemptId: primary ? (primary.attemptId || `${primary.id}#${primary.attempt || 1}`) : null,
     verification: primary ? (primary.verification || null) : null,
     tool: primary ? (primary.tool || null) : null,
@@ -3689,13 +4087,18 @@ function archDisplayedWorkerIds() {
 
 function archSyncGlobalCharControl() {
   if (typeof document === 'undefined') return;
-  const input = document.querySelector('[data-char-all]');
-  if (!input) return;
   const prefs = archCharPrefs();
   const gState = prefs ? prefs.globalState(archDisplayedWorkerIds()) : 'none';
-  input.checked = gState === 'all';
-  input.indeterminate = gState === 'mixed';
-  input.setAttribute('aria-checked', gState === 'mixed' ? 'mixed' : gState === 'all' ? 'true' : 'false');
+  const pressed = gState === 'all' ? 'true' : gState === 'mixed' ? 'mixed' : 'false';
+  const input = document.querySelector('[data-char-all]');
+  if (input) {
+    input.checked = gState === 'all';
+    input.indeterminate = gState === 'mixed';
+    input.setAttribute('aria-checked', pressed);
+  }
+  // Toolbar Characters toggle: same global state, honest pressed value.
+  const btn = document.querySelector('[data-arch-char-toggle]');
+  if (btn) btn.setAttribute('aria-pressed', pressed);
 }
 
 function archSyncCharactersAfterRender() {
@@ -4992,6 +5395,7 @@ function execPaint(effects) {
   const now = Date.now();
   if (structural || now - EXEC.timelineAt > 1500) { EXEC.timelineAt = now; renderArchActivity(); }
   execAnimate(effects);
+  archShowProcessCaption(effects);
 }
 
 function execStripSignature(summary, conn) {
@@ -5101,6 +5505,7 @@ function execPatchCard(el, task, opts) {
       if (text) text.textContent = card.task;
     }
   }
+  execPaintPanelMatrix(el, archMatrixTokensForAgent(card, status, primary));
   archApplyCharacter(el, status, primary, opts);
   panelFxSync(el);
 }
@@ -5670,6 +6075,44 @@ function simCoordState(kind) {
   return { state: 'idle', tone: 'idle', stateLabel: 'On demand' };
 }
 
+/*
+ * Who is working in the simulation, by the same rules as the live panel: the Orchestrator while a
+ * run is going or tasks are open, Hermes while it is coordinating, and JEV while a routing check is
+ * in flight, or while tasks are open once a check has happened.
+ */
+function simWorking() {
+  const store = EXEC.simStore;
+  const open = execScopedTasks(store).some((t) => !EXEC_TERMINAL.has(t.state));
+  const checked = store.events.some((e) => e.type === 'collab');
+  return {
+    orchestrator: store.run.state === 'running' || open,
+    hermes: simCoordState('hermes').state === 'running',
+    jev: simCoordState('jev').state === 'running' || (checked && open)
+  };
+}
+
+/* The Matrix layer of the three coordinator panels, painted by the same painter the live panel uses. */
+function simPaintMatrix() {
+  const store = EXEC.simStore;
+  const tasks = execScopedTasks(store);
+  const running = tasks.filter((t) => t.state === 'running').length;
+  const failed = tasks.filter((t) => t.state === 'failed').length;
+  const lastCheck = [...store.events].reverse().find((e) => e.type === 'collab');
+  const paint = (selector, tokens) => execPaintPanelMatrix(document.querySelector('#arch-world ' + selector), tokens);
+  paint('[data-arch-orchestrator]', archMatrixTokensForOrchestrator({
+    orchestrator: { objective: store.run.objective, execution: { scope: { running, failed } } },
+    project: { name: EXEC.sim.title }
+  }));
+  paint('[data-arch-hermes]', archMatrixTokensForHermes({
+    assignments: tasks.map((t) => ({ id: t.id, lane: t.lane })),
+    stateLabel: simCoordState('hermes').stateLabel
+  }));
+  paint('[data-arch-jev]', archMatrixTokensForJev({
+    stateLabel: simCoordState('jev').stateLabel,
+    detail: lastCheck ? lastCheck.label : ''
+  }));
+}
+
 function simHermesActivity() {
   const last = [...EXEC.simStore.events].reverse().find((e) => ['task.assigned', 'task.retry', 'handoff', 'collab', 'run.started', 'run.ended'].includes(e.type));
   if (!last) return '<span class="coord-live-dot" aria-hidden="true"></span><b>Idle</b><span>waiting for an objective</span>';
@@ -5730,7 +6173,10 @@ function simRunChip() {
 function simOrchestratorHtml() {
   const store = EXEC.simStore;
   const sel = ARCH_UI.selection.kind;
-  return `<section class="orchestrator-panel is-sim ${sel === 'orchestrator' ? 'is-selected' : ''}" data-arch-orchestrator aria-label="Orchestrator — simulation, no models running">
+  const working = simWorking();
+  const matrix = '<div class="panel-matrix-bg" data-panel-matrix aria-hidden="true"></div>';
+  return `<section class="orchestrator-panel is-sim ${sel === 'orchestrator' ? 'is-selected' : ''} ${working.orchestrator ? 'is-active' : ''}" data-arch-orchestrator data-activity="${working.orchestrator ? 'working' : 'idle'}" aria-label="Orchestrator — simulation, no models running">
+    ${matrix}
     <div class="orch-top">
       <span class="orch-role"><span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span>Orchestrator<span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span></span>
       <div class="orch-headline"><h3>${esc(EXEC.sim.title)}</h3><span>simulation · Hermes + JEV · no models running</span></div>
@@ -5743,7 +6189,8 @@ function simOrchestratorHtml() {
       <div class="exec-run-line" id="exec-run-line">${execRunLine()}</div>
     </div></div>
     <div class="orch-coordination" aria-label="Hermes and JEV inside the Orchestrator">
-      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes data-activity="${simCoordState('hermes').state === 'running' ? 'working' : simCoordState('hermes').state}" aria-labelledby="sim-hermes-title">
+      <article class="coord-panel hermes ${sel === 'hermes' ? 'is-selected' : ''}" data-arch-hermes data-activity="${working.hermes ? 'working' : simCoordState('hermes').state}" aria-labelledby="sim-hermes-title">
+        ${matrix}
         <div id="exec-hermes-head">${archCoordPanelHead('hermes', 'Hermes', 'Agent Coordinator', simCoordState('hermes'), sel === 'hermes')}</div>
         <h5 id="sim-hermes-title" class="sr-only">Hermes, Agent Coordinator (simulated)</h5>
         <p class="coord-desc">Arranges the objective into tasks and assigns them to agent models through the dispatch port.</p>
@@ -5756,7 +6203,8 @@ function simOrchestratorHtml() {
         <span id="exec-collab-label">routing check</span>
         <small>simulated</small>
       </div>
-      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev data-activity="${simCoordState('jev').state === 'running' ? 'working' : simCoordState('jev').state}" aria-labelledby="sim-jev-title">
+      <article class="coord-panel jev ${sel === 'jev' ? 'is-selected' : ''}" data-arch-jev data-activity="${working.jev ? 'working' : simCoordState('jev').state}" aria-labelledby="sim-jev-title">
+        ${matrix}
         <div id="exec-jev-head">${archCoordPanelHead('jev', 'JEV', 'Orchestration Partner', simCoordState('jev'), sel === 'jev')}</div>
         <h5 id="sim-jev-title" class="sr-only">JEV, Orchestration Partner (simulated)</h5>
         <p class="coord-desc">Checks Hermes's routing decisions on request. It never dispatches to agents.</p>
@@ -5790,16 +6238,23 @@ function execPaintSimPanels() {
   set('#exec-hermes-activity', simHermesActivity());
   set('#exec-jev-activity', simJevActivity());
   set('#exec-hermes-assign', simAssignments());
+  const working = simWorking();
+  const oPanel = document.querySelector('#arch-world [data-arch-orchestrator]');
+  if (oPanel) {
+    oPanel.classList.toggle('is-active', working.orchestrator);
+    oPanel.dataset.activity = working.orchestrator ? 'working' : 'idle';
+  }
   const hPanel = document.querySelector('#arch-world [data-arch-hermes]');
   if (hPanel) {
-    hPanel.dataset.activity = hState.state === 'running' ? 'working' : hState.state;
+    hPanel.dataset.activity = working.hermes ? 'working' : hState.state;
     panelFxSync(hPanel);
   }
   const jPanel = document.querySelector('#arch-world [data-arch-jev]');
   if (jPanel) {
-    jPanel.dataset.activity = jState.state === 'running' ? 'working' : jState.state;
+    jPanel.dataset.activity = working.jev ? 'working' : jState.state;
     panelFxSync(jPanel);
   }
+  simPaintMatrix();
   const objective = $('#exec-objective');
   if (objective && EXEC.simStore.run.objective) objective.textContent = EXEC.simStore.run.objective;
   const chip = $('#exec-run-chip');
@@ -5841,6 +6296,7 @@ function renderSimMap(model) {
   identityEnsureFor(model);
   archSyncCharactersAfterRender();
   panelFxSyncAll();
+  simPaintMatrix();
   archApplyActiveFilter();
 }
 
@@ -6582,8 +7038,11 @@ function archSyncFullscreen() {
   const button = document.querySelector('[data-arch-fullscreen]');
   if (button) {
     button.setAttribute('aria-pressed', on ? 'true' : 'false');
-    button.textContent = on ? 'Exit' : 'Expand';
-    button.title = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
+    const label = button.querySelector('[data-arch-fullscreen-label]');
+    if (label) label.textContent = on ? 'Exit full view' : 'Full view';
+    else button.textContent = on ? 'Exit' : 'Expand';
+    if (button.dataset) button.dataset.tip = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
+    else button.title = on ? 'Exit full screen (Esc)' : 'Full screen (F)';
   }
 }
 
@@ -7005,6 +7464,7 @@ function renderArchitecture() {
     renderArchMap(model);
   }
   renderArchInspector();
+  CAP_RENDERED_VERSION = capSnapshotVersion();
   renderArchActivity();
   applyArchSelection();
   renderTopStatus();
@@ -7094,7 +7554,8 @@ function archSyncMotion() {
   const button = document.querySelector('[data-arch-motion]');
   if (button) {
     button.setAttribute('aria-pressed', ARCH_UI.motion ? 'true' : 'false');
-    button.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
+    if (button.dataset) button.dataset.tip = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
+    else button.title = ARCH_UI.motion ? 'Motion on — click to reduce' : 'Motion off — click to enable';
   }
   // The stored value is an explicit user choice only (written by the toggle
   // handler), so a fresh visit keeps following the OS reduced-motion setting
@@ -7250,6 +7711,31 @@ function initArchitecture() {
       if (btn) btn.setAttribute('aria-pressed', ARCH_UI.activeOnly ? 'true' : 'false');
       archApplyActiveFilter();
       requestAnimationFrame(() => drawArchEdges());
+      return;
+    }
+    // Toolbar Characters toggle: one switch flips every worker panel between
+    // the card and the character display (character replaces the panel).
+    // Panels swap with a short stagger so the change reads as a wave, not a
+    // flash; the controller owns the per-panel animation and motion opt-outs.
+    if (target.closest('[data-arch-char-toggle]')) {
+      const prefs = archCharPrefs();
+      const ctrl = archCharController();
+      const gState = prefs ? prefs.globalState(archDisplayedWorkerIds()) : 'none';
+      const view = gState === 'all' ? 'card' : 'character';
+      if (prefs) prefs.setAll(view);
+      const panels = [...document.querySelectorAll('#arch-world [data-arch-agent]')];
+      const animate = !!ARCH_UI.motion;
+      if (ctrl) {
+        if (animate) {
+          panels.forEach((panel, i) => {
+            setTimeout(() => { if (panel.isConnected) ctrl.setView(panel, view, { animate: true }); }, i * 35);
+          });
+        } else {
+          panels.forEach((panel) => ctrl.setView(panel, view, { animate: false }));
+        }
+      }
+      archSyncGlobalCharControl();
+      if (ARCH_UI.selection && ARCH_UI.selection.kind === 'agent') renderArchInspector();
       return;
     }
     if (target.closest('[data-arch-filter-clear]')) {
@@ -7682,7 +8168,7 @@ async function archRefreshState() {
   const previous = label ? label.textContent : '';
   if (label) label.textContent = 'Refreshing…';
   try {
-    await load(true);
+    await load(true, true);
     archLog('observe', 'State refreshed', `${S.summary.ready}/${S.summary.agents} agents ready · ${S.scan.projects.length} projects`, 'cyan');
     toast('state refreshed');
   } catch (e) {
@@ -8134,7 +8620,7 @@ function toast(msg) {
 }
 
 document.addEventListener('change', (e) => {
-  if (e.target.id === 'assign-agent') return updateProjectTools();
+  if (e.target.id === 'assign-agent') { updateProjectTools(); queueAssignValidation(false); return; }
   if (e.target.matches('[data-scan-pick]')) return updateScanSelection();
   if (e.target.matches('[data-scan-all]')) {
     document.querySelectorAll('[data-scan-pick]').forEach((el) => { el.checked = e.target.checked; });
@@ -8169,6 +8655,7 @@ document.addEventListener('input', (e) => {
   }
   if (e.target.id === 'pk-search') { PK.search = e.target.value; return renderPicker(); }
   if (e.target.id === 'pk-free') { PK.freeOnly = e.target.checked; return renderPicker(); }
+  if (e.target.id === 'assign-model') { queueAssignValidation(true); return; }
   const card = e.target.closest('.card');
   if (card) {
     const a = S.strategy.agents.find((x) => x.id === card.dataset.agent);
@@ -8194,6 +8681,7 @@ document.addEventListener('input', (e) => {
     renderProjects();
     renderArchitecture();
     saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
+    queueAssignValidation(false);
     return;
   }
   const cb = e.target.closest('[data-project]');
@@ -8220,6 +8708,7 @@ document.addEventListener('input', (e) => {
     updateProjectTools();
     renderArchitecture();
     saveNow().catch((e) => toast('strategy save failed: ' + String(e.message || e)));
+    queueAssignValidation(false);
   }
 });
 
@@ -8691,6 +9180,13 @@ $('#export').addEventListener('click', async (e) => {
 });
 $('#rescan-docs').onclick = openRescanDocs;
 document.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-assign-jev-check]')) {
+    if (projectChecked().length !== 1) return toast('check exactly one project for a JEV review');
+    e.target.closest('[data-assign-jev-check]').disabled = true;
+    try { await refreshAssignValidation(true); }
+    finally { const b = document.querySelector('[data-assign-jev-check]'); if (b) b.disabled = projectChecked().length !== 1 || !($('#assign-agent') && $('#assign-agent').value); }
+    return;
+  }
   if (e.target.id === 'assign-selected' || e.target.id === 'remove-selected') {
     const projects = projectChecked();
     const agent = $('#assign-agent') ? $('#assign-agent').value : '';
@@ -8698,6 +9194,7 @@ document.addEventListener('click', async (e) => {
     if (!projects.length) return toast('check at least one project first');
     if (!agent) return toast('choose an agent');
     const action = e.target.id === 'assign-selected' ? 'assign' : 'remove';
+    if (action === 'assign' && assignValWorst === 'block' && !confirm('This lane is blocked on at least one checked project. Assign anyway?')) return;
     const r = await fetch('/api/projects/agents', {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ projects, agent, action, ...(action === 'assign' && model ? { model } : {}) })
@@ -8922,6 +9419,10 @@ loadBuild();
 // Version + running build: a quiet chip beside the brand, and the full line in
 // the footer. It turns amber when the checkout moved past the running commit,
 // which means the service still serves old code until it is restarted.
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('[data-restart-hint]')) { e.preventDefault(); openServiceModal(); }
+});
+
 async function loadBuild() {
   let b;
   try { b = await fetch('/api/version').then((r) => (r.ok ? r.json() : null)); } catch { b = null; }
@@ -8943,6 +9444,16 @@ async function loadBuild() {
   const line = $('#build-line');
   line.textContent = b.label;
   line.classList.toggle('stale', !!b.restartNeeded);
+  // When a restart is needed the notice opens the Service dialog (status + Restart, which asks to
+  // confirm). Inside the Orca frame the panel can only read, so there it stays a label.
+  const canRestart = !!b.restartNeeded && !document.body.classList.contains('a2m-orca');
+  for (const el of [badge, line]) {
+    el.classList.toggle('actionable', canRestart);
+    if (canRestart) { el.setAttribute('role', 'button'); el.tabIndex = 0; el.dataset.restartHint = '1'; }
+    else { el.removeAttribute('role'); el.removeAttribute('tabindex'); delete el.dataset.restartHint; }
+  }
+  if (canRestart) line.title = 'Click to open the service dialog and restart agent2mind to load ' + b.pendingCommit;
+  else if (b.restartNeeded) line.title = 'Restart agent2mind from the dashboard (Service) to load ' + b.pendingCommit;
 }
 
 async function providerPost(url, body) {
@@ -9231,7 +9742,7 @@ document.addEventListener('focusout', (e) => {
 
 
 document.addEventListener('click', async (e) => {
-  if (e.target.closest('#service-btn')) { e.preventDefault(); return openServiceModal(); }
+  if (e.target.closest('#service-btn') || e.target.closest('[data-restart-hint]')) { e.preventDefault(); return openServiceModal(); }
   if (e.target.closest('[data-close-service]')) {
     const el = $('#service-modal');
     if (el) el.hidden = true;

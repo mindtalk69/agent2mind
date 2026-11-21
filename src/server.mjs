@@ -24,6 +24,8 @@ import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
 import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
+import { createRegistryStore, createRegistryScheduler, catalogChecks, adviseWorkers, validateAssignment, jevEvidence } from './capability-registry.mjs';
+import { checkDecision } from './jev.mjs';
 import { codexRateLimits } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
@@ -175,6 +177,20 @@ function refreshCapabilitiesSnapshot() {
   writeCapabilitiesSnapshot(caps);
   return caps;
 }
+// Capability registry: advisory profiles with provenance. Off with A2M_CAPABILITY_REGISTRY=off.
+const REGISTRY_STORE = createRegistryStore();
+const REGISTRY = process.env.A2M_CAPABILITY_REGISTRY === 'off' ? null : createRegistryScheduler({
+  store: REGISTRY_STORE,
+  refreshMs: (Number(process.env.A2M_CAPABILITY_REFRESH_HOURS) || 24) * 3600e3,
+  log: (m) => console.log('  ' + m)
+});
+
+// A lane added, removed or switched to another model starts a registry pass.
+function registryTick(caps) {
+  if (REGISTRY && caps) { const p = REGISTRY.tick(caps); if (p) p.catch(() => {}); }
+  return caps;
+}
+
 function safeRefreshCapabilities() {
   try { return refreshCapabilitiesSnapshot(); }
   catch (e) { console.error('capabilities refresh failed:', String((e && e.message) || e)); return null; }
@@ -425,7 +441,74 @@ const server = http.createServer(async (req, res) => {
       res.on('error', close);
       return;
     }
-    if (url.pathname === '/api/state') return json(res, 200, state({ refresh: url.searchParams.get('refresh') === '1' }));
+    if (url.pathname === '/api/state') {
+      const fleetRefresh = url.searchParams.get('refresh') === '1';
+      const st = state({ refresh: fleetRefresh });
+      // The dashboard's Refresh is a fleet refresh: re-check capability evidence too
+      // (background; cooldown shared with the manual route).
+      if (fleetRefresh && REGISTRY && st.capabilities) REGISTRY.manual(st.capabilities, 'fleet refresh').catch(() => {});
+      return json(res, 200, st);
+    }
+    if (url.pathname === '/api/capabilities/profiles' && req.method === 'GET') {
+      const version = url.searchParams.get('version');
+      const project = url.searchParams.get('project');
+      const snap = version ? REGISTRY_STORE.get(version) : REGISTRY_STORE.current();
+      if (version && !snap) return json(res, 404, { ok: false, error: 'unknown version' });
+      const scoped = snap && project ? { ...snap, workers: snap.workers.filter((w) => w.project === project) } : snap;
+      return json(res, 200, { ok: true, enabled: !!REGISTRY, status: REGISTRY ? REGISTRY.status() : null, snapshot: scoped || null });
+    }
+    // Validate a proposed lane assignment before it is saved (Projects dropdown). Read-only;
+    // &jev=1 additionally asks JEV with the real values (one project only: it is a paid call).
+    if (url.pathname === '/api/capabilities/validate-assignment' && req.method === 'GET') {
+      const q = url.searchParams;
+      const agent = q.get('agent') || '';
+      if (!agent) return json(res, 400, { ok: false, error: 'agent is required' });
+      const projects = (q.get('projects') || '').split(',').map((p) => p.trim()).filter(Boolean);
+      if (!projects.length) return json(res, 400, { ok: false, error: 'projects is required' });
+      const st = state({});
+      const snap = REGISTRY_STORE.current();
+      const out = validateAssignment({ caps: st.capabilities, snapshot: snap, projects, agent, model: q.get('model') || '', catalogModel: q.get('catalogModel') || null });
+      if (q.get('jev') === '1') {
+        if (projects.length !== 1) return json(res, 400, { ok: false, error: 'JEV checks one project at a time' });
+        const r0 = out.results[0];
+        const ev = jevEvidence({ version: snap && snap.version, models: snap ? snap.models : {}, workers: [] }, projects[0], []);
+        out.jev = await checkDecision({
+          task: `Assign ${agent}${out.model ? '/' + out.model : ''} as a lane in project ${projects[0]}`,
+          decision: `Lane assignment ${agent}/${out.model || '(agent default)'}: local verdict ${r0.verdict}; checks ${r0.checks.map((c) => c.id + ':' + c.status).join(', ')}`,
+          candidates: [`${agent}/${out.model || ''}`],
+          evidence: { ...ev, candidates: [{ worker: agent, proposed: true, model: out.model, catalogModel: out.catalogModel, checks: r0.checks, blockers: r0.blockers }] },
+          coordination: { project: projects[0], actor: 'dashboard', capabilitySnapshot: snap && snap.version }
+        });
+      }
+      return json(res, 200, { ok: true, ...out });
+    }
+    // Advisory routing from registry evidence. Never dispatches.
+    if (url.pathname === '/api/capabilities/advise' && req.method === 'GET') {
+      const q = url.searchParams;
+      const num = (k) => (q.get(k) && Number.isFinite(Number(q.get(k))) ? Number(q.get(k)) : null);
+      const out = adviseWorkers(REGISTRY_STORE.current(), q.get('project') || '', {
+        taskType: q.get('taskType') || '',
+        tools: (q.get('tools') || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12),
+        minContext: num('minContext'), vision: q.get('vision') === '1', maxInputPricePerM: num('maxInputPricePerM')
+      });
+      return json(res, 200, out);
+    }
+    // JEV's catalog-consistency check for one worker against one exact snapshot version.
+    if (url.pathname === '/api/capabilities/profiles/check' && req.method === 'GET') {
+      const version = url.searchParams.get('version');
+      const snap = version ? REGISTRY_STORE.get(version) : REGISTRY_STORE.current();
+      if (version && !snap) return json(res, 404, { ok: false, error: 'unknown version' });
+      const tools = (url.searchParams.get('tools') || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 12);
+      const out = catalogChecks(snap, url.searchParams.get('worker') || '', { requiredTools: tools });
+      return json(res, out.error ? 404 : 200, { ...out, superseded: !!(snap && snap.supersededBy), supersededBy: (snap && snap.supersededBy) || null });
+    }
+    if (url.pathname === '/api/capabilities/profiles/refresh' && req.method === 'POST') {
+      if (!REGISTRY) return json(res, 409, { ok: false, error: 'capability registry is off' });
+      const caps = safeRefreshCapabilities();
+      if (!caps) return json(res, 500, { ok: false, error: 'capabilities could not be built' });
+      const out = await REGISTRY.manual(caps);
+      return json(res, out.ok ? 200 : out.error === 'cooldown' ? 429 : 409, out);
+    }
     if (url.pathname === '/api/capabilities' && req.method === 'GET') {
       const st = state({ refresh: url.searchParams.get('refresh') === '1' });
       const taskType = url.searchParams.get('taskType') || '';
@@ -440,7 +523,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const saved = S.saveStrategy(b.strategy);
       cache = { at: 0, value: null };
-      safeRefreshCapabilities();
+      registryTick(safeRefreshCapabilities());
       return json(res, 200, { ok: true, strategy: saved });
     }
     if (url.pathname === '/api/plan' && req.method === 'POST') {
@@ -475,7 +558,7 @@ const server = http.createServer(async (req, res) => {
       const plan = S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd });
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
-      safeRefreshCapabilities();
+      registryTick(safeRefreshCapabilities());
       return json(res, 200, {
         ...result,
         plan: S.redactPlan(plan),
@@ -495,7 +578,7 @@ const server = http.createServer(async (req, res) => {
       if (!result.ok) return json(res, 400, { error: result.errors.join('; '), errors: result.errors });
       const saved = S.saveStrategy(result.strategy);
       cache = { at: 0, value: null };
-      safeRefreshCapabilities();
+      registryTick(safeRefreshCapabilities());
       return json(res, 200, { ok: true, projects: result.updated, warnings: result.warnings || [], strategy: saved });
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/context') && req.method === 'GET') {
@@ -1098,7 +1181,7 @@ for (const [label, fn] of [['models', OR.refreshModels], ['credits', OR.refreshC
   try { await fn(); } catch (e) { console.log('  openrouter ' + label + ': ' + (e && e.message || e)); }
 }
 
-setInterval(safeRefreshCapabilities, 60000).unref();
+setInterval(() => registryTick(safeRefreshCapabilities()), 60000).unref();
 
 server.listen(PORT, HOST, () => {
   const st = state();

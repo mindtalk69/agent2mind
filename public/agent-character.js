@@ -163,6 +163,22 @@
     return { viewFor, setAgent, setAll, globalState, snapshot };
   }
 
+  function inferActivity(src) {
+    const s = src && typeof src === 'object' ? src : {};
+    const lane = String(s.lane || '');
+    const agentId = String(s.agentId || s.agent || '').toLowerCase();
+    const taskText = String(s.taskText || s.task || s.reason || '');
+    const hay = `${lane} ${taskText}`;
+    // Whole words only: a bare /ui/ or /ci/ also matches "build", "quick", "decision".
+    if (/\b(ui|frontend|core|impl\w*)\b/i.test(hay) || ['codex', 'agy', 'cline', 'qwen'].includes(agentId)) return 'implementation';
+    if (/\b(tests?|testing|ci|qa|verif\w*)\b/i.test(hay) || agentId === 'pi') return 'testing';
+    if (/\b(perf\w*|refactor\w*|review\w*|audit\w*|second opinion)\b/i.test(hay) || ['grok', 'codebuddy', 'kimi'].includes(agentId)) return 'review';
+    if (/\b(docs?|documentation|migrat\w*|scribe)\b/i.test(hay) || agentId === 'muse') return 'documentation';
+    if (/\b(api|integrat\w*)\b/i.test(hay) || ['opencode', 'goose'].includes(agentId)) return 'integration';
+    if (/\b(research\w*|tail|scan\w*)\b/i.test(hay) || agentId === 'dsh') return 'research';
+    return null;
+  }
+
   function poseFor(input) {
     const src = input && typeof input === 'object' ? input : {};
     const count = Math.max(0, Number(src.activeCount) || 0);
@@ -192,9 +208,11 @@
       else base = 'idle';
     }
 
-    const activity = base === 'working'
-      ? (VALID_CATEGORIES.has(src.category) ? src.category : 'neutral')
-      : null;
+    let activity = null;
+    if (base === 'working') {
+      if (VALID_CATEGORIES.has(src.category)) activity = src.category;
+      else activity = inferActivity(src) || 'neutral';
+    }
 
     const showPass = base === 'working' && activity === 'testing' && src.verification === 'passed';
     const showTool = base === 'working' && !!(src.tool && src.tool.label);
@@ -392,16 +410,80 @@
       }
     };
 
+    const stopReaction = (animation) => {
+      if (!animation) return;
+      try {
+        if (typeof animation.cancel === 'function') animation.cancel();
+        else if (typeof animation.kill === 'function') animation.kill();
+      } catch {}
+      activeTweens.delete(animation);
+    };
+
+    const nativeReaction = (reactWrap, reaction) => {
+      if (!reactWrap || typeof reactWrap.animate !== 'function') return null;
+      const sequences = {
+        acknowledge: [
+          { transform: 'translateY(0) scale(1) rotate(0deg)' },
+          { transform: 'translateY(2px) scale(1.04,.96) rotate(-3deg)', offset: .22 },
+          { transform: 'translateY(-5px) scale(.97,1.05) rotate(3deg)', offset: .58 },
+          { transform: 'translateY(0) scale(1) rotate(0deg)' }
+        ],
+        success: [
+          { transform: 'translateY(0) scale(1) rotate(0deg)' },
+          { transform: 'translateY(2px) scale(1.06,.94) rotate(-2deg)', offset: .16 },
+          { transform: 'translateY(-9px) scale(.95,1.07) rotate(4deg)', offset: .46 },
+          { transform: 'translateY(-2px) scale(1.02,.98) rotate(-1deg)', offset: .76 },
+          { transform: 'translateY(0) scale(1) rotate(0deg)' }
+        ],
+        fault: [
+          { transform: 'translate(0,0) rotate(0deg)' },
+          { transform: 'translate(-3px,2px) rotate(-4deg)', offset: .2 },
+          { transform: 'translate(4px,1px) rotate(4deg)', offset: .4 },
+          { transform: 'translate(-2px,1px) rotate(-2deg)', offset: .62 },
+          { transform: 'translate(0,0) rotate(0deg)' }
+        ],
+        'wind-down': [
+          { transform: 'translateY(-2px) scale(1)' },
+          { transform: 'translateY(3px) scale(1.03,.96)', offset: .48 },
+          { transform: 'translateY(0) scale(1)' }
+        ]
+      };
+      const durations = { acknowledge: 900, success: 1200, fault: 1000, 'wind-down': 900 };
+      const frames = sequences[reaction];
+      if (!frames) return null;
+      try {
+        return reactWrap.animate(frames, {
+          duration: durations[reaction],
+          easing: 'cubic-bezier(.22,.75,.24,1)',
+          fill: 'none'
+        });
+      } catch {
+        return null;
+      }
+    };
+
     const defaultPlay = (el, reaction) => {
-      if (!el || !reaction || !motionAllowedFor(el) || !hasGsap()) return;
+      if (!el || !reaction || !motionAllowedFor(el)) return;
       const reactWrap = el.querySelector ? el.querySelector('.char-react') : null;
       if (!reactWrap) return;
       const prev = reactTweens.get(reactWrap);
       if (prev) {
-        try { prev.kill(); } catch {}
-        activeTweens.delete(prev);
+        stopReaction(prev);
         reactTweens.delete(reactWrap);
       }
+      const native = nativeReaction(reactWrap, reaction);
+      if (native) {
+        activeTweens.add(native);
+        reactTweens.set(reactWrap, native);
+        if (native.finished && typeof native.finished.then === 'function') {
+          native.finished.then(() => {
+            activeTweens.delete(native);
+            if (reactTweens.get(reactWrap) === native) reactTweens.delete(reactWrap);
+          }).catch(() => {});
+        }
+        return;
+      }
+      if (!hasGsap()) return;
       const g = root.gsap;
       try {
         const tl = g.timeline({
@@ -440,7 +522,7 @@
 
     const defaultKill = () => {
       for (const tl of activeTweens) {
-        try { tl.kill(); } catch {}
+        stopReaction(tl);
       }
       activeTweens.clear();
       reactTweens.clear();
@@ -546,6 +628,14 @@
 
     const writePoseAttrs = (el, pose) => {
       if (!el || !el.dataset || !pose) return;
+      if (pose.base === 'unknown') {
+        const reactWrap = el.querySelector ? el.querySelector('.char-react') : null;
+        const active = reactWrap ? reactTweens.get(reactWrap) : null;
+        if (active) {
+          stopReaction(active);
+          reactTweens.delete(reactWrap);
+        }
+      }
       const id = el.dataset.archAgent || '';
       const arch = el.dataset.charArchetype || archetypeFor(id);
       el.dataset.charArchetype = arch;
@@ -623,6 +713,7 @@
 
     return {
       prefs,
+      play,
       observePanel,
       syncZoomTier,
       startPerfSample,
@@ -644,6 +735,7 @@
     variantFor,
     memoryStore,
     createPrefs,
+    inferActivity,
     poseFor,
     reactionFor,
     badgeFor,

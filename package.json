@@ -1,9 +1,12 @@
 {
   "name": "agent2mind",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
+  "license": "MIT",
   "description": "Master agent fleet strategy: observe every coding agent, diagnose why it fails, set model + flags, apply per project.",
+  "repository": { "type": "git", "url": "git+https://github.com/mindtalk69/agent2mind.git" },
+  "homepage": "https://github.com/mindtalk69/agent2mind#readme",
+  "bugs": { "url": "https://github.com/mindtalk69/agent2mind/issues" },
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node src/server.mjs",
@@ -17,6 +20,17 @@
     "lane": "node src/cli.mjs lane"
   },
   "bin": {
+    "agent2mind": "bin/agent2mind.mjs",
     "agent-project": "bin/agent-project"
-  }
+  },
+  "files": [
+    "bin",
+    "src",
+    "public",
+    "mcp",
+    "deploy",
+    "data/routing-policy.json",
+    "docs/hermes-supervisor-instructions.txt",
+    "GUIDE.md"
+  ]
 }

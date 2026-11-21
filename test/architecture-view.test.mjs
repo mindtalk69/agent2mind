@@ -9,6 +9,7 @@ const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
 const app = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 const art = fs.readFileSync(path.join(ROOT, 'public', 'character-art.js'), 'utf8');
 const characterController = fs.readFileSync(path.join(ROOT, 'public', 'agent-character.js'), 'utf8');
+const compactCss = fs.readFileSync(path.join(ROOT, 'public', 'compact-panel.css'), 'utf8');
 
 test('panel headers derive from current runs, never the stale availability guess', () => {
   assert.match(app, /function panelExecStatus\(card, summary\)/);
@@ -41,6 +42,37 @@ test('coordination panels are painted from recorded handoffs, not dashboard gues
   assert.match(app, /not observed/);
   assert.match(app, /data-arch-hermes/);
   assert.match(app, /#arch-jev-latest/);
+});
+
+test('leadership cast renders role-specific portraits and evidence-bound poses', () => {
+  assert.match(html, /command-characters\.js/);
+  assert.match(app, /function archCommandPortrait\(role/);
+  // One function feeds both the first render and the live repaint, so a
+  // portrait cannot start out claiming a pose the records do not support.
+  assert.match(app, /function archCommandPoses\(model\)/);
+  assert.match(app, /lib\.poseFor\('orchestrator', \{ stage,[^}]*overall: archOverall\(model\)/);
+  assert.match(app, /archCommandPortrait\('orchestrator', poses && poses\.orchestrator\)/);
+  assert.doesNotMatch(app, /archCommandPortrait\('\w+', \w+\.active \?/);
+  assert.match(app, /archCommandPortrait\('orchestrator'/);
+  assert.match(app, /archCommandPortrait\('hermes'/);
+  assert.match(app, /archCommandPortrait\('jev'/);
+  assert.match(app, /function execPaintCommandCharacters\(/);
+  assert.match(app, /COMMAND_CHARACTERS\.captionFor/);
+});
+
+test('Orca compact surface keeps characters and essential operational text visible', () => {
+  assert.match(html, /compact-panel\.css/);
+  assert.match(compactCss, /body\.a2m-orca/);
+  assert.match(compactCss, /\.agent-panel\[data-view="character"\]/);
+  assert.match(compactCss, /\.agent-task/);
+  assert.match(compactCss, /\.agent-model/);
+  assert.match(compactCss, /\.command-portrait/);
+  // The portraits belong to the dashboard, not to the plugin: their base
+  // style must not depend on the class only the Orca bridge sets.
+  assert.match(css, /^\.coord-mark\.command-portrait\{/m);
+  assert.match(css, /^\.process-caption\{/m);
+  assert.match(compactCss, /@media\(max-width:640px\)/);
+  assert.doesNotMatch(compactCss, /\.state-chip\{[^}]*display:none/);
 });
 
 test('JEV shows the latest real exchange or an explicit not-observed state', () => {
@@ -184,6 +216,18 @@ test('readable view keeps its name and tooltip', () => {
   assert.match(html, /data-arch-read/);
 });
 
+test('every map view button pairs its label with an icon and a styled tooltip', () => {
+  for (const [attr, label] of [['data-arch-read', 'Readable view'], ['data-arch-fit', 'Fit all'], ['data-arch-focus', 'Focus'], ['data-arch-reset', 'Reset']]) {
+    const at = html.indexOf(attr);
+    assert.notEqual(at, -1, attr + ' exists');
+    const button = html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at));
+    assert.match(button, /<svg class="tool-icon"/, attr + ' has an icon');
+    assert.match(button, /data-tip="/, attr + ' uses the styled, theme-aware tooltip');
+    assert.doesNotMatch(button, / title="/, attr + ' has no native title competing with it');
+    assert.match(button, new RegExp(label), attr + ' keeps its label');
+  }
+});
+
 test('the panel toggle is reachable from the keyboard', () => {
   assert.match(app, /e\.key === 'i' \|\| e\.key === 'I'/);
   assert.match(html, /I to toggle the details drawer/);
@@ -284,7 +328,10 @@ test('agent panel includes character toggle and stage while reusing card namepla
 });
 
 test('global character control, mascot disclaimer and declared task category in inspector', () => {
-  assert.match(html, /<input[^>]*type="checkbox"[^>]*data-char-all/);
+  assert.match(html, /<button[^>]*data-arch-char-toggle[^>]*aria-pressed="false"/);
+  assert.match(html, /<button[^>]*data-arch-char-toggle[^>]*data-tip="Characters/, 'Characters uses the styled, theme-aware tooltip');
+  assert.doesNotMatch(html, /<button[^>]*data-arch-char-toggle[^>]* title="/, 'no native title competing with it');
+  assert.match(html, /id="arch-char-perf-note" hidden/);
   assert.match(html, /Applies to agents added later, until you change one individually\./);
   assert.match(app, /Original illustration · not an official provider mascot/);
   assert.match(app, /Category: \$\{esc\(task\.category\)\}\$\{task\.categorySource \? ' \(' \+ esc\(task\.categorySource\) \+ '\)' : ''\}/);
@@ -303,7 +350,11 @@ test('character working loops multiply a unitless duration factor, never two tim
   const defs = [...css.matchAll(/--char-var-dur:([^;}]+)/g)].map((m) => m[1].trim());
   assert.ok(defs.length >= 4, `expected base + 3 variant --char-var-dur definitions, saw ${defs.length}`);
   for (const v of defs) assert.match(v, /^\d+(\.\d+)?$/, `unitless factor, saw "${v}"`);
-  assert.match(css, /calc\(1\.8s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(1s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(0\.5s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(0\.32s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(0\.4s \* var\(--char-var-dur/);
+  assert.match(css, /calc\(0\.38s \* var\(--char-var-dur/);
 });
 
 test('animated accessory groups carry no transform attribute that CSS motion would override', () => {
@@ -357,8 +408,6 @@ test('playful transition reactions stay on the separate GSAP wrapper', () => {
   assert.match(characterController, /clearProps:\s*'transform'/);
   assert.doesNotMatch(css, /\.char-react\{[^}]*animation:/);
 });
-
-
 
 test('provider catalog escapes content and keeps a letter fallback beneath product icons', async () => {
   const vm = await import('node:vm');

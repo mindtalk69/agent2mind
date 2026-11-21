@@ -3,8 +3,8 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 
 export const KEY_FILE = path.join(P.STATE_DIR, 'openrouter.key');
-const MODELS_CACHE = path.join(P.ROOT, 'data', 'openrouter-models.json');
-const CREDITS_CACHE = path.join(P.ROOT, 'data', 'openrouter-credits.json');
+const MODELS_CACHE = P.dataFile('openrouter-models.json');
+const CREDITS_CACHE = P.dataFile('openrouter-credits.json');
 const MODELS_TTL = 6 * 3600e3, CREDITS_TTL = 60e3;
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 

@@ -18,6 +18,26 @@ A2M_RUN_AS=orca ./bin/serve.sh    # manage Orca's agents (uses sudo)
 PORT=7318 ./bin/serve.sh          # standalone alongside the Orca service
 ```
 
+Installed with npm, the same server is the `agent2mind` command, and it can keep itself running:
+
+```bash
+npm install -g agent2mind
+agent2mind serve --port 7317                # this terminal
+agent2mind install-service --port 7317      # systemd user unit (Linux) or LaunchAgent (macOS), no sudo
+agent2mind uninstall-service --port 7317
+```
+
+`install-service` binds loopback by default. With `--host <address>` it generates an access token
+(or takes `A2M_TOKEN`) and stores it owner-only; `--dry-run` prints the unit without writing it.
+A port other than 7317 gets its own unit name, so two instances can coexist — give the second one
+`--state <dir>`.
+
+Where it keeps its data: from a git checkout, in the repo's `data/`, as before. Installed with npm,
+the package folder is replaced on every upgrade, so strategy, providers, caches and logs live in
+`<state dir>/data` instead (default `~/.config/agent2mind/data`; `--state` or `AGENT2MIND_STATE`
+moves it, and each instance with its own state has its own data). `AGENT2MIND_DATA` overrides the
+folder outright. A fresh install starts from a neutral strategy built from the agents it finds.
+
 The server runs as the account that owns the agents it should manage. By default that is **the
 current account** and its `$HOME`; `A2M_RUN_AS=orca` switches to Orca. The account matters because
 `~/.pi`, `~/.profile`, `~/.bashrc`, the agent binaries and the credential vault all live in that

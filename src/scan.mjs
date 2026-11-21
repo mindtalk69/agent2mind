@@ -80,6 +80,26 @@ export function scanCoordinators({ whichFn = which, coordinators = COORDINATORS 
   });
 }
 
+// Models an agent's own CLI lists (e.g. `opencode models`), cached for 6 h. The Orca model
+// catalog only exists where the Orca desktop app runs; on a server the CLI is the ground truth.
+// A failed or slow listing returns the last good list (or none), never invented ids.
+export function cliModels(def, { file = path.join(P.STATE_DIR, 'cli-models.json'), now = Date.now(), ttlMs = 6 * 3600e3, run = null } = {}) {
+  if (!def || !Array.isArray(def.modelsCmd) || !def.bin) return [];
+  let cache = {};
+  try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
+  const hit = cache[def.id];
+  if (hit && now - Date.parse(hit.at) < ttlMs) return hit.models || [];
+  let models = null;
+  try {
+    const out = run ? run(def.bin, def.modelsCmd) : execFileSync(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    models = [...new Set(String(out).split('\n').map((l) => l.trim()).filter((l) => /^[A-Za-z0-9][\w.:@/-]*$/.test(l)))].slice(0, 1000);
+  } catch { models = null; }
+  if (!models || !models.length) return (hit && hit.models) || [];
+  cache[def.id] = { at: new Date(now).toISOString(), models };
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(cache)); } catch {}
+  return models;
+}
+
 export function readCatalog() {
   const raw = read(P.CATALOG);
   if (!raw) return {};
@@ -282,6 +302,10 @@ export function orcaVersion() {
   try { return execFileSync('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
 }
 
+export function isWorktreeCheckout(dir) {
+  try { return fs.statSync(path.join(dir, '.git')).isFile() && /^gitdir:\s*.+\/worktrees\//m.test(fs.readFileSync(path.join(dir, '.git'), 'utf8')); } catch { return false; }
+}
+
 export function scanProjects() {
   const projects = [];
   for (const root of P.PROJECT_ROOTS) {
@@ -295,6 +319,9 @@ export function scanProjects() {
       const isRepo = !!exists(path.join(dir, '.git'));
       const hasFleetMarker = !!exists(path.join(dir, 'tasks', 'ROUTING-LOG.md')) || !!exists(path.join(dir, 'docs', 'agents', 'fleet.json'));
       if (!isRepo && !hasFleetMarker) continue;
+      // A linked git worktree (".git" is a file pointing at another repo) is a second checkout of
+      // a project already listed, not a project of its own.
+      if (isWorktreeCheckout(dir)) continue;
       let branch = null;
       try { branch = execFileSync('git', ['-C', dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch {}
       const logPath = path.join(dir, 'tasks', 'ROUTING-LOG.md');
@@ -378,7 +405,7 @@ export function scanAgents() {
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
-    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id)])];
+    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id), ...cliModels(binPath ? { ...def, bin: binPath } : def)])];
     if (def.catalog === 'pi' && pi?.model && !advertised.includes(pi.model)) advertised.unshift(pi.model);
     // A deployment name configured for a custom provider is the model the agent will use,
     // even when the vendor catalog advertises different ids.
@@ -386,6 +413,9 @@ export function scanAgents() {
     if (def.id === 'goose' && gooseManaged && !advertised.includes(goose.model)) advertised.unshift(goose.model);
     if (def.id === 'kimi' && kimi.model && !advertised.includes(kimi.model)) advertised.unshift(kimi.model);
     if (def.id === 'codebuddy' && codebuddy.model && !advertised.includes(codebuddy.model)) advertised.unshift(codebuddy.model);
+    // cline talks to an OpenAI-compatible endpoint (Azure): the deployment named in its flags is
+    // the model it runs; there is no vendor catalog to list it from.
+    if (def.id === 'cline' && modelFromFlags && !advertised.includes(modelFromFlags)) advertised.unshift(modelFromFlags);
     let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     return {

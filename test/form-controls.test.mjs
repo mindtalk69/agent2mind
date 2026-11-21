@@ -61,8 +61,9 @@ test('select-like buttons and toggles follow the same theme', () => {
 });
 
 test('no theme override can wipe the chevron with a background shorthand', () => {
-  // The light-theme form override must use the background-color longhand.
-  const start = css.indexOf('html[data-theme="light"] .addform input,');
+  // The light-theme form override (now also covering pinned presets) must use
+  // the background-color longhand.
+  const start = css.indexOf(':is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .addform input,');
   assert.notEqual(start, -1, 'the light form override exists');
   const body = css.slice(start, css.indexOf('}', start));
   assert.match(body, /background-color:var\(--input-bg\)/);

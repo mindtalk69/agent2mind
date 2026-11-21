@@ -298,7 +298,15 @@ export function mergeFleet(existingRaw, generated) {
   // dispatcher support. Drop it on merge so a regenerated fleet cannot keep both.
   const clean = (l) => { const { dispatches: _legacy, ...rest } = l || {}; return rest; };
   const lanes = generated.lanes.map((l) => {
-    const merged = { ...clean(byId[l.agent]), ...l, caveats: (byId[l.agent] || {}).caveats ?? [] };
+    const prev = byId[l.agent] || {};
+    const merged = { ...clean(prev), ...l, caveats: prev.caveats ?? [] };
+    // A catalog mapping describes one model. When the lane's model changes it no longer applies:
+    // keeping it would hand Hermes and JEV another model's evidence. Mapping notes go with it.
+    if (Object.prototype.hasOwnProperty.call(l, 'model') && (prev.model ?? null) !== (l.model ?? null) && !Object.prototype.hasOwnProperty.call(l, 'catalogModel')) {
+      delete merged.catalogModel;
+      delete merged.catalogFacts;
+      merged.caveats = (merged.caveats || []).filter((c) => !/catalogModel/.test(String(c)));
+    }
     // A lane that moved back to its native provider must not keep stale
     // provider fields from the previous generated fleet.
     if (!Object.prototype.hasOwnProperty.call(l, 'provider')) {

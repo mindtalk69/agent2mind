@@ -1,15 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { recommendFromCapabilities } from '../src/capabilities.mjs';
 import { evaluateAssignment } from '../src/delegation.mjs';
 import { checkDecision } from '../src/jev.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from '../src/coordination.mjs';
 import { modelgrepLookup, createEvidenceCache } from '../src/model-evidence.mjs';
 import { createAssessor } from '../src/assessment.mjs';
+import { createRegistryStore, adviseWorkers } from '../src/capability-registry.mjs';
+import * as P from '../src/paths.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SNAPSHOT = process.env.AGENT2MIND_CAPABILITIES || path.join(ROOT, 'data', 'capabilities.json');
+const SNAPSHOT = process.env.AGENT2MIND_CAPABILITIES || P.dataFile('capabilities.json');
 
 function readSnapshot() {
   try { return JSON.parse(fs.readFileSync(SNAPSHOT, 'utf8')); }
@@ -109,7 +109,11 @@ function toolList() {
           projectRoot: { type: 'string', description: 'Optional absolute workspace path; scopes recommendations to <projectRoot>/docs/agents/fleet.json lanes and models.' },
           project: { type: 'string', description: 'Optional project name from the service snapshot (fallback when projectRoot is unknown).' },
           excludeAgents: { type: 'array', items: { type: 'string' }, description: 'Optional agent ids to exclude (e.g. already dispatched in parallel or failed).' },
-          limit: { type: 'number', description: 'Maximum recommendations (1-20, default 5).' }
+          limit: { type: 'number', description: 'Maximum recommendations (1-20, default 5).' },
+          tools: { type: 'array', items: { type: 'string' }, description: 'Optional tools the task needs (e.g. shell); a worker whose lane declares one unavailable is excluded in the registry advice.' },
+          minContext: { type: 'number', description: 'Optional minimum context length in tokens.' },
+          vision: { type: 'boolean', description: 'Optional: the task needs image input.' },
+          maxInputPricePerM: { type: 'number', description: 'Optional budget: maximum input price in USD per 1M tokens.' }
         },
         additionalProperties: false
       }
@@ -158,7 +162,8 @@ function toolList() {
           correlationId: { type: 'string', description: 'Objective/handoff correlation id. Reuse it so request and result share one live record.' },
           taskId: { type: 'string', description: 'Worker task id when one exists.' },
           agent: { type: 'string', description: 'Candidate agent, when already selected.' },
-          actor: { type: 'string', description: 'Who requested the check; defaults to hermes.' }
+          actor: { type: 'string', description: 'Who requested the check; defaults to hermes.' },
+          capabilitySnapshot: { type: 'string', description: 'Capability-registry snapshot version (12 hex chars, from GET /api/capabilities/profiles) this decision was checked against.' }
         },
         required: ['task', 'decision'],
         additionalProperties: false
@@ -172,7 +177,7 @@ function toolList() {
         properties: {
           task: {
             type: 'object',
-            description: 'Decision package: id, project, projectRoot (absolute), objective, deliverable, acceptance[], files[], verify, taskType, capabilities[], tools[], constraints[], dependsOn[], permissions[], impact (routine|high), routine (bool), brief (path, required to dispatch), base, timeout, authorization {by, dispatch}.'
+            description: 'Decision package: id, project, projectRoot (absolute), objective, deliverable, acceptance[], files[], verify, taskType, capabilities[], tools[], constraints[], dependsOn[], permissions[], impact (routine|high), routine (bool), brief (path, required to dispatch), base, timeout, authorization {by, dispatch, recovery: {maxAttempts 0-2}} — recovery pre-authorizes Hermes to retry or redirect after a classified failure (network, rate_limit, credits, context, auth, timeout); task failures and unknown causes always return to the Orchestrator.'
           },
           wait: { type: 'boolean', description: 'Run the assessment now and return the outcome (default true). false only queues it for the backend supervisor.' }
         },
@@ -202,7 +207,10 @@ function toolList() {
           assessmentId: { type: 'string' },
           summary: { type: 'string' },
           stopped: { type: 'boolean' },
-          evidence: { type: 'object' }
+          evidence: { type: 'object' },
+          log: { type: 'string', description: 'Tail of the worker .agent.log; used to classify the failure (network, rate_limit, credits, context, auth, timeout, killed, task, unknown).' },
+          exitCode: { type: 'number', description: 'Worker exit code from agent-dispatch (124 = timeout, 143/137 = killed).' },
+          commits: { type: 'number', description: 'Commits the worker made before failing; a timeout with commits continues on the same worker.' }
         },
         required: ['assessmentId', 'summary', 'stopped'],
         additionalProperties: false
@@ -210,12 +218,12 @@ function toolList() {
     },
     {
       name: 'assessment_decide',
-      description: 'Record an Orchestrator decision on an assessment: accept, cancel, reassess, retry (same lanes), or reassign (excludes the failed agent). retry/reassign/reassess start a new, recorded recovery assessment; only the Orchestrator (or human) may call this.',
+      description: 'Record an Orchestrator decision on an assessment: accept, cancel, authorize (overrule a JEV escalation or outage for this task; note required; recorded as an override, then run the assessment to dispatch), reassess, retry (same lanes), or reassign (excludes the failed agent). retry/reassign/reassess start a new, recorded recovery assessment; only the Orchestrator (or human) may call this.',
       inputSchema: {
         type: 'object',
         properties: {
           assessmentId: { type: 'string' },
-          decision: { type: 'string', enum: ['accept', 'cancel', 'reassess', 'retry', 'reassign'] },
+          decision: { type: 'string', enum: ['accept', 'cancel', 'reassess', 'retry', 'reassign', 'authorize'] },
           by: { type: 'string', description: 'claude or human' },
           note: { type: 'string' },
           excludeAgents: { type: 'array', items: { type: 'string' } }
@@ -335,7 +343,7 @@ async function callTool(name, args) {
     return textResult({ assessments: rows.map((j) => compactJob(j)), context: baseContext(null) });
   }
   if (name === 'assessment_failure') {
-    const r = await assessor().failure({ assessmentId: args.assessmentId, summary: args.summary, stopped: args.stopped === true, evidence: args.evidence || {} });
+    const r = await assessor().failure({ assessmentId: args.assessmentId, summary: args.summary, stopped: args.stopped === true, evidence: args.evidence || {}, log: typeof args.log === 'string' ? args.log.slice(-200000) : '', exitCode: Number.isFinite(Number(args.exitCode)) && args.exitCode != null ? Number(args.exitCode) : null, commits: Number.isFinite(Number(args.commits)) && args.commits != null ? Number(args.commits) : null });
     return textResult({ ...r, job: r.job ? compactJob(r.job) : undefined, context: baseContext(null) }, !r.ok);
   }
   if (name === 'assessment_decide') {
@@ -378,7 +386,8 @@ async function callTool(name, args) {
         correlationId: args.correlationId || null,
         taskId: args.taskId || null,
         agent: args.agent || null,
-        actor: args.actor || 'hermes'
+        actor: args.actor || 'hermes',
+        capabilitySnapshot: args.capabilitySnapshot || null
       }
     });
     return textResult({ ...res, context: baseContext(null) });
@@ -495,6 +504,13 @@ async function callTool(name, args) {
         }
       } : {}),
       recommendations: capped,
+      // Advisory evidence from the capability registry, against one named snapshot.
+      ...(assignment ? { registry: (() => { try { return adviseWorkers(createRegistryStore().current(), local ? local.name : assignment.name, {
+        taskType, tools: Array.isArray(args.tools) ? args.tools.map(String) : [],
+        minContext: Number.isFinite(Number(args.minContext)) && args.minContext != null ? Number(args.minContext) : null,
+        vision: args.vision === true,
+        maxInputPricePerM: Number.isFinite(Number(args.maxInputPricePerM)) && args.maxInputPricePerM != null ? Number(args.maxInputPricePerM) : null
+      }); } catch (e) { return { scope: 'advisory', none: true, reason: 'registry unreadable: ' + String((e && e.message) || e).slice(0, 200) }; } })() } : {}),
       delegation: {
         decision: gate.decision, selected: gate.selected, eligible: gate.eligible,
         reasons: gate.reasons, requires: gate.requires, policy: gate.policy

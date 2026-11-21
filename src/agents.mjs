@@ -4,7 +4,7 @@ import * as P from './paths.mjs';
 
 // The roster is data, not code: data/agents.json. The defaults below seed it once.
 // flag / flagVerified come from `<bin> --help` probes on this machine (2026-10-26).
-const REG = path.join(P.ROOT, 'data', 'agents.json');
+const REG = P.dataFile('agents.json');
 
 export const DEFAULT_AGENTS = [
   { id: 'codex',    bin: 'codex',    lane: 'core implementation', catalog: 'codex',       flag: '--model', flagVerified: true,  flagNote: 'codex --help', openrouter: 'proxy',     orPrefix: '',          orNote: 'OpenAI-native: needs a model_providers block + base_url, not just --model' },
@@ -13,7 +13,7 @@ export const DEFAULT_AGENTS = [
   { id: 'pi',       bin: 'pi',       lane: 'tests & CI',          catalog: 'pi',          flag: '--model', flagVerified: false, flagNote: 'pi keeps its model in ~/.pi/agent/settings.json', settings: '~/.pi/agent/settings.json', openrouter: 'native', orPrefix: '', orNote: 'already an OpenRouter key holder' },
   { id: 'grok',     bin: 'grok',     lane: 'perf & refactor',     catalog: 'grok',        flag: '--model', flagVerified: true,  flagNote: 'grok --help', effort: '--effort', openrouter: 'vendor', orNote: 'xAI auth only' },
   { id: 'muse',     bin: 'muse',     lane: 'docs & migration',    catalog: null,          flag: '--model', flagVerified: true,  flagNote: 'muse --help', effort: '--effort', openrouter: 'vendor', orNote: 'muse --help: provider is meta, echo or local only' },
-  { id: 'opencode', bin: 'opencode', lane: 'API & integration',   catalog: 'opencode2',   flag: '-m',      flagVerified: true,  flagNote: 'proven in routing history', openrouter: 'supported', orPrefix: 'openrouter/', orNote: 'needs OPENROUTER_API_KEY in the environment' },
+  { id: 'opencode', bin: 'opencode', lane: 'API & integration',   catalog: 'opencode2',   modelsCmd: ['models'], flag: '-m',      flagVerified: true,  flagNote: 'proven in routing history', openrouter: 'supported', orPrefix: 'openrouter/', orNote: 'needs OPENROUTER_API_KEY in the environment' },
   { id: 'codebuddy', bin: 'codebuddy', lane: 'review & second opinion', catalog: null,     flag: '', flagVerified: false, flagNote: 'no verified model flag; model lives in ~/.codebuddy/settings.json (Tencent auth only)', openrouter: 'vendor', orNote: 'Tencent CodeBuddy — own auth, no public model catalog' }
 ];
 
