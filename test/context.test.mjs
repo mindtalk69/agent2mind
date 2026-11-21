@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { scanProject, renderClaude, renderAgents, renderContext, lintDocs } from '../src/context.mjs';
 import { bootstrapPlan, bootstrapApply } from '../src/scaffold.mjs';
+import { orchestratorBlock, upsertOrchestrator, ORCHESTRATOR_START, ORCHESTRATOR_END } from '../src/orchestrator.mjs';
 import { policyPointer, upsertPolicyPointer, upsertPolicyDoc, renderPolicy, POLICY_BODY_START, PROJECT_SPECIFIC_START, PROJECT_SPECIFIC_END } from '../src/policy.mjs';
 
 function fixture(files = {}) {
@@ -321,4 +322,70 @@ test('lint reports findings honestly instead of a permanent ok flag', () => {
   assert.equal(lint.ok, false);
   assert.ok(lint.findings.length > 0);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function assertLaneRules(md) {
+  assert.match(md, /`capabilities`.*array/);
+  assert.match(md, /`generalist: true`/);
+  assert.match(md, /undeclared non-generalist lane is ineligible for typed tasks/);
+  assert.match(md, /`policy\.coordinators`.*default.*\['claude', 'hermes', 'jev'\]/);
+  assert.match(md, /removes `claude` from `policy\.coordinators` may assign `claude` a worker lane/);
+  assert.match(md, /`hermes` and `jev` are never eligible workers/);
+  assert.match(md, /pinned `model`.*live agent model and `verifiedAt`/);
+  assert.match(md, /`Apply`.*marks affected lanes stale/);
+  assert.match(md, /node src\/cli\.mjs lane <project> --lane <name> --reverify/);
+  assert.match(md, /blocking high-impact assignments while allowing routine work with an advisory/);
+}
+
+function managedBlock(md) {
+  const start = md.indexOf(ORCHESTRATOR_START);
+  const end = md.indexOf(ORCHESTRATOR_END, start);
+  assert.ok(start >= 0 && end > start, 'orchestrator markers must exist');
+  assert.equal(md.split(ORCHESTRATOR_START).length, 2, 'exactly one managed block');
+  return md.slice(start, end + ORCHESTRATOR_END.length);
+}
+
+test('both schema generators produce the lane resolution rules', () => {
+  const dir = nodeFixture();
+  try {
+    const facts = scanProject(dir);
+    for (const render of [renderAgents, renderClaude]) {
+      const md = render(facts);
+      assertLaneRules(md);
+      assert.equal(managedBlock(md), orchestratorBlock());
+      assert.match(md, /Lane resolution.*orchestrator contract/);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('refresh replaces an old contract and preserves project notes in both documents', () => {
+  const dir = nodeFixture({
+    'AGENTS.md': `# Worker notes\n\n${ORCHESTRATOR_START}\nObsolete rules\n${ORCHESTRATOR_END}\n\nKeep worker constraints.\n`,
+    'CLAUDE.md': `# Lead notes\n\n${ORCHESTRATOR_START}\nObsolete rules\n${ORCHESTRATOR_END}\n\nKeep lead constraints.\n`
+  });
+  try {
+    const scan = { projects: [{ name: 'demo', dir, stack: 'node' }], agents: [] };
+    const strategy = { agents: [], projects: {}, policy: { maxConcurrent: 3 } };
+    bootstrapApply(bootstrapPlan({ project: 'demo', strategy, scan, docsOnly: true }));
+    for (const file of ['AGENTS.md', 'CLAUDE.md']) {
+      const md = fs.readFileSync(path.join(dir, file), 'utf8');
+      assertLaneRules(md);
+      assert.equal(managedBlock(md), orchestratorBlock());
+      assert.match(md, /Keep (worker|lead) constraints/);
+      assert.doesNotMatch(md, /Obsolete rules/);
+      assert.equal(upsertOrchestrator(md), md, 'refresh must be idempotent');
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('root AGENTS.md and CLAUDE.md carry the exact generated orchestrator block', () => {
+  assertLaneRules(orchestratorBlock());
+  for (const file of ['AGENTS.md', 'CLAUDE.md']) {
+    const md = fs.readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    assert.equal(managedBlock(md), orchestratorBlock(), `${file} must be regenerated`);
+  }
 });

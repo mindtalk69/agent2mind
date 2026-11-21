@@ -108,6 +108,31 @@ point marked stale. Relay locations are proxies and endpoint locations are logic
 regions or approximate ingress, not proof of inference location or live traffic.
 See [the geography source/privacy notes](docs/dashboard-map-spike.md).
 
+## Lane resolution
+
+Each lane in `docs/agents/fleet.json` must declare a `capabilities` array such as
+`["docs", "research"]`, or explicitly opt in with `generalist: true`. Typed tasks
+require every stated capability; an undeclared non-generalist lane is ineligible.
+Lane names and past dispatches do not supply missing declarations.
+
+Coordinator exclusion is configured by `policy.coordinators`, defaulting to
+`['claude', 'hermes', 'jev']`. A project may remove `claude` and assign it a worker
+lane, subject to the same eligibility checks. `hermes` and `jev` must remain in the
+list and are never eligible workers.
+
+`Apply` reconciles pinned lane models with strategy changes. Changing a pin clears
+verification evidence and records `staleReason`; repeated Apply does not restore
+`verifiedAt`. Pins are checked against the live agent model and verification age.
+Stale lanes block high-impact assignments; routine work can continue with an
+advisory, subject to other gates. Inspect the observed model, then run
+`node src/cli.mjs lane <project> --lane <name> --reverify` to back up fleet.json
+and record that ready agent's model and timestamp (including updating the pin).
+
+The 2026-11-21 read-only scan of `/home/orca/projects` found capability declarations
+still needed in `sim-koreksi`, `sapa-bnn`, `smartlib-basic`, `altrovis-website`,
+`agent2mind-orca`, `Agent_Socialmedia`, `agentcv`, `bedool`, `bestindo_app`, and
+`smartlib-mini`. See [HANDOFF](docs/HANDOFF.md) for affected lanes and scan limits.
+
 ## Freshness, review and assessor evidence
 
 P1b checks a lane's `verifiedAt` against a default **14-day** window and detects
@@ -651,8 +676,8 @@ The Fleet tab includes the same reference in an expandable **field guide**. Ever
 
 Above the agent cards, a read-only strip lists **Claude**, **Hermes** and **JEV** with the binary the
 account running the dashboard can resolve (`not on PATH` otherwise; JEV is a service, so it has no
-CLI). They never appear in `data/agents.json`, in **Scan & register**, in a ladder or in a
-`fleet.json` lane: no coordinator gets a lane, a model or a dispatch from this panel. The strip is
+CLI). The strip does not assign worker lanes. Worker exclusion follows `policy.coordinators`:
+Claude can receive a project lane when explicitly removed from that list; Hermes and JEV cannot. The strip is
 evidence about *this account's* install, not a roster membership test — `hermes` under
 `/home/mlk/.local/bin` is invisible to the `orca` service, which owns a separate `~/.hermes` profile.
 `node src/cli.mjs scan` prints the same three lines.

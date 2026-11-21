@@ -1,5 +1,62 @@
 # Handoff — state of agent2mind
 
+## 2026-11-21 — P-L4 lane resolution documentation
+
+P-L1 requires explicit lane `capabilities` (an array) or `generalist: true` opt-in;
+undeclared non-generalist lanes are ineligible for typed tasks. Every required
+capability must match. P-L2 uses `policy.coordinators`, default
+`['claude', 'hermes', 'jev']`: removing Claude permits a Claude worker lane under
+the same checks; Hermes and JEV must remain excluded and can never be workers.
+P-L3 reconciles a lane's pinned `model` against the live agent model and
+`verifiedAt` (default freshness: 14 days). A pin change via `Apply` clears verification
+and records `staleReason`; repeated Apply leaves it stale. High-impact assignments
+are blocked while routine work receives an advisory, subject to other gates.
+Inspect the observed model before running
+`node src/cli.mjs lane <project> --lane <name> --reverify`: it backs up fleet.json
+and records the ready agent's model and timestamp, updating the lane pin.
+
+The shared contract in `src/orchestrator.mjs` owns these rules; both schema templates
+in `src/context.mjs` include it and point to lane resolution. Root `AGENTS.md` and
+`CLAUDE.md` were regenerated with `upsertOrchestrator()` (the existing generator's
+refresh function), preserving text outside the markers. Regression coverage checks
+both fresh renderers, bootstrap refresh with preserved project notes, idempotence,
+and byte-for-byte root block equality with `orchestratorBlock()`.
+
+Read-only `scanProjects()` inventory on 2026-11-21, using this account's default
+`/home/orca/projects` root (linked worktrees excluded), found these lanes still
+needing `capabilities` declarations or deliberate `generalist: true` opt-in in
+each project's `docs/agents/fleet.json`:
+
+| Project | Agents with undeclared lanes |
+|---|---|
+| sim-koreksi | codex, opencode, muse, dsh, pi, agy |
+| sapa-bnn | codex, agy, dsh, pi, grok, muse, opencode, codebuddy, goose, kimi, cline, qwen |
+| smartlib-basic | dsh, codex, opencode, pi, grok |
+| altrovis-website | pi, opencode, agy |
+| agent2mind-orca | agy, pi |
+| Agent_Socialmedia | codex, agy, dsh, pi, grok, muse, opencode, codebuddy, kimi, goose, minimax-code |
+| agentcv | codex, agy, dsh, pi, grok, muse, opencode, codebuddy, kimi, goose, minimax-code |
+| bedool | codex, agy, dsh, pi, grok, muse, opencode |
+| bestindo_app | codex, agy, dsh, pi, grok, muse, opencode |
+| smartlib-mini | codex, agy, dsh, pi, grok, muse, opencode |
+
+All seven lanes in the scanned `agent2mind` checkout and in this worktree already
+have capabilities. `bestindo`, `smartlib`, and `smartlib-landing-page` have no
+fleet.json; they are missing fleet configuration, not undeclared existing lanes.
+This is declaration presence only, not proof of readiness or suitability. No other
+project files were changed; other accounts/roots were not scanned.
+
+P-L4 verification: `node --test test/context.test.mjs` passed **23/23**;
+`npm test` passed **807/807**, zero failures/cancellations. Both ran with
+`PATH=/usr/bin:/bin` and execution permissions for subprocess/HTTP fixtures;
+the initial restricted run hit `spawnSync git EPERM` in an existing git fixture.
+`git diff --check` passed; package.json has no lint script. Only the eight files
+in the brief changed; no package-lock.json change. Skill used:
+`superpowers:verification-before-completion` (installed SKILL.md), with evidence
+from these commands. These are worker self-checks; independent review and final
+integration remain with the lead.
+
+
 ## 2026-11-21 — providers-tooling-foundation and P5 documentation
 
 The landed foundation stack comprises P1 registry domain, P1b capability freshness,

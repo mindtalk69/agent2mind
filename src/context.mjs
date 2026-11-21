@@ -251,6 +251,8 @@ export function renderClaude(facts, { lanes = '', date = DATE() } = {}) {
     'Commands were detected, not guessed. Edit freely — agent2mind only creates this file when it is missing._', '');
   L.push('## What this is', '', descriptionOr(facts, '_Fill this in: what the project does, for whom, and what "done" means._'), '');
   L.push(orchestratorBlock(), '');
+  L.push('**Lane resolution**: follow the orchestrator contract above for `capabilities` / `generalist: true`,');
+  L.push('`policy.coordinators`, and pinned-model reconciliation with `Apply` and `verifiedAt`.', '');
   L.push('## Commands', '', 'Run from the repo root.', '', ...commandTable(facts));
   L.push('## Where things live', '', ...layoutList(facts));
   if (facts.entrypoints.length) L.push('Entry points:', '', ...facts.entrypoints.map((e) => `- \`${e}\``), '');
@@ -285,6 +287,8 @@ export function renderAgents(facts, { lanes = '', date = DATE() } = {}) {
   L.push('result before it counts. This file is what a worker reads; the fleet config is in **agent2mind**.', '');
   L.push('## What this is', '', descriptionOr(facts, '_Fill this in._'), '');
   L.push(orchestratorBlock(), '');
+  L.push('**Lane resolution**: follow the orchestrator contract above for `capabilities` / `generalist: true`,');
+  L.push('`policy.coordinators`, and pinned-model reconciliation with `Apply` and `verifiedAt`.', '');
   L.push('## Commands', '', 'Run these yourself and report the real output; do not claim a check you did not run.', '', ...commandTable(facts));
   L.push('## Where things live', '');
   L.push('- **Briefs**: `tasks/<branch>.md`, written from `tasks/TEMPLATE.md`. Every brief has a `Files:`');
