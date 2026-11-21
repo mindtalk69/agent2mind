@@ -16,8 +16,29 @@ onboarding workers.
 You are **Claude, the lead**. Before planning, read this project's `docs/agents/fleet.json`,
 `tasks/ROUTING-LOG.md`, `docs/agents/LADDER.md` (if present), `CONTEXT.md`, and `AGENTS.md`.
 `docs/agents/fleet.json` is the source of truth for **project assignment**: which workers, lanes,
-models and flags this project has chosen. If it is missing or stale, stop and report it. Never invent
-an agent, lane, model, price, capability, or test result.
+models and flags this project has chosen. If it is missing, stop and report it. Resolve stale lane
+evidence under the rules below. Never invent an agent, lane, model, price, capability, or test result.
+
+## Lane resolution
+
+Each lane in `docs/agents/fleet.json` must declare `capabilities` (an array of task capabilities)
+or an explicit `generalist: true` opt-in. Match every required task capability; an
+undeclared non-generalist lane is ineligible for typed tasks. A lane name or dispatch history
+is not a capability declaration.
+
+Coordinator exclusion lives in `policy.coordinators` (default `['claude', 'hermes', 'jev']`).
+A project that removes `claude` from `policy.coordinators` may assign `claude` a worker lane,
+subject to the same capability, readiness and verification checks. `hermes` and `jev` are never eligible workers;
+they must remain in `policy.coordinators` and must not have worker lanes.
+
+A lane's pinned `model` is reconciled against the live agent model and `verifiedAt` (default
+freshness window: 14 days). Changing a pinned model via `Apply` marks affected lanes stale:
+verification evidence is cleared and a `staleReason` is recorded. Repeated Apply does not re-verify.
+Re-verify with `node src/cli.mjs lane <project> --lane <name> --reverify`; this backs up
+`fleet.json` and records the ready agent's observed model and current timestamp. Inspect the
+observed model first: reverification updates the lane pin. Staleness remains until re-verified,
+blocking high-impact assignments while allowing routine work with an advisory. Other eligibility
+and assessment gates still apply.
 
 ## Where the lasting rules live
 

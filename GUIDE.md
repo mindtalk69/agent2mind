@@ -57,12 +57,36 @@ jCodeMunch, TokenEconomizer and Skills start off. Select a project and agent to 
 which beat catalog defaults; native app-managed agents are excluded. Desired state
 does not itself install the tool; use the tooling setup action for installation.
 
+### Declare lane eligibility
+
+In each project's `docs/agents/fleet.json`, give every lane a `capabilities` array
+(for example `["docs", "research"]`) or explicit `generalist: true` opt-in. All
+required task capabilities must match; an undeclared non-generalist lane cannot
+receive typed tasks. Do not infer capabilities from lane names or dispatch history.
+
+`policy.coordinators` defaults to `['claude', 'hermes', 'jev']`. To assign Claude a
+worker lane, remove `claude` from the project's list and declare its capabilities
+or generalist opt-in. Keep `hermes` and `jev` in the list: neither can be a worker.
+
+The 2026-11-21 scan of `/home/orca/projects` found undeclared lanes in
+`sim-koreksi`, `sapa-bnn`, `smartlib-basic`, `altrovis-website`, `agent2mind-orca`,
+`Agent_Socialmedia`, `agentcv`, `bedool`, `bestindo_app`, and `smartlib-mini`.
+[HANDOFF](docs/HANDOFF.md) lists the affected agents; update those project fleet
+files before assigning typed work. This documentation update does not migrate them.
+
 ### Keep assignments fresh and reviewable
 
 P1b uses `verifiedAt`, a default 14-day freshness window and live model drift checks.
 Run `node src/cli.mjs lane <project> --lane <name>` to inspect; add `--reverify` to
 back up fleet.json and record a ready agent's observed model and timestamp. Check the
 observed model first: reverification updates the lane model as well as its freshness.
+
+When `Apply` changes a lane's pinned `model`, it clears verification evidence and
+records `staleReason`. Repeating Apply does not re-verify. The pin is reconciled
+against the live agent model and `verifiedAt`; a stale lane blocks high-impact
+assignments while routine work can continue with an advisory, subject to other
+gates. Inspect first, then run
+`node src/cli.mjs lane <project> --lane <name> --reverify`.
 
 P3b adds an independent `review:<taskId>` task for high-impact work. Acceptance needs
 an accepting reviewer other than the implementer. Record the review with:
@@ -433,7 +457,8 @@ The failure classes, and what each one is *telling you*:
 
 Above the agent cards, the **coordinators** strip shows Claude, Hermes and JEV with the path the
 dashboard's own account resolves (or `not on PATH`; JEV is a service and has no CLI). They are
-observed, never workers — no lane, no model picker, nothing to remove or dispatch. A `hermes   not on
+observed in this strip. Worker eligibility follows `policy.coordinators`: Claude may
+receive a project lane when removed from that list; Hermes and JEV are never workers. A `hermes   not on
 PATH` there means the account running the dashboard cannot see that install, not that the roster lost
 Hermes; run `node src/cli.mjs scan` as the account that owns it to compare.
 
