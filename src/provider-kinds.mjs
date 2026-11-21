@@ -6,6 +6,9 @@
 // into the field, because submitting it would store a wrong endpoint.
 export const PROVIDER_KINDS = {
   'azure-foundry': {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://ai.azure.com',
+    cliHint: 'az login && az account show',
     label: 'Azure AI Foundry',
     envKey: 'AZURE_FOUNDRY_API_KEY',
     endpointKey: 'AZURE_FOUNDRY_ENDPOINT',
@@ -18,6 +21,9 @@ export const PROVIDER_KINDS = {
     docs: 'https://goose-docs.ai/docs/guides/azure-foundry-provider/'
   },
   'azure-openai': {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://portal.azure.com',
+    cliHint: 'az login && az account show',
     label: 'Azure OpenAI',
     envKey: 'AZURE_OPENAI_API_KEY',
     endpointKey: 'AZURE_OPENAI_ENDPOINT',
@@ -30,6 +36,9 @@ export const PROVIDER_KINDS = {
     docs: 'https://learn.chatgpt.com/docs/config-file/config-advanced'
   },
   openai: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://platform.openai.com/api-keys',
+    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
     label: 'OpenAI',
     envKey: 'OPENAI_API_KEY',
     endpointKey: 'OPENAI_HOST',
@@ -43,6 +52,9 @@ export const PROVIDER_KINDS = {
     docs: 'https://platform.openai.com/docs'
   },
   openrouter: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://openrouter.ai/settings/keys',
+    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
     label: 'OpenRouter',
     envKey: 'OPENROUTER_API_KEY',
     endpointKey: 'OPENROUTER_HOST',
@@ -56,6 +68,9 @@ export const PROVIDER_KINDS = {
     docs: 'https://openrouter.ai/docs'
   },
   anthropic: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://console.anthropic.com/settings/keys',
+    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
     label: 'Anthropic',
     envKey: 'ANTHROPIC_API_KEY',
     endpointKey: 'ANTHROPIC_HOST',
@@ -69,12 +84,15 @@ export const PROVIDER_KINDS = {
     docs: 'https://docs.anthropic.com'
   },
   'custom-openai': {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: '',
+    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
     label: 'Custom OpenAI-compatible',
     envKey: 'CUSTOM_OPENAI_API_KEY',
     endpointKey: 'CUSTOM_OPENAI_BASE_URL',
     endpointLabel: 'Base URL',
     endpointPlaceholder: 'https://gateway.example.com/v1',
-    authModes: ['api-key'],
+    authModes: ['api-key', 'none'],
     gooseId: 'openai',
     codexWireApi: 'responses',
     apiVersionHint: 'optional',
@@ -83,6 +101,9 @@ export const PROVIDER_KINDS = {
   // OpenCode Go is a subscription with an OpenAI-compatible inference endpoint.
   // The model list lives at /inference/go/v1/models, not under /openai/v1.
   'opencode-go': {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://opencode.ai/docs/console/go/',
+    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
     label: 'OpenCode Go',
     envKey: 'OPENCODE_GO_API_KEY',
     endpointKey: 'OPENCODE_GO_BASE_URL',
@@ -100,6 +121,9 @@ export const PROVIDER_KINDS = {
   // SumoPod's AI API is OpenAI-compatible; keys and model ids come from the
   // SumoPod dashboard after sign-in.
   sumopod: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://docs.sumopod.com/guides/ai/openai-compatible-api',
+    cliHint: 'test -n "$API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
     label: 'SumoPod',
     envKey: 'SUMOPOD_API_KEY',
     endpointKey: 'SUMOPOD_BASE_URL',

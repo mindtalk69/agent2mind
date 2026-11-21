@@ -4,7 +4,8 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
 import { maskKey } from './keys.mjs';
-import { foundryBaseUrl, foundryEndpointKind, isV1Endpoint } from './provider-kinds.mjs';
+import { PROVIDER_KINDS, canonicalEndpoint, foundryBaseUrl, foundryEndpointKind, isV1Endpoint } from './provider-kinds.mjs';
+import { validateProvider, normalizeProvider } from './provider-registry.mjs';
 import { fetchWithAuth } from './provider-http.mjs';
 
 // Provider credentials live outside the repo, one 600-mode file per provider.
@@ -84,7 +85,7 @@ export function removeProviderKey(id, { stateDir = P.STATE_DIR } = {}) {
 }
 
 function probeUrl(provider) {
-  let base = String(provider.endpoint || provider.baseUrl || '').replace(/\/+$/, '');
+  let base = canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || PROVIDER_KINDS[provider.kind]?.endpointDefault || '').replace(/\/+$/, '');
   if (!base && provider.kind === 'openai') base = 'https://api.openai.com/v1';
   if (!base && provider.kind === 'openrouter') base = 'https://openrouter.ai/api/v1';
   const version = String(provider.apiVersion || '').trim();
@@ -107,6 +108,8 @@ function probeUrl(provider) {
     }
     case 'openrouter': return 'https://openrouter.ai/api/v1/key';
     case 'anthropic': return 'https://api.anthropic.com/v1/models';
+    case 'opencode-go': return provider.modelsUrl || 'https://opencode.ai/inference/go/v1/models';
+    case 'sumopod': return (base || 'https://ai.sumopod.com/v1') + '/models';
     case 'openai': return base + '/models';
     case 'custom-openai': return base + '/models';
     default: throw new Error(`no live probe for provider kind "${provider.kind}"`);
@@ -117,13 +120,15 @@ function probeUrl(provider) {
 // callers get a status and a short class, which is enough for the form.
 export async function testProviderCredential(provider, key, { fetchImpl = fetch, timeoutMs = 15000 } = {}) {
   const value = String(key || '').trim();
-  if (!value) return { ok: false, error: 'key is required' };
+  if (!value && !['none', 'azure-cli'].includes(provider.auth?.mode)) return { ok: false, error: 'key is required' };
   if (provider.auth && provider.auth.mode === 'azure-cli') return { ok: true, skipped: 'Azure CLI / Entra auth is app-managed; no key to test', at: new Date().toISOString() };
   let url;
   try { url = probeUrl(provider); } catch (e) { return { ok: false, error: String(e.message || e) }; }
   let res;
   try {
-    res = await fetchWithAuth(url, provider.kind, value, { fetchImpl, timeoutMs });
+    res = provider.auth?.mode === 'none'
+      ? await fetchImpl(url, { method: 'GET', headers: {}, signal: AbortSignal.timeout(timeoutMs) })
+      : await fetchWithAuth(url, provider.kind, value, { fetchImpl, timeoutMs });
   } catch (e) {
     return { ok: false, error: 'api_unreachable', detail: String((e && e.message) || e) };
   }
@@ -153,4 +158,26 @@ export async function testProviderCredential(provider, key, { fetchImpl = fetch,
     return { ok: false, error: `http_${res.status}`, status: res.status, endpoint: url, ...(hint ? { hint } : {}), at: new Date().toISOString() };
   }
   return { ok: true, status: res.status, endpoint: url, at: new Date().toISOString() };
+}
+
+// Registration checks never persist credentials or return response bodies/secrets.
+export async function validateProviderRegistration(provider, { key = '', method = 'api-key', stateDir = P.STATE_DIR, env = process.env, fetchImpl = fetch, timeoutMs = 15000 } = {}) {
+  const validatedAt = new Date().toISOString();
+  const result = (ok, detail, probe) => ({ ok, valid: ok, status: ok ? 'accepted' : 'invalid', method, detail, ...(probe ? { probe } : {}), validatedAt });
+  const errors = validateProvider(provider);
+  if (!['api-key', 'cli', 'browser', 'endpoint'].includes(method)) errors.push('Unknown registration method');
+  if (errors.length) return result(false, errors.join('; '));
+  provider = normalizeProvider(provider);
+  const secret = String(key || '').trim() || readProviderKey(provider.id || provider.kind, { envKey: provider.auth?.envKey, stateDir, env }) || '';
+  if (method === 'cli' && provider.auth?.mode === 'azure-cli') {
+    return result(true, 'Azure CLI / Entra authentication selected (app-managed)');
+  }
+  if (method === 'endpoint' && !secret && provider.auth?.mode === 'none') {
+    // Structural validation above requires a credential-free http(s) endpoint.
+    return result(true, 'Endpoint URL validated');
+  }
+  const probe = await testProviderCredential(provider, secret, { fetchImpl, timeoutMs });
+  return result(probe.ok, probe.ok
+    ? method === 'cli' ? 'Vault/env key detected from command shell and verified against endpoint' : 'Credential and endpoint validated'
+    : (probe.hint || probe.error || 'Validation failed'), probe);
 }

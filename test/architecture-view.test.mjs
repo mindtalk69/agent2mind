@@ -427,7 +427,7 @@ test('provider catalog escapes content and keeps a letter fallback beneath produ
   assert.match(app, /const columns = \['native'/);
 });
 
-test('provider setup and apply share authorization and reject unconfirmed writes', { timeout: 60000 }, async () => {
+test('provider setup and apply share authorization and reject unconfirmed writes', { timeout: 60000 }, async (t) => {
   const { spawn } = await import('node:child_process');
   const os = await import('node:os');
   const net = await import('node:net');
@@ -454,6 +454,41 @@ test('provider setup and apply share authorization and reject unconfirmed writes
     for (const route of ['/api/apply', '/api/providers/apply']) {
       assert.equal((await fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"confirm":true}' })).status, 401);
     }
+    assert.equal((await fetch(base + '/api/providers/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+    const http = await import('node:http');
+    const calls = [];
+    const endpointServer = http.createServer((req, res) => {
+      calls.push({ url: req.url, auth: req.headers.authorization });
+      res.writeHead(req.headers.authorization === 'Bearer mock-provider-secret' ? 200 : 401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'live-model' }] }));
+    });
+    await new Promise((resolve) => endpointServer.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise((resolve) => endpointServer.close(resolve)));
+    const candidate = { id: 'live-provider', kind: 'custom-openai', endpoint: `http://127.0.0.1:${endpointServer.address().port}/v1`, models: [], auth: { mode: 'api-key' } };
+    const post = (route, payload) => fetch(base + route, { method: 'POST', headers, body: JSON.stringify(payload) });
+    for (const method of ['api-key', 'browser', 'cli', 'endpoint']) {
+      const validated = await post('/api/providers/validate', { provider: candidate, method, key: 'mock-provider-secret' });
+      assert.equal(validated.status, 200);
+      const result = await validated.json();
+      assert.equal(result.validation.status, 'accepted');
+      assert.equal(result.validation.method, method);
+      assert.equal(result.models[0].id, 'live-model');
+      assert.doesNotMatch(JSON.stringify(result), /mock-provider-secret/);
+    }
+    assert.ok(calls.every((call) => call.url === '/v1/models'));
+    assert.equal((await post('/api/providers/validate', { provider: { ...candidate, endpoint: 'file:///etc/passwd' }, method: 'endpoint' })).status, 400);
+    assert.equal((await post('/api/providers/validate', { provider: candidate, method: 'unknown' })).status, 400);
+    assert.equal((await post('/api/providers/validate', { provider: candidate, key: 'invalid-secret', method: 'browser' })).status, 400);
+    await post('/api/providers', { action: 'add', provider: { ...candidate, validation: { ok: true, status: 'accepted', method: 'api-key', validatedAt: new Date().toISOString() } } });
+    let registered = (await (await fetch(base + '/api/providers', { headers })).json()).providers.find((p) => p.id === candidate.id);
+    assert.equal(registered.validationStatus, 'needs-setup', 'client-supplied validation is not proof');
+    assert.equal((await post('/api/providers/live-provider/key', { key: 'mock-provider-secret' })).status, 200);
+    assert.equal((await post('/api/providers/live-provider/test', {})).status, 200);
+    registered = (await (await fetch(base + '/api/providers', { headers })).json()).providers.find((p) => p.id === candidate.id);
+    assert.equal(registered.validationStatus, 'accepted');
+    assert.equal(registered.validation.ok, true);
+    // Keep the fixture's original setup cardinality for the assertions below.
+    await post('/api/providers', { action: 'remove', id: candidate.id, confirm: candidate.id });
     const response = await fetch(base + '/api/setup', { headers });
     assert.equal(response.status, 200);
     const setup = await response.json();
@@ -589,4 +624,115 @@ test('tab routing defaults to Dashboard while preserving Fleet and architecture 
       for (const [id, pane] of Object.entries(panes)) assert.equal(pane.hidden, id !== 'tab-' + expected);
     }
   }
+});
+
+
+test('provider cards and list show only validated providers with escaped actions and status', async () => {
+  const vm = await import('node:vm');
+  const { PROVIDER_KINDS } = await import('../src/provider-kinds.mjs');
+  const providers = ['accepted', 'registered', 'needs-setup'].map((status, i) => ({ id: `provider-${i}`, label: '<unsafe>', kind: 'sumopod', validationStatus: status, endpoint: 'https://example.test/v1', models: [], agents: ['codex'], credential: { found: i === 0 } }));
+  const hosts = Object.fromEntries(['providers-status', 'providers-catalog', 'providers-list', 'providers-directory', 'providers-routing'].map((id) => ['#' + id, { innerHTML: '', textContent: '' }]));
+  const context = { window: {}, document: { addEventListener() {} }, S: { providers: { providers }, strategy: { agents: [] } },
+    PROVIDER_SETUP: { providers, kinds: Object.entries(PROVIDER_KINDS).map(([id, meta]) => ({ id, ...meta })), summary: { changes: 0, findings: [] }, bindings: [] },
+    PROVIDER_SELECTED: null, $: (selector) => hosts[selector], providerCatalogModels: (p) => p.models,
+    PROVIDER_METHOD_LABELS: { 'api-key': 'API Key', cli: 'Command Shell / CLI', browser: 'Browser Portal', endpoint: 'Endpoint' } };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/catalog.js'), 'utf8'), context);
+  context.esc = context.window.CATALOG.escape;
+  vm.runInNewContext(app.slice(app.indexOf('function renderProviderCatalog()'), app.indexOf('function showProviderDetail(')), context);
+  context.renderProviderCatalog();
+  for (const id of ['#providers-catalog', '#providers-list']) {
+    const result = hosts[id].innerHTML;
+    assert.match(result, /Accepted · Valid/);
+    assert.doesNotMatch(result, /Registered · Needs validation|Needs setup/);
+    assert.match(result, /&lt;unsafe&gt;/);
+    assert.doesNotMatch(result, /<unsafe>/);
+    for (const p of providers.slice(0, 1)) {
+      assert.ok(result.includes(`data-provider-test="${p.id}"`));
+      assert.ok(result.includes(`data-edit-provider="${p.id}"`));
+      assert.ok(result.includes(`data-catalog-detail="${p.id}"`));
+    }
+  }
+  for (const id of ['#providers-catalog', '#providers-list']) {
+    for (const p of providers.slice(1)) assert.ok(!hosts[id].innerHTML.includes(p.id));
+  }
+  assert.equal(hosts['#providers-status'].textContent, '1 validated provider(s) · 2 awaiting validation in Manage providers · 0 pending file changes · 0 findings');
+  assert.equal(hosts['#providers-directory'].innerHTML, '');
+  context.PROVIDER_SETUP.providers = providers.slice(1);
+  context.renderProviderCatalog();
+  for (const id of ['#providers-catalog', '#providers-list']) {
+    assert.equal(hosts[id].innerHTML, '<p>No validated providers yet. Open Manage providers to validate and register a provider.</p>');
+  }
+  context.PROVIDER_SETUP.providers = [];
+  context.renderProviderCatalog();
+  assert.equal(hosts['#providers-status'].textContent, '0 validated provider(s) · 0 pending file changes · 0 findings');
+  for (const id of ['providers-list', 'providers-directory']) assert.ok(html.includes(`id="${id}"`));
+  for (const method of ['api-key', 'cli', 'browser', 'endpoint']) assert.ok(app.includes(`<option value="${method}">`));
+  assert.match(app, /name="registrationMethod"/);
+  assert.match(app, /id="provider-browser-link"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+});
+
+test('provider SVG tiles contain vector marks instead of letter placeholders', () => {
+  for (const name of ['openai', 'anthropic', 'azure', 'openrouter', 'opencode-go', 'sumopod', 'custom-openai']) {
+    const svg = fs.readFileSync(path.join(ROOT, 'public/icons/providers', name + '.svg'), 'utf8');
+    assert.match(svg, /viewBox="0 0 40 40"/);
+    assert.match(svg, /<path /);
+    assert.doesNotMatch(svg, /<text|<image|<script/);
+  }
+});
+
+
+test('Manage providers includes logo kind pickers and retains pending provider management', async () => {
+  const vm = await import('node:vm');
+  const { PROVIDER_KINDS } = await import('../src/provider-kinds.mjs');
+  const state = { kinds: Object.entries(PROVIDER_KINDS).map(([id, meta]) => ({ id, ...meta })), providers: [{ id: 'pending', validationStatus: 'registered' }] };
+  const context = { window: {}, document: { addEventListener() {} }, providerStateOrEmpty: () => state,
+    providerCardsHtml: (actual) => { assert.equal(actual, state); return '<div>pending management</div>'; }, providerBindingRows: () => '' };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/catalog.js'), 'utf8'), context);
+  context.esc = context.window.CATALOG.escape;
+  vm.runInNewContext(app.slice(app.indexOf('function providerModalHtml()'), app.indexOf('function providerFormSnapshot()')), context);
+  const result = context.providerModalHtml();
+  assert.match(result, /pending management/);
+  const picker = result.slice(result.indexOf('1 · Validate &amp; register provider'), result.indexOf('<form id="provider-form"'));
+  for (const kind of Object.keys(PROVIDER_KINDS)) {
+    assert.ok(picker.includes(`data-register-kind="${kind}"`));
+    const icon = ['azure-openai', 'azure-foundry'].includes(kind) ? 'azure' : kind;
+    assert.ok(picker.includes(`/icons/providers/${icon}.svg`));
+  }
+  assert.doesNotMatch(result, /name="test"|optional at registration/);
+});
+
+test('provider form submit always validates and never offers an unverified bypass', async () => {
+  const vm = await import('node:vm');
+  const submitCode = app.slice(app.indexOf("document.addEventListener('submit', async (e) => {\n  // getAttribute"), app.indexOf("document.addEventListener('keydown'", app.indexOf("// getAttribute, not .id")));
+  for (const validationError of [null, 'Fix the endpoint or credential']) {
+    let handler;
+    const requests = [];
+    const errors = [];
+    let reopened = false;
+    const submit = { disabled: false };
+    const form = { dataset: {}, getAttribute: () => 'provider-form', querySelector: () => submit };
+    const context = { document: { addEventListener: (_, fn) => { handler = fn; }, querySelectorAll: () => [] },
+      FormData: class { *[Symbol.iterator]() { yield ['key', 'secret']; } },
+      clearProviderFormError() {}, providerFormRecord: () => ({ id: 'new-provider', auth: { mode: 'api-key' } }),
+      uniqueProviderId: (id) => id, uniqueProviderLabel: () => 'Provider', providerKind: () => ({ label: 'Provider' }),
+      providerPost: async (url, payload) => { requests.push({ url, payload }); return requests.length === 1 && validationError ? { error: validationError } : {}; },
+      providerFormError: (error) => errors.push(error), toast() {}, load: async () => {},
+      openProvidersModal: async () => { reopened = true; }, focusProviderBindings() {},
+      confirm: () => { assert.fail('Unverified bypass must not be offered'); } };
+    vm.runInNewContext(submitCode, context);
+    await handler({ target: form, preventDefault() {} });
+    assert.equal(requests[0].payload.validate, true);
+    assert.equal(requests[0].payload.key, 'secret');
+    assert.equal(submit.disabled, false);
+    if (validationError) {
+      assert.deepEqual(errors, [validationError]);
+      assert.equal(requests.length, 1);
+      assert.equal(reopened, false);
+      assert.equal(form.dataset.providerId, undefined);
+    } else {
+      assert.equal(requests[1].payload.test, true);
+      assert.equal(reopened, true);
+    }
+  }
+  assert.doesNotMatch(submitCode, /confirm\(|force:\s*true/);
 });
