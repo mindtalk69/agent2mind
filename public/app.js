@@ -9981,10 +9981,15 @@ function showProviderDetail(id) {
 document.addEventListener('click', async (event) => {
   const view = event.target.closest('[data-provider-view]');
   if (view) {
+    if (view.dataset.providerView === 'routing') {
+      const routing = $('#providers-routing');
+      routing.hidden = !routing.hidden;
+      view.setAttribute('aria-pressed', String(!routing.hidden));
+      return;
+    }
     $('#providers-catalog').hidden = view.dataset.providerView !== 'cards';
-    $('#providers-routing').hidden = view.dataset.providerView !== 'routing';
     $('#providers-list').hidden = view.dataset.providerView !== 'list';
-    document.querySelectorAll('[data-provider-view]').forEach((button) => button.setAttribute('aria-pressed', String(button === view)));
+    document.querySelectorAll('[data-provider-view="cards"], [data-provider-view="list"]').forEach((button) => button.setAttribute('aria-pressed', String(button === view)));
     return;
   }
   const register = event.target.closest('[data-register-kind]');

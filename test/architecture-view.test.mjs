@@ -758,6 +758,7 @@ test('Providers toolbar uses compact labeled icon buttons and selected view styl
   assert.match(tab, /class="actions provider-toolbar" role="toolbar" aria-label="Provider views and actions"/);
   assert.match(css, /\.provider-tool-btn \.tool-icon\{[^}]*width:12px;height:12px/);
   assert.match(css, /\.provider-tool-btn\[aria-pressed="true"\]\{[^}]*background:var\(--selection-soft\)/);
+  assert.match(app, /if \(view\.dataset\.providerView === 'routing'\) \{\s*const routing = \$\('#providers-routing'\);\s*routing\.hidden = !routing\.hidden;\s*view\.setAttribute\('aria-pressed', String\(!routing\.hidden\)\);/);
 });
 
 test('provider registration and assignment render in separate modal hosts', async () => {
