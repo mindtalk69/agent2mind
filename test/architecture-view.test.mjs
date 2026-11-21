@@ -543,3 +543,50 @@ test('tool gallery uses shared cards and server responses for tri-state override
   assert.match(app, /fetch\('\/api\/tools\/override'/);
   assert.match(app, /renderToolsGallery\(data\)/);
 });
+
+
+test('Dashboard is the default page and Fleet retains its management layout', () => {
+  const nav = html.match(/<nav class="tabs" id="tabs">([\s\S]*?)<\/nav>/)[1];
+  assert.deepEqual([...nav.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]),
+    ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture']);
+  assert.match(nav, /class="tab on" data-tab="dashboard"/);
+  const dashboard = html.slice(html.indexOf('<div class="tabpane" id="tab-dashboard"'), html.indexOf('<div class="tabpane" id="tab-fleet"'));
+  assert.match(dashboard, /id="start-overview"/);
+  assert.doesNotMatch(dashboard, /id="kpis"/);
+  const fleet = html.slice(html.indexOf('<div class="tabpane" id="tab-fleet"'), html.indexOf('<div class="tabpane" id="tab-providers"'));
+  assert.match(fleet, /id="tab-fleet" hidden/);
+  assert.doesNotMatch(fleet, /id="start-overview"/);
+  for (const content of ['id="kpis"', '<h2>Fleet</h2>', 'Why it breaks', 'Spend observed']) assert.ok(fleet.includes(content), content);
+});
+
+test('tab routing defaults to Dashboard while preserving Fleet and architecture deep links', async () => {
+  const vm = await import('node:vm');
+  const arch = { window: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/arch-model.js'), 'utf8'), arch);
+  for (const AM of [null, arch.window.ARCH_MODEL]) {
+    const panes = Object.fromEntries(['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture'].map((tab) => ['tab-' + tab, {}]));
+    const context = vm.createContext({ AM, document: { body: { dataset: {} }, querySelectorAll: () => [], getElementById: (id) => panes[id] },
+      updateTabIndicator() {}, archSetPaused() {}, stopArchActivity() {}, renderTopStatus() {} });
+    const routing = app.slice(app.indexOf('const TABS ='), app.indexOf('// The selected-tab underline'));
+    const show = app.slice(app.indexOf('function showTab('), app.indexOf("document.addEventListener('click'", app.indexOf('function showTab(')));
+    vm.runInContext(routing + show, context);
+    for (const hash of ['', '#dashboard', '#unknown', '#unknown/simulator']) {
+      assert.equal(vm.runInContext(`hashTarget(${JSON.stringify(hash)}).tab`, context), 'dashboard', hash);
+    }
+    for (const tab of ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture']) {
+      assert.equal(vm.runInContext(`hashTarget('#${tab}?test=1').tab`, context), tab);
+    }
+    if (AM) {
+      for (const hash of ['#simulator', '#architecture/simulator']) {
+        assert.equal(vm.runInContext(`hashTarget('${hash}').tab`, context), 'architecture');
+        assert.equal(vm.runInContext(`hashTarget('${hash}').mode`, context), 'sim');
+      }
+    }
+    for (const name of ['fleet', 'dashboard', 'invalid']) {
+      vm.runInContext(`showTab('${name}', false)`, context);
+      const expected = name === 'invalid' ? 'dashboard' : name;
+      assert.equal(context.document.body.dataset.tab, expected);
+      for (const [id, pane] of Object.entries(panes)) assert.equal(pane.hidden, id !== 'tab-' + expected);
+    }
+  }
+});

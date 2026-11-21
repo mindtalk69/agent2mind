@@ -4274,15 +4274,19 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 .actionable[data-restart-hint]:focus-visible{outline:2px solid var(--focus, currentColor);outline-offset:2px}
 
 /* Offline geography overview: SVG anchors and configured binding relationships. */
-#start-overview{display:grid;grid-template-columns:minmax(320px,1.25fr) minmax(280px,1fr);gap:18px;align-items:start}
+#start-overview{display:grid;gap:18px;padding:16px 28px}
+.dashboard-kpis{padding:0}
+.dashboard-main-grid{display:grid;grid-template-columns:minmax(320px,1.25fr) minmax(280px,1fr);gap:18px;align-items:start}
 .overview-table-wrap{overflow-x:auto;min-width:0}
 .geo-map-wrap{margin:0;min-width:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
 .geo-map-wrap figcaption{padding:12px 14px;font-weight:600;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}
 .geo-map-wrap figcaption span{font-size:11px;font-weight:400;color:var(--dim)}
-.geo-map-wrap svg{display:block;width:100%;height:auto;overflow:hidden;background:var(--bg)}
+.geo-map-wrap svg{display:block;width:100%;height:auto;overflow:hidden;background:var(--bg);shape-rendering:geometricPrecision}
 .geo-grid{stroke:var(--line);stroke-width:.6;fill:none}
-.geo-land{fill:var(--dim);fill-opacity:.16;stroke:var(--line);stroke-width:1}
-.geo-arc{fill:none;stroke:var(--accent);stroke-width:1.5;opacity:.7}
+.geo-equator{stroke:var(--dim);stroke-width:.7;stroke-dasharray:3 4;opacity:.65}
+.geo-land{fill:var(--dim);fill-opacity:.24;stroke:var(--dim);stroke-opacity:.65;stroke-width:.5;stroke-linejoin:round}
+.geo-borders{fill:none;stroke:var(--dim);stroke-width:.4;stroke-opacity:.6;stroke-linejoin:round;stroke-linecap:round}
+.geo-arc{fill:none;stroke:var(--accent);stroke-width:1.5;opacity:.85}
 .geo-marker-host{fill:var(--accent);stroke:var(--ink);stroke-width:1.5}
 .geo-marker-endpoint{fill:none;stroke:var(--accent);stroke-width:2}
 .geo-marker-host.is-stale,.geo-marker-endpoint.is-stale{stroke:var(--dim);stroke-dasharray:2 2;opacity:.65}
@@ -4291,4 +4295,5 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 .geo-location-status{list-style:none;margin:0;padding:0 12px 10px;font-size:12px;overflow-wrap:anywhere}
 .geo-location-status li{padding-top:5px}
 .geo-location-status:empty{display:none}
-@media(max-width:1000px){#start-overview{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:1000px){.dashboard-main-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){#start-overview{padding:16px 12px}.dashboard-kpis{margin:0}}
