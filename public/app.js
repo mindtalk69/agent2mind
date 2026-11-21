@@ -1003,6 +1003,7 @@ function providerBindModalHtml(providerId) {
   const compat = BIND_COMPAT?.provider?.id === activeId ? BIND_COMPAT : null;
   const agents = compat?.agents || [];
   const visible = agents.filter((a) => a.supported && (BIND_SHOW_EXISTING || !a.alreadyAssignedElsewhere));
+  const hiddenAssigned = BIND_SHOW_EXISTING ? [] : agents.filter((a) => a.supported && a.alreadyAssignedElsewhere);
   const modelOptions = (agent) => (provider?.models || []).map((m) => {
     const id = typeof m === 'string' ? m : m.id;
     return `<option value="${esc(id)}" ${agent.alreadyAssignedHere && agent.currentModel === id ? 'selected' : ''}>${esc(id)}</option>`;
@@ -1031,6 +1032,7 @@ function providerBindModalHtml(providerId) {
         <b>Compatible Fleet Agents</b>
         <div class="catalog-scroll"><table class="bind-table"><thead><tr><th>Select</th><th>Agent / configuration</th><th>Current provider</th><th>Model</th><th>Fallback</th></tr></thead><tbody>${rows}</tbody></table></div>
         ${compat && !visible.length ? '<p>No compatible agents in this view.</p>' : ''}
+        ${hiddenAssigned.length ? `<div class="provider-note">${hiddenAssigned.length} compatible agent(s) hidden because they are already assigned to another provider (${hiddenAssigned.map((a) => `${esc(a.agent)} → ${esc(a.currentProvider)}`).join(', ')}). Check "Show agents already assigned to another provider" above to include them.</div>` : ''}
         <details><summary>Unsupported / Other Fleet Agents (${agents.filter((a) => !a.supported).length})</summary><p>Documentation does not enable a missing local adapter.</p><ul>${unsupported}</ul></details>
         <label class="bind-option"><input type="checkbox" id="bind-apply-now" checked /> Apply to agent configs, env.sh (dispatch), and profile/bashrc (Orca &amp; standalone) on save</label>
         <div class="provider-note">Apply also syncs checked projects’ fleet.json and all pending strategy changes.</div>
