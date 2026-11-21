@@ -555,6 +555,13 @@
         state.map = map;
         state.host = host;
         state.lastInteract = 0;
+        // The basemap style references sprite icons (e.g. "circle-11") its sprite
+        // sheet lacks; give those POI markers a blank pixel instead of a console warning.
+        map.on('styleimagemissing', (e) => {
+          try {
+            if (!map.hasImage(e.id)) map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) });
+          } catch { /* cosmetic only */ }
+        });
         map.on('load', () => {
           try {
             map.setProjection({ type: projection() === 'flat' ? 'mercator' : 'globe' });
