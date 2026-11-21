@@ -631,10 +631,11 @@ test('Dashboard is the default page and Fleet retains its management layout', ()
   const dashboard = html.slice(html.indexOf('<div class="tabpane" id="tab-dashboard"'), html.indexOf('<div class="tabpane" id="tab-fleet"'));
   assert.match(dashboard, /id="start-overview"/);
   assert.doesNotMatch(dashboard, /id="kpis"/);
+  for (const content of ['Why it breaks', 'Spend observed']) assert.ok(dashboard.includes(content), content);
   const fleet = html.slice(html.indexOf('<div class="tabpane" id="tab-fleet"'), html.indexOf('<div class="tabpane" id="tab-providers"'));
   assert.match(fleet, /id="tab-fleet" hidden/);
   assert.doesNotMatch(fleet, /id="start-overview"/);
-  for (const content of ['id="kpis"', '<h2>Fleet</h2>', 'Why it breaks', 'Spend observed']) assert.ok(fleet.includes(content), content);
+  for (const content of ['id="kpis"', '<h2>Fleet</h2>']) assert.ok(fleet.includes(content), content);
 });
 
 test('tab routing defaults to Dashboard while preserving Fleet and architecture deep links', async () => {
