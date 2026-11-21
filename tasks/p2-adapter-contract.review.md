@@ -52,3 +52,9 @@ In scope: the files listed above. Anything else changed is a scope finding — i
 
 ## Constraints
 - Read-only: do not edit, commit or push anything
+
+## Recorded review outcome (2026-11-21)
+- **Reviewer:** `agy` (`gemini-3.8-flash-high`, `agent/agy/p2-adapter-contract-review`)
+- **Outcome:** `accept` (0 blocking findings, 4 nonblocking observations)
+- **Diff verified:** `git diff --stat b6e0828...9cb1843` (`src/provider-adapters.mjs`, `src/provider-registry.mjs`, `test/provider-adapters.test.mjs`, `test/provider-registry.test.mjs`; generated `package-lock.json` dropped in `9cb1843`)
+- **Tests verified:** `npm test` 611/611 pass

@@ -47,3 +47,9 @@ The orchestrator ran it: 616 tests, 616 pass, 0 fail. Re-run and quote the real 
 
 ## Constraints
 - Read-only: do not edit, commit or push anything
+
+## Recorded review outcome (2026-11-21)
+- **Reviewer:** `agy` (`gemini-3.8-flash-high`, `agent/agy/p3-apply-module-review`)
+- **Outcome:** `accept` (0 blocking findings, 3 nonblocking observations)
+- **Diff verified:** `git diff --stat f99ed28...f2ddd24` (`src/provider-apply.mjs`, `src/strategy.mjs`, `test/provider-apply.test.mjs`; generated `package-lock.json` dropped in `f2ddd24`)
+- **Tests verified:** `npm test` 616/616 pass

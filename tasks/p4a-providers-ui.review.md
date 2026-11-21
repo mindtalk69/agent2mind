@@ -57,3 +57,9 @@ In scope: only the files listed above. Anything else changed is a scope finding 
 
 ## Constraints
 - Read-only: do not edit, commit or push anything
+
+## Recorded review outcome (2026-11-21)
+- **Reviewer:** `agy` (`gemini-3.8-flash-high`, `agent/agy/p4a-providers-ui-review`)
+- **Outcome:** `accept` (0 blocking findings, 2 nonblocking findings `n1`, `n2` resolved in `8f673fc`)
+- **Diff verified:** `git diff --stat ad4020e...4690c4d` (`src/server.mjs`, `public/index.html`, `public/app.js`, `public/catalog.js`, `public/style.css`, `public/icons/providers/*.svg`, `test/architecture-view.test.mjs`; generated `package-lock.json` dropped in `4690c4d`)
+- **Tests verified:** `npm test` 618/618 pass; post-review fix `8f673fc` verified

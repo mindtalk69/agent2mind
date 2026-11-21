@@ -88,9 +88,10 @@ replay and shadow mode never authorize it.
 
 Verification: `npm test` passed 656/656; separate `node --check` invocations passed
 for both source modules; no lint script is configured. Independent high-impact
-review from a different family remains pending: the local fleet marks the assigned
-review lanes dsh/kimi/grok/opencode not ready. Tests and self-inspection are not
-independent review. Implementation base: `42f35e0e6a7a3012f97a3cf88fff387c1fa6c9aa`.
+review completed by `agy` (`gemini-3.8-flash-high`, `agent/agy/p10b-mai-decision-adapter-review`):
+accepted with 0 blocking findings and 1 nonblocking finding (`n1`: allow `config.endpoint`
+and `config.providerId` overrides, resolved in `7157fc9`). Implementation base:
+`42f35e0e6a7a3012f97a3cf88fff387c1fa6c9aa`.
 The supplied P10b brief is the bounded worker assignment; edits are limited to its
 four allowed files. JEV routing tool and external capability tools were unavailable
-in this session; no suitability probability or review acceptance is claimed.
+in the worker session.

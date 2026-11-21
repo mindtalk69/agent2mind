@@ -53,3 +53,9 @@ In scope: the files above. Anything else changed is a scope finding — includin
 
 ## Constraints
 - Read-only: do not edit, commit or push anything
+
+## Recorded review outcome (2026-11-21)
+- **Reviewer:** `agy` (`gemini-3.8-flash-high`, `agent/agy/p10b-mai-decision-adapter-review`)
+- **Outcome:** `accept` (0 blocking findings, 1 nonblocking finding `n1` resolved in `7157fc9`)
+- **Diff verified:** `git diff --stat 42f35e0...0c6f783` (`src/mai-decision.mjs`, `src/assessor.mjs`, `test/mai-decision.test.mjs`, `docs/assessor-comparison.md`; generated `package-lock.json` dropped in `0c6f783`)
+- **Tests verified:** `npm test` 656/656 pass; post-review fix `7157fc9` (`config.endpoint` and `config.providerId` overrides) verified

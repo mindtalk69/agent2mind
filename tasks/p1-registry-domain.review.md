@@ -56,4 +56,10 @@ cd /home/mlk/.worktrees/agent2mind/agent-codex-p1-registry-domain && npm test
 
 ## Constraints
 - Read-only: do not edit, commit or push anything
+
+## Recorded review outcome (2026-11-21)
+- **Reviewer:** `muse` (`muse-spark-1.3`, `agent/muse/p1-registry-domain-review`)
+- **Outcome:** `accept` (0 blocking findings, 8 nonblocking observations `N1`–`N8`; `N2`/`N3`/`N4` addressed in P2 `49674a4`)
+- **Diff verified:** `src/provider-registry.mjs` (+156 lines), `test/provider-registry.test.mjs` (+46 lines); generated `package-lock.json` dropped in `b33b763`
+
 - Quote the real test output; do not summarise it as "tests pass" without the count
