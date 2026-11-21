@@ -612,3 +612,35 @@ test('all registration methods validate structure, effective secrets, failures a
   assert.equal((await validateProviderRegistration(local, { method: 'unknown', stateDir, env: {} })).valid, false);
   assert.equal((await validateProviderRegistration({ ...provider, id: 'missing-key' }, { method: 'endpoint', stateDir, env: {} })).valid, false);
 });
+
+
+test('provider support research caches documentation by agent and provider kind and fails closed', async () => {
+  const { researchProviderSupport } = await import('../src/research.mjs');
+  let calls = 0;
+  const mcpCallImpl = async (name, args, options) => {
+    calls++;
+    assert.equal(options.timeoutMs, 123);
+    if (name === 'resolve-library-id') {
+      assert.equal(args.libraryName, 'research-cli');
+      return { result: { content: [{ type: 'text', text: 'Title: Research AI CLI\nContext7-compatible library ID: /example/cli\nDescription: Coding agent' }] } };
+    }
+    assert.equal(args.query, 'research-cli openai provider configuration base_url api_key');
+    return { result: { content: [{ type: 'text', text: 'Source: https://example.test/providers\n' + 'Provider configuration '.repeat(30) }] } };
+  };
+  const result = await researchProviderSupport({ id: 'research-cli' }, { kind: 'openai' }, { timeoutMs: 123, mcpCallImpl });
+  assert.equal(result.ok, true);
+  assert.equal(result.source, 'context7');
+  assert.equal(result.libraryId, '/example/cli');
+  assert.equal(result.docs, 'https://example.test/providers');
+  assert.equal(result.excerpt.length, 280);
+  assert.ok(result.checkedAt);
+  assert.deepEqual(await researchProviderSupport({ id: 'research-cli' }, { kind: 'openai' }, { mcpCallImpl }), result);
+  assert.equal(calls, 2);
+  const failed = await researchProviderSupport({ id: 'offline-cli' }, { kind: 'openai' }, { mcpCallImpl: async () => { throw new Error('offline'); } });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.source, 'context7');
+  assert.equal(failed.error, 'offline');
+  const absent = await researchProviderSupport({ id: 'unknown-cli' }, { kind: 'openai' }, { mcpCallImpl: async () => ({}) });
+  assert.equal(absent.ok, false);
+  assert.equal(absent.source, 'none');
+});

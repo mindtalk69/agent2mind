@@ -990,20 +990,54 @@ function providerModalHtml() {
     </div>`;
 }
 
-function providerBindModalHtml() {
+let SELECTED_PROVIDER_ID = '';
+let BIND_COMPAT = null;
+let BIND_SHOW_EXISTING = false;
+let BIND_REQUEST = 0;
+
+function providerBindModalHtml(providerId) {
   const state = providerStateOrEmpty();
+  const validatedProviders = state.providers.filter((p) => p.validationStatus === 'accepted');
+  const activeId = providerId || SELECTED_PROVIDER_ID || validatedProviders[0]?.id || '';
+  const provider = state.providers.find((p) => p.id === activeId);
+  const compat = BIND_COMPAT?.provider?.id === activeId ? BIND_COMPAT : null;
+  const agents = compat?.agents || [];
+  const visible = agents.filter((a) => a.supported && (BIND_SHOW_EXISTING || !a.alreadyAssignedElsewhere));
+  const modelOptions = (agent) => (provider?.models || []).map((m) => {
+    const id = typeof m === 'string' ? m : m.id;
+    return `<option value="${esc(id)}" ${agent.alreadyAssignedHere && agent.currentModel === id ? 'selected' : ''}>${esc(id)}</option>`;
+  }).join('');
+  const rows = visible.map((a) => {
+    const fallback = state.providers.filter((p) => p.id !== activeId && p.adapters?.includes(a.agent));
+    return `<tr><td><input type="checkbox" data-batch-agent="${esc(a.agent)}" aria-label="Assign ${esc(a.agent)}" /></td>
+      <td><b>${esc(a.label)} · ${esc(a.agent)}</b><div class="chips"><span class="tag">${a.ready ? 'Ready' : 'Not ready'}</span><span class="tag">${a.dispatchable ? 'Dispatchable' : 'Not dispatchable'}</span>${a.experimental ? '<span class="tag warn">Experimental</span>' : ''}</div><div class="src">${esc(a.writes || '')}</div></td>
+      <td>${a.alreadyAssignedHere ? 'this provider' : a.alreadyAssignedElsewhere ? `Currently: ${esc(a.currentProvider)}` : 'native'}<div class="src">${esc(a.currentModel || 'app default')}</div></td>
+      <td><select data-batch-model="${esc(a.agent)}" aria-label="Model for ${esc(a.agent)}">${modelOptions(a) || '<option value="">Fetch models first</option>'}</select></td>
+      <td><select data-batch-fallback="${esc(a.agent)}" aria-label="Fallback for ${esc(a.agent)}"><option value="">none</option>${fallback.map((p) => `<option value="${esc(p.id)}">${esc(p.label || p.id)}</option>`).join('')}</select></td></tr>`;
+  }).join('');
+  const unsupported = agents.filter((a) => !a.supported).map((a) => {
+    const research = a.context7;
+    const url = /^https?:\/\//i.test(research?.docs || '') ? research.docs : null;
+    return `<li><b>${esc(a.agent)}</b> — ${esc(a.note || 'Missing local adapter')}${research ? `<div class="src">${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Context7 documentation</a>` : 'Context7: ' + esc(research.error || research.source)} ${esc(research.excerpt || '')}</div>` : ''}</li>`;
+  }).join('');
   return `<div class="modal-bg" data-close-provider-bind></div>
     <div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="provider-bind-title">
-      <div class="modal-head"><b id="provider-bind-title">Assign providers to agents</b><span class="src">${(state.providers || []).length} registered · per-agent binding</span><button class="x" data-close-provider-bind title="close">×</button></div>
-      <div class="docs-body">
-        <div class="docs-sec" id="provider-bindings"><b>Assign provider and model to agents</b>
-          <div class="provider-note">Pick a provider for each agent first; the model column then lists only that provider's fetched/checked models. A model cannot be chosen while the agent is native.</div>
-          <table class="bind-table"><thead><tr><th>agent</th><th>provider</th><th>fallback</th><th>model</th><th></th></tr></thead>
-            <tbody>${providerBindingRows(state)}</tbody></table>
-          <div class="provider-note">Codex writes one profile per provider; Goose writes the active provider into config.yaml. Apply previews every file and never includes the key.</div>
-        </div>
-      </div>
-      <div class="docs-foot"><span class="src">Save binds the agent in strategy.json; use Plan changes / Apply to write config files.</span><button class="btn ghost mini" type="button" id="provider-bind-back">Manage providers</button><button class="btn mini" type="button" data-close-provider-bind>Done</button></div>
+      <div class="modal-head"><b id="provider-bind-title">Assign provider to fleet agents</b><button class="x" data-close-provider-bind title="close">×</button></div>
+      <div class="docs-body"><div class="docs-sec" id="provider-bindings">
+        <label>Provider <select id="bind-provider-select">${state.providers.map((p) => `<option value="${esc(p.id)}" ${p.id === activeId ? 'selected' : ''}>${esc(p.label || p.id)}</option>`).join('')}</select></label>
+        <label class="bind-option"><input type="checkbox" id="bind-show-assigned" ${BIND_SHOW_EXISTING ? 'checked' : ''} /> Show agents already assigned to another provider</label>
+        <div class="actions"><button class="btn ghost mini" id="bind-research-btn">Check fleet with Context7</button><button class="btn ghost mini" id="bind-jev-btn">Verify with JEV</button></div>
+        <p id="bind-check-status" role="status">${compat?.jev ? `JEV: ${esc(compat.jev.outcome)} · ${esc(compat.jev.detail)}` : compat ? 'Local adapter compatibility checked.' : 'Loading fleet compatibility…'}</p>
+        <b>Compatible Fleet Agents</b>
+        <div class="catalog-scroll"><table class="bind-table"><thead><tr><th>Select</th><th>Agent / configuration</th><th>Current provider</th><th>Model</th><th>Fallback</th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${compat && !visible.length ? '<p>No compatible agents in this view.</p>' : ''}
+        <details><summary>Unsupported / Other Fleet Agents (${agents.filter((a) => !a.supported).length})</summary><p>Documentation does not enable a missing local adapter.</p><ul>${unsupported}</ul></details>
+        <label class="bind-option"><input type="checkbox" id="bind-apply-now" checked /> Apply to agent configs, env.sh (dispatch), and profile/bashrc (Orca &amp; standalone) on save</label>
+        <div class="provider-note">Apply also syncs checked projects’ fleet.json and all pending strategy changes.</div>
+        <button class="btn" id="bind-batch-save" ${compat ? '' : 'disabled'}>Save &amp; Apply Selected Agents</button>
+        <div id="bind-apply-result" role="status"></div>
+      </div></div>
+      <div class="docs-foot"><button class="btn ghost mini" type="button" id="provider-bind-back">Manage providers</button><button class="btn mini" type="button" data-close-provider-bind>Done</button></div>
     </div>`;
 }
 
@@ -1089,25 +1123,41 @@ function closeProviderBindModal() {
   if (el) el.hidden = true;
 }
 
-async function openProviderBindModal() {
+async function openProviderBindModal(providerId, options = {}) {
   const el = $('#provider-bind-modal');
   if (!el) return;
+  const request = ++BIND_REQUEST;
   if (!S.providers) {
     try {
       const r = await fetch('/api/providers');
       if (r.ok) S.providers = await r.json();
     } catch {}
   }
-  el.innerHTML = providerBindModalHtml();
+  if (request !== BIND_REQUEST) return;
+  const validatedProviders = providerStateOrEmpty().providers.filter((p) => p.validationStatus === 'accepted');
+  const activeId = providerId || SELECTED_PROVIDER_ID || validatedProviders[0]?.id || '';
+  SELECTED_PROVIDER_ID = activeId;
+  BIND_COMPAT = null;
+  el.innerHTML = providerBindModalHtml(activeId);
   el.hidden = false;
-  focusProviderBindings();
+  if (!activeId) { $('#bind-check-status').textContent = 'Register a provider first.'; return; }
+  try {
+    const out = await providerPost(`/api/providers/${encodeURIComponent(activeId)}/compatible-agents`, options);
+    if (request !== BIND_REQUEST || el.hidden) return;
+    if (out.error) throw new Error(out.error);
+    BIND_COMPAT = out;
+    el.innerHTML = providerBindModalHtml(activeId);
+    focusProviderBindings();
+  } catch (error) {
+    if (request === BIND_REQUEST && !el.hidden) $('#bind-check-status').textContent = error.message;
+  }
 }
 
 function focusProviderBindings() {
   const section = $('#provider-bindings');
   if (!section) return;
   section.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  const select = section.querySelector('[data-bind-provider]');
+  const select = section.querySelector('#bind-provider-select');
   if (select) select.focus({ preventScroll: true });
 }
 
@@ -9945,25 +9995,29 @@ function renderProviderCatalog() {
   const setup = PROVIDER_SETUP;
   const C = window.CATALOG;
   const validated = setup.providers.filter((p) => p.validationStatus === 'accepted');
+  if (validated.length && (!SELECTED_PROVIDER_ID || !validated.some((p) => p.id === SELECTED_PROVIDER_ID))) SELECTED_PROVIDER_ID = validated[0].id;
+  if (!validated.length) SELECTED_PROVIDER_ID = '';
+  if ($('#providers-assign')) $('#providers-assign').textContent = SELECTED_PROVIDER_ID ? `Assign · ${SELECTED_PROVIDER_ID}` : 'Assign to agents';
+  const radio = (p, view) => `<input form="provider-${view}-selection" type="radio" class="provider-select-radio" name="selected-provider" value="${esc(p.id)}" ${p.id === SELECTED_PROVIDER_ID ? 'checked' : ''} aria-label="Select ${esc(p.label || p.name || p.id)}" />`;
   const pending = setup.providers.filter((p) => p.validationStatus !== 'accepted');
   $('#providers-status').textContent = `${validated.length} validated provider(s)${pending.length ? ` · ${pending.length} awaiting validation in Manage providers` : ''} · ${setup.summary.changes} pending file changes · ${setup.summary.findings.length} findings`;
   const empty = '<p>No validated providers yet. Open Manage providers to validate and register a provider.</p>';
   const badge = (p) => `<span class="tag ${p.validationStatus === 'accepted' ? 'good' : 'warn'}">${p.validationStatus === 'accepted' ? 'Accepted · Valid' : p.validationStatus === 'registered' ? 'Registered · Needs validation' : 'Needs setup'}</span>`;
   const method = (p) => PROVIDER_METHOD_LABELS[p.registrationMethod || (p.auth?.mode === 'azure-cli' ? 'cli' : p.auth?.mode === 'none' ? 'endpoint' : 'api-key')];
   const actions = (p, models = false) => `<button class="btn ghost mini" data-provider-test="${esc(p.id)}">Validate</button>${models ? `<button class="btn ghost mini" data-provider-models="${esc(p.id)}">Fetch models</button>` : ''}<button class="btn ghost mini" data-edit-provider="${esc(p.id)}">${models ? 'Configure / Key' : 'Configure'}</button>`;
-  $('#providers-catalog').innerHTML = validated.length ? `<div class="fleet provider-fleet">${validated.map((p) => {
+  $('#providers-catalog').innerHTML = validated.length ? `<form id="provider-catalog-selection"></form><div class="fleet provider-fleet">${validated.map((p) => {
     const label = p.label || p.name || p.id;
     const modelCount = providerCatalogModels(p).length;
     const credLabel = p.auth?.mode === 'none' ? 'No key needed' : p.auth?.mode === 'azure-cli' ? 'App-managed' : p.credential?.found ? 'Key present' : 'Missing key';
     const credOk = p.credential?.found || p.auth?.mode === 'azure-cli' || p.auth?.mode === 'none';
-    return `<div class="card provider-fleet-card" data-provider-card="${esc(p.id)}">
-      <div class="hd"><span class="dot ok"></span>${C.icon(p.kind, label)}<span class="name">${esc(label)}</span><span class="lane">${esc(p.kindLabel || p.kind)}</span></div>
+    return `<div class="card provider-fleet-card${p.id === SELECTED_PROVIDER_ID ? ' is-selected' : ''}" data-provider-card="${esc(p.id)}">
+      <div class="hd">${radio(p, 'catalog')}<span class="dot ok"></span>${C.icon(p.kind, label)}<span class="name">${esc(label)}</span><span class="lane">${esc(p.kindLabel || p.kind)}</span></div>
       <div><div class="lbl"><span>endpoint</span><span class="src">${esc(p.id)}</span></div><div class="src catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</div></div>
       <div><div class="lbl"><span>status &amp; bindings</span><span class="src">${modelCount} model${modelCount === 1 ? '' : 's'}</span></div><div class="chips">${badge(p)}<span class="tag">${esc(method(p))}</span><span class="tag ${credOk ? 'ok' : 'warn'}">${credLabel}</span><span class="tag">${(p.agents || []).length ? 'Agents: ' + esc(p.agents.join(', ')) : 'No agents bound'}</span></div></div>
       <div class="card-actions">${actions(p, true)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></div>
     </div>`;
   }).join('')}</div>` : empty;
-  $('#providers-list').innerHTML = validated.length ? `<div class="catalog-scroll"><table class="overview-table"><caption>Validated providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${validated.map((p) => `<tr><th class="provider-list-cell">${C.icon(p.kind, p.label || p.id)}<span>${esc(p.label || p.id)}</span></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td>${actions(p)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>` : empty;
+  $('#providers-list').innerHTML = validated.length ? `<form id="provider-list-selection"></form><div class="catalog-scroll"><table class="overview-table"><caption>Validated providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${validated.map((p) => `<tr class="${p.id === SELECTED_PROVIDER_ID ? 'is-selected' : ''}"><th class="provider-list-cell">${radio(p, 'list')}${C.icon(p.kind, p.label || p.id)}<span>${esc(p.label || p.id)}</span></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td>${actions(p)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>` : empty;
   $('#providers-directory').innerHTML = '';
   const columns = ['native', ...setup.providers.map((p) => p.id)];
   $('#providers-routing').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Current routing · local account</caption><thead><tr><th>Agent</th>${columns.map((id) => `<th>${esc(id)}</th>`).join('')}</tr></thead><tbody>${setup.bindings.map((b) => `<tr><th>${esc(b.agent)}</th>${columns.map((id) => `<td>${b.provider === id ? `<strong>Current · ${esc(b.model || 'app default')}</strong>` : b.fallback.includes(id) ? `Fallback · ${esc(S.strategy.agents.find((a) => a.id === b.agent)?.providerModels?.[id] || 'unknown')}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -10079,4 +10133,63 @@ document.addEventListener('click', async (event) => {
     if (response.ok && ['apply', 'discover'].includes(operation)) { await load(true); }
   } catch (error) { $('#providers-status').textContent = error.message; }
   finally { button.disabled = false; }
+});
+
+
+document.addEventListener('change', (event) => {
+  if (event.target.matches('input[name="selected-provider"]')) {
+    SELECTED_PROVIDER_ID = event.target.value;
+    renderProviderCatalog();
+  }
+  if (event.target.id === 'bind-provider-select') {
+    openProviderBindModal(event.target.value);
+  }
+  if (event.target.id === 'bind-show-assigned') {
+    BIND_SHOW_EXISTING = event.target.checked;
+    // Toggle visibility without discarding current models or selections.
+    const selected = [...document.querySelectorAll('[data-batch-agent]')].map((input) => ({
+      agent: input.dataset.batchAgent, checked: input.checked,
+      model: input.closest('tr').querySelector('[data-batch-model]').value,
+      fallback: input.closest('tr').querySelector('[data-batch-fallback]').value
+    }));
+    const applyNow = $('#bind-apply-now').checked;
+    $('#provider-bind-modal').innerHTML = providerBindModalHtml(SELECTED_PROVIDER_ID);
+    $('#bind-apply-now').checked = applyNow;
+    for (const input of document.querySelectorAll('[data-batch-agent]')) {
+      const saved = selected.find((r) => r.agent === input.dataset.batchAgent);
+      if (!saved) continue;
+      input.checked = saved.checked;
+      input.closest('tr').querySelector('[data-batch-model]').value = saved.model;
+      input.closest('tr').querySelector('[data-batch-fallback]').value = saved.fallback;
+    }
+  }
+});
+
+document.addEventListener('click', async (event) => {
+  if (event.target.closest('#bind-research-btn')) return openProviderBindModal(SELECTED_PROVIDER_ID, { research: true });
+  if (event.target.closest('#bind-jev-btn')) return openProviderBindModal(SELECTED_PROVIDER_ID, { jev: true });
+  const button = event.target.closest('#bind-batch-save');
+  if (!button) return;
+  const assignments = [...document.querySelectorAll('[data-batch-agent]:checked')].map((input) => {
+    const row = input.closest('tr');
+    const fallback = row.querySelector('[data-batch-fallback]').value;
+    return { agent: input.dataset.batchAgent, model: row.querySelector('[data-batch-model]').value, fallback: fallback ? [fallback] : [] };
+  });
+  if (!assignments.length) { $('#bind-apply-result').textContent = 'Select at least one agent.'; return; }
+  button.disabled = true;
+  const providerId = SELECTED_PROVIDER_ID;
+  try {
+    const out = await providerPost('/api/providers/assign-batch', { providerId, assignments, applyNow: $('#bind-apply-now').checked });
+    if (out.error) throw new Error(out.error);
+    await load(true);
+    await openProviderBindModal(providerId);
+    const applied = out.applied;
+    const lines = [applied ? applied.applied ? 'Saved and applied.' : 'Saved; apply needs attention.' : 'Saved without applying.'];
+    for (const w of applied?.written || []) lines.push(w.file);
+    for (const e of [...(applied?.errors || []), ...(applied?.refused || []), ...(applied?.pending || [])]) lines.push(typeof e === 'string' ? e : JSON.stringify(e));
+    $('#bind-apply-result').textContent = lines.join('\n');
+  } catch (error) {
+    $('#bind-apply-result').textContent = error.message;
+    button.disabled = false;
+  }
 });
