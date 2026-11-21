@@ -613,6 +613,10 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--code-fg);
 .provider-card .name{font-weight:700;font-size:12.5px}
 .provider-card .src{color:var(--faint);font-size:10.5px;word-break:break-all}
 .provider-card input{background:var(--input-bg);border:1px solid var(--line);color:var(--input-color);border-radius:7px;padding:6px 8px;font:11px var(--mono);min-width:0;flex:1}
+.provider-toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.provider-tool-btn{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;font-size:11px;line-height:1.2;border-radius:7px}
+.provider-tool-btn .tool-icon{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+.provider-tool-btn[aria-pressed="true"]{border-color:var(--selection);background:var(--selection-soft);color:var(--ink)}
 .provider-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 2px}
 .provider-form label{display:flex;flex-direction:column;gap:4px;font-size:10.5px;color:var(--faint);text-transform:uppercase;letter-spacing:.4px}
 .provider-form input,.provider-form select{background:var(--input-bg);border:1px solid var(--line);color:var(--input-color);border-radius:8px;padding:7px 9px;font:12px var(--mono)}

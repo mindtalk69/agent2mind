@@ -708,7 +708,7 @@ test('provider form submit always validates and never offers an unverified bypas
     let handler;
     const requests = [];
     const errors = [];
-    let reopened = false;
+    const transitions = [];
     const submit = { disabled: false };
     const form = { dataset: {}, getAttribute: () => 'provider-form', querySelector: () => submit };
     const context = { document: { addEventListener: (_, fn) => { handler = fn; }, querySelectorAll: () => [] },
@@ -716,8 +716,10 @@ test('provider form submit always validates and never offers an unverified bypas
       clearProviderFormError() {}, providerFormRecord: () => ({ id: 'new-provider', auth: { mode: 'api-key' } }),
       uniqueProviderId: (id) => id, uniqueProviderLabel: () => 'Provider', providerKind: () => ({ label: 'Provider' }),
       providerPost: async (url, payload) => { requests.push({ url, payload }); return requests.length === 1 && validationError ? { error: validationError } : {}; },
-      providerFormError: (error) => errors.push(error), toast() {}, load: async () => {},
-      openProvidersModal: async () => { reopened = true; }, focusProviderBindings() {},
+      providerFormError: (error) => errors.push(error), toast: (message) => transitions.push(message),
+      load: async () => { transitions.push('load'); },
+      closeProvidersModal: () => transitions.push('close registration'),
+      openProviderBindModal: async () => { transitions.push('open assignment'); },
       confirm: () => { assert.fail('Unverified bypass must not be offered'); } };
     vm.runInNewContext(submitCode, context);
     await handler({ target: form, preventDefault() {} });
@@ -727,12 +729,89 @@ test('provider form submit always validates and never offers an unverified bypas
     if (validationError) {
       assert.deepEqual(errors, [validationError]);
       assert.equal(requests.length, 1);
-      assert.equal(reopened, false);
+      assert.deepEqual(transitions, []);
       assert.equal(form.dataset.providerId, undefined);
     } else {
       assert.equal(requests[1].payload.test, true);
-      assert.equal(reopened, true);
+      assert.deepEqual(transitions, ['provider new-provider validated & saved', 'load', 'close registration', 'open assignment']);
     }
   }
   assert.doesNotMatch(submitCode, /confirm\(|force:\s*true/);
+});
+
+
+test('Providers toolbar uses compact labeled icon buttons and selected view styling', () => {
+  const tab = html.slice(html.indexOf('id="tab-providers"'), html.indexOf('id="tab-projects"'));
+  const buttons = [...tab.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)];
+  for (const selector of ['id="providers-manage"', 'id="providers-assign"', 'data-provider-view="cards"', 'data-provider-view="list"', 'data-provider-view="routing"', 'data-provider-operation="plan"']) {
+    const button = buttons.find(([, attrs]) => attrs.includes(selector));
+    assert.ok(button, selector);
+    assert.match(button[1], /class="[^"]*\bprovider-tool-btn\b/);
+    assert.match(button[1], /type="button"/);
+    assert.match(button[2], /<svg class="tool-icon" viewBox="0 0 12 12" aria-hidden="true">/);
+    assert.match(button[2], /<span>[^<]+<\/span>/);
+  }
+  assert.match(tab, /class="actions provider-toolbar" role="toolbar" aria-label="Provider views and actions"/);
+  assert.match(css, /\.provider-tool-btn \.tool-icon\{[^}]*width:12px;height:12px/);
+  assert.match(css, /\.provider-tool-btn\[aria-pressed="true"\]\{[^}]*background:var\(--selection-soft\)/);
+});
+
+test('provider registration and assignment render in separate modal hosts', async () => {
+  const vm = await import('node:vm');
+  const hosts = {
+    '#provider-modal': { hidden: true },
+    '#provider-bind-modal': { hidden: true }
+  };
+  let fetches = 0;
+  let focused = false;
+  const state = { providers: [{ id: 'checked' }], kinds: [] };
+  const context = { S: {}, $: (id) => hosts[id], providerStateOrEmpty: () => context.S.providers || state,
+    providerCardsHtml: () => 'provider cards', providerBindingRows: () => '<tr><td>agent binding</td></tr>',
+    esc: (s) => s, window: { CATALOG: { icon: () => '' } },
+    fetch: async (url) => { assert.equal(url, '/api/providers'); fetches++; return { ok: true, json: async () => state }; },
+    focusProviderBindings: () => { focused = true; } };
+  vm.runInNewContext(app.slice(app.indexOf('function providerModalHtml()'), app.indexOf('function providerFormSnapshot()')), context);
+  vm.runInNewContext(app.slice(app.indexOf('function closeProviderBindModal()'), app.indexOf('function focusProviderBindings()')), context);
+  assert.doesNotMatch(context.providerModalHtml(), /id="provider-bindings"/);
+  assert.match(context.providerModalHtml(), /id="provider-form"/);
+  await context.openProviderBindModal();
+  assert.equal(fetches, 1);
+  assert.equal(hosts['#provider-bind-modal'].hidden, false);
+  assert.equal(hosts['#provider-modal'].hidden, true);
+  assert.match(hosts['#provider-bind-modal'].innerHTML, /id="provider-bindings"/);
+  assert.match(hosts['#provider-bind-modal'].innerHTML, /agent binding/);
+  assert.doesNotMatch(hosts['#provider-bind-modal'].innerHTML, /id="provider-form"/);
+  assert.equal(focused, true);
+  context.closeProviderBindModal();
+  assert.equal(hosts['#provider-bind-modal'].hidden, true);
+  assert.match(html, /<div id="provider-modal" class="modal" hidden><\/div>\s*<div id="provider-bind-modal" class="modal" hidden><\/div>/);
+});
+
+test('provider binding controls save and refresh the assignment modal', async () => {
+  const vm = await import('node:vm');
+  const start = app.indexOf("document.addEventListener('click', async (e) => {\n  if (e.target.closest('#open-providers'))");
+  const end = app.indexOf("document.addEventListener('submit'", start);
+  let handler;
+  const events = [];
+  let error = null;
+  const context = { document: { addEventListener: (_, fn) => { handler = fn; },
+    querySelector: (selector) => ({ value: selector.includes('fallback') ? '' : selector.includes('model') ? 'model-a' : 'checked' }) },
+    closeProviderBindModal: () => events.push('close assignment'),
+    openProvidersModal: async () => events.push('open registration'),
+    openProviderBindModal: async () => events.push('open assignment'),
+    providerPost: async (url, body) => { assert.equal(url, '/api/providers'); assert.equal(body.action, 'bind');
+      assert.equal(body.agent, 'codex'); assert.equal(body.provider, 'checked'); assert.equal(body.model, 'model-a'); return error ? { error } : {}; },
+    toast: (message) => events.push(message), load: async () => events.push('load') };
+  vm.runInNewContext(app.slice(start, end), context);
+  const click = (selector) => handler({ target: { closest: (s) => s === selector ? { dataset: { providerBind: 'codex' } } : null } });
+  await click('[data-close-provider-bind]');
+  assert.deepEqual(events.splice(0), ['close assignment']);
+  await click('#provider-bind-back');
+  assert.deepEqual(events.splice(0), ['close assignment', 'open registration']);
+  await click('[data-provider-bind]');
+  assert.deepEqual(events.splice(0), ['codex → checked', 'load', 'open assignment']);
+  error = 'Cannot bind';
+  await click('[data-provider-bind]');
+  assert.deepEqual(events, ['Cannot bind']);
+  assert.match(app, /closest\('#providers-assign'\)\) return openProviderBindModal\(\)/);
 });
