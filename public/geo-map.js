@@ -25,6 +25,8 @@
   const MAX_PARTICLES = 40;
   const ARC_POINTS = 64;
   const PULSE_MS = 2000;
+  const GLOBE_LAT = 15;      // view latitude: tilted like a desk globe
+  const SPIN_DEG_PER_S = 4;  // one turn every 90 s
 
   const state = {
     map: null,
@@ -335,7 +337,41 @@
     fitToNodes(map, model);
   }
 
-  function fitToNodes(map, model) {
+  // Zoom at which the whole globe fits the panel with a small margin. MapLibre's
+  // globe radius is worldSize / 2π (worldSize = 512·2^z), enlarged by 1/cos(lat)
+  // so the centre keeps Mercator scale.
+  function globeFitZoom(el, lat) {
+    const w = (el && el.clientWidth) || 600, h = (el && el.clientHeight) || 420;
+    const diameter = Math.min(w, h) * 0.88;
+    return Math.log2(diameter * Math.PI * Math.cos((lat || 0) * Math.PI / 180) / 512);
+  }
+
+  // Refit only when the node set, projection or panel size changes. Live
+  // busy/selection updates must not re-zoom, or the view fights the spin.
+  function fitToNodes(map, model, force) {
+    const el = state.host;
+    const key = [projection(), el && el.clientWidth, el && el.clientHeight,
+      model.nodes.map((n) => n.id).sort().join(',')].join('|');
+    if (!force && key === state.fitKey) return;
+    state.fitKey = key;
+    if (projection() === 'globe') {
+      const lon = model.nodes.length
+        ? model.nodes.reduce((sum, n) => sum + n.lon, 0) / model.nodes.length : 20;
+      try {
+        // Measure instead of trusting a formula: the point 90° east on the
+        // equator projects onto the globe's limb, so its x offset is the radius.
+        // Diameter scales by 2^Δzoom, so one measurement gives the exact fit.
+        map.jumpTo({ center: [lon, GLOBE_LAT] });
+        const mid = map.project([lon, GLOBE_LAT]);
+        const radius = map.project([lon + 90, 0]).x - mid.x;
+        const target = Math.min(el.clientWidth || 600, el.clientHeight || 420) * 0.88;
+        const zoom = radius > 1 ? map.getZoom() + Math.log2(target / (2 * radius)) : globeFitZoom(el, GLOBE_LAT);
+        map.jumpTo({ zoom });
+        // Let the spin resume a moment after the refit.
+        state.lastInteract = performance.now() - 4000;
+      } catch { /* map not ready yet */ }
+      return;
+    }
     const pts = model.nodes.map((n) => [n.lon, n.lat]);
     if (!pts.length) return;
     let minX = 180, maxX = -180, minY = 90, maxY = -90;
@@ -364,7 +400,7 @@
     if (motion && projection() === 'globe' && now - state.lastInteract > 5000) {
       try {
         const c = map.getCenter();
-        map.setCenter([c.lng + dt * 3, c.lat]);
+        map.setCenter([c.lng + dt * SPIN_DEG_PER_S, c.lat]);
       } catch { /* mid-transition */ }
     }
     // Coordinators orbit the host ring.
@@ -420,6 +456,7 @@
 
   function loop() {
     if (state.raf || !state.map) return;
+    state.running = true;
     state.lastFrame = 0;
     state.raf = requestAnimationFrame(frame);
   }
@@ -544,8 +581,8 @@
         const map = new root.maplibregl.Map({
           container: host,
           style: STYLE_URL,
-          center: [20, 25],
-          zoom: 1.4,
+          center: [20, GLOBE_LAT],
+          zoom: projection() === 'flat' ? 1.4 : globeFitZoom(host, GLOBE_LAT),
           attributionControl: { compact: true },
           fadeDuration: state.motionOK ? 200 : 0
         });
@@ -572,6 +609,7 @@
           if (state.model) applyData(map, state.model, state.ctx || {});
         });
         map.on('styledata', () => hideLabelsBelowZoom3(map));
+        map.on('resize', () => { if (state.model) fitToNodes(map, state.model); });
         wireInteractions(map, ctx || {});
         if (!state.observer && root.IntersectionObserver) {
           state.observer = new root.IntersectionObserver((entries) => {
@@ -618,7 +656,7 @@
     if (state.map) {
       try { state.map.setProjection({ type: mode === 'flat' ? 'mercator' : 'globe' }); }
       catch { /* mid-load */ }
-      if (state.model) fitToNodes(state.map, state.model);
+      if (state.model) fitToNodes(state.map, state.model, true);
       loop();
     }
   }
@@ -670,6 +708,8 @@
       if (state.map) state.map.remove();
     } catch { /* teardown best effort */ }
     state.map = null;
+    state.running = false;
+    state.fitKey = '';
     state.host = null;
     state.model = null;
     state.particles = [];
