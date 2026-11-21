@@ -9775,12 +9775,41 @@ load(false).then(refreshServiceBadge).catch(() => {});
 let PROVIDER_SETUP = null;
 let PROVIDER_SELECTED = null;
 let PROVIDER_LOAD = 0;
+// Equirectangular display anchors; curves show configured relationships, not routes.
+function renderGeoMap(geo) {
+  const valid = (p) => p && p.status === 'known' && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
+  const xy = (p) => ({ x: (p.lon + 180) * 2, y: (90 - p.lat) * 2 });
+  const points = geo ? [geo.host, ...(geo.endpoints || [])].filter(valid) : [];
+  const markers = points.map((p) => {
+    const { x, y } = xy(p);
+    const title = `${p.label} · ${p.location || p.hostname || 'host'} · ${p.source} · ${p.accuracy} · ${p.stale ? 'stale' : 'fresh'}${p.fetchedAt ? ' · observed ' + new Date(p.fetchedAt).toISOString() : ''}`;
+    return `<circle class="${p === geo.host ? 'geo-marker-host' : 'geo-marker-endpoint'}${p.stale ? ' is-stale' : ''}" cx="${x}" cy="${y}" r="${p === geo.host ? 5 : (valid(geo.host) && p.lat === geo.host.lat && p.lon === geo.host.lon ? 8 : 4)}"><title>${esc(title)}</title></circle>`;
+  }).join('');
+  const arcs = (geo?.arcs || []).map((arc) => {
+    const from = points.find((p) => p.id === arc.from), to = points.find((p) => p.id === arc.to);
+    if (!from || !to) return '';
+    const a = xy(from), b = xy(to);
+    // Wrap the shortest display curve at the dateline with translated copies.
+    let dx = b.x - a.x;
+    if (dx > 360) dx -= 720;
+    if (dx < -360) dx += 720;
+    const end = a.x + dx;
+    const path = Math.abs(dx) + Math.abs(a.y - b.y) < 1
+      ? `M ${a.x} ${a.y} c -22 -30 22 -30 0 0`
+      : `M ${a.x} ${a.y} Q ${(a.x + end) / 2} ${Math.max(8, (a.y + b.y) / 2 - Math.min(70, Math.abs(dx) / 4))} ${end} ${b.y}`;
+    return [0, ...(end < 0 ? [720] : end > 720 ? [-720] : [])].map((offset) => `<path class="geo-arc${arc.stale ? ' is-stale' : ''}" d="${path}" transform="translate(${offset} 0)"><title>${esc(`${from.label} → ${to.label}: configured binding (${(arc.agents || []).join(', ')})`)}</title></path>`).join('');
+  }).join('');
+  const grid = [60, 120, 180, 240, 300].map((y) => `<path d="M0 ${y}H720"/>`).join('') + [120, 240, 360, 480, 600].map((x) => `<path d="M${x} 0V360"/>`).join('');
+  const unknown = geo ? (geo.unknown || []).map((p) => `<li>Unknown location: ${esc(p.label)} (${esc(p.reason || 'no location evidence')})</li>`).join('') : '<li>Unknown location: geography snapshot unavailable</li>';
+  const stale = points.filter((p) => p.stale).map((p) => `<li>Stale location: ${esc(p.label)}${p.fetchedAt ? ' · observed ' + esc(new Date(p.fetchedAt).toISOString()) : ''}</li>`).join('');
+  return `<figure id="start-geo-map" class="geo-map-wrap"><figcaption>Fleet geography <span>● Host · ○ Endpoint · Dashed = stale</span></figcaption><svg viewBox="0 0 720 360" role="img" aria-labelledby="geo-map-title geo-map-desc"><title id="geo-map-title">Host and provider geography</title><desc id="geo-map-desc">Approximate anchors. Curves represent configured bindings, not traffic, network routes or model execution locations. Unknown locations are listed below.</desc><g class="geo-grid">${grid}</g><g class="geo-land"><path d="M35 60L95 32 168 40 206 64 190 102 161 119 150 151 121 161 103 136 75 128 65 95Z M167 170L203 179 228 211 216 250 193 288 180 264 175 227 158 192Z M250 22L292 28 278 62 252 75 237 49Z M322 68L345 52 373 65 392 57 413 79 391 105 360 101 347 120 318 102Z M327 122L365 113 395 132 410 166 391 207 370 239 349 216 339 184 313 151Z M397 56L448 35 531 40 584 57 645 62 677 99 647 118 612 109 583 142 552 139 528 180 500 172 484 130 451 122 432 99 401 98Z M568 232L607 210 646 227 657 257 615 274 579 261Z M0 337L90 329 175 337 270 323 380 333 490 325 605 336 720 327V360H0Z"/></g><g class="geo-arcs">${arcs}</g><g class="geo-markers">${markers}</g></svg><p class="geo-disclaimer">Approximate locations · configured bindings · no traffic or model-location inference</p><ul class="geo-location-status" aria-live="polite">${unknown}${stale}</ul></figure>`;
+}
 function renderStartOverview() {
   const capacities = new Map((S.capabilities?.agents || []).map((a) => [a.id, a.capacity]));
-  $('#start-overview').innerHTML = `<table class="overview-table"><caption>Agent overview</caption><thead><tr><th>Agent</th><th>Model</th><th>Provider</th><th>Token headroom</th></tr></thead><tbody>${(S?.scan?.agents || []).map((a) => {
+  $('#start-overview').innerHTML = `${renderGeoMap(PROVIDER_SETUP?.geo)}<div class="overview-table-wrap"><table class="overview-table"><caption>Agent overview</caption><thead><tr><th>Agent</th><th>Model</th><th>Provider</th><th>Token headroom</th></tr></thead><tbody>${(S?.scan?.agents || []).map((a) => {
     const c = capacities.get(a.id) || {};
     return `<tr><th>${esc(a.id)}</th><td>${esc(c.model || a.model?.value || 'unknown')}</td><td>${esc(c.provider || 'unknown')}</td><td title="${esc(c.tokenSource || 'Not exposed by agent')}">${esc(c.tokenHeadroom || 'unknown')}</td></tr>`;
-  }).join('')}</tbody></table>`;
+  }).join('')}</tbody></table></div>`;
 }
 async function loadProviderCatalog() {
   const generation = ++PROVIDER_LOAD;
@@ -9790,6 +9819,7 @@ async function loadProviderCatalog() {
     const setup = await response.json();
     if (generation !== PROVIDER_LOAD) return;
     PROVIDER_SETUP = setup;
+    renderStartOverview();
     renderProviderCatalog();
   } catch (error) { if (generation === PROVIDER_LOAD) $('#providers-status').textContent = error.message; }
 }

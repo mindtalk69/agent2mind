@@ -1,0 +1,183 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { projectEquirectangular, buildGeoSnapshot, refreshGeoCache, readGeoCache, writeGeoCache, GEO_TTL } from '../src/geo.mjs';
+
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-geo-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return path.join(dir, 'geo.json');
+}
+const host = { hostname: 'test-host', geo: { lat: 1.35, lon: 103.82, label: 'Singapore' } };
+const providers = [{ id: 'azure', endpoint: 'https://secret:password@custom.openai.azure.com/?key=secret', region: 'eastus2' },
+  { id: 'opaque', endpoint: 'https://fender-2765-resource.openai.azure.com' },
+  { id: 'local', endpoint: 'http://localhost:8080' }];
+
+test('projection accepts real zero coordinates, rejects missing, nonnumeric and out of range', () => {
+  assert.deepEqual(projectEquirectangular({ lat: 0, lon: 0 }), { x: 360, y: 180 });
+  assert.deepEqual(projectEquirectangular({ lat: 90, lon: -180 }), { x: 0, y: 0 });
+  for (const point of [null, {}, { lat: null, lon: 0 }, { lat: '1', lon: 0 }, { lat: 91, lon: 0 }, { lat: 0, lon: Infinity }]) assert.equal(projectEquirectangular(point), null);
+});
+
+test('snapshot resolves declared/region/local points, excludes unknown arcs and ignores fallbacks', (t) => {
+  const snapshot = buildGeoSnapshot({ host, providers, bindings: [{ agent: 'codex', provider: 'azure', fallback: ['local'] }, { agent: 'pi', providerId: 'opaque' }], file: fixture(t) });
+  assert.equal(snapshot.host.status, 'known');
+  assert.equal(snapshot.endpoints[0].source, 'static-region');
+  assert.equal(snapshot.endpoints[2].lat, host.geo.lat);
+  assert.equal(snapshot.unknown[0].id, 'opaque');
+  assert.match(snapshot.unknown[0].reason, /set region/);
+  assert.equal(snapshot.arcs.length, 1);
+  assert.equal(snapshot.arcs[0].to, 'azure');
+  assert.doesNotMatch(JSON.stringify(snapshot), /password|key=secret/);
+});
+
+test('background refresh persists relay observations, expiry/failure preserves coordinates, recovery clears stale', async (t) => {
+  const file = fixture(t);
+  await refreshGeoCache({ file, host: { hostname: 'relay-host', relay: 'sin' }, now: 1000 });
+  let snapshot = buildGeoSnapshot({ file, host: { hostname: 'relay-host' }, now: 1001 });
+  assert.equal(snapshot.host.source, 'tailscale-derp');
+  assert.equal(snapshot.host.stale, false);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  await refreshGeoCache({ file, host: { hostname: 'relay-host', relay: 'invalid' }, now: 1000 + GEO_TTL });
+  snapshot = buildGeoSnapshot({ file, host: { hostname: 'relay-host' }, now: 1001 + GEO_TTL });
+  assert.equal(snapshot.host.lat, 1.35);
+  assert.equal(snapshot.host.stale, true);
+  assert.equal(snapshot.host.fetchedAt, 1000);
+  assert.ok(snapshot.host.lastError);
+  assert.ok(snapshot.host.failedAt);
+  await refreshGeoCache({ file, host: { hostname: 'relay-host', relay: 'sin' }, now: 1000 + GEO_TTL * 2 });
+  assert.equal(buildGeoSnapshot({ file, host: { hostname: 'relay-host' }, now: 1001 + GEO_TTL * 2 }).host.stale, false);
+  assert.equal(buildGeoSnapshot({ file, host: { hostname: 'other-host' } }).host.status, 'unknown');
+});
+
+test('optional public egress refresh uses fixed service only and preserves failed lookup', async (t) => {
+  const file = fixture(t);
+  const h = { hostname: 'ip-host', relay: null, ipGeo: true };
+  let calls = 0;
+  await refreshGeoCache({ file, host: h, now: 1000, fetchImpl: async (url, options) => {
+    calls++; assert.equal(url, 'https://ipwho.is/'); assert.equal(options.redirect, 'error');
+    return { ok: true, json: async () => ({ success: true, latitude: 10, longitude: 20 }) };
+  } });
+  assert.equal(calls, 1);
+  await refreshGeoCache({ file, host: h, now: 1000 + GEO_TTL, fetchImpl: async () => { throw Error('private credential text'); } });
+  const point = buildGeoSnapshot({ file, host: h, now: 1001 + GEO_TTL }).host;
+  assert.equal(point.lat, 10); assert.equal(point.stale, true);
+  assert.doesNotMatch(JSON.stringify(point), /private credential/);
+});
+
+test('snapshot performs no network, validates cache and ties endpoints to hostname', (t) => {
+  const file = fixture(t);
+  const previous = globalThis.fetch;
+  globalThis.fetch = () => { throw Error('network called'); };
+  try {
+    writeGeoCache({ entries: { 'endpoint:azure:old.example': { lat: 20, lon: 10, fetchedAt: Date.now() } } }, { file });
+    const s = buildGeoSnapshot({ file, providers: [{ id: 'azure', endpoint: 'https://new.example' }], host: { hostname: 'unknown' } });
+    assert.equal(s.unknown.length, 2); assert.equal(s.arcs.length, 0);
+    fs.writeFileSync(file, '{broken');
+    assert.deepEqual(readGeoCache({ file }), { version: 1, entries: {} });
+    assert.equal(buildGeoSnapshot({ file, host: { geo: { lat: null, lon: null } } }).host.status, 'unknown');
+  } finally { globalThis.fetch = previous; }
+});
+
+test('overview renders SVG points/arcs, stale and unknown text without plotting unknowns', (t) => {
+  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const functions = app.slice(app.indexOf('function renderGeoMap('), app.indexOf('async function loadProviderCatalog()'));
+  let html = '';
+  const snapshot = buildGeoSnapshot({ host, providers, bindings: [{ agent: 'codex', provider: 'azure' }], file: fixture(t) });
+  snapshot.endpoints[0].stale = true;
+  const context = vm.createContext({ S: { scan: { agents: [] } }, PROVIDER_SETUP: { geo: snapshot }, esc: (s) => String(s).replaceAll('<', '&lt;'), $: () => ({ set innerHTML(value) { html = value; } }) });
+  vm.runInContext(functions + '\nrenderStartOverview();', context);
+  assert.match(html, /viewBox="0 0 720 360"/);
+  assert.match(html, /geo-marker-host/); assert.match(html, /geo-marker-endpoint/);
+  assert.match(html, /class="geo-arc/); assert.match(html, /Unknown location: opaque/);
+  assert.match(html, /Stale location: azure/);
+  assert.equal((html.match(/<circle /g) || []).length, 3);
+});
+
+test('regional Azure subdomains resolve, opaque names and unverified API hosts stay unknown', (t) => {
+  const s = buildGeoSnapshot({ file: fixture(t), host, providers: [
+    { id: 'regional', endpoint: 'https://eastus2.api.cognitive.microsoft.com' },
+    { id: 'custom', endpoint: 'https://eastus2-custom.openai.azure.com' },
+    { id: 'openai', endpoint: 'https://api.openai.com/v1' },
+    { id: 'invalid', geo: { lat: 100, lon: 0 } }
+  ] });
+  assert.equal(s.endpoints[0].lat, 37.5);
+  assert.deepEqual(s.unknown.map((p) => p.id), ['custom', 'openai', 'invalid']);
+});
+
+test('cached endpoints inherit expiry and local endpoints inherit host staleness', (t) => {
+  const file = fixture(t);
+  writeGeoCache({ entries: {
+    'host:relay-host': { lat: 1, lon: 2, source: 'tailscale-derp', fetchedAt: 1000 },
+    'endpoint:remote:example.com': { lat: 3, lon: 4, source: 'ip-geo', fetchedAt: 1000 }
+  } }, { file });
+  const s = buildGeoSnapshot({ file, now: 1000 + GEO_TTL, host: { hostname: 'relay-host' }, providers: [
+    { id: 'local', endpoint: 'http://127.0.0.2:8000' }, { id: 'remote', endpoint: 'https://example.com' }
+  ], bindings: [{ agent: 'pi', providerId: 'remote' }] });
+  assert.ok(s.host.stale); assert.ok(s.endpoints.every((p) => p.stale)); assert.ok(s.arcs[0].stale);
+});
+
+test('host environment override supports JSON and comma syntax, invalid values fall through', (t) => {
+  const before = process.env.AGENT2MIND_HOST_GEO;
+  t.after(() => { if (before === undefined) delete process.env.AGENT2MIND_HOST_GEO; else process.env.AGENT2MIND_HOST_GEO = before; });
+  const file = fixture(t);
+  for (const value of ['20,30,Declared host', '{"lat":20,"lon":30,"label":"Declared host"}']) {
+    process.env.AGENT2MIND_HOST_GEO = value;
+    assert.equal(buildGeoSnapshot({ host, file }).host.lat, 20);
+  }
+  process.env.AGENT2MIND_HOST_GEO = ',,invalid';
+  assert.equal(buildGeoSnapshot({ host, file }).host.lat, host.geo.lat);
+});
+
+test('endpoint refresh never discloses private, reserved or local addresses', async (t) => {
+  const file = fixture(t);
+  let calls = 0;
+  await refreshGeoCache({ file, host: { hostname: 'private-test', relay: 'sin' }, fetchImpl: async () => { calls++; throw Error('unexpected disclosure'); }, providers: [
+    '127.0.0.1', '10.0.0.1', '100.64.0.1', '192.168.1.1', '169.254.1.1', '[::1]', '[fd00::1]', '[2001:db8::1]', '[2001:0db8::1]', '[2001:0000::1]', '[3fff::1]'
+  ].map((ip, i) => ({ id: `private-${i}`, endpoint: `http://${ip}`, ipGeo: true })) });
+  assert.equal(calls, 0);
+});
+
+test('setup and geo routes return cache-only snapshots behind the existing token gate', { timeout: 30000 }, async (t) => {
+  const { spawn } = await import('node:child_process');
+  const net = await import('node:net');
+  const file = fixture(t), dir = path.dirname(file);
+  const listener = net.createServer();
+  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  const registry = path.join(dir, 'providers.json');
+  fs.writeFileSync(registry, JSON.stringify({ providers: [{ id: 'azure', kind: 'azure', region: 'eastus2', endpoint: 'https://fixture.openai.azure.com' }] }));
+  const preload = path.join(dir, 'no-network.mjs');
+  fs.writeFileSync(preload, 'globalThis.fetch = () => { throw Error("No external network permitted"); };');
+  const child = spawn(process.execPath, ['--import', preload, 'src/server.mjs'], { cwd: new URL('..', import.meta.url), env: {
+    ...process.env, HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'geo-test', A2M_ASSESSMENTS: 'off', A2M_GEO_REFRESH: 'off',
+    AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
+    AGENT2MIND_PROVIDERS: registry, AGENT2MIND_HOST_GEO: '1.35,103.82,Singapore'
+  }, stdio: 'ignore' });
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      try { await fetch(base); ready = true; break; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
+    }
+    assert.ok(ready, 'server started');
+    assert.equal((await fetch(base + '/api/geo')).status, 401);
+    const headers = { authorization: 'Bearer geo-test' };
+    const response = await fetch(base + '/api/geo', { headers });
+    assert.equal(response.status, 200);
+    const geo = await response.json();
+    const setupResponse = await fetch(base + '/api/setup', { headers });
+    assert.equal(setupResponse.status, 200);
+    const setup = await setupResponse.json();
+    assert.equal(geo.host.lat, 1.35); assert.equal(geo.endpoints[0].lat, 37.5);
+    assert.deepEqual(geo.endpoints, setup.geo.endpoints);
+    assert.equal(fs.existsSync(path.join(dir, 'geo-cache.json')), false, 'GET did not create a cache');
+  } finally {
+    child.kill();
+    await new Promise((resolve) => child.exitCode !== null || child.signalCode ? resolve() : child.once('exit', resolve));
+  }
+});

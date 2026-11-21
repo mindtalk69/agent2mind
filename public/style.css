@@ -4272,3 +4272,23 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 /* restart-needed notice that opens the Service dialog */
 .actionable[data-restart-hint]{cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
 .actionable[data-restart-hint]:focus-visible{outline:2px solid var(--focus, currentColor);outline-offset:2px}
+
+/* Offline geography overview: SVG anchors and configured binding relationships. */
+#start-overview{display:grid;grid-template-columns:minmax(320px,1.25fr) minmax(280px,1fr);gap:18px;align-items:start}
+.overview-table-wrap{overflow-x:auto;min-width:0}
+.geo-map-wrap{margin:0;min-width:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
+.geo-map-wrap figcaption{padding:12px 14px;font-weight:600;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between}
+.geo-map-wrap figcaption span{font-size:11px;font-weight:400;color:var(--dim)}
+.geo-map-wrap svg{display:block;width:100%;height:auto;overflow:hidden;background:var(--bg)}
+.geo-grid{stroke:var(--line);stroke-width:.6;fill:none}
+.geo-land{fill:var(--dim);fill-opacity:.16;stroke:var(--line);stroke-width:1}
+.geo-arc{fill:none;stroke:var(--accent);stroke-width:1.5;opacity:.7}
+.geo-marker-host{fill:var(--accent);stroke:var(--ink);stroke-width:1.5}
+.geo-marker-endpoint{fill:none;stroke:var(--accent);stroke-width:2}
+.geo-marker-host.is-stale,.geo-marker-endpoint.is-stale{stroke:var(--dim);stroke-dasharray:2 2;opacity:.65}
+.geo-arc.is-stale{stroke:var(--dim);stroke-dasharray:4 4}
+.geo-disclaimer{padding:8px 12px;margin:0;color:var(--dim);font-size:11px}
+.geo-location-status{list-style:none;margin:0;padding:0 12px 10px;font-size:12px;overflow-wrap:anywhere}
+.geo-location-status li{padding-top:5px}
+.geo-location-status:empty{display:none}
+@media(max-width:1000px){#start-overview{grid-template-columns:minmax(0,1fr)}}

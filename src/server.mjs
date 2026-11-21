@@ -1,4 +1,6 @@
 import http from 'node:http';
+import os from 'node:os';
+import { buildGeoSnapshot, refreshGeoCache } from './geo.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, STATE_DIR, DISPATCH as P_DISPATCH } from './paths.mjs';
@@ -985,7 +987,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
     // These routes share the handler's token/loopback authorization gate.
-    if (url.pathname === '/api/setup' && req.method === 'GET') {
+    if (['/api/setup', '/api/geo'].includes(url.pathname) && req.method === 'GET') {
       const current = state();
       const target = PR.resolveTarget(current.strategy);
       const registry = PR.loadProviders();
@@ -995,13 +997,15 @@ const server = http.createServer(async (req, res) => {
           mode: binding.mode, model: binding.modelId || agent.model || null,
           fallback: binding.fallback, target: target.id };
       });
+      const geo = buildGeoSnapshot({ providers: registry.providers, bindings, host: { hostname: os.hostname() } });
+      if (url.pathname === '/api/geo') return json(res, 200, geo);
       const preview = PA.plan({ targets: [target], agents: current.strategy.agents,
         bindings: current.strategy.bindings || [] });
       return json(res, 200, { ok: true, ...current.providers,
         providers: current.providers.providers.map((provider) => ({ ...provider,
           agents: bindings.filter((b) => b.provider === provider.id || b.fallback.includes(provider.id)).map((b) => b.agent),
           credentials: [{ target: target.id, account: target.account, ...provider.credential }] })),
-        models: registry.models || [], targets: [target], bindings,
+        models: registry.models || [], targets: [target], bindings, geo,
         capabilities: current.capabilities || null,
         summary: { drift: current.summary.drift, pending: preview.pending,
           changes: preview.targets.reduce((n, t) => n + t.changes.length, 0), findings: preview.findings } });
@@ -1182,6 +1186,13 @@ for (const [label, fn] of [['models', OR.refreshModels], ['credits', OR.refreshC
 }
 
 setInterval(() => registryTick(safeRefreshCapabilities()), 60000).unref();
+
+// Background observations only; request handlers never wait on geo lookup work.
+if (process.env.A2M_GEO_REFRESH !== 'off' && !process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
+  const refreshGeo = () => refreshGeoCache({ providers: PR.loadProviders().providers, host: { hostname: os.hostname() } }).catch(() => {});
+  refreshGeo();
+  setInterval(refreshGeo, 900_000).unref();
+}
 
 server.listen(PORT, HOST, () => {
   const st = state();
