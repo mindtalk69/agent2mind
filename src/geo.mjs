@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { lookup } from 'node:dns/promises';
+import { lookup, resolveCname } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { STATE_DIR } from './paths.mjs';
 import { backupFile } from './backup.mjs';
@@ -93,9 +93,10 @@ function known(identity, point, source, accuracy, extra = {}) {
 }
 function cached(identity, entry, now) {
   if (!projectEquirectangular(entry) || !Number.isFinite(entry.fetchedAt) || entry.fetchedAt < 0 || entry.fetchedAt > 8.64e15 ||
-    !['tailscale-derp', 'ip-geo'].includes(entry.source)) return null;
+    !['tailscale-derp', 'ip-geo', 'dns-region'].includes(entry.source)) return null;
   const stale = entry.stale === true || now - entry.fetchedAt >= GEO_TTL;
-  return known(identity, entry, entry.source, entry.source === 'tailscale-derp' ? 'relay-proxy' : 'approximate-ingress', {
+  const accuracy = { 'tailscale-derp': 'relay-proxy', 'dns-region': 'logical-region' }[entry.source] || 'approximate-ingress';
+  return known(identity, entry, entry.source, accuracy, {
     fetchedAt: entry.fetchedAt, stale, freshness: stale ? 'stale' : 'fresh',
     ...(entry.failedAt ? { failedAt: entry.failedAt, lastError: 'lookup-failed' } : {})
   });
@@ -151,6 +152,27 @@ function publicIP(ip) {
     !(first === 0x2001 && (second < 0x200 || second === 0xdb8)) &&
     !(first === 0x3fff && second < 0x1000);
 }
+// A cloud endpoint's DNS alias often names its region (a custom Azure resource is
+// an alias of <region>.api.cognitive.microsoft.com). That is configuration
+// evidence, unlike geo-IP of an anycast edge, and needs no third-party lookup.
+export function regionFromHostname(name) {
+  const token = String(name || '').toLowerCase().match(/^([a-z0-9]+)\.api\.cognitive\.microsoft\.com\.?$/)?.[1] ||
+    String(name || '').toLowerCase().match(/\.([a-z]{2}-[a-z]+-\d)\.amazonaws\.com\.?$/)?.[1];
+  return token && CLOUD_REGIONS[token] ? CLOUD_REGIONS[token] : null;
+}
+async function aliasRegion(name, resolveCnameImpl) {
+  let current = name;
+  for (let hop = 0; hop < 6; hop++) {
+    const region = regionFromHostname(current);
+    if (region) return region;
+    let next;
+    try { next = (await resolveCnameImpl(current))[0]; } catch { return null; }
+    if (!next || next === current) return null;
+    current = next.replace(/\.$/, '');
+  }
+  return null;
+}
+
 async function ipPoint(ip, fetchImpl) {
   const response = await fetchImpl(`https://ipwho.is/${ip || ''}`, { redirect: 'error', signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw Error('lookup-failed');
@@ -167,7 +189,7 @@ export function refreshGeoCache(options = {}) {
   refreshing.set(file, job);
   return job;
 }
-async function refresh({ providers = [], host = {}, file, fetchImpl = globalThis.fetch, now = Date.now() }) {
+async function refresh({ providers = [], host = {}, file, fetchImpl = globalThis.fetch, resolveCnameImpl = resolveCname, now = Date.now() }) {
   const cache = readGeoCache({ file });
   const jobs = [{ key: hostKey(host), resolve: async () => {
     let relay = host.relay;
@@ -180,8 +202,13 @@ async function refresh({ providers = [], host = {}, file, fetchImpl = globalThis
   } }];
   for (const provider of providers) {
     const name = hostname(provider);
-    if (!name || local(name, host) || provider.ipGeo !== true) continue;
+    // Operator-declared locations win in the snapshot; observing them is wasted work.
+    if (!name || local(name, host) || projectEquirectangular(configured(provider.geo)) ||
+      CLOUD_REGIONS[String(provider.region || '').toLowerCase()]) continue;
     jobs.push({ key: endpointKey(provider), resolve: async () => {
+      const region = await aliasRegion(name, resolveCnameImpl);
+      if (region) return { lat: region.lat, lon: region.lon, label: region.label, source: 'dns-region' };
+      if (provider.ipGeo !== true) throw Error('no-region-alias');
       const addresses = isIP(name) ? [name] : (await Promise.race([
         lookup(name, { all: true }), new Promise((_, reject) => { const timer = setTimeout(() => reject(Error('dns-timeout')), 5000); timer.unref(); })
       ])).map((a) => a.address);

@@ -259,3 +259,26 @@ test('dashboard summarizes snapshots and renders observed tokens with safe fallb
   assert.ok((seen['#dash-kpis'] || '').includes('0/0'));
   assert.ok((seen['#dash-agent-table'] || '').includes('no agents match') || (seen['#dash-agent-table'] || '').includes('<tbody></tbody>'));
 });
+
+test('a DNS alias that names a cloud region places the endpoint without geo-IP', async (t) => {
+  const file = fixture(t);
+  const h = { hostname: 'h', relay: null };
+  const providers = [
+    { id: 'az', endpoint: 'https://fender-1.services.ai.azure.com/openai/v1' },
+    { id: 'edge', endpoint: 'https://openrouter.ai/api/v1' },
+    { id: 'pinned', endpoint: 'https://pinned.example.com', region: 'uksouth' }
+  ];
+  const asked = [];
+  const aliases = { 'fender-1.services.ai.azure.com': ['eastus2.api.cognitive.microsoft.com.'] };
+  await refreshGeoCache({ file, host: h, providers, now: 1000,
+    fetchImpl: async () => { throw Error('geo-IP must not be called'); },
+    resolveCnameImpl: async (name) => { asked.push(name); if (aliases[name]) return aliases[name]; throw Error('ENODATA'); } });
+  assert.deepEqual(asked.sort(), ['fender-1.services.ai.azure.com', 'openrouter.ai']);
+  const s = buildGeoSnapshot({ file, host: h, providers, now: 1001 });
+  const at = (id) => s.endpoints.find((e) => e.id === id);
+  assert.equal(at('az').status, 'known');
+  assert.equal(at('az').source, 'dns-region');
+  assert.equal(at('az').location, 'eastus2');
+  assert.equal(at('edge').status, 'unknown');
+  assert.equal(at('pinned').source, 'static-region');
+});
