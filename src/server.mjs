@@ -3,7 +3,7 @@ import os from 'node:os';
 import { buildGeoSnapshot, refreshGeoCache } from './geo.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, STATE_DIR, DISPATCH as P_DISPATCH } from './paths.mjs';
+import { ROOT, STATE_DIR, PROFILE, BASHRC, ENV_FILE, DISPATCH as P_DISPATCH } from './paths.mjs';
 import { scanAll, probeBin } from './scan.mjs';
 import { AGENTS, addAgent, removeAgent } from './agents.mjs';
 import { discoverAgents } from './discovery.mjs';
@@ -40,7 +40,8 @@ import { providerEnvKey } from './provider-kinds.mjs';
 import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
-import { researchCandidate } from './research.mjs';
+import { ADAPTERS, canBind } from './provider-adapters.mjs';
+import { researchProviderSupport, researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
 import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
 import { createPlanStore, planSummary } from './plan.mjs';
@@ -1036,6 +1037,78 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/providers' && req.method === 'GET') {
       return json(res, 200, { ok: true, ...PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
+    }
+    if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'compatible-agents') !== null) {
+      const id = PR.providerRouteId(url.pathname, 'compatible-agents');
+      const provider = PR.providerById(id);
+      if (!provider) return json(res, 404, { error: `provider not registered: ${id}` });
+      const b = await body(req);
+      const scan = scanAll();
+      const strategy = S.loadStrategy(scan);
+      const state = PR.providerState(strategy, scan);
+      const ids = [...new Set([...scan.agents.map((a) => a.id), ...Object.keys(ADAPTERS)])];
+      const rows = ids.map((agentId) => {
+        const seen = scan.agents.find((a) => a.id === agentId);
+        const check = canBind(agentId, provider);
+        const binding = state.bindings.find((b) => b.agent === agentId);
+        const currentProvider = binding?.provider || 'native';
+        return { agent: agentId, label: check.adapter?.label || agentId, ready: !!seen?.ready,
+          dispatchable: seen?.id ? seen.dispatchable !== false : false,
+          supported: check.ok, experimental: !!check.experimental, writes: check.adapter?.writes || null,
+          note: check.adapter?.note || check.reason || null, currentProvider,
+          currentModel: binding?.model || seen?.model?.value || null,
+          alreadyAssignedHere: currentProvider === provider.id,
+          alreadyAssignedElsewhere: Boolean(currentProvider && currentProvider !== 'native' && currentProvider !== provider.id), context7: null };
+      });
+      if (b.research === true) await Promise.all(rows.filter((r) => !r.supported).map(async (row) => {
+        const seen = scan.agents.find((a) => a.id === row.agent);
+        row.context7 = await researchProviderSupport(seen || { id: row.agent, bin: row.agent }, provider);
+      }));
+      let jev = null;
+      if (b.jev === true) {
+        try {
+          const compatible = rows.filter((r) => r.supported);
+          const result = await checkDecision({ task: `Assess provider configuration suitability for ${provider.id}`,
+            decision: `Bind ${provider.kind} using the local adapters for: ${compatible.map((r) => r.agent).join(', ')}`,
+            candidates: compatible.map((r) => r.agent), evidence: { candidates: compatible } });
+          jev = { outcome: result.ok ? result.verdict : 'unavailable',
+            detail: result.reasons?.join('; ') || result.hint || result.error || 'No suitability verdict', via: 'jev' };
+        } catch (e) { jev = { outcome: 'unavailable', detail: String(e?.message || e), via: 'jev' }; }
+      }
+      return json(res, 200, { ok: true, provider, agents: rows, jev });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/providers/assign-batch') {
+      const b = await body(req);
+      const provider = PR.providerById(b.providerId);
+      if (!provider) return json(res, 404, { error: `provider not registered: ${b.providerId}` });
+      const assignments = b.assignments || [];
+      if (!Array.isArray(assignments) || !assignments.length) return json(res, 400, { error: 'assignments must be a nonempty array' });
+      const scan = scanAll();
+      let strategy = S.loadStrategy(scan);
+      try {
+        // Validate the entire batch before saving any of it.
+        for (const row of assignments) {
+          if (!row || typeof row !== 'object') throw new Error('invalid assignment');
+          strategy = PR.bindProvider(strategy, { agent: row.agent, provider: provider.id,
+            model: row.model || '', fallback: row.fallback || [] }).strategy;
+        }
+        S.saveStrategy(strategy);
+        cache = { at: 0, value: null };
+        let applied = null;
+        if (b.applyNow !== false) {
+          const plan = S.buildPlan(strategy, scan);
+          // buildPlan updates existing login files. Fresh accounts also need
+          // an entry point to the same generated environment as dispatch.
+          const envPath = "'" + ENV_FILE.replace(/'/g, "'\\''") + "'";
+          for (const file of [PROFILE, BASHRC]) {
+            if (!fs.existsSync(file)) plan.changes.push({ target: 'env', kind: 'dotfile', file, before: '',
+              after: `# agent2mind environment\nif [ -r ${envPath} ]; then . ${envPath}; fi\n` });
+          }
+          applied = S.applyPlan(plan, { confirm: true });
+        }
+        return json(res, 200, { ok: true, providerId: provider.id, bound: assignments.map((r) => r.agent),
+          applied, providers: PR.providerState(strategy, scan) });
+      } catch (e) { return json(res, 400, { error: String(e?.message || e) }); }
     }
     if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'discover') !== null) {
       const id = PR.providerRouteId(url.pathname, 'discover');

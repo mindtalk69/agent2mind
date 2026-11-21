@@ -4326,3 +4326,10 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 #providers-directory { margin-top: 24px; }
 #providers-directory .tag { display: inline-block; margin: 2px; }
 #tab-providers [aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; }
+
+/* Provider selection is shared by the card and list views. */
+.provider-select-radio{accent-color:var(--accent);flex:0 0 auto;cursor:pointer}
+.provider-fleet-card.is-selected{outline:2px solid var(--accent);outline-offset:2px}
+#providers-list tr.is-selected{box-shadow:inset 3px 0 var(--accent);background:var(--surface)}
+.bind-option{display:flex;align-items:flex-start;gap:8px;margin:14px 0}
+#bind-apply-result{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}

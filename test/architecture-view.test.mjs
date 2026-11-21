@@ -438,10 +438,10 @@ test('provider setup and apply share authorization and reject unconfirmed writes
   await new Promise((resolve) => listener.close(resolve));
   fs.mkdirSync(path.join(dir, 'fixture-project', '.git'), { recursive: true });
   const registry = path.join(dir, 'providers.json');
-  fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [{ id: 'fixture', label: 'Fixture', kind: 'openai', endpoint: 'https://example.invalid/v1', models: ['fixture-model'], auth: { mode: 'api-key' } }] }));
+  fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [{ id: 'fixture', label: 'Fixture', kind: 'openai', endpoint: 'https://example.invalid/v1', models: [{ id: 'fixture-model' }], auth: { mode: 'api-key' } }] }));
   const child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env: { ...process.env,
     HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'p4a-test-token', A2M_ASSESSMENTS: 'off',
-    AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
+    AGENT2MIND_DATA: dir, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
     AGENT2MIND_PROVIDERS: registry }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   try {
@@ -489,6 +489,49 @@ test('provider setup and apply share authorization and reject unconfirmed writes
     assert.equal(registered.validation.ok, true);
     // Keep the fixture's original setup cardinality for the assertions below.
     await post('/api/providers', { action: 'remove', id: candidate.id, confirm: candidate.id });
+    assert.equal((await fetch(base + '/api/providers/assign-batch', { method: 'POST', body: '{}' })).status, 401);
+    assert.equal((await post('/api/providers/missing/compatible-agents', {})).status, 404);
+    assert.equal((await post('/api/providers/assign-batch', { providerId: 'missing', assignments: [] })).status, 404);
+    assert.equal((await post('/api/providers/assign-batch', { providerId: 'fixture', assignments: [] })).status, 400);
+    assert.equal((await post('/api/agents', { id: 'goose', bin: 'goose' })).status, 200);
+    let compat = await (await post('/api/providers/fixture/compatible-agents', { jev: true })).json();
+    assert.equal(compat.ok, true);
+    assert.equal(compat.jev.outcome, 'unavailable');
+    assert.ok(compat.agents.some((a) => !a.supported));
+    const codex = compat.agents.find((a) => a.agent === 'codex');
+    assert.equal(codex.supported, true);
+    assert.equal(codex.writes, 'codex profile');
+    assert.equal(typeof codex.dispatchable, 'boolean');
+    assert.equal(codex.context7, null);
+    const strategyBefore = fs.readFileSync(path.join(dir, 'strategy.json'), 'utf8');
+    const badBatch = await post('/api/providers/assign-batch', { providerId: 'fixture', assignments: [{ agent: 'codex' }, { agent: 'not-an-agent' }], applyNow: false });
+    assert.equal(badBatch.status, 400);
+    assert.equal(fs.readFileSync(path.join(dir, 'strategy.json'), 'utf8'), strategyBefore, 'invalid batch saves nothing');
+    const batch = await post('/api/providers/assign-batch', { providerId: 'fixture', assignments: [{ agent: 'codex', model: 'fixture-model' }], applyNow: false });
+    assert.equal(batch.status, 200);
+    assert.equal((await batch.json()).applied, null);
+    compat = await (await post('/api/providers/fixture/compatible-agents', {})).json();
+    assert.equal(compat.agents.find((a) => a.agent === 'codex').alreadyAssignedHere, true);
+    await post('/api/providers', { action: 'add', provider: { ...candidate, models: ['live-model'] } });
+    const other = await (await post('/api/providers/live-provider/compatible-agents', {})).json();
+    assert.equal(other.agents.find((a) => a.agent === 'codex').alreadyAssignedElsewhere, true);
+    assert.equal(other.agents.find((a) => a.agent === 'codex').currentModel, 'fixture-model');
+    await post('/api/providers', { action: 'remove', id: candidate.id, confirm: candidate.id });
+    const checkedStrategy = JSON.parse(fs.readFileSync(path.join(dir, 'strategy.json'), 'utf8'));
+    checkedStrategy.projects['fixture-project'] = { apply: true, agents: ['codex', 'goose'] };
+    assert.equal((await post('/api/strategy', { strategy: checkedStrategy })).status, 200);
+    // Missing login files must be created as part of the same guarded apply.
+
+    const appliedBatch = await (await post('/api/providers/assign-batch', { providerId: 'fixture', assignments: [{ agent: 'codex' }, { agent: 'goose' }] })).json();
+    assert.equal(appliedBatch.ok, true, JSON.stringify(appliedBatch));
+    assert.deepEqual(appliedBatch.bound, ['codex', 'goose']);
+    assert.equal(appliedBatch.applied.applied, true);
+    assert.ok(appliedBatch.applied.written.some((w) => w.file.endsWith('env.sh')));
+    assert.ok(appliedBatch.applied.written.some((w) => w.file.includes('.codex/')));
+    assert.ok(appliedBatch.applied.written.some((w) => w.file.endsWith('config.yaml')));
+    const fleet = JSON.parse(fs.readFileSync(path.join(dir, 'fixture-project/docs/agents/fleet.json'), 'utf8'));
+    assert.equal(fleet.lanes.find((l) => l.agent === 'codex').model, 'fixture-model');
+    for (const name of ['.profile', '.bashrc']) assert.match(fs.readFileSync(path.join(dir, name), 'utf8'), /env\.sh/);
     const response = await fetch(base + '/api/setup', { headers });
     assert.equal(response.status, 200);
     const setup = await response.json();
@@ -631,10 +674,10 @@ test('provider cards and list show only validated providers with escaped actions
   const vm = await import('node:vm');
   const { PROVIDER_KINDS } = await import('../src/provider-kinds.mjs');
   const providers = ['accepted', 'registered', 'needs-setup'].map((status, i) => ({ id: `provider-${i}`, label: '<unsafe>', kind: 'sumopod', validationStatus: status, endpoint: 'https://example.test/v1', models: [], agents: ['codex'], credential: { found: i === 0 } }));
-  const hosts = Object.fromEntries(['providers-status', 'providers-catalog', 'providers-list', 'providers-directory', 'providers-routing'].map((id) => ['#' + id, { innerHTML: '', textContent: '' }]));
+  const hosts = Object.fromEntries(['providers-status', 'providers-catalog', 'providers-list', 'providers-directory', 'providers-routing', 'providers-assign'].map((id) => ['#' + id, { innerHTML: '', textContent: '' }]));
   const context = { window: {}, document: { addEventListener() {} }, S: { providers: { providers }, strategy: { agents: [] } },
     PROVIDER_SETUP: { providers, kinds: Object.entries(PROVIDER_KINDS).map(([id, meta]) => ({ id, ...meta })), summary: { changes: 0, findings: [] }, bindings: [] },
-    PROVIDER_SELECTED: null, $: (selector) => hosts[selector], providerCatalogModels: (p) => p.models,
+    PROVIDER_SELECTED: null, SELECTED_PROVIDER_ID: '', $: (selector) => hosts[selector], providerCatalogModels: (p) => p.models,
     PROVIDER_METHOD_LABELS: { 'api-key': 'API Key', cli: 'Command Shell / CLI', browser: 'Browser Portal', endpoint: 'Endpoint' } };
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/catalog.js'), 'utf8'), context);
   context.esc = context.window.CATALOG.escape;
@@ -643,6 +686,8 @@ test('provider cards and list show only validated providers with escaped actions
   for (const id of ['#providers-catalog', '#providers-list']) {
     const result = hosts[id].innerHTML;
     assert.match(result, /Accepted · Valid/);
+    assert.match(result, /name="selected-provider"/);
+    assert.match(result, /is-selected/);
     assert.doesNotMatch(result, /Registered · Needs validation|Needs setup/);
     assert.match(result, /&lt;unsafe&gt;/);
     assert.doesNotMatch(result, /<unsafe>/);
@@ -653,7 +698,7 @@ test('provider cards and list show only validated providers with escaped actions
     }
   }
   assert.match(hosts['#providers-catalog'].innerHTML, /class="fleet provider-fleet"/);
-  assert.match(hosts['#providers-catalog'].innerHTML, /class="card provider-fleet-card"/);
+  assert.match(hosts['#providers-catalog'].innerHTML, /class="card provider-fleet-card is-selected"/);
   assert.match(hosts['#providers-list'].innerHTML, /class="provider-list-cell"/);
   assert.doesNotMatch(hosts['#providers-list'].innerHTML, /<div class="src">provider-0<\/div>/);
   for (const id of ['#providers-catalog', '#providers-list']) {
@@ -769,11 +814,14 @@ test('provider registration and assignment render in separate modal hosts', asyn
   };
   let fetches = 0;
   let focused = false;
-  const state = { providers: [{ id: 'checked' }], kinds: [] };
+  const state = { providers: [{ id: 'checked', validationStatus: 'accepted', models: ['model-a'] }], kinds: [] };
+  const compatibility = { provider: { id: 'checked' }, agents: [{ agent: 'codex', label: 'Codex', supported: true, ready: true, dispatchable: true, writes: 'codex profile', currentProvider: 'native' }, { agent: 'goose', label: 'Goose', supported: true, alreadyAssignedElsewhere: true, currentProvider: 'other' }, { agent: 'unknown', supported: false, note: 'no adapter', context7: { docs: 'javascript:alert(1)', excerpt: '<unsafe>' } }] };
+
   const context = { S: {}, $: (id) => hosts[id], providerStateOrEmpty: () => context.S.providers || state,
     providerCardsHtml: () => 'provider cards', providerBindingRows: () => '<tr><td>agent binding</td></tr>',
     esc: (s) => s, window: { CATALOG: { icon: () => '' } },
     fetch: async (url) => { assert.equal(url, '/api/providers'); fetches++; return { ok: true, json: async () => state }; },
+    providerPost: async (url) => { assert.equal(url, '/api/providers/checked/compatible-agents'); return compatibility; },
     focusProviderBindings: () => { focused = true; } };
   vm.runInNewContext(app.slice(app.indexOf('function providerModalHtml()'), app.indexOf('function providerFormSnapshot()')), context);
   vm.runInNewContext(app.slice(app.indexOf('function closeProviderBindModal()'), app.indexOf('function focusProviderBindings()')), context);
@@ -784,7 +832,11 @@ test('provider registration and assignment render in separate modal hosts', asyn
   assert.equal(hosts['#provider-bind-modal'].hidden, false);
   assert.equal(hosts['#provider-modal'].hidden, true);
   assert.match(hosts['#provider-bind-modal'].innerHTML, /id="provider-bindings"/);
-  assert.match(hosts['#provider-bind-modal'].innerHTML, /agent binding/);
+  assert.match(hosts['#provider-bind-modal'].innerHTML, /data-batch-agent="codex"/);
+  assert.doesNotMatch(hosts['#provider-bind-modal'].innerHTML, /data-batch-agent="goose"|href="javascript:/);
+  vm.runInNewContext('BIND_SHOW_EXISTING = true', context);
+  assert.match(context.providerBindModalHtml('checked'), /data-batch-agent="goose"/);
+  for (const id of ['bind-provider-select', 'bind-show-assigned', 'bind-research-btn', 'bind-jev-btn', 'bind-apply-now', 'bind-batch-save', 'bind-apply-result']) assert.ok(context.providerBindModalHtml('checked').includes(`id="${id}"`));
   assert.doesNotMatch(hosts['#provider-bind-modal'].innerHTML, /id="provider-form"/);
   assert.equal(focused, true);
   context.closeProviderBindModal();
@@ -829,4 +881,30 @@ test('provider binding controls save and refresh the assignment modal', async ()
   assert.match(planHost.innerHTML, /1 pending file change\(s\)/);
   assert.match(planHost.innerHTML, /id="provider-apply-current"/);
   assert.match(planHost.innerHTML, /\/tmp\/config\.toml/);
+});
+
+
+test('batch assignment UI sends checked models and fallbacks and reports apply failures and paths', async () => {
+  const vm = await import('node:vm');
+  const start = app.lastIndexOf("document.addEventListener('click', async (event) => {");
+  let handler;
+  const result = { textContent: '' };
+  const button = { disabled: false };
+  const events = [];
+  const row = { querySelector: (s) => ({ value: s.includes('fallback') ? 'backup' : 'model-a' }) };
+  const context = { SELECTED_PROVIDER_ID: 'chosen', document: {
+    addEventListener: (_, fn) => { handler = fn; },
+    querySelectorAll: () => [{ dataset: { batchAgent: 'codex' }, closest: () => row }]
+  }, $: (s) => s === '#bind-apply-now' ? { checked: true } : result,
+    providerPost: async (url, body) => {
+      assert.equal(url, '/api/providers/assign-batch');
+      assert.deepEqual(JSON.parse(JSON.stringify(body)), { providerId: 'chosen', assignments: [{ agent: 'codex', model: 'model-a', fallback: ['backup'] }], applyNow: true });
+      return { applied: { applied: false, written: [{ file: '/tmp/config' }], refused: [{ file: '/tmp/drift', reason: 'unmanaged drift' }] } };
+    }, load: async () => events.push('load'), openProviderBindModal: async (id) => events.push(id) };
+  vm.runInNewContext(app.slice(start), context);
+  await handler({ target: { closest: (s) => s === '#bind-batch-save' ? button : null } });
+  assert.deepEqual(events, ['load', 'chosen']);
+  assert.match(result.textContent, /needs attention/);
+  assert.match(result.textContent, /\/tmp\/config/);
+  assert.match(result.textContent, /unmanaged drift/);
 });

@@ -18,6 +18,11 @@ async function mcpCall(name, args, { timeoutMs = 9000 } = {}) {
   });
   if (!r.ok) throw new Error(`Context7 HTTP ${r.status}`);
   const raw = await r.text();
+  if (r.headers.get('content-type')?.includes('application/json')) {
+    const j = JSON.parse(raw);
+    if (j.error) throw new Error(j.error.message || 'Context7 error');
+    return j;
+  }
   for (const line of raw.split('\n')) {
     if (!line.startsWith('data: ')) continue;
     const j = JSON.parse(line.slice(6));
@@ -152,4 +157,31 @@ export async function researchCandidate(candidate, { timeoutMs = 9000, fetchWeb 
   }
   CACHE.set(id, { at: Date.now(), value: { headless: null, research } });
   return { headless: null, research };
+}
+
+
+const PROVIDER_SUPPORT_CACHE = new Map();
+
+// Documentation is evidence only: it never enables a missing local adapter.
+export async function researchProviderSupport(agent, provider, { timeoutMs = 6000, mcpCallImpl } = {}) {
+  const key = `${agent.id}:${provider.kind}`;
+  const cached = PROVIDER_SUPPORT_CACHE.get(key);
+  if (cached && Date.now() - cached.at < TTL) return cached.value;
+  const call = mcpCallImpl || mcpCall;
+  const bin = agent.bin || agent.id;
+  const query = `${bin} ${provider.kind} provider configuration base_url api_key`;
+  let libraryId = null;
+  let value;
+  try {
+    const resolved = await call('resolve-library-id', { libraryName: bin, query }, { timeoutMs });
+    libraryId = pickLibrary(libraryIds(textFrom(resolved)), bin)?.id || null;
+    const docs = libraryId ? textFrom(await call('query-docs', { libraryId, query }, { timeoutMs })) : '';
+    value = { ok: Boolean(docs), source: docs ? 'context7' : 'none', libraryId,
+      docs: docsUrl(docs) || null, excerpt: String(docs).slice(0, 280), checkedAt: new Date().toISOString() };
+  } catch (e) {
+    value = { ok: false, source: 'context7', libraryId, docs: null, excerpt: '',
+      error: String(e?.message || e), checkedAt: new Date().toISOString() };
+  }
+  PROVIDER_SUPPORT_CACHE.set(key, { at: Date.now(), value });
+  return value;
 }
