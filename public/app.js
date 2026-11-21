@@ -993,7 +993,26 @@ function providerModalHtml() {
 let SELECTED_PROVIDER_ID = '';
 let BIND_COMPAT = null;
 let BIND_SHOW_EXISTING = false;
+let BIND_MODEL_FILTER = '';
+let BIND_MODEL_STATUS = '';
 let BIND_REQUEST = 0;
+
+function bindProviderModels(provider) {
+  return (provider?.models || []).map((m) => (typeof m === 'string' ? { id: m, label: m } : { id: m.id, label: m.label || m.name || m.id })).filter((m) => m.id);
+}
+
+function bindFilterModels(models, filterText) {
+  const q = String(filterText || '').trim().toLowerCase();
+  if (!q) return models;
+  return models.filter((m) => m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q));
+}
+
+function bindModelOptionsHtml(models, filterText, selectedId) {
+  if (!models.length) return '<option value="">Fetch models first</option>';
+  const filtered = bindFilterModels(models, filterText);
+  if (!filtered.length) return `<option value="">No models match "${esc(String(filterText || '').trim())}"</option>`;
+  return filtered.map((m) => `<option value="${esc(m.id)}" ${selectedId === m.id ? 'selected' : ''}>${esc(m.id)}</option>`).join('');
+}
 
 function providerBindModalHtml(providerId) {
   const state = providerStateOrEmpty();
@@ -1004,10 +1023,12 @@ function providerBindModalHtml(providerId) {
   const agents = compat?.agents || [];
   const visible = agents.filter((a) => a.supported && (BIND_SHOW_EXISTING || !a.alreadyAssignedElsewhere));
   const hiddenAssigned = BIND_SHOW_EXISTING ? [] : agents.filter((a) => a.supported && a.alreadyAssignedElsewhere);
-  const modelOptions = (agent) => (provider?.models || []).map((m) => {
-    const id = typeof m === 'string' ? m : m.id;
-    return `<option value="${esc(id)}" ${agent.alreadyAssignedHere && agent.currentModel === id ? 'selected' : ''}>${esc(id)}</option>`;
-  }).join('');
+  const allModels = bindProviderModels(provider);
+  const filteredModels = bindFilterModels(allModels, BIND_MODEL_FILTER);
+  const modelCountLabel = allModels.length
+    ? (BIND_MODEL_FILTER.trim() ? `${filteredModels.length} / ${allModels.length} models` : `${allModels.length} models`)
+    : '0 models';
+  const modelOptions = (agent) => bindModelOptionsHtml(allModels, BIND_MODEL_FILTER, agent.alreadyAssignedHere ? agent.currentModel : '');
   const rows = visible.map((a) => {
     const fallback = state.providers.filter((p) => p.id !== activeId && p.adapters?.includes(a.agent));
     return `<tr><td><input type="checkbox" data-batch-agent="${esc(a.agent)}" aria-label="Assign ${esc(a.agent)}" /></td>
@@ -1027,9 +1048,15 @@ function providerBindModalHtml(providerId) {
       <div class="docs-body"><div class="docs-sec" id="provider-bindings">
         <label>Provider <select id="bind-provider-select">${state.providers.map((p) => `<option value="${esc(p.id)}" ${p.id === activeId ? 'selected' : ''}>${esc(p.label || p.id)}</option>`).join('')}</select></label>
         <label class="bind-option"><input type="checkbox" id="bind-show-assigned" ${BIND_SHOW_EXISTING ? 'checked' : ''} /> Show agents already assigned to another provider</label>
-        <div class="actions"><button class="btn ghost mini" id="bind-research-btn">Check fleet with Context7</button><button class="btn ghost mini" id="bind-jev-btn">Verify with JEV</button></div>
-        <p id="bind-check-status" role="status">${compat?.jev ? `JEV: ${esc(compat.jev.outcome)} · ${esc(compat.jev.detail)}` : compat ? 'Local adapter compatibility checked.' : 'Loading fleet compatibility…'}</p>
-        <b>Compatible Fleet Agents</b>
+        <div class="actions"><button class="btn ghost mini" id="bind-fetch-models-btn" ${activeId ? '' : 'disabled'}>Fetch models</button><button class="btn ghost mini" id="bind-research-btn">Check fleet with Context7</button><button class="btn ghost mini" id="bind-jev-btn">Verify with JEV</button></div>
+        <p id="bind-check-status" role="status">${compat?.jev ? `JEV: ${esc(compat.jev.outcome)} · ${esc(compat.jev.detail)}` : compat ? 'Local adapter compatibility checked.' : 'Loading fleet compatibility…'}${BIND_MODEL_STATUS ? ` · ${esc(BIND_MODEL_STATUS)}` : ''}</p>
+        <div class="bind-filter-bar">
+          <b>Compatible Fleet Agents</b>
+          <div class="bind-filter-controls">
+            <input type="search" id="bind-model-filter" placeholder="Filter models (e.g. claude, qwen, gpt)…" value="${esc(BIND_MODEL_FILTER)}" aria-label="Filter models" ${allModels.length ? '' : 'disabled'} />
+            <span class="src" id="bind-model-count">${esc(modelCountLabel)}</span>
+          </div>
+        </div>
         <div class="catalog-scroll"><table class="bind-table"><thead><tr><th>Select</th><th>Agent / configuration</th><th>Current provider</th><th>Model</th><th>Fallback</th></tr></thead><tbody>${rows}</tbody></table></div>
         ${compat && !visible.length ? '<p>No compatible agents in this view.</p>' : ''}
         ${hiddenAssigned.length ? `<div class="provider-note">${hiddenAssigned.length} compatible agent(s) hidden because they are already assigned to another provider (${hiddenAssigned.map((a) => `${esc(a.agent)} → ${esc(a.currentProvider)}`).join(', ')}). Check "Show agents already assigned to another provider" above to include them.</div>` : ''}
@@ -1138,14 +1165,35 @@ async function openProviderBindModal(providerId, options = {}) {
   if (request !== BIND_REQUEST) return;
   const validatedProviders = providerStateOrEmpty().providers.filter((p) => p.validationStatus === 'accepted');
   const activeId = providerId || SELECTED_PROVIDER_ID || validatedProviders[0]?.id || '';
+  if (activeId !== SELECTED_PROVIDER_ID) BIND_MODEL_FILTER = '';
   SELECTED_PROVIDER_ID = activeId;
-  BIND_COMPAT = null;
+  const provider = providerStateOrEmpty().providers.find((p) => p.id === activeId);
+  const shouldFetchModels = Boolean(activeId) && (options.fetchModels === true || !bindProviderModels(provider).length);
+  BIND_MODEL_STATUS = shouldFetchModels ? 'Fetching models…' : '';
+  if (!options.fetchModels) BIND_COMPAT = null;
   el.innerHTML = providerBindModalHtml(activeId);
   el.hidden = false;
   if (!activeId) { $('#bind-check-status').textContent = 'Register a provider first.'; return; }
   try {
-    const out = await providerPost(`/api/providers/${encodeURIComponent(activeId)}/compatible-agents`, options);
+    const compatPromise = providerPost(`/api/providers/${encodeURIComponent(activeId)}/compatible-agents`, options);
+    const modelsPromise = shouldFetchModels
+      ? providerPost(`/api/providers/${encodeURIComponent(activeId)}/discover`, { provider })
+      : Promise.resolve(null);
+    const [compatSettled, modelsSettled] = await Promise.allSettled([compatPromise, modelsPromise]);
     if (request !== BIND_REQUEST || el.hidden) return;
+    if (modelsSettled.status === 'fulfilled' && modelsSettled.value) {
+      const mOut = modelsSettled.value;
+      if (mOut.error) {
+        BIND_MODEL_STATUS = `Model fetch: ${mOut.error}`;
+      } else {
+        if (mOut.providers) S.providers = mOut.providers;
+        BIND_MODEL_STATUS = mOut.count != null ? `${mOut.count} model(s) loaded.` : 'Models loaded.';
+      }
+    } else if (modelsSettled.status === 'rejected') {
+      BIND_MODEL_STATUS = `Model fetch: ${modelsSettled.reason?.message || 'failed'}`;
+    }
+    if (compatSettled.status === 'rejected') throw compatSettled.reason;
+    const out = compatSettled.value;
     if (out.error) throw new Error(out.error);
     BIND_COMPAT = out;
     el.innerHTML = providerBindModalHtml(activeId);
@@ -10167,7 +10215,27 @@ document.addEventListener('change', (event) => {
   }
 });
 
+document.addEventListener('input', (event) => {
+  if (event.target.id !== 'bind-model-filter') return;
+  BIND_MODEL_FILTER = event.target.value;
+  const provider = providerStateOrEmpty().providers.find((p) => p.id === SELECTED_PROVIDER_ID);
+  const allModels = bindProviderModels(provider);
+  const filtered = bindFilterModels(allModels, BIND_MODEL_FILTER);
+  const countEl = $('#bind-model-count');
+  if (countEl) {
+    countEl.textContent = allModels.length
+      ? (BIND_MODEL_FILTER.trim() ? `${filtered.length} / ${allModels.length} models` : `${allModels.length} models`)
+      : '0 models';
+  }
+  for (const select of document.querySelectorAll('select[data-batch-model]')) {
+    const prev = select.value;
+    select.innerHTML = bindModelOptionsHtml(allModels, BIND_MODEL_FILTER, prev);
+    if (prev && [...select.options].some((o) => o.value === prev)) select.value = prev;
+  }
+});
+
 document.addEventListener('click', async (event) => {
+  if (event.target.closest('#bind-fetch-models-btn')) return openProviderBindModal(SELECTED_PROVIDER_ID, { fetchModels: true });
   if (event.target.closest('#bind-research-btn')) return openProviderBindModal(SELECTED_PROVIDER_ID, { research: true });
   if (event.target.closest('#bind-jev-btn')) return openProviderBindModal(SELECTED_PROVIDER_ID, { jev: true });
   const button = event.target.closest('#bind-batch-save');
