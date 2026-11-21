@@ -9951,9 +9951,18 @@ function renderProviderCatalog() {
   const badge = (p) => `<span class="tag ${p.validationStatus === 'accepted' ? 'good' : 'warn'}">${p.validationStatus === 'accepted' ? 'Accepted · Valid' : p.validationStatus === 'registered' ? 'Registered · Needs validation' : 'Needs setup'}</span>`;
   const method = (p) => PROVIDER_METHOD_LABELS[p.registrationMethod || (p.auth?.mode === 'azure-cli' ? 'cli' : p.auth?.mode === 'none' ? 'endpoint' : 'api-key')];
   const actions = (p, models = false) => `<button class="btn ghost mini" data-provider-test="${esc(p.id)}">Validate</button>${models ? `<button class="btn ghost mini" data-provider-models="${esc(p.id)}">Fetch models</button>` : ''}<button class="btn ghost mini" data-edit-provider="${esc(p.id)}">${models ? 'Configure / Key' : 'Configure'}</button>`;
-  $('#providers-catalog').innerHTML = validated.length ? C.grid(validated.map((p) => C.card({ id: p.id, label: p.label || p.name || p.id, kind: p.kind,
-    body: `${badge(p)} <span class="tag">${esc(method(p))}</span><p>${esc(p.kindLabel || p.kind)}</p><p class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</p><p>Credential: ${p.auth?.mode === 'none' ? 'Not required' : p.auth?.mode === 'azure-cli' ? 'App-managed' : p.credential?.found ? 'Key present' : 'Missing'}</p><p>${providerCatalogModels(p).length} models · Bound agents: ${esc((p.agents || []).join(', ') || 'none')}</p><div class="provider-card-actions">${actions(p, true)}</div>`
-  }))) : empty;
+  $('#providers-catalog').innerHTML = validated.length ? `<div class="fleet provider-fleet">${validated.map((p) => {
+    const label = p.label || p.name || p.id;
+    const modelCount = providerCatalogModels(p).length;
+    const credLabel = p.auth?.mode === 'none' ? 'No key needed' : p.auth?.mode === 'azure-cli' ? 'App-managed' : p.credential?.found ? 'Key present' : 'Missing key';
+    const credOk = p.credential?.found || p.auth?.mode === 'azure-cli' || p.auth?.mode === 'none';
+    return `<div class="card provider-fleet-card" data-provider-card="${esc(p.id)}">
+      <div class="hd"><span class="dot ok"></span>${C.icon(p.kind, label)}<span class="name">${esc(label)}</span><span class="lane">${esc(p.kindLabel || p.kind)}</span></div>
+      <div><div class="lbl"><span>endpoint</span><span class="src">${esc(p.id)}</span></div><div class="src catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</div></div>
+      <div><div class="lbl"><span>status &amp; bindings</span><span class="src">${modelCount} model${modelCount === 1 ? '' : 's'}</span></div><div class="chips">${badge(p)}<span class="tag">${esc(method(p))}</span><span class="tag ${credOk ? 'ok' : 'warn'}">${credLabel}</span><span class="tag">${(p.agents || []).length ? 'Agents: ' + esc(p.agents.join(', ')) : 'No agents bound'}</span></div></div>
+      <div class="card-actions">${actions(p, true)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></div>
+    </div>`;
+  }).join('')}</div>` : empty;
   $('#providers-list').innerHTML = validated.length ? `<div class="catalog-scroll"><table class="overview-table"><caption>Validated providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${validated.map((p) => `<tr><th>${C.icon(p.kind, p.label || p.id)}${esc(p.label || p.id)}<div class="src">${esc(p.id)}</div></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td>${actions(p)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>` : empty;
   $('#providers-directory').innerHTML = '';
   const columns = ['native', ...setup.providers.map((p) => p.id)];

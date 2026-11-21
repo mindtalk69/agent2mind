@@ -652,6 +652,8 @@ test('provider cards and list show only validated providers with escaped actions
       assert.ok(result.includes(`data-catalog-detail="${p.id}"`));
     }
   }
+  assert.match(hosts['#providers-catalog'].innerHTML, /class="fleet provider-fleet"/);
+  assert.match(hosts['#providers-catalog'].innerHTML, /class="card provider-fleet-card"/);
   for (const id of ['#providers-catalog', '#providers-list']) {
     for (const p of providers.slice(1)) assert.ok(!hosts[id].innerHTML.includes(p.id));
   }

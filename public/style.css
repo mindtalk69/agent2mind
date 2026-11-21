@@ -4230,6 +4230,13 @@ body.motion-off:not(.motion-forced) .agent-panel[data-view="character"][data-cha
 
 /* Shared catalog surfaces, usable by provider and future product catalogs. */
 .catalog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px;margin:16px 0}
+.provider-fleet{margin:12px 0}
+.provider-fleet-card .catalog-icon{width:24px;height:24px;border-radius:7px;flex:0 0 auto}
+.provider-fleet-card .catalog-icon img{width:24px;height:24px;border-radius:7px}
+.provider-fleet-card .catalog-letter{font-size:13px}
+.provider-fleet-card .lbl{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--faint);margin-bottom:4px}
+.provider-fleet-card .chips{display:flex;flex-wrap:wrap;gap:5px}
+.provider-fleet-card .card-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:4px}
 .catalog-card,.catalog-detail{border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--panel)}
 .catalog-card h3{margin:10px 0}.catalog-card ul{padding-left:20px}.catalog-endpoint{overflow-wrap:anywhere;font-size:12px}
 .catalog-icon{position:relative;display:inline-grid;width:40px;height:40px;place-items:center;border-radius:10px;background:var(--line)}
