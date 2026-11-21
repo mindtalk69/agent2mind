@@ -928,9 +928,10 @@ function providerModalHtml() {
     <div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="provider-title">
       <div class="modal-head"><b id="provider-title">Providers &amp; credentials</b><span class="src">${(state.providers || []).length} registered · masked fingerprints only</span><button class="x" data-close-providers>×</button></div>
       <div class="docs-body">
-        <div class="docs-sum">Register the provider account first. The key and models are optional at registration; <b>Register provider</b> saves the record, while <b>Test key &amp; fetch models</b> only tests and never saves. Add the key/models later from the card, then bind.</div>
+        <div class="docs-sum">Choose a provider and registration method, then validate and register. Registration validates your key, CLI, browser credentials or endpoint before saving. Existing providers awaiting validation can be validated or removed below.</div>
         <div class="provider-grid">${providerCardsHtml(state)}</div>
-        <div class="docs-sec"><b>1 · Register provider</b>
+        <div class="docs-sec"><b>1 · Validate &amp; register provider</b>
+          <div class="row" role="group" aria-label="Choose provider kind">${(state.kinds || []).map((k) => `<button type="button" class="btn ghost" data-register-kind="${esc(k.id)}">${window.CATALOG.icon(k.id, k.label)}${esc(k.label)}</button>`).join('')}</div>
           <form id="provider-form" class="provider-form" method="post" autocomplete="off">
             <label class="wide">Registration Method<select name="registrationMethod">
               <option value="api-key">API Key + Endpoint</option><option value="cli">Command Shell / CLI</option>
@@ -977,7 +978,6 @@ function providerModalHtml() {
               <div class="provider-model-list" id="provider-model-list"></div>
               <div class="src">Selecting updates the models field; you can still edit it.</div>
             </div>
-            <label class="chk wide"><input type="checkbox" name="test" checked /> test the key before saving</label>
             <div class="wide provider-actions">
               <button class="btn" type="submit">Register provider</button>
               <button class="btn ghost" type="button" data-cancel-providers>Cancel</button>
@@ -9724,16 +9724,13 @@ document.addEventListener('submit', async (e) => {
   submit.disabled = true;
   try {
     const out = await providerPost('/api/providers', { action: editing ? 'update' : 'add', id: editing, provider,
-      validate: form.dataset.validated === 'true', key: data.key });
+      validate: true, key: data.key });
     if (out.error) return providerFormError(out.error);
     // Preserve the registered id if a subsequent key write fails, so retry updates rather than duplicates.
     form.dataset.providerId = provider.id;
     if (data.key && provider.auth.mode === 'api-key') {
-      const keyPayload = { key: data.key, test: data.test === 'on' };
-      let keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, keyPayload);
-      if (keyOut.error && confirm(`Key test failed. Save unverified anyway? ${keyOut.error}`)) {
-        keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, { ...keyPayload, force: true });
-      }
+      const keyPayload = { key: data.key, test: true };
+      const keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, keyPayload);
       if (keyOut.error) {
         await load(true);
         return providerFormError(`Provider registered, but key not saved: ${keyOut.detail?.hint || keyOut.error}. Correct the key and save again.`);
@@ -9909,16 +9906,18 @@ function providerCatalogModels(provider) {
 function renderProviderCatalog() {
   const setup = PROVIDER_SETUP;
   const C = window.CATALOG;
-  $('#providers-status').textContent = `${setup.providers.length} providers · ${setup.summary.changes} pending file changes · ${setup.summary.findings.length} findings`;
-  const providers = setup.providers;
+  const validated = setup.providers.filter((p) => p.validationStatus === 'accepted');
+  const pending = setup.providers.filter((p) => p.validationStatus !== 'accepted');
+  $('#providers-status').textContent = `${validated.length} validated provider(s)${pending.length ? ` · ${pending.length} awaiting validation in Manage providers` : ''} · ${setup.summary.changes} pending file changes · ${setup.summary.findings.length} findings`;
+  const empty = '<p>No validated providers yet. Open Manage providers to validate and register a provider.</p>';
   const badge = (p) => `<span class="tag ${p.validationStatus === 'accepted' ? 'good' : 'warn'}">${p.validationStatus === 'accepted' ? 'Accepted · Valid' : p.validationStatus === 'registered' ? 'Registered · Needs validation' : 'Needs setup'}</span>`;
   const method = (p) => PROVIDER_METHOD_LABELS[p.registrationMethod || (p.auth?.mode === 'azure-cli' ? 'cli' : p.auth?.mode === 'none' ? 'endpoint' : 'api-key')];
   const actions = (p, models = false) => `<button class="btn ghost mini" data-provider-test="${esc(p.id)}">Validate</button>${models ? `<button class="btn ghost mini" data-provider-models="${esc(p.id)}">Fetch models</button>` : ''}<button class="btn ghost mini" data-edit-provider="${esc(p.id)}">${models ? 'Configure / Key' : 'Configure'}</button>`;
-  $('#providers-catalog').innerHTML = C.grid(providers.map((p) => C.card({ id: p.id, label: p.label || p.name || p.id, kind: p.kind,
+  $('#providers-catalog').innerHTML = validated.length ? C.grid(validated.map((p) => C.card({ id: p.id, label: p.label || p.name || p.id, kind: p.kind,
     body: `${badge(p)} <span class="tag">${esc(method(p))}</span><p>${esc(p.kindLabel || p.kind)}</p><p class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</p><p>Credential: ${p.auth?.mode === 'none' ? 'Not required' : p.auth?.mode === 'azure-cli' ? 'App-managed' : p.credential?.found ? 'Key present' : 'Missing'}</p><p>${providerCatalogModels(p).length} models · Bound agents: ${esc((p.agents || []).join(', ') || 'none')}</p><div class="provider-card-actions">${actions(p, true)}</div>`
-  }))) || '<p>No providers registered.</p>';
-  $('#providers-list').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Registered providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${providers.map((p) => `<tr><th>${C.icon(p.kind, p.label || p.id)}${esc(p.label || p.id)}<div class="src">${esc(p.id)}</div></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td>${actions(p)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>`;
-  $('#providers-directory').innerHTML = `<h3>Available Providers to Register</h3>${C.grid((setup.kinds || S?.providers?.kinds || []).map((k) => `<article class="catalog-card">${C.icon(k.id, k.label)}<h3>${esc(k.label)}</h3><p class="catalog-endpoint">${esc(k.endpointDefault || k.endpointLabel || k.label)}</p><p>${(k.registrationMethods || []).map((m) => `<span class="tag">${esc(PROVIDER_METHOD_LABELS[m])}</span>`).join(' ')}</p><button class="btn ghost" data-register-kind="${esc(k.id)}">Register ${esc(k.label)}…</button></article>`))}`;
+  }))) : empty;
+  $('#providers-list').innerHTML = validated.length ? `<div class="catalog-scroll"><table class="overview-table"><caption>Validated providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${validated.map((p) => `<tr><th>${C.icon(p.kind, p.label || p.id)}${esc(p.label || p.id)}<div class="src">${esc(p.id)}</div></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td>${actions(p)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>` : empty;
+  $('#providers-directory').innerHTML = '';
   const columns = ['native', ...setup.providers.map((p) => p.id)];
   $('#providers-routing').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Current routing · local account</caption><thead><tr><th>Agent</th>${columns.map((id) => `<th>${esc(id)}</th>`).join('')}</tr></thead><tbody>${setup.bindings.map((b) => `<tr><th>${esc(b.agent)}</th>${columns.map((id) => `<td>${b.provider === id ? `<strong>Current · ${esc(b.model || 'app default')}</strong>` : b.fallback.includes(id) ? `Fallback · ${esc(S.strategy.agents.find((a) => a.id === b.agent)?.providerModels?.[id] || 'unknown')}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   if (PROVIDER_SELECTED) showProviderDetail(PROVIDER_SELECTED);

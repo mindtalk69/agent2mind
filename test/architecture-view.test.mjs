@@ -627,7 +627,7 @@ test('tab routing defaults to Dashboard while preserving Fleet and architecture 
 });
 
 
-test('provider cards, list and directory render every kind with escaped actions and status', async () => {
+test('provider cards and list show only validated providers with escaped actions and status', async () => {
   const vm = await import('node:vm');
   const { PROVIDER_KINDS } = await import('../src/provider-kinds.mjs');
   const providers = ['accepted', 'registered', 'needs-setup'].map((status, i) => ({ id: `provider-${i}`, label: '<unsafe>', kind: 'sumopod', validationStatus: status, endpoint: 'https://example.test/v1', models: [], agents: ['codex'], credential: { found: i === 0 } }));
@@ -643,18 +643,28 @@ test('provider cards, list and directory render every kind with escaped actions 
   for (const id of ['#providers-catalog', '#providers-list']) {
     const result = hosts[id].innerHTML;
     assert.match(result, /Accepted · Valid/);
-    assert.match(result, /Registered · Needs validation/);
-    assert.match(result, /Needs setup/);
+    assert.doesNotMatch(result, /Registered · Needs validation|Needs setup/);
     assert.match(result, /&lt;unsafe&gt;/);
     assert.doesNotMatch(result, /<unsafe>/);
-    for (const p of providers) {
+    for (const p of providers.slice(0, 1)) {
       assert.ok(result.includes(`data-provider-test="${p.id}"`));
       assert.ok(result.includes(`data-edit-provider="${p.id}"`));
       assert.ok(result.includes(`data-catalog-detail="${p.id}"`));
     }
   }
-  assert.equal((hosts['#providers-directory'].innerHTML.match(/data-register-kind=/g) || []).length, 8);
-  for (const kind of Object.keys(PROVIDER_KINDS)) assert.ok(hosts['#providers-directory'].innerHTML.includes(`data-register-kind="${kind}"`));
+  for (const id of ['#providers-catalog', '#providers-list']) {
+    for (const p of providers.slice(1)) assert.ok(!hosts[id].innerHTML.includes(p.id));
+  }
+  assert.equal(hosts['#providers-status'].textContent, '1 validated provider(s) · 2 awaiting validation in Manage providers · 0 pending file changes · 0 findings');
+  assert.equal(hosts['#providers-directory'].innerHTML, '');
+  context.PROVIDER_SETUP.providers = providers.slice(1);
+  context.renderProviderCatalog();
+  for (const id of ['#providers-catalog', '#providers-list']) {
+    assert.equal(hosts[id].innerHTML, '<p>No validated providers yet. Open Manage providers to validate and register a provider.</p>');
+  }
+  context.PROVIDER_SETUP.providers = [];
+  context.renderProviderCatalog();
+  assert.equal(hosts['#providers-status'].textContent, '0 validated provider(s) · 0 pending file changes · 0 findings');
   for (const id of ['providers-list', 'providers-directory']) assert.ok(html.includes(`id="${id}"`));
   for (const method of ['api-key', 'cli', 'browser', 'endpoint']) assert.ok(app.includes(`<option value="${method}">`));
   assert.match(app, /name="registrationMethod"/);
@@ -668,4 +678,61 @@ test('provider SVG tiles contain vector marks instead of letter placeholders', (
     assert.match(svg, /<path /);
     assert.doesNotMatch(svg, /<text|<image|<script/);
   }
+});
+
+
+test('Manage providers includes logo kind pickers and retains pending provider management', async () => {
+  const vm = await import('node:vm');
+  const { PROVIDER_KINDS } = await import('../src/provider-kinds.mjs');
+  const state = { kinds: Object.entries(PROVIDER_KINDS).map(([id, meta]) => ({ id, ...meta })), providers: [{ id: 'pending', validationStatus: 'registered' }] };
+  const context = { window: {}, document: { addEventListener() {} }, providerStateOrEmpty: () => state,
+    providerCardsHtml: (actual) => { assert.equal(actual, state); return '<div>pending management</div>'; }, providerBindingRows: () => '' };
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/catalog.js'), 'utf8'), context);
+  context.esc = context.window.CATALOG.escape;
+  vm.runInNewContext(app.slice(app.indexOf('function providerModalHtml()'), app.indexOf('function providerFormSnapshot()')), context);
+  const result = context.providerModalHtml();
+  assert.match(result, /pending management/);
+  const picker = result.slice(result.indexOf('1 · Validate &amp; register provider'), result.indexOf('<form id="provider-form"'));
+  for (const kind of Object.keys(PROVIDER_KINDS)) {
+    assert.ok(picker.includes(`data-register-kind="${kind}"`));
+    const icon = ['azure-openai', 'azure-foundry'].includes(kind) ? 'azure' : kind;
+    assert.ok(picker.includes(`/icons/providers/${icon}.svg`));
+  }
+  assert.doesNotMatch(result, /name="test"|optional at registration/);
+});
+
+test('provider form submit always validates and never offers an unverified bypass', async () => {
+  const vm = await import('node:vm');
+  const submitCode = app.slice(app.indexOf("document.addEventListener('submit', async (e) => {\n  // getAttribute"), app.indexOf("document.addEventListener('keydown'", app.indexOf("// getAttribute, not .id")));
+  for (const validationError of [null, 'Fix the endpoint or credential']) {
+    let handler;
+    const requests = [];
+    const errors = [];
+    let reopened = false;
+    const submit = { disabled: false };
+    const form = { dataset: {}, getAttribute: () => 'provider-form', querySelector: () => submit };
+    const context = { document: { addEventListener: (_, fn) => { handler = fn; }, querySelectorAll: () => [] },
+      FormData: class { *[Symbol.iterator]() { yield ['key', 'secret']; } },
+      clearProviderFormError() {}, providerFormRecord: () => ({ id: 'new-provider', auth: { mode: 'api-key' } }),
+      uniqueProviderId: (id) => id, uniqueProviderLabel: () => 'Provider', providerKind: () => ({ label: 'Provider' }),
+      providerPost: async (url, payload) => { requests.push({ url, payload }); return requests.length === 1 && validationError ? { error: validationError } : {}; },
+      providerFormError: (error) => errors.push(error), toast() {}, load: async () => {},
+      openProvidersModal: async () => { reopened = true; }, focusProviderBindings() {},
+      confirm: () => { assert.fail('Unverified bypass must not be offered'); } };
+    vm.runInNewContext(submitCode, context);
+    await handler({ target: form, preventDefault() {} });
+    assert.equal(requests[0].payload.validate, true);
+    assert.equal(requests[0].payload.key, 'secret');
+    assert.equal(submit.disabled, false);
+    if (validationError) {
+      assert.deepEqual(errors, [validationError]);
+      assert.equal(requests.length, 1);
+      assert.equal(reopened, false);
+      assert.equal(form.dataset.providerId, undefined);
+    } else {
+      assert.equal(requests[1].payload.test, true);
+      assert.equal(reopened, true);
+    }
+  }
+  assert.doesNotMatch(submitCode, /confirm\(|force:\s*true/);
 });
