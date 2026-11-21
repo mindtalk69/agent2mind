@@ -57,3 +57,5 @@ this repository yet; the ladder stays absent until one does.
 2026-11-21 | agy | review | tasks/p-l3-model-reconciliation.review.md | merged | P-L3 independent review (gemini-4-argon); accept, 0 blocking, 1 nonblocking; 28/28 focused + 804/804 suite
 2026-11-21 | codex | research | docs/skills-plugin.md | merged | P-L5 skills plugin catalog architecture & verification contract memo
 2026-11-21 | codex | docs | src/context.mjs,src/orchestrator.mjs,AGENTS.md,CLAUDE.md,README.md,GUIDE.md,docs/HANDOFF.md,test/context.test.mjs | merged | P-L4 regenerated AGENTS.md/CLAUDE.md + operator docs for lane capabilities, coordinator policy, and model reconciliation; 35/35 focused + 807/807 suite
+2026-11-21 | codex | core | src/h2o-decision.mjs,src/assessor.mjs,test/h2o-decision.test.mjs,docs/arena-harness.md,docs/assessor-comparison.md | merged | P10d 3-tier assessor roster (default JEV, optional MAI Decision, optional H2O-Lightning-4B with env/model-download preflight); 23/23 focused + 817/817 suite
+2026-11-21 | agy | review | tasks/p10d-arena-harness.review.md | done | Independent high-impact review of P10d-arena-harness (082d140); accept (0 blocking, 0 nonblocking)

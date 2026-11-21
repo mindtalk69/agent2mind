@@ -428,22 +428,28 @@
     },
     {
       "id": "P10d-arena-harness",
-      "taskType": "research",
-      "impact": "routine",
-      "objective": "Run Jev Arena locally on a minimal roster to get on-hardware accuracy, latency, memory and option-order evidence instead of building a second comparison harness.",
-      "deliverable": "Arena runs on this host for at least two profiles that fit 16 GB; docs/arena-harness.md records measured VRAM and p50 per profile plus what was not measured.",
+      "taskType": "core",
+      "impact": "high",
+      "objective": "Keep JEV as the default assessor, keep Microsoft Decision (mai-decision) as an optional cloud assessor, and add H2O-Lightning-4B (h2o-lightning / h2o) as an optional local/self-hosted assessor gated by environment/endpoint or local model download, plus document the 3-tier assessor roster and Arena/local setup in docs/arena-harness.md.",
+      "deliverable": "src/h2o-decision.mjs implements the optional H2O-Lightning-4B assessor adapter (env/endpoint + model-download preflight); src/assessor.mjs keeps JEV default and dispatches optional mai-decision and h2o-lightning (plus shadow/replay support); test/h2o-decision.test.mjs verifies default JEV, optional MAI, and optional H2O (both unconfigured/not-downloaded and configured); docs/arena-harness.md and docs/assessor-comparison.md document the roster, env variables, model download, and replay.",
       "files": [
-        "docs/arena-harness.md"
+        "src/h2o-decision.mjs",
+        "src/assessor.mjs",
+        "test/h2o-decision.test.mjs",
+        "docs/arena-harness.md",
+        "docs/assessor-comparison.md"
       ],
       "acceptance": [
-        "GPU access works for the account that runs Arena (Docker + NVIDIA Container Toolkit)",
-        "a Smoke preset run completes for at least two profiles that fit in 16 GB of VRAM",
-        "measured VRAM and p50 are recorded per profile",
-        "the roster choice, disk used, and everything unmeasured are stated"
+        "JEV remains the default assessor when no provider override or A2M_ASSESSOR_PROVIDER env var is set",
+        "Microsoft Decision (mai-decision) remains selectable as an optional assessor or shadow assessor",
+        "H2O-Lightning-4B (h2o-lightning or alias h2o) is selectable as an optional assessor and returns outcome unavailable (never throwing or blocking default JEV) with explicit setup guidance when H2O_DECISION_ENDPOINT/H2O_LIGHTNING_ENDPOINT or local model weights (H2O_MODEL_PATH) are not configured/downloaded",
+        "when H2O_DECISION_ENDPOINT (or config.endpoint) is provided, h2o-lightning queries the systemone decision endpoint and applies the same strict score/noul thresholds without inventing probabilities",
+        "docs/arena-harness.md and docs/assessor-comparison.md document the 3-tier assessor setup (default JEV, optional Microsoft Decision, optional H2O-Lightning-4B env + model download) and replay comparison"
       ],
-      "verify": "test -s docs/assessor-comparison.md",
+      "verify": "npm test",
       "dependsOn": [
-        "P10a-assessor-interface"
+        "P10a-assessor-interface",
+        "P10b-mai-decision-adapter"
       ]
     },
     {
