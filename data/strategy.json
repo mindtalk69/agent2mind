@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-17T11:19:37.513Z",
+  "updated": "2026-11-22T14:33:20.009Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -244,7 +244,7 @@
       "agents": []
     },
     "bedool": {
-      "apply": true,
+      "apply": false,
       "agents": []
     },
     "bestindo": {
@@ -316,9 +316,57 @@
     },
     "agent2mind": {
       "apply": false,
-      "agents": []
+      "agents": [
+        "opencode"
+      ],
+      "lanes": {
+        "opencode": {
+          "model": "opencode-go/glm-5.3-flash"
+        }
+      }
     },
     "sim-koreksi-old": {
+      "apply": false,
+      "agents": []
+    },
+    "agent2mind-orca": {
+      "apply": false,
+      "agents": [
+        "agy"
+      ]
+    },
+    "bais-malware": {
+      "apply": true,
+      "agents": [
+        "opencode",
+        "codex",
+        "dsh",
+        "agy",
+        "kimi",
+        "qwen"
+      ],
+      "lanes": {
+        "opencode": {
+          "model": "opencode-go/glm-5.3-flash"
+        },
+        "codex": {
+          "model": "gpt-6.1-sol"
+        },
+        "dsh": {
+          "model": "deepseek-v4-pro"
+        },
+        "agy": {
+          "model": "gemini-3.8-flash-high"
+        },
+        "kimi": {
+          "model": "kimi-code/k3.1-pro"
+        },
+        "qwen": {
+          "model": "qwen4-max"
+        }
+      }
+    },
+    "fleet-geo-mcp": {
       "apply": false,
       "agents": []
     }
