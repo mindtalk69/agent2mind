@@ -182,7 +182,11 @@ function taskBase({ id, project, runId, worktree, agent, label, lifecycle, assig
 
 export function normalizeDispatchTask(run, { now = new Date() } = {}) {
   if (!run || !run.id) return null;
-  const lifecycle = lifecycleFor(run.state, { terminal: run.terminal, result: run.result || '' });
+  let lifecycle = lifecycleFor(run.state, { terminal: run.terminal, result: run.result || '' });
+  // agent-dispatch writes no pid; a run still marked running with no process
+  // in its worktree ended without a final status (killed shell, reboot).
+  const orphaned = lifecycle === 'running' && run.orphaned === true;
+  if (orphaned) lifecycle = 'waiting';
   const state = clean(run.state);
   const started = iso(run.started, null);
   const finished = iso(run.finished, null);
@@ -198,6 +202,7 @@ export function normalizeDispatchTask(run, { now = new Date() } = {}) {
   else if (state === 'setup-failed') reason = 'dependency setup failed before the agent started';
   else if (lifecycle === 'failed') reason = `agent exited with code ${run.exit == null ? 'unknown' : run.exit}`;
   else if (lifecycle === 'dispatching' && log && log.phase === 'setup') reason = 'dependency setup before the agent starts';
+  else if (orphaned) reason = 'marked running, but no process is working in its worktree; it ended without a final status';
   else if (lifecycle === 'unknown' && state) reason = `the source reported an unrecognised state: ${state}`;
   const verification = lifecycle === 'completed' || lifecycle === 'failed' ? 'pending' : 'none';
   const review = lifecycle === 'failed'
@@ -224,6 +229,27 @@ function logAt(value) {
   if (!value) return null;
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+/* ---------- interactive agent sessions (see agent-sessions.mjs) ------------------------------- */
+
+// An agent CLI working in a terminal outside agent-dispatch and Orca runs.
+// `running` while it uses CPU, `waiting` at its prompt. No log, no worktree.
+export function normalizeSessionTask(session, { now = new Date() } = {}) {
+  if (!session || !session.id || !session.agent) return null;
+  const lifecycle = session.running ? 'running' : 'waiting';
+  return taskBase({
+    id: session.id, sourceKind: 'session', project: session.project, projectScope: session.project,
+    runId: session.id, worktree: null, agent: session.agent,
+    label: `${session.agent} session${session.project ? ' · ' + session.project : ''}`,
+    lifecycle, assignedAt: session.since, startedAt: session.since, endedAt: null,
+    exit: null, commits: null,
+    reason: session.running ? 'interactive session is working (CPU activity)' : 'interactive session is at its prompt',
+    dependsOn: [], attempt: 1, attemptId: `${session.id}#1`, attempts: [], log: null,
+    updatedAt: session.lastActiveAt || session.since || now.toISOString(),
+    statusRaw: lifecycle, verification: 'none', review: deriveReviewState(lifecycle),
+    taskType: null, categorySource: null
+  });
 }
 
 export function normalizeDispatchSnapshot(raw, { now = new Date() } = {}) {

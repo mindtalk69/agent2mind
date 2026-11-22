@@ -317,10 +317,77 @@ setInterval(() => {
 async function load(refresh, forceCapabilities) {
   // Do not await the registry: render the map from state first.
   fetchCapabilities(!!forceCapabilities).then(refreshArchForCapabilities).catch(() => {});
-  const r = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
-  S = await r.json();
-  render();
+  projectsLoadStart(refresh ? 'Rescanning projects' : 'Loading projects');
+  try {
+    const r = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
+    S = await r.json();
+    // Every project list (table, pickers, tabs) shows projects by name. The
+    // server keeps its own order (by dispatches) for other readers.
+    if (Array.isArray(S?.scan?.projects)) S.scan.projects.sort(byProjectName);
+    render();
+  } finally {
+    projectsLoadEnd();
+  }
 }
+
+// Wait line above the Projects table while /api/state is in flight. A rescan
+// after an action can take seconds; the old rows stay visible but dimmed.
+// Overlapping loads share one indicator, which ends when the last one does.
+// The line appears only after 300 ms so quick reloads do not flash it.
+const PROJ_LOAD = { pending: 0, started: 0, label: '', delay: null, tick: null };
+function projectsLoadPaint() {
+  const box = $('#projects-progress');
+  if (!box) return;
+  const secs = Math.floor((Date.now() - PROJ_LOAD.started) / 1000);
+  box.innerHTML = `<div class="bind-progress"><span class="bind-spinner" aria-hidden="true"></span><span>${esc(PROJ_LOAD.label)}…${secs > 0 ? ` · <span aria-hidden="true">${secs}s</span>` : ''}</span></div><div class="agent-progress indeterminate" aria-hidden="true"><i></i></div>`;
+  $('#projects')?.setAttribute('aria-busy', 'true');
+}
+function projectsLoadStart(label) {
+  PROJ_LOAD.label = label;
+  if (PROJ_LOAD.pending++ > 0) return;
+  PROJ_LOAD.started = Date.now();
+  PROJ_LOAD.delay = setTimeout(() => { projectsLoadPaint(); PROJ_LOAD.tick = setInterval(projectsLoadPaint, 1000); }, 300);
+}
+function projectsLoadEnd() {
+  if (--PROJ_LOAD.pending > 0) return;
+  PROJ_LOAD.pending = 0;
+  clearTimeout(PROJ_LOAD.delay);
+  clearInterval(PROJ_LOAD.tick);
+  const box = $('#projects-progress');
+  if (box) box.innerHTML = '';
+  $('#projects')?.removeAttribute('aria-busy');
+}
+
+// Alphabetical, ignoring case, with numbers in natural order (p2 before p10).
+function byProjectName(a, b) {
+  return String(a.name).localeCompare(String(b.name), undefined, { sensitivity: 'base', numeric: true });
+}
+
+// The project's own app icon when the scanner found one, else a glyph for its
+// stack. A failed icon load swaps in the glyph (see the 'error' listener).
+const STACK_GLYPHS = {
+  node: '<path d="M8 1.6 13.8 5v6.2L8 14.4 2.2 11.2V5z"/>',
+  python: '<path d="M5 7V4.6A2 2 0 0 1 7 2.6h2a2 2 0 0 1 2 2V7H6.5A1.5 1.5 0 0 0 5 8.5V11"/><path d="M11 9v2.4a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9h4.5A1.5 1.5 0 0 0 11 7.5V5"/>',
+  flutter: '<path d="M10.5 1.8 3 9.3l2.1 2.1 9.6-9.6zM10.5 8l-3.6 3.6 3.6 3.6h4.2l-3.6-3.6 3.6-3.6z"/>',
+  go: '<path d="M1.5 6h5M1 8.5h4.5M2 11h4"/><circle cx="10.8" cy="8.2" r="3.6"/>',
+  other: '<path d="M2 4.2h4.2l1.5 1.6H14v6.8H2z"/>'
+};
+function stackGlyph(stack) {
+  const body = STACK_GLYPHS[stack] || STACK_GLYPHS.other;
+  return `<svg class="project-glyph" data-stack="${esc(stack || 'other')}" viewBox="0 0 16 16" aria-hidden="true">${body}</svg>`;
+}
+function projectIconHtml(p) {
+  const glyph = stackGlyph(p.stack);
+  if (!p.icon) return `<span class="project-icon">${glyph}</span>`;
+  return `<span class="project-icon"><img data-project-icon src="/api/projects/icon?name=${encodeURIComponent(p.name)}" alt="" loading="lazy" width="18" height="18" />${glyph.replace('class="project-glyph"', 'class="project-glyph" hidden')}</span>`;
+}
+document.addEventListener('error', (ev) => {
+  const img = ev.target;
+  if (!(img instanceof HTMLImageElement) || !img.hasAttribute('data-project-icon')) return;
+  const glyph = img.parentElement && img.parentElement.querySelector('.project-glyph');
+  if (glyph) glyph.hidden = false;
+  img.remove();
+}, true);
 
 function render() {
   const workspace = (S.scan.host ? S.scan.host + ' · ' : '') + S.scan.home;
@@ -1548,7 +1615,7 @@ function renderProjects() {
     const pending = agentSource.includes('pending Apply');
     const docsBtn = `<button class="btn ghost mini${have < DOC_KEYS.length ? ' thin' : ''}" data-docs="${esc(p.name)}" title="${have}/${DOC_KEYS.length} project documents present — click to scan">${have}/${DOC_KEYS.length}</button>`;
     return `<tr class="${cfg.apply ? 'project-on' : ''}">
-      <td><label class="chk"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${esc(p.name)}</label></td>
+      <td><label class="chk project-name"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${projectIconHtml(p)}${esc(p.name)}</label></td>
       <td><span class="tag">${esc(p.stack)}</span></td>
       <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
       <td class="src">${esc(p.lastDispatch || '—')}</td>
@@ -1571,6 +1638,7 @@ function projectChecked() {
 let assignValSeq = 0;
 let assignValWorst = '';
 let assignValTimer = null;
+let assignValTick = null;
 function queueAssignValidation(debounced) {
   clearTimeout(assignValTimer);
   if (debounced) { assignValTimer = setTimeout(() => refreshAssignValidation(false), 400); return; }
@@ -1587,6 +1655,16 @@ async function refreshAssignValidation(withJev) {
   const target = A2M_ASSIGN.url({ projects, agent, model, jev: !!withJev });
   if (!target) { assignValWorst = ''; if (box) box.innerHTML = ''; return; }
   const seq = ++assignValSeq;
+  // Progress appears only when the check is slow (a JEV review can take many
+  // seconds), so quick debounced re-checks do not flash it.
+  const started = Date.now();
+  const showProgress = () => {
+    if (seq !== assignValSeq || !box || !A2M_ASSIGN.progress) return;
+    box.setAttribute('aria-busy', 'true');
+    box.innerHTML = A2M_ASSIGN.progress({ projects, agent, jev: !!withJev, elapsedS: (Date.now() - started) / 1000 }, esc);
+  };
+  clearInterval(assignValTick);
+  const delay = setTimeout(() => { showProgress(); assignValTick = setInterval(showProgress, 1000); }, 300);
   try {
     const r = await fetch(target);
     const body = await r.json();
@@ -1596,6 +1674,12 @@ async function refreshAssignValidation(withJev) {
   } catch (err) {
     if (seq !== assignValSeq) return;
     if (box) box.innerHTML = `<div class="assign-val assign-val-error">${esc('assignment check failed: ' + String((err && err.message) || err))}</div>`;
+  } finally {
+    clearTimeout(delay);
+    if (seq === assignValSeq) {
+      clearInterval(assignValTick);
+      if (box) box.removeAttribute('aria-busy');
+    }
   }
 }
 
@@ -5074,8 +5158,18 @@ function execStopLive() {
   EXEC.conn = EXEC.mode === 'live' ? 'connecting' : EXEC.conn;
 }
 
+// The Dashboard globe animates the same live feed, so it keeps the stream open
+// too; without this the map only moved while the Architecture tab was open.
+function geoMapVisible() {
+  const pane = document.getElementById('tab-dashboard');
+  return !!(pane && !pane.hidden && document.getElementById('geo-map-host'));
+}
+function execLiveWanted() {
+  return !!(EM && EXEC.mode === 'live' && ((archVisible() && !ARCH_UI.paused) || geoMapVisible()));
+}
+
 function execSync() {
-  const want = !!(EM && EXEC.mode === 'live' && archVisible() && !ARCH_UI.paused);
+  const want = execLiveWanted();
   if (want) execStartLive();
   else execStopLive();
   if (EXEC.mode === 'sim') simLoop();
@@ -5391,7 +5485,7 @@ function execStartLegacy(reason) {
 
 function execStartLive() {
   if (!EM) return;
-  if (EXEC.mode !== 'live' || !archVisible() || ARCH_UI.paused) { execStopLive(); return; }
+  if (!execLiveWanted()) { execStopLive(); return; }
   const key = execLiveKey();
   if (EXEC.stream && EXEC.streamKey === key) return;
   if (EXEC.transport === 'polling' && (EXEC.timer || EXEC.inflight) && EXEC.streamKey === key) return;
@@ -9390,6 +9484,65 @@ async function copyAllVerifySteps() {
 }
 
 const ENV_CMD = 'source ~/.config/agent2mind/env.sh';
+// Blocking wait pop-up for a slow action. There is no percentage to report, so
+// it shows an indeterminate bar, the current step and elapsed seconds (hidden
+// from screen readers so they are not re-announced every second). It cannot be
+// dismissed while running; close() hides it and returns focus to the trigger.
+function openWaitModal(title, returnFocus) {
+  const el = $('#wait-modal');
+  const started = Date.now();
+  let stepText = '';
+  const paint = () => {
+    if (!el) return;
+    const secs = Math.floor((Date.now() - started) / 1000);
+    const counter = el.querySelector('[data-wait-secs]');
+    if (counter) counter.textContent = secs > 0 ? `${secs}s` : '';
+  };
+  if (el) {
+    el.innerHTML = `<div class="modal-bg"></div>
+      <div class="modal-panel wait-panel" role="alertdialog" aria-modal="true" aria-labelledby="wait-title" aria-describedby="wait-step" aria-busy="true" tabindex="-1">
+        <div class="modal-head"><b id="wait-title">${esc(title)}</b><span class="src" data-wait-secs aria-hidden="true"></span></div>
+        <div class="wait-body">
+          <div class="bind-progress"><span class="bind-spinner" aria-hidden="true"></span><span id="wait-step" role="status">Please wait…</span></div>
+          <div class="agent-progress indeterminate" aria-hidden="true"><i></i></div>
+        </div>
+      </div>`;
+    el.hidden = false;
+    el.querySelector('.wait-panel')?.focus();
+  }
+  // The pop-up covers the page; keep keyboard focus inside it too, so Tab or
+  // Enter cannot start a second action underneath while this one runs.
+  const keep = (ev) => {
+    const panel = el && el.querySelector('.wait-panel');
+    if (panel && !panel.contains(ev.target)) panel.focus();
+  };
+  const noTab = (ev) => { if (ev.key === 'Tab') ev.preventDefault(); };
+  document.addEventListener('focusin', keep);
+  el?.addEventListener('keydown', noTab);
+  const tick = setInterval(paint, 1000);
+  return {
+    step(text) {
+      stepText = text;
+      const node = el && el.querySelector('#wait-step');
+      if (node) node.textContent = `${stepText}…`;
+    },
+    close() {
+      clearInterval(tick);
+      document.removeEventListener('focusin', keep);
+      el?.removeEventListener('keydown', noTab);
+      if (el) { el.hidden = true; el.innerHTML = ''; }
+      if (returnFocus && typeof returnFocus.focus === 'function' && document.contains(returnFocus)) returnFocus.focus();
+    }
+  };
+}
+
+// Run a slow action behind the wait pop-up; it always closes, even on error.
+async function runWithWait(title, trigger, work) {
+  const wait = openWaitModal(title, trigger);
+  try { return await work(wait); }
+  finally { wait.close(); }
+}
+
 function openEnvModal() {
   const el = $('#env-modal');
   if (!el) return;
@@ -9475,14 +9628,25 @@ document.addEventListener('click', async (e) => {
     if (!agent) return toast('choose an agent');
     const action = e.target.id === 'assign-selected' ? 'assign' : 'remove';
     if (action === 'assign' && assignValWorst === 'block' && !confirm('This lane is blocked on at least one checked project. Assign anyway?')) return;
-    const r = await fetch('/api/projects/agents', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ projects, agent, action, ...(action === 'assign' && model ? { model } : {}) })
-    });
-    const out = await r.json();
-    if (out.error) return toast(out.error);
-    toast(`${action === 'assign' ? 'assigned' : 'removed'} ${agent} on ${out.projects.length} project${out.projects.length === 1 ? '' : 's'} — Preview/Apply to write fleet.json`);
-    return load(true);
+    const count = `${projects.length} project${projects.length === 1 ? '' : 's'}`;
+    const title = action === 'assign' ? `Assigning ${agent} to ${count}` : `Removing ${agent} from ${count}`;
+    try {
+      await runWithWait(title, e.target, async (wait) => {
+        wait.step('Saving the lane to strategy.json');
+        const r = await fetch('/api/projects/agents', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ projects, agent, action, ...(action === 'assign' && model ? { model } : {}) })
+        });
+        const out = await r.json();
+        if (out.error) return toast(out.error);
+        wait.step('Rescanning projects');
+        await load(true);
+        toast(`${action === 'assign' ? 'assigned' : 'removed'} ${agent} on ${out.projects.length} project${out.projects.length === 1 ? '' : 's'} — Preview/Apply to write fleet.json`);
+      });
+    } catch (err) {
+      toast(`${action} failed: ${String((err && err.message) || err)}`);
+    }
+    return;
   }
   const gen = e.target.closest('[data-generate-plan]');
   if (gen) return generateProjectPlan(gen.dataset.generatePlan, false);
@@ -9619,25 +9783,43 @@ document.addEventListener('click', async (e) => {
   await fetch('/api/openrouter/refresh', { method: 'POST' });
   await load(true);
 });
-$('#save-strategy').onclick = async () => {
-  try { await saveNow(); toast('strategy saved'); }
-  catch (e) { toast('strategy save failed: ' + String(e.message || e)); }
+$('#save-strategy').onclick = async (ev) => {
+  try {
+    await runWithWait('Saving strategy', ev.currentTarget, async (wait) => {
+      wait.step('Writing data/strategy.json');
+      await saveNow();
+    });
+    toast('strategy saved');
+  } catch (e) { toast('strategy save failed: ' + String(e.message || e)); }
 };
-$('#preview').onclick = async () => {
-  const r = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, updateClaudeMd: $('#opt-claude').checked, syncOrca: $('#opt-sync-orca').checked }) });
-  renderPlan(await r.json());
-  toast('plan previewed');
+$('#preview').onclick = async (ev) => {
+  try {
+    await runWithWait('Previewing plan', ev.currentTarget, async (wait) => {
+      wait.step('Computing env.sh, fleet.json and lane-table changes (read-only)');
+      const r = await fetch('/api/plan', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, updateClaudeMd: $('#opt-claude').checked, syncOrca: $('#opt-sync-orca').checked }) });
+      renderPlan(await r.json());
+    });
+    toast('plan previewed');
+  } catch (e) { toast('preview failed: ' + String(e.message || e)); }
 };
-$('#apply').onclick = async () => {
-  const r = await fetch('/api/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, confirm: true, updateClaudeMd: $('#opt-claude').checked, syncOrca: $('#opt-sync-orca').checked }) });
-  const out = await r.json();
-  const synced = (out.synced || []).filter((s) => s.applied).length;
-  if (out.applied) {
-    toast(`applied ${out.written.length} file(s)${synced ? ` · synced ${synced} item(s)` : ''}`);
-    await load(true);
-    openEnvModal();
-  }
-  else toast(out.reason || 'not applied');
+$('#apply').onclick = async (ev) => {
+  const syncOrca = $('#opt-sync-orca').checked;
+  let applied = false;
+  try {
+    await runWithWait('Applying plan', ev.currentTarget, async (wait) => {
+      wait.step(syncOrca ? 'Writing files with backups and syncing with Orca' : 'Writing files with backups');
+      const r = await fetch('/api/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ strategy: S.strategy, confirm: true, updateClaudeMd: $('#opt-claude').checked, syncOrca }) });
+      const out = await r.json();
+      if (!out.applied) return toast(out.reason || 'not applied');
+      const synced = (out.synced || []).filter((s) => s.applied).length;
+      wait.step('Rescanning projects');
+      await load(true);
+      applied = true;
+      toast(`applied ${out.written.length} file(s)${synced ? ` · synced ${synced} item(s)` : ''}`);
+    });
+  } catch (e) { toast('apply failed: ' + String(e.message || e)); }
+  // The source-command dialog opens only after the wait pop-up has closed.
+  if (applied) openEnvModal();
 };
 const TABS = ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture'];
 
@@ -10246,6 +10428,9 @@ function geoLiveEffects(effects, result, suppliedStore) {
       const from = fx.from || 'hermes';
       const to = from === 'jev' ? 'hermes' : 'jev';
       emit({ kind: 'collab', from, to, stage: from === 'jev' ? 'response' : 'inference', label: fx.label || 'JEV routing check' });
+    } else if (fx.kind === 'assign' && agent && task && task.sourceKind === 'session') {
+      // An interactive session was not dispatched by Hermes: it starts inferring.
+      emit({ kind: 'inference', agent, server, taskId: fx.taskId, label: fx.label || (task && task.label) || agent });
     } else if (fx.kind === 'assign' && agent) {
       emit({ kind: 'dispatch', from: 'hermes', agent, server, taskId: fx.taskId, label: fx.label || (task && task.label) || agent, startInference: true });
     } else if (fx.kind === 'tool' && agent) {
@@ -10253,7 +10438,8 @@ function geoLiveEffects(effects, result, suppliedStore) {
     } else if ((fx.kind === 'return' || fx.kind === 'complete') && agent) {
       if (task && task.lifecycle === 'failed') continue;
       if (fx.kind === 'complete' && (effects || []).some((x) => x && x.kind === 'return' && x.taskId === fx.taskId)) continue;
-      emit({ kind: 'response', agent, server, toCoordinator: 'hermes', taskId: fx.taskId, label: fx.label || (task && task.label) || 'completed' });
+      const session = task && task.sourceKind === 'session';
+      emit({ kind: 'response', agent, server, toCoordinator: session ? null : 'hermes', taskId: fx.taskId, label: fx.label || (task && task.label) || 'completed' });
     } else if (fx.kind === 'fail' && agent) {
       emit({ kind: 'fail', agent, server, taskId: fx.taskId, reason: (task && (task.reason || task.statusRaw)) || fx.reason || 'task failed' });
     }

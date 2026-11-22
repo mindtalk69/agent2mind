@@ -443,7 +443,14 @@ facts, attempt history, review state and counts derived from the same records. A
 `revision` + `bootId`) is exposed at `/api/live/state` (incremental `since`) and `/api/live/stream`
 (SSE, snapshot-before-patch, 15 s heartbeat); the existing 3–4 s polling path is preserved only as a
 compatibility fallback, otherwise incremental polling is 1.5 s active / 4 s idle / 10 s hidden with
-backoff to 20 s; worker and coordination sources are read every 1 s (dispatch) or 2 s (Orca). `public/live-store.js` is the single browser store: duplicate/stale seq is ignored, a
+backoff to 20 s; worker and coordination sources are read every 1 s (dispatch) or 2 s (Orca).
+The dispatch feed also carries **interactive sessions** (`src/agent-sessions.mjs`): agent CLIs
+(and `claude`) running in a terminal outside agent-dispatch/Orca runs, found in `/proc`, mapped to a
+project by cwd, alive ≥ 10 s, `running` while their CPU rate is ≥ 4 ticks/s over 3 s (8 s grace),
+else `waiting`. Running → waiting emits a `return`, so the globe shows inference and a response. A
+dispatch run still marked `running` with no process in its worktree (agent-dispatch writes no pid) is
+shown `waiting`, not working. The stream stays open while either the Architecture tab or the
+Dashboard globe is visible. `public/live-store.js` is the single browser store: duplicate/stale seq is ignored, a
 gap forces a fresh snapshot, late previous-attempt updates cannot overwrite the current attempt, and a
 snapshot/reconnect produces no per-task animation backlog. The connection pill shows connected,
 reconnecting, stale or disconnected plus last successful sync; stale state is retained and labelled,

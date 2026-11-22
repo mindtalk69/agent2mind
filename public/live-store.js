@@ -326,6 +326,9 @@
       // Only a confirmed running task may start a working indicator or send a
       // dispatch packet. A mere dispatch request (dispatching) does neither.
       effects.push({ kind: 'assign', agent: nextTask.agent, taskId: nextTask.id, label: nextTask.label });
+    } else if (before === 'running' && after === 'waiting' && nextTask.sourceKind === 'session') {
+      // An interactive session back at its prompt: its turn returned.
+      effects.push({ kind: 'return', agent: nextTask.agent, taskId: nextTask.id, label: nextTask.label });
     } else if (after === 'completed') {
       effects.push({ kind: 'return', agent: nextTask.agent, taskId: nextTask.id, label: nextTask.label });
       effects.push({ kind: 'complete', agent: nextTask.agent, taskId: nextTask.id });

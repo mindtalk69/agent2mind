@@ -64,3 +64,54 @@ test('an unexpected verdict is shown as warn, never ok (fail closed)', () => {
   assert.match(V.render(body([r('p', 'verified')]), esc), /data-verdict="warn"/);
   assert.equal(V.worst(body([r('a', 'ok'), r('b', 'verified')])), 'warn');
 });
+
+test('progress: says what is being checked, flags the JEV review, escapes, and keeps the counter out of screen readers', () => {
+  const out = V.progress({ projects: ['<p1>'], agent: 'dsh', jev: true, elapsedS: 7.6 }, esc);
+  assert.match(out, /role="status"/);
+  assert.match(out, /data-assign-progress="jev"/);
+  assert.match(out, /Checking <b>dsh<\/b> for &lt;p1&gt;: readiness checks and JEV review/);
+  assert.match(out, /<span aria-hidden="true">7s<\/span>/);
+  assert.match(out, /agent-progress indeterminate/);
+  const quick = V.progress({ projects: ['a', 'b'], agent: 'pi', jev: false, elapsedS: 0 }, esc);
+  assert.match(quick, /for 2 projects: readiness checks…<\/span>/);
+  assert.doesNotMatch(quick, /JEV/);
+  assert.doesNotMatch(out + quick, /verified/i);
+});
+
+test('app.js shows the progress line only for slow checks and clears it when the check ends', () => {
+  assert.match(app, /setTimeout\(\(\) => \{ showProgress\(\); assignValTick = setInterval\(showProgress, 1000\); \}, 300\)/);
+  assert.match(app, /finally \{\s*clearTimeout\(delay\);/);
+});
+
+test('Projects table shows a wait line on first load and while /api/state reloads', () => {
+  assert.match(html, /<div id="projects-progress" role="status">[\s\S]*Loading projects…[\s\S]*<\/div>\s*<table class="tbl" id="projects">/);
+  assert.match(app, /projectsLoadStart\(refresh \? 'Rescanning projects' : 'Loading projects'\);\s*try \{/);
+  assert.match(app, /finally \{\s*projectsLoadEnd\(\);/);
+  assert.match(app, /if \(--PROJ_LOAD\.pending > 0\) return;/, 'overlapping loads share one indicator');
+});
+
+test('Assign/Remove open a blocking wait pop-up through save and rescan, then close it', () => {
+  assert.match(html, /<div id="wait-modal" class="modal" hidden><\/div>/);
+  assert.match(app, /function openWaitModal\(title, returnFocus\)/);
+  assert.match(app, /role="alertdialog" aria-modal="true"/);
+  assert.match(app, /agent-progress indeterminate/);
+  const handler = app.slice(app.indexOf("e.target.id === 'assign-selected' || e.target.id === 'remove-selected'"));
+  const body = handler.slice(0, handler.indexOf('const gen = e.target.closest'));
+  assert.match(body, /await runWithWait\(title, e\.target, async \(wait\) => \{/);
+  assert.ok(body.indexOf("wait.step('Saving the lane") < body.indexOf("fetch('/api/projects/agents'"), 'save step shown before the POST');
+  assert.ok(body.indexOf("wait.step('Rescanning projects')") < body.indexOf('await load(true)'), 'rescan step shown before reload');
+  assert.match(app, /async function runWithWait\(title, trigger, work\) \{\s*const wait = openWaitModal\(title, trigger\);\s*try \{ return await work\(wait\); \}\s*finally \{ wait\.close\(\); \}/, 'pop-up closes on success, error or early return');
+  assert.match(app, /document\.addEventListener\('focusin', keep\)/, 'focus stays inside the pop-up');
+  assert.match(app, /document\.removeEventListener\('focusin', keep\)/);
+});
+
+test('Save, Preview plan and Apply each run behind the wait pop-up', () => {
+  for (const [id, title] of [['save-strategy', 'Saving strategy'], ['preview', 'Previewing plan'], ['apply', 'Applying plan']]) {
+    const start = app.indexOf(`$('#${id}').onclick`);
+    assert.ok(start > 0, id);
+    const body = app.slice(start, app.indexOf('};', start));
+    assert.match(body, new RegExp(`runWithWait\\('${title}', ev\\.currentTarget`), `${id} uses the wait pop-up`);
+  }
+  const apply = app.slice(app.indexOf("$('#apply').onclick"));
+  assert.ok(apply.indexOf('if (applied) openEnvModal();') > apply.indexOf('await runWithWait('), 'source-command dialog opens after the pop-up closes');
+});

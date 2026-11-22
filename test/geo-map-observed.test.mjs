@@ -65,3 +65,12 @@ test('a documented country-level origin is drawn at its point and named by count
   assert.deepEqual([origin.lat, origin.lon], [31.23, 121.47]);
   assert.ok(model.nodes.some((n) => n.kind === 'observed' && n.plane === 'EDGE' && n.label.startsWith('CGK')), 'edge kept beside origin');
 });
+
+test('project lists are sorted by name once, where state arrives, case-insensitive and natural', () => {
+  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /S = await r\.json\(\);[\s\S]{0,200}S\.scan\.projects\.sort\(byProjectName\);\s*render\(\);/);
+  const src = app.slice(app.indexOf('function byProjectName('), app.indexOf('// The project\'s own app icon'));
+  const byProjectName = new Function(`${src}; return byProjectName;`)();
+  const names = ['sim-koreksi', 'Agent2mind', 'p10', 'p2', 'fleet-geo'].map((name) => ({ name }));
+  assert.deepEqual(names.sort(byProjectName).map((p) => p.name), ['Agent2mind', 'fleet-geo', 'p2', 'p10', 'sim-koreksi']);
+});

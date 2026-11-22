@@ -7,6 +7,7 @@ import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { providerModels } from './providers.mjs';
 import { detectStack } from './stack.mjs';
+import { projectIcon } from './project-icon.mjs';
 import { docPresence } from './docs.mjs';
 
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -348,6 +349,7 @@ export function scanProjects() {
         // One map for both paths, so a key cannot exist in one and not the other.
         docs: docPresence(dir),
         stack: detectStack(dir),
+        icon: projectIcon(dir),
         agentsUsed: [...new Set(rows.map((r) => r.agent))],
         failures: sumClasses(rows)
       });

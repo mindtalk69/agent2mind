@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, STATE_DIR, PROFILE, BASHRC, ENV_FILE, DISPATCH as P_DISPATCH } from './paths.mjs';
 import { scanAll, probeBin } from './scan.mjs';
+import { readProjectIcon } from './project-icon.mjs';
 import { AGENTS, addAgent, removeAgent } from './agents.mjs';
 import { discoverAgents } from './discovery.mjs';
 import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
@@ -18,10 +19,11 @@ import { backupFile } from './backup.mjs';
 import { planMcpRegistration, applyMcpRegistration } from './mcp-register.mjs';
 import { thirdPartyPayload } from './third-party.mjs';
 import { projectActivity } from './activity.mjs';
-import { listRuns, readRunLog, runtimeContext } from './runs.mjs';
+import { listRuns, readRunLog, runtimeContext, worktreeBase } from './runs.mjs';
 import { orcaSnapshot, orcaWorkerRead } from './orca-monitor.mjs';
+import { readProcesses, createSessionTracker, dirHasProcess } from './agent-sessions.mjs';
 import {
-  createLiveFeed, normalizeDispatchSnapshot, normalizeOrcaSnapshot, agentAvailabilityFromScan
+  createLiveFeed, normalizeDispatchSnapshot, normalizeSessionTask, normalizeOrcaSnapshot, agentAvailabilityFromScan
 } from './live-state.mjs';
 import { projectFacts, planProject, normalizePlan } from './planner.mjs';
 import { deployToOrca } from './orca-deploy.mjs';
@@ -241,11 +243,22 @@ function collectCoordinationWithClaude() {
   return { ...collectCoordinationLive(), claude: CLAUDE.summary() };
 }
 
+// Interactive sessions: one tracker for the process, sampled by the dispatch
+// feed's 1s poll, so CPU rates are measured between real polls.
+const SESSIONS = createSessionTracker();
 async function collectDispatchLive() {
   const scan = liveScan();
   const raw = listRuns(scan.projects);
+  const agentIds = new Set(['claude', ...(scan.agents || []).map((a) => a.bin || a.id).filter(Boolean)]);
+  const procs = readProcesses({ agentIds });
+  const dirs = new Map((scan.projects || []).map((p) => [p.name, p.dir]));
+  for (const run of raw) {
+    if (run.state !== 'running' || !dirs.get(run.project)) continue;
+    run.orphaned = !dirHasProcess(path.join(worktreeBase(dirs.get(run.project)), run.worktree), procs.cwds);
+  }
+  const sessions = SESSIONS.sample(procs.agents, scan.projects).map((s) => normalizeSessionTask(s)).filter(Boolean);
   return {
-    tasks: normalizeDispatchSnapshot({ runs: raw }),
+    tasks: [...normalizeDispatchSnapshot({ runs: raw }), ...sessions],
     availability: agentAvailabilityFromScan(scan),
     gates: [],
     scopeKind: 'project',
@@ -572,6 +585,22 @@ const server = http.createServer(async (req, res) => {
         synced: sync ? sync.applied : [],
         syncTarget: sync ? sync.targetDir : null
       });
+    }
+    // A project's own app icon, found by the scanner. Only the path the scan
+    // recorded is served, and readProjectIcon refuses anything outside the
+    // project. SVG is sandboxed so opening it directly cannot run script.
+    if (url.pathname === '/api/projects/icon' && req.method === 'GET') {
+      const name = url.searchParams.get('name') || '';
+      const project = (state().scan.projects || []).find((p) => p.name === name);
+      const icon = project && project.icon ? readProjectIcon(project.dir, project.icon) : null;
+      if (!icon) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no icon'); }
+      res.writeHead(200, {
+        'content-type': icon.type,
+        'cache-control': 'private, max-age=300',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+      });
+      return res.end(icon.body);
     }
     if (url.pathname === '/api/projects/agents' && req.method === 'POST') {
       const b = await body(req);

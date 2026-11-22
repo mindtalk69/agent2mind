@@ -698,6 +698,10 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--code-fg);
 .modal-panel{position:relative;width:min(780px,94vw);max-height:84vh;display:flex;flex-direction:column;background:#0d131c;border:1px solid #24304a;border-radius:16px;box-shadow:0 30px 90px rgba(0,0,0,.65);overflow:hidden}
 .modal-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-bottom:1px solid #1b2434;font-size:13.5px}
 .modal-head .src{margin-left:6px}
+.wait-panel{width:min(440px,92vw)}
+.wait-panel:focus{outline:none}
+.wait-body{display:grid;gap:10px;padding:14px 16px 18px}
+.wait-body .bind-progress{margin:0}
 .pk-search{margin:12px 16px 0;padding:9px 11px;border-radius:9px;border:1px solid #223049;background:#0a0f16;color:#dbe6f7;font-size:13px;font-family:ui-monospace,Menlo,monospace}
 .pk-search:focus{outline:none;border-color:var(--accent)}
 .pk-bind{display:flex;gap:10px;align-items:center;padding:8px 16px 0;flex-wrap:wrap}
@@ -2802,6 +2806,18 @@ html[data-theme="light"] .orbit-ring:after,html[data-theme="light"] .exec-pulse,
 .agent-source.pending{color:var(--amber)}
 
 #assign-validation{margin-top:10px}
+#projects-progress{margin-top:10px}
+.project-name{display:inline-flex;align-items:center;gap:6px}
+.project-icon{display:inline-grid;place-items:center;width:20px;height:20px;flex:0 0 auto;border-radius:5px;background:var(--surface-2,rgba(255,255,255,.04));border:1px solid var(--line);overflow:hidden}
+.project-icon img{width:18px;height:18px;object-fit:contain;display:block}
+.project-glyph{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linejoin:round;stroke-linecap:round;color:var(--dim)}
+.project-glyph[hidden]{display:none}
+.project-glyph[data-stack="node"]{color:#7cc46a}
+.project-glyph[data-stack="python"]{color:#e2c04a}
+.project-glyph[data-stack="flutter"]{color:#4fb6f0}
+.project-glyph[data-stack="go"]{color:#5fd0e0}
+#projects-progress:empty{display:none}
+#projects[aria-busy="true"]{opacity:.55;transition:opacity .2s}
 #assign-validation:empty{margin-top:0}
 .assign-val{display:grid;gap:6px;font-size:11.5px;line-height:1.45}
 .assign-val-row{

@@ -102,7 +102,23 @@
     return `<div class="assign-val" data-assign-verdict="${escape(worst(body))}">${rows}${jev}${snap}${note}</div>`;
   }
 
-  const api = { url, render, worst };
+  // Shown while a check is running. A JEV review calls out to the model and can
+  // take many seconds, so the line says what is being checked and for how long.
+  // The elapsed counter is aria-hidden so screen readers are not re-announced
+  // every second.
+  function progress({ projects, agent, jev, elapsedS } = {}, esc) {
+    const escape = typeof esc === 'function' ? esc : defaultEsc;
+    const list = Array.isArray(projects) ? projects : [];
+    const what = list.length === 1 ? escape(list[0]) : `${list.length} projects`;
+    const step = jev ? 'readiness checks and JEV review' : 'readiness checks';
+    const secs = Number.isFinite(elapsedS) && elapsedS > 0 ? ` · <span aria-hidden="true">${Math.floor(elapsedS)}s</span>` : '';
+    return `<div class="assign-val assign-val-progress" role="status" data-assign-progress="${jev ? 'jev' : 'check'}">`
+      + `<div class="bind-progress"><span class="bind-spinner" aria-hidden="true"></span>`
+      + `<span>Checking <b>${escape(agent)}</b> for ${what}: ${step}…${secs}</span></div>`
+      + `<div class="agent-progress indeterminate" aria-hidden="true"><i></i></div></div>`;
+  }
+
+  const api = { url, render, worst, progress };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.A2M_ASSIGN = api;
