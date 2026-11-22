@@ -23,6 +23,25 @@ idle, and same-style `syncTheme()` repaints overlay accent colors; verified
 live (dark→light→dark all render the full spinning globe) and in
 `test/geo-map-theme.test.mjs`, which simulates the reset.
 
+## 2026-11-22 — Sunrise engine: day/night terminator + solar time grid
+
+The globe is now an astronaut's view of Earth at sunrise. `public/geo-map.js`
+grew a sun engine: `subsolarPoint()` derives the subsolar point from the UTC
+clock plus date (declination + equation of time), and three great-circle
+overlays render it — night disc, twilight ring, and an amber sliver
+straddling the morning terminator — so the boundary follows the sphere and
+rotates with the surface while markers (layered above) stay distinct from the
+sunlight. A `Solar time grid` layer adds a muted-cyan equator, hourly
+meridians every 15° and a stronger prime meridian, with hover tooltips
+(`Meridian UTC+7`, `Prime meridian`, …). Sunlight comes from `sun · live`
+(real UTC clock) or `sun · preview ×360` (accelerated sweep so sunrise visibly
+crosses the Earth); reduced motion freezes the sun for a still but fully lit
+globe. Faint blue limb atmosphere via `setSky`, purple-tinted fog/space, neon
+arc glow and HUD frame kept from the theme work. Verified: `test/geo-map-sun.test.mjs`
+(4: clock accuracy, streak-free geometry, layer order, sweep + freeze),
+full `npm test` 860/860, and live screenshots showing the amber band sweeping
+while SE Asia markers glow through the night.
+
 ## 2026-11-21 — P-L4 lane resolution documentation
 
 P-L1 requires explicit lane `capabilities` (an array) or `generalist: true` opt-in;

@@ -129,7 +129,7 @@
   <section class="panel dash-map" aria-label="Fleet map">
     <div class="panel-head geo-head">
       <h2>Fleet map</h2>
-      <span class="hint">host ring = orchestrators · arcs = busy agents</span>
+      <span class="hint">host ring = orchestrators · arcs = busy agents · lines = solar time grid</span>
       <select id="geo-project" class="geo-project" aria-label="Project shown on the map" title="Animate the map from one project's live activity"></select>
       <div class="seg" role="group" aria-label="Map projection">
         <button type="button" id="geo-proj-globe" aria-pressed="true" title="Globe projection (slow auto-rotate when idle)">Globe</button>
@@ -141,6 +141,10 @@
         <option value="abyss">bg · abyss</option>
         <option value="midnight">bg · midnight</option>
         <option value="nebula">bg · nebula</option>
+      </select>
+      <select id="geo-sun" class="geo-project" aria-label="Sun position" title="Sun position: live UTC clock, or an accelerated preview sweep to watch sunrise cross the Earth">
+        <option value="live">sun · live</option>
+        <option value="preview">sun · preview ×360</option>
       </select>
     </div>
     <div id="geo-map-host" class="geo-map-host" role="region" aria-label="Host and provider map"></div>

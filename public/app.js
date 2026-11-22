@@ -10394,6 +10394,10 @@ function syncGeoButtons() {
   if (bg && window.A2MGeoMap && A2MGeoMap.currentBackground) {
     try { bg.value = A2MGeoMap.currentBackground(); } catch { /* keep markup default */ }
   }
+  const sun = $('#geo-sun');
+  if (sun && window.A2MGeoMap && A2MGeoMap.currentSun) {
+    try { sun.value = A2MGeoMap.currentSun(); } catch { /* keep markup default */ }
+  }
 }
 
 document.addEventListener('click', (e) => {
@@ -10442,6 +10446,13 @@ document.addEventListener('change', (e) => {
   if (e.target && e.target.id === 'geo-bg') {
     try {
       if (window.A2MGeoMap && A2MGeoMap.setBackgroundMode) A2MGeoMap.setBackgroundMode(e.target.value);
+    } catch { /* map is optional */ }
+    syncGeoButtons();
+    return;
+  }
+  if (e.target && e.target.id === 'geo-sun') {
+    try {
+      if (window.A2MGeoMap && A2MGeoMap.setSunMode) A2MGeoMap.setSunMode(e.target.value);
     } catch { /* map is optional */ }
     syncGeoButtons();
     return;
