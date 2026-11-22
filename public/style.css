@@ -4380,7 +4380,11 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
 .seg button{font:inherit;font-size:11.5px;background:transparent;border:0;color:var(--dim);padding:5px 12px;cursor:pointer}
 .seg button.is-on{background:var(--surface-raised);color:var(--ink)}
-.geo-map-host{position:relative;min-height:420px;height:46vh;max-height:560px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg)}
+.geo-map-host{position:relative;min-height:420px;height:46vh;max-height:560px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--bg);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 0 34px -14px var(--accent,#56ccf2)}
+.geo-map-host[data-bg="abyss"]{background:#04070e}
+.geo-map-host[data-bg="midnight"]{background:#0a1330}
+.geo-map-host[data-bg="nebula"]{background:#171238}
+.geo-map-host::after{content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:linear-gradient(180deg,rgba(255,255,255,.05),transparent 18%)}
 .geo-map-host .maplibregl-canvas-container,.geo-map-host canvas{width:100%;height:100%}
 .geo-map-host.is-fallback{min-height:0;height:auto}
 .geo-map-host.is-fallback svg{display:block;width:100%;height:auto}

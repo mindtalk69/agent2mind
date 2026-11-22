@@ -16,9 +16,25 @@
 (function (root) {
   'use strict';
 
-  // Swap this for a local PMTiles style file when going offline.
-  // It must be a full MapLibre style document (version 8).
-  const STYLE_URL = 'https://tiles.openfreemap.org/styles/dark';
+  // Basemap styles, one per dashboard theme polarity. Swap these for local
+  // PMTiles style files when going offline; each must be a full MapLibre
+  // style document (version 8). STYLE_URL stays the dark default so the
+  // initial mount and old callers keep working.
+  const STYLES = {
+    dark: 'https://tiles.openfreemap.org/styles/dark',
+    light: 'https://tiles.openfreemap.org/styles/bright'
+  };
+  const STYLE_URL = STYLES.dark;
+
+  const STORE_BG = 'a2m-geo-bg';
+  // auto = trust the style's authored background; the rest force the basemap
+  // background layer, fog and globe space to the preset color.
+  const BG_PRESETS = {
+    auto: null,
+    abyss: '#04070e',
+    midnight: '#0a1330',
+    nebula: '#171238'
+  };
 
   const STORE_PROJECTION = 'a2m-geo-projection';
   const STORE_MOTION = 'a2m-geo-motion';
@@ -31,6 +47,7 @@
   const state = {
     map: null,
     host: null, // container element the map is mounted in
+    styleUrl: '', // basemap style currently applied to state.map
     snapshotKey: '',
     raf: 0,
     running: false,
@@ -60,6 +77,67 @@
       const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
       return v || fallback;
     } catch { return fallback; }
+  }
+
+  function resolvedTheme() {
+    try {
+      const t = root.document && root.document.documentElement &&
+        root.document.documentElement.dataset && root.document.documentElement.dataset.theme;
+      return t === 'light' ? 'light' : 'dark';
+    } catch { return 'dark'; }
+  }
+
+  function styleUrlFor(theme) {
+    return theme === 'light' ? STYLES.light : STYLES.dark;
+  }
+
+  function backgroundMode() {
+    try {
+      const m = storeGet(STORE_BG);
+      return Object.hasOwn(BG_PRESETS, m) ? m : 'auto';
+    } catch { return 'auto'; }
+  }
+
+  // Mix a #rrggbb color toward black (f < 0) or white (f > 0); |f| <= 1.
+  function shade(hex, f) {
+    const m = /^#([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return hex;
+    const n = parseInt(m[1], 16);
+    const mix = (c) => Math.max(0, Math.min(255, Math.round(c + (f < 0 ? c : 255 - c) * f)));
+    const r = mix(n >> 16), g = mix((n >> 8) & 255), b = mix(n & 255);
+    return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+  }
+
+  // Paint the basemap background layer, fog and globe space from the
+  // dashboard theme plus the user's background override. Best effort:
+  // style-owned layers may be absent or read-only.
+  function applyThemeToMap(map) {
+    try {
+      const theme = resolvedTheme();
+      const preset = BG_PRESETS[backgroundMode()];
+      if (state.host) {
+        try {
+          if (state.host.dataset) state.host.dataset.bg = backgroundMode();
+          if (!state.host.style) return;
+          if (preset) state.host.style.setProperty('--geo-bg-force', preset);
+          else state.host.style.removeProperty('--geo-bg-force');
+        } catch { /* container cosmetics only */ }
+      }
+      if (!map || typeof map.setPaintProperty !== 'function') return;
+      let layers = null;
+      try { const s = map.getStyle(); layers = s && s.layers; } catch { layers = null; }
+      const hasBg = !!(layers || []).some((l) => l && l.id === 'background');
+      if (preset && hasBg) {
+        try { map.setPaintProperty('background', 'background-color', preset); } catch { /* read-only style */ }
+      }
+      if (typeof map.setFog === 'function') {
+        try {
+          const base = preset || (theme === 'light' ? '#dfe7f2' : '#0b1526');
+          map.setFog({ color: base, 'horizon-blend': 0.12,
+            'space-color': shade(base, -0.55), 'star-intensity': theme === 'light' ? 0 : 0.55 });
+        } catch { /* older MapLibre */ }
+      }
+    } catch { /* cosmetic only */ }
   }
 
   function supported() {
@@ -219,6 +297,14 @@
 
   function ensureLayers(map) {
     if (map.getLayer('a2m-arc-line')) return;
+    // Soft neon under-glow for the busy arcs (futuristic read at a glance).
+    map.addLayer({ id: 'a2m-arc-glow', type: 'line', source: 'a2m-arcs',
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': ['+', ['get', 'width'], 7],
+        'line-opacity': 0.22,
+        'line-blur': 4
+      } });
     map.addLayer({ id: 'a2m-arc-line', type: 'line', source: 'a2m-arcs',
       paint: {
         'line-color': ['get', 'color'],
@@ -246,7 +332,7 @@
     map.addLayer({ id: 'a2m-host-ring', type: 'circle', source: 'a2m-host',
       paint: { 'circle-radius': 11, 'circle-color': 'transparent',
         'circle-stroke-width': 2.5, 'circle-stroke-color': ['get', 'color'],
-        'circle-stroke-opacity': 0.9 } });
+        'circle-stroke-opacity': 0.9, 'circle-blur': 1.5 } });
     map.addLayer({ id: 'a2m-host-dot', type: 'circle', source: 'a2m-host',
       paint: { 'circle-radius': 5, 'circle-color': ['get', 'color'] } });
     map.addLayer({ id: 'a2m-coords', type: 'circle', source: 'a2m-coords',
@@ -567,6 +653,33 @@
     }
   }
 
+  // Re-style the basemap when the dashboard theme changes. Custom
+  // sources/layers and data are re-applied on style.load; the camera is
+  // preserved because setStyle keeps the view. Returns true on switch.
+  function syncTheme() {
+    try {
+      const url = styleUrlFor(resolvedTheme());
+      if (!state.map || typeof state.map.setStyle !== 'function') return false;
+      if (url === state.styleUrl) { applyThemeToMap(state.map); return false; }
+      state.styleUrl = url;
+      state.map.setStyle(url);
+      return true;
+    } catch { return false; }
+  }
+
+  // Background override for the basemap (auto = follow the style).
+  // Persists to localStorage and repaints immediately when loaded.
+  function setBackgroundMode(mode) {
+    const m = Object.hasOwn(BG_PRESETS, mode) ? mode : 'auto';
+    storeSet(STORE_BG, m);
+    if (state.map) {
+      try {
+        if (state.map.isStyleLoaded && state.map.isStyleLoaded()) applyThemeToMap(state.map);
+      } catch { /* paint on next load */ }
+    }
+    return m;
+  }
+
   /*
    * Mount or refresh the map inside `host`.
    * snapshot: server geo snapshot { host, endpoints, arcs, unknown }.
@@ -586,14 +699,16 @@
       if (!mounted) {
         destroy();
         host.innerHTML = '';
+        const styleUrl = styleUrlFor(resolvedTheme());
         const map = new root.maplibregl.Map({
           container: host,
-          style: STYLE_URL,
+          style: styleUrl,
           center: [20, GLOBE_LAT],
           zoom: projection() === 'flat' ? 1.4 : globeFitZoom(host, GLOBE_LAT),
           attributionControl: { compact: true },
           fadeDuration: state.motionOK ? 200 : 0
         });
+        state.styleUrl = styleUrl;
         try { map.addControl(new root.maplibregl.NavigationControl({ showCompass: false }), 'top-right'); }
         catch { /* controls optional */ }
         // (The compact attribution control comes from the Map option above.)
@@ -614,7 +729,22 @@
           ensureSources(map);
           ensureLayers(map);
           hideLabelsBelowZoom3(map);
+          applyThemeToMap(map);
           if (state.model) applyData(map, state.model, state.ctx || {});
+        });
+        // setStyle() wipes custom sources/layers: re-apply everything on
+        // every style (re)load so theme switches never blank the overlays.
+        map.on('style.load', () => {
+          try {
+            ensureSources(map);
+            ensureLayers(map);
+            hideLabelsBelowZoom3(map);
+            applyThemeToMap(map);
+            if (state.model) {
+              applyData(map, state.model, state.ctx || {});
+              fitToNodes(map, state.model, true);
+            }
+          } catch { /* style-owned layers: best effort */ }
         });
         map.on('styledata', () => hideLabelsBelowZoom3(map));
         map.on('resize', () => { if (state.model) fitToNodes(map, state.model); });
@@ -634,11 +764,13 @@
       if (state.map.isStyleLoaded && state.map.isStyleLoaded()) {
         ensureSources(state.map);
         ensureLayers(state.map);
+        applyThemeToMap(state.map);
         applyData(state.map, state.model, ctx || {});
       } else {
         state.map.once('load', () => {
           ensureSources(state.map);
           ensureLayers(state.map);
+          applyThemeToMap(state.map);
           applyData(state.map, state.model, state.ctx || {});
         });
       }
@@ -726,11 +858,17 @@
 
   root.A2MGeoMap = {
     STYLE_URL,
+    STYLES,
+    BG_MODES: Object.keys(BG_PRESETS),
     supported,
     update,
     setProjectionMode,
     setMotionMode,
     currentProjection: projection,
+    currentBackground: backgroundMode,
+    currentStyle: () => state.styleUrl || styleUrlFor(resolvedTheme()),
+    syncTheme,
+    setBackgroundMode,
     motionReduced: () => !motionAllowed(),
     pulse,
     burst,

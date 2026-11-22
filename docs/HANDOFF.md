@@ -1,5 +1,23 @@
 # Handoff — state of agent2mind
 
+## 2026-11-22 — Theme-aware fleet map + adjustable background
+
+The Fleet map basemap used to be a hardcoded dark style, so it clashed with
+the light theme. `public/geo-map.js` now picks the basemap from the resolved
+theme (`dark` → openfreemap dark, `light` → openfreemap bright) via
+`A2MGeoMap.syncTheme()`, which `applyThemeMode` in `public/app.js` calls on
+every theme/mode/preset switch; `setStyle` reloads re-apply custom sources,
+layers and data through a `style.load` handler. A `bg · theme` select in the
+Fleet map panel head (`#geo-bg` in `public/index.html`) forces a deep-space
+background preset (abyss/midnight/nebula, persisted as `a2m-geo-bg`) that
+paints the basemap `background` layer, fog, globe space color and star
+intensity; `auto` trusts the style. Futuristic polish: neon under-glow layer
+beneath busy arcs (`line-blur`), softened host ring, and an accent outer glow
+plus glass sheen on `.geo-map-host` (all theme-token driven). Verified:
+`test/geo-map-theme.test.mjs` (3, vm + FakeMap), full `npm test` 851/851, and
+a live SwiftShader run showing canvas mount with zero console errors and
+dark/bright basemaps under each theme.
+
 ## 2026-11-21 — P-L4 lane resolution documentation
 
 P-L1 requires explicit lane `capabilities` (an array) or `generalist: true` opt-in;

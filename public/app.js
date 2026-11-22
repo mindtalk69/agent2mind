@@ -170,6 +170,11 @@ function applyThemeMode(mode, { persist = true, animate = true } = {}) {
     const aid = (typeof window !== 'undefined' && window.AGENT_IDENTITY) || null;
     if (aid) aid.applyToDocument();
   } catch {}
+  // The WebGL basemap is theme-owned too: swap bright/dark styles so the
+  // map never clashes with the selected theme.
+  try {
+    if (typeof window !== 'undefined' && window.A2MGeoMap && window.A2MGeoMap.syncTheme) window.A2MGeoMap.syncTheme();
+  } catch { /* map is optional */ }
   if (persist) { try { localStorage.setItem(THEME_KEY, selected); } catch {} }
   if (animate && themeTransitionAllowed()) {
     document.documentElement.classList.add('theme-tween');
@@ -10367,6 +10372,10 @@ function syncGeoButtons() {
     m.setAttribute('aria-pressed', String(reduced));
     m.classList.toggle('is-on', reduced);
   }
+  const bg = $('#geo-bg');
+  if (bg && window.A2MGeoMap && A2MGeoMap.currentBackground) {
+    try { bg.value = A2MGeoMap.currentBackground(); } catch { /* keep markup default */ }
+  }
 }
 
 document.addEventListener('click', (e) => {
@@ -10412,6 +10421,13 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('change', (e) => {
+  if (e.target && e.target.id === 'geo-bg') {
+    try {
+      if (window.A2MGeoMap && A2MGeoMap.setBackgroundMode) A2MGeoMap.setBackgroundMode(e.target.value);
+    } catch { /* map is optional */ }
+    syncGeoButtons();
+    return;
+  }
   if (!(e.target && e.target.id === 'geo-project')) return;
   GEO_PROJECT = e.target.value || '';
   try { localStorage.setItem('a2m-geo-project', GEO_PROJECT); } catch { /* private mode */ }

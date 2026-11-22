@@ -136,6 +136,12 @@
         <button type="button" id="geo-proj-flat" aria-pressed="false" title="Flat Mercator projection">Flat</button>
       </div>
       <button type="button" id="geo-motion" class="btn ghost mini" aria-pressed="false" title="Reduce motion: static arcs, no particles or auto-rotate">reduce motion</button>
+      <select id="geo-bg" class="geo-project" aria-label="Map background" title="Map background: follow the theme, or force a deep-space preset">
+        <option value="auto">bg · theme</option>
+        <option value="abyss">bg · abyss</option>
+        <option value="midnight">bg · midnight</option>
+        <option value="nebula">bg · nebula</option>
+      </select>
     </div>
     <div id="geo-map-host" class="geo-map-host" role="region" aria-label="Host and provider map"></div>
     <p class="geo-disclaimer">Approximate locations · configured bindings · no traffic or model-location inference</p>
