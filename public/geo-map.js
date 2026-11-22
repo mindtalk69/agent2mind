@@ -449,6 +449,28 @@
       }
     }
 
+    // fleet-geo observe_endpoints pins, grouped by place. EDGE = the CDN PoP measured
+    // from its own headers (where TLS ends, near this host); ORIGIN = an anchored
+    // inference location. Never mixed with provider pins.
+    const observed = new Map();
+    for (const [agent, o] of Object.entries((snapshot && snapshot.observed && snapshot.observed.agents) || {})) {
+      for (const h of (o && o.hosts) || []) {
+        for (const [plane, pin] of [['EDGE', h.edgePin], ['ORIGIN', h.originPin]]) {
+          if (!pin || !Number.isFinite(pin.lat) || !Number.isFinite(pin.lon) ||
+            Math.abs(pin.lat) > 90 || Math.abs(pin.lon) > 180) continue;
+          const id = 'observed:' + plane + ':' + (pin.iata || pin.place || pin.lat + ',' + pin.lon);
+          const g = observed.get(id) || { id, kind: 'observed', plane, lat: pin.lat, lon: pin.lon,
+            label: pin.iata ? pin.iata + ' · ' + (pin.place || '') : (pin.place || 'observed'),
+            vendors: [], agents: [], hosts: [], source: pin.source || null };
+          if (pin.vendor && !g.vendors.includes(pin.vendor)) g.vendors.push(pin.vendor);
+          if (!g.agents.includes(agent)) g.agents.push(agent);
+          if (!g.hosts.includes(h.host)) g.hosts.push(h.host);
+          observed.set(id, g);
+        }
+      }
+    }
+    for (const g of observed.values()) pushNode(g);
+
     const busy = (ctx && ctx.busy) || new Set();
     const arcs = [];
     for (const a of (snapshot && snapshot.arcs) || []) {
@@ -474,6 +496,7 @@
   function ensureSources(map) {
     const empty = { type: 'FeatureCollection', features: [] };
     for (const id of ['a2m-host', 'a2m-coords', 'a2m-providers', 'a2m-approx', 'a2m-arcs', 'a2m-particles', 'a2m-pulses',
+      'a2m-observed', 'a2m-observed-links',
       'a2m-shade-night', 'a2m-shade-twilight', 'a2m-shade-amber', 'a2m-grid']) {
       if (!map.getSource(id)) {
         map.addSource(id, { type: 'geojson', data: empty });
@@ -528,6 +551,13 @@
     map.addLayer({ id: 'a2m-approx', type: 'line', source: 'a2m-approx',
       paint: { 'line-color': '#9fb3c8', 'line-width': 1.5, 'line-opacity': 0.8,
         'line-dasharray': [3, 2] } });
+    // Observed pins (fleet-geo): dashed host links, small amber EDGE PoPs, solid ORIGIN pins.
+    map.addLayer({ id: 'a2m-observed-links', type: 'line', source: 'a2m-observed-links',
+      paint: { 'line-color': ['get', 'color'], 'line-width': 1.2, 'line-opacity': 0.75,
+        'line-dasharray': [1.5, 1.5] } });
+    map.addLayer({ id: 'a2m-observed', type: 'circle', source: 'a2m-observed',
+      paint: { 'circle-radius': ['get', 'radius'], 'circle-color': ['get', 'fill'],
+        'circle-stroke-width': 2, 'circle-stroke-color': ['get', 'color'] } });
     map.addLayer({ id: 'a2m-providers', type: 'circle', source: 'a2m-providers',
       paint: { 'circle-radius': 5, 'circle-color': '#0b1526',
         'circle-stroke-width': 2.5, 'circle-stroke-color': ['get', 'color'] } });
@@ -585,6 +615,18 @@
         type: 'Feature', properties: { id: n.id },
         geometry: { type: 'LineString', coordinates: ringCoords(n, 2.2) }
       })) });
+
+    const obs = model.nodes.filter((n) => n.kind === 'observed');
+    const obsColor = (n) => (n.plane === 'ORIGIN' ? '#4ade80' : '#f5a524');
+    map.getSource('a2m-observed').setData({ type: 'FeatureCollection', features: obs.map((n) => ({
+      type: 'Feature',
+      properties: { id: n.id, label: n.label, plane: n.plane, agents: n.agents.join(', '), hosts: n.hosts.join(', '),
+        vendors: n.vendors.join(', '), source: n.source || '', color: obsColor(n),
+        fill: n.plane === 'ORIGIN' ? obsColor(n) : '#0b1526', radius: n.plane === 'ORIGIN' ? 6 : 4 },
+      geometry: { type: 'Point', coordinates: [n.lon, n.lat] } })) });
+    map.getSource('a2m-observed-links').setData({ type: 'FeatureCollection', features: host ? obs.map((n) => ({
+      type: 'Feature', properties: { color: obsColor(n) },
+      geometry: { type: 'LineString', coordinates: gcArc(host, n, ARC_POINTS) } })) : [] });
 
     map.getSource('a2m-arcs').setData({ type: 'FeatureCollection', features:
       model.arcs.map((a) => {
@@ -786,6 +828,18 @@
       return `<div class="geo-tip"><b>${esc(props.label || 'Solar time grid')}</b>` +
         `<div class="geo-tip-dim">${esc(props.sub || 'Solar time grid')}</div></div>`;
     }
+    if (props.kind === 'observed') {
+      const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const edge = props.plane !== 'ORIGIN';
+      return `<div class="geo-tip"><b>${esc(edge ? 'edge · ' : 'origin · ')}${esc(props.label)}</b>` +
+        `<div class="geo-tip-dim">${esc(edge
+          ? 'measured PoP where TLS ends' + (props.vendors ? ' (' + props.vendors + ')' : '') + ' — not where inference runs'
+          : 'anchored inference location')}</div>` +
+        `<div class="geo-tip-dim">agents · ${esc(props.agents)}</div>` +
+        `<div class="geo-tip-dim">hosts · ${esc(props.hosts)}</div>` +
+        (props.source ? `<div class="geo-tip-dim">source · ${esc(props.source)} (fleet-geo)</div>` : '') + '</div>';
+    }
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const meta = (ctx && ctx.agentMeta) || {};
@@ -821,7 +875,7 @@
       return state.popup;
     };
     const describe = (e) => {
-      const feats = map.queryRenderedFeatures(e.point, { layers: ['a2m-providers', 'a2m-host-dot', 'a2m-arc-line',
+      const feats = map.queryRenderedFeatures(e.point, { layers: ['a2m-observed', 'a2m-providers', 'a2m-host-dot', 'a2m-arc-line',
         'a2m-grid-prime', 'a2m-grid-equator', 'a2m-grid-meridians'] });
       return feats && feats[0];
     };
@@ -837,6 +891,8 @@
       let html;
       if (isArc) {
         html = popupHtml({ agents: p.agents, from: p.from, to: p.to, dashed: p.dashed, active: p.opacity > 0.5 }, live());
+      } else if (f.layer.id === 'a2m-observed') {
+        html = popupHtml({ kind: 'observed', label: p.label, plane: p.plane, agents: p.agents, hosts: p.hosts, vendors: p.vendors, source: p.source });
       } else if ((f.layer.id || '').indexOf('a2m-grid') === 0) {
         html = popupHtml({ kind: 'grid', label: p.label, sub: p.sub });
       } else if (f.layer.id === 'a2m-host-dot') {
@@ -1138,6 +1194,8 @@
     setSunMode,
     // Test seam for the sun engine's pure geometry.
     _sun: { subsolarPoint, buildShadeGeo, buildGridGeo, utcLabel, destPoint },
+    // Test seam for snapshot -> map model shaping (observed pins, providers, arcs).
+    _model: { buildModel },
     motionReduced: () => !motionAllowed(),
     pulse,
     burst,

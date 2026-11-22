@@ -102,3 +102,21 @@ test('network owner names are trimmed to the company', () => {
   assert.equal(shortOrg('CLOUDFLARENET'), 'CLOUDFLARENET', 'no company part: keep the net name');
   assert.equal(shortOrg(null), null);
 });
+
+test('fleet-geo mapPins pass through validated: measured edge PoP, origin only when present', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-fleetgeo-pins-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'a.json'), JSON.stringify({ results: [{ lane: 'W7', cli: 'dsh', startedAt: '2026-11-22T08:00:00.000Z', hosts: [
+    { host: 'api.deepseek.com', port: 443, up: 1, down: 1, edgePop: { pop: 'CGK', vendor: 'AWS CloudFront' },
+      ipLocations: [{ ip: '3.173.21.63', asn: 16509, org: 'AMAZON-02 - Amazon.com, Inc., US', plane: 'EDGE' }],
+      locate: { mapPins: { edge: { lat: -6.13, lon: 106.66, place: 'Jakarta', country: 'ID', iata: 'CGK', plane: 'EDGE', precision: 'pop', source: 'AWS CloudFront x-amz-cf-pop' }, origin: null } } },
+    { host: 'bad.example', port: 443, up: 1, down: 0,
+      locate: { mapPins: { edge: { lat: 500, lon: 0, plane: 'EDGE' }, origin: { lat: 1, lon: 2, plane: 'EDGE' } } } },
+  ] }] }));
+  const [good, bad] = readFleetObservations({ dir }).agents.dsh.hosts;
+  assert.equal(good.edgePin.iata, 'CGK');
+  assert.equal(good.edgePin.vendor, 'AWS CloudFront');
+  assert.equal(good.originPin, null);
+  assert.equal(bad.edgePin, null, 'out-of-range coordinates are dropped');
+  assert.equal(bad.originPin, null, 'a pin on the wrong plane is dropped');
+});

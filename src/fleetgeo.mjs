@@ -36,6 +36,19 @@ export function regionFromCloud(cloudRegion) {
   return token && CLOUD_REGIONS[token] ? CLOUD_REGIONS[token] : null;
 }
 
+/** A fleet-geo mapPin, validated: finite in-range coordinates and short strings only. */
+function pinOf(p, plane, vendor) {
+  if (!p || p.plane !== plane || !Number.isFinite(p.lat) || !Number.isFinite(p.lon) ||
+    Math.abs(p.lat) > 90 || Math.abs(p.lon) > 180) return null;
+  return {
+    lat: p.lat, lon: p.lon,
+    place: str(p.place, 80), country: str(p.country, 2),
+    iata: typeof p.iata === 'string' && /^[A-Z]{3}$/.test(p.iata) ? p.iata : null,
+    precision: str(p.precision, 20), source: str(p.source, 160), vendor: str(vendor, 60),
+    ...(plane === 'ORIGIN' ? { confidence: str(p.confidence, 20) } : {}),
+  };
+}
+
 function normalizeHost(h) {
   if (!h || !hostOk(h.host)) return null;
   const locs = (Array.isArray(h.ipLocations) ? h.ipLocations : []).slice(0, 8).map((l) => {
@@ -58,6 +71,9 @@ function normalizeHost(h) {
     plane: planes.length === 1 ? planes[0] : planes.includes('EDGE') ? 'EDGE' : planes.length ? 'MIXED' : 'UNCLASSIFIED',
     edgeOrg: shortOrg(locs.find((l) => l.plane === 'EDGE')?.org),
     region: region ? { label: region.label, lat: region.lat, lon: region.lon } : null,
+    // Two-layer pins from fleet-geo: the measured CDN PoP, and an origin only once anchored.
+    edgePin: pinOf(h.locate?.mapPins?.edge, 'EDGE', str(h.edgePop?.vendor, 60) || shortOrg(locs.find((l) => l.plane === 'EDGE')?.org)),
+    originPin: pinOf(h.locate?.mapPins?.origin, 'ORIGIN', null),
   };
 }
 
