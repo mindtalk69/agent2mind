@@ -28,7 +28,8 @@ test('reads the newest observation per agent and maps fleet-geo CLI names to age
     ] }]);
   write('2026-11-22T06-30-00-000Z-w3.json', [{ lane: 'W3', cli: 'antigravity', startedAt: '2026-11-22T06:30:00.000Z', verdict: 'OBSERVED', exitCode: 0,
     hosts: [{ host: 'daily-cloudcode-pa.googleapis.com', port: 443, up: 5, down: 5 }] }]);
-  write('2026-11-22T06-40-00-000Z-b.json', [{ lane: 'B', cli: 'hermes', startedAt: '2026-11-22T06:40:00.000Z', verdict: 'LOCAL_GATEWAY', exitCode: 2, hosts: [], loopbackPorts: [34101] }]);
+  write('2026-11-22T06-40-00-000Z-b.json', [{ lane: 'B', cli: 'hermes', startedAt: '2026-11-22T06:40:00.000Z', verdict: 'LOCAL_GATEWAY', exitCode: 2, hosts: [], loopbackPorts: [34101],
+    gateways: [{ port: 34101, pid: 1700, process: 'hermes', newConnections: [], preexisting: [{ ip: '2606:4700:10::1', port: 443 }] }] }]);
   fs.writeFileSync(path.join(dir, 'zz-broken.json'), '{not json');
 
   const o = readFleetObservations({ dir });
@@ -41,6 +42,7 @@ test('reads the newest observation per agent and maps fleet-geo CLI names to age
   assert.equal(o.agents.codex.hosts[0].region, null, 'an edge never yields a region');
   assert.equal(o.agents.agy.hosts[0].plane, 'UNCLASSIFIED');
   assert.deepEqual(o.agents.hermes.loopbackPorts, [34101]);
+  assert.deepEqual(o.agents.hermes.gateways, [{ port: 34101, process: 'hermes', newConnections: 0 }]);
 });
 
 test('a missing evidence directory is empty, not an error', () => {

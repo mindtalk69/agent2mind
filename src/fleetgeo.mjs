@@ -81,6 +81,13 @@ export function readFleetObservations({ dir = FLEETGEO_DIR } = {}) {
           .filter((h, i, all) => all.findIndex((x) => x.host === h.host) === i)
           .sort((a, b) => b.bytes - a.bytes).slice(0, MAX_HOSTS),
         loopbackPorts: (Array.isArray(r.loopbackPorts) ? r.loopbackPorts : []).filter(Number.isInteger).slice(0, 10),
+        // A CLI that hands off to a local gateway (hermes -> its own daemon): who listens,
+        // and how many outbound connections that gateway opened during the run.
+        gateways: (Array.isArray(r.gateways) ? r.gateways : []).slice(0, 4).filter((g) => Number.isInteger(g?.port)).map((g) => ({
+          port: g.port,
+          process: str(g.process, 60),
+          newConnections: Array.isArray(g.newConnections) ? g.newConnections.length : 0,
+        })),
       };
     }
   }

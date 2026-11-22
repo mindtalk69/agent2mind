@@ -10227,7 +10227,10 @@ function geoObservedItems(observed) {
   return agents.sort(([a], [b]) => a.localeCompare(b)).map(([agent, o]) => {
     const hosts = (o.hosts || []).slice(0, 2).map((h) =>
       `${esc(h.host)} <span class="geo-tip-dim">${esc(h.region ? h.region.label : h.plane === 'EDGE' ? 'edge' + (h.edgeOrg ? ' · ' + h.edgeOrg : '') : h.plane.toLowerCase())}</span>`).join(', ');
-    const local = !hosts && (o.loopbackPorts || []).length ? `local gateway (127.0.0.1:${esc(o.loopbackPorts[0])})` : '';
+    const gw = (o.gateways || [])[0];
+    const local = hosts ? '' : gw
+      ? `local gateway ${esc(gw.process || 'process')} (127.0.0.1:${esc(gw.port)}) <span class="geo-tip-dim">${gw.newConnections ? esc(gw.newConnections) + ' outbound during run' : 'no new outbound during run'}</span>`
+      : (o.loopbackPorts || []).length ? `local gateway (127.0.0.1:${esc(o.loopbackPorts[0])})` : '';
     const when = o.observedAt ? ` · <span class="geo-tip-dim" title="${esc(o.observedAt)}">observed ${esc(String(o.observedAt).slice(0, 10))}</span>` : '';
     return `<li class="geo-observed" title="fleet-geo observe_endpoints · lane ${esc(o.lane || '?')}">Observed: ${esc(agent)} → ${hosts || local || 'no outbound host seen'}${when}</li>`;
   }).join('');
