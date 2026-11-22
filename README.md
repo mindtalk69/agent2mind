@@ -108,6 +108,18 @@ point marked stale. Relay locations are proxies and endpoint locations are logic
 regions or approximate ingress, not proof of inference location or live traffic.
 See [the geography source/privacy notes](docs/dashboard-map-spike.md).
 
+**Observed endpoints (fleet-geo).** agent2mind reads the evidence that
+[fleet-geo-mcp](https://github.com/mindtalk69/fleet-geo-mcp) `observe_endpoints` writes: the
+hosts each agent's CLI really connected to, with every destination IP labelled EDGE
+(CDN/anycast), ENDPOINT or UNKNOWN. `src/fleetgeo.mjs` reads the newest run per agent from
+`AGENT2MIND_FLEETGEO_DIR` (default `~/projects/fleet-geo-mcp/observations`) with no network
+call. The map tooltip shows which agents were observed calling a provider, and the location
+list shows one "Observed:" line per agent. Only an ENDPOINT address inside a cloud's
+published region places a pin (`observed-region`); an edge host never does. fleet-geo runs on
+Windows, macOS and Linux. Refresh the evidence with `observe_endpoints {"lane":"all","run":true}`
+(one model call per lane), or `{"lane":"all","relocate":true}` to re-classify the saved run
+without running any CLI.
+
 ## Lane resolution
 
 Each lane in `docs/agents/fleet.json` must declare a `capabilities` array such as

@@ -1,6 +1,7 @@
 import http from 'node:http';
 import os from 'node:os';
 import { buildGeoSnapshot, refreshGeoCache } from './geo.mjs';
+import { readFleetObservations } from './fleetgeo.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, STATE_DIR, PROFILE, BASHRC, ENV_FILE, DISPATCH as P_DISPATCH } from './paths.mjs';
@@ -999,7 +1000,7 @@ const server = http.createServer(async (req, res) => {
           mode: binding.mode, model: binding.modelId || agent.model || null,
           fallback: binding.fallback, target: target.id };
       });
-      const geo = buildGeoSnapshot({ providers: registry.providers, bindings, host: { hostname: os.hostname() } });
+      const geo = buildGeoSnapshot({ providers: registry.providers, bindings, host: { hostname: os.hostname() }, observations: readFleetObservations() });
       if (url.pathname === '/api/geo') return json(res, 200, geo);
       const preview = PA.plan({ targets: [target], agents: current.strategy.agents,
         bindings: current.strategy.bindings || [] });

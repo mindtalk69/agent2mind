@@ -233,7 +233,7 @@
 
     for (const e of (snapshot && snapshot.endpoints) || []) {
       if (!e || e.status !== 'known') continue;
-      addEndpoint(e.id, e.label || e.id, e.lat, e.lon, e.source || 'configured', e.stale, { edge: e.edge });
+      addEndpoint(e.id, e.label || e.id, e.lat, e.lon, e.source || 'configured', e.stale, { edge: e.edge, observedBy: e.observedBy });
     }
     const edgeById = new Map(((snapshot && snapshot.endpoints) || []).filter((e) => e && e.edge).map((e) => [e.id, e.edge]));
     // Curated approx fallback for bound providers the snapshot left unknown.
@@ -374,6 +374,7 @@
         type: 'Feature',
         properties: { id: n.id, label: n.label, source: n.source, stale: !!n.stale,
           approx: n.source === 'approx', edge: edgeText(n.edge),
+          observed: (n.observedBy || []).map((o) => o.agent).join(', '),
           color: n.stale ? dim : n.source === 'approx' ? '#9fb3c8' : accent },
         geometry: { type: 'Point', coordinates: [n.lon, n.lat] }
       })) });
@@ -567,6 +568,7 @@
       return `<div class="geo-tip"><b>${esc(props.label)}</b>` +
         `<div class="geo-tip-dim">location source: ${esc(props.source)}${props.approx ? ' (approx)' : ''}${props.stale ? ' · stale' : ''}</div>` +
         (props.edge ? `<div class="geo-tip-dim" title="ingress nearest this host, not where inference runs">edge · ${esc(props.edge)}</div>` : '') +
+        (props.observed ? `<div class="geo-tip-dim" title="fleet-geo observe_endpoints saw these agents connect to this host">observed · ${esc(props.observed)}</div>` : '') +
         `${rows}</div>`;
     }
     const agents = String(props.agents || '').split(',').filter(Boolean);
@@ -610,7 +612,7 @@
           agents: ((state.model && state.model.arcs) || []).flatMap((a) => a.agents).filter((v, i, a) => a.indexOf(v) === i).join(',') }, live());
       } else {
         html = popupHtml({ kind: 'node', label: p.label, source: p.source,
-          approx: p.source === 'approx', stale: !!p.stale, edge: p.edge, agents: agentListFor(p.id) }, live());
+          approx: p.source === 'approx', stale: !!p.stale, edge: p.edge, observed: p.observed, agents: agentListFor(p.id) }, live());
       }
       pop.setLngLat(e.lngLat).setHTML(html).addTo(map);
     });

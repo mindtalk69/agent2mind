@@ -122,21 +122,38 @@ function cached(identity, entry, now) {
 const unknown = (identity, reason) => ({ ...identity, lat: null, lon: null, source: 'none',
   accuracy: 'unknown', status: 'unknown', freshness: 'unknown', stale: false, reason });
 
+/** Agents fleet-geo observed connecting to this hostname (see src/fleetgeo.mjs). */
+export function observersOf(observations, hostname) {
+  const name = String(hostname || '').toLowerCase();
+  if (!name) return [];
+  return Object.entries(observations?.agents || {}).flatMap(([agent, o]) => {
+    const h = (o.hosts || []).find((x) => x.host === name);
+    return h ? [{ agent, observedAt: o.observedAt, plane: h.plane, edgeOrg: h.edgeOrg, region: h.region }] : [];
+  });
+}
+
 // Synchronous read-only request path. No subprocess, DNS, fetch or cache writes.
-export function buildGeoSnapshot({ providers = [], bindings = [], host = {}, file = CACHE_FILE, now = Date.now() } = {}) {
+// observations: readFleetObservations() output; adds what agents were seen calling.
+export function buildGeoSnapshot({ providers = [], bindings = [], host = {}, file = CACHE_FILE, now = Date.now(), observations = null } = {}) {
   const cache = readGeoCache({ file });
   const identity = { id: hostKey(host), label: host.hostname || 'local host' };
   const declared = [configured(process.env.AGENT2MIND_HOST_GEO), configured(host.geo)].find((p) => projectEquirectangular(p));
   const hostPoint = declared ? known(identity, declared, 'host-config', 'operator-declared')
     : cached(identity, cache.entries[hostKey(host)], now) || unknown(identity, 'set host coordinates or enable background observation');
-  const endpoints = providers.filter((p) => p && p.id).map((provider) => ({ ...locate(provider), ...edgeOf(provider, cache, now) }));
-  function locate(provider) {
+  const endpoints = providers.filter((p) => p && p.id).map((provider) => {
+    const observedBy = observersOf(observations, hostname(provider));
+    return { ...locate(provider, observedBy), ...edgeOf(provider, cache, now), ...(observedBy.length ? { observedBy } : {}) };
+  });
+  function locate(provider, observedBy) {
     const name = hostname(provider);
     const id = { id: provider.id, label: provider.label || provider.name || provider.id, hostname: name };
     const geo = configured(provider.geo);
     if (projectEquirectangular(geo)) return known(id, geo, 'provider-config', 'operator-declared');
     const region = CLOUD_REGIONS[String(provider.region || '').toLowerCase()];
     if (region) return known(id, region, 'static-region', 'logical-region');
+    // An observed unicast address inside a cloud's published region: measured, not inferred.
+    const seen = observedBy.find((o) => o.plane === 'ENDPOINT' && o.region);
+    if (seen) return known(id, seen.region, 'observed-region', 'published-prefix', { fetchedAt: Date.parse(seen.observedAt) || null });
     const saved = cached(id, cache.entries[endpointKey(provider)], now);
     if (saved) return saved;
     if (name && local(name, host)) return hostPoint.status === 'known'
@@ -154,7 +171,8 @@ export function buildGeoSnapshot({ providers = [], bindings = [], host = {}, fil
     return agents.length ? [{ from: hostPoint.id, to: endpoint.id, agents, evidence: 'binding', active: false,
       stale: hostPoint.stale || endpoint.stale }] : [];
   });
-  return { host: hostPoint, endpoints, arcs, unknown: [hostPoint, ...endpoints].filter((p) => p.status === 'unknown'), updatedAt: now };
+  return { host: hostPoint, endpoints, arcs, unknown: [hostPoint, ...endpoints].filter((p) => p.status === 'unknown'), updatedAt: now,
+    observed: observations?.available ? { source: 'fleet-geo observe_endpoints', agents: observations.agents } : null };
 }
 
 // Only global addresses may be disclosed to the optional fixed geo service.
