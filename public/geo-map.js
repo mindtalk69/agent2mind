@@ -26,10 +26,13 @@
   };
   const STYLE_URL = STYLES.dark;
 
+  const SATELLITE_TILES = ['https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg'];
+
   const STORE_SUN = 'a2m-geo-sun';
-  // live = real UTC clock; preview = 360x accelerated sweep so sunrise
-  // visibly crosses the Earth without waiting hours.
-  const SUN_MODES = { live: 1, preview: 360 };
+  // live = real UTC clock; preview = accelerated sunrise sweep starting with
+  // Southeast Asia just before dawn so daylight visibly crosses Indonesia.
+  const SUN_MODES = { live: 1, preview: 1080 };
+  const PREVIEW_START_UTC_H = 20.9; // ~20:54 UTC: Indonesia just before sunrise
 
   const STORE_BG = 'a2m-geo-bg';
   // auto = trust the style's authored background; the rest force the basemap
@@ -46,8 +49,11 @@
   const MAX_PARTICLES = 40;
   const ARC_POINTS = 64;
   const PULSE_MS = 2000;
-  const GLOBE_LAT = 15;      // view latitude: tilted like a desk globe
-  const SPIN_DEG_PER_S = 4;  // one turn every 90 s
+  const GLOBE_LON = 115;       // initial center: Indonesia / Maritime Continent
+  const GLOBE_LAT = 1;         // frames Indonesia & SE Asia right in the hero center
+  const GLOBE_PITCH = 10;      // slightly angled orbital perspective
+  const GLOBE_BEARING = -8;    // gentle tilt so the dawn arc curves naturally
+  const SPIN_DEG_PER_S = 1.25; // calm slow orbital rotation (~4.8 min/rev)
 
   const state = {
     map: null,
@@ -65,8 +71,12 @@
     lastFrame: 0,
     popup: null,
     selectedAgent: null,
-    sunMs: 0, // preview-mode simulated clock offset ahead of real time
+    sunBaseMs: 0, // fixed preview-mode start timestamp (SE Asia pre-dawn)
+    sunMs: 0, // preview-mode simulated clock offset ahead of sunBaseMs
+    sunSub: null, // latest { lat, lon } subsolar point for the WebGL shader
+    sunShaderActive: false, // true once the per-pixel WebGL shader renders
     lastShade: 0, // last frame the day/night overlay was repainted
+    lastGridKey: '', // last camera key the hemisphere-clipped grid used
     gridGeo: null, // cached static solar-time-grid geometry
     observer: null,
     motionOK: true,
@@ -130,10 +140,60 @@
     catch { return 'live'; }
   }
 
-  // Simulated clock: real time in live mode, accelerated in preview mode.
+  // Anchor timestamp for sunrise preview: computed for the current day's
+  // solar declination so the morning terminator starts just east of Papua
+  // (~144°E), placing Indonesia and Southeast Asia cleanly just before sunrise.
+  function previewStartMs(now) {
+    const d = now instanceof Date ? now : new Date(now || Date.now());
+    const n = dayOfYear(d);
+    const b = (2 * Math.PI * (n - 81)) / 364;
+    const eot = 9.87 * Math.sin(2 * b) - 7.53 * Math.cos(b) - 1.5 * Math.sin(b);
+    const decl = -23.44 * Math.cos((2 * Math.PI * (n + 10)) / 365);
+    const latR = (-2 * Math.PI) / 180;
+    const declR = (decl * Math.PI) / 180;
+    const cosHA = Math.max(-0.95, Math.min(0.95, -Math.tan(latR) * Math.tan(declR)));
+    // Morning terminator at ~146°E (just east of Papua): subsolar lon is
+    // haDeg east of 146°E; back off 10° (~40 min) so Papua sits just before dawn.
+    const haDeg = (Math.acos(cosHA) * 180) / Math.PI;
+    const targetSubLon = 146 + haDeg + 10;
+    const ut = (((180 - targetSubLon) / 15 - eot / 60) % 24 + 24) % 24;
+    const dayStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0);
+    return Math.round(dayStart + ut * 3600 * 1000);
+  }
+
+  // Simulated clock: real UTC time in live mode; in preview mode starts at
+  // SE Asia pre-dawn (anchored once so reduced-motion freezes cleanly).
   function sunTime() {
-    try { return new Date(Date.now() + (state.sunMs || 0)); }
-    catch { return new Date(); }
+    try {
+      if (sunMode() === 'preview') {
+        if (!state.sunBaseMs) state.sunBaseMs = previewStartMs();
+        return new Date(state.sunBaseMs + (state.sunMs || 0));
+      }
+      return new Date();
+    } catch { return new Date(); }
+  }
+
+  // Unit vector on MapLibre's globe sphere for (lat, lon) in degrees:
+  // +X = 90°E, +Y = 90°N, +Z = 0°E (matches MapLibre projectToSphere).
+  function latLonToSphere(latDeg, lonDeg) {
+    const la = (latDeg * Math.PI) / 180;
+    const lo = (lonDeg * Math.PI) / 180;
+    const c = Math.cos(la);
+    return [Math.sin(lo) * c, Math.sin(la), Math.cos(lo) * c];
+  }
+
+  // Convert the single subsolar point into MapLibre's light.position
+  // [radial, azimuthalDeg, polarDeg] (anchor: 'map') so the built-in
+  // Rayleigh/Mie atmosphere halo matches the exact sunlit edge.
+  // Note: MapLibre's sphericalToCartesian shifts azimuth by +90° (x = -sin(a)*sin(p),
+  // y = cos(a)*sin(p), z = cos(p)) and the atmosphere shader negates position,
+  // so o = -sunDir requires azim = atan2(-o.x, o.y) = atan2(+sx, -sy).
+  function sunToLightPosition(sub) {
+    const [sx, sy, sz] = latLonToSphere(sub.lat, sub.lon);
+    const ox = -sx, oy = -sy, oz = -sz;
+    const polar = (Math.acos(Math.max(-1, Math.min(1, oz))) * 180) / Math.PI;
+    const azim = ((Math.atan2(-ox, oy) * 180) / Math.PI + 360) % 360;
+    return [1.5, azim, polar];
   }
 
   // Great-circle destination point: angular distance distDeg along brngDeg.
@@ -210,18 +270,15 @@
       geometry: { type: 'Polygon', coordinates: [coords] } };
   }
 
-  // Night disc (antisolar hemisphere), twilight ring, and a narrow amber
-  // sliver straddling the morning terminator (bearings ~270° from the
-  // subsolar point, where the sun is rising). All great-circle geometry,
-  // so the day–night boundary follows the sphere's curvature.
+  // Great-circle geometry for the fallback / unit-tested shade sources.
+  // When WebGL is active, the per-pixel a2m-sun-shader custom layer paints
+  // the continuous smooth terminator and narrow sunrise glow instead.
   function buildShadeGeo(sub) {
     const anti = { lat: -sub.lat, lon: sub.lon > 0 ? sub.lon - 180 : sub.lon + 180 };
     return {
       night: polyFeature(ringGeo(anti, 90, 128), { kind: 'shade' }),
-      // Seam the full ring due east (bearing 450 ≡ 90): the closing edge
-      // stays equatorial and pole-free for any solar declination.
       twilight: polyFeature(bandGeo(sub, 90, 102, 270, 180, 96), { kind: 'shade' }),
-      amber: polyFeature(bandGeo(sub, 87.5, 92.5, 270, 80, 64), { kind: 'shade' })
+      amber: polyFeature(bandGeo(sub, 89.0, 91.2, 270, 72, 64), { kind: 'shade' })
     };
   }
 
@@ -230,17 +287,16 @@
     return 'UTC' + (h >= 0 ? '+' : '') + h;
   }
 
-  // Solar time grid: equator plus one meridian per hour of solar time.
-  // Geographic data, so it rides the rotating surface and the globe
-  // occludes the far side on its own.
+  // Solar time grid: equator plus one meridian per hour of solar time (15°).
+  // Sampled every 2° so hemisphere clipping terminates cleanly at the limb.
   function buildGridGeo() {
     if (state.gridGeo) return state.gridGeo;
     const eq = [];
-    for (let lon = -180; lon <= 180; lon += 4) eq.push([lon, 0]);
+    for (let lon = -180; lon <= 180; lon += 2) eq.push([lon, 0]);
     const meridians = [];
     for (let lon = -180; lon < 180; lon += 15) {
       const line = [];
-      for (let lat = -84; lat <= 84; lat += 4) line.push([lon, lat]);
+      for (let lat = -84; lat <= 84; lat += 2) line.push([lon, lat]);
       const prime = lon === 0;
       meridians.push({ type: 'Feature',
         properties: { kind: 'grid', line: prime ? 'prime' : 'meridian',
@@ -258,10 +314,373 @@
     return state.gridGeo;
   }
 
-  // Paint the day/night overlay from the simulated clock. Marker layers sit
-  // above these fills, so their glow stays distinct from the sunlight.
+  // Clip a geographic polyline [lon, lat][] strictly to the visible front
+  // hemisphere around center { lat, lon } where dot(P, Center) >= minCos.
+  // Returns an array of visible segment arrays (each >= 2 points) with exact
+  // interpolated boundary crossings so lines never overhang the globe limb.
+  function clipLineToHemisphere(coords, center, minCos) {
+    if (!coords || coords.length < 2) return [];
+    const c = latLonToSphere(center.lat, center.lon);
+    const thr = Number.isFinite(minCos) ? minCos : 0.24;
+    const dotOf = (pt) => {
+      const v = latLonToSphere(pt[1], pt[0]);
+      return v[0] * c[0] + v[1] * c[1] + v[2] * c[2];
+    };
+    const interp = (a, b, da, db) => {
+      const denom = db - da;
+      const t = Math.abs(denom) < 1e-9 ? 0.5 : Math.max(0, Math.min(1, (thr - da) / denom));
+      let dLon = b[0] - a[0];
+      if (dLon > 180) dLon -= 360;
+      if (dLon < -180) dLon += 360;
+      const lon = (((a[0] + dLon * t) + 540) % 360) - 180;
+      return [lon, a[1] + (b[1] - a[1]) * t];
+    };
+    const segs = [];
+    let cur = [];
+    let prev = coords[0];
+    let prevD = dotOf(prev);
+    if (prevD >= thr) cur.push(prev);
+    for (let i = 1; i < coords.length; i++) {
+      const pt = coords[i];
+      const d = dotOf(pt);
+      if (prevD >= thr && d >= thr) {
+        cur.push(pt);
+      } else if (prevD >= thr && d < thr) {
+        cur.push(interp(prev, pt, prevD, d));
+        if (cur.length >= 2) segs.push(cur);
+        cur = [];
+      } else if (prevD < thr && d >= thr) {
+        cur = [interp(prev, pt, prevD, d), pt];
+      }
+      prev = pt;
+      prevD = d;
+    }
+    if (cur.length >= 2) segs.push(cur);
+    return segs;
+  }
+
+  // Clip all 25 solar grid features to the visible hemisphere in globe mode.
+  // Preserves all 25 features (invisible back-hemisphere lines become empty
+  // MultiLineStrings) and keeps single-segment lines as LineStrings.
+  function clipGridToHemisphere(grid, center, minCos) {
+    const clipFeat = (f) => {
+      const segs = clipLineToHemisphere(f.geometry.coordinates, center, minCos);
+      if (segs.length === 1) {
+        return { type: 'Feature', properties: f.properties,
+          geometry: { type: 'LineString', coordinates: segs[0] } };
+      }
+      return { type: 'Feature', properties: f.properties,
+        geometry: { type: 'MultiLineString', coordinates: segs } };
+    };
+    return [clipFeat(grid.equator), ...grid.meridians.map(clipFeat)];
+  }
+
+  // Estimate cosine of the visible spherical cap radius for the globe's
+  // current camera distance so grid lines terminate cleanly inside the limb.
+  function globeHorizonCos(map) {
+    try {
+      const el = state.host;
+      const c = map.getCenter && map.getCenter();
+      if (!el || !c || typeof map.project !== 'function') return 0.24;
+      const h = el.clientHeight || 420;
+      const mid = map.project([c.lng, c.lat]);
+      const probe = map.project([c.lng + 30, c.lat]);
+      const rPx = Math.abs(probe.x - mid.x) / Math.sin((30 * Math.PI) / 180);
+      if (!Number.isFinite(rPx) || rPx < 10) return 0.24;
+      // MapLibre default vertical FOV is ~36.87 deg (tan(fov/2) ~= 0.333).
+      const tanBeta = (rPx / (h * 0.5)) * 0.3333;
+      const sinBeta = tanBeta / Math.sqrt(1 + tanBeta * tanBeta);
+      // Add a small margin so strokes never overhang the curved horizon.
+      return Math.max(0.08, Math.min(0.42, sinBeta + 0.035));
+    } catch { return 0.24; }
+  }
+
+  function refreshGrid(map, force) {
+    try {
+      const s = map && map.getSource && map.getSource('a2m-grid');
+      if (!s) return;
+      const grid = buildGridGeo();
+      if (projection() === 'flat') {
+        if (!force && state.lastGridKey === 'flat') return;
+        state.lastGridKey = 'flat';
+        s.setData({ type: 'FeatureCollection', features: [grid.equator, ...grid.meridians] });
+        return;
+      }
+      const c = (map.getCenter && map.getCenter()) || { lng: GLOBE_LON, lat: GLOBE_LAT };
+      const minCos = globeHorizonCos(map);
+      const key = `${Math.round(c.lng * 2)},${Math.round(c.lat * 2)},${Math.round(minCos * 100)}`;
+      if (!force && key === state.lastGridKey) return;
+      state.lastGridKey = key;
+      s.setData({ type: 'FeatureCollection',
+        features: clipGridToHemisphere(grid, { lat: c.lat, lon: c.lng }, minCos) });
+    } catch { /* source gone mid-swap */ }
+  }
+
+  // ---- per-pixel WebGL spherical sun & atmosphere limb shader ----
+  // Renders a subdivided Mercator sphere mesh via MapLibre v5's projectTile()
+  // right above the satellite/basemap and below the grid, arcs and markers:
+  // single Sun direction, smooth deep-navy night, gentle curved twilight,
+  // narrow soft sunrise amber kiss, and a thin blue sunlit limb glow.
+  function buildSphereMesh(cols, rows) {
+    const maxLat = 85.05112878;
+    const latToMy = (lat) => {
+      const r = (lat * Math.PI) / 180;
+      return 0.5 - Math.log(Math.tan(Math.PI / 4 + r / 2)) / (2 * Math.PI);
+    };
+    const verts = []; // [mx, my, rawX, rawY, nx, ny, nz]
+    const pushV = (mx, my, rx, ry, latDeg, lonDeg) => {
+      const [nx, ny, nz] = latLonToSphere(latDeg, lonDeg);
+      verts.push(mx, my, rx, ry, nx, ny, nz);
+    };
+    for (let r = 0; r <= rows; r++) {
+      const v = r / rows;
+      const lat = maxLat - v * (2 * maxLat);
+      const my = latToMy(lat);
+      for (let c = 0; c <= cols; c++) {
+        const u = c / cols;
+        const lon = -180 + u * 360;
+        pushV(u, my, 0, 0, lat, lon);
+      }
+    }
+    const stride = cols + 1;
+    const indices = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const a = r * stride + c;
+        const b = a + 1;
+        const d = a + stride;
+        const e = d + 1;
+        indices.push(a, d, b, b, d, e);
+      }
+    }
+    // Polar caps using MapLibre's sentinel rawPos.y (-32768 = N, +32767 = S)
+    // so the globe poles close seamlessly without gaps.
+    const northIdx = verts.length / 7;
+    pushV(0.5, 0, 0, -32768, 90, 0);
+    for (let c = 0; c < cols; c++) indices.push(northIdx, c, c + 1);
+    const southIdx = verts.length / 7;
+    pushV(0.5, 1, 0, 32767, -90, 0);
+    const lastRow = rows * stride;
+    for (let c = 0; c < cols; c++) indices.push(southIdx, lastRow + c + 1, lastRow + c);
+    return { vertices: new Float32Array(verts), indices: new Uint16Array(indices) };
+  }
+
+  function createSunShaderLayer() {
+    return {
+      id: 'a2m-sun-shader',
+      type: 'custom',
+      renderingMode: '3d',
+      _shaders: new Map(),
+      _vbo: null,
+      _ibo: null,
+      _count: 0,
+      _map: null,
+      onAdd(map, gl) {
+        this._map = map;
+        try {
+          const mesh = buildSphereMesh(96, 48);
+          this._vbo = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
+          gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW);
+          this._ibo = gl.createBuffer();
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this._ibo);
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW);
+          this._count = mesh.indices.length;
+        } catch {
+          this._count = 0;
+        }
+      },
+      onRemove(map, gl) {
+        try {
+          if (gl) {
+            if (this._vbo) gl.deleteBuffer(this._vbo);
+            if (this._ibo) gl.deleteBuffer(this._ibo);
+            for (const p of this._shaders.values()) gl.deleteProgram(p);
+          }
+        } catch { /* teardown best effort */ }
+        this._shaders.clear();
+        this._vbo = null;
+        this._ibo = null;
+        this._count = 0;
+        state.sunShaderActive = false;
+      },
+      _program(gl, shaderData) {
+        const key = (shaderData && shaderData.variantName) || 'default';
+        if (this._shaders.has(key)) return this._shaders.get(key);
+        const vsSrc = `#version 300 es
+          ${shaderData.vertexShaderPrelude || ''}
+          ${shaderData.define || ''}
+          in vec2 a_pos;
+          in vec2 a_raw;
+          in vec3 a_normal;
+          out vec3 v_normal;
+          void main() {
+            v_normal = a_normal;
+            gl_Position = projectTile(a_pos, a_raw);
+          }
+        `;
+        const fsSrc = `#version 300 es
+          precision highp float;
+          in vec3 v_normal;
+          uniform vec3 u_sun_dir;
+          uniform vec3 u_view_dir;
+          uniform float u_is_globe;
+          uniform float u_is_light;
+          out vec4 fragColor;
+          void main() {
+            vec3 N = normalize(v_normal);
+            vec3 L = normalize(u_sun_dir);
+            vec3 V = normalize(u_view_dir);
+            float ndotl = dot(N, L);
+
+            // Smooth orbital day -> twilight -> deep navy night curve.
+            float nightWeight = 1.0 - smoothstep(-0.26, 0.22, ndotl);
+            // Gentle Lambertian curvature across the sunlit dome so daylight
+            // visibly models the sphere while keeping land & ocean crisp.
+            float dayShade = (1.0 - smoothstep(0.0, 0.65, max(0.0, ndotl))) * 0.16;
+            float twilightBell = exp(-pow((ndotl + 0.04) / 0.15, 2.0));
+
+            // Deep orbital navy night + indigo-slate twilight transition.
+            vec3 deepNavy = mix(vec3(0.011, 0.027, 0.080), vec3(0.032, 0.065, 0.155), u_is_light);
+            vec3 twilightCol = vec3(0.044, 0.095, 0.235);
+            vec3 darkTint = mix(deepNavy, twilightCol, twilightBell * 0.38);
+            float maxNightAlpha = mix(0.87, 0.56, u_is_light);
+            float darkAlpha = clamp(nightWeight * maxNightAlpha + dayShade * (1.0 - nightWeight) * mix(0.45, 0.22, u_is_light), 0.0, 0.90);
+
+            // Very narrow, soft amber accent near the sunrise horizon:
+            // whisper-soft across the interior terminator, warming gently
+            // toward the curved limb where sunlight grazes the atmosphere.
+            float cosLat = length(vec2(N.x, N.z));
+            vec3 east = cosLat > 1e-4 ? vec3(N.z / cosLat, 0.0, -N.x / cosLat) : vec3(1.0, 0.0, 0.0);
+            float dawnSide = smoothstep(0.10, 0.50, dot(L, east)) * smoothstep(0.16, 0.55, cosLat);
+            float ndotv = max(0.0, dot(N, V));
+            float horizonBias = mix(0.24, 1.0, pow(1.0 - ndotv, 1.5));
+            float sunriseGauss = exp(-pow((ndotl - 0.005) / 0.036, 2.0));
+            float amberStrength = sunriseGauss * dawnSide * horizonBias * mix(0.24, 0.14, u_is_light);
+            vec3 amberCol = vec3(0.95, 0.50, 0.18);
+
+            // Thin blue atmospheric scattering rim along the sunlit edge,
+            // fading cleanly out toward the night side.
+            float fresnel = pow(1.0 - ndotv, 4.6);
+            float sunlitEdge = smoothstep(-0.16, 0.30, ndotl);
+            float rimStrength = fresnel * sunlitEdge * u_is_globe * mix(0.72, 0.42, u_is_light);
+            vec3 rimCol = vec3(0.32, 0.70, 1.0);
+
+            // Subtle crisp daylight lift on the sunlit face so islands and
+            // ocean coastlines pop cleanly as sunrise sweeps across them.
+            float dayGlow = smoothstep(0.06, 0.72, ndotl) * mix(0.06, 0.02, u_is_light);
+            vec3 dayCol = vec3(0.52, 0.74, 0.96);
+
+            // Premultiplied alpha composite: out = src.rgb + dst.rgb * (1 - src.a).
+            vec3 rgb = darkTint * darkAlpha
+              + amberCol * amberStrength
+              + rimCol * rimStrength
+              + dayCol * dayGlow;
+            float alpha = clamp(darkAlpha + amberStrength * 0.18 + rimStrength * 0.14, 0.0, 0.92);
+            fragColor = vec4(rgb, alpha);
+          }
+        `;
+        const compile = (type, src) => {
+          const sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+            gl.deleteShader(sh);
+            return null;
+          }
+          return sh;
+        };
+        const vs = compile(gl.VERTEX_SHADER, vsSrc);
+        const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+        if (!vs || !fs) return null;
+        const prog = gl.createProgram();
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+          gl.deleteProgram(prog);
+          return null;
+        }
+        this._shaders.set(key, prog);
+        return prog;
+      },
+      render(gl, args) {
+        if (!this._count || !args || !args.shaderData || !args.defaultProjectionData) return;
+        const prog = this._program(gl, args.shaderData);
+        if (!prog) return;
+        if (!state.sunShaderActive) {
+          state.sunShaderActive = true;
+          hideFallbackShadeLayers(this._map);
+        }
+        const pd = args.defaultProjectionData;
+        gl.useProgram(prog);
+
+        const setMat4 = (name, val) => {
+          const loc = gl.getUniformLocation(prog, name);
+          if (loc !== null && val) gl.uniformMatrix4fv(loc, false, val);
+        };
+        setMat4('u_projection_matrix', pd.mainMatrix);
+        setMat4('u_projection_fallback_matrix', pd.fallbackMatrix);
+        const locTile = gl.getUniformLocation(prog, 'u_projection_tile_mercator_coords');
+        if (locTile !== null && pd.tileMercatorCoords) {
+          gl.uniform4fv(locTile, pd.tileMercatorCoords);
+        }
+        const locClip = gl.getUniformLocation(prog, 'u_projection_clipping_plane');
+        if (locClip !== null && pd.clippingPlane) {
+          gl.uniform4fv(locClip, pd.clippingPlane);
+        }
+        const locTrans = gl.getUniformLocation(prog, 'u_projection_transition');
+        const trans = Number.isFinite(pd.projectionTransition) ? pd.projectionTransition : (projection() === 'globe' ? 1 : 0);
+        if (locTrans !== null) gl.uniform1f(locTrans, trans);
+
+        const sub = state.sunSub || subsolarPoint(sunTime());
+        const sunVec = latLonToSphere(sub.lat, sub.lon);
+        gl.uniform3f(gl.getUniformLocation(prog, 'u_sun_dir'), sunVec[0], sunVec[1], sunVec[2]);
+
+        const c = (this._map && this._map.getCenter && this._map.getCenter()) || { lng: GLOBE_LON, lat: GLOBE_LAT };
+        const viewVec = latLonToSphere(c.lat, c.lng);
+        gl.uniform3f(gl.getUniformLocation(prog, 'u_view_dir'), viewVec[0], viewVec[1], viewVec[2]);
+        gl.uniform1f(gl.getUniformLocation(prog, 'u_is_globe'), trans);
+        gl.uniform1f(gl.getUniformLocation(prog, 'u_is_light'), resolvedTheme() === 'light' ? 1.0 : 0.0);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._vbo);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this._ibo);
+        const stride = 7 * 4;
+        const bindAttr = (name, size, offset) => {
+          const loc = gl.getAttribLocation(prog, name);
+          if (loc >= 0) {
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, offset);
+          }
+        };
+        bindAttr('a_pos', 2, 0);
+        bindAttr('a_raw', 2, 8);
+        bindAttr('a_normal', 3, 16);
+
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        gl.disable(gl.CULL_FACE);
+        gl.drawElements(gl.TRIANGLES, this._count, gl.UNSIGNED_SHORT, 0);
+      }
+    };
+  }
+
+  function hideFallbackShadeLayers(map) {
+    if (!map || typeof map.setPaintProperty !== 'function') return;
+    for (const id of ['a2m-shade-night', 'a2m-shade-twilight', 'a2m-shade-amber']) {
+      try { if (map.getLayer(id)) map.setPaintProperty(id, 'fill-opacity', 0); } catch { /* ignore */ }
+    }
+  }
+
+  // Paint the day/night overlay and directional atmosphere light from the
+  // single subsolar point. Marker layers sit above these fills, so their glow
+  // stays crisp and legible in both shadow and daylight.
   function refreshShade(map) {
     const sub = subsolarPoint(sunTime());
+    state.sunSub = sub;
     const g = buildShadeGeo(sub);
     const put = (id, f) => {
       try {
@@ -272,6 +691,14 @@
     put('a2m-shade-night', g.night);
     put('a2m-shade-twilight', g.twilight);
     put('a2m-shade-amber', g.amber);
+    if (map && typeof map.setLight === 'function') {
+      try {
+        map.setLight({ anchor: 'map', position: sunToLightPosition(sub), color: '#cfe4ff', intensity: 0.5 });
+      } catch { /* older MapLibre */ }
+    }
+    if (map && typeof map.triggerRepaint === 'function') {
+      try { map.triggerRepaint(); } catch { /* optional */ }
+    }
   }
 
   // Mix a #rrggbb color toward black (f < 0) or white (f > 0); |f| <= 1.
@@ -284,9 +711,9 @@
     return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
   }
 
-  // Paint the basemap background layer, fog and globe space from the
-  // dashboard theme plus the user's background override. Best effort:
-  // style-owned layers may be absent or read-only.
+  // Paint the basemap background layer, satellite toning, atmosphere sky and
+  // quiet grid palette from the dashboard theme plus any background override.
+  // Best effort: style-owned layers may be absent or read-only.
   function applyThemeToMap(map) {
     try {
       const theme = resolvedTheme();
@@ -302,9 +729,42 @@
       if (!map || typeof map.setPaintProperty !== 'function') return;
       let layers = null;
       try { const s = map.getStyle(); layers = s && s.layers; } catch { layers = null; }
-      const hasBg = !!(layers || []).some((l) => l && l.id === 'background');
-      if (preset && hasBg) {
-        try { map.setPaintProperty('background', 'background-color', preset); } catch { /* read-only style */ }
+      const hasLayer = (id) => !!(layers || []).some((l) => l && l.id === id);
+      if (hasLayer('background')) {
+        if (preset) {
+          try { map.setPaintProperty('background', 'background-color', preset); } catch { /* read-only style */ }
+        } else if (theme === 'dark') {
+          try { map.setPaintProperty('background', 'background-color', '#243a50'); } catch { /* read-only style */ }
+        }
+      }
+      if (theme === 'dark' && hasLayer('water')) {
+        try { map.setPaintProperty('water', 'fill-color', '#102642'); } catch { /* read-only style */ }
+      }
+      for (const bid of ['boundary_country_z0-4', 'boundary_country_z5-']) {
+        if (hasLayer(bid)) {
+          try {
+            map.setPaintProperty(bid, 'line-color', theme === 'light' ? 'rgba(60,82,108,0.32)' : 'rgba(155,192,224,0.22)');
+            map.setPaintProperty(bid, 'line-opacity', 0.45);
+          } catch { /* read-only style */ }
+        }
+      }
+      if (map.getLayer && map.getLayer('a2m-satellite')) {
+        try {
+          map.setPaintProperty('a2m-satellite', 'raster-brightness-max', theme === 'light' ? 0.98 : 0.90);
+          map.setPaintProperty('a2m-satellite', 'raster-saturation', theme === 'light' ? -0.04 : -0.06);
+          map.setPaintProperty('a2m-satellite', 'raster-contrast', theme === 'light' ? 0.08 : 0.16);
+          map.setPaintProperty('a2m-satellite', 'raster-opacity', theme === 'light' ? 0.94 : 0.98);
+        } catch { /* style mid-swap */ }
+      }
+      if (map.getLayer && map.getLayer('a2m-grid-meridians')) {
+        try {
+          map.setPaintProperty('a2m-grid-meridians', 'line-color', theme === 'light' ? '#4a647e' : '#6b829e');
+          map.setPaintProperty('a2m-grid-meridians', 'line-opacity', theme === 'light' ? 0.14 : 0.13);
+          map.setPaintProperty('a2m-grid-equator', 'line-color', theme === 'light' ? '#2c7d8b' : '#4da1ae');
+          map.setPaintProperty('a2m-grid-equator', 'line-opacity', theme === 'light' ? 0.28 : 0.28);
+          map.setPaintProperty('a2m-grid-prime', 'line-color', theme === 'light' ? '#587696' : '#8ba8c7');
+          map.setPaintProperty('a2m-grid-prime', 'line-opacity', theme === 'light' ? 0.22 : 0.22);
+        } catch { /* style mid-swap */ }
       }
       if (typeof map.setFog === 'function') {
         try {
@@ -313,13 +773,17 @@
             'space-color': shade(base, -0.55), 'star-intensity': theme === 'light' ? 0 : 0.55 });
         } catch { /* older MapLibre */ }
       }
-      // Faint blue atmospheric rim around the limb; the amber sunrise band
-      // (a data layer) supplies the directional touch near the horizon.
+      // MapLibre v5 physically-based Rayleigh/Mie globe atmosphere halo,
+      // driven by the single Sun direction via setLight() in refreshShade().
       if (typeof map.setSky === 'function') {
         try {
-          map.setSky({ 'sky-color': theme === 'light' ? '#d8e6f5' : '#05070f',
-            'horizon-color': theme === 'light' ? 'rgba(110,168,255,0.35)' : 'rgba(122,180,255,0.5)',
-            'fog-color': theme === 'light' ? '#dfe7f2' : '#0b1526', 'fog-ground-blend': 0.4 });
+          map.setSky({
+            'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.85, 5, 0.85, 7, 0],
+            'sky-color': theme === 'light' ? '#d8e6f5' : '#050811',
+            'horizon-color': theme === 'light' ? 'rgba(110,168,255,0.35)' : 'rgba(96,165,250,0.45)',
+            'fog-color': theme === 'light' ? '#dfe7f2' : '#081122',
+            'fog-ground-blend': 0.35
+          });
         } catch { /* older MapLibre */ }
       }
     } catch { /* cosmetic only */ }
@@ -502,6 +966,17 @@
   // ---- map construction ----
   function ensureSources(map) {
     const empty = { type: 'FeatureCollection', features: [] };
+    if (!map.getSource('a2m-satellite')) {
+      try {
+        map.addSource('a2m-satellite', {
+          type: 'raster',
+          tiles: SATELLITE_TILES,
+          tileSize: 256,
+          maxzoom: 12,
+          attribution: '© EOX Sentinel-2 cloudless'
+        });
+      } catch { /* mock or style without raster support */ }
+    }
     for (const id of ['a2m-host', 'a2m-coords', 'a2m-providers', 'a2m-approx', 'a2m-arcs', 'a2m-particles', 'a2m-pulses',
       'a2m-observed', 'a2m-observed-links',
       'a2m-shade-night', 'a2m-shade-twilight', 'a2m-shade-amber', 'a2m-grid']) {
@@ -513,22 +988,55 @@
 
   function ensureLayers(map) {
     if (map.getLayer('a2m-arc-line')) return;
-    // Day/night shading first (below everything data), then the solar grid.
+    state.sunShaderActive = false;
+    // Orbital Sentinel-2 cloudless Earth surface (inserted below subtle
+    // national borders and high-zoom labels when those layers exist).
+    if (map.getSource('a2m-satellite') && !map.getLayer('a2m-satellite')) {
+      let beforeId;
+      try {
+        const layers = (map.getStyle && map.getStyle().layers) || [];
+        const border = layers.find((l) => l && (l.id === 'boundary_country_z0-4' || l.type === 'symbol'));
+        if (border) beforeId = border.id;
+      } catch { /* append at current top */ }
+      try {
+        const satLayer = {
+          id: 'a2m-satellite',
+          type: 'raster',
+          source: 'a2m-satellite',
+          paint: {
+            'raster-brightness-min': 0,
+            'raster-brightness-max': 0.88,
+            'raster-saturation': -0.10,
+            'raster-contrast': 0.14,
+            'raster-opacity': 0.97
+          }
+        };
+        if (beforeId) map.addLayer(satLayer, beforeId);
+        else map.addLayer(satLayer);
+      } catch { /* optional raster layer */ }
+    }
+    // Fallback polygon shade layers (zeroed out once the per-pixel WebGL
+    // a2m-sun-shader renders; kept in layer order for non-WebGL / unit tests).
     map.addLayer({ id: 'a2m-shade-night', type: 'fill', source: 'a2m-shade-night',
-      paint: { 'fill-color': '#040210', 'fill-opacity': 0.62 } });
+      paint: { 'fill-color': '#040a1a', 'fill-opacity': 0.78 } });
     map.addLayer({ id: 'a2m-shade-twilight', type: 'fill', source: 'a2m-shade-twilight',
-      paint: { 'fill-color': '#2b1f66', 'fill-opacity': 0.32 } });
+      paint: { 'fill-color': '#14224a', 'fill-opacity': 0.22 } });
     map.addLayer({ id: 'a2m-shade-amber', type: 'fill', source: 'a2m-shade-amber',
-      paint: { 'fill-color': '#ffb454', 'fill-opacity': 0.4 } });
+      paint: { 'fill-color': '#f4a24c', 'fill-opacity': 0.16 } });
+    // Continuous per-pixel WebGL spherical sun, twilight, narrow sunrise glow
+    // and sunlit-edge blue atmospheric rim (below grid, arcs and markers).
+    try { map.addLayer(createSunShaderLayer()); } catch { /* fallback fills remain active */ }
+    // Quiet solar time grid: fine muted teal equator, low-contrast blue-gray
+    // 15° meridians, prime meridian only slightly brighter.
     map.addLayer({ id: 'a2m-grid-meridians', type: 'line', source: 'a2m-grid',
       filter: ['==', ['get', 'line'], 'meridian'],
-      paint: { 'line-color': '#8fa3bd', 'line-width': 2, 'line-opacity': 0.2 } });
+      paint: { 'line-color': '#6b829e', 'line-width': 0.75, 'line-opacity': 0.13 } });
     map.addLayer({ id: 'a2m-grid-equator', type: 'line', source: 'a2m-grid',
       filter: ['==', ['get', 'line'], 'equator'],
-      paint: { 'line-color': '#7fd4e6', 'line-width': 2.5, 'line-opacity': 0.5 } });
+      paint: { 'line-color': '#4da1ae', 'line-width': 1.0, 'line-opacity': 0.28 } });
     map.addLayer({ id: 'a2m-grid-prime', type: 'line', source: 'a2m-grid',
       filter: ['==', ['get', 'line'], 'prime'],
-      paint: { 'line-color': '#cfe9ff', 'line-width': 2.5, 'line-opacity': 0.65 } });
+      paint: { 'line-color': '#8ba8c7', 'line-width': 1.0, 'line-opacity': 0.22 } });
     // Soft neon under-glow for the busy arcs (futuristic read at a glance).
     map.addLayer({ id: 'a2m-arc-glow', type: 'line', source: 'a2m-arcs',
       paint: {
@@ -566,23 +1074,29 @@
       paint: { 'circle-radius': ['get', 'radius'], 'circle-color': ['get', 'fill'],
         'circle-stroke-width': 2, 'circle-stroke-color': ['get', 'color'] } });
     map.addLayer({ id: 'a2m-providers', type: 'circle', source: 'a2m-providers',
-      paint: { 'circle-radius': 5, 'circle-color': '#0b1526',
+      paint: { 'circle-radius': 5, 'circle-color': '#071224',
         'circle-stroke-width': 2.5, 'circle-stroke-color': ['get', 'color'] } });
     map.addLayer({ id: 'a2m-host-ring', type: 'circle', source: 'a2m-host',
       paint: { 'circle-radius': 11, 'circle-color': 'transparent',
         'circle-stroke-width': 2.5, 'circle-stroke-color': ['get', 'color'],
         'circle-stroke-opacity': 0.9, 'circle-blur': 1.5 } });
     map.addLayer({ id: 'a2m-host-dot', type: 'circle', source: 'a2m-host',
-      paint: { 'circle-radius': 5, 'circle-color': ['get', 'color'] } });
+      paint: { 'circle-radius': 5, 'circle-color': ['get', 'color'],
+        'circle-stroke-width': 1.5, 'circle-stroke-color': '#050c1a' } });
     map.addLayer({ id: 'a2m-coords', type: 'circle', source: 'a2m-coords',
       paint: { 'circle-radius': 2.5, 'circle-color': '#c084fc',
-        'circle-stroke-width': 1, 'circle-stroke-color': '#0b1526' } });
+        'circle-stroke-width': 1.2, 'circle-stroke-color': '#050c1a' } });
   }
 
   function hideLabelsBelowZoom3(map) {
     try {
       const style = map.getStyle();
       for (const layer of (style && style.layers) || []) {
+        if (!layer) continue;
+        if (layer.id === 'boundary_state') {
+          map.setLayerZoomRange(layer.id, Math.max(4, layer.minzoom || 0), layer.maxzoom || 22);
+          continue;
+        }
         if (layer.type !== 'symbol') continue;
         const min = Math.max(3, layer.minzoom || 0);
         map.setLayerZoomRange(layer.id, min, layer.maxzoom || 22);
@@ -650,15 +1164,6 @@
           geometry: { type: 'LineString', coordinates: gcArc(from, to, ARC_POINTS) } };
       }) });
 
-    // Solar time grid is static geography: set once per data pass so style
-    // reloads restore it alongside everything else.
-    try {
-      const grid = buildGridGeo();
-      map.getSource('a2m-grid').setData({ type: 'FeatureCollection',
-        features: [grid.equator, ...grid.meridians] });
-    } catch { /* source gone mid-swap */ }
-    refreshShade(map);
-
     // (Re)seed particles: 1-3 per busy arc, capped at MAX_PARTICLES.
     const motion = state.motionOK;
     const parts = [];
@@ -684,6 +1189,8 @@
     state.particles = parts.slice(0, MAX_PARTICLES);
     state.model = model;
     fitToNodes(map, model);
+    refreshGrid(map, true);
+    refreshShade(map);
   }
 
   // Zoom at which the whole globe fits the panel with a small margin. MapLibre's
@@ -704,20 +1211,18 @@
     if (!force && key === state.fitKey) return;
     state.fitKey = key;
     if (projection() === 'globe') {
-      const lon = model.nodes.length
-        ? model.nodes.reduce((sum, n) => sum + n.lon, 0) / model.nodes.length : 20;
       try {
-        // Measure instead of trusting a formula: the point 90° east on the
-        // equator projects onto the globe's limb, so its x offset is the radius.
-        // Diameter scales by 2^Δzoom, so one measurement gives the exact fit.
-        map.jumpTo({ center: [lon, GLOBE_LAT] });
-        const mid = map.project([lon, GLOBE_LAT]);
-        const radius = map.project([lon + 90, 0]).x - mid.x;
-        const target = Math.min(el.clientWidth || 600, el.clientHeight || 420) * 0.88;
+        // Measure at pitch 0 / bearing 0 so the projected limb radius is exact,
+        // then apply the slightly angled orbital framing centered on Indonesia.
+        map.jumpTo({ center: [GLOBE_LON, GLOBE_LAT], pitch: 0, bearing: 0 });
+        const mid = map.project([GLOBE_LON, GLOBE_LAT]);
+        const radius = Math.abs(map.project([GLOBE_LON + 90, 0]).x - mid.x);
+        const target = Math.min(el.clientWidth || 600, el.clientHeight || 420) * 0.80;
         const zoom = radius > 1 ? map.getZoom() + Math.log2(target / (2 * radius)) : globeFitZoom(el, GLOBE_LAT);
-        map.jumpTo({ zoom });
-        // Let the spin resume a moment after the refit.
+        map.jumpTo({ center: [GLOBE_LON, GLOBE_LAT], zoom, pitch: GLOBE_PITCH, bearing: GLOBE_BEARING });
+        // Let the slow spin resume shortly after the refit.
         state.lastInteract = performance.now() - 4000;
+        refreshGrid(map, true);
       } catch { /* map not ready yet */ }
       return;
     }
@@ -750,6 +1255,7 @@
       try {
         const c = map.getCenter();
         map.setCenter([c.lng + dt * SPIN_DEG_PER_S, c.lat]);
+        refreshGrid(map);
       } catch { /* mid-transition */ }
     }
     // Coordinators orbit the host ring.
@@ -797,13 +1303,13 @@
           geometry: { type: 'Point', coordinates: [pu.lon, pu.lat] } })) });
     }
     // Simulated sun: live mode tracks the real UTC clock (repainted at most
-    // every 30 s — the terminator barely moves); preview mode sweeps 360x
-    // so sunrise visibly crosses the Earth. Reduced motion freezes the sun:
-    // a still globe with lighting and grid intact.
+    // every 30 s — the terminator barely moves); preview mode sweeps from
+    // SE Asia pre-dawn through sunrise and daylight. Reduced motion freezes
+    // the sun for a still globe with lighting and grid intact.
     if (state.motionOK && state.model) {
       try {
         if (sunMode() === 'preview') state.sunMs = (state.sunMs || 0) + dt * 1000 * SUN_MODES.preview;
-        const interval = sunMode() === 'preview' ? 200 : 30000;
+        const interval = sunMode() === 'preview' ? 50 : 30000;
         if (now - (state.lastShade || 0) > interval) {
           state.lastShade = now;
           refreshShade(map);
@@ -977,14 +1483,21 @@
     } catch { return false; }
   }
 
-  // Sun mode: live UTC clock or accelerated preview sweep. Persists to
-  // localStorage; the sweep restarts from the current real time.
+  // Sun mode: live UTC clock or sunrise preview starting with Southeast Asia
+  // just before dawn. Persists to localStorage.
   function setSunMode(mode) {
     const m = mode === 'preview' ? 'preview' : 'live';
     storeSet(STORE_SUN, m);
+    state.sunBaseMs = m === 'preview' ? previewStartMs() : 0;
     state.sunMs = 0;
+    state.lastShade = 0;
     if (state.map) {
       try {
+        if (m === 'preview' && projection() === 'globe' && typeof state.map.jumpTo === 'function') {
+          state.map.jumpTo({ center: [GLOBE_LON, GLOBE_LAT], pitch: GLOBE_PITCH, bearing: GLOBE_BEARING });
+          state.lastInteract = performance.now() - 4000;
+          refreshGrid(state.map, true);
+        }
         if (state.map.isStyleLoaded && state.map.isStyleLoaded()) refreshShade(state.map);
       } catch { /* paint on next update */ }
     }
@@ -1027,8 +1540,10 @@
         const map = new root.maplibregl.Map({
           container: host,
           style: styleUrl,
-          center: [20, GLOBE_LAT],
+          center: [GLOBE_LON, GLOBE_LAT],
           zoom: projection() === 'flat' ? 1.4 : globeFitZoom(host, GLOBE_LAT),
+          pitch: projection() === 'flat' ? 0 : GLOBE_PITCH,
+          bearing: projection() === 'flat' ? 0 : GLOBE_BEARING,
           attributionControl: { compact: true },
           fadeDuration: state.motionOK ? 200 : 0
         });
@@ -1079,6 +1594,7 @@
           } catch { /* style-owned layers: best effort */ }
         });
         map.on('styledata', () => hideLabelsBelowZoom3(map));
+        map.on('move', () => refreshGrid(map));
         map.on('resize', () => { if (state.model) fitToNodes(map, state.model); });
         wireInteractions(map, ctx || {});
         if (!state.observer && root.IntersectionObserver) {
@@ -1182,6 +1698,11 @@
     state.map = null;
     state.running = false;
     state.fitKey = '';
+    state.lastGridKey = '';
+    state.sunShaderActive = false;
+    state.sunSub = null;
+    state.sunBaseMs = 0;
+    state.sunMs = 0;
     state.host = null;
     state.model = null;
     state.particles = [];
@@ -1203,8 +1724,24 @@
     syncTheme,
     setBackgroundMode,
     setSunMode,
-    // Test seam for the sun engine's pure geometry.
-    _sun: { subsolarPoint, buildShadeGeo, buildGridGeo, utcLabel, destPoint },
+    // Test seam for the sun engine's pure geometry & camera helpers.
+    _sun: {
+      subsolarPoint,
+      buildShadeGeo,
+      buildGridGeo,
+      utcLabel,
+      destPoint,
+      latLonToSphere,
+      sunToLightPosition,
+      clipLineToHemisphere,
+      clipGridToHemisphere,
+      previewStartMs,
+      setClockOffsetMs(ms) {
+        state.sunMs = Number(ms) || 0;
+        state.lastShade = 0;
+        if (state.map && state.map.isStyleLoaded && state.map.isStyleLoaded()) refreshShade(state.map);
+      }
+    },
     // Test seam for snapshot -> map model shaping (observed pins, providers, arcs).
     _model: { buildModel },
     motionReduced: () => !motionAllowed(),

@@ -41,6 +41,8 @@ function setup(theme, sunStored) {
     addLayer(l) { this.layers[l.id] = l; }
     setPaintProperty(layer, prop, val) { (this.paint[layer] ||= {})[prop] = val; }
     setFog(f) { this.fog = f; }
+    setSky(s) { this.sky = s; }
+    setLight(l) { this.light = l; }
     setLayerZoomRange() {}
     setStyle(url) { this.styleUrl = url; this.layers = {}; this.sources = {}; this.projection = 'mercator'; }
     project() { return { x: 0, y: 0 }; }
@@ -185,4 +187,84 @@ test('preview mode visibly sweeps the terminator; reduced motion freezes it', ()
   const drift = Math.max(...a.map((p, i) => Math.max(Math.abs(p[0] - b[i][0]), Math.abs(p[1] - b[i][1]))));
   assert.ok(drift < 1e-3, `still globe with lighting intact (drift ${drift})`);
   assert.equal(t.api.setSunMode('bogus'), 'live', 'invalid mode falls back to live');
+});
+
+test('orbital globe: satellite + shader + atmosphere light + Indonesia pre-dawn + quiet clipped grid', () => {
+  const t = setup('dark');
+  const sun = t.api._sun;
+  assert.equal(t.api.update(t.host, SNAP, [], [], { busy: new Set() }), true);
+  const map = t.getMap();
+
+  // Slightly angled initial view centered on Indonesia.
+  assert.ok(map.opts.center[0] >= 105 && map.opts.center[0] <= 125, `centered on Indonesia lon, got ${map.opts.center[0]}`);
+  assert.ok(Math.abs(map.opts.center[1]) <= 6, `centered near equatorial Indonesia, got ${map.opts.center[1]}`);
+  assert.ok(map.opts.pitch > 0 && map.opts.pitch <= 25, `slightly angled pitch, got ${map.opts.pitch}`);
+  assert.ok(map.opts.bearing !== 0, `slight orbital bearing, got ${map.opts.bearing}`);
+
+  // Satellite raster + per-pixel WebGL sun shader sit below grid and markers.
+  assert.ok(map.layers['a2m-satellite'], 'satellite raster layer mounted');
+  assert.ok(map.layers['a2m-sun-shader'], 'per-pixel sun shader layer mounted');
+  const order = Object.keys(map.layers);
+  assert.ok(order.indexOf('a2m-satellite') < order.indexOf('a2m-sun-shader'));
+  assert.ok(order.indexOf('a2m-sun-shader') < order.indexOf('a2m-grid-meridians'));
+
+  // Atmosphere sky + single-Sun map light are configured together.
+  assert.ok(map.sky && map.sky['atmosphere-blend'], 'physical atmosphere-blend configured');
+  assert.equal(map.light && map.light.anchor, 'map', 'atmosphere light anchored to map');
+  assert.equal(map.light.position.length, 3, 'light position is [r, azim, polar]');
+
+  // Verify sunToLightPosition matches MapLibre's sphericalToCartesian sign convention.
+  for (const sub of [{ lat: 0, lon: 90 }, { lat: -20, lon: -135 }, { lat: 23, lon: 15 }]) {
+    const [r, az, po] = sun.sunToLightPosition(sub);
+    const a = ((az + 90) * Math.PI) / 180;
+    const p = (po * Math.PI) / 180;
+    // MapLibre negates sphericalToCartesian(r, az, po) to form u_sun_pos.
+    const got = [-Math.cos(a) * Math.sin(p), -Math.sin(a) * Math.sin(p), -Math.cos(p)];
+    const exp = sun.latLonToSphere(sub.lat, sub.lon);
+    const err = Math.hypot(got[0] - exp[0], got[1] - exp[1], got[2] - exp[2]);
+    assert.ok(err < 1e-6 && r > 0, `sunToLightPosition exact for (${sub.lat},${sub.lon}), err=${err}`);
+  }
+
+  // Quiet grid styling: fine muted teal equator, low-contrast meridians, subtle prime.
+  const mer = map.layers['a2m-grid-meridians'].paint;
+  const eq = map.layers['a2m-grid-equator'].paint;
+  const pr = map.layers['a2m-grid-prime'].paint;
+  assert.ok(mer['line-width'] <= 1 && mer['line-opacity'] <= 0.16, '15° meridians are low-contrast');
+  assert.ok(eq['line-width'] <= 1.2 && eq['line-opacity'] <= 0.32, 'equator is fine and muted');
+  assert.ok(pr['line-opacity'] > mer['line-opacity'] && pr['line-opacity'] <= 0.28, 'prime only slightly brighter');
+
+  // Hemisphere clipping: every kept vertex sits strictly inside the visible cap.
+  const center = { lat: 1, lon: 115 };
+  const minCos = 0.24;
+  const clipped = sun.clipGridToHemisphere(sun.buildGridGeo(), center, minCos);
+  const cVec = sun.latLonToSphere(center.lat, center.lon);
+  let visibleLines = 0;
+  let hiddenLines = 0;
+  for (const f of clipped) {
+    const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates;
+    if (!lines.length) { hiddenLines++; continue; }
+    visibleLines++;
+    for (const seg of lines) {
+      for (const [lon, lat] of seg) {
+        const v = sun.latLonToSphere(lat, lon);
+        const dot = v[0] * cVec[0] + v[1] * cVec[1] + v[2] * cVec[2];
+        assert.ok(dot >= minCos - 1e-5, `clipped vertex (${lon},${lat}) inside visible cap: dot=${dot}`);
+      }
+    }
+  }
+  assert.ok(visibleLines > 5 && hiddenLines > 5, `clipped split: ${visibleLines} visible, ${hiddenLines} hidden`);
+
+  // Preview start places Indonesia just before sunrise across every season.
+  for (const iso of ['2026-03-20T00:00:00Z', '2026-06-21T00:00:00Z', '2026-11-22T00:00:00Z']) {
+    const startMs = sun.previewStartMs(new Date(iso));
+    const sub = sun.subsolarPoint(new Date(startMs));
+    const L = sun.latLonToSphere(sub.lat, sub.lon);
+    const N = sun.latLonToSphere(-2, 114); // central Indonesia
+    const ndotl = N[0] * L[0] + N[1] * L[1] + N[2] * L[2];
+    const cosLat = Math.hypot(N[0], N[2]);
+    const east = [N[2] / cosLat, 0, -N[0] / cosLat];
+    const dotEast = east[0] * L[0] + east[2] * L[2];
+    assert.ok(ndotl < -0.15 && ndotl > -0.75, `${iso}: Indonesia in pre-dawn shadow (ndotl=${ndotl.toFixed(3)})`);
+    assert.ok(dotEast > 0.5, `${iso}: sun approaching from the east (dotEast=${dotEast.toFixed(3)})`);
+  }
 });

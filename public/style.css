@@ -4390,6 +4390,17 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 .geo-map-host.is-fallback svg{display:block;width:100%;height:auto}
 .maplibregl-ctrl-attrib{font-size:10px}
 .maplibregl-ctrl-attrib a{color:var(--dim)}
+.geo-map-host .maplibregl-ctrl.maplibregl-ctrl-attrib{background:rgba(7,12,24,.72);color:var(--dim);backdrop-filter:blur(4px);border:1px solid rgba(130,170,210,.14);border-radius:999px;padding:1px 8px}
+.geo-map-host .maplibregl-ctrl.maplibregl-ctrl-attrib a{color:var(--dim)}
+.geo-map-host .maplibregl-ctrl-attrib.maplibregl-compact-show{background:rgba(7,12,24,.82)}
+.geo-map-host .maplibregl-ctrl-attrib-button{background-color:rgba(16,26,44,.75);filter:invert(0.85)}
+.geo-map-host .maplibregl-ctrl-group{background:rgba(10,17,32,.78);border:1px solid var(--line);box-shadow:none}
+.geo-map-host .maplibregl-ctrl-group button+button{border-top:1px solid var(--line)}
+.geo-map-host .maplibregl-ctrl-group .maplibregl-ctrl-icon{filter:invert(0.85)}
+html[data-theme="light"] .geo-map-host .maplibregl-ctrl.maplibregl-ctrl-attrib{background:rgba(255,255,255,.78);border-color:rgba(0,0,0,.1)}
+html[data-theme="light"] .geo-map-host .maplibregl-ctrl-attrib-button,
+html[data-theme="light"] .geo-map-host .maplibregl-ctrl-group .maplibregl-ctrl-icon{filter:none}
+html[data-theme="light"] .geo-map-host .maplibregl-ctrl-group{background:rgba(255,255,255,.88)}
 .geo-popup .maplibregl-popup-content{background:var(--surface-raised);color:var(--ink);border:1px solid var(--line);border-radius:10px;font-size:12px;padding:10px 12px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .geo-popup .maplibregl-popup-tip{border-top-color:var(--surface-raised)}
 .geo-tip b{display:block;margin-bottom:4px}
