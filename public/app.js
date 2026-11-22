@@ -5137,7 +5137,7 @@ function execApplyServerMessage(message) {
   } else {
     const effects = (result.effects || []).filter((fx) => !fx.project || !ARCH_PROJECT || fx.project === ARCH_PROJECT);
     execQueue(effects);
-    geoLiveEffects(result.effects);
+    geoLiveEffects(result.effects, result, store);
   }
   // Re-evaluate which agents are busy on the map (no-op when the key is unchanged).
   try { if (S && $('#geo-map-host')) renderGeoPanel(); } catch { /* map is optional */ }
@@ -5171,7 +5171,10 @@ async function execReadLiveContent(store) {
   } finally {
     EXEC.contentBusy = false;
   }
-  if (effects.length) execQueue(effects);
+  if (effects.length) {
+    execQueue(effects);
+    geoLiveEffects(effects, null, store);
+  }
 }
 
 function execStartStream(key) {
@@ -10199,23 +10202,83 @@ function syncGeoProjectSelect() {
   sel.value = project;
 }
 
-// Live task effects for the selected project drive the map: a new assignment
-// bursts along the agent's arc, a failure pulses its provider.
-function geoLiveEffects(effects) {
+// Live task and coordination events drive the globe activity engine:
+// dispatch (cyan), inference (violet + server breathing glow), response
+// (mint-green reverse + coordinator return hop), and failure (amber flicker).
+let GEO_COORD_SEEN = new Set();
+function geoLiveEffects(effects, result, suppliedStore) {
+  if (!window.A2MGeoMap || !$('#geo-map-host')) return;
   const project = geoProjectName();
-  if (!project || !window.A2MGeoMap || !$('#geo-map-host')) return;
-  const store = EXEC.lives?.dispatch;
+  const store = suppliedStore || EXEC.lives?.dispatch;
   const bindings = PROVIDER_SETUP?.bindings || [];
-  for (const fx of effects || []) {
-    const task = store?.tasks?.[fx.taskId];
-    if (!fx.agent || !task || task.project !== project) continue;
+  const inScope = (p) => !project || !p || p === project;
+  const providerFor = (agent) => {
+    const b = bindings.find((x) => x.agent === agent);
+    return (b && (b.provider || b.providerId)) || null;
+  };
+  const emit = (ev) => {
     try {
-      if (fx.kind === 'assign') A2MGeoMap.burst(fx.agent);
-      else if (fx.kind === 'fail') {
-        const b = bindings.find((x) => x.agent === fx.agent);
-        if (b && b.provider) A2MGeoMap.pulse(b.provider);
-      }
+      if (typeof A2MGeoMap.handleEvent === 'function') A2MGeoMap.handleEvent(ev);
+      else if (ev.kind === 'dispatch' && ev.agent) A2MGeoMap.burst(ev.agent);
+      else if (ev.kind === 'fail' && ev.server) A2MGeoMap.pulse(ev.server);
     } catch { /* decorative */ }
+  };
+
+  // 1. Authoritative task lifecycle changes from patch.changes (e.g. dispatching).
+  for (const task of (result && result.changes) || []) {
+    if (!task || !task.agent || !inScope(task.project)) continue;
+    if (task.lifecycle === 'dispatching') {
+      emit({ kind: 'dispatch', from: 'hermes', agent: task.agent, taskId: task.id, label: task.label || task.id });
+    }
+  }
+
+  // 2. Live effects emitted by live-store (assign, return, complete, fail, collab, tool).
+  for (const fx of effects || []) {
+    if (!fx) continue;
+    const task = (fx.taskId && store?.tasks?.[fx.taskId]) || null;
+    const fxProj = fx.project || (task && task.project) || null;
+    if (!inScope(fxProj)) continue;
+    const agent = fx.agent || (task && task.agent) || null;
+    const server = fx.server || fx.provider || (agent ? providerFor(agent) : null);
+    if (fx.kind === 'orchestrator-dispatch') {
+      emit({ kind: 'collab', from: 'claude', to: fx.to || 'hermes', stage: 'dispatch', label: fx.label || 'objective dispatched' });
+    } else if (fx.kind === 'collab') {
+      const from = fx.from || 'hermes';
+      const to = from === 'jev' ? 'hermes' : 'jev';
+      emit({ kind: 'collab', from, to, stage: from === 'jev' ? 'response' : 'inference', label: fx.label || 'JEV routing check' });
+    } else if (fx.kind === 'assign' && agent) {
+      emit({ kind: 'dispatch', from: 'hermes', agent, server, taskId: fx.taskId, label: fx.label || (task && task.label) || agent, startInference: true });
+    } else if (fx.kind === 'tool' && agent) {
+      emit({ kind: 'inference', agent, server, taskId: fx.taskId, label: fx.label || 'inference request' });
+    } else if ((fx.kind === 'return' || fx.kind === 'complete') && agent) {
+      if (task && task.lifecycle === 'failed') continue;
+      if (fx.kind === 'complete' && (effects || []).some((x) => x && x.kind === 'return' && x.taskId === fx.taskId)) continue;
+      emit({ kind: 'response', agent, server, toCoordinator: 'hermes', taskId: fx.taskId, label: fx.label || (task && task.label) || 'completed' });
+    } else if (fx.kind === 'fail' && agent) {
+      emit({ kind: 'fail', agent, server, taskId: fx.taskId, reason: (task && (task.reason || task.statusRaw)) || fx.reason || 'task failed' });
+    }
+  }
+
+  // 3. Direct coordination records (dispatch.requested, jev.check.failed, dispatch.failed, etc.).
+  const recent = (result && result.coordination && result.coordination.recent) || [];
+  for (const ev of recent) {
+    if (!ev || !ev.id || GEO_COORD_SEEN.has(ev.id) || !inScope(ev.project)) continue;
+    GEO_COORD_SEEN.add(ev.id);
+    if (GEO_COORD_SEEN.size > 600) {
+      const first = GEO_COORD_SEEN.values().next().value;
+      GEO_COORD_SEEN.delete(first);
+    }
+    const agent = ev.agent || ev.to || null;
+    const server = agent ? providerFor(agent) : null;
+    if (ev.type === 'objective.submitted') {
+      emit({ kind: 'collab', from: 'claude', to: 'hermes', stage: 'dispatch', label: ev.objective || ev.detail || 'objective submitted' });
+    } else if (ev.type === 'dispatch.requested' && agent) {
+      emit({ kind: 'dispatch', from: ev.from || 'hermes', agent, server, taskId: ev.taskId, label: ev.detail || ev.objective || 'dispatch requested' });
+    } else if ((ev.type === 'dispatch.failed' || ev.type === 'plan.task.failed') && (agent || ev.from)) {
+      emit({ kind: 'fail', agent: agent || ev.from, server: null, taskId: ev.taskId, reason: ev.detail || ev.type });
+    } else if (ev.type === 'jev.check.failed' || ev.type === 'assignment.rejected') {
+      emit({ kind: 'fail', actor: 'jev', agent: agent || 'jev', server: null, reason: ev.detail || ev.type });
+    }
   }
 }
 
@@ -10279,9 +10342,14 @@ function renderGeoPanel() {
     // Assignment records carry no project; with a project selected the live
     // task effects (geoLiveEffects) drive bursts instead.
     if (agent && window.A2MGeoMap && ok && !geoProjectName()) {
+      const b = bindings.find((x) => x.agent === agent);
+      const server = (b && (b.provider || b.providerId)) || null;
       if (last.decision === 'blocked') {
-        const b = bindings.find((x) => x.agent === agent);
-        if (b && b.provider) A2MGeoMap.pulse(b.provider);
+        if (typeof A2MGeoMap.handleEvent === 'function') {
+          A2MGeoMap.handleEvent({ kind: 'fail', agent, server, taskId: last.taskId, reason: (last.reasons && last.reasons[0]) || 'assignment blocked' });
+        } else if (server) A2MGeoMap.pulse(server);
+      } else if (typeof A2MGeoMap.handleEvent === 'function') {
+        A2MGeoMap.handleEvent({ kind: 'dispatch', from: 'hermes', agent, server, taskId: last.taskId, label: last.taskId || agent, startInference: true });
       } else {
         A2MGeoMap.burst(agent);
       }
@@ -10398,6 +10466,10 @@ function syncGeoButtons() {
   if (sun && window.A2MGeoMap && A2MGeoMap.currentSun) {
     try { sun.value = A2MGeoMap.currentSun(); } catch { /* keep markup default */ }
   }
+  const act = $('#geo-activity');
+  if (act && window.A2MGeoMap && A2MGeoMap.currentActivityMode) {
+    try { act.value = A2MGeoMap.currentActivityMode(); } catch { /* keep markup default */ }
+  }
 }
 
 document.addEventListener('click', (e) => {
@@ -10453,6 +10525,13 @@ document.addEventListener('change', (e) => {
   if (e.target && e.target.id === 'geo-sun') {
     try {
       if (window.A2MGeoMap && A2MGeoMap.setSunMode) A2MGeoMap.setSunMode(e.target.value);
+    } catch { /* map is optional */ }
+    syncGeoButtons();
+    return;
+  }
+  if (e.target && e.target.id === 'geo-activity') {
+    try {
+      if (window.A2MGeoMap && A2MGeoMap.runActivityPreview) A2MGeoMap.runActivityPreview(e.target.value);
     } catch { /* map is optional */ }
     syncGeoButtons();
     return;

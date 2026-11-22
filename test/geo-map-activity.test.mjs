@@ -1,0 +1,221 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+function setup() {
+  const canvas = {};
+  const store = {};
+  const frames = [];
+  let now = 1000;
+  let hudEl = null;
+  class FakeMap {
+    constructor(opts) {
+      this.opts = opts;
+      this.handlers = {};
+      this.sources = {};
+      this.layers = {};
+      this.paint = {};
+      this.center = { lng: 115, lat: 1 };
+    }
+    on(ev, fn) { (this.handlers[ev] ||= []).push(fn); }
+    once(ev, fn) { (this.handlers[ev] ||= []).push(fn); }
+    addControl() {}
+    getCanvas() { return canvas; }
+    setProjection(p) { this.projection = p && p.type; }
+    isStyleLoaded() { return true; }
+    getStyle() { return { layers: [{ id: 'background', type: 'background' }] }; }
+    getSource(id) { return this.sources[id]; }
+    addSource(id) { this.sources[id] = { data: { type: 'FeatureCollection', features: [] }, setData(d) { this.data = d; } }; }
+    getLayer(id) { return this.layers[id]; }
+    addLayer(l) { this.layers[l.id] = l; }
+    setPaintProperty(layer, prop, val) { (this.paint[layer] ||= {})[prop] = val; }
+    setFog() {}
+    setSky() {}
+    setLight() {}
+    setLayerZoomRange() {}
+    project([lon, lat]) { return { x: 400 + (lon - 115) * 4, y: 210 - (lat - 1) * 4 }; }
+    getZoom() { return 1.25; }
+    jumpTo(o) { if (o && o.center) this.center = { lng: o.center[0], lat: o.center[1] }; }
+    fitBounds() {}
+    getCenter() { return this.center; }
+    setCenter([lng, lat]) { this.center = { lng, lat }; }
+    remove() {}
+  }
+  let map = null;
+  const sandbox = {
+    maplibregl: { Map: class extends FakeMap { constructor(o) { super(o); map = this; } }, NavigationControl: class {} },
+    document: {
+      createElement: (tag) => tag === 'canvas'
+        ? { getContext: () => ({}) }
+        : { className: '', innerHTML: '', setAttribute() {} },
+      addEventListener() {},
+      removeEventListener() {},
+      documentElement: { dataset: { theme: 'dark' } },
+      visibilityState: 'visible'
+    },
+    localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem(k, v) { store[k] = String(v); } },
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame: (fn) => { frames.push(fn); return frames.length; },
+    cancelAnimationFrame() {},
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    performance: { now: () => now },
+    setTimeout: (fn) => { fn; return 1; },
+    clearTimeout() {}
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(new URL('../public/geo-map.js', import.meta.url), 'utf8'), sandbox);
+  const host = {
+    innerHTML: '',
+    clientWidth: 900,
+    clientHeight: 420,
+    contains: (c) => c === canvas || c === hudEl,
+    appendChild(el) { hudEl = el; },
+    dataset: {},
+    style: { setProperty() {}, removeProperty() {} }
+  };
+  const tick = (t) => {
+    now = t;
+    const fn = frames.shift();
+    if (fn) fn(t);
+  };
+  return { api: sandbox.A2MGeoMap, getMap: () => map, host, tick, getHud: () => hudEl, setNow: (t) => { now = t; } };
+}
+
+const SNAP = {
+  host: { status: 'known', id: 'host:sg', label: 'Singapore (host)', lat: 1.35, lon: 103.82 },
+  endpoints: [
+    { status: 'known', id: 'tokyo', label: 'Tokyo · JP', lat: 35.7, lon: 139.7, source: 'configured' },
+    { status: 'known', id: 'jakarta-edge', label: 'Jakarta · ID', lat: -6.2, lon: 106.85, source: 'configured' },
+    { status: 'known', id: 'ny', label: 'New York · US', lat: 40.7, lon: -74.0, source: 'configured' }
+  ],
+  arcs: [
+    { from: 'host:sg', to: 'tokyo', agents: ['codex'] },
+    { from: 'host:sg', to: 'jakarta-edge', agents: ['agy'] },
+    { from: 'host:sg', to: 'ny', agents: ['pi'] }
+  ],
+  observed: {
+    agents: {
+      dsh: { hosts: [{ host: 'api.deepseek.com', originPin: { lat: 31.23, lon: 121.47, place: 'CN', country: 'CN', precision: 'country', basis: 'provider-documented' } }] }
+    }
+  },
+  unknown: []
+};
+
+test('complete task lifecycle: dispatch (cyan) -> inference (violet + server breathing) -> response (mint + coordinator hop + halo)', () => {
+  const t = setup();
+  assert.equal(t.api.update(t.host, SNAP, [], [], { busy: new Set() }), true);
+  const map = t.getMap();
+
+  // 1. Dispatch: hermes -> codex launches a cyan transfer with launch flash.
+  assert.equal(t.api.handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', taskId: 't1', label: 'route-fix' }), true);
+  t.tick(1100);
+  let act = t.api.activeActivityState();
+  assert.equal(act.transfers.length, 1, 'cyan dispatch pulse in flight');
+  assert.equal(act.transfers[0].stage, 'dispatch');
+  assert.equal(act.transfers[0].from, 'coord:hermes');
+  assert.equal(act.transfers[0].to, 'worker:codex');
+  assert.ok(act.fx.some((f) => f.kind === 'flash' && f.stage === 'dispatch'), 'launch flash on sender');
+  assert.ok(map.sources['a2m-pulse-trails'].data.features.length > 0, 'fading comet trail segments drawn');
+  assert.equal(map.sources['a2m-particles'].data.features[0].properties.color, '#38bdf8');
+
+  // Arrival at worker triggers arrival ripple.
+  t.tick(1900);
+  act = t.api.activeActivityState();
+  assert.ok(act.fx.some((f) => f.kind === 'ripple' && f.nodeId === 'worker:codex'), 'arrival ripple on worker');
+
+  // 2. Inference: codex -> Tokyo launches violet pulse, then starts breathing glow on Tokyo.
+  assert.equal(t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 't1', label: 'gpt-6.1-sol' }), true);
+  t.tick(2100);
+  act = t.api.activeActivityState();
+  assert.equal(act.transfers[0].stage, 'inference');
+  assert.equal(act.transfers[0].to, 'tokyo');
+  assert.equal(map.sources['a2m-particles'].data.features[0].properties.color, '#a855f7');
+
+  // Arrive at Tokyo -> slow breathing glow active on Tokyo server.
+  t.tick(3500);
+  act = t.api.activeActivityState();
+  assert.equal(act.breathing.length, 1, 'breathing glow active while running');
+  assert.equal(act.breathing[0].nodeId, 'tokyo');
+
+  // 3. Response: Tokyo -> codex -> hermes in mint-green, clearing breathing glow.
+  assert.equal(t.api.handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 't1', label: 'done' }), true);
+  act = t.api.activeActivityState();
+  assert.equal(act.breathing.length, 0, 'server breathing glow cleared on response');
+  t.tick(3700);
+  act = t.api.activeActivityState();
+  assert.equal(act.transfers[0].stage, 'response');
+  assert.equal(act.transfers[0].from, 'tokyo');
+  assert.equal(act.transfers[0].to, 'worker:codex');
+  assert.equal(map.sources['a2m-particles'].data.features[0].properties.color, '#34d399');
+
+  // Arrival at codex chains the return hop codex -> hermes, then completion halo on hermes.
+  t.tick(5000);
+  act = t.api.activeActivityState();
+  assert.ok(act.transfers.some((tr) => tr.from === 'worker:codex' && tr.to === 'coord:hermes' && tr.stage === 'response'),
+    'additional return hop to coordinator hermes');
+  t.tick(5800);
+  act = t.api.activeActivityState();
+  assert.ok(act.fx.some((f) => f.kind === 'halo' && f.nodeId === 'coord:hermes' && f.stage === 'response'),
+    'final receiving coordinator gets brief completion halo');
+});
+
+test('worker-only fallback breathing glow when inference server is unknown, and amber failure flicker', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+
+  // Unbound worker 'muse' has no server node: breathing glow stays on worker:muse.
+  t.api.handleEvent({ kind: 'inference', agent: 'muse', taskId: 't-local' });
+  let act = t.api.activeActivityState();
+  assert.equal(act.breathing.length, 1);
+  assert.equal(act.breathing[0].nodeId, 'worker:muse', 'glow stays on worker when server is unknown');
+
+  // Failure on agy @ Jakarta triggers amber flicker and status label.
+  t.api.handleEvent({ kind: 'fail', agent: 'agy', server: 'jakarta-edge', taskId: 't-fail', reason: 'gateway timeout (504)' });
+  t.tick(1200);
+  act = t.api.activeActivityState();
+  assert.ok(act.fx.some((f) => f.kind === 'flicker' && f.stage === 'fail' && f.nodeId === 'jakarta-edge'),
+    'amber failure flicker on server node');
+  const st = act.statuses.find((s) => s.nodeId === 'jakarta-edge');
+  assert.ok(st && st.stage === 'fail' && /timeout/.test(st.title), 'clear failure status label recorded');
+  assert.match(t.getHud().innerHTML, /gateway timeout/, 'HUD status label shows failure outcome');
+});
+
+test('simultaneous tasks: same-route bursts aggregate and nearby pulses stagger; back-of-Earth arcs clip', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+
+  // Two rapid inference requests on the same route (codex -> tokyo) aggregate into count=2.
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'c1', label: 'req 1' });
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'c1', label: 'req 2' });
+  // A concurrent request from dsh -> China (observed ORIGIN) staggers its launch time.
+  t.api.handleEvent({ kind: 'inference', agent: 'dsh', taskId: 'c2', label: 'review' });
+
+  const act = t.api.activeActivityState();
+  assert.equal(act.transfers.length, 2, '2 distinct route transfers (same-route aggregated)');
+  const tokyoTr = act.transfers.find((x) => x.to === 'tokyo');
+  const chinaTr = act.transfers.find((x) => x.to === 'observed:ORIGIN:CN');
+  assert.equal(tokyoTr.count, 2, 'same-route burst aggregated to ×2');
+  assert.ok(chinaTr, 'observed ORIGIN China resolved for dsh');
+
+  // Back-of-Earth clipping: New York (-74°W) is on the far hemisphere from Indonesia (115°E).
+  assert.equal(t.api._activity.isPointVisibleOnGlobe(-74.0, 40.7, t.getMap()), false, 'New York is behind Earth');
+  assert.equal(t.api._activity.isPointVisibleOnGlobe(106.85, -6.2, t.getMap()), true, 'Jakarta is on front hemisphere');
+});
+
+test('reduced-motion mode communicates states via steady highlights and status labels without flying pulses', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.api.setMotionMode('reduced');
+  assert.equal(t.api.motionReduced(), true);
+
+  t.api.handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', server: 'tokyo', taskId: 'rm1', startInference: true });
+  t.tick(1500);
+  const act = t.api.activeActivityState();
+  assert.equal(act.transfers.length, 0, 'no flying pulses in reduced-motion mode');
+  assert.equal(act.breathing.length, 1, 'steady server glow immediately active');
+  assert.equal(act.breathing[0].nodeId, 'tokyo');
+  assert.match(t.getHud().innerHTML, /Steady · reduced motion/, 'reduced-motion HUD tag displayed');
+  assert.match(t.getHud().innerHTML, /Tokyo/, 'status label communicates target server');
+});

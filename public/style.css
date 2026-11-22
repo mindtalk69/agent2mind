@@ -4405,6 +4405,29 @@ html[data-theme="light"] .geo-map-host .maplibregl-ctrl-group{background:rgba(25
 .geo-popup .maplibregl-popup-tip{border-top-color:var(--surface-raised)}
 .geo-tip b{display:block;margin-bottom:4px}
 .geo-tip-dim{color:var(--dim);font-size:11px;margin-bottom:6px}
+.geo-tip-status{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;padding:4px 8px;margin-bottom:6px;border-radius:6px;background:rgba(15,25,45,.85);border:1px solid rgba(120,165,220,.25)}
+.geo-tip-status::before{content:"";width:7px;height:7px;border-radius:50%;flex:none;background:currentColor;box-shadow:0 0 6px currentColor}
+.geo-tip-status.is-dispatch{color:#38bdf8;border-color:rgba(56,189,248,.35)}
+.geo-tip-status.is-inference{color:#c084fc;border-color:rgba(168,85,247,.38)}
+.geo-tip-status.is-response{color:#34d399;border-color:rgba(52,211,153,.38)}
+.geo-tip-status.is-fail{color:#fbbf24;border-color:rgba(245,158,11,.45);background:rgba(40,24,8,.82)}
+.geo-hud-layer{position:absolute;inset:0;pointer-events:none;z-index:3;overflow:hidden}
+.geo-node-badge{position:absolute;transform:translate(-50%,-100%);margin-top:-12px;padding:3px 8px;border-radius:999px;font-size:10.5px;font-weight:600;white-space:nowrap;background:rgba(7,13,26,.88);border:1px solid rgba(140,180,225,.28);color:var(--ink,#e6eef8);box-shadow:0 4px 14px rgba(0,0,0,.45);backdrop-filter:blur(4px);transition:opacity .18s ease}
+.geo-node-badge.is-dispatch{border-color:rgba(56,189,248,.55);color:#bae6fd}
+.geo-node-badge.is-inference{border-color:rgba(168,85,247,.55);color:#e9d5ff}
+.geo-node-badge.is-response{border-color:rgba(52,211,153,.55);color:#a7f3d0}
+.geo-node-badge.is-fail{border-color:rgba(245,158,11,.65);color:#fde68a;background:rgba(36,20,6,.90)}
+.geo-telemetry-bar{position:absolute;left:12px;bottom:10px;display:flex;flex-wrap:nowrap;align-items:center;gap:6px;max-width:calc(100% - 260px);overflow:hidden}
+.geo-telemetry-chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:10.5px;white-space:nowrap;background:rgba(7,13,26,.82);border:1px solid rgba(130,170,215,.22);color:var(--ink,#e6eef8);backdrop-filter:blur(4px);box-shadow:0 4px 12px rgba(0,0,0,.35)}
+.geo-telemetry-chip .geo-stage-dot{width:7px;height:7px;border-radius:50%;flex:none}
+.geo-telemetry-chip.is-dispatch .geo-stage-dot{background:#38bdf8;box-shadow:0 0 6px #38bdf8}
+.geo-telemetry-chip.is-inference .geo-stage-dot{background:#a855f7;box-shadow:0 0 6px #a855f7}
+.geo-telemetry-chip.is-response .geo-stage-dot{background:#34d399;box-shadow:0 0 6px #34d399}
+.geo-telemetry-chip.is-fail{border-color:rgba(245,158,11,.50)}
+.geo-telemetry-chip.is-fail .geo-stage-dot{background:#f59e0b;box-shadow:0 0 7px #f59e0b}
+.geo-telemetry-tag{font-size:9.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:1px 5px;border-radius:4px;background:rgba(56,189,248,.16);color:#7dd3fc}
+html[data-theme="light"] .geo-node-badge,
+html[data-theme="light"] .geo-telemetry-chip{background:rgba(255,255,255,.90);color:#0f172a;border-color:rgba(15,23,42,.18)}
 .geo-tip-agent{display:flex;gap:8px;align-items:baseline;padding:3px 0}
 .geo-tip-agent button{background:none;border:0;padding:0;color:var(--cyan);cursor:pointer;font:inherit;font-weight:600}
 .geo-tip-agent span{color:var(--dim);font-size:11px}

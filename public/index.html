@@ -146,6 +146,12 @@
         <option value="live">sun · live</option>
         <option value="preview">sun · sunrise preview</option>
       </select>
+      <select id="geo-activity" class="geo-project" aria-label="Activity mode" title="Live task and inference events, or a labeled preview scenario for visual review">
+        <option value="live">activity · live</option>
+        <option value="complete">preview · 1 task (dispatch → result)</option>
+        <option value="failed">preview · failed task</option>
+        <option value="concurrent">preview · 2 concurrent tasks</option>
+      </select>
     </div>
     <div id="geo-map-host" class="geo-map-host" role="region" aria-label="Host and provider map"></div>
     <p class="geo-disclaimer">Approximate locations · configured bindings · no traffic or model-location inference</p>

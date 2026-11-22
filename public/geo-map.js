@@ -46,6 +46,7 @@
 
   const STORE_PROJECTION = 'a2m-geo-projection';
   const STORE_MOTION = 'a2m-geo-motion';
+  const STORE_ACTIVITY = 'a2m-geo-activity';
   const MAX_PARTICLES = 40;
   const ARC_POINTS = 64;
   const PULSE_MS = 2000;
@@ -55,9 +56,28 @@
   const GLOBE_BEARING = -8;    // gentle tilt so the dawn arc curves naturally
   const SPIN_DEG_PER_S = 1.25; // calm slow orbital rotation (~4.8 min/rev)
 
+  // Activity stage visual palette:
+  // 1. Dispatch (cyan), 2. Inference (violet), 3. Response (mint), 4. Failure (amber).
+  const STAGE_STYLES = {
+    dispatch:  { color: '#38bdf8', core: '#e0f2fe', cls: 'is-dispatch',  tag: 'DISPATCH' },
+    inference: { color: '#a855f7', core: '#f3e8ff', cls: 'is-inference', tag: 'INFERENCE' },
+    response:  { color: '#34d399', core: '#d1fae5', cls: 'is-response',  tag: 'RESPONSE' },
+    fail:      { color: '#f59e0b', core: '#fef3c7', cls: 'is-fail',      tag: 'FAILED' },
+    collab:    { color: '#60a5fa', core: '#dbeafe', cls: 'is-dispatch',  tag: 'COORD' }
+  };
+
+  const COORDINATOR_RING = [
+    { id: 'claude', role: 'Orchestrator', color: '#38bdf8' },
+    { id: 'hermes', role: 'Agent Coordinator', color: '#c084fc' },
+    { id: 'jev',    role: 'Orchestration Partner', color: '#34d399' }
+  ];
+
+  const WORKER_ORDER = ['codex', 'agy', 'muse', 'dsh', 'pi', 'goose', 'opencode', 'kimi', 'grok', 'qwen', 'cline', 'codebuddy'];
+
   const state = {
     map: null,
     host: null, // container element the map is mounted in
+    hudEl: null, // overlay container for floating node status labels & telemetry chips
     styleUrl: '', // basemap style currently applied to state.map
     snapshotKey: '',
     raf: 0,
@@ -67,6 +87,16 @@
     lastInteract: 0,
     particles: [],
     pulses: [],
+    transfers: [], // active directional light pulses with fading comet trails
+    fx: [], // launch flashes, arrival ripples, completion halos, amber flickers
+    breathing: new Map(), // key -> { nodeId, agent, serverId, color, label, started }
+    routeActivity: new Map(), // routeKey -> { fromId, toId, stage, color, until, steady, label, agents }
+    nodeStatus: new Map(), // nodeId -> { stage, cls, title, detail, agent, server, at, badgeUntil }
+    telemetry: [], // recent transfer summaries for the bottom-left HUD
+    activeWorkers: new Set(), // workers with visible satellite markers on the host ring
+    activityMode: 'live', // 'live' | 'complete' | 'failed' | 'concurrent'
+    previewTimers: [],
+    hoveredNodeId: null,
     coordAngle: 0,
     lastFrame: 0,
     popup: null,
@@ -977,7 +1007,8 @@
         });
       } catch { /* mock or style without raster support */ }
     }
-    for (const id of ['a2m-host', 'a2m-coords', 'a2m-providers', 'a2m-approx', 'a2m-arcs', 'a2m-particles', 'a2m-pulses',
+    for (const id of ['a2m-host', 'a2m-coords', 'a2m-workers', 'a2m-providers', 'a2m-approx', 'a2m-arcs',
+      'a2m-pulse-trails', 'a2m-particles', 'a2m-node-fx', 'a2m-pulses',
       'a2m-observed', 'a2m-observed-links',
       'a2m-shade-night', 'a2m-shade-twilight', 'a2m-shade-amber', 'a2m-grid']) {
       if (!map.getSource(id)) {
@@ -1037,12 +1068,12 @@
     map.addLayer({ id: 'a2m-grid-prime', type: 'line', source: 'a2m-grid',
       filter: ['==', ['get', 'line'], 'prime'],
       paint: { 'line-color': '#8ba8c7', 'line-width': 1.0, 'line-opacity': 0.22 } });
-    // Soft neon under-glow for the busy arcs (futuristic read at a glance).
+    // Soft neon under-glow for active routes (idle connections stay faint).
     map.addLayer({ id: 'a2m-arc-glow', type: 'line', source: 'a2m-arcs',
       paint: {
         'line-color': ['get', 'color'],
-        'line-width': ['+', ['get', 'width'], 7],
-        'line-opacity': 0.22,
+        'line-width': ['+', ['get', 'width'], 6],
+        'line-opacity': ['coalesce', ['get', 'glowOpacity'], 0.22],
         'line-blur': 4
       } });
     map.addLayer({ id: 'a2m-arc-line', type: 'line', source: 'a2m-arcs',
@@ -1056,19 +1087,51 @@
       filter: ['==', ['get', 'dashed'], true],
       paint: { 'line-color': ['get', 'color'], 'line-width': ['get', 'width'],
         'line-opacity': ['get', 'opacity'], 'line-dasharray': [2, 2] } });
+    // Compact fading comet trails behind traveling light pulses.
+    map.addLayer({ id: 'a2m-pulse-trail-glow', type: 'line', source: 'a2m-pulse-trails',
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': ['+', ['get', 'width'], 4],
+        'line-opacity': ['*', ['get', 'opacity'], 0.35],
+        'line-blur': 2.5
+      } });
+    map.addLayer({ id: 'a2m-pulse-trail', type: 'line', source: 'a2m-pulse-trails',
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': ['get', 'width'],
+        'line-opacity': ['get', 'opacity']
+      } });
+    // Soft breathing glow on running servers/workers, launch flashes & completion halos.
+    map.addLayer({ id: 'a2m-node-glow', type: 'circle', source: 'a2m-node-fx',
+      paint: {
+        'circle-radius': ['get', 'radius'],
+        'circle-color': ['get', 'color'],
+        'circle-opacity': ['get', 'fillOpacity'],
+        'circle-blur': ['coalesce', ['get', 'blur'], 0.65],
+        'circle-stroke-width': ['coalesce', ['get', 'strokeWidth'], 1.5],
+        'circle-stroke-color': ['get', 'color'],
+        'circle-stroke-opacity': ['coalesce', ['get', 'strokeOpacity'], 0]
+      } });
+    map.addLayer({ id: 'a2m-particle-glow', type: 'circle', source: 'a2m-particles',
+      paint: { 'circle-radius': ['+', ['coalesce', ['get', 'radius'], 3.5], 4.5],
+        'circle-color': ['get', 'color'], 'circle-opacity': 0.45, 'circle-blur': 0.85 } });
     map.addLayer({ id: 'a2m-particles', type: 'circle', source: 'a2m-particles',
-      paint: { 'circle-radius': 3, 'circle-color': '#fff', 'circle-stroke-width': 1.5,
-        'circle-stroke-color': ['get', 'color'], 'circle-opacity': 0.95 } });
+      paint: { 'circle-radius': ['coalesce', ['get', 'radius'], 3.5],
+        'circle-color': ['coalesce', ['get', 'core'], '#ffffff'], 'circle-stroke-width': 1.6,
+        'circle-stroke-color': ['get', 'color'], 'circle-opacity': 0.98 } });
     map.addLayer({ id: 'a2m-pulses', type: 'circle', source: 'a2m-pulses',
-      paint: { 'circle-radius': ['get', 'radius'], 'circle-color': 'transparent',
-        'circle-stroke-width': 2.5, 'circle-stroke-color': '#ff5d5d',
+      paint: { 'circle-radius': ['get', 'radius'],
+        'circle-color': ['coalesce', ['get', 'fill'], 'transparent'],
+        'circle-opacity': ['coalesce', ['get', 'fillOpacity'], 0],
+        'circle-stroke-width': ['coalesce', ['get', 'strokeWidth'], 2.2],
+        'circle-stroke-color': ['coalesce', ['get', 'color'], '#ff5d5d'],
         'circle-stroke-opacity': ['get', 'opacity'] } });
     map.addLayer({ id: 'a2m-approx', type: 'line', source: 'a2m-approx',
-      paint: { 'line-color': '#9fb3c8', 'line-width': 1.5, 'line-opacity': 0.8,
+      paint: { 'line-color': '#9fb3c8', 'line-width': 1.5, 'line-opacity': 0.65,
         'line-dasharray': [3, 2] } });
     // Observed pins (fleet-geo): dashed host links, small amber EDGE PoPs, solid ORIGIN pins.
     map.addLayer({ id: 'a2m-observed-links', type: 'line', source: 'a2m-observed-links',
-      paint: { 'line-color': ['get', 'color'], 'line-width': 1.2, 'line-opacity': 0.75,
+      paint: { 'line-color': ['get', 'color'], 'line-width': 1.0, 'line-opacity': 0.26,
         'line-dasharray': [1.5, 1.5] } });
     map.addLayer({ id: 'a2m-observed', type: 'circle', source: 'a2m-observed',
       paint: { 'circle-radius': ['get', 'radius'], 'circle-color': ['get', 'fill'],
@@ -1076,6 +1139,11 @@
     map.addLayer({ id: 'a2m-providers', type: 'circle', source: 'a2m-providers',
       paint: { 'circle-radius': 5, 'circle-color': '#071224',
         'circle-stroke-width': 2.5, 'circle-stroke-color': ['get', 'color'] } });
+    map.addLayer({ id: 'a2m-workers', type: 'circle', source: 'a2m-workers',
+      paint: { 'circle-radius': ['coalesce', ['get', 'radius'], 3.8],
+        'circle-color': ['coalesce', ['get', 'fill'], '#081528'],
+        'circle-stroke-width': 1.8,
+        'circle-stroke-color': ['coalesce', ['get', 'color'], '#38bdf8'] } });
     map.addLayer({ id: 'a2m-host-ring', type: 'circle', source: 'a2m-host',
       paint: { 'circle-radius': 11, 'circle-color': 'transparent',
         'circle-stroke-width': 2.5, 'circle-stroke-color': ['get', 'color'],
@@ -1084,8 +1152,9 @@
       paint: { 'circle-radius': 5, 'circle-color': ['get', 'color'],
         'circle-stroke-width': 1.5, 'circle-stroke-color': '#050c1a' } });
     map.addLayer({ id: 'a2m-coords', type: 'circle', source: 'a2m-coords',
-      paint: { 'circle-radius': 2.5, 'circle-color': '#c084fc',
-        'circle-stroke-width': 1.2, 'circle-stroke-color': '#050c1a' } });
+      paint: { 'circle-radius': ['coalesce', ['get', 'radius'], 3.0],
+        'circle-color': ['coalesce', ['get', 'color'], '#c084fc'],
+        'circle-stroke-width': 1.3, 'circle-stroke-color': '#050c1a' } });
   }
 
   function hideLabelsBelowZoom3(map) {
@@ -1104,12 +1173,1139 @@
     } catch { /* style-owned layers: best effort only */ }
   }
 
+  // ---- strategy-game activity engine: dispatch, inference, response, fail ----
+
+  function workerAngle(agentId) {
+    const id = String(agentId || 'worker').toLowerCase();
+    const idx = WORKER_ORDER.indexOf(id);
+    if (idx >= 0) return (idx / WORKER_ORDER.length) * Math.PI * 2 + 0.35;
+    let h = 2166136261;
+    for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+    return ((h >>> 0) % 360) * (Math.PI / 180);
+  }
+
+  function hostAnchor(model) {
+    const m = model || state.model;
+    if (m && m.hostNode) return { lon: m.hostNode.lon, lat: m.hostNode.lat, id: m.hostNode.id, label: m.hostNode.label || 'host' };
+    if (state.coordCenter) return { lon: state.coordCenter.lon, lat: state.coordCenter.lat, id: 'host', label: 'host' };
+    return { lon: 103.82, lat: 1.35, id: 'host', label: 'Singapore (host)' };
+  }
+
+  // Resolve a coordinator ('claude'|'hermes'|'jev'), a worker ('codex'|'agy'|...),
+  // or a server/node ID to its current geographic position on the globe.
+  function resolveActorNode(actorId, model) {
+    const m = model || state.model;
+    const raw = String(actorId || '').trim();
+    const low = raw.replace(/^(coord:|worker:)/, '').toLowerCase();
+    const h = hostAnchor(m);
+
+    // 1. Coordinator on the inner orbit ring around the host.
+    const cIdx = COORDINATOR_RING.findIndex((c) => c.id === low);
+    if (cIdx >= 0 || raw.startsWith('coord:')) {
+      const idx = cIdx >= 0 ? cIdx : 1;
+      const info = COORDINATOR_RING[idx];
+      const a = state.coordAngle + (idx * Math.PI * 2) / 3;
+      return {
+        id: 'coord:' + info.id,
+        actor: info.id,
+        label: info.id,
+        role: info.role,
+        kind: 'coordinator',
+        color: info.color,
+        lon: h.lon + Math.cos(a) * 3.1,
+        lat: h.lat + Math.sin(a) * 2.1,
+        sharedHost: true
+      };
+    }
+
+    // 2. Explicit provider or observed server node in model.nodes.
+    if (m && Array.isArray(m.nodes)) {
+      const match = m.nodes.find((n) => n.id === raw || n.id === low ||
+        String(n.label || '').toLowerCase() === low ||
+        String(n.label || '').toLowerCase().startsWith(low));
+      if (match && match.kind !== 'host') return match;
+    }
+
+    // 3. Worker satellite slot on the outer host ring (shared host location).
+    if (low && low !== 'host' && (!m || !m.hostNode || raw !== m.hostNode.id)) {
+      state.activeWorkers.add(low);
+      const a = workerAngle(low);
+      return {
+        id: 'worker:' + low,
+        actor: low,
+        label: low,
+        kind: 'worker',
+        color: '#38bdf8',
+        lon: h.lon + Math.cos(a) * 5.8,
+        lat: h.lat + Math.sin(a) * 3.9,
+        sharedHost: true
+      };
+    }
+
+    return { id: h.id, label: h.label, kind: 'host', lon: h.lon, lat: h.lat };
+  }
+
+  // Resolve the inference server node for a worker from explicit event data,
+  // configured provider bindings/arcs, or fleet-geo observed ORIGIN/EDGE pins.
+  // Returns null when the dashboard only knows that the worker is running.
+  function resolveServerNode(agentId, explicitServer, model) {
+    const m = model || state.model;
+    if (!m || !Array.isArray(m.nodes)) return null;
+    const exp = String(explicitServer || '').trim();
+    if (exp) {
+      const low = exp.toLowerCase();
+      const byExact = m.nodes.find((n) => n.kind !== 'host' && (n.id === exp || n.id.toLowerCase() === low ||
+        String(n.label || '').toLowerCase() === low || String(n.label || '').toLowerCase().includes(low)));
+      if (byExact) return byExact;
+    }
+    const ag = String(agentId || '').trim().toLowerCase();
+    if (!ag) return null;
+    const arc = (m.arcs || []).find((a) => (a.agents || []).some((x) => String(x).toLowerCase() === ag));
+    if (arc) {
+      const target = m.nodes.find((n) => n.id === arc.to && n.kind !== 'host');
+      if (target) return target;
+    }
+    const origin = m.nodes.find((n) => n.kind === 'observed' && n.plane === 'ORIGIN' &&
+      (n.agents || []).some((x) => String(x).toLowerCase() === ag));
+    if (origin) return origin;
+    const edge = m.nodes.find((n) => n.kind === 'observed' && n.plane === 'EDGE' &&
+      (n.agents || []).some((x) => String(x).toLowerCase() === ag));
+    if (edge) return edge;
+    return null;
+  }
+
+  // Curved path between two nodes: spherical great circle for long routes,
+  // arched local trajectory when two participants share or orbit the same host.
+  function buildTransferCurve(fromNode, toNode, n) {
+    const count = n || 48;
+    const dLon = toNode.lon - fromNode.lon;
+    const dLat = toNode.lat - fromNode.lat;
+    const dist = Math.hypot(dLon, dLat);
+    if (dist > 11) return gcArc(fromNode, toNode, count);
+    const pts = [];
+    const arch = Math.max(1.6, dist * 0.42);
+    const nx = dist > 1e-4 ? -dLat / dist : 0;
+    const ny = dist > 1e-4 ? dLon / dist : 1;
+    for (let i = 0; i <= count; i++) {
+      const t = i / count;
+      const lift = Math.sin(t * Math.PI) * arch;
+      pts.push([
+        fromNode.lon + dLon * t + nx * lift,
+        fromNode.lat + dLat * t + ny * lift * 0.72
+      ]);
+    }
+    return pts;
+  }
+
+  function isPointVisibleOnGlobe(lon, lat, map) {
+    if (projection() === 'flat') return true;
+    const m = map || state.map;
+    const c = (m && m.getCenter && m.getCenter()) || { lng: GLOBE_LON, lat: GLOBE_LAT };
+    const minCos = globeHorizonCos(m);
+    const p = latLonToSphere(lat, lon);
+    const v = latLonToSphere(c.lat, c.lng);
+    return p[0] * v[0] + p[1] * v[1] + p[2] * v[2] >= minCos - 0.02;
+  }
+
+  function recordNodeStatus(node, info) {
+    if (!node || !node.id) return;
+    const now = performance.now();
+    const st = STAGE_STYLES[info.stage] || STAGE_STYLES.dispatch;
+    const entry = {
+      nodeId: node.id,
+      nodeLabel: node.label || node.id,
+      lon: node.lon,
+      lat: node.lat,
+      stage: info.stage || 'dispatch',
+      cls: st.cls,
+      tag: st.tag,
+      color: st.color,
+      title: info.title || `${st.tag} · ${node.label || node.id}`,
+      detail: info.detail || '',
+      agent: info.agent || null,
+      server: info.server || null,
+      taskId: info.taskId || null,
+      at: now,
+      badgeUntil: now + (info.holdMs || 4200)
+    };
+    state.nodeStatus.set(node.id, entry);
+    if (info.telemetry !== false) {
+      const chipKey = `${entry.stage}:${entry.title}`;
+      const existing = state.telemetry.find((t) => t.key === chipKey && now - t.at < 900);
+      if (existing) {
+        existing.count = (existing.count || 1) + 1;
+        existing.at = now;
+        existing.until = now + 6500;
+      } else {
+        state.telemetry.unshift({
+          key: chipKey,
+          stage: entry.stage,
+          cls: entry.cls,
+          tag: entry.tag,
+          text: entry.title,
+          detail: entry.detail,
+          count: 1,
+          at: now,
+          until: now + 6500
+        });
+        if (state.telemetry.length > 4) state.telemetry.length = 4;
+      }
+    }
+  }
+
+  function touchRouteActivity(fromNode, toNode, stage, opts = {}) {
+    if (!fromNode || !toNode) return;
+    const st = STAGE_STYLES[stage] || STAGE_STYLES.dispatch;
+    const key = [fromNode.id, toNode.id].sort().join('↔');
+    const now = performance.now();
+    state.routeActivity.set(key, {
+      key,
+      fromId: fromNode.id,
+      toId: toNode.id,
+      fromNode,
+      toNode,
+      stage,
+      color: st.color,
+      born: now,
+      until: now + (opts.durationMs || 2600),
+      steady: !!opts.steady,
+      label: opts.label || `${fromNode.label || fromNode.id} → ${toNode.label || toNode.id}`,
+      agents: opts.agent ? [opts.agent] : []
+    });
+  }
+
+  function spawnNodeFx(node, kind, stage, opts = {}) {
+    if (!node || !Number.isFinite(node.lon) || !Number.isFinite(node.lat)) return;
+    const st = STAGE_STYLES[stage] || STAGE_STYLES.dispatch;
+    const now = performance.now();
+    const durations = { flash: 320, ripple: 720, halo: 1050, flicker: 1550 };
+    state.fx.push({
+      id: `${kind}:${node.id}:${now}:${Math.random().toString(36).slice(2, 6)}`,
+      nodeId: node.id,
+      actor: node.actor || null,
+      kind, // 'flash' | 'ripple' | 'halo' | 'flicker'
+      stage,
+      color: opts.color || st.color,
+      core: st.core,
+      lon: node.lon,
+      lat: node.lat,
+      born: now,
+      duration: opts.duration || durations[kind] || 700
+    });
+  }
+
+  // Launch a directional pulse with launch flash -> fast comet trail -> arrival ripple.
+  // Aggregates bursts on the same route within 350ms and staggers simultaneous
+  // nearby launches so concurrent tasks remain easy to read.
+  function launchTransfer(opts) {
+    const now = performance.now();
+    const fromNode = opts.fromNode;
+    const toNode = opts.toNode;
+    if (!fromNode || !toNode) return null;
+    const stage = opts.stage || 'dispatch';
+    const st = STAGE_STYLES[stage] || STAGE_STYLES.dispatch;
+    const routeId = `${fromNode.id}->${toNode.id}:${stage}`;
+
+    // 1. Aggregate same-route bursts fired within 350ms.
+    const same = state.transfers.find((tr) => tr.routeId === routeId && now - tr.queuedAt < 350 && tr.t < 0.35);
+    if (same) {
+      same.count += 1;
+      same.label = `${opts.baseLabel || same.baseLabel} (×${same.count})`;
+      if (opts.onArrive) same.callbacks.push(opts.onArrive);
+      spawnNodeFx(fromNode, 'flash', stage);
+      return same;
+    }
+
+    // 2. Stagger simultaneous nearby pulses so concurrent trails stay distinct.
+    let staggerIndex = 0;
+    if ( opts.stagger !== false ) {
+      for (const tr of state.transfers) {
+        if (now - tr.queuedAt > 480) continue;
+        const nearFrom = Math.hypot(tr.fromNode.lon - fromNode.lon, tr.fromNode.lat - fromNode.lat) < 10;
+        const nearTo = Math.hypot(tr.toNode.lon - toNode.lon, tr.toNode.lat - toNode.lat) < 10;
+        if (nearFrom || nearTo) staggerIndex += 1;
+      }
+    }
+    const delayMs = (opts.delayMs || 0) + Math.min(4, staggerIndex) * 185;
+    const dist = Math.hypot(toNode.lon - fromNode.lon, toNode.lat - fromNode.lat);
+    const duration = opts.duration || (dist <= 11 ? 620 : Math.min(1350, Math.max(850, 720 + dist * 4.2)));
+    const baseLabel = opts.label || `${fromNode.label || fromNode.id} → ${toNode.label || toNode.id}`;
+
+    // Under reduced motion: skip flight animation, apply immediate steady state
+    // and execute arrival state transition right away.
+    if (!state.motionOK) {
+      touchRouteActivity(fromNode, toNode, stage, { durationMs: 6000, steady: true, label: baseLabel, agent: opts.agent });
+      spawnNodeFx(fromNode, 'halo', stage, { duration: 4000 });
+      spawnNodeFx(toNode, 'halo', stage, { duration: 4000 });
+      if (typeof opts.onArrive === 'function') {
+        try { opts.onArrive(); } catch { /* callback best effort */ }
+      }
+      loop();
+      return null;
+    }
+
+    const tr = {
+      id: `tr:${routeId}:${now}:${Math.random().toString(36).slice(2, 6)}`,
+      routeId,
+      stage,
+      color: st.color,
+      core: st.core,
+      fromNode,
+      toNode,
+      agent: opts.agent || null,
+      taskId: opts.taskId || null,
+      baseLabel,
+      label: baseLabel,
+      count: 1,
+      queuedAt: now,
+      born: now + delayMs,
+      duration,
+      t: 0,
+      launched: false,
+      callbacks: opts.onArrive ? [opts.onArrive] : []
+    };
+    state.transfers.push(tr);
+    touchRouteActivity(fromNode, toNode, stage, { durationMs: delayMs + duration + 1400, label: baseLabel, agent: opts.agent });
+    loop();
+    return tr;
+  }
+
+  // Main entry point for real dashboard task/inference/coordination events
+  // and labeled preview scenarios.
+  function handleEvent(ev) {
+    try {
+      if (!ev || !ev.kind) return false;
+      const model = state.model || { hostNode: hostAnchor(null), nodes: [], arcs: [], unknown: [] };
+      const now = performance.now();
+      const kind = String(ev.kind).toLowerCase();
+      const agent = ev.agent ? String(ev.agent).toLowerCase() : null;
+      const taskKey = ev.taskId || agent || 'task';
+
+      if (kind === 'collab') {
+        const fromNode = resolveActorNode(ev.from || 'claude', model);
+        const toNode = resolveActorNode(ev.to || 'hermes', model);
+        const stage = ev.stage || 'dispatch';
+        const title = `${fromNode.label} → ${toNode.label} · ${ev.label || 'coordination'}`;
+        recordNodeStatus(fromNode, { stage, title, detail: ev.label || '', agent });
+        launchTransfer({
+          fromNode,
+          toNode,
+          stage,
+          agent,
+          label: title,
+          onArrive() {
+            spawnNodeFx(toNode, 'ripple', stage);
+            if (fromNode.sharedHost && toNode.sharedHost) {
+              spawnNodeFx(hostAnchor(model), 'ripple', stage);
+            }
+            recordNodeStatus(toNode, { stage, title, detail: 'received' });
+          }
+        });
+        return true;
+      }
+
+      if (kind === 'dispatch') {
+        const senderId = ev.from || 'hermes';
+        const fromNode = resolveActorNode(senderId, model);
+        const workerNode = resolveActorNode('worker:' + (agent || 'codex'), model);
+        const title = `${fromNode.label} → ${workerNode.label} · task dispatched`;
+        recordNodeStatus(fromNode, { stage: 'dispatch', title, detail: ev.label || '', agent, taskId: ev.taskId });
+        launchTransfer({
+          fromNode,
+          toNode: workerNode,
+          stage: 'dispatch',
+          agent,
+          taskId: ev.taskId,
+          label: title,
+          onArrive() {
+            spawnNodeFx(workerNode, 'ripple', 'dispatch');
+            if (fromNode.sharedHost && workerNode.sharedHost) {
+              spawnNodeFx(hostAnchor(model), 'ripple', 'dispatch');
+            }
+            recordNodeStatus(workerNode, { stage: 'dispatch', title, detail: ev.label || 'assigned to worker', agent, taskId: ev.taskId });
+            if (ev.startInference) {
+              handleEvent({
+                kind: 'inference',
+                agent,
+                server: ev.server || ev.provider || null,
+                taskId: ev.taskId,
+                label: ev.label || 'inference running'
+              });
+            }
+          }
+        });
+        return true;
+      }
+
+      if (kind === 'inference') {
+        const workerNode = resolveActorNode('worker:' + (agent || 'codex'), model);
+        const serverNode = resolveServerNode(agent, ev.server || ev.provider, model);
+        if (serverNode) {
+          const title = `${workerNode.label} → ${serverNode.label} · inference request`;
+          recordNodeStatus(workerNode, { stage: 'inference', title, detail: ev.label || 'sending request', agent, server: serverNode.label, taskId: ev.taskId });
+          launchTransfer({
+            fromNode: workerNode,
+            toNode: serverNode,
+            stage: 'inference',
+            agent,
+            taskId: ev.taskId,
+            label: title,
+            onArrive() {
+              spawnNodeFx(serverNode, 'ripple', 'inference');
+              state.breathing.set(taskKey, {
+                key: taskKey,
+                nodeId: serverNode.id,
+                node: serverNode,
+                workerNode,
+                agent,
+                serverId: serverNode.id,
+                color: STAGE_STYLES.inference.color,
+                label: `${workerNode.label} → ${serverNode.label} · inference running`,
+                started: performance.now()
+              });
+              touchRouteActivity(workerNode, serverNode, 'inference', {
+                durationMs: 15000,
+                steady: true,
+                label: `${workerNode.label} → ${serverNode.label}`,
+                agent
+              });
+              recordNodeStatus(serverNode, {
+                stage: 'inference',
+                title: `${workerNode.label} → ${serverNode.label} · running`,
+                detail: ev.label || 'inference active on server',
+                agent,
+                server: serverNode.label,
+                taskId: ev.taskId,
+                holdMs: 8000
+              });
+            }
+          });
+        } else {
+          // Server unknown: show the slow breathing glow on the worker itself.
+          const title = `${workerNode.label} · worker running (server location unconfigured)`;
+          spawnNodeFx(workerNode, 'ripple', 'inference');
+          state.breathing.set(taskKey, {
+            key: taskKey,
+            nodeId: workerNode.id,
+            node: workerNode,
+            workerNode,
+            agent,
+            serverId: null,
+            color: STAGE_STYLES.inference.color,
+            label: title,
+            started: now
+          });
+          recordNodeStatus(workerNode, {
+            stage: 'inference',
+            title,
+            detail: 'dashboard confirms worker is running',
+            agent,
+            taskId: ev.taskId,
+            holdMs: 8000
+          });
+        }
+        loop();
+        return true;
+      }
+
+      if (kind === 'response') {
+        const breath = state.breathing.get(taskKey) || (agent && state.breathing.get(agent)) || null;
+        state.breathing.delete(taskKey);
+        if (agent) state.breathing.delete(agent);
+        const workerNode = resolveActorNode('worker:' + (agent || 'codex'), model);
+        const serverNode = resolveServerNode(agent, ev.server || ev.provider || (breath && breath.serverId), model);
+        const toCoordId = ev.toCoordinator || null;
+        const finishAtWorkerOrCoord = () => {
+          if (toCoordId) {
+            const coordNode = resolveActorNode('coord:' + toCoordId, model);
+            const hopTitle = `${workerNode.label} → ${coordNode.label} · result returned`;
+            launchTransfer({
+              fromNode: workerNode,
+              toNode: coordNode,
+              stage: 'response',
+              agent,
+              taskId: ev.taskId,
+              label: hopTitle,
+              onArrive() {
+                spawnNodeFx(coordNode, 'ripple', 'response');
+                spawnNodeFx(coordNode, 'halo', 'response', { duration: 1100 });
+                recordNodeStatus(coordNode, {
+                  stage: 'response',
+                  title: `${serverNode ? serverNode.label + ' → ' : ''}${workerNode.label} → ${coordNode.label} · completed`,
+                  detail: ev.label || 'result verified & delivered',
+                  agent,
+                  server: serverNode ? serverNode.label : null,
+                  taskId: ev.taskId,
+                  holdMs: 5200
+                });
+              }
+            });
+          } else {
+            spawnNodeFx(workerNode, 'halo', 'response', { duration: 1100 });
+            recordNodeStatus(workerNode, {
+              stage: 'response',
+              title: `${serverNode ? serverNode.label + ' → ' : ''}${workerNode.label} · completed`,
+              detail: ev.label || 'response received',
+              agent,
+              server: serverNode ? serverNode.label : null,
+              taskId: ev.taskId,
+              holdMs: 5200
+            });
+          }
+        };
+
+        if (serverNode) {
+          const title = `${serverNode.label} → ${workerNode.label} · response`;
+          touchRouteActivity(serverNode, workerNode, 'response', {
+            durationMs: 2200,
+            steady: false,
+            label: title,
+            agent
+          });
+          recordNodeStatus(serverNode, { stage: 'response', title, detail: '200 OK · response sent', agent, server: serverNode.label, taskId: ev.taskId, telemetry: false });
+          launchTransfer({
+            fromNode: serverNode,
+            toNode: workerNode,
+            stage: 'response',
+            agent,
+            taskId: ev.taskId,
+            label: title,
+            onArrive() {
+              spawnNodeFx(workerNode, 'ripple', 'response');
+              finishAtWorkerOrCoord();
+            }
+          });
+        } else {
+          finishAtWorkerOrCoord();
+        }
+        loop();
+        return true;
+      }
+
+      if (kind === 'fail') {
+        const breath = state.breathing.get(taskKey) || (agent && state.breathing.get(agent)) || null;
+        state.breathing.delete(taskKey);
+        if (agent) state.breathing.delete(agent);
+        const workerNode = agent ? resolveActorNode('worker:' + agent, model) : null;
+        const serverNode = resolveServerNode(agent, ev.server || ev.provider || (breath && breath.serverId), model);
+        const actorNode = ev.actor ? resolveActorNode(ev.actor, model) : null;
+        const targetNode = serverNode || actorNode || workerNode || hostAnchor(model);
+        const reason = ev.reason || ev.detail || 'request failed or timed out';
+        const who = agent ? (serverNode ? `${agent} → ${serverNode.label}` : agent) : (targetNode.label || targetNode.id);
+        const title = `${who} · ${reason}`;
+
+        spawnNodeFx(targetNode, 'flicker', 'fail', { duration: 1650 });
+        if (workerNode && targetNode.id !== workerNode.id) {
+          spawnNodeFx(workerNode, 'flicker', 'fail', { duration: 1200 });
+          touchRouteActivity(workerNode, targetNode, 'fail', { durationMs: 2200, steady: false, label: title, agent });
+        }
+        recordNodeStatus(targetNode, {
+          stage: 'fail',
+          title,
+          detail: reason,
+          agent,
+          server: serverNode ? serverNode.label : null,
+          taskId: ev.taskId,
+          holdMs: 6500
+        });
+        loop();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  function clearPreviewTimers() {
+    for (const id of state.previewTimers) clearTimeout(id);
+    state.previewTimers = [];
+  }
+
+  function ensurePreviewNodes(targetModel, reapply = true) {
+    const m = targetModel || state.model;
+    if (!m) return;
+    if (!m.hostNode) {
+      m.hostNode = { id: 'host:sg', label: 'Singapore (host)', lat: 1.35, lon: 103.82, source: 'host-config', kind: 'host' };
+      if (!m.nodes.some((n) => n.id === m.hostNode.id)) m.nodes.unshift(m.hostNode);
+      state.coordCenter = { lon: m.hostNode.lon, lat: m.hostNode.lat };
+    }
+    const sampleEndpoints = [
+      { id: 'tokyo', label: 'Tokyo · JP', lat: 35.7, lon: 139.7, source: 'configured', kind: 'provider', agents: ['codex'] },
+      { id: 'jakarta-edge', label: 'Jakarta · ID', lat: -6.2, lon: 106.85, source: 'configured', kind: 'provider', agents: ['agy', 'muse'] },
+      { id: 'observed:ORIGIN:CN', label: 'China', lat: 31.23, lon: 121.47, source: 'provider-documented', kind: 'observed', plane: 'ORIGIN', precision: 'country', basis: 'provider-documented', agents: ['dsh'], hosts: ['api.deepseek.com'], vendors: ['DeepSeek'] },
+      { id: 'sydney', label: 'Sydney · AU', lat: -33.9, lon: 151.2, source: 'configured', kind: 'provider', agents: ['pi'] }
+    ];
+    let added = false;
+    for (const ep of sampleEndpoints) {
+      if (!m.nodes.some((n) => n.id === ep.id || n.label === ep.label)) {
+        m.nodes.push(ep);
+        added = true;
+      }
+      if (ep.kind === 'provider' && !m.arcs.some((a) => a.to === ep.id)) {
+        m.arcs.push({ from: m.hostNode.id, to: ep.id, agents: ep.agents, active: false, stale: false });
+        added = true;
+      }
+    }
+    if (reapply && added && state.map && state.map.isStyleLoaded && state.map.isStyleLoaded()) {
+      applyData(state.map, m, state.ctx || {});
+    }
+  }
+
+  // Labeled preview scenarios for visual review ('live' | 'complete' | 'failed' | 'concurrent').
+  function runActivityPreview(mode) {
+    clearPreviewTimers();
+    const m = ['complete', 'failed', 'concurrent'].includes(mode) ? mode : 'live';
+    state.activityMode = m;
+    storeSet(STORE_ACTIVITY, m);
+    state.transfers = [];
+    state.fx = [];
+    state.breathing.clear();
+    state.routeActivity.clear();
+    state.nodeStatus.clear();
+    state.telemetry = [];
+    if (m === 'live') {
+      loop();
+      return m;
+    }
+    ensurePreviewNodes();
+    const after = (ms, fn) => {
+      const id = setTimeout(() => { if (state.activityMode === m) fn(); }, ms);
+      state.previewTimers.push(id);
+    };
+
+    const runCycle = () => {
+      if (state.activityMode !== m) return;
+      if (m === 'complete') {
+        // 1. Dispatch: claude -> hermes -> codex (cyan)
+        handleEvent({ kind: 'collab', from: 'claude', to: 'hermes', stage: 'dispatch', label: 'plan authorized' });
+        after(380, () => handleEvent({ kind: 'collab', from: 'hermes', to: 'jev', stage: 'inference', label: 'JEV routing check' }));
+        after(760, () => handleEvent({ kind: 'collab', from: 'jev', to: 'hermes', stage: 'response', label: 'JEV approved (p=0.92)' }));
+        after(1150, () => handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', server: 'tokyo', taskId: 'preview-1', label: 'p4e-routing → codex' }));
+        // 2. Inference: codex -> Tokyo (violet pulse + server breathing glow)
+        after(1950, () => handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'preview-1', label: 'gpt-6.1-sol @ Tokyo' }));
+        // 3. Response: Tokyo -> codex -> hermes (mint-green reverse + completion halo + route fade)
+        after(4900, () => handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 'preview-1', label: 'verified · 0 errors' }));
+        after(9600, runCycle);
+      } else if (m === 'failed') {
+        // 1. Dispatch -> 2. Inference -> 4. Amber failure flicker + status label
+        handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', label: 'ui-globe → agy' });
+        after(850, () => handleEvent({ kind: 'inference', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', label: 'gemini-3.8-flash @ Jakarta' }));
+        after(3100, () => handleEvent({ kind: 'fail', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', reason: 'upstream timeout (504)' }));
+        after(8200, runCycle);
+      } else if (m === 'concurrent') {
+        // Simultaneous tasks: staggered local dispatches + aggregated burst on codex->Tokyo + dsh->China
+        handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'core-api → codex' });
+        handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'dsh', server: 'observed:ORIGIN:CN', taskId: 'conc-b1', label: 'review-audit → dsh' });
+        after(950, () => {
+          // Two rapid inference requests on codex->Tokyo aggregate into a (×2) pulse,
+          // while dsh->China staggers cleanly beside it.
+          handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'batch 1 @ Tokyo' });
+          handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'batch 2 @ Tokyo' });
+          handleEvent({ kind: 'inference', agent: 'dsh', server: 'observed:ORIGIN:CN', taskId: 'conc-b1', label: 'deepseek-flash @ China' });
+        });
+        after(4400, () => {
+          handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 'conc-a1', label: 'codex batch complete' });
+          handleEvent({ kind: 'response', agent: 'dsh', server: 'observed:ORIGIN:CN', toCoordinator: 'hermes', taskId: 'conc-b1', label: 'dsh review accepted' });
+        });
+        after(9600, runCycle);
+      }
+    };
+    runCycle();
+    loop();
+    return m;
+  }
+
+  function currentActivityMode() {
+    return state.activityMode || 'live';
+  }
+
+  function activeActivityState() {
+    return {
+      mode: state.activityMode,
+      motionReduced: !state.motionOK,
+      transfers: state.transfers.map((t) => ({ id: t.id, stage: t.stage, from: t.fromNode.id, to: t.toNode.id, count: t.count, t: t.t, label: t.label })),
+      breathing: [...state.breathing.values()].map((b) => ({ key: b.key, nodeId: b.nodeId, agent: b.agent, serverId: b.serverId, label: b.label })),
+      fx: state.fx.map((f) => ({ kind: f.kind, stage: f.stage, nodeId: f.nodeId })),
+      statuses: [...state.nodeStatus.values()].map((s) => ({ nodeId: s.nodeId, stage: s.stage, title: s.title, detail: s.detail })),
+      telemetry: state.telemetry.map((t) => ({ stage: t.stage, tag: t.tag, text: t.text, count: t.count }))
+    };
+  }
+
+  function ensureHudElement() {
+    if (!state.host || !root.document || typeof root.document.createElement !== 'function') return null;
+    if (state.hudEl && state.host.contains && state.host.contains(state.hudEl)) return state.hudEl;
+    try {
+      const el = root.document.createElement('div');
+      el.className = 'geo-hud-layer';
+      el.setAttribute('aria-live', 'polite');
+      if (typeof state.host.appendChild === 'function') state.host.appendChild(el);
+      state.hudEl = el;
+      return el;
+    } catch { return null; }
+  }
+
+  function renderHudOverlay(map, now) {
+    const hud = ensureHudElement();
+    if (!hud) return;
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    state.telemetry = state.telemetry.filter((t) => now < t.until);
+
+    // Show floating on-globe status labels on hover/focus, on active failure
+    // flicker nodes, or in reduced-motion mode — de-overlapped so labels never
+    // stack on top of each other or cover the host cluster pulses.
+    const candidates = [];
+    for (const st of state.nodeStatus.values()) {
+      const isHovered = state.hoveredNodeId === st.nodeId;
+      const isSelected = state.selectedAgent && (st.agent === state.selectedAgent || st.nodeId === 'worker:' + state.selectedAgent);
+      const isFail = st.stage === 'fail' && now < st.badgeUntil;
+      const isReducedActive = !state.motionOK && now < st.badgeUntil;
+      if (!isHovered && !isSelected && !isFail && !isReducedActive) continue;
+      if (!isPointVisibleOnGlobe(st.lon, st.lat, map)) continue;
+      let pt = null;
+      try { pt = map && map.project && map.project([st.lon, st.lat]); } catch { pt = null; }
+      if (!pt || (!pt.x && !pt.y)) continue;
+      const prio = isHovered || isSelected ? 3 : isFail ? 2 : 1;
+      candidates.push({ st, x: Math.round(pt.x), y: Math.round(pt.y), prio });
+    }
+    candidates.sort((a, b) => b.prio - a.prio || b.st.at - a.st.at);
+
+    const placed = [];
+    const badges = [];
+    for (const c of candidates) {
+      if (badges.length >= (state.motionOK ? 1 : 2)) break;
+      let y = c.y;
+      for (const p of placed) {
+        if (Math.abs(c.x - p.x) < 150 && Math.abs(y - p.y) < 28) {
+          y = p.y - 28;
+        }
+      }
+      placed.push({ x: c.x, y });
+      badges.push(
+        `<div class="geo-node-badge ${esc(c.st.cls)}" style="left:${c.x}px;top:${y}px">` +
+        `${esc(c.st.title)}</div>`
+      );
+    }
+
+    const modeTag = state.activityMode !== 'live'
+      ? `<span class="geo-telemetry-tag">Preview · ${esc(state.activityMode)}</span>`
+      : (!state.motionOK ? `<span class="geo-telemetry-tag">Steady · reduced motion</span>` : '');
+    const chips = state.telemetry.slice(0, 2).map((t) =>
+      `<span class="geo-telemetry-chip ${esc(t.cls)}"><i class="geo-stage-dot"></i>` +
+      `<b>${esc(t.tag)}</b><span>${esc(t.text)}${t.count > 1 ? ' ×' + t.count : ''}</span></span>`
+    ).join('');
+    const bar = (modeTag || chips)
+      ? `<div class="geo-telemetry-bar">${modeTag}${chips}</div>`
+      : '';
+    const html = badges.join('') + bar;
+    if (hud._lastHtml !== html) {
+      hud.innerHTML = html;
+      hud._lastHtml = html;
+    }
+  }
+
+  function paintActivityFrame(map, now, dt) {
+    if (!map || !state.model) return;
+    const model = state.model;
+    const motion = state.motionOK;
+    const isGlobe = projection() === 'globe';
+    const c = (map.getCenter && map.getCenter()) || { lng: GLOBE_LON, lat: GLOBE_LAT };
+    const viewCenter = { lat: c.lat, lon: c.lng };
+    const minCos = isGlobe ? globeHorizonCos(map) : -1;
+    const clipCoords = (coords) => {
+      if (!isGlobe) return [coords];
+      return clipLineToHemisphere(coords, viewCenter, minCos);
+    };
+
+    // 1. Coordinators & active worker satellite nodes around the host ring.
+    if (state.coordCenter) {
+      state.coordAngle += motion ? dt * 0.75 : 0;
+      const coordFeats = [];
+      COORDINATOR_RING.forEach((info, i) => {
+        const a = state.coordAngle + (i * Math.PI * 2) / 3;
+        const lon = state.coordCenter.lon + Math.cos(a) * 3.1;
+        const lat = state.coordCenter.lat + Math.sin(a) * 2.1;
+        if (!isPointVisibleOnGlobe(lon, lat, map)) return;
+        const st = state.nodeStatus.get('coord:' + info.id);
+        const active = st && now < st.badgeUntil;
+        coordFeats.push({
+          type: 'Feature',
+          properties: {
+            id: 'coord:' + info.id,
+            name: info.id,
+            role: info.role,
+            color: active ? st.color : info.color,
+            radius: active ? 4.2 : 3.0
+          },
+          geometry: { type: 'Point', coordinates: [lon, lat] }
+        });
+      });
+      try { map.getSource('a2m-coords').setData({ type: 'FeatureCollection', features: coordFeats }); } catch {}
+
+      const workerFeats = [];
+      for (const ag of state.activeWorkers) {
+        const wNode = resolveActorNode('worker:' + ag, model);
+        if (!isPointVisibleOnGlobe(wNode.lon, wNode.lat, map)) continue;
+        const st = state.nodeStatus.get(wNode.id);
+        const isBreathing = state.breathing.has(ag) || [...state.breathing.values()].some((b) => b.agent === ag);
+        const color = isBreathing ? STAGE_STYLES.inference.color : (st && now < st.badgeUntil ? st.color : '#38bdf8');
+        workerFeats.push({
+          type: 'Feature',
+          properties: {
+            id: wNode.id,
+            label: ag,
+            agent: ag,
+            color,
+            fill: isBreathing ? '#1e1038' : '#081528',
+            radius: isBreathing || (st && now < st.badgeUntil) ? 4.4 : 3.6
+          },
+          geometry: { type: 'Point', coordinates: [wNode.lon, wNode.lat] }
+        });
+      }
+      try {
+        const ws = map.getSource('a2m-workers');
+        if (ws) ws.setData({ type: 'FeatureCollection', features: workerFeats });
+      } catch {}
+    }
+
+    // 2. Advance in-flight directional light pulses & build compact fading trails.
+    const liveTransfers = [];
+    const trailFeats = [];
+    const headFeats = [];
+    for (const tr of state.transfers) {
+      if (now < tr.born) {
+        liveTransfers.push(tr);
+        continue;
+      }
+      if (!tr.launched) {
+        tr.launched = true;
+        const fNow = tr.fromNode.actor ? resolveActorNode(tr.fromNode.id, model) : tr.fromNode;
+        spawnNodeFx(fNow, 'flash', tr.stage);
+      }
+      tr.t = Math.min(1, (now - tr.born) / tr.duration);
+      const fromNow = tr.fromNode.actor ? resolveActorNode(tr.fromNode.id, model) : tr.fromNode;
+      const toNow = tr.toNode.actor ? resolveActorNode(tr.toNode.id, model) : tr.toNode;
+      const curve = buildTransferCurve(fromNow, toNow, 48);
+      const maxIdx = curve.length - 1;
+      const headFloat = tr.t * maxIdx;
+      const headIdx = Math.min(maxIdx, Math.max(0, Math.round(headFloat)));
+      const headPt = curve[headIdx];
+
+      if (headPt && isPointVisibleOnGlobe(headPt[0], headPt[1], map)) {
+        headFeats.push({
+          type: 'Feature',
+          properties: {
+            color: tr.color,
+            core: tr.core,
+            radius: 3.6 + Math.min(3, tr.count - 1) * 0.65,
+            label: tr.label
+          },
+          geometry: { type: 'Point', coordinates: headPt }
+        });
+      }
+
+      // 4 tapering trail segments behind the pulse head (~16% of arc length).
+      const tailSpan = Math.max(4, Math.round(maxIdx * 0.16));
+      const segCount = 4;
+      for (let s = 0; s < segCount; s++) {
+        const f0 = s / segCount;
+        const f1 = (s + 1) / segCount;
+        const iEnd = Math.max(0, Math.round(headFloat - f0 * tailSpan));
+        const iStart = Math.max(0, Math.round(headFloat - f1 * tailSpan));
+        if (iEnd <= iStart) continue;
+        const slice = curve.slice(iStart, iEnd + 1);
+        for (const clipped of clipCoords(slice)) {
+          const fade = 1 - f0 * 0.82;
+          trailFeats.push({
+            type: 'Feature',
+            properties: {
+              color: tr.color,
+              width: (3.2 + Math.min(2, tr.count - 1) * 0.5) * fade,
+              opacity: 0.88 * fade
+            },
+            geometry: { type: 'LineString', coordinates: clipped }
+          });
+        }
+      }
+
+      if (tr.t >= 1) {
+        const arrNode = tr.toNode.actor ? resolveActorNode(tr.toNode.id, model) : tr.toNode;
+        for (const cb of tr.callbacks) {
+          try { cb(arrNode); } catch { /* callback best effort */ }
+        }
+      } else {
+        liveTransfers.push(tr);
+      }
+    }
+    state.transfers = liveTransfers;
+
+    // Include any legacy particles injected via state.particles.
+    if (motion && state.particles.length) {
+      for (const p of state.particles) {
+        p.t += dt * p.speed * (p.burst > 0 ? 3 : 1);
+        if (p.t >= 1) {
+          if (p.burst > 0) { p.burst -= 1; p.t = 0; if (p.burst <= 0) p.dead = true; }
+          else p.t %= 1;
+        }
+        if (!p.dead && p.from && p.to) {
+          const pt = gcPoint(p.from, p.to, p.t);
+          if (pt && isPointVisibleOnGlobe(pt[0], pt[1], map)) {
+            headFeats.push({
+              type: 'Feature',
+              properties: { color: p.color, core: '#ffffff', radius: 3.2 },
+              geometry: { type: 'Point', coordinates: pt }
+            });
+          }
+        }
+      }
+      state.particles = state.particles.filter((p) => !p.dead);
+    }
+
+    try {
+      const ts = map.getSource('a2m-pulse-trails');
+      if (ts) ts.setData({ type: 'FeatureCollection', features: trailFeats });
+      const ps = map.getSource('a2m-particles');
+      if (ps) ps.setData({ type: 'FeatureCollection', features: headFeats });
+    } catch {}
+
+    // 3. Node effects: launch flashes, arrival ripples, slow breathing glows,
+    // completion halos, and amber failure flickers.
+    const glowFeats = [];
+    const ringFeats = [];
+
+    // Slow breathing glow on active inference servers (or workers when server is unknown).
+    for (const b of state.breathing.values()) {
+      const node = b.node && b.node.actor ? resolveActorNode(b.node.id, model) : b.node;
+      if (!node || !isPointVisibleOnGlobe(node.lon, node.lat, map)) continue;
+      const wave = motion ? 0.5 + 0.5 * Math.sin((now - b.started) / 360) : 0.75;
+      glowFeats.push({
+        type: 'Feature',
+        properties: {
+          color: b.color,
+          radius: motion ? 11 + wave * 6.5 : 14,
+          fillOpacity: motion ? 0.16 + wave * 0.22 : 0.26,
+          blur: 0.85,
+          strokeWidth: 1.8,
+          strokeOpacity: motion ? 0.35 + wave * 0.45 : 0.75
+        },
+        geometry: { type: 'Point', coordinates: [node.lon, node.lat] }
+      });
+    }
+
+    // Transient node effects (flash, ripple, halo, flicker).
+    const liveFx = [];
+    for (const f of state.fx) {
+      const age = (now - f.born) / f.duration;
+      if (age >= 1) continue;
+      liveFx.push(f);
+      const pos = f.actor ? resolveActorNode(f.nodeId, model) : f;
+      if (!isPointVisibleOnGlobe(pos.lon, pos.lat, map)) continue;
+
+      if (f.kind === 'flash') {
+        const ease = 1 - age;
+        glowFeats.push({
+          type: 'Feature',
+          properties: {
+            color: f.color,
+            radius: 4 + age * 10,
+            fillOpacity: 0.78 * ease,
+            blur: 0.45,
+            strokeWidth: 2,
+            strokeOpacity: 0.9 * ease
+          },
+          geometry: { type: 'Point', coordinates: [pos.lon, pos.lat] }
+        });
+      } else if (f.kind === 'ripple') {
+        const ease = 1 - Math.pow(age, 0.85);
+        ringFeats.push({
+          type: 'Feature',
+          properties: {
+            color: f.color,
+            fill: 'transparent',
+            fillOpacity: 0,
+            radius: 5 + age * 18,
+            strokeWidth: 2.2 * ease + 0.5,
+            opacity: 0.92 * ease
+          },
+          geometry: { type: 'Point', coordinates: [pos.lon, pos.lat] }
+        });
+      } else if (f.kind === 'halo') {
+        const bell = Math.sin(age * Math.PI);
+        glowFeats.push({
+          type: 'Feature',
+          properties: {
+            color: f.color,
+            radius: motion ? 8 + age * 12 : 13,
+            fillOpacity: motion ? 0.34 * bell : 0.25,
+            blur: 0.7,
+            strokeWidth: 2.0,
+            strokeOpacity: motion ? 0.82 * (1 - age) : 0.8
+          },
+          geometry: { type: 'Point', coordinates: [pos.lon, pos.lat] }
+        });
+      } else if (f.kind === 'flicker') {
+        // Multi-beat amber flicker: 3 distinct intensity pulses.
+        const beat = motion ? (0.35 + 0.65 * Math.abs(Math.sin(age * Math.PI * 5.5))) * (1 - age * 0.75) : 0.85;
+        glowFeats.push({
+          type: 'Feature',
+          properties: {
+            color: f.color,
+            radius: motion ? 9 + beat * 7 : 14,
+            fillOpacity: 0.38 * beat,
+            blur: 0.55,
+            strokeWidth: 2.4,
+            strokeOpacity: 0.95 * beat
+          },
+          geometry: { type: 'Point', coordinates: [pos.lon, pos.lat] }
+        });
+        ringFeats.push({
+          type: 'Feature',
+          properties: {
+            color: f.color,
+            fill: 'transparent',
+            fillOpacity: 0,
+            radius: 6 + (age * 2 % 1) * 14,
+            strokeWidth: 2.2,
+            opacity: 0.88 * beat
+          },
+          geometry: { type: 'Point', coordinates: [pos.lon, pos.lat] }
+        });
+      }
+    }
+    state.fx = liveFx;
+
+    // Legacy state.pulses support.
+    if (state.pulses.length) {
+      const liveP = [];
+      for (const pu of state.pulses) {
+        const age = (now - pu.born) / PULSE_MS;
+        if (age >= 1) continue;
+        liveP.push(pu);
+        if (!isPointVisibleOnGlobe(pu.lon, pu.lat, map)) continue;
+        ringFeats.push({
+          type: 'Feature',
+          properties: {
+            color: pu.color || '#f59e0b',
+            radius: motion ? 6 + ageOf(now, pu) * 22 : 14,
+            opacity: motion ? 0.9 * (1 - ageOf(now, pu)) : 0.75
+          },
+          geometry: { type: 'Point', coordinates: [pu.lon, pu.lat] }
+        });
+      }
+      state.pulses = liveP;
+    }
+
+    try {
+      const nf = map.getSource('a2m-node-fx');
+      if (nf) nf.setData({ type: 'FeatureCollection', features: glowFeats });
+      const pf = map.getSource('a2m-pulses');
+      if (pf) pf.setData({ type: 'FeatureCollection', features: ringFeats });
+    } catch {}
+
+    // 4. Route arcs: keep idle connections faint (0.12), illuminate active/fading
+    // transfer routes in stage color, and clip every segment to the visible hemisphere.
+    const dim = cssVar('--dim', '#8fa3bd');
+    const accent = cssVar('--accent', '#38bdf8');
+    const selected = state.selectedAgent;
+    const arcFeats = [];
+    const seenPairs = new Set();
+
+    const pushClippedArc = (fromNode, toNode, props) => {
+      if (!fromNode || !toNode) return;
+      const rawCurve = buildTransferCurve(fromNode, toNode, ARC_POINTS);
+      for (const seg of clipCoords(rawCurve)) {
+        arcFeats.push({
+          type: 'Feature',
+          properties: props,
+          geometry: { type: 'LineString', coordinates: seg }
+        });
+      }
+    };
+
+    for (const a of model.arcs || []) {
+      const from = model.nodes.find((n) => n.id === a.from);
+      const to = model.nodes.find((n) => n.id === a.to);
+      if (!from || !to) continue;
+      const pairKey = [from.id, to.id].sort().join('↔');
+      seenPairs.add(pairKey);
+      const act = state.routeActivity.get(pairKey);
+      const actAlive = act && (act.steady || now < act.until);
+      const actFade = actAlive ? (act.steady ? 1 : Math.min(1, (act.until - now) / 1100)) : 0;
+      const lit = selected && (a.agents || []).includes(selected);
+      const color = lit ? '#ffffff' : actAlive ? act.color : a.active ? accent : dim;
+      const width = lit ? 2.8 : actAlive ? 1.3 + 1.1 * actFade : a.active ? 1.8 : 1.1;
+      const opacity = lit ? 0.95 : actAlive ? 0.14 + 0.62 * actFade : a.active ? 0.45 : a.stale ? 0.22 : 0.12;
+      const glowOpacity = lit ? 0.28 : actAlive ? 0.24 * actFade : a.active ? 0.12 : 0.0;
+      pushClippedArc(from, to, {
+        from: a.from,
+        to: a.to,
+        agents: (a.agents || []).join(','),
+        dashed: !!a.stale,
+        color,
+        width,
+        opacity,
+        glowOpacity
+      });
+    }
+
+    // Transient activity routes (e.g. hermes -> worker, worker -> server, worker -> observed origin).
+    for (const [key, act] of state.routeActivity.entries()) {
+      const alive = act.steady || now < act.until;
+      if (!alive) {
+        state.routeActivity.delete(key);
+        continue;
+      }
+      if (seenPairs.has(key)) continue;
+      const fade = act.steady ? 1 : Math.min(1, (act.until - now) / 1100);
+      const fNode = act.fromNode.actor ? resolveActorNode(act.fromNode.id, model) : act.fromNode;
+      const tNode = act.toNode.actor ? resolveActorNode(act.toNode.id, model) : act.toNode;
+      pushClippedArc(fNode, tNode, {
+        from: fNode.label || fNode.id,
+        to: tNode.label || tNode.id,
+        agents: (act.agents || []).join(','),
+        dashed: false,
+        color: act.color,
+        width: 1.2 + 1.1 * fade,
+        opacity: 0.12 + 0.64 * fade,
+        glowOpacity: 0.22 * fade
+      });
+    }
+
+    try {
+      const as = map.getSource('a2m-arcs');
+      if (as) as.setData({ type: 'FeatureCollection', features: arcFeats });
+    } catch {}
+
+    // Hemisphere-clip observed links too so nothing passes behind Earth.
+    const host = model.hostNode;
+    if (host) {
+      const obs = model.nodes.filter((n) => n.kind === 'observed');
+      const obsColor = (n) => (n.plane === 'ORIGIN' ? '#4ade80' : '#f5a524');
+      const obsLinks = [];
+      for (const n of obs) {
+        for (const seg of clipCoords(gcArc(host, n, ARC_POINTS))) {
+          obsLinks.push({
+            type: 'Feature',
+            properties: { color: obsColor(n) },
+            geometry: { type: 'LineString', coordinates: seg }
+          });
+        }
+      }
+      try {
+        const ols = map.getSource('a2m-observed-links');
+        if (ols) ols.setData({ type: 'FeatureCollection', features: obsLinks });
+      } catch {}
+    }
+
+    renderHudOverlay(map, now);
+  }
+
   function applyData(map, model, ctx) {
+    if (state.activityMode !== 'live') ensurePreviewNodes(model, false);
     const accent = cssVar('--accent', '#56ccf2');
     const dim = cssVar('--dim', '#8fa3bd');
-    const coral = cssVar('--coral', '#ff7a90');
-    const violet = '#c084fc';
-    const selected = (ctx && ctx.selectedAgent) || null;
 
     const host = model.hostNode;
     if (host) {
@@ -1119,8 +2315,12 @@
     } else {
       map.getSource('a2m-host').setData({ type: 'FeatureCollection', features: [] });
     }
-    // Coordinators orbit the host; positions advance in the frame loop.
     state.coordCenter = host ? { lon: host.lon, lat: host.lat } : null;
+
+    for (const id of (ctx && ctx.busy) || []) state.activeWorkers.add(String(id).toLowerCase());
+    for (const a of model.arcs || []) {
+      for (const id of a.agents || []) state.activeWorkers.add(String(id).toLowerCase());
+    }
 
     map.getSource('a2m-providers').setData({ type: 'FeatureCollection', features:
       model.nodes.filter((n) => n.kind === 'provider').map((n) => ({
@@ -1146,51 +2346,12 @@
         vendors: n.vendors.join(', '), source: n.source || '', color: obsColor(n),
         fill: n.plane === 'ORIGIN' ? obsColor(n) : '#0b1526', radius: n.plane === 'ORIGIN' ? 6 : 4 },
       geometry: { type: 'Point', coordinates: [n.lon, n.lat] } })) });
-    map.getSource('a2m-observed-links').setData({ type: 'FeatureCollection', features: host ? obs.map((n) => ({
-      type: 'Feature', properties: { color: obsColor(n) },
-      geometry: { type: 'LineString', coordinates: gcArc(host, n, ARC_POINTS) } })) : [] });
 
-    map.getSource('a2m-arcs').setData({ type: 'FeatureCollection', features:
-      model.arcs.map((a) => {
-        const from = model.nodes.find((n) => n.id === a.from);
-        const to = model.nodes.find((n) => n.id === a.to);
-        const lit = selected && a.agents.includes(selected);
-        return { type: 'Feature',
-          properties: { from: a.from, to: a.to, agents: a.agents.join(','),
-            dashed: !!a.stale,
-            color: lit ? '#ffffff' : a.active ? accent : a.stale ? dim : dim,
-            width: lit ? 3 : a.active ? 2.5 : 1.5,
-            opacity: lit ? 1 : a.active ? 0.95 : a.stale ? 0.5 : 0.2 },
-          geometry: { type: 'LineString', coordinates: gcArc(from, to, ARC_POINTS) } };
-      }) });
-
-    // (Re)seed particles: 1-3 per busy arc, capped at MAX_PARTICLES.
-    const motion = state.motionOK;
-    const parts = [];
-    if (motion) {
-      for (const a of model.arcs) {
-        if (!a.active) continue;
-        const from = model.nodes.find((n) => n.id === a.from);
-        const to = model.nodes.find((n) => n.id === a.to);
-        const deltas = (ctx && ctx.tokenDelta) || {};
-        const boost = a.agents.reduce((s, id) => s + (Number(deltas[id]) || 0), 0);
-        const count = Math.min(3, 1 + (boost > 0 ? 2 : 0));
-        for (let i = 0; i < count && parts.length < MAX_PARTICLES; i++) {
-          parts.push({ from, to, t: (i / count + Math.random() * 0.2) % 1,
-            speed: 0.06 * (1 + Math.min(boost, 200) / 100),
-            color: accent, burst: 0 });
-        }
-      }
-    }
-    // Keep injected bursts across data refreshes.
-    for (const p of state.particles) {
-      if (p.burst > 0 && parts.length < MAX_PARTICLES) parts.push(p);
-    }
-    state.particles = parts.slice(0, MAX_PARTICLES);
     state.model = model;
     fitToNodes(map, model);
     refreshGrid(map, true);
     refreshShade(map);
+    paintActivityFrame(map, performance.now(), 0.016);
   }
 
   // Zoom at which the whole globe fits the panel with a small margin. MapLibre's
@@ -1258,50 +2419,9 @@
         refreshGrid(map);
       } catch { /* mid-transition */ }
     }
-    // Coordinators orbit the host ring.
-    if (state.coordCenter) {
-      state.coordAngle += motion ? dt * 0.9 : 0;
-      const names = ['claude', 'hermes', 'jev'];
-      map.getSource('a2m-coords').setData({ type: 'FeatureCollection', features:
-        names.map((name, i) => {
-          const a = state.coordAngle + (i * Math.PI * 2) / 3;
-          return { type: 'Feature', properties: { name },
-            geometry: { type: 'Point', coordinates: [
-              state.coordCenter.lon + Math.cos(a) * 2.6,
-              state.coordCenter.lat + Math.sin(a) * 1.7 ] } };
-        }) });
-    }
-    if (motion && state.particles.length) {
-      for (const p of state.particles) {
-        p.t += dt * p.speed * (p.burst > 0 ? 3 : 1);
-        if (p.t >= 1) {
-          if (p.burst > 0) { p.burst -= 1; p.t = 0; if (p.burst <= 0) p.dead = true; }
-          else p.t %= 1;
-        }
-      }
-      map.getSource('a2m-particles').setData({ type: 'FeatureCollection', features:
-        state.particles.filter((p) => !p.dead).map((p) => {
-          const c = gcPoint(p.from, p.to, p.t);
-          return { type: 'Feature', properties: { color: p.color },
-            geometry: { type: 'Point', coordinates: c } };
-        }) });
-      state.particles = state.particles.filter((p) => !p.dead);
-    }
-    if (state.pulses.length) {
-      const live = [];
-      for (const pu of state.pulses) {
-        const age = (now - pu.born) / PULSE_MS;
-        if (age >= 1) continue;
-        live.push(pu);
-      }
-      state.pulses = live;
-      map.getSource('a2m-pulses').setData({ type: 'FeatureCollection', features:
-        live.map((pu) => ({ type: 'Feature',
-          properties: motion
-            ? { radius: 6 + ageOf(now, pu) * 26, opacity: 0.9 * (1 - ageOf(now, pu)) }
-            : { radius: 14, opacity: 0.7 },
-          geometry: { type: 'Point', coordinates: [pu.lon, pu.lat] } })) });
-    }
+
+    paintActivityFrame(map, now, dt);
+
     // Simulated sun: live mode tracks the real UTC clock (repainted at most
     // every 30 s — the terminator barely moves); preview mode sweeps from
     // SE Asia pre-dawn through sunrise and daylight. Reduced motion freezes
@@ -1335,18 +2455,27 @@
     return edge && edge.pop ? `${edge.pop} · ${edge.cdn || 'cdn'}${edge.stale ? ' · stale' : ''}` : '';
   }
 
+  function statusBannerHtml(nodeId, esc) {
+    const st = nodeId && state.nodeStatus.get(nodeId);
+    if (!st) return '';
+    return `<div class="geo-tip-status ${esc(st.cls)}">${esc(st.title)}${st.detail ? ' · ' + esc(st.detail) : ''}</div>`;
+  }
+
   function popupHtml(props, ctx) {
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     if (props.kind === 'grid') {
-      const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
-        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       return `<div class="geo-tip"><b>${esc(props.label || 'Solar time grid')}</b>` +
         `<div class="geo-tip-dim">${esc(props.sub || 'Solar time grid')}</div></div>`;
     }
+    const banner = statusBannerHtml(props.id, esc);
+    if (props.kind === 'coordinator' || props.kind === 'worker') {
+      return `<div class="geo-tip">${banner}<b>${esc(props.label)}</b>` +
+        `<div class="geo-tip-dim">${esc(props.role || 'worker agent on host cluster')}</div></div>`;
+    }
     if (props.kind === 'observed') {
-      const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
-        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       const edge = props.plane !== 'ORIGIN';
-      return `<div class="geo-tip"><b>${esc(edge ? 'edge · ' : 'origin · ')}${esc(props.label)}</b>` +
+      return `<div class="geo-tip">${banner}<b>${esc(edge ? 'edge · ' : 'origin · ')}${esc(props.label)}</b>` +
         `<div class="geo-tip-dim">${esc(edge
           ? 'measured PoP where TLS ends' + (props.vendors ? ' (' + props.vendors + ')' : '') + ' — not where inference runs'
           : props.basis === 'provider-documented'
@@ -1356,8 +2485,6 @@
         `<div class="geo-tip-dim">hosts · ${esc(props.hosts)}</div>` +
         (props.source ? `<div class="geo-tip-dim">source · ${esc(props.source)} (fleet-geo)</div>` : '') + '</div>';
     }
-    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const meta = (ctx && ctx.agentMeta) || {};
     if (props.kind === 'node') {
       const agents = String(props.agents || '').split(',').filter(Boolean);
@@ -1366,7 +2493,7 @@
         return `<div class="geo-tip-agent"><button type="button" data-geo-agent="${esc(id)}">${esc(id)}</button>` +
           `<span>${esc(m.model || 'model unknown')} · ${esc(m.status || 'idle')} · headroom ${esc(m.headroom || 'unknown')}</span></div>`;
       }).join('') || '<div class="geo-tip-dim">no bound agents</div>';
-      return `<div class="geo-tip"><b>${esc(props.label)}</b>` +
+      return `<div class="geo-tip">${banner}<b>${esc(props.label)}</b>` +
         `<div class="geo-tip-dim">location source: ${esc(props.source)}${props.approx ? ' (approx)' : ''}${props.stale ? ' · stale' : ''}</div>` +
         (props.edge ? `<div class="geo-tip-dim" title="ingress nearest this host, not where inference runs">edge · ${esc(props.edge)}</div>` : '') +
         (props.observed ? `<div class="geo-tip-dim" title="fleet-geo observe_endpoints saw these agents connect to this host">observed · ${esc(props.observed)}</div>` : '') +
@@ -1378,7 +2505,7 @@
       return `<div class="geo-tip-agent"><button type="button" data-geo-agent="${esc(id)}">${esc(id)}</button>` +
         `<span>${esc(m.model || 'model unknown')} · ${esc(m.status || 'idle')}</span></div>`;
     }).join('') || '<div class="geo-tip-dim">no bound agents</div>';
-    return `<div class="geo-tip"><b>${esc(props.from)} → ${esc(props.to)}</b>` +
+    return `<div class="geo-tip">${banner}<b>${esc(props.from)} → ${esc(props.to)}</b>` +
       `<div class="geo-tip-dim">configured binding · ${props.dashed ? 'stale' : props.active ? 'busy' : 'idle'}</div>${rows}</div>`;
   }
 
@@ -1391,7 +2518,7 @@
       return state.popup;
     };
     const describe = (e) => {
-      const feats = map.queryRenderedFeatures(e.point, { layers: ['a2m-observed', 'a2m-providers', 'a2m-host-dot', 'a2m-arc-line',
+      const feats = map.queryRenderedFeatures(e.point, { layers: ['a2m-coords', 'a2m-workers', 'a2m-observed', 'a2m-providers', 'a2m-host-dot', 'a2m-arc-line',
         'a2m-grid-prime', 'a2m-grid-equator', 'a2m-grid-meridians'] });
       return feats && feats[0];
     };
@@ -1400,30 +2527,40 @@
       const f = describe(e);
       const pop = popup();
       if (!pop) return;
-      if (!f) { pop.remove(); map.getCanvas().style.cursor = ''; return; }
+      if (!f) {
+        state.hoveredNodeId = null;
+        pop.remove();
+        map.getCanvas().style.cursor = '';
+        return;
+      }
       map.getCanvas().style.cursor = 'pointer';
       const isArc = f.layer.id === 'a2m-arc-line';
       const p = f.properties || {};
+      state.hoveredNodeId = p.id || null;
       let html;
       if (isArc) {
-        html = popupHtml({ agents: p.agents, from: p.from, to: p.to, dashed: p.dashed, active: p.opacity > 0.5 }, live());
+        html = popupHtml({ agents: p.agents, from: p.from, to: p.to, dashed: p.dashed, active: p.opacity > 0.35 }, live());
+      } else if (f.layer.id === 'a2m-coords') {
+        html = popupHtml({ kind: 'coordinator', id: p.id, label: p.name, role: p.role });
+      } else if (f.layer.id === 'a2m-workers') {
+        html = popupHtml({ kind: 'worker', id: p.id, label: p.label, role: 'worker agent on host cluster' });
       } else if (f.layer.id === 'a2m-observed') {
-        html = popupHtml({ kind: 'observed', label: p.label, plane: p.plane, basis: p.basis, precision: p.precision,
+        html = popupHtml({ kind: 'observed', id: p.id, label: p.label, plane: p.plane, basis: p.basis, precision: p.precision,
           agents: p.agents, hosts: p.hosts, vendors: p.vendors, source: p.source });
       } else if ((f.layer.id || '').indexOf('a2m-grid') === 0) {
         html = popupHtml({ kind: 'grid', label: p.label, sub: p.sub });
       } else if (f.layer.id === 'a2m-host-dot') {
         const h = state.model && state.model.hostNode;
-        html = popupHtml({ kind: 'node', label: (h && h.label) || 'host',
+        html = popupHtml({ kind: 'node', id: h && h.id, label: (h && h.label) || 'host',
           source: (h && h.source) || 'host-config', stale: !!(h && h.stale),
           agents: ((state.model && state.model.arcs) || []).flatMap((a) => a.agents).filter((v, i, a) => a.indexOf(v) === i).join(',') }, live());
       } else {
-        html = popupHtml({ kind: 'node', label: p.label, source: p.source,
+        html = popupHtml({ kind: 'node', id: p.id, label: p.label, source: p.source,
           approx: p.source === 'approx', stale: !!p.stale, edge: p.edge, observed: p.observed, agents: agentListFor(p.id) }, live());
       }
       pop.setLngLat(e.lngLat).setHTML(html).addTo(map);
     });
-    map.on('mouseleave', () => { const pop = state.popup; if (pop) pop.remove(); });
+    map.on('mouseleave', () => { state.hoveredNodeId = null; const pop = state.popup; if (pop) pop.remove(); });
     map.on('click', (e) => {
       const agentBtn = e.originalEvent && e.originalEvent.target &&
         e.originalEvent.target.closest && e.originalEvent.target.closest('[data-geo-agent]');
@@ -1434,7 +2571,7 @@
       const f = describe(e);
       if (!f) { selectAgent(null, live()); return; }
       const p = f.properties || {};
-      const first = String(f.layer.id === 'a2m-arc-line' ? p.agents : agentListFor(p.id)).split(',').filter(Boolean)[0];
+      const first = p.agent || String(f.layer.id === 'a2m-arc-line' ? p.agents : agentListFor(p.id)).split(',').filter(Boolean)[0];
       if (first) selectAgent(first, live());
     });
     for (const ev of ['dragstart', 'zoomstart', 'rotatestart', 'mousedown', 'touchstart', 'wheel']) {
@@ -1657,28 +2794,22 @@
     loop();
   }
 
-  // Failure pulse: red ring at a provider node for 2s.
-  function pulse(providerId) {
+  // Failure pulse: amber flicker + ring at a provider/worker node.
+  function pulse(providerId, reason) {
     try {
-      const n = (state.model && state.model.nodes.find((x) => x.id === providerId)) || null;
-      if (!n || !state.map) return;
-      state.pulses.push({ lon: n.lon, lat: n.lat, born: performance.now() });
+      if (!state.map || !state.model) return;
+      handleEvent({ kind: 'fail', server: providerId, reason: reason || 'provider failure' });
+      const n = state.model.nodes.find((x) => x.id === providerId) || null;
+      if (n) state.pulses.push({ lon: n.lon, lat: n.lat, born: performance.now(), color: '#f59e0b' });
       loop();
     } catch { /* decorative only */ }
   }
 
-  // Dispatch burst: fast particles from the orchestrator ring along the agent's arc.
-  function burst(agentId) {
+  // Dispatch burst: cyan dispatch pulse from hermes -> worker, chaining violet inference.
+  function burst(agentId, serverId) {
     try {
       if (!state.map || !state.model) return;
-      const arc = state.model.arcs.find((a) => (a.agents || []).includes(agentId));
-      if (!arc) return;
-      const from = state.model.nodes.find((n) => n.id === arc.from);
-      const to = state.model.nodes.find((n) => n.id === arc.to);
-      const accent = cssVar('--accent', '#56ccf2');
-      for (let i = 0; i < 5 && state.particles.length < MAX_PARTICLES; i++) {
-        state.particles.push({ from, to, t: i * 0.04, speed: 0.35, color: accent, burst: 1 });
-      }
+      handleEvent({ kind: 'dispatch', from: 'hermes', agent: agentId, server: serverId || null, startInference: true });
       loop();
     } catch { /* decorative only */ }
   }
@@ -1688,6 +2819,7 @@
   }
 
   function destroy() {
+    clearPreviewTimers();
     try {
       if (state.raf) cancelAnimationFrame(state.raf);
       state.raf = 0;
@@ -1696,6 +2828,7 @@
       if (state.map) state.map.remove();
     } catch { /* teardown best effort */ }
     state.map = null;
+    state.hudEl = null;
     state.running = false;
     state.fitKey = '';
     state.lastGridKey = '';
@@ -1707,12 +2840,20 @@
     state.model = null;
     state.particles = [];
     state.pulses = [];
+    state.transfers = [];
+    state.fx = [];
+    state.breathing.clear();
+    state.routeActivity.clear();
+    state.nodeStatus.clear();
+    state.telemetry = [];
+    state.activeWorkers.clear();
   }
 
   root.A2MGeoMap = {
     STYLE_URL,
     STYLES,
     BG_MODES: Object.keys(BG_PRESETS),
+    STAGE_STYLES,
     supported,
     update,
     setProjectionMode,
@@ -1721,9 +2862,13 @@
     currentBackground: backgroundMode,
     currentStyle: () => state.styleUrl || styleUrlFor(resolvedTheme()),
     currentSun: sunMode,
+    currentActivityMode,
     syncTheme,
     setBackgroundMode,
     setSunMode,
+    handleEvent,
+    runActivityPreview,
+    activeActivityState,
     // Test seam for the sun engine's pure geometry & camera helpers.
     _sun: {
       subsolarPoint,
@@ -1741,6 +2886,14 @@
         state.lastShade = 0;
         if (state.map && state.map.isStyleLoaded && state.map.isStyleLoaded()) refreshShade(state.map);
       }
+    },
+    // Test seam for the activity engine (actor/server resolution, curves, state).
+    _activity: {
+      resolveActorNode,
+      resolveServerNode,
+      buildTransferCurve,
+      isPointVisibleOnGlobe,
+      ensurePreviewNodes
     },
     // Test seam for snapshot -> map model shaping (observed pins, providers, arcs).
     _model: { buildModel },
