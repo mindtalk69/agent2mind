@@ -37,10 +37,13 @@ function setup(theme, storedBg) {
     addSource(id) { this.sources[id] = { data: null, setData(d) { this.data = d; } }; }
     getLayer(id) { return this.layers[id]; }
     addLayer(l) { this.layers[l.id] = l; }
+    setProjection(p) { this.projection = p && p.type; }
     setPaintProperty(layer, prop, val) { (this.paint[layer] ||= {})[prop] = val; }
     setFog(f) { this.fog = f; }
     setLayerZoomRange() {}
-    setStyle(url) { this.styleUrl = url; }
+    // Like real MapLibre, a style swap drops custom state: layers/sources
+    // are wiped by the harness, and the projection falls back to Mercator.
+    setStyle(url) { this.styleUrl = url; this.layers = {}; this.sources = {}; this.projection = 'mercator'; }
     project() { return { x: 0, y: 0 }; }
     getZoom() { return 1; }
     jumpTo() {}
@@ -94,12 +97,17 @@ test('syncTheme switches style on theme flip and restores overlays on reload', (
   assert.equal(t.api.syncTheme(), true, 'switches to bright');
   assert.equal(map.styleUrl, t.api.STYLES.light);
 
-  map.fire('style.load'); // setStyle wipes layers: module must re-add them
+  map.fire('style.load'); // setStyle wipes state: module must restore it all
+  assert.equal(map.projection, 'globe', 'projection re-asserted, not Mercator');
   assert.ok(map.layers['a2m-arc-line'], 'arc layer restored');
   assert.ok(map.layers['a2m-arc-glow'], 'glow layer restored');
   assert.equal(map.layers['a2m-arc-glow'].paint['line-blur'], 4);
   assert.equal(t.api.currentStyle(), t.api.STYLES.light);
   assert.equal(map.sources['a2m-host'].data.features.length, 1, 'data re-applied');
+  map.fire('idle'); // deferred refit once measurements are stable
+  assert.equal(map.sources['a2m-host'].data.features.length, 1, 'still applied after idle refit');
+  assert.equal(t.api.syncTheme(), false, 'no-op when style matches, but repaints');
+  assert.equal(map.sources['a2m-host'].data.features.length, 1, 'overlay colors repainted');
 });
 
 test('background presets paint basemap + fog and persist; invalid falls back', () => {

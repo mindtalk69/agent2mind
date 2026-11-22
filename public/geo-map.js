@@ -660,7 +660,14 @@
     try {
       const url = styleUrlFor(resolvedTheme());
       if (!state.map || typeof state.map.setStyle !== 'function') return false;
-      if (url === state.styleUrl) { applyThemeToMap(state.map); return false; }
+      if (url === state.styleUrl) {
+        // Same basemap, but overlay colors are theme tokens: repaint them.
+        applyThemeToMap(state.map);
+        if (state.model) {
+          try { applyData(state.map, state.model, state.ctx || {}); } catch { /* cosmetic */ }
+        }
+        return false;
+      }
       state.styleUrl = url;
       state.map.setStyle(url);
       return true;
@@ -732,10 +739,14 @@
           applyThemeToMap(map);
           if (state.model) applyData(map, state.model, state.ctx || {});
         });
-        // setStyle() wipes custom sources/layers: re-apply everything on
-        // every style (re)load so theme switches never blank the overlays.
+        // setStyle() wipes custom sources/layers and can drop the projection
+        // back to Mercator: re-assert globe/flat, re-apply everything, then
+        // refit — immediately and once idle (measurements mid-swap lie).
+        // This keeps every theme pixel- and motion-identical to the default.
         map.on('style.load', () => {
           try {
+            try { map.setProjection({ type: projection() === 'flat' ? 'mercator' : 'globe' }); }
+            catch { /* older MapLibre: keep default */ }
             ensureSources(map);
             ensureLayers(map);
             hideLabelsBelowZoom3(map);
@@ -744,6 +755,10 @@
               applyData(map, state.model, state.ctx || {});
               fitToNodes(map, state.model, true);
             }
+            map.once('idle', () => {
+              try { if (state.map === map && state.model) fitToNodes(map, state.model, true); }
+              catch { /* mid-transition */ }
+            });
           } catch { /* style-owned layers: best effort */ }
         });
         map.on('styledata', () => hideLabelsBelowZoom3(map));

@@ -16,7 +16,12 @@ beneath busy arcs (`line-blur`), softened host ring, and an accent outer glow
 plus glass sheen on `.geo-map-host` (all theme-token driven). Verified:
 `test/geo-map-theme.test.mjs` (3, vm + FakeMap), full `npm test` 851/851, and
 a live SwiftShader run showing canvas mount with zero console errors and
-dark/bright basemaps under each theme.
+dark/bright basemaps under each theme. Follow-up parity fix: `setStyle`
+resets the projection to Mercator and mid-swap measurements mis-fit, so the
+`style.load` handler now re-asserts globe/flat, refits immediately and once
+idle, and same-style `syncTheme()` repaints overlay accent colors; verified
+live (dark→light→dark all render the full spinning globe) and in
+`test/geo-map-theme.test.mjs`, which simulates the reset.
 
 ## 2026-11-21 — P-L4 lane resolution documentation
 
