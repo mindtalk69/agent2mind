@@ -187,6 +187,50 @@ test('buildPlan inserts the orchestrator contract into project CLAUDE.md and AGE
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('buildPlan appends the lane table to a project doc that has none, once', () => {
+  // Regression: a new project (bais-malware) had the orchestrator block but no
+  // lanes markers, so Apply never wrote the strategy's lane table into it.
+  const dir = fs.mkdtempSync(path.join(TMP, 'lanes-missing-'));
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# CLAUDE\n\nlead notes\n');
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# AGENTS\n\nworker notes\n');
+  const strategy = {
+    agents: [{ id: 'codex', enabled: true, lane: 'core', model: 'fresh-model', modelFlag: '--model', baseFlags: '' }],
+    projects: { fresh: { apply: true, agents: ['codex'] } },
+    policy: { maxConcurrent: 3 }
+  };
+  const scan = { agents: [], projects: [{ name: 'fresh', dir }] };
+  S.applyPlan(S.buildPlan(strategy, scan, {}), { confirm: true });
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    const text = fs.readFileSync(path.join(dir, name), 'utf8');
+    assert.equal(text.match(/agent2mind:lanes:start/g).length, 1);
+    assert.match(text, /fresh-model/);
+    assert.ok(text.indexOf(ORCHESTRATOR_START) < text.indexOf('agent2mind:lanes:start'));
+  }
+  const again = S.buildPlan(strategy, scan, {}).changes.filter((c) => c.file.startsWith(dir) && c.file.endsWith('.md'));
+  assert.deepEqual(again, []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('project lane table uses the per-project model pin, like fleet.json', () => {
+  // Regression: bais-malware pinned qwen to qwen4-max; fleet.json said qwen4-max but
+  // the CLAUDE.md/AGENTS.md table still showed the global qwen3.8-flash.
+  const dir = fs.mkdtempSync(path.join(TMP, 'lanes-pin-'));
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# CLAUDE\n');
+  const strategy = {
+    agents: [{ id: 'qwen', enabled: true, lane: 'core', model: 'global-model', modelFlag: '--model', baseFlags: '' }],
+    projects: { pin: { apply: true, agents: ['qwen'], lanes: { qwen: { model: 'pinned-model' } } } },
+    policy: { maxConcurrent: 3 }
+  };
+  const scan = { agents: [], projects: [{ name: 'pin', dir }] };
+  const plan = S.buildPlan(strategy, scan, {});
+  const doc = plan.changes.find((c) => c.file === path.join(dir, 'CLAUDE.md'));
+  const fleet = plan.changes.find((c) => c.kind === 'fleet.json' && c.file.startsWith(dir));
+  assert.match(doc.after, /\| `qwen` \| pinned-model \| core \| `--model pinned-model` \|/);
+  assert.doesNotMatch(doc.after, /global-model/);
+  assert.equal(JSON.parse(fleet.after).lanes[0].model, 'pinned-model');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('dsh never receives a --model flag', () => {
   const file = S.envFileContent({
     agents: [{

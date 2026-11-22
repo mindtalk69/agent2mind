@@ -299,8 +299,8 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
   } else {
     entries.push({ file: policyRel, action: 'create', content: renderPolicy(facts), note: 'canonical coordination policy' });
   }
-  const lanes = ((strategy.projects && strategy.projects[project]) || {}).agents || [];
-  const block = laneBlock(strategy, lanes);
+  const cfg = (strategy.projects && strategy.projects[project]) || {};
+  const block = laneBlock(strategy, cfg.agents || [], { overrides: cfg.lanes });
 
   // Root instructions: upsert the orchestration-policy pointer (or the full
   // orchestrator block when it already exists), then keep the lane table in

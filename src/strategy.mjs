@@ -342,14 +342,17 @@ export function mergeFleet(existingRaw, generated) {
   return { ...old, ...generated, policy, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
 }
 
-export function laneBlock(s, ids, { maxConcurrent, ceiling } = {}) {
+export function laneBlock(s, ids, { maxConcurrent, ceiling, overrides } = {}) {
   // `ids` undefined means the global roster block. An explicit array is this
   // project's assignment, and an empty array really means "no lanes assigned" —
   // it must not expand to the whole enabled roster.
   const keep = Array.isArray(ids) ? new Set(ids) : null;
+  // `overrides` is the project's per-lane pins (strategy.projects[name].lanes), merged
+  // exactly as fleetJson does, so the doc table and fleet.json name the same model.
   const rows = s.agents.filter((a) => a.enabled && (!keep || keep.has(a.id))).map((a) => {
-    const d = AGENTS.find((x) => x.id === a.id) || {};
-    return `| \`${a.id}\` | ${a.model || '—'} | ${a.lane} | \`${compose(a) || '—'}\` |`;
+    const ov = (overrides && overrides[a.id]) || {};
+    const m = { ...a, model: ov.model || a.model, effort: ov.effort || a.effort };
+    return `| \`${m.id}\` | ${m.model || '—'} | ${m.lane} | \`${compose(m) || '—'}\` |`;
   });
   const none = keep && rows.length === 0;
   const hasRows = rows.length > 0;
@@ -518,21 +521,23 @@ export function buildPlan(s, scan, opts = {}) {
       changes.push({ target: `project:${name}`, kind: 'fleet.json', file, before, after });
     }
 
-    // Keep the generated schema docs' lane tables in sync with the strategy.
-    // Only marker-delimited blocks are touched; hand-written text is never rewritten.
+    // Keep the generated schema docs' lane tables in sync with the strategy. A doc with
+    // no table yet gets one appended (as `bootstrap` does), so a new project's lead reads
+    // the strategy too. Only marker-delimited blocks are touched; hand-written text is never rewritten.
     const block = laneBlock(s, Array.isArray(cfg.agents) ? cfg.agents : [], {
       maxConcurrent: fleet.policy.maxConcurrent,
-      ceiling: fleet.policy.maxConcurrentCeiling
+      ceiling: fleet.policy.maxConcurrentCeiling,
+      overrides: cfg.lanes
     });
     for (const docName of ['CLAUDE.md', 'AGENTS.md']) {
       const doc = path.join(proj.dir, docName);
       const raw = read(doc);
       if (!raw) continue;
       const hadLanes = LANE_RE.test(raw);
-      let next = hadLanes ? raw.replace(LANE_RE, block) : raw;
-      next = upsertOrchestrator(next);
+      let next = upsertOrchestrator(raw);
+      next = hadLanes ? next.replace(LANE_RE, block) : `${next.replace(/\s+$/, '')}\n\n${block}\n`;
       if (next !== raw && withoutLaneStamp(next) !== withoutLaneStamp(raw)) {
-        const kind = hadLanes ? `${docName} lanes + orchestrator` : `${docName} orchestrator`;
+        const kind = `${docName} lanes + orchestrator`;
         changes.push({ target: `project:${name}`, kind, file: doc, before: raw, after: next });
       }
     }
