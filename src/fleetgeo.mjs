@@ -45,7 +45,7 @@ function pinOf(p, plane, vendor) {
     place: str(p.place, 80), country: str(p.country, 2),
     iata: typeof p.iata === 'string' && /^[A-Z]{3}$/.test(p.iata) ? p.iata : null,
     precision: str(p.precision, 20), source: str(p.source, 160), vendor: str(vendor, 60),
-    ...(plane === 'ORIGIN' ? { confidence: str(p.confidence, 20) } : {}),
+    ...(plane === 'ORIGIN' ? { confidence: str(p.confidence, 20), basis: str(p.basis, 40) } : {}),
   };
 }
 

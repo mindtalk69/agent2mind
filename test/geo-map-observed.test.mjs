@@ -52,3 +52,16 @@ test('an anchored origin pin is drawn on its own plane', () => {
   assert.equal(pin.plane, 'ORIGIN');
   assert.equal(pin.label, 'eu-central-1');
 });
+
+test('a documented country-level origin is drawn at its point and named by country', () => {
+  const { buildModel } = loadMap()._model;
+  const cn = { lat: 31.23, lon: 121.47, place: 'CN', country: 'CN', precision: 'country', confidence: 'ANCHORED', basis: 'provider-documented', source: 'https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html' };
+  const model = buildModel({ host: null, endpoints: [], arcs: [], unknown: [],
+    observed: { agents: { dsh: { hosts: [{ host: 'api.deepseek.com', edgePin: cgk, originPin: cn }] } } } }, [], [], {});
+  const origin = model.nodes.find((n) => n.kind === 'observed' && n.plane === 'ORIGIN');
+  assert.equal(origin.label, 'China');
+  assert.equal(origin.basis, 'provider-documented');
+  assert.equal(origin.precision, 'country');
+  assert.deepEqual([origin.lat, origin.lon], [31.23, 121.47]);
+  assert.ok(model.nodes.some((n) => n.kind === 'observed' && n.plane === 'EDGE' && n.label.startsWith('CGK')), 'edge kept beside origin');
+});

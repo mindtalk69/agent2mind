@@ -119,7 +119,8 @@ published region places a pin (`observed-region`); an edge host never does. The 
 draws fleet-geo's two-layer `mapPins` on their own layer: small amber points for the measured
 CDN PoP each agent's traffic enters (e.g. SIN for Cloudflare, CGK for CloudFront), joined to
 the host by a dashed line, and solid green points for an origin only once fleet-geo anchors
-one. One point per place lists every agent and host that entered there. fleet-geo runs on
+one (measured, or documented by the provider in a cited quote, e.g. DeepSeek → China at
+country level). One point per place lists every agent and host that entered there. fleet-geo runs on
 Windows, macOS and Linux. Refresh the evidence with `observe_endpoints {"lane":"all","run":true}`
 (one model call per lane), or `{"lane":"all","relocate":true}` to re-classify the saved run
 without running any CLI.

@@ -388,6 +388,12 @@
     return pts;
   }
 
+  // "CN" -> "China" where the runtime knows region names; the code otherwise.
+  function countryName(code) {
+    const cc = String(code || '').toUpperCase();
+    try { return (new Intl.DisplayNames(['en'], { type: 'region' })).of(cc) || cc; } catch { return cc; }
+  }
+
   // ---- data shaping: snapshot + curated table -> map features ----
   function buildModel(snapshot, providers, bindings, ctx) {
     const regs = root.A2MGeoRegions;
@@ -460,7 +466,8 @@
             Math.abs(pin.lat) > 90 || Math.abs(pin.lon) > 180) continue;
           const id = 'observed:' + plane + ':' + (pin.iata || pin.place || pin.lat + ',' + pin.lon);
           const g = observed.get(id) || { id, kind: 'observed', plane, lat: pin.lat, lon: pin.lon,
-            label: pin.iata ? pin.iata + ' · ' + (pin.place || '') : (pin.place || 'observed'),
+            label: pin.iata ? pin.iata + ' · ' + (pin.place || '') : pin.precision === 'country' ? countryName(pin.country || pin.place) : (pin.place || 'observed'),
+            precision: pin.precision || null, basis: pin.basis || null,
             vendors: [], agents: [], hosts: [], source: pin.source || null };
           if (pin.vendor && !g.vendors.includes(pin.vendor)) g.vendors.push(pin.vendor);
           if (!g.agents.includes(agent)) g.agents.push(agent);
@@ -620,7 +627,8 @@
     const obsColor = (n) => (n.plane === 'ORIGIN' ? '#4ade80' : '#f5a524');
     map.getSource('a2m-observed').setData({ type: 'FeatureCollection', features: obs.map((n) => ({
       type: 'Feature',
-      properties: { id: n.id, label: n.label, plane: n.plane, agents: n.agents.join(', '), hosts: n.hosts.join(', '),
+      properties: { id: n.id, label: n.label, plane: n.plane, basis: n.basis || '', precision: n.precision || '',
+        agents: n.agents.join(', '), hosts: n.hosts.join(', '),
         vendors: n.vendors.join(', '), source: n.source || '', color: obsColor(n),
         fill: n.plane === 'ORIGIN' ? obsColor(n) : '#0b1526', radius: n.plane === 'ORIGIN' ? 6 : 4 },
       geometry: { type: 'Point', coordinates: [n.lon, n.lat] } })) });
@@ -835,7 +843,9 @@
       return `<div class="geo-tip"><b>${esc(edge ? 'edge · ' : 'origin · ')}${esc(props.label)}</b>` +
         `<div class="geo-tip-dim">${esc(edge
           ? 'measured PoP where TLS ends' + (props.vendors ? ' (' + props.vendors + ')' : '') + ' — not where inference runs'
-          : 'anchored inference location')}</div>` +
+          : props.basis === 'provider-documented'
+            ? 'processing location documented by the provider' + (props.precision ? ' (' + props.precision + '-level)' : '')
+            : 'anchored inference location' + (props.precision ? ' (' + props.precision + '-level)' : ''))}</div>` +
         `<div class="geo-tip-dim">agents · ${esc(props.agents)}</div>` +
         `<div class="geo-tip-dim">hosts · ${esc(props.hosts)}</div>` +
         (props.source ? `<div class="geo-tip-dim">source · ${esc(props.source)} (fleet-geo)</div>` : '') + '</div>';
@@ -892,7 +902,8 @@
       if (isArc) {
         html = popupHtml({ agents: p.agents, from: p.from, to: p.to, dashed: p.dashed, active: p.opacity > 0.5 }, live());
       } else if (f.layer.id === 'a2m-observed') {
-        html = popupHtml({ kind: 'observed', label: p.label, plane: p.plane, agents: p.agents, hosts: p.hosts, vendors: p.vendors, source: p.source });
+        html = popupHtml({ kind: 'observed', label: p.label, plane: p.plane, basis: p.basis, precision: p.precision,
+          agents: p.agents, hosts: p.hosts, vendors: p.vendors, source: p.source });
       } else if ((f.layer.id || '').indexOf('a2m-grid') === 0) {
         html = popupHtml({ kind: 'grid', label: p.label, sub: p.sub });
       } else if (f.layer.id === 'a2m-host-dot') {
