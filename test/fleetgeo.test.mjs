@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readFleetObservations, regionFromCloud } from '../src/fleetgeo.mjs';
+import { readFleetObservations, regionFromCloud, shortOrg } from '../src/fleetgeo.mjs';
 import { buildGeoSnapshot, observersOf } from '../src/geo.mjs';
 
 function evidenceDir(t) {
@@ -90,4 +90,15 @@ test('cloud region tokens map to known anchors only', () => {
   assert.equal(regionFromCloud('aws/us-east-1').label, 'us-east-1');
   assert.equal(regionFromCloud('gcp/asia-southeast9'), null);
   assert.equal(regionFromCloud(null), null);
+});
+
+test('network owner names are trimmed to the company', () => {
+  assert.equal(shortOrg('CLOUDFLARENET - Cloudflare, Inc., US'), 'Cloudflare');
+  assert.equal(shortOrg('GOOGLE - Google LLC, US'), 'Google');
+  assert.equal(shortOrg('GOOGLE-CLOUD-PLATFORM - Google LLC, US'), 'Google');
+  assert.equal(shortOrg('AMAZON-02 - Amazon.com, Inc., US'), 'Amazon');
+  assert.equal(shortOrg('ANTHROPIC - Anthropic, PBC, US'), 'Anthropic');
+  assert.equal(shortOrg('FACEBOOK - Facebook, Inc., US'), 'Meta');
+  assert.equal(shortOrg('CLOUDFLARENET'), 'CLOUDFLARENET', 'no company part: keep the net name');
+  assert.equal(shortOrg(null), null);
 });

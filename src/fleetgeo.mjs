@@ -18,6 +18,16 @@ const MAX_FILES = 200;
 const MAX_HOSTS = 20;
 
 const str = (v, max = 253) => (typeof v === 'string' && v.length <= max ? v : null);
+
+// "CLOUDFLARENET - Cloudflare, Inc., US" -> "Cloudflare". Registry org strings are
+// "<NETNAME> - <Company>, <suffix>, <CC>"; the company is the readable part.
+const RENAMED = { facebook: 'Meta' };
+export function shortOrg(org) {
+  if (typeof org !== 'string' || !org.trim()) return null;
+  const company = (org.includes(' - ') ? org.split(' - ').slice(1).join(' - ') : org).split(',')[0]
+    .replace(/\.com$/i, '').replace(/\s+(LLC|Inc\.?|Corp\.?|Corporation|PBC|Ltd\.?|GmbH)$/i, '').trim();
+  return RENAMED[company.toLowerCase()] || company || null;
+}
 const hostOk = (h) => typeof h === 'string' && /^[a-z0-9.-]{1,253}$/i.test(h);
 
 /** "aws/us-east-1" (fleet-geo cloudRegion) -> a CLOUD_REGIONS anchor, or null. */
@@ -46,7 +56,7 @@ function normalizeHost(h) {
     via: (Array.isArray(h.via) ? h.via : []).map((v) => str(v, 40)).filter(Boolean),
     bytes: (Number(h.up) || 0) + (Number(h.down) || 0),
     plane: planes.length === 1 ? planes[0] : planes.includes('EDGE') ? 'EDGE' : planes.length ? 'MIXED' : 'UNCLASSIFIED',
-    edgeOrg: locs.find((l) => l.plane === 'EDGE')?.org || null,
+    edgeOrg: shortOrg(locs.find((l) => l.plane === 'EDGE')?.org),
     region: region ? { label: region.label, lat: region.lat, lon: region.lon } : null,
   };
 }
