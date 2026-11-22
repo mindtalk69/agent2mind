@@ -2370,6 +2370,16 @@
     return Math.log2(diameter * Math.PI * Math.cos((lat || 0) * Math.PI / 180) / 512);
   }
 
+  const NO_PADDING = { top: 0, bottom: 0, left: 0, right: 0 };
+
+  // With the camera pitched, the Earth's centre lies behind the point the camera
+  // looks at, so the disc draws about R*sin(pitch) below the panel centre. Bottom
+  // padding of twice that lifts the look-at point and centres the disc.
+  function globeCenterPadding(radiusPx) {
+    const bottom = Math.round(2 * radiusPx * Math.sin(GLOBE_PITCH * Math.PI / 180));
+    return { top: 0, bottom, left: 0, right: 0 };
+  }
+
   // Refit only when the node set, projection or panel size changes. Live
   // busy/selection updates must not re-zoom, or the view fights the spin.
   function fitToNodes(map, model, force) {
@@ -2382,12 +2392,13 @@
       try {
         // Measure at pitch 0 / bearing 0 so the projected limb radius is exact,
         // then apply the slightly angled orbital framing centered on Indonesia.
-        map.jumpTo({ center: [GLOBE_LON, GLOBE_LAT], pitch: 0, bearing: 0 });
+        map.jumpTo({ center: [GLOBE_LON, GLOBE_LAT], pitch: 0, bearing: 0, padding: NO_PADDING });
         const mid = map.project([GLOBE_LON, GLOBE_LAT]);
         const radius = Math.abs(map.project([GLOBE_LON + 90, 0]).x - mid.x);
         const target = Math.min(el.clientWidth || 600, el.clientHeight || 420) * 0.80;
         const zoom = radius > 1 ? map.getZoom() + Math.log2(target / (2 * radius)) : globeFitZoom(el, GLOBE_LAT);
-        map.jumpTo({ center: [GLOBE_LON, GLOBE_LAT], zoom, pitch: GLOBE_PITCH, bearing: GLOBE_BEARING });
+        map.jumpTo({ center: [GLOBE_LON, GLOBE_LAT], zoom, pitch: GLOBE_PITCH, bearing: GLOBE_BEARING,
+          padding: globeCenterPadding(target / 2) });
         // Let the slow spin resume shortly after the refit.
         state.lastInteract = performance.now() - 4000;
         refreshGrid(map, true);
@@ -2406,6 +2417,7 @@
     const padX = Math.max(8, (maxX - minX) * 0.25);
     const padY = Math.max(6, (maxY - minY) * 0.25);
     try {
+      map.jumpTo({ padding: NO_PADDING });
       map.fitBounds([[minX - padX, Math.max(-60, minY - padY)], [maxX + padX, Math.min(80, maxY + padY)]],
         { padding: 40, duration: state.motionOK ? 600 : 0, maxZoom: 3 });
     } catch { /* map not ready yet */ }
