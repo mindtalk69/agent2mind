@@ -282,3 +282,38 @@ test('a DNS alias that names a cloud region places the endpoint without geo-IP',
   assert.equal(at('edge').status, 'unknown');
   assert.equal(at('pinned').source, 'static-region');
 });
+
+test('the CDN edge from response headers labels an endpoint without placing it', async (t) => {
+  const file = fixture(t);
+  const h = { hostname: 'h', relay: null };
+  const providers = [
+    { id: 'or', endpoint: 'https://openrouter.ai/api/v1' },
+    { id: 'ds', endpoint: 'https://api.deepseek.com/v1' },
+    { id: 'plain', endpoint: 'https://plain.example.com/v1' },
+    { id: 'lan', endpoint: 'http://localhost:11434/v1' }
+  ];
+  const headers = {
+    'https://openrouter.ai/': { 'cf-ray': '9a1b2c3d4e5f6789-SIN' },
+    'https://api.deepseek.com/': { 'x-amz-cf-pop': 'CGK61-P1' },
+    'https://plain.example.com/': {}
+  };
+  const asked = [];
+  await refreshGeoCache({ file, host: h, providers, now: 1000,
+    fetchImpl: async () => { throw Error('geo-IP must not be called'); },
+    resolveCnameImpl: async () => { throw Error('ENODATA'); },
+    edgeFetchImpl: async (url, options) => {
+      asked.push(url); assert.equal(options.method, 'HEAD'); assert.equal(options.redirect, 'manual');
+      return { headers: new Headers(headers[url]) };
+    } });
+  assert.deepEqual(asked.sort(), ['https://api.deepseek.com/', 'https://openrouter.ai/', 'https://plain.example.com/']);
+  const s = buildGeoSnapshot({ file, host: h, providers, now: 1001 });
+  const at = (id) => s.endpoints.find((e) => e.id === id);
+  assert.deepEqual(at('or').edge, { pop: 'SIN', cdn: 'cloudflare', stale: false });
+  assert.deepEqual(at('ds').edge, { pop: 'CGK', cdn: 'cloudfront', stale: false });
+  assert.equal(at('or').status, 'unknown', 'an edge is not a provider location');
+  assert.equal(at('plain').edge, undefined);
+  assert.equal(s.unknown.find((u) => u.id === 'or').edge.pop, 'SIN');
+  // Without edgeFetchImpl nothing is probed (tests and offline runs stay offline).
+  await refreshGeoCache({ file: fixture(t), host: h, providers, now: 1000,
+    fetchImpl: async () => { throw Error('no network'); }, resolveCnameImpl: async () => { throw Error('ENODATA'); } });
+});

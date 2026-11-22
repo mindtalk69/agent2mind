@@ -155,8 +155,9 @@
 
     for (const e of (snapshot && snapshot.endpoints) || []) {
       if (!e || e.status !== 'known') continue;
-      addEndpoint(e.id, e.label || e.id, e.lat, e.lon, e.source || 'configured', e.stale);
+      addEndpoint(e.id, e.label || e.id, e.lat, e.lon, e.source || 'configured', e.stale, { edge: e.edge });
     }
+    const edgeById = new Map(((snapshot && snapshot.endpoints) || []).filter((e) => e && e.edge).map((e) => [e.id, e.edge]));
     // Curated approx fallback for bound providers the snapshot left unknown.
     // Routers resolve to null and stay omitted (counted in unknown below).
     const provById = new Map((providers || []).map((p) => [p && p.id, p]));
@@ -170,18 +171,18 @@
       const at = regs && regs.resolveProviderLocation
         ? regs.resolveProviderLocation({ endpoint, region: p.region, providerId: pid })
         : null;
-      if (at) addEndpoint(pid, p.label || p.name || pid, at.lat, at.lon, at.source, false, { approx: at.source === 'approx' });
+      if (at) addEndpoint(pid, p.label || p.name || pid, at.lat, at.lon, at.source, false, { approx: at.source === 'approx', edge: edgeById.get(pid) });
     }
 
     for (const u of (snapshot && snapshot.unknown) || []) {
-      if (u && !byId.has(u.id) && !seen.has(u.id)) unknown.push({ id: u.id, label: u.label || u.id, reason: u.reason || 'no location evidence' });
+      if (u && !byId.has(u.id) && !seen.has(u.id)) unknown.push({ id: u.id, label: u.label || u.id, reason: u.reason || 'no location evidence', edge: u.edge || edgeById.get(u.id) });
     }
     // Bound providers omitted by the resolver join the unknown badge.
     for (const b of bindings || []) {
       const pid = (b && (b.provider || b.providerId)) || '';
       if (!pid || pid === 'native' || byId.has(pid) || seen.has(pid)) continue;
       if (!unknown.some((u) => u.id === pid)) {
-        unknown.push({ id: pid, label: (provById.get(pid) || {}).label || pid, reason: 'router or no location evidence — omitted, never inferred' });
+        unknown.push({ id: pid, label: (provById.get(pid) || {}).label || pid, reason: 'router or no location evidence — omitted, never inferred', edge: edgeById.get(pid) });
       }
     }
 
@@ -286,7 +287,7 @@
       model.nodes.filter((n) => n.kind === 'provider').map((n) => ({
         type: 'Feature',
         properties: { id: n.id, label: n.label, source: n.source, stale: !!n.stale,
-          approx: n.source === 'approx',
+          approx: n.source === 'approx', edge: edgeText(n.edge),
           color: n.stale ? dim : n.source === 'approx' ? '#9fb3c8' : accent },
         geometry: { type: 'Point', coordinates: [n.lon, n.lat] }
       })) });
@@ -461,6 +462,11 @@
     state.raf = requestAnimationFrame(frame);
   }
 
+  // "SIN · cloudflare" — the CDN edge this host's requests enter through.
+  function edgeText(edge) {
+    return edge && edge.pop ? `${edge.pop} · ${edge.cdn || 'cdn'}${edge.stale ? ' · stale' : ''}` : '';
+  }
+
   function popupHtml(props, ctx) {
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -473,7 +479,9 @@
           `<span>${esc(m.model || 'model unknown')} · ${esc(m.status || 'idle')} · headroom ${esc(m.headroom || 'unknown')}</span></div>`;
       }).join('') || '<div class="geo-tip-dim">no bound agents</div>';
       return `<div class="geo-tip"><b>${esc(props.label)}</b>` +
-        `<div class="geo-tip-dim">location source: ${esc(props.source)}${props.approx ? ' (approx)' : ''}${props.stale ? ' · stale' : ''}</div>${rows}</div>`;
+        `<div class="geo-tip-dim">location source: ${esc(props.source)}${props.approx ? ' (approx)' : ''}${props.stale ? ' · stale' : ''}</div>` +
+        (props.edge ? `<div class="geo-tip-dim" title="ingress nearest this host, not where inference runs">edge · ${esc(props.edge)}</div>` : '') +
+        `${rows}</div>`;
     }
     const agents = String(props.agents || '').split(',').filter(Boolean);
     const rows = agents.map((id) => {
@@ -516,7 +524,7 @@
           agents: ((state.model && state.model.arcs) || []).flatMap((a) => a.agents).filter((v, i, a) => a.indexOf(v) === i).join(',') }, live());
       } else {
         html = popupHtml({ kind: 'node', label: p.label, source: p.source,
-          approx: p.source === 'approx', stale: !!p.stale, agents: agentListFor(p.id) }, live());
+          approx: p.source === 'approx', stale: !!p.stale, edge: p.edge, agents: agentListFor(p.id) }, live());
       }
       pop.setLngLat(e.lngLat).setHTML(html).addTo(map);
     });

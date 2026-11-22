@@ -50,7 +50,7 @@ export function readGeoCache({ file = CACHE_FILE } = {}) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (data?.entries && typeof data.entries === 'object' && !Array.isArray(data.entries)) {
-      const fields = ['lat', 'lon', 'source', 'label', 'ip', 'fetchedAt', 'stale', 'lastError', 'failedAt', 'retryAt'];
+      const fields = ['lat', 'lon', 'source', 'label', 'ip', 'edge', 'cdn', 'fetchedAt', 'stale', 'lastError', 'failedAt', 'retryAt'];
       return { version: 1, entries: Object.fromEntries(Object.entries(data.entries)
         .filter(([, entry]) => entry && typeof entry === 'object' && !Array.isArray(entry))
         .map(([key, entry]) => [key, Object.fromEntries(fields.filter((field) => Object.hasOwn(entry, field)).map((field) => [field, entry[field]]))])) };
@@ -80,6 +80,24 @@ const local = (name, host) => name === 'localhost' || name === '::1' || /^127\./
   name.endsWith('.local') || name === host.hostname;
 const hostKey = (host) => `host:${host.hostname || 'local host'}`;
 const endpointKey = (provider) => `endpoint:${provider.id}:${hostname(provider)}`;
+const edgeKey = (provider) => `edge:${provider.id}:${hostname(provider)}`;
+const CDN_EDGE = [['cf-ray', /-([A-Z]{3})$/, 'cloudflare'], ['x-amz-cf-pop', /^([A-Z]{3})\d/, 'cloudfront'],
+  ['x-served-by', /-([A-Z]{3})$/, 'fastly']];
+// The CDN edge a request entered through, from the response headers the edge
+// itself sets. It is the ingress nearest this host, never where inference runs.
+export function edgeFromHeaders(headers) {
+  for (const [header, pattern, cdn] of CDN_EDGE) {
+    const value = String(headers?.get?.(header) || '').trim().split(/[,\s]+/).pop();
+    const pop = value.match(pattern)?.[1];
+    if (pop) return { edge: pop, cdn };
+  }
+  return null;
+}
+function edgeOf(provider, cache, now) {
+  const entry = cache.entries[edgeKey(provider)];
+  if (!entry || !/^[A-Z]{3}$/.test(entry.edge || '') || !Number.isFinite(entry.fetchedAt)) return {};
+  return { edge: { pop: entry.edge, cdn: String(entry.cdn || 'cdn'), stale: entry.stale === true || now - entry.fetchedAt >= GEO_TTL } };
+}
 function configured(value) {
   if (typeof value !== 'string') return value;
   try { return JSON.parse(value); } catch {
@@ -111,7 +129,8 @@ export function buildGeoSnapshot({ providers = [], bindings = [], host = {}, fil
   const declared = [configured(process.env.AGENT2MIND_HOST_GEO), configured(host.geo)].find((p) => projectEquirectangular(p));
   const hostPoint = declared ? known(identity, declared, 'host-config', 'operator-declared')
     : cached(identity, cache.entries[hostKey(host)], now) || unknown(identity, 'set host coordinates or enable background observation');
-  const endpoints = providers.filter((p) => p && p.id).map((provider) => {
+  const endpoints = providers.filter((p) => p && p.id).map((provider) => ({ ...locate(provider), ...edgeOf(provider, cache, now) }));
+  function locate(provider) {
     const name = hostname(provider);
     const id = { id: provider.id, label: provider.label || provider.name || provider.id, hostname: name };
     const geo = configured(provider.geo);
@@ -129,7 +148,7 @@ export function buildGeoSnapshot({ providers = [], bindings = [], host = {}, fil
     if (azureRegion && CLOUD_REGIONS[azureRegion]) return known(id, CLOUD_REGIONS[azureRegion], 'static-region', 'logical-region');
     return unknown(id, /\.(openai\.azure\.com|services\.ai\.azure\.com)$/.test(name)
       ? 'custom resource endpoint — set region' : fixed ? 'unverified anycast ingress — set region or coordinates' : 'no location evidence');
-  });
+  }
   const arcs = hostPoint.status !== 'known' ? [] : endpoints.filter((e) => e.status === 'known').flatMap((endpoint) => {
     const agents = [...new Set(bindings.filter((b) => (b.providerId || b.provider) === endpoint.id && b.agent).map((b) => b.agent))];
     return agents.length ? [{ from: hostPoint.id, to: endpoint.id, agents, evidence: 'binding', active: false,
@@ -189,7 +208,9 @@ export function refreshGeoCache(options = {}) {
   refreshing.set(file, job);
   return job;
 }
-async function refresh({ providers = [], host = {}, file, fetchImpl = globalThis.fetch, resolveCnameImpl = resolveCname, now = Date.now() }) {
+// edgeFetchImpl is opt-in (the server passes fetch): the probe is a HEAD to the
+// provider's own origin, the host agents already call, with no credentials.
+async function refresh({ providers = [], host = {}, file, fetchImpl = globalThis.fetch, edgeFetchImpl = null, resolveCnameImpl = resolveCname, now = Date.now() }) {
   const cache = readGeoCache({ file });
   const jobs = [{ key: hostKey(host), resolve: async () => {
     let relay = host.relay;
@@ -202,6 +223,15 @@ async function refresh({ providers = [], host = {}, file, fetchImpl = globalThis
   } }];
   for (const provider of providers) {
     const name = hostname(provider);
+    if (edgeFetchImpl && provider?.id && name && !local(name, host) && !isIP(name)) {
+      jobs.push({ key: edgeKey(provider), resolve: async () => {
+        const origin = new URL(provider.endpoint || provider.baseUrl).origin;
+        const response = await edgeFetchImpl(origin + '/', { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(5000) });
+        const edge = edgeFromHeaders(response.headers);
+        if (!edge) throw Error('no-edge-header');
+        return edge;
+      } });
+    }
     // Operator-declared locations win in the snapshot; observing them is wasted work.
     if (!name || local(name, host) || projectEquirectangular(configured(provider.geo)) ||
       CLOUD_REGIONS[String(provider.region || '').toLowerCase()]) continue;
@@ -222,7 +252,8 @@ async function refresh({ providers = [], host = {}, file, fetchImpl = globalThis
   let changed = false;
   await Promise.all(jobs.map(async ({ key, resolve }) => {
     const previous = cache.entries[key];
-    if (previous && (now < previous.retryAt || (!previous.stale && projectEquirectangular(previous) && now - previous.fetchedAt < GEO_TTL))) return;
+    const usable = previous && (projectEquirectangular(previous) || typeof previous.edge === 'string');
+    if (previous && (now < previous.retryAt || (!previous.stale && usable && now - previous.fetchedAt < GEO_TTL))) return;
     changed = true;
     try { cache.entries[key] = { ...await resolve(), fetchedAt: now }; }
     catch { cache.entries[key] = { ...(previous || {}), stale: true, lastError: 'lookup-failed', failedAt: now, retryAt: now + BACKOFF }; }

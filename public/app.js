@@ -10240,6 +10240,7 @@ function renderGeoPanel() {
     if (geo && (geo.host || {}).stale) stale.unshift(geo.host);
     badge.innerHTML = items.map((p) =>
       `<li>Unknown location: ${esc(p.label || p.id)} (${esc(p.reason || 'no location evidence')})${
+        p.edge && p.edge.pop ? ` <span class="geo-tip-dim" title="ingress nearest this host, not where inference runs">edge · ${esc(p.edge.pop)} · ${esc(p.edge.cdn || 'cdn')}</span>` : ''}${
         providers.some((x) => x.id === p.id)
           ? ` <button type="button" class="btn ghost" data-edit-provider="${esc(p.id)}">Set location</button>` : ''}</li>`).join('') +
       stale.map((p) => `<li>Stale location: ${esc(p.label || p.id)}${p.fetchedAt ? ' · observed ' + esc(new Date(p.fetchedAt).toISOString()) : ''}</li>`).join('');

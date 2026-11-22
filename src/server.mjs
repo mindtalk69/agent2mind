@@ -1287,7 +1287,7 @@ setInterval(() => registryTick(safeRefreshCapabilities()), 60000).unref();
 
 // Background observations only; request handlers never wait on geo lookup work.
 if (process.env.A2M_GEO_REFRESH !== 'off' && !process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
-  const refreshGeo = () => refreshGeoCache({ providers: PR.loadProviders().providers, host: { hostname: os.hostname() } }).catch(() => {});
+  const refreshGeo = () => refreshGeoCache({ providers: PR.loadProviders().providers, host: { hostname: os.hostname() }, edgeFetchImpl: globalThis.fetch }).catch(() => {});
   refreshGeo();
   setInterval(refreshGeo, 900_000).unref();
 }
