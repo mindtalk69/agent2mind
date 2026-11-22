@@ -50,6 +50,10 @@
   const MAX_PARTICLES = 40;
   const ARC_POINTS = 64;
   const PULSE_MS = 2000;
+  // An inference glow ends on the task's response or failure. If that event never
+  // reaches the page (worker killed, stream dropped), the glow expires instead of
+  // marking the server busy forever.
+  const BREATH_MAX_MS = 15 * 60 * 1000;
   const GLOBE_LON = 115;       // initial center: Indonesia / Maritime Continent
   const GLOBE_LAT = 1;         // frames Indonesia & SE Asia right in the hero center
   const GLOBE_PITCH = 10;      // slightly angled orbital perspective
@@ -1907,6 +1911,9 @@
   }
 
   function paintActivityFrame(map, now, dt) {
+    for (const [key, b] of state.breathing) {
+      if (now - b.started > BREATH_MAX_MS) state.breathing.delete(key);
+    }
     if (!map || !state.model) return;
     const model = state.model;
     const motion = state.motionOK;

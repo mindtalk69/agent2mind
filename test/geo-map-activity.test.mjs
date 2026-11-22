@@ -219,3 +219,15 @@ test('reduced-motion mode communicates states via steady highlights and status l
   assert.match(t.getHud().innerHTML, /Steady · reduced motion/, 'reduced-motion HUD tag displayed');
   assert.match(t.getHud().innerHTML, /Tokyo/, 'status label communicates target server');
 });
+
+test('inference glow expires when the response or failure event never arrives', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.setNow(1000);
+  t.api.handleEvent({ kind: 'inference', agent: 'muse', taskId: 'lost' });
+  assert.equal(t.api.activeActivityState().breathing.length, 1);
+  t.tick(1000 + 15 * 60 * 1000 - 1);
+  assert.equal(t.api.activeActivityState().breathing.length, 1, 'still running inside the limit');
+  t.tick(1000 + 15 * 60 * 1000 + 1);
+  assert.equal(t.api.activeActivityState().breathing.length, 0, 'glow expired after the limit');
+});
