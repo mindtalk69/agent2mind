@@ -124,6 +124,13 @@
     try { root.localStorage.setItem(k, v); } catch { /* private mode: keep default */ }
   }
 
+  // Real current time is the default. A persisted 'preview' (the accelerated
+  // sunrise demo) is reset to live on load so the globe and the flat map always
+  // open at the actual current UTC time — the terminator and the solar-time grid
+  // match "now" in both views. Preview stays available as a per-session demo via
+  // the Sun control; it just never persists as the startup mode.
+  try { if (storeGet(STORE_SUN) === 'preview') storeSet(STORE_SUN, 'live'); } catch { /* default live */ }
+
   function cssVar(name, fallback) {
     try {
       const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -1382,7 +1389,7 @@
     if (!node || !Number.isFinite(node.lon) || !Number.isFinite(node.lat)) return;
     const st = STAGE_STYLES[stage] || STAGE_STYLES.dispatch;
     const now = performance.now();
-    const durations = { flash: 320, ripple: 720, halo: 1050, flicker: 1550 };
+    const durations = { flash: 450, ripple: 950, halo: 1350, flicker: 1800 };
     state.fx.push({
       id: `${kind}:${node.id}:${now}:${Math.random().toString(36).slice(2, 6)}`,
       nodeId: node.id,
@@ -1452,10 +1459,11 @@
     }
     const delayMs = (opts.delayMs || 0) + Math.min(4, staggerIndex) * 185;
     const dist = Math.hypot(toNode.lon - fromNode.lon, toNode.lat - fromNode.lat);
-    // One readable shot lasts roughly half a second to one second: short
-    // host-cluster hops sit near 600ms, the longest trans-Pacific arcs cap at
-    // 1000ms so direction stays legible without lingering.
-    const duration = opts.duration || (dist <= 11 ? 620 : Math.min(1000, Math.max(750, 620 + dist * 2.2)));
+    // One readable shot is slow enough to follow end to end: short host-cluster
+    // hops take ~2s, and the packet speeds up gently with distance so the
+    // longest trans-Pacific arcs land near 3s. The viewer can watch a packet
+    // leave one marker, travel across the map, and arrive without losing it.
+    const duration = opts.duration || (dist <= 11 ? 2000 : Math.min(3000, Math.max(2200, 2000 + dist * 6)));
     const baseLabel = opts.label || `${fromNode.label || fromNode.id} → ${toNode.label || toNode.id}`;
 
     // Under reduced motion: skip flight animation, apply immediate steady state
@@ -1835,24 +1843,27 @@
     const runCycle = () => {
       if (state.activityMode !== m) return;
       if (m === 'complete') {
-        // 1. Dispatch: claude -> hermes -> codex (cyan)
+        // Each hop now flies for ~2s (short) to ~2.3s (worker→server), so the
+        // steps are spaced to let one shot land before the next launches. 1. the
+        // coordinator handshake claude → hermes → jev → hermes (cyan/violet/mint).
         handleEvent({ kind: 'collab', from: 'claude', to: 'hermes', stage: 'dispatch', label: 'plan authorized' });
-        after(380, () => handleEvent({ kind: 'collab', from: 'hermes', to: 'jev', stage: 'inference', label: 'JEV routing check' }));
-        after(760, () => handleEvent({ kind: 'collab', from: 'jev', to: 'hermes', stage: 'response', label: 'JEV approved (p=0.92)' }));
-        after(1150, () => handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', server: 'tokyo', taskId: 'preview-1', label: 'p4e-routing → codex' }));
+        after(2300, () => handleEvent({ kind: 'collab', from: 'hermes', to: 'jev', stage: 'inference', label: 'JEV routing check' }));
+        after(4600, () => handleEvent({ kind: 'collab', from: 'jev', to: 'hermes', stage: 'response', label: 'JEV approved (p=0.92)' }));
+        after(6900, () => handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', server: 'tokyo', taskId: 'preview-1', label: 'p4e-routing → codex' }));
         // 2. Inference: codex -> Tokyo (violet pulse + server breathing glow)
-        after(1950, () => handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'preview-1', label: 'gpt-6.1-sol @ Tokyo' }));
+        after(9100, () => handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'preview-1', label: 'gpt-6.1-sol @ Tokyo' }));
         // 3. Response: Tokyo -> codex -> hermes (mint-green reverse + arrival
-        // ripple at the original sender, then a completion halo). The ~3s
-        // processing pause between landing and return is the work happening.
-        after(4900, () => handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 'preview-1', label: 'verified · 0 errors' }));
-        after(9600, runCycle);
+        // ripple at the original sender, then a completion halo). The inference
+        // lands ~11.4s; a ~1.2s processing hold (the breathing glow) then the
+        // return keeps the full exchange easy to watch end to end.
+        after(12600, () => handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 'preview-1', label: 'verified · 0 errors' }));
+        after(19000, runCycle);
       } else if (m === 'failed') {
         // 1. Dispatch -> 2. Inference -> 4. Amber failure flicker + status label
         handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', label: 'ui-globe → agy' });
-        after(850, () => handleEvent({ kind: 'inference', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', label: 'gemini-3.8-flash @ Jakarta' }));
-        after(3100, () => handleEvent({ kind: 'fail', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', reason: 'upstream timeout (504)' }));
-        after(8200, runCycle);
+        after(2300, () => handleEvent({ kind: 'inference', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', label: 'gemini-3.8-flash @ Jakarta' }));
+        after(5700, () => handleEvent({ kind: 'fail', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', reason: 'upstream timeout (504)' }));
+        after(9000, runCycle);
       } else if (m === 'concurrent') {
         // Two crossing exchanges: codex<->Tokyo runs northeast while dsh<->China
         // runs on a nearby but distinct heading, so a violet request and a
@@ -1860,22 +1871,23 @@
         // must stay readable as separate shots (staggered launches help).
         handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'core-api → codex' });
         handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'dsh', server: 'observed:ORIGIN:CN', taskId: 'conc-b1', label: 'review-audit → dsh' });
-        after(950, () => {
+        after(2400, () => {
           // Two rapid inference requests on codex->Tokyo aggregate into a (×2) burst,
           // while dsh->China staggers cleanly beside it.
           handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'batch 1 @ Tokyo' });
           handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'batch 2 @ Tokyo' });
           handleEvent({ kind: 'inference', agent: 'dsh', server: 'observed:ORIGIN:CN', taskId: 'conc-b1', label: 'deepseek-flash @ China' });
         });
-        // Stagger the returns so the two mint-green shots cross without fully
-        // overlapping: codex answers first, dsh follows one beat later.
-        after(4400, () => {
+        // After a ~1.2s processing hold, stagger the returns so the two
+        // mint-green shots cross without fully overlapping: codex answers
+        // first, dsh follows one beat later.
+        after(6100, () => {
           handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 'conc-a1', label: 'codex batch complete' });
         });
-        after(5050, () => {
+        after(6800, () => {
           handleEvent({ kind: 'response', agent: 'dsh', server: 'observed:ORIGIN:CN', toCoordinator: 'hermes', taskId: 'conc-b1', label: 'dsh review accepted' });
         });
-        after(10200, runCycle);
+        after(13500, runCycle);
       }
     };
     runCycle();

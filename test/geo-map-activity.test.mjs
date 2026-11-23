@@ -120,21 +120,21 @@ test('complete task lifecycle: dispatch (cyan) -> inference (violet + server bre
   assert.ok(map.sources['a2m-pulse-trails'].data.features.length > 0, 'fading comet trail segments drawn');
   assert.equal(map.sources['a2m-particles'].data.features[0].properties.color, '#38bdf8');
 
-  // Arrival at worker triggers arrival ripple.
-  t.tick(1900);
+  // Arrival at worker triggers arrival ripple (dispatch now flies for ~2s).
+  t.tick(3100);
   act = t.api.activeActivityState();
   assert.ok(act.fx.some((f) => f.kind === 'ripple' && f.nodeId === 'worker:codex'), 'arrival ripple on worker');
 
   // 2. Inference: codex -> Tokyo launches violet pulse, then starts breathing glow on Tokyo.
   assert.equal(t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 't1', label: 'gpt-6.1-sol' }), true);
-  t.tick(2100);
+  t.tick(3300);
   act = t.api.activeActivityState();
   assert.equal(act.transfers[0].stage, 'inference');
   assert.equal(act.transfers[0].to, 'tokyo');
   assert.equal(map.sources['a2m-particles'].data.features[0].properties.color, '#a855f7');
 
   // Arrive at Tokyo -> slow breathing glow active on Tokyo server.
-  t.tick(3500);
+  t.tick(5600);
   act = t.api.activeActivityState();
   assert.equal(act.breathing.length, 1, 'breathing glow active while running');
   assert.equal(act.breathing[0].nodeId, 'tokyo');
@@ -143,7 +143,7 @@ test('complete task lifecycle: dispatch (cyan) -> inference (violet + server bre
   assert.equal(t.api.handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 't1', label: 'done' }), true);
   act = t.api.activeActivityState();
   assert.equal(act.breathing.length, 0, 'server breathing glow cleared on response');
-  t.tick(3700);
+  t.tick(5800);
   act = t.api.activeActivityState();
   assert.equal(act.transfers[0].stage, 'response');
   assert.equal(act.transfers[0].from, 'tokyo');
@@ -151,11 +151,11 @@ test('complete task lifecycle: dispatch (cyan) -> inference (violet + server bre
   assert.equal(map.sources['a2m-particles'].data.features[0].properties.color, '#34d399');
 
   // Arrival at codex chains the return hop codex -> hermes, then completion halo on hermes.
-  t.tick(5000);
+  t.tick(8200);
   act = t.api.activeActivityState();
   assert.ok(act.transfers.some((tr) => tr.from === 'worker:codex' && tr.to === 'coord:hermes' && tr.stage === 'response'),
     'additional return hop to coordinator hermes');
-  t.tick(5800);
+  t.tick(10400);
   act = t.api.activeActivityState();
   assert.ok(act.fx.some((f) => f.kind === 'halo' && f.nodeId === 'coord:hermes' && f.stage === 'response'),
     'final receiving coordinator gets brief completion halo');
@@ -237,7 +237,7 @@ test('between shots the activity route stays invisible: breathing without a lit 
   t.api.update(t.host, SNAP, [], [], { busy: new Set() });
   t.setNow(1000);
   t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'route-clear', label: 'req' });
-  t.tick(2000); // outbound violet shot has landed; server breathes while work pends
+  t.tick(3400); // outbound violet shot has landed (~2.3s flight); server breathes while work pends
   const act = t.api.activeActivityState();
   assert.equal(act.breathing.length, 1, 'receiver breathes during the processing pause');
   assert.equal(act.transfers.length, 0, 'no packet in flight between shots');
@@ -259,7 +259,7 @@ test('a fast response waits for the outbound shot to land so both directions rea
   let act = t.api.activeActivityState();
   assert.equal(act.transfers.filter((x) => x.stage === 'response').length, 0,
     'return held until the outbound shot lands');
-  t.tick(1800); // outbound lands; the queued mint-green return launches
+  t.tick(3400); // outbound lands (~2.3s flight); the queued mint-green return launches
   act = t.api.activeActivityState();
   assert.ok(act.transfers.some((x) => x.stage === 'response' && x.from === 'tokyo' && x.to === 'worker:codex'),
     'return fires after landing, in reverse');
