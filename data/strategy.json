@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-23T08:12:17.086Z",
+  "updated": "2026-11-23T11:09:41.278Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -142,16 +142,20 @@
       "id": "goose",
       "enabled": true,
       "lane": "core implementation",
-      "model": "glm-5.3-flash",
+      "model": "gpt-6-luna",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
       "extraFlags": "",
       "note": "",
-      "provider": "opencode-go",
-      "providerFallback": [],
+      "provider": "azure-openai",
+      "providerFallback": [
+        "openrouter"
+      ],
       "providerModels": {
-        "opencode-go": "glm-5.3-flash"
+        "opencode-go": "glm-5.3-flash",
+        "azure-openai": "gpt-6-luna",
+        "openrouter": "thinkingmachines/inkling-2-mini"
       }
     },
     {
@@ -347,7 +351,8 @@
         "dsh",
         "agy",
         "kimi",
-        "qwen"
+        "qwen",
+        "goose"
       ],
       "lanes": {
         "opencode": {
@@ -367,6 +372,9 @@
         },
         "qwen": {
           "model": "Qwen4-Max"
+        },
+        "goose": {
+          "model": "gpt-6-luna"
         }
       }
     },
