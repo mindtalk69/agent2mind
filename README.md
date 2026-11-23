@@ -142,7 +142,7 @@ verification evidence and records `staleReason`; repeated Apply does not restore
 `verifiedAt`. Pins are checked against the live agent model and verification age.
 Stale lanes block high-impact assignments; routine work can continue with an
 advisory, subject to other gates. Inspect the observed model, then run
-`node src/cli.mjs lane <project> --lane <name> --reverify` to back up fleet.json
+`node src/cli.mjs lane <project> --lane <name> [--agent <id>] --reverify` to back up fleet.json
 and record that ready agent's model and timestamp (including updating the pin).
 
 The 2026-11-21 read-only scan of `/home/orca/projects` found capability declarations

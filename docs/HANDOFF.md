@@ -54,7 +54,7 @@ P-L3 reconciles a lane's pinned `model` against the live agent model and
 and records `staleReason`; repeated Apply leaves it stale. High-impact assignments
 are blocked while routine work receives an advisory, subject to other gates.
 Inspect the observed model before running
-`node src/cli.mjs lane <project> --lane <name> --reverify`: it backs up fleet.json
+`node src/cli.mjs lane <project> --lane <name> [--agent <id>] --reverify`: it backs up fleet.json
 and records the ready agent's model and timestamp, updating the lane pin.
 
 The shared contract in `src/orchestrator.mjs` owns these rules; both schema templates

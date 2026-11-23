@@ -125,3 +125,20 @@ test('a headless agent with a private branch may keep its model in agent config'
   assert.match(r.warnings.join(' '), /headless config owns provider\/model/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a lane name shared by two agents asks for --agent instead of picking the first', async () => {
+  const { selectLane } = await import('../src/lane.mjs');
+  const fleet = { lanes: [{ agent: 'codex', lane: 'core implementation' }, { agent: 'qwen', lane: 'core implementation' }] };
+  const r = selectLane(fleet, { lane: 'core implementation' });
+  assert.equal(r.lane, null);
+  assert.match(r.error, /pass --agent \(codex, qwen\)/);
+  assert.equal(selectLane(fleet, { lane: 'core implementation', agent: 'qwen' }).lane.agent, 'qwen');
+});
+
+test('laneRunModel: an advertised per-project pin beats the global default', async () => {
+  const { laneRunModel } = await import('../src/lane.mjs');
+  const qwen = { flag: '--model', advertised: ['Qwen4-Max', 'qmodel_latest'], model: { value: 'qwen3.8-flash' } };
+  assert.equal(laneRunModel({ model: 'Qwen4-Max' }, qwen), 'Qwen4-Max');
+  assert.equal(laneRunModel({ model: 'Qwen3.7-Plus' }, qwen), 'qwen3.8-flash', 'unadvertised pin falls back');
+  assert.equal(laneRunModel({ model: 'Qwen4-Max' }, { ...qwen, flag: '' }), 'qwen3.8-flash', 'no model flag, no override');
+});

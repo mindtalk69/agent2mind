@@ -333,7 +333,7 @@ function assertLaneRules(md) {
   assert.match(md, /`hermes` and `jev` are never eligible workers/);
   assert.match(md, /pinned `model`.*live agent model and `verifiedAt`/);
   assert.match(md, /`Apply`.*marks affected lanes stale/);
-  assert.match(md, /node src\/cli\.mjs lane <project> --lane <name> --reverify/);
+  assert.match(md, /node src\/cli\.mjs lane <project> --lane <name> \[--agent <id>\] --reverify/);
   assert.match(md, /blocking high-impact assignments while allowing routine work with an advisory/);
 }
 

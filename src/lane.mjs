@@ -45,6 +45,15 @@ export function readFleet(projectRoot) {
   return { file, fleet, error: null };
 }
 
+// The model a lane actually runs. A per-project pin the agent advertises is passed with the
+// agent's model flag, so it wins over the agent's global default (QWEN_FLAGS etc.); otherwise
+// the lane runs whatever the agent is globally configured with.
+export function laneRunModel(lane, agent) {
+  const pin = lane && lane.model;
+  if (pin && agent && agent.flag && Array.isArray(agent.advertised) && agent.advertised.includes(pin)) return pin;
+  return (agent && agent.model && (agent.model.value || null)) || null;
+}
+
 export function selectLane(fleet, { lane = '', agent = '' } = {}) {
   const lanes = (fleet && Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent);
   if (!lanes.length) return { lane: null, error: 'fleet.json has no usable lanes (each lane needs an agent)' };
@@ -59,7 +68,14 @@ export function selectLane(fleet, { lane = '', agent = '' } = {}) {
     return { lane: found[0], error: null };
   }
   if (lane) {
-    const exact = lanes.find((l) => l.lane === lane) || lanes.find((l) => l.agent === lane) || lanes.find((l) => slug(l.lane) === slug(lane));
+    // Several agents can share a lane name (codex and qwen both on "core implementation"):
+    // picking the first would silently act on the wrong worker, so ask for --agent.
+    const byName = lanes.filter((l) => l.lane === lane);
+    const named = byName.length ? byName : lanes.filter((l) => slug(l.lane) === slug(lane));
+    if (named.length > 1 && !lanes.some((l) => l.agent === lane)) {
+      return { lane: null, error: `${named.length} lanes are named "${lane}"; pass --agent (${named.map((l) => l.agent).join(', ')})` };
+    }
+    const exact = byName[0] || lanes.find((l) => l.agent === lane) || named[0];
     return exact ? { lane: exact, error: null } : { lane: null, error: `no lane "${lane}" (available: ${lanes.map((l) => l.lane || l.agent).join(', ')})` };
   }
   const preferred = fleet && fleet.runtime && fleet.runtime.defaultLane

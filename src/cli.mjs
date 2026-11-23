@@ -9,7 +9,7 @@ import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
-import { validateLane, readFleet, selectLane } from './lane.mjs';
+import { validateLane, readFleet, selectLane, laneRunModel } from './lane.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException, isPreparationTask } from './delegation.mjs';
 import {
   createPlanStore, draftPlan, startPreparation, submitPlan, validatePlan, applyValidation, finalizePlan,
@@ -132,7 +132,9 @@ if (cmd === 'key') {
   if (sub === 'rm') { console.log(OR.removeKey() ? 'key file removed (pi/opencode auth untouched)' : 'no key file to remove'); process.exit(0); }
 }
 if (cmd === 'lane') {
-  const project = process.argv[3] && !process.argv[3].startsWith('--') ? path.resolve(process.argv[3]) : process.cwd();
+  // `lane <project>` takes a project name (as every other command does) or a path.
+  const arg = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
+  const project = arg ? ((scan.projects || []).find((p) => p.name === arg)?.dir || path.resolve(arg)) : process.cwd();
   const lane = process.argv.includes('--lane') ? process.argv[process.argv.indexOf('--lane') + 1] || '' : '';
   const agent = process.argv.includes('--agent') ? process.argv[process.argv.indexOf('--agent') + 1] || '' : '';
   const dispatcher = process.argv.includes('--dispatcher') ? process.argv[process.argv.indexOf('--dispatcher') + 1] || '' : '';
@@ -140,18 +142,19 @@ if (cmd === 'lane') {
   const picked = found.error ? { error: found.error } : selectLane(found.fleet, { lane, agent });
   const observed = scan.agents.find((a) => a.id === picked.lane?.agent);
   let verificationBackup = null;
+  const runModel = picked.lane ? laneRunModel(picked.lane, observed) : null;
   if (process.argv.includes('--reverify')) {
-    if (picked.error || !observed?.ready || !observed.model?.value) {
+    if (picked.error || !observed?.ready || !runModel) {
       console.error('lane: cannot reverify: ' + (picked.error || 'ready agent with an observed model required'));
       process.exit(2);
     }
     verificationBackup = backupFile(found.file);
-    picked.lane.model = observed.model.value;
+    picked.lane.model = runModel;
     picked.lane.verifiedAt = new Date().toISOString();
     delete picked.lane.staleReason;
     fs.writeFileSync(found.file, JSON.stringify(found.fleet, null, 2) + '\n');
   }
-  const freshness = picked.lane ? laneFreshness(picked.lane, { liveModel: observed?.model?.value, freshnessDays: found.fleet.policy?.freshnessDays }) : null;
+  const freshness = picked.lane ? laneFreshness(picked.lane, { liveModel: runModel, freshnessDays: found.fleet.policy?.freshnessDays }) : null;
   const modelMismatch = !!(freshness && picked.lane?.model && freshness.liveModel && picked.lane.model !== freshness.liveModel);
   const staleReason = freshness?.stale ? freshness.reasons.join('; ') : null;
   const r = validateLane({ projectRoot: project, lane, agent, dispatcher, scan: scan.agents });

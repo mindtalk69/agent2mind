@@ -34,9 +34,9 @@ they must remain in `policy.coordinators` and must not have worker lanes.
 A lane's pinned `model` is reconciled against the live agent model and `verifiedAt` (default
 freshness window: 14 days). Changing a pinned model via `Apply` marks affected lanes stale:
 verification evidence is cleared and a `staleReason` is recorded. Repeated Apply does not re-verify.
-Re-verify with `node src/cli.mjs lane <project> --lane <name> --reverify`; this backs up
-`fleet.json` and records the ready agent's observed model and current timestamp. Inspect the
-observed model first: reverification updates the lane pin. Staleness remains until re-verified,
+Re-verify with `node src/cli.mjs lane <project> --lane <name> [--agent <id>] --reverify`; this
+backs up `fleet.json` and records the model the lane runs (its pin when the agent advertises it,
+else the agent's configured model) and the current timestamp. Staleness remains until re-verified,
 blocking high-impact assignments while allowing routine work with an advisory. Other eligibility
 and assessment gates still apply.
 
@@ -397,7 +397,7 @@ node src/cli.mjs plan
 node src/cli.mjs apply --yes
 node src/cli.mjs context <project>
 node src/cli.mjs ladder <project> [--write]
-node src/cli.mjs lane <project> --lane "<lane>"
+node src/cli.mjs lane <project> --lane "<lane>" [--agent <id>]
 node src/cli.mjs assign <project> --task <task.json>
 node src/cli.mjs workplan <action>
 bin/agent-project <project> --lane "<lane>" --brief <task.md>
