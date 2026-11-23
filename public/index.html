@@ -135,7 +135,7 @@
         <button type="button" id="geo-proj-globe" aria-pressed="true" title="Globe projection (slow auto-rotate when idle)">Globe</button>
         <button type="button" id="geo-proj-flat" aria-pressed="false" title="Flat Mercator projection">Flat</button>
       </div>
-      <button type="button" id="geo-motion" class="btn ghost mini" aria-pressed="false" title="Reduce motion: static arcs, no particles or auto-rotate">reduce motion</button>
+      <button type="button" id="geo-motion" class="btn ghost mini" aria-pressed="false" title="Reduce motion: steady marker highlights, no flying packets or auto-rotate">reduce motion</button>
       <select id="geo-bg" class="geo-project" aria-label="Map background" title="Map background: follow the theme, or force a deep-space preset">
         <option value="auto">bg · theme</option>
         <option value="abyss">bg · abyss</option>
@@ -146,11 +146,11 @@
         <option value="live">sun · live</option>
         <option value="preview">sun · sunrise preview</option>
       </select>
-      <select id="geo-activity" class="geo-project" aria-label="Activity mode" title="Live task and inference events, or a labeled preview scenario for visual review">
+      <select id="geo-activity" class="geo-project" aria-label="Activity mode" title="Live task and inference events, or a clearly labeled simulation replay for visual review">
         <option value="live">activity · live</option>
-        <option value="complete">preview · 1 task (dispatch → result)</option>
-        <option value="failed">preview · failed task</option>
-        <option value="concurrent">preview · 2 concurrent tasks</option>
+        <option value="complete">simulation · replay 1 task (request → pause → return)</option>
+        <option value="failed">simulation · replay failed task</option>
+        <option value="concurrent">simulation · replay 2 crossing exchanges</option>
       </select>
     </div>
     <div id="geo-map-host" class="geo-map-host" role="region" aria-label="Host and provider map"></div>

@@ -1095,9 +1095,9 @@
     map.addLayer({ id: 'a2m-pulse-trail-glow', type: 'line', source: 'a2m-pulse-trails',
       paint: {
         'line-color': ['get', 'color'],
-        'line-width': ['+', ['get', 'width'], 4],
-        'line-opacity': ['*', ['get', 'opacity'], 0.35],
-        'line-blur': 2.5
+        'line-width': ['+', ['get', 'width'], 3],
+        'line-opacity': ['*', ['get', 'opacity'], 0.28],
+        'line-blur': 2.0
       } });
     map.addLayer({ id: 'a2m-pulse-trail', type: 'line', source: 'a2m-pulse-trails',
       paint: {
@@ -1398,7 +1398,12 @@
     });
   }
 
-  // Launch a directional pulse with launch flash -> fast comet trail -> arrival ripple.
+  // Launch a directional packet burst: launch flash -> bright tip with a short
+  // tapered trail -> arrival ripple. The route itself stays clear: only the
+  // packet and its immediate trail ever glow, and the trail fades behind the
+  // tip so the map is empty again between transfers. Same-location hops
+  // (shared host cluster, unknown server) collapse to a local ripple instead
+  // of a zero-length shot.
   // Aggregates bursts on the same route within 350ms and staggers simultaneous
   // nearby launches so concurrent tasks remain easy to read.
   function launchTransfer(opts) {
@@ -1409,6 +1414,21 @@
     const stage = opts.stage || 'dispatch';
     const st = STAGE_STYLES[stage] || STAGE_STYLES.dispatch;
     const routeId = `${fromNode.id}->${toNode.id}:${stage}`;
+
+    // Same node (or effectively co-located): a local ripple reads better than
+    // a zero-length bolt, and it never touches the route layer.
+    if (fromNode.id === toNode.id ||
+      Math.hypot(toNode.lon - fromNode.lon, toNode.lat - fromNode.lat) < 0.75) {
+      spawnNodeFx(fromNode, 'ripple', stage);
+      spawnNodeFx(toNode === fromNode ? fromNode : toNode, 'halo', stage, { duration: 800 });
+      if (typeof opts.onArrive === 'function' && state.motionOK) {
+        try { opts.onArrive(toNode); } catch { /* callback best effort */ }
+      } else if (typeof opts.onArrive === 'function') {
+        try { opts.onArrive(); } catch { /* callback best effort */ }
+      }
+      loop();
+      return null;
+    }
 
     // 1. Aggregate same-route bursts fired within 350ms.
     const same = state.transfers.find((tr) => tr.routeId === routeId && now - tr.queuedAt < 350 && tr.t < 0.35);
@@ -1432,7 +1452,10 @@
     }
     const delayMs = (opts.delayMs || 0) + Math.min(4, staggerIndex) * 185;
     const dist = Math.hypot(toNode.lon - fromNode.lon, toNode.lat - fromNode.lat);
-    const duration = opts.duration || (dist <= 11 ? 620 : Math.min(1350, Math.max(850, 720 + dist * 4.2)));
+    // One readable shot lasts roughly half a second to one second: short
+    // host-cluster hops sit near 600ms, the longest trans-Pacific arcs cap at
+    // 1000ms so direction stays legible without lingering.
+    const duration = opts.duration || (dist <= 11 ? 620 : Math.min(1000, Math.max(750, 620 + dist * 2.2)));
     const baseLabel = opts.label || `${fromNode.label || fromNode.id} → ${toNode.label || toNode.id}`;
 
     // Under reduced motion: skip flight animation, apply immediate steady state
@@ -1469,9 +1492,25 @@
       callbacks: opts.onArrive ? [opts.onArrive] : []
     };
     state.transfers.push(tr);
-    touchRouteActivity(fromNode, toNode, stage, { durationMs: delayMs + duration + 1400, label: baseLabel, agent: opts.agent });
+    // No persistent route highlight in full-motion mode: the burst and its
+    // short trail are the only glow. (Reduced motion takes the steady-highlight
+    // branch above instead of flying a packet.)
     loop();
     return tr;
+  }
+
+  // A response that arrives while this task's outbound shot is still in flight
+  // waits for the landing so both directions stay readable: the return is
+  // chained onto the outbound arrival instead of overlapping it mid-arc.
+  function queueBehindInflight(agent, taskId, launchFn) {
+    if (!agent || !taskId || typeof launchFn !== 'function') return false;
+    const ag = String(agent).toLowerCase();
+    const inflight = state.transfers.find((tr) =>
+      tr.taskId === taskId && tr.agent === ag && tr.t < 1 &&
+      (tr.stage === 'inference' || tr.stage === 'dispatch'));
+    if (!inflight) return false;
+    inflight.callbacks.push(() => { launchFn(); });
+    return true;
   }
 
   // Main entry point for real dashboard task/inference/coordination events
@@ -1556,6 +1595,8 @@
             label: title,
             onArrive() {
               spawnNodeFx(serverNode, 'ripple', 'inference');
+              // Processing pause: the receiving node breathes softly while
+              // work is pending, and the route stays clear until the return.
               state.breathing.set(taskKey, {
                 key: taskKey,
                 nodeId: serverNode.id,
@@ -1566,12 +1607,6 @@
                 color: STAGE_STYLES.inference.color,
                 label: `${workerNode.label} → ${serverNode.label} · inference running`,
                 started: performance.now()
-              });
-              touchRouteActivity(workerNode, serverNode, 'inference', {
-                durationMs: 15000,
-                steady: true,
-                label: `${workerNode.label} → ${serverNode.label}`,
-                agent
               });
               recordNodeStatus(serverNode, {
                 stage: 'inference',
@@ -1645,6 +1680,9 @@
               }
             });
           } else {
+            // Result landed back at the original sender: a small ripple marks
+            // the arrival, then a soft halo confirms completion.
+            spawnNodeFx(workerNode, 'ripple', 'response');
             spawnNodeFx(workerNode, 'halo', 'response', { duration: 1100 });
             recordNodeStatus(workerNode, {
               stage: 'response',
@@ -1660,25 +1698,29 @@
 
         if (serverNode) {
           const title = `${serverNode.label} → ${workerNode.label} · response`;
-          touchRouteActivity(serverNode, workerNode, 'response', {
-            durationMs: 2200,
-            steady: false,
-            label: title,
-            agent
-          });
-          recordNodeStatus(serverNode, { stage: 'response', title, detail: '200 OK · response sent', agent, server: serverNode.label, taskId: ev.taskId, telemetry: false });
-          launchTransfer({
-            fromNode: serverNode,
-            toNode: workerNode,
-            stage: 'response',
-            agent,
-            taskId: ev.taskId,
-            label: title,
-            onArrive() {
-              spawnNodeFx(workerNode, 'ripple', 'response');
-              finishAtWorkerOrCoord();
-            }
-          });
+          const fireReturn = (delayMs) => {
+            recordNodeStatus(serverNode, { stage: 'response', title, detail: '200 OK · response sent', agent, server: serverNode.label, taskId: ev.taskId, telemetry: false });
+            launchTransfer({
+              fromNode: serverNode,
+              toNode: workerNode,
+              stage: 'response',
+              agent,
+              taskId: ev.taskId,
+              label: title,
+              delayMs: delayMs || 0,
+              onArrive() {
+                spawnNodeFx(workerNode, 'ripple', 'response');
+                finishAtWorkerOrCoord();
+              }
+            });
+          };
+          // A very quick response still lets the outbound shot land first so
+          // both directions read instead of overlapping mid-arc.
+          if (ev.taskId && state.motionOK && queueBehindInflight(agent, ev.taskId, () => fireReturn(120))) {
+            // Return chained onto the outbound landing (+120ms beat).
+          } else {
+            fireReturn(0);
+          }
         } else {
           finishAtWorkerOrCoord();
         }
@@ -1698,10 +1740,11 @@
         const who = agent ? (serverNode ? `${agent} → ${serverNode.label}` : agent) : (targetNode.label || targetNode.id);
         const title = `${who} · ${reason}`;
 
+        // Fail: a brief amber pulse at the associated node only — no route line.
+        // The recorded status stays visible on hover/focus via the node badge.
         spawnNodeFx(targetNode, 'flicker', 'fail', { duration: 1650 });
         if (workerNode && targetNode.id !== workerNode.id) {
           spawnNodeFx(workerNode, 'flicker', 'fail', { duration: 1200 });
-          touchRouteActivity(workerNode, targetNode, 'fail', { durationMs: 2200, steady: false, label: title, agent });
         }
         recordNodeStatus(targetNode, {
           stage: 'fail',
@@ -1756,7 +1799,10 @@
     }
   }
 
-  // Labeled preview scenarios for visual review ('live' | 'complete' | 'failed' | 'concurrent').
+  // Clearly labeled simulation replays for visual review
+  // ('live' | 'complete' | 'failed' | 'concurrent'). Each replay shows a violet
+  // request shot, a noticeable processing pause with the receiver breathing
+  // and the route clear, then a mint-green return — never a persistent line.
   function runActivityPreview(mode) {
     clearPreviewTimers();
     const m = ['complete', 'failed', 'concurrent'].includes(mode) ? mode : 'live';
@@ -1788,7 +1834,9 @@
         after(1150, () => handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', server: 'tokyo', taskId: 'preview-1', label: 'p4e-routing → codex' }));
         // 2. Inference: codex -> Tokyo (violet pulse + server breathing glow)
         after(1950, () => handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'preview-1', label: 'gpt-6.1-sol @ Tokyo' }));
-        // 3. Response: Tokyo -> codex -> hermes (mint-green reverse + completion halo + route fade)
+        // 3. Response: Tokyo -> codex -> hermes (mint-green reverse + arrival
+        // ripple at the original sender, then a completion halo). The ~3s
+        // processing pause between landing and return is the work happening.
         after(4900, () => handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 'preview-1', label: 'verified · 0 errors' }));
         after(9600, runCycle);
       } else if (m === 'failed') {
@@ -1798,21 +1846,28 @@
         after(3100, () => handleEvent({ kind: 'fail', agent: 'agy', server: 'jakarta-edge', taskId: 'preview-fail', reason: 'upstream timeout (504)' }));
         after(8200, runCycle);
       } else if (m === 'concurrent') {
-        // Simultaneous tasks: staggered local dispatches + aggregated burst on codex->Tokyo + dsh->China
+        // Two crossing exchanges: codex<->Tokyo runs northeast while dsh<->China
+        // runs on a nearby but distinct heading, so a violet request and a
+        // mint-green return are briefly in flight in opposite directions and
+        // must stay readable as separate shots (staggered launches help).
         handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'core-api → codex' });
         handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'dsh', server: 'observed:ORIGIN:CN', taskId: 'conc-b1', label: 'review-audit → dsh' });
         after(950, () => {
-          // Two rapid inference requests on codex->Tokyo aggregate into a (×2) pulse,
+          // Two rapid inference requests on codex->Tokyo aggregate into a (×2) burst,
           // while dsh->China staggers cleanly beside it.
           handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'batch 1 @ Tokyo' });
           handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'conc-a1', label: 'batch 2 @ Tokyo' });
           handleEvent({ kind: 'inference', agent: 'dsh', server: 'observed:ORIGIN:CN', taskId: 'conc-b1', label: 'deepseek-flash @ China' });
         });
+        // Stagger the returns so the two mint-green shots cross without fully
+        // overlapping: codex answers first, dsh follows one beat later.
         after(4400, () => {
           handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 'conc-a1', label: 'codex batch complete' });
+        });
+        after(5050, () => {
           handleEvent({ kind: 'response', agent: 'dsh', server: 'observed:ORIGIN:CN', toCoordinator: 'hermes', taskId: 'conc-b1', label: 'dsh review accepted' });
         });
-        after(9600, runCycle);
+        after(10200, runCycle);
       }
     };
     runCycle();
@@ -1894,7 +1949,7 @@
     }
 
     const modeTag = state.activityMode !== 'live'
-      ? `<span class="geo-telemetry-tag">Preview · ${esc(state.activityMode)}</span>`
+      ? `<span class="geo-telemetry-tag">Simulation · replay ${esc(state.activityMode)}</span>`
       : (!state.motionOK ? `<span class="geo-telemetry-tag">Steady · reduced motion</span>` : '');
     const chips = state.telemetry.slice(0, 2).map((t) =>
       `<span class="geo-telemetry-chip ${esc(t.cls)}"><i class="geo-stage-dot"></i>` +
@@ -1922,8 +1977,29 @@
     const viewCenter = { lat: c.lat, lon: c.lng };
     const minCos = isGlobe ? globeHorizonCos(map) : -1;
     const clipCoords = (coords) => {
-      if (!isGlobe) return [coords];
-      return clipLineToHemisphere(coords, viewCenter, minCos);
+      // Globe: Earth hides the part of the route behind it — clip every
+      // segment to the visible hemisphere so nothing crosses the far side.
+      if (isGlobe) return clipLineToHemisphere(coords, viewCenter, minCos);
+      // Flat: split at the antimeridian so a Pacific crossing renders as two
+      // short stubs at opposite edges, never a bolt across the whole screen.
+      // The lon/lat curve stays attached to both endpoints under pan/zoom
+      // because it is rebuilt from live node positions every frame.
+      const parts = [];
+      let cur = [];
+      for (const pt of coords) {
+        if (cur.length) {
+          let d = pt[0] - cur[cur.length - 1][0];
+          if (Math.abs(d) > 180) {
+            if (cur.length >= 2) parts.push(cur);
+            cur = [];
+          }
+        }
+        cur.push(pt);
+      }
+      if (cur.length >= 2) parts.push(cur);
+      // A 2-point hop that lands exactly on the seam still draws as a dot hop.
+      if (!parts.length && coords.length >= 2) parts.push(coords.slice(0, 2));
+      return parts;
     };
 
     // 1. Coordinators & active worker satellite nodes around the host ring.
@@ -2013,8 +2089,9 @@
         });
       }
 
-      // 4 tapering trail segments behind the pulse head (~16% of arc length).
-      const tailSpan = Math.max(4, Math.round(maxIdx * 0.16));
+      // 4 tapering trail segments behind the bright tip (~12% of arc length):
+      // short enough to clear between shots, restrained bloom on the glow pass.
+      const tailSpan = Math.max(3, Math.round(maxIdx * 0.12));
       const segCount = 4;
       for (let s = 0; s < segCount; s++) {
         const f0 = s / segCount;
@@ -2024,13 +2101,13 @@
         if (iEnd <= iStart) continue;
         const slice = curve.slice(iStart, iEnd + 1);
         for (const clipped of clipCoords(slice)) {
-          const fade = 1 - f0 * 0.82;
+          const fade = 1 - f0 * 0.85;
           trailFeats.push({
             type: 'Feature',
             properties: {
               color: tr.color,
-              width: (3.2 + Math.min(2, tr.count - 1) * 0.5) * fade,
-              opacity: 0.88 * fade
+              width: (2.6 + Math.min(2, tr.count - 1) * 0.5) * fade,
+              opacity: 0.8 * fade
             },
             geometry: { type: 'LineString', coordinates: clipped }
           });
@@ -2211,11 +2288,14 @@
       if (pf) pf.setData({ type: 'FeatureCollection', features: ringFeats });
     } catch {}
 
-    // 4. Route arcs: keep idle connections faint (0.12), illuminate active/fading
-    // transfer routes in stage color, and clip every segment to the visible hemisphere.
+    // 4. Binding arcs stay faint context lines; activity itself is packets only.
+    // In full-motion mode the activity route is invisible between shots — only
+    // the burst tip and its short trail glow. Steady route highlights exist
+    // solely in reduced-motion mode, where nothing flies.
     const dim = cssVar('--dim', '#8fa3bd');
     const accent = cssVar('--accent', '#38bdf8');
     const selected = state.selectedAgent;
+    const showSteadyRoutes = !motion;
     const arcFeats = [];
     const seenPairs = new Set();
 
@@ -2237,7 +2317,7 @@
       if (!from || !to) continue;
       const pairKey = [from.id, to.id].sort().join('↔');
       seenPairs.add(pairKey);
-      const act = state.routeActivity.get(pairKey);
+      const act = showSteadyRoutes ? state.routeActivity.get(pairKey) : null;
       const actAlive = act && (act.steady || now < act.until);
       const actFade = actAlive ? (act.steady ? 1 : Math.min(1, (act.until - now) / 1100)) : 0;
       const lit = selected && (a.agents || []).includes(selected);
@@ -2257,8 +2337,11 @@
       });
     }
 
-    // Transient activity routes (e.g. hermes -> worker, worker -> server, worker -> observed origin).
+    // Transient activity routes exist only as reduced-motion steady highlights.
+    // Full-motion mode never populates routeActivity, so nothing lingers here.
+    if (!showSteadyRoutes) state.routeActivity.clear();
     for (const [key, act] of state.routeActivity.entries()) {
+      if (!showSteadyRoutes) continue;
       const alive = act.steady || now < act.until;
       if (!alive) {
         state.routeActivity.delete(key);

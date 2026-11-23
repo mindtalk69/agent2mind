@@ -231,3 +231,86 @@ test('inference glow expires when the response or failure event never arrives', 
   t.tick(1000 + 15 * 60 * 1000 + 1);
   assert.equal(t.api.activeActivityState().breathing.length, 0, 'glow expired after the limit');
 });
+
+test('between shots the activity route stays invisible: breathing without a lit route', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.setNow(1000);
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'route-clear', label: 'req' });
+  t.tick(2000); // outbound violet shot has landed; server breathes while work pends
+  const act = t.api.activeActivityState();
+  assert.equal(act.breathing.length, 1, 'receiver breathes during the processing pause');
+  assert.equal(act.transfers.length, 0, 'no packet in flight between shots');
+  const arcs = t.getMap().sources['a2m-arcs'].data.features;
+  assert.ok(arcs.length > 0, 'binding context arcs still drawn');
+  for (const f of arcs) {
+    assert.notEqual(f.properties.color, '#a855f7', 'no violet activity route lingers');
+    assert.notEqual(f.properties.color, '#34d399', 'no mint activity route lingers');
+  }
+});
+
+test('a fast response waits for the outbound shot to land so both directions read', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.setNow(1000);
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'quick', label: 'req' });
+  // Response observed immediately — while the violet outbound is still mid-arc.
+  t.api.handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', taskId: 'quick', label: 'res' });
+  let act = t.api.activeActivityState();
+  assert.equal(act.transfers.filter((x) => x.stage === 'response').length, 0,
+    'return held until the outbound shot lands');
+  t.tick(1800); // outbound lands; the queued mint-green return launches
+  act = t.api.activeActivityState();
+  assert.ok(act.transfers.some((x) => x.stage === 'response' && x.from === 'tokyo' && x.to === 'worker:codex'),
+    'return fires after landing, in reverse');
+});
+
+test('same-location hop collapses to a local ripple instead of a zero-length shot', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.setNow(1000);
+  assert.equal(t.api.handleEvent({ kind: 'collab', from: 'hermes', to: 'hermes', stage: 'dispatch', label: 'self' }), true);
+  t.tick(1100);
+  const act = t.api.activeActivityState();
+  assert.equal(act.transfers.length, 0, 'no packet for a same-node hop');
+  assert.ok(act.fx.some((f) => f.kind === 'ripple'), 'local ripple marks the exchange');
+});
+
+test('flat view splits dateline crossings so no bolt flies across the screen', () => {
+  const t = setup();
+  t.api.setProjectionMode('flat');
+  t.api.update(t.host, {
+    host: { status: 'known', id: 'host:fj', label: 'Suva (host)', lat: 0, lon: 179.5 },
+    endpoints: [{ status: 'known', id: 'edge-x', label: 'Edge X', lat: 0.5, lon: -179.5, source: 'configured' }],
+    arcs: [{ from: 'host:fj', to: 'edge-x', agents: ['codex'] }],
+    observed: { agents: {} },
+    unknown: []
+  }, [], [], { busy: new Set() });
+  t.setNow(1000);
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'edge-x', taskId: 'seam', label: 'req' });
+  t.tick(1300); // mid-flight, trail visible
+  const feats = [
+    ...t.getMap().sources['a2m-pulse-trails'].data.features,
+    ...t.getMap().sources['a2m-arcs'].data.features
+  ];
+  assert.ok(feats.length > 0, 'trail and arc segments drawn');
+  for (const f of feats) {
+    const line = f.geometry.type === 'LineString' ? [f.geometry.coordinates]
+      : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+    for (const seg of line) {
+      for (let i = 1; i < seg.length; i++) {
+        assert.ok(Math.abs(seg[i][0] - seg[i - 1][0]) <= 180,
+          'no segment spans the whole flat map');
+      }
+    }
+  }
+});
+
+test('simulation replays are clearly labeled with request, pause and return', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.api.runActivityPreview('complete');
+  t.tick(1100);
+  assert.match(t.getHud().innerHTML, /Simulation · replay complete/,
+    'simulation replay carries a clear replay label, not a live tag');
+});
