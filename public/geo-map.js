@@ -1716,7 +1716,15 @@
           };
           // A very quick response still lets the outbound shot land first so
           // both directions read instead of overlapping mid-arc.
-          if (ev.taskId && state.motionOK && queueBehindInflight(agent, ev.taskId, () => fireReturn(120))) {
+          // The outbound landing runs its own onArrive first (it starts the breathing
+          // glow and records "running"), so the chained return must clear that glow
+          // again or a finished task keeps breathing until BREATH_MAX_MS.
+          const chained = () => {
+            state.breathing.delete(taskKey);
+            if (agent) state.breathing.delete(agent);
+            fireReturn(120);
+          };
+          if (ev.taskId && state.motionOK && queueBehindInflight(agent, ev.taskId, chained)) {
             // Return chained onto the outbound landing (+120ms beat).
           } else {
             fireReturn(0);

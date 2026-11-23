@@ -314,3 +314,16 @@ test('simulation replays are clearly labeled with request, pause and return', ()
   assert.match(t.getHud().innerHTML, /Simulation · replay complete/,
     'simulation replay carries a clear replay label, not a live tag');
 });
+
+test('a response that beats the request landing does not leave the server breathing', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'fast', label: 'quick' });
+  // The answer arrives while the violet request is still in flight.
+  t.api.handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', taskId: 'fast', label: 'done' });
+  t.tick(1100);
+  t.tick(3500); // request lands: its onArrive starts breathing, then the chained return fires
+  const act = t.api.activeActivityState();
+  assert.equal(act.breathing.length, 0, 'chained return clears the glow the landing started');
+  assert.ok(act.transfers.some((tr) => tr.stage === 'response' && tr.from === 'tokyo'), 'mint return launched after the landing');
+});
