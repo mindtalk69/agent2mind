@@ -327,3 +327,103 @@ test('a response that beats the request landing does not leave the server breath
   assert.equal(act.breathing.length, 0, 'chained return clears the glow the landing started');
   assert.ok(act.transfers.some((tr) => tr.stage === 'response' && tr.from === 'tokyo'), 'mint return launched after the landing');
 });
+
+// Web Mercator y for a latitude: a straight line on the flat map is linear in (lon, y).
+const mercY = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+
+test('flat view connects points directly (straight on screen); the globe keeps its arcs', () => {
+  const t = setup();
+  t.api.setProjectionMode('flat');
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  const from = { lon: 103.82, lat: 1.35 };
+  const to = { lon: -74.0, lat: 40.7 };
+  const flat = t.api._activity.buildTransferCurve(from, to, 48);
+  // Unwrap longitudes so the line is continuous, then check every point sits
+  // on the straight segment from start to end in Mercator space.
+  let x = flat[0][0];
+  const pts = flat.map((p, i) => {
+    if (i) {
+      let d = p[0] - flat[i - 1][0];
+      if (d > 180) d -= 360;
+      else if (d < -180) d += 360;
+      x += d;
+    }
+    return [x, mercY(p[1])];
+  });
+  const [x0, y0] = pts[0];
+  const [xn, yn] = pts[pts.length - 1];
+  for (const [px, py] of pts) {
+    const cross = (px - x0) * (yn - y0) - (py - y0) * (xn - x0);
+    assert.ok(Math.abs(cross) < 1e-6, 'flat route point lies on the straight line');
+  }
+  // Evenly spaced on screen, so the packet's speed looks steady.
+  const step = (i) => Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+  assert.ok(Math.abs(step(0) - step(pts.length - 2)) < 1e-9, 'flat samples are evenly spaced');
+
+  t.api.setProjectionMode('globe');
+  const globe = t.api._activity.buildTransferCurve(from, to, 48);
+  const mid = globe[24];
+  assert.ok(mid[1] > from.lat + 30, 'globe route still follows the great-circle arc');
+});
+
+test('flat seam crossing leaves one edge and re-enters the other without a gap', () => {
+  const t = setup();
+  t.api.setProjectionMode('flat');
+  t.api.update(t.host, {
+    host: { status: 'known', id: 'host:fj', label: 'Suva (host)', lat: 0, lon: 179.5 },
+    endpoints: [{ status: 'known', id: 'edge-x', label: 'Edge X', lat: 0.5, lon: -179.5, source: 'configured' }],
+    arcs: [{ from: 'host:fj', to: 'edge-x', agents: ['codex'] }],
+    observed: { agents: {} },
+    unknown: []
+  }, [], [], { busy: new Set() });
+  t.setNow(1000);
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'edge-x', taskId: 'seam-edge', label: 'req' });
+  t.tick(1100);
+  const segs = t.getMap().sources['a2m-arcs'].data.features.map((f) => f.geometry.coordinates);
+  const endsEast = segs.find((s) => s[s.length - 1][0] === 180);
+  const startsWest = segs.find((s) => s[0][0] === -180);
+  assert.ok(endsEast && startsWest, 'route is split exactly at the +180 / -180 edges');
+  assert.equal(endsEast[endsEast.length - 1][1], startsWest[0][1], 'both edges meet at the same latitude');
+});
+
+test('inference flies as a shooting star: long tapered tail, white-hot head, wide bloom', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.setNow(1000);
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'star', label: 'req' });
+  t.tick(2200); // ~half way along codex -> Tokyo
+  const map = t.getMap();
+  const tail = map.sources['a2m-pulse-trails'].data.features;
+  assert.ok(tail.length >= 12, 'tail is drawn as many thin tapering slices');
+  const widths = tail.map((f) => f.properties.width);
+  const widest = tail[widths.indexOf(Math.max(...widths))];
+  const thinnest = tail[widths.indexOf(Math.min(...widths))];
+  assert.ok(widest.properties.width > 4 * thinnest.properties.width, 'tail narrows to a point');
+  assert.ok(widest.properties.opacity > thinnest.properties.opacity, 'tail fades toward its end');
+  assert.notEqual(widest.properties.color.toLowerCase(), '#a855f7', 'tail near the head is whitened');
+  const head = map.sources['a2m-particles'].data.features[0].properties;
+  assert.equal(head.color, '#a855f7', 'head keeps the inference stage color');
+  assert.ok(head.glowPad > 8, 'shooting-star head has a wide bloom');
+
+  // Other stages keep the compact comet.
+  const d = setup();
+  d.api.update(d.host, SNAP, [], [], { busy: new Set() });
+  d.setNow(1000);
+  d.api.handleEvent({ kind: 'dispatch', from: 'hermes', agent: 'codex', taskId: 'comet', label: 'go' });
+  d.tick(2000);
+  const comet = d.getMap().sources['a2m-pulse-trails'].data.features;
+  assert.ok(comet.length > 0 && comet.length < tail.length, 'dispatch keeps a shorter comet trail');
+});
+
+test('a landed shot lets its tail slide into the target, then the route is clear', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.setNow(1000);
+  t.api.handleEvent({ kind: 'inference', agent: 'codex', server: 'tokyo', taskId: 'drain', label: 'req' });
+  t.tick(3400); // head has landed
+  assert.equal(t.api.activeActivityState().transfers.length, 0, 'nothing in flight after landing');
+  t.tick(3700);
+  assert.ok(t.getMap().sources['a2m-pulse-trails'].data.features.length > 0, 'tail still draining into Tokyo');
+  t.tick(4600);
+  assert.equal(t.getMap().sources['a2m-pulse-trails'].data.features.length, 0, 'route clear once the tail is in');
+});

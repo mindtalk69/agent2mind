@@ -70,6 +70,19 @@
     collab:    { color: '#60a5fa', core: '#dbeafe', cls: 'is-dispatch',  tag: 'COORD' }
   };
 
+  // Trail shapes. Inference (worker → provider) flies as a shooting star: a
+  // white-hot head with a wide bloom and a long tail that narrows to a point,
+  // fading from near-white into the stage color. Other stages keep a compact
+  // comet. span = tail length as a fraction of the route; whiteUntil = how far
+  // down the tail the near-white core color blends out.
+  const TRAIL_STYLES = {
+    comet: { span: 0.12, segs: 6, headWidth: 2.8, tailWidth: 0.6, headAlpha: 0.82, whiteUntil: 0,
+      glowPad: 3, glowAlpha: 0.28, blur: 2, headRadius: 3.6, headGlowPad: 4.5, headGlowAlpha: 0.45 },
+    star: { span: 0.38, segs: 18, headWidth: 5.4, tailWidth: 0.25, headAlpha: 0.96, whiteUntil: 0.45,
+      glowPad: 7, glowAlpha: 0.32, blur: 4, headRadius: 4.4, headGlowPad: 11, headGlowAlpha: 0.62 }
+  };
+  const trailStyleFor = (stage) => (stage === 'inference' ? TRAIL_STYLES.star : TRAIL_STYLES.comet);
+
   const COORDINATOR_RING = [
     { id: 'claude', role: 'Orchestrator', color: '#38bdf8' },
     { id: 'hermes', role: 'Agent Coordinator', color: '#c084fc' },
@@ -92,6 +105,7 @@
     particles: [],
     pulses: [],
     transfers: [], // active directional light pulses with fading comet trails
+    drains: [], // landed shots whose tail is still sliding into the target
     fx: [], // launch flashes, arrival ripples, completion halos, amber flickers
     breathing: new Map(), // key -> { nodeId, agent, serverId, color, label, started }
     routeActivity: new Map(), // routeKey -> { fromId, toId, stage, color, until, steady, label, agents }
@@ -883,6 +897,65 @@
     return gcArc(a, b, 64)[Math.max(0, Math.min(64, Math.round(t * 64)))];
   }
 
+  // ---- flat (Web Mercator) routes: straight on screen ----
+  const MERC_LAT_MAX = 85;
+  function mercY(lat) {
+    const la = (Math.max(-MERC_LAT_MAX, Math.min(MERC_LAT_MAX, lat)) * Math.PI) / 180;
+    return Math.log(Math.tan(Math.PI / 4 + la / 2));
+  }
+  function mercLat(y) {
+    return ((2 * Math.atan(Math.exp(y)) - Math.PI / 2) * 180) / Math.PI;
+  }
+  function wrapLon(lon) {
+    return ((((lon + 180) % 360) + 360) % 360) - 180;
+  }
+
+  // Straight line on the flat map between two points (a rhumb line: linear in
+  // Mercator x/y), taking the shorter way around the world. Points are evenly
+  // spaced on screen, so a packet stepping along them moves at a steady visual
+  // speed. Longitudes are wrapped to [-180, 180]; the flat clipper splits the
+  // route at the seam so it leaves one edge and re-enters the other.
+  function rhumbLine(a, b, n) {
+    const count = n || ARC_POINTS;
+    let dLon = b.lon - a.lon;
+    if (dLon > 180) dLon -= 360;
+    else if (dLon < -180) dLon += 360;
+    const y1 = mercY(a.lat);
+    const y2 = mercY(b.lat);
+    const pts = [];
+    for (let i = 0; i <= count; i++) {
+      const t = i / count;
+      pts.push([wrapLon(a.lon + dLon * t), mercLat(y1 + (y2 - y1) * t)]);
+    }
+    return pts;
+  }
+
+  // Point at a fractional index along a curve, interpolated so a slow packet
+  // glides instead of stepping vertex to vertex. Wrap-aware: a pair straddling
+  // the flat seam never interpolates across the whole map.
+  function curvePointAt(curve, f) {
+    const max = curve.length - 1;
+    if (max <= 0) return curve[0] ? curve[0].slice() : null;
+    const x = Math.max(0, Math.min(max, f));
+    const i = Math.min(max - 1, Math.floor(x));
+    const k = x - i;
+    const a = curve[i];
+    const b = curve[i + 1];
+    let dLon = b[0] - a[0];
+    if (dLon > 180) dLon -= 360;
+    else if (dLon < -180) dLon += 360;
+    return [wrapLon(a[0] + dLon * k), a[1] + (b[1] - a[1]) * k];
+  }
+
+  // The stretch of a curve between fractional indices f0 < f1: both
+  // interpolated ends plus every whole vertex in between.
+  function curveSlice(curve, f0, f1) {
+    const out = [curvePointAt(curve, f0)];
+    for (let i = Math.floor(f0) + 1; i < f1; i++) out.push(curve[i]);
+    out.push(curvePointAt(curve, f1));
+    return out;
+  }
+
   function ringCoords(center, radiusDeg, n) {
     const pts = [];
     const count = n || 48;
@@ -1102,9 +1175,9 @@
     map.addLayer({ id: 'a2m-pulse-trail-glow', type: 'line', source: 'a2m-pulse-trails',
       paint: {
         'line-color': ['get', 'color'],
-        'line-width': ['+', ['get', 'width'], 3],
-        'line-opacity': ['*', ['get', 'opacity'], 0.28],
-        'line-blur': 2.0
+        'line-width': ['+', ['get', 'width'], ['coalesce', ['get', 'glowPad'], 3]],
+        'line-opacity': ['*', ['get', 'opacity'], ['coalesce', ['get', 'glowAlpha'], 0.28]],
+        'line-blur': ['coalesce', ['get', 'blur'], 2.0]
       } });
     map.addLayer({ id: 'a2m-pulse-trail', type: 'line', source: 'a2m-pulse-trails',
       paint: {
@@ -1124,8 +1197,9 @@
         'circle-stroke-opacity': ['coalesce', ['get', 'strokeOpacity'], 0]
       } });
     map.addLayer({ id: 'a2m-particle-glow', type: 'circle', source: 'a2m-particles',
-      paint: { 'circle-radius': ['+', ['coalesce', ['get', 'radius'], 3.5], 4.5],
-        'circle-color': ['get', 'color'], 'circle-opacity': 0.45, 'circle-blur': 0.85 } });
+      paint: { 'circle-radius': ['+', ['coalesce', ['get', 'radius'], 3.5], ['coalesce', ['get', 'glowPad'], 4.5]],
+        'circle-color': ['coalesce', ['get', 'glowColor'], ['get', 'color']],
+        'circle-opacity': ['coalesce', ['get', 'glowOpacity'], 0.45], 'circle-blur': 0.85 } });
     map.addLayer({ id: 'a2m-particles', type: 'circle', source: 'a2m-particles',
       paint: { 'circle-radius': ['coalesce', ['get', 'radius'], 3.5],
         'circle-color': ['coalesce', ['get', 'core'], '#ffffff'], 'circle-stroke-width': 1.6,
@@ -1289,6 +1363,8 @@
   // arched local trajectory when two participants share or orbit the same host.
   function buildTransferCurve(fromNode, toNode, n) {
     const count = n || 48;
+    // Flat map: connect the two points directly. The globe keeps its arcs.
+    if (projection() === 'flat') return rhumbLine(fromNode, toNode, count);
     const dLon = toNode.lon - fromNode.lon;
     const dLat = toNode.lat - fromNode.lat;
     const dist = Math.hypot(dLon, dLat);
@@ -1825,6 +1901,7 @@
     state.activityMode = m;
     storeSet(STORE_ACTIVITY, m);
     state.transfers = [];
+    state.drains = [];
     state.fx = [];
     state.breathing.clear();
     state.routeActivity.clear();
@@ -2007,11 +2084,20 @@
       const parts = [];
       let cur = [];
       for (const pt of coords) {
-        if (cur.length) {
-          let d = pt[0] - cur[cur.length - 1][0];
+        const prev = cur[cur.length - 1];
+        if (prev) {
+          const d = pt[0] - prev[0];
           if (Math.abs(d) > 180) {
+            // Crossing the seam: end this piece exactly on the map edge and
+            // start the next on the opposite edge at the same latitude, so the
+            // shot exits one side and re-enters the other without a gap.
+            const edge = d > 0 ? -180 : 180;
+            const ptU = pt[0] + (d > 0 ? -360 : 360);
+            const f = (edge - prev[0]) / ((ptU - prev[0]) || 1);
+            const lat = prev[1] + (pt[1] - prev[1]) * f;
+            cur.push([edge, lat]);
             if (cur.length >= 2) parts.push(cur);
-            cur = [];
+            cur = [[-edge, lat]];
           }
         }
         cur.push(pt);
@@ -2073,10 +2159,74 @@
       } catch {}
     }
 
-    // 2. Advance in-flight directional light pulses & build compact fading trails.
+    // 2. Advance in-flight shots: an interpolated head that glides along the
+    // route, plus a tail that narrows to a point and fades out. Landed shots
+    // keep drawing their tail while it slides into the target, so the route
+    // clears smoothly instead of the streak vanishing on arrival.
     const liveTransfers = [];
     const trailFeats = [];
     const headFeats = [];
+    // vt: progress of the head along the route (0..1; above 1 while draining).
+    const drawShot = (tr, vt, withHead) => {
+      const style = trailStyleFor(tr.stage);
+      const fromNow = tr.fromNode.actor ? resolveActorNode(tr.fromNode.id, model) : tr.fromNode;
+      const toNow = tr.toNode.actor ? resolveActorNode(tr.toNode.id, model) : tr.toNode;
+      const curve = buildTransferCurve(fromNow, toNow, 48);
+      const maxIdx = curve.length - 1;
+      if (maxIdx < 1) return;
+      const boost = 1 + Math.min(2, tr.count - 1) * 0.2; // aggregated (×n) shots read heavier
+      if (withHead) {
+        const headPt = curvePointAt(curve, Math.min(1, vt) * maxIdx);
+        if (headPt && isPointVisibleOnGlobe(headPt[0], headPt[1], map)) {
+          headFeats.push({
+            type: 'Feature',
+            properties: {
+              color: tr.color,
+              core: tr.core,
+              radius: style.headRadius * boost,
+              glowPad: style.headGlowPad,
+              glowOpacity: style.headGlowAlpha,
+              glowColor: style.whiteUntil ? shade(tr.color, 0.45) : tr.color,
+              label: tr.label
+            },
+            geometry: { type: 'Point', coordinates: headPt }
+          });
+        }
+      }
+      // Tail: thin slices from the head back along the route; each is a little
+      // narrower, dimmer and (for the shooting star) less white than the last.
+      for (let s = 0; s < style.segs; s++) {
+        const u0 = s / style.segs;
+        const u1 = (s + 1) / style.segs;
+        const a = Math.max(0, Math.min(1, vt - u1 * style.span));
+        const b = Math.max(0, Math.min(1, vt - u0 * style.span));
+        if (b - a < 1e-4) continue;
+        const um = (u0 + u1) / 2;
+        const width = (style.headWidth + (style.tailWidth - style.headWidth) * um) * boost;
+        const opacity = style.headAlpha * Math.pow(1 - um, 1.35);
+        const color = style.whiteUntil && um < style.whiteUntil
+          ? shade(tr.color, 0.8 * (1 - um / style.whiteUntil))
+          : tr.color;
+        for (const clipped of clipCoords(curveSlice(curve, a * maxIdx, b * maxIdx))) {
+          trailFeats.push({
+            type: 'Feature',
+            properties: { color, width, opacity, glowPad: style.glowPad, glowAlpha: style.glowAlpha, blur: style.blur },
+            geometry: { type: 'LineString', coordinates: clipped }
+          });
+        }
+      }
+    };
+
+    // Landed shots: the tail keeps moving at flight speed into the target.
+    const liveDrains = [];
+    for (const d of state.drains) {
+      const vt = 1 + (now - d.landedAt) / d.tr.duration;
+      if (vt - trailStyleFor(d.tr.stage).span >= 1) continue;
+      drawShot(d.tr, vt, false);
+      liveDrains.push(d);
+    }
+    state.drains = liveDrains;
+
     for (const tr of state.transfers) {
       if (now < tr.born) {
         liveTransfers.push(tr);
@@ -2088,53 +2238,10 @@
         spawnNodeFx(fNow, 'flash', tr.stage);
       }
       tr.t = Math.min(1, (now - tr.born) / tr.duration);
-      const fromNow = tr.fromNode.actor ? resolveActorNode(tr.fromNode.id, model) : tr.fromNode;
-      const toNow = tr.toNode.actor ? resolveActorNode(tr.toNode.id, model) : tr.toNode;
-      const curve = buildTransferCurve(fromNow, toNow, 48);
-      const maxIdx = curve.length - 1;
-      const headFloat = tr.t * maxIdx;
-      const headIdx = Math.min(maxIdx, Math.max(0, Math.round(headFloat)));
-      const headPt = curve[headIdx];
-
-      if (headPt && isPointVisibleOnGlobe(headPt[0], headPt[1], map)) {
-        headFeats.push({
-          type: 'Feature',
-          properties: {
-            color: tr.color,
-            core: tr.core,
-            radius: 3.6 + Math.min(3, tr.count - 1) * 0.65,
-            label: tr.label
-          },
-          geometry: { type: 'Point', coordinates: headPt }
-        });
-      }
-
-      // 4 tapering trail segments behind the bright tip (~12% of arc length):
-      // short enough to clear between shots, restrained bloom on the glow pass.
-      const tailSpan = Math.max(3, Math.round(maxIdx * 0.12));
-      const segCount = 4;
-      for (let s = 0; s < segCount; s++) {
-        const f0 = s / segCount;
-        const f1 = (s + 1) / segCount;
-        const iEnd = Math.max(0, Math.round(headFloat - f0 * tailSpan));
-        const iStart = Math.max(0, Math.round(headFloat - f1 * tailSpan));
-        if (iEnd <= iStart) continue;
-        const slice = curve.slice(iStart, iEnd + 1);
-        for (const clipped of clipCoords(slice)) {
-          const fade = 1 - f0 * 0.85;
-          trailFeats.push({
-            type: 'Feature',
-            properties: {
-              color: tr.color,
-              width: (2.6 + Math.min(2, tr.count - 1) * 0.5) * fade,
-              opacity: 0.8 * fade
-            },
-            geometry: { type: 'LineString', coordinates: clipped }
-          });
-        }
-      }
+      drawShot(tr, tr.t, true);
 
       if (tr.t >= 1) {
+        state.drains.push({ tr, landedAt: now });
         const arrNode = tr.toNode.actor ? resolveActorNode(tr.toNode.id, model) : tr.toNode;
         for (const cb of tr.callbacks) {
           try { cb(arrNode); } catch { /* callback best effort */ }
@@ -2395,7 +2502,8 @@
       const obsColor = (n) => (n.plane === 'ORIGIN' ? '#4ade80' : '#f5a524');
       const obsLinks = [];
       for (const n of obs) {
-        for (const seg of clipCoords(gcArc(host, n, ARC_POINTS))) {
+        const route = isGlobe ? gcArc(host, n, ARC_POINTS) : rhumbLine(host, n, ARC_POINTS);
+        for (const seg of clipCoords(route)) {
           obsLinks.push({
             type: 'Feature',
             properties: { color: obsColor(n) },
@@ -2963,6 +3071,7 @@
     state.particles = [];
     state.pulses = [];
     state.transfers = [];
+    state.drains = [];
     state.fx = [];
     state.breathing.clear();
     state.routeActivity.clear();
