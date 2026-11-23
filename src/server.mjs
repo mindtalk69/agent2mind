@@ -611,9 +611,20 @@ const server = http.createServer(async (req, res) => {
       });
       if (!result.ok) return json(res, 400, { error: result.errors.join('; '), errors: result.errors });
       const saved = S.saveStrategy(result.strategy);
+      // apply: write only the touched projects' fleet.json and lane tables now (backed up like
+      // Apply), so a Projects-tab change reaches the files the lead and Hermes read. Global
+      // targets (env.sh, agent configs, CLAUDE.md) still go through Preview/Apply.
+      let applied = null;
+      if (b.apply === true) {
+        const targets = new Set(result.updated.map((n) => `project:${n}`));
+        const plan = S.buildPlan(saved, scan);
+        const changes = plan.changes.filter((c) => targets.has(c.target));
+        const out = changes.length ? S.applyPlan({ ...plan, changes, pending: [] }, { confirm: true }) : { applied: true, written: [] };
+        applied = { ...out, skipped: result.updated.filter((n) => !(saved.projects[n] || {}).apply) };
+      }
       cache = { at: 0, value: null };
       registryTick(safeRefreshCapabilities());
-      return json(res, 200, { ok: true, projects: result.updated, warnings: result.warnings || [], strategy: saved });
+      return json(res, 200, { ok: true, projects: result.updated, warnings: result.warnings || [], strategy: saved, ...(applied ? { applied } : {}) });
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/context') && req.method === 'GET') {
       let name = '';

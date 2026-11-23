@@ -74,6 +74,9 @@ export function addAgent(spec) {
     source: spec.source === 'scan' ? 'scan' : 'manual',
     addedAt: spec.addedAt || null,
     dispatchable: spec.dispatchable !== false,
+    // The listing command runs without a shell (execFileSync), so plain argv tokens only.
+    ...(Array.isArray(spec.modelsCmd) && spec.modelsCmd.length && spec.modelsCmd.length <= 4
+      && spec.modelsCmd.every((t) => typeof t === 'string' && /^[A-Za-z0-9-][\w.=-]*$/.test(t)) ? { modelsCmd: [...spec.modelsCmd] } : {}),
     ...(spec.headless ? { headless: spec.headless } : {}),
     ...(spec.research ? { research: spec.research } : {})
   };

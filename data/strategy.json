@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-22T14:33:20.009Z",
+  "updated": "2026-11-23T08:12:17.086Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -19,6 +19,10 @@
       "requireReviewForOrchestratorChanges": true,
       "integrationConcurrency": 1,
       "integrationOwner": "worker"
+    },
+    "recovery": {
+      "maxAttempts": 2,
+      "unknown": "reassign"
     }
   },
   "agents": [
@@ -213,7 +217,8 @@
         "opencode",
         "muse",
         "dsh",
-        "pi"
+        "pi",
+        "agy"
       ]
     },
     "smartlib-basic": {
@@ -361,7 +366,7 @@
           "model": "kimi-code/k3.1-pro"
         },
         "qwen": {
-          "model": "qwen4-max"
+          "model": "Qwen4-Max"
         }
       }
     },

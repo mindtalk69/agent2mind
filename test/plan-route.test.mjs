@@ -27,3 +27,12 @@ test('/api/apply still commits the posted strategy before writing the plan', () 
   assert.match(apply, /saveStrategy\(b\.strategy\)/);
   assert.match(apply, /applyPlan/);
 });
+
+test('/api/projects/agents writes only the touched projects, and only when asked', () => {
+  const assign = route("url.pathname === '/api/projects/agents'", "url.pathname.startsWith('/api/projects/')");
+  assert.match(assign, /b\.apply === true/);
+  // Global targets (env.sh, agent configs, CLAUDE.md) must never be written from the Projects tab.
+  assert.match(assign, /targets\.has\(c\.target\)/);
+  assert.match(assign, /`project:\$\{n\}`/);
+  assert.match(assign, /applyPlan\(\{ \.\.\.plan, changes, pending: \[\] \}, \{ confirm: true \}\)/);
+});

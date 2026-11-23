@@ -84,6 +84,18 @@ export function scanCoordinators({ whichFn = which, coordinators = COORDINATORS 
 // Models an agent's own CLI lists (e.g. `opencode models`), cached for 6 h. The Orca model
 // catalog only exists where the Orca desktop app runs; on a server the CLI is the ground truth.
 // A failed or slow listing returns the last good list (or none), never invented ids.
+// One line of a CLI model listing. Bare ids (`opencode models`) pass as they are;
+// `qwen --list-models` prints `Qwen4-Max (qmodel_latest)` under a `MODEL` header,
+// and the CLI accepts either the name or the id, so both are advertised.
+const MODEL_ID = /^[A-Za-z0-9][\w.:@/-]*$/;
+export function parseModelLine(line) {
+  const l = String(line).trim();
+  if (/^models?$/i.test(l)) return [];
+  const named = /^(\S+)\s+\(([^()\s]+)\)$/.exec(l);
+  if (named) return [named[1], named[2]].filter((m) => MODEL_ID.test(m));
+  return MODEL_ID.test(l) ? [l] : [];
+}
+
 export function cliModels(def, { file = path.join(P.STATE_DIR, 'cli-models.json'), now = Date.now(), ttlMs = 6 * 3600e3, run = null } = {}) {
   if (!def || !Array.isArray(def.modelsCmd) || !def.bin) return [];
   let cache = {};
@@ -93,7 +105,7 @@ export function cliModels(def, { file = path.join(P.STATE_DIR, 'cli-models.json'
   let models = null;
   try {
     const out = run ? run(def.bin, def.modelsCmd) : execFileSync(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    models = [...new Set(String(out).split('\n').map((l) => l.trim()).filter((l) => /^[A-Za-z0-9][\w.:@/-]*$/.test(l)))].slice(0, 1000);
+    models = [...new Set(String(out).split('\n').flatMap(parseModelLine))].slice(0, 1000);
   } catch { models = null; }
   if (!models || !models.length) return (hit && hit.models) || [];
   cache[def.id] = { at: new Date(now).toISOString(), models };

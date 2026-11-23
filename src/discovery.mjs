@@ -34,7 +34,7 @@ export const DISCOVERABLE = [
     dispatchable: false
   },
   {
-    id: 'qwen', bin: 'qwen', lane: 'core implementation', catalog: null,
+    id: 'qwen', bin: 'qwen', lane: 'core implementation', catalog: null, modelsCmd: ['--list-models'],
     flag: '--model', flagVerified: true, headless: HEADLESS.qwen,
     flagNote: 'qwen --help: -m/--model; positional query or -p/--prompt for headless',
     openrouter: 'vendor', orNote: 'Qwen Code CLI — own auth; no Orca id or dispatcher branch',

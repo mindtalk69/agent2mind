@@ -1714,6 +1714,12 @@ function updateProjectTools() {
     const picked = agents.find((a) => a.id === sel.value) || (S.scan.agents || []).find((a) => a.id === sel.value);
     const fallback = picked && picked.model && (picked.model.value || picked.model);
     input.placeholder = fallback ? `blank keeps ${fallback}` : 'blank keeps the saved model';
+    // Offer only what the agent's CLI or account lists (e.g. `qwen --list-models`), the same list
+    // the server validates an assignment against.
+    const list = $('#assign-model-list');
+    const scanned = (S.scan.agents || []).find((a) => a.id === sel.value);
+    if (list) list.innerHTML = (scanned && Array.isArray(scanned.advertised) ? scanned.advertised : [])
+      .map((m) => `<option value="${esc(m)}"></option>`).join('');
   }
   const jevBtn = document.querySelector('[data-assign-jev-check]');
   if (jevBtn) jevBtn.disabled = names.length !== 1 || !sel.value;
@@ -9635,13 +9641,20 @@ document.addEventListener('click', async (e) => {
         wait.step('Saving the lane to strategy.json');
         const r = await fetch('/api/projects/agents', {
           method: 'POST', headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ projects, agent, action, ...(action === 'assign' && model ? { model } : {}) })
+          body: JSON.stringify({ projects, agent, action, apply: true, ...(action === 'assign' && model ? { model } : {}) })
         });
         const out = await r.json();
         if (out.error) return toast(out.error);
         wait.step('Rescanning projects');
         await load(true);
-        toast(`${action === 'assign' ? 'assigned' : 'removed'} ${agent} on ${out.projects.length} project${out.projects.length === 1 ? '' : 's'} — Preview/Apply to write fleet.json`);
+        const a = out.applied || {};
+        const wrote = (a.written || []).length;
+        const notes = [
+          wrote ? `wrote ${wrote} file${wrote === 1 ? '' : 's'} (fleet.json + lane tables, backed up)` : 'project files already current',
+          (a.skipped || []).length ? `apply is off for ${a.skipped.join(', ')}: strategy only` : '',
+          (a.errors || a.refused || []).length ? `not written: ${[...(a.errors || []), ...(a.refused || [])].map((e) => e.error || e.reason || e.file || e).join('; ')}` : ''
+        ].filter(Boolean).join(' · ');
+        toast(`${action === 'assign' ? 'assigned' : 'removed'} ${agent} on ${out.projects.length} project${out.projects.length === 1 ? '' : 's'} — ${notes}`);
       });
     } catch (err) {
       toast(`${action} failed: ${String((err && err.message) || err)}`);
