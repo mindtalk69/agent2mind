@@ -91,7 +91,7 @@ test('plan ignores fleet.json timestamp drift, but catches a real edit', () => {
   const fleet = {
     schema: 1, source: 'agent2mind', updated: '2019-01-01T00:00:00.000Z',
     reviewed: new Date().toISOString().slice(0, 10),
-    policy: { maxConcurrent: 0, maxConcurrentCeiling: 3 }, lanes: []
+    policy: { maxConcurrent: 0, recovery: { maxAttempts: 2, unknown: 'reassign' }, maxConcurrentCeiling: 3 }, lanes: []
   };
   fs.writeFileSync(file, JSON.stringify(fleet, null, 2) + '\n');
 
@@ -229,6 +229,19 @@ test('project lane table uses the per-project model pin, like fleet.json', () =>
   assert.doesNotMatch(doc.after, /global-model/);
   assert.equal(JSON.parse(fleet.after).lanes[0].model, 'pinned-model');
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('fleet.json carries the recovery policy: global default, per-project override', () => {
+  const strategy = {
+    agents: [{ id: 'qwen', enabled: true, lane: 'core', model: 'm', modelFlag: '--model', baseFlags: '' }],
+    projects: { a: { apply: true, agents: ['qwen'] }, b: { apply: true, agents: ['qwen'], policy: { recovery: { maxAttempts: 0 } } } },
+    policy: { maxConcurrent: 3 }
+  };
+  const scan = { agents: [], projects: [] };
+  assert.deepEqual(S.fleetJson(strategy, 'a', scan).policy.recovery, { maxAttempts: 2, unknown: 'reassign' });
+  assert.deepEqual(S.fleetJson(strategy, 'b', scan).policy.recovery, { maxAttempts: 0, unknown: 'reassign' });
+  strategy.policy.recovery = { maxAttempts: 1, unknown: 'orchestrator' };
+  assert.deepEqual(S.fleetJson(strategy, 'a', scan).policy.recovery, { maxAttempts: 1, unknown: 'orchestrator' });
 });
 
 test('dsh never receives a --model flag', () => {

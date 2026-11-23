@@ -74,6 +74,14 @@ npm test
 - Reviewers inspect the diff and surrounding context directly; report blocking findings, nonblocking
   suggestions, checks performed, and unverified areas. Do not modify implementation files.
 
+## Recovery
+- Budget: <project default from docs/agents/fleet.json policy.recovery | maxAttempts 0-2 for this task>
+- Unknown cause with no commits: <reassign (project default) | orchestrator>
+- On a token, payment, quota, rate-limit, network, timeout or unknown failure, Hermes moves the task to
+  another idle eligible lane within this budget and reports it to the Orchestrator's inbox and
+  tasks/ROUTING-LOG.md. Task failures, killed runs, partial work, high-impact tasks and an exhausted
+  budget return to the Orchestrator.
+
 ## Constraints
 - No new dependencies unless listed here
 - Do not change public APIs or function signatures unless stated above

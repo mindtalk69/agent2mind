@@ -72,7 +72,13 @@ branch protection allow it.
 
 Use persistent task ids, atomic claims, idempotent dispatch, and backend evidence. A confirmed failure
 returns to the Orchestrator; recovery requires an explicit Orchestrator decision or a named
-preauthorized policy. Confirm the previous worker stopped or is isolated before reassignment. Do not
+preauthorized policy. The named policy is the task's \`authorization.recovery.maxAttempts\`, or, when the
+task does not set it, \`docs/agents/fleet.json\` \`policy.recovery\` (default
+\`{ "maxAttempts": 2, "unknown": "reassign" }\`): Hermes then moves a token, payment, quota, rate-limit,
+network, timeout or unknown-cause failure that left no commits to another idle eligible lane, at most
+\`maxAttempts\` times. It never does this for high-impact tasks, task failures (tests, types, scope),
+killed runs or partial work. Each automatic recovery is reported to the Orchestrator's coordination
+inbox and \`tasks/ROUTING-LOG.md\`; an exhausted budget is escalated. Confirm the previous worker stopped or is isolated before reassignment. Do not
 retry on silence. Count attempts across agents. Cancellation never triggers automatic replacement.
 Pause on missing permission, ambiguous requirements, an unsupported environment, no suitable
 replacement, or an exhausted recovery budget.

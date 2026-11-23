@@ -46,6 +46,20 @@ export const DECISIONS = Object.freeze(['prepare', 'delegate', 'queue', 'orchest
 
 const POLICY_KEYS = Object.keys(DELEGATION_DEFAULTS);
 
+// Project-level pre-authorized recovery (fleet.json policy.recovery). A task package that sets
+// authorization.recovery.maxAttempts overrides maxAttempts; 0 means always ask the orchestrator.
+// High-impact tasks, task failures (tests, types, scope) and killed runs always return to it.
+export const RECOVERY_DEFAULTS = Object.freeze({ maxAttempts: 2, unknown: 'reassign' });
+export function recoveryPolicy(raw, fallback = RECOVERY_DEFAULTS) {
+  if (!raw || typeof raw !== 'object') return fallback ? { ...fallback } : null;
+  const n = Number(raw.maxAttempts);
+  const base = fallback || { maxAttempts: 0, unknown: 'orchestrator' };
+  return {
+    maxAttempts: raw.maxAttempts == null || !Number.isFinite(n) ? base.maxAttempts : Math.max(0, Math.min(2, Math.floor(n))),
+    unknown: raw.unknown === 'reassign' || raw.unknown === 'orchestrator' ? raw.unknown : base.unknown
+  };
+}
+
 const list = (value) => {
   if (Array.isArray(value)) return value.filter((item) => item != null && item !== '');
   return value == null || value === '' ? [] : [value];
@@ -659,7 +673,9 @@ export function classifyFailure({ log = '', exitCode = null, commits = null } = 
 // What Hermes may do for each class. `same` = the failed worker again; `other` = a different
 // eligible lane; `orchestrator` = stop and report. A task failure is never redirected: a spec or
 // code problem fails on any agent, so it goes back to the orchestrator for a fix spec.
-export function recoveryForFailure(failure, { retriedSame = false, maxShortWaitMinutes = 15 } = {}) {
+// `unknown: 'reassign'` (the project recovery policy) lets an unclassified failure go to another
+// idle lane when the worker left no commits; partial work always returns to the orchestrator.
+export function recoveryForFailure(failure, { retriedSame = false, maxShortWaitMinutes = 15, unknown = 'orchestrator' } = {}) {
   const c = failure && failure.class;
   const commits = Number(failure && failure.commits) || 0;
   switch (c) {
@@ -677,6 +693,8 @@ export function recoveryForFailure(failure, { retriedSame = false, maxShortWaitM
       : { route: 'other', why: 'timed out with no commits; try a different lane' };
     case 'task': return { route: 'orchestrator', why: 'the task itself failed (tests, types, scope); needs a fix spec, not another agent' };
     case 'killed': return { route: 'orchestrator', why: 'the run was killed by a signal; the cause is outside the worker' };
-    default: return { route: 'orchestrator', why: 'failure cause is unknown; do not guess' };
+    default: return unknown === 'reassign' && commits === 0
+      ? { route: 'other', why: 'failure cause is unknown and the worker left no commits; try another idle lane' }
+      : { route: 'orchestrator', why: commits > 0 ? `failure cause is unknown and the worker left ${commits} commit(s); the orchestrator decides` : 'failure cause is unknown; do not guess' };
   }
 }

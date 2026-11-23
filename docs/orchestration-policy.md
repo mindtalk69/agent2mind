@@ -9,10 +9,12 @@ agent. It applies to both the
 `mlk` checkout (Claude Code TUI) and the `orca` checkout (Orca / the service account), and to the
 runtime rules injected into the Hermes profile's `agent.coding_instructions`.
 
-Failure recovery follows the recovery ladder below (decided by the user on 2026-11-18): Hermes may retry
-or redirect a failed task **only** when the Orchestrator pre-authorized recovery for that task and the
-failure is classified as an infrastructure failure. Task failures and unknown causes return to the
-Orchestrator, who acts as the last resort. This policy also supersedes the
+Failure recovery follows the recovery ladder below (decided by the user on 2026-11-18; project default
+and unknown-cause reassignment added 2026-11-23): Hermes may retry or redirect a failed task **only**
+inside a pre-authorization — the task's own `authorization.recovery`, or the project's
+`fleet.json policy.recovery` — and only for an infrastructure failure or an unknown cause that left no
+commits. Task failures, killed runs, partial work and exhausted budgets return to the Orchestrator, who
+acts as the last resort. This policy also supersedes the
 earlier reading of “direct implementation is exception-only” that treated planning, investigation and
 brief preparation as implementation. Preparation is a normal Orchestrator duty; production code
 changes remain delegation-first.
@@ -254,15 +256,24 @@ output and exit status (`classifyFailure` in `src/delegation.mjs`, first match w
 | `network` | DNS, connection reset, 502/503/504 | one retry on the same worker after backoff, then redirect | Hermes, if pre-authorized |
 | `timeout` | agent-dispatch exit 124 | with commits: continue on the same worker; without: redirect | Hermes, if pre-authorized |
 | `task` | tests, types, lint, scope | never redirected; needs a fix spec | Orchestrator |
-| `killed`, `unknown` | exit 137/143, no known signal | stop and report | Orchestrator |
+| `unknown` | no known signal (token capacity, a dropped connection the log does not name) | no commits: redirect once per budget step to another idle lane; with commits: stop and report | Hermes under `policy.recovery.unknown: reassign`, else Orchestrator |
+| `killed` | exit 137/143 | stop and report | Orchestrator |
 
-Hermes acts without asking only when **all** hold: the task package carries
-`authorization.recovery.maxAttempts` (1 or 2), the task is not high-impact, the recovery budget is not
+Hermes acts without asking only when **all** hold: a recovery budget applies — the task package's
+`authorization.recovery.maxAttempts` (1 or 2; `0` turns recovery off for that task), or, when the task
+does not set it, the project's `docs/agents/fleet.json` `policy.recovery.maxAttempts` (agent2mind
+writes `{ "maxAttempts": 2, "unknown": "reassign" }` by default; override per project in the strategy
+with `projects.<name>.policy.recovery`) — the task is not high-impact, the recovery budget is not
 used up, and the class routes to the same worker or to a lane that passes local eligibility. Redirect
 targets come only from the project's own lanes, chosen with registry evidence and checked by JEV with
 the real values; the failed worker's run is stopped before the next attempt starts, so two workers never
 hold the same files. Every automatic recovery is recorded as an `orchestrator.decision` by
-`hermes (pre-authorized by …)`, with the failure class, its signal and the capability snapshot.
+`hermes (pre-authorized by …)`, with the failure class, its signal and the capability snapshot. The
+Orchestrator is told every time: an info `supervision.report` with status `auto-recovered` lands in the
+coordination inbox (`coordination_inbox`), and a line
+`date | from->to | lane | files | auto-reassigned | class: reason (hermes, authority)` is appended to
+`tasks/ROUTING-LOG.md` when the project keeps one. A used-up budget comes back as a high-severity report
+awaiting the Orchestrator's decision.
 Otherwise Hermes and JEV prepare the recovery recommendation and the Orchestrator decides.
 Direct Orchestrator implementation remains a recorded last-resort exception. Preparing or revising the
 plan is not such an exception. Cancellation prevents further dispatch and never triggers recovery.

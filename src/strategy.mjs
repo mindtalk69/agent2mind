@@ -4,7 +4,7 @@ import * as P from './paths.mjs';
 import { AGENTS, byId, envVar } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
-import { DELEGATION_DEFAULTS, delegationPolicy } from './delegation.mjs';
+import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolicy } from './delegation.mjs';
 import { defaultTarget, providerById, providerEnvExports } from './provider-registry.mjs';
 import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
 import { readCodexConfig, codexModelInConfig, readGooseConfig, gooseModelInConfig } from './scan.mjs';
@@ -56,7 +56,9 @@ export function defaultStrategy(scan) {
       note: 'Model + flags are set here and applied with Apply. env.sh wins over agent-dispatch defaults.',
       // Delegation-first gate: the Orchestrator coordinates and integrates. Direct
       // implementation is an exception with a bounded, recorded evidence record.
-      delegation: { ...DELEGATION_DEFAULTS }
+      delegation: { ...DELEGATION_DEFAULTS },
+      // Pre-authorized failure recovery every project inherits (fleet.json policy.recovery).
+      recovery: { ...RECOVERY_DEFAULTS }
     },
     agents, projects, prices: {}, notes: [],
     // money is only shown when a rate is set here, e.g. { "gpt-6.1-sol": { in: 3.0, out: 15.0 } } in USD per 1M tokens
@@ -84,6 +86,7 @@ export function loadStrategy(scan) {
     // than rewriting the operator's file behind their back.
     s.policy = s.policy || {};
     s.policy.delegation = delegationPolicy(s.policy);
+    s.policy.recovery = recoveryPolicy(s.policy.recovery);
     return s;
   } catch { const s = defaultStrategy(scan); saveStrategy(s); return s; }
 }
@@ -259,7 +262,8 @@ export function fleetJson(s, projectName, scan) {
   const ceiling = ceilingOf(s.policy);
   const policy = {
     ...(s.policy || {}),
-    ...(Object.hasOwn(cfg.policy || {}, 'coordinators') ? { coordinators: cfg.policy.coordinators } : {})
+    ...(Object.hasOwn(cfg.policy || {}, 'coordinators') ? { coordinators: cfg.policy.coordinators } : {}),
+    recovery: recoveryPolicy((cfg.policy || {}).recovery, recoveryPolicy((s.policy || {}).recovery))
   };
   if (Array.isArray(policy.coordinators)) policy.exclude = [...policy.coordinators];
   const lanes = wanted.map((id) => {

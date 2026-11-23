@@ -6,7 +6,7 @@ import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { recommendFromCapabilities } from './capabilities.mjs';
-import { planRecovery, classifyFailure, recoveryForFailure } from './delegation.mjs';
+import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, recordFailure, recordTaskAssessment
 } from './plan.mjs';
@@ -101,8 +101,13 @@ export function normalizeTaskPackage(input = {}) {
     correlationId: t.correlationId ? String(t.correlationId) : null,
     authorization: {
       by: auth.by ? String(auth.by) : null, dispatch: auth.dispatch === true, at: auth.at || null, note: auth.note || null,
-      // Pre-authorized automatic recovery (orchestrator as last resort). 0 = always ask.
-      recovery: { maxAttempts: Math.max(0, Math.min(2, Math.floor(Number(auth.recovery && auth.recovery.maxAttempts) || 0))) }
+      // Pre-authorized automatic recovery (orchestrator as last resort). 0 = always ask; null =
+      // the task did not say, so the project's fleet.json policy.recovery applies.
+      recovery: {
+        maxAttempts: auth.recovery && auth.recovery.maxAttempts != null && Number.isFinite(Number(auth.recovery.maxAttempts))
+          ? Math.max(0, Math.min(2, Math.floor(Number(auth.recovery.maxAttempts)))) : null,
+        ...(auth.recovery && (auth.recovery.unknown === 'reassign' || auth.recovery.unknown === 'orchestrator') ? { unknown: auth.recovery.unknown } : {})
+      }
     },
     recovery: t.recovery && typeof t.recovery === 'object' ? {
       authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
@@ -269,7 +274,9 @@ export function readProjectFleet(root) {
     policy: {
       maxConcurrent: policy.maxConcurrent ?? null,
       maxConcurrentCeiling: policy.maxConcurrentCeiling === undefined ? null : policy.maxConcurrentCeiling,
-      exclude: list(policy.exclude)
+      exclude: list(policy.exclude),
+      // null when the file predates policy.recovery: recovery then needs the task's own pre-authorization.
+      recovery: recoveryPolicy(policy.recovery, null)
     }
   };
 }
@@ -474,6 +481,14 @@ function writeInbox(event) {
   } catch { /* the coordination log is authoritative */ }
 }
 
+// Appends to the project's own routing log only when it already keeps one; never creates it.
+function appendRoutingLog(projectRoot, line) {
+  if (!projectRoot) return;
+  const file = path.join(path.resolve(String(projectRoot)), 'tasks', 'ROUTING-LOG.md');
+  if (!fs.existsSync(file)) return;
+  fs.appendFileSync(file, `${String(line).replace(/[\r\n]+/g, ' ')}\n`);
+}
+
 /* ---------- the pipeline -------------------------------------------------------------------- */
 
 export function createAssessor(overrides = {}) {
@@ -495,6 +510,7 @@ export function createAssessor(overrides = {}) {
     jev: (input) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
     dispatch: overrides.dispatch || defaultDispatch,
     inbox: overrides.inbox || writeInbox,
+    routingLog: overrides.routingLog || appendRoutingLog,
     owner: overrides.owner || `${process.pid}@${process.env.USER || 'unknown'}`,
     config: { ...ASSESSMENT_DEFAULTS, ...(overrides.config || {}) },
     // Crash injection for restart tests: throw after the named stage persists.
@@ -532,6 +548,21 @@ export function createAssessor(overrides = {}) {
   const block = (job, detail, requires = ['orchestrator-decision'], state = 'blocked', data = {}) => {
     emit(job, 'assessment.blocked', { to: 'claude', status: state, detail: detail.slice(0, 1000), requires, data });
     return report(job, state, `Hermes held ${job.taskId}: ${detail}`, { requires, data });
+  };
+
+  // Every automatic recovery reaches the Orchestrator: an info report in the coordination inbox and,
+  // when the project keeps one, a line in tasks/ROUTING-LOG.md. An exhausted budget is reported as
+  // high severity by block() instead.
+  const notifyAutoRecovery = (job, { decision, from, to, failureClass, why, authority, attempt = null, allowed = null, next = null }) => {
+    const move = decision === 'retry' ? `retried on ${from}` : `reassigned ${from || '?'} -> ${to || 'next eligible lane'}`;
+    const detail = `Hermes auto-${move} for ${job.taskId} (${failureClass}): ${why}${attempt ? ` [attempt ${attempt}/${allowed}]` : ''}; ${authority}`;
+    const rec = emit(job, 'supervision.report', { to: 'claude', status: 'auto-recovered', severity: 'info', detail: detail.slice(0, 1200), requires: [],
+      data: { state: 'auto-recovered', autoRecovery: { decision, from, to, failureClass, authority, attempt, allowed, nextAssessment: next } } });
+    if (rec && rec.event) deps.inbox(rec.event);
+    try {
+      deps.routingLog(job.task.projectRoot, [iso(deps.now()).slice(0, 10), decision === 'retry' ? from : `${from}->${to || '?'}`, job.task.taskType || '-',
+        (job.task.files || []).join(' ') || '-', `auto-${decision === 'retry' ? 'retried' : 'reassigned'}`, `${failureClass}: ${why} (hermes, ${authority})`].join(' | '));
+    } catch { /* the inbox record is authoritative */ }
   };
 
   async function runJob(id) {
@@ -776,7 +807,15 @@ export function createAssessor(overrides = {}) {
       // 1. classify from the worker's own output and exit status
       const failureClass = classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null, commits: commits ?? evidence.commits ?? null });
       const retriedSame = !!(job.task.recovery && !(job.task.recovery.excludeAgents || []).length);
-      const route = recoveryForFailure(failureClass, { retriedSame });
+      // Recovery authority: the task's own pre-authorization, else the project's fleet.json policy.
+      const taskRecovery = job.task.authorization.recovery || {};
+      let projectRecovery = null;
+      try { const f = deps.readFleet(job.task.projectRoot); projectRecovery = f && f.ok ? f.policy.recovery : null; } catch {}
+      const allowed = taskRecovery.maxAttempts != null ? taskRecovery.maxAttempts : (projectRecovery ? projectRecovery.maxAttempts : 0);
+      const authority = taskRecovery.maxAttempts != null
+        ? `pre-authorized by ${job.task.authorization.by || 'orchestrator'}`
+        : `pre-authorized by the project recovery policy; task authorized by ${job.task.authorization.by || 'orchestrator'}`;
+      const route = recoveryForFailure(failureClass, { retriedSame, unknown: taskRecovery.unknown || (projectRecovery && projectRecovery.unknown) || 'orchestrator' });
       // 2. candidates: other lanes; a context failure needs a known larger context window
       let excluded = [agent].filter(Boolean);
       if (route.needs === 'larger-context') {
@@ -791,7 +830,6 @@ export function createAssessor(overrides = {}) {
         evidence: { attempts: prior + 1 }
       });
       // 3. may Hermes act without asking? Only inside the orchestrator's pre-authorization.
-      const allowed = (job.task.authorization.recovery || {}).maxAttempts || 0;
       const auto = allowed > 0 && prior < allowed && job.task.impact !== 'high' && plan.action !== 'blocked' && plan.action !== 'stopped'
         && (route.route === 'same' || (route.route === 'other' && plan.action === 'reassign'));
       const decision = route.route === 'same' ? 'retry' : 'reassign';
@@ -811,16 +849,18 @@ export function createAssessor(overrides = {}) {
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
       const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? (jev.outcome || jev.verdict) : `unavailable (${(jev && jev.error) || 'no answer'})`, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
       const scheduledAt = auto && route.delayMinutes ? iso(deps.now() + route.delayMinutes * 60e3) : null;
-      let next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false } } : {}) } });
+      let next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false, authority } } : {}) } });
       emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
       if (auto && !scheduledAt) {
         // Recovery now, inside the pre-authorization; recorded as Hermes acting for the orchestrator.
         next = save(next, { failure: { ...next.failure, scheduled: { ...next.failure.scheduled, done: true } } });
-        const r = api.decide({ assessmentId, decision, by: `hermes (pre-authorized by ${job.task.authorization.by || 'orchestrator'})`, note: `${failureClass.class}: ${route.why}`, excludeAgents: route.route === 'same' ? [] : excluded });
+        const r = api.decide({ assessmentId, decision, by: `hermes (${authority})`, note: `${failureClass.class}: ${route.why}`, excludeAgents: route.route === 'same' ? [] : excluded });
+        notifyAutoRecovery(next, { decision, from: agent, to: target, failureClass: failureClass.class, why: route.why, authority, attempt: prior + 1, allowed, next: r && r.job ? r.job.id : null });
         return { ok: true, recommendation, recovery: r && r.job ? { assessmentId: r.job.id, decision, agent: target } : r };
       }
       if (auto) return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); Hermes retries at ${scheduledAt} (${route.why})`, [], 'awaiting-retry', { recommendation }) };
-      return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why}); JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
+      const exhausted = allowed > 0 && prior >= allowed ? `recovery budget used (${prior}/${allowed}); ` : '';
+      return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why}); JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
     decide({ assessmentId, decision, by = 'claude', note = '', excludeAgents = null } = {}) {
@@ -860,7 +900,10 @@ export function createAssessor(overrides = {}) {
         const sch = job.failure && job.failure.scheduled;
         if (!sch || sch.done || job.state !== 'awaiting-retry' || Date.parse(sch.at) > now) continue;
         save(job, { failure: { ...job.failure, scheduled: { ...sch, done: true } } });
-        const r = api.decide({ assessmentId: job.id, decision: sch.decision, by: `hermes (pre-authorized by ${job.task.authorization.by || 'orchestrator'})`, note: `scheduled ${job.failure.recommendation.failureClass} recovery`, excludeAgents: sch.excludeAgents });
+        const authority = sch.authority || `pre-authorized by ${job.task.authorization.by || 'orchestrator'}`;
+        const r = api.decide({ assessmentId: job.id, decision: sch.decision, by: `hermes (${authority})`, note: `scheduled ${job.failure.recommendation.failureClass} recovery`, excludeAgents: sch.excludeAgents });
+        const rec = job.failure.recommendation;
+        notifyAutoRecovery(job, { decision: sch.decision, from: job.failure.agent, to: rec.agent, failureClass: rec.failureClass, why: rec.why, authority, next: r && r.job ? r.job.id : null });
         if (r && r.ok && r.job) triggered.push({ id: r.job.id, reason: `scheduled ${job.failure.recommendation.failureClass} recovery` });
       }
       // 1. task packages delivered as coordination records (Orchestrator → Hermes)

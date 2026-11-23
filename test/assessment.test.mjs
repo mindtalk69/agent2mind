@@ -81,7 +81,8 @@ function setup(opts = {}) {
     modelgrep: opts.modelgrep || mgOk,
     jev: async (args) => { jevCalls.push(args); return (opts.jev || jevAccept)(args); },
     dispatch: async ({ lane }) => { dispatched.push(lane.agent); return { ok: true, branch: `agent/${lane.agent}/t1` }; },
-    inbox: () => {},
+    inbox: opts.inbox || (() => {}),
+    routingLog: opts.routingLog || (() => {}),
     crashAfter: opts.crashAfter || null,
     owner: 'runner-1'
   });
@@ -482,6 +483,71 @@ test('ladder: retry, continue, redirect or return, per class', async () => {
   assert.equal(r({ class: 'timeout', commits: 0 }).route, 'other');
   assert.equal(r({ class: 'task' }).route, 'orchestrator');
   assert.equal(r({ class: 'unknown' }).route, 'orchestrator');
+  assert.equal(r({ class: 'unknown', commits: 0 }, { unknown: 'reassign' }).route, 'other', 'project policy: unknown goes to another idle lane');
+  assert.equal(r({ class: 'unknown', commits: 2 }, { unknown: 'reassign' }).route, 'orchestrator', 'partial work stays with the orchestrator');
+  assert.equal(r({ class: 'task' }, { unknown: 'reassign' }).route, 'orchestrator');
+  assert.equal(r({ class: 'killed' }, { unknown: 'reassign' }).route, 'orchestrator');
+});
+
+function withProjectRecovery(s, recovery) {
+  const fleet = JSON.parse(fs.readFileSync(s.f.fleetFile, 'utf8'));
+  fleet.policy.recovery = recovery;
+  fs.writeFileSync(s.f.fleetFile, JSON.stringify(fleet));
+}
+
+test('project recovery policy: a payment failure is reassigned with no per-task pre-authorization, and the orchestrator is told', async () => {
+  const inbox = []; const log = [];
+  const s = setup({ inbox: (e) => inbox.push(e), routingLog: (root, line) => log.push(line) });
+  withProjectRecovery(s, { maxAttempts: 2, unknown: 'reassign' });
+  const id = s.assessor.submit(s.pkg()).job.id;
+  await s.assessor.run(id);
+  const f = await s.assessor.failure({ assessmentId: id, summary: 'worker stopped', log: 'HTTP 402 Payment Required', exitCode: 1, stopped: true });
+  assert.equal(f.recommendation.auto, true);
+  assert.equal(f.recovery.agent, 'pi');
+  const note = inbox.find((e) => e.status === 'auto-recovered');
+  assert.ok(note, 'an info report reaches the orchestrator inbox');
+  assert.equal(note.severity, 'info');
+  assert.match(note.detail, /reassigned codex -> pi .*credits.*project recovery policy/);
+  assert.match(log[0], /codex->pi \| core \| .* \| auto-reassigned \| credits:/);
+  const decision = s.events.find((e) => e.type === 'orchestrator.decision');
+  assert.match(decision.actor, /^hermes \(pre-authorized by the project recovery policy/);
+  assert.equal((await s.assessor.run(f.recovery.assessmentId)).job.state, 'dispatched');
+  assert.deepEqual(s.dispatched, ['codex', 'pi']);
+});
+
+test('project recovery policy: an unknown failure with no commits goes to another idle lane; with commits it waits', async () => {
+  const s = setup();
+  withProjectRecovery(s, { maxAttempts: 2, unknown: 'reassign' });
+  const id = s.assessor.submit(s.pkg()).job.id;
+  await s.assessor.run(id);
+  const f = await s.assessor.failure({ assessmentId: id, summary: 'exited', log: 'something odd', exitCode: 1, commits: 0, stopped: true });
+  assert.equal(f.recommendation.failureClass, 'unknown');
+  assert.equal(f.recovery.decision, 'reassign');
+  const s2 = setup();
+  withProjectRecovery(s2, { maxAttempts: 2, unknown: 'reassign' });
+  const id2 = s2.assessor.submit(s2.pkg()).job.id;
+  await s2.assessor.run(id2);
+  const f2 = await s2.assessor.failure({ assessmentId: id2, summary: 'exited', log: 'something odd', exitCode: 1, commits: 3, stopped: true });
+  assert.equal(f2.recommendation.auto, false);
+  assert.equal(f2.job.state, 'awaiting-orchestrator');
+});
+
+test('a task that sets maxAttempts 0 overrides the project policy; an exhausted budget is reported high', async () => {
+  const s = setup();
+  withProjectRecovery(s, { maxAttempts: 2, unknown: 'reassign' });
+  const id = s.assessor.submit(s.pkg({ authorization: { by: 'claude', dispatch: true, recovery: { maxAttempts: 0 } } })).job.id;
+  await s.assessor.run(id);
+  const f = await s.assessor.failure({ assessmentId: id, summary: 'x', log: '402 Payment Required', stopped: true });
+  assert.equal(f.recommendation.auto, false);
+  const s2 = setup();
+  withProjectRecovery(s2, { maxAttempts: 1, unknown: 'reassign' });
+  const first = s2.assessor.submit(s2.pkg()).job.id;
+  await s2.assessor.run(first);
+  const f1 = await s2.assessor.failure({ assessmentId: first, summary: 'x', log: '402 Payment Required', stopped: true });
+  await s2.assessor.run(f1.recovery.assessmentId);
+  const f2 = await s2.assessor.failure({ assessmentId: f1.recovery.assessmentId, summary: 'x', log: '402 Payment Required', stopped: true });
+  assert.equal(f2.recommendation.auto, false);
+  assert.match(f2.job.summary, /recovery budget used \(1\/1\)/);
 });
 
 test('pre-authorized: a credits failure is redirected by Hermes at once, failed agent excluded', async () => {
