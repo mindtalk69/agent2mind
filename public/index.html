@@ -47,8 +47,10 @@
 <link rel="stylesheet" href="/compact-panel.css" />
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js" defer></script>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.7.0/dist/maplibre-gl.css" />
-<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.7.0/dist/maplibre-gl.js" defer></script>
+<!-- MapLibre v5 UMD (classic script, global maplibregl). v6 is ESM-only and
+     needs a bundler, so the no-build dashboard stays on the v5 line. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.css" />
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -151,6 +153,11 @@
         <option value="complete">simulation · replay 1 task (request → pause → return)</option>
         <option value="failed">simulation · replay failed task</option>
         <option value="concurrent">simulation · replay 2 crossing exchanges</option>
+      </select>
+      <select id="geo-speed" class="geo-project" aria-label="Animation speed" title="Packet animation speed: half speed, normal, or double speed">
+        <option value="0.5">speed · 0.5×</option>
+        <option value="1" selected>speed · 1×</option>
+        <option value="2">speed · 2×</option>
       </select>
     </div>
     <div id="geo-map-host" class="geo-map-host" role="region" aria-label="Host and provider map"></div>

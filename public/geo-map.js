@@ -47,6 +47,11 @@
   const STORE_PROJECTION = 'a2m-geo-projection';
   const STORE_MOTION = 'a2m-geo-motion';
   const STORE_ACTIVITY = 'a2m-geo-activity';
+  const STORE_SPEED = 'a2m-geo-speed';
+  // Packet choreography speed multiplier (dashboard setting, persisted).
+  // 1× matches the documented timing table: ~2–3 s flights, 450 ms launch
+  // flash, 900 ms arrival ripple, 800–1350 ms completion halo.
+  const SPEED_MODES = { '0.5': 0.5, 1: 1, 2: 2 };
   const MAX_PARTICLES = 40;
   const ARC_POINTS = 64;
   const PULSE_MS = 2000;
@@ -828,17 +833,25 @@
             'space-color': shade(base, -0.55), 'star-intensity': theme === 'light' ? 0 : 0.55 });
         } catch { /* older MapLibre */ }
       }
-      // MapLibre v5 physically-based Rayleigh/Mie globe atmosphere halo,
-      // driven by the single Sun direction via setLight() in refreshShade().
+      // Native MapLibre globe atmosphere (Rayleigh/Mie scattering), following the
+      // official "display a globe with an atmosphere" example: full atmosphere
+      // at orbital zoom, fading out smoothly by zoom 7 as the camera descends.
+      // The Sun engine then aims the halo via setLight() in refreshShade(); the
+      // static official light below is the fallback until the first shade paint.
       if (typeof map.setSky === 'function') {
         try {
           map.setSky({
-            'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 0.85, 5, 0.85, 7, 0],
+            'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0],
             'sky-color': theme === 'light' ? '#d8e6f5' : '#050811',
             'horizon-color': theme === 'light' ? 'rgba(110,168,255,0.35)' : 'rgba(96,165,250,0.45)',
             'fog-color': theme === 'light' ? '#dfe7f2' : '#081122',
             'fog-ground-blend': 0.35
           });
+        } catch { /* older MapLibre */ }
+      }
+      if (typeof map.setLight === 'function') {
+        try {
+          map.setLight({ anchor: 'map', position: [1.5, 90, 80] });
         } catch { /* older MapLibre */ }
       }
     } catch { /* cosmetic only */ }
@@ -862,6 +875,23 @@
     try {
       return !(root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches);
     } catch { return true; }
+  }
+
+  // Packet choreography speed: persisted dashboard setting, 1× default.
+  // Flight durations and node-effect durations are divided by this.
+  function speedMultiplier() {
+    try {
+      const v = Number(storeGet(STORE_SPEED));
+      if (v === 0.5 || v === 1 || v === 2) return v;
+      return 1;
+    } catch { return 1; }
+  }
+
+  function setSpeedMode(mode) {
+    const v = Number(mode);
+    const m = v === 0.5 ? '0.5' : v === 2 ? '2' : '1';
+    storeSet(STORE_SPEED, m);
+    return Number(m);
   }
 
   // ---- spherical great-circle interpolation (64 points per arc) ----
@@ -1465,7 +1495,9 @@
     if (!node || !Number.isFinite(node.lon) || !Number.isFinite(node.lat)) return;
     const st = STAGE_STYLES[stage] || STAGE_STYLES.dispatch;
     const now = performance.now();
-    const durations = { flash: 450, ripple: 950, halo: 1350, flicker: 1800 };
+    // Node activation (flash 450 ms), destination ack (ripple 900 ms) and
+    // completion fade (halo 1350 ms) at 1×; scaled by the speed setting.
+    const durations = { flash: 450, ripple: 900, halo: 1350, flicker: 1800 };
     state.fx.push({
       id: `${kind}:${node.id}:${now}:${Math.random().toString(36).slice(2, 6)}`,
       nodeId: node.id,
@@ -1477,7 +1509,7 @@
       lon: node.lon,
       lat: node.lat,
       born: now,
-      duration: opts.duration || durations[kind] || 700
+      duration: (opts.duration || durations[kind] || 700) / speedMultiplier()
     });
   }
 
@@ -1533,13 +1565,15 @@
         if (nearFrom || nearTo) staggerIndex += 1;
       }
     }
-    const delayMs = (opts.delayMs || 0) + Math.min(4, staggerIndex) * 185;
+    const speed = speedMultiplier();
+    const delayMs = ((opts.delayMs || 0) + Math.min(4, staggerIndex) * 185) / speed;
     const dist = Math.hypot(toNode.lon - fromNode.lon, toNode.lat - fromNode.lat);
     // One readable shot is slow enough to follow end to end: short host-cluster
     // hops take ~2s, and the packet speeds up gently with distance so the
     // longest trans-Pacific arcs land near 3s. The viewer can watch a packet
     // leave one marker, travel across the map, and arrive without losing it.
-    const duration = opts.duration || (dist <= 11 ? 2000 : Math.min(3000, Math.max(2200, 2000 + dist * 6)));
+    // The dashboard speed setting (0.5×/1×/2×) divides flight time.
+    const duration = (opts.duration || (dist <= 11 ? 2000 : Math.min(3000, Math.max(2200, 2000 + dist * 6)))) / speed;
     const baseLabel = opts.label || `${fromNode.label || fromNode.id} → ${toNode.label || toNode.id}`;
 
     // Under reduced motion: skip flight animation, apply immediate steady state
@@ -2820,10 +2854,25 @@
     return out.join(',');
   }
 
+  // Smoothly center the selected agent's node (explicit map clicks only):
+  // a short ease, never a jump, and the idle spin stays paused afterwards
+  // so the focus holds instead of drifting away.
+  function focusOnSelection(id) {
+    try {
+      if (!id || !state.map || !state.model || !state.motionOK) return;
+      if (typeof state.map.easeTo !== 'function') return;
+      const node = resolveActorNode(id, state.model);
+      if (!node || !Number.isFinite(node.lon) || !Number.isFinite(node.lat)) return;
+      state.map.easeTo({ center: [node.lon, node.lat], duration: 900 });
+      state.lastInteract = performance.now();
+    } catch { /* camera assist only */ }
+  }
+
   function selectAgent(id, ctx) {
     state.selectedAgent = id || null;
     if (ctx) ctx.selectedAgent = state.selectedAgent;
     if (state.map && state.model) applyData(state.map, state.model, ctx || {});
+    if (id) focusOnSelection(id);
     if (id && ctx && typeof ctx.onAgentClick === 'function') {
       try { ctx.onAgentClick(id); } catch { /* host handles row highlight */ }
     }
@@ -2884,6 +2933,45 @@
     return m;
   }
 
+  // A lost WebGL context (GPU reset, tab pressure) must never leave a frozen
+  // globe: freeze the loop, show a small notice, and rebuild cleanly once the
+  // context is back — the dashboard's next update() call remounts the map.
+  function onContextLost() {
+    try {
+      state.running = false;
+      if (state.raf) cancelAnimationFrame(state.raf);
+      state.raf = 0;
+      if (state.glNote || !state.host || !root.document ||
+        typeof root.document.createElement !== 'function') return;
+      const el = root.document.createElement('div');
+      el.className = 'geo-glcontext';
+      el.setAttribute('role', 'status');
+      el.textContent = '3D globe paused — graphics context lost. It resumes automatically.';
+      if (typeof state.host.appendChild === 'function') state.host.appendChild(el);
+      state.glNote = el;
+    } catch { /* notice is cosmetic */ }
+  }
+
+  function onContextRestored() {
+    try {
+      if (state.glNote && typeof state.glNote.remove === 'function') state.glNote.remove();
+    } catch { /* teardown best effort */ }
+    state.glNote = null;
+    destroy();
+  }
+
+  function wireContextLoss(map) {
+    try {
+      const cv = map && map.getCanvas && map.getCanvas();
+      if (!cv || typeof cv.addEventListener !== 'function') return;
+      cv.addEventListener('webglcontextlost', (e) => {
+        try { if (e && e.preventDefault) e.preventDefault(); } catch { /* keep default */ }
+        onContextLost();
+      });
+      cv.addEventListener('webglcontextrestored', () => onContextRestored());
+    } catch { /* canvas events optional */ }
+  }
+
   /*
    * Mount or refresh the map inside `host`.
    * snapshot: server geo snapshot { host, endpoints, arcs, unknown }.
@@ -2921,6 +3009,7 @@
         state.map = map;
         state.host = host;
         state.lastInteract = 0;
+        wireContextLoss(map);
         // The basemap style references sprite icons (e.g. "circle-11") its sprite
         // sheet lacks; give those POI markers a blank pixel instead of a console warning.
         map.on('styleimagemissing', (e) => {
@@ -3056,7 +3145,9 @@
       document.removeEventListener('visibilitychange', onVisibility);
       if (state.observer && state.host) state.observer.unobserve(state.host);
       if (state.map) state.map.remove();
+      if (state.glNote && typeof state.glNote.remove === 'function') state.glNote.remove();
     } catch { /* teardown best effort */ }
+    state.glNote = null;
     state.map = null;
     state.hudEl = null;
     state.running = false;
@@ -3084,13 +3175,16 @@
     STYLE_URL,
     STYLES,
     BG_MODES: Object.keys(BG_PRESETS),
+    SPEED_MODES: Object.keys(SPEED_MODES),
     STAGE_STYLES,
     supported,
     update,
     setProjectionMode,
     setMotionMode,
+    setSpeedMode,
     currentProjection: projection,
     currentBackground: backgroundMode,
+    currentSpeed: speedMultiplier,
     currentStyle: () => state.styleUrl || styleUrlFor(resolvedTheme()),
     currentSun: sunMode,
     currentActivityMode,

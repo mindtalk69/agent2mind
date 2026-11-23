@@ -1,5 +1,27 @@
 # Handoff — state of agent2mind
 
+## 2026-11-23 — Fleet map: official-atmosphere alignment + speed control
+
+The globe now follows MapLibre's official "display a globe with an atmosphere"
+example: `setSky` uses the full `atmosphere-blend` ramp (`0→1, 5→1, 7→0`, was
+0.85), and the static official light `[1.5, 90, 80]` is the fallback until the
+Sun engine aims the halo from the UTC clock. MapLibre pinned `5.7.0 → 5.24.1`
+in `public/index.html`; v6 (`6.19.0`) is ESM-only (no UMD `maplibre-gl.js`), so
+the no-bundler classic-script dashboard stays on the v5 line — noted in an HTML
+comment. Packet choreography: arrival ripple `950 → 900 ms` (fits the 500–900
+ms ack window), plus a persisted `speed · 0.5×/1×/2×` select (`#geo-speed`,
+`a2m-geo-speed`) dividing flight, stagger and node-effect durations. Selecting
+an agent on the map now eases the camera to its node (900 ms, spin paused so
+the focus holds); deselect leaves the camera alone. WebGL context loss freezes
+the loop with a `.geo-glcontext` notice and rebuilds on restore instead of
+leaving a dead globe. Verified: new `test/geo-map-atmosphere.test.mjs` (4: sky
+ramp + fallback light, speed persistence + flight scaling, select focus,
+context-loss/restore) and all 32 geo-map tests green. Full `npm test` has 9
+pre-existing failures unrelated to this change (8 in untracked
+`test/node-layout.test.mjs`, 1 provider-auth in `test/architecture-view.test.mjs`,
+plus unreadable untracked `test/provider-location.test.mjs`) — all fail
+identically on the base commit.
+
 ## 2026-11-23 — Goose config stays consistent on assign
 
 `goose doctor` failed on azure_openai / gpt-6-luna: `AZURE_OPENAI_DEPLOYMENT_NAME` named
