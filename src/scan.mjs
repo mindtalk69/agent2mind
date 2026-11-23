@@ -241,7 +241,10 @@ const GOOSE_FIRST_PARTY = new Set(['openai', 'anthropic', 'google', 'xai', 'olla
 // On Azure the model is the deployment name, so a --model flag would point goose at a
 // deployment its endpoint does not serve.
 export function readGooseConfig(file = path.join(P.HOME, '.config', 'goose', 'config.yaml')) {
-  const raw = read(file) || '';
+  return { file, ...parseGooseConfig(read(file) || '') };
+}
+
+export function parseGooseConfig(raw) {
   const scalars = {};
   const providers = {};
   let inProviders = false;
@@ -274,7 +277,7 @@ export function readGooseConfig(file = path.join(P.HOME, '.config', 'goose', 'co
     .filter(([name, p]) => p.model && name !== provider)
     .map(([name, p]) => ({ name, model: p.model }));
   const url = scalars.AZURE_OPENAI_ENDPOINT || scalars.AZURE_FOUNDRY_ENDPOINT || scalars.GOOSE_PROVIDER_URL || null;
-  return { file, present: !!raw, provider, model, providers, fallbacks, baseUrl: url, scalars };
+  return { present: !!raw, provider, model, providers, fallbacks, baseUrl: url, scalars };
 }
 
 // Azure/Foundry (and any gateway named by a custom provider) makes the YAML model the

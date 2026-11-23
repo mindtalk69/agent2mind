@@ -113,7 +113,8 @@ test('Apply rewrites the active provider model and the matching deployment keys 
   assert.equal(change.file, CONFIG);
   assert.match(change.after, /^ {4}model: gpt-6\.1-sol$/m);
   assert.match(change.after, /^AZURE_FOUNDRY_MODEL: gpt-6\.1-sol$/m);
-  assert.match(change.after, /^AZURE_OPENAI_DEPLOYMENT_NAME: gpt-6\.1-sol$/m);
+  // azure_openai is not the active provider, so its deployment keeps its own name.
+  assert.match(change.after, /^AZURE_OPENAI_DEPLOYMENT_NAME: gpt-5\.6-sol$/m);
   // The fallback provider keeps its own model, and unrelated keys are untouched.
   assert.match(change.after, /^ {2}azure:\n {4}enabled: false\n {4}model: gpt-6\.1-sol$/m);
   assert.match(change.after, /^AZURE_OPENAI_ENDPOINT: https:\/\/gateway\.example\.test\/demo\/$/m);
@@ -134,4 +135,63 @@ test('no goose change is planned when the strategy matches the active provider',
   };
   const plan = S.buildPlan(s, { agents: [], projects: [] });
   assert.equal(plan.changes.some((c) => c.kind === 'goose config'), false);
+});
+
+// The config goose doctor reported on 2026-11-23: azure_openai active on gpt-6-luna, but the
+// deployment was another provider's model, the endpoint carried /openai/v1 (goose appends the
+// path itself, so it 404'd) and a reasoning effort that Azure rejects alongside tools.
+const DRIFTED = `GOOSE_THINKING_EFFORT: high
+AZURE_FOUNDRY_ENDPOINT: https://res.services.ai.azure.com/api/projects/demo
+AZURE_FOUNDRY_MODEL: glm-5.3-flash
+AZURE_OPENAI_ENDPOINT: https://res.services.ai.azure.com/openai/v1
+AZURE_OPENAI_DEPLOYMENT_NAME: glm-5.3-flash
+active_provider: azure_openai
+providers:
+  opencode-go:
+    enabled: true
+    model: glm-5.3-flash
+  azure_openai:
+    enabled: true
+    model: gpt-6-luna
+    configured: true
+`;
+
+test('alignGooseConfig repairs the active azure_openai deployment, endpoint and effort only', () => {
+  const next = S.alignGooseConfig(DRIFTED, 'gpt-6-luna');
+  assert.ok(next, 'a drifted config is rewritten even when the model is unchanged');
+  assert.match(next, /^AZURE_OPENAI_DEPLOYMENT_NAME: gpt-6-luna$/m);
+  assert.match(next, /^AZURE_OPENAI_ENDPOINT: https:\/\/res\.services\.ai\.azure\.com$/m);
+  assert.match(next, /^GOOSE_THINKING_EFFORT: none$/m);
+  // Other providers' keys stay as they were.
+  assert.match(next, /^AZURE_FOUNDRY_MODEL: glm-5\.3-flash$/m);
+  assert.match(next, /^ {2}opencode-go:\n {4}enabled: true\n {4}model: glm-5\.3-flash$/m);
+  assert.equal(S.alignGooseConfig(next, 'gpt-6-luna'), null, 'an aligned config needs no change');
+});
+
+test('alignGooseConfig adds a missing deployment key for azure_openai', () => {
+  const raw = 'active_provider: azure_openai\nproviders:\n  azure_openai:\n    enabled: true\n';
+  const next = S.alignGooseConfig(raw, 'gpt-6-luna');
+  assert.match(next, /^AZURE_OPENAI_DEPLOYMENT_NAME: gpt-6-luna\nactive_provider: azure_openai$/m);
+  assert.match(next, /^ {2}azure_openai:\n {4}model: gpt-6-luna$/m);
+});
+
+test('Projects-tab assign of goose pins the global model and asks for the goose config write', async () => {
+  fs.writeFileSync(CONFIG, DRIFTED);
+  const { assignProjectAgents } = await import('../src/projects.mjs');
+  const scan = { projects: [{ name: 'demo' }, { name: 'other' }], agents: [{ id: 'goose', ready: true, configManaged: true, configFile: CONFIG, advertised: ['gpt-6-luna', 'glm-5.3-flash'] }] };
+  const strategy = {
+    agents: [{ id: 'goose', enabled: true, lane: 'core implementation', model: 'glm-5.3-flash', modelFlag: '--model', baseFlags: 'run' }],
+    projects: { other: { apply: true, agents: ['goose'], lanes: { goose: { model: 'glm-5.3-flash' } } } },
+    policy: { maxConcurrent: 3, onlyCoordinatorDispatches: true, exclude: ['claude'], laneRule: 'x' }
+  };
+  const out = assignProjectAgents(strategy, { projects: ['demo'], agent: 'goose', model: 'gpt-6-luna', scan });
+  assert.equal(out.ok, true);
+  assert.equal(out.agentConfig, 'goose');
+  assert.equal(out.strategy.agents[0].model, 'gpt-6-luna');
+  assert.match(out.warnings.join(' '), /every project.*other/);
+  const plan = S.buildPlan(out.strategy, { agents: [], projects: [] });
+  const change = plan.changes.find((c) => c.kind === 'goose config');
+  assert.ok(change && change.target === 'agent:goose');
+  assert.match(change.after, /^AZURE_OPENAI_DEPLOYMENT_NAME: gpt-6-luna$/m);
+  assert.match(change.after, /^AZURE_OPENAI_ENDPOINT: https:\/\/res\.services\.ai\.azure\.com$/m);
 });

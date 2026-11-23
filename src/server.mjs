@@ -617,6 +617,9 @@ const server = http.createServer(async (req, res) => {
       let applied = null;
       if (b.apply === true) {
         const targets = new Set(result.updated.map((n) => `project:${n}`));
+        // goose keeps its model, deployment and endpoint in config.yaml; write it with the
+        // project files so the assigned model is the one goose actually calls.
+        if (result.agentConfig) targets.add(`agent:${result.agentConfig}`);
         const plan = S.buildPlan(saved, scan);
         const changes = plan.changes.filter((c) => targets.has(c.target));
         const out = changes.length ? S.applyPlan({ ...plan, changes, pending: [] }, { confirm: true }) : { applied: true, written: [] };

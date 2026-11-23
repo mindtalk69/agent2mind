@@ -7,7 +7,8 @@ import { upsertOrchestrator } from './orchestrator.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolicy } from './delegation.mjs';
 import { defaultTarget, providerById, providerEnvExports } from './provider-registry.mjs';
 import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
-import { readCodexConfig, codexModelInConfig, readGooseConfig, gooseModelInConfig } from './scan.mjs';
+import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig } from './scan.mjs';
+import { foundryGooseEndpoint } from './provider-kinds.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -157,36 +158,70 @@ export function compose(agent, opts = {}) {
   return parts.join(' ').replace(/\s+/g, ' ').trim();
 }
 
-// Rewrite goose's active-provider model (and any scalar that already names the old model,
-// so the deployment keys stay consistent). Everything else is left byte-identical.
-export function setGooseModel(raw, provider, model, oldModel) {
-  if (!raw || !provider || !model) return null;
+// Point goose at `model` on its active provider and keep the keys that provider reads in
+// step with it. Everything else is left byte-identical. Only the active provider's own keys
+// are touched: renaming another provider's deployment because it happened to share the old
+// model name is how an Azure deployment that does not exist ended up in the file.
+//   azure_openai  AZURE_OPENAI_DEPLOYMENT_NAME is what goose calls, so it follows the model;
+//                 AZURE_OPENAI_ENDPOINT is the resource root (goose appends
+//                 /openai/deployments/<name>/chat/completions itself, so a trailing
+//                 /openai or /openai/v1 doubles the path and 404s); goose sends tools on
+//                 chat completions, which Azure rejects together with a reasoning effort,
+//                 so GOOSE_THINKING_EFFORT is held at none.
+//   azure_foundry AZURE_FOUNDRY_MODEL follows the model; the endpoint drops /openai/v1.
+// Returns null when the file is already consistent.
+export function alignGooseConfig(raw, model) {
+  if (!raw || !model) return null;
+  const cfg = parseGooseConfig(raw);
+  const provider = cfg.provider;
+  if (!provider) return null;
+  const scalars = {};
+  if (Object.prototype.hasOwnProperty.call(cfg.scalars, 'GOOSE_MODEL')) scalars.GOOSE_MODEL = model;
+  if (provider === 'azure_openai') {
+    scalars.AZURE_OPENAI_DEPLOYMENT_NAME = model;
+    const ep = cfg.scalars.AZURE_OPENAI_ENDPOINT;
+    if (ep) scalars.AZURE_OPENAI_ENDPOINT = ep.replace(/\/+$/, '').replace(/\/openai(\/v1)?$/, '');
+    const effort = cfg.scalars.GOOSE_THINKING_EFFORT;
+    if (effort && effort !== 'none') scalars.GOOSE_THINKING_EFFORT = 'none';
+  }
+  if (provider === 'azure_foundry') {
+    scalars.AZURE_FOUNDRY_MODEL = model;
+    const ep = cfg.scalars.AZURE_FOUNDRY_ENDPOINT;
+    if (ep) scalars.AZURE_FOUNDRY_ENDPOINT = foundryGooseEndpoint(ep);
+  }
   const lines = raw.split('\n');
+  const done = new Set();
   let inProviders = false;
   let inTarget = false;
-  let changed = false;
+  let modelDone = false;
+  let entryAt = -1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const t = line.trim();
-    const indent = line.match(/^[ ]*/)[0].length;
     if (!t || t.startsWith('#')) continue;
+    const indent = line.match(/^[ ]*/)[0].length;
     if (indent === 0) {
       inProviders = t.startsWith('providers:');
       inTarget = false;
-      const kv = t.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-      if (kv && oldModel && kv[2].replace(/^['"]|['"]$/g, '') === oldModel && /(_MODEL|_DEPLOYMENT_NAME|^GOOSE_MODEL)$/.test(kv[1])) {
-        lines[i] = `${kv[1]}: ${model}`;
-        changed = true;
+      const kv = t.match(/^([A-Za-z0-9_]+):/);
+      if (kv && Object.prototype.hasOwnProperty.call(scalars, kv[1])) {
+        lines[i] = `${kv[1]}: ${scalars[kv[1]]}`;
+        done.add(kv[1]);
       }
       continue;
     }
     if (!inProviders) continue;
-    if (indent === 2) { inTarget = t === `${provider}:`; continue; }
-    if (!inTarget) continue;
-    const kv = t.match(/^(model:\s*)(.*)$/);
-    if (kv) { lines[i] = `${' '.repeat(indent)}model: ${model}`; changed = true; break; }
+    if (indent === 2) { inTarget = t === `${provider}:`; if (inTarget) entryAt = i; continue; }
+    if (inTarget && !modelDone && /^model:/.test(t)) { lines[i] = `${' '.repeat(indent)}model: ${model}`; modelDone = true; }
   }
-  return changed ? lines.join('\n') : null;
+  if (!modelDone && entryAt >= 0) lines.splice(entryAt + 1, 0, `    model: ${model}`);
+  const missing = Object.keys(scalars).filter((k) => !done.has(k));
+  if (missing.length) {
+    const at = lines.findIndex((l) => /^active_provider\s*:/.test(l));
+    lines.splice(at >= 0 ? at : 0, 0, ...missing.map((k) => `${k}: ${scalars[k]}`));
+  }
+  const next = lines.join('\n');
+  return next !== raw ? next : null;
 }
 
 export function envFileContent(s) {
@@ -478,8 +513,8 @@ export function buildPlan(s, scan, opts = {}) {
     if (a.id === 'goose') {
       const goose = readGooseConfig();
       const raw = goose.present ? read(goose.file) : null;
-      if (raw && gooseModelInConfig(goose) && a.model && goose.model !== a.model) {
-        const next = setGooseModel(raw, goose.provider, a.model, goose.model);
+      if (raw && gooseModelInConfig(goose) && a.model) {
+        const next = alignGooseConfig(raw, a.model);
         if (next && next !== raw) changes.push({ target: `agent:${a.id}`, kind: 'goose config', file: goose.file, before: raw, after: next });
       }
     }

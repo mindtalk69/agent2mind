@@ -48,5 +48,21 @@ export function assignProjectAgents(strategy, { projects = [], agent = '', actio
     }
     next.projects[name] = cfg;
   }
-  return { ok: true, strategy: next, updated: names, errors: [], warnings };
+  // An agent whose model lives in its own config file (goose on Azure/Foundry) runs one
+  // model for every project. The project pin then has to become the agent's model too,
+  // or Apply would rewrite the config back to the old one; `agentConfig` tells the caller
+  // to write that config now.
+  let agentConfig = null;
+  if (action === 'assign' && model && known && known.configManaged && global) {
+    agentConfig = id; // rewrite even when unchanged: it also repairs a drifted config
+  }
+  if (agentConfig && global.model !== model) {
+    global.model = model;
+    const others = Object.entries(next.projects)
+      .filter(([n, c]) => !names.includes(n) && arr(c.agents).includes(id) && c.lanes && c.lanes[id] && c.lanes[id].model && c.lanes[id].model !== model)
+      .map(([n]) => n);
+    warnings.push(`${id} reads one model from ${known.configFile || 'its config file'}; it now runs ${model} for every project` +
+      (others.length ? ` (still pinned to another model: ${others.join(', ')})` : ''));
+  }
+  return { ok: true, strategy: next, updated: names, errors: [], warnings, agentConfig };
 }

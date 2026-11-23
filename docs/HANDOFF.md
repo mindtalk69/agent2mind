@@ -1,5 +1,25 @@
 # Handoff — state of agent2mind
 
+## 2026-11-23 — Goose config stays consistent on assign
+
+`goose doctor` failed on azure_openai / gpt-6-luna: `AZURE_OPENAI_DEPLOYMENT_NAME` named
+another provider's model (`glm-5.3-flash`), `AZURE_OPENAI_ENDPOINT` ended in `/openai/v1` (goose
+appends `/openai/deployments/<name>/…` itself, so the path doubled and 404'd), and
+`GOOSE_THINKING_EFFORT: high` is rejected by Azure together with tool calls on chat completions.
+
+- `alignGooseConfig(raw, model)` (src/strategy.mjs) replaces `setGooseModel`. It sets the active
+  provider's model and only that provider's keys: azure_openai → deployment = model, endpoint =
+  resource root, effort `none`; azure_foundry → `AZURE_FOUNDRY_MODEL`, endpoint without `/openai/v1`.
+  Another provider's deployment is no longer renamed because it shared the old model name.
+- Apply runs it whenever goose is config-managed, so a drifted file is repaired even when the
+  model did not change.
+- Projects-tab assign of goose with a model also sets goose's global model (goose reads one
+  config for every project, with a warning naming projects pinned elsewhere) and writes
+  `~/.config/goose/config.yaml` with the project files, backed up.
+- Live fix applied by hand the same day: endpoint `https://fender-2765-resource.services.ai.azure.com`,
+  deployment `gpt-6-luna`, `active_provider: azure_openai`, effort `none`. `azure_foundry`
+  (`glm-5.3-flash`) is still not deployed on that resource.
+
 ## 2026-11-22 — Theme-aware fleet map + adjustable background
 
 The Fleet map basemap used to be a hardcoded dark style, so it clashed with

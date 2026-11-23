@@ -9650,7 +9650,8 @@ document.addEventListener('click', async (e) => {
         const a = out.applied || {};
         const wrote = (a.written || []).length;
         const notes = [
-          wrote ? `wrote ${wrote} file${wrote === 1 ? '' : 's'} (fleet.json + lane tables, backed up)` : 'project files already current',
+          wrote ? `wrote ${wrote} file${wrote === 1 ? '' : 's'} (${(a.written || []).some((w) => /goose[\\/]config\.yaml$/.test(w.file || '')) ? 'fleet.json, lane tables + goose config' : 'fleet.json + lane tables'}, backed up)` : 'project files already current',
+          ...(out.warnings || []),
           (a.skipped || []).length ? `apply is off for ${a.skipped.join(', ')}: strategy only` : '',
           (a.errors || a.refused || []).length ? `not written: ${[...(a.errors || []), ...(a.refused || [])].map((e) => e.error || e.reason || e.file || e).join('; ')}` : ''
         ].filter(Boolean).join(' · ');
