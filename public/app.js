@@ -10447,7 +10447,7 @@ function geoLiveEffects(effects, result, suppliedStore) {
       emit({ kind: 'inference', agent, server, taskId: fx.taskId, label: fx.label || (task && task.label) || agent });
     } else if (fx.kind === 'assign' && agent) {
       emit({ kind: 'dispatch', from: 'hermes', agent, server, taskId: fx.taskId, label: fx.label || (task && task.label) || agent, startInference: true });
-    } else if (fx.kind === 'tool' && agent) {
+    } else if (fx.kind === 'tool' && agent && !fx.local) {
       emit({ kind: 'inference', agent, server, taskId: fx.taskId, label: fx.label || 'inference request' });
     } else if ((fx.kind === 'return' || fx.kind === 'complete') && agent) {
       if (task && task.lifecycle === 'failed') continue;

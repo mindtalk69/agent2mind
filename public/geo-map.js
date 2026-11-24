@@ -86,7 +86,11 @@
     star: { span: 0.38, segs: 18, headWidth: 5.4, tailWidth: 0.25, headAlpha: 0.96, whiteUntil: 0.45,
       glowPad: 7, glowAlpha: 0.32, blur: 4, headRadius: 4.4, headGlowPad: 11, headGlowAlpha: 0.62 }
   };
-  const trailStyleFor = (stage) => (stage === 'inference' ? TRAIL_STYLES.star : TRAIL_STYLES.comet);
+  const trailStyleFor = (tr) => {
+    const trail = tr && tr.trail;
+    if (trail === 'star' || trail === 'comet') return TRAIL_STYLES[trail];
+    return (tr && tr.stage === 'inference') ? TRAIL_STYLES.star : TRAIL_STYLES.comet;
+  };
 
   const COORDINATOR_RING = [
     { id: 'claude', role: 'Orchestrator', color: '#38bdf8' },
@@ -1593,6 +1597,7 @@
       id: `tr:${routeId}:${now}:${Math.random().toString(36).slice(2, 6)}`,
       routeId,
       stage,
+      trail: opts.trail,
       color: st.color,
       core: st.core,
       fromNode,
@@ -1822,6 +1827,7 @@
               fromNode: serverNode,
               toNode: workerNode,
               stage: 'response',
+              trail: 'star',
               agent,
               taskId: ev.taskId,
               label: title,
@@ -2202,7 +2208,7 @@
     const headFeats = [];
     // vt: progress of the head along the route (0..1; above 1 while draining).
     const drawShot = (tr, vt, withHead) => {
-      const style = trailStyleFor(tr.stage);
+      const style = trailStyleFor(tr);
       const fromNow = tr.fromNode.actor ? resolveActorNode(tr.fromNode.id, model) : tr.fromNode;
       const toNow = tr.toNode.actor ? resolveActorNode(tr.toNode.id, model) : tr.toNode;
       const curve = buildTransferCurve(fromNow, toNow, 48);
@@ -2255,7 +2261,7 @@
     const liveDrains = [];
     for (const d of state.drains) {
       const vt = 1 + (now - d.landedAt) / d.tr.duration;
-      if (vt - trailStyleFor(d.tr.stage).span >= 1) continue;
+      if (vt - trailStyleFor(d.tr).span >= 1) continue;
       drawShot(d.tr, vt, false);
       liveDrains.push(d);
     }
