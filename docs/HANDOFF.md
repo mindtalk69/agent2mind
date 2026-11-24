@@ -1589,3 +1589,12 @@ When a new CLI is installed but not yet enabled, keep the diagram honest:
 CodeBuddy Code was the live example: installed and authenticated as orca on 2026-10-28 while absent
 from `data/agents.json`; the owner added it to the roster on 2026-10-30, still with 0 dispatches.
 `docs/CODEBUDDY.md` records what is done and what remains.
+
+_2026-11-24, Settings → AI Models & Agent Roles: centralized role-model page under the Settings tab —
+five global roles (Orchestrator, Assistant/Hermes, JEV Decision, MS Decision, Reviewer) with
+provider/primary/fallback/reasoning/temperature/token/timeout/retries, a real connection test,
+Save/Apply/Restore, reviewer policies (Disabled/Advisory/Automatic/Mandatory with high-impact forced
+review), and model-usage + fallback logging to <state>/model-usage.jsonl. Modules src/role-config.mjs,
+src/role-apply.mjs, src/role-validate.mjs, src/role-runtime.mjs; endpoints /api/roles*; public/roles.js.
+JEV and MS Decision models stay pinned at runtime (jev-latest, microsoft-decision-1.1) — recorded but not
+yet wired into the assessor. Full suite 936 pass / 0 fail._

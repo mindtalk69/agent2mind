@@ -746,6 +746,18 @@ fleet, validates the lane, exports that lane's flags, and invokes the selected d
 `--dispatcher`, `$AGENT2MIND_DISPATCH`, or fleet `runtime.dispatcher` for a private copy when the
 shared `/usr/local/bin/agent-dispatch` lacks a branch (for example Goose). Raw `agent-dispatch` still
 needs the environment; see [`docs/PROJECT-RUNTIME.md`](docs/PROJECT-RUNTIME.md).
+## Settings → AI Models & Agent Roles
+
+The **Settings** tab configures the five global roles (one provider + model each, separate from
+per-project worker lanes): Orchestrator (`~/.claude/settings.json`), Assistant/Hermes
+(`~/.hermes/config.yaml`), JEV Decision, MS Decision, and Reviewer. Each role supports primary +
+fallback models, reasoning effort, temperature, token limits, timeout, retries, a real connection
+test, and Save/Apply/Restore. Reviewer policies (Disabled / Advisory / Automatic / Mandatory) gate
+plan review — high-impact tasks are never auto-approved and `mandatory` requires human approval.
+Model use is logged to `<state>/model-usage.jsonl` (`/api/roles/usage`) with configured-vs-actual
+model and fallback transitions. Modules: `src/role-config.mjs`, `src/role-apply.mjs`,
+`src/role-validate.mjs`, `src/role-runtime.mjs`.
+
 ## Architecture command center
 
 The Architecture tab (`#architecture`) is a functional mission-control view over the same local state.

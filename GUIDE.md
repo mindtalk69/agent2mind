@@ -416,6 +416,31 @@ On the **Architecture** tab, each worker panel can switch between its standard c
   workstation accessories (keyboard, desktop monitor, notebook), waiting/blocked reasons, completion
   and fault transitions without touching live state.
 
+### 4.11 Configure role models (Settings → AI Models & Agent Roles)
+
+The **Settings** tab hosts the five global roles — one provider + model each, separate from
+per-project worker lanes:
+
+| Role | Where its model is applied |
+|---|---|
+| Orchestrator (Claude, lead) | `~/.claude/settings.json` → `"model"` |
+| Assistant / Hermes | `~/.hermes/config.yaml` → `model.default` / `model.provider` |
+| JEV Decision | decision assessor (pinned `jev-latest`) |
+| MS Decision | Microsoft Decision assessor (pinned `microsoft-decision-1.1`) |
+| Reviewer | default reviewer model + reviewer policy |
+
+Per role you set provider, primary + fallback models, reasoning effort, temperature, max tokens,
+timeout and retries. **Test** runs a real connection/model-availability check (latency, model listed).
+**Apply** writes the role to its real config target with a backup and drift readback. **Save**
+persists to `data/roles.json`; **Restore previous** rolls back to the last backed-up version.
+
+Reviewer policies — **Disabled / Advisory / Automatic / Mandatory** — gate plan review. High-impact
+tasks are never auto-approved: they force at least automatic review, and `mandatory` additionally
+requires human approval (`human-approval-required`).
+
+Every model use is logged to `<state>/model-usage.jsonl` (readable at `/api/roles/usage`) with the
+configured model, the actual model, and whether a fallback transition occurred.
+
 ### Project sweeps on a schedule
 
 Hermes cron jobs can run a bounded sweep for any project. The planner does not hard-code `sapa-bnn`:
@@ -768,6 +793,10 @@ agent2mind/
   src/stack.mjs         shared stack detector
   src/docs.mjs          shared document-presence map
   src/backup.mjs        shared 600-mode backup helper
+  src/role-config.mjs   global role model config (Settings page schema + persistence/rollback)
+  src/role-apply.mjs    role model → config target routing (orchestrator/hermes)
+  src/role-validate.mjs role validation + connection/model-availability test
+  src/role-runtime.mjs  model-usage + fallback-transition logging
   docs/LLM-WIKI.md      LLM-wiki pattern, key map and log-entry pattern
   src/openrouter.mjs    catalog + credits + prices
   src/cli.mjs           headless commands
