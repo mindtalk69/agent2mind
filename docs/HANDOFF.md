@@ -1,5 +1,21 @@
 # Handoff — state of agent2mind
 
+## 2026-11-24 — Fleet Map: reply is a shooting star; setup is not a model call
+
+Review of the inference shots found that requests and replies did not pair and that a local
+`dependency setup` step drew a violet request to the provider. Design: `docs/geo-inference-pairing.md`.
+
+- Phase 1 (done, built by `muse`, task `agent/muse/inference-pairing`): the provider → worker reply
+  flies as a shooting star like the request (`opts.trail` on `launchTransfer`, `trailStyleFor(tr)`);
+  the worker → coordinator hop stays a comet. `tool` effects carry `taskId` and `local: true` for
+  dependency setup; `geoLiveEffects` ignores `local` ones (the run panel flash is unchanged).
+- Phase 2 (design only): pair per model call with `model.request` / `model.reply` events. Needs a
+  per-call signal the dispatcher does not emit; open question is which source first.
+- Harness note: `tick()` in `test/geo-map-activity.test.mjs` runs ONE animation frame, so a test that
+  jumps in time lands the shot on that frame; tick to the landing, then to the moment you inspect.
+- The service's assessment supervisor did not pick up an authorized, queued job for 2+ minutes; one
+  manual `createAssessor().tick()` dispatched it. Not yet investigated.
+
 ## 2026-11-23 — Fleet map: official-atmosphere alignment + speed control
 
 The globe now follows MapLibre's official "display a globe with an atmosphere"
