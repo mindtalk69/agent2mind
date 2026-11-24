@@ -1,0 +1,24 @@
+{
+  "id": "R1-roles-in-registry",
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "Add roles as first-class targets in the provider registry: a roles schema (id, label, required, provider, model, resolved), a rolesConfigured flag, and a resolvedProviders(role) helper that fails closed when a role's provider has no key.",
+  "deliverable": "roles stored in the registry with a rolesConfigured boolean and a resolvedProviders helper",
+  "acceptance": [
+    "registry stores roles with provider/model and a rolesConfigured boolean",
+    "resolvedProviders(role) returns the provider only when it is registered and keyed",
+    "rolesConfigured is false until every required role resolves a keyed provider",
+    "npm test green"
+  ],
+  "files": ["src/provider-registry.mjs", "src/provider-apply.mjs", "test/provider-registry.test.mjs"],
+  "verify": "npm test",
+  "taskType": "core",
+  "capabilities": ["core"],
+  "tools": ["shell"],
+  "constraints": ["no new dependencies", "no public API changes beyond the roles schema", "match existing registry style"],
+  "dependsOn": [],
+  "impact": "routine",
+  "routine": true,
+  "brief": "/home/orca/projects/agent2mind/tasks/R1-roles-in-registry.md",
+  "authorization": {"by": "claude", "dispatch": true}
+}

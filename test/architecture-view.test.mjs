@@ -628,7 +628,7 @@ test('tool gallery uses shared cards and server responses for tri-state override
 test('Dashboard is the default page and Fleet retains its management layout', () => {
   const nav = html.match(/<nav class="tabs" id="tabs">([\s\S]*?)<\/nav>/)[1];
   assert.deepEqual([...nav.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]),
-    ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture']);
+    ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture', 'settings']);
   assert.match(nav, /class="tab on" data-tab="dashboard"/);
   const dashboard = html.slice(html.indexOf('<div class="tabpane" id="tab-dashboard"'), html.indexOf('<div class="tabpane" id="tab-fleet"'));
   assert.match(dashboard, /id="dash-kpis"/);
@@ -649,7 +649,7 @@ test('tab routing defaults to Dashboard while preserving Fleet and architecture 
   const arch = { window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/arch-model.js'), 'utf8'), arch);
   for (const AM of [null, arch.window.ARCH_MODEL]) {
-    const panes = Object.fromEntries(['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture'].map((tab) => ['tab-' + tab, {}]));
+    const panes = Object.fromEntries(['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture', 'settings'].map((tab) => ['tab-' + tab, {}]));
     const context = vm.createContext({ AM, document: { body: { dataset: {} }, querySelectorAll: () => [], getElementById: (id) => panes[id] },
       updateTabIndicator() {}, archSetPaused() {}, stopArchActivity() {}, renderTopStatus() {} });
     const routing = app.slice(app.indexOf('const TABS ='), app.indexOf('// The selected-tab underline'));
@@ -658,7 +658,7 @@ test('tab routing defaults to Dashboard while preserving Fleet and architecture 
     for (const hash of ['', '#dashboard', '#unknown', '#unknown/simulator']) {
       assert.equal(vm.runInContext(`hashTarget(${JSON.stringify(hash)}).tab`, context), 'dashboard', hash);
     }
-    for (const tab of ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture']) {
+    for (const tab of ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture', 'settings']) {
       assert.equal(vm.runInContext(`hashTarget('#${tab}?test=1').tab`, context), tab);
     }
     if (AM) {

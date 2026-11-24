@@ -366,6 +366,21 @@ test('parallel tasks distribute across idle eligible lanes instead of piling ont
   assert.deepEqual(s.dispatched, ['codex', 'pi']);
 });
 
+test('a fully-busy project queues on capacity without a JEV round-trip (no escalate)', async () => {
+  const s = setup();
+  await s.assessor.run(s.assessor.submit(s.pkg({ id: 't1', files: ['src/a.mjs'] })).job.id); // codex
+  await s.assessor.run(s.assessor.submit(s.pkg({ id: 't2', files: ['src/b.mjs'] })).job.id); // pi
+  assert.deepEqual(s.dispatched, ['codex', 'pi']);
+
+  const jevBefore = s.jevCalls.length;
+  const r3 = await s.assessor.run(s.assessor.submit(s.pkg({ id: 't3', files: ['src/c.mjs'] })).job.id);
+  assert.equal(r3.job.state, 'qualified');
+  assert.deepEqual(r3.job.requires, ['capacity']);
+  assert.match(r3.job.summary, /queued/);
+  assert.equal(s.jevCalls.length, jevBefore, 'JEV must not run for a queued task');
+  assert.deepEqual(s.dispatched, ['codex', 'pi'], 'nothing new dispatched');
+});
+
 
 test('a plan-backed assessment cannot bypass the plan revision dispatch gate', async () => {
   const s = setup();
@@ -464,6 +479,12 @@ test('classifier: real log lines from this server map to the right class, first 
   assert.equal(c('error (Connect): dns error: failed to lookup address information: Temporary failure in name resolution'), 'network');
   assert.equal(c('OpenRouter 402: requested max_tokens exceeds what this key affords'), 'credits');
   assert.equal(c('UNAUTHENTICATED: 401 please re-login'), 'auth');
+  assert.equal(c('HTTP 401 Unauthorized'), 'auth');
+  assert.equal(c('{"error":"Unauthorized"}'), 'auth');
+  // A permission reviewer rejecting a tool call is a task/tooling failure, not a login problem.
+  const rejected = 'This action was rejected due to unacceptable risk.\nReason: risks unauthorized disclosure of confidential source via an external connector; AGENTS.md prohibits external copying.';
+  assert.equal(c(rejected, { exitCode: 1, commits: 0 }), 'task');
+  assert.equal(c('Reason: unauthorized disclosure of source', { exitCode: 1 }), 'unknown');
   assert.equal(c('', { exitCode: 124, commits: 1 }), 'timeout');
   assert.equal(c('', { exitCode: 143 }), 'killed');
   assert.equal(c('ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL', { exitCode: 1 }), 'task');

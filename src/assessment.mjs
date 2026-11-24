@@ -615,6 +615,13 @@ export function createAssessor(overrides = {}) {
       });
       if (unmet.length) return { ok: true, job: block(job, `dependencies not accepted: ${unmet.join(', ')}`, ['dependency'], 'blocked') };
 
+      // A busy or file-conflicted lane queues instead of running JEV: JEV escalates a busy lane
+      // ("every eligible lane is busy"), so short-circuit to the queue path and let the
+      // "capacity freed" tick auto-dispatch once a lane opens up.
+      if (local.status === 'queue') {
+        return { ok: true, job: report(job, 'qualified', `Dispatch status: queued — ${local.queued.join('; ')}.`, { requires: ['capacity'], data: { queued: local.queued } }) };
+      }
+
       // external evidence (cached per model/configuration) ------------------------------------
       const selection = `${local.proposed.agent}|${local.proposed.model}|${local.proposed.reasoning || ''}`;
       let evidence = job.steps.evidence && job.steps.evidence.for === selection ? job.steps.evidence : null;
@@ -718,9 +725,6 @@ export function createAssessor(overrides = {}) {
           }
           return { ok: true, job: block(job, `plan dispatch gate: ${planGate.blockers.map((b) => `${b.code}: ${b.detail}`).join('; ')}`, planGate.requires || ['orchestrator-decision'], 'awaiting-orchestrator', { planGate }) };
         }
-      }
-      if (local.status === 'queue') {
-        return { ok: true, job: report(job, 'qualified', `${summaryBase} Dispatch status: queued — ${local.queued.join('; ')}.`, { requires: ['capacity'], data: { queued: local.queued } }) };
       }
       if (!t.authorization.dispatch) {
         return { ok: true, job: report(job, 'qualified', `${summaryBase} Dispatch status: qualified; the package does not authorize dispatch.`, { requires: ['dispatch-authorization'] }) };

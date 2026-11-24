@@ -9835,7 +9835,7 @@ $('#apply').onclick = async (ev) => {
   // The source-command dialog opens only after the wait pop-up has closed.
   if (applied) openEnvModal();
 };
-const TABS = ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture'];
+const TABS = ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture', 'settings'];
 
 function hashTarget(hash) {
   const raw = String(hash || '').replace(/^#/, '').split('?')[0];

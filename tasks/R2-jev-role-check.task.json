@@ -1,0 +1,24 @@
+{
+  "id": "R2-jev-role-check",
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "Add a per-role JEV check variant with role-specific criteria and evidence: orchestrator (reasoning/context/tools), reviewer (code-review, independence), hermes (MCP tools, cost, reliability), planner (JSON/plan discipline). Returns accept/escalate with the same Orchestrator-override semantics.",
+  "deliverable": "jev_check_decision accepts a role assignment and emits role-specific criteria",
+  "acceptance": [
+    "jev_check_decision accepts a role assignment and emits role-specific criteria",
+    "accept/escalate uses the existing confidence/inScope thresholds",
+    "escalate records evidence and does not apply",
+    "npm test green"
+  ],
+  "files": ["src/jev.mjs", "test/jev.test.mjs"],
+  "verify": "npm test",
+  "taskType": "core",
+  "capabilities": ["core"],
+  "tools": ["shell"],
+  "constraints": ["no new dependencies", "keep the worker-routing JEV path unchanged", "match existing jev.mjs style"],
+  "dependsOn": [],
+  "impact": "routine",
+  "routine": true,
+  "brief": "/home/orca/projects/agent2mind/tasks/R2-jev-role-check.md",
+  "authorization": {"by": "claude", "dispatch": true}
+}

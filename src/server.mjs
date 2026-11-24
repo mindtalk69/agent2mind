@@ -40,6 +40,9 @@ import * as PA from './provider-apply.mjs';
 import * as SVC from './service.mjs';
 import * as PD from './provider-discovery.mjs';
 import { providerEnvKey } from './provider-kinds.mjs';
+import * as RC from './role-config.mjs';
+import * as RA from './role-apply.mjs';
+import * as RV from './role-validate.mjs';
 import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
@@ -586,6 +589,37 @@ const server = http.createServer(async (req, res) => {
         syncTarget: sync ? sync.targetDir : null
       });
     }
+    // AI Models & Agent Roles — Settings page (roles config, test, apply, restore).
+    if (url.pathname === '/api/roles' && req.method === 'GET') {
+      const roles = RC.loadRoles();
+      const providers = PR.loadProviders().providers.map((p) => ({ id: p.id, kind: p.kind, label: p.label, endpoint: p.endpoint }));
+      return json(res, 200, { ok: true, roles: roles.roles, defaults: RC.DEFAULT_ROLES, rolesConfigured: RC.rolesConfigured(roles.roles), providers, reviewerPolicies: RC.REVIEWER_POLICIES });
+    }
+    if (url.pathname === '/api/roles/save' && req.method === 'POST') {
+      const b = await body(req);
+      const saved = RC.saveRoles({ roles: b.roles });
+      return json(res, 200, { ok: true, roles: saved.roles, backup: saved.backup });
+    }
+    if (url.pathname === '/api/roles/test' && req.method === 'POST') {
+      const b = await body(req);
+      const providers = PR.loadProviders().providers;
+      const result = await RV.testRoleConnection(b.roleId, b.config, providers);
+      return json(res, 200, result);
+    }
+    if (url.pathname === '/api/roles/apply' && req.method === 'POST') {
+      const b = await body(req);
+      const result = RA.applyRole(b.roleId, { provider: b.provider, model: b.model });
+      return json(res, 200, result);
+    }
+    if (url.pathname === '/api/roles/backups' && req.method === 'GET') {
+      return json(res, 200, { ok: true, backups: RC.listRoleBackups() });
+    }
+    if (url.pathname === '/api/roles/restore' && req.method === 'POST') {
+      const b = await body(req);
+      const result = RC.restoreRoleBackup(b.backup);
+      return json(res, 200, result);
+    }
+
     // A project's own app icon, found by the scanner. Only the path the scan
     // recorded is served, and readProjectIcon refuses anything outside the
     // project. SVG is sandboxed so opening it directly cannot run script.

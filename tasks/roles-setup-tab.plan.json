@@ -1,0 +1,92 @@
+{
+  "id": "roles-setup-tab",
+  "objective": "Global role setup: providers first, then define each global role (orchestrator, assistant, reviewer, hermes, planner) with a provider+model, JEV-validated before apply, exposed through a themed Setup button with a first-run gate. Worker agents stay separate and per-project.",
+  "state": "planning",
+  "order": ["R1", "R2", "R3", "R4", "R5", "R6"],
+  "tasks": [
+    {
+      "id": "R1",
+      "objective": "Add roles as first-class targets in the provider registry: a roles schema (id, label, required, provider, model, resolved), a rolesConfigured flag, and a resolvedProviders(role) helper that fails closed when a role's provider has no key.",
+      "files": ["src/provider-registry.mjs", "src/provider-apply.mjs", "test/provider-registry.test.mjs"],
+      "verify": "npm test",
+      "capabilities": ["core"],
+      "impact": "routine",
+      "acceptance": [
+        "registry stores roles with provider/model and a rolesConfigured boolean",
+        "resolvedProviders(role) returns the configured provider only when it is registered and keyed",
+        "rolesConfigured is false until every required role resolves a keyed provider"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "R2",
+      "objective": "Add a per-role JEV check variant with role-specific criteria and evidence: orchestrator (reasoning/context/tools), reviewer (code-review, independence), hermes (MCP tools, cost, reliability), planner (JSON/plan discipline). Returns accept/escalate with the same Orchestrator-override semantics.",
+      "files": ["src/jev.mjs", "test/jev.test.mjs"],
+      "verify": "npm test",
+      "capabilities": ["core"],
+      "impact": "routine",
+      "acceptance": [
+        "jev_check_decision accepts a role assignment and emits role-specific criteria",
+        "accept/escalate verdict preserves the existing confidence/inScope thresholds",
+        "escalate records evidence and does not apply"
+      ],
+      "dependsOn": []
+    },
+    {
+      "id": "R3",
+      "objective": "Route each role's provider+model to its config target with a backup and drift readback: orchestrator/assistant -> ~/.claude/settings.json, hermes -> ~/.hermes/config.yaml, planner -> A2M_PLANNER_MODEL, reviewer -> default task.reviewer.",
+      "files": ["src/provider-apply.mjs", "src/provider-apply.test.mjs"],
+      "verify": "npm test",
+      "capabilities": ["core"],
+      "impact": "moderate",
+      "acceptance": [
+        "apply writes only after a JEV accept (or a recorded Orchestrator override)",
+        "each write backs up the target file (600) and reports drift on readback",
+        "no secret is written into any log or plan output"
+      ],
+      "dependsOn": ["R1", "R2"]
+    },
+    {
+      "id": "R4",
+      "objective": "Add a header Setup button opening a role-config panel, with a first-run gate when rolesConfigured is false and a providers-first wizard order (providers -> roles). Fully themed via existing CSS tokens (dark/light and all five presets).",
+      "files": ["public/index.html", "public/style.css", "public/app.js", "src/server.mjs"],
+      "verify": "npm test",
+      "capabilities": ["ui"],
+      "impact": "routine",
+      "acceptance": [
+        "Setup button opens the panel; first-run gate shows when rolesConfigured is false",
+        "wizard enforces providers before roles and blocks the gate until required roles resolve",
+        "no hardcoded colors; dark/light and all presets render correctly"
+      ],
+      "dependsOn": ["R3"]
+    },
+    {
+      "id": "R5",
+      "objective": "Add a global default reviewer model sourced from roles.reviewer, used when a plan task does not pin a reviewer; keep per-task override and independence check (reviewer != implementer).",
+      "files": ["src/plan.mjs", "test/plan.test.mjs"],
+      "verify": "npm test",
+      "capabilities": ["core"],
+      "impact": "routine",
+      "acceptance": [
+        "a task without a pinned reviewer falls back to the global default",
+        "per-task reviewer still overrides the default",
+        "reviewer-not-independent is still refused"
+      ],
+      "dependsOn": ["R1"]
+    },
+    {
+      "id": "R6",
+      "objective": "Document the Setup button, first-run flow, providers -> roles -> agents ordering, and JEV validation in GUIDE/README/HANDOFF; verify themed dark/light/preset rendering.",
+      "files": ["GUIDE.md", "README.md", "docs/HANDOFF.md"],
+      "verify": "npm test && node --check src/provider-registry.mjs && node --check src/jev.mjs",
+      "capabilities": ["docs"],
+      "impact": "routine",
+      "acceptance": [
+        "docs describe the role model flow and the providers-first order",
+        "worker agents documented as separate and per-project",
+        "screenshots or a checklist cover dark/light/preset theming"
+      ],
+      "dependsOn": ["R4", "R5"]
+    }
+  ]
+}

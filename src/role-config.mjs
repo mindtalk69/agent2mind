@@ -1,0 +1,128 @@
+// Centralized role model configuration for the five global roles.
+// Roles reference providers by id (the provider registry stays the source of
+// truth for credentials/models); this file owns the per-role runtime settings.
+//
+// Two layers:
+//   - normalize*  → the *config store* (roles.json): empty/null means "unset".
+//   - roleConfig  → the *runtime* view: unset values fall back to DEFAULT_ROLES,
+//                   so existing behaviour keeps working before a role is set.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import * as P from './paths.mjs';
+import { backupFile } from './backup.mjs';
+
+const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+
+export const ROLES = ['orchestrator', 'hermes', 'jev-decision', 'ms-decision', 'reviewer'];
+export const REVIEWER_POLICIES = ['disabled', 'advisory', 'automatic', 'mandatory'];
+
+// Roles that must be configured (provider + model) before the system counts as
+// "set up" — drives the first-run gate. ms-decision is an optional challenger.
+export const REQUIRED_ROLES = ['orchestrator', 'hermes', 'jev-decision', 'reviewer'];
+
+// Runtime defaults: what each role already runs today. These only apply when the
+// config store has no explicit value, so nothing breaks on first boot.
+export const DEFAULT_ROLES = {
+  orchestrator: { provider: 'anthropic', model: 'sonnet', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 90000, retries: 1 },
+  hermes: { provider: 'deepseek', model: 'deepseek-chat', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 120000, retries: 2 },
+  'jev-decision': { provider: 'jev', model: 'jev-latest', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 60000, retries: 1 },
+  'ms-decision': { provider: 'mai-decision', model: 'microsoft-decision-1.1', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 60000, retries: 1 },
+  reviewer: { provider: 'kimi', model: 'kimi-code/k3.1-pro', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 90000, retries: 1, reviewerPolicy: 'automatic' }
+};
+
+export const rolesFile = () => process.env.AGENT2MIND_ROLES || P.dataFile('roles.json');
+
+const str = (v, def) => (typeof v === 'string' && v.trim() ? v.trim() : def);
+const num = (v, def, min = null, max = null) =>
+  (typeof v === 'number' && Number.isFinite(v) && (min === null || v >= min) && (max === null || v <= max)) ? v : def;
+const modelList = (v) => (Array.isArray(v) ? v.filter((m) => typeof m === 'string' && m && !/\s/.test(m)) : []);
+
+// Config-store normalization: empty/null means "unset", never back-filled.
+export function normalizeRole(id, raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const out = {
+    provider: str(r.provider, ''),
+    model: str(r.model, ''),
+    fallback: modelList(r.fallback),
+    reasoningEffort: str(r.reasoningEffort, null),
+    temperature: num(r.temperature, null, 0, 2),
+    maxTokens: num(r.maxTokens, null, 1, 2000000),
+    timeoutMs: num(r.timeoutMs, null, 1000, 3600000),
+    retries: num(r.retries, null, 0, 10)
+  };
+  if (id === 'reviewer') out.reviewerPolicy = REVIEWER_POLICIES.includes(r.reviewerPolicy) ? r.reviewerPolicy : null;
+  return out;
+}
+
+export function normalizeRoles(raw = {}) {
+  const src = raw && typeof raw === 'object' && raw.roles && typeof raw.roles === 'object' ? raw.roles : (raw || {});
+  const roles = {};
+  for (const id of ROLES) roles[id] = normalizeRole(id, src[id]);
+  return { version: 1, roles };
+}
+
+export function loadRoles({ file = rolesFile() } = {}) {
+  const raw = read(file);
+  if (!raw) return normalizeRoles({});
+  let j;
+  try { j = JSON.parse(raw); } catch { return normalizeRoles({}); }
+  return normalizeRoles(j);
+}
+
+export function saveRoles(data, { file = rolesFile(), backup = true } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const roles = normalizeRoles(data).roles;
+  const next = JSON.stringify({ version: 1, updated: new Date().toISOString(), roles }, null, 2) + '\n';
+  const before = read(file);
+  const saved = backup && before ? backupFile(file) : null;
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, next, { mode: 0o644 });
+  fs.renameSync(tmp, file);
+  return { file, backup: saved, roles };
+}
+
+// Runtime view: stored value, else DEFAULT_ROLES, else null. Never empty.
+export function roleConfig(roles, id) {
+  const base = DEFAULT_ROLES[id] || {};
+  const s = (roles && roles[id]) || {};
+  const out = {
+    provider: s.provider || base.provider || '',
+    model: s.model || base.model || '',
+    fallback: (s.fallback && s.fallback.length) ? s.fallback : (base.fallback || []),
+    reasoningEffort: s.reasoningEffort != null ? s.reasoningEffort : (base.reasoningEffort ?? null),
+    temperature: s.temperature != null ? s.temperature : (base.temperature ?? null),
+    maxTokens: s.maxTokens != null ? s.maxTokens : (base.maxTokens ?? null),
+    timeoutMs: s.timeoutMs != null ? s.timeoutMs : (base.timeoutMs ?? null),
+    retries: s.retries != null ? s.retries : (base.retries ?? null)
+  };
+  if (id === 'reviewer') out.reviewerPolicy = s.reviewerPolicy || base.reviewerPolicy || 'automatic';
+  return out;
+}
+
+// First-run gate: true only when every required role is explicitly configured.
+export function rolesConfigured(roles) {
+  const r = normalizeRoles({ roles }).roles;
+  return REQUIRED_ROLES.every((id) => Boolean(r[id] && r[id].provider && r[id].model));
+}
+
+// Timestamped backups of roles.json, newest first, for "Restore previous version".
+export function listRoleBackups({ file = rolesFile() } = {}) {
+  const dir = path.dirname(file);
+  const base = path.basename(file);
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names
+    .filter((n) => n.startsWith(base + '.') && !n.includes('.tmp-'))
+    .map((n) => path.join(dir, n))
+    .sort()
+    .reverse();
+}
+
+export function restoreRoleBackup(backupPath, { file = rolesFile(), backup = false } = {}) {
+  const raw = read(backupPath);
+  if (!raw) return { ok: false, error: 'backup unreadable' };
+  let j;
+  try { j = JSON.parse(raw); } catch { return { ok: false, error: 'backup is not valid JSON' }; }
+  return { ok: true, ...saveRoles(j, { file, backup }) };
+}

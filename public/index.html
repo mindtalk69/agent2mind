@@ -122,6 +122,7 @@
   <button class="tab" data-tab="projects">Projects</button>
   <button class="tab" data-tab="tooling">Tooling</button>
   <button class="tab" data-tab="architecture">Architecture</button>
+  <button class="tab" data-tab="settings">Settings</button>
   <span class="tab-indicator" id="tab-indicator" aria-hidden="true"></span>
 </nav>
 
@@ -350,6 +351,24 @@
 </section>
 </div>
 
+<div class="tabpane" id="tab-settings" hidden>
+<section class="panel">
+  <div class="panel-head">
+    <h2>AI Models &amp; Agent Roles</h2>
+    <span class="hint">Global role models · providers first · each change testable before apply</span>
+  </div>
+  <div id="roles-gate" class="roles-gate" hidden></div>
+  <div id="roles-overview" class="roles-overview" aria-label="Role pipeline overview"></div>
+  <div id="roles-panels" class="roles-panels"></div>
+  <h3 class="roles-subhead">Providers</h3>
+  <div id="roles-providers" class="roles-providers"></div>
+  <div class="roles-actions">
+    <button id="roles-restore" class="btn ghost">Restore previous</button>
+    <button id="roles-save" class="btn">Save configuration</button>
+  </div>
+</section>
+</div>
+
 <div class="tabpane" id="tab-architecture" hidden>
 <section class="arch-root" id="arch-root" aria-labelledby="arch-heading">
   <div class="ctx-toolbar" role="region" aria-label="Project context">
@@ -574,6 +593,7 @@
 <script src="/capability-view.js" defer></script>
 <script src="/assign-validation.js" defer></script>
 <script src="/catalog.js" defer></script>
+<script src="/roles.js" defer></script>
 <script src="/app.js" defer></script>
 </body>
 </html>
