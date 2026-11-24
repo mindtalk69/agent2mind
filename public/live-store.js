@@ -675,7 +675,7 @@
     if (event.type === 'tool.started') {
       if (task.lifecycle !== 'running') return { applied: false, reason: 'task is not running', effects: [] };
       task.tool = { label: event.label || 'tool', at: event.at || nowIso() };
-      effects.push({ kind: 'tool', agent: task.agent, taskId: task.id, label: task.tool.label });
+      effects.push({ kind: 'tool', agent: task.agent, taskId: task.id, label: task.tool.label, local: event.local === true });
       remember(store);
       return { applied: true, effects };
     }

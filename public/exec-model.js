@@ -126,7 +126,7 @@
         break;
       }
       case 'tool.started':
-        if (!TERMINAL.has(task.state)) { task.tool = { label: ev.label || 'tool', at: ev.at }; fx.push({ kind: 'tool', agent, label: task.tool.label }); }
+        if (!TERMINAL.has(task.state)) { task.tool = { label: ev.label || 'tool', at: ev.at }; fx.push({ kind: 'tool', agent, taskId: task.id, label: task.tool.label, local: ev.local === true }); }
         break;
       case 'tool.ended':
         task.tool = null;
@@ -200,7 +200,7 @@
       out.push({ ...base, id: tid + ':assigned', type: 'task.assigned', at: run.started });
       if (run.state === 'running' || run.terminal) out.push({ ...base, id: tid + ':started', type: 'agent.started', at: run.started });
       const phase = run.log && run.log.phase;
-      if (phase === 'setup' && !run.terminal) out.push({ ...base, id: tid + ':setup:start', type: 'tool.started', label: 'dependency setup', at: run.log.at || run.started });
+      if (phase === 'setup' && !run.terminal) out.push({ ...base, id: tid + ':setup:start', type: 'tool.started', label: 'dependency setup', local: true, at: run.log.at || run.started });
       if (phase === 'agent' || run.terminal) out.push({ ...base, id: tid + ':setup:end', type: 'tool.ended', at: (run.log && run.log.at) || run.started });
       const end = { ...base, id: tid + ':end', at: run.finished || null, exit: run.exit, commits: run.commits };
       if (run.state === 'done') out.push({ ...end, type: 'task.completed', reason: `exit 0 · ${run.commits ?? 0} commit(s) ahead of ${run.base || 'base'}` });
