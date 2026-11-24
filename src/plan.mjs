@@ -179,6 +179,7 @@ function normalizeTask(raw = {}, index = 0) {
     dispatch: t.dispatch && typeof t.dispatch === 'object' ? clone(t.dispatch) : null,
     origin: text(t.origin, 80) || null,
     reviewer: t.reviewer && typeof t.reviewer === 'object' ? clone(t.reviewer) : null,
+    humanApproval: t.humanApproval === true,
     result: t.result == null ? null : clone(t.result),
     failure: t.failure && typeof t.failure === 'object' ? clone(t.failure) : null,
     recovery: t.recovery && typeof t.recovery === 'object' ? clone(t.recovery) : null,
@@ -518,12 +519,25 @@ export function jevAssessmentState(plan = {}) {
   };
 }
 
-function reviewError(task) {
+export const REVIEWER_POLICIES = ['disabled', 'advisory', 'automatic', 'mandatory'];
+
+// High-impact work never downgrades below automatic review (autonomous approval
+// is restricted); a configured 'mandatory' additionally requires human approval.
+export function effectiveReviewPolicy(task = {}, configured = 'automatic') {
+  const policy = REVIEWER_POLICIES.includes(configured) ? configured : 'automatic';
+  if (task.impact === 'high' && (policy === 'disabled' || policy === 'advisory')) return 'automatic';
+  return policy;
+}
+
+function reviewError(task, policy = 'automatic') {
+  const effective = effectiveReviewPolicy(task, policy);
+  if (effective === 'disabled' || effective === 'advisory') return null;
   if (task.impact !== 'high') return null;
   if (!task.reviewer || !text(task.reviewer.agent)) return 'review-required';
   if (task.reviewer.agent === task.dispatch?.agent) return 'reviewer-not-independent';
   if (task.reviewer.outcome !== 'accept') return 'review-rejected';
   if ((task.reviewer.findings || []).some((f) => f.severity === 'blocking' && f.resolved !== true)) return 'review-findings-unresolved';
+  if (effective === 'mandatory' && task.humanApproval !== true) return 'human-approval-required';
   return null;
 }
 
@@ -538,7 +552,7 @@ export function recordReview(plan, { taskId, agent, outcome, findings = [], at =
   return { ok: true, plan: next, task };
 }
 
-export function validatePlan(plan, { workers = null, fleet = null, policy = {}, now = Date.now() } = {}) {
+export function validatePlan(plan, { workers = null, fleet = null, policy = {}, reviewerPolicy = 'automatic', now = Date.now() } = {}) {
   const p = plan && typeof plan === 'object' ? normalizePlan(plan, { now }) : null;
   if (Array.isArray(workers) && Array.isArray(fleet?.lanes)) {
     workers = workers.map((worker) => {
@@ -568,7 +582,7 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
 
   for (const task of p.tasks) {
     const label = task.id || '(unnamed task)';
-    const review = task.dispatch ? reviewError(task) : null;
+    const review = task.dispatch ? reviewError(task, reviewerPolicy) : null;
     if (review) blocking.push(finding(review, `${label} requires an independent accepted review with no unresolved blocking findings`, { taskId: task.id }));
     if (!task.id) blocking.push(finding('task-id-missing', 'every executable task needs a stable id', { taskId: null }));
     if (!task.objective) blocking.push(finding('task-objective-missing', `${label} has no objective`, { taskId: task.id ?? null }));
@@ -985,11 +999,11 @@ export function markVerifying(plan, { taskId, at = null } = {}) {
   return result;
 }
 
-export function markTaskAccepted(plan, { taskId, result = null, at = null } = {}) {
+export function markTaskAccepted(plan, { taskId, result = null, reviewerPolicy = 'automatic', at = null } = {}) {
   const next = clone(normalizePlan(plan, { now: at || Date.now() }));
   const task = next.tasks.find((row) => row.id === taskId);
   if (!task) return { ok: false, error: 'task-unknown', plan: next };
-  const review = reviewError(task);
+  const review = reviewError(task, reviewerPolicy);
   if (review) return { ok: false, error: review, plan: next };
   task.state = 'accepted';
   task.result = result == null ? task.result : clone(result);

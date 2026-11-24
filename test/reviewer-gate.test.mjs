@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { normalizePlan, markDispatched, markTaskAccepted, recordReview, validatePlan, dispatchGate, createPlanStore } from '../src/plan.mjs';
+import { normalizePlan, markDispatched, markTaskAccepted, recordReview, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
 
 function dispatched(impact = 'high') {
   const plan = normalizePlan({ id: 'review-test', objective: 'Test review', state: 'authorized',
@@ -61,6 +61,25 @@ test('reviewer can dispatch when implementation is verifying, before acceptance'
   assert.equal(dispatchGate(plan, { taskId: 'review:T1' }).blockers[0].code, 'dependency-pending');
   plan.tasks[0].state = 'verifying';
   assert.equal(dispatchGate(plan, { taskId: 'review:T1' }).ok, true);
+});
+
+test('reviewer policies: disabled/advisory skip, mandatory requires human approval, high-impact never disabled', () => {
+  assert.deepEqual(REVIEWER_POLICIES, ['disabled', 'advisory', 'automatic', 'mandatory']);
+  assert.equal(effectiveReviewPolicy({ impact: 'high' }, 'disabled'), 'automatic', 'high-impact cannot be disabled');
+  assert.equal(effectiveReviewPolicy({ impact: 'high' }, 'advisory'), 'automatic');
+  assert.equal(effectiveReviewPolicy({ impact: 'high' }, 'mandatory'), 'mandatory');
+  assert.equal(effectiveReviewPolicy({ impact: 'routine' }, 'disabled'), 'disabled');
+  assert.equal(effectiveReviewPolicy({ impact: 'routine' }, 'bogus'), 'automatic');
+
+  const plan = dispatched(); // high-impact, no reviewer recorded yet
+  assert.equal(markTaskAccepted(plan, { taskId: 'T1' }).error, 'review-required');
+  // disabled/advisory on high-impact is bumped to automatic, so review is still required.
+  assert.equal(markTaskAccepted(plan, { taskId: 'T1', reviewerPolicy: 'disabled' }).error, 'review-required');
+
+  const reviewedPlan = reviewed(plan); // independent accepted review by goose
+  assert.equal(markTaskAccepted(reviewedPlan, { taskId: 'T1', reviewerPolicy: 'mandatory' }).error, 'human-approval-required');
+  const humanOk = { ...reviewedPlan, tasks: reviewedPlan.tasks.map((t) => (t.id === 'T1' ? { ...t, humanApproval: true } : t)) };
+  assert.equal(markTaskAccepted(humanOk, { taskId: 'T1', reviewerPolicy: 'mandatory' }).ok, true);
 });
 
 test('task-review CLI persists outcomes and repeated findings', () => {
