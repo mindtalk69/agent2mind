@@ -441,6 +441,9 @@ test('the provider reply flies as a shooting star too; the hop on to the coordin
   assert.equal(head.color, '#34d399', 'the reply keeps the mint response color');
   assert.ok(head.glowPad > 8, 'the reply head has the wide shooting-star bloom');
   // After the reply lands, the worker -> coordinator hand-off is plain bookkeeping: a short comet.
+  // tick() runs one animation frame, so land the reply first (3500), then look mid-hop, after the
+  // landed tail has drained (4600).
+  t.tick(3500);
   t.tick(4600);
   const hop = t.getMap().sources['a2m-pulse-trails'].data.features;
   assert.ok(hop.length > 0 && hop.length < 12, 'worker -> coordinator hop keeps the compact comet');
