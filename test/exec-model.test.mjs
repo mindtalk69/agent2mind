@@ -290,3 +290,12 @@ test('task.assigned stores validated simulation category and categorySource', ()
   assert.equal(store.tasks.T3.category, null);
   assert.equal(store.tasks.T3.categorySource, null);
 });
+
+test('the dependency-setup tool event is flagged local and carries its task id', () => {
+  const store = EM.createStore('live');
+  const { effects } = EM.applyAll(store, EM.snapshotEvents({ runs: [run({ state: 'setup', log: { phase: 'setup', at: null, bytes: 1 } })] }));
+  const tool = effects.find((fx) => fx.kind === 'tool');
+  assert.ok(tool, 'setup still produces a tool effect for the run panel');
+  assert.equal(tool.local, true, 'local work is flagged so the map never draws a model call for it');
+  assert.equal(tool.taskId, run().id);
+});

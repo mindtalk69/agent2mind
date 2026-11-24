@@ -427,3 +427,21 @@ test('a landed shot lets its tail slide into the target, then the route is clear
   t.tick(4600);
   assert.equal(t.getMap().sources['a2m-pulse-trails'].data.features.length, 0, 'route clear once the tail is in');
 });
+
+test('the provider reply flies as a shooting star too; the hop on to the coordinator stays a comet', () => {
+  const t = setup();
+  t.api.update(t.host, SNAP, [], [], { busy: new Set() });
+  t.setNow(1000);
+  t.api.handleEvent({ kind: 'response', agent: 'codex', server: 'tokyo', toCoordinator: 'hermes', taskId: 'pair', label: 'done' });
+  t.tick(2200); // ~half way along Tokyo -> codex
+  const map = t.getMap();
+  const tail = map.sources['a2m-pulse-trails'].data.features;
+  assert.ok(tail.length >= 12, 'the reply has the same long tapered tail as the request');
+  const head = map.sources['a2m-particles'].data.features[0].properties;
+  assert.equal(head.color, '#34d399', 'the reply keeps the mint response color');
+  assert.ok(head.glowPad > 8, 'the reply head has the wide shooting-star bloom');
+  // After the reply lands, the worker -> coordinator hand-off is plain bookkeeping: a short comet.
+  t.tick(4600);
+  const hop = t.getMap().sources['a2m-pulse-trails'].data.features;
+  assert.ok(hop.length > 0 && hop.length < 12, 'worker -> coordinator hop keeps the compact comet');
+});

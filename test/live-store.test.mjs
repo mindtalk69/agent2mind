@@ -270,3 +270,13 @@ test('events and attempts are bounded', () => {
   LS.applySnapshot(store, snapshot([task({ attempts: history, lifecycle: 'running' })], { seq: seq + 1, revision: seq + 1 }));
   assert.ok(store.tasks['p/agent-pi-fix@1'].attempts.length <= 20);
 });
+
+test('a local tool effect is flagged; a model-driven one is not', () => {
+  const store = LS.createStore('live');
+  LS.applySnapshot(store, snapshot([task({ lifecycle: 'running' })]));
+  const local = LS.applyLocalEvent(store, { source: 'live', id: 'tool:l', type: 'tool.started', taskId: 'p/agent-pi-fix@1', label: 'dependency setup', local: true });
+  assert.equal(local.effects.find((fx) => fx.kind === 'tool').local, true);
+  LS.applyLocalEvent(store, { source: 'live', id: 'tool:l2', type: 'tool.ended', taskId: 'p/agent-pi-fix@1' });
+  const model = LS.applyLocalEvent(store, { source: 'live', id: 'tool:m', type: 'tool.started', taskId: 'p/agent-pi-fix@1', label: 'npm test' });
+  assert.notEqual(model.effects.find((fx) => fx.kind === 'tool').local, true);
+});
