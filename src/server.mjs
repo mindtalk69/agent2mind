@@ -43,6 +43,7 @@ import { providerEnvKey } from './provider-kinds.mjs';
 import * as RC from './role-config.mjs';
 import * as RA from './role-apply.mjs';
 import * as RV from './role-validate.mjs';
+import * as RR from './role-runtime.mjs';
 import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
@@ -618,6 +619,9 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const result = RC.restoreRoleBackup(b.backup);
       return json(res, 200, result);
+    }
+    if (url.pathname === '/api/roles/usage' && req.method === 'GET') {
+      return json(res, 200, { ok: true, usage: RR.readModelUse({ limit: Number(url.searchParams.get('limit')) || 100 }) });
     }
 
     // A project's own app icon, found by the scanner. Only the path the scan

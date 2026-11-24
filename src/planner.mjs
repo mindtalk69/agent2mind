@@ -5,6 +5,7 @@ import * as P from './paths.mjs';
 import * as OR from './openrouter.mjs';
 import { codebaseDigest } from './codebase.mjs';
 import { buildCapacity } from './capacity.mjs';
+import { recordModelUse } from './role-runtime.mjs';
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const CONTROLLERS = {
@@ -200,6 +201,7 @@ export async function planProject(project, strategy, scan, { controller = DEFAUL
   const prompt = promptFor(facts);
   const primary = CONTROLLERS[controller] ? controller : DEFAULT_CONTROLLER;
   const tried = [primary, CONTROLLERS[primary].fallback].filter((x, i, xs) => x && xs.indexOf(x) === i);
+  const projectName = (project && (project.name || project.id)) || null;
   let claude = null;
   let used = primary;
   for (const model of tried) {
@@ -207,9 +209,12 @@ export async function planProject(project, strategy, scan, { controller = DEFAUL
     const normalized = raw ? normalizePlan(raw, facts, 'claude') : null;
     if (normalized) { claude = normalized; used = model; break; }
   }
+  recordModelUse({ role: 'planner', project: projectName, configured: primary, actual: used, fallback: used !== primary, via: 'claude', detail: claude ? 'controller plan generated' : 'controller failed' });
   if (claude) return { plan: claude, facts, source: 'claude', controllerModel: used, controllerFallback: used !== primary };
   const rawFree = await runOpenRouter(prompt);
   const free = rawFree ? normalizePlan(rawFree, facts, 'openrouter') : null;
+  const freeModel = process.env.A2M_PLANNER_MODEL || 'openrouter/free';
+  recordModelUse({ role: 'planner', project: projectName, configured: freeModel, actual: free ? freeModel : 'heuristic', fallback: true, via: free ? 'openrouter' : 'heuristic', detail: free ? 'openrouter fallback plan' : 'heuristic last resort' });
   return {
     plan: free || heuristicPlan(facts), facts,
     source: free ? 'openrouter' : 'heuristic',
