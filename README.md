@@ -767,7 +767,12 @@ The **Settings** tab configures the five global roles (one provider + model each
 per-project worker lanes): Orchestrator (`~/.claude/settings.json`), Assistant/Hermes
 (`~/.hermes/config.yaml`), JEV Decision, MS Decision, and Reviewer. Each role supports primary +
 fallback models, reasoning effort, temperature, token limits, timeout, retries, a real connection
-test, and Save/Apply/Restore. Reviewer policies (Disabled / Advisory / Automatic / Mandatory) gate
+test, and Save/Apply/Restore. `GET /api/roles` returns each registered provider's `models` exactly
+as the provider registry holds them, and `POST /api/roles/apply` validates server-side (known role,
+registered provider, non-empty model that the provider's registry row lists when it lists any) before
+writing; success returns the readback `{ok, roleId, provider, model, before}` — `before` being the
+previously applied file value, or the previously recorded model for the runtime roles, whose apply
+persists to `roles.json`. Reviewer policies (Disabled / Advisory / Automatic / Mandatory) gate
 plan review — high-impact tasks are never auto-approved and `mandatory` requires human approval.
 Model use is logged to `<state>/model-usage.jsonl` (`/api/roles/usage`) with configured-vs-actual
 model and fallback transitions. Modules: `src/role-config.mjs`, `src/role-apply.mjs`,

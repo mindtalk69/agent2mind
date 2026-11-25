@@ -434,8 +434,13 @@ per-project worker lanes:
 | Reviewer | default reviewer model + reviewer policy |
 
 Per role you set provider, primary + fallback models, reasoning effort, temperature, max tokens,
-timeout and retries. **Test** runs a real connection/model-availability check (latency, model listed).
-**Apply** writes the role to its real config target with a backup and drift readback. **Save**
+timeout and retries. The provider list in the tab carries each registered provider's `models`
+exactly as `providers.json` holds them — the registry is the source of truth. **Test** runs a real
+connection/model-availability check (latency, model listed). **Apply** validates server-side first
+(known role, registered provider, model listed by the provider when it lists any) and then writes
+the role to its real config target with a backup and drift readback
+`{ok, roleId, provider, model, before}`; for the runtime roles (JEV/MS Decision, Reviewer) apply
+records the selection in `roles.json` and `before` is the previously recorded model. **Save**
 persists to `data/roles.json`; **Restore previous** rolls back to the last backed-up version.
 
 Reviewer policies — **Disabled / Advisory / Automatic / Mandatory** — gate plan review. High-impact
