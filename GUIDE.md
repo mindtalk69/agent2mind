@@ -302,10 +302,10 @@ after `--yes`. See `docs/THIRD-PARTY.md`; jCodeMunch is free for non-commercial 
 
 1. Choose a kind (Azure AI Foundry, Azure OpenAI, OpenAI, OpenRouter, Anthropic, custom
    OpenAI-compatible; plus the catalog kinds Qwen / Alibaba Model Studio, Z.ai (GLM), Kimi (Moonshot),
-   DeepSeek and Tencent Hunyuan, all API-key over OpenAI-compatible endpoints). **id and label are prefilled**; tabbing selects the template, and a duplicate id
+   DeepSeek, Tencent Hunyuan and Gemini (AI Studio), all API-key over OpenAI-compatible endpoints). **id and label are prefilled**; tabbing selects the template, and a duplicate id
    becomes `azure-foundry-1`. Register the provider account first; models are optional here.
    Qwen's base URL is workspace- and region-specific, so its endpoint is required and the
-   `{WorkspaceId}` template is rejected; the other four prefill their fixed base. Z.ai's GLM
+   `{WorkspaceId}` template is rejected; the other five prefill their fixed base. Z.ai's GLM
    Coding Plan uses a different base (`/api/coding/paas/v4`) — override the endpoint, do not mix plans.
 2. Add its models with **Test key & fetch models** in the form, or **Fetch models** on the card after
    registration. The key is validated read-only, then the resource's deployments/models are listed;

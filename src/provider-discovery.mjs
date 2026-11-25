@@ -41,6 +41,7 @@ function endpointFor(provider, key) {
     case 'kimi':
     case 'deepseek':
     case 'tencent-hunyuan':
+    case 'gemini':
       return (base || kindMeta(kind).endpointDefault) + '/models';
     case 'custom-openai':
       if (!base) throw new Error('endpoint is required to list models');

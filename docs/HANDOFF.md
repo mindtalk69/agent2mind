@@ -1642,3 +1642,15 @@ passthrough, listed/deployment model successes with readback, and the runtime-re
 Scoped run: 22/22 (5 role files). Full suite at this diff: 954 tests, 953 pass, 0 fail, 1 cancelled —
 the cancelled one is the known `architecture-view.test.mjs:432` 60s timeout, reproduced identically
 at base (b1a1b26) with this diff stashed._
+
+_2026-11-25, sixth provider catalog kind `gemini` (plan gemini-provider rev 1 / G1): Google Gemini
+(AI Studio) joins `PROVIDER_KINDS` as a registration choice only — nothing is auto-registered or
+authenticated. API-key (Bearer) over the OpenAI-compatible layer
+`https://generativelanguage.googleapis.com/v1beta/openai` (`src/provider-discovery.mjs` +
+`probeUrl` in `src/provider-vault.mjs`, `GET <base>/models`); `canonicalEndpoint` fills the kind
+path from an origin-only endpoint while explicit operator endpoints win. Model ids pass through
+exactly as returned, keeping the `models/` prefix; the key comes from Google AI Studio
+(`GOOGLE_API_KEY` is a documented alias env, the kind keeps `GEMINI_API_KEY`). Vertex AI is a
+different auth surface (OAuth service account) and is out of scope. Adapter support NOT broadened;
+letter-icon fallback kept, no artwork. Tests: `test/providers-gemini.test.mjs` (10) mirrors the
+five-kind coverage with no real network._

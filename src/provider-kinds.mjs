@@ -226,6 +226,28 @@ export const PROVIDER_KINDS = {
     codexWireApi: 'chat',
     apiVersionHint: 'optional — new models are moving to TokenHub; this endpoint is the classic Hunyuan API',
     docs: 'https://cloud.tencent.com/document/product/1729/111007'
+  },
+  // Google Gemini via the AI Studio OpenAI-compatible layer
+  // (GET <base>/models returns ids with the `models/` prefix; both
+  // `gemini-x` and `models/gemini-x` are accepted, so ids pass through
+  // untouched). The key comes from Google AI Studio; GOOGLE_API_KEY is a
+  // documented alias env but the kind keeps GEMINI_API_KEY. Vertex AI is a
+  // different auth surface (OAuth service account) and is out of scope.
+  gemini: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://aistudio.google.com/docs/openai',
+    cliHint: 'test -n "$GEMINI_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$GEMINI_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'Google Gemini (AI Studio)',
+    envKey: 'GEMINI_API_KEY',
+    endpointKey: 'GEMINI_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    endpointDefault: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    authModes: ['api-key'],
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional — key is from Google AI Studio (GOOGLE_API_KEY also works); not the Vertex AI service-account surface',
+    docs: 'https://ai.google.dev/gemini-api/docs/openai'
   }
 };
 
