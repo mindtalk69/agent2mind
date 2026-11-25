@@ -151,7 +151,7 @@
   }
 
   function esc(s) {
-    return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+    return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   }
 
   // Model ids for a provider row. Entries may be strings or { id } objects;
