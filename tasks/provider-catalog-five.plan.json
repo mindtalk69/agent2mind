@@ -1,0 +1,37 @@
+{
+  "id": "provider-catalog-five",
+  "revision": 3,
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "Add Qwen (Alibaba Model Studio), Z.ai, Kimi (Moonshot), DeepSeek and Tencent Hunyuan to provider registration, credential probes and model discovery.",
+  "outcome": "Five named provider choices appear in the existing Providers form; registration uses the existing API-key validation and model-discovery flow without inventing credentials or authentication status.",
+  "stopping": ["Focused provider tests pass, full-suite result is recorded honestly, independent review accepts the exact diff, and unrelated working-tree changes remain untouched."],
+  "tasks": [
+    {
+      "id": "PC1",
+      "objective": "Add five provider kinds and their read-only probe/discovery routing using existing authentication code; add regression coverage and operator documentation.",
+      "taskType": "core",
+      "capabilities": ["core", "docs"],
+      "owner": "qwen",
+      "files": ["src/provider-kinds.mjs", "src/provider-discovery.mjs", "src/provider-vault.mjs", "test/providers-five.test.mjs", "README.md", "GUIDE.md", "docs/HANDOFF.md"],
+      "acceptance": ["Five requested names appear through providerState().kinds, with API-key auth and official endpoint metadata.", "Qwen requires an actual regional workspace endpoint; placeholders are not stored as defaults.", "Read-only credential probes and model discovery use existing Bearer authentication and preserve custom endpoints and fail-closed rejection behavior.", "No changes to credentials, registered provider data, adapter compatibility claims or unrelated Settings behavior.", "Regression tests cover all five kinds, success and rejected credentials, endpoint requirements/overrides and provider-state exposure."],
+      "verify": "PATH=/usr/bin:/bin node --test test/providers-five.test.mjs test/providers-go-sumopod.test.mjs test/provider-registry.test.mjs test/provider-http.test.mjs && git diff --check",
+      "dependsOn": [],
+      "impact": "routine",
+      "routine": true
+    },
+    {
+      "id": "PC2",
+      "objective": "Independently review PC1 exact base/head, surrounding context and real verification results; do not edit implementation files.",
+      "taskType": "review",
+      "capabilities": ["review"],
+      "owner": "muse",
+      "files": ["tasks/provider-catalog-five.review.md"],
+      "acceptance": ["Review names blocking/nonblocking findings, checks and unverified areas with exact locations.", "Review checks endpoint correctness, no fabricated validation, secret safety, scope and preservation of existing provider behavior."],
+      "verify": "git diff --check <base> <head> and inspect PC1 recorded test results",
+      "dependsOn": ["PC1"],
+      "impact": "routine",
+      "routine": true
+    }
+  ]
+}

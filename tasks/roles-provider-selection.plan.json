@@ -1,0 +1,65 @@
+{
+  "id": "roles-provider-selection",
+  "revision": 4,
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "Complete Settings role configuration: each role selects a registered provider and one of its registered models; Save/Restore work; /api/roles/apply validates and reads back.",
+  "outcome": "Roles tab renders per-provider model choices from the provider registry, Save/Restore function, and apply rejects unknown roles/providers/models with a readback of what was applied.",
+  "stopping": ["Focused role and route tests pass, full-suite result recorded honestly, independent review accepts the exact diff, unrelated coordinator changes untouched."],
+  "tasks": [
+    {
+      "id": "R1",
+      "objective": "Fix the dead Save/Restore buttons and make each role's Model field select from the selected provider's registered models, falling back to free text only when the provider has no discovered model list.",
+      "taskType": "ui",
+      "capabilities": ["ui"],
+      "owner": "agy",
+      "files": ["public/roles.js", "test/roles-ui.test.mjs"],
+      "acceptance": [
+        "Save and Restore buttons invoke the module's save()/restore() handlers (no variable shadowing, listener receives a function).",
+        "Model field renders a select of the selected provider's models when state.providers entries carry a non-empty models array; switching provider updates the model options; free-text input only when models are absent.",
+        "cfg() output contract unchanged: {provider, model, ...} strings for /api/roles/save and /api/roles/apply.",
+        "No real network in tests; DOM rendered in a vm sandbox like test/architecture-view.test.mjs."
+      ],
+      "verify": "PATH=/usr/bin:/bin node --test test/roles-ui.test.mjs && git diff --check",
+      "dependsOn": [],
+      "impact": "routine",
+      "routine": true
+    },
+    {
+      "id": "R2",
+      "objective": "Validate /api/roles routes and expose each registered provider's models in GET /api/roles so the UI selects from real data; apply returns an applied-config readback.",
+      "taskType": "api",
+      "capabilities": ["core"],
+      "owner": "qwen",
+      "files": ["src/server.mjs", "src/role-validate.mjs", "test/roles-routes.test.mjs", "README.md", "GUIDE.md", "docs/HANDOFF.md"],
+      "acceptance": [
+        "GET /api/roles providers rows include the registry's models arrays; no invented or fabricated model ids.",
+        "POST /api/roles/apply rejects unknown roleId, unregistered provider and (when the provider has a discovered model list) unlisted model with 400 and a specific error; empty model rejected.",
+        "Apply returns readback {roleId, provider, model, before} on success; existing behavior for file-backed targets unchanged.",
+        "POST /api/roles/save still normalizes through saveRoles; restore/backups routes unchanged.",
+        "Route tests run without real network or real user home writes; 401 auth checks preserved."
+      ],
+      "verify": "PATH=/usr/bin:/bin node --test test/roles-routes.test.mjs test/role-config.test.mjs test/role-apply.test.mjs test/role-validate.test.mjs test/role-runtime.test.mjs && git diff --check",
+      "dependsOn": [],
+      "impact": "routine",
+      "routine": true
+    },
+    {
+      "id": "R3",
+      "objective": "Independently review the R1+R2 diff against the objective and official behavior; do not edit implementation files.",
+      "taskType": "review",
+      "capabilities": ["review"],
+      "owner": "agy",
+      "origin": "reviewer-gate",
+      "files": ["tasks/roles-provider-selection.review.md"],
+      "acceptance": [
+        "Review names blocking/nonblocking findings, checks performed and unverified areas with exact locations.",
+        "Review verifies no fabricated models, no secret exposure, scope and contract preservation."
+      ],
+      "verify": "git diff --check <base> <head> and inspect recorded test results",
+      "dependsOn": ["R1", "R2"],
+      "impact": "routine",
+      "routine": true
+    }
+  ]
+}

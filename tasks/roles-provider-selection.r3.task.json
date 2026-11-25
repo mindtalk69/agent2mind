@@ -1,0 +1,28 @@
+{
+  "id": "roles-provider-selection-R3",
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "planId": "roles-provider-selection",
+  "planRevision": 4,
+  "planTaskId": "R3",
+  "objective": "Independently review the R1 (muse) + R2 (qwen) diffs against the plan objective; no implementation edits.",
+  "deliverable": "tasks/roles-provider-selection.review.md with blocking/nonblocking findings, checks performed and unverified areas, exact locations.",
+  "taskType": "review",
+  "capabilities": ["review"],
+  "files": ["tasks/roles-provider-selection.review.md"],
+  "acceptance": ["Review covers both branches against base b1a1b26", "Names blocking/nonblocking findings with exact locations", "Verifies no fabricated models or secrets, contract preservation, scope", "Review is by an agent independent of both implementers"],
+  "verify": "git diff --check b1a1b26 <head> in each worktree and inspect recorded test results",
+  "tools": ["local filesystem", "git", "Node"],
+  "constraints": ["Read-only: no implementation file edits", "Report only the review file", "No push, merge or dispatch"],
+  "brief": "/home/orca/projects/agent2mind/tasks/agent-review-roles-provider-selection.md",
+  "base": "b1a1b26",
+  "timeout": "20m",
+  "impact": "routine",
+  "routine": true,
+  "authorization": {
+    "by": "orchestrator",
+    "dispatch": true,
+    "note": "Independent review required by the plan and the standing user authorization; reviewer must not be muse or qwen. Revision 3 reassigns R3 to agy after the muse dispatch was stopped for reviewer independence (muse implemented R1).",
+    "recovery": {"maxAttempts": 0, "unknown": "orchestrator"}
+  }
+}

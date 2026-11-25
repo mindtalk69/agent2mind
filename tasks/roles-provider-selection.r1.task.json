@@ -1,0 +1,28 @@
+{
+  "id": "roles-provider-selection-R1",
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "planId": "roles-provider-selection",
+  "planRevision": 2,
+  "planTaskId": "R1",
+  "objective": "Fix dead Save/Restore buttons and render each role's Model field from the selected provider's registered models, free-text fallback only.",
+  "deliverable": "public/roles.js with working Save/Restore binding and provider-scoped model select (free-text fallback), plus test/roles-ui.test.mjs vm-sandboxed coverage; brief at tasks/agent-agy-roles-model-select.md.",
+  "taskType": "ui",
+  "capabilities": ["ui"],
+  "files": ["public/roles.js", "test/roles-ui.test.mjs"],
+  "acceptance": ["Save/Restore bind the real handler functions", "Model select lists the selected provider's registry models when present; free text only when absent", "cfg() contract unchanged", "vm-sandboxed DOM tests, no real network"],
+  "verify": "PATH=/usr/bin:/bin node --test test/roles-ui.test.mjs test/architecture-view.test.mjs && git diff --check",
+  "tools": ["local filesystem", "git", "Node"],
+  "constraints": ["Exact brief governs scope", "Server files owned by R2", "No push, merge or service restart", "Independent review R3 required before integration"],
+  "brief": "/home/orca/projects/agent2mind/tasks/agent-agy-roles-model-select.md",
+  "base": "b1a1b26",
+  "timeout": "20m",
+  "impact": "routine",
+  "routine": true,
+  "authorization": {
+    "by": "orchestrator",
+    "dispatch": true,
+    "note": "User objective from the original request (roles select registered provider and model); continue authorized after JEV unavailability with tests and independent review required.",
+    "recovery": {"maxAttempts": 0, "unknown": "orchestrator"}
+  }
+}

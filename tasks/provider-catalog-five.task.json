@@ -1,0 +1,28 @@
+{
+  "id": "provider-catalog-five-PC1-qwen-retry1",
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "planId": "provider-catalog-five",
+  "planRevision": 3,
+  "planTaskId": "PC1",
+  "objective": "Add Qwen (Alibaba Model Studio), Z.ai (GLM), Kimi (Moonshot), DeepSeek and Tencent Hunyuan to provider registration and existing read-only validation/discovery.",
+  "deliverable": "Five named provider choices, endpoint routing, regression tests and honest operator documentation; exact brief at tasks/agent-codex-provider-catalog-five.md.",
+  "taskType": "core",
+  "capabilities": ["core", "docs"],
+  "files": ["src/provider-kinds.mjs", "src/provider-discovery.mjs", "src/provider-vault.mjs", "test/providers-five.test.mjs", "README.md", "GUIDE.md", "docs/HANDOFF.md"],
+  "acceptance": ["All five kinds exposed through providerState().kinds", "Qwen actual regional workspace endpoint required, not guessed", "Existing API-key GET probe/discovery path reused and rejection remains fail-closed", "No credentials, registered account data, adapter support or unrelated Settings behavior changed", "Focused tests, full-suite evidence and separate independent review required"],
+  "verify": "PATH=/usr/bin:/bin node --test test/providers-five.test.mjs test/providers-go-sumopod.test.mjs test/provider-registry.test.mjs test/provider-http.test.mjs && git diff --check",
+  "tools": ["local filesystem", "git", "Node", "official public API documentation"],
+  "constraints": ["Exact brief governs scope", "Preserve unrelated coordinator changes", "No push, merge, live credential registration, OAuth or service restart", "Independent review PC2 required before integration"],
+  "brief": "/home/orca/projects/agent2mind/tasks/agent-codex-provider-catalog-five.md",
+  "base": "7de6cd3698998930637af1b4b6de0beba2e1410a",
+  "timeout": "30m",
+  "impact": "routine",
+  "routine": true,
+  "authorization": {
+    "by": "orchestrator",
+    "dispatch": true,
+    "note": "User authorized exactly one Qwen retry after the first attempt exited 1 with a closed socket and no changes. Same scope, tests and independent review; prior JEV override remains explicit, not JEV approval. No further automatic retries.",
+    "recovery": {"maxAttempts": 0, "unknown": "orchestrator"}
+  }
+}

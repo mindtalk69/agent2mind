@@ -1,0 +1,28 @@
+{
+  "id": "roles-provider-selection-R2",
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "planId": "roles-provider-selection",
+  "planRevision": 2,
+  "planTaskId": "R2",
+  "objective": "Validate /api/roles routes, expose registry models in GET /api/roles, apply readback.",
+  "deliverable": "src/server.mjs + src/role-validate.mjs with route validation, models payload and readback, route tests in test/roles-routes.test.mjs and honest docs; brief at tasks/agent-qwen-roles-validation.md.",
+  "taskType": "core",
+  "capabilities": ["core"],
+  "files": ["src/server.mjs", "src/role-validate.mjs", "test/roles-routes.test.mjs", "README.md", "GUIDE.md", "docs/HANDOFF.md"],
+  "acceptance": ["GET /api/roles providers rows carry registry models arrays", "Apply rejects unknown role/provider/unlisted model with 400 and specific errors", "Apply readback {roleId, provider, model, before}", "save/restore/backups unchanged", "Route tests without real network or home writes"],
+  "verify": "PATH=/usr/bin:/bin node --test test/roles-routes.test.mjs test/role-config.test.mjs test/role-apply.test.mjs test/role-validate.test.mjs test/role-runtime.test.mjs && git diff --check",
+  "tools": ["local filesystem", "git", "Node"],
+  "constraints": ["Exact brief governs scope", "public/roles.js owned by R1", "No push, merge or service restart", "Independent review R3 required before integration"],
+  "brief": "/home/orca/projects/agent2mind/tasks/agent-qwen-roles-validation.md",
+  "base": "b1a1b26",
+  "timeout": "25m",
+  "impact": "routine",
+  "routine": true,
+  "authorization": {
+    "by": "orchestrator",
+    "dispatch": true,
+    "note": "User objective from the original request (roles select registered provider and model); continue authorized after JEV unavailability with tests and independent review required.",
+    "recovery": {"maxAttempts": 0, "unknown": "orchestrator"}
+  }
+}
