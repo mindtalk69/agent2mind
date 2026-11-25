@@ -550,8 +550,8 @@ Kimi Code subscription), **DeepSeek** (`DEEPSEEK_API_KEY`, `https://api.deepseek
 **Tencent Hunyuan** (`HUNYUAN_API_KEY`, `https://api.hunyuan.cloud.tencent.com/v1`; Tencent's docs
 state new model purchases and capabilities are moving to TokenHub — this kind keeps the classic
 Hunyuan API) and **Google Gemini (AI Studio)** (`GEMINI_API_KEY`,
-`https://generativelanguage.googleapis.com/v1beta/openai`; the key comes from Google AI Studio,
-`GOOGLE_API_KEY` is a documented alias — Vertex AI uses a different auth surface and is out of
+`https://generativelanguage.googleapis.com/v1beta/openai`; the key comes from Google AI Studio and
+only `GEMINI_API_KEY` is read — Vertex AI uses a different auth surface and is out of
 scope; model ids keep their `models/` prefix exactly as listed). Qwen has no fixed default: its base URL is workspace- and region-specific
 (`https://{WorkspaceId}.<region>.maas.aliyuncs.com/compatible-mode/v1`, see the Model Studio
 OpenAI-compatibility doc) and the key must match the region, so registration requires the real

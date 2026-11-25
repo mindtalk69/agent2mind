@@ -1,0 +1,28 @@
+{
+  "id": "gemini-provider-G1",
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "planId": "gemini-provider",
+  "planRevision": 1,
+  "planTaskId": "G1",
+  "objective": "Add the gemini provider kind (AI Studio OpenAI-compatible endpoint, GEMINI_API_KEY) with probe/discovery routing, regression tests and honest docs.",
+  "deliverable": "gemini kind in PROVIDER_KINDS + endpointFor/probeUrl cases + test/providers-gemini.test.mjs + README/GUIDE/HANDOFF updates; brief at tasks/agent-qwen-gemini-provider.md.",
+  "taskType": "core",
+  "capabilities": ["core", "docs"],
+  "files": ["src/provider-kinds.mjs", "src/provider-discovery.mjs", "src/provider-vault.mjs", "test/providers-gemini.test.mjs", "README.md", "GUIDE.md", "docs/HANDOFF.md"],
+  "acceptance": ["gemini kind exposed with official base and GEMINI_API_KEY", "Discovery/probe: Bearer on base + /models; operator endpoint wins; fail-closed", "models/ prefix ids pass through untouched", "No adapter broadening", "Docs name AI Studio and exclude Vertex"],
+  "verify": "PATH=/usr/bin:/bin node --test test/providers-gemini.test.mjs test/providers-five.test.mjs test/providers-go-sumopod.test.mjs test/provider-registry.test.mjs test/provider-http.test.mjs && git diff --check",
+  "tools": ["local filesystem", "git", "Node", "official public API documentation"],
+  "constraints": ["Exact brief governs scope", "No OAuth, secrets changes, adapter claims or live registration", "Independent review G2 required before integration", "No push, merge or restart"],
+  "brief": "/home/orca/projects/agent2mind/tasks/agent-qwen-gemini-provider.md",
+  "base": "8145013",
+  "timeout": "25m",
+  "impact": "routine",
+  "routine": true,
+  "authorization": {
+    "by": "orchestrator",
+    "dispatch": true,
+    "note": "User requested Google Gemini as a provider; same standing authorization as the five-provider task (tests + independent review; JEV override when escalated).",
+    "recovery": {"maxAttempts": 0, "unknown": "orchestrator"}
+  }
+}

@@ -230,9 +230,10 @@ export const PROVIDER_KINDS = {
   // Google Gemini via the AI Studio OpenAI-compatible layer
   // (GET <base>/models returns ids with the `models/` prefix; both
   // `gemini-x` and `models/gemini-x` are accepted, so ids pass through
-  // untouched). The key comes from Google AI Studio; GOOGLE_API_KEY is a
-  // documented alias env but the kind keeps GEMINI_API_KEY. Vertex AI is a
-  // different auth surface (OAuth service account) and is out of scope.
+  // untouched). The key comes from Google AI Studio and only GEMINI_API_KEY
+  // is read (an older GOOGLE_API_KEY alias is not; the probe would not see
+  // it). Vertex AI is a different auth surface (OAuth service account) and is
+  // out of scope.
   gemini: {
     registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
     portalUrl: 'https://aistudio.google.com/docs/openai',
@@ -246,7 +247,7 @@ export const PROVIDER_KINDS = {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     authModes: ['api-key'],
     codexWireApi: 'chat',
-    apiVersionHint: 'optional — key is from Google AI Studio (GOOGLE_API_KEY also works); not the Vertex AI service-account surface',
+    apiVersionHint: 'optional — key is from Google AI Studio; only GEMINI_API_KEY is read. Vertex AI (service-account OAuth) is a different surface',
     docs: 'https://ai.google.dev/gemini-api/docs/openai'
   }
 };

@@ -1,0 +1,44 @@
+{
+  "id": "gemini-provider",
+  "revision": 1,
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "Add Google Gemini (AI Studio) to provider registration, credential probes and model discovery, exactly like the five earlier kinds.",
+  "outcome": "A Gemini choice appears in the Providers form with the official OpenAI-compatible base and GEMINI_API_KEY auth; registration uses the existing validation and fail-closed discovery.",
+  "stopping": ["Focused provider tests pass, full-suite result recorded honestly, independent review accepts the exact diff, unrelated coordinator changes untouched."],
+  "tasks": [
+    {
+      "id": "G1",
+      "objective": "Add the gemini provider kind (AI Studio OpenAI-compatible endpoint, GEMINI_API_KEY) and its read-only probe/discovery routing; extend the regression tests; document honestly.",
+      "taskType": "core",
+      "capabilities": ["core", "docs"],
+      "owner": "qwen",
+      "files": ["src/provider-kinds.mjs", "src/provider-discovery.mjs", "src/provider-vault.mjs", "test/providers-gemini.test.mjs", "README.md", "GUIDE.md", "docs/HANDOFF.md"],
+      "acceptance": [
+        "gemini kind exposed through providerState().kinds with label 'Google Gemini (AI Studio)', envKey GEMINI_API_KEY, endpointDefault https://generativelanguage.googleapis.com/v1beta/openai, authModes ['api-key']",
+        "Discovery/probe hit base + /models with Authorization: Bearer; explicit operator endpoint wins; missing/rejected keys fail closed with the existing errors",
+        "Model ids pass through exactly as returned (models/ prefix kept, nothing invented or renamed)",
+        "No adapter (canBind) broadening; registration does not imply worker-binding compatibility",
+        "Docs name AI Studio as the key source and note Vertex AI (OAuth) is out of scope"
+      ],
+      "verify": "PATH=/usr/bin:/bin node --test test/providers-gemini.test.mjs test/providers-five.test.mjs test/providers-go-sumopod.test.mjs test/provider-registry.test.mjs test/provider-http.test.mjs && git diff --check",
+      "dependsOn": [],
+      "impact": "routine",
+      "routine": true
+    },
+    {
+      "id": "G2",
+      "objective": "Independently review the G1 diff (exact base/head, real verification results); do not edit implementation files.",
+      "taskType": "review",
+      "capabilities": ["review"],
+      "owner": "codebuddy",
+      "origin": "reviewer-gate",
+      "files": ["tasks/gemini-provider.review.md"],
+      "acceptance": ["Review names blocking/nonblocking findings with exact locations", "Verifies endpoint correctness against the official docs, no invented ids, secret safety, scope"],
+      "verify": "git diff --check <base> <head> and inspect recorded test results",
+      "dependsOn": ["G1"],
+      "impact": "routine",
+      "routine": true
+    }
+  ]
+}

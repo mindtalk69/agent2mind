@@ -1649,8 +1649,8 @@ authenticated. API-key (Bearer) over the OpenAI-compatible layer
 `https://generativelanguage.googleapis.com/v1beta/openai` (`src/provider-discovery.mjs` +
 `probeUrl` in `src/provider-vault.mjs`, `GET <base>/models`); `canonicalEndpoint` fills the kind
 path from an origin-only endpoint while explicit operator endpoints win. Model ids pass through
-exactly as returned, keeping the `models/` prefix; the key comes from Google AI Studio
-(`GOOGLE_API_KEY` is a documented alias env, the kind keeps `GEMINI_API_KEY`). Vertex AI is a
+exactly as returned, keeping the `models/` prefix; the key comes from Google AI Studio and only
+`GEMINI_API_KEY` is read (the older `GOOGLE_API_KEY` alias is not). Vertex AI is a
 different auth surface (OAuth service account) and is out of scope. Adapter support NOT broadened;
 letter-icon fallback kept, no artwork. Tests: `test/providers-gemini.test.mjs` (10) mirrors the
 five-kind coverage with no real network._
