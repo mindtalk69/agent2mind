@@ -28,6 +28,17 @@ export const HEADLESS = {
     command: 'qwen --approval-mode yolo "$prompt"',
     docs: 'https://github.com/QwenLM/qwen-code'
   },
+  // GitHub Copilot CLI 1.0.115: -p/--prompt is non-interactive; -s prints only
+  // the response. --yolo bypasses permission prompts (like qwen/cline). Auth is
+  // the GitHub account (copilot login); plan tiers (Free/Pro/Team/Business)
+  // decide which models the account can pick. Models list only in /model, so
+  // no modelsCmd: the roster never invents a catalog.
+  copilot: {
+    helpArgs: ['--help'],
+    required: ['--yolo'],
+    command: 'copilot -sp --yolo "$prompt"',
+    docs: 'https://docs.github.com/en/copilot/get-started/cli-quickstart'
+  },
   // Three different things, verified against `grok help` on grok 1.0.62:
   //   -p/--single      one-shot prompt, prints the answer and exits  (dispatch uses this)
   //   grok agent …     the ACP server with no interactive UI (stdio / serve / headless

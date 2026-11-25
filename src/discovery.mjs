@@ -39,6 +39,14 @@ export const DISCOVERABLE = [
     flagNote: 'qwen --help: -m/--model; positional query or -p/--prompt for headless',
     openrouter: 'vendor', orNote: 'Qwen Code CLI — own auth; no Orca id or dispatcher branch',
     dispatchable: false
+  },
+  {
+    id: 'copilot', bin: 'copilot', lane: 'core implementation', catalog: null,
+    flag: '--model', flagVerified: true, headless: HEADLESS.copilot,
+    flagNote: 'copilot --help: --model; -p/--prompt headless, -s prints only the response',
+    openrouter: 'vendor',
+    orNote: 'GitHub Copilot CLI — GitHub-account auth (copilot login); plan tiers (Free/Pro/Team/Business) gate the model catalog; /model is the only model list, so none is invented here',
+    dispatchable: false
   }
 ];
 
