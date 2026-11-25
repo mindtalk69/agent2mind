@@ -1624,3 +1624,21 @@ or add neutral monogram SVGs. Full suite at this diff: 946 tests, 943 pass, 1 ne
 above), plus the two pre-existing host issues reproduced at the base itself:
 `test/assessment.test.mjs:486` classifier (auth vs task, fails at base in this environment) and the
 `architecture-view.test.mjs:432` 60s authorization timeout (flips between failed and cancelled under load)._
+
+_2026-11-25, roles R2 (plan roles-provider-selection rev 1): `/api/roles` now passes each registered
+provider's `models` through exactly as `providers.json` holds them (object or string rows; a row
+without models reads as `[]`). `POST /api/roles/apply` no longer forwards blindly: `RV.validateRoleAssignment`
+(new in `src/role-validate.mjs`) rejects unknown roles, unregistered providers, empty/whitespace models
+and models absent from a provider that lists any — 400 with one distinct error per cause, fails closed.
+On success the route returns the readback `{ok, roleId, provider, model, before}`: `before` is the
+previously applied model for the file-backed roles (orchestrator/hermes, from `RA.readRole`;
+`writeClaudeModel`'s own before wins when present) and, for the runtime roles (jev-decision,
+ms-decision, reviewer) which have no file target, apply now records `{provider, model}` into
+`roles.json` via `RC.saveRoles` with `before` the previously recorded model. Apply writes target the
+agent home (`AGENT2MIND_AGENT_HOME`/HOME from `src/paths.mjs`), not the raw process HOME. `/api/roles/save`
+still goes through `RC.saveRoles` (normalization + backups unchanged); restore/backups untouched.
+New `test/roles-routes.test.mjs` (8) covers 401s, the four 400 causes plus two more, the GET models
+passthrough, listed/deployment model successes with readback, and the runtime-record path.
+Scoped run: 22/22 (5 role files). Full suite at this diff: 954 tests, 953 pass, 0 fail, 1 cancelled —
+the cancelled one is the known `architecture-view.test.mjs:432` 60s timeout, reproduced identically
+at base (b1a1b26) with this diff stashed._

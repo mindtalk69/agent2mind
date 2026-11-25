@@ -4,7 +4,7 @@ import { buildGeoSnapshot, refreshGeoCache } from './geo.mjs';
 import { readFleetObservations } from './fleetgeo.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOT, STATE_DIR, PROFILE, BASHRC, ENV_FILE, DISPATCH as P_DISPATCH } from './paths.mjs';
+import { ROOT, HOME, STATE_DIR, PROFILE, BASHRC, ENV_FILE, DISPATCH as P_DISPATCH } from './paths.mjs';
 import { scanAll, probeBin } from './scan.mjs';
 import { readProjectIcon } from './project-icon.mjs';
 import { AGENTS, addAgent, removeAgent } from './agents.mjs';
@@ -593,7 +593,10 @@ const server = http.createServer(async (req, res) => {
     // AI Models & Agent Roles — Settings page (roles config, test, apply, restore).
     if (url.pathname === '/api/roles' && req.method === 'GET') {
       const roles = RC.loadRoles();
-      const providers = PR.loadProviders().providers.map((p) => ({ id: p.id, kind: p.kind, label: p.label, endpoint: p.endpoint }));
+      // models passes through exactly as the registry holds it (string rows or
+      // {id, deployment, ...} rows); a row without models is an empty list, not
+      // a synthesized catalog.
+      const providers = PR.loadProviders().providers.map((p) => ({ id: p.id, kind: p.kind, label: p.label, endpoint: p.endpoint, models: Array.isArray(p.models) ? p.models : [] }));
       return json(res, 200, { ok: true, roles: roles.roles, defaults: RC.DEFAULT_ROLES, rolesConfigured: RC.rolesConfigured(roles.roles), providers, reviewerPolicies: RC.REVIEWER_POLICIES });
     }
     if (url.pathname === '/api/roles/save' && req.method === 'POST') {
@@ -609,8 +612,26 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/roles/apply' && req.method === 'POST') {
       const b = await body(req);
-      const result = RA.applyRole(b.roleId, { provider: b.provider, model: b.model });
-      return json(res, 200, result);
+      // The registry the GET returned is the source of truth: role, provider and
+      // model are validated server-side before anything is written.
+      const providers = PR.loadProviders().providers;
+      const v = RV.validateRoleAssignment(b.roleId, { provider: b.provider, model: b.model }, providers);
+      if (!v.ok) return json(res, 400, { ok: false, error: v.errors.join('; '), errors: v.errors });
+      const stored = RC.loadRoles().roles;
+      const read = RA.readRole(v.roleId, { home: HOME });
+      const recorded = (stored[v.roleId] && stored[v.roleId].model) || null;
+      const before = read && read.ok ? (read.model ?? null) : recorded;
+      let result = RA.applyRole(v.roleId, { provider: v.provider, model: v.model }, { home: HOME });
+      if (result && result.ok !== true && /no file target/.test(String(result.error || ''))) {
+        // Runtime roles (jev-decision, ms-decision, reviewer) take effect through
+        // the roles store; recording provider+model there is this role's apply.
+        const saved = RC.saveRoles({ roles: { ...stored, [v.roleId]: { ...stored[v.roleId], provider: v.provider, model: v.model } } });
+        result = { ok: true, recorded: saved.roles[v.roleId] };
+      }
+      if (!result || result.ok !== true) return json(res, 500, { ok: false, error: (result && result.error) || 'apply failed', roleId: v.roleId });
+      // writeClaudeModel reports its own `before`; everything else uses the
+      // previously applied (file) or recorded (roles store) model.
+      return json(res, 200, { ok: true, roleId: v.roleId, provider: v.provider, model: v.model, before: result.before ?? before });
     }
     if (url.pathname === '/api/roles/backups' && req.method === 'GET') {
       return json(res, 200, { ok: true, backups: RC.listRoleBackups() });

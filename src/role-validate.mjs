@@ -4,10 +4,53 @@
 import { validateProvider } from './provider-registry.mjs';
 import { providerKeyInfo, readProviderKey } from './provider-vault.mjs';
 import { discoverProviderModels } from './provider-discovery.mjs';
-import { normalizeRole } from './role-config.mjs';
+import { normalizeRole, ROLES } from './role-config.mjs';
 
 const modelId = (m) => (m && (m.id || m.slug || m.name || m.model)) || '';
 const stripPrefix = (s) => String(s || '').replace(/^[^/]+\//, '');
+
+// Model references exactly as the provider registry row holds them: plain
+// strings or rows carrying id/deployment (plus discovery-style slug/name/model).
+// Nothing is synthesized, reordered or dropped.
+export function providerModelRefs(provider) {
+  const rows = provider && Array.isArray(provider.models) ? provider.models : [];
+  const refs = [];
+  for (const row of rows) {
+    const values = typeof row === 'string' ? [row]
+      : (row && typeof row === 'object' ? [row.id, row.deployment, row.slug, row.name, row.model] : []);
+    for (const value of values) {
+      const s = typeof value === 'string' ? value.trim() : '';
+      if (s && !refs.includes(s)) refs.push(s);
+    }
+  }
+  return refs;
+}
+
+// Server-side gate for POST /api/roles/apply: the role must be a known role, the
+// provider a registered one, and the model either one of the ids the provider's
+// registry row lists or — when the row lists none — any well-formed string.
+// One distinct error per failed condition; fails closed.
+export function validateRoleAssignment(roleId, cfg = {}, providers = []) {
+  const errors = [];
+  if (!ROLES.includes(roleId)) errors.push(`unknown role "${roleId}" (expected one of: ${ROLES.join(', ')})`);
+  const provider = typeof cfg.provider === 'string' ? cfg.provider.trim() : '';
+  const model = typeof cfg.model === 'string' ? cfg.model.trim() : '';
+  if (!provider) errors.push('provider is required');
+  if (!model) errors.push('model is required');
+  else if (/\s/.test(model)) errors.push('model must not contain whitespace');
+  if (provider) {
+    const row = providers.find((p) => p && p.id === provider);
+    if (!row) errors.push(`provider "${provider}" is not registered`);
+    else if (model && !/\s/.test(model)) {
+      const refs = providerModelRefs(row);
+      if (refs.length && !refs.includes(model)) {
+        const shown = refs.slice(0, 12).join(', ');
+        errors.push(`model "${model}" is not registered for provider "${provider}" (registered: ${shown}${refs.length > 12 ? `, +${refs.length - 12} more` : ''})`);
+      }
+    }
+  }
+  return { ok: errors.length === 0, errors, roleId, provider, model };
+}
 
 // Non-network validation against the provider registry + key vault.
 export function validateRoleConfig(roleId, cfg, providers = [], { stateDir, env = process.env } = {}) {
