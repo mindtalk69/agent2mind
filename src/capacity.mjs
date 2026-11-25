@@ -77,7 +77,9 @@ function processCounts(agents, lines) {
     for (const a of agents) {
       if (!a.bin) continue;
       const re = new RegExp(`(?:^|[\\s/])${escapeRe(a.bin)}(?:[\\s]|$)`);
-      if (re.test(line) && !/agent2mind|grep\s/.test(line)) counts[a.id]++;
+      // An `app-server` process (codex daemon, proxy, or our own rate-limit read) is a resident
+      // service, not a run: it is up whether or not a turn is active.
+      if (re.test(line) && !/agent2mind|grep\s|(?:^|\s)app-server(?:\s|$)/.test(line)) counts[a.id]++;
     }
   }
   return counts;

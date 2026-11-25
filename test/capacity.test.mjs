@@ -9,6 +9,26 @@ const agents = [
 ];
 const strategy = { agents: [{ id: 'codex', enabled: true, model: 'gpt-5' }, { id: 'opencode', enabled: true, model: 'openrouter/m' }] };
 
+test('capacity does not count resident app-server daemons as runs', () => {
+  const caps = buildCapacity({
+    agents, strategy: strategy.agents, projects: [],
+    processLines: [
+      'codex -c features.code_mode_host=true app-server --listen unix://',
+      'codex app-server proxy',
+      'codex app-server --listen stdio://'
+    ],
+    codex: { provider: 'azure', baseUrl: 'https://x.openai.azure.com', source: 'config' }
+  });
+  assert.equal(caps.codex.status, 'idle');
+  assert.equal(caps.codex.activeRuns, 0);
+  const run = buildCapacity({
+    agents, strategy: strategy.agents, projects: [],
+    processLines: ['codex app-server proxy', '/usr/local/bin/codex exec task.md'],
+    codex: { provider: 'azure', baseUrl: 'https://x.openai.azure.com', source: 'config' }
+  });
+  assert.equal(run.codex.activeRuns, 1);
+});
+
 test('capacity marks active agents busy and leaves others idle', () => {
   const caps = buildCapacity({
     agents, strategy: strategy.agents, projects: [],
