@@ -110,12 +110,13 @@ function probeUrl(provider) {
     case 'anthropic': return 'https://api.anthropic.com/v1/models';
     case 'opencode-go': return provider.modelsUrl || 'https://opencode.ai/inference/go/v1/models';
     case 'sumopod': return (base || 'https://ai.sumopod.com/v1') + '/models';
-    // The five catalog kinds are OpenAI-compatible; base already falls back to
+    // The six catalog kinds are OpenAI-compatible; base already falls back to
     // the kind's endpointDefault above, which qwen intentionally does not have.
     case 'qwen':
     case 'zai':
     case 'kimi':
     case 'deepseek':
+    case 'gemini':
     case 'tencent-hunyuan': return base + '/models';
     case 'openai': return base + '/models';
     case 'custom-openai': return base + '/models';
