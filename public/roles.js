@@ -119,7 +119,7 @@
           <div class="role-field"><label>Provider</label>
             <select data-f="provider">${providerOptions(r.provider)}</select></div>
           <div class="role-field"><label>Model</label>
-            <input data-f="model" value="${r.model || ''}" placeholder="e.g. sonnet, deepseek-chat" /></div>
+            ${modelFieldHTML(r.provider, r.model || '')}</div>
           <details class="role-adv"><summary>Advanced</summary>
             <div class="role-field"><label>Fallback models (comma-separated)</label>
               <input data-f="fallback" value="${(r.fallback || []).join(', ')}" /></div>
@@ -148,6 +148,35 @@
   function providerOptions(sel) {
     const cur = state.providers.some((p) => p.id === sel) ? '' : (sel ? `<option value="${sel}">${sel}</option>` : '');
     return cur + state.providers.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${p.id}</option>`).join('');
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  }
+
+  // Model ids for a provider row. Entries may be strings or { id } objects;
+  // a missing/empty `models` array means "free text" (never invent ids here).
+  function modelsFor(providerId) {
+    const p = state.providers.find((x) => x.id === providerId);
+    const ms = p && Array.isArray(p.models) ? p.models : [];
+    return ms.map((m) => (typeof m === 'string' ? m : m && m.id)).filter(Boolean);
+  }
+
+  // Select scoped to the provider's models; falls back to the free-text
+  // input when the provider lists no models. Keeps `data-f="model"` so the
+  // cfg() contract (strings for provider/model) is unchanged.
+  function modelFieldHTML(providerId, current) {
+    const cur = current || '';
+    const models = modelsFor(providerId);
+    if (!models.length) {
+      return `<input data-f="model" value="${esc(cur)}" placeholder="e.g. sonnet, deepseek-chat" />`;
+    }
+    const extra = cur && !models.includes(cur)
+      ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : '';
+    return `<select data-f="model">` +
+      `<option value=""${cur ? '' : ' selected'}>— none —</option>` + extra +
+      models.map((m) => `<option value="${esc(m)}"${m === cur ? ' selected' : ''}>${esc(m)}</option>`).join('') +
+      `</select>`;
   }
 
   async function save() {
@@ -200,12 +229,25 @@
     else if (act === 'apply') applyRole(card.dataset.role);
   });
 
+  // Re-scope the Model field when the card's Provider select changes.
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    const prov = t.closest('[data-f="provider"]');
+    if (!prov) return;
+    const card = prov.closest('[data-role]');
+    if (!card) return;
+    const cur = card.querySelector('[data-f="model"]');
+    if (!cur) return;
+    cur.outerHTML = modelFieldHTML(prov.value, 'value' in cur ? cur.value : '');
+  });
+
   document.addEventListener('DOMContentLoaded', () => {
     const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
-    const save = document.getElementById('roles-save');
-    const restore = document.getElementById('roles-restore');
-    if (save) save.addEventListener('click', save);
-    if (restore) restore.addEventListener('click', restore);
+    const saveBtn = document.getElementById('roles-save');
+    const restoreBtn = document.getElementById('roles-restore');
+    if (saveBtn) saveBtn.addEventListener('click', save);
+    if (restoreBtn) restoreBtn.addEventListener('click', restore);
     load();
   });
 })();
