@@ -12,6 +12,8 @@ Wiki log entries (LLM Wiki pattern; ignored by parseRoutingLog):
 2026-11-25 | muse | ui | public/roles.js,test/roles-ui.test.mjs | merged | roles-provider-selection R1: Save/Restore shadowing fix + provider-scoped model select; timed out after commit, lead-verified 18/18 + 949/950
 2026-11-25 | qwen | api | src/server.mjs,src/role-validate.mjs,test/roles-routes.test.mjs,README.md,GUIDE.md,docs/HANDOFF.md | merged | roles-provider-selection R2: /api/roles validation + models payload + apply readback; scoped 22/22, full 953/954
 2026-11-25 | codebuddy | review | tasks/roles-provider-selection.review.md | merged | roles-provider-selection R3 independent review: ACCEPT WITH NONBLOCKING (0 blocking); N1 hardening applied on main; dsh attempt failed on empty DeepSeek credits, muse stopped for independence
+2026-11-26 | muse | core | src/provider-kinds.mjs,src/provider-discovery.mjs,src/provider-vault.mjs,test/providers-gemini.test.mjs,README.md,GUIDE.md,docs/HANDOFF.md | merged | gemini-provider G1: Google Gemini (AI Studio) kind + tests; scoped 59/59, full 968/969 (known base timeout)
+2026-11-26 | codebuddy | review | tasks/gemini-provider.review.md | merged | gemini-provider G2 independent review: ACCEPT WITH NONBLOCKING (0 blocking); N1 doc fix applied (only GEMINI_API_KEY is read)
 
 ## [2026-11-04] ingest | LLM Wiki pattern + consistency remediation
 
