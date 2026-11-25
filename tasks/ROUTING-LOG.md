@@ -6,6 +6,9 @@ Dispatch rows (one per finished dispatch):
 Wiki log entries (LLM Wiki pattern; ignored by parseRoutingLog):
 `## [YYYY-MM-DD] <ingest|query|lint> | <title>`
 
+2026-11-25 | qwen | core | src/provider-kinds.mjs,src/provider-discovery.mjs,src/provider-vault.mjs,src/provider-registry.mjs,test/providers-five.test.mjs,test/architecture-view.test.mjs,README.md,GUIDE.md,docs/HANDOFF.md | merged | provider-catalog-five PC1: Qwen/Z.ai/Kimi/DeepSeek/Tencent-Hunyuan kinds + tests; focused 49/49; merged c679eff; registry endpoint-rule flagged by worker, accepted by lead; muse review waived by user
+2026-11-25 | claude | core fix | src/delegation.mjs | merged | classifier pre-existing failure fixed (0813d69); fix authored earlier in coordinator checkout, committed as separate scope
+
 ## [2026-11-04] ingest | LLM Wiki pattern + consistency remediation
 
 Adopted the LLM-wiki key map (`schema` / `index` / `log` / `glossary`), added `docs/LLM-WIKI.md`,
