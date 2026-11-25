@@ -8,6 +8,7 @@ Wiki log entries (LLM Wiki pattern; ignored by parseRoutingLog):
 
 2026-11-25 | qwen | core | src/provider-kinds.mjs,src/provider-discovery.mjs,src/provider-vault.mjs,src/provider-registry.mjs,test/providers-five.test.mjs,test/architecture-view.test.mjs,README.md,GUIDE.md,docs/HANDOFF.md | merged | provider-catalog-five PC1: Qwen/Z.ai/Kimi/DeepSeek/Tencent-Hunyuan kinds + tests; focused 49/49; merged c679eff; registry endpoint-rule flagged by worker, accepted by lead; muse review waived by user
 2026-11-25 | claude | core fix | src/delegation.mjs | merged | classifier pre-existing failure fixed (0813d69); fix authored earlier in coordinator checkout, committed as separate scope
+2026-11-25 | claude | core (roster) | src/headless.mjs,src/discovery.mjs | merged | copilot CLI registered as discoverable agent (f65dd0e); headless smoke READY; dispatcher branch pending sudo; review pending
 
 ## [2026-11-04] ingest | LLM Wiki pattern + consistency remediation
 
