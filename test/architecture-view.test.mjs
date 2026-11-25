@@ -752,7 +752,12 @@ test('Manage providers includes logo kind pickers and retains pending provider m
   for (const kind of Object.keys(PROVIDER_KINDS)) {
     assert.ok(picker.includes(`data-register-kind="${kind}"`));
     const icon = ['azure-openai', 'azure-foundry'].includes(kind) ? 'azure' : kind;
-    assert.ok(picker.includes(`/icons/providers/${icon}.svg`));
+    const button = picker.match(new RegExp(`<button[^>]+data-register-kind="${kind}"[^>]*>[\\s\\S]*?</button>`))?.[0] || '';
+    if (fs.existsSync(path.join(ROOT, 'public', 'icons', 'providers', `${icon}.svg`))) {
+      assert.ok(button.includes(`/icons/providers/${icon}.svg`));
+    } else {
+      assert.match(button, /catalog-letter/);
+    }
   }
   assert.doesNotMatch(result, /name="test"|optional at registration/);
 });
