@@ -136,6 +136,96 @@ export const PROVIDER_KINDS = {
     codexWireApi: 'chat',
     apiVersionHint: 'optional',
     docs: 'https://docs.sumopod.com/guides/ai/openai-compatible-api'
+  },
+  // Qwen / Alibaba Model Studio: OpenAI-compatible surface, but the base URL is
+  // workspace- and region-specific. The key must match the endpoint region, so
+  // registration requires the operator's real endpoint; the {WorkspaceId}
+  // template stays a hint and is rejected as an endpoint value.
+  qwen: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope',
+    cliHint: 'test -n "$DASHSCOPE_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$DASHSCOPE_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'Qwen (Alibaba Model Studio)',
+    envKey: 'DASHSCOPE_API_KEY',
+    endpointKey: 'DASHSCOPE_BASE_URL',
+    endpointLabel: 'Workspace base URL (required)',
+    endpointPlaceholder: 'https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
+    authModes: ['api-key'],
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional — the key must match the endpoint region; other regions use different hosts',
+    docs: 'https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope'
+  },
+  // Z.ai GLM API. The standard inference base is the paas one; the GLM Coding
+  // Plan uses a different base, so the endpoint field stays overridable and the
+  // two billing plans are never conflated.
+  zai: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://docs.z.ai/api-reference/introduction',
+    cliHint: 'test -n "$ZAI_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$ZAI_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'Z.ai (GLM API)',
+    envKey: 'ZAI_API_KEY',
+    endpointKey: 'ZAI_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://api.z.ai/api/paas/v4',
+    endpointDefault: 'https://api.z.ai/api/paas/v4',
+    baseUrl: 'https://api.z.ai/api/paas/v4',
+    authModes: ['api-key'],
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional — GLM Coding Plan uses https://api.z.ai/api/coding/paas/v4; set that endpoint explicitly',
+    docs: 'https://docs.z.ai/guides/develop/openai/python'
+  },
+  // Kimi via the Moonshot API platform. Distinct from the Kimi Code
+  // subscription (OAuth); this kind is the API-key endpoint only.
+  kimi: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://platform.moonshot.ai/docs/api',
+    cliHint: 'test -n "$MOONSHOT_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$MOONSHOT_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'Kimi (Moonshot)',
+    envKey: 'MOONSHOT_API_KEY',
+    endpointKey: 'MOONSHOT_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://api.moonshot.ai/v1',
+    endpointDefault: 'https://api.moonshot.ai/v1',
+    baseUrl: 'https://api.moonshot.ai/v1',
+    authModes: ['api-key'],
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional — API platform key; not the Kimi Code subscription',
+    docs: 'https://platform.moonshot.ai/docs/guide/use-kimi-api/openai-compatible-api'
+  },
+  // DeepSeek publishes an OpenAI-compatible list at GET https://api.deepseek.com/models.
+  deepseek: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://api-docs.deepseek.com/api/list-models.md',
+    cliHint: 'test -n "$DEEPSEEK_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$DEEPSEEK_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'DeepSeek',
+    envKey: 'DEEPSEEK_API_KEY',
+    endpointKey: 'DEEPSEEK_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://api.deepseek.com',
+    endpointDefault: 'https://api.deepseek.com',
+    baseUrl: 'https://api.deepseek.com',
+    authModes: ['api-key'],
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional',
+    docs: 'https://api-docs.deepseek.com/api/list-models.md'
+  },
+  // Tencent Hunyuan API. Docs state new model purchases/capabilities are
+  // moving to TokenHub; this kind keeps the classic Hunyuan endpoint only.
+  'tencent-hunyuan': {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://cloud.tencent.com/document/product/1729/111007',
+    cliHint: 'test -n "$HUNYUAN_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$HUNYUAN_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'Tencent Hunyuan',
+    envKey: 'HUNYUAN_API_KEY',
+    endpointKey: 'HUNYUAN_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://api.hunyuan.cloud.tencent.com/v1',
+    endpointDefault: 'https://api.hunyuan.cloud.tencent.com/v1',
+    baseUrl: 'https://api.hunyuan.cloud.tencent.com/v1',
+    authModes: ['api-key'],
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional — new models are moving to TokenHub; this endpoint is the classic Hunyuan API',
+    docs: 'https://cloud.tencent.com/document/product/1729/111007'
   }
 };
 

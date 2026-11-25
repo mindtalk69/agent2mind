@@ -528,8 +528,8 @@ Dashboard **Fleet → Providers & credentials**:
 
 1. Pick a kind and **register the provider account**. **id and label are prefilled** from the kind,
    and so is the endpoint for a kind with a fixed base URL (OpenAI, OpenRouter, Anthropic, OpenCode
-   Go, SumoPod) — the visible value is what submit carries. Azure's `<resource>` template and the
-   custom-gateway example stay placeholders and are never typed in. Tabbing into a textbox selects
+   Go, SumoPod, Z.ai, Kimi, DeepSeek, Tencent Hunyuan) — the visible value is what submit carries. Azure's `<resource>` template,
+   Qwen's `{WorkspaceId}` template and the custom-gateway example stay placeholders and are never typed in. Tabbing into a textbox selects
    the template so typing replaces it. If the id already exists,
    registration auto-suffixes it (`azure-foundry-1`), and a duplicate label gets ` (2)`. Models are
    optional at this point.
@@ -540,6 +540,21 @@ Dashboard **Fleet → Providers & credentials**:
 3. In **Agent bindings**, choose a default provider, an optional fallback, and a model **from that
    provider's list**. Pairs the agent's adapter does not support are refused, and a provider with no
    models cannot be bound.
+
+Five named vendors are catalog kinds, all API-key (Bearer) over the OpenAI-compatible surface, probed
+at `<base>/models`: **Qwen (Alibaba Model Studio)** (`DASHSCOPE_API_KEY`), **Z.ai (GLM API)**
+(`ZAI_API_KEY`, `https://api.z.ai/api/paas/v4`; the GLM Coding Plan uses
+`https://api.z.ai/api/coding/paas/v4` — set that endpoint explicitly instead of editing the plan),
+**Kimi (Moonshot)** (`MOONSHOT_API_KEY`, `https://api.moonshot.ai/v1`; the API platform key, not the
+Kimi Code subscription), **DeepSeek** (`DEEPSEEK_API_KEY`, `https://api.deepseek.com`) and
+**Tencent Hunyuan** (`HUNYUAN_API_KEY`, `https://api.hunyuan.cloud.tencent.com/v1`; Tencent's docs
+state new model purchases and capabilities are moving to TokenHub — this kind keeps the classic
+Hunyuan API). Qwen has no fixed default: its base URL is workspace- and region-specific
+(`https://{WorkspaceId}.<region>.maas.aliyuncs.com/compatible-mode/v1`, see the Model Studio
+OpenAI-compatibility doc) and the key must match the region, so registration requires the real
+endpoint and rejects the template. Choosing a kind only registers catalog data — it does not register
+or authenticate an account, and registration support does not imply worker-binding compatibility:
+adapter support stays the explicit per-agent lists below.
 
 For Azure Foundry, the endpoint format matters for discovery:
 

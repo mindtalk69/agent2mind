@@ -33,6 +33,15 @@ function endpointFor(provider, key) {
     }
     case 'sumopod':
       return (base || 'https://ai.sumopod.com/v1') + '/models';
+    case 'qwen':
+      // Workspace- and region-specific: there is no safe default to guess.
+      if (!base) throw new Error('endpoint is required to list Model Studio models; use the actual workspace-compatible base URL, not the {WorkspaceId} template');
+      return base + '/models';
+    case 'zai':
+    case 'kimi':
+    case 'deepseek':
+    case 'tencent-hunyuan':
+      return (base || kindMeta(kind).endpointDefault) + '/models';
     case 'custom-openai':
       if (!base) throw new Error('endpoint is required to list models');
       return base + '/models';
