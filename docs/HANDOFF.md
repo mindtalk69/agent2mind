@@ -1598,3 +1598,29 @@ review), and model-usage + fallback logging to <state>/model-usage.jsonl. Module
 src/role-apply.mjs, src/role-validate.mjs, src/role-runtime.mjs; endpoints /api/roles*; public/roles.js.
 JEV and MS Decision models stay pinned at runtime (jev-latest, microsoft-decision-1.1) — recorded but not
 yet wired into the assessor. Full suite 936 pass / 0 fail._
+
+_2026-11-25, five named provider catalog kinds (plan provider-catalog-five rev 3 / PC1): `qwen`, `zai`,
+`kimi`, `deepseek` and `tencent-hunyuan` join `PROVIDER_KINDS` as registration choices only — nothing is
+auto-registered or authenticated. All are API-key (Bearer) over OpenAI-compatible `/models`
+(`src/provider-discovery.mjs` + `probeUrl` in `src/provider-vault.mjs`): Z.ai `https://api.z.ai/api/paas/v4`
+(GLM Coding Plan is `…/api/coding/paas/v4` — explicit endpoint override, plans stay separate), Kimi
+`https://api.moonshot.ai/v1` (Moonshot API platform, not the Kimi Code subscription), DeepSeek
+`https://api.deepseek.com`, Tencent Hunyuan `https://api.hunyuan.cloud.tencent.com/v1` (docs say new model
+purchases/capabilities are moving to TokenHub; the classic Hunyuan API is kept, TokenHub not implemented).
+Qwen/Model Studio (`DASHSCOPE_API_KEY`) has no default endpoint: the base is workspace- and region-specific
+(`https://{WorkspaceId}.<region>.maas.aliyuncs.com/compatible-mode/v1`) and the key must match the region, so
+`validateProvider` requires an explicit endpoint for kind `qwen` and rejects the `{WorkspaceId}` template —
+note `new URL` parses brace templates, so the generic URL check alone cannot catch it; that kind-specific
+rule is the one edit outside the brief's Files list (src/provider-registry.mjs, flagged to the lead).
+Adapter support was NOT broadened: no new kind is in any `ADAPTERS.supports` list, so registration support
+does not imply worker binding compatibility; the letter-icon fallback is kept (no artwork added).
+Tests: `test/providers-five.test.mjs` (10) proves URLs, Bearer headers, 401/403 failure, overrides, model
+parsing, kind exposure via `providerState().kinds` and unchanged binding support with no real network.
+Open item for the lead: `test/architecture-view.test.mjs:755` asserts every `PROVIDER_KINDS` entry renders
+an `/icons/providers/<kind>.svg` in the register picker, which fails for the five new kinds because the
+brief forbids artwork and keeps the letter-icon fallback (they pass on the base commit). Resolving it
+needs a Files extension — either narrow that assertion to allow the letter tile when no icon file exists,
+or add neutral monogram SVGs. Full suite at this diff: 946 tests, 943 pass, 1 new fail (the icon assertion
+above), plus the two pre-existing host issues reproduced at the base itself:
+`test/assessment.test.mjs:486` classifier (auth vs task, fails at base in this environment) and the
+`architecture-view.test.mjs:432` 60s authorization timeout (flips between failed and cancelled under load)._

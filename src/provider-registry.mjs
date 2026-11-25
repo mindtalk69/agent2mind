@@ -224,8 +224,13 @@ export function validateProvider(raw) {
   if (raw.validation != null && (typeof raw.validation !== 'object' || typeof raw.validation.ok !== 'boolean' || !['status', 'method', 'validatedAt'].every((k) => typeof raw.validation[k] === 'string'))) errors.push('invalid validation record');
   const endpoint = String(raw.endpoint || raw.baseUrl || '').trim();
   if (endpoint && !validUrl(endpoint)) errors.push('endpoint must be an http(s) URL');
-  if (meta && ['azure-foundry', 'azure-openai', 'custom-openai'].includes(raw.kind) && !endpoint) {
+  if (meta && ['azure-foundry', 'azure-openai', 'custom-openai', 'qwen'].includes(raw.kind) && !endpoint) {
     errors.push(`endpoint is required for ${meta.label}`);
+  }
+  // A `{WorkspaceId}` template parses as a URL, so the generic check above
+  // cannot reject it; a Qwen endpoint must be the operator's real workspace.
+  if (raw.kind === 'qwen' && /[{}]/.test(endpoint)) {
+    errors.push('endpoint must be the actual workspace URL; replace the {WorkspaceId} template with your workspace id');
   }
   if (raw.apiVersion != null && String(raw.apiVersion).trim() && /\s/.test(String(raw.apiVersion))) errors.push('apiVersion must not contain whitespace');
   if (raw.wireApi != null && String(raw.wireApi).trim() && !['responses', 'chat'].includes(String(raw.wireApi))) errors.push('wireApi must be responses or chat');
