@@ -45,7 +45,8 @@ export const DISCOVERABLE = [
     flag: '--model', flagVerified: true, headless: HEADLESS.copilot,
     flagNote: 'copilot --help: --model; -p/--prompt headless, -s prints only the response',
     openrouter: 'vendor',
-    orNote: 'GitHub Copilot CLI — GitHub-account auth (copilot login); plan tiers (Free/Pro/Team/Business) gate the model catalog; /model is the only model list, so none is invented here',
+    orNote: 'GitHub Copilot CLI — GitHub-account auth (copilot login); plan tiers gate the model catalog; pinned fusion (Free plan = Fusion Standard); re-pin when the plan changes',
+    modelsCmd: null,
     dispatchable: false
   }
 ];

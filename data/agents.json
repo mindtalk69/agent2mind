@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-12T06:05:29.556Z",
+  "updated": "2026-11-25T16:43:01.406Z",
   "agents": [
     {
       "id": "codex",
@@ -224,6 +224,37 @@
       },
       "modelsCmd": [
         "--list-models"
+      ]
+    },
+    {
+      "id": "copilot",
+      "bin": "copilot",
+      "lane": "core implementation",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": true,
+      "flagNote": "discovered --model; verify the default model",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "GitHub Copilot CLI — GitHub-account auth (copilot login); plan tiers (Free/Pro/Team/Business) gate the model catalog; /model is the only model list, so none is invented here",
+      "source": "scan",
+      "addedAt": "2026-11-25T16:43:01.405Z",
+      "dispatchable": true,
+      "headless": {
+        "helpArgs": [
+          "--help"
+        ],
+        "required": [
+          "--yolo"
+        ],
+        "command": "copilot -sp --yolo \"$prompt\"",
+        "docs": "https://docs.github.com/en/copilot/get-started/cli-quickstart"
+      },
+      "models": [
+        "fusion"
+      ],
+      "advertised": [
+        "fusion"
       ]
     }
   ]

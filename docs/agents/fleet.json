@@ -201,6 +201,24 @@
       "log_lines": 0,
       "flags": "--dangerously-skip-permissions --model hy3",
       "note": "Assigned by the user on 2026-11-25 for the roles-provider-selection independent review after dsh ran out of credits."
+    },
+    {
+      "agent": "copilot",
+      "lane": "core implementation",
+      "model": "fusion",
+      "ready": true,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "core",
+        "docs"
+      ],
+      "verified": "2026-11-26",
+      "log_lines": 0,
+      "flags": "--model fusion",
+      "note": "Assigned by the user on 2026-11-26. Copilot Free plan: Fusion Standard only (Fusion High/Max not included per docs.github.com/en/copilot/concepts/models/copilot-fusion). Headless smoke READY (copilot --model fusion --yolo -sp). If the plan changes, re-pin the model here and in COPILOT_FLAGS; never invent the catalog.",
+      "verifiedAt": "2026-11-26T00:37:00.000Z"
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits)."
