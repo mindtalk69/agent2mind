@@ -14,6 +14,10 @@ Wiki log entries (LLM Wiki pattern; ignored by parseRoutingLog):
 2026-11-25 | codebuddy | review | tasks/roles-provider-selection.review.md | merged | roles-provider-selection R3 independent review: ACCEPT WITH NONBLOCKING (0 blocking); N1 hardening applied on main; dsh attempt failed on empty DeepSeek credits, muse stopped for independence
 2026-11-26 | muse | core | src/provider-kinds.mjs,src/provider-discovery.mjs,src/provider-vault.mjs,test/providers-gemini.test.mjs,README.md,GUIDE.md,docs/HANDOFF.md | merged | gemini-provider G1: Google Gemini (AI Studio) kind + tests; scoped 59/59, full 968/969 (known base timeout)
 2026-11-26 | codebuddy | review | tasks/gemini-provider.review.md | merged | gemini-provider G2 independent review: ACCEPT WITH NONBLOCKING (0 blocking); N1 doc fix applied (only GEMINI_API_KEY is read)
+2026-11-26 | claude | tests (exception) | test/architecture-view.test.mjs,test/roles-routes.test.mjs | merged | readiness-loop-hardening: direct qwen dispatch; exception = codex occupied by an unrelated 1.9-day interactive session, qwen idle but tests-policy-blocked; per-fetch 1s timeout merged (12d20cd); root cause measured separately (provider routes re-scan ~50s/sequence)
+2026-11-26 | muse | ui | public/app.js,public/style.css,test/providers-panel-polish.test.mjs | merged | providers-panel-polish P1: logo+name+status headers, ordered meta, icon+label actions, tooltips, Support from registry URLs; 974/975 full
+2026-11-26 | muse | ui fix | public/app.js,public/style.css,test/providers-panel-polish.test.mjs | merged | providers-panel-polish B1 fix: card overflow visible, hover z-index, viewport flip, data-tip escaping; 975/976 full
+2026-11-26 | codebuddy | review | tasks/providers-panel-polish.review.md | merged | providers-panel-polish P2: REJECT 1 blocking (tooltip clipping) — fixed and re-merged; all else accepted
 
 ## [2026-11-04] ingest | LLM Wiki pattern + consistency remediation
 
