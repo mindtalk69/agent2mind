@@ -1,7 +1,11 @@
 .server.log
 .server.pid
 .preview/
-.agents/
+.agents/*
+!.agents/skills/
+.agents/skills/*
+# project-pinned skills that every agent CLI must read
+!.agents/skills/karpathy-guidelines/
 node_modules/
 data/openrouter-models.json
 data/openrouter-credits.json

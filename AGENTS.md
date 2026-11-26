@@ -47,6 +47,16 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
    The scheduler computes this live (`src/assessment.mjs` localEligibility). The `policy.maxConcurrent`
    number written in a `fleet.json` is a snapshot from the last Apply and may be stale: do not
    self-limit on it.
+10. **Coding behavior: karpathy-guidelines.** Every implementer and reviewer follows
+    `.agents/skills/karpathy-guidelines/SKILL.md` (pinned copy; source in `SOURCE.md` beside it):
+    think before coding, simplicity first, surgical changes, goal-driven execution with a verify step.
+    For a worker running unattended, "if uncertain, ask" means: pick the simplest reading, state it in
+    the report, and do not widen scope (Worker protocol below); it never means stopping silently.
+    Reviewers check each diff against these four rules as well as the brief.
+11. **Root actions go through `a2m-priv` (PRD T16, once installed).** Never run `sudo` directly and
+    never ask for general sudo. Each root action is a named, allowlisted action whose mode
+    (auto / approve / manual) is set by the operator in a root-owned policy; anything not listed is
+    manual. Until T16 is installed, give the operator the exact command instead of running it.
 
 Do not run Apply (`node src/cli.mjs apply`) until PRD task T12 is fixed: it rebuilds each project's
 `fleet.json` from `data/strategy.json`, which lists only `opencode` for agent2mind, and would drop

@@ -1,6 +1,6 @@
 # PRD: autonomous orchestration loop
 
-Status: **draft r2** · Owner: Claude (orchestrator) · Date: 2026-11-27
+Status: **draft r3** · Owner: Claude (orchestrator) · Date: 2026-11-27
 
 ## Goal
 
@@ -97,6 +97,10 @@ JEV call itself.
 | T9 | Tests per task; README/GUIDE/HANDOFF; correct CLAUDE.md "does not run the dispatch queue" | tests, docs | each |
 | T10 | Weekly fleet audit (R9): live vs pin, AA + modelgrep evidence, stale marking, report | core | — |
 | T11 | Find why the AA catalog has no coding/agentic index (projection, tier or upstream change) | research | — |
+| T13 | No blocking child-process calls on the server path (48 sync sites in 20 files); scans run async with timeouts or in a worker thread; serve the last snapshot while refreshing. Measured 2026-11-27: cold `/api/roles` waited 8.5 s behind the state build, warm 2 ms. Likely the same cause as T0 | core, perf | — |
+| T14 | Security review: token check on every route, path handling in file endpoints, POST input validation, secrets in logs, every exec site | review | — |
+| T15 | Risk-based review of the loop modules (`assessment`, `plan`, `delegation`, `coordination`, ~4.3k lines) | review | — |
+| T16 | `a2m-priv`: root-owned helper with a fixed allowlist of named root actions; per-action mode auto / approve / manual in a root-owned policy; sudoers allows only this helper; backup + `/var/log/a2m-priv.jsonl` per run. Security work: orchestrator implements, independent review, operator installs once with sudo | core (orchestrator, security) | — |
 | T12 | One assignment source: the AGENTS.md/CLAUDE.md lane table is built from `data/strategy.json` (agent2mind: `opencode` only) while `docs/agents/fleet.json` has 10 lanes; generate the table from `fleet.json`. Until fixed, Apply would rebuild agent2mind's `fleet.json` with 1 lane instead of 10. Also: the written `policy.maxConcurrent` is stale in most projects (3 where 7-8 lanes are ready); the scheduler ignores it, but other agents read it | core | — |
 | R* | Independent review of each task, separate session | review | its task |
 
@@ -133,6 +137,16 @@ Gaps: the cached Artificial Analysis catalog carries no coding or agentic index 
 or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budget is 0.
 
 ## Decisions
+
+- **D7 (decided 2026-11-27):** stay on Node, zero dependencies; no Rust. The measured slowness is
+  blocking waits on child processes, not CPU. Revisit only for a measured CPU-bound hot spot, as a
+  small standalone binary.
+- **D8 (decided 2026-11-27):** no full-codebase review; risk-based reviews T14 and T15.
+- **D9 (decided 2026-11-27):** root actions through `a2m-priv` (T16). Initial modes: restart and
+  agent2mind unit reload/enable auto; journal read auto; `loginctl enable-linger`, `tailscale serve`
+  and `/usr/local/bin/agent-dispatch` updates approve; everything else manual.
+- **D10 (decided 2026-11-27):** karpathy-guidelines skill applies to every implementer and reviewer
+  (`.agents/skills/karpathy-guidelines`, pinned).
 
 - **D1 (decided 2026-11-27):** runtime adapters live in core agent2mind, one module per runtime.
   agent2mind-orca stays a panel and keeps "never dispatches".
