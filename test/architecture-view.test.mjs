@@ -449,7 +449,7 @@ test('provider setup and apply share authorization and reject unconfirmed writes
   try {
     let ready = false;
     for (let i = 0; i < 100; i++) {
-      try { await fetch(base); ready = true; break; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
+      try { await fetch(base, { signal: AbortSignal.timeout(1000) }); ready = true; break; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
     }
     assert.ok(ready, 'server started');
     const headers = { authorization: 'Bearer p4a-test-token', 'content-type': 'application/json' };
