@@ -10818,12 +10818,12 @@ function renderProviderCatalog() {
     support: 'Open help and documentation for this provider.',
     noSupport: 'No support link is configured for this provider kind.'
   };
-  const actionBtn = (attrs, icon, label, tip) => `<button type="button" class="btn ghost mini provider-action-btn" ${attrs} data-tip="${tip}">${icon}<span>${label}</span></button>`;
+  const actionBtn = (attrs, icon, label, tip) => `<button type="button" class="btn ghost mini provider-action-btn" ${attrs} data-tip="${esc(tip)}">${icon}<span>${label}</span></button>`;
   const detailsBtn = (p, label) => actionBtn(`data-catalog-detail="${esc(p.id)}"`, ICO.details, 'Details', TIPS.details);
   const supportAction = (p, label) => {
     const url = supportUrl(p);
-    if (url) return `<a class="btn ghost mini provider-action-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-tip="${TIPS.support}" aria-label="Support for ${esc(label)} (opens in a new tab)">${ICO.support}<span>Support</span><span class="new-tab" aria-hidden="true">↗</span></a>`;
-    return `<span class="provider-support-none" tabindex="0" role="note" data-tip="${TIPS.noSupport}">No support link configured</span>`;
+    if (url) return `<a class="btn ghost mini provider-action-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-tip="${esc(TIPS.support)}" aria-label="Support for ${esc(label)} (opens in a new tab)">${ICO.support}<span>Support</span><span class="new-tab" aria-hidden="true">↗</span></a>`;
+    return `<span class="provider-support-none" tabindex="0" role="note" data-tip="${esc(TIPS.noSupport)}">No support link configured</span>`;
   };
   const actions = (p, label, models = false) => `${actionBtn(`data-provider-test="${esc(p.id)}"`, ICO.validate, 'Validate', TIPS.validate)}${models ? actionBtn(`data-provider-models="${esc(p.id)}"`, ICO.models, 'Fetch models', TIPS.models) : ''}${actionBtn(`data-assign-provider="${esc(p.id)}"`, ICO.assign, 'Assign agents', TIPS.assign)}${actionBtn(`data-edit-provider="${esc(p.id)}"`, ICO.key, models ? 'Configure / Key' : 'Configure', TIPS.key)}`;
   $('#providers-catalog').innerHTML = validated.length ? `<form id="provider-catalog-selection"></form><div class="fleet provider-fleet">${validated.map((p) => {
@@ -10855,8 +10855,10 @@ document.addEventListener('keydown', (e) => {
   if (tipped) tipped.blur();
 });
 // Keep provider tooltips inside the viewport: nudge the centered bubble back
-// when its estimated half-width would cross a viewport edge. The CSS clamps
-// the width; this only shifts the anchor offset via --tip-shift.
+// when its estimated half-width would cross a viewport edge, and flip it
+// above the control when there is no room below (bottom card row, List view
+// bottom row inside .catalog-scroll). The CSS clamps the width; this only
+// shifts the anchor offset via --tip-shift and toggles data-tip-above.
 function clampProviderTip(el) {
   try {
     const tip = el.getAttribute('data-tip') || '';
@@ -10868,6 +10870,14 @@ function clampProviderTip(el) {
     const clamped = Math.max(lo, Math.min(hi === lo ? lo : hi, center));
     const shift = `${Math.round(clamped - center)}px`;
     if (el.style.getPropertyValue('--tip-shift') !== shift) el.style.setProperty('--tip-shift', shift);
+    // Rough bubble height: ~45 chars per 250px line at 10.5px mono, ~15px
+    // per line plus padding/border. Flips only when the below position
+    // would cross the viewport bottom edge.
+    const lines = Math.max(1, Math.ceil(tip.length / 45));
+    const estH = lines * 15 + 14;
+    const fitsBelow = (rect.bottom + 8 + estH) <= ((window.innerHeight || 0) - 8);
+    if (fitsBelow) el.removeAttribute('data-tip-above');
+    else if (!el.hasAttribute('data-tip-above')) el.setAttribute('data-tip-above', '');
   } catch { /* tooltips stay centered; never break rendering */ }
 }
 document.addEventListener('focusin', (e) => {
