@@ -11,6 +11,40 @@ It is a zero-dependency Node ≥ 20 ESM app; `public/` is the dashboard, `src/` 
 - `docs/LLM-WIKI.md` — the LLM-wiki pattern and the key map this repo follows.
 - `GUIDE.md` — one-page operator guide (run, dashboard, models, remote).
 - `README.md` — the external surface: what it reads, writes, and how to run it.
+- `docs/prd/2026-11-27-autonomous-loop.md` — the current direction: the autonomous loop, its
+  decisions and the latest fleet audit. Read it before planning or taking a task.
+
+## Current direction (decided by the operator, 2026-11-27)
+
+These rules hold for every agent and CLI that works in this repo, not only Claude. Detail and
+evidence are in the PRD above; where this list and the PRD disagree, the PRD wins; fix this list.
+
+1. **Planning starts from a skill.** wayfinder → to-spec → to-tickets is the default; superpowers
+   planning skills (brainstorming, writing-plans) may be used. Their output becomes an agent2mind plan
+   (`workplan`). Skills that launch their own agents (executing-plans, subagent-driven-development,
+   dispatching-parallel-agents) are not used: only agent2mind dispatches.
+2. **Right agent per task.** Classify each task by capability; route only to lanes in
+   `docs/agents/fleet.json` that declare it. A lane is routable only when its live model matches its
+   pin and the model has current external evidence (Artificial Analysis, modelgrep) with source and
+   `fetchedAt`. Models and providers change weekly: re-check, never rely on remembered names.
+3. **Decision check.** JEV first; MS Decision only when JEV gives no verdict (error, no key,
+   timeout). A JEV `escalate` stands. Record which provider decided.
+4. **Reviewer first.** Every task result is reviewed by the `data/roles.json` reviewer (never the
+   implementer; next eligible `review` lane if it is unavailable). The orchestrator accepts on a clean
+   reviewer verdict and re-validates only on reject, a blocking finding, or no reviewer.
+5. **Backup plan.** Every task has fallback lanes. Within `policy.recovery.maxAttempts`, an
+   infrastructure failure retries the same agent once; a task failure or a second failure switches
+   to the next untried capable lane. High-impact tasks and a spent budget return to the orchestrator.
+6. **Move fast after acceptance.** Once the reviewer confirms and the decision check passes, the next
+   ready task is dispatched without waiting for the next timer tick.
+7. **Autonomy limit.** Autonomous runs merge to an integration branch only. Merging or pushing
+   `main` stays with the operator.
+8. **Runtimes.** Runtime adapters (dispatch, status, done, cancel) live in this repo, one module per
+   runtime. Orca first (the `agent2mind-orca` repo stays a read-only panel); herdr after Orca; t3
+   planned.
+
+Known gap: the generated lane tables below are built from `data/strategy.json`, which currently
+disagrees with `docs/agents/fleet.json` (PRD task T12). Route from `fleet.json`, not from the table.
 
 <!-- agent2mind:orchestrator:start -->
 ## Orchestrator contract — Claude, JEV, Hermes, workers

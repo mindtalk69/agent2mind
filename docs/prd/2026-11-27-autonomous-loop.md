@@ -97,6 +97,7 @@ JEV call itself.
 | T9 | Tests per task; README/GUIDE/HANDOFF; correct CLAUDE.md "does not run the dispatch queue" | tests, docs | each |
 | T10 | Weekly fleet audit (R9): live vs pin, AA + modelgrep evidence, stale marking, report | core | — |
 | T11 | Find why the AA catalog has no coding/agentic index (projection, tier or upstream change) | research | — |
+| T12 | One assignment source: the AGENTS.md/CLAUDE.md lane table is built from `data/strategy.json` (agent2mind: `opencode` only) while `docs/agents/fleet.json` has 10 lanes; generate the table from `fleet.json` | core | — |
 | R* | Independent review of each task, separate session | review | its task |
 
 ## R9: every lane verified against current evidence

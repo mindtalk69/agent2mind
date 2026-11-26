@@ -3,6 +3,12 @@
 Lead map for the fleet control panel. Read `AGENTS.md` for the worker protocol and
 `docs/HANDOFF.md` for current machine state; `docs/LLM-WIKI.md` is the pattern digest.
 
+**Current direction:** `AGENTS.md` § "Current direction" and `docs/prd/2026-11-27-autonomous-loop.md`
+hold the operator's 2026-11-27 decisions (skill-first planning, reviewer first, JEV → MS Decision
+fallback, automatic backup lanes, integration-branch-only autonomy, runtime adapters in core). They
+apply to every agent CLI, so they live in `AGENTS.md`, not here. The "does not run the dispatch queue"
+line below is out of date: the assessment supervisor already auto-dispatches (PRD, T9).
+
 ## What this is
 
 agent2mind observes every coding agent on `mlk-server`, explains failures from the routing logs, lets
