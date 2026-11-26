@@ -41,6 +41,7 @@ function endpointFor(provider, key) {
     case 'kimi':
     case 'deepseek':
     case 'gemini':
+    case 'copilot':
       return (base || kindMeta(kind).endpointDefault) + '/models';
     case 'codebuddy':
       // Like Qwen: no safe default to guess, the operator endpoint is required.

@@ -9,12 +9,13 @@ import { testProviderCredential } from '../src/provider-vault.mjs';
 import { validateProvider, normalizeProvider, providerState } from '../src/provider-registry.mjs';
 import { canBind, ADAPTERS } from '../src/provider-adapters.mjs';
 
-const FIVE = ['qwen', 'zai', 'kimi', 'deepseek', 'codebuddy'];
+const SIX = ['qwen', 'zai', 'kimi', 'deepseek', 'codebuddy', 'copilot'];
 const QWEN_WS = 'https://ws123456.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1';
 const CODEBUDDY_BASE = 'https://www.codebuddy.ai';
+const COPILOT_BASE = 'https://models.github.ai/inference';
 
-test('the five named providers are catalog kinds with api-key auth', () => {
-  for (const id of FIVE) {
+test('the six named providers are catalog kinds with api-key auth', () => {
+  for (const id of SIX) {
     const meta = PROVIDER_KINDS[id];
     assert.ok(meta, `${id} exists`);
     assert.deepEqual(meta.authModes, ['api-key'], `${id} is api-key only`);
@@ -27,6 +28,7 @@ test('the five named providers are catalog kinds with api-key auth', () => {
   assert.equal(PROVIDER_KINDS.kimi.envKey, 'MOONSHOT_API_KEY');
   assert.equal(PROVIDER_KINDS.deepseek.envKey, 'DEEPSEEK_API_KEY');
   assert.equal(PROVIDER_KINDS.codebuddy.envKey, 'CODEBUDDY_API_KEY');
+  assert.equal(PROVIDER_KINDS.copilot.envKey, 'GITHUB_TOKEN');
 });
 
 test('three fixed bases prefill concrete defaults; Qwen and CodeBuddy stay endpoint-required', () => {
@@ -42,7 +44,8 @@ test('three fixed bases prefill concrete defaults; Qwen and CodeBuddy stay endpo
   // The workspace host is a template: never prefilled, never a guessed default.
   assert.match(PROVIDER_KINDS.qwen.endpointPlaceholder, /\{WorkspaceId\}/);
   assert.match(PROVIDER_KINDS.codebuddy.endpointPlaceholder, /codebuddy\.ai/);
-  for (const id of FIVE) {
+  assert.equal(PROVIDER_KINDS.copilot.endpointDefault, 'https://models.github.ai/inference');
+  for (const id of SIX) {
     const meta = PROVIDER_KINDS[id];
     if (meta.endpointDefault == null) continue;
     assert.equal(new URL(meta.endpointDefault).protocol, 'https:', `${id} is https`);
@@ -50,12 +53,12 @@ test('three fixed bases prefill concrete defaults; Qwen and CodeBuddy stay endpo
   }
 });
 
-test('providerState exposes the five kinds so the Providers form lists them', () => {
+test('providerState exposes the six kinds so the Providers form lists them', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-five-'));
   try {
     const state = providerState({}, null, { file: path.join(dir, 'providers.json') });
     const ids = state.kinds.map((k) => k.id);
-    for (const id of FIVE) assert.ok(ids.includes(id), `${id} in kinds`);
+    for (const id of SIX) assert.ok(ids.includes(id), `${id} in kinds`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -66,6 +69,7 @@ test('registry validation: fixed kinds validate bare; Qwen and CodeBuddy need re
   assert.deepEqual(validateProvider({ id: 'kimi', kind: 'kimi' }), []);
   assert.deepEqual(validateProvider({ id: 'deepseek', kind: 'deepseek' }), []);
   assert.deepEqual(validateProvider({ id: 'cb', kind: 'codebuddy', endpoint: CODEBUDDY_BASE }), []);
+  assert.deepEqual(validateProvider({ id: 'cp', kind: 'copilot' }), []);
 
   for (const kind of ['qwen', 'codebuddy']) {
     const missing = validateProvider({ id: 'x', kind });
@@ -84,6 +88,7 @@ test('canonicalEndpoint fills the kind path and leaves other hosts alone', () =>
   assert.equal(canonicalEndpoint('zai', 'https://api.z.ai'), 'https://api.z.ai/api/paas/v4');
   assert.equal(canonicalEndpoint('kimi', 'https://api.moonshot.ai/'), 'https://api.moonshot.ai/v1');
   assert.equal(canonicalEndpoint('codebuddy', 'https://www.codebuddy.ai'), 'https://www.codebuddy.ai');
+  assert.equal(canonicalEndpoint('copilot', 'https://models.github.ai'), 'https://models.github.ai/inference');
   assert.equal(canonicalEndpoint('deepseek', 'https://api.deepseek.com'), 'https://api.deepseek.com');
   assert.equal(canonicalEndpoint('zai', 'https://proxy.example.com'), 'https://proxy.example.com');
   // An explicit operator endpoint always wins, including the coding-plan base.
@@ -102,9 +107,10 @@ test('model discovery hits base + /models with a Bearer key for all five kinds',
     zai: 'https://api.z.ai/api/paas/v4/models',
     kimi: 'https://api.moonshot.ai/v1/models',
     deepseek: 'https://api.deepseek.com/models',
-    codebuddy: `${CODEBUDDY_BASE}/models`
+    codebuddy: `${CODEBUDDY_BASE}/models`,
+    copilot: `${COPILOT_BASE}/models`
   };
-  for (const kind of FIVE) {
+  for (const kind of SIX) {
     const provider = kind === 'qwen' ? { kind, endpoint: QWEN_WS } : kind === 'codebuddy' ? { kind, endpoint: CODEBUDDY_BASE } : { kind };
     const out = await discoverProviderModels(provider, `key-${kind}`, { fetchImpl });
     assert.equal(out.ok, true, kind);
@@ -158,6 +164,7 @@ test('live key probe uses the same URLs and never reports success on a rejected 
     [{ kind: 'kimi' }, 'https://api.moonshot.ai/v1/models'],
     [{ kind: 'deepseek' }, 'https://api.deepseek.com/models'],
     [{ kind: 'codebuddy', endpoint: CODEBUDDY_BASE }, `${CODEBUDDY_BASE}/models`],
+    [{ kind: 'copilot' }, `${COPILOT_BASE}/models`],
     [{ kind: 'qwen', endpoint: QWEN_WS }, `${QWEN_WS}/models`]
   ];
   for (const [provider, url] of cases) {
@@ -181,7 +188,7 @@ test('live key probe uses the same URLs and never reports success on a rejected 
 
 test('registration does not broaden adapter support', () => {
   for (const agent of Object.keys(ADAPTERS)) {
-    for (const kind of FIVE) {
+    for (const kind of SIX) {
       const check = canBind(agent, { id: kind, kind });
       assert.equal(check.ok, false, `${agent}/${kind} stays unsupported`);
     }

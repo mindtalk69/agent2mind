@@ -528,7 +528,7 @@ Dashboard **Fleet → Providers & credentials**:
 
 1. Pick a kind and **register the provider account**. **id and label are prefilled** from the kind,
    and so is the endpoint for a kind with a fixed base URL (OpenAI, OpenRouter, Anthropic, OpenCode
-   Go, SumoPod, Z.ai, Kimi, DeepSeek, Gemini) — the visible value is what submit carries. Azure's `<resource>` template,
+   Go, SumoPod, Z.ai, Kimi, DeepSeek, GitHub Copilot, Gemini) — the visible value is what submit carries. Azure's `<resource>` template,
    Qwen's `{WorkspaceId}` template and the custom-gateway example stay placeholders and are never typed in. Tabbing into a textbox selects
    the template so typing replaces it. If the id already exists,
    registration auto-suffixes it (`azure-foundry-1`), and a duplicate label gets ` (2)`. Models are
@@ -541,14 +541,15 @@ Dashboard **Fleet → Providers & credentials**:
    provider's list**. Pairs the agent's adapter does not support are refused, and a provider with no
    models cannot be bound.
 
-Six named vendors are catalog kinds, all API-key (Bearer) over the OpenAI-compatible surface, probed
+Seven named vendors are catalog kinds, all API-key (Bearer) over the OpenAI-compatible surface, probed
 at `<base>/models`: **Qwen (Alibaba Model Studio)** (`DASHSCOPE_API_KEY`), **Z.ai (GLM API)**
 (`ZAI_API_KEY`, `https://api.z.ai/api/paas/v4`; the GLM Coding Plan uses
 `https://api.z.ai/api/coding/paas/v4` — set that endpoint explicitly instead of editing the plan),
 **Kimi (Moonshot)** (`MOONSHOT_API_KEY`, `https://api.moonshot.ai/v1`; the API platform key, not the
 Kimi Code subscription), **DeepSeek** (`DEEPSEEK_API_KEY`, `https://api.deepseek.com`),
 **CodeBuddy** (`CODEBUDDY_API_KEY`; keys from `codebuddy.ai/profile/keys`, endpoint is the
-operator's real CodeBuddy base URL) and **Google Gemini (AI Studio)** (`GEMINI_API_KEY`,
+operator's real CodeBuddy base URL), **GitHub Copilot** (`GITHUB_TOKEN`, a personal access token
+with the `models` scope, `https://models.github.ai/inference`) and **Google Gemini (AI Studio)** (`GEMINI_API_KEY`,
 `https://generativelanguage.googleapis.com/v1beta/openai`; the key comes from Google AI Studio and
 only `GEMINI_API_KEY` is read — Vertex AI uses a different auth surface and is out of
 scope; model ids keep their `models/` prefix exactly as listed). Qwen has no fixed default: its base URL is workspace- and region-specific

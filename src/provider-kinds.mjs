@@ -226,6 +226,26 @@ export const PROVIDER_KINDS = {
     apiVersionHint: 'optional',
     docs: 'https://www.workbuddy.ai/docs/cli/env-vars'
   },
+  // GitHub Copilot via the GitHub Models inference API: OpenAI-compatible and
+  // keyed by a GitHub personal access token (fine-grained PAT with the
+  // `models` scope, or GITHUB_TOKEN). Base URL verified against the GitHub
+  // Models quickstart and published client samples.
+  copilot: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: 'https://github.com/settings/tokens',
+    cliHint: 'test -n "$GITHUB_TOKEN" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$GITHUB_TOKEN" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'GitHub Copilot',
+    envKey: 'GITHUB_TOKEN',
+    endpointKey: 'COPILOT_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://models.github.ai/inference',
+    endpointDefault: 'https://models.github.ai/inference',
+    baseUrl: 'https://models.github.ai/inference',
+    authModes: ['api-key'],
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional',
+    docs: 'https://docs.github.com/en/github-models/quickstart'
+  },
   // Google Gemini via the AI Studio OpenAI-compatible layer
   // (GET <base>/models returns ids with the `models/` prefix; both
   // `gemini-x` and `models/gemini-x` are accepted, so ids pass through
