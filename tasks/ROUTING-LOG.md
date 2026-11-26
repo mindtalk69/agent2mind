@@ -18,6 +18,8 @@ Wiki log entries (LLM Wiki pattern; ignored by parseRoutingLog):
 2026-11-26 | muse | ui | public/app.js,public/style.css,test/providers-panel-polish.test.mjs | merged | providers-panel-polish P1: logo+name+status headers, ordered meta, icon+label actions, tooltips, Support from registry URLs; 974/975 full
 2026-11-26 | muse | ui fix | public/app.js,public/style.css,test/providers-panel-polish.test.mjs | merged | providers-panel-polish B1 fix: card overflow visible, hover z-index, viewport flip, data-tip escaping; 975/976 full
 2026-11-26 | codebuddy | review | tasks/providers-panel-polish.review.md | merged | providers-panel-polish P2: REJECT 1 blocking (tooltip clipping) — fixed and re-merged; all else accepted
+2026-11-26 | agy | ui | public/app.js,public/style.css,public/compact-panel.css,test/agent-model-chip.test.mjs | merged | agent-model-chip: model chip visible in character view (CSS hide replaced), 8 new tests; full 983/984
+2026-11-26 | muse | core | src/server.mjs | merged | provider-scan-cache: provider routes reuse the cached scan with write invalidation; measured ~50s→fast; architecture-view:432 now passes (0 cancelled); timed out after commit, lead-verified
 
 ## [2026-11-04] ingest | LLM Wiki pattern + consistency remediation
 
