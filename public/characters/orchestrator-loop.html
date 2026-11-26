@@ -12,6 +12,9 @@
   svg { display: block; width: 320px; height: 320px; overflow: visible; }
   .pivot { transform-box: fill-box; }
   .loop { animation-duration: 6s; animation-timing-function: linear; animation-iteration-count: infinite; }
+  /* Task tempo: the host sets data-pose on <html>; idle rests slow, work plays brisk. */
+  html[data-pose="idle"] .loop, html[data-pose="settled"] .loop { animation-duration: 9s; }
+  html[data-pose="checking"] .loop, html[data-pose="working"] .loop, html[data-pose="planning"] .loop { animation-duration: 4.5s; }
 
   /* Head: study card A (left) -> study card B (right) -> nod x2 -> settle. */
   @keyframes oc-head {
@@ -50,6 +53,16 @@
     56%, 72% { opacity: 1; }
   }
   .oc-card-edge { animation-name: oc-card-edge; }
+
+  /* Dispatch ripple: silent unless the Orchestrator is working a real task. */
+  .oc-ripple { opacity: 0; }
+  html[data-pose="working"] .oc-ripple { opacity: 1; animation-name: oc-ripple; }
+  @keyframes oc-ripple {
+    0% { transform: scale(.55); opacity: 0; }
+    18% { opacity: .8; }
+    70% { transform: scale(1.5); opacity: 0; }
+    100% { transform: scale(1.5); opacity: 0; }
+  }
 
   /* Right hand rides the card forward and back. */
   @keyframes oc-hand {
@@ -166,6 +179,9 @@
     <!-- mouth: small, decisive -->
     <path d="M150 160 Q160 163 170 160" fill="none" stroke="#7a4a36" stroke-width="2" stroke-linecap="round"/>
   </g>
+
+  <!-- dispatch ripple: only while working -->
+  <ellipse class="pivot loop oc-ripple" cx="226" cy="214" rx="34" ry="12" fill="none" stroke="#79AFFF" stroke-width="2.5"/>
 </svg>
 </div>
 </body>

@@ -641,12 +641,52 @@
     };
   }
 
+  // Review workload comes from the same execution scope the run line reads:
+  // results awaiting review mean the reviewer has work; anything else is
+  // an honest idle, never a claim of verified output.
+  function deriveReviewer(input) {
+    const opts = input || {};
+    const exec = (opts.execution && opts.execution.scope) || null;
+    const awaiting = exec ? Number(exec.awaitingReview) || 0 : 0;
+    const failed = exec ? Number(exec.failed) || 0 : 0;
+    const base = {
+      role: 'Independent verification',
+      roleDetail: 'Reviews worker results before they count as done. Never dispatches.',
+      scope: 'result review only'
+    };
+    if (awaiting > 0) {
+      return {
+        ...base,
+        state: 'checking',
+        stateLabel: 'Reviewing',
+        tone: 'amber',
+        active: true,
+        detail: `${awaiting} result${awaiting === 1 ? '' : 's'} awaiting review`,
+        activity: 'Reviewing results',
+        hasLiveActivity: true,
+        observed: true
+      };
+    }
+    return {
+      ...base,
+      state: 'idle',
+      stateLabel: failed > 0 ? 'Attention' : 'Standing by',
+      tone: failed > 0 ? 'coral' : 'idle',
+      active: false,
+      detail: failed > 0 ? `${failed} failed — see failures before re-review` : 'No results awaiting review',
+      activity: 'Standing by',
+      hasLiveActivity: false,
+      observed: true
+    };
+  }
+
   function deriveCoordination(input) {
     const opts = input || {};
     const coordination = opts.coordination || null;
     const stage = opts.stage || deriveStage(opts.planState, coordination && coordination.plan);
     const hermes = deriveHermes({ ...opts, stage, coordination });
     const jev = deriveJev({ ...opts, coordination });
+    const reviewer = deriveReviewer({ ...opts, coordination });
     const live = !!(coordination && coordination.observed && coordination.collaboration && coordination.collaboration.live);
     const collaboration = {
       live,
@@ -668,6 +708,7 @@
     return {
       hermes,
       jev,
+      reviewer,
       collaboration,
       coordination,
       plan: coordination && coordination.plan ? coordination.plan : null,

@@ -17,17 +17,21 @@ function section(startMarker, endMarker) {
 
 const orchestrator = section('function archOrchestratorHtml(model) {', 'function archGateHtml(model) {');
 
-test('the Orchestrator is a parent container with two independently selectable roles', () => {
+test('the Orchestrator is a parent container with three independently selectable roles', () => {
   assert.match(orchestrator, /class="orchestrator-panel/);
   assert.match(orchestrator, /data-arch-hermes/);
   assert.match(orchestrator, /data-arch-jev/);
+  assert.match(orchestrator, /data-arch-reviewer/);
   assert.match(app, /data-inspect="hermes"/);
   assert.match(app, /data-inspect="jev"/);
+  assert.match(app, /data-inspect="reviewer"/);
   assert.match(orchestrator, /data-expand="hermes"/);
   assert.match(orchestrator, /data-expand="jev"/);
+  assert.match(orchestrator, /data-expand="reviewer"/);
   assert.match(orchestrator, /data-inspect="orchestrator"/);
   assert.match(orchestrator, /Agent Coordinator/);
   assert.match(orchestrator, /Orchestration Partner/);
+  assert.match(orchestrator, /Independent verification/);
 });
 
 test('Hermes is the only visible agent dispatch point and owns task assignment', () => {

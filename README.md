@@ -805,7 +805,7 @@ The design system, state precedence, motion rules and verification are documente
   task, state, indeterminate progress when no percentage exists, and the latest recorded result. Every
   worker panel carries its own identity accent from the shared registry (`public/agent-identity.js`),
   assigned by agent ID and stable across reloads, and the assignment edge enters through Hermes.
-- **Inspector and activity** — contextual details for the Orchestrator container, Hermes, JEV, an
+- **Inspector and activity** — contextual details for the Orchestrator container, Hermes, JEV, Reviewer, an
   agent, task, connection or gate, plus an expandable timeline of session actions, project dispatches
   and gate days. Selecting an agent highlights its assignment path through Hermes. The Orchestrator's
   `N failed` count is a button: it opens the failed tasks for the current source and scope with agent,

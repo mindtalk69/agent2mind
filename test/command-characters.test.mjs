@@ -26,6 +26,32 @@ test('boss distinguishes planning, execution and human decisions using structure
   assert.equal(command.poseFor('orchestrator', { observed: true, state: 'unknown' }, true).pose, 'unknown');
 });
 
+test('reviewer pose follows the review queue, never busyness theatre', () => {
+  assert.equal(command.poseFor('reviewer', { active: true }, false).pose, 'unknown', 'stale data never animates');
+  assert.equal(command.poseFor('reviewer', { state: 'checking', active: true, detail: '2 results awaiting review' }, true).pose, 'checking');
+  const checking = command.poseFor('reviewer', { state: 'checking', stateLabel: 'Reviewing', detail: '2 results awaiting review' }, true);
+  assert.equal(checking.label, 'Reviewing', 'recorded label is kept');
+  assert.equal(command.poseFor('reviewer', { state: 'idle', tone: 'idle' }, true).pose, 'idle', 'empty queue is an honest idle');
+  assert.equal(command.poseFor('reviewer', { state: 'idle', tone: 'coral', detail: '1 failed' }, true).pose, 'attention', 'failed runs ask for a look first');
+});
+
+test('reviewer derivation reads the execution scope the run line reads', () => {
+  const model = globalThis.ARCH_MODEL;
+  const reviewOf = (scope) => model.deriveCoordination({ execution: { scope } }).reviewer;
+  const busy = reviewOf({ awaitingReview: 2, failed: 0 });
+  assert.equal(busy.state, 'checking');
+  assert.equal(busy.active, true);
+  assert.match(busy.detail, /2 results awaiting review/);
+  const idle = reviewOf({ awaitingReview: 0, failed: 0 });
+  assert.equal(idle.state, 'idle');
+  assert.equal(idle.active, false);
+  const failed = reviewOf({ awaitingReview: 0, failed: 1 });
+  assert.equal(failed.tone, 'coral');
+  assert.match(failed.detail, /failed/);
+  const pose = command.poseFor('reviewer', busy, true);
+  assert.equal(pose.pose, 'checking', 'derived state maps straight to the checking pose');
+});
+
 test('history and connection signals never create invented process captions', () => {
   assert.equal(command.captionFor({ kind: 'snapshot' }), '');
   assert.equal(command.captionFor({ kind: 'tool', label: 'run tests' }), 'Tool activity · run tests');

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'characters');
-const loops = ['orchestrator-loop.html', 'hermes-loop.html', 'jev-loop.html'];
+const loops = ['orchestrator-loop.html', 'hermes-loop.html', 'jev-loop.html', 'reviewer-loop.html'];
 
 for (const file of loops) {
   test(`${file} is a self-contained 6s seamless loop`, () => {
@@ -32,14 +32,24 @@ for (const file of loops) {
   });
 }
 
-test('loop trio shares stage, duration and accent contract', () => {
-  const [oc, he, je] = loops.map((f) => readFileSync(join(dir, f), 'utf8'));
-  for (const html of [oc, he, je]) {
+test('loop quartet shares stage, duration and accent contract', () => {
+  const [oc, he, je, rv] = loops.map((f) => readFileSync(join(dir, f), 'utf8'));
+  for (const html of [oc, he, je, rv]) {
     assert.ok(html.includes('background: transparent'), 'transparent stage');
   }
   assert.ok(oc.includes('#79AFFF'), 'orchestrator cyan');
   assert.ok(he.includes('#B69AFF'), 'hermes violet');
   assert.ok(je.includes('#48DDC5'), 'jev teal');
+  assert.ok(rv.includes('#3DD68C'), 'reviewer mint');
   // JEV stays verdict-neutral: no check/cross glyphs anywhere.
   assert.ok(!/✓|✗|✔|✘/.test(je), 'no verdict glyphs');
+});
+
+test('loops match motion tempo to the host pose', () => {
+  for (const file of loops) {
+    const html = readFileSync(join(dir, file), 'utf8');
+    assert.ok(html.includes('html[data-pose="idle"]'), `${file} rests slow when idle`);
+    assert.ok(html.includes('html[data-pose="working"]'), `${file} plays brisk when working`);
+    assert.ok(html.includes('html.paused'), `${file} holds on unknown pose`);
+  }
 });

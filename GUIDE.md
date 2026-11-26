@@ -490,7 +490,7 @@ The failure classes, and what each one is *telling you*:
 | `repair` | you fixed it by hand afterwards | the brief was underspecified — this is the real cost |
 | `slow` | finished but took 30+ min | budget it, or move it to a faster lane |
 
-Above the agent cards, the **coordinators** strip shows Claude, Hermes and JEV with the path the
+Above the agent cards, the **coordinators** strip shows Claude, Hermes and JEV, plus the Reviewer, with the path the
 dashboard's own account resolves (or `not on PATH`; JEV is a service and has no CLI). They are
 observed in this strip. Worker eligibility follows `policy.coordinators`: Claude may
 receive a project lane when removed from that list; Hermes and JEV are never workers. A `hermes   not on
@@ -523,7 +523,7 @@ panel carries its own accent, and mint/amber/coral report completion, waiting an
   provider mark, role, model, current task, state, real metrics and the latest recorded result.
   `running` means the provider reports active capacity or a real deploy request is in flight;
   unknown progress is shown as indeterminate, never as a made-up percentage.
-- **Inspector** — select the container, Hermes, JEV, an agent, a task chip, an edge or the review
+- **Inspector** — select the container, Hermes, JEV, Reviewer, an agent, a task chip, an edge or the review
   gate. The selected agent gets a cyan outline and Hermes gets a path outline while execution state
   stays mint/amber/coral; unrelated branches dim. On a phone the inspector opens as a bottom sheet
   when selected. On desktop the constrained inspector scrolls with a themed rail; long Hermes/JEV or

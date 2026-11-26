@@ -10,6 +10,9 @@
   svg { display: block; width: 320px; height: 320px; overflow: visible; }
   .pivot { transform-box: fill-box; }
   .loop { animation-duration: 6s; animation-timing-function: linear; animation-iteration-count: infinite; }
+  /* Task tempo: the host sets data-pose on <html>; idle rests slow, work plays brisk. */
+  html[data-pose="idle"] .loop, html[data-pose="settled"] .loop { animation-duration: 9s; }
+  html[data-pose="checking"] .loop, html[data-pose="working"] .loop, html[data-pose="planning"] .loop { animation-duration: 4.5s; }
 
   /* Lean in to compare, hold to think, settle back. Wraps head + torso + arms. */
   @keyframes je-lean {

@@ -6,6 +6,7 @@
  *   - orchestrator : cinematic tuxedo boss
  *   - hermes       : coordinating professor (violet)
  *   - jev          : analytical routing check professor (teal)
+ *   - reviewer     : verification lead with stamp (mint)
  *
  * Truthfulness rules:
  *   - Stale / unknown data forces pose 'unknown'
@@ -97,6 +98,26 @@
         return { pose: 'planning', label: data.stateLabel || 'Coordinating', detail: data.detail || 'Arranging agent lanes' };
       }
       return { pose: 'idle', label: data.stateLabel || 'Ready', detail: data.detail || 'Standing by' };
+    }
+
+    if (role === 'reviewer') {
+      // Review workload is the execution scope's awaiting-review count, so a
+      // checking pose always means real results are waiting — never busyness
+      // theatre. A failed run is attention, not a verdict on any one result.
+      if (!isFresh || !data) {
+        return { pose: 'unknown', label: 'State unknown', detail: 'Waiting for authoritative updates' };
+      }
+      const state = data.state || 'idle';
+      if (['unknown', 'disconnected'].includes(state)) {
+        return { pose: 'unknown', label: 'Not observed', detail: data.detail || 'Review queue unverified' };
+      }
+      if (state === 'checking' || data.active === true) {
+        return { pose: 'checking', label: data.stateLabel || 'Reviewing', detail: data.detail || 'Inspecting results' };
+      }
+      if (data.tone === 'coral' || state === 'failed') {
+        return { pose: 'attention', label: data.stateLabel || 'Attention', detail: data.detail || 'Failed results need a look first' };
+      }
+      return { pose: 'idle', label: data.stateLabel || 'Standing by', detail: data.detail || 'No results awaiting review' };
     }
 
     if (role === 'jev') {

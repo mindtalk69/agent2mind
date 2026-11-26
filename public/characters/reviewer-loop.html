@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reviewer — verification loop (6s seamless)</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  .stage { width: 320px; height: 320px; }
+  svg { display: block; width: 320px; height: 320px; overflow: visible; }
+  .pivot { transform-box: fill-box; }
+  .loop { animation-duration: 6s; animation-timing-function: linear; animation-iteration-count: infinite; }
+
+  /* Task tempo follows the host pose: calm when idle, brisk when reviewing. */
+  html[data-pose="idle"] .loop, html[data-pose="settled"] .loop { animation-duration: 9s; }
+  html[data-pose="checking"] .loop, html[data-pose="working"] .loop, html[data-pose="planning"] .loop { animation-duration: 4.5s; }
+
+  /* Head: study checklist (left) -> compare document (right) -> nod approve. */
+  @keyframes rv-head {
+    0%, 100% { transform: rotate(0deg); }
+    10% { transform: rotate(-5deg); }
+    24% { transform: rotate(-5deg); }
+    36% { transform: rotate(5deg); }
+    50% { transform: rotate(5deg); }
+    58%, 62% { transform: rotate(0deg) translateY(3px); }
+    66%, 70% { transform: rotate(0deg) translateY(3px); }
+    78% { transform: rotate(0deg); }
+  }
+  .rv-head { transform-origin: 50% 88%; animation-name: rv-head; }
+
+  /* Pupils follow the studied side. */
+  @keyframes rv-pupils {
+    0%, 50%, 100% { transform: translate(0, 0); }
+    12%, 24% { transform: translate(-4px, 1px); }
+    36%, 48% { transform: translate(4px, 1px); }
+    58%, 70% { transform: translate(0, -1px); }
+  }
+  .rv-pupils { animation-name: rv-pupils; }
+
+  /* Blinks. */
+  @keyframes rv-blink {
+    0%, 9%, 13%, 55%, 59%, 100% { transform: scaleY(1); }
+    11%, 57% { transform: scaleY(.08); }
+  }
+  .rv-blink { transform-origin: 50% 50%; animation-name: rv-blink; }
+
+  /* Stamp arm: hover, then slam at the verdict moment, then lift. */
+  @keyframes rv-stamp {
+    0%, 40%, 100% { transform: translate(0, 0) rotate(0deg); }
+    48% { transform: translate(0, -8px) rotate(-3deg); }
+    54%, 58% { transform: translate(-6px, 26px) rotate(0deg); }
+    66% { transform: translate(0, -4px) rotate(0deg); }
+    74% { transform: translate(0, 0) rotate(0deg); }
+  }
+  .rv-stamp { transform-origin: 50% 0%; animation-name: rv-stamp; }
+
+  /* Approval seal pops with the slam. */
+  @keyframes rv-seal {
+    0%, 53%, 100% { transform: scale(.4); opacity: 0; }
+    58%, 72% { transform: scale(1); opacity: 1; }
+    80% { transform: scale(1); opacity: .9; }
+  }
+  .rv-seal { transform-origin: 50% 50%; animation-name: rv-seal; }
+  @keyframes rv-sealring {
+    0%, 53%, 100% { transform: scale(.6); opacity: 0; }
+    58% { transform: scale(1.5); opacity: .8; }
+    70% { transform: scale(1.9); opacity: 0; }
+  }
+  .rv-sealring { transform-origin: 50% 50%; animation-name: rv-sealring; }
+
+  /* Checklist ticks fill as the review proceeds. */
+  @keyframes rv-tick1 {
+    0%, 18%, 100% { opacity: .25; }
+    26%, 92% { opacity: 1; }
+  }
+  .rv-tick1 { animation-name: rv-tick1; }
+  @keyframes rv-tick2 {
+    0%, 34%, 100% { opacity: .25; }
+    42%, 92% { opacity: 1; }
+  }
+  .rv-tick2 { animation-name: rv-tick2; }
+
+  /* Slow breathing. */
+  @keyframes rv-torso {
+    0%, 100% { transform: scaleY(1); }
+    30% { transform: scaleY(1.012); }
+    60% { transform: scaleY(1.004); }
+    80% { transform: scaleY(1); }
+  }
+  .rv-torso { transform-origin: 50% 100%; animation-name: rv-torso; }
+  /* Host page pauses the loop when its state is unknown; honour reduced motion. */
+  html.paused *, html.paused { animation-play-state: paused !important; }
+  @media (prefers-reduced-motion: reduce) { * { animation-play-state: paused !important; } }
+</style>
+</head>
+<body>
+<div class="stage">
+<svg viewBox="0 0 320 320" role="img" aria-label="Reviewer verification loop">
+  <defs>
+    <linearGradient id="rv-suit" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0%" stop-color="#16282a"/>
+      <stop offset="55%" stop-color="#0b1414"/>
+      <stop offset="100%" stop-color="#060c0c"/>
+    </linearGradient>
+    <linearGradient id="rv-face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e3b78c"/>
+      <stop offset="100%" stop-color="#c08a5e"/>
+    </linearGradient>
+    <linearGradient id="rv-desk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#182832"/>
+      <stop offset="100%" stop-color="#0e1418"/>
+    </linearGradient>
+  </defs>
+
+  <!-- grounding accent glow (no backdrop) -->
+  <ellipse cx="160" cy="306" rx="104" ry="9" fill="#3DD68C" opacity=".14"/>
+
+  <!-- desk -->
+  <polygon points="28,252 292,252 312,314 8,314" fill="url(#rv-desk)" stroke="#2a3a3a" stroke-width="2"/>
+  <line x1="28" y1="252" x2="292" y2="252" stroke="#3a5a52" stroke-width="2"/>
+
+  <!-- checklist board (left, studied first) -->
+  <g transform="translate(36,186)">
+    <rect x="0" y="0" width="100" height="60" rx="7" fill="#182832" stroke="#3a4a4a" stroke-width="2"/>
+    <rect x="0" y="0" width="100" height="14" rx="7" fill="#22343a"/>
+    <line x1="10" y1="28" x2="58" y2="28" stroke="#7d8aa5" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="40" x2="48" y2="40" stroke="#525f7d" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="52" x2="62" y2="52" stroke="#525f7d" stroke-width="3" stroke-linecap="round"/>
+    <path class="pivot loop rv-tick1" d="M70 24 l6 6 l12 -14" fill="none" stroke="#3DD68C" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path class="pivot loop rv-tick2" d="M70 40 l6 6 l12 -14" fill="none" stroke="#3DD68C" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- document under review (right, stamped) -->
+  <g transform="translate(184,186)">
+    <rect x="0" y="0" width="100" height="60" rx="7" fill="#182832" stroke="#3a4a4a" stroke-width="2"/>
+    <line x1="10" y1="13" x2="66" y2="13" stroke="#9fb4a8" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="25" x2="82" y2="25" stroke="#5f7170" stroke-width="3" stroke-linecap="round"/>
+    <line x1="10" y1="37" x2="52" y2="37" stroke="#5f7170" stroke-width="3" stroke-linecap="round"/>
+    <circle class="pivot loop rv-sealring" cx="72" cy="44" r="13" fill="none" stroke="#3DD68C" stroke-width="2.5"/>
+    <g class="pivot loop rv-seal">
+      <circle cx="72" cy="44" r="12" fill="none" stroke="#3DD68C" stroke-width="3"/>
+      <path d="M66 44 l4.5 4.5 L79 37" fill="none" stroke="#3DD68C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- torso -->
+  <g class="pivot loop rv-torso">
+    <path d="M78 314 V238 C78 198 118 182 160 182 C202 182 242 198 242 238 V314 Z"
+          fill="url(#rv-suit)" stroke="#2c3a3a" stroke-width="2"/>
+    <!-- shirt + tie -->
+    <polygon points="146,184 174,184 160,244" fill="#edf0ea"/>
+    <polygon points="155,190 165,190 162,224 160,232 158,224" fill="#31464a" stroke="#3DD68C" stroke-width="1"/>
+    <circle cx="160" cy="206" r="2.6" fill="#3DD68C"/>
+    <!-- lapels -->
+    <path d="M146 184 L128 210 L142 236 L150 200 Z" fill="#161e1e" stroke="#334444" stroke-width="1.2"/>
+    <path d="M174 184 L192 210 L178 236 L170 200 Z" fill="#161e1e" stroke="#334444" stroke-width="1.2"/>
+    <!-- mint rim light, key from upper left -->
+    <path d="M242 238 C242 198 202 182 160 182" fill="none" stroke="#3DD68C" stroke-width="2.5" opacity=".5"/>
+  </g>
+
+  <!-- left hand resting on desk -->
+  <g transform="translate(88,258)">
+    <rect x="-16" y="-8" width="34" height="20" rx="9" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+  </g>
+
+  <!-- right hand: holds the stamp -->
+  <g class="pivot loop rv-stamp">
+    <g transform="translate(238,238)">
+      <rect x="-11" y="-34" width="22" height="20" rx="6" fill="#22343a" stroke="#3DD68C" stroke-width="2"/>
+      <rect x="-4" y="-14" width="8" height="14" fill="#8a5f46"/>
+      <rect x="-16" y="0" width="32" height="10" rx="3" fill="#31464a" stroke="#3DD68C" stroke-width="1.5"/>
+      <rect x="-16" y="-8" width="34" height="20" rx="9" fill="#dba87e" stroke="#4a3428" stroke-width="1.6"/>
+      <path d="M-16 -2 H18" fill="none" stroke="#b57e56" stroke-width="1.4"/>
+    </g>
+  </g>
+
+  <!-- head -->
+  <g class="pivot loop rv-head">
+    <circle cx="160" cy="122" r="42" fill="url(#rv-face)" stroke="#4a3428" stroke-width="2"/>
+    <ellipse cx="122" cy="126" rx="5" ry="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.4"/>
+    <ellipse cx="198" cy="126" rx="5" ry="8" fill="#dba87e" stroke="#4a3428" stroke-width="1.4"/>
+    <!-- hair -->
+    <path d="M120 112 C122 82 140 68 160 68 C182 68 198 84 200 110 C186 100 172 96 160 98 C146 100 132 104 120 112 Z" fill="#1a2222"/>
+    <path d="M120 108 C121 120 122 128 124 134 L130 132 C128 124 127 116 127 108 Z" fill="#1a2222"/>
+    <path d="M200 108 C199 120 198 128 196 134 L190 132 C192 124 193 116 193 108 Z" fill="#1a2222"/>
+    <!-- review visor -->
+    <rect x="126" y="110" width="68" height="17" rx="8" fill="#0a1414" stroke="#3DD68C" stroke-width="2" opacity=".92"/>
+    <g class="pivot loop rv-blink">
+      <g class="pivot loop rv-pupils">
+        <circle cx="142" cy="118" r="2.6" fill="#e8f4ee"/>
+        <circle cx="178" cy="118" r="2.6" fill="#e8f4ee"/>
+      </g>
+    </g>
+    <!-- mouth: small, assessing -->
+    <path d="M150 160 Q160 161 170 160" fill="none" stroke="#7a4a36" stroke-width="2" stroke-linecap="round"/>
+  </g>
+</svg>
+</div>
+</body>
+</html>

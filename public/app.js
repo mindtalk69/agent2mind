@@ -31,7 +31,7 @@ const ARCH_UI = {
   drawerOpener: null,
   // Inline expansion per coordination component. Hermes, JEV and the parent
   // expand independently and never auto-expand on events.
-  expanded: { orch: false, hermes: false, jev: false },
+  expanded: { orch: false, hermes: false, jev: false, reviewer: false },
   activeOnly: false,
   hideInactiveEdges: false
 };
@@ -51,7 +51,7 @@ const ARCH_VIEWS = new Map();
 function archExpansionDefaults() {
   // Only called at runtime, once ARCH_LAYOUT is initialized.
   const full = ARCH_LAYOUT.density === 'full';
-  return { orch: full, hermes: full, jev: full };
+  return { orch: full, hermes: full, jev: full, reviewer: full };
 }
 function archSaveView(key) {
   if (!key) return;
@@ -2337,7 +2337,8 @@ function archCommandPoses(model) {
   return {
     orchestrator: lib.poseFor('orchestrator', { stage, state: stage ? stage.key : 'idle', detail: stage ? stage.label : '', overall: archOverall(model) }, fresh),
     hermes: lib.poseFor('hermes', coord.hermes || {}, fresh),
-    jev: lib.poseFor('jev', coord.jev || {}, fresh)
+    jev: lib.poseFor('jev', coord.jev || {}, fresh),
+    reviewer: lib.poseFor('reviewer', coord.reviewer || { state: 'idle' }, fresh)
   };
 }
 
@@ -2352,11 +2353,16 @@ function archCommandPortrait(role, pose) {
 }
 
 // A loop only plays while the role's state is known; unknown (stale or
-// disconnected) holds the first frame instead of implying live work.
+// disconnected) holds the first frame instead of implying live work. The
+// pose also travels into the loop document so each role's motion matches its
+// task: idle rests slow, working/checking/planning play brisk.
 function archSyncLoop(portrait) {
   try {
     const doc = portrait && portrait.querySelector('iframe')?.contentDocument;
-    if (doc) doc.documentElement.classList.toggle('paused', portrait.dataset.commandPose === 'unknown');
+    if (!doc) return;
+    const pose = portrait.dataset.commandPose || 'unknown';
+    doc.documentElement.dataset.pose = pose;
+    doc.documentElement.classList.toggle('paused', pose === 'unknown');
   } catch { /* cross-origin or not loaded yet: the loop just keeps playing */ }
 }
 
@@ -2457,6 +2463,14 @@ function archMatrixTokensForJev(jev) {
   push(jev.stateLabel || jev.state);
   if (jev.detail) String(jev.detail).split(/[\s_\/|•·,;]+/).filter(Boolean).slice(0, 4).forEach((w) => push(w));
   out.push('VERDICT:CHECK', 'PROB_CHECK', 'SCOPE_VALID');
+  return out.slice(0, 40);
+}
+function archMatrixTokensForReviewer(reviewer) {
+  const out = ['REVIEW://GATE'];
+  const push = (t) => { const c = archMatrixCleanToken(t); if (c && !out.includes(c)) out.push(c); };
+  push(reviewer.stateLabel || reviewer.state);
+  if (reviewer.detail) String(reviewer.detail).split(/[\s_\/|•·,;]+/).filter(Boolean).slice(0, 4).forEach((w) => push(w));
+  out.push('VERIFY_OK', 'AUDIT_PASS', 'STAMP_SEALED');
   return out.slice(0, 40);
 }
 
@@ -2733,6 +2747,7 @@ function archOrchestratorHtml(model) {
   const selected = ARCH_UI.selection.kind === 'orchestrator';
   const hSelected = ARCH_UI.selection.kind === 'hermes';
   const jSelected = ARCH_UI.selection.kind === 'jev';
+  const rSelected = ARCH_UI.selection.kind === 'reviewer';
   const agentPath = ARCH_UI.selection.kind === 'agent'
     || ARCH_UI.selection.kind === 'task'
     || (ARCH_UI.selection.kind === 'connection' && ARCH_UI.selection.edgeKind === 'dispatch');
@@ -2750,7 +2765,7 @@ function archOrchestratorHtml(model) {
   const planChip = recordedPlan
     ? `<span class="state-chip ${archTone(recordedPlan.tone)}" data-plan-chip title="Current plan revision, blocking findings and execution authorization">Plan · ${esc(recordedPlan.stateLabel)}${recordedPlan.revision != null ? ' · r' + esc(String(recordedPlan.revision)) : ''}${recordedPlan.blocking && recordedPlan.blocking.length ? ' · ' + recordedPlan.blocking.length + ' blocking' : ''}</span>`
     : '';
-  const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev;
+  const anyExpanded = ARCH_UI.expanded.orch || ARCH_UI.expanded.hermes || ARCH_UI.expanded.jev || ARCH_UI.expanded.reviewer;
   const orchTokens = archMatrixTokensForOrchestrator(model);
   const orchSig = archMatrixSig(orchTokens);
   const orchMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(orchSig)}" aria-hidden="true">${archPanelMatrixHtml(orchTokens)}</div>`;
@@ -2760,10 +2775,16 @@ function archOrchestratorHtml(model) {
   const jevTokens = archMatrixTokensForJev(jev);
   const jevSig = archMatrixSig(jevTokens);
   const jevMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(jevSig)}" aria-hidden="true">${archPanelMatrixHtml(jevTokens)}</div>`;
+  const reviewer = coordination.reviewer || { state: 'idle', stateLabel: 'Standing by', tone: 'idle', active: false, detail: 'No results awaiting review', role: 'Independent verification' };
+  const reviewerTokens = archMatrixTokensForReviewer(reviewer);
+  const reviewerSig = archMatrixSig(reviewerTokens);
+  const reviewerMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(reviewerSig)}" aria-hidden="true">${archPanelMatrixHtml(reviewerTokens)}</div>`;
   const hermesWorking = !!(hermes.active || hermes.state === 'running');
   const jevWorking = !!(jev.active || jev.state === 'running');
+  const reviewerWorking = !!reviewer.active;
   const jevActivity = jevWorking ? 'working' : esc(jev.state || 'idle');
-  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" data-activity="${orchestrator.active ? 'working' : 'idle'}" aria-label="Orchestrator — shared coordination container for Hermes and JEV">
+  const reviewerActivity = reviewerWorking ? 'working' : esc(reviewer.state || 'idle');
+  return `<section class="orchestrator-panel ${selected ? 'is-selected' : ''} ${orchestrator.active ? 'is-active' : ''}" data-arch-orchestrator data-expand-root="orch" data-activity="${orchestrator.active ? 'working' : 'idle'}" aria-label="Orchestrator — shared coordination container for Hermes, JEV and Reviewer">
     ${orchMatrix}
     <div class="cco-top">
       ${archCommandPortrait('orchestrator', poses && poses.orchestrator)}<span class="orch-core">${archOrchestrationSymbol()}<span class="core-ring" aria-hidden="true"></span></span><span class="orch-dispatch-anchor" data-dispatch-anchor aria-hidden="true" title="Dispatch anchor — Orchestrator events originate here"><i></i></span>
@@ -2786,7 +2807,7 @@ function archOrchestratorHtml(model) {
       <div class="claude-strip" id="arch-claude" aria-label="Claude Code sessions">${claudeStripHtml()}</div>
       <div class="process-caption" id="arch-process-caption" role="status" aria-live="polite" hidden></div>
     </div>
-    <div class="cco-coords" aria-label="Hermes and JEV inside the Orchestrator">
+    <div class="cco-coords" aria-label="Hermes, JEV and Reviewer inside the Orchestrator">
       <article class="coord-panel hermes ${hSelected ? 'is-selected' : ''} ${agentPath ? 'is-path' : ''} ${hermes.active ? 'is-active' : ''}" data-arch-hermes data-expand-root="hermes" data-activity="${hermesWorking ? 'working' : esc(hermes.state || 'idle')}" aria-labelledby="arch-hermes-title">
         ${hermesMatrix}
         <h5 id="arch-hermes-title" class="sr-only">Hermes, Agent Coordinator</h5>
@@ -2827,6 +2848,21 @@ function archOrchestratorHtml(model) {
           </span>
         </div>
         ${ARCH_UI.expanded.jev ? archExpandHtml('jev', model) : ''}
+      </article>
+      <article class="coord-panel reviewer ${rSelected ? 'is-selected' : ''} ${reviewerWorking ? 'is-active' : ''}" data-arch-reviewer data-expand-root="reviewer" data-activity="${reviewerActivity}" aria-labelledby="arch-reviewer-title">
+        ${reviewerMatrix}
+        <h5 id="arch-reviewer-title" class="sr-only">Reviewer, Independent verification</h5>
+        <div class="cco-sum">
+          ${archCommandPortrait('reviewer', poses && poses.reviewer)}
+          <div class="cco-id"><b>Reviewer</b><span>${esc(reviewer.role)}</span></div>
+          <span class="state-chip ${archTone(reviewer.tone)}">${esc(reviewer.stateLabel)}</span>
+          <div class="cco-activity" title="${esc(reviewer.detail)}"><span class="coord-live ${reviewerWorking ? 'on' : ''}" aria-hidden="true"></span>${esc(reviewer.detail)}</div>
+          <span class="cco-actions">
+            <button type="button" class="cco-btn" data-expand="reviewer" aria-expanded="${ARCH_UI.expanded.reviewer ? 'true' : 'false'}" aria-label="${ARCH_UI.expanded.reviewer ? 'Collapse' : 'Expand'} the Reviewer summary">${ARCH_UI.expanded.reviewer ? 'Collapse' : 'Expand'}</button>
+            <button type="button" class="cco-btn" data-inspect="reviewer" aria-label="Open Reviewer details in the inspector">Details</button>
+          </span>
+        </div>
+        ${ARCH_UI.expanded.reviewer ? archExpandHtml('reviewer', model) : ''}
       </article>
     </div>
     ${ARCH_UI.expanded.orch ? archExpandHtml('orch', model) : ''}
@@ -3101,6 +3137,19 @@ function archExpandHtml(kind, model) {
   }
   const j = o.coordination.jev;
   const planHint = model.planState && model.planState.plan ? 'A generated layout is available for review.' : 'No generated layout is waiting for review.';
+  if (kind === 'reviewer') {
+    const scope = (o.execution && o.execution.scope) || {};
+    const awaiting = Number(scope.awaitingReview) || 0;
+    const failed = Number(scope.failed) || 0;
+    const completed = Number(scope.completed) || 0;
+    return `<div class="cco-expand" data-expand-box="reviewer">
+    <div class="cco-expand-grid">
+      <div><span class="field-label">Review queue</span><p>${awaiting ? `${awaiting} result${awaiting === 1 ? '' : 's'} awaiting review` : 'Queue clear — nothing awaiting review'}.</p></div>
+      <div><span class="field-label">Pipeline</span><p>${completed} completed · ${failed} failed.</p></div>
+    </div>
+    <div class="cco-expand-note">The Reviewer verifies worker results before they count as done. Failures route through the failures panel, not this queue.</div>
+  </div>`;
+  }
   return `<div class="cco-expand" data-expand-box="jev">
     <div class="cco-expand-grid">
       <div><span class="field-label">Boundary</span><p>No direct dispatch to agents. Not an approval for every task.</p></div>
@@ -3110,13 +3159,13 @@ function archExpandHtml(kind, model) {
   </div>`;
 }
 
-const ARCH_EXPAND_GEN = { orch: 0, hermes: 0, jev: 0 };
+const ARCH_EXPAND_GEN = { orch: 0, hermes: 0, jev: 0, reviewer: 0 };
 
 // Independent expansion with a height glide (never a panel scale): siblings
 // move in flow while connectors redraw each frame, so lines never detach.
 // Rapid toggles kill the running glide and start from the current height.
 function archToggleExpand(kind) {
-  if (!['orch', 'hermes', 'jev'].includes(kind) || !ARCH_UI.model) return;
+  if (!['orch', 'hermes', 'jev', 'reviewer'].includes(kind) || !ARCH_UI.model) return;
   const on = !ARCH_UI.expanded[kind];
   ARCH_UI.expanded[kind] = on;
   archSaveView(ARCH_UI.viewKey);
@@ -3170,7 +3219,7 @@ function archToggleExpand(kind) {
 
 function archCollapseAll() {
   if (!ARCH_UI.model || (!ARCH_UI.expanded.orch && !ARCH_UI.expanded.hermes && !ARCH_UI.expanded.jev)) return;
-  ARCH_UI.expanded = { orch: false, hermes: false, jev: false };
+  ARCH_UI.expanded = { orch: false, hermes: false, jev: false, reviewer: false };
   archSaveView(ARCH_UI.viewKey);
   archSyncExpandButtons();
   archSyncCollapseAll();
@@ -3547,6 +3596,26 @@ function archInspectorJev() {
     <details class="inspector-sec" data-sec="jev-boundary"><summary>Collaboration boundary</summary><div class="inspector-sec-body"><p>The Hermes–JEV link is bidirectional in the architecture, but it only lights up on a real recorded exchange. No JEV → agent edges exist, because the application does not support direct JEV dispatch.</p></div></details>`;
 }
 
+function archInspectorReviewer(model) {
+  const o = model && model.orchestrator;
+  const review = (o && o.coordination && o.coordination.reviewer) || null;
+  const scope = (o && o.execution && o.execution.scope) || {};
+  const awaiting = Number(scope.awaitingReview) || 0;
+  const failed = Number(scope.failed) || 0;
+  const observed = !!(review && review.observed !== false);
+  return `<div class="inspector-banner ${observed ? archTone(review.tone) : 'idle'}"><span class="bd"></span><span><b>${esc(review ? review.stateLabel : 'Standing by')}</b> — ${esc(review ? review.detail : 'no results awaiting review')}.</span></div>
+    <div class="inspector-block"><h4>Review queue</h4><p>${awaiting ? `${awaiting} result${awaiting === 1 ? '' : 's'} awaiting review` : 'Queue clear — nothing is waiting for verification'}${failed ? ` · ${failed} failed` : ''}.</p></div>
+    <div class="inspector-fields">
+      <div class="inspector-field"><span>role</span><b>Independent verification</b></div>
+      <div class="inspector-field"><span>mode</span><b>on completion</b></div>
+      <div class="inspector-field"><span>scope</span><b>result review only</b></div>
+      <div class="inspector-field"><span>direct dispatch</span><b class="warn">none</b></div>
+      <div class="inspector-field"><span>live activity</span><b>${review && review.hasLiveActivity ? 'recorded' : 'not observed'}</b></div>
+    </div>
+    <details class="inspector-sec" data-sec="reviewer-activity"><summary>Observed activity</summary><div class="inspector-sec-body"><p>${observed ? 'The queue above is read from the same execution scope as the run line, never guessed.' : 'No review load is recorded in this view; the pose stays at rest rather than implying work.'}</p></div></details>
+    <details class="inspector-sec" data-sec="reviewer-boundary"><summary>Review boundary</summary><div class="inspector-sec-body"><p>The Reviewer verifies worker results after they return. It never dispatches, assigns, or approves routing — JEV owns the routing check, Hermes owns coordination.</p></div></details>`;
+}
+
 function execTaskListHtml(limit = 10) {
   const store = execStore();
   if (!LIVE || !execIsLiveStore(store) || EXEC.transport === 'legacy' || EXEC.mode !== 'live') return '';
@@ -3830,6 +3899,7 @@ function archInspect(kind, id, opener) {
   if (kind === 'agent' && id) selectArchNode({ kind: 'agent', id });
   else if (kind === 'hermes') selectArchNode({ kind: 'hermes', id: 'hermes' });
   else if (kind === 'jev') selectArchNode({ kind: 'jev', id: 'jev' });
+  else if (kind === 'reviewer') selectArchNode({ kind: 'reviewer', id: 'reviewer' });
   else selectArchNode({ kind: 'orchestrator', id: 'orchestrator' });
   archOpenDrawer(opener || null);
 }
@@ -3886,6 +3956,9 @@ function renderArchInspector() {
   } else if (selection.kind === 'jev') {
     head = archInspectorHead('Orchestration Partner', 'JEV', 'independent routing check · on demand');
     body = archInspectorJev(model);
+  } else if (selection.kind === 'reviewer') {
+    head = archInspectorHead('Independent verification', 'Reviewer', 'result review · never dispatches');
+    body = archInspectorReviewer(model);
   } else if (selection.kind === 'connection') {
     const card = archSelectedCard(model);
     const dispatch = selection.edgeKind === 'dispatch';
@@ -3959,6 +4032,8 @@ function applyArchSelection() {
   }
   const jev = root.querySelector('[data-arch-jev]');
   if (jev) jev.classList.toggle('is-selected', selection.kind === 'jev');
+  const reviewer = root.querySelector('[data-arch-reviewer]');
+  if (reviewer) reviewer.classList.toggle('is-selected', selection.kind === 'reviewer');
   const collab = root.querySelector('.collab-link');
   if (collab) collab.classList.toggle('is-selected', selection.kind === 'jev');
   root.querySelectorAll('.coord-inspect').forEach((button) => {
@@ -4056,7 +4131,7 @@ function selectArchNode(selection) {
     const hit = previousAgent ? document.querySelector(`[data-arch-agent="${String(previousAgent).replace(/"/g, '')}"] .agent-hit`) : null;
     if (hit) hit.focus({ preventScroll: true });
     else {
-      const selector = previous.kind === 'hermes' ? '[data-inspect="hermes"]' : previous.kind === 'jev' ? '[data-inspect="jev"]' : previous.kind === 'orchestrator' ? '[data-inspect="orchestrator"]' : null;
+      const selector = previous.kind === 'hermes' ? '[data-inspect="hermes"]' : previous.kind === 'jev' ? '[data-inspect="jev"]' : previous.kind === 'reviewer' ? '[data-inspect="reviewer"]' : previous.kind === 'orchestrator' ? '[data-inspect="orchestrator"]' : null;
       const node = selector ? document.querySelector(selector) : null;
       if (node) node.focus({ preventScroll: true });
       else {
