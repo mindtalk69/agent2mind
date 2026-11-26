@@ -41,7 +41,7 @@ before(async () => {
     AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
     JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '' }, stdio: 'ignore' });
   for (let i = 0; i < 100; i++) {
-    try { await fetch(base); return; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
+    try { await fetch(base, { signal: AbortSignal.timeout(1000) }); return; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
   }
   assert.fail('server did not start');
 });
