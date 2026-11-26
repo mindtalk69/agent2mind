@@ -42,6 +42,15 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
 8. **Runtimes.** Runtime adapters (dispatch, status, done, cancel) live in this repo, one module per
    runtime. Orca first (the `agent2mind-orca` repo stays a read-only panel); herdr after Orca; t3
    planned.
+9. **No fleet-wide cap.** A project may run as many tasks at once as it has ready, dispatchable lanes
+   in its `docs/agents/fleet.json`; only an explicit numeric `policy.maxConcurrentCeiling` lowers that.
+   The scheduler computes this live (`src/assessment.mjs` localEligibility). The `policy.maxConcurrent`
+   number written in a `fleet.json` is a snapshot from the last Apply and may be stale: do not
+   self-limit on it.
+
+Do not run Apply (`node src/cli.mjs apply`) until PRD task T12 is fixed: it rebuilds each project's
+`fleet.json` from `data/strategy.json`, which lists only `opencode` for agent2mind, and would drop
+nine lanes.
 
 Known gap: the generated lane tables below are built from `data/strategy.json`, which currently
 disagrees with `docs/agents/fleet.json` (PRD task T12). Route from `fleet.json`, not from the table.

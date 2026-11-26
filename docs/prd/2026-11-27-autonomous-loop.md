@@ -97,7 +97,7 @@ JEV call itself.
 | T9 | Tests per task; README/GUIDE/HANDOFF; correct CLAUDE.md "does not run the dispatch queue" | tests, docs | each |
 | T10 | Weekly fleet audit (R9): live vs pin, AA + modelgrep evidence, stale marking, report | core | — |
 | T11 | Find why the AA catalog has no coding/agentic index (projection, tier or upstream change) | research | — |
-| T12 | One assignment source: the AGENTS.md/CLAUDE.md lane table is built from `data/strategy.json` (agent2mind: `opencode` only) while `docs/agents/fleet.json` has 10 lanes; generate the table from `fleet.json` | core | — |
+| T12 | One assignment source: the AGENTS.md/CLAUDE.md lane table is built from `data/strategy.json` (agent2mind: `opencode` only) while `docs/agents/fleet.json` has 10 lanes; generate the table from `fleet.json`. Until fixed, Apply would rebuild agent2mind's `fleet.json` with 1 lane instead of 10. Also: the written `policy.maxConcurrent` is stale in most projects (3 where 7-8 lanes are ready); the scheduler ignores it, but other agents read it | core | — |
 | R* | Independent review of each task, separate session | review | its task |
 
 ## R9: every lane verified against current evidence
