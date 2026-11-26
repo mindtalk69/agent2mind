@@ -2535,7 +2535,7 @@ function archAgentCard(card, index) {
       <span class="state-chip ${archTone(status.chip.tone)}">${archStateGlyph(status.chip.state)}${esc(status.chip.label)}</span>${capMarker}${avail}
     </div>
     <div class="char-stage" aria-hidden="true"${charView === 'character' ? '' : ' hidden'}><div class="char-react"><svg class="char-body" viewBox="0 0 96 76" focusable="false">${charBodyInner}</svg></div><span class="char-platform"></span><span class="char-badge" data-char-neutral="${charBadge.neutral ? 'true' : 'false'}" title="${esc(charBadge.text)}">${archCharBadgeInner(charBadge)}</span></div>
-    <div class="agent-model"><b>model</b>${model}</div>
+    <div class="agent-model" data-select-agent="${esc(card.id)}" data-model-configured="${card.model ? 'true' : 'false'}" title="${model}"><b>model</b>${model}</div>
     <div class="agent-task ${reason ? 'is-reason' : ''}" title="${esc(taskTitle)}">${reasonIcon}${esc(task)}</div>
     ${progress}
     <div class="agent-foot">
@@ -4435,6 +4435,8 @@ function archApplyCharacter(el, status, primaryTask, opts) {
   const modelEl = el.querySelector ? el.querySelector('.agent-model') : null;
   if (modelEl && modelEl.dataset.modelText !== badge.text) {
     modelEl.dataset.modelText = badge.text;
+    modelEl.dataset.modelConfigured = card.model ? 'true' : 'false';
+    modelEl.title = badge.text;
     modelEl.innerHTML = `<b>model</b>${esc(badge.text)}`;
   }
   const ctrl = archCharController();

@@ -43,7 +43,7 @@ body.a2m-orca .char-stage{min-height:56px;max-height:66px}
 body.a2m-orca .char-react{width:88px;height:60px}
 body.a2m-orca .char-body{width:84px;height:58px}
 body.a2m-orca .char-platform{width:110px;height:15px}
-body.a2m-orca .agent-panel[data-view="character"] .agent-model{display:flex!important;font-size:9.5px}
+body.a2m-orca .agent-panel[data-view="character"] .agent-model{display:block;font-size:9.5px}
 body.a2m-orca .agent-panel[data-view="character"] .agent-task{font-size:10px}
 
 /* Coordination summary: tighter spacing around the cast. */
