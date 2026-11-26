@@ -541,7 +541,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--code-fg);
 .dot.drift{background:var(--orchestrator);box-shadow:0 0 10px var(--glow-orchestrator)}
 .dot.attention{background:var(--warning);box-shadow:0 0 10px var(--glow-warning)}
 .dot.error{background:var(--error);box-shadow:0 0 10px var(--glow-error)}
-.card select,.card input{width:100%;background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:8px;padding:7px 9px;font-size:12px;font-family:ui-monospace,Menlo,monospace}
+.card select,.card input:not([type="radio"]):not([type="checkbox"]){width:100%;background:#0a0f16;border:1px solid #223049;color:#dbe6f7;border-radius:8px;padding:7px 9px;font-size:12px;font-family:ui-monospace,Menlo,monospace}
 .card select:focus,.card input:focus{outline:none;border-color:var(--accent)}
 .card .lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.6px;color:var(--faint);margin-bottom:4px;display:flex;justify-content:space-between}
 .card .src{color:var(--faint);font-size:10.5px;text-transform:none;letter-spacing:0}
@@ -4435,7 +4435,7 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 #tab-providers [aria-pressed="true"] { outline: 2px solid currentColor; outline-offset: 2px; }
 
 /* Provider selection is shared by the card and list views. */
-.provider-select-radio{accent-color:var(--accent);flex:0 0 auto;cursor:pointer}
+.provider-select-radio{accent-color:var(--accent);flex:0 0 auto;width:auto;cursor:pointer}
 .provider-fleet-card.is-selected{outline:2px solid var(--accent);outline-offset:2px;box-shadow:0 0 0 3px var(--selection-line)}
 #providers-list tr.is-selected{outline:2px solid var(--accent);outline-offset:-2px;box-shadow:inset 3px 0 var(--accent);background:var(--surface)}
 .bind-option{display:flex;align-items:flex-start;gap:8px;margin:14px 0}
