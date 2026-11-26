@@ -10782,25 +10782,102 @@ function renderProviderCatalog() {
   const empty = '<p>No validated providers yet. Open Manage providers to validate and register a provider.</p>';
   const badge = (p) => `<span class="tag ${p.validationStatus === 'accepted' ? 'good' : 'warn'}">${p.validationStatus === 'accepted' ? 'Accepted · Valid' : p.validationStatus === 'registered' ? 'Registered · Needs validation' : 'Needs setup'}</span>`;
   const method = (p) => PROVIDER_METHOD_LABELS[p.registrationMethod || (p.auth?.mode === 'azure-cli' ? 'cli' : p.auth?.mode === 'none' ? 'endpoint' : 'api-key')];
-  const actions = (p, models = false) => `<button class="btn ghost mini" data-provider-test="${esc(p.id)}">Validate</button>${models ? `<button class="btn ghost mini" data-provider-models="${esc(p.id)}">Fetch models</button>` : ''}<button class="btn ghost mini" data-assign-provider="${esc(p.id)}">Assign Agents</button><button class="btn ghost mini" data-edit-provider="${esc(p.id)}">${models ? 'Configure / Key' : 'Configure'}</button>`;
+  // Action icons reuse the dashboard's inline stroke-icon language (12x12
+  // viewBox, currentColor strokes, round caps — same as the panel toolbar in
+  // index.html). No icon library; marks stay decorative (aria-hidden) with
+  // the visible label carrying the accessible name.
+  const ICO = {
+    validate: '<svg class="btn-ico" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.4"/><path d="M4.1 6.2l1.4 1.4 2.5-2.9"/></svg>',
+    models: '<svg class="btn-ico" viewBox="0 0 12 12" aria-hidden="true"><path d="M10 6a4 4 0 1 1-1.2-2.9"/><path d="M10 1.4v2.6H7.4"/></svg>',
+    assign: '<svg class="btn-ico" viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.4" cy="4" r="1.8"/><path d="M1 9.6c.4-1.7 1.3-2.4 2.4-2.4s2 .7 2.4 2.4"/><path d="M7 6h4M9 4l2 2-2 2"/></svg>',
+    key: '<svg class="btn-ico" viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.8" cy="6" r="2.2"/><path d="M5.8 6H11M9.3 6v1.9M10.8 6v1.3"/></svg>',
+    details: '<svg class="btn-ico" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.4"/><path d="M6 5.5v2.7"/><circle cx="6" cy="3.7" r="0.2"/></svg>',
+    support: '<svg class="btn-ico" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.4"/><circle cx="6" cy="6" r="1.4"/><path d="M6 1.6v1.5M6 8.9v1.5M1.6 6h1.5M8.9 6h1.5"/></svg>'
+  };
+  // Support links are never invented here: they resolve from the kind
+  // registry's docs/portalUrl fields (verified sources in
+  // src/provider-kinds.mjs, served via setup.kinds). Empty means the kind
+  // configures no support page, and the card says so.
+  const kindMeta = (p) => (setup.kinds || []).find((k) => k.id === p.kind) || {};
+  const supportUrl = (p) => {
+    const meta = kindMeta(p);
+    if (/^https?:\/\//i.test(meta.docs || '')) return meta.docs;
+    if (/^https?:\/\//i.test(meta.portalUrl || '')) return meta.portalUrl;
+    return '';
+  };
+  // Tooltip copy is verified against the handlers wired below: Validate posts
+  // a test, Fetch models posts a discover, Assign opens the bind modal,
+  // Configure opens the provider form, Details opens the detail drawer, and
+  // Support opens the kind's docs. Nothing here saves or applies.
+  const TIPS = {
+    validate: 'Check whether the provider is reachable and the configured credentials work.',
+    models: 'Refresh the model list from this provider.',
+    assign: 'Choose which agents use this provider.',
+    key: 'Edit the endpoint and manage credentials.',
+    details: 'View provider details, models, and available checks.',
+    support: 'Open help and documentation for this provider.',
+    noSupport: 'No support link is configured for this provider kind.'
+  };
+  const actionBtn = (attrs, icon, label, tip) => `<button type="button" class="btn ghost mini provider-action-btn" ${attrs} data-tip="${tip}">${icon}<span>${label}</span></button>`;
+  const detailsBtn = (p, label) => actionBtn(`data-catalog-detail="${esc(p.id)}"`, ICO.details, 'Details', TIPS.details);
+  const supportAction = (p, label) => {
+    const url = supportUrl(p);
+    if (url) return `<a class="btn ghost mini provider-action-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer" data-tip="${TIPS.support}" aria-label="Support for ${esc(label)} (opens in a new tab)">${ICO.support}<span>Support</span><span class="new-tab" aria-hidden="true">↗</span></a>`;
+    return `<span class="provider-support-none" tabindex="0" role="note" data-tip="${TIPS.noSupport}">No support link configured</span>`;
+  };
+  const actions = (p, label, models = false) => `${actionBtn(`data-provider-test="${esc(p.id)}"`, ICO.validate, 'Validate', TIPS.validate)}${models ? actionBtn(`data-provider-models="${esc(p.id)}"`, ICO.models, 'Fetch models', TIPS.models) : ''}${actionBtn(`data-assign-provider="${esc(p.id)}"`, ICO.assign, 'Assign agents', TIPS.assign)}${actionBtn(`data-edit-provider="${esc(p.id)}"`, ICO.key, models ? 'Configure / Key' : 'Configure', TIPS.key)}`;
   $('#providers-catalog').innerHTML = validated.length ? `<form id="provider-catalog-selection"></form><div class="fleet provider-fleet">${validated.map((p) => {
     const label = p.label || p.name || p.id;
     const modelCount = providerCatalogModels(p).length;
     const credLabel = p.auth?.mode === 'none' ? 'No key needed' : p.auth?.mode === 'azure-cli' ? 'App-managed' : p.credential?.found ? 'Key present' : 'Missing key';
     const credOk = p.credential?.found || p.auth?.mode === 'azure-cli' || p.auth?.mode === 'none';
     return `<div class="card provider-fleet-card${p.id === SELECTED_PROVIDER_ID ? ' is-selected' : ''}" data-provider-card="${esc(p.id)}">
-      <div class="hd">${radio(p, 'catalog')}<span class="dot ok"></span>${C.icon(p.kind, label)}<span class="name">${esc(label)}</span><span class="lane">${esc(p.kindLabel || p.kind)}</span></div>
-      <div><div class="lbl"><span>endpoint</span><span class="src">${esc(p.id)}</span></div><div class="src catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</div></div>
-      <div><div class="lbl"><span>status &amp; bindings</span><span class="src">${modelCount} model${modelCount === 1 ? '' : 's'}</span></div><div class="chips">${badge(p)}<span class="tag">${esc(method(p))}</span><span class="tag ${credOk ? 'ok' : 'warn'}">${credLabel}</span><span class="tag">${(p.agents || []).length ? 'Agents: ' + esc(p.agents.join(', ')) : 'No agents bound'}</span></div></div>
-      <div class="card-actions">${actions(p, true)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></div>
+      <div class="provider-card-head">${radio(p, 'catalog')}${C.icon(p.kind, label)}<span class="provider-card-title"><span class="name">${esc(label)}</span><span class="lane">${esc(p.kindLabel || p.kind)}</span></span><span class="provider-card-status">${badge(p)}</span></div>
+      <div class="provider-card-endpoint"><div class="lbl"><span>endpoint</span><span class="src">${esc(p.id)}</span></div><div class="src catalog-endpoint" title="${esc(p.endpoint || 'Default endpoint')}">${esc(p.endpoint || 'Default endpoint')}</div></div>
+      <div class="provider-card-meta"><div class="lbl"><span>models · auth · key · agents</span></div><div class="chips provider-card-chips"><span class="tag">${modelCount} model${modelCount === 1 ? '' : 's'}</span><span class="tag">${esc(method(p))}</span><span class="tag ${credOk ? 'ok' : 'warn'}">${credLabel}</span><span class="tag provider-card-agents">${(p.agents || []).length ? 'Agents: ' + esc(p.agents.join(', ')) : 'No agents bound'}</span></div></div>
+      <div class="card-actions provider-card-actions">${actions(p, label, true)}${detailsBtn(p, label)}${supportAction(p, label)}</div>
     </div>`;
   }).join('')}</div>` : empty;
-  $('#providers-list').innerHTML = validated.length ? `<form id="provider-list-selection"></form><div class="catalog-scroll"><table class="overview-table"><caption>Validated providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${validated.map((p) => `<tr class="${p.id === SELECTED_PROVIDER_ID ? 'is-selected' : ''}"><th class="provider-list-cell">${radio(p, 'list')}${C.icon(p.kind, p.label || p.id)}<span>${esc(p.label || p.id)}</span></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td>${actions(p)}<button class="btn ghost mini" data-catalog-detail="${esc(p.id)}">Details</button></td></tr>`).join('')}</tbody></table></div>` : empty;
+  $('#providers-list').innerHTML = validated.length ? `<form id="provider-list-selection"></form><div class="catalog-scroll"><table class="overview-table"><caption>Validated providers</caption><thead><tr>${['Provider', 'Kind', 'Endpoint', 'Auth / Method', 'Validation', 'Models', 'Bound agents', 'Actions'].map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${validated.map((p) => {
+    const label = p.label || p.id;
+    return `<tr class="${p.id === SELECTED_PROVIDER_ID ? 'is-selected' : ''}"><th class="provider-list-cell">${radio(p, 'list')}${C.icon(p.kind, label)}<span>${esc(label)}</span></th><td>${esc(p.kindLabel || p.kind)}</td><td class="catalog-endpoint">${esc(p.endpoint || 'Default endpoint')}</td><td>${esc(p.auth?.mode || 'api-key')} / ${esc(method(p))}</td><td>${badge(p)}</td><td>${providerCatalogModels(p).length}</td><td>${esc((p.agents || []).join(', ') || 'none')}</td><td class="provider-list-actions">${actions(p, label, false)}${detailsBtn(p, label)}${supportAction(p, label)}</td></tr>`;
+  }).join('')}</tbody></table></div>` : empty;
   $('#providers-directory').innerHTML = '';
   const columns = ['native', ...setup.providers.map((p) => p.id)];
   $('#providers-routing').innerHTML = `<div class="catalog-scroll"><table class="overview-table"><caption>Current routing · local account</caption><thead><tr><th>Agent</th>${columns.map((id) => `<th>${esc(id)}</th>`).join('')}</tr></thead><tbody>${setup.bindings.map((b) => `<tr><th>${esc(b.agent)}</th>${columns.map((id) => `<td>${b.provider === id ? `<strong>Current · ${esc(b.model || 'app default')}</strong>` : b.fallback.includes(id) ? `Fallback · ${esc(S.strategy.agents.find((a) => a.id === b.agent)?.providerModels?.[id] || 'unknown')}` : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   if (PROVIDER_SELECTED) showProviderDetail(PROVIDER_SELECTED);
 }
+// Provider action tooltips (data-tip) appear on hover and keyboard focus.
+// Escape drops focus so a focus tooltip dismisses without activating anything.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const tipped = e.target && e.target.closest ? e.target.closest('#tab-providers [data-tip]') : null;
+  if (tipped) tipped.blur();
+});
+// Keep provider tooltips inside the viewport: nudge the centered bubble back
+// when its estimated half-width would cross a viewport edge. The CSS clamps
+// the width; this only shifts the anchor offset via --tip-shift.
+function clampProviderTip(el) {
+  try {
+    const tip = el.getAttribute('data-tip') || '';
+    const half = Math.min(125, tip.length * 3.4 + 12);
+    const rect = el.getBoundingClientRect();
+    const center = rect.left + rect.width / 2;
+    const lo = half + 8;
+    const hi = window.innerWidth - half - 8;
+    const clamped = Math.max(lo, Math.min(hi === lo ? lo : hi, center));
+    const shift = `${Math.round(clamped - center)}px`;
+    if (el.style.getPropertyValue('--tip-shift') !== shift) el.style.setProperty('--tip-shift', shift);
+  } catch { /* tooltips stay centered; never break rendering */ }
+}
+document.addEventListener('focusin', (e) => {
+  const tipped = e.target && e.target.closest ? e.target.closest('#tab-providers [data-tip]') : null;
+  if (tipped) clampProviderTip(tipped);
+});
+document.addEventListener('mouseover', (e) => {
+  const tipped = e.target && e.target.closest ? e.target.closest('#tab-providers [data-tip]') : null;
+  if (tipped) clampProviderTip(tipped);
+});
 function closeProviderPlanModal() {
   const el = $('#provider-plan-modal');
   if (el) el.hidden = true;

@@ -4273,6 +4273,52 @@ body.motion-off:not(.motion-forced) .agent-panel[data-view="character"][data-cha
 .provider-fleet-card .lbl{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--faint);margin-bottom:4px}
 .provider-fleet-card .chips{display:flex;flex-wrap:wrap;gap:5px}
 .provider-fleet-card .card-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:4px}
+/* Providers panel polish: logo/name header with status on the right, ordered
+   meta, icon+label actions, and theme-token tooltips. Surfaces, borders,
+   text, icons, focus rings all come from the active theme tokens, so
+   switching themes restyles the panel immediately. */
+/* Header: logo + display name on the left, labeled validation status right. */
+.provider-card-head{display:flex;align-items:center;gap:8px;min-width:0}
+.provider-card-head .provider-select-radio{flex:0 0 auto}
+.provider-card-title{display:flex;flex-direction:column;min-width:0;flex:1;line-height:1.25}
+.provider-card-title .name{font-weight:700;font-size:12.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.provider-card-title .lane{font-size:10.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.provider-card-status{margin-left:auto;flex:0 0 auto}
+/* Theme-aware logo tile: brand tiles carry their own ground, the letter
+   fallback and frame follow the theme. A broken logo keeps the name: the
+   catalog icon removes a failed img and leaves the letter. */
+.provider-fleet-card .catalog-icon,.provider-list-cell .catalog-icon{background:var(--logo-container-bg,var(--line));border:1px solid var(--logo-container-border,var(--line));box-shadow:var(--logo-container-shadow,none)}
+/* Endpoint below the header; long endpoints ellipsize, full URL on title. */
+.provider-card-endpoint{min-width:0}
+.provider-card-endpoint .lbl{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--faint);margin-bottom:4px}
+.provider-fleet-card .provider-card-endpoint .catalog-endpoint{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.provider-card-meta{min-width:0}
+.provider-card-meta .lbl{font-size:10.5px;color:var(--faint);margin-bottom:4px}
+.provider-card-chips{overflow-wrap:anywhere}
+/* Actions: icon + short label (touch-friendly), wrap at narrow widths, and
+   stay pinned to the card bottom so rows of cards align. */
+.provider-action-btn{display:inline-flex;align-items:center;gap:5px}
+.provider-action-btn .btn-ico{width:12px;height:12px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round}
+.provider-action-btn .new-tab{font-size:10px;line-height:1}
+.provider-list-actions .provider-action-btn{margin:2px 4px 2px 0}
+.provider-support-none{font-size:11px;color:var(--faint);border:1px dashed var(--line-strong);border-radius:7px;padding:3px 8px;cursor:help}
+/* One-line tooltips on hover AND keyboard focus, clamped to the viewport
+   width; --tip-shift (set by clampProviderTip) nudges edge bubbles back. */
+.provider-action-btn[data-tip],.provider-support-none[data-tip]{position:relative}
+.provider-action-btn[data-tip]::after,.provider-support-none[data-tip]::after{
+  content:attr(data-tip);position:absolute;top:calc(100% + 8px);left:50%;z-index:30;
+  transform:translateX(calc(-50% + var(--tip-shift,0px))) translateY(-2px);pointer-events:none;
+  width:max-content;max-width:min(250px,calc(100vw - 32px));white-space:normal;text-align:center;overflow-wrap:anywhere;
+  background-color:var(--surface-raised);border:1px solid var(--line);border-radius:6px;
+  box-shadow:var(--shadow-soft);padding:5px 9px;font:10.5px var(--mono);color:var(--ink);
+  opacity:0;transition:opacity var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out);
+}
+.provider-action-btn[data-tip]:hover::after,.provider-action-btn[data-tip]:focus-visible::after,
+.provider-support-none[data-tip]:hover::after,.provider-support-none[data-tip]:focus-visible::after{
+  opacity:1;transform:translateX(calc(-50% + var(--tip-shift,0px)));
+}
+/* Selected card stays distinct with the dashboard accent/selection tokens
+   (see the shared selection rules further below). */
 .catalog-card,.catalog-detail{border:1px solid var(--line);border-radius:12px;padding:18px;background:var(--panel)}
 .catalog-card h3{margin:10px 0}.catalog-card ul{padding-left:20px}.catalog-endpoint{overflow-wrap:anywhere;font-size:12px}
 .catalog-icon{position:relative;display:inline-grid;width:40px;height:40px;place-items:center;border-radius:10px;background:var(--line)}
@@ -4361,8 +4407,8 @@ code,pre,.card select,.card input,.addform input,.addform select,.a2m-select,.pi
 
 /* Provider selection is shared by the card and list views. */
 .provider-select-radio{accent-color:var(--accent);flex:0 0 auto;cursor:pointer}
-.provider-fleet-card.is-selected{outline:2px solid var(--accent);outline-offset:2px}
-#providers-list tr.is-selected{box-shadow:inset 3px 0 var(--accent);background:var(--surface)}
+.provider-fleet-card.is-selected{outline:2px solid var(--accent);outline-offset:2px;box-shadow:0 0 0 3px var(--selection-line)}
+#providers-list tr.is-selected{outline:2px solid var(--accent);outline-offset:-2px;box-shadow:inset 3px 0 var(--accent);background:var(--surface)}
 .bind-option{display:flex;align-items:flex-start;gap:8px;margin:14px 0}
 #bind-apply-result{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:12px}
 
