@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { DEFAULT_ROLES } from '../src/role-config.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'public', 'roles.js'), 'utf8');
@@ -193,8 +194,27 @@ test('provider with models renders a select; provider without models keeps free 
   assert.equal(reviewer.value, '', 'empty model string stays possible');
 });
 
-test('changing the provider select re-renders the model field', async () => {
-  const t = await boot(PAYLOAD);
+test('decisions share one panel pointed at Azure OpenAI', async () => {
+  // Empty stored objects (what a fresh roles.json normalizes to) must not
+  // shadow the defaults.
+  const t = await boot({ ...PAYLOAD,
+    roles: { ...PAYLOAD.roles, 'jev-decision': {}, 'ms-decision': {} },
+    defaults: DEFAULT_ROLES });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const html = t.panels();
+  const cards = html.match(/<div class="role-card"/g) || [];
+  assert.equal(cards.length, 4, 'orchestrator, hermes, one decisions panel, reviewer');
+  assert.ok(html.includes('>Decisions<'), 'single Decisions panel title');
+  assert.doesNotMatch(html, /JEV Decision|MS Decision/, 'no separate Jev-titled decision cards');
+  for (const id of ['jev-decision', 'ms-decision']) {
+    assert.equal(t.fieldEl(id, 'provider').value, 'azure-openai', `${id} defaults to Azure OpenAI`);
+  }
+  assert.ok(html.includes('JEV &amp; Microsoft Decision'), 'panel names both decision engines');
+});
+
+test('changing the provider select keeps only related models', async () => {
+  const t = await boot({ ...PAYLOAD, providers: [...PAYLOAD.providers, { id: 'p3', kind: 'other', label: 'P3', models: ['m2', 'm3'] }] });
   await t.fire('DOMContentLoaded');
   await flush();
   assert.equal(t.docListeners.change.length, 1);
@@ -203,17 +223,27 @@ test('changing the provider select re-renders the model field', async () => {
     const prov = { value: providerId, closest: (sel) => (sel === '[data-role]' ? t.cardEl(roleId) : null) };
     return { target: { closest: (sel) => (sel === '[data-f="provider"]' ? prov : null) } };
   };
+  // A model the new provider lists carries over; the options are its list.
+  onChange(asProviderEvent('orchestrator', 'p3'));
+  assert.equal(t.fieldEl('orchestrator').tagName, 'SELECT', 'provider with models -> select');
+  assert.equal(t.fieldEl('orchestrator').value, 'm2', 'shared model id carries over');
+  assert.deepEqual(t.readField('orchestrator', 'model').options, ['', 'm2', 'm3'], 'options are the new provider models');
+  // A provider without a model list keeps free text: nothing to check against.
   onChange(asProviderEvent('orchestrator', 'p2'));
   assert.equal(t.fieldEl('orchestrator').tagName, 'INPUT', 'provider without models -> text input');
-  assert.equal(t.fieldEl('orchestrator').value, 'm2', 'previous value preserved in the fallback input');
-  // cfg() still reads the swapped field: save payload follows the new markup
-  // (the stub event leaves the rendered provider select on p1; a real change
-  // event carries the user's new provider value in the select itself).
+  assert.equal(t.fieldEl('orchestrator').value, 'm2', 'free text has no list to contradict it');
+  // A model the new provider does not list is dropped so the model always
+  // relates to the selected provider.
+  onChange(asProviderEvent('hermes', 'p1'));
+  assert.equal(t.fieldEl('hermes').tagName, 'SELECT', 'provider with models -> select');
+  assert.equal(t.fieldEl('hermes').value, '', 'unrelated model resets instead of lingering');
+  // cfg() still reads the swapped fields: save payload follows the new markup
+  // (the stub event leaves the rendered provider selects untouched; a real
+  // change event carries the user's new provider value in the select itself).
   await t.els['roles-save'].clicks[0]();
   await flush();
   const last = t.calls.filter((c) => c.url === '/api/roles/save').pop();
-  assert.deepEqual(JSON.parse(last.body).roles.orchestrator, { provider: 'p1', model: 'm2' });
-  onChange(asProviderEvent('orchestrator', 'p1'));
-  assert.equal(t.fieldEl('orchestrator').tagName, 'SELECT', 'provider with models -> select again');
-  assert.equal(t.fieldEl('orchestrator').value, 'm2');
+  const body = JSON.parse(last.body);
+  assert.deepEqual(body.roles.orchestrator, { provider: 'p1', model: 'm2' });
+  assert.deepEqual(body.roles.hermes, { provider: 'p2', model: '' });
 });

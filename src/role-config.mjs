@@ -26,8 +26,8 @@ export const REQUIRED_ROLES = ['orchestrator', 'hermes', 'jev-decision', 'review
 export const DEFAULT_ROLES = {
   orchestrator: { provider: 'anthropic', model: 'sonnet', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 90000, retries: 1 },
   hermes: { provider: 'deepseek', model: 'deepseek-chat', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 120000, retries: 2 },
-  'jev-decision': { provider: 'jev', model: 'jev-latest', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 60000, retries: 1 },
-  'ms-decision': { provider: 'mai-decision', model: 'microsoft-decision-1.1', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 60000, retries: 1 },
+  'jev-decision': { provider: 'azure-openai', model: '', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 60000, retries: 1 },
+  'ms-decision': { provider: 'azure-openai', model: '', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 60000, retries: 1 },
   reviewer: { provider: 'kimi', model: 'kimi-code/k3.1-pro', fallback: [], reasoningEffort: null, temperature: null, maxTokens: null, timeoutMs: 90000, retries: 1, reviewerPolicy: 'automatic' }
 };
 

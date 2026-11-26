@@ -4,15 +4,15 @@
   const ROLE_LABELS = {
     orchestrator: 'Orchestrator',
     hermes: 'Assistant (Hermes)',
-    'jev-decision': 'JEV Decision',
-    'ms-decision': 'MS Decision',
+    'jev-decision': 'JEV',
+    'ms-decision': 'Microsoft Decision',
     reviewer: 'Reviewer'
   };
   const ROLE_SUBS = {
     orchestrator: 'Planning, task routing, reasoning, coordination',
     hermes: 'Assistant interaction, tool execution, task assistance',
     'jev-decision': 'Decision intelligence, decision-specific reasoning',
-    'ms-decision': 'Independent decision engine (Microsoft Decision 1.1)',
+    'ms-decision': 'Independent decision engine',
     reviewer: 'Verification, validation, quality assessment, approval'
   };
   const ORDER = ['orchestrator', 'hermes', 'jev-decision', 'ms-decision', 'reviewer'];
@@ -44,6 +44,9 @@
   .prov-row .pid{font-family:var(--font-mono);color:var(--text-secondary)}
   .prov-row .pkind{color:var(--text-muted)}
   .roles-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}
+  .role-sub{display:grid;gap:8px}
+  .role-sub+.role-sub{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+  .role-subhead{font-size:11px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px}
   `;
 
   let state = { roles: {}, defaults: {}, providers: [], rolesConfigured: false, reviewerPolicies: [] };
@@ -76,9 +79,9 @@
   }
 
   function renderOverview() {
-    const nodes = ['Orchestrator', 'Hermes', 'JEV / MS Decision', 'Reviewer'];
+    const nodes = ['Orchestrator', 'Hermes', 'Decisions', 'Reviewer'];
     $('#roles-overview').innerHTML = nodes.map((n, i) =>
-      `<span class="ro-node${n === 'JEV / MS Decision' ? ' jev' : ''}">${n}</span>` +
+      `<span class="ro-node${n === 'Decisions' ? ' jev' : ''}">${n}</span>` +
       (i < nodes.length - 1 ? '<span class="ro-arrow">→</span>' : '')
     ).join('');
   }
@@ -106,43 +109,76 @@
     return c;
   }
 
-  function renderPanels() {
-    $('#roles-panels').innerHTML = ORDER.map((id) => {
-      const r = state.roles[id] || state.defaults[id] || {};
-      const policyOpts = id === 'reviewer'
-        ? state.reviewerPolicies.map((p) => `<option value="${p}" ${r.reviewerPolicy === p ? 'selected' : ''}>${p}</option>`).join('')
-        : '';
-      return `
+  // One decisions panel for both decision roles. Each half keeps its own
+  // data-role block, so cfg/test/apply and the provider-change re-scope keep
+  // working per role unchanged.
+  function roleInner(id) {
+    // Empty stored values fall back per field: a fresh roles.json keeps every
+    // role as an empty object, which must not shadow the defaults (otherwise
+    // no provider is ever preselected and the first list entry just shows).
+    const s = (state.roles && state.roles[id]) || {};
+    const b = (state.defaults && state.defaults[id]) || {};
+    const filled = (v, d) => (v === '' || v == null ? d : v);
+    const r = { ...s, provider: filled(s.provider, b.provider), model: filled(s.model, b.model) };
+    const policyOpts = id === 'reviewer'
+      ? state.reviewerPolicies.map((p) => `<option value="${p}" ${r.reviewerPolicy === p ? 'selected' : ''}>${p}</option>`).join('')
+      : '';
+    return `
+      <div class="role-body">
+        <div class="role-field"><label>Provider</label>
+          <select data-f="provider">${providerOptions(r.provider)}</select></div>
+        <div class="role-field"><label>Model</label>
+          ${modelFieldHTML(r.provider, r.model || '')}</div>
+        <details class="role-adv"><summary>Advanced</summary>
+          <div class="role-field"><label>Fallback models (comma-separated)</label>
+            <input data-f="fallback" value="${(r.fallback || []).join(', ')}" /></div>
+          <div class="role-field"><label>Reasoning effort</label>
+            <input data-f="reasoning" value="${r.reasoningEffort || ''}" placeholder="low / medium / high" /></div>
+          <div class="role-field"><label>Temperature</label>
+            <input data-f="temperature" type="number" step="0.1" min="0" max="2" value="${r.temperature ?? ''}" /></div>
+          <div class="role-field"><label>Max tokens</label>
+            <input data-f="maxTokens" type="number" min="1" value="${r.maxTokens ?? ''}" /></div>
+          <div class="role-field"><label>Timeout (ms)</label>
+            <input data-f="timeout" type="number" min="1000" value="${r.timeoutMs ?? ''}" /></div>
+          <div class="role-field"><label>Retries</label>
+            <input data-f="retries" type="number" min="0" max="10" value="${r.retries ?? ''}" /></div>
+          ${policyOpts ? `<div class="role-field"><label>Reviewer policy</label><select data-f="policy">${policyOpts}</select></div>` : ''}
+        </details>
+      </div>
+      <div class="role-foot">
+        <button class="btn ghost" data-act="test">Test</button>
+        <button class="btn" data-act="apply">Apply</button>
+        <span class="role-status" data-status></span>
+      </div>`;
+  }
+
+  function roleCard(id) {
+    return `
       <div class="role-card" data-role="${id}">
         <div class="role-head"><span class="rn">${ROLE_LABELS[id]}</span><span class="rs">${ROLE_SUBS[id]}</span></div>
+        ${roleInner(id)}
+      </div>`;
+  }
+
+  function decisionsCard() {
+    const half = (id) => `
+      <div class="role-sub" data-role="${id}">
+        <div class="role-subhead">${ROLE_LABELS[id]} · ${ROLE_SUBS[id]}</div>
+        ${roleInner(id)}
+      </div>`;
+    return `
+      <div class="role-card">
+        <div class="role-head"><span class="rn">Decisions</span><span class="rs">JEV &amp; Microsoft Decision · Azure OpenAI</span></div>
         <div class="role-body">
-          <div class="role-field"><label>Provider</label>
-            <select data-f="provider">${providerOptions(r.provider)}</select></div>
-          <div class="role-field"><label>Model</label>
-            ${modelFieldHTML(r.provider, r.model || '')}</div>
-          <details class="role-adv"><summary>Advanced</summary>
-            <div class="role-field"><label>Fallback models (comma-separated)</label>
-              <input data-f="fallback" value="${(r.fallback || []).join(', ')}" /></div>
-            <div class="role-field"><label>Reasoning effort</label>
-              <input data-f="reasoning" value="${r.reasoningEffort || ''}" placeholder="low / medium / high" /></div>
-            <div class="role-field"><label>Temperature</label>
-              <input data-f="temperature" type="number" step="0.1" min="0" max="2" value="${r.temperature ?? ''}" /></div>
-            <div class="role-field"><label>Max tokens</label>
-              <input data-f="maxTokens" type="number" min="1" value="${r.maxTokens ?? ''}" /></div>
-            <div class="role-field"><label>Timeout (ms)</label>
-              <input data-f="timeout" type="number" min="1000" value="${r.timeoutMs ?? ''}" /></div>
-            <div class="role-field"><label>Retries</label>
-              <input data-f="retries" type="number" min="0" max="10" value="${r.retries ?? ''}" /></div>
-            ${policyOpts ? `<div class="role-field"><label>Reviewer policy</label><select data-f="policy">${policyOpts}</select></div>` : ''}
-          </details>
-        </div>
-        <div class="role-foot">
-          <button class="btn ghost" data-act="test">Test</button>
-          <button class="btn" data-act="apply">Apply</button>
-          <span class="role-status" data-status></span>
+          ${half('jev-decision')}
+          ${half('ms-decision')}
         </div>
       </div>`;
-    }).join('');
+  }
+
+  function renderPanels() {
+    $('#roles-panels').innerHTML =
+      roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer');
   }
 
   function providerOptions(sel) {
@@ -229,7 +265,10 @@
     else if (act === 'apply') applyRole(card.dataset.role);
   });
 
-  // Re-scope the Model field when the card's Provider select changes.
+  // Re-scope the Model field when the card's Provider select changes. The
+  // previous model carries over only when the new provider actually lists
+  // it; otherwise the field resets so the model always relates to the
+  // selected provider. A provider with no model list keeps free text.
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (!t || typeof t.closest !== 'function') return;
@@ -239,7 +278,10 @@
     if (!card) return;
     const cur = card.querySelector('[data-f="model"]');
     if (!cur) return;
-    cur.outerHTML = modelFieldHTML(prov.value, 'value' in cur ? cur.value : '');
+    const typed = 'value' in cur ? cur.value : '';
+    const listed = modelsFor(prov.value);
+    const related = !listed.length || listed.includes(typed) ? typed : '';
+    cur.outerHTML = modelFieldHTML(prov.value, related);
   });
 
   document.addEventListener('DOMContentLoaded', () => {

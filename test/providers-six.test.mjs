@@ -188,9 +188,33 @@ test('live key probe uses the same URLs and never reports success on a rejected 
 
 test('registration does not broaden adapter support', () => {
   for (const agent of Object.keys(ADAPTERS)) {
-    for (const kind of SIX) {
+    for (const kind of [...SIX, 'jev']) {
       const check = canBind(agent, { id: kind, kind });
       assert.equal(check.ok, false, `${agent}/${kind} stays unsupported`);
     }
   }
+});
+
+test('jev is a catalog kind on the TypeSafe decision API', async () => {
+  const meta = PROVIDER_KINDS.jev;
+  assert.ok(meta, 'jev exists');
+  assert.deepEqual(meta.authModes, ['api-key'], 'jev is api-key only');
+  assert.equal(meta.label, 'TypeSafe AI');
+  assert.equal(meta.envKey, 'TYPESAFE_API_KEY', 'reuses the supervisor key');
+  assert.equal(meta.endpointDefault, 'https://api.typesafe.ai/v1');
+  assert.equal(meta.docs, '', 'no docs URL invented');
+  assert.equal(meta.gooseId, undefined, 'jev claims no Goose provider id');
+  // Validates bare: the default is fixed, so no endpoint is required.
+  assert.deepEqual(validateProvider({ id: 'jev', kind: 'jev' }), []);
+  assert.equal(canonicalEndpoint('jev', 'https://api.typesafe.ai'), 'https://api.typesafe.ai/v1');
+  const calls = [];
+  const fetchImpl = async (url, opts) => { calls.push({ url, headers: opts.headers }); return { ok: true, status: 200, json: async () => ({ data: [] }) }; };
+  const found = await discoverProviderModels({ kind: 'jev' }, 'k', { fetchImpl });
+  assert.equal(found.ok, true);
+  assert.equal(calls.at(-1).url, 'https://api.typesafe.ai/v1/models', 'jev discovery URL');
+  assert.equal(calls.at(-1).headers.authorization, 'Bearer k');
+  const urls = [];
+  const out = await testProviderCredential({ kind: 'jev' }, 'secret', { fetchImpl: (url) => { urls.push(url); return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: [] }) }); } });
+  assert.equal(out.ok, true);
+  assert.equal(urls.at(-1), 'https://api.typesafe.ai/v1/models', 'jev probe URL');
 });

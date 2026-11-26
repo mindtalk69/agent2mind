@@ -528,7 +528,7 @@ Dashboard **Fleet → Providers & credentials**:
 
 1. Pick a kind and **register the provider account**. **id and label are prefilled** from the kind,
    and so is the endpoint for a kind with a fixed base URL (OpenAI, OpenRouter, Anthropic, OpenCode
-   Go, SumoPod, Z.ai, Kimi, DeepSeek, GitHub Copilot, Gemini) — the visible value is what submit carries. Azure's `<resource>` template,
+   Go, SumoPod, Z.ai, Kimi, DeepSeek, GitHub Copilot, JEV (TypeSafe), Gemini) — the visible value is what submit carries. Azure's `<resource>` template,
    Qwen's `{WorkspaceId}` template and the custom-gateway example stay placeholders and are never typed in. Tabbing into a textbox selects
    the template so typing replaces it. If the id already exists,
    registration auto-suffixes it (`azure-foundry-1`), and a duplicate label gets ` (2)`. Models are
@@ -541,7 +541,7 @@ Dashboard **Fleet → Providers & credentials**:
    provider's list**. Pairs the agent's adapter does not support are refused, and a provider with no
    models cannot be bound.
 
-Seven named vendors are catalog kinds, all API-key (Bearer) over the OpenAI-compatible surface, probed
+Eight named vendors are catalog kinds, all API-key (Bearer) over the OpenAI-compatible surface, probed
 at `<base>/models`: **Qwen (Alibaba Model Studio)** (`DASHSCOPE_API_KEY`), **Z.ai (GLM API)**
 (`ZAI_API_KEY`, `https://api.z.ai/api/paas/v4`; the GLM Coding Plan uses
 `https://api.z.ai/api/coding/paas/v4` — set that endpoint explicitly instead of editing the plan),
@@ -552,7 +552,9 @@ operator's real CodeBuddy base URL), **GitHub Copilot** (`GITHUB_TOKEN`, a perso
 with the `models` scope, `https://models.github.ai/inference`) and **Google Gemini (AI Studio)** (`GEMINI_API_KEY`,
 `https://generativelanguage.googleapis.com/v1beta/openai`; the key comes from Google AI Studio and
 only `GEMINI_API_KEY` is read — Vertex AI uses a different auth surface and is out of
-scope; model ids keep their `models/` prefix exactly as listed). Qwen has no fixed default: its base URL is workspace- and region-specific
+scope; model ids keep their `models/` prefix exactly as listed) and **JEV (TypeSafe AI)**
+(`TYPESAFE_API_KEY`, `https://api.typesafe.ai/v1`; the same key the decision checker reads).
+Qwen has no fixed default: its base URL is workspace- and region-specific
 (`https://{WorkspaceId}.<region>.maas.aliyuncs.com/compatible-mode/v1`, see the Model Studio
 OpenAI-compatibility doc) and the key must match the region, so registration requires the real
 endpoint and rejects the template. Choosing a kind only registers catalog data — it does not register

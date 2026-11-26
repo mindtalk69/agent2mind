@@ -246,6 +246,27 @@ export const PROVIDER_KINDS = {
     apiVersionHint: 'optional',
     docs: 'https://docs.github.com/en/github-models/quickstart'
   },
+  // JEV decision checks via TypeSafe (api.typesafe.ai): the key the
+  // supervisor already reads (TYPESAFE_API_KEY, else JEV_KEY_FILE) doubles
+  // as the provider credential. GET <base>/models answers 403 without a key
+  // (route exists, auth-gated), so the standard Bearer probe validates it.
+  // No brand mark is vendored — the catalog letter tile applies.
+  jev: {
+    registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
+    portalUrl: '',
+    cliHint: 'test -n "$TYPESAFE_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$TYPESAFE_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'TypeSafe AI',
+    envKey: 'TYPESAFE_API_KEY',
+    endpointKey: 'JEV_BASE_URL',
+    endpointLabel: 'Base URL (optional)',
+    endpointPlaceholder: 'https://api.typesafe.ai/v1',
+    endpointDefault: 'https://api.typesafe.ai/v1',
+    baseUrl: 'https://api.typesafe.ai/v1',
+    authModes: ['api-key'],
+    codexWireApi: 'chat',
+    apiVersionHint: 'optional',
+    docs: ''
+  },
   // Google Gemini via the AI Studio OpenAI-compatible layer
   // (GET <base>/models returns ids with the `models/` prefix; both
   // `gemini-x` and `models/gemini-x` are accepted, so ids pass through

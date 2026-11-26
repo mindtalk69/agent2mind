@@ -118,7 +118,8 @@ function probeUrl(provider) {
     case 'deepseek':
     case 'gemini':
     case 'codebuddy':
-    case 'copilot': return base + '/models';
+    case 'copilot':
+    case 'jev': return base + '/models';
     case 'openai': return base + '/models';
     case 'custom-openai': return base + '/models';
     default: throw new Error(`no live probe for provider kind "${provider.kind}"`);
