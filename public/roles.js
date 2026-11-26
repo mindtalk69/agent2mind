@@ -203,7 +203,9 @@
   // cfg() contract (strings for provider/model) is unchanged.
   function modelFieldHTML(providerId, current) {
     const cur = current || '';
-    const models = modelsFor(providerId);
+    // Sorted so long provider lists scan the same way in every panel.
+    const models = modelsFor(providerId).slice().sort((a, b) =>
+      String(a).localeCompare(String(b), undefined, { numeric: true }));
     if (!models.length) {
       return `<input data-f="model" value="${esc(cur)}" placeholder="e.g. sonnet, deepseek-chat" />`;
     }

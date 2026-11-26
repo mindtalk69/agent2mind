@@ -214,7 +214,8 @@ test('decisions share one panel pointed at Azure OpenAI', async () => {
 });
 
 test('changing the provider select keeps only related models', async () => {
-  const t = await boot({ ...PAYLOAD, providers: [...PAYLOAD.providers, { id: 'p3', kind: 'other', label: 'P3', models: ['m2', 'm3'] }] });
+  // p3 lists its models unsorted to lock dropdown sorting as well.
+  const t = await boot({ ...PAYLOAD, providers: [...PAYLOAD.providers, { id: 'p3', kind: 'other', label: 'P3', models: ['m3', 'm2'] }] });
   await t.fire('DOMContentLoaded');
   await flush();
   assert.equal(t.docListeners.change.length, 1);
