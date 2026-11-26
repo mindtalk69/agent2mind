@@ -1,0 +1,153 @@
+# PRD: autonomous orchestration loop
+
+Status: **draft r2** · Owner: Claude (orchestrator) · Date: 2026-11-27
+
+## Goal
+
+A plan handed off to agent2mind runs to completion without the operator: every task goes to the
+right agent, a failed attempt moves to a backup agent automatically, and once the reviewer confirms
+a result and the decision check passes, the next task starts within seconds.
+
+## Operator requirements (2026-11-27)
+
+| # | Requirement |
+|---|---|
+| R1 | When the orchestrator writes a PRD and plan, every task is delegated to the right agent by capability, not by habit. |
+| R2 | Every task has a backup plan: when an attempt fails, it switches to another capable agent on its own, inside a bounded budget. |
+| R3 | It runs autonomously once handed off. |
+| R4 | The reviewer checks each result first. The orchestrator accepts on the reviewer's verdict and only re-validates when the reviewer rejects, raises a blocking finding, or is unavailable. |
+| R5 | Decisions are validated by JEV; MS Decision is the fallback when JEV gives no answer. |
+| R6 | After reviewer confirmation and decision validation, Hermes moves fast: accept, then dispatch the next ready task, with no idle wait. |
+| R7 | Planning starts from wayfinder (to-spec, to-tickets); superpowers planning skills may be used. Only agent2mind dispatches. |
+| R8 | Orca is the first runtime (agent2mind-orca); herdr follows once Orca is done; t3 is planned. |
+
+## The loop
+
+```
+PRD + plan (wayfinder / superpowers)          orchestrator, with operator
+  └► plan authorized ──► tasks become Hermes jobs
+       per ready task:
+         Hermes: lane by capability (R1)
+         JEV ──no answer──► MS Decision (R5)
+         dispatch via runtime adapter (Orca first, R8)
+         worker_done ──► verify commands ──► reviewer (R4)
+           accept ──► orchestrator accepts on verdict ──► next task now (R6)
+           reject / blocking / no reviewer ──► orchestrator validates
+         failure ──► classify ──► retry same or switch agent (R2)
+                       budget spent ──► orchestrator decides
+```
+
+## What exists (file references, 2026-11-27)
+
+| Step | State | Where |
+|---|---|---|
+| Versioned plan, lifecycle, dispatch gate | exists | `src/plan.mjs`, `workplan` CLI |
+| Lane by capability, implementer excluded from review | exists | `src/assessment.mjs:297` localEligibility, `:590` |
+| JEV check | exists | `src/assessor.mjs`, `src/assessment.mjs:668` |
+| MS Decision | shadow only, never decides | `src/assessor.mjs:13-24` |
+| Auto-dispatch | exists, via agent-dispatch | `src/assessment.mjs:755` |
+| Failure classify → retry same / reassign, pre-authorized budget | exists | `src/assessment.mjs:803` `failure()`, `src/delegation.mjs:377` planRecovery; budget = `fleet.json policy.recovery.maxAttempts` |
+| Plan task → Hermes job | missing | only `hermes-cli submit` |
+| Worker completion consumed | missing | `orca-monitor.mjs` is read-only; `markRunning`/`markVerifying` have no callers; `failure()` only via CLI |
+| Reviewer verdict + acceptance | manual CLI | `plan.mjs:544`, `:1002` |
+| Reviewer from roles.json, reviewer policy | stored, not read | `data/roles.json`; plan.mjs defaults to `automatic` |
+| Advance to next task | partial | supervisor tick every 30 s (`assessment.mjs:958`); a tick requested while one runs is dropped |
+| Runtime adapter | missing | dispatch hard-wired to agent-dispatch; Orca only via the Deploy button |
+
+## Requirements → design
+
+**R1 Right agent.** Every plan task carries `taskType` and `capabilities`; Hermes picks only lanes in
+the project's `fleet.json` that declare them (already enforced). New: plan validation rejects a task
+whose type is defaulted to `core` when its `Files:` are all UI, tests or docs, so specialist lanes get
+the work.
+
+**R2 Backup plan.** Each task's backup is the ranked list of other eligible lanes Hermes already
+computes (`local.shortlist`). On failure: infrastructure failures (auth, rate limit, network,
+timeout, capacity) retry the same agent once; task failures (tests, types, scope) and a second
+failure switch to the next untried lane. Automatic within `policy.recovery.maxAttempts`
+(default 2); high-impact tasks and a spent budget return to the orchestrator. This is the existing
+`failure()` path; the gap is that nothing calls it.
+
+**R4 Reviewer first.** `roles.json` reviewer, policy `mandatory`: every task gets a review task; the
+reviewer is the `roles.json` agent unless it implemented the task or is unavailable, then the next
+eligible `review` lane. Reviewer accept with no blocking finding → task accepted, recorded as
+"accepted by orchestrator on reviewer verdict". Anything else → `awaiting-orchestrator`.
+
+**R5 Decision fallback.** MS Decision runs only when JEV returns no verdict (error, no key, timeout).
+JEV `escalate` stands. The result records which provider decided.
+
+**R6 Fast hand-on.** Events (worker done, review recorded, task accepted, capacity freed) trigger a
+supervisor tick immediately instead of waiting up to 30 s; a tick requested during a running tick is
+queued, not dropped. Target: reviewer accept → next task dispatched in under 10 s, excluding the
+JEV call itself.
+
+## Work plan
+
+| ID | Task | Capability | Depends on |
+|---|---|---|---|
+| T0 | Investigate the supervisor pickup stall (`docs/HANDOFF.md:16`); fix with a regression test | core | — |
+| T1 | MS Decision as JEV fallback; models from `roles.json` | core | — |
+| T2 | Reviewer policy + reviewer agent from `roles.json`; accept on reviewer verdict | core | — |
+| T3 | Event-driven supervisor tick, queued re-tick | core, perf | T0 |
+| T4 | Authorized plan tasks submitted as Hermes jobs | core | — |
+| T5 | Runtime adapter contract (dispatch, status, done, cancel); agent-dispatch as adapter #1 | core, api | open decision D1 |
+| T6 | Completion ingestion: worker done → verify → `markVerifying` → review task; failure → `failure()` | core | T5 |
+| T7 | Orca adapter (`orca orchestration worker-start`, worker_done) | api | T5, D2 |
+| T8 | Task-type lint at plan validation (R1) | core | — |
+| T9 | Tests per task; README/GUIDE/HANDOFF; correct CLAUDE.md "does not run the dispatch queue" | tests, docs | each |
+| T10 | Weekly fleet audit (R9): live vs pin, AA + modelgrep evidence, stale marking, report | core | — |
+| T11 | Find why the AA catalog has no coding/agentic index (projection, tier or upstream change) | research | — |
+| R* | Independent review of each task, separate session | review | its task |
+
+## R9: every lane verified against current evidence
+
+Models and providers change weekly, so a lane is routable only when its evidence is current:
+
+- the live model the agent runs equals the lane's pin (else the lane is stale until re-verified);
+- the model is identified in at least one external source (Artificial Analysis via its MCP,
+  modelgrep), with source, `fetchedAt` and index version recorded; `unmatched` is shown as
+  "no external evidence", never as a score;
+- the lane declares the capabilities it is routed for.
+
+New work (T10): a weekly fleet audit, run by Hermes, that refreshes this evidence, marks drifted
+lanes stale and reports them to the orchestrator. Re-pinning a lane stays an orchestrator decision.
+
+### Fleet audit 2026-11-27 (agent2mind project)
+
+| Lane | Pin | Live | External evidence | Finding |
+|---|---|---|---|---|
+| codex | gpt-6.1-sol | gpt-6.2-sol | AA + modelgrep | drift: pin ≠ live |
+| agy | gemini-3.8-flash-high | gemini-4-neon | pin unmatched; live in AA | drift; pin has no evidence |
+| dsh | deepseek-flash | deepseek-v4-pro | pin unmatched; live in AA + modelgrep | drift; pin has no evidence |
+| qwen | Qwen3.8-Flash | qwen3.8-flash | modelgrep only | pin spelling differs from live |
+| copilot | fusion | none | none | no available model; not routable |
+| kimi | kimi-code/k3.1-pro | same | none matched | not ready |
+| grok | grok-4.7 | same | AA + modelgrep | not ready |
+| opencode | glm-5.3-flash | same | AA only | not ready; health 57 |
+| muse | muse-spark-1.3 | same | AA + modelgrep | ok |
+| codebuddy | hy3 | same | AA + modelgrep | ok |
+
+Gaps: the cached Artificial Analysis catalog carries no coding or agentic index for any entry
+(only price and speed), so routing has no quality signal from AA; no lane declares `tests`, `perf`
+or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budget is 0.
+
+## Decisions
+
+- **D1 (decided 2026-11-27):** runtime adapters live in core agent2mind, one module per runtime.
+  agent2mind-orca stays a panel and keeps "never dispatches".
+- **D3 (decided 2026-11-27):** autonomous mode merges to an integration branch; merging and pushing
+  `main` stay with the operator.
+- **D4 (revised 2026-11-27):** this project has 10 lanes in `docs/agents/fleet.json` (the generated
+  table in CLAUDE.md saying "none" is stale), so tasks are delegated, not implemented by the
+  orchestrator.
+
+## Open decisions
+
+- **D2** How Orca's `worker_done` is consumed without taking the coordinator's inbox
+  (`orchestration check` is a FIFO that consumes deliveries).
+- **D5** Re-pin or re-verify each drifted lane (fleet audit above).
+- **D6** Recovery budget for this project (`policy.recovery.maxAttempts`); recommendation 2.
+
+## Out of scope
+
+herdr and t3 adapters (after Orca is done); the agent2mind-orca owned panel.
