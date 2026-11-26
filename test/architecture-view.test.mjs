@@ -779,8 +779,9 @@ test('provider form submit always validates and never offers an unverified bypas
       providerPost: async (url, payload) => { requests.push({ url, payload }); return requests.length === 1 && validationError ? { error: validationError } : {}; },
       providerFormError: (error) => errors.push(error), toast: (message) => transitions.push(message),
       load: async () => { transitions.push('load'); },
+      loadProviderCatalog: async () => { transitions.push('catalog'); },
       closeProvidersModal: () => transitions.push('close registration'),
-      openProviderBindModal: async () => { transitions.push('open assignment'); },
+      openProviderBindModal: async (id) => { transitions.push(`open assignment${id ? ` ${id}` : ''}`); },
       confirm: () => { assert.fail('Unverified bypass must not be offered'); } };
     vm.runInNewContext(submitCode, context);
     await handler({ target: form, preventDefault() {} });
@@ -794,7 +795,7 @@ test('provider form submit always validates and never offers an unverified bypas
       assert.equal(form.dataset.providerId, undefined);
     } else {
       assert.equal(requests[1].payload.test, true);
-      assert.deepEqual(transitions, ['provider new-provider validated & saved', 'load', 'close registration', 'open assignment']);
+      assert.deepEqual(transitions, ['provider new-provider validated & saved', 'load', 'catalog', 'close registration', 'open assignment new-provider']);
     }
   }
   assert.doesNotMatch(submitCode, /confirm\(|force:\s*true/);

@@ -1074,6 +1074,7 @@ function providerModalHtml() {
               <button class="btn" type="submit">Register provider</button>
               <button class="btn ghost" type="button" data-cancel-providers>Cancel</button>
               <button class="btn ghost" type="button" data-close-providers>Close</button>
+              <span class="src" id="provider-save-status" role="status"></span>
             </div>
           </form>
         </div>
@@ -10162,27 +10163,45 @@ document.addEventListener('submit', async (e) => {
     provider.label = uniqueProviderLabel(provider.label || providerKind(provider.kind).label || provider.kind);
   }
   const submit = form.querySelector('button[type="submit"]');
+  const submitLabel = submit.textContent;
+  // Wait info while the save runs: validation, key write and the list
+  // refresh each take seconds. Scoped to the form so the change is safe to
+  // call in tests that stub querySelector.
+  const saveStatus = (text) => { const el = form.querySelector('#provider-save-status'); if (el) el.textContent = text; };
   submit.disabled = true;
+  submit.textContent = 'Registering…';
+  saveStatus('Validating & saving provider…');
   try {
     const out = await providerPost('/api/providers', { action: editing ? 'update' : 'add', id: editing, provider,
       validate: true, key: data.key });
-    if (out.error) return providerFormError(out.error);
+    if (out.error) { saveStatus(''); return providerFormError(out.error); }
     // Preserve the registered id if a subsequent key write fails, so retry updates rather than duplicates.
+    // Select it too: the refreshed catalog highlights the saved provider even when the key write fails.
     form.dataset.providerId = provider.id;
+    SELECTED_PROVIDER_ID = provider.id;
     if (data.key && provider.auth.mode === 'api-key') {
+      saveStatus('Provider saved — saving key…');
       const keyPayload = { key: data.key, test: true };
       const keyOut = await providerPost(`/api/providers/${encodeURIComponent(provider.id)}/key`, keyPayload);
       if (keyOut.error) {
+        saveStatus('');
         await load(true);
         return providerFormError(`Provider registered, but key not saved: ${keyOut.detail?.hint || keyOut.error}. Correct the key and save again.`);
       }
     }
     toast(`provider ${provider.id} validated & saved`);
+    SELECTED_PROVIDER_ID = provider.id;
+    saveStatus('Refreshing provider list…');
     await load(true);
+    // render() already kicked a catalog refresh; await a settled one so the
+    // tab lists/updates the saved provider (with its selection) before the
+    // Manage modal closes. The setup call below usually hits the warm cache.
+    await loadProviderCatalog();
+    saveStatus('');
     closeProvidersModal();
-    await openProviderBindModal();
-  } catch { providerFormError('Unable to save. Check the dashboard connection and retry.'); }
-  finally { submit.disabled = false; }
+    await openProviderBindModal(provider.id);
+  } catch { saveStatus(''); providerFormError('Unable to save. Check the dashboard connection and retry.'); }
+  finally { submit.disabled = false; submit.textContent = submitLabel; }
 });
 
 document.addEventListener('keydown', (e) => {
