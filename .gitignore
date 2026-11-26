@@ -13,7 +13,6 @@ openrouter.key
 # HarnessKit session telemetry
 .harnesskit/
 
-data/providers.json
 data/coordination.jsonl
 data/coordination-inbox.jsonl
 package-lock.json
