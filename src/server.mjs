@@ -73,8 +73,10 @@ function ensureProvider(id, candidate) {
   let provider = PR.providerById(id);
   if (provider) return provider;
   if (candidate && candidate.id === id) {
-    try { return PR.addProvider(candidate); } catch {}
-    return PR.providerById(id);
+    // Auto-registration mutates the provider registry, so drop the shared
+    // scan cache exactly as the other provider write paths do.
+    try { provider = PR.addProvider(candidate); cache = { at: 0, value: null }; } catch {}
+    return provider || PR.providerById(id);
   }
   return null;
 }
@@ -131,7 +133,13 @@ function allRows(scan) {
 function state({ refresh = false, updateClaudeMd = false } = {}) {
   codexRateLimits().catch(() => {});
   if (!refresh && !updateClaudeMd && cache.value && Date.now() - cache.at < 15000) return cache.value;
-  const scan = scanAll();
+  return buildState(scanAll(), { updateClaudeMd });
+}
+
+// Rebuild the shared scan cache from one already-taken scan. Provider write
+// paths use this after invalidating so the response and the cache share a
+// single fresh scanAll() instead of warming the cache and rescanning.
+function buildState(scan, { updateClaudeMd = false } = {}) {
   for (const p of scan.projects) {
     try { p.tooling = inspectTooling(p.dir); } catch { p.tooling = null; }
   }
@@ -846,7 +854,10 @@ const server = http.createServer(async (req, res) => {
         (url.pathname === '/api/tools/override' && req.method === 'POST')) {
       const write = req.method === 'POST';
       const input = write ? await body(req) : Object.fromEntries(url.searchParams);
-      const scan = scanAll();
+      // Project lookup only needs names/paths; share the cached scan instead
+      // of rescanning the machine (same root cause as the provider routes:
+      // every scanAll() here can block ~5s on hanging CLI model listings).
+      const scan = state().scan;
       const project = scan.projects.find((p) => p.name === input.project);
       if (!project) return json(res, 400, { error: 'unknown project' });
       if (!AGENTS.some((a) => a.id === input.agent)) return json(res, 400, { error: 'unknown agent' });
@@ -1117,8 +1128,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && ['/api/providers/plan', '/api/providers/apply', '/api/providers/verify'].includes(url.pathname)) {
       const b = await body(req);
-      const scan = scanAll();
-      const strategy = S.loadStrategy(scan);
+      // Read-only preview/verify work shares the server's cached scan; the
+      // apply path below drops the cache exactly as before.
+      const { scan, strategy } = state();
       const target = PR.resolveTarget(strategy);
       if (url.pathname === '/api/providers/verify') {
         const agent = strategy.agents.find((a) => a.id === b.agent);
@@ -1140,21 +1152,24 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, result);
     }
     if (url.pathname === '/api/providers' && req.method === 'GET') {
-      return json(res, 200, { ok: true, ...PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
+      return json(res, 200, { ok: true, ...state().providers });
     }
     if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'compatible-agents') !== null) {
       const id = PR.providerRouteId(url.pathname, 'compatible-agents');
       const provider = PR.providerById(id);
       if (!provider) return json(res, 404, { error: `provider not registered: ${id}` });
       const b = await body(req);
-      const scan = scanAll();
-      const strategy = S.loadStrategy(scan);
-      const state = PR.providerState(strategy, scan);
+      // Share the server's cached scan/strategy/providers instead of
+      // rescanning the machine on every compatible-agents call.
+      const current = state();
+      const scan = current.scan;
+      const strategy = current.strategy;
+      const pstate = current.providers;
       const ids = [...new Set([...scan.agents.map((a) => a.id), ...Object.keys(ADAPTERS)])];
       const rows = ids.map((agentId) => {
         const seen = scan.agents.find((a) => a.id === agentId);
         const check = canBind(agentId, provider);
-        const binding = state.bindings.find((b) => b.agent === agentId);
+        const binding = pstate.bindings.find((b) => b.agent === agentId);
         const currentProvider = binding?.provider || 'native';
         return { agent: agentId, label: check.adapter?.label || agentId, ready: !!seen?.ready,
           dispatchable: seen?.id ? seen.dispatchable !== false : false,
@@ -1187,8 +1202,11 @@ const server = http.createServer(async (req, res) => {
       if (!provider) return json(res, 404, { error: `provider not registered: ${b.providerId}` });
       const assignments = b.assignments || [];
       if (!Array.isArray(assignments) || !assignments.length) return json(res, 400, { error: 'assignments must be a nonempty array' });
-      const scan = scanAll();
-      let strategy = S.loadStrategy(scan);
+      // Validate against the shared cached scan; the save below drops the
+      // cache exactly as before, and the response reuses the saved strategy.
+      const current = state();
+      const scan = current.scan;
+      let strategy = current.strategy;
       try {
         // Validate the entire batch before saving any of it.
         for (const row of assignments) {
@@ -1210,8 +1228,10 @@ const server = http.createServer(async (req, res) => {
           }
           applied = S.applyPlan(plan, { confirm: true });
         }
+        // Rebuild the shared cache from the same scan (the saved strategy is
+        // reloaded from disk) so the next provider call stays cache-fast.
         return json(res, 200, { ok: true, providerId: provider.id, bound: assignments.map((r) => r.agent),
-          applied, providers: PR.providerState(strategy, scan) });
+          applied, providers: buildState(scan).providers });
       } catch (e) { return json(res, 400, { error: String(e?.message || e) }); }
     }
     if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'discover') !== null) {
@@ -1226,7 +1246,7 @@ const server = http.createServer(async (req, res) => {
         if (!out.ok) return json(res, 400, { error: 'model discovery failed', detail: out });
         const updated = PR.updateProvider(provider.id, { models: out.models });
         cache = { at: 0, value: null };
-        return json(res, 200, { ok: true, ...out, provider: updated, providers: PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
+        return json(res, 200, { ok: true, ...out, provider: updated, providers: buildState(scanAll()).providers });
       } catch (e) {
         return json(res, 400, { error: String((e && e.message) || e) });
       }
@@ -1266,10 +1286,10 @@ const server = http.createServer(async (req, res) => {
           out = { providers: PR.removeProvider(b.id) };
           const key = PV.removeProviderKey(b.id);
           out.keyRemoved = key.removed;
-          const unbound = PR.unbindProvider(S.loadStrategy(scanAll()), b.id);
+          const unbound = PR.unbindProvider(state().strategy, b.id);
           if (unbound.changed) S.saveStrategy(unbound.strategy);
         } else if (b.action === 'bind') {
-          const bound = PR.bindProvider(S.loadStrategy(scanAll()), {
+          const bound = PR.bindProvider(state().strategy, {
             agent: b.agent, provider: b.provider, fallback: b.fallback, model: b.model
           });
           S.saveStrategy(bound.strategy);
@@ -1286,7 +1306,7 @@ const server = http.createServer(async (req, res) => {
           out = { provider: b.action === 'update' ? PR.updateProvider(b.id, { ...candidate, region: candidate.region ?? '', geo: candidate.geo ?? null }) : PR.addProvider(candidate) };
         }
         cache = { at: 0, value: null };
-        return json(res, 200, { ok: true, ...out, providers: PR.providerState(S.loadStrategy(scanAll()), scanAll()) });
+        return json(res, 200, { ok: true, ...out, providers: buildState(scanAll()).providers });
       } catch (e) {
         return json(res, e && e.status ? e.status : 400, { error: String((e && e.message) || e) });
       }
