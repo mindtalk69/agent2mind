@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { validateRoleConfig, testRoleConnection } from '../src/role-validate.mjs';
 
 const provider = { id: 'deepseek', kind: 'custom-openai', endpoint: 'https://api.deepseek.com/v1', auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } };
@@ -13,8 +16,11 @@ test('validateRoleConfig reports missing, unregistered, and unkeyed providers', 
   const unreg = validateRoleConfig('hermes', { provider: 'nope', model: 'x' }, [provider], { env });
   assert.ok(unreg.errors.some((e) => e.includes('not registered')));
 
-  const unkeyed = validateRoleConfig('hermes', { provider: 'deepseek', model: 'x' }, [provider], { env: {} });
+  // Isolate the vault: a real key file on the machine must not satisfy this case.
+  const emptyState = fs.mkdtempSync(path.join(os.tmpdir(), 'role-validate-'));
+  const unkeyed = validateRoleConfig('hermes', { provider: 'deepseek', model: 'x' }, [provider], { env: {}, stateDir: emptyState });
   assert.ok(unkeyed.errors.some((e) => e.includes('no key configured')));
+  fs.rmSync(emptyState, { recursive: true, force: true });
 
   const ok = validateRoleConfig('hermes', { provider: 'deepseek', model: 'deepseek-chat' }, [provider], { env });
   assert.equal(ok.ok, true, String(ok.errors));

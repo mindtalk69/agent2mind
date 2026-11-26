@@ -843,6 +843,12 @@ function uniqueProviderId(base) {
   return base;
 }
 
+// Same-endpoint match for the no-doubles rule: normalized comparison, and an
+// empty endpoint never matches so endpoint-less kinds keep suffix behavior.
+function sameProviderEndpoint(a, b) {
+  const norm = (v) => String(v || '').trim().toLowerCase().replace(/\/+$/, '');
+  return Boolean(norm(a)) && norm(a) === norm(b);
+}
 function uniqueProviderLabel(base) {
   const used = new Set(((S.providers || {}).providers || []).map((p) => p.label));
   if (!used.has(base)) return base;
@@ -960,7 +966,7 @@ function providerCardsHtml(state) {
   }
   return state.providers.map((p) => `<div class="provider-card">
     <div class="hd">${window.CATALOG.icon(p.kind, p.label || p.id)}<b class="name">${esc(p.id)}</b><span class="tag">${esc(p.kindLabel || p.kind)}</span></div>
-    <div class="src">${p.validationStatus === 'accepted' ? 'Accepted · Valid' : p.validationStatus === 'registered' ? 'Registered · Needs validation' : 'Needs setup'}</div>
+    <div class="src">${p.validationStatus === 'accepted' ? 'Accepted · Valid <span class="provider-done-flag" role="img" aria-label="Registered and validated">✓</span>' : p.validationStatus === 'registered' ? 'Registered · Needs validation' : 'Needs setup'}</div>
     <div class="src">${esc(p.endpoint || 'default endpoint')}</div>
     <div class="src">models: ${(p.models || []).length ? (p.models || []).slice(0, 6).map((m) => esc(m.id)).join(', ') + ((p.models || []).length > 6 ? ` +${(p.models || []).length - 6} more` : '') : '<span class="tag warn">none yet</span>'}</div>
     <div class="src">credential: ${p.auth?.mode === 'none' ? 'not required' : p.auth?.mode === 'azure-cli' ? 'app-managed' : p.credential && p.credential.found ? `${esc(p.credential.masked)} · fp ${esc(p.credential.fingerprint)}` : '<span class="tag warn">missing</span>'}</div>
@@ -1012,6 +1018,9 @@ function providerBindingRows(state) {
 function providerModalHtml() {
   const state = providerStateOrEmpty();
   const kinds = (state.kinds || []).map((k) => `<option value="${esc(k.id)}">${esc(k.label)}</option>`).join('');
+  // Kinds with at least one validated + registered provider get a Done flag
+  // on their picker button, so completed kinds read as done at a glance.
+  const doneKinds = new Set((state.providers || []).filter((p) => p.validationStatus === 'accepted').map((p) => p.kind));
   const first = (state.kinds || [])[0] || { id: 'azure-foundry', label: 'Azure AI Foundry', envKey: 'AZURE_FOUNDRY_API_KEY', endpointPlaceholder: 'https://<resource>.services.ai.azure.com/api/projects/<project>' };
   return `<div class="modal-bg"></div>
     <div class="modal-panel verify-panel" role="dialog" aria-modal="true" aria-labelledby="provider-title">
@@ -1020,7 +1029,7 @@ function providerModalHtml() {
         <div class="docs-sum">Choose a provider and registration method, then validate and register. Registration validates your key, CLI, browser credentials or endpoint before saving. Existing providers awaiting validation can be validated or removed below.</div>
         <div class="provider-grid">${providerCardsHtml(state)}</div>
         <div class="docs-sec"><b>1 · Validate &amp; register provider</b>
-          <div class="row" role="group" aria-label="Choose provider kind">${(state.kinds || []).map((k) => `<button type="button" class="btn ghost" data-register-kind="${esc(k.id)}">${window.CATALOG.icon(k.id, k.label)}${esc(k.label)}</button>`).join('')}</div>
+          <div class="row" role="group" aria-label="Choose provider kind">${(state.kinds || []).map((k) => `<button type="button" class="btn ghost" data-register-kind="${esc(k.id)}">${window.CATALOG.icon(k.id, k.label)}${esc(k.label)}${doneKinds.has(k.id) ? ' <span class="provider-done-flag" role="img" aria-label="Registered and validated">✓</span>' : ''}</button>`).join('')}</div>
           <form id="provider-form" class="provider-form" method="post" autocomplete="off">
             <label class="wide">Registration Method<select name="registrationMethod">
               <option value="api-key">API Key + Endpoint</option><option value="cli">Command Shell / CLI</option>
@@ -10158,9 +10167,21 @@ document.addEventListener('submit', async (e) => {
   const provider = providerFormRecord(form);
   if (checkedModels.length) provider.models = checkedModels.map((id) => ({ id }));
   const editing = form.dataset.editId || form.dataset.providerId || '';
-  if (!editing) {
+  // No double providers: adding the same kind + endpoint twice updates the
+  // existing record instead of saving a suffixed twin (custom-openai-1).
+  // Distinct endpoints still get distinct ids via uniqueProviderId; empty
+  // endpoints never match, so endpoint-less kinds keep the old behavior.
+  let targetId = editing;
+  if (!targetId) {
+    const same = (providerStateOrEmpty().providers || []).find((p) =>
+      p.kind === provider.kind && sameProviderEndpoint(p.endpoint, provider.endpoint));
+    if (same) targetId = same.id;
+  }
+  if (!targetId) {
     provider.id = uniqueProviderId(provider.id);
     provider.label = uniqueProviderLabel(provider.label || providerKind(provider.kind).label || provider.kind);
+  } else {
+    provider.id = targetId;
   }
   const submit = form.querySelector('button[type="submit"]');
   const submitLabel = submit.textContent;
@@ -10172,7 +10193,7 @@ document.addEventListener('submit', async (e) => {
   submit.textContent = 'Registering…';
   saveStatus('Validating & saving provider…');
   try {
-    const out = await providerPost('/api/providers', { action: editing ? 'update' : 'add', id: editing, provider,
+    const out = await providerPost('/api/providers', { action: targetId ? 'update' : 'add', id: targetId, provider,
       validate: true, key: data.key });
     if (out.error) { saveStatus(''); return providerFormError(out.error); }
     // Preserve the registered id if a subsequent key write fails, so retry updates rather than duplicates.

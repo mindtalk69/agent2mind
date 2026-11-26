@@ -46,7 +46,7 @@ async function renderCatalog() {
   context.esc = context.window.CATALOG.escape;
   vm.runInNewContext(app.slice(app.indexOf('function renderProviderCatalog()'), app.indexOf('function showProviderDetail(')), context);
   context.renderProviderCatalog();
-  return { hosts, PROVIDER_KINDS };
+  return { hosts, PROVIDER_KINDS, CATALOG: context.window.CATALOG };
 }
 
 function cardSection(catalogHtml, id) {
@@ -131,14 +131,17 @@ test('provider support links resolve from the kind registry and open in a new ta
 });
 
 test('provider logos keep letter fallbacks for kinds without SVGs', async () => {
-  const { hosts } = await renderCatalog();
+  const { hosts, CATALOG } = await renderCatalog();
   const catalog = hosts['#providers-catalog'].innerHTML;
   const qwen = cardSection(catalog, 'qwen-1');
   assert.match(qwen, /catalog-letter/, 'letter fallback renders beneath product icons');
-  assert.ok(!qwen.includes('/icons/providers/qwen.svg'), 'no img tag for kinds without an asset');
+  assert.ok(qwen.includes('/icons/providers/qwen.svg'), 'Qwen now ships a brand asset');
   const openrouter = cardSection(catalog, 'openrouter-1');
   assert.ok(openrouter.includes('/icons/providers/openrouter.svg'), 'approved brand asset is used where available');
   assert.match(openrouter, /catalog-letter/, 'letter fallback stays even when the SVG loads');
+  const unknown = CATALOG.icon('no-such-kind', 'Mystery');
+  assert.match(unknown, /catalog-letter/, 'unknown kinds still render the letter fallback');
+  assert.ok(!unknown.includes('<img'), 'no img tag for kinds without an asset');
 });
 
 test('provider tooltips dismiss with Escape and clamp to the viewport', () => {

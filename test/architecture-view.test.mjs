@@ -728,8 +728,11 @@ test('provider cards and list show only validated providers with escaped actions
 });
 
 test('provider SVG tiles contain vector marks instead of letter placeholders', () => {
-  for (const name of ['openai', 'anthropic', 'azure', 'openrouter', 'opencode-go', 'sumopod', 'custom-openai']) {
-    const svg = fs.readFileSync(path.join(ROOT, 'public/icons/providers', name + '.svg'), 'utf8');
+  const dir = path.join(ROOT, 'public/icons/providers');
+  const names = fs.readdirSync(dir).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4));
+  assert.ok(names.length >= 13, `every provider kind ships a tile (found ${names.length})`);
+  for (const name of names) {
+    const svg = fs.readFileSync(path.join(dir, name + '.svg'), 'utf8');
     assert.match(svg, /viewBox="0 0 40 40"/);
     assert.match(svg, /<path /);
     assert.doesNotMatch(svg, /<text|<image|<script/);
@@ -740,7 +743,7 @@ test('provider SVG tiles contain vector marks instead of letter placeholders', (
 test('Manage providers includes logo kind pickers and retains pending provider management', async () => {
   const vm = await import('node:vm');
   const { PROVIDER_KINDS } = await import('../src/provider-kinds.mjs');
-  const state = { kinds: Object.entries(PROVIDER_KINDS).map(([id, meta]) => ({ id, ...meta })), providers: [{ id: 'pending', validationStatus: 'registered' }] };
+  const state = { kinds: Object.entries(PROVIDER_KINDS).map(([id, meta]) => ({ id, ...meta })), providers: [{ id: 'pending', validationStatus: 'registered' }, { id: 'done-1', kind: 'openai', validationStatus: 'accepted' }] };
   const context = { window: {}, document: { addEventListener() {} }, providerStateOrEmpty: () => state,
     providerCardsHtml: (actual) => { assert.equal(actual, state); return '<div>pending management</div>'; }, providerBindingRows: () => '' };
   vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/catalog.js'), 'utf8'), context);
@@ -759,6 +762,11 @@ test('Manage providers includes logo kind pickers and retains pending provider m
       assert.match(button, /catalog-letter/);
     }
   }
+  const doneButton = picker.match(/<button[^>]+data-register-kind="openai"[^>]*>[\s\S]*?<\/button>/)?.[0] || '';
+  assert.ok(doneButton.includes('provider-done-flag'), 'validated + registered kinds carry a Done flag');
+  assert.ok(doneButton.includes('aria-label="Registered and validated"'), 'Done flag keeps its meaning without visible text');
+  const todoButton = picker.match(/<button[^>]+data-register-kind="qwen"[^>]*>[\s\S]*?<\/button>/)?.[0] || '';
+  assert.ok(!todoButton.includes('provider-done-flag'), 'kinds without an accepted provider carry no Done flag');
   assert.doesNotMatch(result, /name="test"|optional at registration/);
 });
 
@@ -775,6 +783,7 @@ test('provider form submit always validates and never offers an unverified bypas
     const context = { document: { addEventListener: (_, fn) => { handler = fn; }, querySelectorAll: () => [] },
       FormData: class { *[Symbol.iterator]() { yield ['key', 'secret']; } },
       clearProviderFormError() {}, providerFormRecord: () => ({ id: 'new-provider', auth: { mode: 'api-key' } }),
+      providerStateOrEmpty: () => ({ providers: [] }), sameProviderEndpoint: () => false,
       uniqueProviderId: (id) => id, uniqueProviderLabel: () => 'Provider', providerKind: () => ({ label: 'Provider' }),
       providerPost: async (url, payload) => { requests.push({ url, payload }); return requests.length === 1 && validationError ? { error: validationError } : {}; },
       providerFormError: (error) => errors.push(error), toast: (message) => transitions.push(message),
@@ -799,6 +808,39 @@ test('provider form submit always validates and never offers an unverified bypas
     }
   }
   assert.doesNotMatch(submitCode, /confirm\(|force:\s*true/);
+});
+
+test('provider add with same kind and endpoint updates instead of doubling', async () => {
+  const vm = await import('node:vm');
+  const submitCode = app.slice(app.indexOf("document.addEventListener('submit', async (e) => {\n  // getAttribute"), app.indexOf("document.addEventListener('keydown'", app.indexOf("// getAttribute, not .id")));
+  const helperCode = app.slice(app.indexOf('// Same-endpoint match'), app.indexOf('function uniqueProviderLabel'));
+  let handler;
+  const requests = [];
+  const transitions = [];
+  const submit = { disabled: false };
+  const form = { dataset: {}, getAttribute: () => 'provider-form', querySelector: () => submit };
+  const existing = [{ id: 'gateway', kind: 'custom-openai', endpoint: 'https://gateway.example.invalid/v1' }];
+  const context = { document: { addEventListener: (_, fn) => { handler = fn; }, querySelectorAll: () => [] },
+    FormData: class { *[Symbol.iterator]() {} },
+    clearProviderFormError() {},
+    providerFormRecord: () => ({ id: 'custom-openai', kind: 'custom-openai', endpoint: 'https://gateway.example.invalid/v1/', auth: { mode: 'none' } }),
+    providerStateOrEmpty: () => ({ providers: existing }),
+    uniqueProviderId: () => { throw new Error('must not suffix when the endpoint already exists'); },
+    uniqueProviderLabel: () => { throw new Error('must not relabel when the endpoint already exists'); },
+    providerKind: () => ({ label: 'Custom' }),
+    providerPost: async (url, payload) => { requests.push({ url, payload }); return {}; },
+    providerFormError: (error) => { throw new Error(`unexpected form error: ${error}`); },
+    toast: (message) => transitions.push(message),
+    load: async () => { transitions.push('load'); },
+    loadProviderCatalog: async () => { transitions.push('catalog'); },
+    closeProvidersModal: () => transitions.push('close registration'),
+    openProviderBindModal: async (id) => { transitions.push(`open assignment${id ? ` ${id}` : ''}`); } };
+  vm.runInNewContext(`${helperCode}\n${submitCode}`, context);
+  await handler({ target: form, preventDefault() {} });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].payload.action, 'update');
+  assert.equal(requests[0].payload.id, 'gateway');
+  assert.deepEqual(transitions, ['provider gateway validated & saved', 'load', 'catalog', 'close registration', 'open assignment gateway']);
 });
 
 

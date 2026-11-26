@@ -209,23 +209,22 @@ export const PROVIDER_KINDS = {
     apiVersionHint: 'optional',
     docs: 'https://api-docs.deepseek.com/api/list-models.md'
   },
-  // Tencent Hunyuan API. Docs state new model purchases/capabilities are
-  // moving to TokenHub; this kind keeps the classic Hunyuan endpoint only.
-  'tencent-hunyuan': {
+  // Tencent CodeBuddy (codebuddy.ai): the operator's own base URL is required —
+  // like Qwen there is no safe default to guess. Keys come from
+  // https://www.codebuddy.ai/profile/keys and are read as CODEBUDDY_API_KEY.
+  codebuddy: {
     registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
-    portalUrl: 'https://cloud.tencent.com/document/product/1729/111007',
-    cliHint: 'test -n "$HUNYUAN_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$HUNYUAN_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
-    label: 'Tencent Hunyuan',
-    envKey: 'HUNYUAN_API_KEY',
-    endpointKey: 'HUNYUAN_BASE_URL',
-    endpointLabel: 'Base URL (optional)',
-    endpointPlaceholder: 'https://api.hunyuan.cloud.tencent.com/v1',
-    endpointDefault: 'https://api.hunyuan.cloud.tencent.com/v1',
-    baseUrl: 'https://api.hunyuan.cloud.tencent.com/v1',
+    portalUrl: 'https://www.codebuddy.ai/profile/keys',
+    cliHint: 'test -n "$CODEBUDDY_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$CODEBUDDY_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
+    label: 'CodeBuddy',
+    envKey: 'CODEBUDDY_API_KEY',
+    endpointKey: 'CODEBUDDY_BASE_URL',
+    endpointLabel: 'Base URL',
+    endpointPlaceholder: 'https://www.codebuddy.ai',
     authModes: ['api-key'],
     codexWireApi: 'chat',
-    apiVersionHint: 'optional — new models are moving to TokenHub; this endpoint is the classic Hunyuan API',
-    docs: 'https://cloud.tencent.com/document/product/1729/111007'
+    apiVersionHint: 'optional',
+    docs: 'https://www.workbuddy.ai/docs/cli/env-vars'
   },
   // Google Gemini via the AI Studio OpenAI-compatible layer
   // (GET <base>/models returns ids with the `models/` prefix; both

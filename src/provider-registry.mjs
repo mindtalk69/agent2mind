@@ -224,7 +224,7 @@ export function validateProvider(raw) {
   if (raw.validation != null && (typeof raw.validation !== 'object' || typeof raw.validation.ok !== 'boolean' || !['status', 'method', 'validatedAt'].every((k) => typeof raw.validation[k] === 'string'))) errors.push('invalid validation record');
   const endpoint = String(raw.endpoint || raw.baseUrl || '').trim();
   if (endpoint && !validUrl(endpoint)) errors.push('endpoint must be an http(s) URL');
-  if (meta && ['azure-foundry', 'azure-openai', 'custom-openai', 'qwen'].includes(raw.kind) && !endpoint) {
+  if (meta && ['azure-foundry', 'azure-openai', 'custom-openai', 'qwen', 'codebuddy'].includes(raw.kind) && !endpoint) {
     errors.push(`endpoint is required for ${meta.label}`);
   }
   // A `{WorkspaceId}` template parses as a URL, so the generic check above

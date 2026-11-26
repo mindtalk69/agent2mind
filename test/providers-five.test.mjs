@@ -9,8 +9,9 @@ import { testProviderCredential } from '../src/provider-vault.mjs';
 import { validateProvider, normalizeProvider, providerState } from '../src/provider-registry.mjs';
 import { canBind, ADAPTERS } from '../src/provider-adapters.mjs';
 
-const FIVE = ['qwen', 'zai', 'kimi', 'deepseek', 'tencent-hunyuan'];
+const FIVE = ['qwen', 'zai', 'kimi', 'deepseek', 'codebuddy'];
 const QWEN_WS = 'https://ws123456.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1';
+const CODEBUDDY_BASE = 'https://www.codebuddy.ai';
 
 test('the five named providers are catalog kinds with api-key auth', () => {
   for (const id of FIVE) {
@@ -25,19 +26,22 @@ test('the five named providers are catalog kinds with api-key auth', () => {
   assert.equal(PROVIDER_KINDS.zai.envKey, 'ZAI_API_KEY');
   assert.equal(PROVIDER_KINDS.kimi.envKey, 'MOONSHOT_API_KEY');
   assert.equal(PROVIDER_KINDS.deepseek.envKey, 'DEEPSEEK_API_KEY');
-  assert.equal(PROVIDER_KINDS['tencent-hunyuan'].envKey, 'HUNYUAN_API_KEY');
+  assert.equal(PROVIDER_KINDS.codebuddy.envKey, 'CODEBUDDY_API_KEY');
 });
 
-test('four fixed bases prefill concrete defaults; Qwen stays endpoint-required', () => {
+test('three fixed bases prefill concrete defaults; Qwen and CodeBuddy stay endpoint-required', () => {
   assert.equal(PROVIDER_KINDS.zai.endpointDefault, 'https://api.z.ai/api/paas/v4');
   assert.equal(PROVIDER_KINDS.kimi.endpointDefault, 'https://api.moonshot.ai/v1');
   assert.equal(PROVIDER_KINDS.deepseek.endpointDefault, 'https://api.deepseek.com');
-  assert.equal(PROVIDER_KINDS['tencent-hunyuan'].endpointDefault, 'https://api.hunyuan.cloud.tencent.com/v1');
 
+  // No guessed defaults: the operator's real endpoint is required.
+  for (const id of ['qwen', 'codebuddy']) {
+    assert.equal(PROVIDER_KINDS[id].endpointDefault, undefined, `${id} has no default`);
+    assert.equal(PROVIDER_KINDS[id].baseUrl, undefined, `${id} has no base URL`);
+  }
   // The workspace host is a template: never prefilled, never a guessed default.
-  assert.equal(PROVIDER_KINDS.qwen.endpointDefault, undefined);
-  assert.equal(PROVIDER_KINDS.qwen.baseUrl, undefined);
   assert.match(PROVIDER_KINDS.qwen.endpointPlaceholder, /\{WorkspaceId\}/);
+  assert.match(PROVIDER_KINDS.codebuddy.endpointPlaceholder, /codebuddy\.ai/);
   for (const id of FIVE) {
     const meta = PROVIDER_KINDS[id];
     if (meta.endpointDefault == null) continue;
@@ -57,14 +61,16 @@ test('providerState exposes the five kinds so the Providers form lists them', ()
   }
 });
 
-test('registry validation: fixed kinds validate bare; Qwen needs a real endpoint', () => {
+test('registry validation: fixed kinds validate bare; Qwen and CodeBuddy need real endpoints', () => {
   assert.deepEqual(validateProvider({ id: 'zai', kind: 'zai' }), []);
   assert.deepEqual(validateProvider({ id: 'kimi', kind: 'kimi' }), []);
   assert.deepEqual(validateProvider({ id: 'deepseek', kind: 'deepseek' }), []);
-  assert.deepEqual(validateProvider({ id: 'tencent', kind: 'tencent-hunyuan' }), []);
+  assert.deepEqual(validateProvider({ id: 'cb', kind: 'codebuddy', endpoint: CODEBUDDY_BASE }), []);
 
-  const missing = validateProvider({ id: 'qwen', kind: 'qwen' });
-  assert.ok(missing.some((e) => e.includes('endpoint is required')), 'missing Qwen endpoint rejected');
+  for (const kind of ['qwen', 'codebuddy']) {
+    const missing = validateProvider({ id: 'x', kind });
+    assert.ok(missing.some((e) => e.includes('endpoint is required')), `missing ${kind} endpoint rejected`);
+  }
 
   // A {WorkspaceId} template parses as a URL, so it needs the narrow kind rule.
   const template = validateProvider({ id: 'qwen', kind: 'qwen', endpoint: 'https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1' });
@@ -77,7 +83,7 @@ test('registry validation: fixed kinds validate bare; Qwen needs a real endpoint
 test('canonicalEndpoint fills the kind path and leaves other hosts alone', () => {
   assert.equal(canonicalEndpoint('zai', 'https://api.z.ai'), 'https://api.z.ai/api/paas/v4');
   assert.equal(canonicalEndpoint('kimi', 'https://api.moonshot.ai/'), 'https://api.moonshot.ai/v1');
-  assert.equal(canonicalEndpoint('tencent-hunyuan', 'https://api.hunyuan.cloud.tencent.com'), 'https://api.hunyuan.cloud.tencent.com/v1');
+  assert.equal(canonicalEndpoint('codebuddy', 'https://www.codebuddy.ai'), 'https://www.codebuddy.ai');
   assert.equal(canonicalEndpoint('deepseek', 'https://api.deepseek.com'), 'https://api.deepseek.com');
   assert.equal(canonicalEndpoint('zai', 'https://proxy.example.com'), 'https://proxy.example.com');
   // An explicit operator endpoint always wins, including the coding-plan base.
@@ -96,10 +102,10 @@ test('model discovery hits base + /models with a Bearer key for all five kinds',
     zai: 'https://api.z.ai/api/paas/v4/models',
     kimi: 'https://api.moonshot.ai/v1/models',
     deepseek: 'https://api.deepseek.com/models',
-    'tencent-hunyuan': 'https://api.hunyuan.cloud.tencent.com/v1/models'
+    codebuddy: `${CODEBUDDY_BASE}/models`
   };
   for (const kind of FIVE) {
-    const provider = kind === 'qwen' ? { kind, endpoint: QWEN_WS } : { kind };
+    const provider = kind === 'qwen' ? { kind, endpoint: QWEN_WS } : kind === 'codebuddy' ? { kind, endpoint: CODEBUDDY_BASE } : { kind };
     const out = await discoverProviderModels(provider, `key-${kind}`, { fetchImpl });
     assert.equal(out.ok, true, kind);
     assert.equal(calls.at(-1).url, expected[kind], `${kind} URL`);
@@ -132,7 +138,11 @@ test('discovery fails closed: no Qwen endpoint, rejected key, missing model list
   });
   assert.equal(denied.ok, false);
   assert.equal(denied.error, 'http_401');
-  const noList = await discoverProviderModels({ kind: 'tencent-hunyuan' }, 'k', {
+  await assert.rejects(
+    () => discoverProviderModels({ kind: 'codebuddy' }, 'k', { fetchImpl: async () => { throw new Error('must not fetch'); } }),
+    /endpoint is required/
+  );
+  const noList = await discoverProviderModels({ kind: 'kimi' }, 'k', {
     fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) })
   });
   assert.equal(noList.ok, false);
@@ -147,7 +157,7 @@ test('live key probe uses the same URLs and never reports success on a rejected 
     [{ kind: 'zai' }, 'https://api.z.ai/api/paas/v4/models'],
     [{ kind: 'kimi' }, 'https://api.moonshot.ai/v1/models'],
     [{ kind: 'deepseek' }, 'https://api.deepseek.com/models'],
-    [{ kind: 'tencent-hunyuan' }, 'https://api.hunyuan.cloud.tencent.com/v1/models'],
+    [{ kind: 'codebuddy', endpoint: CODEBUDDY_BASE }, `${CODEBUDDY_BASE}/models`],
     [{ kind: 'qwen', endpoint: QWEN_WS }, `${QWEN_WS}/models`]
   ];
   for (const [provider, url] of cases) {
@@ -162,9 +172,11 @@ test('live key probe uses the same URLs and never reports success on a rejected 
   });
   assert.equal(bad.ok, false);
   assert.equal(bad.error, 'http_403');
-  const qwenNoEndpoint = await testProviderCredential({ kind: 'qwen' }, 'secret', { fetchImpl });
-  assert.equal(qwenNoEndpoint.ok, false);
-  assert.match(qwenNoEndpoint.error, /endpoint is required/);
+  for (const kind of ['qwen', 'codebuddy']) {
+    const noEndpoint = await testProviderCredential({ kind }, 'secret', { fetchImpl });
+    assert.equal(noEndpoint.ok, false, kind);
+    assert.match(noEndpoint.error, /endpoint is required/, kind);
+  }
 });
 
 test('registration does not broaden adapter support', () => {

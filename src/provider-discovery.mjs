@@ -40,9 +40,12 @@ function endpointFor(provider, key) {
     case 'zai':
     case 'kimi':
     case 'deepseek':
-    case 'tencent-hunyuan':
     case 'gemini':
       return (base || kindMeta(kind).endpointDefault) + '/models';
+    case 'codebuddy':
+      // Like Qwen: no safe default to guess, the operator endpoint is required.
+      if (!base) throw new Error('endpoint is required to list CodeBuddy models; use the actual CodeBuddy base URL, not a placeholder');
+      return base + '/models';
     case 'custom-openai':
       if (!base) throw new Error('endpoint is required to list models');
       return base + '/models';
