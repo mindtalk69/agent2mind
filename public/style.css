@@ -4273,6 +4273,13 @@ body.motion-off:not(.motion-forced) .agent-panel[data-view="character"][data-cha
 .provider-fleet-card .lbl{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--faint);margin-bottom:4px}
 .provider-fleet-card .chips{display:flex;flex-wrap:wrap;gap:5px}
 .provider-fleet-card .card-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:4px}
+/* B1: the fleet card inherits .card{overflow:hidden}, which clipped the
+   below-the-button data-tip bubbles on the bottom-pinned action row.
+   Overflow visibly so child tooltips escape; the accent bar keeps the card
+   radius explicitly, and the hovered/focused card paints above siblings. */
+.provider-fleet-card{overflow:visible}
+.provider-fleet-card:before{border-radius:14px 14px 0 0}
+.provider-fleet-card:hover,.provider-fleet-card:focus-within{position:relative;z-index:5}
 /* Providers panel polish: logo/name header with status on the right, ordered
    meta, icon+label actions, and theme-token tooltips. Surfaces, borders,
    text, icons, focus rings all come from the active theme tokens, so
@@ -4316,6 +4323,12 @@ body.motion-off:not(.motion-forced) .agent-panel[data-view="character"][data-cha
 .provider-action-btn[data-tip]:hover::after,.provider-action-btn[data-tip]:focus-visible::after,
 .provider-support-none[data-tip]:hover::after,.provider-support-none[data-tip]:focus-visible::after{
   opacity:1;transform:translateX(calc(-50% + var(--tip-shift,0px)));
+}
+/* When the clamp helper detects no room below (bottom card row, List view
+   bottom row inside .catalog-scroll), it sets data-tip-above and the bubble
+   opens above the control instead of below it. */
+.provider-action-btn[data-tip-above]::after,.provider-support-none[data-tip-above]::after{
+  top:auto;bottom:calc(100% + 8px);
 }
 /* Selected card stays distinct with the dashboard accent/selection tokens
    (see the shared selection rules further below). */

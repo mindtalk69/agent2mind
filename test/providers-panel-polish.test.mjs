@@ -151,6 +151,38 @@ test('provider tooltips dismiss with Escape and clamp to the viewport', () => {
   assert.match(css, /max-width:min\(250px,calc\(100vw - 32px\)\)/, 'tooltip width is clamped to the viewport');
 });
 
+test('provider fleet cards do not clip child tooltips and flip when room is short', async () => {
+  // B1: .card{overflow:hidden} clipped the below-the-button bubbles on the
+  // bottom-pinned action row. The fleet card must opt out while the accent
+  // bar keeps the card radius, the hovered/focused card paints above
+  // siblings, and the clamp helper flips the bubble above when it cannot
+  // fit below (List view bottom row inside .catalog-scroll).
+  assert.match(css, /\.provider-fleet-card\{overflow:visible\}/, 'fleet card opts out of the inherited card clipping');
+  assert.match(css, /\.provider-fleet-card:before\{[^}]*border-radius:/, 'accent bar keeps the card radius without clipping');
+  assert.match(css, /\.provider-fleet-card:hover,\.provider-fleet-card:focus-within\{[^}]*z-index:/,
+    'hovered/focused card paints above sibling cards');
+  assert.match(css, /\[data-tip-above\]::after[^}]*bottom:calc\(100% \+ 8px\)/,
+    'flipped bubble opens above the control');
+  assert.match(app, /data-tip-above/, 'clamp helper toggles the flip attribute');
+  assert.match(app, /rect\.bottom \+ 8 \+ estH/, 'flip decision accounts for the estimated bubble height');
+  // N1: data-tip values go through the file's esc() like every other attribute.
+  assert.doesNotMatch(app, /data-tip="\$\{tip\}"/, 'no unescaped tip interpolation');
+  assert.doesNotMatch(app, /data-tip="\$\{TIPS\./, 'no unescaped TIPS interpolation');
+  assert.match(app, /data-tip="\$\{esc\(tip\)\}"/, 'action button tips are escaped');
+  // N2: tooltip text stays decorative — every tipped control keeps a real
+  // accessible name from its visible label or aria-label (asserted per-label
+  // above), so CSS-generated content is never the name source.
+  const { hosts } = await renderCatalog();
+  const catalog = hosts['#providers-catalog'].innerHTML;
+  const card = cardSection(catalog, 'openrouter-1');
+  for (const label of ['Validate', 'Fetch models', 'Assign agents', 'Configure / Key', 'Details', 'Support']) {
+    assert.ok(card.includes(`<span>${label}</span>`), `${label} keeps a visible accessible name beside the tooltip`);
+  }
+  // N3: credential-leak assertion covers the List view too (both share actions()).
+  const list = hosts['#providers-list'].innerHTML;
+  assert.doesNotMatch(list, /SECRET/, 'no credential material in list markup');
+});
+
 test('provider polish uses theme tokens only and keeps selection styles', () => {
   const block = css.slice(css.indexOf('/* Providers panel polish'), css.indexOf('/* Selected card stays distinct'));
   for (const token of ['--surface-raised', '--ink', '--faint', '--line', '--line-strong', '--mono', '--shadow-soft']) {
