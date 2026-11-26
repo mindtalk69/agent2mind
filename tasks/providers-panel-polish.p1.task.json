@@ -1,0 +1,28 @@
+{
+  "id": "providers-panel-polish-P1",
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "planId": "providers-panel-polish",
+  "planRevision": 1,
+  "planTaskId": "P1",
+  "objective": "Polish the Providers panel: logo+name+validation headers, ordered info rows, icon+label actions with tooltips, Support button, theme tokens, accessibility.",
+  "deliverable": "public/ app.js/catalog.js/style.css (+index.html if needed) with the polished panel, new test/providers-panel-polish.test.mjs, updated architecture-view assertions; brief at tasks/agent-muse-providers-panel-polish.md with the user's verbatim spec.",
+  "taskType": "ui",
+  "capabilities": ["ui"],
+  "files": ["public/app.js", "public/catalog.js", "public/style.css", "public/index.html", "test/architecture-view.test.mjs", "test/providers-panel-polish.test.mjs"],
+  "acceptance": ["Card headers: logo+name left, labeled validation status right; neutral fallback; names survive logo failure", "Endpoint below header; model count/auth/key/agents consistent order; no layout breakage", "Icon+label actions with verified one-line tooltips (hover+focus, Escape, viewport-clamped, named)", "Support on every card + List view with official verified URLs; custom-provider message; new-tab indicated", "Theme tokens only; existing actions and plan-before-apply preserved; no credentials in tooltips/links", "Focused UI tests pass; new tooltip/support coverage"],
+  "verify": "PATH=/usr/bin:/bin node --test test/providers-panel-polish.test.mjs test/architecture-view.test.mjs && git diff --check",
+  "tools": ["local filesystem", "git", "Node", "official provider docs for support URLs"],
+  "constraints": ["User's spec is the objective; brief adds repo constraints", "No dependencies, no icon libraries, no API/workflow behavior changes", "No push, merge, restart or credential changes", "Independent review P2 (codebuddy, reviewer-gate) required before integration"],
+  "brief": "/home/orca/projects/agent2mind/tasks/agent-muse-providers-panel-polish.md",
+  "base": "403c2df",
+  "timeout": "30m",
+  "impact": "routine",
+  "routine": true,
+  "authorization": {
+    "by": "orchestrator",
+    "dispatch": true,
+    "note": "User explicitly requested this exact task be assigned to muse with the given spec; standing tests + independent-review pattern applies.",
+    "recovery": {"maxAttempts": 0, "unknown": "orchestrator"}
+  }
+}

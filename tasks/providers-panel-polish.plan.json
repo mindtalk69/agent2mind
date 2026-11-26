@@ -1,0 +1,45 @@
+{
+  "id": "providers-panel-polish",
+  "revision": 1,
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "Polish the Providers panel: logo+name+status headers, consistent info order, icon+label actions with tooltips and a Support link, theme-aware and accessible.",
+  "outcome": "Provider cards and List view identify each provider at a glance, expose the same actions with tooltips (hover, focus, Escape-dismiss), and keep the plan-before-apply workflow intact across themes and widths.",
+  "stopping": ["Focused UI tests pass, full-suite recorded honestly, independent review accepts the exact diff, existing actions preserved."],
+  "tasks": [
+    {
+      "id": "P1",
+      "objective": "Implement the Providers panel polish per the user's spec (card headers with logo+name+validation status, ordered info rows, icon+label actions with tooltips, Support button, theme tokens, a11y).",
+      "taskType": "ui",
+      "capabilities": ["ui"],
+      "owner": "muse",
+      "files": ["public/app.js", "public/catalog.js", "public/style.css", "public/index.html", "test/architecture-view.test.mjs", "test/providers-panel-polish.test.mjs"],
+      "acceptance": [
+        "Card headers show logo + display name left, labeled validation status right; neutral fallback for missing assets; names survive logo failures",
+        "Endpoint below header; model count, auth method, key state, bound agents in a consistent order; long values do not break layout",
+        "Actions: Validate (check-circle), Fetch models (refresh), Assign agents (users), Configure/Key (key), Details (info), Support (life-buoy) with short labels, one-line tooltips verified against real behavior, hover+focus visible, Escape dismisses, viewport-clamped, icon-only controls named",
+        "Support button on every card and in List view; official verified support/docs URL per kind; custom providers without a URL show a short explanation; new-tab indicated",
+        "Active theme tokens only; theme switch updates immediately; existing actions and plan-before-apply preserved; no credentials in tooltips/links",
+        "Focused UI tests pass and new coverage exists for tooltip a11y + Support destinations"
+      ],
+      "verify": "PATH=/usr/bin:/bin node --test test/providers-panel-polish.test.mjs test/architecture-view.test.mjs && git diff --check",
+      "dependsOn": [],
+      "impact": "routine",
+      "routine": true
+    },
+    {
+      "id": "P2",
+      "objective": "Independently review the P1 diff (exact base/head, real verification results); do not edit implementation files.",
+      "taskType": "review",
+      "capabilities": ["review"],
+      "owner": "codebuddy",
+      "origin": "reviewer-gate",
+      "files": ["tasks/providers-panel-polish.review.md"],
+      "acceptance": ["Review names blocking/nonblocking findings with exact locations", "Verifies tooltips match real behavior, Support URLs are official, theme tokens only, existing actions preserved"],
+      "verify": "git diff --check <base> <head> and inspect recorded test results",
+      "dependsOn": ["P1"],
+      "impact": "routine",
+      "routine": true
+    }
+  ]
+}
