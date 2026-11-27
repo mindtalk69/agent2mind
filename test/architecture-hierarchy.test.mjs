@@ -37,6 +37,7 @@ test('the Orchestrator is a parent container with three independently selectable
   assert.match(orchestrator, /reviewer-burst/, 'a failure burst layer exists for failed reviews');
   assert.match(orchestrator, /reviewerFailedSeen/, 'the burst fires on arrival and re-tosses periodically, never on every repaint');
   assert.match(orchestrator, /is-still/, 'reduced motion gets a static stack instead of the burst');
+  assert.match(orchestrator, /is-looping/, 'an active reviewer loops the toss until the task completes');
   assert.match(orchestrator, /REVIEW_BURST_EVERY/, 'a periodic reminder re-tosses while failures remain');
 });
 

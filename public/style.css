@@ -3631,6 +3631,7 @@ body:not(.motion-off) .reviewer-papers i.drift{animation:paperDrift 9s var(--eas
 .reviewer-burst i.tumble{animation-name:burstTumble}
 .reviewer-burst i.glide{animation-name:burstGlide}
 .reviewer-burst i.rock{animation-name:burstRock}
+.reviewer-burst.is-looping i{animation-iteration-count:infinite}
 @keyframes burstTumble{
   0%{transform:translate(0,0) rotate(var(--r0,0deg)) scaleY(1);opacity:0}
   10%{opacity:1}
