@@ -3620,6 +3620,42 @@ body:not(.motion-off) .coord-panel[data-activity="working"] > .panel-matrix-bg .
 }
 body:not(.motion-off) .reviewer-papers i.drift{animation:paperDrift 9s var(--ease-in-out) infinite}
 @media (prefers-reduced-motion: reduce){.reviewer-papers i.drift{animation:none}}
+/* Failure burst: one 14-sheet throw when the failed count grows. Sheets
+   start just beyond the upper-right edge, fan apart as they fall, and are
+   gone in ~4s. Clipped to the card, behind text, pointer-transparent. */
+.reviewer-burst{position:absolute;inset:0;z-index:0;border-radius:inherit;overflow:hidden;pointer-events:none}
+.reviewer-burst i{position:absolute;display:block;background:color-mix(in srgb,var(--ink) 84%,transparent);border:1px solid color-mix(in srgb,var(--line-strong) 65%,transparent);border-radius:2px;box-shadow:0 3px 8px rgba(0,0,0,.35);opacity:0;animation-duration:var(--dur,2.6s);animation-delay:var(--delay,0s);animation-timing-function:ease-out;animation-iteration-count:1;animation-fill-mode:both}
+.reviewer-burst i::before{content:"";position:absolute;top:0;right:0;width:0;height:0;border-style:solid;border-width:0 7px 7px 0;border-color:transparent color-mix(in srgb,var(--ink) 45%,var(--surface)) transparent transparent}
+.reviewer-burst i::after{content:"";position:absolute;left:4px;right:5px;top:7px;height:9px;background:repeating-linear-gradient(180deg,color-mix(in srgb,var(--ink) 40%,transparent) 0 1.5px,transparent 1.5px 4.5px)}
+.reviewer-burst i.tick::after{background:repeating-linear-gradient(180deg,color-mix(in srgb,var(--ink) 40%,transparent) 0 1.5px,transparent 1.5px 4.5px),linear-gradient(var(--reviewer-fg),var(--reviewer-fg));background-size:100% 6px,8px 2.5px;background-position:0 0,0 100%;background-repeat:no-repeat}
+.reviewer-burst i.tumble{animation-name:burstTumble}
+.reviewer-burst i.glide{animation-name:burstGlide}
+.reviewer-burst i.rock{animation-name:burstRock}
+@keyframes burstTumble{
+  0%{transform:translate(0,0) rotate(var(--r0,0deg)) scaleY(1);opacity:0}
+  10%{opacity:1}
+  32%{transform:translate(calc(var(--dx) * .35),calc(var(--dy) * .32)) rotate(calc(var(--r0,0deg) + 200deg)) scaleY(1)}
+  55%{transform:translate(calc(var(--dx) * .62),calc(var(--dy) * .62)) rotate(calc(var(--r0,0deg) + 430deg)) scaleY(.25);border-color:rgba(255,255,255,.8)}
+  78%{transform:translate(calc(var(--dx) * .85),calc(var(--dy) * .88)) rotate(calc(var(--r0,0deg) + 660deg)) scaleY(1)}
+  100%{transform:translate(var(--dx),var(--dy)) rotate(calc(var(--r0,0deg) + 720deg));opacity:0}
+}
+@keyframes burstGlide{
+  0%{transform:translate(0,0) rotate(var(--r0,0deg));opacity:0}
+  12%{opacity:1}
+  45%{transform:translate(calc(var(--dx) * .5),calc(var(--dy) * .28)) rotate(calc(var(--r0,0deg) + 6deg));opacity:1}
+  100%{transform:translate(var(--dx),var(--dy)) rotate(calc(var(--r0,0deg) + 10deg));opacity:0}
+}
+@keyframes burstRock{
+  0%{transform:translate(0,0) rotate(-10deg);opacity:0}
+  14%{opacity:1}
+  35%{transform:translate(calc(var(--dx) * .25),calc(var(--dy) * .28)) rotate(11deg)}
+  60%{transform:translate(calc(var(--dx) * .5),calc(var(--dy) * .55)) rotate(-9deg)}
+  82%{transform:translate(calc(var(--dx) * .78),calc(var(--dy) * .82)) rotate(6deg)}
+  100%{transform:translate(var(--dx),var(--dy)) rotate(0deg);opacity:0}
+}
+/* Reduced motion: the burst renders as a brief static stack instead. */
+.reviewer-burst.is-still i{animation:none;opacity:1}
+@media (prefers-reduced-motion: reduce){.reviewer-burst i{animation:none !important;opacity:1}}
 
 .char-stage{
   position:relative;z-index:1;display:flex;align-items:center;justify-content:center;

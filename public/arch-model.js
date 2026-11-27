@@ -664,7 +664,9 @@
         detail: `${awaiting} result${awaiting === 1 ? '' : 's'} awaiting review`,
         activity: 'Reviewing results',
         hasLiveActivity: true,
-        observed: true
+        observed: true,
+        awaiting,
+        failed
       };
     }
     return {
@@ -676,7 +678,9 @@
       detail: failed > 0 ? `${failed} failed — see failures before re-review` : 'No results awaiting review',
       activity: 'Standing by',
       hasLiveActivity: false,
-      observed: true
+      observed: true,
+      awaiting,
+      failed
     };
   }
 

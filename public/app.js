@@ -2785,6 +2785,34 @@ function archOrchestratorHtml(model) {
     [-3, 8, 26, 34, -8, 0], [21, 62, 24, 30, 9, 0], [38, 18, 28, 36, -5, 1],
     [58, 58, 26, 32, 12, 0], [74, 12, 30, 38, -11, 1], [88, 52, 24, 30, 6, 0]
   ].map(([l, t, w, h, r, d]) => `<i style="left:${l}%;top:${t}%;width:${w}px;height:${h}px;--r:${r}deg"${d ? ' class="drift"' : ''}></i>`).join('')}</div>`;
+  // Failure burst: one 12-sheet throw when failures are present at load or a
+  // new failed review arrives. Sheets start just beyond the upper-right
+  // edge, travel diagonally into view as one stack, then peel apart: the two
+  // leading sheets glide farthest across, tumblers flip edge over edge, and
+  // the trailing sheet rocks gently before drifting out. Settles in ~4s.
+  // [left%, top%, w, h, rot0, motion, dx, dy, dur, delay, tick?]
+  // dx is negative: into the card. dy carries sheets below the card edge.
+  const reviewerBurstSheets = [
+    [104, -4, 20, 15, 8, 'glide', -190, 55, 2.0, 0, 0],
+    [108, 0, 18, 14, -6, 'glide', -170, 75, 2.2, 0.08, 1],
+    [100, 0, 18, 24, 30, 'tumble', -90, 120, 2.6, 0.12, 0],
+    [106, 3, 15, 21, -40, 'tumble', -70, 140, 2.9, 0.22, 1],
+    [99, -5, 20, 26, 60, 'tumble', -110, 130, 2.5, 0.3, 0],
+    [110, 1, 14, 20, -70, 'tumble', -50, 150, 3.1, 0.4, 0],
+    [103, 5, 17, 23, 45, 'tumble', -85, 135, 2.7, 0.5, 1],
+    [97, -3, 19, 25, -55, 'tumble', -120, 155, 3.0, 0.58, 0],
+    [109, 4, 15, 21, 70, 'tumble', -65, 145, 2.8, 0.66, 1],
+    [101, 2, 20, 15, 8, 'glide', -150, 95, 2.6, 0.7, 0],
+    [107, 3, 21, 15, -6, 'glide', -130, 105, 2.7, 0.8, 1],
+    [103, -2, 17, 23, 0, 'rock', -70, 160, 2.6, 1.1, 0]
+  ].map(([l, t, w, h, r, k, dx, dy, dur, delay, tick]) =>
+    `<i class="${k}${tick ? ' tick' : ''}" style="left:${l}%;top:${t}%;width:${w}px;height:${h}px;--r0:${r}deg;--dx:${dx}px;--dy:${dy}px;--dur:${dur}s;--delay:${delay}s"></i>`).join('');
+  const revFailed = Number(reviewer.failed) || 0;
+  const revSeen = ARCH_UI.reviewerFailedSeen;
+  const revBurst = revFailed > 0 && revFailed !== revSeen;
+  ARCH_UI.reviewerFailedSeen = revFailed;
+  const revReduced = (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) || (typeof document !== 'undefined' && document.body.classList.contains('motion-off'));
+  const reviewerBurst = revBurst ? `<div class="reviewer-burst${revReduced ? ' is-still' : ''}" aria-hidden="true">${reviewerBurstSheets}</div>` : '';
   const hermesWorking = !!(hermes.active || hermes.state === 'running');
   const jevWorking = !!(jev.active || jev.state === 'running');
   const reviewerWorking = !!reviewer.active;
@@ -2858,6 +2886,7 @@ function archOrchestratorHtml(model) {
       <article class="coord-panel reviewer ${rSelected ? 'is-selected' : ''} ${reviewerWorking ? 'is-active' : ''}" data-arch-reviewer data-expand-root="reviewer" data-activity="${reviewerActivity}" aria-labelledby="arch-reviewer-title">
         ${reviewerMatrix}
         ${reviewerPapers}
+        ${reviewerBurst}
         <h5 id="arch-reviewer-title" class="sr-only">Reviewer, Independent verification</h5>
         <div class="cco-sum">
           ${archCommandPortrait('reviewer', poses && poses.reviewer)}

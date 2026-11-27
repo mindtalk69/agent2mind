@@ -34,6 +34,21 @@ test('the Orchestrator is a parent container with three independently selectable
   assert.match(orchestrator, /Independent verification/);
   assert.match(orchestrator, /reviewer-papers/, 'reviewer carries its paper-throw backdrop');
   assert.match(orchestrator, /data-panel-matrix/, 'reviewer keeps the shared matrix layer');
+  assert.match(orchestrator, /reviewer-burst/, 'a failure burst layer exists for failed reviews');
+  assert.match(orchestrator, /reviewerFailedSeen/, 'the burst fires once per failed-count growth, not every repaint');
+  assert.match(orchestrator, /is-still/, 'reduced motion gets a static stack instead of the burst');
+});
+
+test('failure burst sheets glide, tumble, rock and settle in about four seconds', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'public', 'style.css'), 'utf8');
+  for (const name of ['burstGlide', 'burstTumble', 'burstRock']) {
+    assert.match(css, new RegExp(`@keyframes ${name}`), `${name} choreography exists`);
+  }
+  assert.match(css, /\.reviewer-burst\{[^}]*overflow:hidden/, 'burst clips to the card');
+  assert.match(css, /\.reviewer-burst\{[^}]*pointer-events:none/, 'burst never intercepts clicks');
+  assert.match(css, /\.reviewer-burst\{[^}]*z-index:0/, 'burst paints behind panel content');
+  const burst = css.match(/\.reviewer-burst i\{(?:[^{}]|\{[^{}]*\})*\}/);
+  assert.ok(burst && /animation-fill-mode:both/.test(burst[0]), 'sheets hold their settled end state');
 });
 
 test('Hermes is the only visible agent dispatch point and owns task assignment', () => {

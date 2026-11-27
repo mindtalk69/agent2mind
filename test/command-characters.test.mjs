@@ -42,6 +42,8 @@ test('reviewer derivation reads the execution scope the run line reads', () => {
   assert.equal(busy.state, 'checking');
   assert.equal(busy.active, true);
   assert.match(busy.detail, /2 results awaiting review/);
+  assert.equal(busy.awaiting, 2, 'awaiting count rides along for the burst trigger');
+  assert.equal(busy.failed, 0, 'failed count rides along for the burst trigger');
   const idle = reviewOf({ awaitingReview: 0, failed: 0 });
   assert.equal(idle.state, 'idle');
   assert.equal(idle.active, false);
