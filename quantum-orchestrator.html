@@ -1,0 +1,949 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>agent2mind — Quantum Orchestrator</title>
+<style>
+  :root{
+    --bg0:#050B18; --bg1:#0A1628;
+    --cyan:#46e6ff; --amber:#ffb340; --magenta:#f06bff; --green:#3ddc84; --red:#ff5d5d;
+    --ink:#d7e9ff; --dim:#7d93b5;
+    --mono:"JetBrains Mono","Orbitron",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg0);overflow:hidden}
+  #qo-stage{position:fixed;inset:0;overflow:hidden;
+    background:radial-gradient(120% 90% at 50% 42%, var(--bg1) 0%, var(--bg0) 62%, #02040a 100%)}
+  #qo-cv{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+  .hud{position:absolute;z-index:5;font-family:var(--mono);color:var(--ink);
+    pointer-events:none;user-select:none;-webkit-user-select:none}
+  .hud-tl{top:18px;left:20px;display:flex;flex-direction:column;gap:6px}
+  .hud-brand{font-size:15px;letter-spacing:.14em;color:var(--ink)}
+  .hud-brand b{color:#fff;font-weight:700}
+  .hud-sub{font-size:11px;letter-spacing:.22em;color:var(--dim)}
+  .hud-status{display:flex;align-items:center;gap:8px;font-size:11px;letter-spacing:.2em;color:var(--cyan)}
+  .hud-status .dot{width:8px;height:8px;border-radius:50%;background:var(--cyan);
+    box-shadow:0 0 10px var(--cyan);animation:qo-pulse 2.2s ease-in-out infinite}
+  @keyframes qo-pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  .hud-tr{top:18px;right:20px;text-align:right}
+  .hud-tr .cap{font-size:10px;letter-spacing:.24em;color:var(--dim)}
+  .hud-tr .num{font-size:30px;font-weight:700;color:#fff;letter-spacing:.06em;
+    text-shadow:0 0 18px rgba(70,230,255,.55);font-variant-numeric:tabular-nums}
+  .hud-tr .num.pop{animation:qo-pop .45s ease-out}
+  @keyframes qo-pop{0%{transform:scale(1.35)}100%{transform:scale(1)}}
+  .hud-stale{top:16px;left:50%;transform:translateX(-50%);font-size:10px;letter-spacing:.18em;
+    color:var(--amber);border:1px solid rgba(255,179,64,.4);border-radius:999px;
+    padding:4px 14px;background:rgba(20,12,2,.55)}
+  .hud-stale[hidden]{display:none}
+  .hud-ticker{left:20px;bottom:16px;max-width:min(60vw,640px)}
+  #qo-ticker{list-style:none;margin:0;padding:0;display:flex;flex-direction:column-reverse;gap:4px}
+  #qo-ticker li{font-size:11px;letter-spacing:.08em;color:var(--dim);white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;animation:qo-in .3s ease-out}
+  #qo-ticker li:first-child{color:var(--ink)}
+  #qo-ticker li.c-cyan:first-child{color:var(--cyan)}
+  #qo-ticker li.c-amber:first-child{color:var(--amber)}
+  #qo-ticker li.c-magenta:first-child{color:var(--magenta)}
+  #qo-ticker li.c-green:first-child{color:var(--green)}
+  #qo-ticker li.c-red:first-child{color:var(--red)}
+  @keyframes qo-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .hud-hint{right:20px;bottom:16px;font-size:10px;letter-spacing:.12em;color:var(--dim);text-align:right}
+  .corner{position:absolute;z-index:5;width:26px;height:26px;pointer-events:none;opacity:.7}
+  .corner.tl{top:10px;left:10px;border-top:1px solid var(--cyan);border-left:1px solid var(--cyan)}
+  .corner.tr{top:10px;right:10px;border-top:1px solid var(--cyan);border-right:1px solid var(--cyan)}
+  .corner.bl{bottom:10px;left:10px;border-bottom:1px solid var(--cyan);border-left:1px solid var(--cyan)}
+  .corner.br{bottom:10px;right:10px;border-bottom:1px solid var(--cyan);border-right:1px solid var(--cyan)}
+  @media (max-width:640px){
+    .hud-ticker{max-width:72vw}
+    .hud-hint{display:none}
+    .hud-tr .num{font-size:22px}
+  }
+</style>
+</head>
+<body>
+<div id="qo-stage">
+  <canvas id="qo-cv"></canvas>
+  <div class="corner tl"></div><div class="corner tr"></div>
+  <div class="corner bl"></div><div class="corner br"></div>
+  <div class="hud hud-tl">
+    <div class="hud-brand"><b>agent2mind</b> — QUANTUM ORCHESTRATOR</div>
+    <div class="hud-status"><span class="dot"></span>OBSERVING</div>
+    <div class="hud-sub">LIVING ATOM · 10 AGENTS · 4 SHELLS</div>
+  </div>
+  <div class="hud hud-tr">
+    <div class="cap">TASKS COMPLETED</div>
+    <div class="num" id="qo-count">0</div>
+  </div>
+  <div class="hud hud-stale" id="qo-stale" hidden>STALE — SHOWING LAST-KNOWN LAYOUT</div>
+  <div class="hud hud-ticker"><ul id="qo-ticker"></ul></div>
+  <div class="hud hud-hint">CLICK AN ELECTRON TO DISPATCH<br/>?seed= FOR DETERMINISTIC RERUN</div>
+</div>
+<script>
+'use strict';
+/* =====================================================================
+ * agent2mind — Quantum Orchestrator. A living-atom mission control.
+ * Canvas 2D, zero dependencies, zero external requests. All visuals are
+ * procedural (layered radial-gradient sprites + additive blending).
+ * Layout + event choices come from seeded RNGs; wall-clock drives motion.
+ * External drivers can call window.dispatchTask(agentName).
+ * ===================================================================== */
+
+// ---------- deterministic RNG ----------
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const lerp = (a, b, t) => a + (b - a) * t;
+function easeOutElastic(t) {
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return Math.pow(2, -10 * t) * Math.sin((t * 10 - 0.75) * (TAU / 3)) + 1;
+}
+const seedParam = (() => {
+  try {
+    const m = /[?&]seed=(\d+)/.exec(String(location.search || ''));
+    return m ? (parseInt(m[1], 10) >>> 0) : 20261127;
+  } catch (e) { return 20261127; }
+})();
+const rng = mulberry32(seedParam);          // layout + choreography
+const live = mulberry32(seedParam ^ 0x9e3779b9); // runtime event choices
+
+// ---------- palette ----------
+const CYAN = '#46e6ff', AMBER = '#ffb340', MAG = '#f06bff',
+      GRN = '#3ddc84', RED = '#ff5d5d', ICE = '#eaf7ff', DIMB = '#8fa3c7';
+
+// ---------- canvas ----------
+const cv = document.getElementById('qo-cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, CX = 0, CY = 0, RR = 100;
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  CX = W / 2; CY = H * 0.47;
+  RR = Math.min(W * 0.40, H * 0.44);
+  layoutShells();
+}
+window.addEventListener('resize', resize);
+
+// ---------- glow sprites (procedural, cached) ----------
+const spriteCache = new Map();
+function glowSprite(color) {
+  let s = spriteCache.get(color);
+  if (s) return s;
+  s = document.createElement('canvas');
+  s.width = 96; s.height = 96;
+  const g = s.getContext('2d');
+  const grad = g.createRadialGradient(48, 48, 0, 48, 48, 48);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.22, color);
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 96, 96);
+  spriteCache.set(color, s);
+  return s;
+}
+function blit(color, x, y, size, alpha) {
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(glowSprite(color), x - size / 2, y - size / 2, size, size);
+  ctx.globalAlpha = 1;
+}
+
+// ---------- world layout ----------
+const AGENTS = ['agy', 'dsh', 'kimi', 'opencode', 'muse', 'qwen', 'grok', 'codebuddy', 'copilot', 'codex'];
+const SHELL_FRAC = [0.45, 0.65, 0.85, 1.0];
+const SHELL_TILT = [-14, 12, -18, 16].map((d) => (d * Math.PI) / 180);
+const SHELL_PERIOD = [20, 26, 33, 40]; // seconds per revolution, inner → outer
+let shells = [];
+function layoutShells() {
+  shells = SHELL_FRAC.map((f, i) => ({
+    rx: Math.max(40, RR * f),
+    ry: Math.max(26, RR * f * 0.62),
+    tilt: SHELL_TILT[i],
+    period: SHELL_PERIOD[i],
+  }));
+}
+function shellRadii(s) {
+  const c = clamp(s, 0, shells.length - 1 + 0.35);
+  const i = Math.min(shells.length - 2, Math.floor(c));
+  const f = clamp(c - i, 0, 1);
+  return {
+    rx: lerp(shells[i].rx, shells[i + 1].rx, f),
+    ry: lerp(shells[i].ry, shells[i + 1].ry, f),
+    tilt: lerp(shells[i].tilt, shells[i + 1].tilt, f),
+  };
+}
+function orbitXY(rx, ry, tilt, ang) {
+  const ex = Math.cos(ang) * rx, ey = Math.sin(ang) * ry;
+  const c = Math.cos(tilt), s = Math.sin(tilt);
+  return { x: CX + par.x + ex * c - ey * s, y: CY + par.y + ex * s + ey * c };
+}
+
+// ---------- entities ----------
+const electrons = AGENTS.map((name, i) => ({
+  kind: 'electron', name, shell: i % 4,
+  home: rng() * TAU, dir: 1,
+  busy: false, excited: false, mix: 0, mixT: 0, mixDur: 0.6, dropping: false,
+  prog: 0, flare: 0, trail: [], x: 0, y: 0, depth: 0,
+}));
+const gates = [
+  { kind: 'gate', id: 'hermes', label: 'HERMES', sub: 'DISPATCH', color: CYAN, home: rng() * TAU, flash: 0, trail: [], x: 0, y: 0, depth: 0 },
+  { kind: 'gate', id: 'reviewer', label: 'REVIEWER', sub: 'REVIEW', color: MAG, home: rng() * TAU, flash: 0, trail: [], x: 0, y: 0, depth: 0 },
+  { kind: 'gate', id: 'jev', label: 'JEV', sub: 'DECISIONS', color: GRN, home: rng() * TAU, flash: 0, trail: [], x: 0, y: 0, depth: 0 },
+];
+const nucleusOrbs = [];
+for (let i = 0; i < 14; i++) {
+  nucleusOrbs.push({
+    r0: 8 + rng() * 24, a0: rng() * TAU, spd: (0.25 + rng() * 0.7) * (i % 2 ? 1 : -1),
+    size: 2.5 + rng() * 3, proton: rng() < 0.55, ph: rng() * TAU,
+  });
+}
+const stars = [];
+for (let i = 0; i < 150; i++) {
+  stars.push({ x: rng(), y: rng(), r: 0.4 + rng() * 1.3, ph: rng() * TAU, sp: 2 + rng() * 5 });
+}
+let meteors = [];
+let meteorIn = 4 + rng() * 5;
+const bursts = [];   // {x,y,vx,vy,life,maxLife,color,size}
+const flashes = [];  // {x,y,color,t,dur,maxR}
+let tasks = [];
+let taskSeq = 0;
+let completed = 0;
+let cooldown = 0;
+const manualQueue = [];
+const stats = { fired: 0, absorbed: 0, emitted: 0, reviewed: 0, approved: 0, rejected: 0, completed: 0, retried: 0 };
+let simT = 0;
+const par = { x: 0, y: 0 };
+const mouse = { x: 0.5, y: 0.5, active: false };
+window.addEventListener('mousemove', (e) => {
+  mouse.x = e.clientX / Math.max(1, W);
+  mouse.y = e.clientY / Math.max(1, H);
+  mouse.active = true;
+});
+
+// ---------- HUD ----------
+const countEl = document.getElementById('qo-count');
+const tickerEl = document.getElementById('qo-ticker');
+const staleEl = document.getElementById('qo-stale');
+function tick(text, cls) {
+  const li = document.createElement('li');
+  if (cls) li.className = cls;
+  li.textContent = text;
+  tickerEl.prepend(li);
+  while (tickerEl.children.length > 4) tickerEl.lastChild.remove();
+}
+function bumpCounter() {
+  completed++;
+  stats.completed = completed;
+  countEl.textContent = String(completed);
+  countEl.classList.remove('pop');
+  void countEl.offsetWidth;
+  countEl.classList.add('pop');
+}
+// ---------- curve + photon legs ----------
+function qpoint(p0, p1, p2, t) {
+  const u = 1 - t;
+  return { x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x,
+           y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y };
+}
+function quadThrough(a, b, bend) {
+  // Control point: midpoint pushed perpendicular by bend (px, seeded sign).
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  return [{ x: a.x, y: a.y }, { x: mx + (-dy / len) * bend, y: my + (dx / len) * bend }, { x: b.x, y: b.y }];
+}
+function sampleLeg(waypoints, n) {
+  // waypoints: [p0, c, p1] quadruples chained; returns dense pts + arclength.
+  const pts = [];
+  for (let s = 0; s < waypoints.length - 2; s += 2) {
+    for (let i = 0; i < n; i++) pts.push(qpoint(waypoints[s], waypoints[s + 1], waypoints[s + 2], i / n));
+  }
+  pts.push(waypoints[waypoints.length - 1]);
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  }
+  return { pts, cum, total: cum[cum.length - 1] || 1 };
+}
+function pointAt(leg, d) {
+  const { pts, cum, total } = leg;
+  const t = clamp(d, 0, total);
+  let lo = 0, hi = cum.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < t) lo = m + 1; else hi = m; }
+  const i = Math.max(1, lo);
+  const span = cum[i] - cum[i - 1] || 1;
+  const f = (t - cum[i - 1]) / span;
+  return { x: lerp(pts[i - 1].x, pts[i].x, f), y: lerp(pts[i - 1].y, pts[i].y, f) };
+}
+function electronAngle(e) { return e.home + (TAU * simT) / shells[e.shell].period; }
+function electronXY(e, mixOverride) {
+  const s = clamp(e.shell + (mixOverride !== undefined ? mixOverride : e.mix), 0, 3.35);
+  const r = shellRadii(s);
+  const period = shells[e.shell].period;
+  const ang = e.home + (TAU * simT) / period;
+  const ex = Math.cos(ang) * r.rx, ey = Math.sin(ang) * r.ry;
+  const c = Math.cos(r.tilt), sn = Math.sin(r.tilt);
+  return { x: CX + par.x + ex * c - ey * sn, y: CY + par.y + ex * sn + ey * c };
+}
+function gateXY(g) {
+  const sh = shells[0];
+  const ang = g.home + (TAU * simT) / sh.period;
+  const ex = Math.cos(ang) * sh.rx, ey = Math.sin(ang) * sh.ry;
+  const c = Math.cos(sh.tilt), s = Math.sin(sh.tilt);
+  return { x: CX + par.x + ex * c - ey * s, y: CY + par.y + ex * s + ey * c };
+}
+function nucleusEdgeToward(p) {
+  const dx = p.x - CX - par.x, dy = p.y - CY - par.y;
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: CX + par.x + (dx / len) * 44, y: CY + par.y + (dy / len) * 44 };
+}
+function spawnBurst(x, y, color, n, speed, size) {
+  for (let i = 0; i < n; i++) {
+    if (bursts.length > 500) bursts.shift();
+    const a = live() * TAU, sp = speed * (0.3 + live() * 0.7);
+    bursts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      life: 0.5 + live() * 0.6, maxLife: 1.1, color, size: size * (0.6 + live() * 0.8) });
+  }
+}
+function spawnFlash(x, y, color, maxR, dur) {
+  flashes.push({ x, y, color, t: 0, dur: dur || 0.6, maxR: maxR || 60 });
+}
+function setFlare(v) { flare = Math.min(1.6, flare + v); }
+let flare = 0;
+
+// ---------- task lifecycle ----------
+function startTask(agentName, retry) {
+  const e = electrons.find((x) => x.name === agentName);
+  if (!e || e.busy) return false;
+  e.busy = true;
+  const id = ++taskSeq;
+  const task = { id, agent: e.name, e, phase: 'out', legT: 0, retry: !!retry,
+                 forceApprove: !!retry, arc: null, photon: null, color: CYAN };
+  const h = gates[0];
+  const hp = gateXY(h);
+  const tgt = electronXY(e, 0);
+  const p0 = nucleusEdgeToward(hp);
+  const bend = (30 + live() * 60) * (live() < 0.5 ? -1 : 1);
+  const leg = sampleLeg([p0, ...quadThrough(p0, hp, bend * 0.4).slice(1, 2), hp,
+                         ...quadThrough(hp, tgt, bend).slice(1)], 36);
+  beginLeg(task, leg, CYAN);
+  task.arc = leg;
+  tasks.push(task);
+  stats.fired++;
+  h.flash = 1;
+  setFlare(0.8);
+  spawnBurst(p0.x, p0.y, CYAN, 10, 120, 5);
+  tick((retry ? 'RETRY → ' : 'PHOTON → ') + e.name + ' :: EXCITED', 'c-cyan');
+  return true;
+}
+function beginLeg(task, leg, color) {
+  const dur = clamp(leg.total / 650, 0.6, 0.9); // fast, snappy hops
+  task.photon = { leg, d: 0, dur, color, trail: [] };
+  task.legT = 0;
+}
+function fireReturn(task) {
+  // Emission: drop back to the home shell, then arc inward via Reviewer.
+  task.phase = 'emit';
+  task.e.dropping = true;
+  task.e.mixT = 0;
+  stats.emitted++;
+  tick('EMIT ◉ ' + task.agent + ' → REVIEW', 'c-amber');
+}
+function buildBackLeg(task) {
+  const e = task.e;
+  const from = { x: e.x, y: e.y };
+  const rev = gateXY(gates[1]);
+  const bend = (40 + live() * 60) * (live() < 0.5 ? -1 : 1);
+  const leg = sampleLeg(quadThrough(from, rev, bend), 36);
+  beginLeg(task, leg, AMBER);
+  task.phase = 'back';
+}
+function buildReviewLoop(task, finishedLeg) {
+  const rev = gateXY(gates[1]);
+  const arrive = pointAt(finishedLeg, finishedLeg.total);
+  const a0 = Math.atan2(arrive.y - rev.y, arrive.x - rev.x);
+  const pts = [];
+  for (let i = 0; i <= 18; i++) {
+    const a = a0 + (i / 18) * TAU;
+    pts.push({ x: rev.x + Math.cos(a) * 30, y: rev.y + Math.sin(a) * 30 });
+  }
+  // Resample the loop as a polyline leg.
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y));
+  const leg = { pts, cum, total: cum[cum.length - 1] || 1 };
+  beginLeg(task, leg, MAG);
+  task.photon.dur = 0.55;
+  task.phase = 'review';
+  task.beamT = 0.55;
+  gates[1].flash = 1;
+  spawnFlash(rev.x, rev.y, MAG, 52, 0.55);
+  tick('REVIEW ◉ ' + task.agent, 'c-magenta');
+  stats.reviewed++;
+}
+function buildVerdictLeg(task, finishedLeg) {
+  const from = pointAt(finishedLeg, finishedLeg.total);
+  const jv = gateXY(gates[2]);
+  const bend = (20 + live() * 40) * (live() < 0.5 ? -1 : 1);
+  const leg = sampleLeg(quadThrough(from, jv, bend), 30);
+  beginLeg(task, leg, AMBER);
+  task.phase = 'verdict';
+}
+function resolveVerdict(task, finishedLeg) {
+  const jv = gateXY(gates[2]);
+  const approved = task.forceApprove || live() < 0.8;
+  gates[2].flash = 1;
+  if (approved) {
+    spawnFlash(jv.x, jv.y, GRN, 56, 0.6);
+    spawnBurst(jv.x, jv.y, GRN, 12, 140, 5);
+    tick('DECISION: APPROVED ✓ ' + task.agent, 'c-green');
+    stats.approved++;
+    const from = pointAt(finishedLeg, finishedLeg.total);
+    const home = { x: CX + par.x, y: CY + par.y };
+    const bend = (30 + live() * 50) * (live() < 0.5 ? -1 : 1);
+    beginLeg(task, sampleLeg(quadThrough(from, home, bend), 30), GRN);
+    task.phase = 'home';
+  } else {
+    spawnFlash(jv.x, jv.y, RED, 56, 0.6);
+    spawnBurst(jv.x, jv.y, RED, 20, 170, 6);
+    tick('DECISION: REJECTED ✗ ' + task.agent + ' → RETRY', 'c-red');
+    stats.rejected++;
+    stats.retried++;
+    manualQueue.push({ agent: task.agent, delay: 0.9, retry: true });
+    finishTask(task);
+  }
+}
+function absorbHome(task, finishedLeg) {
+  const p = pointAt(finishedLeg, finishedLeg.total);
+  spawnBurst(p.x, p.y, ICE, 26, 200, 6);
+  spawnFlash(p.x, p.y, CYAN, 70, 0.7);
+  setFlare(1.0);
+  stats.absorbed++;
+  bumpCounter();
+  tick('COMPLETE +1 :: ' + task.agent, 'c-cyan');
+  finishTask(task);
+}
+function finishTask(task) {
+  task.done = true;
+  const e = task.e;
+  if (e) { e.busy = false; }
+}
+
+// ---------- scheduler: 3–5 concurrent tasks, staggered ----------
+function updateScheduler(dt) {
+  cooldown -= dt;
+  for (let i = manualQueue.length - 1; i >= 0; i--) {
+    manualQueue[i].delay -= dt;
+    if (manualQueue[i].delay <= 0) {
+      const q = manualQueue.splice(i, 1)[0];
+      const e = electrons.find((x) => x.name === q.agent);
+      if (e && !e.busy) startTask(q.agent, q.retry);
+      else if (e) manualQueue.push({ agent: q.agent, delay: 0.7, retry: q.retry });
+    }
+  }
+  const active = tasks.filter((t) => !t.done).length;
+  if (active < 4 && cooldown <= 0) {
+    const idle = electrons.filter((e) => !e.busy);
+    if (idle.length) {
+      startTask(idle[Math.floor(live() * idle.length)].name, false);
+      cooldown = 0.15 + live() * 0.4;
+    }
+  }
+  tasks = tasks.filter((t) => !t.done);
+}
+
+// ---------- per-frame update ----------
+function updateTask(task, dt) {
+  const ph = task.photon;
+  if (ph) {
+    task.legT += dt;
+    ph.d = (task.legT / ph.dur) * ph.leg.total;
+    const p = pointAt(ph.leg, ph.d);
+    ph.trail.push({ x: p.x, y: p.y });
+    if (ph.trail.length > 26) ph.trail.shift();
+    spawnBurst(p.x, p.y, ph.color, 1, 30, 3);
+    if (task.legT >= ph.dur) {
+      const finishedLeg = ph.leg;
+      task.photon = null;
+      if (task.phase === 'out') {
+        const e = task.e;
+        e.excited = true; e.mixT = 0; e.dropping = false;
+        e.workT = 0; e.workDur = 1.5 + live() * 1.5;
+        e.flare = 1;
+        tick('ABSORB ◉ ' + e.name + ' :: RUNNING', 'c-amber');
+        task.phase = 'work';
+      } else if (task.phase === 'back') {
+        buildReviewLoop(task, finishedLeg);
+      } else if (task.phase === 'review') {
+        buildVerdictLeg(task, finishedLeg);
+      } else if (task.phase === 'verdict') {
+        resolveVerdict(task, finishedLeg);
+      } else if (task.phase === 'home') {
+        absorbHome(task, finishedLeg);
+      }
+    }
+  }
+  if (task.phase === 'work') {
+    const e = task.e;
+    e.workT += dt;
+    e.prog = clamp(e.workT / e.workDur, 0, 1);
+    if (e.workT >= e.workDur) fireReturn(task);
+  } else if (task.phase === 'emit') {
+    const e = task.e;
+    e.mixT += dt / 0.35;
+    e.mix = Math.max(0, 1 - e.mixT);
+    if (e.mixT >= 1) {
+      e.mix = 0; e.excited = false; e.busy = false; e.prog = 0;
+      buildBackLeg(task);
+    }
+  }
+  if (task.beamT !== undefined && task.beamT > 0) task.beamT -= dt;
+}
+function updateElectrons(dt) {
+  for (const e of electrons) {
+    const ang = electronAngle(e);
+    if (e.excited && !e.dropping) {
+      e.mixT += dt / 0.6;
+      e.mix = easeOutElastic(clamp(e.mixT, 0, 1));
+      // shed amber particles while excited
+      const p = electronXY(e);
+      spawnBurst(p.x, p.y, AMBER, 1, 40, 3);
+    }
+    e.flare = Math.max(0, e.flare - dt * 1.4);
+    const p = electronXY(e);
+    e.x = p.x; e.y = p.y;
+    e.depth = clamp((p.y - CY) / Math.max(60, RR * 0.5), -1, 1);
+    e.trail.push({ x: p.x, y: p.y });
+    if (e.trail.length > 14) e.trail.shift();
+  }
+  for (const g of gates) {
+    const p = gateXY(g);
+    g.x = p.x; g.y = p.y;
+    g.depth = clamp((p.y - CY) / Math.max(60, RR * 0.5), -1, 1);
+    g.flash = Math.max(0, g.flash - dt * 1.8);
+    g.trail.push({ x: p.x, y: p.y });
+    if (g.trail.length > 8) g.trail.shift();
+  }
+}
+function updateFx(dt) {
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const b = bursts[i];
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    b.vx *= 0.96; b.vy *= 0.96;
+    b.life -= dt;
+    if (b.life <= 0) bursts.splice(i, 1);
+  }
+  for (let i = flashes.length - 1; i >= 0; i--) {
+    flashes[i].t += dt;
+    if (flashes[i].t >= flashes[i].dur) flashes.splice(i, 1);
+  }
+  flare = Math.max(0, flare - dt * 1.6);
+  for (const s of stars) {
+    s.x -= (s.sp / Math.max(1, W)) * dt;
+    if (s.x < 0) s.x += 1;
+  }
+  meteorIn -= dt;
+  if (meteorIn <= 0) {
+    meteorIn = 5 + live() * 7;
+    meteors.push({ x: live() * W, y: -20, vx: -(300 + live() * 300), vy: 180 + live() * 160, life: 0.9 });
+  }
+  for (let i = meteors.length - 1; i >= 0; i--) {
+    const m = meteors[i];
+    m.x += m.vx * dt; m.y += m.vy * dt; m.life -= dt;
+    if (m.life <= 0) meteors.splice(i, 1);
+  }
+  // camera parallax: slow auto-drift blended with mouse (±3° feel)
+  const tx = (mouse.active ? (mouse.x - 0.5) * 22 : 0) + Math.sin(simT * 0.12) * 6;
+  const ty = (mouse.active ? (mouse.y - 0.5) * 14 : 0) + Math.cos(simT * 0.09) * 4;
+  const k = Math.min(1, dt * 2);
+  par.x += (tx - par.x) * k;
+  par.y += (ty - par.y) * k;
+}
+function step(dt) {
+  simT += dt;
+  updateScheduler(dt);
+  for (const t of tasks) if (!t.done) updateTask(t, dt);
+  tasks = tasks.filter((t) => !t.done);
+  updateElectrons(dt);
+  updateFx(dt);
+}
+
+// ---------- external hook ----------
+function dispatchTask(agentName) {
+  const name = String(agentName || '').toLowerCase();
+  const e = electrons.find((x) => x.name === name);
+  if (!e) { tick('UNKNOWN AGENT :: ' + agentName, 'c-red'); return false; }
+  if (e.busy) { tick(e.name + ' BUSY — QUEUED', 'c-amber'); manualQueue.push({ agent: e.name, delay: 0.5, retry: false }); return true; }
+  return startTask(e.name, false);
+}
+window.dispatchTask = dispatchTask;
+window.__quantum = { stats, dispatchTask, get completed() { return completed; } };
+
+// ---------- rendering ----------
+function polyline(pts, close) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  if (close) ctx.closePath();
+}
+function trailStroke(trail, color, width) {
+  if (trail.length < 2) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  for (let i = 1; i < trail.length; i++) {
+    ctx.globalAlpha = (i / trail.length) * 0.55;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width * (i / trail.length);
+    ctx.beginPath();
+    ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+    ctx.lineTo(trail[i].x, trail[i].y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawBackground() {
+  // starfield (seeded, slow drift, twinkle)
+  ctx.save();
+  for (const s of stars) {
+    const tw = 0.35 + 0.65 * Math.abs(Math.sin(simT * 1.3 + s.ph));
+    ctx.globalAlpha = 0.25 + 0.55 * tw;
+    ctx.fillStyle = '#cfe6ff';
+    const px = s.x * W, py = s.y * H;
+    ctx.fillRect(px, py, s.r, s.r);
+  }
+  ctx.restore();
+  // shooting stars
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const m of meteors) {
+    const a = clamp(m.life / 0.9, 0, 1);
+    const grad = ctx.createLinearGradient(m.x, m.y, m.x - m.vx * 0.25, m.y - m.vy * 0.25);
+    grad.addColorStop(0, 'rgba(234,247,255,' + (0.9 * a) + ')');
+    grad.addColorStop(1, 'rgba(70,230,255,0)');
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(m.x, m.y);
+    ctx.lineTo(m.x - m.vx * 0.25, m.y - m.vy * 0.25);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // faint perspective floor grid
+  ctx.save();
+  ctx.globalAlpha = 0.05;
+  ctx.strokeStyle = CYAN;
+  ctx.lineWidth = 1;
+  const hy = CY + H * 0.30, vpx = CX + par.x;
+  for (let i = -8; i <= 8; i++) {
+    ctx.beginPath();
+    ctx.moveTo(vpx + i * W * 0.02, hy - H * 0.06);
+    ctx.lineTo(vpx + i * W * 0.14, H + 10);
+    ctx.stroke();
+  }
+  for (let k = 0; k < 5; k++) {
+    const y = hy + (k * k) * H * 0.022;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawShells() {
+  ctx.save();
+  ctx.setLineDash([5, 7]);
+  for (const sh of shells) {
+    ctx.globalAlpha = 0.28;
+    ctx.strokeStyle = CYAN;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(CX + par.x, CY + par.y, sh.rx, sh.ry, sh.tilt, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawArc(leg, upto, color, width, alpha) {
+  // Full path faint + traveled segment lit.
+  const n = leg.pts.length;
+  const k = Math.max(2, Math.floor(n * clamp(upto, 0, 1)));
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.globalAlpha = 0.10 * alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  polyline(leg.pts);
+  ctx.stroke();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.75 * alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(leg.pts[0].x, leg.pts[0].y);
+  for (let i = 1; i < k; i++) ctx.lineTo(leg.pts[i].x, leg.pts[i].y);
+  ctx.stroke();
+  ctx.restore();
+}
+function drawNucleus() {
+  const breathe = 1 + Math.sin(simT * 1.4) * 0.05 + flare * 0.25;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  blit('#3fa9ff', CX + par.x, CY + par.y, 150 * breathe, 0.35 + flare * 0.3);
+  blit(CYAN, CX + par.x, CY + par.y, 96 * breathe, 0.5 + flare * 0.3);
+  blit('#ffffff', CX + par.x, CY + par.y, 44 * breathe, 0.65);
+  // churning proton / neutron orbs
+  for (const o of nucleusOrbs) {
+    const a = o.a0 + simT * o.spd;
+    const r = o.r0 * (1 + 0.15 * Math.sin(simT * 2 + o.ph)) * breathe;
+    const x = CX + par.x + Math.cos(a) * r, y = CY + par.y + Math.sin(a) * r * 0.8;
+    blit(o.proton ? '#bfefff' : DIMB, x, y, o.size * 4, 0.8);
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = o.proton ? '#dff6ff' : '#aebdd8';
+    ctx.beginPath();
+    ctx.arc(x, y, o.size * 0.55, 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+  // rotating HUD measurement ring (opposite directions)
+  ctx.save();
+  ctx.translate(CX + par.x, CY + par.y);
+  ctx.strokeStyle = CYAN;
+  ctx.globalAlpha = 0.55;
+  ctx.setLineDash([3, 9]);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  const rot = simT * 0.15;
+  ctx.save();
+  ctx.rotate(rot);
+  ctx.arc(0, 0, 66, rot * 0 + 0, TAU);
+  ctx.stroke();
+  ctx.restore();
+  ctx.globalAlpha = 0.3;
+  ctx.beginPath();
+  ctx.arc(0, 0, 78, -simT * 0.1, -simT * 0.1 + TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 0.7;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU + simT * 0.15;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * 62, Math.sin(a) * 62);
+    ctx.lineTo(Math.cos(a) * 66, Math.sin(a) * 66);
+    ctx.stroke();
+  }
+  ctx.restore();
+  // nucleus caption
+  ctx.save();
+  ctx.font = '10px "JetBrains Mono",ui-monospace,monospace';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(125,147,181,0.9)';
+  ctx.fillText('ORCHESTRATOR', CX + par.x, CY + par.y + 96);
+  ctx.restore();
+}
+function labelFor(body, title, sub, color, excited) {
+  const x = body.x, y = body.y;
+  // avatar
+  ctx.save();
+  ctx.globalAlpha = body.depth < 0 ? 0.75 : 1;
+  ctx.fillStyle = 'rgba(6,12,24,0.92)';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = excited ? 2 : 1.2;
+  ctx.beginPath();
+  ctx.arc(x, y, 11, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = excited ? AMBER : '#fff';
+  ctx.font = '700 10px "JetBrains Mono",ui-monospace,monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title.charAt(0).toUpperCase(), x, y + 0.5);
+  ctx.textBaseline = 'alphabetic';
+  // name stays upright
+  ctx.font = '10px "JetBrains Mono",ui-monospace,monospace';
+  ctx.fillStyle = excited ? AMBER : 'rgba(207,233,255,0.92)';
+  ctx.fillText(title, x, y + 25);
+  if (excited) {
+    ctx.font = '700 9px "JetBrains Mono",ui-monospace,monospace';
+    ctx.fillStyle = AMBER;
+    ctx.fillText('● RUNNING', x, y + 37);
+  } else if (sub) {
+    ctx.font = '9px "JetBrains Mono",ui-monospace,monospace';
+    ctx.fillStyle = 'rgba(125,147,181,0.9)';
+    ctx.fillText(sub, x, y + 37);
+  }
+  ctx.restore();
+}
+function drawGate(g, behind) {
+  if ((g.depth < 0) !== behind) return;
+  trailStroke(g.trail, g.color, 3);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const fl = 1 + g.flash * 1.2;
+  blit(g.color, g.x, g.y, 26 * fl, (behind ? 0.35 : 0.6) + g.flash * 0.4);
+  ctx.globalAlpha = behind ? 0.6 : 0.95;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(g.x, g.y, 2.6 + g.flash * 2, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  labelFor(g, g.label, g.sub, g.color, false);
+}
+function drawElectron(e, behind) {
+  if ((e.depth < 0) !== behind) return;
+  const active = e.excited || e.flare > 0;
+  trailStroke(e.trail, active ? AMBER : CYAN, 4);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const col = e.excited ? AMBER : CYAN;
+  const fl = 1 + e.flare * 1.4;
+  const base = behind ? 0.35 : 0.62;
+  blit(col, e.x, e.y, 34 * fl, base + e.flare * 0.35);
+  ctx.globalAlpha = behind ? 0.7 : 1;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(e.x, e.y, 3 + e.flare * 2.5, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+  labelFor(e, e.name, null, col, e.excited);
+  if (e.excited) {
+    // progress ring 1.5–3s of work
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.strokeStyle = AMBER;
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(e.x, e.y, 19, -Math.PI / 2, -Math.PI / 2 + TAU * clamp(e.prog || 0, 0, 1));
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+function drawPhoton(task) {
+  const ph = task.photon;
+  if (!ph) return;
+  if (task.arc) drawArc(task.arc, ph.d / ph.leg.total, CYAN, 2, 1);
+  if (task.phase !== 'out' && task.phase !== 'review') drawArc(ph.leg, ph.d / ph.leg.total, ph.color, 1.6, 0.9);
+  trailStroke(ph.trail, ph.color, 5);
+  const p = pointAt(ph.leg, ph.d);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  blit(ph.color, p.x, p.y, 30, 0.9);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 3.4, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+function drawFx() {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const b of bursts) {
+    blit(b.color, b.x, b.y, b.size * 3 * (b.life / b.maxLife) + 2, clamp(b.life / b.maxLife, 0, 1));
+  }
+  for (const f of flashes) {
+    const k = f.t / f.dur;
+    ctx.globalAlpha = (1 - k) * 0.85;
+    ctx.strokeStyle = f.color;
+    ctx.lineWidth = 2.5 * (1 - k) + 0.5;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, 8 + (f.maxR - 8) * k, 0, TAU);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawBeams() {
+  for (const t of tasks) {
+    if (t.done || t.phase !== 'review' || t.beamT === undefined || t.beamT <= 0) continue;
+    const rev = gateXY(gates[1]);
+    const a = simT * 9;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = clamp(t.beamT / 0.55, 0, 1) * 0.8;
+    ctx.strokeStyle = MAG;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(rev.x, rev.y);
+    ctx.lineTo(rev.x + Math.cos(a) * 52, rev.y + Math.sin(a) * 52);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+function render() {
+  ctx.clearRect(0, 0, W, H);
+  drawBackground();
+  drawShells();
+  // far side first, nucleus in the middle, near side last
+  for (const g of gates) drawGate(g, true);
+  for (const e of electrons) drawElectron(e, true);
+  drawNucleus();
+  for (const g of gates) drawGate(g, false);
+  for (const e of electrons) drawElectron(e, false);
+  drawBeams();
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const t of tasks) if (!t.done && t.photon) drawPhoton(t);
+  ctx.restore();
+  drawFx();
+}
+
+// ---------- boot + main loop ----------
+resize();
+updateElectrons(0);
+let last = performance.now();
+let running = true;
+const RM = (() => {
+  try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; }
+})();
+function frame(now) {
+  if (!running) return;
+  requestAnimationFrame(frame);
+  let dt = (now - last) / 1000;
+  last = now;
+  if (!(dt > 0)) dt = 0.016;
+  if (dt > 0.05) dt = 0.05;
+  step(dt);
+  render();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    staleEl.hidden = false;
+  } else {
+    staleEl.hidden = true;
+    last = performance.now();
+  }
+});
+cv.addEventListener('click', (e) => {
+  const r = cv.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  let best = null, bd = 34;
+  for (const el of electrons) {
+    const d = Math.hypot(el.x - mx, el.y - my);
+    if (d < bd) { bd = d; best = el; }
+  }
+  if (best) dispatchTask(best.name);
+});
+// staggered opening burst: 3 tasks start slightly offset so frame one is alive
+manualQueue.push({ agent: electrons[0].name, delay: 0.1, retry: false });
+manualQueue.push({ agent: electrons[4].name, delay: 0.5, retry: false });
+manualQueue.push({ agent: electrons[7].name, delay: 0.9, retry: false });
+if (RM) {
+  for (let i = 0; i < 200; i++) step(1 / 60);
+  render();
+  staleEl.hidden = false;
+  staleEl.textContent = 'REDUCED MOTION — STATIC FRAME';
+} else {
+  tick('agent2mind core online :: OBSERVING', 'c-cyan');
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
