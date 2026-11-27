@@ -1,6 +1,6 @@
 # PRD: autonomous orchestration loop
 
-Status: **draft r3** · Owner: Claude (orchestrator) · Date: 2026-11-27
+Status: **draft r4** · Owner: Claude (orchestrator) · Date: 2026-11-27
 
 ## Goal
 
@@ -115,7 +115,8 @@ Models and providers change weekly, so a lane is routable only when its evidence
 - the lane declares the capabilities it is routed for.
 
 New work (T10): a weekly fleet audit, run by Hermes, that refreshes this evidence, marks drifted
-lanes stale and reports them to the orchestrator. Re-pinning a lane stays an orchestrator decision.
+lanes stale, checks each provider's account balance or credit (a lane on an empty account is not
+ready: dsh showed `ready` while DeepSeek returned 402), and reports to the orchestrator. Re-pinning a lane stays an orchestrator decision.
 
 ### Fleet audit 2026-11-27 (agent2mind project)
 
@@ -137,6 +138,14 @@ Gaps: the cached Artificial Analysis catalog carries no coding or agentic index 
 or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budget is 0.
 
 ## Decisions
+
+- **D5 (applied 2026-11-27):** codex `gpt-6.2-sol`, agy `gemini-4-hydrogen-high` (AA ~203 tok/s,
+  $7.5/M out vs argon ~95 tok/s, $20/M), qwen `Qwen3.8-Flash` (as advertised; verified), copilot
+  `mai-code-2` (operator choice; live-tested; evidence vendor-reported only; stale until the scan can
+  verify it, so routine work only), dsh keeps `deepseek-flash` (V4.1 Flash, AA ~184-256 tok/s vs
+  v4-pro 76) but is **disabled**: DeepSeek balance -0.02 USD, API 402. The Hermes role
+  (`roles.json`: deepseek/deepseek-flash) is down for the same reason until the account is topped up.
+- **D6 (applied 2026-11-27):** `policy.recovery = { maxAttempts: 2, unknown: "reassign" }`.
 
 - **D7 (decided 2026-11-27):** stay on Node, zero dependencies; no Rust. The measured slowness is
   blocking waits on child processes, not CPU. Revisit only for a measured CPU-bound hot spot, as a
@@ -160,8 +169,7 @@ or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budge
 
 - **D2** How Orca's `worker_done` is consumed without taking the coordinator's inbox
   (`orchestration check` is a FIFO that consumes deliveries).
-- **D5** Re-pin or re-verify each drifted lane (fleet audit above).
-- **D6** Recovery budget for this project (`policy.recovery.maxAttempts`); recommendation 2.
+
 
 ## Out of scope
 
