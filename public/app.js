@@ -33,8 +33,17 @@ const ARCH_UI = {
   // expand independently and never auto-expand on events.
   expanded: { orch: false, hermes: false, jev: false, reviewer: false },
   activeOnly: false,
-  hideInactiveEdges: false
+  hideInactiveEdges: false,
+  fleetView: 'cards', // 'cards' | 'characters' | 'atomic' — Cards and Characters preserved, Atomic added
+  atomicSpeed: 1,
+  atomicExpanded: false // ATOMIC summary strip → full coordination panel
 };
+try {
+  const savedView = localStorage.getItem('a2m-fleet-view');
+  if (savedView === 'cards' || savedView === 'characters' || savedView === 'atomic') ARCH_UI.fleetView = savedView;
+  const savedAtomicSpeed = Number(localStorage.getItem('a2m-atomic-speed'));
+  if (Number.isFinite(savedAtomicSpeed) && savedAtomicSpeed > 0) ARCH_UI.atomicSpeed = savedAtomicSpeed;
+} catch {}
 try {
   // Historical values ('expanded'/'collapsed') predate the drawer and mean
   // shut; only an explicit recent 'open' reopens it.
@@ -3386,17 +3395,25 @@ function renderArchMap(model) {
   if (!world) return;
   panelFxClear();
   const cards = model.cards.map((card, index) => archAgentCard(card, index)).join('');
+  // ATOMIC mode condenses the coordination panel to a summary strip (identity,
+  // overall state, current task, counts + one expand control); the full panel
+  // renders below only on explicit expand. Cards/Characters are untouched.
+  const coordHtml = ARCH_UI.fleetView === 'atomic'
+    ? archAtomicStripHtml(model) + (ARCH_UI.atomicExpanded ? archOrchestratorHtml(model) : '')
+    : archOrchestratorHtml(model);
   // The SVG layer sits last in the tab order but behind the panels visually.
-  world.innerHTML = `${archOrchestratorHtml(model)}
+  world.innerHTML = `${coordHtml}
     <div class="agent-grid" aria-label="Agent model panels">${cards || archEmptyCards(model)}</div>
     ${archGateHtml(model)}
     ${archEdgesSvg()}`;
   applyArchSelection();
   identityEnsureFor(model);
+  archSyncFocus();
   archSyncCharactersAfterRender();
   panelFxSyncAll();
   archApplyActiveFilter();
   execPaintJevLatest();
+  atomicAfterRender();
 }
 
 function archEdgesSvg() {
@@ -4156,6 +4173,8 @@ function selectArchNode(selection) {
   ARCH_UI.selectionExplicit = !!(ARCH_UI.selection.kind);
   applyArchSelection();
   renderArchInspector();
+  atomicSyncSelection();
+  archSyncFocus();
   archSaveView(ARCH_UI.viewKey);
   // Selecting never moves the viewport; closing the drawer returns keyboard
   // focus to the inspected panel instead of stranding it.
@@ -4616,6 +4635,231 @@ function archSyncCharactersAfterRender() {
     archFallbackCharToCards(err);
   }
 }
+/* ---------- ATOMIC view: orbital fleet ------------------------------------------- */
+/* Third fleet-panel view alongside Cards and Characters. The controller owns
+ * only the orbital canvas; selection opens the existing inspector in an
+ * overlay so the map never shifts. Cards/Characters rendering is untouched. */
+let ATOMIC_CTRL = null;
+
+function atomicMod() {
+  return (typeof window !== 'undefined' && window.ATOMIC_VIEW) || null;
+}
+
+function atomicActive() {
+  return ARCH_UI.fleetView === 'atomic' && !!atomicMod();
+}
+
+function atomicAgents() {
+  const cards = (ARCH_UI.model && ARCH_UI.model.cards) || [];
+  return cards.map((card) => {
+    let summary = null;
+    try { summary = execSummaryFor(card.id); } catch {}
+    const primary = summary ? summary.primary : null;
+    const active = !!(summary && summary.active && summary.active.length);
+    const state = primary ? primary.state : (card.state || 'idle');
+    const tone = primary ? execTaskTone(primary) : (card.tone || 'idle');
+    return {
+      id: card.id,
+      label: card.id,
+      provider: card.provider || '',
+      tone,
+      state,
+      active,
+      working: state === 'running' || state === 'assigned',
+      pending: state === 'assigned' && !active
+    };
+  });
+}
+
+function atomicOrch() {
+  const orch = ARCH_UI.model && ARCH_UI.model.orchestrator;
+  const stage = (orch && orch.stage) || {};
+  return {
+    title: (orch && orch.title) || 'Orchestrator',
+    stage: stage.label || 'idle',
+    tone: 'idle',
+    active: !!(orch && orch.active)
+  };
+}
+
+function atomicStale() {
+  if (EXEC.mode === 'sim') return false;
+  if (EXEC.conn === 'disconnected' || EXEC.conn === 'unavailable') return true;
+  try { return execStoreStale(); } catch { return false; }
+}
+
+/* Fleet status → active agent → task details: the most relevant active task
+ * across the fleet cards. Terminal tasks are never "current". */
+function atomicCurrentTask(model) {
+  const cards = (model && model.cards) || [];
+  for (const card of cards) {
+    let task = null;
+    try { task = execTaskFor(card.id); } catch {}
+    if (task && !EXEC_TERMINAL.has(task.state)) return { agent: card.id, task };
+  }
+  return null;
+}
+
+function archAtomicStripInner(model) {
+  const orch = model.orchestrator;
+  const overall = archOverall(model);
+  const cur = atomicCurrentTask(model);
+  const expanded = !!ARCH_UI.atomicExpanded;
+  const taskHtml = cur
+    ? `<button type="button" class="strip-task-link" data-arch-task-link="${esc(cur.task.id)}" data-task-agent="${esc(cur.agent)}" title="Open task ${esc(cur.task.id)} details"><b>${esc(cur.agent)}</b> · ${esc(String(cur.task.label || cur.task.id))} <span class="state-chip ${archTone(execTaskTone(cur.task))}">${esc(String(cur.task.state))}</span></button>`
+    : `<span class="strip-task-idle">No active tasks</span>`;
+  return `<button type="button" class="strip-nucleus" data-inspect="orchestrator" aria-label="Orchestrator ${esc(orch.title || 'Orchestrator')} — open details">
+      <span class="strip-nucleus-id">${esc(orch.title || 'Orchestrator')}</span>
+      <span class="state-chip ${archTone(overall.tone)}">${esc(overall.label)}</span>
+    </button>
+    <span class="strip-task" aria-live="polite">${taskHtml}</span>
+    <span class="strip-counts">${execRunLine()}</span>
+    <button type="button" class="strip-expand" data-atomic-expand aria-expanded="${expanded ? 'true' : 'false'}" title="${expanded ? 'Back to the summary strip' : 'Reveal the full coordination panel'}">${expanded ? 'Summary' : 'Expand'}</button>`;
+}
+
+function archAtomicStripHtml(model) {
+  const orch = model.orchestrator;
+  return `<section class="orchestrator-strip" data-arch-orchestrator data-activity="${orch.active ? 'working' : 'idle'}" aria-label="Fleet coordination summary — ${esc(orch.title || 'Orchestrator')}">${archAtomicStripInner(model)}</section>`;
+}
+
+// Repaint the strip in place on live ticks: identity, state, current task
+// and counts follow the same stores as the task views. The map never moves.
+function atomicSyncStrip() {
+  const strip = document.querySelector('#arch-world .orchestrator-strip');
+  if (!strip || !ARCH_UI.model) return;
+  const inner = archAtomicStripInner(ARCH_UI.model);
+  if (strip.dataset.sig !== inner) {
+    strip.dataset.sig = inner;
+    strip.innerHTML = inner;
+  }
+}
+
+function atomicSelect(kind, id, extra) {
+  if (kind === 'idle-group') {
+    const ids = (extra && extra.ids) || [];
+    if (ids.length) selectArchNode({ kind: 'agent', id: ids[0] });
+    archOpenDrawer();
+    return;
+  }
+  if (kind === 'role') {
+    selectArchNode({ kind: id, id });
+  } else if (kind === 'agent') {
+    selectArchNode({ kind: 'agent', id });
+  } else {
+    selectArchNode({ kind: 'orchestrator', id: 'orchestrator' });
+  }
+  archOpenDrawer();
+}
+
+function atomicSyncSelection() {
+  if (!ATOMIC_CTRL) return;
+  const sel = ARCH_UI.selection || {};
+  const id = sel.kind === 'agent' ? sel.id
+    : (sel.kind === 'hermes' || sel.kind === 'jev' || sel.kind === 'reviewer') ? sel.kind
+    : null;
+  try { ATOMIC_CTRL.setSelected(id); } catch {}
+}
+
+function setFleetView(view) {
+  const next = view === 'atomic' ? 'atomic' : view === 'characters' ? 'characters' : 'cards';
+  ARCH_UI.fleetView = next;
+  if (next === 'atomic') ARCH_UI.atomicExpanded = false; // condensed strip on entry
+  try { localStorage.setItem('a2m-fleet-view', next); } catch {}
+  // Cards / Characters switch every worker panel through the existing prefs;
+  // Atomic keeps the panel state underneath and shows the orbital canvas.
+  if (next !== 'atomic') {
+    const prefs = archCharPrefs();
+    const ctrl = archCharController();
+    const target = next === 'characters' ? 'character' : 'card';
+    if (prefs) prefs.setAll(target);
+    if (ctrl) {
+      document.querySelectorAll('#arch-world [data-arch-agent]').forEach((panel) => {
+        try { ctrl.setView(panel, target, { animate: false }); } catch {}
+      });
+    }
+    archSyncGlobalCharControl();
+  }
+  if (ARCH_UI.model) renderArchMap(ARCH_UI.model);
+  else atomicAfterRender();
+  // Entering ATOMIC frames the entire fleet once; later refreshes preserve pan/zoom.
+  if (next === 'atomic') {
+    requestAnimationFrame(() => { if (ARCH_UI.fleetView === 'atomic') fitAtomicView(false); });
+  }
+}
+
+function atomicAfterRender() {
+  const world = document.querySelector('#arch-world');
+  const root = document.querySelector('#arch-root');
+  const mod = atomicMod();
+  document.querySelectorAll('[data-arch-view]').forEach((btn) => {
+    btn.setAttribute('aria-pressed', String(btn.dataset.archView === ARCH_UI.fleetView));
+  });
+  // Camera Fit follows the view: it frames the fleet in ATOMIC mode.
+  document.querySelectorAll('[data-arch-fit]').forEach((btn) => {
+    const label = btn.querySelector('span');
+    const atomic = ARCH_UI.fleetView === 'atomic';
+    if (label) label.textContent = atomic ? 'Fit fleet' : 'Fit all';
+    btn.dataset.tip = atomic
+      ? 'Fit fleet — frame every orbit, node and label (0)'
+      : 'Fit all — shrink the whole graph into view (0)';
+  });
+  const speed = document.querySelector('#arch-atomic-speed');
+  if (speed) speed.value = String(ARCH_UI.atomicSpeed);
+  if (root) root.classList.toggle('atomic-view', ARCH_UI.fleetView === 'atomic');
+  if (!world) return;
+  world.dataset.fleetView = ARCH_UI.fleetView;
+  if (ARCH_UI.fleetView !== 'atomic' || !mod) {
+    if (ATOMIC_CTRL) { try { ATOMIC_CTRL.destroy(); } catch {} ATOMIC_CTRL = null; }
+    const old = world.querySelector('#arch-atomic');
+    if (old) old.remove();
+    return;
+  }
+  let mount = world.querySelector('#arch-atomic');
+  if (!mount) {
+    mount = document.createElement('div');
+    mount.id = 'arch-atomic';
+    mount.setAttribute('aria-label', 'Atomic fleet view');
+    world.appendChild(mount);
+  }
+  if (ATOMIC_CTRL && !(ATOMIC_CTRL.state && ATOMIC_CTRL.state.root && ATOMIC_CTRL.state.root.isConnected)) {
+    try { ATOMIC_CTRL.destroy(); } catch {}
+    ATOMIC_CTRL = null;
+  }
+  if (!ATOMIC_CTRL) {
+    try {
+      ATOMIC_CTRL = mod.createController({
+        getAgents: atomicAgents,
+        getOrch: atomicOrch,
+        onSelect: atomicSelect,
+        getSpeed: () => ARCH_UI.atomicSpeed || 1,
+        isStale: atomicStale,
+        motionAllowed: () => ARCH_UI.motion && !(document.body && document.body.classList.contains('motion-off'))
+      });
+      ATOMIC_CTRL.mount(mount);
+    } catch (err) {
+      if (typeof console !== 'undefined') console.warn('Atomic view unavailable.', err);
+      ARCH_UI.fleetView = 'cards';
+      world.dataset.fleetView = 'cards';
+      return;
+    }
+  }
+  try {
+    ATOMIC_CTRL.sync();
+    atomicSyncSelection();
+  } catch (err) {
+    if (typeof console !== 'undefined') console.warn('Atomic sync failed.', err);
+  }
+}
+
+function atomicAfterPaint(effects) {
+  if (!atomicActive() || !ATOMIC_CTRL) { atomicSyncStrip(); return; }
+  try {
+    atomicSyncStrip();
+    ATOMIC_CTRL.sync();
+    if (effects && effects.length) ATOMIC_CTRL.ingest(effects);
+  } catch {}
+}
+
 const EXEC_SOURCES = { dispatch: 'agent-dispatch', orca: 'Orca runs' };
 const EXEC = {
   mode: 'live', // 'live' | 'sim' — only the operator switches it, never a failure
@@ -5905,6 +6149,7 @@ function execPaint(effects) {
   const now = Date.now();
   if (structural || now - EXEC.timelineAt > 1500) { EXEC.timelineAt = now; renderArchActivity(); }
   execAnimate(effects);
+  atomicAfterPaint(effects);
   archShowProcessCaption(effects);
 }
 
@@ -7456,8 +7701,27 @@ function readableArchView(animate) {
   applyArchView(animate);
 }
 
+// In ATOMIC mode the card panels are hidden, so Focus and ensure-visible
+// center the orbital node (or nucleus/role) instead of a hidden panel.
+function archAtomicSelectedElement(selection) {
+  if (!atomicActive() || !ATOMIC_CTRL) return null;
+  const kind = selection.kind === 'connection' ? 'agent' : selection.kind;
+  const id = selection.kind === 'connection' ? selection.agentId : selection.id;
+  try {
+    if (kind === 'task') {
+      const hit = (S.capabilities?.agents || []).find((agent) => (agent.tasks || []).includes(id));
+      if (hit) return ATOMIC_CTRL.elementFor('agent', hit.id);
+      return null;
+    }
+    if (kind === 'gate') return ATOMIC_CTRL.elementFor('reviewer', 'reviewer');
+    return ATOMIC_CTRL.elementFor(kind, id);
+  } catch { return null; }
+}
+
 function archSelectedElement() {
   const selection = ARCH_UI.selection || {};
+  const atomicEl = archAtomicSelectedElement(selection);
+  if (atomicEl) return atomicEl;
   const world = $('#arch-world');
   if (!world) return null;
   const byAgent = (id) => (id ? world.querySelector(`[data-arch-agent="${String(id).replace(/"/g, '')}"]`) : null);
@@ -7525,6 +7789,87 @@ function archEnsureSelectedVisible(animate) {
   if (!dx && !dy) return;
   ARCH_UI.view = { scale, x: ARCH_UI.view.x + dx, y: ARCH_UI.view.y + dy, manual: true };
   applyArchView(animate);
+}
+
+// Fit fleet (ATOMIC): fit orbit radii to the stage, then frame the whole
+// mount in the viewport so the lowest agents stay visible. Runs on entry and
+// explicit Fit only — never on data refresh, preserving pan/zoom.
+function fitAtomicView(animate) {
+  if (ARCH_UI.mode !== 'canvas') return;
+  const viewport = $('#arch-canvas');
+  const world = $('#arch-world');
+  const mount = world ? world.querySelector('#arch-atomic') : null;
+  if (!viewport || !world || !mount) return;
+  if (ATOMIC_CTRL) { try { ATOMIC_CTRL.fit(); ATOMIC_CTRL.sync(); } catch {} }
+  const w = mount.offsetWidth;
+  const h = mount.offsetHeight;
+  const vw = viewport.clientWidth;
+  const vh = viewport.clientHeight;
+  if (!w || !h || !vw || !vh) return;
+  const scale = archClamp(Math.min((vw - 36) / w, (vh - 36) / h), 0.35, 1);
+  ARCH_UI.view = {
+    scale,
+    x: (vw - w * scale) / 2,
+    y: Math.max(18, (vh - h * scale) / 2),
+    manual: false
+  };
+  ARCH_UI.viewMode = 'fit';
+  viewport.scrollLeft = 0;
+  viewport.scrollTop = 0;
+  applyArchView(animate);
+}
+
+// Narrow-panel overflow: at ≤900px the bar keeps View, Fit fleet, More and
+// Fullscreen; everything marked data-overflow="move" docks into the More
+// menu. Nodes move (never clone), so delegation and state sync keep working.
+const ARCH_OVERFLOW_HOME = new Map();
+function archToolbarOverflow() {
+  const more = document.querySelector('#map-more-pop');
+  const moreGroup = document.querySelector('[data-more-group]');
+  if (!more || !moreGroup) return;
+  let narrow = false;
+  try { narrow = window.matchMedia('(max-width: 900px)').matches; } catch {}
+  moreGroup.style.display = narrow ? '' : 'none';
+  if (narrow) {
+    const details = moreGroup.querySelector('details');
+    if (details) details.open = false;
+  }
+  document.querySelectorAll('[data-overflow="move"]').forEach((el) => {
+    if (narrow && el.parentNode !== more) {
+      if (!ARCH_OVERFLOW_HOME.has(el)) {
+        // Anchor restores order: the next sibling that never moves.
+        let anchor = el.nextSibling;
+        while (anchor && anchor.matches && anchor.matches('[data-overflow="move"]')) anchor = anchor.nextSibling;
+        ARCH_OVERFLOW_HOME.set(el, { parent: el.parentNode, anchor });
+      }
+      more.appendChild(el);
+    } else if (!narrow && ARCH_OVERFLOW_HOME.has(el)) {
+      const home = ARCH_OVERFLOW_HOME.get(el);
+      ARCH_OVERFLOW_HOME.delete(el);
+      if (home.parent && home.parent.isConnected) {
+        const anchor = home.anchor && home.anchor.parentNode === home.parent ? home.anchor : null;
+        try { home.parent.insertBefore(el, anchor); } catch { home.parent.appendChild(el); }
+      }
+    }
+  });
+}
+function archWatchToolbarOverflow() {
+  try {
+    const mq = window.matchMedia('(max-width: 900px)');
+    if (mq.addEventListener) mq.addEventListener('change', archToolbarOverflow);
+    else if (mq.addListener) mq.addListener(archToolbarOverflow);
+  } catch {}
+  archToolbarOverflow();
+}
+
+// Focus stays enabled whenever there is a selection to center.
+function archSyncFocus() {
+  const has = !!(ARCH_UI.selection && ARCH_UI.selection.kind);
+  document.querySelectorAll('[data-arch-focus]').forEach((btn) => {
+    if (has) btn.removeAttribute('disabled');
+    else btn.setAttribute('disabled', '');
+    btn.setAttribute('aria-disabled', has ? 'false' : 'true');
+  });
 }
 
 // Reset view restores the documented default: the readable view. It touches
@@ -7615,6 +7960,21 @@ function zoomArch(factor, clientX, clientY) {
 }
 
 function archOffsetIn(el, root) {
+  // Atomic nodes ride CSS transforms (translate), which offsetLeft ignores:
+  // measure through bounding rects, corrected for world zoom.
+  if (el && el.closest && el.closest('#arch-atomic') && root) {
+    try {
+      const r = el.getBoundingClientRect();
+      const wr = root.getBoundingClientRect();
+      const k = (root.offsetWidth && wr.width) ? wr.width / root.offsetWidth : 1;
+      return {
+        left: (r.left - wr.left) / k,
+        top: (r.top - wr.top) / k,
+        width: (r.width || 0) / k,
+        height: (r.height || 0) / k
+      };
+    } catch {}
+  }
   let x = 0;
   let y = 0;
   let node = el;
@@ -7943,6 +8303,10 @@ function renderArchitecture() {
   root.dataset.paused = ARCH_UI.paused ? 'true' : 'false';
   archSyncInspector();
   archSyncHint();
+  if (!archWatchToolbarOverflow.done) {
+    archWatchToolbarOverflow.done = true;
+    archWatchToolbarOverflow();
+  } else archToolbarOverflow();
   if (modeChanged || viewChanged) root.classList.remove('has-interacted');
   let model;
   try {
@@ -8188,8 +8552,23 @@ function initArchitecture() {
     if (target.closest('[data-arch-hint-close]')) { archSetHint(true); return; }
     if (target.closest('[data-arch-hint]')) { archSetHint(!archHintHidden()); return; }
     if (target.closest('[data-arch-read]')) { readableArchView(true); archMarkInteracted(); return; }
-    if (target.closest('[data-arch-fit]')) { fitArchView(true); archMarkInteracted(); return; }
-    if (target.closest('[data-arch-focus]')) { focusArchSelection(true); return; }
+    if (target.closest('[data-arch-fit]')) { if (atomicActive()) fitAtomicView(true); else fitArchView(true); archMarkInteracted(); return; }
+    if (target.closest('[data-arch-focus]')) {
+      // Stacked mode has no camera transform: bring the node into view instead.
+      if (atomicActive()) {
+        try {
+          if (window.matchMedia('(max-width: 900px)').matches) {
+            const el = archSelectedElement();
+            if (el && el.scrollIntoView) {
+              el.scrollIntoView({ behavior: ARCH_UI.motion ? 'smooth' : 'auto', block: 'center' });
+              return;
+            }
+          }
+        } catch {}
+      }
+      focusArchSelection(true);
+      return;
+    }
     if (target.closest('[data-arch-reset]')) { resetArchView(); return; }
     if (target.closest('[data-arch-inactive]')) {
       ARCH_UI.hideInactiveEdges = !ARCH_UI.hideInactiveEdges;
@@ -8221,6 +8600,12 @@ function initArchitecture() {
       if (btn) btn.setAttribute('aria-pressed', ARCH_UI.activeOnly ? 'true' : 'false');
       archApplyActiveFilter();
       requestAnimationFrame(() => drawArchEdges());
+      return;
+    }
+    // Fleet view switch: Cards and Characters flip every worker panel through
+    // the existing prefs; Atomic shows the orbital canvas instead.
+    if (target.closest('[data-arch-view]')) {
+      setFleetView(target.closest('[data-arch-view]').dataset.archView);
       return;
     }
     // Toolbar Characters toggle: one switch flips every worker panel between
@@ -8304,6 +8689,19 @@ function initArchitecture() {
     if (target.closest('[data-select-gate]')) { selectArchNode({ kind: 'gate', id: 'gate' }); return; }
     const task = target.closest('[data-arch-task]');
     if (task) { selectArchNode({ kind: 'task', id: task.dataset.archTask }); return; }
+    // ATOMIC summary strip: one expand control reveals the full panel; the
+    // current-task link follows fleet status → active agent → task details.
+    if (target.closest('[data-atomic-expand]')) {
+      ARCH_UI.atomicExpanded = !ARCH_UI.atomicExpanded;
+      if (ARCH_UI.model) renderArchMap(ARCH_UI.model);
+      return;
+    }
+    const stripTask = target.closest('[data-arch-task-link]');
+    if (stripTask) {
+      selectArchNode({ kind: 'agent', id: stripTask.dataset.taskAgent });
+      archOpenDrawer(stripTask);
+      return;
+    }
     if (target.closest('[data-close-drawer]')) { archCloseDrawer(true); return; }
     if (target.closest('#arch-sheet-scrim')) { archCloseDrawer(true); return; }
     const edge = target.closest('[data-edge]');
@@ -8337,6 +8735,9 @@ function initArchitecture() {
     else if (t.matches('#exec-sim-speed')) {
       EXEC.speed = Number(t.value) || 1;
       if (EXEC.clock) EXEC.clock = { ...EXEC.clock, speed: EXEC.speed };
+    } else if (t.matches('#arch-atomic-speed')) {
+      ARCH_UI.atomicSpeed = Number(t.value) || 1;
+      try { localStorage.setItem('a2m-atomic-speed', String(ARCH_UI.atomicSpeed)); } catch {}
     } else if (t.matches('[data-exec-filter]')) { EXEC.filter = t.value; renderArchActivity(); }
     else if (t.matches('[data-char-toggle]')) {
       const id = t.dataset.charToggle;

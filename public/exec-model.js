@@ -141,13 +141,13 @@
       case 'task.completed':
         if (setState(store, task, 'completed')) {
           Object.assign(task, { endedAt: ev.at, exit: ev.exit ?? null, commits: ev.commits ?? null, reason: ev.reason || '', tool: null });
-          fx.push({ kind: 'return', agent, taskId: task.id, label: task.label || task.id }, { kind: 'complete', agent, taskId: task.id });
+          fx.push({ kind: 'return', agent, to: ev.to || null, taskId: task.id, label: task.label || task.id }, { kind: 'complete', agent, taskId: task.id });
         }
         break;
       case 'task.failed':
         if (setState(store, task, 'failed')) {
           Object.assign(task, { endedAt: ev.at, exit: ev.exit ?? null, commits: ev.commits ?? null, reason: ev.reason || 'failed', retryable: !!ev.retryable, tool: null });
-          fx.push({ kind: 'return', agent, taskId: task.id, label: task.label || task.id }, { kind: 'fail', agent, taskId: task.id });
+          fx.push({ kind: 'return', agent, to: ev.to || null, taskId: task.id, label: task.label || task.id }, { kind: 'fail', agent, taskId: task.id, retryable: !!ev.retryable });
         }
         break;
       case 'task.retry':
@@ -508,10 +508,35 @@
     };
   }
 
+  // Atomic handoff demo: two concurrent tasks are dispatched together, both
+  // workers receive and process them, then one result returns to Hermes while
+  // the other goes to Reviewer — with an agent-to-agent handoff mid-flight.
+  function atomicDuoScript() {
+    return [
+      [0, 'run.started', { objective: 'Atomic handoff demo: two concurrent tasks, split results' }],
+      [150, 'orchestrator.dispatch', { to: 'hermes', label: 'Objective → Hermes' }],
+      [320, 'orchestrator.dispatch', { to: 'jev', label: 'Context → JEV' }],
+      [700, 'collab', { from: 'hermes', label: 'routing check · 2 tasks, 2 agents' }],
+      [1400, 'collab', { from: 'jev', label: 'accept · routes within policy' }],
+      [2000, 'task.assigned', { taskId: 'T1', agent: 'sim-a', label: 'Token-bucket middleware', category: 'implementation' }],
+      [2150, 'task.assigned', { taskId: 'T2', agent: 'sim-b', label: 'Rate-limit tests', category: 'testing' }],
+      [2600, 'agent.started', { taskId: 'T1' }],
+      [2750, 'agent.started', { taskId: 'T2' }],
+      [3400, 'output', { taskId: 'T1', text: lines('Added TokenBucket(capacity, refillPerSec).') }],
+      [3600, 'output', { taskId: 'T2', text: lines('Planning 14 cases: burst, refill, per-key isolation.') }],
+      [4600, 'handoff', { taskId: 'T2', from: 'T1', fromAgent: 'sim-a' }],
+      [6200, 'output', { taskId: 'T2', text: lines('Wrote test/limit.test.mjs (14 cases).') }],
+      [6800, 'task.completed', { taskId: 'T1', reason: 'middleware committed on the task branch', to: 'hermes' }],
+      [7400, 'task.completed', { taskId: 'T2', reason: '14/14 tests passing', to: 'reviewer' }],
+      [8000, 'run.ended', { state: 'completed' }]
+    ];
+  }
+
   const SCENARIOS = {
     standard: { id: 'standard', title: 'Parallel feature run', agents: [SIM_AGENTS[0], SIM_AGENTS[1], SIM_AGENTS[2], SIM_AGENTS[4]], script: () => baseScript().concat(happyTail()) },
     recovery: { id: 'recovery', title: 'Failure, retry and cancellation', agents: SIM_AGENTS, script: () => baseScript().concat(recoveryTail()) },
-    characters: { id: 'characters', title: 'Character demo', agents: SIM_AGENTS, script: () => charactersScript() }
+    characters: { id: 'characters', title: 'Character demo', agents: SIM_AGENTS, script: () => charactersScript() },
+    'atomic-duo': { id: 'atomic-duo', title: 'Atomic handoff demo', agents: [SIM_AGENTS[0], SIM_AGENTS[1], SIM_AGENTS[4]], script: () => atomicDuoScript() }
   };
 
   function createSimulation(id) {

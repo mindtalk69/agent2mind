@@ -963,3 +963,45 @@ test('batch assignment UI sends checked models and fallbacks and reports apply f
   assert.match(result.textContent, /\/tmp\/config/);
   assert.match(result.textContent, /unmanaged drift/);
 });
+
+test('atomic toolbar groups by function with every control reachable', () => {
+  const tools = html.slice(html.indexOf('class="map-tools"'), html.indexOf('id="arch-pan-hint"'));
+  for (const label of ['View: cards, characters or atomic', 'Activity', 'Camera', 'Display and help', 'Fullscreen']) {
+    assert.ok(tools.includes(`aria-label="${label}"`), `toolbar has a ${label} group`);
+  }
+  // View is one segmented switch; Atomic carries the atom mark and keeps text.
+  const view = tools.slice(tools.indexOf('data-view-switch'));
+  for (const v of ['cards', 'characters', 'atomic']) assert.ok(view.includes(`data-arch-view="${v}"`), `view switch keeps ${v}`);
+  assert.ok(view.includes('<ellipse'), 'atomic button uses the atom icon');
+  // Activity pairs two independent toggles; Camera pairs zoom, fit and focus.
+  assert.ok(tools.includes('data-arch-active-only') && tools.includes('data-arch-inactive'), 'activity keeps both filters');
+  for (const c of ['data-arch-zoom="out"', 'arch-zoom-label', 'data-arch-zoom="in"', 'data-arch-fit', 'data-arch-focus']) {
+    assert.ok(tools.includes(c), `camera keeps ${c}`);
+  }
+  // Display menu holds secondary controls, speed and shortcuts; More covers
+  // narrow panels; fullscreen sits in the final outer group.
+  for (const c of ['map-display-menu', 'data-arch-motion', 'data-arch-read', 'data-arch-char-toggle', 'data-arch-inspector-toggle', 'data-arch-hint', 'data-arch-reset', 'arch-atomic-speed', 'Keyboard shortcuts']) {
+    assert.ok(tools.includes(c), `display menu keeps ${c}`);
+  }
+  assert.ok(tools.includes('id="map-more-pop"'), 'overflow menu exists for narrow panels');
+  const groups = [...tools.matchAll(/<div class="tool-group"[^>]*aria-label="([^"]+)"[^>]*>/g)].map((m) => m[1]);
+  assert.equal(groups[groups.length - 1], 'Fullscreen', 'fullscreen is the outer edge');
+});
+
+test('atomic summary strip condenses the coordination panel', () => {
+  for (const fn of ['function archAtomicStripHtml(', 'function archAtomicStripInner(', 'function atomicCurrentTask(', 'function atomicSyncStrip(', 'data-atomic-expand', 'strip-task-link', 'strip-counts', 'orchestrator-strip']) {
+    assert.ok(app.includes(fn), `app wires the strip via ${fn}`);
+  }
+  assert.ok(app.includes('!EXEC_TERMINAL.has(task.state)'), 'current task skips terminal runs');
+  assert.ok(app.includes('atomicExpanded = !ARCH_UI.atomicExpanded'), 'one expand control reveals the full panel');
+  assert.ok(app.includes('execRunLine()'), 'strip counts preserve the live scope row');
+});
+
+test('atomic camera centers orbital nodes and fits the fleet on entry', () => {
+  for (const fn of ['function fitAtomicView(', 'function archSyncFocus(', 'function archAtomicSelectedElement(', 'elementFor(', 'fitAtomicView(false)']) {
+    assert.ok(app.includes(fn), `app wires ${fn}`);
+  }
+  assert.ok(app.includes('data-arch-fit'), 'fit handler exists');
+  assert.ok(app.includes("label.textContent = atomic ? 'Fit fleet' : 'Fit all'"), 'fit reads as Fit fleet in atomic mode');
+  assert.ok(app.includes("btn.setAttribute('aria-disabled'"), 'focus exposes its enabled state');
+});

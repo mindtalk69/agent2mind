@@ -1666,7 +1666,8 @@ html[data-theme="dark"] .gate-stat.attention{box-shadow:0 0 14px -4px var(--glow
   .map-world{width:auto;padding:12px;transform:none!important;transition:none}
   .map-edges{display:none}
   .map-hint,.map-corner{display:none}
-  .map-tools [data-arch-zoom],.map-tools .zoom-label,.map-tools [data-arch-fit],.map-tools [data-arch-reset],.map-tools [data-arch-fullscreen]{display:none}
+  .map-tools [data-arch-zoom],.map-tools .zoom-label,.map-tools [data-arch-reset]{display:none}
+  .arch-root:not(.atomic-view) .map-tools [data-arch-fit],.arch-root:not(.atomic-view) .map-tools [data-arch-fullscreen]{display:none}
   .orchestrator-panel{padding:13px}
   .orch-top{row-gap:6px}
   .orch-headline{order:4;flex-basis:100%;flex-wrap:wrap}
@@ -3357,8 +3358,8 @@ body.tab-indicator-on .tab.on:after{display:none}
 /* Narrow screens: the toolbar stacks, the canvas keeps its gestures hidden,
    and the sheet keeps working as before. */
 @media(max-width:900px){
-  .map-tools{max-width:100%;overflow-x:auto;scrollbar-width:thin}
-  .map-tools [data-arch-read],.map-tools [data-arch-focus]{display:none}
+  .map-tools{max-width:100%;overflow-x:visible}
+  .map-tools > .tool-group > [data-arch-focus]{display:none}
   .ctx-toolbar{align-items:stretch;flex-direction:column}
   .ctx-main{flex:1 1 auto}
   .ctx-actions{margin-left:0}
@@ -4634,3 +4635,151 @@ html[data-theme="light"] .geo-telemetry-chip{background:rgba(255,255,255,.90);co
 .overflow-menu summary::-webkit-details-marker{display:none}
 .overflow-menu .overflow-pop{position:absolute;right:0;top:calc(100% + 6px);display:flex;flex-direction:column;gap:6px;background:var(--surface-raised);border:1px solid var(--line);border-radius:10px;padding:8px;z-index:60;min-width:170px;box-shadow:0 12px 32px rgba(0,0,0,.45)}
 .overflow-menu:not([open]) .overflow-pop{display:none}
+
+/* ---------- ATOMIC view: orbital fleet ---------------------------------- */
+/* Third fleet-panel view alongside Cards and Characters. Theme tokens only. */
+#arch-world[data-fleet-view="atomic"] .agent-grid,
+#arch-world[data-fleet-view="atomic"] .gate-panel,
+#arch-world[data-fleet-view="atomic"] .map-edges{display:none}
+#arch-atomic{min-height:420px;position:relative}
+.atomic-stage{position:relative;width:100%;height:480px;max-height:62vh;min-height:380px;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:radial-gradient(ellipse 70% 60% at 50% 46%,color-mix(in srgb,var(--violet) 9%,transparent),transparent 70%),var(--surface-sunken)}
+.atomic-svg{position:absolute;inset:0;width:100%;height:100%}
+.atomic-guide{fill:none;stroke:var(--line-strong);stroke-width:1;opacity:.5;stroke-dasharray:3 5}
+.atomic-guide.g0{opacity:.65}
+.atomic-arc{fill:none;stroke:var(--cyan);stroke-width:2;opacity:.55;filter:drop-shadow(0 0 6px var(--cyan))}
+.atomic-link{fill:none;stroke:var(--faint);stroke-width:1;opacity:.28}
+.atomic-link.is-live{stroke:var(--cyan);opacity:.8;stroke-width:1.4}
+.atomic-nodes{position:absolute;inset:0}
+.atomic-nucleus,.atomic-node,.atomic-role,.atomic-overflow{position:absolute;left:0;top:0;will-change:transform}
+.atomic-core{transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:2px;min-width:118px;padding:10px 14px;border-radius:999px;border:1px solid var(--line-strong);background:var(--surface-raised);color:var(--ink);cursor:pointer;position:relative}
+.atomic-core .atomic-core-glow{position:absolute;inset:-9px;border-radius:999px;background:radial-gradient(ellipse at center,var(--glow-selection,rgba(86,204,242,.25)),transparent 70%);z-index:-1}
+.atomic-core.is-active{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan),0 0 26px var(--glow-selection,rgba(86,204,242,.35))}
+.atomic-core-id{font-weight:700;font-size:13px;letter-spacing:.02em}
+.atomic-core-status{font-size:10.5px;color:var(--dim)}
+.atomic-role{transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:0;min-width:74px;padding:6px 10px;border-radius:12px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);cursor:pointer;font-size:11px}
+.atomic-role-id{font-weight:700}
+.atomic-role-sub{font-size:9px;color:var(--faint);text-transform:uppercase;letter-spacing:.08em}
+.atomic-role .atomic-role-anchor{position:absolute;top:-4px;left:50%;width:7px;height:7px;margin-left:-3.5px;border-radius:50%;background:var(--violet)}
+.atomic-role.is-held{outline:2px solid var(--selection)}
+.atomic-node{transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:1px;background:none;border:0;cursor:pointer;padding:6px;color:var(--ink)}
+.atomic-emblem{width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--surface-raised);border:2px solid var(--faint);position:relative;transition:border-color .3s}
+.atomic-emblem i{font-style:normal;font-weight:800;font-size:14px}
+.atomic-node[data-tone="cyan"] .atomic-emblem{border-color:var(--cyan)}
+.atomic-node[data-tone="violet"] .atomic-emblem{border-color:var(--violet)}
+.atomic-node[data-tone="mint"] .atomic-emblem{border-color:var(--mint)}
+.atomic-node[data-tone="amber"] .atomic-emblem{border-color:var(--amber)}
+.atomic-node[data-tone="coral"] .atomic-emblem{border-color:var(--coral)}
+.atomic-node.is-working .atomic-emblem{animation:atomic-pulse 1.6s ease-in-out infinite}
+.atomic-node .atomic-workring{position:absolute;left:50%;top:6px;width:46px;height:46px;margin-left:-23px;border-radius:50%;border:1px dashed transparent;transform-origin:center}
+.atomic-node.is-working .atomic-workring{border-color:var(--cyan);animation:atomic-spin 9s linear infinite}
+.atomic-name{font-size:10.5px;font-weight:600;color:var(--ink);text-shadow:0 1px 4px var(--bg);white-space:nowrap}
+.atomic-flag{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--amber)}
+.atomic-node.is-flash .atomic-emblem{border-color:var(--atomic-flash,var(--cyan));box-shadow:0 0 14px var(--atomic-flash,var(--cyan))}
+.atomic-role.is-flash{border-color:var(--atomic-flash,var(--cyan));box-shadow:0 0 14px var(--atomic-flash,var(--cyan))}
+.atomic-core.is-flash{border-color:var(--atomic-flash,var(--cyan));box-shadow:0 0 18px var(--atomic-flash,var(--cyan))}
+.atomic-overflow{transform:translate(-50%,-50%);padding:5px 12px;border-radius:999px;border:1px dashed var(--faint);background:var(--surface);color:var(--dim);font-size:11px;font-weight:700;cursor:pointer}
+.atomic-tag{position:absolute;left:0;top:0;transform:translate(-50%,0);font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--surface-raised);border:1px solid var(--line-strong);pointer-events:none;white-space:nowrap}
+.atomic-tag[data-tone="coral"]{color:var(--coral)}
+.atomic-tag[data-tone="mint"]{color:var(--mint)}
+.atomic-tag[data-tone="amber"]{color:var(--amber)}
+.atomic-dot .atomic-head{fill:var(--atomic-flash,var(--cyan));filter:drop-shadow(0 0 5px var(--atomic-flash,var(--cyan)))}
+.atomic-dot .atomic-ghost{fill:var(--atomic-flash,var(--cyan))}
+.atomic-dot-label{font-size:10px;font-weight:600;fill:var(--dim)}
+.atomic-ripple{fill:none;stroke:var(--atomic-flash,var(--cyan));stroke-width:2;opacity:.9;animation:atomic-ripple .65s ease-out forwards}
+.atomic-veil{position:absolute;inset:auto 12px 12px 12px;display:flex;justify-content:center;pointer-events:none}
+.atomic-veil span{font-size:11px;color:var(--amber);background:var(--surface-raised);border:1px solid var(--amber);border-radius:999px;padding:3px 12px}
+@keyframes atomic-spin{to{transform:rotate(360deg)}}
+@keyframes atomic-pulse{0%,100%{box-shadow:0 0 0 0 transparent}50%{box-shadow:0 0 16px var(--cyan)}}
+@keyframes atomic-ripple{from{r:6;opacity:.9}to{r:24;opacity:0}}
+@media (prefers-reduced-motion:reduce){.atomic-node.is-working .atomic-emblem,.atomic-node.is-working .atomic-workring,.atomic-ripple{animation:none}}
+/* Atomic view toolbar: Cards / Characters / Atomic segmented control */
+.tool-group[data-view-switch] .tool-btn[aria-pressed="true"]{border-color:var(--selection);color:var(--ink);background:var(--surface-raised)}
+#arch-atomic-speed{margin-left:6px}
+
+/* ATOMIC view: details open in a floating overlay so the map never shifts. */
+.arch-root.atomic-view .cmd-grid{position:relative}
+.arch-root.atomic-view .inspector{position:absolute;top:12px;right:12px;bottom:12px;width:min(360px,calc(100% - 24px));z-index:40;background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.45);overflow:auto;max-height:none}
+.arch-root.atomic-view[data-inspector="collapsed"] .inspector{display:none}
+.atomic-speed{display:inline-flex;align-items:center;gap:6px;font-size:10px;color:var(--dim)}
+
+/* ---------- ATOMIC refine: strip, canvas, labels, toolbar ------------------ */
+/* Summary strip: orchestrator identity, overall state, current task, counts. */
+.orchestrator-strip{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:8px 12px;margin:0 0 10px;border:1px solid var(--line-soft);
+  border-radius:12px;background:var(--surface);
+}
+.strip-nucleus{
+  appearance:none;border:1px solid transparent;background:transparent;color:var(--ink);
+  display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:9px;cursor:pointer;
+  font:inherit;
+}
+.strip-nucleus:hover{background:var(--surface-raised);border-color:var(--line)}
+.strip-nucleus-id{font-weight:700;font-size:13px;letter-spacing:.01em}
+.strip-task{display:flex;align-items:center;min-width:0;flex:1 1 180px}
+.strip-task-link{
+  appearance:none;border:1px solid transparent;background:transparent;color:var(--dim);
+  display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:9px;cursor:pointer;
+  font:inherit;font-size:11.5px;min-width:0;
+}
+.strip-task-link:hover{background:var(--surface-raised);border-color:var(--line);color:var(--ink)}
+.strip-task-link b{color:var(--ink)}
+.strip-task-idle{font-size:11.5px;color:var(--faint)}
+.strip-counts{font-size:11px;color:var(--dim);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.strip-expand{
+  appearance:none;border:1px solid var(--line);background:var(--surface-raised);color:var(--ink);
+  border-radius:7px;padding:4px 12px;font:600 11px var(--font);cursor:pointer;flex:0 0 auto;
+}
+.strip-expand:hover{border-color:var(--line-strong)}
+.strip-expand[aria-expanded="true"]{background:var(--selection-soft);border-color:var(--selection-line)}
+/* Canvas claims the space below the header and summary strip. */
+#arch-world[data-fleet-view="atomic"]{display:flex;flex-direction:column;min-height:100%}
+#arch-world[data-fleet-view="atomic"] #arch-atomic{flex:1 1 auto;display:flex;min-height:420px}
+#arch-world[data-fleet-view="atomic"] .atomic-stage{flex:1 1 auto;height:auto;max-height:none;min-height:420px}
+/* Idle paths whisper; live dots and the receiving agent carry the emphasis. */
+#arch-world[data-fleet-view="atomic"] .atomic-guide{opacity:.28}
+#arch-world[data-fleet-view="atomic"] .atomic-guide.g0{opacity:.4}
+.atomic-node.is-flash .atomic-emblem{transform:scale(1.14)}
+.atomic-node .atomic-emblem{transition:border-color .3s,box-shadow .3s,transform .3s}
+/* Labels sit outward from the nucleus and always read horizontally. */
+.atomic-node{display:flex;flex-direction:column}
+.atomic-node.is-above{flex-direction:column-reverse}
+.atomic-node.is-above .atomic-flag{order:2}
+/* Map tips live behind Help; the floating bar never covers the atomic map. */
+.arch-root.atomic-view .map-hint{display:none}
+/* Layout arrangement only affects card grids — hidden where it has no result. */
+.arch-root.atomic-view [data-layout-group]{display:none}
+/* Segmented fleet view: the theme accent marks the selected view only. */
+.tool-group[data-view-switch]{border:1px solid var(--line-soft);border-radius:8px;padding:2px;gap:2px;margin-right:6px}
+.tool-group[data-view-switch] .tool-btn{border-radius:6px;min-height:24px}
+.tool-group[data-view-switch] .tool-btn[aria-pressed="true"]{background:var(--selection-soft);border-color:var(--selection-line);color:var(--ink)}
+/* Compact icon menu for Display & help and the narrow-width overflow. */
+.map-display-menu,.map-more{position:relative}
+.map-display-menu summary,.map-more summary{list-style:none;cursor:pointer}
+.map-display-menu summary::-webkit-details-marker,.map-more summary::-webkit-details-marker{display:none}
+.map-display-menu[open] summary.tool-btn,.map-more[open] summary.tool-btn{background:var(--surface-raised);border-color:var(--line)}
+.tool-menu-pop{
+  position:absolute;right:0;top:calc(100% + 6px);z-index:60;min-width:230px;max-width:300px;
+  background-color:var(--surface-raised);border:1px solid var(--line-strong);border-radius:10px;
+  box-shadow:0 12px 32px rgba(0,0,0,.45);padding:6px;display:flex;flex-direction:column;gap:2px;
+}
+.tool-menu-pop .tool-btn{justify-content:flex-start;width:100%}
+.tool-menu-pop .tool-sep{height:1px;background:var(--line-soft);margin:5px 4px}
+.tool-menu-pop .tool-menu-head{font:700 9.5px var(--font);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding:4px 8px 2px}
+.tool-menu-pop .atomic-speed{padding:2px 8px}
+.tool-menu-shortcuts{padding:2px 8px 6px;font-size:10.5px;color:var(--dim);display:flex;flex-direction:column;gap:3px}
+.tool-menu-shortcuts kbd{font-family:var(--mono);border:1px solid var(--line);border-radius:4px;padding:0 4px;background-color:var(--surface)}
+.map-more{display:none}
+/* Visible keyboard focus on every toolbar control. */
+.tool-btn:focus-visible,.strip-nucleus:focus-visible,.strip-task-link:focus-visible,.strip-expand:focus-visible,
+.atomic-node:focus-visible,.atomic-role:focus-visible,.atomic-core:focus-visible,.atomic-overflow:focus-visible{
+  outline:2px solid var(--selection);outline-offset:2px;
+}
+/* Narrow Orca panel: keep View, Fit fleet, overflow and fullscreen on one row;
+   the More menu carries the rest. Second row allowed when needed. */
+@media (max-width:900px){
+  .map-tools{flex-wrap:wrap;row-gap:4px}
+  .tool-menu-pop .tool-group{border:0;padding:0;margin:0}
+  .tool-menu-pop .atomic-speed{display:none}
+  .arch-root.atomic-view .tool-menu-pop .atomic-speed{display:inline-flex}
+}

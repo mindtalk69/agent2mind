@@ -1,5 +1,53 @@
 # Handoff — state of agent2mind
 
+## 2026-11-27 — ATOMIC refine: summary strip, fitted orbits, grouped toolbar
+
+Refinement pass on the ATOMIC view (layout, readability, controls).
+Map-first: the Fleet coordination panel condenses to a summary strip in ATOMIC
+mode (orchestrator identity, overall state, current active task with a link
+into agent → task details, one scope-preserving counts row via `execRunLine`,
+single Expand control revealing the full panel on demand; strip repaints in
+place on live ticks). Canvas fills the space below header + summary
+(`#arch-world` flex column); entry and explicit Fit frame the whole fleet
+(controller `fit()` from orbit extents + viewport framing in `fitAtomicView`),
+while refreshes preserve pan/zoom. Orbits solved from available space (wide on
+desktop, taller in narrow panels); per-ring label-aware angular separation
+(`separateAngles` + `labelHalf`) keeps names horizontal and outward from the
+nucleus (`is-above`), nucleus/roles ride above workers, idle guides dimmed.
+Toolbar regrouped: View segmented switch (atom icon), Activity, Camera (−/%/+/Fit/Focus,
+Focus disabled without a selection, Fit reads "Fit fleet" in ATOMIC),
+Display & help menu (Motion, Readable view, Character art toggle, Details,
+Tips, Reset, atomic Speed, shortcuts; Layout hidden in ATOMIC as it has no
+result there), More overflow menu at ≤900px (nodes move, never clone), and
+Fullscreen at the outer edge. Verified: `test/atomic-view.test.mjs` (14:
+spread/fit/separation), `test/architecture-view.test.mjs` (+3 toolbar/strip/camera),
+full `npm test` 1008/1008, stub-DOM probe (12 workers fit at 1120×700,
+5 + "+7 idle" at 560×600 with labels in-canvas, 4 handoff dots land on moving
+nodes, dedupe holds). No live-browser run: no headless browser on this host.
+
+## 2026-11-27 — ATOMIC fleet view: orchestrator nucleus with 360° worker orbits
+
+Third fleet-panel view alongside Cards and Characters (`public/atomic-view.js`,
+`data-arch-view` switch in `public/index.html`, `ARCH_UI.fleetView` persisted
+as `a2m-fleet-view`). The orchestrator is a compact nucleus (identity + status);
+Hermes, JEV and Reviewer are selectable satellites with their own connection
+points; workers ride 2–3 tilted elliptical orbits and revolve a full 360° at a
+slow pace (80/110/140 s per ring at 1×). Selecting any node opens the existing
+inspector in a floating overlay, so the map never shifts. Every recorded
+send grows a luminous dot (1.5–2 s at 1×, `0.5×/1×/2×` persisted as
+`a2m-atomic-speed`) along a curve recomputed each frame against the moving
+endpoints, with sender brighten, receive ripple, working ring + pulse, pending
+flags, per-task accents, review/escalation/failure styling and lane offsets
+for simultaneous traffic. Narrow panels group excess idle agents behind a
+`+N idle` node; reduced motion uses highlights only; stale sources freeze the
+last-known layout. New Simulator scenario `atomic-duo`: two concurrent tasks,
+both workers receive and process, one result to Hermes and the other to
+Reviewer, plus an agent-to-agent handoff. Verified: new
+`test/atomic-view.test.mjs` (10) + `atomic-duo` scenario test, full `npm test`
+1003/1003, and a stub-DOM probe of the real controller (5 dots land on moving
+nodes, dedupe, full-revolution 6.283 rad, steady selection). No live-browser
+screenshot: no headless browser on this host.
+
 ## 2026-11-24 — Fleet Map: reply is a shooting star; setup is not a model call
 
 Review of the inference shots found that requests and replies did not pair and that a local

@@ -116,3 +116,30 @@ test('characters scenario demonstrates idle, implementation completion, waiting+
   assert.ok(fleet60.events.every((e) => e.source === 'simulation'));
 });
 
+
+test('atomic-duo scenario dispatches two concurrent tasks with split results', () => {
+  const { sim, store, maxRunning } = playToEnd('atomic-duo');
+  assert.equal(sim.title, 'Atomic handoff demo');
+  // Two workers receive and process concurrently.
+  assert.ok(maxRunning >= 2, `max concurrent running=${maxRunning}`);
+  const tasks = Object.values(store.tasks);
+  assert.equal(tasks.length, 2);
+  assert.ok(tasks.every((t) => t.state === 'completed'));
+  // One result returns to Hermes, the other goes to Reviewer, with an
+  // agent-to-agent handoff mid-flight.
+  const probe = EM.createStore('simulation');
+  const returns = [];
+  const handoffs = [];
+  for (const ev of sim.events) {
+    for (const fx of EM.applyEvent(probe, ev).effects) {
+      if (fx.kind === 'return') returns.push(fx);
+      if (fx.kind === 'handoff') handoffs.push(fx);
+    }
+  }
+  assert.deepEqual(returns.map((f) => f.to).sort(), ['hermes', 'reviewer']);
+  assert.equal(returns[0].agent !== returns[1].agent, true);
+  assert.equal(returns[0].taskId !== returns[1].taskId, true);
+  assert.ok(handoffs.some((f) => f.from && f.agent && f.from !== f.agent), 'peer handoff present');
+  // Every return carries its task so the atomic view keeps one accent per journey.
+  for (const fx of returns) assert.ok(fx.taskId);
+});
