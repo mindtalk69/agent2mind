@@ -35,8 +35,9 @@ test('the Orchestrator is a parent container with three independently selectable
   assert.match(orchestrator, /reviewer-papers/, 'reviewer carries its paper-throw backdrop');
   assert.match(orchestrator, /data-panel-matrix/, 'reviewer keeps the shared matrix layer');
   assert.match(orchestrator, /reviewer-burst/, 'a failure burst layer exists for failed reviews');
-  assert.match(orchestrator, /reviewerFailedSeen/, 'the burst fires once per failed-count growth, not every repaint');
+  assert.match(orchestrator, /reviewerFailedSeen/, 'the burst fires on arrival and re-tosses periodically, never on every repaint');
   assert.match(orchestrator, /is-still/, 'reduced motion gets a static stack instead of the burst');
+  assert.match(orchestrator, /REVIEW_BURST_EVERY/, 'a periodic reminder re-tosses while failures remain');
 });
 
 test('failure burst sheets glide, tumble, rock and settle in about four seconds', () => {

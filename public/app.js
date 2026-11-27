@@ -2807,10 +2807,16 @@ function archOrchestratorHtml(model) {
     [103, -2, 17, 23, 0, 'rock', -70, 160, 2.6, 1.1, 0]
   ].map(([l, t, w, h, r, k, dx, dy, dur, delay, tick]) =>
     `<i class="${k}${tick ? ' tick' : ''}" style="left:${l}%;top:${t}%;width:${w}px;height:${h}px;--r0:${r}deg;--dx:${dx}px;--dy:${dy}px;--dur:${dur}s;--delay:${delay}s"></i>`).join('');
+  // Paper toss cadence: once on load with failures, once per new failed
+  // review, and then a periodic reminder while failures remain — never a
+  // toss on every repaint.
+  const REVIEW_BURST_EVERY = 30000;
   const revFailed = Number(reviewer.failed) || 0;
   const revSeen = ARCH_UI.reviewerFailedSeen;
-  const revBurst = revFailed > 0 && revFailed !== revSeen;
+  const revDue = typeof ARCH_UI.reviewerBurstAt !== 'number' || (Date.now() - ARCH_UI.reviewerBurstAt) > REVIEW_BURST_EVERY;
+  const revBurst = revFailed > 0 && (revFailed !== revSeen || revDue);
   ARCH_UI.reviewerFailedSeen = revFailed;
+  if (revBurst) ARCH_UI.reviewerBurstAt = Date.now();
   const revReduced = (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) || (typeof document !== 'undefined' && document.body.classList.contains('motion-off'));
   const reviewerBurst = revBurst ? `<div class="reviewer-burst${revReduced ? ' is-still' : ''}" aria-hidden="true">${reviewerBurstSheets}</div>` : '';
   const hermesWorking = !!(hermes.active || hermes.state === 'running');
