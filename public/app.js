@@ -2779,6 +2779,12 @@ function archOrchestratorHtml(model) {
   const reviewerTokens = archMatrixTokensForReviewer(reviewer);
   const reviewerSig = archMatrixSig(reviewerTokens);
   const reviewerMatrix = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(reviewerSig)}" aria-hidden="true">${archPanelMatrixHtml(reviewerTokens)}</div>`;
+  // Paper-throw backdrop: scattered review sheets, always faintly present so
+  // the Reviewer reads as its own surface even at rest. Two sheets drift.
+  const reviewerPapers = `<div class="reviewer-papers" aria-hidden="true">${[
+    [-3, 8, 26, 34, -8, 0], [21, 62, 24, 30, 9, 0], [38, 18, 28, 36, -5, 1],
+    [58, 58, 26, 32, 12, 0], [74, 12, 30, 38, -11, 1], [88, 52, 24, 30, 6, 0]
+  ].map(([l, t, w, h, r, d]) => `<i style="left:${l}%;top:${t}%;width:${w}px;height:${h}px;--r:${r}deg"${d ? ' class="drift"' : ''}></i>`).join('')}</div>`;
   const hermesWorking = !!(hermes.active || hermes.state === 'running');
   const jevWorking = !!(jev.active || jev.state === 'running');
   const reviewerWorking = !!reviewer.active;
@@ -2851,6 +2857,7 @@ function archOrchestratorHtml(model) {
       </article>
       <article class="coord-panel reviewer ${rSelected ? 'is-selected' : ''} ${reviewerWorking ? 'is-active' : ''}" data-arch-reviewer data-expand-root="reviewer" data-activity="${reviewerActivity}" aria-labelledby="arch-reviewer-title">
         ${reviewerMatrix}
+        ${reviewerPapers}
         <h5 id="arch-reviewer-title" class="sr-only">Reviewer, Independent verification</h5>
         <div class="cco-sum">
           ${archCommandPortrait('reviewer', poses && poses.reviewer)}

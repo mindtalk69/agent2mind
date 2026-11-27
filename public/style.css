@@ -3609,6 +3609,17 @@ body:not(.motion-off) .coord-panel[data-activity="working"] > .panel-matrix-bg .
   animation-timing-function:linear;
   animation-iteration-count:infinite;
 }
+/* Reviewer paper-throw: scattered review sheets, faint at rest so the panel
+   keeps its own surface even when the matrix rain is off. Two sheets drift. */
+.reviewer-papers{position:absolute;inset:0;z-index:0;border-radius:inherit;overflow:hidden;pointer-events:none;opacity:.55}
+.reviewer-papers i{position:absolute;display:block;background:linear-gradient(160deg,rgba(214,232,222,.15),rgba(214,232,222,.04));border:1px solid color-mix(in srgb,var(--reviewer-fg) 30%,transparent);border-radius:2px;box-shadow:0 2px 8px rgba(0,0,0,.28)}
+.reviewer-papers i::after{content:"";position:absolute;left:5px;right:5px;top:5px;bottom:5px;background:repeating-linear-gradient(180deg,transparent 0 3px,color-mix(in srgb,var(--reviewer-fg) 30%,transparent) 3px 4px);opacity:.75}
+@keyframes paperDrift{
+  0%,100%{transform:rotate(var(--r,0deg)) translateY(0)}
+  50%{transform:rotate(var(--r,0deg)) translateY(-5px)}
+}
+body:not(.motion-off) .reviewer-papers i.drift{animation:paperDrift 9s var(--ease-in-out) infinite}
+@media (prefers-reduced-motion: reduce){.reviewer-papers i.drift{animation:none}}
 
 .char-stage{
   position:relative;z-index:1;display:flex;align-items:center;justify-content:center;

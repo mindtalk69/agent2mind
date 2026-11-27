@@ -32,6 +32,8 @@ test('the Orchestrator is a parent container with three independently selectable
   assert.match(orchestrator, /Agent Coordinator/);
   assert.match(orchestrator, /Orchestration Partner/);
   assert.match(orchestrator, /Independent verification/);
+  assert.match(orchestrator, /reviewer-papers/, 'reviewer carries its paper-throw backdrop');
+  assert.match(orchestrator, /data-panel-matrix/, 'reviewer keeps the shared matrix layer');
 });
 
 test('Hermes is the only visible agent dispatch point and owns task assignment', () => {
