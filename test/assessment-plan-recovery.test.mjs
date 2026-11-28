@@ -80,6 +80,8 @@ test('plan-backed network failures retry, reassign and dispatch within budget; t
   s.advance(2 * 60e3);
   await s.assessor.tick();
   assert.equal(s.dispatched.length, 2, 'scheduled retry reaches a real second dispatch');
+  assert.equal(s.store.get(s.initial.id).state, 'superseded');
+  assert.equal(s.store.get(s.initial.id).failure.scheduled.done, true);
   const retry = s.dispatched[1];
   assert.equal(retry.agent, 'codex');
   assert.equal(s.store.get(retry.id).state, 'dispatched');
@@ -107,9 +109,58 @@ test('plan-backed unknown failure automatically reassigns to a second dispatch',
   await s.assessor.run(s.initial.id);
   const failure = await s.fail(s.initial.id, 'unexpected exit');
   assert.equal(failure.recovery.decision, 'reassign');
+  assert.equal(s.store.get(s.initial.id).state, 'superseded');
+  assert.equal(s.store.get(s.initial.id).failure.scheduled.done, true);
   assert.equal((await s.assessor.run(failure.recovery.assessmentId)).job.state, 'dispatched');
   assert.deepEqual(s.dispatched.map((d) => d.agent), ['codex', 'pi']);
 });
+
+for (const immediate of [false, true]) {
+  test(`${immediate ? 'immediate' : 'scheduled'} automatic recovery reports a stale revision to the orchestrator instead of success`, async (t) => {
+    const s = setup(t);
+    await s.assessor.run(s.initial.id);
+    const amend = () => {
+      const changed = amendPlan(s.planStore.get('plan-recovery'), {}, { affectedTaskIds: ['T1'], reason: 'new scope' });
+      assert.equal(changed.ok, true);
+      s.planStore.put(changed.plan);
+    };
+    if (immediate) {
+      const record = s.assessor.deps.record;
+      s.assessor.deps.record = (event) => {
+        const result = record(event);
+        // The plan changes after failure is recorded, before immediate recovery authorizes it.
+        if (event.type === 'result.reported' && event.data.failure) amend();
+        return result;
+      };
+    }
+    const failure = await s.fail(s.initial.id, immediate ? 'unexpected exit' : 'network ECONNRESET');
+    if (immediate) {
+      assert.equal(failure.ok, false);
+      assert.equal(failure.error, 'stale-revision');
+    } else {
+      assert.equal(failure.job.state, 'awaiting-retry');
+      amend();
+      s.advance(2 * 60e3);
+    }
+    const tick = await s.assessor.tick();
+    const job = s.store.get(s.initial.id);
+    assert.equal(job.state, 'awaiting-orchestrator');
+    assert.deepEqual(job.requires, ['orchestrator-decision']);
+    assert.match(job.summary, /stale-revision/);
+    assert.equal(job.failure.scheduled.done, false);
+    assert.deepEqual(tick.triggered, []);
+    assert.deepEqual(tick.ran, []);
+    assert.equal(s.store.list().length, 1);
+    assert.equal(s.dispatched.length, 1);
+    assert.ok(s.events.some((event) => event.type === 'assessment.blocked'
+      && event.status === 'awaiting-orchestrator' && event.detail.includes('stale-revision')));
+    assert.ok(s.events.some((event) => event.type === 'supervision.report'
+      && event.status === 'awaiting-orchestrator' && event.detail.includes('stale-revision')));
+    await s.assessor.tick();
+    assert.equal(s.dispatched.length, 1, 'later ticks leave recovery to the orchestrator');
+    assert.equal(s.events.filter((event) => event.status === 'auto-recovered').length, 0);
+  });
+}
 
 for (const decision of ['retry', 'reassign']) {
   test(`orchestrator ${decision} dispatches once and duplicate decisions preserve the active replacement`, async (t) => {
