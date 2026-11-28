@@ -1,0 +1,46 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "store-cache",
+  "base": "b9189ee",
+  "head": "a620968",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 249,
+      "summary": "list() deep-clones every unique cached job on every call (structuredClone per job, :249-250), so the cache removes the whole-file re-parse but not the O(unique jobs) copy. On a 100k-line/100k-unique-id fixture repeated list() is ~480-740 ms vs ~44 ms when the same 100k lines map to 10k ids; the real 149 MB store has 26,402 records but only 129 unique ids, so warm reads are ~34-44 ms (cold ~1,950 ms) versus ~2,005-2,018 ms per old full read. Not a defect (the brief requires copies and today's tree is small), but the quoted 59 ms is fixture-shape dependent and a future store with many unique jobs regains a tick-scale cost."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 192,
+      "summary": "A same-size in-place rewrite is detected only by the mtimeMs comparison (:192-197). The kernel's coarse inode timestamp gives two rapid same-size writes the same mtimeMs, so the fast path serves the old map: probing 50 fresh stores (write a ~100-byte line, list(), rewrite the same length with a different id) returned the old job and missed the new one in 45 cases. The committed test hides this by forcing mtime +2 s with fs.utimesSync (test/assessment-store-cache.test.mjs:66-69). The store's only writer is append-only write() and compaction is out of scope, so this is a latent edge, not a current production path; compare mtimeNs/ctimeNs or treat same-size files as reloads if in-place rewrites are ever allowed."
+    }
+  ],
+  "checks": [
+    "git diff --stat b9189ee a620968: 2 files, +159/-13 (src/assessment.mjs +61/-13, test/assessment-store-cache.test.mjs +98/-0), both in the brief's Files allowlist; git diff --check clean; no package.json/lockfile, dependency or secret change",
+    "Surrounding code read: createAssessmentStore (withLock, readAll, write, submit, claim, claimCompletion) and every readAll()/store.get()/store.list() call site in src/assessment.mjs; store lifecycle in createAssessor (src/assessment.mjs:595-605) and src/hermes-runtime.mjs:43 is long-lived per process",
+    "node --check src/assessment.mjs -> OK",
+    "node --test test/assessment-store-cache.test.mjs -> 5 tests, 5 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (172 ms)",
+    "npm test (node --test) -> 1224 tests, 1224 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (18.8 s)",
+    "Unchanged file fast path: committed readSync mock test plus a probe across 1/100/10k/100k unique-job fixtures counted 1 readSync on the first list() and 0 on the next two; 100k-line timings 219/238/280/799 ms first for 1/100/10k/100k unique ids, warm 0.1/0.7/44/480-740 ms",
+    "Real store measurement (read-only, 156,016,670 bytes, 26,402 records, 129 unique ids, last byte newline): old readFileSync+split+parse 2,018 ms and 2,005 ms per call; head list() 1,950 ms cold, 44/39 ms warm (RSS 682 MB cold, ~23 MB retained heap after GC) -> ~46-58x faster on repeated reads",
+    "Differential fuzz: 4,000 random operations (complete/partial/completed appends, no-newline tails, truncations, same-size rewrites with forced mtime, renames, unlinks, touches) compared list() with a full-re-read oracle -> 0 mismatches",
+    "Appends seen by another process: a node -e child appended one line; the parent store's next list() saw it. Same-store submit twice -> duplicate true with one row; put -> get and claim -> get reflected the write; unlink -> [], recreate -> the new job",
+    "Torn-tail probes: JSON written then newline appended separately, mid-string split then completion, two appends between reads, append then truncate back to the previous size -> all matched the old full-read result",
+    "list()/get() clone checks pass (test mutates list/get/submit/claim/claimCompletion results and the cache stays ['a']); claim/claimCompletion clone before spreading so nested task/steps cannot alias the cache",
+    "Scope/time: no servers on 7317/7417, no external network, no implementation file edited; git status clean before the report was written"
+  ],
+  "unverified": [
+    "Live supervisor/HTTP tick on the deployed service with a real worker appending while the cache is warm; only a separate-process append probe and in-process tests were run, not a true partial-write interleaving",
+    "A real store with many unique jobs; the real file has only 129 unique ids, so the 100k-unique-id cost is a synthetic structuredClone extrapolation",
+    "Filesystems with different inode/mtime semantics (coarse timestamps, Windows ino 0, network filesystems); N2 is demonstrated on this filesystem only",
+    "In-place rewrite or compaction of assessments.jsonl: no writer exists in this checkout and compaction is out of scope, so N2 is a code-level edge, not an exercised production path",
+    "End-to-end PRD T13c warm-tick timing through /api/*; the ~2 s baseline and the improvement were measured at the store's list(), not through the server",
+    "The T31 claim that the worker was GPT-6.1-Terra via Copilot Auto rather than the mai-code-2 pin; T31 is not in this checkout and the attribution was not independently verified",
+    "Dashboard/UI effects (out of scope)"
+  ]
+}
