@@ -105,7 +105,7 @@ export function loadStrategy(scan) {
           if (!disk.projects || !disk.projects[name]) continue;
           if (keep.length) disk.projects[name].removed = keep; else delete disk.projects[name].removed;
         }
-        fs.writeFileSync(P.DATA_FILE, JSON.stringify(disk, null, 2) + '\n');
+        writeStrategyAtomic(P.DATA_FILE, disk);
       } catch { /* the in-memory prune still applies to this load */ }
     }
     // Existing strategies predate the gate. Resolve defaults in memory rather
@@ -709,6 +709,13 @@ export function buildPlan(s, scan, opts = {}) {
 // After Apply wrote a project's fleet.json, a removal it carried out is done: drop it from the saved
 // strategy at once, so restoring the lane by hand later is not undone by a stale marker (PRD T12,
 // codex review r2 B1). Only the `removed` fields of data/strategy.json are touched.
+// tmp + rename, so a crash mid-write cannot leave a truncated data/strategy.json (dsh review r3 N1).
+function writeStrategyAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+  fs.renameSync(tmp, file);
+}
+
 export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
   const done = new Set((written || []).map((w) => w.file));
   const lanesByProject = {};
@@ -727,7 +734,7 @@ export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
     if (keep.length) cfg.removed = keep; else delete cfg.removed;
     changed = true;
   }
-  if (changed) fs.writeFileSync(file, JSON.stringify(disk, null, 2) + '\n');
+  if (changed) writeStrategyAtomic(file, disk);
   return changed;
 }
 

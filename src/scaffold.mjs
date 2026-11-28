@@ -272,7 +272,9 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
     // A rescan must keep the machine-readable lane map current without losing
     // hand-written caveats. Ignore generated timestamps when deciding to write.
     const raw = fs.readFileSync(rel(fleetRel), 'utf8');
-    fleetFinal = mergeFleet(raw, fleetNext, { removed: cfgProject.removed, scan });
+    // Removals are carried out only by Apply, which also clears their markers (codex/dsh review r3 B1/B4):
+    // a rescan keeps every lane fleet.json has.
+    fleetFinal = mergeFleet(raw, fleetNext, { scan });
     const merged = JSON.stringify(fleetFinal, null, 2) + String.fromCharCode(10);
     const normalize = (t) => {
       try {

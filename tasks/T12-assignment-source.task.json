@@ -26,7 +26,8 @@
     "docs/prd/2026-11-27-autonomous-loop.md",
     "src/cli.mjs",
     "src/scaffold.mjs",
-    "AGENTS.md"
+    "AGENTS.md",
+    ".gitignore"
   ],
   "verify": "node --test test/strategy.test.mjs test/projects.test.mjs && npm test && node src/cli.mjs plan",
   "limits": {
@@ -52,7 +53,8 @@
       "docs/prd/2026-11-27-autonomous-loop.md",
       "src/cli.mjs",
       "src/scaffold.mjs",
-      "AGENTS.md"
+      "AGENTS.md",
+      ".gitignore"
     ],
     "acceptance": "as above",
     "limits": {

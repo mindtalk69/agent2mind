@@ -99,3 +99,16 @@ test('codex r2 B2: Rescan docs builds the lane tables from the fleet it writes',
   assert.match(agentsMd.content, /\| `muse` \|/);
   assert.match(agentsMd.content, /Max 2 concurrent/);
 });
+
+test('review r3 B1/B4: Rescan docs keeps a lane marked removed; only Apply carries out removals', async () => {
+  const { bootstrapPlan } = await import('../src/scaffold.mjs');
+  const dir = path.join(TMP, 'rescan-removed');
+  fs.mkdirSync(path.join(dir, 'docs', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'docs', 'agents', 'fleet.json'), JSON.stringify({ policy: {}, lanes: [{ agent: 'codex', lane: 'core', model: 'c' }, { agent: 'grok', lane: 'perf', model: 'g' }] }));
+  const strategy = { policy: {}, agents: [], projects: { 'rescan-removed': { agents: [], removed: ['grok'] } } };
+  const scan = { agents: [{ id: 'codex', ready: true }, { id: 'grok', ready: true }], projects: [{ name: 'rescan-removed', dir, stack: 'node', agentsUsed: [] }] };
+  const plan = bootstrapPlan({ project: 'rescan-removed', strategy, scan, docsOnly: true });
+  const entry = plan.entries.find((e) => e.file === 'docs/agents/fleet.json');
+  const lanes = entry.content ? JSON.parse(entry.content).lanes : JSON.parse(fs.readFileSync(path.join(dir, 'docs', 'agents', 'fleet.json'), 'utf8')).lanes;
+  assert.deepEqual(lanes.map((l) => l.agent).sort(), ['codex', 'grok']);
+});
