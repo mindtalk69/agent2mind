@@ -442,7 +442,7 @@ test('provider setup and apply share authorization and reject unconfirmed writes
   const registry = path.join(dir, 'providers.json');
   fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [{ id: 'fixture', label: 'Fixture', kind: 'openai', endpoint: 'https://example.invalid/v1', models: [{ id: 'fixture-model' }], auth: { mode: 'api-key' } }] }));
   const child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env: { ...process.env,
-    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'p4a-test-token', A2M_ASSESSMENTS: 'off',
+    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'p4a-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
     AGENT2MIND_DATA: dir, JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '', AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
     AGENT2MIND_PROVIDERS: registry }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
