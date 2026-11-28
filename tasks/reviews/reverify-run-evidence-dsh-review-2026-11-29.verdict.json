@@ -1,0 +1,56 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "reverify-run-evidence",
+  "base": "5f20fa3",
+  "head": "8901bf6",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/cli.mjs",
+      "line": 199,
+      "summary": "validateLane accepts an unadvertised model only when the caller passes the in-memory runEvidence (src/lane.mjs:221), and the CLI does that only inside the --reverify block (src/cli.mjs:199). The persisted verifiedBy written at src/cli.mjs:187 is read by no code and is absent from the --json lane view. Concrete scenario reproduced on a temp fixture: (1) lane --reverify exits 0, keeps model mai-code-2 and writes verifiedBy 'run agent-copilot-fixture <at>'; (2) a later plain 'lane <tmp> --lane core --agent copilot' (no --reverify) exits 2 with 'copilot does not advertise model \"mai-code-2\" (available: fusion)'. The reverify flow and the fleet audit are unaffected; this is an inspection-consistency gap, not a blocking defect, and the brief did not require the plain lane path to re-read run history."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/cli.mjs",
+      "line": 170,
+      "summary": "The flag matcher accepts '--model <pin>', '-m <pin>' and quoted values (verified by regex probe and end-to-end temp-fixture runs) but not '--model=<pin>' or '-m=<pin>'. Concrete scenario: a lane with flags '--model=mai-code-2' and an unadvertised pin skips the evidence branch, laneRunModel falls back to the configured fusion, and --reverify writes model fusion and drops the operator pin, which is the failure this task fixes. The audit's flagsEnforcePin (src/fleet-audit.mjs:203) does accept '=', so the two definitions of 'flags pass the pin' disagree. No lane in docs/agents/fleet.json uses the '=' form today, and the brief specified the space-separated form, so this is a latent note."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/cli.mjs",
+      "line": 187,
+      "summary": "verifiedBy is set only when runEvidence is truthy and is never deleted. Concrete scenario reproduced on a temp fixture: a lane record already has verifiedBy 'run old-branch 2026-01-01T00:00:00.000Z'; the agent then advertises the pin and lane --reverify takes the advertised-pin path, writing a new verifiedAt but leaving the old verifiedBy, so the record claims the new verification came from a run that predates it. The no-pin path behaves the same. The brief says those paths stay as today, but verifiedBy is a field this diff introduces, so clearing it when the evidence path is not taken is a one-line hygiene fix."
+    }
+  ],
+  "checks": [
+    "Scope: git diff --stat 5f20fa3 8901bf6 is 3 files +208/-7 (src/cli.mjs, src/lane.mjs, test/lane-reverify.test.mjs); git diff --name-status is M src/cli.mjs, M src/lane.mjs, A test/lane-reverify.test.mjs, all in the brief's Files allowlist; git diff --check clean; git diff for package.json, package-lock.json and data/ empty; no new dependency",
+    "Ancestry: git merge-base --is-ancestor 5f20fa3 8901bf6 succeeds; git rev-parse 8901bf6^ is 5f20fa38d1a7e2ae8ef8f4eb972fb72efbb275a4; git log 5f20fa3..8901bf6 is the single commit 8901bf6",
+    "Syntax: node --check src/cli.mjs && node --check src/lane.mjs pass; node --check test/lane-reverify.test.mjs pass",
+    "Targeted tests: node --test test/lane-reverify.test.mjs -> 6 tests, 6 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (~2.2 s); covers pinRunEvidence (newest, exact cutoff, older-than-cutoff refusal, no cutoff), evidence success with backup, evidence-missing refusal with unchanged file, no-pin old behaviour, advertised-pin old behaviour",
+    "Full suite: npm test -> 1307 tests, 1307 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (~19.0 s), run twice with the same result; node --test test/scan-async.test.mjs -> 6/6 pass (~5.1 s); the lead's 1306/1307 scan-async failure was not reproduced",
+    "Dry proof: with the real runFleetAudit/dispatchRuns and readFleet narrowed to the copilot lane, flagsChangedAt=2026-11-28T10:37:13.691Z, 6 runs loaded, pinRunEvidence returns {branch:agent-copilot-store-cache-fix, at:2026-11-28T10:38:51.677Z, used:mai-code-2}, matching the lead's proof; the other 5 runs used gpt-6.1-terra/gpt-6-luna; no --reverify was run against the real fleet.json",
+    "Real run shape: dispatchRuns rows have no 'used' field, so the modelsUsed dominant-model fallback at src/lane.mjs:118-121 is necessary and matches the audit's usedModel() rule at src/fleet-audit.mjs:208-213",
+    "readLaneRunEvidence side effects: runFleetAudit is called without refreshCredits, so refreshCredits=false and the credit path is readProviderCredits only (src/provider-credit.mjs:91), a cache read with no refresh and no network; registrySnapshot uses createRegistryStore().current() which only reads (src/capability-registry.mjs:259); capabilitiesSnapshot reads data/capabilities.json; fs.statSync(P.ENV_FILE) reads the env-file mtime; there is no fs.write* on this path, and the evidence-missing exit precedes backupFile and the fleet write",
+    "Fleet narrowing: deps.readFleet returns {...found, fleet:{...found.fleet, lanes:[lane]}}, preserving found.fleet.updated, so flagsChangedAt = max(fleet.updated, env.sh mtime) is still computed from the real project (src/audit-schedule.mjs:50-54) while only the one agent's runs are loaded",
+    "validateLane acceptance: the unadvertised-model error at src/lane.mjs:221 is suppressed only when runEvidence.used === model; the CLI passes the pinRunEvidence object at src/cli.mjs:177,199; callers that do not pass it keep the old error (test/lane.test.mjs)",
+    "Advertised and no-pin paths: compared with git show 5f20fa3:src/cli.mjs; model value, verifiedAt, staleReason deletion, backup and write are the same, and tests 4-6 assert the old outcomes; the only behavioural change is the null runModel check moving after the evidence attempt, which is the requested evidence path",
+    "Flag parsing: regex probe over '--model mai-code-2', '-m mai-code-2', '--model \"mai-code-2\"', \"-m 'mai-code-2'\", '--model fusion --yolo' and '--yolo --model mai-code-2' returns the pin; '--model=mai-code-2' returns none (N2); end-to-end temp-fixture runs with double and single quotes both exit 0 and keep the pin",
+    "No write when evidence is missing: test/lane-reverify.test.mjs:109-116 asserts the file is byte-identical and there are no backups; the process.exit(2) at src/cli.mjs:175 precedes backupFile (:184) and the write (:189)",
+    "gate-push: gate-push -C . tasks/agent-codex-reverify-run-evidence.md 5f20fa3 8901bf6 -> {\"verdict\":\"escalate\",\"failed\":\"scope,test_skipped\",\"extra\":\"test/lane-reverify.test.mjs\"}; scope is a false positive because the brief's Files line 'test/lane-reverify.test.mjs (new file)' is claimed literally and does not match the real path; test_skipped is a false positive because the unbounded 'xit(' alternative matches 'exit(' in the two added process.exit(2) lines at src/cli.mjs:175,182, the new test has no skip/only/xit/xdescribe/todo, and both npm runs report skipped 0/todo 0",
+    "Karpathy/rule 10: surgical 3-file diff in the allowlist, no dependency, no adjacent refactor, no speculative abstraction, one justified comment for the modelsUsed fallback, direct regression tests for the four acceptance scenarios; no changed line falls outside the request",
+    "This review edited no implementation file; the only writes are the two required report files"
+  ],
+  "unverified": [
+    "No real --reverify on the real fleet.json (forbidden by the brief); the real-path evidence is the dry proof and the temp-fixture end-to-end runs",
+    "No live audit command or provider-credit refresh: no network and no provider key were used; the credit cache read is verified by code inspection, not by a real refresh",
+    "The lead's 1306/1307 scan-async failure was not reproduced; both of my full runs passed 1307/1307, so the specific load-sensitive failure remains unobserved here",
+    "No browser/dashboard exercise of the lane view; all observations are the CLI and JSON output",
+    "The 14-day default dispatchRuns history window: if flagsChangedAt is older than 14 days, a matching run outside the window is not considered and the refusal could overstate 'no run since ...'; consistent with the audit's own window and irrelevant to the real copilot lane (flag change same day), but not exercised by the tests",
+    "Downstream consumption of verifiedBy (Apply/strategy merge) was not verified; Apply is disabled per AGENTS.md and no code reads the field today"
+  ]
+}
