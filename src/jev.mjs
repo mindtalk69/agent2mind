@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseRoutingLog } from './health.mjs';
+import { canonicalTypes } from './ladder.mjs';
 import { recordCoordination } from './coordination.mjs';
 
 function keyPath() {
@@ -23,7 +24,8 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
   const context = coordination && typeof coordination === 'object' ? coordination : {};
   const hasSnapshotEvidence = !!(evidence && typeof evidence === 'object' && ('capabilitySnapshot' in evidence || 'candidates' in evidence));
   const snapshotOnly = !!(hasSnapshotEvidence && !('lanes' in evidence) && !('taskType' in evidence));
-  const evidenceJson = evidence && typeof evidence === 'object' && Object.keys(evidence).length ? JSON.stringify(evidence).slice(0, 12000) : null;
+  const shownEvidence = decisionEvidence(evidence || {});
+  const evidenceJson = evidence && typeof evidence === 'object' && Object.keys(evidence).length ? JSON.stringify(shownEvidence) : null;
   const base = {
     project: context.project || null,
     objective: between(task),
@@ -75,7 +77,7 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
       task: String(task).slice(0, 20000),
       decision: String(decision).slice(0, 10000),
       candidates: Array.isArray(candidates) ? candidates.slice(0, 20) : [],
-      evidence: snapshotOnly ? evidenceJson : decisionEvidence(evidence || {})
+      evidence: snapshotOnly ? evidenceJson : shownEvidence
     },
     questions: {
       best: {
@@ -165,17 +167,23 @@ export function decisionEvidence(evidence = {}) {
     catch { /* unavailable is evidence too */ }
   }
   const limit = Number.isInteger(e.historyLimit) && e.historyLimit > 0 ? e.historyLimit : 5;
-  return {
+  return budgetEvidence({
+    ...Object.fromEntries(['capabilitySnapshot', 'candidates', 'project', 'superseded', 'note']
+      .filter((key) => key in e).map((key) => [key, e[key]])),
     taskType: e.taskType ?? 'unavailable',
     capabilities: e.capabilities?.length ? e.capabilities : 'unavailable',
     lanes: Array.isArray(e.lanes) && e.lanes.length ? e.lanes.map((lane) => {
       const agent = (e.agents || []).find((a) => a.id === lane.agent) || {};
       const capacity = agent.capacity || {};
-      const history = rows?.filter((r) => r.agent === lane.agent && r.lane === lane.lane)
+      const types = canonicalTypes(lane.lane);
+      const history = rows?.filter((r) => r.agent === lane.agent
+        && (r.lane === lane.lane || canonicalTypes(r.lane).some((type) => types.includes(type))))
         .sort((a, b) => a.date.localeCompare(b.date)).slice(-limit);
       return {
         agent: lane.agent ?? 'unavailable', lane: lane.lane ?? 'unavailable',
         model: agent.currentModel ?? 'unavailable',
+        pinnedModel: lane.model ?? 'unavailable',
+        capabilities: lane.capabilities?.length ? lane.capabilities : 'unavailable',
         provider: capacity.provider ?? agent.provider ?? 'unavailable',
         ready: agent.ready ?? 'unavailable', health: agent.health ?? 'unavailable',
         capacity: {
@@ -186,5 +194,47 @@ export function decisionEvidence(evidence = {}) {
         dispatchOutcomes: history?.length ? history : 'unavailable'
       };
     }) : 'unavailable'
-  };
+  });
+}
+
+// Trim whole optional fields, never serialized JSON or candidate safety facts.
+// Normal-sized evidence is unchanged; verbose explanations/history go first.
+function budgetEvidence(evidence) {
+  const fits = () => JSON.stringify(evidence).length <= 12000;
+  if (fits()) return evidence;
+  evidence = structuredClone(evidence);
+  evidence.truncated = true;
+  const candidates = Array.isArray(evidence.candidates) ? evidence.candidates : [];
+  const lanes = Array.isArray(evidence.lanes) ? evidence.lanes : [];
+  const history = lanes.flatMap((lane) => Array.isArray(lane.dispatchOutcomes) ? lane.dispatchOutcomes : []);
+  for (const [objects, fields] of [
+    [[evidence], ['note']],
+    [candidates, ['untested', 'caveats']],
+    [history, ['files', 'note']],
+    [lanes, ['health']]
+  ]) {
+    for (const field of fields) {
+      for (const object of objects) delete object[field];
+      if (fits()) return evidence;
+    }
+  }
+  // Keep the latest outcome per lane before sacrificing measured candidate facts.
+  for (const lane of lanes) {
+    while (Array.isArray(lane.dispatchOutcomes) && lane.dispatchOutcomes.length > 1) {
+      lane.dispatchOutcomes.shift();
+      if (fits()) return evidence;
+    }
+  }
+  for (const [objects, fields] of [
+    [lanes, ['dispatchOutcomes', 'capacity']],
+    [candidates, ['reasoning', 'loggedOutcomes', 'facts', 'providerFactsUnknown',
+      'catalogFacts', 'catalogChecks', 'staleFacts', 'conflictingFacts']]
+  ]) {
+    for (const field of fields) {
+      for (const object of objects) delete object[field];
+      if (fits()) return evidence;
+    }
+  }
+  // Do not turn an oversized, irreducible set of safety facts into partial evidence.
+  throw new RangeError('JEV evidence exceeds 12000 characters after trimming optional fields');
 }
