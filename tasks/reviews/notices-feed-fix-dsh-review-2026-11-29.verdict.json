@@ -1,0 +1,45 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "notices-feed-fix",
+  "base": "5f20fa3",
+  "head": "262a0d0",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/notices.mjs",
+      "line": 67,
+      "summary": "runFailures reads <dir>.dispatch.log, but agent-dispatch writes the agent's provider output to <dir>/.agent.log and only the wrapper summary to .dispatch.log; on this host 4 of 5 real failed runs classify unknown instead of rate_limit/credits, and the motivating done/0 codebuddy 429 is still invisible."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/notices.test.mjs",
+      "line": 24,
+      "summary": "The fixture writes the 429 to .dispatch.log, so the regression test passes without exercising the production .agent.log; write the wrapper summary to .dispatch.log and the 429 to .agent.log, then assert the notice."
+    }
+  ],
+  "checks": [
+    "git diff 5f20fa3 262a0d0 read in full: src/notices.mjs (+176, new), src/server.mjs (+22), test/notices.test.mjs (+231, new); fix-only diff c407b50..262a0d0 is src/notices.mjs +26/-9 and test/notices.test.mjs +41/-3",
+    "surrounding code read: src/notices.mjs, notices routes and authorized() in src/server.mjs, classifyFailure in src/delegation.mjs, parseAgentStatus in src/runs.mjs, paths.mjs, test/notices.test.mjs",
+    "node --check src/notices.mjs && node --check src/server.mjs && node --check test/notices.test.mjs -> pass",
+    "node --test test/notices.test.mjs -> 7 tests, 7 pass, 0 fail",
+    "npm test -> 1308 tests, 1308 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "live collectNotices with readCoordinationInbox({limit:200}), runFailures() and readDismissed() -> 200 events, 5 runs, 19 notices, unread 7 (12 audits, 7 failures)",
+    "real failed-run comparison: classifyFailure on the same 64 KB tail of .agent.log vs .dispatch.log -> kimi rate_limit vs unknown, codex-akses rate_limit vs unknown, codex-push credits vs unknown, hermes rate_limit (reset 49 min) vs unknown, codebuddy killed vs killed",
+    "temp-tree probes: done/commits=0 + 429 in .dispatch.log -> plan-limit resets 2026-11-29 14:02 UTC+8; 402 -> top-up; 401 -> sign-in; normal -> ignored; done + commits=1 + 429 -> ignored; done/commits=0 + 429 in .agent.log with wrapper summary in .dispatch.log -> no run (B1)",
+    "audit dedupe: 12 projects, one newest audit each after global sort; audits excluded from unread; focused test covers 4 copies for one project + 1 for another",
+    "auth/route test: global authorized() 401, same-origin 403, 400 matrix for bad ids, 600-mode state and reload survival; shared 2 MB body helper",
+    "no balance numbers in noticeFor or the live 19 titles; logs classified only (failure.signal is not part of a notice)",
+    "git diff --name-status 5f20fa3 262a0d0 -> exactly 3 files; git diff --check clean; no new dependency; karpathy/scope check: surgical two-file fix, no speculative API, but rule 1 (think before coding) is the gap behind B1 (the .dispatch.log assumption was not checked against agent-dispatch)",
+    "inspected /usr/local/bin/agent-dispatch:138-139,172,204: .dispatch.log is the background wrapper summary, .agent.log is the agent output"
+  ],
+  "unverified": [
+    "No live dashboard POST on 7317/7417; the route test uses an ephemeral loopback port. The HTTPS/Tailscale Serve origin path (x-forwarded-proto, Host preservation) was not exercised.",
+    "The real codebuddy done/0 429 worktree was not present on this host; the case was reconstructed from the dispatcher layout and routing-log evidence, while the four live failed runs were read from their current logs.",
+    "npm test ran before any real dismissal, so data/notices-state.json did not exist; after a live dismissal the 600 file is expected to fail test/readable.test.mjs until the lead's readable exemption and .gitignore entry land.",
+    "Feed/page-limit behavior beyond this host's 19 notices was not exercised; unread and {all:true} are computed over the returned page, so a host with more than 100 actionable notices could cap the badge and the all-dismissal.",
+    "No external network, live JEV/provider call, or real agent dispatch was used."
+  ]
+}
