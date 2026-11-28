@@ -11,6 +11,7 @@ import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
 import { validateLane, readFleet, selectLane, laneRunModel } from './lane.mjs';
 import { dispatchRuns, auditFleet, auditMarkdown } from './fleet-audit.mjs';
+import { refreshProviderCredits, readProviderCredits } from './provider-credit.mjs';
 import { createRegistryStore } from './capability-registry.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException, isPreparationTask } from './delegation.mjs';
 import {
@@ -210,9 +211,11 @@ if (cmd === 'audit') {
   if (Number.isFinite(fleetUpdated)) flagTimes.push(fleetUpdated);
   try { flagTimes.push(fs.statSync(P.ENV_FILE).mtimeMs); } catch { /* a missing env file contributes nothing */ }
   const flagsChangedAt = flagTimes.length ? Math.max(...flagTimes) : null;
+  // Balances come from the cache; --credits asks each provider first (sends the vault key to that provider only).
+  const credits = process.argv.includes('--credits') ? await refreshProviderCredits() : readProviderCredits();
   const report = auditFleet({
     fleet: found.fleet, agents: caps.agents, agentsGeneratedAt: caps.generatedAt, snapshot, runs,
-    project: projectName, freshnessDays: found.fleet.policy?.freshnessDays, flagsChangedAt
+    project: projectName, freshnessDays: found.fleet.policy?.freshnessDays, flagsChangedAt, credits
   });
   if (process.argv.includes('--json')) { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
   console.log(auditMarkdown(report));

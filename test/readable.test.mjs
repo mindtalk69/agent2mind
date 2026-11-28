@@ -9,6 +9,9 @@ import path from 'node:path';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DIRS = ['src', 'data', 'public', 'tools'];
 const EXT = new Set(['.mjs', '.js', '.json', '.css', '.html', '.sh']);
+// Runtime caches the service writes as its own (owner) user and keeps private on purpose.
+// provider-credits.json holds account balances (PRD T10b); it is git-ignored.
+const OWNER_ONLY = new Set(['data/provider-credits.json']);
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -23,7 +26,8 @@ test('service-read files are not owner-only', () => {
   const bad = [];
   for (const dir of DIRS) {
     for (const file of walk(path.join(ROOT, dir))) {
-      if (!(fs.statSync(file).mode & 0o004)) bad.push(path.relative(ROOT, file));
+      const rel = path.relative(ROOT, file);
+      if (!OWNER_ONLY.has(rel) && !(fs.statSync(file).mode & 0o004)) bad.push(rel);
     }
   }
   assert.deepEqual(bad, [], `chmod 644 these files for the orca service: ${bad.join(', ')}`);
