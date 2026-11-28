@@ -61,11 +61,18 @@ export async function refreshModels() {
   return out;
 }
 
-export async function refreshCredits() {
+// timeoutMs aborts the request itself, so a hung endpoint can neither stall the caller nor write the
+// cache later (T10b+). A failed request leaves the previous cache untouched.
+export async function refreshCredits({ timeoutMs = 15000, fetchImpl = globalThis.fetch } = {}) {
   const k = keySource();
   if (!k) return { ok: false, error: 'no key' };
-  const res = await fetch('https://openrouter.ai/api/v1/key', { headers: { authorization: 'Bearer ' + k.key } });
-  if (!res.ok) return { ok: false, error: 'http ' + res.status, source: k.source };
+  let res;
+  try {
+    res = await fetchImpl('https://openrouter.ai/api/v1/key', { headers: { authorization: 'Bearer ' + k.key }, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    return { ok: false, error: e && (e.name === 'TimeoutError' || e.name === 'AbortError') ? 'timeout' : 'network', source: k.source };
+  }
+  if (!res.ok) return { ok: false, error: res.status === 402 ? 'payment-required' : 'http ' + res.status, source: k.source };
   const d = (await res.json()).data || {};
   const out = {
     ok: true, at: new Date().toISOString(), source: k.source,

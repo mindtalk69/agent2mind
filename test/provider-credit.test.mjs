@@ -126,3 +126,26 @@ test('a hung OpenRouter leg is bounded by the timeout', async (t) => {
   assert.equal(out.providers.openrouter.status, 'unknown');
   assert.equal(out.providers.openrouter.error, 'timeout');
 });
+
+test('T10b+: a future-dated cache is unknown (stale), not fresh', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-credit-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'provider-credits.json');
+  const at = Date.parse('2026-11-28T12:00:00Z');
+  await refreshProviderCredits({ fetchImpl: json(200, balance(10)), readKey: () => KEY, openrouter: async () => ({ ok: false }), file, now: at });
+  assert.equal(readProviderCredits(file, { now: at - 3600e3 }).providers.deepseek.status, 'unknown');
+  assert.equal(readProviderCredits(file, { now: at }).providers.deepseek.status, 'ok');
+});
+
+test('T10b+: OpenRouter 402 is empty; the OpenRouter leg receives the timeout', async (t) => {
+  assert.equal(statusFor(openrouterCredit({ ok: false, error: 'payment-required' })), 'empty');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-credit-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let seen = null;
+  const out = await refreshProviderCredits({
+    fetchImpl: json(200, balance(3)), readKey: () => KEY, timeoutMs: 1234, file: path.join(dir, 'c.json'),
+    openrouter: async (opts) => { seen = opts; return { ok: false, error: 'payment-required' }; }
+  });
+  assert.equal(seen.timeoutMs, 1234);
+  assert.equal(out.providers.openrouter.status, 'empty');
+});
