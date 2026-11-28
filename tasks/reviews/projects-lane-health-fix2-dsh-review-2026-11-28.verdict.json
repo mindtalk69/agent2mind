@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "projects-lane-health-fix2",
+  "base": "2da2c31",
+  "head": "b5ef806",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 9290,
+      "summary": "archRefreshState() calls fetchLaneAudit(true) after load(true, true), but load() already calls fetchLaneAudit(false) at public/app.js:341, which starts a non-refresh audit flight. The refresh call therefore normally sees laneAuditFlight set and queues a second audit request (public/app.js:1644-1667). Scenario: clicking the header or Architecture Refresh state on a cold/expired audit cache runs one full audit pass (request A) and then a second full audit pass with ?refresh=1 (request B), so the click pays two computes; on a warm cache A is a cheap hit and only B computes, which is the intended refresh. The second response is newest and painted last, so correctness is fine; the duplicate work follows the brief's prescribed after-load placement and mirrors the pattern previously in applyRescanDocs(). Optional improvement: call fetchLaneAudit(true) before load() or skip load()'s audit call on this path so both share one flight; that is a design change outside this brief."
+    }
+  ],
+  "checks": [
+    "git diff --stat 2da2c31 b5ef806: 3 files, +32/-21 (public/app.js, src/projects-audit.mjs, test/projects-audit.test.mjs), all in the brief's Files allowlist; git diff --name-status shows only those three modifications; git diff --check clean; git diff for data/, package.json and package-lock.json empty; no new dependency",
+    "git merge-base --is-ancestor 2da2c31 b5ef806 confirms the base; git rev-parse b5ef806^ is 2da2c3120019273c8d9969ed591f358a350ac85a; git log 2da2c31..b5ef806 is the single commit b5ef806",
+    "node --check src/projects-audit.mjs && node --check public/app.js: pass; node --check test/projects-audit.test.mjs: pass (3/3 changed JS files)",
+    "node --test test/projects-audit.test.mjs: 11 tests, 11 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (139 ms)",
+    "Regression proof in a temporary /tmp copy (no repo edit): head test file with 2da2c31 helper -> test 11 'recovers when compute throws synchronously' fails, 10 pass / 1 fail; head test with head helper -> 11 pass / 0 fail",
+    "npm test: 1296 tests, 1296 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (19.4 s), +1 over round 2's 1295; no server started by this review; pre-existing listeners on 7317/7417 were not touched",
+    "grep -n 'fetchLaneAudit(true)' public/app.js -> exactly 9290: fetchLaneAudit(true); grep -n 'fetchLaneAudit' public/app.js -> definition 1641, fetchLaneAudit(false) at 341 in load(), fetchLaneAudit(true) at 9290 in archRefreshState(); applyRescanDocs has only await load(true) at 9658",
+    "#rescan (public/index.html:112) is bound at public/app.js:10345; #arch-refresh (public/index.html:425) is bound at public/app.js:8848; both call archRefreshState() at public/app.js:9279",
+    "grep for 'started' in src/projects-audit.mjs and test/projects-audit.test.mjs: no matches; the removed flight.started > at branch and the started field are absent",
+    "Static review of public/app.js:1641-1674: one laneAuditFlight, sequential requests, paintLaneCells() after each response, queued flag consumed before the next request, laneAuditFlight cleared only in finally; no lost or out-of-order refresh",
+    "Static review of src/server.mjs:821-827 and 108-122: GET /api/projects/audit remains inside the global authorized() gate, awaits projectsAuditCache.get({refresh: ... === '1'}) in try/catch returning HTTP 500 {ok:false,error}; the compute body is unchanged and async",
+    "Static review of src/audit-schedule.mjs:23-64 and src/server.mjs:1040: runFleetAudit reads fleet/capabilities/runs/credits, not docs; the docs rescan uses bootstrapPlan with docsOnly:true, so removing the audit refresh from applyRescanDocs matches the operator decision",
+    "Karpathy/rule 10: surgical 3-file diff in the allowlist, no new dependency, dead branch removed as instructed, new comment explains the flight ordering, new test directly covers the round-2 sync-throw scenario, no adjacent refactor",
+    "This review edited no implementation file; the only writes are the two required report files"
+  ],
+  "unverified": [
+    "No browser session: the header/Architecture button wiring, the transient stale paint before the queued refresh lands, and the N1 double-request behaviour were verified by reading public/app.js/public/index.html, not in a live browser",
+    "No live audit compute or HTTP route exercise: no server was started (7317/7417 forbidden); scanAllAsync() plus the per-project runFleetAudit() calls were not run; cache logic was exercised with fake computes only",
+    "No automated test covers laneAuditFlight, laneAuditRefreshQueued, or the archRefreshState() -> fetchLaneAudit(true) wiring; the N1 conclusion is from source inspection",
+    "The sync-throw regression proof used a temporary copy of the old helper and the head test in /tmp; it was not run through the server because the server passes an async compute()",
+    "No visual/theme check of the lane-health pill; public/style.css is untouched by this diff",
+    "The branch carries no muse implementation report; the manual grep evidence is supplied by this review rather than a branch artifact"
+  ]
+}
