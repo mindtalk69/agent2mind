@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
+import { promisify } from 'node:util';
 import { reviewersFor, reviewTaskFor, consistent, readVerdicts } from '../src/review-gate.mjs';
-import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskPackage } from '../src/assessment.mjs';
+import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskPackage, defaultDispatch } from '../src/assessment.mjs';
 import { createPlanStore } from '../src/plan.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { normalizeCoordinationEvent } from '../src/coordination.mjs';
@@ -425,6 +426,56 @@ test('checks bullets are not findings, while findings sections permit details an
     verdict({ verdict: 'reject', findings: [finding()] })), true);
   assert.equal(consistent('## Findings\n- N1 — A note (note)\n## Checks\n- T27 tests pass',
     verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+for (const content of [
+  '| B2 | blocking | Second issue |',
+  '|B2|blocking|Second issue|',
+  'B2 — Second issue (blocking)',
+  '- B2 — Second issue (blocking)',
+  '- **B2 — Second issue** (blocking)'
+]) test(`findings after a heading cannot disappear: ${content}`, async (t) => {
+  const data = verdict({ findings: [finding('should-fix', 'S1')] });
+  const report = `## Findings\n### S1 - First (should-fix)\n${content}`;
+  assert.equal(consistent(report, data), false);
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], data, report);
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(s.job.id).summary, /inconsistent/);
+});
+
+test('bullet findings allow indented continuation details', () => {
+  assert.equal(consistent('## Findings\n- N1 — A note (note)\n  Explanation of the note.\n  More detail.',
+    verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('a None bullet explicitly declares no findings', () => {
+  assert.equal(consistent('## Findings\n- None.', verdict()), true);
+  assert.equal(consistent('## Findings\n- None.', verdict({ findings: [finding()] })), false);
+});
+
+test('asynchronous dispatch maps nonzero exits to exit codes and output tails', async () => {
+  const exec = promisify(childProcess.execFile);
+  const result = await defaultDispatch({
+    task: { id: 'example', projectRoot: '/unused', brief: '/unused/brief.md' },
+    lane: { agent: 'codex' }, job: { id: 'dispatch-exit' },
+    exec: () => exec(process.execPath, ['-e',
+      'process.stdout.write("omitted\\nfirst\\nsecond\\nthird"); process.stderr.write("failure detail"); process.exitCode = 1;'])
+  });
+  assert.deepEqual(result, { ok: false, error: 'exit_1',
+    detail: 'first second third failure detail', branch: 'agent/codex/example' });
+});
+
+test('asynchronous dispatch preserves spawn error codes and messages', async () => {
+  const result = await defaultDispatch({
+    task: { id: 'example', projectRoot: '/unused', brief: '/unused/brief.md' },
+    lane: { agent: 'codex' }, job: { id: 'dispatch-spawn' },
+    exec: async () => { throw Object.assign(new Error('executable missing'), { code: 'ENOENT' }); }
+  });
+  assert.deepEqual(result, { ok: false, error: 'ENOENT',
+    detail: 'executable missing', branch: 'agent/codex/example' });
 });
 
 test('advisory reports an unreadable fleet without accepting or blocking', async (t) => {

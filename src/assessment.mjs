@@ -521,7 +521,7 @@ export function defaultDispatch({ task, lane, job, exec = null }) {
   };
   if (exec) return exec(process.execPath, args, options).then(
     (run) => result({ ...run, status: 0 }),
-    (error) => result({ ...error, error, status: error.code })
+    (error) => result({ ...error, error: typeof error.code === 'number' ? null : error, status: error.code })
   );
   return result(spawnSync(process.execPath, args, options));
 }

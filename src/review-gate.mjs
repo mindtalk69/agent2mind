@@ -88,18 +88,21 @@ export function consistent(reportMd, verdict) {
     const heading = /^\s*(#{1,6})\s+(.+)$/.exec(line);
     // ID-shaped check bullets are not declarations of findings.
     const entry = heading?.[2] || (section && /^\s*[-*+]\s+(.+)$/.exec(line)?.[1]);
+    const clean = (entry || line.replace(/^\s*\|\s*/, '')).replace(/[*`]/g, '').trim();
+    const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.exec(clean)?.[1];
+    const noFindings = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)[.!]?$/i.test(clean);
     if (!entry) {
+      // An ID at the start of prose or a table row is another finding,
+      // not detail belonging to the previous entry. Unsupported forms fail closed.
+      if (section && id) return false;
       // Prose/tables are allowed as a parsed finding's details, but cannot
       // silently replace finding declarations in a Findings section.
-      if (section && !inFinding && line.trim()
-        && !/^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)[.!]?$/i.test(line.trim())) return false;
+      if (section && !inFinding && line.trim() && !noFindings) return false;
       continue;
     }
-    const clean = entry.replace(/[*`]/g, '').trim();
     const group = heading && /^(blocking|should[- ]fix|notes?)(?:\s+(?:findings|issues))?(?:\s*\([^)]*\))?\s*:?$/i.exec(clean)?.[1];
     const generic = heading && /^(?:review )?findings\s*:?$/i.test(clean);
     if (heading?.[1].length === 1 && !group && !generic) { section = null; inFinding = false; continue; }
-    const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[:.)—–-]|$)/i.exec(clean)?.[1];
     const explicit = /[([]\s*(blocking|should[- ]fix|note)\s*[)\]]/i.exec(clean)?.[1]?.toLowerCase().replace(' ', '-');
     if (!id) {
       if (heading) {
@@ -107,7 +110,7 @@ export function consistent(reportMd, verdict) {
         section = group ? group.toLowerCase().replace(' ', '-').replace(/^notes$/, 'note') : generic ? 'findings' : null;
         sectionLevel = heading[1].length;
         inFinding = false;
-      } else if (!inFinding) {
+      } else if (!inFinding && !noFindings) {
         return false;
       }
       continue;
@@ -115,7 +118,7 @@ export function consistent(reportMd, verdict) {
     const severity = explicit || (section !== 'findings' && section) || (/^B\d+$/i.test(id) ? 'blocking' : /^S\d+$/i.test(id) ? 'should-fix' : /^N\d+$/i.test(id) ? 'note' : null);
     if (!severity || findings.has(id)) return false;
     findings.set(id, severity);
-    inFinding = Boolean(heading);
+    inFinding = true;
   }
   return findings.size === verdict.findings.length
     && verdict.findings.every((finding) => findings.get(finding.id) === finding.severity);
