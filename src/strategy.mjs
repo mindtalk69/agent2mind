@@ -54,7 +54,7 @@ export function defaultStrategy(scan) {
       onlyCoordinatorDispatches: true,
       exclude: ['claude'],
       laneRule: 'a lane exists only after ~3 logged dispatches',
-      note: 'Model + flags are set here and applied with Apply. env.sh wins over agent-dispatch defaults.',
+      note: 'Model + flags are set here and applied with Apply. env.sh supplies defaults; a project lane pin passed by agent-project wins.',
       // Delegation-first gate: the Orchestrator coordinates and integrates. Direct
       // implementation is an exception with a bounded, recorded evidence record.
       delegation: { ...DELEGATION_DEFAULTS },
@@ -272,7 +272,13 @@ export function envFileContent(s) {
     if (!a.enabled) continue;
     const v = envVar(a.id);
     const value = compose(a);
-    if (value) lines.push(`export ${v}="${value}"`);
+    // A default, not an override: agent-dispatch sources this file on every run, after agent-project
+    // has put the project's own lane flags (docs/agents/fleet.json) into the environment. Plain
+    // `export X="value"` silently replaced those per-project pins with the global strategy value
+    // (found 2026-11-28: copilot ran Auto instead of mai-code-2, codex 6.1 instead of 6.2). With
+    // `${X-value}` an explicitly passed value wins (even an empty one: a lane with no flags means "the
+    // dispatcher's own default", as agent-project warns) and this file only fills in an unset variable.
+    if (value) lines.push(`export ${v}="\${${v}-${value}}"`);
   }
   let providerExports = [];
   try { providerExports = providerEnvExports(s); } catch {}
@@ -670,6 +676,6 @@ export function exportMarkdown(s, scan, health, spend, gate) {
     if (!p.hasRoutingLog) gaps.push('routing log');
     L.push(`| ${p.name}${s.projects[p.name]?.apply ? '' : ' _(not applied)_'} | ${p.dispatches} | ${p.lastDispatch || '—'} | ${p.agentsUsed.join(', ') || '—'} | ${gaps.join(', ') || '—'} |`);
   }
-  L.push('', '## To change a model', '', '1. Pick the model in the dashboard (sources: orca catalog, current config, history).', '2. Preview the plan — every file change is shown before it is written.', '3. Apply, then source `~/.config/agent2mind/env.sh` in the coordinator shell: `agent-dispatch` reads the environment, not the file.', '4. If a lane keeps failing after a model change, the brief is the problem, not the model — check "Left the brief".', '');
+  L.push('', '## To change a model', '', '1. Pick the model in the dashboard (sources: orca catalog, current config, history).', '2. Preview the plan — every file change is shown before it is written.', '3. Apply. `agent-dispatch` sources `~/.config/agent2mind/env.sh` on every run; it supplies defaults, and a project lane pin passed by `bin/agent-project` wins.', '4. If a lane keeps failing after a model change, the brief is the problem, not the model — check "Left the brief".', '');
   return L.join('\n');
 }

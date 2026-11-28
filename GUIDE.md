@@ -152,8 +152,9 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 3. Press **Preview plan**. Every file change is listed with old → new line counts.
 4. Press **Apply**. Files are written with a backup next to each existing target. A pop-up then shows
    the required shell command with a **Copy** button.
-5. Restart nothing, but source `~/.config/agent2mind/env.sh` in the coordinator shell:
-   `agent-dispatch` reads the environment and does **not** source the file itself.
+5. Restart nothing: `agent-dispatch` sources `~/.config/agent2mind/env.sh` on every run. The file only
+   supplies defaults (`export X="${X-value}"`), so a project's own lane pin from `docs/agents/fleet.json`
+   (passed by `bin/agent-project`) wins over the global model.
 
 A **red** card with a `!` and **setup required** means a hard setup block: binary not on PATH or no
 dispatcher branch. An **amber** card with **needs setup** means the binary is there but the model or
@@ -776,7 +777,7 @@ write a target file.
 | key missing only in the dashboard | key saved in another account's vault | save the key in the account that runs the server (or run the server as that account) |
 | `EADDRINUSE :7317` | an older instance | `ss -lptn 'sport = :7317'` then `kill <pid>` |
 | dashboard loads, Apply fails | server can't write orca's files | run as orca; check `~/.config` ownership |
-| model changed but dispatches unchanged | env not sourced by the coordinator | start the coordinator from a shell that sources `~/.config/agent2mind/env.sh` |
+| model changed but dispatches unchanged | a stale `*_FLAGS` exported in the coordinator shell now wins over the `env.sh` defaults (T31), or the project's `docs/agents/fleet.json` lane pins another model | `unset` the stale variable (or open a fresh shell) and dispatch through `bin/agent-project`, which passes the project pin; `agent-dispatch` sources `env.sh` itself |
 | `opencode` dies: "Go requires a credential" | default provider, no flags | pick an `openrouter/...` model in the card, or pin the default (`sim-koreksi/docs/agents/agent-dispatch.patch`) |
 | `pi` 402 with credit left | requested max_tokens > balance | lower max_tokens / cheaper model |
 | gate escalates on a docs-only diff | old gate asked `access` of every diff | install the patched gate (`docs/agents/gate-push`) |
