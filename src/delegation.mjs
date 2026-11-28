@@ -374,6 +374,8 @@ export function validateException(record = {}, { policy = {}, sharedBlocker: blo
 
 // Recovery is bounded and evidence-based. Cancellation wins over everything;
 // shared blockers are reported; exhausted budgets stop instead of cycling.
+// attempts counts recoveries already used, excluding the initial execution
+// and the recovery being proposed. A budget of N permits N recoveries.
 export function planRecovery({ task = {}, workers = [], policy = {}, evidence = {} } = {}) {
   const p = delegationPolicy(policy);
   const attempts = attemptsOf(task, evidence);

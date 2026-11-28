@@ -47,7 +47,7 @@ export const ASSESSMENT_DEFAULTS = Object.freeze({
 });
 
 export const JOB_STATES = Object.freeze([
-  'queued', 'running', 'qualified', 'dispatched', 'blocked', 'needs-clarification',
+  'queued', 'running', 'qualified', 'dispatched', 'verifying', 'blocked', 'needs-clarification',
   'awaiting-orchestrator', 'awaiting-retry', 'dispatch-unknown', 'accepted', 'superseded', 'cancelled'
 ]);
 const ACTIVE_STATES = new Set(['queued', 'running']);
@@ -831,7 +831,8 @@ export function createAssessor(overrides = {}) {
       const plan = planRecovery({
         task: { capabilities: job.task.capabilities, permissions: job.task.permissions, failedAgents: route.route === 'same' ? [] : excluded },
         workers: lanes.map((s) => ({ id: s.agent, model: s.model, ready: true, dispatchable: true, capabilities: job.task.capabilities, permissions: job.task.permissions, capacity: s.busy ? { status: 'busy' } : null })),
-        evidence: { attempts: prior + 1 }
+        policy: { maxDelegatedRecoveryAttempts: allowed },
+        evidence: { attempts: prior }
       });
       // 3. may Hermes act without asking? Only inside the orchestrator's pre-authorization.
       const auto = allowed > 0 && prior < allowed && job.task.impact !== 'high' && plan.action !== 'blocked' && plan.action !== 'stopped'
@@ -867,11 +868,21 @@ export function createAssessor(overrides = {}) {
       return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why}); JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
-    decide({ assessmentId, decision, by = 'claude', note = '', excludeAgents = null } = {}) {
+    decide({ assessmentId, decision, by = null, note = '', excludeAgents = null } = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
-      emit(job, 'orchestrator.decision', { from: by, to: 'hermes', actor: by, status: decision, detail: `${decision}${note ? ': ' + note : ''}`, data: { decision } });
-      if (decision === 'accept') return { ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), lease: null }) };
+      const explicitAuthority = typeof by === 'string' && by.trim() && !/^hermes/i.test(by.trim());
+      by = by || 'claude';
+      const decided = (result) => {
+        if (result.ok && result.job) emit(result.job, 'orchestrator.decision', { from: by, to: 'hermes', actor: by, status: decision, detail: `${decision}${note ? ': ' + note : ''}`, data: { decision } });
+        return result;
+      };
+      if (decision === 'accept') {
+        if (job.state === 'accepted') return { ok: true, job };
+        if (!['verifying', 'dispatched'].includes(job.state)) return { ok: false, error: `cannot accept assessment in state ${job.state}` };
+        if (!explicitAuthority && !/\breview:\S+\s+accept\b/i.test(String(note))) return { ok: false, error: 'accept requires a reviewer verdict reference (review:<id> accept) or explicit Orchestrator authority' };
+        return decided({ ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), lease: null }) });
+      }
       // The Orchestrator may overrule a JEV escalation (or a JEV outage) for one task. It is recorded
       // as an override, never as a JEV approval, is never cached as a policy, and the next run still
       // re-checks eligibility and readiness before it dispatches.
@@ -880,21 +891,21 @@ export function createAssessor(overrides = {}) {
         const v = job.steps.jev;
         if (job.state !== 'awaiting-orchestrator' || !v || v.outcome === 'accept') return { ok: false, error: 'nothing to authorize: the task is not held on a JEV escalation or outage' };
         if (!String(note || '').trim()) return { ok: false, error: 'a note is required to overrule JEV' };
-        return { ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()) } } }) };
+        return decided({ ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()) } } }) });
       }
-      if (decision === 'cancel') return { ok: true, job: save(job, { state: 'cancelled', lease: null }) };
-      if (decision === 'reassess') return api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment` });
+      if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
+      if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment` }));
       if (decision === 'retry' || decision === 'reassign') {
         const failedAgent = job.failure && job.failure.agent;
         const recovery = { authorizedBy: by, failedAttempt: job.id, excludeAgents: excludeAgents || (decision === 'reassign' && failedAgent ? [failedAgent] : []) };
         save(job, { state: 'superseded', lease: null });
-        return api.submit({ ...job.task, recovery, correlationId: job.correlationId });
+        return decided(api.submit({ ...job.task, recovery, correlationId: job.correlationId }));
       }
       return { ok: false, error: `unsupported decision: ${decision}` };
     },
     // Cheap tick: file reads and hash comparisons only. External APIs and JEV
     // are reached only through runJob, and only for jobs that need a stage.
-    async tick({ maxRuns = 1 } = {}) {
+    async tick({ maxRuns = Infinity } = {}) {
       const now = deps.now();
       const capsHash = capabilitiesHash(deps.readCaps());
       const registryVersion = deps.readRegistryVersion();
@@ -935,10 +946,13 @@ export function createAssessor(overrides = {}) {
         }
       }
       // 3. run queued jobs and resume expired leases (restart recovery)
-      const runnable = store.list().filter((j) => j.state === 'queued' || (j.state === 'running' && (!j.lease || Date.parse(j.lease.until) <= now)));
+      const runnable = (j) => j && (j.state === 'queued' || j.state === 'running') && (!j.lease || Date.parse(j.lease.until) <= deps.now());
       const ran = [];
-      for (const job of runnable.slice(0, maxRuns)) {
-        const r = await runJob(job.id);
+      // Assess sequentially: each local eligibility check sees the preceding
+      // dispatch, so draining the queue cannot overbook a lane or project.
+      for (const job of store.list().filter(runnable).slice(0, maxRuns)) {
+        if (!runnable(store.get(job.id))) continue; // another runner may have claimed it while we awaited
+        const r = await api.run(job.id);
         ran.push({ id: job.id, state: r.job && r.job.state, ok: r.ok });
       }
       return { checkedAt: iso(now), triggered, ran };
@@ -958,16 +972,23 @@ export function assessmentSummary(job, local, evidence, verification, now = Date
 export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null } = {}) {
   const a = assessor || createAssessor();
   let running = false;
+  let pending = false;
   let stopped = false;
   let last = null;
   const tick = async () => {
-    if (running || stopped) return; // never overlapping
+    if (stopped) return;
+    if (running) { pending = true; return; }
     running = true;
-    try { last = await a.tick(); if (onReport && (last.triggered.length || last.ran.length)) onReport(last); }
-    catch (e) { last = { ok: false, error: String((e && e.message) || e) }; }
+    try {
+      do {
+        pending = false;
+        try { last = await a.tick(); if (onReport && (last.triggered.length || last.ran.length)) onReport(last); }
+        catch (e) { last = { ok: false, error: String((e && e.message) || e) }; }
+      } while (pending && !stopped);
+    }
     finally { running = false; }
   };
   const timer = setInterval(tick, intervalMs); timer.unref?.();
   const warm = setTimeout(tick, 4000); warm.unref?.();
-  return { stop() { stopped = true; clearInterval(timer); clearTimeout(warm); }, status() { return { running: !stopped, intervalMs, last }; }, assessor: a };
+  return { kick: tick, stop() { stopped = true; pending = false; clearInterval(timer); clearTimeout(warm); }, status() { return { running: !stopped, intervalMs, last }; }, assessor: a };
 }
