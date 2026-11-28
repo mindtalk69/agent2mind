@@ -1,0 +1,55 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6.2-sol",
+  "task": "notices-ui-fix2",
+  "base": "61ab8cd",
+  "head": "a066499",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "public/app.js",
+      "line": 361,
+      "summary": "After a successful dismiss POST and a failed forced GET, a delayed pre-dismiss GET can still apply its stale snapshot."
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "public/app.js",
+      "line": 375,
+      "summary": "A synchronous request setup error runs cleanup before registration, leaving a settled promise that prevents subsequent non-forced polls."
+    },
+    {
+      "id": "N1",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 410,
+      "summary": "Polling replaces a focused Weekly audits or Dismissed summary without restoring focus to it."
+    },
+    {
+      "id": "B2",
+      "severity": "should-fix",
+      "file": "public/atomic-view.js",
+      "line": 226,
+      "summary": "An alerted idle worker can fall into Atomic overflow on a narrow panel without any alert marker."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/atomic-view.js",
+      "line": 209,
+      "summary": "Atomic and Neural add duplicate unused alert lookup helpers, and their new tests would pass with the actual node marking removed."
+    }
+  ],
+  "checks": [
+    "Inspected git diff 61ab8cd a066499 and surrounding code against the main-branch brief and AGENTS.md rule 10. Git diff --check passed.",
+    "The brief's node --check chain passed for all four changed JavaScript files.",
+    "The brief's focused node --test command passed all 3 files. Running the same files with --experimental-test-isolation=none reported 31 passing cases and no failures.",
+    "npm test exited 1 at head and archived base, with 122 passing and 27 failing test files out of 149 and identical failing paths. Direct runs reproduced sandbox EPERM for loopback listen and subprocess spawning.",
+    "In-memory probes confirmed successful refresh ordering and asynchronous cleanup, reproduced stale apply and a stuck poll after setup throws, checked Atomic and Neural ring wiring and Atomic overflow, and verified popover group and focus handling."
+  ],
+  "unverified": [
+    "A green full suite in an environment that permits loopback listeners and subprocess calls.",
+    "Real-browser rendering, animation and keyboard interaction."
+  ]
+}
