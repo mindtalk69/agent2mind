@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as P from './paths.mjs';
-import { compose, laneBlock, fleetJson, mergeFleet } from './strategy.mjs';
+import { compose, laneBlock, fleetJson, mergeFleet, projectLaneBlock } from './strategy.mjs';
 import { AGENTS } from './agents.mjs';
 import { scanProject, renderClaude, renderAgents, renderContext } from './context.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
@@ -307,8 +307,7 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
   } else {
     entries.push({ file: policyRel, action: 'create', content: renderPolicy(facts), note: 'canonical coordination policy' });
   }
-  const cfg = (strategy.projects && strategy.projects[project]) || {};
-  const block = laneBlock(strategy, cfg.agents || [], { overrides: cfg.lanes });
+  const block = projectLaneBlock(strategy, project, dir);
 
   // Root instructions: upsert the orchestration-policy pointer (or the full
   // orchestrator block when it already exists), then keep the lane table in

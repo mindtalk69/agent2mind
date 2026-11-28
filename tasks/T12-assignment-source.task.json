@@ -2,7 +2,9 @@
   "id": "T12-assignment-source",
   "title": "Apply never drops fleet.json lanes; lane table and maxConcurrent come from the final fleet",
   "taskType": "core",
-  "capabilities": ["core"],
+  "capabilities": [
+    "core"
+  ],
   "impact": "high",
   "acceptance": [
     "mergeFleet keeps existing fleet.json lanes the strategy does not list, unchanged, unless the strategy records them in projects[name].removed",
@@ -13,17 +15,48 @@
     "regression: strategy lists only opencode, fleet.json has 10 lanes -> plan keeps 10 lanes and the table lists 10",
     "npm test green"
   ],
-  "files": ["src/strategy.mjs", "src/projects.mjs", "public/app.js", "test/strategy.test.mjs", "test/projects.test.mjs", "test/strategy-removed.test.mjs", "tasks/T12-assignment-source.task.json", "docs/prd/2026-11-27-autonomous-loop.md"],
+  "files": [
+    "src/strategy.mjs",
+    "src/projects.mjs",
+    "public/app.js",
+    "test/strategy.test.mjs",
+    "test/projects.test.mjs",
+    "test/strategy-removed.test.mjs",
+    "tasks/T12-assignment-source.task.json",
+    "docs/prd/2026-11-27-autonomous-loop.md",
+    "src/cli.mjs",
+    "src/scaffold.mjs"
+  ],
   "verify": "node --test test/strategy.test.mjs test/projects.test.mjs && npm test && node src/cli.mjs plan",
-  "limits": { "minutes": 60, "costUsd": 5 },
+  "limits": {
+    "minutes": 60,
+    "costUsd": 5
+  },
   "orchestratorException": {
     "taskId": "T12-assignment-source",
     "reason": "Apply writes the config files agent-dispatch and every agent read (fleet.json, lane tables); config writers and cross-cutting changes are reserved for the orchestrator (global CLAUDE.md rule 4, AGENTS.md).",
-    "alternatives": ["codex: capable, but config-writing cross-cutting code is not delegated", "make fleet.json the only store and move assign/remove to edit it directly: larger redesign of projects.mjs, server route and UI - deferred"],
+    "alternatives": [
+      "codex: capable, but config-writing cross-cutting code is not delegated",
+      "make fleet.json the only store and move assign/remove to edit it directly: larger redesign of projects.mjs, server route and UI - deferred"
+    ],
     "advantage": "Smallest change that removes the data-loss path (lanes dropped on Apply) while keeping the current strategy model and UI.",
-    "files": ["src/strategy.mjs", "src/projects.mjs", "public/app.js", "test/strategy.test.mjs", "test/projects.test.mjs", "test/strategy-removed.test.mjs", "tasks/T12-assignment-source.task.json", "docs/prd/2026-11-27-autonomous-loop.md"],
+    "files": [
+      "src/strategy.mjs",
+      "src/projects.mjs",
+      "public/app.js",
+      "test/strategy.test.mjs",
+      "test/projects.test.mjs",
+      "test/strategy-removed.test.mjs",
+      "tasks/T12-assignment-source.task.json",
+      "docs/prd/2026-11-27-autonomous-loop.md",
+      "src/cli.mjs",
+      "src/scaffold.mjs"
+    ],
     "acceptance": "as above",
-    "limits": { "minutes": 60, "costUsd": 5 },
+    "limits": {
+      "minutes": 60,
+      "costUsd": 5
+    },
     "verification": "node --test test/strategy.test.mjs test/projects.test.mjs && npm test",
     "review": "two reviewers (codebuddy or dsh, codex)"
   }
