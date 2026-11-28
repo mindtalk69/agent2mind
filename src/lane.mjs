@@ -105,6 +105,27 @@ export function laneRunModel(lane, agent) {
   return (agent && agent.model && (agent.model.value || null)) || null;
 }
 
+export function pinRunEvidence(lane, runs, { flagsChangedAt = null } = {}) {
+  if (!lane?.model) return null;
+  let newest = flagsChangedAt == null ? -Infinity
+    : typeof flagsChangedAt === 'number' ? flagsChangedAt : Date.parse(flagsChangedAt);
+  let evidence = null;
+  for (const run of runs) {
+    if (run.agent !== lane.agent) continue;
+    const at = Date.parse(run.at);
+    if (!Number.isFinite(at) || !(at >= newest) || (evidence && at === newest)) continue;
+    // Raw session data records request counts. Use the dominant model, as the audit does.
+    const used = run.used === undefined
+      ? Object.entries(run.modelsUsed || {}).filter(([, count]) => Number.isFinite(count) && count > 0)
+        .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b))[0]?.[0]
+      : run.used;
+    if (used !== lane.model) continue;
+    newest = at;
+    evidence = { branch: run.branch, at: run.at, used };
+  }
+  return evidence;
+}
+
 export function selectLane(fleet, { lane = '', agent = '' } = {}) {
   const lanes = (fleet && Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent);
   if (!lanes.length) return { lane: null, error: 'fleet.json has no usable lanes (each lane needs an agent)' };
@@ -146,7 +167,7 @@ function hasFlag(flags, flag) {
   return new RegExp('(?:^|\\s)' + String(flag).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\s|=|$)').test(String(flags || ''));
 }
 
-export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '', scan, fleet: suppliedFleet, dispatcher = '' } = {}) {
+export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '', scan, fleet: suppliedFleet, dispatcher = '', runEvidence } = {}) {
   const found = suppliedFleet ? { file: fleetPath(projectRoot), fleet: suppliedFleet, error: null } : readFleet(projectRoot);
   const errors = [];
   const warnings = [];
@@ -197,7 +218,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
     if (!model) {
       if (match.headless && dispatcher && branch) warnings.push(`${match.id} has no lane model; its headless config owns provider/model`);
       else errors.push(`lane "${row.lane || row.agent}" has no model`);
-    } else if ((match.advertised || []).length && !(match.advertised || []).includes(model)) {
+    } else if ((match.advertised || []).length && !(match.advertised || []).includes(model) && runEvidence?.used !== model) {
       const available = (match.advertised || []).slice(0, 8);
       errors.push(`${match.id} does not advertise model "${model}"${available.length ? ` (available: ${available.join(', ')})` : ''}`);
     }

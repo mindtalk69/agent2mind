@@ -9,8 +9,8 @@ import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
-import { validateLane, readFleet, selectLane, laneRunModel } from './lane.mjs';
-import { auditMarkdown } from './fleet-audit.mjs';
+import { validateLane, readFleet, selectLane, laneRunModel, pinRunEvidence } from './lane.mjs';
+import { auditMarkdown, dispatchRuns } from './fleet-audit.mjs';
 import { runFleetAudit } from './audit-schedule.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException, isPreparationTask } from './delegation.mjs';
 import {
@@ -31,6 +31,21 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import * as P from './paths.mjs';
+
+async function readLaneRunEvidence(projectRoot, scan, found, lane) {
+  let runs = [];
+  // Reuse the audit's history location and flag cutoff while loading only this agent's runs.
+  const { report, error } = await runFleetAudit({ projectRoot, scan, deps: {
+    readFleet: () => ({ ...found, fleet: { ...found.fleet, lanes: [lane] } }),
+    dispatchRuns: async (options) => {
+      runs = await dispatchRuns(options);
+      return runs;
+    }
+  } });
+  if (error) return { error };
+  const { flagsChangedAt } = report.summary;
+  return { flagsChangedAt, evidence: pinRunEvidence(lane, runs, { flagsChangedAt }) };
+}
 
 const cmd = process.argv[2] || 'scan';
 if (cmd === 'hermes') await import('./hermes-cli.mjs'); // exits; needs no machine scan
@@ -144,22 +159,44 @@ if (cmd === 'lane') {
   const picked = found.error ? { error: found.error } : selectLane(found.fleet, { lane, agent });
   const observed = scan.agents.find((a) => a.id === picked.lane?.agent);
   let verificationBackup = null;
-  const runModel = picked.lane ? laneRunModel(picked.lane, observed) : null;
+  let runEvidence = null;
+  let runModel = picked.lane ? laneRunModel(picked.lane, observed) : null;
   if (process.argv.includes('--reverify')) {
-    if (picked.error || !observed?.ready || !runModel) {
+    if (picked.error || !observed?.ready) {
       console.error('lane: cannot reverify: ' + (picked.error || 'ready agent with an observed model required'));
+      process.exit(2);
+    }
+    const { model: pin, flags } = picked.lane;
+    const modelFlags = String(flags || '').matchAll(/(?:^|\s)(?:--model|-m)\s+(?:"([^"]*)"|'([^']*)'|([^\s'"]+))(?=\s|$)/g);
+    if (pin && !observed.advertised?.includes(pin) && [...modelFlags].some(([, double, single, bare]) => (double ?? single ?? bare) === pin)) {
+      const { flagsChangedAt, evidence, error } = await readLaneRunEvidence(project, scan, found, picked.lane);
+      if (!evidence) {
+        console.error('lane: cannot reverify: ' + (error || `${observed.id} does not list ${pin} and no run since ${flagsChangedAt ?? 'ever'} used it`));
+        process.exit(2);
+      }
+      runEvidence = evidence;
+      runModel = pin;
+    }
+    if (!runModel) {
+      console.error('lane: cannot reverify: ready agent with an observed model required');
       process.exit(2);
     }
     verificationBackup = backupFile(found.file);
     picked.lane.model = runModel;
     picked.lane.verifiedAt = new Date().toISOString();
+    if (runEvidence) picked.lane.verifiedBy = `run ${runEvidence.branch} ${runEvidence.at}`;
     delete picked.lane.staleReason;
     fs.writeFileSync(found.file, JSON.stringify(found.fleet, null, 2) + '\n');
+    if (runEvidence) {
+      const message = `verified from run evidence: ${runEvidence.branch} ${runEvidence.at} used ${runEvidence.used}`;
+      if (process.argv.includes('--json')) console.error(message);
+      else console.log(message);
+    }
   }
   const freshness = picked.lane ? laneFreshness(picked.lane, { liveModel: runModel, freshnessDays: found.fleet.policy?.freshnessDays }) : null;
   const modelMismatch = !!(freshness && picked.lane?.model && freshness.liveModel && picked.lane.model !== freshness.liveModel);
   const staleReason = freshness?.stale ? freshness.reasons.join('; ') : null;
-  const r = validateLane({ projectRoot: project, lane, agent, dispatcher, scan: scan.agents });
+  const r = validateLane({ projectRoot: project, lane, agent, dispatcher, scan: scan.agents, runEvidence });
   const view = {
     ok: r.ok, projectRoot: r.projectRoot, fleetPath: r.fleetPath, lane: r.lane, agent: r.agent,
     capabilities: r.lane?.capabilities || [], generalist: !!r.lane?.generalist, coverage: r.coverage,
