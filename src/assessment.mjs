@@ -418,6 +418,7 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     else {
       if (!agent.enabled || lane.enabled === false) reasons.push('disabled');
       if (!agent.ready || lane.ready === false) reasons.push('not ready');
+      if (agent.capacity?.tokenHeadroom === 'exhausted') reasons.push(`capacity exhausted (${agent.capacity.tokenSource})`);
       if (!agent.dispatchable || lane.dispatchable === false) reasons.push('dispatcher has no branch for it');
     }
     if (recoveryExcluded.has(lane.agent)) reasons.push('excluded by the recovery decision');

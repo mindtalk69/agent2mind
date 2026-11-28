@@ -328,6 +328,30 @@ test('localEligibility blocks a stale snapshot and a non-local assignment source
   assert.ok(taskRevision(task));
 });
 
+test('localEligibility excludes an exhausted lane and proposes the low-credit lane', (t) => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+  const fleet = readProjectFleet(f.root);
+  const { task } = normalizeTaskPackage({ projectRoot: f.root, objective: 'x', taskType: 'core', authorization: { by: 'claude' } });
+  const tokenSource = 'deepseek balance 2026-11-11T14:30:00.000Z';
+  const snapshot = caps([
+    agent('codex', 'gpt-5.6-sol', { capacity: { status: 'idle', tokenHeadroom: 'exhausted', tokenSource } }),
+    agent('pi', 'zlm-5.3-flash', { capacity: { status: 'idle', tokenHeadroom: 'low' } })
+  ]);
+  const input = { task, caps: snapshot, fleet, now: NOW };
+  const result = localEligibility(input);
+  const reason = `capacity exhausted (${tokenSource})`;
+  assert.deepEqual(result.ineligible.find((lane) => lane.agent === 'codex')?.reasons, [reason]);
+  assert.equal(result.status, 'eligible');
+  assert.equal(result.proposed.agent, 'pi');
+  assert.equal(result.maxConcurrent, 1);
+
+  const blocked = localEligibility({ ...input, fleet: { ...fleet, lanes: fleet.lanes.filter((lane) => lane.agent === 'codex') } });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.proposed, undefined);
+  assert.deepEqual(blocked.ineligible[0].reasons, [reason]);
+});
+
 test('AA page parser strips the appended usage line and keeps the quota', async () => {
   const { parseAaPage, errorCode } = await import('../src/model-evidence.mjs');
   const r = parseAaPage('{"tier":"free","data":[]}\nArtificial Analysis API usage: tier=free; mcp_calls=97/100 remaining; resets=2026-11-12T15:33:40.000Z');

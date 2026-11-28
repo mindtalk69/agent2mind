@@ -3,6 +3,7 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { buildCapacity } from './capacity.mjs';
+import { readProviderCredits } from './provider-credit.mjs';
 import { delegationPolicy } from './delegation.mjs';
 import { canonicalTypes } from './ladder.mjs';
 
@@ -196,7 +197,7 @@ export function buildCapabilities({ scan, strategy, health, openrouter, observed
   const delegation = delegationPolicy(strategy?.policy || {});
   const capacities = buildCapacity({
     agents: scan?.agents || [], strategy: strategy?.agents || [], health, openrouter,
-    projects: scan?.projects || []
+    projects: scan?.projects || [], providerCredits: readProviderCredits()
   });
   const agents = (scan?.agents || []).map((a) => {
     const s = strat.get(a.id) || {};
