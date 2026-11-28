@@ -1,0 +1,52 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-3.8-flash-high",
+  "task": "T31-env-default-flags",
+  "base": "c06c4f0",
+  "head": "214e484",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/strategy.mjs",
+      "line": 280,
+      "summary": "Parameter expansion ${X:-value} treats an empty explicit string as unset, preventing an intentional empty flags pin (COPILOT_FLAGS=\"\") from winning over the default."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 280,
+      "summary": "Unmatched closing brace } in a flag or model value would terminate ${X:-...} early inside double quotes, though current model names and flags do not contain braces."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 531,
+      "summary": "MUSE_FLAGS written directly to dotfiles (~/.profile, ~/.bashrc) via queueDot still uses the plain export MUSE_FLAGS=\"value\" format."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 214,
+      "summary": "readEnvFlags regex ^\\$\\{([A-Z][A-Z0-9_]*):-(.*)\\}$ assumes default values do not contain nested braces matching variable names."
+    }
+  ],
+  "checks": [
+    "git diff c06c4f0 214e484 inspected in full across all 12 modified files (src/strategy.mjs, src/scan.mjs, tests, and documentation)",
+    "verified shell semantics for ${X:---flag}: evaluated dash (POSIX sh) and bash with flags starting with dashes, spaces, multiple arguments, and set -u (safe in both)",
+    "verified execution order in /usr/local/bin/agent-dispatch: env.sh sourced at line 28 prior to set -euo pipefail at line 29; per-project pins exported by bin/agent-project are preserved",
+    "verified readEnvFlags unwraps ${X:-value} correctly for scanAgents and preserves backwards compatibility with old-form export X=\"value\"",
+    "verified absence of false drift in dashboard (src/server.mjs drift check matches strategy.agents models against unwrapped readEnvFlags)",
+    "verified absence of false drift in buildPlan preview (src/strategy.mjs withoutEnvStamp normalizes timestamps and detects no drift when env.sh is up to date)",
+    "verified empty string edge case: tested ${X:-value} vs ${X-value} where explicit empty string COPILOT_FLAGS=\"\" gets replaced with default under :- (documented in S1)",
+    "node --test test/env-default-flags.test.mjs -> 3 tests pass, 0 fail",
+    "npm test -> 1226 tests pass, 0 fail, 0 skipped, 0 cancelled"
+  ],
+  "unverified": [
+    "Sourcing env.sh under non-POSIX shells (e.g. fish, tcsh) when run interactively by operators",
+    "External zsh interactive environments (zsh binary not installed in this container)"
+  ]
+}
