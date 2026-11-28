@@ -1,0 +1,76 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "projects-lane-health",
+  "base": "a2ca240",
+  "head": "8394018",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/server.mjs",
+      "line": 806,
+      "summary": "No in-flight coalescing: concurrent cold-cache or ?refresh=1 requests each run the full 12-project audit loop. Two concurrent refreshes measured 11.6s and 11.5s (wall 11.6s) versus 8.4s for one, doubling the mostly synchronous work and delaying other API requests; share one projectsAuditFlight promise and queue at most one rerun."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 338,
+      "summary": "fetchLaneAudit(!!refresh) reuses the generic load(true) flag, so unrelated actions (lane Apply at :10363, add-agent at :9829, docs Apply at :9633, provider bind at :10444/:10449, remove-agent at :10471; 27 load(true) call sites) each send ?refresh=1 and run a full 12-project audit (~8.4s), although the brief names only the Rescan action; pass an explicit audit-refresh flag and keep other reloads cached."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 813,
+      "summary": "Cold cache runs 12 audits sequentially in the request path: measured 6.4s cold and 8.4s on ?refresh=1 (16 projects scanned, 12 with lanes). The client does not block the table and the 5-minute cache is the brief's mitigation, but the event loop is busy for those seconds; optional warm-up or yielding between projects."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 1636,
+      "summary": "If a non-refresh audit fetch is still in flight, fetchLaneAudit(true) returns that promise and never sends ?refresh=1, so a Rescan during the initial load keeps the pre-Rescan audit until the next load or TTL; chain a follow-up refresh or keep a pendingRefresh flag."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/projects-audit.test.mjs",
+      "line": 1,
+      "summary": "Only the pure helpers are tested; no automated test covers the GET /api/projects/audit auth gate, fleet.lanes filter, 5-minute cache, ?refresh=1, {error} mapping through projectAuditEntry, or response shape. The brief allowed a manual curl check and the lead plus this review reproduced it, but a future server regression would not fail npm test."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 1607,
+      "summary": "laneHealthRule is an untested hand copy of laneHealthCell; only the src helper is covered. A later change to zero omission or class precedence in src/projects-audit.mjs can leave the app copy behind while tests stay green. The brief explicitly allows the copy, so this is maintenance hardening only."
+    }
+  ],
+  "checks": [
+    "git diff --name-status a2ca240 8394018: 5 files (public/app.js, public/style.css, src/projects-audit.mjs, src/server.mjs, test/projects-audit.test.mjs), all in the brief's Files allowlist; data/, src/audit-schedule.mjs, src/fleet-audit.mjs, package.json and package-lock.json diffs empty",
+    "node --check src/server.mjs && node --check public/app.js: pass",
+    "node --test test/projects-audit.test.mjs: 4 tests, 4 pass, 0 fail, 0 skipped (168 ms)",
+    "npm test: 1289 tests, 1289 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (19.2 s)",
+    "node src/cli.mjs audit agent2mind --json: exit 0, 10 lanes, 6 ok / 1 stale / 3 not-routable",
+    "spare-port endpoint harness (not 7317/7417; the server's non-loopback fetch was rejected): unauthenticated 401; authenticated cold 200 in 6.4s returning 12 projects; immediate warm request 4ms with identical body and at; ?refresh=1 8.4s with a new at; two concurrent ?refresh=1 requests 11.6s/11.5s, wall 11.6s, both 200",
+    "endpoint filter and shape: 16 projects scanned, 12 with fleet.lanes, 4 omitted; payload {ok:true, at, projects:{name:{summary,lanes}}}; per-project failures map to {error}",
+    "endpoint vs node src/cli.mjs audit agent2mind in the same environment: agent2mind 10 lanes, 6/1/3, 0 per-lane verdict mismatches (codex, muse, agy, dsh, qwen, codebuddy ok; copilot stale; kimi, grok, opencode not-routable)",
+    "auth/same-origin: route is inside the global authorized() gate (src/server.mjs:412) and inherits cache-control no-store, x-frame-options SAMEORIGIN and referrer-policy no-referrer; unauthenticated request returned 401",
+    "tooltip/injection: esc() is applied to the per-project error, the joined non-ok lane details, the summary text and the data-lane-cell attribute; laneHealthRule returns only fixed ok/warn/bad classes; no raw detail/verdict interpolation",
+    "CSS: .lane-health uses existing --surface-raised/--line/--text-secondary and --status-{completed,waiting,failed}-* tokens; all tokens are declared in dark, light and preset theme blocks",
+    "app.js laneHealthRule vs src/projects-audit.mjs laneHealthCell: same zero-part omission, ok/stale/blocked labels and bad>warn>ok precedence; only string concatenation vs template literals differs",
+    "table integrity: new th and td are both inserted after agents; header and body remain 9 columns; existing narrow-screen #projects scroll container covers the wider table",
+    "no new runtime dependency, no secret, no provider/fleet write; this review edited no implementation file and git status was clean before writing the report"
+  ],
+  "unverified": [
+    "Visual browser rendering and light/dark contrast of the pills; CSS tokens were inspected statically, not rendered in a browser",
+    "No server on 7317/7417 (constraint); the endpoint was exercised on a spare loopback port with external fetch stubbed",
+    "No real provider-credit refresh or external network/provider-key operation; runFleetAudit read the cache only",
+    "No automated route test; auth, cache hit, ?refresh=1, filter and response shape were verified by the manual harness, not npm test",
+    "Child CLI processes were not network-sandboxed; only the server's fetch and the agy listing were stubbed",
+    "The app-side laneHealthRule is not exercised by a test, so parity with laneHealthCell is by inspection only",
+    "Muse produced no implementation report (run killed); the manual endpoint evidence is the lead notes plus this review, not a branch artifact"
+  ]
+}
