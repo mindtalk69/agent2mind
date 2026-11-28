@@ -5,7 +5,7 @@
   "updated": "2026-11-28T05:53:27.478Z",
   "reviewed": "2026-11-17",
   "policy": {
-    "maxConcurrent": 3,
+    "maxConcurrent": 10,
     "onlyCoordinatorDispatches": true,
     "exclude": [
       "claude"
