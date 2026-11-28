@@ -7,8 +7,9 @@ import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { recommendFromCapabilities } from './capabilities.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
+import { readRunStatus } from './completion.mjs';
 import {
-  createPlanStore, dispatchGate, markDispatched, recordFailure, authorizeRecovery,
+  createPlanStore, dispatchGate, markDispatched, markVerifying, recordFailure, authorizeRecovery,
   recordTaskAssessment, recordRevalidation
 } from './plan.mjs';
 import { assess } from './assessor.mjs';
@@ -229,6 +230,16 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         if (job.lease && Date.parse(job.lease.until) > now && job.lease.owner !== owner) return null;
         const resumed = job.state === 'running';
         return write({ ...job, state: 'running', resumed: resumed || !!job.resumed, lease: { owner, until: iso(now + leaseMs) }, updatedAt: iso(now) });
+      });
+    },
+    // Claim a terminal run before reporting it. The persistent marker also
+    // prevents another supervisor from ingesting it while failure() awaits JEV.
+    claimCompletion(id, completion, { run } = {}) {
+      return withLock(file, () => {
+        const job = readAll().get(id);
+        if (!job || job.state !== 'dispatched' || job.steps.completion || job.run !== run
+          || job.steps.dispatch?.branch !== completion.branch) return null;
+        return write({ ...job, steps: { ...job.steps, completion }, updatedAt: new Date().toISOString() });
       });
     },
     readPolicies() { try { return JSON.parse(fs.readFileSync(policies, 'utf8')); } catch { return { schema: 1, policies: {} }; } },
@@ -516,6 +527,7 @@ export function createAssessor(overrides = {}) {
     ranking: overrides.ranking || modelgrepRanking,
     jev: (input) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
     dispatch: overrides.dispatch || defaultDispatch,
+    readRunStatus: overrides.readRunStatus || ((root, branch) => readRunStatus(root, branch, { exec: overrides.exec })),
     inbox: overrides.inbox || writeInbox,
     routingLog: overrides.routingLog || appendRoutingLog,
     owner: overrides.owner || `${process.pid}@${process.env.USER || 'unknown'}`,
@@ -981,13 +993,54 @@ export function createAssessor(overrides = {}) {
       }
       return { ok: false, error: `unsupported decision: ${decision}` };
     },
-    // Cheap tick: file reads and hash comparisons only. External APIs and JEV
-    // are reached only through runJob, and only for jobs that need a stage.
+    // Poll worker status asynchronously; external assessment runs only for
+    // jobs needing a stage or a newly observed failure needing recovery.
     async tick({ maxRuns = Infinity } = {}) {
       const now = deps.now();
       const capsHash = capabilitiesHash(deps.readCaps());
       const registryVersion = deps.readRegistryVersion();
       const triggered = [];
+      // Consume agent-dispatch completions before checking freed capacity.
+      for (const pending of store.list()) {
+        if (pending.state !== 'dispatched' || pending.steps.completion) continue;
+        const branch = pending.steps.dispatch?.branch;
+        const status = await deps.readRunStatus(pending.task.projectRoot, branch);
+        if (!status || !['done', 'failed', 'setup-failed', 'timeout'].includes(status.state)) continue;
+        const completion = { completedAt: status.finished || iso(now), commits: status.commits, branch,
+          state: status.state, exit: status.exit };
+        let job = store.claimCompletion(pending.id, completion, { run: pending.run });
+        if (!job) continue;
+        try {
+          if (status.state === 'done' && status.exit === 0 && status.commits > 0) {
+            if (job.task.planId) {
+              const marked = updatePlan(job, (current) => {
+                const taskId = job.task.planTaskId || job.task.id;
+                const task = current.tasks.find((row) => row.id === taskId);
+                if (task?.dispatch?.attemptId !== job.id) return { ok: false, error: 'stale-attempt' };
+                if (current.state === 'cancelled' || !['dispatched', 'running', 'verifying'].includes(task.state)) {
+                  return { ok: false, error: 'task-not-active' };
+                }
+                return markVerifying(current, { taskId, at: iso(now) });
+              });
+              if (!marked.ok) {
+                block(job, `worker completed but plan could not enter verification: ${marked.error}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+                continue;
+              }
+            }
+            job = report(job, 'verifying', `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`);
+            emit(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
+              status: 'done', data: completion });
+          } else {
+            const result = await api.failure({ assessmentId: job.id, stopped: true,
+              summary: `worker ${status.state} on ${branch}: exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`,
+              log: status.logTail, exitCode: status.exit, commits: status.commits,
+              evidence: completion });
+            if (!result.ok) block(store.get(job.id), `completion failure could not be recorded: ${result.error}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+          }
+        } catch (e) {
+          block(store.get(job.id), `completion ingestion failed: ${String(e.message || e).slice(0, 300)}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+        }
+      }
       // 0. pre-authorized recoveries whose wait (rate-limit reset, network backoff) is over
       for (const job of store.list()) {
         const sch = job.failure && job.failure.scheduled;
