@@ -1,0 +1,52 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "completion-ingest-fix",
+  "base": "cb3dd4e",
+  "head": "3876ab8",
+  "findings": [
+    {
+      "id": "N-R1",
+      "severity": "note",
+      "file": "public/live-store.js",
+      "line": 374,
+      "summary": "The live dashboard client's mirror lists were not updated for worker.done: COORDINATION_TYPES (:49), COORDINATION_LEGACY (:344-362) and coordinationEffectsFor (:374) have no worker.done. The event carries a correlationId so applyLocalEvent still stores it, but as generic coordination.event with no coordination.result title and no return effect (Node probe: worker.done -> effects [], result.reported -> coordination.result + return). UI was out of the original T6 scope and this file is outside the fix's four-File allowlist, so nonblocking; add the mapping in a dashboard follow-up."
+    },
+    {
+      "id": "N-R2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 920,
+      "summary": "The lease-owner check at :916-921 is a read-then-write: after it passes, save at :939 writes unconditionally. If the lease expires between the check and the save, a second supervisor that claimed the expired lease can also pass its check and both reach the failure writes (duplicate result.reported and a possible stale state/claim overwrite; decide's existing-replacement lookup at :995-997 prevents two replacement jobs, and a second plan recordFailure rejects). The test at test/completion.test.mjs:223-238 covers the replacement-ingestion-finished case, not this interleaving. Extremely narrow window; a compare-and-swap store write would close it."
+    },
+    {
+      "id": "N-R3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1047,
+      "summary": "Coordination emission is not atomic with the terminal state save: report persists verifying at :1047 before emit(worker.done) at :1048, and failure saves at :939 before emit(result.reported) at :940. A crash between the two loses the event permanently because the lease re-drive only processes dispatched jobs (:1022). Very narrow window; job state and the supervision report still carry the outcome. The brief's targeted pre-outcome/JEV window is fixed; an outbox or idempotent re-emit would close this residual."
+    }
+  ],
+  "checks": [
+    "Read git diff cb3dd4e 3876ab8 in full (4 files, +135/-15) and git diff 9fd2a43 3876ab8 in full (5 files, +471/-6, including tasks/agent-codex-completion-ingest.md); read surrounding assessment store/claimCompletion/failure/decide/tick, completion.mjs, coordination.mjs, plan.mjs markVerifying/recordFailure guards, hermes-cli.mjs, bin/agent-project, /usr/local/bin/agent-dispatch and public/live-store.js",
+    "B1 verified: worker.done is in EVENT_TYPES (src/coordination.mjs:46), mapped to resultAt (:481) and the return effect (:688); the test setup uses real recordCoordination (test/completion.test.mjs:45-49); success test reads the JSONL and asserts one worker.done plus deriveCoordination handoff result-reported (:121-129); independent probe recorded, read back and derived worker.done successfully",
+    "S1 verified: claimCompletion stores a randomUUID lease (src/assessment.mjs:237-245); tick skips only while the lease is live (:1022) and reclaims with deps.now()/leaseMs (:1028); failure re-reads the claim after the awaited JEV call (:916-921); restart/reclaim, legacy-marker and two-supervisor JEV-race tests at test/completion.test.mjs:196-238 pass",
+    "S2 verified: all completion tests record through recordCoordination -> normalizeCoordinationEvent (test/completion.test.mjs:45-49), and the success test reads the persisted log (:127-129), so an unregistered worker.done would fail the suite",
+    "S3 verified: test/completion.test.mjs:178-194 uses state=done exit=0 commits=0 with an HTTP 429 usage-limit log and asserts failureClass rate_limit plus exactly one result.reported; independent classifyFailure probe returns rate_limit/signal 429 and route other",
+    "N2 verified: dispatchBranch (src/assessment.mjs:480-485) leaves the first attempt as agent/codex/parser and appends -r<sha256(failedAttempt)> only for recovery; test :240-265 passes; independent probe: first agent/codex/parser, recovery agent/codex/parser-rb1463a282d10dc11, repeated stable; git check-ref-format --branch and a temp git worktree add -b accept the name; agent-dispatch :129-131/:149 only rejects existing worktree/branch",
+    "node --check src/assessment.mjs src/coordination.mjs src/completion.mjs test/completion.test.mjs -> pass",
+    "node --test test/completion.test.mjs -> 21 tests, 21 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "npm test (node --test) -> 1153 tests, 1153 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "git diff --check 9fd2a43 3876ab8 -> clean; git diff --name-only cb3dd4e 3876ab8 -> exactly src/assessment.mjs, src/completion.mjs, src/coordination.mjs, test/completion.test.mjs; no package/dependency change",
+    "Scope/behavior: no server on 7317/7417, no external network; the completion read uses async execFile, and the fix adds no new sync child process to the completion path (the pre-existing defaultDispatch still uses spawnSync); no review dispatch or acceptance added",
+    "Karpathy-guidelines/scope: fix is surgical, reuses existing lease/store/plan/recorder abstractions, adds no speculative API or dependency; each test maps to a brief item; the only out-of-diff issue is N-R1, which the Files allowlist excludes"
+  ],
+  "unverified": [
+    "No live agent dispatch/worker execution, no server on 7317/7417, no external network, no live JEV/provider call; 429, lease and supervisor-race evidence is synthetic fixtures",
+    "The two-supervisor tests use two createAssessor instances in one process, not two OS processes; a real kill/restart at the JEV await was simulated by pre-claiming and re-reading the store",
+    "agent-dispatch itself was not invoked end-to-end (N2 test mocks spawnSync); branch acceptance was verified with git check-ref-format, a temp git worktree add and a read of the dispatcher guard",
+    "The live-store finding is a Node probe of the client module, not a browser/dashboard run",
+    "N-R2 and N-R3 are reasoned from code and not exercised; multi-account AGENT2MIND_AGENT_HOME, remote project roots, Windows paths and .agent.log symlink/FIFO edge cases were not exercised",
+    "T27's consumer of worker.done does not exist yet; downstream review-dispatch behavior is unverified"
+  ]
+}
