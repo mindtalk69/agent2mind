@@ -210,8 +210,9 @@ export function readEnvFlags() {
       const m = line.match(/^\s*export\s+([A-Z][A-Z0-9_]*)=(?:"([^"]*)"|'([^']*)'|(\S+))/);
       if (!m || !m[1].endsWith('_FLAGS')) continue;
       let value = m[2] ?? m[3] ?? m[4] ?? '';
-      // env.sh writes defaults as X="${X:-value}" (T31); the configured value is the default part.
-      const def = value.match(/^\$\{([A-Z][A-Z0-9_]*):-(.*)\}$/);
+      // env.sh writes defaults as X="${X-value}" (T31; earlier builds wrote ${X:-value}); the
+      // configured value is the default part.
+      const def = value.match(/^\$\{([A-Z][A-Z0-9_]*):?-(.*)\}$/);
       if (def && def[1] === m[1]) value = def[2];
       out[m[1]] = { value, file: f };
     }

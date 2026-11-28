@@ -762,7 +762,7 @@ source ~/.config/agent2mind/env.sh
 ```
 
 `agent-dispatch` also sources `env.sh` itself on every run; since T31 the file only supplies defaults
-(`export X="${X:-value}"`), so a project lane pin passed by `bin/agent-project` wins. Project `docs/agents/fleet.json` is the lane
+(`export X="${X-value}"`), so a project lane pin passed by `bin/agent-project` wins. Project `docs/agents/fleet.json` is the lane
 map/handoff evidence. `bin/agent-project` is the explicit project runtime adapter: it reads the
 fleet, validates the lane, exports that lane's flags, and invokes the selected dispatcher. Use
 `--dispatcher`, `$AGENT2MIND_DISPATCH`, or fleet `runtime.dispatcher` for a private copy when the

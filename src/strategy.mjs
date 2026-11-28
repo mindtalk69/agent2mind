@@ -276,8 +276,9 @@ export function envFileContent(s) {
     // has put the project's own lane flags (docs/agents/fleet.json) into the environment. Plain
     // `export X="value"` silently replaced those per-project pins with the global strategy value
     // (found 2026-11-28: copilot ran Auto instead of mai-code-2, codex 6.1 instead of 6.2). With
-    // `${X:-value}` an explicitly passed value wins and this file still supplies the default.
-    if (value) lines.push(`export ${v}="\${${v}:-${value}}"`);
+    // `${X-value}` an explicitly passed value wins (even an empty one: a lane with no flags means "the
+    // dispatcher's own default", as agent-project warns) and this file only fills in an unset variable.
+    if (value) lines.push(`export ${v}="\${${v}-${value}}"`);
   }
   let providerExports = [];
   try { providerExports = providerEnvExports(s); } catch {}

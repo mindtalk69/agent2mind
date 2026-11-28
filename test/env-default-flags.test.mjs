@@ -17,8 +17,8 @@ const strategy = { agents: [
 
 test('env.sh writes every flag variable as a default', () => {
   const out = envFileContent(strategy);
-  assert.match(out, /^export COPILOT_FLAGS="\$\{COPILOT_FLAGS:---model fusion\}"$/m);
-  assert.match(out, /^export CODEX_FLAGS="\$\{CODEX_FLAGS:---approve-for-me --model gpt-6\.1-sol\}"$/m);
+  assert.match(out, /^export COPILOT_FLAGS="\$\{COPILOT_FLAGS---model fusion\}"$/m);
+  assert.match(out, /^export CODEX_FLAGS="\$\{CODEX_FLAGS---approve-for-me --model gpt-6\.1-sol\}"$/m);
 });
 
 test('sourcing env.sh keeps an explicitly passed value and fills in the default otherwise', () => {
@@ -29,15 +29,16 @@ test('sourcing env.sh keeps an explicitly passed value and fills in the default 
   assert.equal(sh({}), '--model fusion|--approve-for-me --model gpt-6.1-sol', 'defaults when nothing is passed');
   assert.equal(sh({ COPILOT_FLAGS: '--model mai-code-2', CODEX_FLAGS: '--approve-for-me --model gpt-6.2-sol' }),
     '--model mai-code-2|--approve-for-me --model gpt-6.2-sol', 'the project pin passed by agent-project wins');
+  assert.equal(sh({ COPILOT_FLAGS: '' }).split('|')[0], '', 'an explicitly empty value wins too (lane with no flags -> dispatcher default)');
 });
 
 test('readEnvFlags reads the configured value from the default form and from the old form', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-home-'));
   const state = path.join(home, 'state');
   fs.mkdirSync(state, { recursive: true });
-  fs.writeFileSync(path.join(state, 'env.sh'), 'export COPILOT_FLAGS="${COPILOT_FLAGS:---model fusion}"\nexport PI_FLAGS="--model old-form"\n');
+  fs.writeFileSync(path.join(state, 'env.sh'), 'export COPILOT_FLAGS="${COPILOT_FLAGS---model fusion}"\nexport CODEX_FLAGS="${CODEX_FLAGS:---approve-for-me}"\nexport PI_FLAGS="--model old-form"\n');
   const r = spawnSync(process.execPath, ['--input-type=module', '-e',
-    'import { readEnvFlags } from "' + path.resolve('src/scan.mjs') + '"; const f = readEnvFlags(); console.log(JSON.stringify({ c: f.COPILOT_FLAGS && f.COPILOT_FLAGS.value, p: f.PI_FLAGS && f.PI_FLAGS.value }));'],
+    'import { readEnvFlags } from "' + path.resolve('src/scan.mjs') + '"; const f = readEnvFlags(); console.log(JSON.stringify({ c: f.COPILOT_FLAGS && f.COPILOT_FLAGS.value, x: f.CODEX_FLAGS && f.CODEX_FLAGS.value, p: f.PI_FLAGS && f.PI_FLAGS.value }));'],
     { encoding: 'utf8', env: { ...process.env, HOME: home, AGENT2MIND_AGENT_HOME: home, AGENT2MIND_STATE: state } });
-  assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()), { c: '--model fusion', p: '--model old-form' }, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()), { c: '--model fusion', x: '--approve-for-me', p: '--model old-form' }, r.stderr);
 });

@@ -446,7 +446,7 @@ another account; it forwards `PORT`, `HOST`, `A2M_TOKEN`, `AGENT2MIND_AGENT_HOME
 `AGENT2MIND_STATE`, `AGENT2MIND_PROJECT_ROOTS`, `AGENT2MIND_DISPATCH`, `JEV_LOG`. Provider metadata
 is shared; each account has its own key vault under `$AGENT2MIND_STATE/providers`. The shared
 `agent-dispatch` sources `env.sh` on every run (line 28). Since T31 (2026-11-28) `env.sh` writes every
-`*_FLAGS` as a default (`export X="${X:-value}"`), so a project lane pin that `bin/agent-project` puts in
+`*_FLAGS` as a default (`export X="${X-value}"`), so a project lane pin that `bin/agent-project` puts in
 the environment wins; before that the global value silently replaced it.
 
 ## Code Exploration Policy

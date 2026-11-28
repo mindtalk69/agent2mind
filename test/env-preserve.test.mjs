@@ -37,7 +37,7 @@ test('env.sh keeps operator-set variables it does not generate', () => {
   assert.match(out, /# Preserved:/);
   // The generated flag is rewritten, never duplicated.
   assert.equal((out.match(/^export CODEX_FLAGS=/gm) || []).length, 1);
-  assert.match(out, /export CODEX_FLAGS="\$\{CODEX_FLAGS:---approve-for-me --model gpt-6\.1-sol\}"/);
+  assert.match(out, /export CODEX_FLAGS="\$\{CODEX_FLAGS---approve-for-me --model gpt-6\.1-sol\}"/);
 });
 
 test('regeneration is stable and does not stack preserved blocks', () => {

@@ -1708,5 +1708,5 @@ five-kind coverage with no real network._
 _2026-11-28, T31:_ `agent-dispatch` sources `~/.config/agent2mind/env.sh` on every run (line 28). Plain
 `export X="value"` there replaced the per-project lane flags that `bin/agent-project` passes, so copilot ran
 Auto (GPT-6-Luna/Terra) instead of mai-code-2, codex gpt-6.1 instead of 6.2, agy Flash instead of Hydrogen.
-`env.sh` now writes `export X="${X:-value}"`; `readEnvFlags` unwraps it. Copilot's own session log
+`env.sh` now writes `export X="${X-value}"`; `readEnvFlags` unwraps it. Copilot's own session log
 (`~/.copilot/session-state/*/events.jsonl`, `session.shutdown`) records the model actually used.

@@ -153,7 +153,7 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 4. Press **Apply**. Files are written with a backup next to each existing target. A pop-up then shows
    the required shell command with a **Copy** button.
 5. Restart nothing: `agent-dispatch` sources `~/.config/agent2mind/env.sh` on every run. The file only
-   supplies defaults (`export X="${X:-value}"`), so a project's own lane pin from `docs/agents/fleet.json`
+   supplies defaults (`export X="${X-value}"`), so a project's own lane pin from `docs/agents/fleet.json`
    (passed by `bin/agent-project`) wins over the global model.
 
 A **red** card with a `!` and **setup required** means a hard setup block: binary not on PATH or no

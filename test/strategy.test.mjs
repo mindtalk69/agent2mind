@@ -160,7 +160,7 @@ test('hyphenated agent ids become valid shell env names', () => {
     }],
     policy: { maxConcurrent: 3 }
   });
-  assert.match(file, /export MINIMAX_CODE_FLAGS="\$\{MINIMAX_CODE_FLAGS:---model minimax\/MiniMax-M3\.1-Flash\}"/);
+  assert.match(file, /export MINIMAX_CODE_FLAGS="\$\{MINIMAX_CODE_FLAGS---model minimax\/MiniMax-M3\.1-Flash\}"/);
   assert.doesNotMatch(file, /MINIMAX-CODE_FLAGS/);
   const check = path.join(TMP, 'env-syntax-check.sh');
   fs.writeFileSync(check, file);
@@ -252,7 +252,7 @@ test('dsh never receives a --model flag', () => {
     }],
     policy: { maxConcurrent: 3 }
   });
-  assert.match(file, /export DSH_FLAGS="\$\{DSH_FLAGS:---profile headless\}"/);
+  assert.match(file, /export DSH_FLAGS="\$\{DSH_FLAGS---profile headless\}"/);
   assert.doesNotMatch(file, /--model/);
   const check = path.join(TMP, 'dsh-env-syntax-check.sh');
   fs.writeFileSync(check, file);
