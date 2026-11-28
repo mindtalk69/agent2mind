@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runFleetAudit, scheduleTick } from '../src/audit-schedule.mjs';
 import { readCoordination, readCoordinationInbox } from '../src/coordination.mjs';
 
@@ -149,4 +150,85 @@ test('manual audit forwards the scan home and since window and refreshes only wh
   const missing = await runFleetAudit({ projectRoot: path.join(scan.home, 'missing'), scan, deps });
   assert.equal(missing.ok, false);
   assert.match(missing.error, /^no fleet\.json at /);
+});
+
+test('overlapping ticks post each audit and credit notice only once', async (t) => {
+  const { deps, scan, inbox } = await fixture(t, { first: [lane()], second: [lane()] });
+  let refreshes = 0;
+  let scans = 0;
+  deps.refreshProviderCredits = async () => {
+    refreshes++;
+    await delay(10);
+    return { providers: { deepseek: { status: 'low' } } };
+  };
+  deps.scanAll = async () => {
+    scans++;
+    await delay(10);
+    return scan;
+  };
+  const tick = () => scheduleTick({ now: NOW, deps });
+  const [winner, skipped] = await Promise.all([tick(), tick()]);
+
+  assert.deepEqual(skipped, { credits: null, audits: [], posted: [], skipped: 'locked' });
+  assert.deepEqual(winner.audits.map(({ project, ok }) => [project, ok]), [['first', true], ['second', true]]);
+  assert.equal(winner.posted.length, 3);
+  await assert.rejects(fs.stat(`${deps.stateFile}.lock`), { code: 'ENOENT' });
+  assert.deepEqual(await tick(), { credits: null, audits: [], posted: [] });
+  assert.equal(refreshes, 1);
+  assert.equal(scans, 1);
+  assert.deepEqual(inbox().map(({ status, project }) => `${status}:${project}`).sort(), [
+    'fleet-audit:first', 'fleet-audit:second', 'provider-credit:fleet'
+  ]);
+});
+
+test('a fresh lock from another pid is respected before reading state', async (t) => {
+  const { deps, inbox } = await fixture(t, { project: [lane()] });
+  const lock = `${deps.stateFile}.lock`;
+  const content = JSON.stringify({ pid: process.pid + 1, at: new Date(NOW).toISOString() });
+  // Reading this state path before checking the lock would throw EISDIR.
+  await fs.mkdir(deps.stateFile);
+  await fs.writeFile(lock, content);
+  const old = new Date(NOW - HOUR);
+  await fs.utimes(lock, old, old);
+
+  assert.deepEqual(await scheduleTick({ now: NOW, deps }), { credits: null, audits: [], posted: [], skipped: 'locked' });
+  assert.equal(await fs.readFile(lock, 'utf8'), content);
+  assert.deepEqual(inbox(), []);
+});
+
+test('a stale lock is taken over using its timestamp or mtime when unreadable', async (t) => {
+  const old = new Date(NOW - HOUR);
+  const current = new Date(NOW);
+  for (const [content, modified] of [
+    [JSON.stringify({ pid: process.pid + 1, at: old.toISOString() }), current],
+    ['incomplete JSON', old]
+  ]) {
+    const { deps } = await fixture(t, { project: [lane()] });
+    const lock = `${deps.stateFile}.lock`;
+    await fs.writeFile(lock, content);
+    await fs.utimes(lock, modified, modified);
+    const refresh = deps.refreshProviderCredits;
+    deps.refreshProviderCredits = async (options) => {
+      assert.deepEqual(JSON.parse(await fs.readFile(lock, 'utf8')), { pid: process.pid, at: current.toISOString() });
+      assert.equal((await fs.stat(lock)).mode & 0o777, 0o600);
+      return refresh(options);
+    };
+
+    const result = await scheduleTick({ now: NOW, deps });
+    assert.deepEqual(result.credits, { providers: {} });
+    assert.equal(result.audits[0].ok, true);
+    await assert.rejects(fs.stat(lock), { code: 'ENOENT' });
+  }
+});
+
+test('a throwing tick releases its lock', async (t) => {
+  const { deps } = await fixture(t, {});
+  const lock = `${deps.stateFile}.lock`;
+  deps.refreshProviderCredits = async () => {
+    await fs.stat(lock);
+    await fs.mkdir(deps.stateFile);
+    return { providers: {} };
+  };
+  await assert.rejects(scheduleTick({ now: NOW, deps }), { code: 'EISDIR' });
+  await assert.rejects(fs.stat(lock), { code: 'ENOENT' });
 });

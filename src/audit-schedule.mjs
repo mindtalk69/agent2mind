@@ -11,6 +11,7 @@ import { appendCoordinationInbox, normalizeCoordinationEvent, recordCoordination
 
 export const AUDIT_INTERVAL_MS = 7 * 24 * 3600e3;
 export const CREDIT_INTERVAL_MS = 6 * 3600e3;
+const LOCK_STALE_MS = 30 * 60e3;
 
 function capabilitiesSnapshot({ readCapabilities = () => JSON.parse(fs.readFileSync(P.dataFile('capabilities.json'), 'utf8')) }) {
   try {
@@ -83,6 +84,36 @@ function writePrivate(file, content) {
   finally { fs.rmSync(tmp, { force: true }); }
 }
 
+function removeLock(lock, owner) {
+  const current = fs.statSync(lock, { throwIfNoEntry: false });
+  if (current?.dev !== owner.dev || current.ino !== owner.ino) return;
+  try { fs.unlinkSync(lock); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function openScheduleLock(lock, stamp) {
+  try { return fs.openSync(lock, 'wx', 0o600); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+
+  const existing = fs.statSync(lock, { throwIfNoEntry: false });
+  if (existing) {
+    let timestamp;
+    try {
+      const { at } = JSON.parse(fs.readFileSync(lock, 'utf8'));
+      timestamp = typeof at === 'number' ? at : Date.parse(at);
+    } catch { /* an incomplete or unreadable lock falls back to mtime */ }
+    const lockedAt = Number.isFinite(timestamp) ? timestamp : existing.mtimeMs;
+    if (stamp - lockedAt <= LOCK_STALE_MS) return null;
+    removeLock(lock, existing);
+  }
+
+  try { return fs.openSync(lock, 'wx', 0o600); }
+  catch (error) {
+    if (error.code === 'EEXIST') return null;
+    throw error;
+  }
+}
+
 function due(last, now, interval) {
   const previous = Date.parse(last);
   return !Number.isFinite(previous) || now - previous > interval;
@@ -104,17 +135,32 @@ function creditNotice(provider, status, previous, agents) {
 }
 
 export async function scheduleTick({ now = Date.now(), deps = {} } = {}) {
+  const { stateFile = P.dataFile('fleet-audit-state.json') } = deps;
+  const date = new Date(now);
+  const stamp = date.getTime();
+  const at = date.toISOString();
+  const lock = `${stateFile}.lock`;
+  fs.mkdirSync(path.dirname(lock), { recursive: true, mode: 0o700 });
+  const fd = openScheduleLock(lock, stamp);
+  if (fd === null) return { credits: null, audits: [], posted: [], skipped: 'locked' };
+
+  try {
+    fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, at }));
+    return await runScheduledTick({ stateFile, date, stamp, at, deps });
+  } finally {
+    try { removeLock(lock, fs.fstatSync(fd)); }
+    finally { fs.closeSync(fd); }
+  }
+}
+
+async function runScheduledTick({ stateFile, date, stamp, at, deps }) {
   const {
-    stateFile = P.dataFile('fleet-audit-state.json'),
     reportDir = P.dataFile('fleet-audit'),
     scanAll = scanAllAsync,
     refreshProviderCredits: refresh = refreshProviderCredits,
     inboxFile,
     coordinationOptions
   } = deps;
-  const date = new Date(now);
-  const stamp = date.getTime();
-  const at = date.toISOString();
   const state = { lastAuditAt: null, lastCreditsAt: null, lastStatus: {}, ...readState(stateFile) };
   const posted = [];
   const audits = [];
@@ -133,8 +179,6 @@ export async function scheduleTick({ now = Date.now(), deps = {} } = {}) {
   };
 
   if (due(state.lastCreditsAt, stamp, CREDIT_INTERVAL_MS)) {
-    // The provider cache uses the same data directory in production.
-    fs.mkdirSync(path.dirname(stateFile), { recursive: true, mode: 0o700 });
     try { credits = await refresh({ now: stamp }); }
     catch { credits = { ok: false, error: 'provider credit refresh failed' }; }
     if (credits?.providers) {
