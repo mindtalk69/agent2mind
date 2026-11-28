@@ -52,6 +52,7 @@ import { ADAPTERS, canBind } from './provider-adapters.mjs';
 import { researchProviderSupport, researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
 import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
+import { collectNotices, dismissNotices, readDismissed, runFailures } from './notices.mjs';
 import { runFleetAudit, startAuditSchedule } from './audit-schedule.mjs';
 import { projectAuditEntry, createProjectsAuditCache } from './projects-audit.mjs';
 import { createPlanStore, planSummary } from './plan.mjs';
@@ -288,6 +289,11 @@ const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'applic
 const body = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 2e6) req.destroy(); }); req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } }); });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
+function currentNotices(options) {
+  const { events } = readCoordinationInbox({ limit: 200 });
+  return collectNotices({ events, runs: runFailures(), ...options });
+}
+
 // Live execution feeds are per source (and per Orca run). They poll only
 // while someone is subscribed; a one-shot snapshot read collects once and
 // leaves no timer behind.
@@ -465,6 +471,22 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/coordination/inbox' && req.method === 'GET') {
       return json(res, 200, { ok: true, ...readCoordinationInbox({ limit: Number(url.searchParams.get('limit') || 50) }) });
+    }
+    if (url.pathname === '/api/notices' && req.method === 'GET') {
+      const at = new Date().toISOString();
+      return json(res, 200, { ok: true, at, ...currentNotices({ now: at, dismissed: readDismissed() }) });
+    }
+    if (url.pathname === '/api/notices/dismiss' && req.method === 'POST') {
+      const origin = req.headers['x-forwarded-proto'] === 'https' ? `https://${url.host}` : url.origin;
+      if (req.headers.origin && req.headers.origin !== origin) return json(res, 403, { error: 'same origin required' });
+      const input = await body(req);
+      const fields = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : [];
+      const all = fields.length === 1 && fields[0] === 'all' && input.all === true;
+      const ids = fields.length === 1 && fields[0] === 'ids' && Array.isArray(input.ids) && input.ids.length <= 200
+        && input.ids.every(id => typeof id === 'string' && /^[0-9a-f]{12}$/.test(id));
+      if (!all && !ids) return json(res, 400, { error: 'expected ids (up to 200 notice IDs) or all: true' });
+      const { notices } = currentNotices();
+      return json(res, 200, { ok: true, ...dismissNotices({ ...input, notices }) });
     }
     if (url.pathname === '/api/hooks/claude' && req.method === 'POST') {
       const result = CLAUDE.ingest(await body(req));
