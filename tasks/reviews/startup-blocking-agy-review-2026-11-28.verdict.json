@@ -1,0 +1,52 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-3.8-flash-high",
+  "task": "startup-blocking",
+  "base": "91df8b8",
+  "head": "3877a1b",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/server.mjs",
+      "line": 178,
+      "summary": "spendFromSessionsAsync worker exit handler only rejects when exitCode !== 0. If worker terminates prematurely with exitCode === 0 before message is received, promise hangs unsettled."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 149,
+      "summary": "agyModelsAsync maintains an independent in-memory cache (10m TTL) in scan.mjs while discoverAgyModels maintains its own in agy.mjs; parity is preserved but caches expire independently."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 164,
+      "summary": "Worker uses eval: true with inline CommonJS wrapper dynamically importing ESM health.mjs, avoiding an extra file on disk while keeping worker startup isolated."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/startup-responsive.test.mjs",
+      "line": 219,
+      "summary": "Timing thresholds (maxGap < 350ms vs 500ms block; max < 500ms vs 2000ms block) provide ample margin against CPU scheduler jitter while firmly catching synchronous stalls."
+    }
+  ],
+  "checks": [
+    "git diff 91df8b8 3877a1b inspected across all changed files (src/scan.mjs, src/server.mjs, test/startup-responsive.test.mjs)",
+    "node --check on all brief files (src/server.mjs, src/capability-registry.mjs, src/scan.mjs, src/capacity.mjs) passed with 0 errors",
+    "node --test test/startup-responsive.test.mjs passed (3/3 pass across 5 repeated runs)",
+    "npm test passed (1129/1129 pass, 0 fail)",
+    "verified state snapshot identity between sync and async scans (model lists and spend numbers identical)",
+    "verified worker thread error handling, lifecycle termination, and exception propagation",
+    "verified zero new dependencies in package.json (Node.js built-in worker_threads only)",
+    "verified async agy models command preserves argv (['models']), timeout (5000ms), and parsing logic",
+    "verified timing thresholds in test/startup-responsive.test.mjs are resilient and non-flaky under load"
+  ],
+  "unverified": [
+    "No live service on port 7317 or 7417 was touched or restarted",
+    "No external network calls to live agy account backend (verified with mock runner and offline test fixtures)"
+  ]
+}
