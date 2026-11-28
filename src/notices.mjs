@@ -15,8 +15,9 @@ export function noticeFor(failure, { agent, task = 'the task' }) {
     case 'credits':
       return { kind: 'top-up', severity: 'high', title: `${name} needs a top-up` };
     case 'rate_limit': {
-      const reset = failure.resetMinutes;
-      const when = Number.isFinite(reset) ? `resets in ${reset} min` : 'reset time unknown';
+      let when = 'reset time unknown';
+      if (failure.resetAt) when = `resets ${failure.resetAt}`;
+      else if (Number.isFinite(failure.resetMinutes)) when = `resets in ${failure.resetMinutes} min`;
       return { kind: 'plan-limit', severity: 'medium', title: `${name} hit its plan limit - ${when}` };
     }
     case 'auth':
@@ -58,12 +59,19 @@ export function runFailures({ roots = P.PROJECT_ROOTS, readLogTail = readTail } 
       for (const { name: branch } of directories(base)) {
         const dir = path.join(base, branch);
         const status = parseAgentStatus(readTail(path.join(dir, '.agent-status'), TAIL_BYTES));
-        if (status?.state !== 'failed') continue;
+        const doneWithoutCommits = status?.state === 'done' && status.commits === 0;
+        if (status?.state !== 'failed' && !doneWithoutCommits) continue;
         const { agent, finished: at, exit: exitCode, commits } = status;
         let log = '';
         // Exit codes still identify some failures when the dispatch log is gone.
         try { log = readLogTail(`${dir}.dispatch.log`, TAIL_BYTES); } catch {}
-        runs.push({ source: 'run', project, branch, agent, at, failure: classifyFailure({ log, exitCode, commits }) });
+        const failure = classifyFailure({ log, exitCode, commits });
+        if (doneWithoutCommits && !['rate_limit', 'credits', 'auth'].includes(failure.class)) continue;
+        if (failure.class === 'rate_limit') {
+          const reset = String(log ?? '').match(/\bresets? at (\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?::\d{2})? UTC([+-]\d{1,2})\b/i);
+          if (reset) failure.resetAt = `${reset[1]} UTC${reset[2]}`;
+        }
+        runs.push({ source: 'run', project, branch, agent, at, failure });
       }
     }
   }
@@ -116,7 +124,7 @@ export function inboxNotices(events) {
 }
 
 function unreadCount(notices, dismissed) {
-  return notices.filter(({ id, severity }) => !Object.hasOwn(dismissed, id) && (severity === 'high' || severity === 'medium')).length;
+  return notices.filter(({ id, kind, severity }) => kind !== 'audit' && !Object.hasOwn(dismissed, id) && (severity === 'high' || severity === 'medium')).length;
 }
 
 export function collectNotices({ events = [], runs = [], dismissed = {}, now = new Date(), limit = 100 } = {}) {
@@ -131,7 +139,13 @@ export function collectNotices({ events = [], runs = [], dismissed = {}, now = n
   }
   for (const notice of notices) notice.at ??= new Date(now).toISOString();
   notices.sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
-  const page = notices.slice(0, limit);
+  const auditedProjects = new Set();
+  const page = notices.filter(({ kind, project }) => {
+    if (kind !== 'audit') return true;
+    if (auditedProjects.has(project)) return false;
+    auditedProjects.add(project);
+    return true;
+  }).slice(0, limit);
   return { notices: page, unread: unreadCount(page, dismissed) };
 }
 

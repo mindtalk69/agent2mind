@@ -17,10 +17,10 @@ function fixture(t) {
   return root;
 }
 
-function writeRun(root, branch, { state = 'failed', agent = 'codex', exit = 1, log, finished = at } = {}) {
+function writeRun(root, branch, { state = 'failed', agent = 'codex', exit = 1, commits = 2, log, finished = at } = {}) {
   const dir = path.join(root, '.worktrees', 'project', branch);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, '.agent-status'), `state=${state} agent=${agent} exit=${exit} commits=2 finished=${finished}\n`);
+  fs.writeFileSync(path.join(dir, '.agent-status'), `state=${state} agent=${agent} exit=${exit} commits=${commits} finished=${finished}\n`);
   if (log !== undefined) fs.writeFileSync(`${dir}.dispatch.log`, log);
 }
 
@@ -50,7 +50,7 @@ test('failure notices use exact plain-language wording without log signals', () 
   }
 });
 
-test('run failures read only the failed run sibling tails and keep exit evidence', (t) => {
+test('run failures read bounded sibling tails and keep exit evidence', (t) => {
   const root = fixture(t);
   writeRun(root, 'credits', { agent: 'muse', log: `HTTP 401\n${'x'.repeat(65536)}\nHTTP 402 insufficient balance` });
   writeRun(root, 'killed', { exit: 143, log: 'stopped' });
@@ -72,6 +72,25 @@ test('run failures read only the failed run sibling tails and keep exit evidence
   const reads = [];
   runFailures({ roots: [root], readLogTail: (file, bytes) => { reads.push([path.basename(file), bytes]); return ''; } });
   assert.deepEqual(reads.sort(), ['credits', 'killed', 'missing-log'].map(branch => [`${branch}.dispatch.log`, 65536]));
+});
+
+test('done runs without commits surface only provider refusals', (t) => {
+  const root = fixture(t);
+  const done = { state: 'done', exit: 0, commits: 0, agent: 'codebuddy' };
+  const rateLimit = '429 usage exceeds frequency limit, reset at 2026-11-29 14:02:12 UTC+8';
+  writeRun(root, 'rate-limit', { ...done, log: rateLimit });
+  writeRun(root, 'credits', { ...done, log: 'HTTP 402 insufficient balance' });
+  writeRun(root, 'auth', { ...done, log: 'HTTP 401 Unauthorized' });
+  writeRun(root, 'normal', { ...done, log: 'Review completed successfully' });
+  writeRun(root, 'network', { ...done, log: 'DNS error: failed to lookup address' });
+  writeRun(root, 'committed', { ...done, commits: 1, log: rateLimit });
+
+  const { notices } = collectNotices({ runs: runFailures({ roots: [root] }) });
+  assert.deepEqual(notices.map(({ branch, kind, title }) => [branch, kind, title]).sort(), [
+    ['auth', 'sign-in', 'Codebuddy needs to sign in again'],
+    ['credits', 'top-up', 'Codebuddy needs a top-up'],
+    ['rate-limit', 'plan-limit', 'Codebuddy hit its plan limit - resets 2026-11-29 14:02 UTC+8']
+  ]);
 });
 
 test('inbox notices project the supported supervision statuses', () => {
@@ -124,6 +143,22 @@ test('collection sorts instants, limits the feed and counts undismissed actionab
   const next = collectNotices({ events: events.toReversed(), runs, now: Date.now(), dismissed: { [run.id]: at }, limit: 2 });
   assert.deepEqual(next, { notices: [audit, run], unread: 0 });
   assert.equal(collectNotices({ events, runs, dismissed: { [blocked.id]: at } }).unread, 1);
+});
+
+test('only the newest audit per project appears and audits do not count as unread', () => {
+  const audit = fields => report('fleet-audit', { severity: 'medium', ...fields });
+  const blocked = report('blocked', { detail: 'Worker stopped' });
+  const events = [
+    audit({ id: 'second', at: '2026-11-28T16:08:00Z', detail: 'Second audit' }),
+    audit({ id: 'latest', at: '2026-11-28T09:09:00-07:00', detail: 'Latest audit', severity: 'high' }),
+    audit({ id: 'first', at: '2026-11-28T16:06:00Z', detail: 'First audit' }),
+    audit({ id: 'third', at: '2026-11-28T23:08:30+07:00', detail: 'Third audit' }),
+    audit({ id: 'other', project: 'other', detail: 'Other project audit' }),
+    blocked
+  ];
+  const { notices, unread } = collectNotices({ events, limit: 3 });
+  assert.deepEqual(notices.map(({ title }) => title), ['Latest audit', 'Other project audit', 'Worker stopped']);
+  assert.equal(unread, collectNotices({ events: [blocked] }).unread);
 });
 
 test('notices routes validate dismissals, keep auth and persist private state', { timeout: 30000 }, async (t) => {
