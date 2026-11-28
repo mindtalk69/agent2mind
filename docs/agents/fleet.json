@@ -228,7 +228,8 @@
       "caveats": [
         "mai-code-2 evidence is vendor-reported only (Microsoft, Ignite 2026-11-17); AA/modelgrep unlisted as of 2026-11-27. Keep to bounded tasks."
       ],
-      "staleReason": "pinned mai-code-2 by the operator 2026-11-27; the scan does not list Copilot models, so --reverify falls back to the configured model (fusion). Live-tested: copilot -p --model mai-code-2 answered in 13 s. Routine work only until the scan can verify it."
+      "verifiedAt": "2026-11-28T17:17:44.272Z",
+      "verifiedBy": "run agent-copilot-store-cache-fix 2026-11-28T10:38:51.677Z"
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits)."
