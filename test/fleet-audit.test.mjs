@@ -436,10 +436,45 @@ test('markdown has one table row per lane and a findings list', () => {
     snapshot: matchedSnapshot(), runs: [], project: 'proj', now: NOW
   });
   const markdown = auditMarkdown(report);
-  assert.match(markdown, /\| Lane \| Pin \| Live \| Last run used \| External \| Verdict \|/);
+  assert.match(markdown, /\| Lane \| Pin \| Live \| Last run used \| External \| Credit \| Verdict \|/);
   const rows = markdown.split('\n').filter((line) => line.startsWith('|'));
   assert.equal(rows.length, 4); // header + separator + two lanes
   assert.match(markdown, /copilot \/ core implementation/);
   assert.match(markdown, /codex \/ core implementation/);
   assert.match(markdown, /no findings/);
+});
+
+test('T10b: provider credit drives no-credit / low-credit / credit-unknown', () => {
+  const dshLane = lane({ agent: 'dsh', model: 'deepseek-v4-pro', flags: '--profile headless', verifiedAt: new Date(NOW - 3600e3).toISOString() });
+  const base = {
+    fleet: { project: 'proj', lanes: [dshLane, lane({ verifiedAt: new Date(NOW - 3600e3).toISOString() })] },
+    agents: [{ id: 'dsh', currentModel: 'deepseek-v4-pro' }, { id: 'copilot', currentModel: 'mai-code-2' }],
+    snapshot: { workers: [], models: {} }, runs: [], project: 'proj', now: NOW
+  };
+  const credits = (status, total) => ({ at: '2026-11-28T12:00:00.000Z', providers: { deepseek: { provider: 'deepseek', ok: status !== 'unknown', status, at: '2026-11-28T12:00:00.000Z', balances: total == null ? [] : [{ currency: 'USD', total }], error: status === 'unknown' ? 'auth' : null } } });
+
+  const empty = auditFleet({ ...base, credits: credits('empty', 0) });
+  const dsh = empty.lanes[0];
+  assert.equal(dsh.verdict, 'not-routable');
+  assert.equal(dsh.findings.find((f) => f.code === 'no-credit').severity, 'block');
+  assert.equal(empty.summary.creditsAt, '2026-11-28T12:00:00.000Z');
+  // copilot has no billing provider mapping: no credit finding, no Credit value.
+  assert.equal(empty.lanes[1].credit, null);
+  assert.ok(!empty.lanes[1].findings.some((f) => /credit/.test(f.code)));
+
+  const low = auditFleet({ ...base, credits: credits('low', 0.74) }).lanes[0];
+  assert.equal(low.findings.find((f) => f.code === 'low-credit').severity, 'warn');
+  assert.match(low.findings.find((f) => f.code === 'low-credit').detail, /0\.74 USD/);
+  assert.notEqual(low.verdict, 'not-routable');
+
+  const unknown = auditFleet({ ...base, credits: credits('unknown') }).lanes[0];
+  assert.equal(unknown.findings.find((f) => f.code === 'credit-unknown').severity, 'info');
+  assert.match(unknown.findings.find((f) => f.code === 'credit-unknown').detail, /auth/);
+
+  const unchecked = auditFleet({ ...base }).lanes[0];
+  assert.match(unchecked.findings.find((f) => f.code === 'credit-unknown').detail, /not checked/);
+
+  const md = auditMarkdown(auditFleet({ ...base, credits: credits('low', 0.74) }));
+  assert.match(md, /\| Credit \|/);
+  assert.match(md, /low \(0\.74 USD\)/);
 });

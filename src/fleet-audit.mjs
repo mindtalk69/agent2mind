@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { laneFreshness } from './capacity.mjs';
+import { billingProvider } from './provider-credit.mjs';
 
 // Auxiliary codex models are spawned for chores (review/formatting) and are not the model
 // the lane selected. Keep the list in one place so a new auxiliary model is a one-line change.
@@ -242,7 +243,17 @@ function externalEvidence(snapshot, project, agent) {
   return { status: matched ? 'matched' : 'none', sources };
 }
 
-function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, flagsChangedAt }) {
+function creditOf(credits, agentInfo, agent) {
+  const provider = billingProvider(agentInfo || { id: agent });
+  if (!provider) return null;
+  const entry = credits && credits.providers && credits.providers[provider];
+  if (!entry) return { provider, status: 'unknown', error: 'not checked', at: null, balances: [] };
+  return { provider, status: entry.status || 'unknown', error: entry.error || null, at: entry.at || null, balances: Array.isArray(entry.balances) ? entry.balances : [] };
+}
+
+const balanceText = (credit) => credit.balances.map((b) => `${b.total} ${b.currency}`.trim()).join(', ');
+
+function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, flagsChangedAt, credits }) {
   const agent = lane.agent;
   const pin = lane.model || null;
   const agentInfo = agents.get(agent) || null;
@@ -312,19 +323,27 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
   if (!capabilities.length && lane.generalist !== true) {
     findings.push({ code: 'no-capabilities', severity: 'warn', detail: 'lane declares no capabilities and is not a generalist' });
   }
+  const credit = creditOf(credits, agentInfo, agent);
+  if (credit && credit.status === 'empty') {
+    findings.push({ code: 'no-credit', severity: 'block', detail: `${credit.provider} account is empty${credit.balances.length ? ` (${balanceText(credit)})` : ''} at ${credit.at}` });
+  } else if (credit && credit.status === 'low') {
+    findings.push({ code: 'low-credit', severity: 'warn', detail: `${credit.provider} balance is low: ${balanceText(credit)} at ${credit.at}` });
+  } else if (credit && credit.status === 'unknown') {
+    findings.push({ code: 'credit-unknown', severity: 'info', detail: `${credit.provider} balance is unknown (${credit.error || 'no balance reported'}); run audit --credits` });
+  }
   if (!ready) findings.push({ code: 'not-ready', severity: 'block', detail: 'lane is not ready' });
   if (!enabled) findings.push({ code: 'disabled', severity: 'block', detail: 'lane is disabled' });
 
   const hasBlock = findings.some((finding) => finding.severity === 'block');
   const hasVerification = findings.some((finding) => finding.code === 'verification-old' || finding.code === 'verification-missing' || finding.code === 'verification-invalid');
   let verdict = 'ok';
-  if (!ready || !enabled || !live) verdict = 'not-routable';
+  if (!ready || !enabled || !live || (credit && credit.status === 'empty')) verdict = 'not-routable';
   else if (hasBlock || hasVerification) verdict = 'stale';
 
-  return { agent, lane: lane.lane || '', pin, live, lastRuns: agentRuns, external, capabilities, ready, enabled, findings, verdict };
+  return { agent, lane: lane.lane || '', pin, live, lastRuns: agentRuns, external, credit, capabilities, ready, enabled, findings, verdict };
 }
 
-export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.now(), freshnessDays, agentsGeneratedAt, flagsChangedAt } = {}) {
+export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.now(), freshnessDays, agentsGeneratedAt, flagsChangedAt, credits = null } = {}) {
   const current = typeof now === 'number' ? now : Date.parse(now);
   const stamp = Number.isFinite(current) ? current : Date.now();
   const flagsAt = timestampOrNull(flagsChangedAt);
@@ -335,7 +354,7 @@ export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.
     || null;
   const rows = Array.isArray(fleet && fleet.lanes) ? fleet.lanes.filter((lane) => lane && lane.agent) : [];
   const lanes = rows.map((lane) => buildLane({
-    lane, project: name, agents: index, snapshot, runs: Array.isArray(runs) ? runs : [], now: stamp, freshnessDays, flagsChangedAt: flagsAt
+    lane, project: name, agents: index, snapshot, runs: Array.isArray(runs) ? runs : [], now: stamp, freshnessDays, flagsChangedAt: flagsAt, credits
   }));
   const summary = {
     project: name,
@@ -344,7 +363,8 @@ export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.
     stale: lanes.filter((lane) => lane.verdict === 'stale').length,
     notRoutable: lanes.filter((lane) => lane.verdict === 'not-routable').length,
     flagsChangedAt: flagsAt == null ? null : new Date(flagsAt).toISOString(),
-    agentsGeneratedAt: generated
+    agentsGeneratedAt: generated,
+    creditsAt: (credits && credits.at) || null
   };
   return { project: name, generatedAt: new Date(stamp).toISOString(), lanes, summary };
 }
@@ -364,12 +384,12 @@ export function auditMarkdown(report) {
   const summary = (report && report.summary) || {};
   const out = [];
   out.push(`# Fleet audit — ${report && report.project ? report.project : '(unknown project)'}`, '');
-  out.push(`Generated ${report && report.generatedAt ? report.generatedAt : '—'} · agent evidence ${summary.agentsGeneratedAt || 'unavailable'}`);
+  out.push(`Generated ${report && report.generatedAt ? report.generatedAt : '—'} · agent evidence ${summary.agentsGeneratedAt || 'unavailable'} · credits ${summary.creditsAt || 'not checked'}`);
   out.push('');
   out.push(`Summary: ${summary.lanes || 0} lanes · ${summary.ok || 0} ok · ${summary.stale || 0} stale · ${summary.notRoutable || 0} not routable${summary.flagsChangedAt ? ` · flags changed ${summary.flagsChangedAt}` : ''}`);
   out.push('');
-  out.push('| Lane | Pin | Live | Last run used | External | Verdict |');
-  out.push('| --- | --- | --- | --- | --- | --- |');
+  out.push('| Lane | Pin | Live | Last run used | External | Credit | Verdict |');
+  out.push('| --- | --- | --- | --- | --- | --- | --- |');
   for (const lane of lanes) {
     const label = lane.lane ? `${lane.agent} / ${lane.lane}` : lane.agent;
     const last = lane.lastRuns && lane.lastRuns[0];
@@ -377,7 +397,8 @@ export function auditMarkdown(report) {
       ? `${last.used || '—'}${last.branch ? ` (${last.branch})` : ''}${utcMinute(last.at) ? ` ${utcMinute(last.at)}` : ''}`
       : '—';
     const external = lane.external ? `${lane.external.status}${lane.external.sources && lane.external.sources.length ? ` (${lane.external.sources.map((source) => source.source).join(', ')})` : ''}` : '—';
-    out.push(`| ${cell(label)} | ${cell(lane.pin)} | ${cell(lane.live)} | ${cell(used)} | ${cell(external)} | ${cell(lane.verdict)} |`);
+    const credit = lane.credit ? `${lane.credit.status}${lane.credit.balances.length ? ` (${balanceText(lane.credit)})` : ''}` : '—';
+    out.push(`| ${cell(label)} | ${cell(lane.pin)} | ${cell(lane.live)} | ${cell(used)} | ${cell(external)} | ${cell(credit)} | ${cell(lane.verdict)} |`);
   }
   out.push('');
   for (const lane of lanes) {

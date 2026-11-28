@@ -9,6 +9,7 @@
 node_modules/
 data/openrouter-models.json
 data/openrouter-credits.json
+data/provider-credits.json
 data/capabilities.json
 data/assignments.jsonl
 openrouter.key

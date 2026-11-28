@@ -1,0 +1,59 @@
+{
+  "id": "T10b-provider-credit",
+  "title": "Provider credit/balance in the fleet audit (empty account = not routable)",
+  "taskType": "core",
+  "capabilities": [
+    "core",
+    "security"
+  ],
+  "impact": "high",
+  "acceptance": [
+    "src/provider-credit.mjs reads the DeepSeek balance (GET https://api.deepseek.com/user/balance) with the key from the 600 provider vault, and reuses the OpenRouter credits reader; other providers are 'unknown', never 'ok'",
+    "status per provider: empty (is_available false or total <= 0), low (total < 2), ok, unknown; the error class (auth, http, network) is kept, the key and response headers never",
+    "cache data/provider-credits.json (mode 600) holds status, balances, key fingerprint and time only - no key",
+    "fleet audit: no-credit -> block + not-routable; low-credit -> warn; agent->billing provider mapping explicit (dsh -> deepseek; capacity provider openrouter -> openrouter)",
+    "CLI: audit reads the cache; audit --credits refreshes it live first",
+    "tests with fake fetch: ok/low/empty/401/network, key never in cache or output; npm test green"
+  ],
+  "files": [
+    "src/provider-credit.mjs",
+    "src/fleet-audit.mjs",
+    "src/cli.mjs",
+    "test/provider-credit.test.mjs",
+    "test/fleet-audit.test.mjs",
+    "docs/prd/2026-11-27-autonomous-loop.md",
+    "tasks/T10b-provider-credit.task.json",
+    ".gitignore"
+  ],
+  "verify": "node --test test/provider-credit.test.mjs test/fleet-audit.test.mjs && npm test && node src/cli.mjs audit agent2mind --credits",
+  "limits": {
+    "minutes": 30,
+    "costUsd": 5
+  },
+  "orchestratorException": {
+    "taskId": "T10b-provider-credit",
+    "reason": "Reads provider API keys from the 600 vault and sends them to the provider; secrets handling is reserved for the orchestrator (AGENTS.md, global CLAUDE.md rule 4).",
+    "alternatives": [
+      "dsh/codex: core-capable, but code that reads and transmits keys is not delegated",
+      "Read balances from agent logs (402 lines): rejected, only detects an empty account after a failed dispatch"
+    ],
+    "advantage": "Small read-only module following the existing openrouter.mjs credits pattern; one GET per provider; the audit already has the finding/verdict machinery.",
+    "files": [
+      "src/provider-credit.mjs",
+      "src/fleet-audit.mjs",
+      "src/cli.mjs",
+      "test/provider-credit.test.mjs",
+      "test/fleet-audit.test.mjs",
+      "docs/prd/2026-11-27-autonomous-loop.md",
+      "tasks/T10b-provider-credit.task.json",
+      ".gitignore"
+    ],
+    "acceptance": "as above",
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "node --test test/provider-credit.test.mjs test/fleet-audit.test.mjs && npm test",
+    "review": "two reviewers (codebuddy, muse)"
+  }
+}
