@@ -1225,6 +1225,16 @@ export function createAssessor(overrides = {}) {
         else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
         else if ((job.requires || []).includes('capacity') && activeWork().filter((a) => a.project === job.project).length < (local.maxConcurrent || 0)) reason = 'capacity freed';
         if (reason) {
+          // Same rule as api.submit for untrusted channels (T17b round-3 N2, T17d): re-check the stored
+          // paths before a reassessment resubmits them; a job whose paths no longer pass is held.
+          if (isUntrusted(job.task.channel)) {
+            const paths = checkTaskPaths(job.task, { roots: deps.projectRoots });
+            const changed = paths.ok && (paths.projectRoot !== job.task.projectRoot || (job.task.brief && paths.brief !== job.task.brief));
+            if (!paths.ok || changed) {
+              block(job, `reassessment refused: task paths changed or no longer valid (${paths.ok ? 'canonical path differs from the checked one' : paths.errors.join('; ')})`, ['orchestrator-decision'], 'awaiting-orchestrator', { paths });
+              continue;
+            }
+          }
           const r = store.submit(job.task, { now, reassess: reason });
           if (!r.duplicate) triggered.push({ id: r.job.id, reason });
         }

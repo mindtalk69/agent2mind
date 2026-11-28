@@ -1,5 +1,7 @@
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
+import * as P from './paths.mjs';
 import { envVar } from './agents.mjs';
 import { scanAgents } from './scan.mjs';
 
@@ -55,6 +57,29 @@ export function checkProjectDispatcher(file, { env = process.env, uid = typeof p
   if (!st.isFile()) return { ok: false, error: `dispatcher ${real} is not a regular file` };
   if (uid != null && st.uid !== 0 && st.uid !== uid) return { ok: false, error: `dispatcher ${real} is owned by uid ${st.uid}, not root or this user` };
   return { ok: true, file: real };
+}
+
+// Copy a checked dispatcher to a private, content-addressed 0700 file and return that path, so replacing
+// the checked file after the check cannot change what runs (T17a round-2 S3, T17d). The copy is kept:
+// agent-dispatch --bg re-executes itself via "$(realpath "$0")" in the background, so deleting it after
+// spawn would break that (T17d round-1 review B1). It lives in the state dir, not /tmp (noexec mounts).
+export function privateDispatcherCopy(file, { dir = path.join(P.STATE_DIR, 'dispatchers') } = {}) {
+  try {
+    const content = fs.readFileSync(file);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    fs.chmodSync(dir, 0o700);
+    const copy = path.join(dir, createHash('sha256').update(content).digest('hex'));
+    let current = null;
+    try { current = fs.readFileSync(copy); } catch { /* not there yet */ }
+    if (!current || !current.equals(content)) {
+      const tmp = `${copy}.tmp-${process.pid}-${Date.now()}`;
+      fs.writeFileSync(tmp, content, { mode: 0o700 });
+      fs.renameSync(tmp, copy);
+    }
+    fs.chmodSync(copy, 0o700);
+    if (!fs.readFileSync(copy).equals(content)) return { ok: false, error: 'dispatcher copy does not match the checked file' };
+    return { ok: true, path: copy };
+  } catch (e) { return { ok: false, error: `cannot copy dispatcher: ${e.message}` }; }
 }
 
 export function fleetPath(projectRoot) {

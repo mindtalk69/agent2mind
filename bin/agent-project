@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { validateLane, readFleet, checkProjectDispatcher } from '../src/lane.mjs';
+import { validateLane, readFleet, checkProjectDispatcher, privateDispatcherCopy } from '../src/lane.mjs';
 import { providerById } from '../src/provider-registry.mjs';
 import { canBind, providerFlags, providerEnv } from '../src/provider-adapters.mjs';
 import { providerEnvKey, providerGooseId } from '../src/provider-kinds.mjs';
@@ -222,7 +222,14 @@ function main() {
     const again = checkProjectDispatcher(fromFleet);
     if (!again.ok || again.file !== dispatcher) { console.error(`agent-project: dispatcher changed after it was checked; refusing to run it`); return 2; }
   }
-  const run = spawnSync(dispatcher, args, { stdio: 'inherit', env, cwd: project });
+  // A project-chosen dispatcher is run from a private copy made right after the check, so replacing the
+  // checked file afterwards changes nothing (T17a round-2 S3, T17d). Operator paths run as before.
+  let copy = null;
+  if (projectChosen) {
+    copy = privateDispatcherCopy(dispatcher);
+    if (!copy.ok) { console.error(`agent-project: ${copy.error}; refusing to run it`); return 2; }
+  }
+  const run = spawnSync(copy ? copy.path : dispatcher, args, { stdio: 'inherit', env, cwd: project });
   if (run.error) {
     recordCoordination({ type: 'dispatch.failed', project: path.basename(project), objective, taskId, agent: result.lane.agent, correlationId, handoffId, actor: 'dispatcher', status: 'failed', detail: run.error.message, data: { branch, error: run.error.code || 'spawn_error' } });
     console.error('agent-project: ' + run.error.message);
