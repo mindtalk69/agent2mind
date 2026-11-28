@@ -1,0 +1,48 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6.2-sol",
+  "task": "notices-ui-fix",
+  "base": "ed9cff2",
+  "head": "61ab8cd",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "public/app.js",
+      "line": 348,
+      "summary": "A GET started before dismissal can resolve after the forced refresh and restore the unread count, active row, Fleet pill and Architecture ring."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "public/app.js",
+      "line": 411,
+      "summary": "An affected worker loses its Architecture notice ring when the operator switches to Atomic or Neural because notice painting targets the hidden Cards/Characters grid."
+    },
+    {
+      "id": "N1",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 383,
+      "summary": "Polling replaces the open popover, closing expanded notice history and removing a focused control."
+    },
+    {
+      "id": "N2",
+      "severity": "should-fix",
+      "file": "public/notices-view.js",
+      "line": 138,
+      "summary": "A valid roster ID matching an inherited property, such as constructor, is treated as a Fleet badge entry and can be mutated instead of receiving its own entry."
+    }
+  ],
+  "checks": [
+    "Reviewed ed9cff2..61ab8cd and 1005791..61ab8cd against both briefs and AGENTS.md rule 10. Both committed diffs passed git diff --check and the paths match the briefs.",
+    "Node syntax checks passed on five files. The view suite passed 9/9, the combined suite passed 19/19, and npm test passed 1326/1326 with zero failures or skips. HTTP tests used loopback only.",
+    "Ephemeral HTTP fixture verified index and notices script delivery, dismissed booleans, and the dismissal round trip.",
+    "Runtime VM and source review covered HTML and attribute escaping, safe in-place Fleet writes, click handling, visibility-gated 60-second polling, normal dismissal painting and the stale-response regression.",
+    "Source review covered theme tokens, the Architecture renderer variants and the Cards/Characters recovery-line exception. A separate runtime probe reproduced the inherited-key lookup."
+  ],
+  "unverified": [
+    "Real-browser layout, visual contrast, keyboard focus and screen-reader behavior.",
+    "Operator production feed and real recovery events."
+  ]
+}
