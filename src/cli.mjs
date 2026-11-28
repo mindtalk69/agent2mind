@@ -204,9 +204,15 @@ if (cmd === 'audit') {
   for (const agent of [...new Set(found.fleet.lanes.filter((lane) => lane && lane.agent).map((lane) => lane.agent))]) {
     runs.push(...await dispatchRuns({ agent, home: P.HOME, worktreeRoot, since }));
   }
+  // The newest of the fleet pin update and the env file agent-dispatch sources on every run.
+  const flagTimes = [];
+  const fleetUpdated = Date.parse(found.fleet.updated);
+  if (Number.isFinite(fleetUpdated)) flagTimes.push(fleetUpdated);
+  try { flagTimes.push(fs.statSync(P.ENV_FILE).mtimeMs); } catch { /* a missing env file contributes nothing */ }
+  const flagsChangedAt = flagTimes.length ? Math.max(...flagTimes) : null;
   const report = auditFleet({
     fleet: found.fleet, agents: caps.agents, agentsGeneratedAt: caps.generatedAt, snapshot, runs,
-    project: projectName, freshnessDays: found.fleet.policy?.freshnessDays
+    project: projectName, freshnessDays: found.fleet.policy?.freshnessDays, flagsChangedAt
   });
   if (process.argv.includes('--json')) { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
   console.log(auditMarkdown(report));
