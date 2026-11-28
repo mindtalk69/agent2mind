@@ -38,6 +38,9 @@ function setup(t, { status, plan = false } = {}) {
   const coordinationFile = path.join(f.dir, 'coordination.jsonl');
   const events = [];
   const overrides = {
+    // T6 tests cover ingestion only; pin the reviewer policy instead of reading the live data/roles.json
+    // (T27 dispatches reviews when it is 'mandatory', which the operator set on 2026-11-28).
+    readRoles: () => ({ roles: { reviewer: { reviewerPolicy: 'disabled' } } }),
     store, planStore, exec: f.exec, now: () => NOW,
     readCaps: () => ({ agents: [] }), readRegistrySnapshot: () => null,
     readEvents: () => [], readFleet: () => ({ ok: false }),
