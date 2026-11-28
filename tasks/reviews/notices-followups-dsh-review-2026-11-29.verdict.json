@@ -1,0 +1,53 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "notices-followups",
+  "base": "bac6d5a",
+  "head": "6b3fc30",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "should-fix",
+      "file": "test/notices.test.mjs",
+      "line": 225,
+      "summary": "The notices-route test writes its failed run with the module-level at=2026-11-28T16:05:00.000Z as finished, while the spawned server calls runFailures() with the real clock. From 2026-12-12T16:05Z the run is older than RUN_MAX_AGE_DAYS and is dropped, so feed.unread becomes 1 instead of the asserted 2 at :267 (and the run/inbox source assertion at :268 fails). Simulated with a throwaway copy pinned to 2026-12-13: 1 !== 2 at :267. Non-blocking today (suite 1346/1346 on 2026-11-28) but a deterministic future failure. Fix by passing a relative finished (e.g. new Date().toISOString()) to the route fixture or giving the server a test-controlled now."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/notices-view.test.mjs",
+      "line": 320,
+      "summary": "overflowRingBody uses css.indexOf(selector), and the default selector is a suffix of the light selector html[data-theme=\"light\"] .atomic-overflow.has-notice-alert. Deleting only the default rule at public/style.css:4902 leaves the light rule matching the default lookup, so test 14 still passes 22/22 while a dark-theme operator loses the ring (the codex r4 N1 scenario). The explicit empty-body requirement is met (emptying both real bodies fails test 14, 21/22), so this is test strength only. Fix by parsing whole rules and comparing the selector text exactly, or requiring the base selector to start a rule."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/notices-view.js",
+      "line": 5,
+      "summary": "The module header still documents A2M_NOTICES as { bellLabel, panelHtml, agentBadges, archAlerts, kindLabel, shouldApply }, but the diff adds dismissSucceeded at :149 and exports it at :202. A reader using the documented surface misses the new export (the test harness reads N.dismissSucceeded directly). Add it to the list or replace the enumerated list with a pointer to the api object."
+    }
+  ],
+  "checks": [
+    "git diff bac6d5a 6b3fc30: one commit (6b3fc30), merge base bac6d5a; 5 files, +108/-12; git diff --check clean",
+    "scope: public/app.js, public/notices-view.js, src/notices.mjs, test/notices-view.test.mjs, test/notices.test.mjs; four are in the brief's Files allowlist, public/notices-view.js is named by acceptance item 1 (lead omission, not a muse scope violation); no package/lockfile, dependency or secret",
+    "node --check public/app.js && node --check src/notices.mjs && node --check public/notices-view.js -> pass",
+    "node --test test/notices.test.mjs test/notices-view.test.mjs -> 33 tests, 33 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, 681 ms",
+    "npm test -> 1346 tests, 1346 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0, 19.3 s (Node v22.23.3)",
+    "mutation M1: unguard await r.json() in public/app.js -> not ok 17 (a dismiss with an unreadable body still refreshes and toasts dismissed), 21/22",
+    "mutation M2: empty both real .atomic-overflow.has-notice-alert rule bodies in public/style.css -> not ok 14 (visible alert ring), 21/22",
+    "mutation M3: remove the stale-run filter in src/notices.mjs -> not ok 4 (runs older than RUN_MAX_AGE_DAYS...), 10/11",
+    "mutation M4: drop unparseable dates instead of keeping them -> not ok 4, 10/11",
+    "mutation M5: remove only the default CSS rule -> test 14 still passes 22/22 (N2)",
+    "clock simulation: pin runFailures default now to 2026-12-13 in a throwaway copy -> notices-route test fails 1 !== 2 at test/notices.test.mjs:267 (N1)",
+    "real-host read-only runFailures({roots:['/home/orca/projects']}) -> 1 run (5.2 d) kept; with the clock pinned before the cutoff 6 runs are candidates, the five dropped runs are 17.1-30.4 days old including the two October sim-koreksi runs",
+    "static trace: src/server.mjs:294 calls runFailures()/collectNotices(); public/app.js:517-535 is the only dismiss caller; public/style.css:4902-4903 are the two ring rules; no competing rule in public/compact-panel.css"
+  ],
+  "unverified": [
+    "Browser computed style / rendered overflow ring in light and dark themes; the CSS check is a source parser, not a rendered probe",
+    "Real truncated HTTP 200 dismiss body over the network; item 1 is covered by a stub whose json() rejects, not a live server",
+    "Full-suite flakiness: npm test run once (1346/1346) and the focused files once (33/33); no repeated-run check",
+    "Live dashboard on 7317/7417 was not started (none required for a read-only review)",
+    "Implementer's own report/transcript is not in the branch (commit body is only the brief heading), so the brief's 'say how' for item 1 cannot be checked from git",
+    "Screen-reader/touch behaviour of the dismiss toast and overflow button title/aria-label was not exercised"
+  ]
+}
