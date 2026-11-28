@@ -1,0 +1,78 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "T17b-security-mcp-submit",
+  "base": "590151c",
+  "head": "e55800d",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/mcp-guard.mjs",
+      "line": 22,
+      "summary": "isUntrusted is a denylist: an unrecognized channel string is treated as trusted and skips all path checks; no untrusted route can produce one today, but an allowlist would make fail-closed complete."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 753,
+      "summary": "TOCTOU remains between the dispatch re-check and the worker spawn; requires same-user write access, so the acceptance wording 'no symlink swap between check and dispatch' is slightly stronger than enforced."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1022,
+      "summary": "tick qualified-job reassessment still calls store.submit directly, bypassing api.submit; safe because the channel persists and the dispatch re-check gates, but two submit sites remain."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 470,
+      "summary": "Untrusted packages still pass base and timeout verbatim to agent-project; the guard checks only projectRoot and brief."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/mcp-guard.mjs",
+      "line": 37,
+      "summary": "projectRoot must be a direct child of a configured root, so nested .worktrees layouts need AGENT2MIND_PROJECT_ROOTS narrowed; containment-correct deployment detail."
+    },
+    {
+      "id": "N5",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 952,
+      "summary": "Legacy local jobs whose stored brief was relative are held by fail-closed canonical comparison until resubmitted; safe direction, but operators should expect it after upgrade."
+    },
+    {
+      "id": "N6",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 952,
+      "summary": "Canonical comparison is against stored task fields, so store-level tampering to a different valid in-project brief passes; requires the shared Linux user and no MCP route can do it."
+    }
+  ],
+  "checks": [
+    "git diff 590151c e55800d and git diff 83ab232 e55800d read in full; all submit/decide/store.submit callers enumerated",
+    "node --test test/security-mcp-submit.test.mjs -> 12 tests, 12 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "npm test -> 1095 tests, 1095 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "Round-2 B1 replay: legacy channel-less row refused at direct dispatch, authorize, retry, reassess and tick scheduled recovery (probes P4a-d, R1)",
+    "Round-2 S1 replay: authorize rejects swapped projectRoot or brief; authorize-then-swap is refused at dispatch (probes P6, P7, P8)",
+    "Channel downgrade attempts via in-process submit and real stdio MCP assessment_submit with in-package channel:local -> forced mcp/coordination and rejected when outside roots (probes P2, P3, S2, S3)",
+    "Compact-brief Hermes package (no planId) submitted over mcp and dispatched end to end with canonical paths (probe P1)",
+    "Channel preservation across failure and scheduled recovery verified; replacement jobs keep channel mcp and dispatch canonical paths (probes S1, R2)",
+    "Re-check precedes markDispatched (src/assessment.mjs:752-757 vs :759) and defaultDispatch uses canonical stored paths (:469)",
+    "git status --short clean apart from the two new review files"
+  ],
+  "unverified": [
+    "No live JEV/TypeSafe, agent-dispatch, provider CLI or external service; JEV and dispatch were stubbed",
+    "No HTTP server, daemon supervisor or real agent-project spawn; MCP exercised only as a stdio subprocess",
+    "Whether any production assessments.jsonl holds a channel-less poisoned row (the B1 precondition) was not checked",
+    "No real plan record used against a substituted-content package; round-1 plan-task binding question unchanged",
+    "Windows path.delimiter, trailing-separator or relative roots entries, symlinked fleet.json targets and multi-account AGENT2MIND_AGENT_HOME not exercised",
+    "The verdict validator module is not present on this branch; JSON checked against the schema text from 3b728cc:docs/review-verdict.md"
+  ]
+}
