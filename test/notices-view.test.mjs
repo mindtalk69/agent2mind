@@ -127,6 +127,16 @@ test('shouldApply drops a stale poll response so a pre-dismiss fetch never wins'
   assert.ok(!N.shouldApply(NaN, 1), 'non-numeric sequence never applies');
 });
 
+test('shouldApply enforces the dismiss floor even when the forced refresh fails', () => {
+  assert.ok(!N.shouldApply(1, 0, 2), 'pre-dismiss poll drops once the floor rises');
+  assert.ok(!N.shouldApply(2, 1, 2), 'a poll at the floor still drops');
+  assert.ok(N.shouldApply(3, 1, 2), 'the forced refresh past the floor applies');
+  assert.ok(N.shouldApply(4, 1, 3), 'a later poll applies');
+  assert.ok(N.shouldApply(2, 1), 'a missing floor keeps the old rule');
+  assert.ok(N.shouldApply(2, 1, undefined), 'an undefined floor keeps the old rule');
+  assert.ok(!N.shouldApply(NaN, 0, 2), 'non-numeric sequence never applies');
+});
+
 test('agentBadges gives prototype-named agents their own entry', () => {
   const ctor = mk({ id: 'cccccccccccc', title: 'Ctor failure', at: iso(5), agent: 'constructor' });
   const proto = mk({ id: 'dddddddddddd', title: 'Proto failure', at: iso(4), agent: '__proto__' });
@@ -136,6 +146,237 @@ test('agentBadges gives prototype-named agents their own entry', () => {
   assert.equal(badges['__proto__'].title, 'Proto failure');
   assert.equal(badges.constructor.count, 1);
   assert.equal(Object.getPrototypeOf(badges), null, 'null-prototype map cannot collide');
+});
+
+/* Wiring tests: app.js is a classic browser script (top-level DOM access), so
+ * it cannot be imported. These tests extract the real fetchNotices,
+ * dismissNoticesRequest, paintNoticeRings and paintNoticesPop functions from
+ * its source and run them against stubbed fetch/DOM. A reverted fix fails
+ * here — the shouldApply unit tests above only cover the rule, not the wiring.
+ * The extractor skips comments and quoted strings (no nested template or
+ * regex braces inside these four functions); each case also asserts a snippet
+ * unique to the current fix so a stale extraction fails loudly. */
+function extractAppFn(name, mustContain) {
+  const key = 'function ' + name + '(';
+  const at = app.indexOf(key);
+  assert.ok(at !== -1, name + ' is defined in app.js');
+  const start = app.slice(Math.max(0, at - 6), at) === 'async ' ? at - 6 : at;
+  let i = app.indexOf('{', at);
+  let depth = 0;
+  let quote = null;
+  let interp = 0;
+  let esc = false;
+  for (; i < app.length; i++) {
+    const c = app[i];
+    const nx = app[i + 1];
+    if (quote) {
+      if (esc) { esc = false; continue; }
+      if (c === '\\') { esc = true; continue; }
+      if (quote === '`' && c === '$' && nx === '{') { interp++; depth++; i++; continue; }
+      if (c === quote && !(quote === '`' && interp > 0)) { quote = null; continue; }
+      if (quote === '`' && interp > 0 && c === '{') { depth++; continue; }
+      if (quote === '`' && interp > 0 && c === '}') {
+        depth--; interp--;
+        if (depth === 0) break;
+        continue;
+      }
+      continue;
+    }
+    if (c === '/' && nx === '/') { const nl = app.indexOf('\n', i); i = nl === -1 ? app.length - 1 : nl; continue; }
+    if (c === '/' && nx === '*') { const end = app.indexOf('*/', i + 2); i = end === -1 ? app.length - 1 : end + 1; continue; }
+    if (c === "'" || c === '"' || c === '`') { quote = c; continue; }
+    if (c === '{') { depth++; continue; }
+    if (c === '}') {
+      depth--;
+      if (depth === 0) break;
+    }
+  }
+  const src = app.slice(start, i + 1);
+  assert.ok(mustContain.every((s) => src.includes(s)), name + ' extraction looks stale');
+  return src;
+}
+
+function makeNoticesHarness(deps) {
+  deps = deps || {};
+  const fns = [
+    extractAppFn('fetchNotices', ['NOTICES_FLOOR', 'new Promise']),
+    extractAppFn('dismissNoticesRequest', ['NOTICES_FLOOR = ++NOTICES_SEQ']),
+    extractAppFn('paintNoticeRings', ['overflowIds', 'syncAlerts']),
+    extractAppFn('paintNoticesPop', ['data-focus-key'])
+  ].join('\n');
+  const factory = new Function('deps', `
+    const fetch = deps.fetchFn;
+    const AbortSignal = deps.AbortSignalImpl;
+    const document = deps.documentImpl;
+    const CSS = deps.CSSImpl;
+    const toast = deps.toastFn;
+    const $ = deps.dollarFn;
+    const esc = deps.escFn;
+    function noticeView() { return deps.viewImpl; }
+    function paintNotices() { deps.paintFn(); }
+    let NOTICES = { notices: [], unread: 0, at: null };
+    let NOTICES_INFLIGHT = null;
+    let NOTICE_ALERTS = new Set();
+    let NOTICES_SEQ = 0;
+    let NOTICES_APPLIED = 0;
+    let NOTICES_FLOOR = 0;
+    ${fns}
+    return {
+      fetchNotices, dismissNoticesRequest, paintNoticeRings, paintNoticesPop,
+      snapshot: () => ({ NOTICES, NOTICES_INFLIGHT, NOTICES_SEQ, NOTICES_APPLIED, NOTICES_FLOOR, NOTICE_ALERTS })
+    };
+  `);
+  return factory({
+    fetchFn: deps.fetchFn,
+    AbortSignalImpl: deps.AbortSignalImpl || { timeout: () => ({}) },
+    documentImpl: deps.documentImpl || { querySelector: () => null, querySelectorAll: () => [] },
+    CSSImpl: deps.CSSImpl || { escape: (s) => String(s) },
+    toastFn: deps.toastFn || (() => {}),
+    viewImpl: deps.viewImpl || N,
+    paintFn: deps.paintFn || (() => {}),
+    dollarFn: (sel) => (deps.documentImpl || { querySelector: () => null }).querySelector(sel),
+    escFn: esc
+  });
+}
+
+const okJson = (obj) => ({ ok: true, json: async () => obj });
+
+function fakeRingEl(dataset) {
+  const on = new Set();
+  return {
+    dataset,
+    classList: {
+      toggle: (c, f) => { if (f) on.add(c); else on.delete(c); },
+      contains: (c) => on.has(c)
+    },
+    has: (c) => on.has(c)
+  };
+}
+
+test('a pre-dismiss poll cannot apply after POST success even if the forced GET fails', async () => {
+  let forced = false;
+  const gate = {};
+  gate.promise = new Promise((res) => { gate.release = res; });
+  const calls = [];
+  let gets = 0;
+  const fetchFn = (url) => {
+    calls.push(url);
+    if (url === '/api/notices/dismiss') { forced = true; return Promise.resolve(okJson({ ok: true })); }
+    gets++;
+    if (gets === 1) return Promise.resolve(okJson({ ok: true, notices: [], unread: 0, at: null }));
+    if (!forced) {
+      return gate.promise.then(() => okJson({
+        ok: true,
+        notices: [mk({ id: 'b2b2b2b2b2b2', title: 'Stale', agent: 'codex', at: iso(4) })],
+        unread: 2,
+        at: iso(4)
+      }));
+    }
+    return Promise.resolve({ ok: false, json: async () => null });
+  };
+  let paints = 0;
+  const toasts = [];
+  const h = makeNoticesHarness({ fetchFn, paintFn: () => { paints++; }, toastFn: (m) => toasts.push(m) });
+  await h.fetchNotices();
+  assert.equal(h.snapshot().NOTICES.unread, 0, 'seed fetch applies (no actionable notices)');
+  assert.equal(h.snapshot().NOTICES_APPLIED, 1);
+  const poll = h.fetchNotices();
+  await h.dismissNoticesRequest({ all: true });
+  assert.match(toasts.join(' '), /notice dismissed/);
+  assert.equal(h.snapshot().NOTICES_FLOOR, 3, 'POST success raises the floor past the poll');
+  gate.release();
+  await poll;
+  const s = h.snapshot();
+  assert.equal(s.NOTICES.unread, 0, 'the stale poll did not overwrite the feed');
+  assert.equal(s.NOTICES_APPLIED, 1, 'no newer state was applied in between');
+  assert.equal(paints, 1, 'only the seed fetch painted');
+  assert.deepEqual(calls.filter((u) => u === '/api/notices'), ['/api/notices', '/api/notices', '/api/notices']);
+});
+
+test('a synchronous setup throw cannot stick the shared poll promise', async () => {
+  const calls = [];
+  let failSync = true;
+  const fetchFn = () => {
+    calls.push(1);
+    if (failSync) throw new Error('AbortSignal.timeout is not a function');
+    return Promise.resolve(okJson({ ok: true, notices: [], unread: 0, at: null }));
+  };
+  const h = makeNoticesHarness({ fetchFn });
+  await h.fetchNotices();
+  assert.equal(calls.length, 1);
+  assert.equal(h.snapshot().NOTICES_INFLIGHT, null, 'the failed request cleared itself');
+  failSync = false;
+  await h.fetchNotices();
+  assert.equal(calls.length, 2, 'the next non-forced poll starts a new request');
+});
+
+test('paintNoticeRings rings the idle overflow and syncs the neural cache', async () => {
+  const fetchFn = () => Promise.resolve(okJson({
+    ok: true,
+    notices: [mk({ id: 'c3c3c3c3c3c3', title: 'Live', agent: 'codex', at: iso(1) })],
+    unread: 1,
+    at: iso(1)
+  }));
+  const routes = {};
+  const doc = { querySelector: () => null, querySelectorAll: (sel) => routes[sel] || [] };
+  const h = makeNoticesHarness({ fetchFn, documentImpl: doc });
+  await h.fetchNotices();
+  assert.ok(h.snapshot().NOTICE_ALERTS.has('codex'), 'seed fetch alerts for codex');
+  const neural = { synced: [], syncAlerts(alerts) { this.synced.push(new Set(alerts)); } };
+  globalThis.NEURAL_CTRL = neural;
+  try {
+    const overflow = fakeRingEl({ atomicSelect: '__idle', overflowIds: 'codex pi' });
+    const quiet = fakeRingEl({ atomicSelect: 'pi' });
+    const neuralEl = fakeRingEl({ neuralSelect: 'codex' });
+    routes['#arch-world [data-arch-agent]'] = [];
+    routes['#arch-atomic [data-atomic-select]'] = [overflow, quiet];
+    routes['#arch-neural [data-neural-select]'] = [neuralEl];
+    h.paintNoticeRings();
+    assert.ok(overflow.has('has-notice-alert'), 'overflow rings when a hidden id is alerted');
+    assert.ok(!quiet.has('has-notice-alert'), 'quiet visible node stays clean');
+    assert.ok(neuralEl.has('has-notice-alert'), 'neural node still toggles from the set');
+    assert.equal(neural.synced.length, 1, 'the neural cache is refreshed on the same pass');
+    assert.ok(neural.synced[0].has('codex'), 'the neural cache sees the same alert set');
+  } finally {
+    delete globalThis.NEURAL_CTRL;
+  }
+});
+
+test('a poll keeps focus on the Weekly audits and Dismissed summaries', async () => {
+  const list = [
+    mk({ id: 'l1l1l1l1l1l1', title: 'Live', at: iso(2) }),
+    mk({ id: 'a2a2a2a2a2a2', kind: 'audit', severity: 'info', title: 'Weekly audit', agent: null, project: null, branch: null, at: iso(60) }),
+    mk({ id: 'd3d3d3d3d3d3', title: 'Gone', dismissed: true, at: iso(120) })
+  ];
+  const fetchFn = () => Promise.resolve(okJson({ ok: true, notices: list, unread: 1, at: iso(1) }));
+  const focused = [];
+  const pop = {
+    hidden: false,
+    html: '',
+    set innerHTML(v) { this.html = v; },
+    get innerHTML() { return this.html; },
+    details: [
+      { className: 'notices-audits', open: true },
+      { className: 'notices-dismissed', open: false }
+    ],
+    querySelectorAll(sel) { return sel === 'details' ? this.details : []; },
+    querySelector(sel) {
+      return {
+        '[data-focus-key="audits"]': { focus: () => focused.push('audits') },
+        '[data-focus-key="dismissed"]': { focus: () => focused.push('dismissed') }
+      }[sel] || null;
+    },
+    contains(el) { return el === active; }
+  };
+  const active = { dataset: { focusKey: 'audits' } };
+  const doc = { querySelector: (sel) => (sel === '#notices-pop' ? pop : null), querySelectorAll: () => [], activeElement: active };
+  const h = makeNoticesHarness({ fetchFn, documentImpl: doc });
+  await h.fetchNotices();
+  h.paintNoticesPop();
+  assert.ok(pop.html.includes('data-focus-key="audits"'), 'audits summary carries a stable key');
+  assert.ok(pop.html.includes('data-focus-key="dismissed"'), 'dismissed summary carries a stable key');
+  assert.ok(pop.details[0].open, 'the open group is re-opened');
+  assert.deepEqual(focused, ['audits'], 'focus returns to the surviving summary');
 });
 
 test('the dashboard loads the module and wires the bell, the cards and the fetch', () => {
@@ -156,4 +397,13 @@ test('the dashboard loads the module and wires the bell, the cards and the fetch
   assert.match(refresh, /fetchNotices\(\)/, 'Refresh state refreshes the feed');
   assert.match(app, /document\.hidden[^]*fetchNotices|fetchNotices[^]*document\.hidden/, 'the 60 s poll pauses while hidden');
   assert.match(app, /data-dismiss/, 'dismiss buttons are handled');
+});
+
+test('the dashboard wires the dismiss floor, overflow ring, summary focus and neural sync', () => {
+  assert.match(app, /NOTICES_FLOOR/, 'dismiss floor state exists');
+  assert.match(app, /NOTICES_FLOOR = \+\+NOTICES_SEQ/, 'POST success raises the floor');
+  assert.match(app, /shouldApply\(seq, NOTICES_APPLIED, NOTICES_FLOOR\)/, 'the poll rule consults the floor');
+  assert.match(app, /overflowIds/, 'the folded ids travel on the overflow button');
+  assert.match(app, /data-focus-key/, 'summaries carry stable focus keys');
+  assert.match(app, /syncAlerts/, 'the neural cache is refreshed on the poll path');
 });

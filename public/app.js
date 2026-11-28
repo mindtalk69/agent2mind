@@ -332,10 +332,12 @@ let NOTICES = { notices: [], unread: 0, at: null };
 let NOTICES_INFLIGHT = null;
 let NOTICE_ALERTS = new Set();
 // B1: every GET /api/notices takes the next sequence number; a response
-// applies only if newer than the last applied one, so a poll started before
-// a dismiss can never overwrite the forced fetch after it.
+// applies only if newer than the last applied one and past the dismiss
+// floor, so a poll started before a dismiss can never overwrite the state
+// fetched after it — even when the forced refresh fails.
 let NOTICES_SEQ = 0;
 let NOTICES_APPLIED = 0;
+let NOTICES_FLOOR = 0;
 
 function noticeView() {
   return (typeof A2M_NOTICES !== 'undefined' && A2M_NOTICES) || null;
@@ -352,13 +354,21 @@ async function fetchNotices(force) {
   // Overlapping callers share one request.
   if (NOTICES_INFLIGHT && !force) return NOTICES_INFLIGHT;
   const seq = ++NOTICES_SEQ;
-  let mine = null;
-  mine = (async () => {
+  // B3: register the shared promise before any request code runs, so a
+  // synchronous setup throw (already-settled promise, finally already run)
+  // cannot leave a stale promise registered — the next non-forced poll
+  // always starts a new request.
+  let settle = null;
+  const mine = new Promise((resolve) => { settle = resolve; });
+  NOTICES_INFLIGHT = mine;
+  (async () => {
     try {
       const r = await fetch('/api/notices', { signal: AbortSignal.timeout(8000) });
       const data = r.ok ? await r.json() : null;
       const view = noticeView();
-      const fresh = !view || typeof view.shouldApply !== 'function' || view.shouldApply(seq, NOTICES_APPLIED);
+      const fresh = view && typeof view.shouldApply === 'function'
+        ? view.shouldApply(seq, NOTICES_APPLIED, NOTICES_FLOOR)
+        : (seq > NOTICES_APPLIED && seq > NOTICES_FLOOR);
       if (data && data.ok && fresh) {
         NOTICES = {
           notices: Array.isArray(data.notices) ? data.notices : [],
@@ -375,8 +385,7 @@ async function fetchNotices(force) {
       if (NOTICES_INFLIGHT === mine) NOTICES_INFLIGHT = null;
     }
     return NOTICES;
-  })();
-  NOTICES_INFLIGHT = mine;
+  })().then(settle, settle);
   return mine;
 }
 
@@ -409,15 +418,19 @@ function paintNoticesPop() {
   if (active && pop.contains(active)) {
     if (active.dataset && active.dataset.dismiss) focusKey = 'dismiss:' + active.dataset.dismiss;
     else if (active.hasAttribute && active.hasAttribute('data-dismiss-all')) focusKey = 'dismiss-all';
+    // N1: the group summaries are focusable controls too — track them by
+    // their stable key so a poll keeps focus on Weekly audits / Dismissed.
+    else if (active.dataset && active.dataset.focusKey) focusKey = 'focus:' + active.dataset.focusKey;
   }
   pop.innerHTML = view.panelHtml(NOTICES.notices, { esc, now: Date.now() });
   pop.querySelectorAll('details').forEach((d) => {
     if (openGroups.has(d.className)) d.open = true;
   });
   if (focusKey) {
-    const target = focusKey === 'dismiss-all'
-      ? pop.querySelector('[data-dismiss-all]')
-      : pop.querySelector(`[data-dismiss="${CSS.escape(focusKey.slice(8))}"]`);
+    let target = null;
+    if (focusKey === 'dismiss-all') target = pop.querySelector('[data-dismiss-all]');
+    else if (focusKey.startsWith('dismiss:')) target = pop.querySelector(`[data-dismiss="${CSS.escape(focusKey.slice(8))}"]`);
+    else if (focusKey.startsWith('focus:')) target = pop.querySelector(`[data-focus-key="${CSS.escape(focusKey.slice(6))}"]`);
     if (target) target.focus();
   }
 }
@@ -453,8 +466,23 @@ function paintNoticeRings() {
   });
   document.querySelectorAll('#arch-atomic [data-atomic-select]').forEach((el) => {
     const id = el.dataset.atomicSelect;
-    if (id && id !== '__idle') el.classList.toggle('has-notice-alert', NOTICE_ALERTS.has(id));
+    // B2b: the __idle overflow button hides folded agents — ring it when any
+    // hidden id is alerted (renderOverflow stores them on the button).
+    if (id === '__idle') {
+      const hidden = String(el.dataset.overflowIds || '').split(' ').filter(Boolean);
+      el.classList.toggle('has-notice-alert', hidden.some((x) => NOTICE_ALERTS.has(x)));
+      return;
+    }
+    if (id) el.classList.toggle('has-notice-alert', NOTICE_ALERTS.has(id));
   });
+  // B2 (Neural): a DOM-only toggle would be cleared by the next paintNode,
+  // which re-derives the ring from the cached def — update the cache too so
+  // both paths agree. The toggle stays so a missing controller still paints.
+  try {
+    if (typeof NEURAL_CTRL !== 'undefined' && NEURAL_CTRL && typeof NEURAL_CTRL.syncAlerts === 'function') {
+      NEURAL_CTRL.syncAlerts(NOTICE_ALERTS);
+    }
+  } catch {}
   document.querySelectorAll('#arch-neural [data-neural-select]').forEach((el) => {
     el.classList.toggle('has-notice-alert', NOTICE_ALERTS.has(el.dataset.neuralSelect));
   });
@@ -486,6 +514,9 @@ async function dismissNoticesRequest(body) {
     toast('dismiss failed: ' + String((e && e.message) || e));
     return;
   }
+  // B1 floor: invalidate every request started before this POST, so none
+  // of them may apply afterwards — even if the forced refresh fails.
+  NOTICES_FLOOR = ++NOTICES_SEQ;
   await fetchNotices(true);
   toast('notice dismissed');
 }

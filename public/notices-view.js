@@ -109,14 +109,14 @@
       ? `<ul class="notices-list">${main.map((n) => itemHtml(n, escape, opts.now)).join('')}</ul>`
       : `<p class="notices-empty">${escape('Nothing needs you')}</p>`;
     var auditBlock = audits.length
-      ? `<details class="notices-audits"><summary>${escape('Weekly audits')} (${audits.length})</summary>`
+      ? `<details class="notices-audits"><summary data-focus-key="audits">${escape('Weekly audits')} (${audits.length})</summary>`
         + `<ul class="notices-list">${audits.map((n) => itemHtml(n, escape, opts.now)).join('')}</ul></details>`
       : '';
     var dismissAll = main.length
       ? `<button type="button" class="notices-dismiss-all" data-dismiss-all>${escape('Dismiss all')}</button>`
       : '';
     var dismissedBlock = dismissed.length
-      ? `<details class="notices-dismissed"><summary>${escape('Dismissed')} (${dismissed.length})</summary>`
+      ? `<details class="notices-dismissed"><summary data-focus-key="dismissed">${escape('Dismissed')} (${dismissed.length})</summary>`
         + `<ul class="notices-list">${dismissed.map((n) => itemHtml(n, escape, opts.now, false)).join('')}</ul></details>`
       : '';
     return `<div class="notices-panel">${body}${auditBlock}${dismissAll}${dismissedBlock}</div>`;
@@ -131,11 +131,14 @@
 
   // Sequence rule for the GET /api/notices poll: a response started before
   // a dismiss must never overwrite the state fetched after it. Each fetch
-  // takes the next sequence number; only a newer response applies.
-  function shouldApply(seq, lastApplied) {
+  // takes the next sequence number; only a newer response applies. A dismiss
+  // POST success raises the floor past every outstanding request, so even
+  // when the forced refresh afterwards fails, an older poll still drops.
+  function shouldApply(seq, lastApplied, floor) {
     var s = Number(seq);
     var last = Number(lastApplied);
     if (!Number.isFinite(s)) return false;
+    if (Number.isFinite(Number(floor)) && s <= Number(floor)) return false;
     if (!Number.isFinite(last)) return true;
     return s > last;
   }

@@ -252,19 +252,6 @@
     return s.length > 18 ? s.slice(0, 17) + '…' : (s || 'task');
   }
 
-  // Operator notices (B2): whether an agent id is in the alert set. Accepts
-  // the Set used by the dashboard, an array, or an id-keyed map.
-  function hasNoticeAlert(id, alerts) {
-    if (id == null || id === '') return false;
-    const key = String(id);
-    if (alerts instanceof Set) return alerts.has(id) || alerts.has(key);
-    if (Array.isArray(alerts)) return alerts.indexOf(id) !== -1 || alerts.indexOf(key) !== -1;
-    if (alerts && typeof alerts === 'object') {
-      return Object.prototype.hasOwnProperty.call(alerts, key) && !!alerts[key];
-    }
-    return false;
-  }
-
   // Telemetry row for the panel. Unknown values stay "unavailable", never invented.
   function telemetryFor(task) {
     if (!task) return null;
@@ -326,7 +313,7 @@
   var api = {
     hashStr, accentFor, semanticColor, SEMANTIC, SEMANTIC_HEX, edgeCategory, EDGE_CATS,
     categoryTone, packetDuration, anchorFor, graphStep, dedupeKey, normalizeEvent,
-    shortTask, telemetryFor, SPEEDS, clampSpeed, filterGraph, hasNoticeAlert
+    shortTask, telemetryFor, SPEEDS, clampSpeed, filterGraph
   };
 
   /* ---------- DOM controller ------------------------------------------------ */
@@ -1119,7 +1106,26 @@
       for (const [, n] of state.nodes) n.btn.classList.toggle('is-selected', n.id === id);
     }
 
-    return { mount, sync, ingest, destroy, setSelected, state, fit };
+    // Operator notices (B2): refresh the cached alert flags without a full
+    // sync, so a live ring cannot be cleared by the next paintNode (pin,
+    // labels, drag). Reads the same agent ids paintNoticeRings toggles.
+    function syncAlerts(alerts) {
+      const has = (id) => {
+        if (alerts instanceof Set) return alerts.has(id);
+        if (Array.isArray(alerts)) return alerts.indexOf(id) !== -1;
+        return false;
+      };
+      for (const [id, n] of state.nodes) {
+        if (!n || !n.def || n.def.role || id === 'orchestrator') continue;
+        const on = has(id);
+        if (!!n.def.alert !== on || n.btn.classList.contains('has-notice-alert') !== on) {
+          n.def.alert = on;
+          paintNode(n);
+        }
+      }
+    }
+
+    return { mount, sync, ingest, destroy, setSelected, syncAlerts, state, fit };
   }
 
   api.createController = createController;

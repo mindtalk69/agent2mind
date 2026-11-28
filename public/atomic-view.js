@@ -204,19 +204,6 @@
     return [ev.type || ev.kind, ev.taskId, ev.agent, ev.from, ev.to, ev.at].map(String).join('|');
   }
 
-  // Operator notices (B2): whether an agent id is in the alert set. Accepts
-  // the Set used by the dashboard, an array, or an id-keyed map.
-  function hasNoticeAlert(id, alerts) {
-    if (id == null || id === '') return false;
-    var key = String(id);
-    if (alerts instanceof Set) return alerts.has(id) || alerts.has(key);
-    if (Array.isArray(alerts)) return alerts.indexOf(id) !== -1 || alerts.indexOf(key) !== -1;
-    if (alerts && typeof alerts === 'object') {
-      return Object.prototype.hasOwnProperty.call(alerts, key) && !!alerts[key];
-    }
-    return false;
-  }
-
   // Narrow panels: group excess idle agents behind a "+N idle" node,
   // prioritizing agents with active work. Returns {visible, overflow}.
   function groupNodes(nodes, maxVisible) {
@@ -247,7 +234,7 @@
     hashStr, homePhase, orbitFor, ringCountFor, ringPeriodMs, orbitParams,
     orbitAngle, nodePos, nucleusPos, accentFor, travelDuration, routeKind,
     dedupeKey, groupNodes, maxVisibleFor, reducedMotionEnv,
-    labelHalf, fitScale, separateAngles, hasNoticeAlert,
+    labelHalf, fitScale, separateAngles,
     RING_PERIOD_MS
   };
 
@@ -527,9 +514,14 @@
       return null;
     }
 
+    // B2b: an alerted agent folded behind "+N idle" (narrow panel) keeps no
+    // individual node, so the overflow button itself carries the ring and
+    // names the alerted ids. paintNoticeRings re-derives the ring live from
+    // the stored ids when the alert set changes between syncs.
     function renderOverflow(overflow) {
-      state.overflowIds = overflow.map((a) => a.id);
-      const n = overflow.length;
+      const list = Array.isArray(overflow) ? overflow : [];
+      state.overflowIds = list.map((a) => a.id);
+      const n = list.length;
       if (!n) {
         if (state.overflowBtn && state.overflowBtn.parentNode) {
           state.overflowBtn.parentNode.removeChild(state.overflowBtn);
@@ -546,8 +538,17 @@
         state.nodeLayer.appendChild(btn);
         state.overflowBtn = btn;
       }
+      const alertIds = list.filter((a) => a && a.alert).map((a) => String(a.id));
+      state.overflowBtn.dataset.overflowIds = list.map((a) => String(a.id)).join(' ');
+      state.overflowBtn.classList.toggle('has-notice-alert', alertIds.length > 0);
+      const label = n + ' idle agents grouped — activate to inspect';
       state.overflowBtn.textContent = '+' + n + ' idle';
-      state.overflowBtn.setAttribute('aria-label', n + ' idle agents grouped — activate to inspect');
+      state.overflowBtn.title = alertIds.length
+        ? label + ' — notice alert for ' + alertIds.join(', ')
+        : label;
+      state.overflowBtn.setAttribute('aria-label', alertIds.length
+        ? label + ' — notice alert for ' + alertIds.join(', ')
+        : label);
     }
 
     /* ----- layout: full 360 deg slow revolution ----------------------------- */
