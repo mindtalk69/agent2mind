@@ -206,7 +206,8 @@
       "verified": "2026-11-25",
       "log_lines": 0,
       "flags": "--dangerously-skip-permissions --model hy3",
-      "note": "Assigned by the user on 2026-11-25 for the roles-provider-selection independent review after dsh ran out of credits."
+      "note": "Assigned by the user on 2026-11-25 for the roles-provider-selection independent review after dsh ran out of credits.",
+      "verifiedAt": "2026-11-28T15:27:37.557Z"
     },
     {
       "agent": "copilot",
