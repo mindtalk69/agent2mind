@@ -81,3 +81,5 @@ npm test
 No new dependencies. Never print secrets (session files can contain prompts: output only model names, counts, branch, time).
 Follow `.agents/skills/karpathy-guidelines/SKILL.md`. Budget: project default.
 Reviewers: codebuddy (roles.json reviewer, mandatory) + muse.
+
+<!-- agent2mind: agent=dsh branch=agent/dsh/fleet-audit base=dc51760 -->
