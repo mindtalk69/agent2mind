@@ -110,6 +110,11 @@ function append(file, event, mode = 0o600) {
   try { fs.chmodSync(file, mode); } catch {}
 }
 
+export function appendCoordinationInbox(event, { file = coordinationInboxPath() } = {}) {
+  try { append(file, event); return true; }
+  catch { return false; /* the coordination log is authoritative */ }
+}
+
 function readLines(file, warnings) {
   let raw;
   try { raw = fs.readFileSync(file, 'utf8'); }

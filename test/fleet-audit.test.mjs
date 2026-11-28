@@ -458,9 +458,10 @@ test('T10b: provider credit drives no-credit / low-credit / credit-unknown', () 
   assert.equal(dsh.verdict, 'not-routable');
   assert.equal(dsh.findings.find((f) => f.code === 'no-credit').severity, 'block');
   assert.equal(empty.summary.creditsAt, '2026-11-28T12:00:00.000Z');
-  // copilot has no billing provider mapping: no credit finding, no Credit value.
-  assert.equal(empty.lanes[1].credit, null);
+  // Unmapped agents have explicit unknown credit in JSON and a dash in Markdown.
+  assert.deepEqual(empty.lanes[1].credit, { status: 'unknown', provider: null });
   assert.ok(!empty.lanes[1].findings.some((f) => /credit/.test(f.code)));
+  assert.match(auditMarkdown(empty), /^\| copilot .* \| — \| ok \|$/m);
 
   const low = auditFleet({ ...base, credits: credits('low', 0.74) }).lanes[0];
   assert.equal(low.findings.find((f) => f.code === 'low-credit').severity, 'warn');

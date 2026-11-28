@@ -52,6 +52,7 @@ import { ADAPTERS, canBind } from './provider-adapters.mjs';
 import { researchProviderSupport, researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
 import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
+import { startAuditSchedule } from './audit-schedule.mjs';
 import { createPlanStore, planSummary } from './plan.mjs';
 import { startAssessmentSupervisor } from './assessment.mjs';
 import { createAdminActions } from './admin-actions.mjs';
@@ -376,6 +377,14 @@ function liveFeed(source, run) {
 const COORDINATION_SUPERVISOR = startCoordinationSupervisor({
   onReport: (result) => console.log('  coordination supervisor: ' + result.appended.length + ' notification(s)')
 });
+
+if (process.env.A2M_FLEET_AUDIT !== 'off' && !process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
+  startAuditSchedule({
+    onReport: ({ posted }) => {
+      for (const event of posted) console.log(`  fleet audit supervisor [${event.severity}] ${event.project}: ${event.detail}`);
+    }
+  });
+}
 
 // Hermes assessment supervisor: cheap file/hash checks every 30s; external
 // lookups and JEV run only for a queued, resumable or changed assessment.
