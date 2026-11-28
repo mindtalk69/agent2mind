@@ -1,0 +1,67 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "projects-lane-health-fix",
+  "base": "8394018",
+  "head": "2da2c31",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/projects-audit.mjs",
+      "line": 63,
+      "summary": "startCompute() invokes the async IIFE before assigning flight = entry, so a synchronous throw from compute() runs the finally while flight is still the previous entry (or null), does not clear the new entry, and then publishes a rejected flight that is never cleared. Probe: compute() that throws synchronously -> first get() rejects (calls=1) and three further non-refresh get() calls return the same rejected promise without recomputing (calls stays 1); with an expired cached value the throw blocks non-refresh reads (calls stays 2) until a refresh get() recovers. The brief's throw-does-not-poison case is only partly met: the committed test uses Promise.reject (test/projects-audit.test.mjs:142-153), which the awaited-rejection path handles; a synchronous throw is untested. The server route is unaffected because src/server.mjs:109 passes an async compute(). Fix: assign flight = entry before the async IIFE (or wrap compute as Promise.resolve().then(compute)) and add a synchronous-throw test."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/projects-audit.mjs",
+      "line": 84,
+      "summary": "The `flight.started > at` branch is unreachable with a monotonic clock: a live flight records `started` in startCompute() (:51) before any later get() reads `at` (:79), so started <= at; the no-flight case is already handled at :81. The guard is harmless and logically correct if time moved backwards or now() were reentrant, and strict > is conservative when the timestamps are equal (it queues one more), but the comment claims a case the implementation cannot reach. No behavior change required."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/projects-audit.mjs",
+      "line": 68,
+      "summary": "refreshAfter() returns the existing `queued` promise whenever one is set, so a refresh that arrives while the queued post-flight compute is still running is served by that already-started run. Scenario: tab A refreshes during compute A, so B is queued; while B runs, tab B (or a third Rescan) refreshes and receives B's result, which can be one audit pass (~8-12 s) older than its request. This is the brief's explicit 'at most one queued' cap, and the single-tab client serializes requests, so it needs concurrent clients/tabs; note only."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 9286,
+      "summary": "archRefreshState() (header #rescan, public/index.html:112; Architecture #arch-refresh, :425) calls load(true, true), and load() calls fetchLaneAudit(false), so the header 'Refresh state' repaints lane health from the server's up-to-5-minute cache. Only the Projects toolbar 'Rescan checked docs' -> applyRescanDocs() (public/app.js:9658) forces ?refresh=1, and that path rewrites docs first. This matches the brief's 'only the Projects Rescan action' scope and is acceptable; it is a UX note that the prominent header refresh does not freshen lane health, and adding a second forcing path would be a new scope decision."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 1641,
+      "summary": "The six new tests exercise only createProjectsAuditCache (test/projects-audit.test.mjs:75-153); npm test still does not exercise laneAuditFlight/laneAuditRefreshQueued, the GET /api/projects/audit route's use of the cache (src/server.mjs:821), or the applyRescanDocs() -> ?refresh=1 wiring, so a regression in those paths would stay green. Not a brief requirement (its tests target the cache), and round 1 already noted the route gap; a handler-level test with an injected compute or a client fixture would close it."
+    }
+  ],
+  "checks": [
+    "git diff --stat 8394018 2da2c31: 4 files (public/app.js, src/projects-audit.mjs, src/server.mjs, test/projects-audit.test.mjs), +197/-31, all in the brief's Files allowlist; git diff --name-status a2ca240 2da2c31: 5 files (plus public/style.css), all in the allowlist; data/package/lockfile and adjacent-module diffs are empty and public/style.css is unchanged from round 1; git diff 8394018 2da2c31 --check clean; git merge-base --is-ancestor 8394018 2da2c31 confirms the base",
+    "node --check src/server.mjs && node --check public/app.js && node --check src/projects-audit.mjs && node --check test/projects-audit.test.mjs: 4/4 pass",
+    "node --test test/projects-audit.test.mjs: 10 tests, 10 pass, 0 fail, 0 skipped, 0 todo (122 ms); the six new tests cover concurrent get() once, TTL hit/expiry, refresh bypass, one queued refresh during a running compute, coalesced repeated refreshes, and an asynchronously rejecting compute not poisoning the cache (the synchronous-throw gap is S1)",
+    "npm test: 1295 tests, 1295 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (18.9 s), i.e. +6 over round 1's 1289, matching the six new tests",
+    "grep -n 'fetchLaneAudit' public/app.js: definition :1641, fetchLaneAudit(false) at :341 in load(), fetchLaneAudit(true) at :9658 in applyRescanDocs(); no other call",
+    "grep -n 'load(true' public/app.js: 28 call sites (Apply, add/remove agent, provider bind, lane apply, docs apply, archRefreshState, etc.), all routed through load(), whose audit call is always fetchLaneAudit(false), so none sends ?refresh=1 to /api/projects/audit",
+    "grep -rn 'projects/audit' public src test: only the client fetch at public/app.js:1653 and the server route at src/server.mjs:821",
+    "ad-hoc node probe (no repo edits): a refresh queued behind a rejecting compute still ran and resolved a second compute (calls=2); a refresh arriving during the queued post-flight compute was coalesced into that already-started run (calls=2), the documented at-most-one-queued cap (N2); a synchronous throw from compute left the rejected flight stuck across three non-refresh get() calls (calls stayed 1, and stayed 2 after a cached value) while a refresh recovered (S1)",
+    "static review of the route: GET /api/projects/audit remains inside the global authorized() gate and now awaits projectsAuditCache.get({refresh: ... === '1'}) in a try/catch returning a 500 {ok:false,error}; the compute body is the old 12-project loop verbatim, so the payload shape is unchanged",
+    "static review of the client loop: one flight, sequential requests, paintLaneCells() after each result, the queued flag consumed before the next request, and laneAuditFlight cleared only in finally; no await between the queued check and finally, so no refresh can be lost",
+    "manual criterion: the changed Rescan handler is applyRescanDocs() at public/app.js:9641, reached from #rescan-docs 'Rescan checked docs' (public/index.html:284) via openRescanDocs() and the modal's [data-rescan-apply] click (public/app.js:10432); the grep output above lists no other load(true) path that sends ?refresh=1",
+    "karpathy/rule 10: surgical 4-file diff in the allowlist, no adjacent refactor, no new dependency, existing esc/paint patterns reused; the only speculative-looking code is the unreachable guard in N1 and it does not change behavior",
+    "this review edited no implementation file; git status was clean before writing the two report files"
+  ],
+  "unverified": [
+    "End-to-end route coalescing and latency were not re-measured: no server was started (7317/7417 forbidden; no spare-port harness needed for the cache logic). The cache semantics are unit-tested and the route wiring is a direct await projectsAuditCache.get(...)",
+    "No browser session or real Rescan click; the header/toolbar split, the client queueing loop and the modal wiring were verified by reading public/app.js/public/index.html, not in a browser",
+    "No real audit compute: scanAllAsync() + 12 runFleetAudit() calls and any provider-credit reads were not run in this review; only the cache helper was exercised with fake computes",
+    "The ad-hoc queue probes (queued refresh behind a failed compute; refresh during the queued run) are not committed tests",
+    "No visual pill/theme rendering check; public/style.css is untouched by this fix and was reviewed in round 1",
+    "The branch has no muse implementation report; the brief's manual criterion is supplied by this review's grep evidence, not by a branch artifact"
+  ]
+}
