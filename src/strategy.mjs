@@ -84,7 +84,7 @@ export function loadStrategy(scan) {
     s.projects = s.projects || {};
     for (const p of scan.projects) if (!s.projects[p.name]) s.projects[p.name] = { apply: p.dispatches > 0, agents: p.agentsUsed.filter((x) => byId(x)) };
     // A removal is pending only while fleet.json still has the lane; once Apply dropped it, forget it
-    // so a lane added back to fleet.json by hand is not dropped again (PRD T12). In memory only.
+    // so a lane added back to fleet.json by hand is not dropped again (PRD T12).
     // The pruned lists are written back (only the `removed` fields), so a stale marker on disk
     // cannot become pending again when the lane is later restored in fleet.json.
     const pruned = {};

@@ -9,7 +9,7 @@
   "acceptance": [
     "mergeFleet keeps existing fleet.json lanes the strategy does not list, unchanged, unless the strategy records them in projects[name].removed",
     "assignProjectAgents: remove adds the id to projects[name].removed; assign takes it out",
-    "loadStrategy drops removed entries whose lane is already gone from fleet.json (in memory)",
+    "loadStrategy drops removed entries whose lane is already gone from fleet.json (persisted: only the removed fields); Apply prunes the removals it carried out",
     "buildPlan: CLAUDE.md/AGENTS.md lane table built from the final merged fleet lanes; policy.maxConcurrent computed from the final lanes",
     "Projects tab shows 'pending Apply' only for agents not yet in fleet.json or removals not yet applied",
     "regression: strategy lists only opencode, fleet.json has 10 lanes -> plan keeps 10 lanes and the table lists 10",
