@@ -1,0 +1,46 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-3.8-flash-high",
+  "task": "startup-blocking-fix2",
+  "base": "35e51f7",
+  "head": "f7a387a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/startup-responsive.test.mjs",
+      "line": 353,
+      "summary": "waitForRefreshFailure listens for stderr.includes('state refresh failed:') to guarantee the server's initial warm build has settled and refreshInFlight has cleared before issuing the explicit /api/state request. This creates a clean barrier resolving the race condition, though it depends on the server logging format."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/startup-responsive.test.mjs",
+      "line": 390,
+      "summary": "Worker failure test sets a 10s worker timeout (A2M_SPEND_TIMEOUT_MS=10000) and asserts elapsed < 5000ms, verifying the exit event triggers immediate rejection rather than waiting for timeout. The hang test sets 150ms timeout and asserts elapsed >= 140ms, which reliably distinguishes timeout settlement. Both thresholds demonstrated stability across 5 repeated runs."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 10,
+      "summary": "Single source of truth achieved by exporting FALLBACK from src/agy.mjs as AGY_FALLBACK_MODELS. On async probe error, timeout, or missing CLI, scanAllAsync returns the fallback directly without ever invoking providerModels('agy') or spawnSync."
+    }
+  ],
+  "checks": [
+    "git diff 35e51f7 f7a387a and git diff 91df8b8 f7a387a inspected across all changed files (src/agy.mjs, src/scan.mjs, src/server.mjs, test/startup-responsive.test.mjs)",
+    "node --check on all modified files (src/scan.mjs, src/agy.mjs, src/server.mjs) passed with 0 errors",
+    "node --test test/startup-responsive.test.mjs passed (6/6 tests pass in 5 consecutive runs)",
+    "npm test passed (1132/1132 tests pass, 0 fail, 0 skipped)",
+    "verified fix2 blocking issue resolved: test 5 race condition resolved via stderr barrier waitForRefreshFailure",
+    "verified fix2 should-fix resolved: FALLBACK exported from src/agy.mjs and imported in src/scan.mjs, eliminating duplication",
+    "verified round 1 muse S1 closed: async agy listing failure returns fallback directly without invoking providerModels('agy') or spawnSync",
+    "verified round 1 agy S1 / muse N1 closed: spend worker rejects on premature exit 0, has timeout with terminate, and refreshInFlight clears on error",
+    "verified zero new dependencies added to package.json",
+    "verified timing thresholds in test/startup-responsive.test.mjs are stable and deterministic under repeat runs"
+  ],
+  "unverified": [
+    "No live service on port 7317 or 7417 was touched or restarted",
+    "No external network calls to live agy account backend (verified with mock runner and offline test fixtures)"
+  ]
+}
