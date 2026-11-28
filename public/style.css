@@ -577,6 +577,10 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--code-fg);
 .tag.warn{border-color:var(--status-waiting-border);background:var(--status-waiting-bg);color:var(--status-waiting-fg)}
 .tag.ok{border-color:var(--status-completed-border);background:var(--status-completed-bg);color:var(--status-completed-fg)}
 .tag.new{border-color:#2a4a5a;background:#0d1b24;color:#9fe3ff}
+.lane-health{font-size:10.5px;padding:2px 7px;border-radius:999px;background:var(--surface-raised);border:1px solid var(--line);color:var(--text-secondary);white-space:nowrap}
+.lane-health.ok{border-color:var(--status-completed-border);background:var(--status-completed-bg);color:var(--status-completed-fg)}
+.lane-health.warn{border-color:var(--status-waiting-border);background:var(--status-waiting-bg);color:var(--status-waiting-fg)}
+.lane-health.bad{border-color:var(--status-failed-border);background:var(--status-failed-bg);color:var(--status-failed-fg)}
 .reasons{display:flex;flex-direction:column;gap:11px}
 .rrow{display:grid;grid-template-columns:190px 1fr 44px;gap:10px;align-items:center}
 .rrow .n{color:var(--dim);font-size:12px}
