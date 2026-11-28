@@ -7,6 +7,7 @@ import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { providerModels } from './providers.mjs';
+import { parseAgyModelsOutput } from './agy.mjs';
 import { detectStack } from './stack.mjs';
 import { projectIcon } from './project-icon.mjs';
 import { docPresence } from './docs.mjs';
@@ -138,6 +139,28 @@ export async function cliModelsAsync(def, { file = path.join(P.STATE_DIR, 'cli-m
     fs.writeFileSync(file, JSON.stringify(cache));
   } catch {}
   return models;
+}
+
+// providerModels('agy') shells out with spawnSync. The async scan lists the same
+// account models here instead, on the shared queue, and keeps the same 10-minute
+// freshness for a live listing. A missing binary or an empty listing returns null
+// so collectAgents falls back to discoverAgyModels (and its FALLBACK list) exactly
+// as before; only the successful path is off the event loop.
+const AGY_MODELS_TTL = 10 * 60e3;
+const agyModelsCache = { at: 0, models: null };
+
+async function agyModelsAsync(run, now = Date.now()) {
+  if (!AGENTS.some((def) => def.id === 'agy')) return null;
+  if (agyModelsCache.models && now - agyModelsCache.at < AGY_MODELS_TTL) return agyModelsCache.models;
+  const bin = which('agy');
+  if (!bin) return null;
+  try {
+    const models = parseAgyModelsOutput(await run(bin, ['models'], { timeout: 5000, encoding: 'utf8' }));
+    if (!models.length) return null;
+    agyModelsCache.at = now;
+    agyModelsCache.models = models;
+    return models;
+  } catch { return null; }
 }
 
 export function readCatalog() {
@@ -415,7 +438,7 @@ export function scanAgents() {
   return collectAgents(cliModels);
 }
 
-function collectAgents(modelsFor) {
+function collectAgents(modelsFor, providerModelsFor = providerModels) {
   const catalog = readCatalog();
   const dispatch = readDispatcherDefaults();
   const env = readEnvFlags();
@@ -436,7 +459,7 @@ function collectAgents(modelsFor) {
     const modelFromFlags = pickModel(observedFlags);
     const cat = (def.catalog && catalog[def.catalog]) || { models: [] };
     const catModels = cat.models || [];
-    const provider = providerModels(def.id);
+    const provider = providerModelsFor(def.id);
     const catalogAgeDays = cat.at ? Math.floor((Date.now() - cat.at) / 86400000) : null;
     const model = def.id === 'pi' && pi?.model
       ? { value: pi.model, source: '~/.pi/agent/settings.json' }
@@ -549,8 +572,9 @@ export async function scanAllAsync({ run = execText } = {}) {
   };
   const projects = collectProjects(() => null);
   const models = new Map();
-  const [orca] = await Promise.all([
+  const [orca, agyModels] = await Promise.all([
     limited('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).then((out) => out.trim(), () => null),
+    agyModelsAsync(limited),
     Promise.all(AGENTS.map(async (def) => {
       const binPath = which(def.bin);
       models.set(def.id, await cliModelsAsync(binPath ? { ...def, bin: binPath } : def, { run: limited }));
@@ -559,6 +583,9 @@ export async function scanAllAsync({ run = execText } = {}) {
       try { project.branch = (await limited('git', ['-C', project.dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' })).trim(); } catch {}
     }))
   ]);
-  return { ...header, orca, agents: collectAgents((def) => models.get(def.id) || []),
+  const providerModelsFor = agyModels
+    ? (id) => (id === 'agy' ? agyModels : providerModels(id))
+    : providerModels;
+  return { ...header, orca, agents: collectAgents((def) => models.get(def.id) || [], providerModelsFor),
     coordinators: scanCoordinators(), projects, excluded: [...EXCLUDED] };
 }

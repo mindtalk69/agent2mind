@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads';
 import http from 'node:http';
 import os from 'node:os';
 import { buildGeoSnapshot, refreshGeoCache } from './geo.mjs';
@@ -9,7 +10,7 @@ import { scanAllAsync, probeBin } from './scan.mjs';
 import { readProjectIcon } from './project-icon.mjs';
 import { AGENTS, addAgent, removeAgent } from './agents.mjs';
 import { discoverAgents } from './discovery.mjs';
-import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
+import { fleetHealth, parseRoutingLog, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
 import * as OR from './openrouter.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
@@ -155,16 +156,45 @@ async function state({ refresh = false, updateClaudeMd = false } = {}) {
 // Rebuild the shared scan cache from one already-taken scan. Provider write
 // paths use this after invalidating so the response and the cache share a
 // single fresh scan instead of warming the cache and rescanning.
+// spendFromSessions parses up to 250 session files synchronously. It runs in a
+// worker so a large history cannot stall the dashboard event loop; the shape it
+// returns is unchanged, so the state snapshot is identical.
+const HEALTH_URL = new URL('./health.mjs', import.meta.url).href;
+function spendFromSessionsAsync() {
+  const code = `const { parentPort } = require('node:worker_threads');
+import(${JSON.stringify(HEALTH_URL)}).then((m) => parentPort.postMessage(m.spendFromSessions()))
+  .catch((error) => { throw error; });`;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const worker = new Worker(code, { eval: true });
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      worker.terminate().catch(() => {});
+      fn(value);
+    };
+    worker.once('message', (value) => finish(resolve, value));
+    worker.once('error', (error) => finish(reject, error));
+    worker.once('exit', (exitCode) => {
+      if (exitCode !== 0) finish(reject, new Error('spendFromSessions worker exited with code ' + exitCode));
+    });
+  });
+}
+
 async function buildState(scan, { updateClaudeMd = false } = {}) {
   const targetCache = cache;
-  return withProcessSnapshotAsync(() => {
+  const spendPending = spendFromSessionsAsync();
+  // Mark handled in case the build throws before it awaits; the await below
+  // still sees any rejection and fails the refresh, as the sync call did.
+  spendPending.catch(() => {});
+  return withProcessSnapshotAsync(async () => {
     for (const p of scan.projects) {
       try { p.tooling = inspectTooling(p.dir); } catch { p.tooling = null; }
     }
     const rows = allRows(scan);
     const health = fleetHealth(rows);
     const strategy = S.loadStrategy(scan);
-    const spend = spendFromSessions();
+    const spend = await spendPending;
     const gate = gateStats();
     const plan = S.buildPlan(strategy, scan, { updateClaudeMd });
     const ks = OR.keySource();
