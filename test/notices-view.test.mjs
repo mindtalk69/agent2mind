@@ -316,10 +316,66 @@ test('the dismiss floor is raised at POST success, before the body resolves', as
   assert.equal(h.snapshot().NOTICES_FLOOR, 2, 'the floor is not raised twice');
 });
 
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function overflowRingBody(css, selector) {
+  const rule = new RegExp('(?:^|\\n|\\})\\s*' + escapeRegExp(selector) + '\\s*\\{');
+  const found = css.match(rule);
+  assert.ok(found && found.index !== undefined, selector + ' rule exists');
+  const open = found.index + found[0].length - 1;
+  const close = css.indexOf('}', open);
+  assert.ok(close !== -1, selector + ' rule closes its body');
+  return css.slice(open + 1, close);
+}
+
+function assertOverflowRing(css) {
+  for (const selector of [
+    '.atomic-overflow.has-notice-alert',
+    'html[data-theme="light"] .atomic-overflow.has-notice-alert'
+  ]) {
+    const body = overflowRingBody(css, selector);
+    assert.match(body, /box-shadow\s*:[^;]*var\(--error\)/, selector + ' rings with var(--error)');
+  }
+}
+
 test('the idle overflow button has a visible alert ring rule in both themes', () => {
   const css = fs.readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
-  assert.ok(css.includes('.atomic-overflow.has-notice-alert'), 'overflow ring selector exists');
-  assert.ok(css.includes('html[data-theme="light"] .atomic-overflow.has-notice-alert'), 'overflow ring has a light-theme rule');
+  assertOverflowRing(css);
+});
+
+test('an empty overflow ring rule body fails the ring check', () => {
+  const empty = '.atomic-overflow.has-notice-alert{}'
+    + 'html[data-theme="light"] .atomic-overflow.has-notice-alert{}';
+  assert.throws(() => assertOverflowRing(empty), /rings with var\(--error\)/);
+});
+
+test('dismissSucceeded treats an ok POST as success regardless of the body', () => {
+  assert.equal(typeof N.dismissSucceeded, 'function');
+  assert.equal(N.dismissSucceeded(true), true, 'ok POST dismisses even if the body is unreadable');
+  assert.equal(N.dismissSucceeded(false), false, 'failed POST still reports failure');
+});
+
+test('a dismiss with an unreadable body still refreshes and toasts dismissed', async () => {
+  const calls = [];
+  const fetchFn = (url) => {
+    calls.push(url);
+    if (url === '/api/notices/dismiss') {
+      return Promise.resolve({ ok: true, json: async () => { throw new Error('bad json'); } });
+    }
+    return Promise.resolve(okJson({ ok: true, notices: [], unread: 0, at: null }));
+  };
+  const toasts = [];
+  let paints = 0;
+  const h = makeNoticesHarness({ fetchFn, paintFn: () => { paints++; }, toastFn: (m) => toasts.push(m) });
+  await h.fetchNotices();
+  const getsBefore = calls.filter((u) => u === '/api/notices').length;
+  await h.dismissNoticesRequest({ all: true });
+  assert.match(toasts.join(' '), /notice dismissed/, 'success toast fires');
+  assert.ok(!toasts.join(' ').includes('dismiss failed'), 'no failure toast on an unreadable body');
+  assert.equal(calls.filter((u) => u === '/api/notices').length, getsBefore + 1, 'the forced refresh still runs');
+  assert.equal(paints, 2, 'seed fetch plus forced refresh both paint');
 });
 
 test('a synchronous setup throw cannot stick the shared poll promise', async () => {

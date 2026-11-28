@@ -515,11 +515,18 @@ function setNoticesOpen(open) {
 async function dismissNoticesRequest(body) {
   try {
     const r = await fetch('/api/notices/dismiss', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error('dismiss failed');
+    const view = noticeView();
+    const succeeded = view && typeof view.dismissSucceeded === 'function' ? view.dismissSucceeded(r.ok) : r.ok;
+    if (!succeeded) throw new Error('dismiss failed');
     // B1 floor: raise the floor at POST success, before awaiting the body,
     // so a pre-dismiss poll resolving while the body parses cannot apply.
     NOTICES_FLOOR = ++NOTICES_SEQ;
-    await r.json();
+    try {
+      await r.json();
+    } catch {
+      // The dismiss already succeeded (r.ok): an unreadable body still
+      // refreshes and toasts "notice dismissed" below.
+    }
   } catch (e) {
     toast('dismiss failed: ' + String((e && e.message) || e));
     return;
