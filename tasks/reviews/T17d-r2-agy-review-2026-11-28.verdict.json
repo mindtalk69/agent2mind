@@ -1,0 +1,54 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-3.8-flash-high",
+  "task": "T17d-security-followups",
+  "base": "0b0272a",
+  "head": "7dc2d23",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/prd/2026-11-27-autonomous-loop.md",
+      "line": 111,
+      "summary": "Documented non-fix for P.HOME assertion at shared apply() writer is sound; splitting provider and strategy writers remains an architectural refactor for the future."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/lane.mjs",
+      "line": 62,
+      "summary": "Documented non-fix for fd-exec (fexecve) is sound; private 0700 copy closes TOCTOU without requiring native C bindings in pure Node ESM."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/lane.mjs",
+      "line": 66,
+      "summary": "privateDispatcherCopy caches content-addressed copies indefinitely in STATE_DIR; disk usage is bounded by unique binary versions but could have an eventual prune utility."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/lane.mjs",
+      "line": 71,
+      "summary": "privateDispatcherCopy copies only the primary executable file; standalone dispatchers succeed, but multi-file dispatchers resolving auxiliary scripts relative to dirname $0 would need bundle staging."
+    }
+  ],
+  "checks": [
+    "git diff 0b0272a 7dc2d23 inspected in full across all modified files (bin/agent-project, src/assessment.mjs, src/lane.mjs, test/security-hardening-2.test.mjs, docs/prd/2026-11-27-autonomous-loop.md, tasks/T17d-security-followups.task.json)",
+    "verified supervisor reassessment (src/assessment.mjs tick step 2) refuses untrusted jobs with tampered symlinks or invalid paths and holds them in awaiting-orchestrator",
+    "verified trusted jobs (channel: local) skip tick step 2 path containment checks and reassess normally",
+    "verified round-1 B1 resolution: privateDispatcherCopy keeps a content-addressed copy in STATE_DIR/dispatchers; premature copy.cleanup() removed from bin/agent-project; agent-dispatch --bg re-exec via realpath $0 executes reliably",
+    "verified round-1 S1 resolution: default copy dir moved from /tmp to P.STATE_DIR/dispatchers, avoiding EACCES on noexec /tmp mounts",
+    "verified permissions and atomicity: directory mode 0700, copy mode 0700, atomic write via temporary file and renameSync, and content equality assertion",
+    "verified operator invocations (--dispatcher and AGENT2MIND_DISPATCH) completely bypass privateDispatcherCopy",
+    "evaluated documented non-fixes: P.HOME assertion at apply() and fexecve fd-exec; confirmed technical soundness",
+    "node --test test/security-hardening-2.test.mjs -> 4 tests, 4 pass, 0 fail",
+    "npm test -> 1223 tests, 1223 pass, 0 fail, 0 skipped, 0 cancelled"
+  ],
+  "unverified": [
+    "Windows path semantics and drive-letter resolution",
+    "Multi-account environments where AGENT2MIND_AGENT_HOME points to distinct Linux users",
+    "Live external network and external LLM provider APIs (offline tests only)"
+  ]
+}
