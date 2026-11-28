@@ -1,0 +1,47 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "store-cache-fix",
+  "base": "a620968",
+  "head": "c977620",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 209,
+      "summary": "Fingerprint covers only the trailing <=4 KiB before the cached offset, so a same-inode rewrite that preserves those bytes is still misread as an append (or served stale on the unchanged path). Reproduced on an 8,490-byte/100-record store: rewrite the first record id job-0->job-X (same length) and append one record while keeping the trailing 4 KiB identical => list() returns stale job-0, misses job-X, and adds the appended record; the same-size, same-mtime variant also returns stale job-0. The brief explicitly allows the last-4-KiB fingerprint and the named B1/N2 cases are fixed, so this is a documented residual, not a blocking defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/assessment-store-cache.test.mjs",
+      "line": 28,
+      "summary": "The updated unchanged-file test asserts that readSync calls grew and JSON.parse calls did not, but it does not assert the probe is <=4,096 bytes or that exactly one probe read happens per call. A regression that reads the whole prefix (full file) but still returns the cached map without parsing would pass, violating the brief's 'one small read per call'. Current head was verified by probe to read 4,096 bytes at size-4096 and parse 0 on each unchanged call; assert the probe length/position to pin the cost."
+    }
+  ],
+  "checks": [
+    "git diff a620968 c977620 read in full; full T13c git diff 0574304 c977620 (src, test, docs brief) read; withLock, write, every readAll/get/list call site, claim and claimCompletion read in context",
+    "scope: git diff --name-only a620968 c977620 = src/assessment.mjs + test/assessment-store-cache.test.mjs only; git diff --check clean; no package.json/lock/dependency/secret change",
+    "node --check src/assessment.mjs => OK",
+    "node --test test/assessment-store-cache.test.mjs => 7 tests, 7 pass, 0 fail (174 ms)",
+    "npm test => 1,226 tests, 1,226 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (19.3 s)",
+    "head regression tests against base a620968 source in a throwaway /tmp archive => 4 pass / 3 fail (updated unchanged test + both new B1/N2 tests), so the new tests reproduce the old defects",
+    "probes: unchanged 23-byte and 8,490-byte files => one <=4,096-byte read per call (4,096 bytes at position size-4096 on the large file), 0 JSON.parse",
+    "probes: normal append => probe 4,096 bytes + appended-only 37-byte read at old size, 1 parse, old jobs retained and new job added",
+    "probes: B1 small (13->64 bytes) and large (8,490->12,735 bytes) same-inode truncate+rewrite larger => full reload, no stale/dropped jobs",
+    "probes: N2 small and 8,490-byte same-size same-mtime rewrite changing the trailing 4 KiB => new record served",
+    "probes: residual N1 cases (first record changed, trailing 4 KiB preserved) => stale job-0 on both unchanged and grow-rewrite paths",
+    "800-step differential fuzz against a full-read oracle (appends, partial lines, truncations, same-size tail rewrites, grow rewrites, inode replacement, unlink/recreate, touches, put) => 0 mismatches",
+    "100k-line synthetic (9.88 MB, 10k unique): first list() 174.7 ms, repeated 23.1/25.5 ms",
+    "git status clean except the two new review files; no server on 7317/7417; no network"
+  ],
+  "unverified": [
+    "Concurrent in-place rewrite between the probe read (src/assessment.mjs:209) and the appended read (:216): the check and read are not atomic, so a writer rewriting the file inside that window could still be parsed as an append. Not reproduced deterministically without instrumenting readSync; the store's own writer is append-only and serialized by withLock, so this needs a third-party rebuilder.",
+    "Live supervisor tick and multi-process writer on the deployed service; no server or network was used, and an out-of-process append was not re-run this round.",
+    "The real ~148.8 MB / 26,402-line production store; only synthetic fixtures (including 100k lines) were measured.",
+    "The original T13c implementer measurement report is not in this checkout; my 100k-line number was not compared with the implementer's reported figures.",
+    "Filesystems with different inode/mtime semantics (coarse timestamps, Windows ino 0, network filesystems); N1/N2 behavior was demonstrated on this ext4-like filesystem only.",
+    "Worker attribution to mai-code-2: taken from docs/agents/fleet.json:214, the brief and lead notes; the live Copilot process model was not inspected."
+  ]
+}
