@@ -1,7 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as P from './paths.mjs';
+
+const exec = promisify(execFile);
+const processSnapshot = new AsyncLocalStorage();
+
+// Scope the async ps sample to this build, including nested buildCapabilities
+// calls. Sync CLI callers still take their own fresh sample as before.
+export async function withProcessSnapshotAsync(build, { run = async (bin, args, options) => (await exec(bin, args, options)).stdout } = {}) {
+  let lines = [];
+  try { lines = String(await run('ps', ['-eo', 'args='], { encoding: 'utf8', timeout: 3000 })).split('\n'); } catch {}
+  return processSnapshot.run(lines, build);
+}
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -86,6 +99,8 @@ function processCounts(agents, lines) {
 }
 
 function liveProcessCounts(agents) {
+  const snapshot = processSnapshot.getStore();
+  if (snapshot) return processCounts(agents, snapshot);
   try {
     const r = spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8', timeout: 3000 });
     return processCounts(agents, String(r.stdout || '').split('\n'));
