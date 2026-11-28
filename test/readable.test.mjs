@@ -11,7 +11,7 @@ const DIRS = ['src', 'data', 'public', 'tools'];
 const EXT = new Set(['.mjs', '.js', '.json', '.css', '.html', '.sh']);
 // Runtime caches the service writes as its own (owner) user and keeps private on purpose.
 // provider-credits.json holds account balances (PRD T10b); it is git-ignored.
-const OWNER_ONLY = new Set(['data/provider-credits.json', 'data/fleet-audit-state.json']);
+const OWNER_ONLY = new Set(['data/provider-credits.json', 'data/fleet-audit-state.json', 'data/notices-state.json']);
 
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

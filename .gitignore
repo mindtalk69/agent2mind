@@ -25,3 +25,5 @@ package-lock.json
 data/fleet-audit-state.json
 data/fleet-audit-state.json.*
 data/fleet-audit/
+data/notices-state.json
+data/notices-state.json.*.tmp
