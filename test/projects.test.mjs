@@ -74,3 +74,14 @@ test('a ready agent with no shared branch can be assigned for a private dispatch
   assert.match(r.warnings.join(' '), /private copy/);
   assert.deepEqual(r.strategy.projects.alpha.agents, ['goose']);
 });
+
+test('T12: remove records the agent in removed; assigning it again clears the record', () => {
+  const r = assignProjectAgents(base(), { projects: ['alpha'], agent: 'codex', action: 'remove', scan });
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.strategy.projects.alpha.removed, ['codex']);
+  assert.deepEqual(r.strategy.projects.alpha.agents, []);
+  const back = assignProjectAgents(r.strategy, { projects: ['alpha'], agent: 'codex', scan });
+  assert.equal(back.ok, true);
+  assert.equal(back.strategy.projects.alpha.removed, undefined);
+  assert.deepEqual(back.strategy.projects.alpha.agents, ['codex']);
+});

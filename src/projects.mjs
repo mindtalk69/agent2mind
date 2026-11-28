@@ -34,12 +34,17 @@ export function assignProjectAgents(strategy, { projects = [], agent = '', actio
   for (const name of names) {
     const cfg = next.projects[name] || { apply: false, agents: [] };
     const agents = arr(cfg.agents);
+    // fleet.json is the assignment source (PRD T12): Apply keeps every lane it already has
+    // unless the operator removed it here, so a removal is recorded explicitly.
+    const removed = arr(cfg.removed).filter((a) => a !== id);
     if (action === 'remove') {
       cfg.agents = agents.filter((a) => a !== id);
+      cfg.removed = [...removed, id];
       if (cfg.lanes && Object.prototype.hasOwnProperty.call(cfg.lanes, id)) {
         delete cfg.lanes[id];
       }
     } else {
+      if (removed.length) cfg.removed = removed; else delete cfg.removed;
       cfg.agents = [...new Set([...agents, id])];
       if (model || (global && global.model)) {
         cfg.lanes = cfg.lanes || {};
