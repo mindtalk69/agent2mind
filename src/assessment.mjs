@@ -181,15 +181,81 @@ function withLock(file, fn) {
 
 export function createAssessmentStore({ file = defaultAssessmentStore(), policyFile = null } = {}) {
   const policies = policyFile || path.join(path.dirname(file), 'assessment-policies.json');
-  const readAll = () => {
-    let raw = '';
-    try { raw = fs.readFileSync(file, 'utf8'); } catch { return new Map(); }
-    const jobs = new Map();
-    for (const line of raw.split('\n')) {
-      if (!line.trim()) continue;
-      try { const job = JSON.parse(line); if (job && job.id) jobs.set(job.id, job); } catch { /* torn tail */ }
+  let jobs = new Map();
+  let snapshot = null;
+  let tail = Buffer.alloc(0);
+  let tailUndo = null;
+  const fingerprint = (data) => createHash('sha256').update(data.subarray(-4096)).digest('hex');
+  const readRange = (fd, start, length) => {
+    const data = Buffer.alloc(length);
+    let bytesRead = 0;
+    while (bytesRead < data.length) {
+      const n = fs.readSync(fd, data, bytesRead, data.length - bytesRead, start + bytesRead);
+      if (!n) break;
+      bytesRead += n;
     }
-    return jobs;
+    return data.subarray(0, bytesRead);
+  };
+  const readAll = () => {
+    let fd;
+    try {
+      fd = fs.openSync(file, 'r');
+      const stat = fs.fstatSync(fd);
+      let probe = null;
+      let unchangedPrefix = false;
+      const sameFile = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino &&
+        stat.size >= snapshot.size && snapshot.offset === snapshot.size;
+      if (sameFile) {
+        probe = readRange(fd, Math.max(0, snapshot.offset - 4096), Math.min(snapshot.offset, 4096));
+        unchangedPrefix = fingerprint(probe) === snapshot.fingerprint;
+      }
+      const reload = !sameFile || !unchangedPrefix ||
+        (stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs);
+      if (!reload && stat.size === snapshot.size && stat.mtimeMs === snapshot.mtimeMs) return jobs;
+      const offset = reload ? 0 : snapshot.offset;
+      const data = readRange(fd, offset, stat.size - offset);
+      if (reload) {
+        jobs = new Map();
+        tail = Buffer.alloc(0);
+      } else if (tailUndo) {
+        if (tailUndo.had) jobs.set(tailUndo.id, tailUndo.value);
+        else jobs.delete(tailUndo.id);
+      }
+      tailUndo = null;
+      const raw = Buffer.concat([tail, data]);
+      const lastNewline = raw.lastIndexOf(10);
+      const parse = (line, provisional = false) => {
+        if (!line.trim()) return;
+        try {
+          const job = JSON.parse(line);
+          if (job && job.id) {
+            if (provisional) tailUndo = { id: job.id, had: jobs.has(job.id), value: jobs.get(job.id) };
+            jobs.set(job.id, job);
+          }
+        } catch { /* incomplete or malformed record */ }
+      };
+      for (const line of raw.subarray(0, lastNewline + 1).toString('utf8').split('\n')) parse(line);
+      tail = Buffer.from(raw.subarray(lastNewline + 1));
+      parse(tail.toString('utf8'), true);
+      const fingerprintData = reload ? data : Buffer.concat([probe, data]);
+      snapshot = {
+        dev: stat.dev,
+        ino: stat.ino,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        offset: offset + data.length,
+        fingerprint: fingerprint(fingerprintData)
+      };
+      return jobs;
+    } catch {
+      jobs = new Map();
+      snapshot = null;
+      tail = Buffer.alloc(0);
+      tailUndo = null;
+      return jobs;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
   };
   const write = (job) => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -199,8 +265,8 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
   };
   const store = {
     file,
-    list() { return [...readAll().values()]; },
-    get(id) { return readAll().get(id) || null; },
+    list() { return [...readAll().values()].map((job) => structuredClone(job)); },
+    get(id) { const job = readAll().get(id); return job ? structuredClone(job) : null; },
     put(job) { return withLock(file, () => write({ ...job, updatedAt: new Date().toISOString() })); },
     // Atomic submit: an identical task revision is never queued twice.
     submit(task, { now = Date.now(), reassess = false } = {}) {
@@ -210,9 +276,9 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const all = readAll();
         const existing = all.get(id);
         if (existing && !reassess && existing.state !== 'cancelled' && existing.state !== 'superseded') {
-          return { job: existing, duplicate: true };
+          return { job: structuredClone(existing), duplicate: true };
         }
-        if (existing && reassess && ACTIVE_STATES.has(existing.state)) return { job: existing, duplicate: true };
+        if (existing && reassess && ACTIVE_STATES.has(existing.state)) return { job: structuredClone(existing), duplicate: true };
         // An older open revision of the same task is superseded, not deleted.
         for (const other of all.values()) {
           if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
@@ -239,7 +305,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         if (!(job.state === 'queued' || job.state === 'running')) return null;
         if (job.lease && Date.parse(job.lease.until) > now && job.lease.owner !== owner) return null;
         const resumed = job.state === 'running';
-        return write({ ...job, state: 'running', resumed: resumed || !!job.resumed, lease: { owner, until: iso(now + leaseMs) }, updatedAt: iso(now) });
+        return write({ ...structuredClone(job), state: 'running', resumed: resumed || !!job.resumed, lease: { owner, until: iso(now + leaseMs) }, updatedAt: iso(now) });
       });
     },
     // Lease a terminal run while failure() awaits JEV. A restart can reclaim
@@ -249,7 +315,8 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const job = readAll().get(id);
         if (!job || job.state !== 'dispatched' || Date.parse(job.steps.completion?.claim?.until) > now || job.run !== run
           || job.steps.dispatch?.branch !== completion.branch) return null;
-        return write({ ...job, steps: { ...job.steps, completion: {
+        const copy = structuredClone(job);
+        return write({ ...copy, steps: { ...copy.steps, completion: {
           ...completion, claim: { id: randomUUID(), until: iso(now + leaseMs) }
         } }, updatedAt: iso(now) });
       });
