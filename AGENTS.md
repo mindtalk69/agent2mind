@@ -57,6 +57,16 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
     never ask for general sudo. Each root action is a named, allowlisted action whose mode
     (auto / approve / manual) is set by the operator in a root-owned policy; anything not listed is
     manual. Until T16 is installed, give the operator the exact command instead of running it.
+12. **Roles are configurable; changes pass a role check (PRD T20, T22).** The orchestrator, Hermes,
+    JEV/MS decision and reviewer roles come from `data/roles.json`. The operator's preferred
+    orchestrator is **Claude Opus**; another model is allowed only through the Settings tab after the
+    role check: (1) the role's runtime can run the model (Claude Code runs Anthropic models only; a
+    GPT orchestrator runs in Codex), (2) live test, (3) the role's minimum class, (4) JEV confirms the
+    candidate meets that class. A failed or escalated check blocks Apply unless the operator overrides
+    with a recorded reason. Planned: named role **profiles** (a full role set each, checked when
+    saved); a project picks a profile by name in its `fleet.json`, never raw provider/model/executable
+    values. Never edit `data/roles.json`, `~/.claude/settings.json` or `~/.hermes/config.yaml` model
+    fields by hand or from a worker task.
 
 Do not run Apply (`node src/cli.mjs apply`) until PRD task T12 is fixed: it rebuilds each project's
 `fleet.json` from `data/strategy.json`, which lists only `opencode` for agent2mind, and would drop

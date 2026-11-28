@@ -1,6 +1,6 @@
 # PRD: autonomous orchestration loop
 
-Status: **draft r5** · Owner: Claude (orchestrator) · Date: 2026-11-27
+Status: **draft r6** · Owner: Claude (orchestrator) · Date: 2026-11-27
 
 ## Goal
 
@@ -105,6 +105,9 @@ JEV call itself.
 | T17 | Security fixes from T14 blocking findings: S-B1 `/api/apply` posted `strategy.targets` can write outside the agent home (contain every target via `normalizeTarget`, assert containment before write); S-B2 a project `fleet.json` `runtime.dispatcher` picks the executable `agent-project` runs (allowlist operator-configured dispatchers, realpath + owner check); S-B3 MCP `assessment_submit` takes `authorization.by/dispatch` from the caller (bind to an authenticated orchestrator channel, restrict `projectRoot`/`brief` to scanned projects). Security: orchestrator implements, independent review | core (orchestrator, security) | T14 ✓ |
 | T18 | Loop fixes from T15 blocking findings: L-B1 routine tasks skip review (`plan.mjs:535` short-circuit; folds into T2), L-B4 `decide('accept')` has no state/review guard (`assessment.mjs:870`), L-B5 recovery budget off by one (`assessment.mjs:834` vs `delegation.mjs:388`; verified: attempts 2 → blocked) | core | T15 ✓ |
 | T19 | Plan-backed recovery dead end (L-B2): worker failure never updates the plan task, replacement job is superseded as a duplicate; `authorizeRecovery`/`recordRevalidation` have no callers. With L-B3 (`markVerifying` never called) this is the core of T6 | core | T15 ✓, T6 |
+| T20 | Role check before Apply (`src/role-validate.mjs`, `/api/roles/apply`, Settings caveat card): (1) runtime fit (Claude Code runs Anthropic models only), (2) live test, (3) role minimum class, (4) JEV confirms; block or recorded operator override. Incident 2026-11-27: the Settings tab wrote `gpt-6.1-sol` into `~/.claude/settings.json`; restored to `claude-opus-5-5` 2026-11-28 | core, ui | — |
+| T21 | Model-neutral orchestrator contract in the generator (`src/orchestrator.mjs`): "the orchestrator (this project's profile; default Claude Opus)", quality classes instead of Opus/Sonnet; regenerate docs | core, docs | T22 |
+| T22 | Role profiles: named role sets in `roles.json`, each checked by T20 when saved; default profile; project picks a profile name in `fleet.json`; per-project apply (orchestrator via project `.claude/settings.json`, Hermes per call or per-profile config; runtime roles looked up per project); Settings shows which projects use a profile | core, ui | T20 |
 | R* | Independent review of each task, separate session | review | its task |
 
 ### Review results 2026-11-27
@@ -151,6 +154,11 @@ Gaps: the cached Artificial Analysis catalog carries no coding or agentic index 
 or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budget is 0.
 
 ## Decisions
+
+- **D11 (decided 2026-11-28):** roles are configurable, Opus preferred for the orchestrator; every
+  role change passes the role check (T20); named role profiles chosen per project (T22).
+- **D12 (open):** agent2mind beyond Orca: VS Code add-in, herdr, or as a CLI tool's plugin. To be
+  planned in a separate session from this PRD (product shape, not loop mechanics).
 
 - **D5 (applied 2026-11-27):** codex `gpt-6.2-sol`, agy `gemini-4-hydrogen-high` (AA ~203 tok/s,
   $7.5/M out vs argon ~95 tok/s, $20/M), qwen `Qwen3.8-Flash` (as advertised; verified), copilot
