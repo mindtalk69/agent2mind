@@ -8,6 +8,11 @@ import { parseAgentStatus } from './runs.mjs';
 const TAIL_BYTES = 64 * 1024;
 const STATE_FILE = P.dataFile('notices-state.json');
 
+// Runs older than this are stale history, not actionable notices: a run
+// with no parseable `finished` is kept (its age is unknown).
+export const RUN_MAX_AGE_DAYS = 14;
+const RUN_MAX_AGE_MS = RUN_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+
 export function noticeFor(failure, { agent, task = 'the task' }) {
   const name = agent ? agent[0].toUpperCase() + agent.slice(1) : 'An agent';
   const failed = (title) => ({ kind: 'failure', severity: 'medium', title });
@@ -50,7 +55,8 @@ function readTail(file, bytes) {
   } catch { return null; }
 }
 
-export function runFailures({ roots = P.PROJECT_ROOTS, readLogTail = readTail } = {}) {
+export function runFailures({ roots = P.PROJECT_ROOTS, readLogTail = readTail, now = new Date() } = {}) {
+  const nowMs = new Date(now).getTime();
   const runs = [];
   for (const root of roots) {
     const worktrees = path.join(root, '.worktrees');
@@ -62,6 +68,11 @@ export function runFailures({ roots = P.PROJECT_ROOTS, readLogTail = readTail } 
         const doneWithoutCommits = status?.state === 'done' && status.commits === 0;
         if (status?.state !== 'failed' && !doneWithoutCommits) continue;
         const { agent, finished: at, exit: exitCode, commits } = status;
+        // Stale failures are history, not notices; dateless runs stay (age unknown).
+        if (at != null && at !== '') {
+          const finishedMs = Date.parse(at);
+          if (Number.isFinite(finishedMs) && Number.isFinite(nowMs) && nowMs - finishedMs > RUN_MAX_AGE_MS) continue;
+        }
         // Provider output is in .agent.log. Either log may be missing or unreadable.
         let agentLog, dispatchLog;
         try { agentLog = readLogTail(path.join(dir, '.agent.log'), TAIL_BYTES); } catch {}

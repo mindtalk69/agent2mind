@@ -3,7 +3,7 @@
  * Pure rendering functions + data lookup (no DOM, no fetch).
  *
  * Exposes globalThis.A2M_NOTICES = { bellLabel, panelHtml, agentBadges,
- * archAlerts, kindLabel, shouldApply }. Data: GET /api/notices (src/notices.mjs).
+ * archAlerts, kindLabel, shouldApply, dismissSucceeded }. Data: GET /api/notices (src/notices.mjs).
  *
  * Rules:
  * - Every string through the passed `esc` helper.
@@ -143,6 +143,13 @@
     return s > last;
   }
 
+  // Dismiss decision: the POST succeeded (r.ok) so the server applied the
+  // dismiss — an unreadable response body must not turn success into
+  // "dismiss failed". Pure so the wiring can be tested without a DOM.
+  function dismissSucceeded(responseOk) {
+    return responseOk === true;
+  }
+
   function agentBadges(notices) {
     var list = Array.isArray(notices) ? notices.slice().sort(byNewest) : [];
     // Null-prototype map: agent ids like `constructor` or `__proto__` get
@@ -191,7 +198,8 @@
     agentBadges,
     archAlerts,
     kindLabel,
-    shouldApply
+    shouldApply,
+    dismissSucceeded
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

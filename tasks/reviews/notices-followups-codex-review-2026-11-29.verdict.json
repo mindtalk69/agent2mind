@@ -1,0 +1,44 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6.2-sol",
+  "task": "notices-followups",
+  "base": "bac6d5a",
+  "head": "6b3fc30",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "test/notices.test.mjs",
+      "line": 225,
+      "summary": "The route test's fixed run fixture ages out after December 12, 2026 at 16:05 UTC, reducing its unread count from two to one. Set the HTTP fixture's finished timestamp relative to the test clock."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/notices-view.test.mjs",
+      "line": 320,
+      "summary": "Deleting the default ring rule leaves the assertion green because its selector matches a suffix of the light-theme selector. Match each full selector."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 519,
+      "summary": "The single-use dismiss helper duplicates the Fetch Response.ok check. The app harness already verifies the behavior through the handler."
+    }
+  ],
+  "checks": [
+    "Reviewed the pinned diff and surrounding code against the main-branch brief and AGENTS.md rule 10. git diff --check passed.",
+    "node --check passed on all five changed JavaScript files. No lint script is defined.",
+    "Focused node --test run reported one passing and one failing file. A rerun with isolation disabled reported 32 passing tests and one failure due to listen EPERM on 127.0.0.1.",
+    "The app harness confirmed a 200 response with an unreadable body forces a refresh and shows the success toast.",
+    "In-memory CSS probes confirmed each empty ring body fails and deleting the default rule passes.",
+    "Run fixtures confirmed 13-day and undated runs are kept and 15-day and October runs are dropped. A feed probe confirmed the exact cutoff, unparseable date retention, and the HTTP fixture's unread-count regression.",
+    "npm test exited 1 with 122 passing and 27 failing test files out of 149."
+  ],
+  "unverified": [
+    "End-to-end HTTP authentication, persistence, and dismiss assertions. The sandbox denied the ephemeral loopback listener.",
+    "A green full suite and root causes of failures outside the notices tests.",
+    "Browser rendering of the ring and results from the live October worktrees."
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "verdict": "accept",
+  "reviewer": "codex/gpt-6.2-sol",
+  "task": "notices-followups-fix",
+  "base": "6b3fc30",
+  "head": "13a7bff",
+  "findings": [],
+  "checks": [
+    "Reviewed git diff 6b3fc30 13a7bff and surrounding code against the main-branch brief and AGENTS.md rule 10. The three changed files are in scope and git diff --check passed.",
+    "node --test test/notices.test.mjs test/notices-view.test.mjs passed 33/33 and npm test passed 1346/1346 on Node v22.23.3 with loopback restricted to ports other than 7317 and 7417 and external addresses blocked.",
+    "With the test and server clocks at 2027-01-01 UTC, the head route test passed 1/1 and the base route test failed 1/1 as expected with one unread notice instead of two.",
+    "The real CSS ring test passed 1/1 with the original stylesheet and failed 1/1 as expected when only the default rule was removed in memory. The light-theme rule remained byte for byte intact.",
+    "The A2M_NOTICES header lists dismissSucceeded, matching the export."
+  ],
+  "unverified": [
+    "Live dashboard rendering in a browser and live fleet or provider integrations."
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "startup-responsive",
+  "base": "bac6d5a",
+  "head": "553010c",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 433,
+      "summary": "The new supervisor worker/IPC path has no automated coverage: every test that spawns src/server.mjs sets A2M_ASSESSMENTS=off and NODE_ENV=test, so startDashboardSupervisors() returns null before the Worker is created. A future break in the eval worker (module-scope reference, {id,value,error} shape) would leave npm test green while /api/assessments 500s for the dashboard's life (route now awaits the worker at :514). I verified the production path manually (ephemeral port, assessments on/off: 200 enabled:true with a real warm tick, 200 enabled:false, empty stderr); a follow-up test in test/scan-async.test.mjs would close the gap."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 1578,
+      "summary": "Moving the OpenRouter refresh from a pre-listen await into the listen callback lets the first state() build read the persisted data/openrouter-*.json before the background refresh writes it. On a restart with a valid key and a slow/absent network the first /api/state can show stale:true models or credits.error:'not refreshed yet' (no cache file), where base guaranteed a just-refreshed cache. Route schema/auth/logic are unchanged and the next rebuild (<=15 s) picks up the fresh file; non-blocking, but the data-freshness trade is not stated in the branch."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/scan-async.test.mjs",
+      "line": 140,
+      "summary": "expectResponsive() retries once, so a single synchronous event-loop stall that ends before the retry (e.g. a one-off 300 ms parse not caused by a mocked sync child) now passes, where the old one-shot 200 ms assertion failed it. A hard block still fails (release files are written only after the measurement, so a blocked server never answers and the 15 s AbortSignal fires) and a sync fallback still trips the 'sync:' marker assertion at :251. Matches the brief's explicit retry-once allowance; recorded so the weaker bound is not mistaken for the old one."
+    }
+  ],
+  "checks": [
+    "git diff bac6d5a 553010c: exactly the 4 allowlisted files, +183/-56; no dependency, config, secret or doc change; git diff --check clean",
+    "node --check src/server.mjs && node --check src/scan.mjs && node --check src/audit-schedule.mjs: pass",
+    "5 consecutive node --test test/scan-async.test.mjs runs: 6 pass / 0 fail each, launched while a full npm test ran in parallel (that run exited 0); separate foreground npm test: 1342 tests, 1342 pass, 0 fail, 0 skipped, 0 cancelled (~19.2 s)",
+    "node --test test/startup-responsive.test.mjs: 6 pass / 0 fail",
+    "Yield identity: on this host scanAll() deepEqual scanAllAsync() ignoring generatedAt (16 projects, 13 agents); scanProjects() deepEqual scanProjectInventory() ignoring branch (inventory branch null); both sorted by dispatches descending; existing test/scan-async.test.mjs:46 deepEquals sync vs async",
+    "Audit inputs: runScheduledTick reads only project name/dir/fleet.lanes and runFleetAudit reads only scan.home; the new wrapper supplies home: P.HOME and projectEntries yields fleet/dir/name; dropped scanAllAsync extras (orca, agents, coordinators, excluded, git branch) were unused by the audit; a real runFleetAudit with the inventory scan returned ok:true, 5 lanes, 0 stale, 0 not routable",
+    "recordCoordination: post() passes raw input with at; a fixture run produced exactly one supervision.report in inbox and private log (same id), with project/severity/detail/data.summary and a unique fresh correlationId, no duplicate; audit tests assert inbox ids == log ids and only-once posting; the change also skips the redundant log replay the old pre-normalized event triggered",
+    "server.mjs moved off the boot/request path: coordination supervisor (start/2.5 s warmup/ticks), assessment supervisor (start/4 s warmup/store reads) and /api/assessments store.list() into a worker; OpenRouter models+credits refresh from pre-listen to the listen callback; scan project/agent bursts chunked with setImmediate; audit uses lighter inventory and skips log replay",
+    "Routes: 64 route conditions in base and head are identical; the only route body changed is /api/assessments; live ephemeral run returned 200 {ok,enabled:true,store,supervisor,assessments} with a real warm tick and 200 {ok,enabled:false,assessments:[]} with assessments off, empty stderr",
+    "Test purpose mutation: head test/scan-async.test.mjs run against a git archive bac6d5a source tree gives 5 pass / 1 fail; the responsiveness test times out waiting for the cold scan + OpenRouter refresh because base awaits the refresh before listen; head passes",
+    "Reviewer spot measurement with monitorEventLoopDelay around isolated scanAllAsync: head max 25.9 ms / p99 14.2 ms; extracted base 12.0 ms max for the same isolated scan (not the boot path; the boot block was the pre-listen refresh and supervisor ticks)",
+    "npm test / node --check / diff-check results above; no servers on 7317/7417 and no external network used"
+  ],
+  "unverified": [
+    "Codex's own before/after event-loop and first-/api/roles numbers: no implementation report exists in the branch or commit; only the lead's counts and my spot measurements are available",
+    "Live systemd instance on 7317/7417 and a real OpenRouter network refresh (out of bounds; OpenRouter was stubbed/keyless, all servers on ephemeral ports with temp state)",
+    "Long-run flake rate beyond five loaded runs",
+    "Assessment worker with real queued assessment jobs or external JEV/modelgrep lookups (the store was empty; only a warm tick was observed)",
+    "N2's exact first-snapshot freshness window with a live key and a slow network (reasoned from code, not measured)"
+  ]
+}

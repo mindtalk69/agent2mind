@@ -51,12 +51,11 @@ import { verifyAgent } from './verify.mjs';
 import { ADAPTERS, canBind } from './provider-adapters.mjs';
 import { researchProviderSupport, researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
-import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
+import { readCoordination, deriveCoordination, readCoordinationInbox } from './coordination.mjs';
 import { collectNotices, dismissNotices, readDismissed, runFailures } from './notices.mjs';
 import { runFleetAudit, startAuditSchedule } from './audit-schedule.mjs';
 import { projectAuditEntry, createProjectsAuditCache } from './projects-audit.mjs';
 import { createPlanStore, planSummary } from './plan.mjs';
-import { startAssessmentSupervisor } from './assessment.mjs';
 import { createAdminActions } from './admin-actions.mjs';
 import { createBuildInfo, buildLabel } from './build-info.mjs';
 import { createClaudeMonitor } from './claude-hooks.mjs';
@@ -400,23 +399,82 @@ function liveFeed(source, run) {
   return feed;
 }
 
-const COORDINATION_SUPERVISOR = startCoordinationSupervisor({
-  onReport: (result) => console.log('  coordination supervisor: ' + result.appended.length + ' notification(s)')
-});
+// The first supervisor ticks replay append-only histories synchronously. Keep
+// those histories and the assessment store's incremental cache off the HTTP loop.
+async function runDashboardSupervisors(parentPort, { coordination, assessment }) {
+  if (coordination) {
+    const { startCoordinationSupervisor } = await import(coordination);
+    startCoordinationSupervisor({
+      onReport: (result) => console.log('  coordination supervisor: ' + result.appended.length + ' notification(s)')
+    });
+  }
+  let supervisor;
+  if (assessment) {
+    const { startAssessmentSupervisor } = await import(assessment);
+    supervisor = startAssessmentSupervisor({
+      onReport: (result) => console.log(`  assessment supervisor: ${result.triggered.length} triggered, ${result.ran.length} run`)
+    });
+  }
+  parentPort.on('message', (id) => {
+    try {
+      const store = supervisor.assessor.deps.store;
+      const rows = store.list().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 50)
+        .map((j) => ({ id: j.id, taskId: j.taskId, project: j.project, revision: j.revision, state: j.state, requires: j.requires || [], summary: j.summary || null, updatedAt: j.updatedAt || null, stages: Object.keys(j.steps || {}) }));
+      parentPort.postMessage({ id, value: { ok: true, enabled: true, store: store.file, supervisor: supervisor.status(), assessments: rows } });
+    } catch (error) {
+      parentPort.postMessage({ id, error: error.message || String(error) });
+    }
+  });
+}
 
-if (process.env.A2M_FLEET_AUDIT !== 'off' && !process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
+const TEST_SERVER = process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === 'test';
+const ASSESSMENTS_ENABLED = process.env.A2M_ASSESSMENTS !== 'off';
+function startDashboardSupervisors() {
+  if (!ASSESSMENTS_ENABLED && TEST_SERVER) return null;
+  const worker = new Worker(`
+    const { parentPort, workerData } = require('node:worker_threads');
+    (${runDashboardSupervisors})(parentPort, workerData).catch((error) => { throw error; });
+  `, { eval: true, name: 'dashboard-supervisors', workerData: {
+    coordination: TEST_SERVER ? null : new URL('./coordination.mjs', import.meta.url).href,
+    assessment: ASSESSMENTS_ENABLED ? new URL('./assessment.mjs', import.meta.url).href : null
+  } });
+  const pending = new Map();
+  let nextId = 0;
+  let failure;
+  function fail(error) {
+    if (failure) return;
+    failure = error;
+    console.error('dashboard supervisors stopped:', error.message);
+    for (const { reject } of pending.values()) reject(error);
+    pending.clear();
+  }
+  worker.on('message', ({ id, value, error }) => {
+    const request = pending.get(id);
+    pending.delete(id);
+    if (!request) return;
+    if (error) request.reject(new Error(error));
+    else request.resolve(value);
+  });
+  worker.on('error', fail);
+  worker.on('exit', (code) => fail(new Error('supervisor worker exited (code ' + code + ')')));
+  worker.unref();
+
+  return () => new Promise((resolve, reject) => {
+    if (failure) return reject(failure);
+    const id = nextId++;
+    worker.postMessage(id);
+    pending.set(id, { resolve, reject });
+  });
+}
+const readAssessments = startDashboardSupervisors();
+
+if (process.env.A2M_FLEET_AUDIT !== 'off' && !TEST_SERVER) {
   startAuditSchedule({
     onReport: ({ posted }) => {
       for (const event of posted) console.log(`  fleet audit supervisor [${event.severity}] ${event.project}: ${event.detail}`);
     }
   });
 }
-
-// Hermes assessment supervisor: cheap file/hash checks every 30s; external
-// lookups and JEV run only for a queued, resumable or changed assessment.
-const ASSESSMENT_SUPERVISOR = process.env.A2M_ASSESSMENTS === 'off' ? null : startAssessmentSupervisor({
-  onReport: (result) => console.log(`  assessment supervisor: ${result.triggered.length} triggered, ${result.ran.length} run`)
-});
 
 // Allowlisted admin actions, run as this dashboard's own account (no sudo).
 const ADMIN = createAdminActions();
@@ -452,11 +510,8 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (url.pathname === '/api/assessments' && req.method === 'GET') {
-      if (!ASSESSMENT_SUPERVISOR) return json(res, 200, { ok: true, enabled: false, assessments: [] });
-      const store = ASSESSMENT_SUPERVISOR.assessor.deps.store;
-      const rows = store.list().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 50)
-        .map((j) => ({ id: j.id, taskId: j.taskId, project: j.project, revision: j.revision, state: j.state, requires: j.requires || [], summary: j.summary || null, updatedAt: j.updatedAt || null, stages: Object.keys(j.steps || {}) }));
-      return json(res, 200, { ok: true, enabled: true, store: store.file, supervisor: ASSESSMENT_SUPERVISOR.status(), assessments: rows });
+      if (!ASSESSMENTS_ENABLED) return json(res, 200, { ok: true, enabled: false, assessments: [] });
+      return json(res, 200, await readAssessments());
     }
     if (url.pathname === '/api/plans' && req.method === 'GET') {
       const store = createPlanStore();
@@ -1502,14 +1557,16 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-for (const [label, fn] of [['models', OR.refreshModels], ['credits', OR.refreshCredits]]) {
-  try { await fn(); } catch (e) { console.log('  openrouter ' + label + ': ' + (e && e.message || e)); }
+async function refreshOpenRouterOnStartup() {
+  for (const [label, fn] of [['models', OR.refreshModels], ['credits', OR.refreshCredits]]) {
+    try { await fn(); } catch (e) { console.log('  openrouter ' + label + ': ' + (e && e.message || e)); }
+  }
 }
 
 setInterval(() => { safeRefreshCapabilities().then(registryTick); }, 60000).unref();
 
 // Background observations only; request handlers never wait on geo lookup work.
-if (process.env.A2M_GEO_REFRESH !== 'off' && !process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
+if (process.env.A2M_GEO_REFRESH !== 'off' && !TEST_SERVER) {
   const refreshGeo = () => refreshGeoCache({ providers: PR.loadProviders().providers, host: { hostname: os.hostname() }, edgeFetchImpl: globalThis.fetch }).catch(() => {});
   refreshGeo();
   setInterval(refreshGeo, 900_000).unref();
@@ -1518,6 +1575,7 @@ if (process.env.A2M_GEO_REFRESH !== 'off' && !process.env.NODE_TEST_CONTEXT && p
 server.listen(PORT, HOST, async () => {
   const shown = HOST === '0.0.0.0' ? '<this-host>' : HOST;
   console.log('agent2mind  http://' + shown + ':' + PORT + (TOKEN ? '  (token required)' : '  (loopback only, no token)'));
+  refreshOpenRouterOnStartup();
   let st;
   try { st = await state(); } catch { return; }
   console.log(`  home      ${st.scan.home}`);
