@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "audit-schedule-fix",
+  "base": "efb3371",
+  "head": "b003d3d",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "note",
+      "file": "src/audit-schedule.mjs",
+      "line": 87,
+      "summary": "removeLock() stats for the {dev,ino} owner check and unlinks in separate steps; a second process taking over the same stale lock can swap the path between those steps, unlink the winner's fresh lock, and let both ticks run and duplicate the inbox reports. Matches the brief's prescribed approach; narrow stale-path race, not blocking."
+    },
+    {
+      "id": "B2",
+      "severity": "note",
+      "file": "src/audit-schedule.mjs",
+      "line": 106,
+      "summary": "Staleness is measured from the lock's creation-time `at` (never refreshed), so a tick longer than LOCK_STALE_MS (30 min, e.g. a slow 12-project audit) can be taken over by the other process against unadvanced state and post every audit twice. This is the 30-minute tradeoff fixed by the brief; real tick duration not verified."
+    }
+  ],
+  "checks": [
+    "node --check src/audit-schedule.mjs: exit 0",
+    "node --test test/audit-schedule.test.mjs: 8 tests, 8 pass, 0 fail, 0 skipped (293 ms), including all four new lock tests",
+    "npm test: 1289 tests, 1289 pass, 0 fail, 0 skipped (45478 ms)",
+    "git diff --name-only efb3371 b003d3d: only src/audit-schedule.mjs and test/audit-schedule.test.mjs; no removed lines in the test file (existing tests unchanged)",
+    "Traced lock ordering: openScheduleLock at :144 precedes readState inside runScheduledTick at :164; fresh-pid test makes stateFile a directory (EISDIR) and passes",
+    "Traced fresh lock respected (:106), stale takeover with one retry (:110), release in finally (:150-153), and inode guard preventing a late loser from removing the winner",
+    "Confirmed regression test uses Promise.all([tick(), tick()]) at test/audit-schedule.test.mjs:170 with delay(10) in scan/refresh; asserts one winner (2 audits, 3 posts), one skipped:'locked', refreshes=1, scans=1, one inbox event per project, and a sequential no-op tick",
+    "Confirmed startAuditSchedule posts only when last.posted.length (:244-245), so a skipped tick emits no report",
+    "Karpathy guidelines: surgical two-file change, no new dependency or abstraction beyond two small lock helpers, verifiable success criteria"
+  ],
+  "unverified": [
+    "Real-world duration of a 12-project audit tick, so whether the 30-minute takeover in B2 actually occurs",
+    "Live cross-process behavior: tests run two concurrent ticks with fake deps in one process as the brief specifies, not two dashboard processes on 7317/7417 (no servers started)",
+    "Whether the stat/unlink TOCTOU in B1 is reachable under this host's filesystem timing; no stress or fault injection run",
+    "No external network and no provider key were accessed; no provider key was read or printed"
+  ]
+}
