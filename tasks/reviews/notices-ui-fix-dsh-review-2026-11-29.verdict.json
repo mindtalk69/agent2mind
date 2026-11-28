@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "notices-ui-fix",
+  "base": "ed9cff2",
+  "head": "61ab8cd",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 411,
+      "summary": "The Architecture alert ring is wired only to the Cards/Characters .agent-panel: paintNoticeRings toggles has-notice-alert on #arch-world [data-arch-agent], archAgentCard bakes it into .agent-panel, and style.css:4899 styles only .agent-panel.has-notice-alert. In Atomic and Neural views the card grid is display:none (style.css:4645-4650) and the visible nodes are button.atomic-node[data-atomic-select] (atomic-view.js:429-431) / button.neural-node[data-neural-select] (neural-view.js:452-453), which never get the class and have no ring rule. Scenario: codex has a high needs-top-up notice; its Cards panel rings, but switch Architecture to Atomic or Neural and the visible codex node has no red ring, so the alert disappears in that view. Non-blocking because the default Cards view and the acceptance test pass; fix by also toggling the class on [data-atomic-select]/[data-neural-select] when the dataset value is in NOTICE_ALERTS and adding .atomic-node/.neural-node ring CSS (app.js and style.css are both in the original brief's Files), or record an explicit Cards-only scope decision."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 348,
+      "summary": "fetchNotices(force) bypasses the in-flight promise but neither awaits nor cancels the older request, so a forced refresh after Dismiss (app.js:442) can be overwritten by a poll response that started before the dismissal. If the older response resolves last, app.js:354 replaces NOTICES with the pre-dismissal feed and paintNotices re-shows the dismissed notice in the panel, Fleet pill and ring until the next fetch; the older request's finally at :365 also clears NOTICES_INFLIGHT even when a newer promise is current, allowing a third request to start. Scenario: a 60 s poll is in flight when the operator clicks Dismiss within that window; the notice reappears for up to a minute. Self-heals on the next fresh response and does not corrupt data, so a note: await the in-flight promise before forcing, or use a request generation counter and only apply/clear the latest request."
+    }
+  ],
+  "checks": [
+    "git diff ed9cff2 61ab8cd read in full; --stat = 7 files +526/-6; --name-status = M app.js, M index.html, A notices-view.js, M style.css, M src/notices.mjs, A test/notices-view.test.mjs, M test/notices.test.mjs; every path is in the union of the two briefs' Files allowlists; git diff --check clean",
+    "fix-only git diff 1005791 61ab8cd = 4 files +79/-11: public/notices-view.js +14/-7, src/notices.mjs +1, test/notices-view.test.mjs +41, test/notices.test.mjs +23/-4; exactly the fix brief's listed paths minus public/app.js, which needed no change",
+    "node --check public/notices-view.js && node --check public/app.js && node --check src/notices.mjs => pass",
+    "node --test test/notices-view.test.mjs => 9 tests, 9 pass, 0 fail; node --test test/notices.test.mjs => 10 tests, 10 pass, 0 fail; combined => 19 tests, 19 pass, 0 fail",
+    "npm test => 1..1326, 1326 tests, 1326 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (18.8 s, Node v22.23.3)",
+    "dismissed fix verified: src/notices.mjs:151 stamps notice.dismissed from the dismiss store; unreadCount unchanged; test/notices.test.mjs:175-187 asserts both flags, one dismissed, unread 1; test/notices.test.mjs:259-264 runs the real server and asserts dismissed [true,false] then all true",
+    "view fix verified: notices-view.js:104-105 splits active/dismissed, :118-121 emits the collapsed Dismissed details with itemHtml(...,false), :137 and :158 skip dismissed in agentBadges/archAlerts, :115-117 shows Dismiss all only for an undismissed non-audit; tests test/notices-view.test.mjs:80-119 pass",
+    "escaping probe: hostile title/project/branch/kind/agent/id passed to panelHtml produced &lt;script&gt;, &lt;img, &lt;i and a quoted data-dismiss/aria-label, with no raw <script> or <img; panelHtml routes title, project, branch, kind, agent, severity, icon, id and aria-label through the passed esc; Fleet pill uses esc in noticeBadgeHtml (app.js:339-344) and textContent/.title in the live patch (app.js:404-406); bell and popover aria-labels are static and the dismiss aria-label is escaped",
+    "60 s poll: app.js:323-326 calls fetchNotices only when document is undefined or !document.hidden; load() calls it at :459 and archRefreshState awaits it at :9428",
+    "click handler: app.js:446-452 has no stopPropagation/stopImmediatePropagation/preventDefault; it returns only from its own listener, and the outside-click close requires the popover open and a target outside .notices-wrap",
+    "tokens: style.css:4869-4900 uses --error, --status-failed-*, --status-waiting-*, --surface-raised, --line, --line-soft, --line-strong, --surface, --ink, --dim, --faint; all defined in the default dark :4-20, light :63-77 and preset :127-284 blocks; :4900 is the light ring override",
+    "move line: drawArchEdges (app.js:8337-8401) only builds hard-coded orchestrator->agent dispatch and agent->gate result routes; archEdgeGroup (app.js:8330) takes a path string and arch-model.js routePath is a generic polyline router, but there is no agent-to-agent edge helper; archAlerts().moves is computed and discarded, matching the brief's allowed skip",
+    "Fleet pill: renderFleet app.js:600-629 bakes noticeBadgeHtml into .hd; paintFleetNoticeBadges app.js:390-408 patches #fleet [data-agent] in place, removes stale pills, sets class notice-badge high|medium and title; no badge when agentBadges has no entry",
+    "Architecture ring: archAgentCard app.js:2775 adds has-notice-alert from NOTICE_ALERTS; paintNoticeRings app.js:410-414 toggles it; style.css:4899-4900 defines the dark and light ring; Atomic/Neural views are the S1 gap",
+    "scope: package.json and lockfiles unchanged; no new dependency or CDN script (the new JS is /notices-view.js); no secret in the diff; git status clean except the two review report files",
+    "read-only: no server started on 7317/7417 and no external network used; no implementation file touched"
+  ],
+  "unverified": [
+    "No independent live browser rendering: I did not boot a dashboard or open a browser. The lead's spare-port check (index serves #notices-btn/#notices-pop and notices-view.js 200; /api/notices notices carry dismissed) is accepted as live evidence, and I confirmed the same properties statically and via the repository's real-server route test.",
+    "No browser-driven dismiss round trip: the route test exercises the real server and dismiss store on an ephemeral loopback port, but no browser click was driven end to end.",
+    "S1 is based on code inspection (Atomic/Neural CSS hides the card grid and the nodes are different elements), not on a rendered probe.",
+    "The implementer's own live-feed report is not in the branch (the commit body is only the brief heading); the lead's notes and this review supply the live/route evidence, so the original brief's 'report what you saw' item was not reproduced from the implementer's transcript.",
+    "Residual observation, not a finding: the fix adds details.notices-dismissed, but public/style.css is outside the fix brief's Files, so that block has no .notices-dismissed border/padding styling of its own (the audits block at style.css:4891-4893 does). It is functional and collapsed by default; a one-line style can follow when style.css is next in scope.",
+    "No check of narrow-width popover/pill layout, screen-reader announcement of the bell count, or non-Chromium browser support for :scope / AbortSignal.timeout."
+  ]
+}
