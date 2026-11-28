@@ -1,0 +1,64 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "notices-ui-fix2",
+  "base": "61ab8cd",
+  "head": "a066499",
+  "findings": [
+    {
+      "id": "B2",
+      "severity": "should-fix",
+      "file": "public/neural-view.js",
+      "line": 564,
+      "summary": "paintNoticeRings toggles has-notice-alert directly from NOTICE_ALERTS (app.js:458-460), but Neural's paintNode re-derives the class from the cached n.def.alert (neural-view.js:564), which is only refreshed in syncAgents at :508; paintNode is also called outside sync by togglePin (:599), Reset (:641), the labels checkbox (:647) and drag-end (:992). Scenario: Neural is active and codex has no notice (n.def.alert false); a 60 s poll brings a high failure notice and paintNoticeRings rings codex; the operator toggles labels or presses P on codex, paintNode reads the stale false and removes the ring until the next sync or poll. Initial paint and poll repaint are correct, so non-blocking. Fix: stop toggling has-notice-alert in paintNode, or pass/refresh the alert state so paintNode cannot clear a live ring."
+    },
+    {
+      "id": "B2b",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 456,
+      "summary": "paintNoticeRings skips the __idle overflow node (app.js:456), and groupNodes ranks only active agents (atomic-view.js:226), so below 640 px (maxVisibleFor, atomic-view.js:231-236) an alerted idle agent can be folded into the single atomic-overflow button (atomic-view.js:530-549) when the fleet exceeds the visible cap, and that button has no per-agent ring. Scenario: narrow Architecture pane (<640 px), codex idle with a high needs-top-up notice and more agents than the cap; codex is in '+N idle' and the operator cannot see that codex is alerted without opening the group. The default wide pane (>=640 px) shows every node, so this is a note. Fix: rank alerted agents like active ones, or ring the overflow button when a hidden id is in NOTICE_ALERTS."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 409,
+      "summary": "paintNoticesPop preserves open details by className (app.js:404-416) and restores focus for [data-dismiss] and [data-dismiss-all] (app.js:409-421), but a <summary> is focusable and is not mapped. Scenario: open the popover, click/tab to the 'Weekly audits' summary, then a 60 s poll applies; the group is re-opened but focus falls to <body> because the old summary was removed and no target is focused. Main N1 cases (open groups, dismiss-button focus) work, so a note. Fix: give summaries a stable data-focus-key and restore that too, or patch the panel in place."
+    },
+    {
+      "id": "N3",
+      "severity": "should-fix",
+      "file": "public/atomic-view.js",
+      "line": 209,
+      "summary": "Both views add and export hasNoticeAlert (atomic-view.js:209, neural-view.js:257; exports at atomic-view.js:250 / neural-view.js:329), but no production code calls it: grep finds only the definitions, exports and the two tests. The real path is the alert boolean on the agent object (app.js:4934) and classList.toggle('has-notice-alert', ...) at atomic-view.js:467 / neural-view.js:564. The view tests (test/atomic-view.test.mjs:126, test/neural-view.test.mjs:68) exercise only the dead helper, so a regression in the actual alert field or class toggle would still pass; the brief's 'atomic/neural alert marking covered by a test' is not really met. The test files are the lead-accepted scope omission; this is about content. Fix: remove the dead helpers and test the real mapping/class path, or wire the helper into the render path."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 379,
+      "summary": "The request IIFE starts at app.js:356 and runs synchronously to its first await, but NOTICES_INFLIGHT = mine is assigned only at :379. If fetch(...) throws synchronously before the first await (e.g. AbortSignal.timeout unavailable), catch/finally run while mine is still null; with no previous inflight, NOTICES_INFLIGHT === mine (null === null) clears it, and :379 caches the already-settled promise; with a previous inflight, :379 overwrites it with the settled promise. Either way later non-forced polls return it and never fetch again (reproduced in a standalone model; fetch call count stayed 1). Normal async rejection/timeout and forced-failure paths clear correctly and cannot stick (verified in the same model). The assignment-after-IIFE shape predates this diff (the old code and fetchCapabilities share it), so this is a note, not a B1 regression. Fix if desired: start the operation behind Promise.resolve().then(...) or assign NOTICES_INFLIGHT before the first await."
+    }
+  ],
+  "checks": [
+    "git diff 61ab8cd a066499 read in full; --stat = 8 files +158/-16; --numstat app.js +59/-9, atomic-view.js +17/-2, neural-view.js +16/-1, notices-view.js +17/-3, style.css +2/-0, test/atomic-view.test.mjs +13, test/neural-view.test.mjs +13, test/notices-view.test.mjs +21/-1; log 61ab8cd..a066499 contains only a066499; merge-base main a066499 = ed9cff2",
+    "scope: all five touched public files and test/notices-view.test.mjs are in the brief's Files; test/atomic-view.test.mjs and test/neural-view.test.mjs are the lead-accepted omission; no src/, no other tab, no package.json/lockfile, no new dependency or CDN script, no secret; git diff --check clean",
+    "B1: fetchNotices takes ++NOTICES_SEQ per new request (app.js:354), applies only when view.shouldApply(seq, NOTICES_APPLIED) (app.js:360-369), advances NOTICES_APPLIED only inside the successful apply, and shouldApply (notices-view.js:135-141) rejects seq <= lastApplied and non-finite seq; test/notices-view.test.mjs:121-128",
+    "B1 forced-failure probe (standalone model of the exact code): a failed forced fetch does not advance NOTICES_APPLIED, so a pre-dismiss poll can still apply; because no newer state was applied it does not overwrite a newer apply, and the only visible effect is that the failed forced refresh leaves the pre-dismiss feed until the next successful poll; no B1 violation",
+    "NOTICES_INFLIGHT: normal async rejection/timeout/forced-failure paths reach finally and clear only when NOTICES_INFLIGHT === mine (app.js:374-375); overlapping forced requests cannot clear a newer promise. The only stuck shape is a synchronous throw before the first await, before NOTICES_INFLIGHT = mine at :379 (N4, pre-existing)",
+    "B2: atomicAgents carries alert: NOTICE_ALERTS.has(card.id) (app.js:4934); neuralAgents spreads it (app.js:5142-5148); atomic toggles it on the node (atomic-view.js:421-428,467); neural stores n.def.alert and toggles it (neural-view.js:508,564); paintNoticeRings also toggles #arch-atomic [data-atomic-select] / #arch-neural [data-neural-select] (app.js:454-460); CSS rules at style.css:4901-4902 are later than the tone rules; Cards keeps .agent-panel.has-notice-alert (app.js:2821, style.css:4899-4900)",
+    "N1: paintNoticesPop preserves open details by stable classNames notices-audits / notices-dismissed (app.js:404-416) and restores focus for data-dismiss and data-dismiss-all (app.js:409-421); <summary> focus is not mapped (N1 finding); a dismiss may rebuild as the brief allows",
+    "N2: agentBadges uses Object.create(null) (notices-view.js:143-162); new test covers constructor and __proto__ and asserts a null prototype (test/notices-view.test.mjs:130-140); direct probe showed a plain {} loses __proto__/constructor/toString while the null-prototype map gives all three own keys; downstream readers renderFleet app.js:647 and paintFleetNoticeBadges app.js:430-443 index only",
+    "brief verify: node --check public/app.js && node --check public/notices-view.js && node --check public/atomic-view.js && node --check public/neural-view.js => pass; node --test test/notices-view.test.mjs test/atomic-view.test.mjs test/neural-view.test.mjs => 31 tests, 31 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo; npm test => 1330 tests, 1330 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0, 18.9 s (Node v22.23.3)",
+    "karpathy/rule 10: surgical and simple overall; the one simplicity gap is the unused hasNoticeAlert helpers (N3); B1 and N2 have real regression tests, B2's view test does not cover the real path; full suite green; read-only, no server on 7317/7417, no external network"
+  ],
+  "unverified": [
+    "No live browser/DOM: the repository has no DOM test environment and I did not boot a dashboard or open a browser. The B2 neural stale-ring and N1 <summary> focus findings are code-inspection findings, not rendered probes.",
+    "No live dismiss/forced-failure HTTP round trip: the race was modeled from the exact code, not driven against a running server with a failing GET.",
+    "The N4 synchronous-throw edge is a standalone model, not an app run; I did not test an actual browser without AbortSignal.timeout.",
+    "The implementer's own report/transcript is not in the branch (the commit body is the brief heading), so the brief's 'report which files render the ring' item is checked from the code, not from a muse write-up.",
+    "Light-theme appearance of the new Atomic/Neural glow was not rendered; the new rules use var(--error) but the pink glow is hard-coded.",
+    "Narrow-width popover/pill layout, screen-reader announcement of the bell count, and non-Chromium support for CSS.escape were not exercised."
+  ]
+}
