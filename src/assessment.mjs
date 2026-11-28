@@ -887,10 +887,14 @@ export function createAssessor(overrides = {}) {
       emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
       if (auto && !scheduledAt) {
         // Recovery now, inside the pre-authorization; recorded as Hermes acting for the orchestrator.
-        next = save(next, { failure: { ...next.failure, scheduled: { ...next.failure.scheduled, done: true } } });
         const r = api.decide({ assessmentId, decision, by: `hermes (${authority})`, note: `${failureClass.class}: ${route.why}`, excludeAgents: route.route === 'same' ? [] : excluded });
-        notifyAutoRecovery(next, { decision, from: agent, to: target, failureClass: failureClass.class, why: route.why, authority, attempt: prior + 1, allowed, next: r && r.job ? r.job.id : null });
-        return { ok: true, recommendation, recovery: r && r.job ? { assessmentId: r.job.id, decision, agent: target } : r };
+        if (!r.ok || !r.job) {
+          const error = r.error || 'no replacement assessment';
+          return { ok: false, error, recommendation, job: block(store.get(assessmentId), `automatic recovery failed: ${error}`, ['orchestrator-decision'], 'awaiting-orchestrator') };
+        }
+        next = save(store.get(assessmentId), { failure: { ...next.failure, scheduled: { ...next.failure.scheduled, done: true } } });
+        notifyAutoRecovery(next, { decision, from: agent, to: target, failureClass: failureClass.class, why: route.why, authority, attempt: prior + 1, allowed, next: r.job.id });
+        return { ok: true, recommendation, recovery: { assessmentId: r.job.id, decision, agent: target } };
       }
       if (auto) return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); Hermes retries at ${scheduledAt} (${route.why})`, [], 'awaiting-retry', { recommendation }) };
       const exhausted = allowed > 0 && prior >= allowed ? `recovery budget used (${prior}/${allowed}); ` : '';
@@ -957,12 +961,16 @@ export function createAssessor(overrides = {}) {
       for (const job of store.list()) {
         const sch = job.failure && job.failure.scheduled;
         if (!sch || sch.done || job.state !== 'awaiting-retry' || Date.parse(sch.at) > now) continue;
-        save(job, { failure: { ...job.failure, scheduled: { ...sch, done: true } } });
         const authority = sch.authority || `pre-authorized by ${job.task.authorization.by || 'orchestrator'}`;
         const r = api.decide({ assessmentId: job.id, decision: sch.decision, by: `hermes (${authority})`, note: `scheduled ${job.failure.recommendation.failureClass} recovery`, excludeAgents: sch.excludeAgents });
+        if (!r.ok || !r.job) {
+          block(store.get(job.id), `automatic recovery failed: ${r.error || 'no replacement assessment'}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+          continue;
+        }
+        save(store.get(job.id), { failure: { ...job.failure, scheduled: { ...sch, done: true } } });
         const rec = job.failure.recommendation;
-        notifyAutoRecovery(job, { decision: sch.decision, from: job.failure.agent, to: rec.agent, failureClass: rec.failureClass, why: rec.why, authority, next: r && r.job ? r.job.id : null });
-        if (r && r.ok && r.job) triggered.push({ id: r.job.id, reason: `scheduled ${job.failure.recommendation.failureClass} recovery` });
+        notifyAutoRecovery(job, { decision: sch.decision, from: job.failure.agent, to: rec.agent, failureClass: rec.failureClass, why: rec.why, authority, next: r.job.id });
+        triggered.push({ id: r.job.id, reason: `scheduled ${job.failure.recommendation.failureClass} recovery` });
       }
       // 1. task packages delivered as coordination records (Orchestrator → Hermes)
       try {
