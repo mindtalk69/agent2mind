@@ -62,6 +62,24 @@ export function targetPath(target, relative = '') {
   return resolved;
 }
 
+// Real path of a file that may not exist yet: realpath of its deepest existing ancestor plus the
+// remaining segments, so a symlinked directory cannot move a write elsewhere (review N1).
+export function realPathOf(file) {
+  let cur = path.resolve(String(file || ''));
+  const rest = [];
+  for (;;) {
+    try { return path.join(fs.realpathSync(cur), ...rest.reverse()); }
+    catch { const parent = path.dirname(cur); if (parent === cur) return path.resolve(String(file || '')); rest.push(path.basename(cur)); cur = parent; }
+  }
+}
+export function sameRealDir(a, b) { return realPathOf(a) === realPathOf(b); }
+// Only this agent home may apply its own provider plan; any other self-applying target is
+// downgraded to pending, never written (security review S-B1, T17a F1). Every route that turns a
+// stored or posted target into a plan goes through here or through strategy safeTargets().
+export function homeSafeTarget(target) {
+  return target && target.appliesItself && !sameRealDir(target.home, P.HOME) ? { ...target, appliesItself: false } : target;
+}
+
 export function normalizeTarget(raw) {
   if (!raw || !ID_RE.test(raw.id || '') || !String(raw.account || '').trim()) throw new Error('invalid target');
   const home = targetPath(raw);
@@ -86,7 +104,7 @@ export function saveTargets(targets, options = {}) {
 export function resolveTarget(strategy, id = 'default', { file = providersFile() } = {}) {
   const targets = [...(strategy?.targets || []), ...(loadProviders({ file }).targets || [])];
   const target = targets.find((t) => t.id === id);
-  if (target) return normalizeTarget(target);
+  if (target) return homeSafeTarget(normalizeTarget(target));
   if (id === 'default') return { ...defaultTarget(), providersPath: file };
   throw new Error(`unknown target: ${id}`);
 }

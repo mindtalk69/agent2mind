@@ -1093,7 +1093,8 @@ project-only reference such as `goose`. It writes `strategy.json`; Preview/Apply
 `fleet.json` and the lane docs.
 
 _2026-11-08, private dispatcher:_ `bin/agent-project` and `node src/cli.mjs lane` accept
-`--dispatcher <path>`; `$AGENT2MIND_DISPATCH` and fleet `runtime.dispatcher` are also honoured.
+`--dispatcher <path>`; `$AGENT2MIND_DISPATCH` and fleet `runtime.dispatcher` are also honoured
+(since 2026-11-28 a fleet `runtime.dispatcher` must be operator-allowed: see `docs/PROJECT-RUNTIME.md`).
 The chosen file must contain an actual `<agent>)` branch, so a private copy can run Goose while the
 root-owned shared dispatcher stays untouched. A private branch does not bypass registration or
 `ready`; register Goose through Fleet first. A headless agent (Goose) may leave its lane model empty

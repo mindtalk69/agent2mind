@@ -16,6 +16,10 @@
   "files": [
     "src/provider-apply.mjs",
     "src/strategy.mjs",
+    "src/provider-registry.mjs",
+    "bin/serve.sh",
+    "docs/PROJECT-RUNTIME.md",
+    "docs/HANDOFF.md",
     "src/lane.mjs",
     "bin/agent-project",
     "test/security-apply-containment.test.mjs",
@@ -40,6 +44,10 @@
     "files": [
       "src/provider-apply.mjs",
       "src/strategy.mjs",
+    "src/provider-registry.mjs",
+    "bin/serve.sh",
+    "docs/PROJECT-RUNTIME.md",
+    "docs/HANDOFF.md",
       "src/lane.mjs",
       "bin/agent-project",
       "test/security-apply-containment.test.mjs",

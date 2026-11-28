@@ -60,7 +60,11 @@ bin/agent-project /path/to/project --dispatcher ~/bin/agent-dispatch   --lane "c
 ```
 
 `$AGENT2MIND_DISPATCH` is also honoured; precedence is `--dispatcher`, the environment, the fleet's
-`runtime.dispatcher`, then `/usr/local/bin/agent-dispatch`.
+`runtime.dispatcher`, then `/usr/local/bin/agent-dispatch`. A fleet `runtime.dispatcher` is
+project-controlled, so it must be an absolute path whose real path is the shared dispatcher,
+`$AGENT2MIND_DISPATCH` or listed in `$AGENT2MIND_DISPATCH_ALLOW` (`:`-separated; `bin/serve.sh`
+forwards it), a regular file owned by root or this user and not group/world-writable; it is
+re-checked right before it runs. Otherwise `agent-project` exits 2.
 
 The wrapper reads the chosen file and requires an actual `<agent>)` case branch. A private branch can
 make a CLI usable even when the shared dispatcher has no branch, but the agent still has to be

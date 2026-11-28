@@ -52,6 +52,7 @@ the Orca account (or an explicit ACL).
 | `AGENT2MIND_STATE` | `$HOME/.config/agent2mind` | where `env.sh` is written |
 | `AGENT2MIND_PROJECT_ROOTS` | `$HOME/projects` | where to look for projects (`:` separated) |
 | `AGENT2MIND_DISPATCH` | `/usr/local/bin/agent-dispatch` | dispatcher whose defaults are read |
+| `AGENT2MIND_DISPATCH_ALLOW` | empty | `:`-separated dispatcher files a project's fleet `runtime.dispatcher` may name |
 | `JEV_LOG` | `/var/log/jev/gate.jsonl` | gate log parsed for accept/escalate + token use |
 
 `bin/serve.sh` forwards all of these through `sudo` when `A2M_RUN_AS` is another account; a systemd
@@ -764,7 +765,10 @@ source ~/.config/agent2mind/env.sh
 map/handoff evidence. `bin/agent-project` is the explicit project runtime adapter: it reads the
 fleet, validates the lane, exports that lane's flags, and invokes the selected dispatcher. Use
 `--dispatcher`, `$AGENT2MIND_DISPATCH`, or fleet `runtime.dispatcher` for a private copy when the
-shared `/usr/local/bin/agent-dispatch` lacks a branch (for example Goose). Raw `agent-dispatch` still
+shared `/usr/local/bin/agent-dispatch` lacks a branch (for example Goose). A fleet `runtime.dispatcher`
+is project-controlled, so it runs only when its real path is the shared dispatcher,
+`$AGENT2MIND_DISPATCH`, or listed in `$AGENT2MIND_DISPATCH_ALLOW`, and the file is owned by root or this
+user and not group/world-writable; otherwise `agent-project` exits 2. Raw `agent-dispatch` still
 needs the environment; see [`docs/PROJECT-RUNTIME.md`](docs/PROJECT-RUNTIME.md).
 ## Settings → AI Models & Agent Roles
 
