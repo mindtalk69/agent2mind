@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "credit-gate",
+  "base": "a48c1f0",
+  "head": "adabb1c",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 468,
+      "summary": "All-lanes-exhausted block reports only the generic 'no assigned lane is eligible' reason in the supervisor summary (src/assessment.mjs:743); the specific capacity-exhausted reason is confined to ineligible/event data. Scenario: every lane exhausted, operator reading the summary cannot tell credit is the cause. Brief explicitly requests the existing no-eligible-lane path, so observability note only."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/capabilities.mjs",
+      "line": 200,
+      "summary": "The gate is based on the capabilities snapshot, not the credits cache at assessment time. Scenario: credits flip to empty just after a snapshot build; the lane stays eligible until the next build (bounded by the 15-min snapshot-age guard); stale >24h cache downgrades to unknown and cannot block. server.mjs refresh is out of scope."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/provider-credit.mjs",
+      "line": 96,
+      "summary": "Pre-existing future-dated-cache acceptance (now - at <= maxAgeMs includes negative ages) now has dispatch impact via src/capacity.mjs:291. Scenario: clock steps back or a cache with a future 'at' is copied in; an old 'empty' entry stays fresh past 24h and keeps dsh ineligible. File is out of scope for this brief; not a regression of this diff."
+    }
+  ],
+  "checks": [
+    "git diff a48c1f0 adabb1c: 5 files, +114/-2; only src/assessment.mjs, src/capabilities.mjs, src/capacity.mjs and the two named test files; no out-of-scope file touched",
+    "node --check on src/capacity.mjs, src/capabilities.mjs, src/assessment.mjs: all OK",
+    "node --test test/capacity.test.mjs test/assessment.test.mjs: 52 tests, 52 pass, 0 fail, 0 skipped",
+    "npm test: 1278 tests, 1278 pass, 0 fail, 0 skipped",
+    "Credit step order inspected at src/capacity.mjs:266-305: OpenRouter/health/codex-rate then credit then overrides; empty wins over earlier ok/low, override still wins (test/capacity.test.mjs:144-150)",
+    "Manual read-only probes through buildCapacity + localEligibility: codex 100% used, OpenRouter remaining 0, providers.openrouter empty and data/capacity.json exhausted each produce tokenHeadroom exhausted with 'capacity exhausted (...)' ineligible and a different lane proposed",
+    "Manual negative probes: providerCredits omitted/empty map and stale cache downgraded to unknown leave headroom unchanged and lanes eligible; no data/provider-credits.json present in worktree",
+    "No code path found relying on exhausted lanes staying eligible: capabilities.mjs:126 already penalizes exhausted, capability-registry.mjs:496 already excludes it; all existing tests still pass",
+    "Brief acceptance criteria audited: all five capacity cases plus both assessment cases have named tests; providerCredits-omitted deepEqual unchanged; only-exhausted-lane blocked asserted",
+    "Karpathy rule 10: surgical diff, no new dependency/config/abstraction, tests added per behavior, no adjacent refactor",
+    "Constraints honored: no servers on 7317/7417, no external network, no provider key read or printed; reviewer wrote only the two report files"
+  ],
+  "unverified": [
+    "No real credits cache file or live provider response; readProviderCredits real-file behavior checked by code reading and existing tests only",
+    "Full createAssessor().runJob() block path not exercised end to end; localEligibility exercised directly and via unit tests",
+    "Live gate-activation latency from capabilities snapshot refresh cadence not measured (server.mjs scheduling out of scope)",
+    "Credit gating for providers outside AGENT_BILLING/openrouter not evaluated (no cache entries by T10b design)"
+  ]
+}
