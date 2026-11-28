@@ -310,6 +310,8 @@ test('tick triggers reassessment only on real changes and makes no external call
 
 test('tick picks up a task package delivered through the coordination log, once', async () => {
   const s = setup();
+  // Coordination is an untrusted channel (S-B3): its project must be a real project under the roots.
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
   s.assessor.deps.readEvents = () => [{ type: 'objective.submitted', correlationId: 'c-1', data: { taskPackage: s.pkg() } }];
   const tick = await s.assessor.tick();
   assert.equal(tick.triggered[0].reason, 'task received');

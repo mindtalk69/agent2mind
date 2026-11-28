@@ -325,7 +325,8 @@ function compactJob(job, full = false) {
 async function callTool(name, args) {
   if (name === 'assessment_submit') {
     const a = assessor();
-    const sub = a.submit(args.task || {});
+    // MCP is an untrusted channel: api.submit applies the path checks (src/mcp-guard.mjs).
+    const sub = a.submit(args.task || {}, { channel: 'mcp' });
     if (!sub.ok) return textResult({ ...sub, context: baseContext(null) }, true);
     let job = sub.job;
     if (args.wait !== false && !sub.duplicate) job = (await a.run(job.id)).job || a.deps.store.get(job.id);
