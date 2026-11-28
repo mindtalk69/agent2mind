@@ -1,6 +1,6 @@
 # PRD: autonomous orchestration loop
 
-Status: **draft r6** · Owner: Claude (orchestrator) · Date: 2026-11-27
+Status: **draft r7** · Owner: Claude (orchestrator) · Date: 2026-11-27
 
 ## Goal
 
@@ -108,6 +108,8 @@ JEV call itself.
 | T20 | Role check before Apply (`src/role-validate.mjs`, `/api/roles/apply`, Settings caveat card): (1) runtime fit (Claude Code runs Anthropic models only), (2) live test, (3) role minimum class, (4) JEV confirms; block or recorded operator override. Incident 2026-11-27: the Settings tab wrote `gpt-6.1-sol` into `~/.claude/settings.json`; restored to `claude-opus-5-5` 2026-11-28 | core, ui | — |
 | T21 | Model-neutral orchestrator contract in the generator (`src/orchestrator.mjs`): "the orchestrator (this project's profile; default Claude Opus)", quality classes instead of Opus/Sonnet; regenerate docs | core, docs | T22 |
 | T22 | Role profiles: named role sets in `roles.json`, each checked by T20 when saved; default profile; project picks a profile name in `fleet.json`; per-project apply (orchestrator via project `.claude/settings.json`, Hermes per call or per-profile config; runtime roles looked up per project); Settings shows which projects use a profile | core, ui | T20 |
+| T23 | JEV calibration: across 2026-11-27/28 JEV escalated every implementation assignment on every lane (p 0.38-0.58, confidence 0.04-0.40) and flipped on the same reviewer for the same task type (codebuddy review accept p=0.83-0.88, then escalate p=0.68-0.69). Accept needs confidence >= 0.6 and inScope >= 0.7 (`src/jev.mjs:129`). Find whether the evidence sent is too thin (lanes, history, capabilities), the thresholds wrong for this project, or the briefs too long; until fixed, autonomous dispatch would stall on every task | research, core | — |
+| T24 | Shared dispatcher copilot branch broken: `/usr/local/bin/agent-dispatch:86` runs `copilot -sp --yolo "$prompt"`; Copilot CLI 1.0.116 parses `-sp` as `-p` without a value and exits 1 in 1 s. Operator fix (root-owned file): see the command in this PRD's D13. Workaround in use: `~/bin/agent-dispatch-local` via `--dispatcher` | ops (operator) | — |
 | R* | Independent review of each task, separate session | review | its task |
 
 ### Review results 2026-11-27
@@ -154,6 +156,12 @@ Gaps: the cached Artificial Analysis catalog carries no coding or agentic index 
 or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budget is 0.
 
 ## Decisions
+
+- **D13 (operator action):** fix the shared dispatcher's copilot line (T24):
+  `sudo cp /usr/local/bin/agent-dispatch /usr/local/bin/agent-dispatch.bak-$(date +%F) && sudo sed -i 's|copilot -sp --yolo "\$prompt"|copilot -s -p "$prompt" --yolo|' /usr/local/bin/agent-dispatch`
+- **Batch 2 (2026-11-28):** operator instructed to run batch 2 in-session; JEV escalations on T0/T1/T13
+  and their reviews recorded as operator overrides, every result still passes tests, gate-push,
+  independent codebuddy review and lead review before merge.
 
 - **D11 (decided 2026-11-28):** roles are configurable, Opus preferred for the orchestrator; every
   role change passes the role check (T20); named role profiles chosen per project (T22).

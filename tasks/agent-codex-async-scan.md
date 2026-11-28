@@ -22,7 +22,7 @@ Files:
 - Complexity and ambiguity: moderate; keep the CLI's synchronous behavior working.
 - Incorrect-result impact: moderate: state shape regressions break the dashboard and MCP.
 - Review depth: moderate. Independent reviewer: codebuddy/hy3 in a separate task.
-- Base: 2fa36d1
+- Base: 34fdd29
 
 ## Scope
 - In scope:
@@ -66,4 +66,4 @@ npm test
 - Follow `.agents/skills/karpathy-guidelines/SKILL.md`.
 - If something is ambiguous, choose the simplest option and note it at the end.
 
-<!-- agent2mind: agent=codex branch=agent/codex/async-scan base=2fa36d1 -->
+<!-- agent2mind: agent=codex branch=agent/codex/async-scan base=34fdd29 -->

@@ -1,0 +1,61 @@
+{
+  "id": "T17a-security-apply-dispatcher",
+  "title": "Security fixes S-B1 (apply writes outside agent home) and S-B2 (project fleet.json picks the dispatcher executable)",
+  "taskType": "core",
+  "capabilities": [
+    "core",
+    "security"
+  ],
+  "impact": "high",
+  "acceptance": [
+    "provider apply never writes a file outside P.HOME for an owned target; a posted strategy target whose home is not P.HOME is pending, never written (regression test reproduces the review scenario home=/etc)",
+    "bin/agent-project runs a dispatcher from fleet.json runtime.dispatcher only when its realpath is P.DISPATCH or listed in AGENT2MIND_DISPATCH_ALLOW, and the file is not group/world-writable; otherwise exits 2 with a clear error (regression test)",
+    "--dispatcher and AGENT2MIND_DISPATCH (operator-controlled) keep working; README documents AGENT2MIND_DISPATCH_ALLOW",
+    "npm test green; node --check on changed files"
+  ],
+  "files": [
+    "src/provider-apply.mjs",
+    "src/strategy.mjs",
+    "src/lane.mjs",
+    "bin/agent-project",
+    "test/security-apply-containment.test.mjs",
+    "test/security-dispatcher-allowlist.test.mjs",
+    "README.md",
+    "tasks/T17a-security-apply-dispatcher.task.json",
+    "tasks/ROUTING-LOG.md"
+  ],
+  "verify": "node --check src/provider-apply.mjs && node --check src/lane.mjs && node --check bin/agent-project && node --test test/security-apply-containment.test.mjs test/security-dispatcher-allowlist.test.mjs && npm test",
+  "limits": {
+    "minutes": 30,
+    "costUsd": 5
+  },
+  "orchestratorException": {
+    "taskId": "T17a-security-apply-dispatcher",
+    "reason": "Security fix: AGENTS.md and the global lead rules reserve auth/security changes for the orchestrator (never delegate). Findings S-B1 and S-B2 from tasks/reviews/security-review-2026-11-27.md, verified by the lead.",
+    "alternatives": [
+      "codex: ready, core-capable, but security work is not delegated under the lead rules",
+      "Hold until the operator writes the fix: rejected, the operator asked to start batch 2 in this session (2026-11-28)"
+    ],
+    "advantage": "Enforce containment at the single write point (provider-apply apply/plan) and an executable allowlist at the single dispatch boundary (bin/agent-project via lane.mjs), each with a regression test that reproduces the review scenario.",
+    "files": [
+      "src/provider-apply.mjs",
+      "src/strategy.mjs",
+      "src/lane.mjs",
+      "bin/agent-project",
+      "test/security-apply-containment.test.mjs",
+      "test/security-dispatcher-allowlist.test.mjs",
+      "README.md",
+      "tasks/T17a-security-apply-dispatcher.task.json",
+      "tasks/ROUTING-LOG.md"
+    ],
+    "acceptance": [
+      "see task acceptance"
+    ],
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "node --test test/security-apply-containment.test.mjs test/security-dispatcher-allowlist.test.mjs && npm test",
+    "review": "codebuddy/hy3 independent security review of the diff in a separate task before merge"
+  }
+}

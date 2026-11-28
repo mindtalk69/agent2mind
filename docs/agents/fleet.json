@@ -2,7 +2,7 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-11-27T02:31:16.074Z",
+  "updated": "2026-11-28T05:53:27.478Z",
   "reviewed": "2026-11-17",
   "policy": {
     "maxConcurrent": 3,
@@ -98,16 +98,16 @@
     {
       "agent": "dsh",
       "lane": "review & second opinion",
-      "model": "deepseek-flash",
+      "model": "deepseek-v4-pro",
       "flags": "--profile headless",
       "worktree": "per-task",
       "shell": true,
       "ready": true,
       "caveats": [
         "model is DeepSeek's alias deepseek-flash (what dsh sends); catalogModel is the dated id it served on 2026-11-17 (api-docs.deepseek.com pricing). Update catalogModel when the alias moves. See docs/MODEL-NAMES.md",
-        "2026-11-27: DeepSeek balance -0.02 USD, API 402 Insufficient Balance. Disabled until topped up; then set enabled true and run lane --reverify. Pin deepseek-flash (V4.1 Flash) is the operator choice; the agent currently runs deepseek-v4-pro."
+        "dsh has no --model flag; it sends the model chosen in its own session (/model). Operator pin is deepseek-flash (V4.1 Flash); verify dsh sends it before high-impact work."
       ],
-      "enabled": false,
+      "enabled": true,
       "effort": null,
       "fallbackModels": [],
       "permissions": [],
@@ -119,7 +119,8 @@
       "verified": "2026-11-17",
       "dispatchable": true,
       "usedHere": true,
-      "catalogModel": "deepseek/deepseek-v4.1-flash-1017"
+      "catalogModel": "deepseek/deepseek-v4.1-flash-1017",
+      "verifiedAt": "2026-11-28T05:53:34.718Z"
     },
     {
       "agent": "kimi",

@@ -17,7 +17,7 @@ Files:
 - Complexity and ambiguity: low-moderate.
 - Incorrect-result impact: moderate: this gate decides whether work is dispatched.
 - Review depth: moderate. Independent reviewer: muse/muse-spark-1.3 in a separate task.
-- Base: 2fa36d1
+- Base: 34fdd29
 
 ## Scope
 - In scope (provider `jev`, the default path only):
@@ -58,4 +58,4 @@ npm test
 - Follow `.agents/skills/karpathy-guidelines/SKILL.md`.
 - If something is ambiguous, choose the simplest option and note it at the end.
 
-<!-- agent2mind: agent=copilot branch=agent/copilot/decision-fallback base=2fa36d1 -->
+<!-- agent2mind: agent=copilot branch=agent/copilot/decision-fallback base=34fdd29 -->
