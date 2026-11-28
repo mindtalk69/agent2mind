@@ -90,7 +90,9 @@ export function loadStrategy(scan) {
     const pruned = {};
     for (const p of scan.projects) {
       const cfg = s.projects[p.name];
-      if (!cfg || !Array.isArray(cfg.removed) || !Array.isArray(p.fleetAgents)) continue;
+      // Only a fleet.json that parsed and has a lanes array proves a lane is gone; a missing or broken
+      // file must not clear a pending removal (codex review r2 B3).
+      if (!cfg || !Array.isArray(cfg.removed) || !p.fleet || !Array.isArray(p.fleet.lanes)) continue;
       const keep = cfg.removed.filter((id) => p.fleetAgents.includes(id));
       if (keep.length === cfg.removed.length) continue;
       pruned[p.name] = keep;
@@ -438,7 +440,7 @@ export function mergeFleet(existingRaw, generated, { removed = [], scan = null }
     if (!prev || !prev.agent || listed.has(prev.agent) || drop.has(prev.agent)) continue;
     const kept = clean(prev);
     // The legacy `dispatches: true` meant "used here"; carry it before clean() drops it.
-    if (prev.dispatches === true && kept.usedHere === undefined) kept.usedHere = true;
+    if (prev.dispatches === true && kept.usedHere == null) kept.usedHere = true;
     // Same mechanism facts fleetJson writes for listed lanes, so maxConcurrent counts what runs now.
     const seen = scan && (scan.agents || []).find((a) => a.id === prev.agent);
     if (scan) { kept.ready = !!(seen && seen.ready); kept.dispatchable = seen ? seen.dispatchable !== false : null; }
@@ -704,9 +706,35 @@ export function buildPlan(s, scan, opts = {}) {
     ...(providerPlan.pending.length ? { pending: providerPlan.pending } : {}) };
 }
 
+// After Apply wrote a project's fleet.json, a removal it carried out is done: drop it from the saved
+// strategy at once, so restoring the lane by hand later is not undone by a stale marker (PRD T12,
+// codex review r2 B1). Only the `removed` fields of data/strategy.json are touched.
+export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
+  const done = new Set((written || []).map((w) => w.file));
+  const lanesByProject = {};
+  for (const c of changes || []) {
+    if (c.kind !== 'fleet.json' || !done.has(c.file) || !String(c.target).startsWith('project:')) continue;
+    try { lanesByProject[c.target.slice('project:'.length)] = (JSON.parse(c.after).lanes || []).map((l) => l && l.agent); } catch { /* not a fleet we can read */ }
+  }
+  if (!Object.keys(lanesByProject).length) return false;
+  let disk; try { disk = JSON.parse(read(file)); } catch { return false; }
+  let changed = false;
+  for (const [name, agents] of Object.entries(lanesByProject)) {
+    const cfg = disk && disk.projects && disk.projects[name];
+    if (!cfg || !Array.isArray(cfg.removed)) continue;
+    const keep = cfg.removed.filter((id) => agents.includes(id));
+    if (keep.length === cfg.removed.length) continue;
+    if (keep.length) cfg.removed = keep; else delete cfg.removed;
+    changed = true;
+  }
+  if (changed) fs.writeFileSync(file, JSON.stringify(disk, null, 2) + '\n');
+  return changed;
+}
+
 export function applyPlan(plan, { confirm = false, force = false } = {}) {
   if (!confirm) return { applied: false, reason: 'preview only' };
   const result = applyProviders({ targets: [{ target: defaultTarget(), changes: plan.changes }], pending: plan.pending }, { yes: true, force });
+  try { pruneRemovedAfterApply(plan.changes, result.written); } catch { /* the next load prunes too */ }
   return { applied: result.errors.length === 0 && result.refused.length === 0, written: result.written, at: TS(),
     ...(result.pending.length ? { pending: result.pending } : {}),
     ...(result.errors.length ? { errors: result.errors } : {}),

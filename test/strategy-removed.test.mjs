@@ -20,7 +20,7 @@ test('loadStrategy keeps a removal while fleet.json has the lane and forgets it 
   }));
   const scan = (fleetAgents) => ({
     agents: [{ id: 'codex', lane: 'core implementation', ready: true, model: { value: 'm' }, baseFlags: '' }],
-    projects: [{ name: 'demo', agentsUsed: [], dispatches: 0, fleetAgents }]
+    projects: [{ name: 'demo', agentsUsed: [], dispatches: 0, fleetAgents, fleet: { lanes: fleetAgents.map((agent) => ({ agent })) } }]
   });
   assert.deepEqual(S.loadStrategy(scan(['codex'])).projects.demo.removed, ['codex']);
   assert.equal(S.loadStrategy(scan([])).projects.demo.removed, undefined);
@@ -55,4 +55,47 @@ test('a kept legacy lane with dispatches=true keeps usedHere (codex review S1)',
   const pi = merged.lanes.find((l) => l.agent === 'pi');
   assert.equal(pi.usedHere, true);
   assert.equal('dispatches' in pi, false);
+});
+
+test('codex r2 B1: Apply clears the removal it carried out, at once', () => {
+  fs.writeFileSync(P.DATA_FILE, JSON.stringify({ agents: [], projects: { demo: { agents: [], removed: ['grok', 'kimi'] } } }));
+  const after = JSON.stringify({ lanes: [{ agent: 'codex' }, { agent: 'kimi' }] });
+  const changes = [{ target: 'project:demo', kind: 'fleet.json', file: '/x/demo/fleet.json', after }];
+  assert.equal(S.pruneRemovedAfterApply(changes, [], P.DATA_FILE), false, 'nothing written, nothing pruned');
+  assert.equal(S.pruneRemovedAfterApply(changes, [{ file: '/x/demo/fleet.json' }], P.DATA_FILE), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(P.DATA_FILE, 'utf8')).projects.demo.removed, ['kimi']);
+});
+
+test('codex r2 B3: a broken or missing fleet.json does not clear a pending removal', () => {
+  fs.writeFileSync(P.DATA_FILE, JSON.stringify({ agents: [], projects: { demo: { agents: [], removed: ['grok'] } } }));
+  const scan = (fleet) => ({ agents: [], projects: [{ name: 'demo', agentsUsed: [], dispatches: 0, fleet, fleetAgents: [] }] });
+  assert.deepEqual(S.loadStrategy(scan(null)).projects.demo.removed, ['grok'], 'malformed');
+  assert.deepEqual(S.loadStrategy(scan({})).projects.demo.removed, ['grok'], 'missing');
+  assert.equal(S.loadStrategy(scan({ lanes: [] })).projects.demo.removed, undefined, 'valid fleet without the lane');
+});
+
+test('codex r2 S1: usedHere null with legacy dispatches=true becomes true', () => {
+  const s = { policy: {}, agents: [], projects: { demo: { agents: [] } } };
+  const scan = { agents: [{ id: 'pi', ready: true }], projects: [{ name: 'demo', agentsUsed: [] }] };
+  const merged = S.mergeFleet(JSON.stringify({ lanes: [{ agent: 'pi', dispatches: true, usedHere: null }] }), S.fleetJson(s, 'demo', scan), { scan });
+  assert.equal(merged.lanes[0].usedHere, true);
+});
+
+test('codex r2 B2: Rescan docs builds the lane tables from the fleet it writes', async () => {
+  const { bootstrapPlan } = await import('../src/scaffold.mjs');
+  const dir = path.join(TMP, 'rescan');
+  fs.mkdirSync(path.join(dir, 'docs', 'agents'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'docs', 'agents', 'fleet.json'), JSON.stringify({ policy: {}, lanes: [{ agent: 'codex', lane: 'core', model: 'c', flags: '--model c' }] }));
+  fs.writeFileSync(path.join(dir, 'AGENTS.md'), '# AGENTS\n');
+  const strategy = { policy: {}, agents: [{ id: 'muse', enabled: true, lane: 'ui', model: 'm' }], projects: { rescan: { agents: ['muse'] } } };
+  const scan = { agents: [{ id: 'codex', ready: true, dispatchable: true }, { id: 'muse', ready: true, dispatchable: true }],
+    projects: [{ name: 'rescan', dir, stack: 'node', agentsUsed: [] }] };
+  const plan = bootstrapPlan({ project: 'rescan', strategy, scan, docsOnly: true });
+  const fleet = JSON.parse(plan.entries.find((e) => e.file === 'docs/agents/fleet.json').content);
+  assert.deepEqual(fleet.lanes.map((l) => l.agent).sort(), ['codex', 'muse']);
+  const agentsMd = plan.entries.find((e) => e.file === 'AGENTS.md');
+  assert.ok(agentsMd && agentsMd.content, 'AGENTS.md is planned');
+  assert.match(agentsMd.content, /\| `codex` \|/);
+  assert.match(agentsMd.content, /\| `muse` \|/);
+  assert.match(agentsMd.content, /Max 2 concurrent/);
 });
