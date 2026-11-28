@@ -4783,3 +4783,78 @@ html[data-theme="light"] .geo-telemetry-chip{background:rgba(255,255,255,.90);co
   .tool-menu-pop .atomic-speed{display:none}
   .arch-root.atomic-view .tool-menu-pop .atomic-speed{display:inline-flex}
 }
+
+/* ---------- Neural Task Network (NTN) ------------------------------------ */
+/* Living graph: theme tokens only, no hardcoded palette. Light theme keeps
+   high-contrast labels and subtle shadows instead of bloom. */
+.neural-stage{position:relative;width:100%;height:520px;max-height:66vh;min-height:400px;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:radial-gradient(ellipse 75% 65% at 50% 48%,color-mix(in srgb,var(--violet) 9%,transparent),transparent 70%),radial-gradient(ellipse 45% 40% at 50% 48%,color-mix(in srgb,var(--cyan) 6%,transparent),transparent 70%),var(--surface-sunken)}
+html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(--shadow-soft)}
+.neural-svg{position:absolute;inset:0;width:100%;height:100%}
+.neural-grid-line{stroke:var(--map-grid);stroke-width:1;opacity:.8}
+.neural-edge{fill:none;stroke:var(--faint);stroke-width:1;opacity:.30;transition:opacity .6s}
+.neural-edge.is-live{opacity:.85;stroke-width:1.6}
+.neural-edge.is-dim{opacity:.10}
+.neural-edge.cat-dispatch.is-live{stroke:var(--cyan)}
+.neural-edge.cat-decision.is-live{stroke:var(--violet)}
+.neural-edge.cat-collaboration.is-live,.neural-edge.cat-data.is-live,.neural-edge.cat-execution.is-live{stroke:var(--selection)}
+.neural-edge.cat-result.is-live,.neural-edge.cat-dependency.is-live{stroke:var(--warning)}
+.neural-edge.cat-review.is-live{stroke:var(--mint)}
+.neural-edge.cat-revision.is-live{stroke:var(--coral)}
+.neural-edge.cat-orchestration.is-live{stroke:var(--orchestrator)}
+.neural-packet .neural-head{fill:var(--neural-flash,var(--cyan));filter:drop-shadow(0 0 6px var(--neural-flash,var(--cyan)))}
+.neural-packet .neural-halo{fill:none;stroke:var(--neural-flash,var(--cyan));stroke-width:1.2;opacity:.55}
+.neural-packet .neural-trail{fill:var(--neural-flash,var(--cyan))}
+.neural-packet-label{font-size:10px;font-weight:600;fill:var(--dim)}
+.neural-ripple{fill:none;stroke:var(--neural-flash,var(--cyan));stroke-width:2;opacity:.9;animation:neural-ripple .6s ease-out forwards}
+@keyframes neural-ripple{from{r:6;opacity:.9}to{r:26;opacity:0}}
+.neural-nodes{position:absolute;inset:0}
+.neural-node{position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:1px;background:none;border:0;cursor:pointer;padding:8px;color:var(--ink);will-change:transform}
+.neural-node:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
+.neural-node.is-dim{opacity:.32}
+.neural-node.is-selected .neural-core{outline:2px solid var(--selection);outline-offset:2px}
+.neural-core{width:40px;height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--surface-raised);border:2px solid var(--faint);position:relative;transition:border-color .5s,box-shadow .5s,transform .5s}
+.neural-core i{font-style:normal;font-weight:800;font-size:15px}
+.neural-node.kind-orchestrator .neural-core{width:64px;height:64px;border-radius:18px;border-color:var(--orchestrator);background:linear-gradient(160deg,var(--surface-raised),var(--surface));box-shadow:0 0 24px var(--glow-orchestrator)}
+.neural-node.kind-hermes .neural-core{border-color:var(--hermes-fg)}
+.neural-node.kind-jev .neural-core{border-color:var(--jev-fg)}
+.neural-node.kind-reviewer .neural-core{border-color:var(--reviewer-fg);border-radius:12px}
+.neural-node[data-tone="cyan"] .neural-core{border-color:var(--cyan)}
+.neural-node[data-tone="violet"] .neural-core{border-color:var(--violet)}
+.neural-node[data-tone="mint"] .neural-core{border-color:var(--mint)}
+.neural-node[data-tone="amber"] .neural-core{border-color:var(--amber)}
+.neural-node[data-tone="coral"] .neural-core{border-color:var(--coral)}
+.neural-node.is-working .neural-core{animation:neural-breathe 5s ease-in-out infinite;border-color:var(--cyan);box-shadow:0 0 16px var(--glow-selection)}
+.neural-node.is-flash .neural-core{border-color:var(--neural-flash,var(--cyan));box-shadow:0 0 18px var(--neural-flash,var(--cyan));transform:scale(1.08)}
+.neural-ring{position:absolute;left:50%;top:8px;width:52px;height:52px;margin-left:-26px;border-radius:50%;border:1px dashed transparent;pointer-events:none}
+.neural-node.is-working .neural-ring{border-color:var(--cyan);opacity:.7;animation:atomic-spin 9s linear infinite}
+.neural-node.kind-orchestrator .neural-ring{width:80px;height:80px;margin-left:-40px;border-style:solid;opacity:.35;border-color:var(--orchestrator);animation:atomic-spin 24s linear infinite}
+.neural-node.kind-hermes.is-working .neural-ring{border-color:var(--hermes-fg)}
+.neural-node.kind-jev.is-working .neural-ring{border-color:var(--jev-fg);animation-duration:6s}
+.neural-node.kind-reviewer.is-working .neural-ring{border-color:var(--reviewer-fg)}
+@keyframes neural-breathe{0%,100%{box-shadow:0 0 6px transparent}50%{box-shadow:0 0 18px var(--glow-selection)}}
+.neural-name{font-size:10.5px;font-weight:600;color:var(--ink);text-shadow:0 1px 4px var(--bg);white-space:nowrap}
+.neural-node.hide-label .neural-name{display:none}
+.neural-flag{font-size:9px;text-transform:uppercase;letter-spacing:.06em;color:var(--amber)}
+.neural-toolbar{position:absolute;left:12px;top:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:var(--surface-glass);border:1px solid var(--line-soft);border-radius:10px;padding:5px 8px;font-size:11px;color:var(--dim);max-width:calc(100% - 24px)}
+.neural-toolbar button{appearance:none;border:1px solid var(--line);background:var(--surface-raised);color:var(--ink);border-radius:7px;padding:3px 9px;font:600 11px var(--font);cursor:pointer}
+.neural-toolbar button:hover{border-color:var(--line-strong)}
+.neural-toolbar button.is-on,.neural-toolbar button[aria-pressed="true"]{border-color:var(--selection-line);background:var(--selection-soft)}
+.neural-toolbar select{background:var(--input-bg);color:var(--input-color);border:1px solid var(--line);border-radius:6px;font-size:11px;padding:2px 4px}
+.neural-toolbar label{display:inline-flex;align-items:center;gap:4px}
+.neural-tele{position:absolute;left:12px;bottom:12px;width:min(340px,calc(100% - 24px));max-height:44%;overflow:auto;background:var(--surface-glass);border:1px solid var(--line-strong);border-radius:12px;padding:8px;z-index:20}
+.neural-tele-head{display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--dim);margin-bottom:6px}
+.neural-tele-head b{color:var(--ink)}
+.neural-tele-close{appearance:none;border:1px solid var(--line);background:var(--surface-raised);color:var(--ink);border-radius:6px;width:22px;height:22px;cursor:pointer}
+.neural-tele-row{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;appearance:none;border:1px solid var(--line-soft);background:var(--surface);color:var(--ink);border-radius:8px;padding:6px 8px;margin-bottom:5px;cursor:pointer;font-size:11px}
+.neural-tele-row span{color:var(--dim);font-size:10.5px}
+.neural-tele-row.is-sel{border-color:var(--selection-line);background:var(--selection-soft)}
+.neural-tele-empty{font-size:11px;color:var(--faint)}
+.neural-veil{position:absolute;inset:auto 12px 12px 12px;display:flex;justify-content:center;pointer-events:none}
+.neural-veil span{font-size:11px;color:var(--amber);background:var(--surface-raised);border:1px solid var(--amber);border-radius:999px;padding:3px 12px}
+.neural.is-stale .neural-node{opacity:.75}
+#arch-world[data-fleet-view="neural"]{display:flex;flex-direction:column;min-height:100%}
+#arch-world[data-fleet-view="neural"] #arch-neural{flex:1 1 auto;display:flex;min-height:420px}
+#arch-world[data-fleet-view="neural"] .neural-stage{flex:1 1 auto;height:auto;max-height:none;min-height:480px}
+.arch-root.neural-view .map-hint{display:none}
+.arch-root.neural-view [data-layout-group]{display:none}
+@media (prefers-reduced-motion:reduce){.neural-node.is-working .neural-core,.neural-node.is-working .neural-ring,.neural-ripple{animation:none}}

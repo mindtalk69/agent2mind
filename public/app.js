@@ -34,13 +34,14 @@ const ARCH_UI = {
   expanded: { orch: false, hermes: false, jev: false, reviewer: false },
   activeOnly: false,
   hideInactiveEdges: false,
-  fleetView: 'cards', // 'cards' | 'characters' | 'atomic' — Cards and Characters preserved, Atomic added
+  fleetView: 'cards', // 'cards' | 'characters' | 'atomic' | 'neural' — Cards/Characters preserved, Atomic/Neural added
   atomicSpeed: 1,
-  atomicExpanded: false // ATOMIC summary strip → full coordination panel
+  atomicExpanded: false, // ATOMIC summary strip → full coordination panel
+  neuralSpeed: 0.75
 };
 try {
   const savedView = localStorage.getItem('a2m-fleet-view');
-  if (savedView === 'cards' || savedView === 'characters' || savedView === 'atomic') ARCH_UI.fleetView = savedView;
+  if (savedView === 'cards' || savedView === 'characters' || savedView === 'atomic' || savedView === 'neural') ARCH_UI.fleetView = savedView;
   const savedAtomicSpeed = Number(localStorage.getItem('a2m-atomic-speed'));
   if (Number.isFinite(savedAtomicSpeed) && savedAtomicSpeed > 0) ARCH_UI.atomicSpeed = savedAtomicSpeed;
 } catch {}
@@ -3414,6 +3415,7 @@ function renderArchMap(model) {
   archApplyActiveFilter();
   execPaintJevLatest();
   atomicAfterRender();
+  neuralAfterRender();
 }
 
 function archEdgesSvg() {
@@ -4174,6 +4176,7 @@ function selectArchNode(selection) {
   applyArchSelection();
   renderArchInspector();
   atomicSyncSelection();
+  try { neuralSyncSelection(); } catch {}
   archSyncFocus();
   archSaveView(ARCH_UI.viewKey);
   // Selecting never moves the viewport; closing the drawer returns keyboard
@@ -4761,13 +4764,13 @@ function atomicSyncSelection() {
 }
 
 function setFleetView(view) {
-  const next = view === 'atomic' ? 'atomic' : view === 'characters' ? 'characters' : 'cards';
+  const next = view === 'neural' ? 'neural' : view === 'atomic' ? 'atomic' : view === 'characters' ? 'characters' : 'cards';
   ARCH_UI.fleetView = next;
   if (next === 'atomic') ARCH_UI.atomicExpanded = false; // condensed strip on entry
   try { localStorage.setItem('a2m-fleet-view', next); } catch {}
   // Cards / Characters switch every worker panel through the existing prefs;
-  // Atomic keeps the panel state underneath and shows the orbital canvas.
-  if (next !== 'atomic') {
+  // Atomic / Neural keep the panel state underneath and show their canvas.
+  if (next !== 'atomic' && next !== 'neural') {
     const prefs = archCharPrefs();
     const ctrl = archCharController();
     const target = next === 'characters' ? 'character' : 'card';
@@ -4780,7 +4783,7 @@ function setFleetView(view) {
     archSyncGlobalCharControl();
   }
   if (ARCH_UI.model) renderArchMap(ARCH_UI.model);
-  else atomicAfterRender();
+  else { atomicAfterRender(); neuralAfterRender(); }
   // Entering ATOMIC frames the entire fleet once; later refreshes preserve pan/zoom.
   if (next === 'atomic') {
     requestAnimationFrame(() => { if (ARCH_UI.fleetView === 'atomic') fitAtomicView(false); });
@@ -4858,6 +4861,131 @@ function atomicAfterPaint(effects) {
     ATOMIC_CTRL.sync();
     if (effects && effects.length) ATOMIC_CTRL.ingest(effects);
   } catch {}
+}
+
+/* Neural Task Network: living force-directed graph fed by the same effects.
+ * Agents are discovered from the existing fleet cards (never hardcoded);
+ * unknown token/duration values are left to the telemetry panel as
+ * "unavailable" rather than invented. */
+let NEURAL_CTRL = null;
+
+function neuralMod() {
+  return (typeof window !== 'undefined' && window.NEURAL_VIEW) || null;
+}
+
+function neuralActive() {
+  return ARCH_UI.fleetView === 'neural' && !!neuralMod();
+}
+
+function neuralAgents() {
+  const base = atomicAgents();
+  const cards = (ARCH_UI.model && ARCH_UI.model.cards) || [];
+  return base.map((a) => {
+    const card = cards.find((c) => c.id === a.id) || {};
+    return { ...a, model: card.model || card.pinnedModel || '', provider: card.provider || a.provider || '' };
+  });
+}
+
+function neuralTasks() {
+  const store = execStore();
+  if (!store || !store.tasks) return [];
+  return (store.order || []).slice(-40).map((id) => {
+    const t = store.tasks[id];
+    return { id: t.id, label: t.label || t.id, agent: t.agent || '', state: t.state || 'queued', from: t.handoffFrom || '', to: '' };
+  });
+}
+
+function neuralDemoGen() {
+  // Labeled demonstration traffic only; never used for live state.
+  const agents = (neuralAgents() || []).map((a) => a.id).filter(Boolean);
+  if (!agents.length) return null;
+  const pick = agents[Math.floor(Math.random() * agents.length)];
+  const tid = 'demo-' + (1 + Math.floor(Math.random() * 3));
+  const kinds = [
+    { kind: 'task.assigned', agent: pick, taskId: tid, label: 'Demo task ' + tid },
+    { kind: 'handoff', fromAgent: pick, agent: agents[(agents.indexOf(pick) + 1) % agents.length], taskId: tid, label: 'Demo handoff ' + tid },
+    { kind: 'task.completed', agent: pick, to: 'reviewer', taskId: tid, label: 'Demo result ' + tid }
+  ];
+  return kinds[Math.floor(Math.random() * kinds.length)];
+}
+
+function neuralAfterRender() {
+  const world = document.querySelector('#arch-world');
+  const root = document.querySelector('#arch-root');
+  const mod = neuralMod();
+  if (root) root.classList.toggle('neural-view', ARCH_UI.fleetView === 'neural');
+  if (!world) return;
+  world.dataset.fleetView = ARCH_UI.fleetView;
+  if (ARCH_UI.fleetView !== 'neural' || !mod) {
+    if (NEURAL_CTRL) { try { NEURAL_CTRL.destroy(); } catch {} NEURAL_CTRL = null; }
+    const old = world.querySelector('#arch-neural');
+    if (old) old.remove();
+    // Atomic mount is owned by atomicAfterRender; keep both idempotent.
+    try { atomicAfterRender(); } catch {}
+    return;
+  }
+  // Atomic mount is a no-op unless its view is active, so calling it keeps
+  // teardown of the other canvas idempotent.
+  try { atomicAfterRender(); } catch {}
+  let mount = world.querySelector('#arch-neural');
+  if (!mount) {
+    mount = document.createElement('div');
+    mount.id = 'arch-neural';
+    mount.setAttribute('aria-label', 'Neural task network view');
+    world.appendChild(mount);
+  }
+  if (NEURAL_CTRL && !(NEURAL_CTRL.state && NEURAL_CTRL.state.root && NEURAL_CTRL.state.root.isConnected)) {
+    try { NEURAL_CTRL.destroy(); } catch {}
+    NEURAL_CTRL = null;
+  }
+  if (!NEURAL_CTRL) {
+    try {
+      try {
+        const saved = localStorage.getItem('a2m-neural-speed');
+        if (saved) ARCH_UI.neuralSpeed = Number(saved) || 0.75;
+      } catch {}
+      NEURAL_CTRL = mod.createController({
+        getAgents: neuralAgents,
+        getTasks: neuralTasks,
+        getOrch: atomicOrch,
+        onSelect: atomicSelect,
+        getSpeed: () => ARCH_UI.neuralSpeed || 0.75,
+        isStale: atomicStale,
+        motionAllowed: () => ARCH_UI.motion && !(document.body && document.body.classList.contains('motion-off')),
+        demoGen: neuralDemoGen
+      });
+      NEURAL_CTRL.mount(mount);
+    } catch (err) {
+      if (typeof console !== 'undefined') console.warn('Neural view unavailable.', err);
+      ARCH_UI.fleetView = 'cards';
+      world.dataset.fleetView = 'cards';
+      return;
+    }
+  }
+  try {
+    NEURAL_CTRL.sync();
+    atomicSyncSelection();
+    if (NEURAL_CTRL.state) NEURAL_CTRL.state.speed = ARCH_UI.neuralSpeed || 0.75;
+  } catch (err) {
+    if (typeof console !== 'undefined') console.warn('Neural sync failed.', err);
+  }
+}
+
+function neuralAfterPaint(effects) {
+  if (!neuralActive() || !NEURAL_CTRL) return;
+  try {
+    NEURAL_CTRL.sync();
+    if (effects && effects.length) NEURAL_CTRL.ingest(effects);
+  } catch {}
+}
+
+function neuralSyncSelection() {
+  if (!NEURAL_CTRL) return;
+  const sel = ARCH_UI.selection || {};
+  const id = sel.kind === 'agent' ? sel.id
+    : (sel.kind === 'hermes' || sel.kind === 'jev' || sel.kind === 'reviewer') ? sel.kind
+    : sel.kind === 'orchestrator' ? 'orchestrator' : null;
+  try { NEURAL_CTRL.setSelected(id); } catch {}
 }
 
 const EXEC_SOURCES = { dispatch: 'agent-dispatch', orca: 'Orca runs' };
@@ -6150,6 +6278,7 @@ function execPaint(effects) {
   if (structural || now - EXEC.timelineAt > 1500) { EXEC.timelineAt = now; renderArchActivity(); }
   execAnimate(effects);
   atomicAfterPaint(effects);
+  try { neuralAfterPaint(effects); } catch {}
   archShowProcessCaption(effects);
 }
 
