@@ -62,13 +62,15 @@ export function runFailures({ roots = P.PROJECT_ROOTS, readLogTail = readTail } 
         const doneWithoutCommits = status?.state === 'done' && status.commits === 0;
         if (status?.state !== 'failed' && !doneWithoutCommits) continue;
         const { agent, finished: at, exit: exitCode, commits } = status;
-        let log = '';
-        // Exit codes still identify some failures when the dispatch log is gone.
-        try { log = readLogTail(`${dir}.dispatch.log`, TAIL_BYTES); } catch {}
+        // Provider output is in .agent.log. Either log may be missing or unreadable.
+        let agentLog, dispatchLog;
+        try { agentLog = readLogTail(path.join(dir, '.agent.log'), TAIL_BYTES); } catch {}
+        try { dispatchLog = readLogTail(`${dir}.dispatch.log`, TAIL_BYTES); } catch {}
+        const log = `${agentLog ?? ''}\n${dispatchLog ?? ''}`;
         const failure = classifyFailure({ log, exitCode, commits });
         if (doneWithoutCommits && !['rate_limit', 'credits', 'auth'].includes(failure.class)) continue;
         if (failure.class === 'rate_limit') {
-          const reset = String(log ?? '').match(/\bresets? at (\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?::\d{2})? UTC([+-]\d{1,2})\b/i);
+          const reset = log.match(/\bresets? at (\d{4}-\d{2}-\d{2} \d{2}:\d{2})(?::\d{2})? UTC([+-]\d{1,2})\b/i);
           if (reset) failure.resetAt = `${reset[1]} UTC${reset[2]}`;
         }
         runs.push({ source: 'run', project, branch, agent, at, failure });

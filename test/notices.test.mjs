@@ -17,11 +17,13 @@ function fixture(t) {
   return root;
 }
 
-function writeRun(root, branch, { state = 'failed', agent = 'codex', exit = 1, commits = 2, log, finished = at } = {}) {
+function writeRun(root, branch, { state = 'failed', agent = 'codex', exit = 1, commits = 2, agentLog, dispatchLog, finished = at } = {}) {
   const dir = path.join(root, '.worktrees', 'project', branch);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, '.agent-status'), `state=${state} agent=${agent} exit=${exit} commits=${commits} finished=${finished}\n`);
-  if (log !== undefined) fs.writeFileSync(`${dir}.dispatch.log`, log);
+  if (agentLog !== undefined) fs.writeFileSync(path.join(dir, '.agent.log'), agentLog);
+  if (dispatchLog !== undefined) fs.writeFileSync(`${dir}.dispatch.log`, dispatchLog);
+  return dir;
 }
 
 function report(status, fields = {}) {
@@ -50,12 +52,12 @@ test('failure notices use exact plain-language wording without log signals', () 
   }
 });
 
-test('run failures read bounded sibling tails and keep exit evidence', (t) => {
+test('run failures read bounded log tails and keep exit evidence', (t) => {
   const root = fixture(t);
-  writeRun(root, 'credits', { agent: 'muse', log: `HTTP 401\n${'x'.repeat(65536)}\nHTTP 402 insufficient balance` });
-  writeRun(root, 'killed', { exit: 143, log: 'stopped' });
+  writeRun(root, 'credits', { agent: 'muse', dispatchLog: `HTTP 401\n${'x'.repeat(65536)}\nHTTP 402 insufficient balance` });
+  writeRun(root, 'killed', { exit: 143, dispatchLog: 'stopped' });
   writeRun(root, 'missing-log', { exit: 143 });
-  writeRun(root, 'done', { state: 'done', exit: 0, log: 'HTTP 402' });
+  writeRun(root, 'done', { state: 'done', exit: 0, dispatchLog: 'HTTP 402' });
   fs.mkdirSync(path.join(root, '.worktrees', 'project', 'no-status'));
 
   const runs = runFailures({ roots: [path.join(root, 'missing'), root] });
@@ -70,26 +72,50 @@ test('run failures read bounded sibling tails and keep exit evidence', (t) => {
   assert.equal(byBranch['missing-log'].failure.class, 'killed');
 
   const reads = [];
-  runFailures({ roots: [root], readLogTail: (file, bytes) => { reads.push([path.basename(file), bytes]); return ''; } });
-  assert.deepEqual(reads.sort(), ['credits', 'killed', 'missing-log'].map(branch => [`${branch}.dispatch.log`, 65536]));
+  const base = path.join(root, '.worktrees', 'project');
+  runFailures({ roots: [root], readLogTail: (file, bytes) => { reads.push([path.relative(base, file), bytes]); return ''; } });
+  assert.deepEqual(reads.sort(), ['credits', 'killed', 'missing-log'].flatMap(branch => [
+    [`${branch}.dispatch.log`, 65536], [path.join(branch, '.agent.log'), 65536]
+  ]));
+});
+
+test('insufficient balance in the agent log yields a top-up notice', (t) => {
+  const root = fixture(t);
+  writeRun(root, 'credits', { agent: 'muse', agentLog: `HTTP 401\n${'x'.repeat(65536)}\ninsufficient balance` });
+
+  const { notices } = collectNotices({ runs: runFailures({ roots: [root] }) });
+  assert.deepEqual(notices.map(({ kind, title }) => [kind, title]), [['top-up', 'Muse needs a top-up']]);
+});
+
+test('a symlinked agent log leaves only the dispatch log for classification', (t) => {
+  const root = fixture(t);
+  const dir = writeRun(root, 'symlinked-log', { dispatchLog: 'HTTP 402 insufficient balance' });
+  const target = path.join(root, 'other.log');
+  fs.writeFileSync(target, 'HTTP 401 Unauthorized');
+  fs.symlinkSync(target, path.join(dir, '.agent.log'));
+
+  assert.deepEqual(runFailures({ roots: [root] }).map(run => run.failure.class), ['credits']);
 });
 
 test('done runs without commits surface only provider refusals', (t) => {
   const root = fixture(t);
   const done = { state: 'done', exit: 0, commits: 0, agent: 'codebuddy' };
   const rateLimit = '429 usage exceeds frequency limit, reset at 2026-11-29 14:02:12 UTC+8';
-  writeRun(root, 'rate-limit', { ...done, log: rateLimit });
-  writeRun(root, 'credits', { ...done, log: 'HTTP 402 insufficient balance' });
-  writeRun(root, 'auth', { ...done, log: 'HTTP 401 Unauthorized' });
-  writeRun(root, 'normal', { ...done, log: 'Review completed successfully' });
-  writeRun(root, 'network', { ...done, log: 'DNS error: failed to lookup address' });
-  writeRun(root, 'committed', { ...done, commits: 1, log: rateLimit });
+  writeRun(root, 'policy-audit', {
+    ...done, agentLog: rateLimit,
+    dispatchLog: '[done] codebuddy on policy-audit (exit 0), 0 commit(s) ahead of main\n'
+  });
+  writeRun(root, 'credits', { ...done, dispatchLog: 'HTTP 402 insufficient balance' });
+  writeRun(root, 'auth', { ...done, agentLog: 'HTTP 401 Unauthorized' });
+  writeRun(root, 'normal', { ...done, agentLog: 'Review completed successfully' });
+  writeRun(root, 'network', { ...done, agentLog: 'DNS error: failed to lookup address' });
+  writeRun(root, 'committed', { ...done, commits: 1, agentLog: rateLimit });
 
   const { notices } = collectNotices({ runs: runFailures({ roots: [root] }) });
   assert.deepEqual(notices.map(({ branch, kind, title }) => [branch, kind, title]).sort(), [
     ['auth', 'sign-in', 'Codebuddy needs to sign in again'],
     ['credits', 'top-up', 'Codebuddy needs a top-up'],
-    ['rate-limit', 'plan-limit', 'Codebuddy hit its plan limit - resets 2026-11-29 14:02 UTC+8']
+    ['policy-audit', 'plan-limit', 'Codebuddy hit its plan limit - resets 2026-11-29 14:02 UTC+8']
   ]);
 });
 
@@ -163,7 +189,7 @@ test('only the newest audit per project appears and audits do not count as unrea
 
 test('notices routes validate dismissals, keep auth and persist private state', { timeout: 30000 }, async (t) => {
   const root = fixture(t);
-  writeRun(root, 'review', { exit: 143, log: 'stopped' });
+  writeRun(root, 'review', { exit: 143, dispatchLog: 'stopped' });
   const inbox = path.join(root, 'coordination-inbox.jsonl');
   fs.writeFileSync(inbox, JSON.stringify(report('blocked', { detail: 'Another worker failed' })) + '\n');
   const stateFile = path.join(root, 'notices-state.json');
