@@ -71,13 +71,13 @@ export function openrouterCredit(credits) {
 
 export async function refreshProviderCredits({
   fetchImpl = globalThis.fetch, readKey = (id) => readProviderKey(id, { envKey: providerEnvKey({ kind: id }) }),
-  openrouter = () => OR.refreshCredits(), timeoutMs = 15000, file = CREDITS_FILE(), now = Date.now()
+  openrouter = (opts) => OR.refreshCredits(opts), timeoutMs = 15000, file = CREDITS_FILE(), now = Date.now()
 } = {}) {
   const entries = [await deepseekCredit({ key: readKey('deepseek'), fetchImpl, timeoutMs, now })];
   // openrouter.mjs has no timeout of its own: bound it here so a hung endpoint cannot stall the audit.
   let or = null, timer = null;
   const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, error: 'timeout' }), timeoutMs); });
-  try { or = await Promise.race([openrouter(), timeout]); } catch (e) { or = { ok: false, error: errorClass(e) }; } finally { clearTimeout(timer); }
+  try { or = await Promise.race([openrouter({ timeoutMs }), timeout]); } catch (e) { or = { ok: false, error: errorClass(e) }; } finally { clearTimeout(timer); }
   entries.push(openrouterCredit(or));
   const out = { at: new Date(now).toISOString(), providers: {} };
   for (const e of entries) out.providers[e.provider] = { ...e, status: statusFor(e) };
@@ -93,7 +93,8 @@ export function readProviderCredits(file = CREDITS_FILE(), { now = Date.now(), m
   try { c = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
   if (!c || typeof c !== 'object' || !c.providers) return null;
   const at = Date.parse(c.at);
-  if (Number.isFinite(at) && now - at <= maxAgeMs) return c;
+  // A future timestamp (clock skew, hand edit) proves nothing about now either (T10b+).
+  if (Number.isFinite(at) && now - at >= 0 && now - at <= maxAgeMs) return c;
   const providers = {};
   for (const [id, e] of Object.entries(c.providers)) providers[id] = { ...e, status: 'unknown', error: `stale cache from ${c.at || 'unknown time'}` };
   return { ...c, providers };

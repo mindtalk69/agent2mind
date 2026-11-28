@@ -1,0 +1,50 @@
+{
+  "id": "T10b-plus",
+  "title": "T10b review notes: future-dated credit cache, OpenRouter 402, abortable OpenRouter credits fetch",
+  "taskType": "core",
+  "capabilities": [
+    "core",
+    "security"
+  ],
+  "impact": "moderate",
+  "acceptance": [
+    "readProviderCredits: a cache dated in the future is unknown (stale), like one older than 24h (codebuddy r2 N2)",
+    "OpenRouter HTTP 402 -> error payment-required -> status empty (codebuddy r2 N3)",
+    "openrouter.refreshCredits({timeoutMs, fetchImpl}) aborts its own request (AbortSignal.timeout) so a timed-out fetch cannot write the cache later; refreshProviderCredits passes its timeout (r2 N1)",
+    "key never returned or written; npm test green"
+  ],
+  "files": [
+    "src/provider-credit.mjs",
+    "src/openrouter.mjs",
+    "test/provider-credit.test.mjs",
+    "test/openrouter-credits.test.mjs",
+    "tasks/T10b-plus.task.json"
+  ],
+  "verify": "node --test test/provider-credit.test.mjs test/openrouter-credits.test.mjs && npm test",
+  "limits": {
+    "minutes": 30,
+    "costUsd": 5
+  },
+  "orchestratorException": {
+    "taskId": "T10b-plus",
+    "reason": "Reads provider API keys from the 600 vault and sends them to the provider; secrets handling is reserved for the orchestrator (AGENTS.md, global CLAUDE.md rule 4).",
+    "alternatives": [
+      "codex/dsh: capable, but code that reads and transmits provider keys is not delegated (same rule as T10b)"
+    ],
+    "advantage": "Three small follow-ups in the files the orchestrator wrote for T10b, found by its reviewers",
+    "files": [
+      "src/provider-credit.mjs",
+      "src/openrouter.mjs",
+      "test/provider-credit.test.mjs",
+      "test/openrouter-credits.test.mjs",
+      "tasks/T10b-plus.task.json"
+    ],
+    "acceptance": "as above",
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "node --test test/provider-credit.test.mjs test/openrouter-credits.test.mjs && npm test",
+    "review": "two reviewers (codebuddy, muse)"
+  }
+}
