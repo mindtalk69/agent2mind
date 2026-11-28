@@ -4,6 +4,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as P from './paths.mjs';
+import { billingProvider } from './provider-credit.mjs';
 
 const exec = promisify(execFile);
 const processSnapshot = new AsyncLocalStorage();
@@ -242,7 +243,8 @@ function readGrokBilling(file = path.join(P.HOME, '.grok', 'auth.json')) {
 // Unknowns stay explicit: token headroom and reset time are not invented.
 export function buildCapacity({
   agents = [], strategy = [], health = {}, openrouter = {}, projects = [],
-  processLines = null, codex = undefined, codexRate = undefined, overrides = null, goose = undefined
+  processLines = null, codex = undefined, codexRate = undefined, overrides = null, goose = undefined,
+  providerCredits = null
 } = {}) {
   const strat = new Map((strategy || []).map((s) => [s.id, s]));
   const ps = processLines ? processCounts(agents, processLines) : liveProcessCounts(agents);
@@ -283,6 +285,18 @@ export function buildCapacity({
       codexPlan = effectiveCodexRate;
       reasons.push(`codex ${effectiveCodexRate.usedPercent}% used`);
     }
+    const creditProvider = billingProvider({ id: a.id, capacity: { provider: prov.provider } });
+    const entry = creditProvider && providerCredits?.providers?.[creditProvider];
+    const credit = entry ? { provider: creditProvider, status: entry.status, at: entry.at } : null;
+    if (credit?.status === 'empty') {
+      tokenHeadroom = 'exhausted';
+      tokenSource = `${credit.provider} balance ${credit.at}`;
+      reasons.push(`${credit.provider} account empty`);
+    } else if ((credit?.status === 'low' && tokenHeadroom !== 'exhausted')
+      || (credit?.status === 'ok' && tokenHeadroom === 'unknown')) {
+      tokenHeadroom = credit.status;
+      tokenSource = `${credit.provider} balance ${credit.at}`;
+    }
     const o = (cov && cov[a.id]) || {};
     if (o.provider) { prov.provider = String(o.provider); prov.source = 'data/capacity.json'; }
     if (o.tokenHeadroom) { tokenHeadroom = String(o.tokenHeadroom); tokenSource = 'data/capacity.json'; }
@@ -305,6 +319,7 @@ export function buildCapacity({
       planType,
       billing,
       codexPlan,
+      credit,
       credits: prov.provider === 'openrouter' && credits
         ? { remaining: credits.remaining ?? null, limit: credits.limit ?? null, usage: credits.usage ?? null, freeTier: !!credits.freeTier, at: credits.at || null }
         : null,

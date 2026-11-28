@@ -92,6 +92,77 @@ test('manual capacity overrides work for providers without a probe', () => {
   assert.equal(caps.opencode.billing, 'plan');
 });
 
+const creditAt = '2026-11-28T10:00:00.000Z';
+const creditOptions = {
+  agents: [{ id: 'dsh', bin: 'dsh' }, agents[1]],
+  processLines: [], codex: null, goose: null, overrides: {}
+};
+const creditCache = (provider, status) => ({
+  at: creditAt, providers: { [provider]: { status, balances: [], at: creditAt } }
+});
+
+test('capacity uses the DeepSeek account balance for dsh', () => {
+  for (const [status, headroom] of [['empty', 'exhausted'], ['low', 'low'], ['ok', 'ok'], ['unknown', 'unknown']]) {
+    const { dsh, opencode } = buildCapacity({ ...creditOptions, providerCredits: creditCache('deepseek', status) });
+    assert.equal(dsh.tokenHeadroom, headroom, status);
+    assert.equal(dsh.tokenSource, status === 'unknown' ? 'provider does not publish a local headroom' : `deepseek balance ${creditAt}`);
+    assert.deepEqual(dsh.credit, { provider: 'deepseek', status, at: creditAt });
+    assert.deepEqual(dsh.reasons, status === 'empty' ? ['deepseek account empty'] : []);
+    assert.equal(opencode.tokenHeadroom, 'unknown');
+    assert.equal(opencode.credit, null);
+  }
+});
+
+test('capacity maps an OpenRouter lane to the OpenRouter account', () => {
+  const { opencode } = buildCapacity({
+    ...creditOptions,
+    openrouter: { credits: { ok: true, remaining: 10 } },
+    health: { agents: { opencode: { reasons: { billing: 1 } } } },
+    providerCredits: creditCache('openrouter', 'empty')
+  });
+  assert.equal(opencode.tokenHeadroom, 'exhausted');
+  assert.equal(opencode.tokenSource, `openrouter balance ${creditAt}`);
+  assert.deepEqual(opencode.credit, { provider: 'openrouter', status: 'empty', at: creditAt });
+  assert.ok(opencode.reasons.includes('openrouter account empty'));
+});
+
+test('low and ok balances preserve stronger existing headroom signals', () => {
+  const { opencode } = buildCapacity({
+    ...creditOptions, openrouter: { credits: { ok: true, remaining: 0 } },
+    providerCredits: creditCache('openrouter', 'low')
+  });
+  assert.equal(opencode.tokenHeadroom, 'exhausted');
+  assert.equal(opencode.tokenSource, 'OpenRouter credits');
+
+  const { dsh } = buildCapacity({
+    ...creditOptions, health: { agents: { dsh: { reasons: { billing: 1 } } } },
+    providerCredits: creditCache('deepseek', 'ok')
+  });
+  assert.equal(dsh.tokenHeadroom, 'low');
+  assert.equal(dsh.tokenSource, 'recent billing failures');
+});
+
+test('capacity overrides win over an empty account balance', () => {
+  const { dsh } = buildCapacity({
+    ...creditOptions, providerCredits: creditCache('deepseek', 'empty'),
+    overrides: { dsh: { tokenHeadroom: 'ok' } }
+  });
+  assert.equal(dsh.tokenHeadroom, 'ok');
+  assert.equal(dsh.tokenSource, 'data/capacity.json');
+  assert.equal(dsh.credit.status, 'empty');
+});
+
+test('omitting provider credits preserves existing capacity signals', () => {
+  const opts = { ...creditOptions, openrouter: { credits: { ok: true, remaining: 0 } } };
+  const capacity = buildCapacity(opts);
+  assert.equal(capacity.dsh.tokenHeadroom, 'unknown');
+  assert.equal(capacity.dsh.credit, null);
+  assert.equal(capacity.opencode.tokenHeadroom, 'exhausted');
+  assert.equal(capacity.opencode.tokenSource, 'OpenRouter credits');
+  assert.equal(capacity.opencode.credit, null);
+  assert.deepEqual(capacity, buildCapacity({ ...opts, providerCredits: { at: creditAt, providers: {} } }));
+});
+
 test('recommendations keep at least one best model per eligible agent', () => {
   const scan = { agents, projects: [] };
   const caps = buildCapabilities({
