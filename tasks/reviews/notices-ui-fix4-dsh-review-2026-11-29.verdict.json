@@ -1,0 +1,45 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "notices-ui-fix4",
+  "base": "a733679",
+  "head": "979d1c9",
+  "findings": [
+    {
+      "id": "B1-residual",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 522,
+      "summary": "The round-3 stale-poll race is closed: NOTICES_FLOOR is raised at :521 before await r.json() at :522. Residual: if a 200 dismiss response body is truncated/empty and r.json() rejects, the catch at :524 toasts 'dismiss failed' and returns before fetchNotices(true) at :527, so the already-dismissed notice stays visible until the next 60 s poll. Treat the unused body as optional (e.g. r.json().catch(() => null)) and continue to the forced refresh. Non-blocking: the server always sends JSON and the brief's floor-timing item is satisfied."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/notices-view.test.mjs",
+      "line": 319,
+      "summary": "The new overflow-ring test reads style.css and asserts only that the selector strings exist. A rule body changed to {} or with border-color/box-shadow removed would still pass 43/43 while the overflow button showed no ring. The reviewed CSS at public/style.css:4902-4903 is correct and specific enough, so this is test strength only; assert the declarations or add a computed-style test."
+    }
+  ],
+  "checks": [
+    "git diff --check a733679 979d1c9 -> clean; one commit (979d1c9), merge base a733679",
+    "scope: 6 files, +100/-23, all in the brief Files allowlist; no src, package/lockfile, dependency or secret",
+    "node --check public/app.js && node --check public/atomic-view.js && node --check public/neural-view.js -> pass",
+    "node --test test/notices-view.test.mjs test/atomic-view.test.mjs test/neural-view.test.mjs -> 43 tests, 43 pass, 0 fail",
+    "npm test -> 1342 tests, 1342 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0, 19.4 s (Node v22.23.3)",
+    "mutation M1: remove both .atomic-overflow.has-notice-alert CSS rules -> not ok 14 (18/19)",
+    "mutation M2: remove the live overflow title/aria block in app.js -> not ok 16 (18/19)",
+    "mutation M3: re-add n.def.role skip in neural-view syncAlerts -> not ok 8 (8/9)",
+    "mutation M4: move NOTICES_FLOOR back after await r.json() -> not ok 13 (18/19)",
+    "mutation M5: overflow title names wrong-agent -> not ok 13 (14/15)",
+    "static CSS trace: base .atomic-overflow at style.css:4687, ring rules at style.css:4902-4903, no competing rule in compact-panel.css or !important",
+    "static event-loop trace: floor at app.js:521 before await r.json() at :522; live title at app.js:477-480 matches renderOverflow wording at atomic-view.js:544-551"
+  ],
+  "unverified": [
+    "Browser computed style / rendered overflow ring; the check is static CSS analysis plus a selector-presence test, not a rendered probe",
+    "Real slow or failing dismiss 200 body over HTTP; B1-residual is event-loop reasoning plus the test stub",
+    "Light/dark visual appearance and touch/screen-reader behavior of the refreshed title and aria-label",
+    "Implementer's own report/transcript is not in the branch; the brief's report-mapping deliverable could not be checked from git",
+    "Full-suite flakiness: npm test run once (1342/1342), focused files run once (43/43)",
+    "Live dashboard on 7317/7417 was not started (none required; read-only review)"
+  ]
+}
