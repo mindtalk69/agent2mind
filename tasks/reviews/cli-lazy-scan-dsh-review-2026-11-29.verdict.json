@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "cli-lazy-scan",
+  "base": "bac6d5a",
+  "head": "2e44631",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/cli.mjs",
+      "line": 232,
+      "summary": "audit <bare-relative-dir> still calls scanAll(): with cwd /work and an ordinary directory /work/sample (not a scan project), `audit sample` satisfies path.basename('sample') === 'sample', so it calls getScan() to look for a project named sample, then audits path.resolve('sample'); if the machine scan is slow or throws this form pays/fails for a scan, while `audit ./sample` or an absolute path skips it. Not a regression (base always scanned) and the lookup preserves 'a scan project name wins over a same-named local directory', so this is an optimisation limitation, not a defect; the committed test covers only the absolute-directory form."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/cli.mjs",
+      "line": 61,
+      "summary": "getHealth() is not memoised: unlike getScan/getStrategy it re-reads every project's tasks/ROUTING-LOG.md and calls fleetHealth(rows) on each call. Today it is called at most once per invocation (scan at :69, export at :1073), it calls the cached getScan() so it never re-runs the machine scan, and its output matches base exactly; only a future caller that invokes it twice would repeat the routing-log read. Note only."
+    }
+  ],
+  "checks": [
+    "git diff bac6d5a 2e44631 read in full; --stat = 2 files +143/-25 (src/cli.mjs +45/-25, test/cli-lazy-scan.test.mjs +98/-0); --name-status = M src/cli.mjs, A test/cli-lazy-scan.test.mjs, both in the brief Files allowlist",
+    "git diff --check clean; no package.json/lockfile change, no new dependency, no secret",
+    "node --check src/cli.mjs => OK",
+    "node --test test/cli-lazy-scan.test.mjs => 4 tests, 4 pass, 0 fail (~7.6 s)",
+    "new test file run against a git archive of base bac6d5a => 2 pass / 2 fail: not ok 1 (help/workplan list/provider key show) and not ok 2 (audit directory) throw 'unexpected machine scan' from base's module-level scanAll at src/cli.mjs:56; ok 3 (scan --json) and ok 4 (export single scan) pass on base; all 4 pass on head",
+    "npm test => 1..1346, tests 1346, pass 1346, fail 0, cancelled 0, skipped 0, todo 0, exit 0 (~19.5 s)",
+    "mapped every base use of module-level scan/rows/health/strategy to a head getter site: scan cmd :68-69, plan/apply :92/:103, lane :159, audit :232/:236, sweeps :243, assign :344/:373, workplan :510/:527/:588/:635/:645, bootstrap :733/:739/:748, tooling :779/:784, new :841, policy :856-866, ladder :911/:919, context :943, provider :979/:1007/:1058/:1065, export :1073; grep finds no dangling bare scan/strategy/health identifier outside local bindings/parameters",
+    "scan-free commands proven with an --import preload whose loader replaces src/scan.mjs and makes scanAll throw 'unexpected machine scan' (isolated HOME/AGENT2MIND_* fixture, empty PATH): --help/unknown, stacks, workplan list, workplan show <missing>, coordination, coordinate (invalid type), key show, key aa show, hermes help, claude-hooks dry-run, provider add, provider key show, provider key rm, assign --complete all completed without the sentinel; scan, plan, provider list, provider env raised it (instrument active)",
+    "hermes (src/cli.mjs:51) and claude-hooks (:52-54) exit before the getters are used, so they cannot scan; provider add and provider key show/set/rm touch only the provider registry/vault (the set action additionally tests the credential over the provider API); workplan list/show and assign --complete exit before fleetFor/getScan",
+    "audit home fallback: runFleetAudit uses scan only for home (src/audit-schedule.mjs:47 scan?.home ?? P.HOME) and scanAll returns home: P.HOME (src/scan.mjs:555), so dropping scan is equivalent; readLaneRunEvidence still passes scan for lane --reverify (unchanged path)",
+    "base-vs-head output harness on separate git-archive trees with identical isolated fixtures (HOME, AGENT2MIND_DATA/STATE/PLANS/PROVIDERS/PROJECT_ROOTS/DISPATCH, empty PATH, TZ=UTC), diffing stdout/stderr/exit: scan, plan, apply (preview), lane, export, context, provider list, workplan list, --help, key show, provider key show, apply --claude-md, bootstrap, bootstrap --all, tooling, policy, lane --json, stacks, provider add/bind/env/remove, sweeps --script byte-identical",
+    "same harness: audit, ladder, sweeps differ only in wall-clock generatedAt/generated; apply --yes only in backup names (timestamp+UUID); assign/coordination only in random correlation UUIDs and ageMs; new only in a stack-trace line number; plan/apply/lane/audit output otherwise unchanged",
+    "new test reviewed: it uses a node:module register loader to instrument scan.mjs, allows exactly one scan for scan/export/audit-by-name and zero for scan-free commands, runs the CLI in an isolated tmp HOME with a disabled execFileSync, and removes the tmp tree in after(); it fails on base and passes on head",
+    "gate-push scope flag on the new test file is the known '(new file)' false positive: test/cli-lazy-scan.test.mjs is listed in the brief Files allowlist (tasks/agent-codex-cli-lazy-scan.md:9-11)",
+    "AGENTS.md rule 10 / karpathy-guidelines: small memoised getters, no new dependency/abstraction, only cli.mjs + the brief's new test changed, audit name/path comment states the tradeoff, and the committed test is the goal-driven acceptance check",
+    "read-only review: only the two report files written; no implementation file modified; no server started on 7317/7417; no external network; all probes used isolated temp HOME/state"
+  ],
+  "unverified": [
+    "The implementer's own completion report/transcript and the brief's requested 'which commands use the scan' list are not committed on the branch (commit body repeats only the brief heading); this review independently derives and reports the list.",
+    "The exact gate-push scope output was not reproduced (scope tool not available in this session); the lead's note identifies the '(new file)' false positive and the brief Files list confirms the test is in scope.",
+    "The wall-clock speed-up of skipping a real machine scan was not measured; correctness of laziness is proven, not the magnitude of the saving.",
+    "Output comparison used an isolated fixture with no installed agent CLIs and no session logs; a populated production home (many agents, session logs, credit files) was not exercised. The only audit input changed (home) was proven equal, and audit's report data came from the saved capabilities snapshot.",
+    "A real lane --reverify run against live run evidence was not performed; that path still passes scan to runFleetAudit as before and was only structurally compared."
+  ]
+}
