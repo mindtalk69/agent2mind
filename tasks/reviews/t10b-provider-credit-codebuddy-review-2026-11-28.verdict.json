@@ -1,0 +1,61 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t10b-provider-credit",
+  "base": "590f36d",
+  "head": "8eddbc1",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/provider-credit.mjs",
+      "line": 50,
+      "summary": "HTTP 402 becomes error 'payment-required' -> status 'unknown' -> credit-unknown (info), leaving the lane verdict 'ok'. If DeepSeek gates /user/balance with 402 for an in-arrears account (as its chat endpoint did for dsh in PRD D5), the empty-account case would not block routing. Follows the brief's status definition; real endpoint behavior under arrears unverified."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/provider-credit.mjs",
+      "line": 84,
+      "summary": "readProviderCredits has no staleness guard, so an audit without --credits can present a drained account's old ok/low balance and leave the lane routable. creditsAt in the summary and the planned weekly T10c refresh mitigate visibility, but the verdict does not age out."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/provider-credit.mjs",
+      "line": 78,
+      "summary": "The atomic write uses data/provider-credits.json.<pid>.tmp; a crash between write and rename leaves it behind, and .gitignore:12 covers only the final file. No key is in the temp file (fingerprint/balances only), so this is housekeeping, not a secret leak."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/fleet-audit.mjs",
+      "line": 248,
+      "summary": "creditOf returns null for agents without a billing mapping, so 8 of 10 current fleet lanes get no credit field and no credit finding and can be 'ok' with no balance evidence. By design per the brief's explicit dsh/OpenRouter mapping, but 'other providers unknown' appears as absence rather than an explicit unknown status in the audit."
+    }
+  ],
+  "checks": [
+    "git diff 590f36d 8eddbc1 inspected: 8 files, +303/-13; no implementation file modified by this review",
+    "node --test test/provider-credit.test.mjs test/fleet-audit.test.mjs: 30 tests, 30 pass, 0 fail",
+    "npm test: 1263 tests, 1263 pass, 0 fail",
+    "Brief verify step 3 (live CLI --credits) not run against the real API (no external network); exercised with injected fake fetch and isolated AGENT2MIND_DATA",
+    "CLI audit without --credits: exit 0, 0 fetch calls, creditsAt null, dsh credit status unknown/error 'not checked' - no network",
+    "CLI audit --credits with fake fetch: exit 0, exactly 2 calls (api.deepseek.com/user/balance, openrouter.ai/api/v1/key), no other host",
+    "Fake 0.73 USD -> dsh status low + low-credit warn finding + verdict ok; fake 49 USD -> opencode status ok (OpenRouter)",
+    "Cache after --credits: mode 600, write-then-rename atomic; keys at/providers; DeepSeek entry has provider/ok/available/balances/fingerprint/at/status and no key",
+    "Fake key absent from cache, deepseekCredit return/error objects and CLI JSON+markdown output; injected key/fingerprint fields in synthetic cache stripped by creditOf; no console.* in src/provider-credit.mjs",
+    "Key read only via readProviderKey('deepseek') from ~/.config/agent2mind/providers/deepseek.key (exists, mode 600); sent only as Bearer to fixed DEEPSEEK_BALANCE_URL",
+    "Failure classes: auth, payment-required, http-<n>, network, timeout, bad-response, no-key all ok:false and statusFor -> unknown, never ok",
+    "Agent->billing mapping checked against data/capabilities.json: dsh->deepseek, pi/opencode capacity.provider openrouter->openrouter, others null; no wrong-account path found for mapped agents",
+    "Audit verdict rules: empty -> no-credit block + not-routable; low -> low-credit warn; unknown/not checked -> credit-unknown info; matches PRD T10b row",
+    ".gitignore:12 covers data/provider-credits.json (git check-ignore -v confirmed)",
+    "AGENTS.md rule 10 / karpathy-guidelines: diff is surgical, each changed line traces to the brief, no speculative abstractions, verify step present"
+  ],
+  "unverified": [
+    "No real DeepSeek API call with the vault key (prohibited by the no-external-network constraint and lead's note); all live-path checks used fake fetch",
+    "Whether DeepSeek /user/balance returns 200 with a negative total or 402 when the account is in arrears (relevant to N1)",
+    "No automated test asserting key absence specifically in auditMarkdown output; verified manually by injecting a key field into a synthetic cache entry",
+    "Installed/npm deployment where DATA_DIR is STATE_DIR/data: directory creation before cache write not exercised (same pre-existing gap in openrouter.mjs)",
+    "No dedicated test for leftover .tmp files or cache staleness (N2, N3)"
+  ]
+}
