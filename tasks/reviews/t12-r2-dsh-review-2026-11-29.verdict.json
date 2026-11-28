@@ -1,0 +1,94 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t12-r2",
+  "base": "caf5585",
+  "head": "a962b50",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/scaffold.mjs",
+      "line": 310,
+      "summary": "In the docs-only Rescan path, bootstrapPlan builds the lane table from the on-disk fleet.json before the same plan's mergeFleet replacement is written. Repro: fleet.json has one lane codex:old-model, strategy lists codex:new-model + muse:muse-model; the plan writes a 2-lane fleet but AGENTS.md/CLAUDE.md get a 1-row table (codex/old-model, Max 1). Pass the merged lanes/policy to the table writer."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "docs/prd/2026-11-27-autonomous-loop.md",
+      "line": 117,
+      "summary": "The PRD T12 row still says 'Until fixed, Apply would rebuild agent2mind's fleet.json with 1 lane instead of 10', contradicting the new AGENTS.md:71-73 direction. AGENTS.md says the PRD wins where they disagree, so the repo's stated source of truth still calls the bug open."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 106,
+      "summary": "loadStrategy now writes data/strategy.json as a side effect of any load (scan/plan/dashboard GET) when a stale removal is pruned. It re-reads the disk copy immediately before writing and touches only removed, but there is no backup and the write is non-atomic, so a crash mid-write can truncate the strategy."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 87,
+      "summary": "The retained comment 'In memory only.' now contradicts the persisted prune added directly below it; the brief acceptance at tasks/T12-assignment-source.task.json:12 also still says '(in memory)'."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/cli.mjs",
+      "line": 849,
+      "summary": "`const cfg = (strategy.projects && strategy.projects[name]) || {}` in the policy command is now unused after switching to S.projectLaneBlock; the analogous declaration was removed from scaffold.mjs."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "~/.config/agent2mind/assignments.jsonl",
+      "line": 220,
+      "summary": "The recorded orchestrator-exception is valid (reserved-integration, limits.minutes 30) but lists 10 files ending at src/scaffold.mjs; the current task JSON adds AGENTS.md and the gate re-run records 11. validateException only requires a non-empty files list, so this is evidence freshness, not an authorization failure."
+    },
+    {
+      "id": "N5",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 404,
+      "summary": "Carried round-1 N1: listed lanes are still rebuilt from strategy settings (including provider-field deletion) on Apply. The brief only promises unlisted lanes are unchanged; unchanged by design."
+    },
+    {
+      "id": "N6",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 444,
+      "summary": "Carried round-1 N2: kept lanes refresh only ready/dispatchable, so usedHere stays frozen until the lane is listed again. History, not permission; unchanged by design."
+    },
+    {
+      "id": "N7",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 1912,
+      "summary": "Carried round-1 N3: an id present in both agents and removed is shown as 'pending Apply' by the Projects tab while mergeFleet keeps it because listed.has() short-circuits the drop. Hand-edit/API-only edge; unchanged by design."
+    }
+  ],
+  "checks": [
+    "Read git diff caf5585 a962b50 in full; 6 files, +116/-20; every changed path is in the brief's Files allowlist",
+    "git diff --check caf5585 a962b50 clean; node --check on src/cli.mjs, src/scaffold.mjs, src/strategy.mjs (package.json has no lint script)",
+    "node --test test/strategy.test.mjs test/projects.test.mjs -> 27/27 pass, 0 fail, exit 0",
+    "node --test test/strategy.test.mjs test/projects.test.mjs test/strategy-removed.test.mjs -> 30/30 pass, 0 fail, exit 0",
+    "npm test -> 1..1347, 1347 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (22.7 s); the noted scan-async flake did not reproduce",
+    "node src/cli.mjs plan -> exit 0, 3 files would change (bedool fleet.json/CLAUDE.md/AGENTS.md), 150->150 lines, buildPlan untouched by this diff",
+    "node src/cli.mjs assign agent2mind --task tasks/T12-assignment-source.task.json --no-record --json -> decision orchestrator-exception, condition reserved-integration, exception.valid true, exit 5",
+    "The on-disk exception record in ~/.config/agent2mind/assignments.jsonl:220 is type exception, limits.minutes 30, exceptionValid true",
+    "node src/cli.mjs policy agent2mind (preview) -> would update 2 files from the 10-lane fleet; no write performed",
+    "In-memory /tmp bootstrapPlan({docsOnly:true}) probe compared planned fleet lanes with the generated AGENTS.md table and reproduced S1",
+    "Read mergeFleet, loadStrategy, laneBlock, projectLaneBlock and the CLI/policy, scaffold/bootstrapPlan, server /api/projects/rescan callers; read the new tests",
+    "Confirmed the three carried design notes are unchanged at src/strategy.mjs:404, src/strategy.mjs:444 and public/app.js:1912",
+    "git status clean after all probes; no fleet.json/strategy.json written; no server on 7317/7417; no external network"
+  ],
+  "unverified": [
+    "The Projects dashboard and the live /api/projects/rescan HTTP path were not exercised (servers on 7317/7417 are out of scope); the docs-only Rescan result comes from calling bootstrapPlan({docsOnly:true}) in /tmp",
+    "Real Apply was not run (read-only review); retention/removal/table results come from unit tests, the plan preview and in-memory probes, and the policy --yes write path was previewed only",
+    "The cross-project lane-table churn was not exhaustively diffed; only the three files the plan reports (bedool) were inspected",
+    "The persistence test asserts removed and policy, not byte-identity of every other field; the only-removed guarantee comes from re-parsing the disk copy before editing",
+    "No JEV or external model evidence was needed or collected for this review"
+  ]
+}
