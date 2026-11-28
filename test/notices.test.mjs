@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { collectNotices, inboxNotices, noticeFor, runFailures } from '../src/notices.mjs';
+import { RUN_MAX_AGE_DAYS, collectNotices, inboxNotices, noticeFor, runFailures } from '../src/notices.mjs';
 
 const at = '2026-11-28T16:05:00.000Z';
 
@@ -60,7 +60,7 @@ test('run failures read bounded log tails and keep exit evidence', (t) => {
   writeRun(root, 'done', { state: 'done', exit: 0, dispatchLog: 'HTTP 402' });
   fs.mkdirSync(path.join(root, '.worktrees', 'project', 'no-status'));
 
-  const runs = runFailures({ roots: [path.join(root, 'missing'), root] });
+  const runs = runFailures({ roots: [path.join(root, 'missing'), root], now: new Date(at) });
   const byBranch = Object.fromEntries(runs.map(run => [run.branch, run]));
   assert.deepEqual(Object.keys(byBranch).sort(), ['credits', 'killed', 'missing-log']);
   assert.deepEqual(byBranch.credits, {
@@ -73,7 +73,7 @@ test('run failures read bounded log tails and keep exit evidence', (t) => {
 
   const reads = [];
   const base = path.join(root, '.worktrees', 'project');
-  runFailures({ roots: [root], readLogTail: (file, bytes) => { reads.push([path.relative(base, file), bytes]); return ''; } });
+  runFailures({ roots: [root], now: new Date(at), readLogTail: (file, bytes) => { reads.push([path.relative(base, file), bytes]); return ''; } });
   assert.deepEqual(reads.sort(), ['credits', 'killed', 'missing-log'].flatMap(branch => [
     [`${branch}.dispatch.log`, 65536], [path.join(branch, '.agent.log'), 65536]
   ]));
@@ -83,8 +83,26 @@ test('insufficient balance in the agent log yields a top-up notice', (t) => {
   const root = fixture(t);
   writeRun(root, 'credits', { agent: 'muse', agentLog: `HTTP 401\n${'x'.repeat(65536)}\ninsufficient balance` });
 
-  const { notices } = collectNotices({ runs: runFailures({ roots: [root] }) });
+  const { notices } = collectNotices({ runs: runFailures({ roots: [root], now: new Date(at) }) });
   assert.deepEqual(notices.map(({ kind, title }) => [kind, title]), [['top-up', 'Muse needs a top-up']]);
+});
+
+test('runs older than RUN_MAX_AGE_DAYS are skipped but dateless runs are kept', (t) => {
+  assert.equal(RUN_MAX_AGE_DAYS, 14);
+  const root = fixture(t);
+  const now = new Date(at);
+  const daysAgo = (n) => new Date(now.getTime() - n * 24 * 60 * 60 * 1000).toISOString();
+  const killed = { state: 'failed', agent: 'codex', exit: 143, commits: 2, dispatchLog: 'stopped' };
+  writeRun(root, 'recent-13', { ...killed, finished: daysAgo(13) });
+  writeRun(root, 'old-15', { ...killed, finished: daysAgo(15) });
+  writeRun(root, 'old-october', { ...killed, finished: '2026-10-15T10:00:00.000Z' });
+  const dateless = path.join(root, '.worktrees', 'project', 'no-date');
+  fs.mkdirSync(dateless, { recursive: true });
+  fs.writeFileSync(path.join(dateless, '.agent-status'), 'state=failed agent=codex exit=143 commits=2\n');
+  fs.writeFileSync(`${dateless}.dispatch.log`, 'stopped');
+
+  const runs = runFailures({ roots: [root], now });
+  assert.deepEqual(runs.map((run) => run.branch).sort(), ['no-date', 'recent-13']);
 });
 
 test('a symlinked agent log leaves only the dispatch log for classification', (t) => {
@@ -94,7 +112,7 @@ test('a symlinked agent log leaves only the dispatch log for classification', (t
   fs.writeFileSync(target, 'HTTP 401 Unauthorized');
   fs.symlinkSync(target, path.join(dir, '.agent.log'));
 
-  assert.deepEqual(runFailures({ roots: [root] }).map(run => run.failure.class), ['credits']);
+  assert.deepEqual(runFailures({ roots: [root], now: new Date(at) }).map(run => run.failure.class), ['credits']);
 });
 
 test('done runs without commits surface only provider refusals', (t) => {
@@ -111,7 +129,7 @@ test('done runs without commits surface only provider refusals', (t) => {
   writeRun(root, 'network', { ...done, agentLog: 'DNS error: failed to lookup address' });
   writeRun(root, 'committed', { ...done, commits: 1, agentLog: rateLimit });
 
-  const { notices } = collectNotices({ runs: runFailures({ roots: [root] }) });
+  const { notices } = collectNotices({ runs: runFailures({ roots: [root], now: new Date(at) }) });
   assert.deepEqual(notices.map(({ branch, kind, title }) => [branch, kind, title]).sort(), [
     ['auth', 'sign-in', 'Codebuddy needs to sign in again'],
     ['credits', 'top-up', 'Codebuddy needs a top-up'],
