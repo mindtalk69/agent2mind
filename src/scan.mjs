@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { hostname, userInfo } from 'node:os';
 import { execFile, execFileSync } from 'node:child_process';
+import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar } from './agents.mjs';
 import * as P from './paths.mjs';
@@ -380,13 +381,26 @@ export function isWorktreeCheckout(dir) {
 }
 
 export function scanProjects() {
-  return collectProjects((dir) => {
+  return [...projectEntries((dir) => {
     try { return execFileSync('git', ['-C', dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
-  });
+  })].sort(byDispatches);
 }
 
-function collectProjects(branchFor) {
+const byDispatches = (a, b) => b.dispatches - a.dispatches;
+
+// The audit only needs project metadata. The full scan probes branches and
+// agents separately. Yield between projects so metadata reads don't arrive
+// as one synchronous burst on the dashboard loop.
+export async function scanProjectInventory() {
   const projects = [];
+  for (const project of projectEntries(() => null)) {
+    projects.push(project);
+    await yieldToLoop();
+  }
+  return projects.sort(byDispatches);
+}
+
+function* projectEntries(branchFor) {
   for (const root of P.PROJECT_ROOTS) {
     let names = [];
     try { names = fs.readdirSync(root); } catch { continue; }
@@ -415,7 +429,7 @@ function collectProjects(branchFor) {
         fleetAgents = [...new Set((Array.isArray(fleet.lanes) ? fleet.lanes : []).map((l) => l && l.agent).filter(Boolean))];
         fleetUpdated = fleet.updated || null;
       } catch { fleet = null; }
-      projects.push({
+      yield {
         name, dir, branch, briefs,
         dispatches: rows.length,
         lastDispatch: rows.length ? rows[rows.length - 1].date : null,
@@ -429,10 +443,9 @@ function collectProjects(branchFor) {
         icon: projectIcon(dir),
         agentsUsed: [...new Set(rows.map((r) => r.agent))],
         failures: sumClasses(rows)
-      });
+      };
     }
   }
-  return projects.sort((a, b) => b.dispatches - a.dispatches);
 }
 
 function sumClasses(rows) {
@@ -442,10 +455,10 @@ function sumClasses(rows) {
 }
 
 export function scanAgents() {
-  return collectAgents(cliModels);
+  return [...agentEntries(cliModels)];
 }
 
-function collectAgents(modelsFor, providerModelsFor = providerModels) {
+function* agentEntries(modelsFor, providerModelsFor = providerModels) {
   const catalog = readCatalog();
   const dispatch = readDispatcherDefaults();
   const env = readEnvFlags();
@@ -457,7 +470,7 @@ function collectAgents(modelsFor, providerModelsFor = providerModels) {
   const kimi = readKimiConfig();
   const codebuddy = readCodebuddySettings();
 
-  return AGENTS.map((def) => {
+  for (const def of AGENTS) {
     const binPath = which(def.bin);
     const d = dispatch[def.id] || {};
     const flagsVar = d.var || envVar(def.id);
@@ -501,7 +514,7 @@ function collectAgents(modelsFor, providerModelsFor = providerModels) {
     if (def.id === 'cline' && modelFromFlags && !advertised.includes(modelFromFlags)) advertised.unshift(modelFromFlags);
     let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
-    return {
+    yield {
       id: def.id, lane: def.lane, bin: def.bin, binPath, ready: !!binPath,
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models, advertised,
@@ -527,7 +540,7 @@ function collectAgents(modelsFor, providerModelsFor = providerModels) {
       openrouter: def.openrouter || 'vendor', orPrefix: def.orPrefix ?? null, orNote: def.orNote || '',
       canWrite: canWrite(def)
     };
-  });
+  }
 }
 
 function canWrite(def) {
@@ -577,7 +590,7 @@ export async function scanAllAsync({ run = execText } = {}) {
       else active--;
     }
   };
-  const projects = collectProjects(() => null);
+  const projects = await scanProjectInventory();
   const models = new Map();
   const [orca, agyModels] = await Promise.all([
     limited('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).then((out) => out.trim(), () => null),
@@ -593,6 +606,10 @@ export async function scanAllAsync({ run = execText } = {}) {
   // Never route agy back through providerModels here, even when the async
   // listing failed: that call would block the event loop in spawnSync.
   const providerModelsFor = (id) => (id === 'agy' ? (agyModels || AGY_FALLBACK_MODELS) : providerModels(id));
-  return { ...header, orca, agents: collectAgents((def) => models.get(def.id) || [], providerModelsFor),
-    coordinators: scanCoordinators(), projects, excluded: [...EXCLUDED] };
+  const agents = [];
+  for (const agent of agentEntries((def) => models.get(def.id) || [], providerModelsFor)) {
+    agents.push(agent);
+    await yieldToLoop();
+  }
+  return { ...header, orca, agents, coordinators: scanCoordinators(), projects, excluded: [...EXCLUDED] };
 }
