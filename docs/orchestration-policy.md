@@ -433,6 +433,20 @@ correctness.
 
 ### Resolve findings and re-review the new revision
 
+Every review writes a structured verdict file, `tasks/reviews/<name>.verdict.json`, in addition to its
+report, so the loop can accept on a clean verdict without parsing prose. The schema is the PRD T25 row
+in `docs/prd/2026-11-27-autonomous-loop.md`, and `docs/review-verdict.md` once that document exists.
+
+Resolve each finding by severity rather than case by case:
+
+- **blocking** → send back to the same worker as a bounded correction; re-review of the new revision
+  is required.
+- **should-fix** that is small and inside the brief's `Files:` → send back to the same worker. The
+  Orchestrator may accept without a full re-review when the fix is exactly the reviewer's suggestion,
+  and records that decision.
+- **should-fix** otherwise → a follow-up task linked to the review.
+- **note** → recorded only; no action is required.
+
 Send actionable findings back through Hermes as bounded correction tasks. After changes, rerun
 affected checks and obtain the required review of the new revision; approval for an old revision does
 not carry over to materially changed code. When reviewers disagree, the Orchestrator resolves the

@@ -41,6 +41,8 @@ npm test
 - Dependencies, assumptions and known limitations: ...
 - Reviewers inspect the diff and surrounding context directly; report blocking findings, nonblocking
   suggestions, checks performed, and unverified areas. Do not modify implementation files.
+- Every review also writes the structured verdict file `tasks/reviews/<name>.verdict.json` (schema:
+  PRD T25 row in `docs/prd/2026-11-27-autonomous-loop.md`; `docs/review-verdict.md` once it exists).
 
 ## Recovery
 - Budget: <project default from docs/agents/fleet.json policy.recovery | maxAttempts 0-2 for this task>
