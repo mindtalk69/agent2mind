@@ -1,0 +1,50 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6.2-sol",
+  "task": "t12-r2",
+  "base": "caf5585",
+  "head": "a962b50",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 94,
+      "summary": "A successful Apply leaves the removal marker on disk until a later scan sees the lane absent. Restoring the lane before that scan causes the next Apply to drop it again."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/scaffold.mjs",
+      "line": 310,
+      "summary": "Rescan docs builds both tables from the pre-rescan fleet. With one saved lane and a second in strategy, it writes a two-lane fleet with maxConcurrent 2 and two one-row tables that say Max 1 concurrent."
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 106,
+      "summary": "A malformed fleet scans as an empty agent list. Strategy loading permanently clears the pending removal, so the lane survives Apply after the valid fleet is restored."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/strategy.mjs",
+      "line": 441,
+      "summary": "An unlisted lane with usedHere null and legacy dispatches true loses its usage history when the merge cleans up the legacy field."
+    }
+  ],
+  "checks": [
+    "Reviewed the exact pinned diff and relevant callers against the brief, both round-one reviews, AGENTS.md Current direction, and PRD T12. All changed paths fit the updated brief.",
+    "The complete brief verification chain passed in a temporary archive. Focused tests passed 27/27, npm test passed 1347/1347 with zero failures, skips or cancellations, and CLI plan exited 0.",
+    "The pinned diff passed git diff --check. All four changed JavaScript files passed node --check. The package declares no lint script.",
+    "Temporary project probes reproduced the three blockers and the legacy null usage regression. On a separate ten-lane fixture the CLI policy writer generated two matching tables and left the fleet byte-identical.",
+    "The assignment gate returned orchestrator-exception for reserved integration with a 30-minute limit and exit 5. The matching local record was written after both implementation commits.",
+    "Verification writes were confined to a temporary directory. The loopback guard blocked external connections and binds on ports 7317 and 7417."
+  ],
+  "unverified": [
+    "Live dashboard clicks and production config writes.",
+    "Approval before implementation began.",
+    "Live provider calls and worker dispatch."
+  ]
+}
