@@ -112,3 +112,21 @@ test('review r3 B1/B4: Rescan docs keeps a lane marked removed; only Apply carri
   const lanes = entry.content ? JSON.parse(entry.content).lanes : JSON.parse(fs.readFileSync(path.join(dir, 'docs', 'agents', 'fleet.json'), 'utf8')).lanes;
   assert.deepEqual(lanes.map((l) => l.agent).sort(), ['codex', 'grok']);
 });
+
+test('codex r4 B2/B1: the prune keeps a private strategy private and works in a read-only directory', () => {
+  const dir = path.join(TMP, 'ro');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'strategy.json');
+  const write = () => fs.writeFileSync(file, JSON.stringify({ projects: { demo: { removed: ['grok'] } } }), { mode: 0o600 });
+  const changes = [{ target: 'project:demo', kind: 'fleet.json', file: '/x/fleet.json', after: JSON.stringify({ lanes: [] }) }];
+  write(); fs.chmodSync(file, 0o600);
+  assert.equal(S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], file), true);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600, 'mode kept');
+  write(); fs.chmodSync(file, 0o600);
+  fs.chmodSync(dir, 0o555);
+  try {
+    assert.equal(S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], file), true);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).projects.demo.removed, undefined, 'written in place');
+    assert.deepEqual(fs.readdirSync(dir), ['strategy.json'], 'no temp file left');
+  } finally { fs.chmodSync(dir, 0o755); }
+});

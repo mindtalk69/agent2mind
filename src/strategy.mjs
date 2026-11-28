@@ -710,10 +710,22 @@ export function buildPlan(s, scan, opts = {}) {
 // strategy at once, so restoring the lane by hand later is not undone by a stale marker (PRD T12,
 // codex review r2 B1). Only the `removed` fields of data/strategy.json are touched.
 // tmp + rename, so a crash mid-write cannot leave a truncated data/strategy.json (dsh review r3 N1).
+// Keeps the file's mode (a private 0600 strategy stays 0600, codex review r4 B2). When the directory
+// does not allow a new file (rename fails) the file is written in place instead (r4 B1); a failure of
+// both throws, so the caller can report it.
 function writeStrategyAtomic(file, data) {
+  const text = JSON.stringify(data, null, 2) + '\n';
+  let mode = 0o600;
+  try { mode = fs.statSync(file).mode & 0o777; } catch { /* new file: owner-only */ }
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  try {
+    fs.writeFileSync(tmp, text, { mode });
+    fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, file);
+  } catch {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+    fs.writeFileSync(file, text);
+  }
 }
 
 export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
@@ -741,7 +753,10 @@ export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
 export function applyPlan(plan, { confirm = false, force = false } = {}) {
   if (!confirm) return { applied: false, reason: 'preview only' };
   const result = applyProviders({ targets: [{ target: defaultTarget(), changes: plan.changes }], pending: plan.pending }, { yes: true, force });
-  try { pruneRemovedAfterApply(plan.changes, result.written); } catch { /* the next load prunes too */ }
+  // A removal Apply carried out must not stay pending: report a failure to clear it instead of success.
+  try { pruneRemovedAfterApply(plan.changes, result.written); } catch (e) {
+    result.errors.push({ file: P.DATA_FILE, error: 'could not clear the removal markers Apply carried out: ' + String((e && e.message) || e) });
+  }
   return { applied: result.errors.length === 0 && result.refused.length === 0, written: result.written, at: TS(),
     ...(result.pending.length ? { pending: result.pending } : {}),
     ...(result.errors.length ? { errors: result.errors } : {}),
