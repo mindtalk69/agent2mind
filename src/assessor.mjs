@@ -12,7 +12,7 @@ export async function assess(input = {}, config = {}) {
   if (provider === 'h2o-lightning') return assessH2o(input, config);
   if (provider === 'all' || provider === 'both' || (provider === 'jev' && config.shadow)) {
     // Clear shadow on recursive calls so JEV remains the sole primary.
-    const primaryConfig = { ...config, provider: 'jev', shadow: false };
+    const primaryConfig = { ...config, provider: 'jev', shadow: false, fallback: false };
     const names = provider === 'all' ? ['mai-decision', 'h2o-lightning']
       : [typeof config.shadow === 'string' ? config.shadow : 'mai-decision'];
     const [primary, ...results] = await Promise.all([
@@ -28,13 +28,36 @@ export async function assess(input = {}, config = {}) {
   try { result = await (config.checkDecision || checkDecision)(input); }
   catch (error) { result = { ok: false, error: 'api_error', detail: String(error?.message || error) }; }
   const outcome = result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
-  return {
+  const primary = {
     ...result,
     ok: outcome !== 'unavailable', outcome,
     probability: nullableScore(result?.probability), confidence: nullableScore(result?.confidence),
     provider: 'jev', model: 'jev-latest', via: 'jev',
     detail: typeof result?.detail === 'string' ? result.detail : result?.error || result?.reasons?.join('; ') || outcome,
     fetchedAt: new Date().toISOString()
+  };
+  if (outcome !== 'unavailable') return { ...primary, decidedBy: 'jev' };
+  if (config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off'
+    || (config.checkDecision && !config.assessMai)) return primary;
+
+  let fallbackResult;
+  try { fallbackResult = await (config.assessMai || assessMai)(input, config); }
+  catch (error) { fallbackResult = { outcome: 'unavailable', detail: String(error?.message || error) }; }
+  const fallbackOutcome = ['accept', 'escalate'].includes(fallbackResult?.outcome)
+    ? fallbackResult.outcome : 'unavailable';
+  if (fallbackOutcome !== 'unavailable') {
+    return {
+      ...fallbackResult,
+      decidedBy: 'ms-decision', fallback: true,
+      primary: { provider: 'jev', outcome: 'unavailable', detail: primary.detail }
+    };
+  }
+  const fallbackDetail = typeof fallbackResult?.detail === 'string'
+    ? fallbackResult.detail : fallbackResult?.error || fallbackOutcome;
+  return {
+    ...primary,
+    detail: `JEV: ${primary.detail}; MS Decision: ${fallbackDetail}`,
+    fallbackDetail
   };
 }
 
