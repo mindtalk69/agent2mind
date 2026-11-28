@@ -1,6 +1,6 @@
 # PRD: autonomous orchestration loop
 
-Status: **draft r7** · Owner: Claude (orchestrator) · Date: 2026-11-27
+Status: **draft r8** · Owner: Claude (orchestrator) · Date: 2026-11-27
 
 ## Goal
 
@@ -111,6 +111,12 @@ JEV call itself.
 | T22 | Role profiles: named role sets in `roles.json`, each checked by T20 when saved; default profile; project picks a profile name in `fleet.json`; per-project apply (orchestrator via project `.claude/settings.json`, Hermes per call or per-profile config; runtime roles looked up per project); Settings shows which projects use a profile | core, ui | T20 |
 | T23 | JEV calibration: across 2026-11-27/28 JEV escalated every implementation assignment on every lane (p 0.38-0.58, confidence 0.04-0.40) and flipped on the same reviewer for the same task type (codebuddy review accept p=0.83-0.88, then escalate p=0.68-0.69). Accept needs confidence >= 0.6 and inScope >= 0.7 (`src/jev.mjs:129`). Find whether the evidence sent is too thin (lanes, history, capabilities), the thresholds wrong for this project, or the briefs too long; until fixed, autonomous dispatch would stall on every task | research, core | — |
 | T24 | Shared dispatcher copilot branch broken: `/usr/local/bin/agent-dispatch:86` runs `copilot -sp --yolo "$prompt"`; Copilot CLI 1.0.116 parses `-sp` as `-p` without a value and exits 1 in 1 s. Operator fix (root-owned file): see the command in this PRD's D13. Workaround in use: `~/bin/agent-dispatch-local` via `--dispatcher` | ops (operator) | — |
+| T25 | Structured review verdict: every review also writes `tasks/reviews/<name>.verdict.json` (`{verdict: accept|reject, reviewer, base, head, findings: [{id, severity: blocking|should-fix|note, file, line, summary}]}`); `src/review-verdict.mjs` parses and validates it, so the loop can accept on a clean verdict without reading Markdown (R4, R6) | core | — |
+| T26 | Reviewer pool: `src/review-policy.mjs` `pickReviewers(task, lanes, {reviewerRole, minReviewers, highImpactReviewers: 2})` picks ready review lanes, never the implementer, prefers different providers for the second reviewer; security and high-impact tasks get two. Today codebuddy did all 9 reviews (one set of blind spots) | core | — |
+| T27 | Review gate starts by itself: when a task reaches `verifying` (T6), the reviewer task(s) from T26 are dispatched, and a clean T25 verdict marks the task accepted on the reviewer's verdict | core | T6, T25, T26 |
+| T28 | `roles.json` reviewer matches reality: it names kimi (not ready) while codebuddy did every review; operator picks the reviewer through the Settings role check | ops (operator) | T20 |
+| T29 | Should-fix rule in `docs/orchestration-policy.md` and `tasks/TEMPLATE.md`: blocking → send back to the same worker; should-fix that is small and in the brief's files → send back; otherwise a follow-up task linked to the review; notes → recorded only. Reviewer briefs require the T25 verdict file | docs | T25 |
+| T30 | Process: every brief is committed before dispatch (two reviewers could not find theirs, 2026-11-28) | process | — |
 | R* | Independent review of each task, separate session | review | its task |
 
 ### Review results 2026-11-27
@@ -157,6 +163,11 @@ Gaps: the cached Artificial Analysis catalog carries no coding or agentic index 
 or `api`; `fleet.json` has no `policy.recovery`, so the automatic recovery budget is 0.
 
 ## Decisions
+
+- **D14 (decided 2026-11-28):** the dedicated reviewer stays a separate, read-only session that also
+  reviews the orchestrator; it caught two security holes in orchestrator code today. Next: structured
+  verdicts (T25), a reviewer pool with two reviewers for high-impact work (T26), automatic review
+  gate (T27), a fixed should-fix rule (T29). Work is distributed across all ready lanes.
 
 - **D13 (operator action):** fix the shared dispatcher's copilot line (T24):
   `sudo cp /usr/local/bin/agent-dispatch /usr/local/bin/agent-dispatch.bak-$(date +%F) && sudo sed -i 's|copilot -sp --yolo "\$prompt"|copilot -s -p "$prompt" --yolo|' /usr/local/bin/agent-dispatch`
