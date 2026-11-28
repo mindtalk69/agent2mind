@@ -1,0 +1,521 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import { promisify } from 'node:util';
+import { reviewersFor, reviewTaskFor, consistent, readVerdicts } from '../src/review-gate.mjs';
+import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskPackage, defaultDispatch } from '../src/assessment.mjs';
+import { createPlanStore } from '../src/plan.mjs';
+import { createEvidenceCache } from '../src/model-evidence.mjs';
+import { normalizeCoordinationEvent } from '../src/coordination.mjs';
+
+const NOW = Date.parse('2026-11-28T10:00:00Z');
+const lanes = [
+  { agent: 'codex', model: 'implementation', provider: 'openai', capabilities: ['core', 'review'] },
+  { agent: 'muse', model: 'review-one', provider: 'meta', capabilities: ['review'] },
+  { agent: 'dsh', model: 'review-two', provider: 'deepseek', capabilities: ['review'] }
+].map((lane) => ({ ...lane, ready: true, dispatchable: true, enabled: true, permissions: [] }));
+const roles = (reviewerPolicy) => ({ roles: { reviewer: { provider: 'deepseek', model: 'review-two', reviewerPolicy } } });
+const verdict = (extra = {}) => ({ verdict: 'accept', reviewer: 'dsh/review-two', task: 'T27',
+  base: 'aaaaaaa', head: 'bbbbbbb', findings: [], checks: ['inspected diff'], unverified: [], ...extra });
+const finding = (severity = 'blocking', id = 'B1') => ({ id, severity, file: 'src/example.mjs', line: 1, summary: 'Wrong result' });
+
+function setup(t, { policy = 'mandatory', impact = 'routine', capabilities = ['core'] } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-review-gate-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'project');
+  fs.mkdirSync(path.join(root, 'docs/agents'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'docs/agents/fleet.json'), JSON.stringify({ lanes, policy: { exclude: [] } }));
+  const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
+  const events = [], dispatches = [], worktrees = new Map();
+  const implementation = { base: 'aaaaaaa', head: 'bbbbbbb' };
+  const exec = async (bin, args) => {
+    assert.equal(bin, 'git');
+    if (args[2] === 'rev-parse') {
+      assert.deepEqual(args, ['-C', root, 'rev-parse', '--verify', 'refs/heads/agent/codex/example^{commit}']);
+      return { stdout: implementation.head + '\n' };
+    }
+    if (args[2] === 'merge-base') {
+      assert.deepEqual(args, ['-C', root, 'merge-base', '--', implementation.head, 'HEAD']);
+      return { stdout: implementation.base + '\n' };
+    }
+    assert.deepEqual(args, ['-C', root, 'worktree', 'list', '--porcelain', '-z']);
+    return { stdout: [...worktrees].map(([branch, worktree]) => `worktree ${worktree}\0HEAD bbbbbbb\0branch refs/heads/${branch}\0\0`).join('') };
+  };
+  const options = {
+    store, planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
+    cache: createEvidenceCache({ file: null }), now: () => NOW, exec,
+    readRoles: () => roles(policy), readFleet: readProjectFleet,
+    readCaps: () => ({ generatedAt: new Date(NOW).toISOString(), agents: lanes.map((lane) => ({
+      id: lane.agent, enabled: true, ready: true, dispatchable: true, currentModel: lane.model,
+      models: [{ id: lane.model, available: true }], capacity: { status: 'idle' }
+    })) }),
+    readRegistrySnapshot: () => null, readEvents: () => [],
+    aa: async () => ({ ok: false, error: 'offline' }), modelgrep: async () => ({ ok: false, error: 'offline' }),
+    ranking: async () => ({ ok: false, error: 'offline' }), assess: async () => ({ ok: true, outcome: 'accept' }),
+    dispatch: async ({ task, lane }) => {
+      dispatches.push({ task, lane });
+      const branch = `agent/${lane.agent}/${task.id}`;
+      const worktree = path.join(dir, `worktree ${dispatches.length}`);
+      fs.mkdirSync(worktree);
+      fs.writeFileSync(path.join(worktree, '.agent-status'), 'state=running');
+      worktrees.set(branch, worktree);
+      assert.match(fs.readFileSync(task.brief, 'utf8'), /never copy another verdict/i);
+      return { ok: true, branch };
+    },
+    record: (input) => {
+      const event = normalizeCoordinationEvent(input, { now: new Date(NOW) });
+      assert.equal(event.ok, true, JSON.stringify(event));
+      events.push(event.event);
+      return event;
+    }, inbox: () => {}, routingLog: () => {}
+  };
+  const assessor = createAssessor(options);
+  const submitted = assessor.submit({ id: 'T27', project: 'project', projectRoot: root,
+    objective: 'Implement example', deliverable: 'Working example', acceptance: ['Correct result'],
+    files: ['src/example.mjs'], verify: 'npm test', taskType: 'core', capabilities, impact,
+    authorization: { by: 'claude', dispatch: true } });
+  const job = store.put({ ...submitted.job, state: 'verifying', steps: {
+    dispatch: { branch: 'agent/codex/example', agent: 'codex', model: 'implementation', status: 'acknowledged' }
+  } });
+  const reviews = () => store.list().filter((row) => row.task.taskType === 'review');
+  const finish = (review, data = verdict(), report = '# Review\nNo findings.\n') => {
+    const worktree = worktrees.get(review.steps.dispatch.branch);
+    fs.writeFileSync(path.join(worktree, '.agent-status'), 'state=done exit=0 commits=1');
+    fs.mkdirSync(path.join(worktree, 'tasks/reviews'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, review.task.files[0]), report);
+    if (data !== null) fs.writeFileSync(path.join(worktree, review.task.files[1]), JSON.stringify({ ...data,
+      reviewer: `${review.steps.dispatch.agent}/${review.steps.dispatch.model}` }));
+  };
+  return { root, dir, job, store, options, assessor, events, dispatches, reviews, finish, worktrees, implementation };
+}
+
+test('role provider/model resolves to a lane; implementer excluded and high/security get two', () => {
+  const job = { task: { impact: 'high' }, steps: { dispatch: { agent: 'codex' } } };
+  assert.deepEqual(reviewersFor(job, { lanes, roles: roles('mandatory') }).reviewers.map((r) => r.agent), ['dsh', 'muse']);
+  job.task = { capabilities: ['security'] };
+  assert.equal(reviewersFor(job, { lanes, roles: roles('mandatory') }).reviewers.length, 2);
+  assert.equal(reviewersFor(job, { lanes: [lanes[0]], roles: roles('mandatory') }).shortfall, 2);
+});
+
+test('review package carries the original criteria, exact attempt, reports, base and authority', (t) => {
+  const s = setup(t);
+  const task = reviewTaskFor(s.job, { agent: 'muse', model: 'review-one' });
+  assert.equal(task.taskType, 'review');
+  assert.deepEqual(task.capabilities, ['review']);
+  assert.deepEqual(task.dependsOn, [s.job.taskId]);
+  assert.equal(task.base, s.job.steps.dispatch.branch);
+  assert.equal(task.files.length, 2);
+  assert.match(task.files[0], /^tasks\/reviews\/T27-muse-review-2026-11-28-[a-f0-9]+\.md$/);
+  assert.match(task.files[1], /\.verdict\.json$/);
+  assert.deepEqual(task.authorization, { by: 'hermes (review gate)', dispatch: true });
+  assert.equal(task.channel, 'local');
+  assert.deepEqual(task.acceptance, s.job.task.acceptance);
+  assert.match(task.objective, /Implement example/);
+  assert.equal(normalizeTaskPackage(task).task.reviewOf.assessmentId, s.job.id);
+});
+
+for (const [policy, impact, capabilities, expected] of [
+  ['disabled', 'high', ['core'], 0], ['advisory', 'routine', ['core'], 1],
+  ['automatic', 'routine', ['core'], 0], ['automatic', 'high', ['core'], 2],
+  ['automatic', 'routine', ['security'], 2], ['mandatory', 'routine', ['core'], 1]
+]) test(`${policy}, ${impact}, ${capabilities}: dispatch ${expected} reviewer(s) once`, async (t) => {
+  const s = setup(t, { policy, impact, capabilities });
+  await s.assessor.tick();
+  await s.assessor.tick();
+  await createAssessor(s.options).tick();
+  assert.equal(s.dispatches.length, expected);
+  assert.equal(s.reviews().length, expected);
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  assert.ok(s.dispatches.every((d) => d.lane.agent !== 'codex'));
+});
+
+test('all high-impact reviewers must finish; clean consistent verdicts accept with reviewRef', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  await s.assessor.tick();
+  assert.equal(s.reviews().length, 2);
+  s.finish(s.reviews()[0]);
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  s.finish(s.reviews()[1]);
+  await s.assessor.tick();
+  const accepted = s.store.get(s.job.id);
+  assert.equal(accepted.state, 'accepted');
+  assert.equal(accepted.acceptedBy, 'hermes (review gate)');
+  assert.equal(accepted.reviewRef, `review:${s.reviews()[0].id}`);
+  await s.assessor.tick();
+  assert.equal(s.dispatches.length, 2, 'review jobs never recursively spawn reviews');
+});
+
+for (const [name, data, report, reason] of [
+  ['reject', verdict({ verdict: 'reject', findings: [finding()] }), '## Blocking\n### B1 — Wrong result', /B1.*Wrong result/],
+  ['copied clean JSON contradicts report', verdict(), '## Should-fix\n### S1 — Wrong result', /S1|inconsisten/i],
+  ['missing verdict', null, '# Review\nNo findings.', /missing|ENOENT|read/i],
+  ['missing report finding', verdict({ findings: [finding('note', 'N1')] }), '# Review\nNo findings.', /N1|inconsisten/i],
+  ['invalid schema', { verdict: 'accept' }, '# Review\nNo findings.', /invalid|base|findings/i]
+]) test(`${name} returns to the orchestrator`, async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], data, report);
+  await s.assessor.tick();
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.match(job.summary, reason);
+  assert.equal(job.reviewRef, undefined);
+});
+
+test('advisory never accepts or blocks, including failed reviews', async (t) => {
+  const s = setup(t, { policy: 'advisory' });
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], verdict({ verdict: 'reject', findings: [finding()] }), '## Blocking\n### B1 — Wrong result');
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+});
+
+test('review worker failure returns implementation to the orchestrator without automatic recovery', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  const review = s.reviews()[0];
+  fs.writeFileSync(path.join(s.worktrees.get(review.steps.dispatch.branch), '.agent-status'), 'state=failed exit=1 commits=0');
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(s.job.id).summary, /review.*fail/i);
+  assert.equal(s.dispatches.length, 1);
+});
+
+test('consistency compares report ids and severities in both directions', () => {
+  const data = verdict({ findings: [finding('should-fix', 'S1')] });
+  assert.equal(consistent('## Should-fix findings\n### S1 — Wrong result', data), true);
+  assert.equal(consistent('### S1 — Wrong result (blocking)', data), false);
+  assert.equal(consistent('## Notes\n- **N1 — A note**', verdict({ findings: [finding('note', 'N1')] })), true);
+  assert.equal(consistent('### S1 — Wrong result (should-fix)', verdict()), false);
+  assert.equal(consistent('No findings', data), false);
+  assert.equal(consistent('## Findings\n### Wrong result (blocking)', verdict()), false);
+  assert.equal(consistent('## Findings\n### Wrong result', verdict()), false);
+  assert.equal(consistent('### Wrong result (blocking)', verdict()), false);
+  assert.equal(consistent('# Findings\nS1 — Wrong result (should-fix)', verdict()), false);
+  assert.equal(consistent('# T27 review\nNo findings.', verdict()), true);
+  assert.equal(consistent('### F1 — A blocking issue was fixed (note)', verdict({ findings: [finding('note', 'F1')] })), true);
+  assert.equal(consistent('### f1 — Wrong result (blocking)', verdict()), false);
+});
+
+test('readVerdicts reads exact worktree branch, handles missing files and never reads project-root artifacts', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0]);
+  const rows = await readVerdicts(s.reviews(), { exec: s.options.exec });
+  assert.equal(rows[0].ok, true);
+  fs.unlinkSync(path.join(s.worktrees.get(s.reviews()[0].steps.dispatch.branch), s.reviews()[0].task.files[0]));
+  assert.equal((await readVerdicts(s.reviews(), { exec: s.options.exec }))[0].ok, false);
+});
+
+test('a cancelled review is not resubmitted or silently replaced', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.assessor.decide({ assessmentId: s.reviews()[0].id, decision: 'cancel', by: 'claude' });
+  await s.assessor.tick();
+  assert.equal(s.reviews()[0].state, 'cancelled');
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  assert.equal(s.dispatches.length, 1);
+});
+
+test('verifying ingestion starts reviews in the same tick', async (t) => {
+  const s = setup(t);
+  const branch = s.job.steps.dispatch.branch;
+  const worktree = path.join(s.dir, 'implementation');
+  fs.mkdirSync(worktree);
+  s.worktrees.set(branch, worktree);
+  fs.writeFileSync(path.join(worktree, '.agent-status'), 'state=done exit=0 commits=1');
+  s.store.put({ ...s.job, state: 'dispatched' });
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  assert.equal(s.dispatches.length, 1);
+  assert.ok(s.events.some((event) => event.type === 'worker.done'));
+});
+
+test('notes alone allow acceptance; changed severity does not', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], verdict({ findings: [finding('note', 'N1')] }), '## Notes\n### N1 — Wrong result (note)');
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'accepted');
+  assert.equal(consistent('## Blocking\n### S1 — Wrong result', verdict({ findings: [finding('should-fix', 'S1')] })), false);
+  assert.equal(consistent('## Blocking findings\n### Missing state guard', verdict()), false);
+});
+
+test('missing reviewers return gated tasks to the orchestrator', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  const noReviewers = createAssessor({ ...s.options, readFleet: () => ({ ...readProjectFleet(s.root), lanes: [lanes[0]] }) });
+  await noReviewers.tick();
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(s.job.id).summary, /shortfall/);
+  assert.equal(s.dispatches.length, 0);
+});
+
+test('reviewer routing still requires JEV acceptance', async (t) => {
+  const s = setup(t);
+  const assessor = createAssessor({ ...s.options, assess: async () => ({ ok: true, outcome: 'escalate' }) });
+  await assessor.tick();
+  await assessor.tick();
+  assert.equal(s.dispatches.length, 0);
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(s.job.id).summary, /JEV/);
+});
+
+test('concurrent supervisors with distinct lease owners dispatch reviews only once', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  await Promise.all([s.assessor.tick(), createAssessor({ ...s.options, owner: 'other-supervisor' }).tick()]);
+  assert.equal(s.dispatches.length, 2);
+});
+
+test('the supervisor default dispatch and verdict reading use no synchronous child processes', async (t) => {
+  const s = setup(t);
+  for (const method of ['spawnSync', 'execFileSync', 'execSync']) {
+    t.mock.method(childProcess, method, () => { throw new Error(`synchronous child process: ${method}`); });
+  }
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  let calls = 0;
+  const assessor = createAssessor({ ...s.options, dispatch: undefined,
+    execDispatch: async (bin, args) => {
+      assert.equal(bin, process.execPath);
+      assert.ok(args.includes('--base'));
+      assert.ok(args.includes(s.job.steps.dispatch.branch));
+      calls += 1;
+      await Promise.resolve();
+      return { stdout: 'accepted' };
+    }
+  });
+  await assessor.tick();
+  assert.equal(calls, 1);
+  assert.equal(s.reviews()[0].state, 'dispatched');
+  s.store.put({ ...s.reviews()[0], state: 'verifying' });
+  await assessor.tick(); // missing worktree still uses only asynchronous exec
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+});
+
+test('missing fleet, report, and mismatched reviewer/task identities fail closed', async (t) => {
+  const s = setup(t);
+  const missing = createAssessor({ ...s.options, readFleet: () => ({ ok: false }) });
+  await missing.tick();
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  s.store.put(s.job);
+  await s.assessor.tick();
+  const review = s.reviews()[0];
+  s.finish(review, verdict({ task: 'other-task' }));
+  const rows = await readVerdicts([review], { exec: s.options.exec });
+  assert.equal(rows[0].ok, false);
+  assert.match(rows[0].errors.join(';'), /task/);
+  const tree = s.worktrees.get(review.steps.dispatch.branch);
+  fs.writeFileSync(path.join(tree, review.task.files[1]), JSON.stringify(verdict({ reviewer: 'codex/implementation' })));
+  assert.match((await readVerdicts([review], { exec: s.options.exec }))[0].errors.join(';'), /reviewer/);
+  fs.unlinkSync(path.join(tree, review.task.files[0]));
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+});
+
+test('verdict IO cannot resurrect a concurrently cancelled implementation', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0]);
+  const assessor = createAssessor({ ...s.options, readVerdicts: async (jobs) => {
+    s.assessor.decide({ assessmentId: s.job.id, decision: 'cancel', by: 'claude' });
+    return readVerdicts(jobs, { exec: s.options.exec });
+  } });
+  await assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'cancelled');
+});
+
+
+test('a consistent nonblocking accept records should-fix findings with the T29 handling rule', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], verdict({ findings: [finding('should-fix', 'S1')] }), '## Should-fix\n### S1 — Wrong result');
+  await s.assessor.tick();
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'accepted');
+  assert.match(job.steps.reviewGate.notes.join('; '), /S1.*T29/);
+});
+
+test('same-day recovery cannot reuse a clean verdict from the previous implementation head', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  const first = s.reviews()[0];
+  s.finish(first);
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'accepted');
+  const recovery = { ...s.job, id: `${s.job.id}-recovery`, run: s.job.run + 1 };
+  s.store.put(recovery);
+  s.implementation.head = 'ccccccc';
+  await s.assessor.tick();
+  const second = s.reviews().find((review) => review.task.reviewOf.assessmentId === recovery.id);
+  assert.notEqual(second.task.files[0], first.task.files[0]);
+  assert.equal(second.task.reviewOf.base, s.implementation.base);
+  assert.equal(second.task.reviewOf.head, s.implementation.head);
+  assert.match(fs.readFileSync(s.dispatches.at(-1).task.brief, 'utf8'), /aaaaaaa[\s\S]*ccccccc/);
+  // Copy both old artifacts into the new attempt's paths.
+  s.finish(second, verdict());
+  await s.assessor.tick();
+  assert.equal(s.store.get(recovery.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(recovery.id).summary, /head/);
+});
+
+for (const field of ['base', 'head']) test(`verdict ${field} must match the recorded review snapshot`, async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  const review = s.reviews()[0];
+  s.finish(review, verdict({ [field]: 'ccccccc' }));
+  const rows = await readVerdicts([review], { exec: s.options.exec });
+  assert.equal(rows[0].ok, false);
+  assert.match(rows[0].errors.join(';'), new RegExp(field));
+  s.finish(review);
+  s.implementation.head = 'ddddddd';
+  assert.equal((await readVerdicts([review], { exec: s.options.exec }))[0].ok, true,
+    'validation uses the recorded snapshot, not the current branch head');
+  const legacy = { ...review, task: { ...review.task, reviewOf: { ...review.task.reviewOf, [field]: undefined } } };
+  assert.equal((await readVerdicts([legacy], { exec: s.options.exec }))[0].ok, false,
+    'a legacy review without a snapshot fails closed');
+});
+
+test('review selection applies dispatch eligibility before preferring a reviewer role', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  const agy = { ...lanes[1], agent: 'agy', model: 'agy-review', provider: 'google', lane: 'UI & frontend' };
+  const fleetLanes = [lanes[0], agy, ...lanes.slice(1)];
+  const assessor = createAssessor({ ...s.options,
+    readRoles: () => ({ roles: { reviewer: { provider: 'google', model: 'agy-review', reviewerPolicy: 'mandatory' } } }),
+    readFleet: () => ({ ...readProjectFleet(s.root), lanes: fleetLanes }),
+    readCaps: () => ({ ...s.options.readCaps(), policy: { rules: { review: ['muse', 'dsh'] } },
+      agents: [...s.options.readCaps().agents, { ...s.options.readCaps().agents[1], id: 'agy',
+        currentModel: agy.model, models: [{ id: agy.model, available: true }] }] })
+  });
+  await assessor.tick();
+  assert.deepEqual(s.dispatches.map(({ lane }) => lane.agent).sort(), ['dsh', 'muse']);
+  s.reviews().forEach((review) => s.finish(review));
+  await assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'accepted');
+});
+
+test('notes heading severity comes from its label, including non-blocking annotations', () => {
+  for (const heading of ['Notes (non-blocking)', 'Notes (nonblocking)', 'Note', 'Notes findings']) {
+    assert.equal(consistent(`## ${heading}\n- N1 — A note`, verdict({ findings: [finding('note', 'N1')] })), true, heading);
+  }
+  assert.equal(consistent('## Checks for blocking regressions\n- T27 tests pass', verdict()), true);
+});
+
+for (const content of [
+  '| ID | Severity | Summary |\n| --- | --- | --- |\n| S1 | should-fix | Wrong result |',
+  'S1 — Wrong result (should-fix)',
+  'The implementation has a blocking issue.',
+  '- Wrong result (blocking)',
+  '```text\nB1 — Wrong result\n```'
+]) test(`unparsed findings fail closed: ${content.split('\n')[0]}`, async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], verdict(), `## Findings\n${content}`);
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(s.job.id).summary, /inconsistent/);
+});
+
+test('checks bullets are not findings, while findings sections permit details and explicit no-findings', () => {
+  assert.equal(consistent('# Review\n## Findings\nNo findings.\n## Checks\n- T27 tests pass\n- B1 regression covered', verdict()), true);
+  assert.equal(consistent('## Findings\n### B1 — Wrong result (blocking)\nExplanation of the issue.\n- Reproduction details\n## Checks\n- T27 tests pass',
+    verdict({ verdict: 'reject', findings: [finding()] })), true);
+  assert.equal(consistent('## Findings\n- N1 — A note (note)\n## Checks\n- T27 tests pass',
+    verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+for (const content of [
+  '| B2 | blocking | Second issue |',
+  '|B2|blocking|Second issue|',
+  'B2 — Second issue (blocking)',
+  '- B2 — Second issue (blocking)',
+  '- **B2 — Second issue** (blocking)'
+]) test(`findings after a heading cannot disappear: ${content}`, async (t) => {
+  const data = verdict({ findings: [finding('should-fix', 'S1')] });
+  const report = `## Findings\n### S1 - First (should-fix)\n${content}`;
+  assert.equal(consistent(report, data), false);
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], data, report);
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(s.job.id).summary, /inconsistent/);
+});
+
+test('bullet findings allow indented continuation details', () => {
+  assert.equal(consistent('## Findings\n- N1 — A note (note)\n  Explanation of the note.\n  More detail.',
+    verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('a None bullet explicitly declares no findings', () => {
+  assert.equal(consistent('## Findings\n- None.', verdict()), true);
+  assert.equal(consistent('## Findings\n- None.', verdict({ findings: [finding()] })), false);
+});
+
+test('asynchronous dispatch maps nonzero exits to exit codes and output tails', async () => {
+  const exec = promisify(childProcess.execFile);
+  const result = await defaultDispatch({
+    task: { id: 'example', projectRoot: '/unused', brief: '/unused/brief.md' },
+    lane: { agent: 'codex' }, job: { id: 'dispatch-exit' },
+    exec: () => exec(process.execPath, ['-e',
+      'process.stdout.write("omitted\\nfirst\\nsecond\\nthird"); process.stderr.write("failure detail"); process.exitCode = 1;'])
+  });
+  assert.deepEqual(result, { ok: false, error: 'exit_1',
+    detail: 'first second third failure detail', branch: 'agent/codex/example' });
+});
+
+test('asynchronous dispatch preserves spawn error codes and messages', async () => {
+  const result = await defaultDispatch({
+    task: { id: 'example', projectRoot: '/unused', brief: '/unused/brief.md' },
+    lane: { agent: 'codex' }, job: { id: 'dispatch-spawn' },
+    exec: async () => { throw Object.assign(new Error('executable missing'), { code: 'ENOENT' }); }
+  });
+  assert.deepEqual(result, { ok: false, error: 'ENOENT',
+    detail: 'executable missing', branch: 'agent/codex/example' });
+});
+
+test('advisory reports an unreadable fleet without accepting or blocking', async (t) => {
+  const s = setup(t, { policy: 'advisory' });
+  const assessor = createAssessor({ ...s.options, readFleet: () => ({ ok: false, error: 'permission denied' }) });
+  await assessor.tick();
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'verifying');
+  assert.match(job.summary, /review.*fleet/i);
+  assert.match(job.summary, /permission denied/);
+  assert.ok(s.events.some((event) => event.type === 'supervision.report' && /fleet/.test(event.detail)));
+  assert.equal(s.dispatches.length, 0);
+});
+
+test('partial shortfall waits for the available reviewer and preserves its verdict before blocking', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  const assessor = createAssessor({ ...s.options, readFleet: () => ({ ...readProjectFleet(s.root), lanes: lanes.slice(0, 2) }) });
+  await assessor.tick();
+  assert.equal(s.dispatches.length, 1);
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  assert.equal(s.store.get(s.job.id).steps.reviewGate.shortfall, 1);
+  await assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  s.finish(s.reviews()[0], verdict({ findings: [finding('note', 'N1')] }), '## Notes\n### N1 — Wrong result (note)');
+  await assessor.tick();
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.match(job.summary, /shortfall/);
+  assert.equal(job.steps.reviewGate.verdicts[0].ok, true);
+  assert.equal(job.steps.reviewGate.verdicts[0].verdict.findings[0].id, 'N1');
+  assert.equal(s.dispatches.length, 1);
+});
+
+test('review failure handling does not overwrite a concurrent cancellation', async (t) => {
+  const s = setup(t);
+  const assessor = createAssessor({ ...s.options, readFleet: () => {
+    s.assessor.decide({ assessmentId: s.job.id, decision: 'cancel', by: 'claude' });
+    return { ...readProjectFleet(s.root), lanes: [lanes[0]] };
+  } });
+  await assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'cancelled');
+  assert.equal(s.dispatches.length, 0);
+});

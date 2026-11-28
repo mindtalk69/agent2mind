@@ -1,0 +1,164 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { pickReviewers } from './review-policy.mjs';
+import { parseVerdict, verdictPathFor } from './review-verdict.mjs';
+import { roleConfig } from './role-config.mjs';
+
+const execGit = promisify(execFile);
+const safeName = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '-');
+
+export async function reviewedRefsFor(job, { exec = execGit } = {}) {
+  const git = async (args) => {
+    const { stdout } = await exec('git', ['-C', job.task.projectRoot, ...args], {
+      encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024
+    });
+    const ref = stdout.trim();
+    if (!/^[0-9a-f]{7,40}$/i.test(ref)) throw new Error('cannot resolve reviewed implementation commit');
+    return ref;
+  };
+  const head = await git(['rev-parse', '--verify', `refs/heads/${job.steps.dispatch.branch}^{commit}`]);
+  const base = await git(['merge-base', '--', head, job.task.base || 'HEAD']);
+  return { base, head };
+}
+
+export function reviewersFor(job, { lanes = [], roles = {} } = {}) {
+  const role = roleConfig(roles.roles || roles, 'reviewer');
+  const preferred = lanes.find((lane) => lane.model === role.model
+    && (!lane.provider || lane.provider === role.provider));
+  return pickReviewers({ task: job.task, lanes, implementer: job.steps?.dispatch?.agent,
+    reviewerRole: preferred?.agent });
+}
+
+export function reviewTaskFor(job, reviewer) {
+  const task = job.task;
+  const date = (job.steps?.completion?.completedAt || job.createdAt).slice(0, 10);
+  // Include the implementation attempt, so recovery never reuses an old review.
+  const attempt = createHash('sha256').update(`${job.id}:${job.run}`).digest('hex').slice(0, 16);
+  const reportPath = `tasks/reviews/${safeName(task.id)}-${safeName(reviewer.agent)}-review-${date}-${attempt}.md`;
+  const id = `review-${attempt}-${safeName(reviewer.agent)}`;
+  const files = [reportPath, verdictPathFor(reportPath)];
+  const reviewOf = { assessmentId: job.id, run: job.run, agent: reviewer.agent, model: reviewer.model,
+    taskId: task.id, reportPath, base: job.steps.reviewGate?.base, head: job.steps.reviewGate?.head };
+  const instructions = [
+    `# Independently review ${task.id}: ${task.objective}`,
+    `Implementation branch: ${job.steps.dispatch.branch}`,
+    `Reviewed base: ${reviewOf.base}\nReviewed head: ${reviewOf.head}\nReview exactly this diff: git diff ${reviewOf.base} ${reviewOf.head}`,
+    `Original deliverable: ${task.deliverable}`,
+    `Original Files: ${(task.files || []).join(', ')}`,
+    `Original acceptance criteria:\n${(task.acceptance || []).map((item) => `- ${item}`).join('\n')}`,
+    `Original verification: ${task.verify}`,
+    `Original constraints:\n${(task.constraints || []).join('\n')}`,
+    `Inspect the implementation diff and surrounding context. Write only these files:\n${files.map((file) => `- ${file}`).join('\n')}`,
+    `Write ${files[1]} using docs/review-verdict.md: task=${task.id}, reviewer=${reviewer.agent}/${reviewer.model}, base=${reviewOf.base}, head=${reviewOf.head}.`,
+    'Write the verdict from your own findings; never copy another verdict file.',
+    'For every finding use a Markdown heading: ### <id> — <summary> (<severity>). Severity must be blocking, should-fix, or note. Include exactly the same finding ids and severities in the JSON. State explicitly when there are no findings.',
+    'Record checks performed and unverified areas. Follow .agents/skills/karpathy-guidelines/SKILL.md. Do not merge or push.'
+  ].join('\n\n');
+  return {
+    id, project: task.project, projectRoot: task.projectRoot,
+    objective: `Independently review ${task.id}: ${task.objective}`, deliverable: files.join(' and '),
+    acceptance: [...task.acceptance], files, verify: `node -e 'JSON.parse(require("node:fs").readFileSync(${JSON.stringify(files[1])}, "utf8"))'`,
+    taskType: 'review', capabilities: ['review'], impact: 'routine', base: job.steps.dispatch.branch,
+    dependsOn: [task.id], constraints: ['Independent review; never edit implementation files'],
+    authorization: { by: 'hermes (review gate)', dispatch: true }, channel: 'local', reviewOf,
+    brief: path.join(task.projectRoot, 'tasks', `${id}.md`), briefText: instructions
+  };
+}
+
+// Match declared finding entries, including headings and bold list entries used
+// by existing reports. Section headings provide severity when an entry omits it.
+// An id with no recognizable severity fails closed rather than disappearing.
+export function consistent(reportMd, verdict) {
+  if (typeof reportMd !== 'string' || !reportMd.trim() || !Array.isArray(verdict?.findings)) return false;
+  const findings = new Map();
+  let section = null;
+  let sectionLevel = 0;
+  let inFinding = false;
+  let fenced = false;
+  for (const line of reportMd.split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      if (section && !inFinding) return false;
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const heading = /^\s*(#{1,6})\s+(.+)$/.exec(line);
+    // ID-shaped check bullets are not declarations of findings.
+    const entry = heading?.[2] || (section && /^\s*[-*+]\s+(.+)$/.exec(line)?.[1]);
+    const clean = (entry || line.replace(/^\s*\|\s*/, '')).replace(/[*`]/g, '').trim();
+    const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.exec(clean)?.[1];
+    const noFindings = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)[.!]?$/i.test(clean);
+    if (!entry) {
+      // An ID at the start of prose or a table row is another finding,
+      // not detail belonging to the previous entry. Unsupported forms fail closed.
+      if (section && id) return false;
+      // Prose/tables are allowed as a parsed finding's details, but cannot
+      // silently replace finding declarations in a Findings section.
+      if (section && !inFinding && line.trim() && !noFindings) return false;
+      continue;
+    }
+    const group = heading && /^(blocking|should[- ]fix|notes?)(?:\s+(?:findings|issues))?(?:\s*\([^)]*\))?\s*:?$/i.exec(clean)?.[1];
+    const generic = heading && /^(?:review )?findings\s*:?$/i.test(clean);
+    if (heading?.[1].length === 1 && !group && !generic) { section = null; inFinding = false; continue; }
+    const explicit = /[([]\s*(blocking|should[- ]fix|note)\s*[)\]]/i.exec(clean)?.[1]?.toLowerCase().replace(' ', '-');
+    if (!id) {
+      if (heading) {
+        if (!group && !generic && (explicit || section && heading[1].length > sectionLevel)) return false;
+        section = group ? group.toLowerCase().replace(' ', '-').replace(/^notes$/, 'note') : generic ? 'findings' : null;
+        sectionLevel = heading[1].length;
+        inFinding = false;
+      } else if (!inFinding && !noFindings) {
+        return false;
+      }
+      continue;
+    }
+    const severity = explicit || (section !== 'findings' && section) || (/^B\d+$/i.test(id) ? 'blocking' : /^S\d+$/i.test(id) ? 'should-fix' : /^N\d+$/i.test(id) ? 'note' : null);
+    if (!severity || findings.has(id)) return false;
+    findings.set(id, severity);
+    inFinding = true;
+  }
+  return findings.size === verdict.findings.length
+    && verdict.findings.every((finding) => findings.get(finding.id) === finding.severity);
+}
+
+export async function readVerdicts(reviewJobs, { exec = execGit } = {}) {
+  return Promise.all(reviewJobs.map(async (job) => {
+    try {
+      const { stdout } = await exec('git', ['-C', job.task.projectRoot, 'worktree', 'list', '--porcelain', '-z'], {
+        encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024
+      });
+      const record = stdout.split('\0\0').map((entry) => entry.split('\0'))
+        .find((fields) => fields.includes(`branch refs/heads/${job.steps.dispatch.branch}`));
+      const worktree = record?.find((field) => field.startsWith('worktree '))?.slice(9);
+      if (!worktree) throw new Error('review branch worktree missing');
+      const reportPath = job.task.reviewOf.reportPath;
+      // Both artifacts must be regular files within this review's worktree,
+      // including after symlink resolution. Never trust a root-checkout copy.
+      const root = await fs.realpath(worktree);
+      const read = async (relative) => {
+        if (path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..')) throw new Error('invalid review path');
+        const file = await fs.realpath(path.join(root, relative));
+        if (!file.startsWith(root + path.sep) || !(await fs.stat(file)).isFile()) throw new Error('review file outside worktree or not a regular file');
+        return fs.readFile(file, 'utf8');
+      };
+      const [reportMd, raw] = await Promise.all([read(reportPath), read(verdictPathFor(reportPath))]);
+      const parsed = parseVerdict(raw);
+      const errors = [...parsed.errors];
+      if (parsed.ok) {
+        const expected = job.task.reviewOf;
+        if (parsed.verdict.task !== expected.taskId) errors.push('verdict task does not match implementation');
+        if (parsed.verdict.reviewer !== `${expected.agent}/${expected.model}`) errors.push('verdict reviewer does not match assigned reviewer');
+        for (const field of ['base', 'head']) {
+          if (!expected[field] || parsed.verdict[field] !== expected[field]) errors.push(`verdict ${field} does not match reviewed implementation`);
+        }
+        if (!consistent(reportMd, parsed.verdict)) errors.push('report/verdict findings inconsistent');
+      }
+      return { jobId: job.id, ...parsed, ok: errors.length === 0, reportMd, errors };
+    } catch (error) {
+      return { jobId: job.id, ok: false, verdict: null, errors: [`cannot read review files: ${error.message}`] };
+    }
+  }));
+}

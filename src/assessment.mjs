@@ -1,13 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { recommendFromCapabilities } from './capabilities.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import { readRunStatus } from './completion.mjs';
+import { loadRoles, roleConfig } from './role-config.mjs';
+import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
+import { isCleanAccept } from './review-verdict.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, markVerifying, recordFailure, authorizeRecovery,
   recordTaskAssessment, recordRevalidation
@@ -112,6 +116,12 @@ export function normalizeTaskPackage(input = {}) {
         ...(auth.recovery && (auth.recovery.unknown === 'reassign' || auth.recovery.unknown === 'orchestrator') ? { unknown: auth.recovery.unknown } : {})
       }
     },
+    reviewOf: t.reviewOf && typeof t.reviewOf === 'object' ? {
+      assessmentId: String(t.reviewOf.assessmentId || ''), run: t.reviewOf.run,
+      agent: String(t.reviewOf.agent || ''), model: t.reviewOf.model || null,
+      taskId: String(t.reviewOf.taskId || ''), reportPath: String(t.reviewOf.reportPath || ''),
+      base: t.reviewOf.base || null, head: t.reviewOf.head || null
+    } : null,
     recovery: t.recovery && typeof t.recovery === 'object' ? {
       authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
       failedAttempt: t.recovery.failedAttempt ? String(t.recovery.failedAttempt) : null,
@@ -141,7 +151,7 @@ export function taskRevision(task) {
     acceptance: t.acceptance, files: t.files, verify: t.verify, taskType: t.taskType,
     capabilities: t.capabilities, tools: t.tools, constraints: t.constraints, dependsOn: t.dependsOn,
     permissions: t.permissions, impact: t.impact, recovery: t.recovery, dispatch: !!(t.authorization && t.authorization.dispatch),
-    planId: t.planId, planRevision: t.planRevision, planTaskId: t.planTaskId
+    planId: t.planId, planRevision: t.planRevision, planTaskId: t.planTaskId, ...(t.reviewOf ? { reviewOf: t.reviewOf } : {})
   }));
 }
 
@@ -283,6 +293,7 @@ export function readProjectFleet(root) {
     name: fleet.project || path.basename(dir), updated: fleet.updated || null,
     lanes: (Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent).map((l) => ({
       agent: String(l.agent), lane: l.lane || '', model: l.model ?? null, flags: l.flags || '',
+      provider: l.provider || null, family: l.family || null, capabilities: list(l.capabilities),
       ready: l.ready == null ? null : !!l.ready, dispatchable: l.dispatchable == null ? null : !!l.dispatchable,
       usedHere: l.usedHere == null && l.dispatches == null ? null : !!(l.usedHere ?? l.dispatches),
       permissions: list(l.permissions), enabled: l.enabled !== false
@@ -354,6 +365,11 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     if (missingPerms.length) reasons.push(`missing permissions: ${missingPerms.join(', ')}`);
     if (reasons.length) { out.ineligible.push({ agent: lane.agent, lane: lane.lane, model, reasons }); continue; }
     readyLanes.push(lane);
+    // A gate review is assigned to one independent reviewer, not re-ranked
+    // onto the implementer or the other reviewer's lane. Capacity still uses
+    // all ready lanes in this project.
+    if (task.reviewOf && (lane.agent !== task.reviewOf.agent || model !== task.reviewOf.model
+      || !lane.capabilities?.includes('review'))) continue;
     const activeOnLane = projectActive.some((a) => a.taskId !== task.id && a.agent === lane.agent);
     const busy = !!(agent.capacity && agent.capacity.status === 'busy') || activeOnLane;
     if (agent.flagVerified === false && (agent.flag || !model)) out.uncertainties.push(`${lane.agent}: model flag is not verified`);
@@ -484,7 +500,11 @@ function dispatchBranch(task, agent) {
   return `agent/${agent}/${slug(task.id)}${suffix}`;
 }
 
-export function defaultDispatch({ task, lane, job }) {
+const execAsync = promisify(execFile);
+
+// Preserve the synchronous CLI helper; the supervisor injects the asynchronous
+// runner below, including for newly generated review jobs.
+export function defaultDispatch({ task, lane, job, exec = null }) {
   const bin = path.join(P.ROOT, 'bin', 'agent-project');
   const branch = dispatchBranch(task, lane.agent);
   // Defense in depth: never hand an option-looking base or timeout to agent-project argv.
@@ -493,10 +513,17 @@ export function defaultDispatch({ task, lane, job }) {
   const args = [bin, '--project', task.projectRoot, '--agent', lane.agent, '--brief', task.brief, '--branch', branch, '--bg'];
   if (task.base) args.push('--base', task.base);
   if (task.timeout) args.push('--timeout', task.timeout);
-  const run = spawnSync(process.execPath, args, { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: job.id } });
-  const tail = `${run.stdout || ''}\n${run.stderr || ''}`.trim().split('\n').slice(-4).join(' ').slice(0, 400);
-  if (run.error) return { ok: false, error: run.error.code || 'spawn_error', detail: String(run.error.message).slice(0, 300), branch };
-  return run.status === 0 ? { ok: true, branch, detail: tail } : { ok: false, error: `exit_${run.status}`, detail: tail, branch };
+  const options = { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: job.id } };
+  const result = (run) => {
+    const tail = `${run.stdout || ''}\n${run.stderr || ''}`.trim().split('\n').slice(-4).join(' ').slice(0, 400);
+    if (run.error) return { ok: false, error: run.error.code || 'spawn_error', detail: String(run.error.message).slice(0, 300), branch };
+    return run.status === 0 ? { ok: true, branch, detail: tail } : { ok: false, error: `exit_${run.status}`, detail: tail, branch };
+  };
+  if (exec) return exec(process.execPath, args, options).then(
+    (run) => result({ ...run, status: 0 }),
+    (error) => result({ ...error, error: typeof error.code === 'number' ? null : error, status: error.code })
+  );
+  return result(spawnSync(process.execPath, args, options));
 }
 
 function writeInbox(event) {
@@ -535,7 +562,9 @@ export function createAssessor(overrides = {}) {
     modelgrep: overrides.modelgrep || null,
     ranking: overrides.ranking || modelgrepRanking,
     jev: (input) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
-    dispatch: overrides.dispatch || defaultDispatch,
+    dispatch: overrides.dispatch || ((input) => defaultDispatch({ ...input, exec: overrides.execDispatch || execAsync })),
+    readRoles: overrides.readRoles || loadRoles,
+    readVerdicts: overrides.readVerdicts || ((jobs) => readVerdicts(jobs, { exec: overrides.exec })),
     readRunStatus: overrides.readRunStatus || ((root, branch) => readRunStatus(root, branch, { exec: overrides.exec })),
     inbox: overrides.inbox || writeInbox,
     routingLog: overrides.routingLog || appendRoutingLog,
@@ -645,8 +674,18 @@ export function createAssessor(overrides = {}) {
       if (local.status === 'blocked') {
         return { ok: true, job: block(job, local.reasons.join('; '), ['orchestrator-decision'], 'blocked', { ineligible: local.ineligible, excluded: local.excluded }) };
       }
+      // A review may depend on its exact verifying implementation attempt.
+      // Ordinary dependencies still require acceptance.
+      const reviewParent = t.reviewOf ? store.get(t.reviewOf.assessmentId) : null;
+      if (t.reviewOf && (!reviewParent || reviewParent.state !== 'verifying'
+        || reviewParent.run !== t.reviewOf.run || reviewParent.task.projectRoot !== t.projectRoot
+        || reviewParent.taskId !== t.reviewOf.taskId || reviewParent.steps.dispatch?.branch !== t.base
+        || reviewParent.steps.dispatch?.agent === t.reviewOf.agent)) {
+        return { ok: true, job: block(job, 'review implementation attempt is no longer eligible', ['orchestrator-decision'], 'awaiting-orchestrator') };
+      }
       // Dependencies are Orchestrator facts: only an accepted dependency counts.
       const unmet = t.dependsOn.filter((dep) => {
+        if (reviewParent && dep === reviewParent.taskId) return false;
         const row = linkedPlan?.tasks.find((task) => task.id === dep);
         if (row && (row.state === 'accepted' || (linkedTask?.origin === 'reviewer-gate' && row.state === 'verifying'))) return false;
         return !store.list().some((j) => j.taskId === dep && j.state === 'accepted');
@@ -1047,6 +1086,8 @@ export function createAssessor(overrides = {}) {
             job = report(job, 'verifying', `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`);
             emit(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
               status: 'done', data: completion });
+          } else if (job.task.reviewOf) {
+            job = report(job, 'awaiting-orchestrator', `Review worker failed on ${branch}: ${status.state}, exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`, { requires: ['orchestrator-decision'] });
           } else {
             const result = await api.failure({ assessmentId: job.id, stopped: true,
               summary: `worker ${status.state} on ${branch}: exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`,
@@ -1056,6 +1097,97 @@ export function createAssessor(overrides = {}) {
           }
         } catch (e) {
           block(store.get(job.id), `completion ingestion failed: ${String(e.message || e).slice(0, 300)}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+        }
+      }
+      // Review the results just ingested, without recursively reviewing review jobs.
+      const roles = deps.readRoles();
+      const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
+      for (let job of store.list()) {
+        if (job.state !== 'verifying' || job.task.taskType === 'review' || reviewerPolicy === 'disabled') continue;
+        const gated = reviewerPolicy === 'mandatory' || (reviewerPolicy === 'automatic'
+          && (job.task.impact === 'high' || job.task.capabilities.includes('security')));
+        if (!gated && reviewerPolicy !== 'advisory') continue;
+        try {
+          let gate = job.steps.reviewGate;
+          if (!gate) {
+            const fleet = deps.readFleet(job.task.projectRoot);
+            job = store.get(job.id);
+            if (job?.state !== 'verifying') continue;
+            if (!fleet.ok || fleet.assignmentSource !== 'local') {
+              const reason = `review gate requires the project checkout fleet.json: ${fleet.error || 'assignmentSource is not local'}`;
+              if (gated) block(job, reason, ['orchestrator-decision'], 'awaiting-orchestrator');
+              else report(job, 'verifying', reason);
+              continue;
+            }
+            // Use the same routing, model and readiness checks as dispatch.
+            // Busy eligible reviewers stay in the pool and queue normally.
+            const local = localEligibility({ task: { ...job.task, taskType: 'review', capabilities: ['review'],
+              permissions: [], files: [], recovery: null, reviewOf: null }, caps: deps.readCaps(), fleet,
+              active: activeWork(), now: deps.now(), config: deps.config });
+            const selection = reviewersFor(job, { roles, lanes: fleet.lanes.filter((lane) =>
+              local.shortlist.some((candidate) => candidate.agent === lane.agent && candidate.model === lane.model)) });
+            const refs = selection.reviewers.length ? await reviewedRefsFor(job, { exec: overrides.exec }) : {};
+            job = store.get(job.id);
+            if (job?.state !== 'verifying') continue;
+            gate = job.steps.reviewGate;
+            if (!gate) {
+              gate = { ...selection, ...refs, reasons: [...selection.reasons, ...local.reasons], policy: reviewerPolicy, at: iso(now), jobs: [] };
+              job = stage(job, 'reviewGate', gate);
+            }
+          }
+          // Save the selected pool before submission; deterministic packages
+          // resume safely if a process stops midway through these submissions.
+          const reviewJobs = [];
+          for (const reviewer of gate.reviewers) {
+            const task = reviewTaskFor(job, reviewer);
+            const existing = store.list().find((review) => review.taskId === task.id && review.task.projectRoot === task.projectRoot);
+            if (existing) { reviewJobs.push(existing); continue; }
+            task.brief = path.join(path.dirname(store.file), 'review-briefs', `${task.id}.md`);
+            fs.mkdirSync(path.dirname(task.brief), { recursive: true, mode: 0o700 });
+            fs.writeFileSync(task.brief, task.briefText, { mode: 0o600 });
+            const submitted = api.submit(task, { channel: 'local' });
+            if (!submitted.ok) throw new Error(submitted.detail || submitted.error);
+            reviewJobs.push(submitted.job);
+            if (!submitted.duplicate) triggered.push({ id: submitted.job.id, reason: 'review gate' });
+          }
+          gate = { ...gate, jobs: reviewJobs.map((review) => review.id) };
+          job = store.get(job.id);
+          if (job?.state !== 'verifying') continue;
+          job = save(job, { steps: { reviewGate: gate } });
+          const failed = reviewJobs.filter((review) => ['blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown', 'cancelled', 'superseded'].includes(review.state));
+          const reasons = [...gate.reasons, ...failed.map((review) => `review ${review.id} failed: ${review.summary || review.state}`)];
+          const finished = reviewJobs.every((review) => review.state === 'verifying');
+          if (!failed.length && reviewJobs.length && finished) {
+            const verdicts = await deps.readVerdicts(reviewJobs);
+            const notes = [];
+            for (const result of verdicts) {
+              if (!result.ok) reasons.push(`review ${result.jobId}: ${result.errors.join('; ')}`);
+              const findings = Array.isArray(result.verdict?.findings) ? result.verdict.findings : [];
+              for (const finding of findings) {
+                if (finding.severity === 'blocking') reasons.push(`${finding.id} blocking: ${finding.summary}`);
+                if (finding.severity === 'should-fix') notes.push(`${finding.id} should-fix: ${finding.summary}; T29: return small fixes within the brief's Files to the worker; otherwise create a linked follow-up`);
+              }
+              if (result.ok && !isCleanAccept(result.verdict)) reasons.push(`review ${result.jobId} rejected`);
+            }
+            // Do not overwrite a concurrent cancellation/decision after file IO.
+            job = store.get(job.id);
+            if (job.state !== 'verifying') continue;
+            job = save(job, { steps: { reviewGate: { ...gate, verdicts, notes } } });
+            if (gated && !reasons.length) {
+              const accepted = api.decide({ assessmentId: job.id, decision: 'accept', by: 'hermes (review gate)', note: `review:${reviewJobs[0].id} accept` });
+              if (!accepted.ok) reasons.push(accepted.error);
+            }
+          }
+          if (gated && reasons.length && (failed.length || finished)) {
+            job = store.get(job.id);
+            if (job?.state === 'verifying') block(job, reasons.join('; '), ['orchestrator-decision'], 'awaiting-orchestrator');
+          }
+        } catch (error) {
+          const current = store.get(job.id);
+          if (current?.state === 'verifying') {
+            if (gated) block(current, `review gate failed: ${error.message}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+            else report(current, 'verifying', `review gate failed: ${error.message}`);
+          }
         }
       }
       // 0. pre-authorized recoveries whose wait (rate-limit reset, network backoff) is over
