@@ -322,11 +322,141 @@ async function fetchCapabilities(force) {
 
 setInterval(() => {
   fetchCapabilities().then(refreshArchForCapabilities).catch(() => {});
+  if (typeof document === 'undefined' || !document.hidden) fetchNotices().catch(() => {});
 }, 60000);
+
+/* ---------- operator notices (GET /api/notices) ----------------------------------- */
+// The feed is one plain-words list for every agent (src/notices.mjs). The bell
+// shows the unread count, Fleet cards get a pill, Architecture nodes get a ring.
+let NOTICES = { notices: [], unread: 0, at: null };
+let NOTICES_INFLIGHT = null;
+let NOTICE_ALERTS = new Set();
+
+function noticeView() {
+  return (typeof A2M_NOTICES !== 'undefined' && A2M_NOTICES) || null;
+}
+
+function noticeBadgeHtml(nb) {
+  if (!nb) return '';
+  const view = noticeView();
+  const label = view ? view.kindLabel(nb.kind) : nb.kind;
+  return `<span class="notice-badge ${nb.severity === 'high' ? 'high' : 'medium'}" title="${esc(nb.title || '')}">${esc(label)}${nb.count > 1 ? ` · ${nb.count}` : ''}</span>`;
+}
+
+async function fetchNotices(force) {
+  // Overlapping callers share one request.
+  if (NOTICES_INFLIGHT && !force) return NOTICES_INFLIGHT;
+  NOTICES_INFLIGHT = (async () => {
+    try {
+      const r = await fetch('/api/notices', { signal: AbortSignal.timeout(8000) });
+      const data = r.ok ? await r.json() : null;
+      if (data && data.ok) {
+        NOTICES = {
+          notices: Array.isArray(data.notices) ? data.notices : [],
+          unread: Number(data.unread) || 0,
+          at: data.at || null
+        };
+        const view = noticeView();
+        NOTICE_ALERTS = view ? view.archAlerts(NOTICES.notices).alerts : new Set();
+      }
+    } catch {
+      // Keep the last good feed; the next poll retries.
+    } finally {
+      NOTICES_INFLIGHT = null;
+    }
+    paintNotices();
+    return NOTICES;
+  })();
+  return NOTICES_INFLIGHT;
+}
+
+function paintNotices() {
+  const view = noticeView();
+  if (!view) return;
+  const countEl = $('#notices-count');
+  if (countEl) {
+    const label = view.bellLabel(NOTICES.unread);
+    countEl.textContent = label;
+    countEl.hidden = !label;
+  }
+  const pop = $('#notices-pop');
+  if (pop && !pop.hidden) pop.innerHTML = view.panelHtml(NOTICES.notices, { esc, now: Date.now() });
+  paintFleetNoticeBadges();
+  paintNoticeRings();
+}
+
+// Live patch: a full Fleet re-render would drop the extra-flags inputs, so the
+// poll updates the pills in place. renderFleet() bakes them in from the start.
+function paintFleetNoticeBadges() {
+  const view = noticeView();
+  if (!view) return;
+  const badges = view.agentBadges(NOTICES.notices);
+  document.querySelectorAll('#fleet [data-agent]').forEach((card) => {
+    const nb = badges[card.dataset.agent];
+    let pill = card.querySelector(':scope .hd .notice-badge');
+    if (!nb) { if (pill) pill.remove(); return; }
+    if (!pill) {
+      pill = document.createElement('span');
+      const lane = card.querySelector(':scope .hd .lane');
+      if (lane) lane.after(pill);
+      else card.querySelector(':scope .hd')?.append(pill);
+    }
+    pill.className = `notice-badge ${nb.severity === 'high' ? 'high' : 'medium'}`;
+    pill.textContent = view.kindLabel(nb.kind) + (nb.count > 1 ? ` · ${nb.count}` : '');
+    pill.title = nb.title || '';
+  });
+}
+
+function paintNoticeRings() {
+  document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => {
+    el.classList.toggle('has-notice-alert', NOTICE_ALERTS.has(el.dataset.archAgent));
+  });
+}
+
+function renderNoticesPop() {
+  const view = noticeView();
+  const pop = $('#notices-pop');
+  if (!pop || !view) return;
+  pop.innerHTML = view.panelHtml(NOTICES.notices, { esc, now: Date.now() });
+}
+
+function setNoticesOpen(open) {
+  const btn = $('#notices-btn');
+  const pop = $('#notices-pop');
+  if (!btn || !pop) return;
+  const show = open === undefined ? pop.hidden : open;
+  if (show) renderNoticesPop();
+  pop.hidden = !show;
+  btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+}
+
+async function dismissNoticesRequest(body) {
+  try {
+    const r = await fetch('/api/notices/dismiss', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error('dismiss failed');
+    await r.json();
+  } catch (e) {
+    toast('dismiss failed: ' + String((e && e.message) || e));
+    return;
+  }
+  await fetchNotices(true);
+  toast('notice dismissed');
+}
+
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('#notices-btn')) { setNoticesOpen(); return; }
+  const dismissBtn = e.target.closest('[data-dismiss]');
+  if (dismissBtn && dismissBtn.dataset.dismiss) { await dismissNoticesRequest({ ids: [dismissBtn.dataset.dismiss] }); return; }
+  if (e.target.closest('[data-dismiss-all]')) { await dismissNoticesRequest({ all: true }); return; }
+  const pop = $('#notices-pop');
+  if (pop && !pop.hidden && !e.target.closest('.notices-wrap')) setNoticesOpen(false);
+});
 
 async function load(refresh, forceCapabilities) {
   // Do not await the registry: render the map from state first.
   fetchCapabilities(!!forceCapabilities).then(refreshArchForCapabilities).catch(() => {});
+  // Notices paint in place (bell, Fleet pills, Architecture rings): never awaited.
+  fetchNotices().catch(() => {});
   projectsLoadStart(refresh ? 'Rescanning projects' : 'Loading projects');
   try {
     const r = await fetch('/api/state' + (refresh ? '?refresh=1' : ''));
@@ -466,6 +596,8 @@ function renderCoordinators() {
 
 function renderFleet() {
   renderCoordinators();
+  const view = noticeView();
+  const noticeBadges = view ? view.agentBadges(NOTICES.notices) : {};
   const strat = Object.fromEntries(S.strategy.agents.map((a) => [a.id, a]));
   $('#fleet').innerHTML = S.scan.agents.map((a) => {
     const s = strat[a.id] || { model: '', extraFlags: '' };
@@ -492,8 +624,9 @@ function renderFleet() {
     // options are built by the picker modal (openPicker), not by a datalist
     const chosen = orModel(s.model || a.model.value || '');
     const priceLine = chosen ? (chosen.free ? 'free tier' : fmt$(chosen.promptPerM) + ' in / ' + fmt$(chosen.completionPerM) + ' out per 1M') : '';
+    const nb = noticeBadges[a.id];
     return `<div class="card ${cls}" data-agent="${esc(a.id)}">
-      <div class="hd"><span class="dot ${dotCls}"></span><span class="name">${esc(a.id)}</span><span class="lane">${esc(a.lane)}</span>
+      <div class="hd"><span class="dot ${dotCls}"></span><span class="name">${esc(a.id)}</span><span class="lane">${esc(a.lane)}</span>${noticeBadgeHtml(nb)}
         <button class="x" data-remove="${esc(a.id)}" title="remove from roster">×</button></div>
       <div>
         <div class="lbl"><span>model</span><span class="src">${esc(a.model.source || '')}</span></div>
@@ -2635,7 +2768,11 @@ function archAgentCard(card, index) {
   const matrixTokens = archMatrixTokensForAgent(card, status, status.primary);
   const matrixSig = archMatrixSig(matrixTokens);
   const matrixHtml = `<div class="panel-matrix-bg" data-panel-matrix data-matrix-sig="${esc(matrixSig)}" aria-hidden="true">${archPanelMatrixHtml(matrixTokens)}</div>`;
-  return `<article class="agent-panel ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}" data-view="${esc(charView)}" data-char-archetype="${esc(charArch)}" data-char-provider="${esc(card.provider || '')}" data-char-base="${esc(charPose.base)}" data-char-activity="${esc(charPose.activity || '')}" data-char-variant="${esc(String(charPose.variant))}">
+  // Operator notices: a red ring on agents with a high/medium notice. Recovery
+  // moves (from → to) have no reusable agent-to-agent edge helper in the map
+  // (edges only run orchestrator → agent → gate), so moves stay out of the map.
+  const noticeRing = NOTICE_ALERTS.has(card.id) ? ' has-notice-alert' : '';
+  return `<article class="agent-panel${noticeRing} ${selected ? 'is-selected' : ''}" style="--i:${index};--state-color:${stateColor};--phase:${phase}s" data-arch-agent="${esc(card.id)}" data-agent-state="${esc(card.state)}" data-exec-state="${esc(status.execState)}" data-activity="${esc(status.activity)}" data-view="${esc(charView)}" data-char-archetype="${esc(charArch)}" data-char-provider="${esc(card.provider || '')}" data-char-base="${esc(charPose.base)}" data-char-activity="${esc(charPose.activity || '')}" data-char-variant="${esc(String(charPose.variant))}">
     ${matrixHtml}
     <button type="button" class="agent-hit" data-select-agent="${esc(card.id)}" aria-pressed="${selected ? 'true' : 'false'}" aria-label="Inspect ${esc(aria)}"></button>
     <div class="agent-top">
@@ -9288,6 +9425,7 @@ async function archRefreshState() {
     // refresh trigger. load() never refreshes the audit implicitly
     // (it only joins the flight), so ask for the refresh here.
     fetchLaneAudit(true);
+    await fetchNotices().catch(() => {});
     archLog('observe', 'State refreshed', `${S.summary.ready}/${S.summary.agents} agents ready · ${S.scan.projects.length} projects`, 'cyan');
     toast('state refreshed');
   } catch (e) {
