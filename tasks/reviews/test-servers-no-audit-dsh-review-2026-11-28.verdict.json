@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "test-servers-no-audit",
+  "base": "f6ec4f0",
+  "head": "1fbe1d4",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/test-server-env.test.mjs",
+      "line": 25,
+      "summary": "The guard is a literal-text scan: a server script path held in a variable (const SCRIPT = 'src/server.mjs'; spawn(process.execPath, [SCRIPT], ...)) or split across a concatenation (spawn(process.execPath, ['src/' + 'server.mjs'], ...)) does not match the regex at :25 and is skipped, so its env is never checked; a spread-provided flag (env: { ...process.env, ...AUDIT_OFF }) is a fail-closed false positive at :27. Synthetic-fixture probes confirmed both blind spots and the false positive, while the joined-literal, array form, path.join and exec-string forms were detected. No current test/ spawn uses a non-literal form: all six server spawns pass a literal 'src/server.mjs', and the base run names exactly those six, so the brief's 'fail on today's main' is met. Optional hardening: assert a positive detected-spawn count. Note only; the brief explicitly permits a simple text scan."
+    }
+  ],
+  "checks": [
+    "git diff f6ec4f0 1fbe1d4 read in full; --stat = 6 files +40/-6; --name-status = 5 M + 1 A, all in the brief Files allowlist; no src/ change; git diff --check clean",
+    "test/agent-sessions.test.mjs and test/capacity.test.mjs (brief-listed) only mention server.mjs as a string, no spawn, left unchanged per brief",
+    "enumerated every spawn/fork/exec/execFile (+Sync) call in test/; exactly six reference src/server.mjs (architecture-view:444, geo:166, roles-routes:38, scan-async:171, startup-responsive:226 and :325), all literal; each now has A2M_FLEET_AUDIT: 'off' after ...process.env, next to A2M_ASSESSMENTS: 'off'",
+    "per-file +/- diff filtered: only the six env insertions changed; no assertion or other line changed",
+    "node --test test/test-server-env.test.mjs on head => 1 test, 1 pass, 0 fail",
+    "head test file run against a git archive of base f6ec4f0 => 1 test, 0 pass, 1 fail, naming all six spawn sites with file:line",
+    "synthetic scanner probes: variable-held path and 'src/' + 'server.mjs' not detected; path.join/array/exec-string forms detected; spread-provided flag false-positive (no current usage)",
+    "runtime probe with A2M_FLEET_AUDIT=off and NODE_ENV/NODE_TEST_CONTEXT unset: child alive past the 2.5 s warmup, no data/fleet-audit-state.json, no data/fleet-audit/, no coordination inbox; control with A2M_FLEET_AUDIT=on wrote data/fleet-audit-state.json and data/provider-credits.json within 4.5 s (temp state/data, PORT=0, no keys, no network)",
+    "npm test => 1,290 tests, 1,290 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (18.8 s)",
+    "wc -l ~/.config/agent2mind/coordination-inbox.jsonl = 4,145 before and 4,145 after npm test",
+    "node --check on all six changed files => OK",
+    "package.json/lockfiles unchanged; new test imports Node built-ins only; no new dependency or secret",
+    "no implementation file touched; git status clean except the two review report files; no server started on 7317/7417 (pre-existing listeners untouched); tests/probes used ephemeral ports; no external network"
+  ],
+  "unverified": [
+    "The implementer's own before/after output transcript is not committed on the branch (commit body is only the brief heading); every result in this review was reproduced independently.",
+    "The exact 2026-11-28 incident path into the operator's real inbox (e.g. whether AGENT2MIND_COORDINATION_INBOX was inherited from the parent shell) was not reconstructed; runtime suppression by the flag was proven directly.",
+    "Future non-literal server spawn forms described in N1 are not detected by the guard; no current test uses them.",
+    "Test runners or scripts outside this repo's test/ directory that may spawn the dashboard were not audited; the brief scopes the fix to test/."
+  ]
+}
