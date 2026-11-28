@@ -147,7 +147,7 @@ async function state({ refresh = false, updateClaudeMd = false } = {}) {
   codexRateLimits().catch(() => {});
   if (refresh || updateClaudeMd || !cache.value || Date.now() - cache.at >= 15000) {
     const pending = refreshState({ updateClaudeMd });
-    return cache.value || pending;
+    return refresh || updateClaudeMd ? pending : cache.value || pending;
   }
   return cache.value;
 }

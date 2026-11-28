@@ -127,7 +127,7 @@ export async function cliModelsAsync(def, { file = path.join(P.STATE_DIR, 'cli-m
   if (hit && now - Date.parse(hit.at) < ttlMs) return hit.models || [];
   let models;
   try {
-    const out = await run(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = await run(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
     models = [...new Set(String(out).split('\n').flatMap(parseModelLine))].slice(0, 1000);
   } catch { return (hit && hit.models) || []; }
   if (!models.length) return (hit && hit.models) || [];

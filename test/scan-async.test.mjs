@@ -77,6 +77,13 @@ test('async models use the cache and preserve last good models on failure or emp
   }
 });
 
+test('async models tolerate verbose stderr from a successful listing', async () => {
+  const models = await scan.cliModelsAsync({ id: 'noisy', bin: process.execPath,
+    modelsCmd: ['-e', "process.stderr.write('x'.repeat(2 * 1024 * 1024)); process.stdout.write('vendor/model\\n');"]
+  }, { file: path.join(dir, 'noisy-models.json') });
+  assert.deepEqual(models, ['vendor/model']);
+});
+
 test('async capacity process snapshot matches sync results without leaking into later sync calls', async () => {
   let syncCalls = 0;
   mock.method(cp, 'spawnSync', (command, args, options) => {
@@ -177,13 +184,22 @@ syncBuiltinESMExports();
     const initial = await (await get('/api/state')).json();
     assert.ok(initial.scan, JSON.stringify(initial));
     const before = calls().length;
-    const [first, second] = await Promise.all([get('/api/state?refresh=1'), get('/api/state?refresh=1')]);
-    assert.deepEqual(await first.json(), initial, 'refresh returns last snapshot');
-    assert.deepEqual(await second.json(), initial);
+    let completed = 0;
+    const refreshing = Promise.all([get('/api/state?refresh=1'), get('/api/state?refresh=1')]
+      .map(async (response) => { const snapshot = await (await response).json(); completed++; return snapshot; }));
+    await waitFor(() => calls().length > before);
     const start = performance.now();
     assert.equal((await get('/api/roles')).status, 200);
     assert.ok(performance.now() - start < 200, 'cheap route waited for a refresh');
-    await waitFor(async () => (await (await get('/api/state')).json()).scan.generatedAt !== initial.scan.generatedAt);
+    const cachedStart = performance.now();
+    assert.deepEqual(await (await get('/api/state')).json(), initial, 'ordinary reads keep the cached snapshot during refresh');
+    assert.ok(performance.now() - cachedStart < 200, 'cached state waited for a refresh');
+    assert.equal(completed, 0, 'explicit refresh must await the scan');
+    const [first, second] = await refreshing;
+    assert.notEqual(first.scan.generatedAt, initial.scan.generatedAt, 'refresh returns the fresh scan');
+    assert.notEqual(first.capabilities.generatedAt, initial.capabilities.generatedAt, 'refresh returns fresh capabilities');
+    assert.deepEqual(second, first, 'overlapping explicit refreshes share the fresh snapshot');
+    assert.deepEqual(await (await get('/api/state')).json(), first, 'fresh snapshot replaces the cache');
     assert.equal(calls().length - before, 1, 'one orca command means one shared refresh (models are cached)');
   } finally {
     child.kill();
