@@ -25,11 +25,12 @@
     "tasks/T12-assignment-source.task.json",
     "docs/prd/2026-11-27-autonomous-loop.md",
     "src/cli.mjs",
-    "src/scaffold.mjs"
+    "src/scaffold.mjs",
+    "AGENTS.md"
   ],
   "verify": "node --test test/strategy.test.mjs test/projects.test.mjs && npm test && node src/cli.mjs plan",
   "limits": {
-    "minutes": 60,
+    "minutes": 30,
     "costUsd": 5
   },
   "orchestratorException": {
@@ -50,14 +51,16 @@
       "tasks/T12-assignment-source.task.json",
       "docs/prd/2026-11-27-autonomous-loop.md",
       "src/cli.mjs",
-      "src/scaffold.mjs"
+      "src/scaffold.mjs",
+      "AGENTS.md"
     ],
     "acceptance": "as above",
     "limits": {
-      "minutes": 60,
+      "minutes": 30,
       "costUsd": 5
     },
     "verification": "node --test test/strategy.test.mjs test/projects.test.mjs && npm test",
     "review": "two reviewers (codebuddy or dsh, codex)"
-  }
+  },
+  "reservedForOrchestrator": true
 }
