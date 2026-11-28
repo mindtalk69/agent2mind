@@ -41,7 +41,8 @@ if (sub === 'submit') {
   if (!file) { console.error(USAGE); process.exit(2); }
   let pkg;
   try { pkg = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')); } catch (e) { console.error(`hermes submit: cannot read ${file}: ${e.message}`); process.exit(2); }
-  const s = assessor.submit(pkg);
+  // The operator's own shell: an explicit local channel (not the fail-closed default for stored jobs).
+  const s = assessor.submit(pkg, { channel: 'local' });
   if (!s.ok) { out(s, `hermes submit: ${s.error} — ${s.detail}`); process.exit(2); }
   let job = s.job;
   if (!s.duplicate && !argv.includes('--no-run')) job = (await assessor.run(job.id)).job || assessor.deps.store.get(job.id);

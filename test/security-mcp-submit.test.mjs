@@ -36,7 +36,7 @@ const pkg = (projectRoot, brief, extra = {}) => ({
   files: ['x'], acceptance: ['x'], verify: 'true', brief, authorization: { by: 'orchestrator', dispatch: true }, ...extra
 });
 
-function assessor(w, events = []) {
+function assessor(w, events = [], { outcome = 'accept' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-asm-'));
   const dispatched = [];
   const a = createAssessor({
@@ -47,7 +47,7 @@ function assessor(w, events = []) {
     readRegistrySnapshot: () => null, readRegistryVersion: () => null,
     readEvents: () => events, record: () => ({}), inbox: () => {}, routingLog: () => {},
     aa: async () => ({ ok: false, error: 'offline' }), modelgrep: async () => ({ ok: false, error: 'offline' }), ranking: async () => ({ ok: false, error: 'offline' }),
-    assess: async () => ({ ok: true, outcome: 'accept' }),
+    assess: async () => ({ ok: true, outcome }),
     dispatch: async ({ task, lane }) => { dispatched.push({ projectRoot: task.projectRoot, brief: task.brief, agent: lane.agent }); return { ok: true }; }
   });
   return { a, dispatched };
@@ -125,4 +125,66 @@ test('the MCP server rejects the round-1 scenario at the boundary', () => {
   const reply = out.trim().split('\n').map((l) => JSON.parse(l)).find((m) => m.id === 2);
   assert.equal(reply.result.isError, true, out);
   assert.match(reply.result.content[0].text, /rejected_at_boundary/);
+});
+
+// T17b round-2 review (muse) B1: jobs stored before channels existed had no channel and were treated as
+// local, so authorize + run dispatched an escaping brief. Missing channel now fails closed.
+async function legacyHeldJob(w) {
+  const h = assessor(w, [], { outcome: 'escalate' });
+  const sub = h.a.submit(pkg(w.outside, path.join(w.outside, 'evil.md')), { channel: 'local' });
+  assert.equal(sub.ok, true);
+  const ran = await h.a.run(sub.job.id);
+  assert.equal(ran.job.state, 'awaiting-orchestrator');
+  const job = h.a.deps.store.get(sub.job.id);
+  const { channel, ...task } = job.task;
+  h.a.deps.store.put({ ...job, task });
+  return { ...h, id: sub.job.id };
+}
+
+test('B1: a legacy (channel-less) job outside the roots cannot be authorized', async () => {
+  const w = workspace();
+  const h = await legacyHeldJob(w);
+  const r = h.a.decide({ assessmentId: h.id, decision: 'authorize', by: 'claude', note: 'override for test' });
+  assert.equal(r.error, 'rejected_at_boundary', JSON.stringify(r));
+  assert.equal(h.dispatched.length, 0);
+});
+
+test('B1: retry or reassign of a legacy job resubmits as untrusted and is checked', async () => {
+  const w = workspace();
+  const h = await legacyHeldJob(w);
+  const r = h.a.decide({ assessmentId: h.id, decision: 'retry', by: 'claude', note: 'retry' });
+  assert.equal(r.error, 'rejected_at_boundary', JSON.stringify(r));
+});
+
+test('B1: a legacy queued job is refused at dispatch', async () => {
+  const w = workspace();
+  const h = assessor(w);
+  const sub = h.a.submit(pkg(w.outside, path.join(w.outside, 'evil.md')), { channel: 'local' });
+  const job = h.a.deps.store.get(sub.job.id);
+  const { channel, ...task } = job.task;
+  h.a.deps.store.put({ ...job, task });
+  const r = await h.a.run(sub.job.id);
+  assert.equal(h.dispatched.length, 0);
+  assert.match(JSON.stringify(r.job), /dispatch refused/);
+});
+
+test('S1: authorize refuses when the checked brief now resolves to a different file', async () => {
+  const w = workspace();
+  fs.writeFileSync(path.join(w.project, 'other.md'), '# Task: other\n');
+  const h = assessor(w, [], { outcome: 'escalate' });
+  const sub = h.a.submit(pkg(w.project, 'brief.md'), { channel: 'mcp' });
+  const ran = await h.a.run(sub.job.id);
+  assert.equal(ran.job.state, 'awaiting-orchestrator');
+  fs.rmSync(path.join(w.project, 'brief.md'));
+  fs.symlinkSync(path.join(w.project, 'other.md'), path.join(w.project, 'brief.md'));
+  const r = h.a.decide({ assessmentId: sub.job.id, decision: 'authorize', by: 'claude', note: 'override for test' });
+  assert.equal(r.error, 'rejected_at_boundary', JSON.stringify(r));
+});
+
+test('an explicit local job keeps working end to end (operator path)', async () => {
+  const w = workspace();
+  const h = assessor(w);
+  const sub = h.a.submit(pkg(w.outside, path.join(w.outside, 'evil.md')), { channel: 'local' });
+  await h.a.run(sub.job.id);
+  assert.equal(h.dispatched.length, 1);
 });

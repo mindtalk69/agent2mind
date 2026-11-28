@@ -16,7 +16,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 
-export const UNTRUSTED_CHANNELS = Object.freeze(['mcp', 'coordination']);
+export const UNTRUSTED_CHANNELS = Object.freeze(['mcp', 'coordination', 'legacy']);
+// Fail closed (T17b round-2 review B1): a job stored before channels existed has none and is
+// treated as untrusted; only an explicit 'local' (operator CLI, in-process callers) skips the check.
+export function isUntrusted(channel) { return !channel || UNTRUSTED_CHANNELS.includes(channel); }
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 // Inside by path segments, so a legitimate name like "..notes.md" is not mistaken for "..".

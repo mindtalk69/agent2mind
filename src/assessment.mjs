@@ -12,7 +12,7 @@ import {
   recordTaskAssessment, recordRevalidation
 } from './plan.mjs';
 import { assess } from './assessor.mjs';
-import { checkTaskPaths, UNTRUSTED_CHANNELS } from './mcp-guard.mjs';
+import { checkTaskPaths, isUntrusted } from './mcp-guard.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
@@ -749,7 +749,7 @@ export function createAssessor(overrides = {}) {
       }
       // An untrusted-channel package is re-checked right before dispatch: the canonical paths must
       // still resolve to what was checked at submit (no symlink swap in between).
-      if (UNTRUSTED_CHANNELS.includes(t.channel)) {
+      if (isUntrusted(t.channel)) {
         const paths = checkTaskPaths(t, { roots: deps.projectRoots });
         if (!paths.ok || paths.projectRoot !== t.projectRoot || (t.brief && paths.brief !== t.brief)) {
           return { ok: true, job: block(job, `dispatch refused: task paths changed or no longer valid (${paths.errors.join('; ') || 'canonical path differs from the checked one'})`, ['orchestrator-decision'], 'awaiting-orchestrator', { paths }) };
@@ -822,7 +822,7 @@ export function createAssessor(overrides = {}) {
       // channel named inside the package, so a package cannot declare itself local; internal
       // resubmits ({ ...job.task }) keep the stored channel (security review S-B3, T17b).
       task.channel = channel || (input && input.fromCoordination ? 'coordination' : (input && typeof input.channel === 'string' ? input.channel : 'local'));
-      if (UNTRUSTED_CHANNELS.includes(task.channel)) {
+      if (isUntrusted(task.channel)) {
         const paths = checkTaskPaths(task, { roots: deps.projectRoots });
         if (!paths.ok) return { ok: false, error: 'rejected_at_boundary', errors: paths.errors, detail: paths.errors.join('; ') };
         task.projectRoot = paths.projectRoot;
@@ -945,14 +945,17 @@ export function createAssessor(overrides = {}) {
         const v = job.steps.jev;
         if (job.state !== 'awaiting-orchestrator' || !v || v.outcome === 'accept') return { ok: false, error: 'nothing to authorize: the task is not held on a JEV escalation or outage' };
         if (!String(note || '').trim()) return { ok: false, error: 'a note is required to overrule JEV' };
-        if (UNTRUSTED_CHANNELS.includes(job.task.channel)) {
+        if (isUntrusted(job.task.channel)) {
+          // Same rule as the dispatch re-check: the paths must still be valid AND be the ones that
+          // were checked and stored (T17b round-2 review S1).
           const paths = checkTaskPaths(job.task, { roots: deps.projectRoots });
-          if (!paths.ok) return { ok: false, error: 'rejected_at_boundary', errors: paths.errors, detail: paths.errors.join('; ') };
+          const changed = paths.ok && (paths.projectRoot !== job.task.projectRoot || (job.task.brief && paths.brief !== job.task.brief));
+          if (!paths.ok || changed) return { ok: false, error: 'rejected_at_boundary', errors: paths.ok ? ['task paths changed since they were checked'] : paths.errors, detail: (paths.ok ? ['task paths changed since they were checked'] : paths.errors).join('; ') };
         }
         return decided({ ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()) } } }) });
       }
       if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
-      if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment` }));
+      if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
       if (decision === 'retry' || decision === 'reassign') {
         // A repeated decision refers to the same replacement, even after it
         // dispatched. It must never reopen the plan task for another attempt.
@@ -970,7 +973,7 @@ export function createAssessor(overrides = {}) {
           if (!authorized.ok) return authorized;
         }
         save(job, { state: 'superseded', lease: null });
-        return decided(api.submit({ ...job.task, recovery, correlationId: job.correlationId }));
+        return decided(api.submit({ ...job.task, recovery, correlationId: job.correlationId }, { channel: job.task.channel || 'legacy' }));
       }
       return { ok: false, error: `unsupported decision: ${decision}` };
     },
