@@ -470,7 +470,14 @@ function paintNoticeRings() {
     // hidden id is alerted (renderOverflow stores them on the button).
     if (id === '__idle') {
       const hidden = String(el.dataset.overflowIds || '').split(' ').filter(Boolean);
-      el.classList.toggle('has-notice-alert', hidden.some((x) => NOTICE_ALERTS.has(x)));
+      const alertIds = hidden.filter((x) => NOTICE_ALERTS.has(x));
+      el.classList.toggle('has-notice-alert', alertIds.length > 0);
+      // B2b-live: the live poll path never re-syncs the Atomic controller,
+      // so refresh the title here too — same wording renderOverflow uses.
+      const label = hidden.length + ' idle agents grouped — activate to inspect';
+      const tip = alertIds.length ? label + ' — notice alert for ' + alertIds.join(', ') : label;
+      el.title = tip;
+      if (el.setAttribute) el.setAttribute('aria-label', tip);
       return;
     }
     if (id) el.classList.toggle('has-notice-alert', NOTICE_ALERTS.has(id));
@@ -509,14 +516,14 @@ async function dismissNoticesRequest(body) {
   try {
     const r = await fetch('/api/notices/dismiss', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error('dismiss failed');
+    // B1 floor: raise the floor at POST success, before awaiting the body,
+    // so a pre-dismiss poll resolving while the body parses cannot apply.
+    NOTICES_FLOOR = ++NOTICES_SEQ;
     await r.json();
   } catch (e) {
     toast('dismiss failed: ' + String((e && e.message) || e));
     return;
   }
-  // B1 floor: invalidate every request started before this POST, so none
-  // of them may apply afterwards — even if the forced refresh fails.
-  NOTICES_FLOOR = ++NOTICES_SEQ;
   await fetchNotices(true);
   toast('notice dismissed');
 }

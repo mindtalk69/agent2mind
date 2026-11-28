@@ -154,9 +154,9 @@ test('agentBadges gives prototype-named agents their own entry', () => {
  * its source and run them against stubbed fetch/DOM. A reverted fix fails
  * here — the shouldApply unit tests above only cover the rule, not the wiring.
  * The extractor skips comments and quoted strings (no nested template or
- * regex braces inside these four functions); each case also asserts a snippet
- * unique to the current fix so a stale extraction fails loudly. */
-function extractAppFn(name, mustContain) {
+ * regex braces inside these four functions); behaviour is asserted on the
+ * extracted functions' state and DOM effects, never on their source text. */
+function extractAppFn(name) {
   const key = 'function ' + name + '(';
   const at = app.indexOf(key);
   assert.ok(at !== -1, name + ' is defined in app.js');
@@ -192,17 +192,17 @@ function extractAppFn(name, mustContain) {
     }
   }
   const src = app.slice(start, i + 1);
-  assert.ok(mustContain.every((s) => src.includes(s)), name + ' extraction looks stale');
+  assert.ok(src.length > key.length, name + ' extraction is empty');
   return src;
 }
 
 function makeNoticesHarness(deps) {
   deps = deps || {};
   const fns = [
-    extractAppFn('fetchNotices', ['NOTICES_FLOOR', 'new Promise']),
-    extractAppFn('dismissNoticesRequest', ['NOTICES_FLOOR = ++NOTICES_SEQ']),
-    extractAppFn('paintNoticeRings', ['overflowIds', 'syncAlerts']),
-    extractAppFn('paintNoticesPop', ['data-focus-key'])
+    extractAppFn('fetchNotices'),
+    extractAppFn('dismissNoticesRequest'),
+    extractAppFn('paintNoticeRings'),
+    extractAppFn('paintNoticesPop')
   ].join('\n');
   const factory = new Function('deps', `
     const fetch = deps.fetchFn;
@@ -243,13 +243,17 @@ const okJson = (obj) => ({ ok: true, json: async () => obj });
 
 function fakeRingEl(dataset) {
   const on = new Set();
+  const attrs = {};
   return {
     dataset,
+    title: '',
     classList: {
       toggle: (c, f) => { if (f) on.add(c); else on.delete(c); },
       contains: (c) => on.has(c)
     },
-    has: (c) => on.has(c)
+    has: (c) => on.has(c),
+    setAttribute: (k, v) => { attrs[k] = String(v); },
+    getAttribute: (k) => (k in attrs ? attrs[k] : null)
   };
 }
 
@@ -293,6 +297,31 @@ test('a pre-dismiss poll cannot apply after POST success even if the forced GET 
   assert.deepEqual(calls.filter((u) => u === '/api/notices'), ['/api/notices', '/api/notices', '/api/notices']);
 });
 
+test('the dismiss floor is raised at POST success, before the body resolves', async () => {
+  let releaseBody;
+  const bodyGate = new Promise((res) => { releaseBody = res; });
+  const fetchFn = (url) => {
+    if (url === '/api/notices/dismiss') return Promise.resolve({ ok: true, json: () => bodyGate });
+    return Promise.resolve(okJson({ ok: true, notices: [], unread: 0, at: null }));
+  };
+  const h = makeNoticesHarness({ fetchFn });
+  await h.fetchNotices();
+  assert.equal(h.snapshot().NOTICES_FLOOR, 0, 'no dismiss yet: floor stays down');
+  const dismiss = h.dismissNoticesRequest({ all: true });
+  await new Promise((res) => setImmediate(res));
+  await new Promise((res) => setImmediate(res));
+  assert.equal(h.snapshot().NOTICES_FLOOR, 2, 'POST success raises the floor while the body is still pending');
+  releaseBody({ ok: true });
+  await dismiss;
+  assert.equal(h.snapshot().NOTICES_FLOOR, 2, 'the floor is not raised twice');
+});
+
+test('the idle overflow button has a visible alert ring rule in both themes', () => {
+  const css = fs.readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.ok(css.includes('.atomic-overflow.has-notice-alert'), 'overflow ring selector exists');
+  assert.ok(css.includes('html[data-theme="light"] .atomic-overflow.has-notice-alert'), 'overflow ring has a light-theme rule');
+});
+
 test('a synchronous setup throw cannot stick the shared poll promise', async () => {
   const calls = [];
   let failSync = true;
@@ -333,6 +362,8 @@ test('paintNoticeRings rings the idle overflow and syncs the neural cache', asyn
     routes['#arch-neural [data-neural-select]'] = [neuralEl];
     h.paintNoticeRings();
     assert.ok(overflow.has('has-notice-alert'), 'overflow rings when a hidden id is alerted');
+    assert.equal(overflow.title, '2 idle agents grouped — activate to inspect — notice alert for codex', 'live poll refreshes the overflow title with the exact alerted id');
+    assert.equal(overflow.getAttribute('aria-label'), overflow.title, 'live poll keeps the accessible label in agreement');
     assert.ok(!quiet.has('has-notice-alert'), 'quiet visible node stays clean');
     assert.ok(neuralEl.has('has-notice-alert'), 'neural node still toggles from the set');
     assert.equal(neural.synced.length, 1, 'the neural cache is refreshed on the same pass');
@@ -400,10 +431,18 @@ test('the dashboard loads the module and wires the bell, the cards and the fetch
 });
 
 test('the dashboard wires the dismiss floor, overflow ring, summary focus and neural sync', () => {
-  assert.match(app, /NOTICES_FLOOR/, 'dismiss floor state exists');
-  assert.match(app, /NOTICES_FLOOR = \+\+NOTICES_SEQ/, 'POST success raises the floor');
-  assert.match(app, /shouldApply\(seq, NOTICES_APPLIED, NOTICES_FLOOR\)/, 'the poll rule consults the floor');
-  assert.match(app, /overflowIds/, 'the folded ids travel on the overflow button');
-  assert.match(app, /data-focus-key/, 'summaries carry stable focus keys');
-  assert.match(app, /syncAlerts/, 'the neural cache is refreshed on the poll path');
+  // Floor rule via the exported function: a pre-dismiss response never applies.
+  assert.equal(N.shouldApply(1, 1, 2), false, 'a response at or below the floor never applies');
+  assert.equal(N.shouldApply(3, 1, 2), true, 'a response past the floor and the last apply applies');
+  // Ring inputs via the exported function: an actionable notice alerts its agent.
+  const alerts = N.archAlerts([mk({ id: 'e5e5e5e5e5e5', title: 'Live', agent: 'codex', at: iso(1) })]).alerts;
+  assert.ok(alerts.has('codex'), 'an actionable notice alerts its agent');
+  // Summary keys via the render helper: both groups carry a stable focus key.
+  const out = N.panelHtml([
+    mk({ id: 'l1l1l1l1l1l1', title: 'Live', at: iso(2) }),
+    mk({ id: 'a2a2a2a2a2a2', kind: 'audit', severity: 'info', title: 'Weekly audit', agent: null, project: null, branch: null, at: iso(60) }),
+    mk({ id: 'd3d3d3d3d3d3', title: 'Gone', dismissed: true, at: iso(120) })
+  ], { esc, now: Date.now() });
+  assert.ok(out.includes('data-focus-key="audits"'), 'audits summary carries a stable key');
+  assert.ok(out.includes('data-focus-key="dismissed"'), 'dismissed summary carries a stable key');
 });

@@ -113,13 +113,15 @@ function fakeEl() {
       el.firstChild = kids[0] || null;
       return c;
     },
-    addEventListener: () => {},
+    addEventListener: (t, h) => { (el.__handlers[t] = el.__handlers[t] || []).push(h); },
     removeEventListener: () => {},
     querySelector: () => fakeEl(),
     querySelectorAll: () => [],
     getBoundingClientRect: () => ({ width: 1120, height: 700 }),
-    focus: () => {}
+    focus: () => {},
+    fire: (t, ev) => { for (const h of el.__handlers[t] || []) h(ev || {}); }
   };
+  el.__handlers = {};
   return el;
 }
 
@@ -196,6 +198,31 @@ test('syncAlerts keeps the cached def in agreement so later paints keep the ring
     ctl.syncAlerts(new Set());
     assert.ok(!ring('pi'), 'a cleared alert drops the ring');
     assert.equal(ctl.state.nodes.get('pi').def.alert, false, 'the cached def agrees with the removal');
+    ctl.destroy();
+  });
+});
+
+test('syncAlerts keeps role-node rings through a repaint', () => {
+  withStubDom(() => {
+    // The dashboard marks role nodes (hermes, jev) too; a pin repaint
+    // re-derives the ring from the cached def, so the def must agree.
+    const ctl = N.createController({
+      getAgents: () => [{ id: 'codex', label: 'codex' }],
+      getTasks: () => [],
+      getOrch: () => ({}),
+      onSelect: () => {}
+    });
+    ctl.mount(fakeEl());
+    ctl.sync();
+    const ring = (id) => ctl.state.nodes.get(id).btn.classList.contains('has-notice-alert');
+    assert.ok(!ring('hermes'), 'no ring before the live update');
+    ctl.syncAlerts(new Set(['hermes']));
+    assert.ok(ring('hermes'), 'live update rings the role node');
+    assert.equal(ctl.state.nodes.get('hermes').def.alert, true, 'the cached role def agrees with the ring');
+    ctl.state.nodes.get('hermes').btn.fire('keydown', { key: 'p', preventDefault: () => {} });
+    assert.ok(ring('hermes'), 'a pin repaint keeps the role-node ring');
+    ctl.syncAlerts(new Set());
+    assert.ok(!ring('hermes'), 'a cleared alert drops the role-node ring');
     ctl.destroy();
   });
 });

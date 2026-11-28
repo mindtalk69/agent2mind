@@ -1116,7 +1116,9 @@
         return false;
       };
       for (const [id, n] of state.nodes) {
-        if (!n || !n.def || n.def.role || id === 'orchestrator') continue;
+        // B5: role nodes (hermes, jev, reviewer) are marked by the dashboard
+        // too — keep their cached def in agreement so a repaint keeps the ring.
+        if (!n || !n.def || id === 'orchestrator') continue;
         const on = has(id);
         if (!!n.def.alert !== on || n.btn.classList.contains('has-notice-alert') !== on) {
           n.def.alert = on;

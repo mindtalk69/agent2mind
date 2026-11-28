@@ -243,7 +243,7 @@ test('a folded alerted agent rings the overflow button and names its ids', () =>
     const over = ctl.state.overflowBtn;
     assert.ok(over, 'a narrow panel shows the overflow button');
     assert.ok(over.classList.contains('has-notice-alert'), 'overflow rings for a hidden alerted agent');
-    assert.ok(String(over.title).includes('f'), 'overflow title names the alerted agent');
+    assert.equal(over.title, '1 idle agents grouped — activate to inspect — notice alert for f', 'overflow title names the exact alerted id');
     assert.equal(over.dataset.overflowIds, 'f', 'hidden ids are stored for live updates');
     ctl.destroy();
   });
