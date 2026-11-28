@@ -18,18 +18,21 @@ test('unchanged reads use the cache and external appends update it', (t) => {
   const { file, store } = fixture(t);
   fs.writeFileSync(file, line({ id: 'a', value: 1 }));
   const read = t.mock.method(fs, 'readSync');
+  const parse = t.mock.method(JSON, 'parse');
   assert.equal(store.get('a').value, 1);
   const firstReads = read.mock.callCount();
+  const firstParses = parse.mock.callCount();
   assert.ok(firstReads > 0);
   assert.equal(store.list().length, 1);
   assert.equal(store.get('a').value, 1);
-  assert.equal(read.mock.callCount(), firstReads);
+  assert.ok(read.mock.callCount() > firstReads);
+  assert.equal(parse.mock.callCount(), firstParses);
   const oldSize = fs.statSync(file).size;
   fs.appendFileSync(file, line({ id: 'a', value: 2 }) + line({ id: 'b' }));
   assert.deepEqual(store.list(), [{ id: 'a', value: 2 }, { id: 'b' }]);
-  const calls = read.mock.calls.slice(firstReads);
+  const calls = read.mock.calls.slice(firstReads + 2);
   assert.ok(calls.length > 0);
-  assert.equal(calls[0].arguments[4], oldSize);
+  assert.equal(calls.at(-1).arguments[4], oldSize);
 });
 
 test('torn records and split UTF-8 are only applied once complete', (t) => {
@@ -71,6 +74,32 @@ test('truncation, replacement, same-size rewrite and removal reload the store', 
   assert.deepEqual(store.list(), []);
   fs.writeFileSync(file, line({ id: 'new' }));
   assert.deepEqual(store.list(), [{ id: 'new' }]);
+});
+
+test('truncate and rewrite to a larger file reloads instead of reading an append', (t) => {
+  const { file, store } = fixture(t);
+  fs.writeFileSync(file, line({ id: 'old' }));
+  assert.deepEqual(store.list(), [{ id: 'old' }]);
+  const inode = fs.statSync(file).ino;
+  fs.writeFileSync(file, line({ id: 'new-a', value: 'longer' }) + line({ id: 'new-b', value: 'longer' }));
+  assert.equal(fs.statSync(file).ino, inode);
+  assert.deepEqual(store.list(), [{ id: 'new-a', value: 'longer' }, { id: 'new-b', value: 'longer' }]);
+});
+
+test('same-size rewrite with the same mtime reloads the store', (t) => {
+  const { file, store } = fixture(t);
+  const timestamp = new Date('2026-01-01T00:00:00.000Z');
+  fs.writeFileSync(file, line({ id: 'old', value: 1 }));
+  fs.utimesSync(file, timestamp, timestamp);
+  assert.deepEqual(store.list(), [{ id: 'old', value: 1 }]);
+  const before = fs.statSync(file);
+  fs.writeFileSync(file, line({ id: 'new', value: 2 }));
+  fs.utimesSync(file, timestamp, timestamp);
+  const after = fs.statSync(file);
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.size, before.size);
+  assert.equal(after.mtimeMs, before.mtimeMs);
+  assert.deepEqual(store.list(), [{ id: 'new', value: 2 }]);
 });
 
 test('writes deduplicate across stores and returned nested objects cannot mutate the cache', (t) => {

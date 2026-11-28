@@ -185,24 +185,35 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
   let snapshot = null;
   let tail = Buffer.alloc(0);
   let tailUndo = null;
+  const fingerprint = (data) => createHash('sha256').update(data.subarray(-4096)).digest('hex');
+  const readRange = (fd, start, length) => {
+    const data = Buffer.alloc(length);
+    let bytesRead = 0;
+    while (bytesRead < data.length) {
+      const n = fs.readSync(fd, data, bytesRead, data.length - bytesRead, start + bytesRead);
+      if (!n) break;
+      bytesRead += n;
+    }
+    return data.subarray(0, bytesRead);
+  };
   const readAll = () => {
     let fd;
     try {
-      let stat = fs.statSync(file);
-      if (snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino &&
-          stat.size === snapshot.size && stat.mtimeMs === snapshot.mtimeMs && snapshot.offset === stat.size) return jobs;
       fd = fs.openSync(file, 'r');
-      stat = fs.fstatSync(fd);
-      const reload = !snapshot || stat.dev !== snapshot.dev || stat.ino !== snapshot.ino ||
-        stat.size < snapshot.size || (stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs);
-      const offset = reload ? 0 : snapshot.offset;
-      const data = Buffer.alloc(stat.size - offset);
-      let bytesRead = 0;
-      while (bytesRead < data.length) {
-        const n = fs.readSync(fd, data, bytesRead, data.length - bytesRead, offset + bytesRead);
-        if (!n) break;
-        bytesRead += n;
+      const stat = fs.fstatSync(fd);
+      let probe = null;
+      let unchangedPrefix = false;
+      const sameFile = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino &&
+        stat.size >= snapshot.size && snapshot.offset === snapshot.size;
+      if (sameFile) {
+        probe = readRange(fd, Math.max(0, snapshot.offset - 4096), Math.min(snapshot.offset, 4096));
+        unchangedPrefix = fingerprint(probe) === snapshot.fingerprint;
       }
+      const reload = !sameFile || !unchangedPrefix ||
+        (stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs);
+      if (!reload && stat.size === snapshot.size && stat.mtimeMs === snapshot.mtimeMs) return jobs;
+      const offset = reload ? 0 : snapshot.offset;
+      const data = readRange(fd, offset, stat.size - offset);
       if (reload) {
         jobs = new Map();
         tail = Buffer.alloc(0);
@@ -211,7 +222,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         else jobs.delete(tailUndo.id);
       }
       tailUndo = null;
-      const raw = Buffer.concat([tail, data.subarray(0, bytesRead)]);
+      const raw = Buffer.concat([tail, data]);
       const lastNewline = raw.lastIndexOf(10);
       const parse = (line, provisional = false) => {
         if (!line.trim()) return;
@@ -226,7 +237,15 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       for (const line of raw.subarray(0, lastNewline + 1).toString('utf8').split('\n')) parse(line);
       tail = Buffer.from(raw.subarray(lastNewline + 1));
       parse(tail.toString('utf8'), true);
-      snapshot = { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, offset: offset + bytesRead };
+      const fingerprintData = reload ? data : Buffer.concat([probe, data]);
+      snapshot = {
+        dev: stat.dev,
+        ino: stat.ino,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        offset: offset + data.length,
+        fingerprint: fingerprint(fingerprintData)
+      };
       return jobs;
     } catch {
       jobs = new Map();
