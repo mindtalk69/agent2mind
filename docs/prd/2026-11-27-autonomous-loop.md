@@ -95,7 +95,10 @@ JEV call itself.
 | T7 | Orca adapter (`orca orchestration worker-start`, worker_done) | api | T5, D2 |
 | T8 | Task-type lint at plan validation (R1) | core | — |
 | T9 | Tests per task; README/GUIDE/HANDOFF; correct CLAUDE.md "does not run the dispatch queue" | tests, docs | each |
-| T10 | Weekly fleet audit (R9): live vs pin, AA + modelgrep evidence, stale marking, report | core | — |
+| T10 | Weekly fleet audit (R9), split 2026-11-28: | core | — |
+| T10a | Read-only audit report per project: pin vs agent default ("live") vs model a dispatch actually used (copilot/codex session logs matched to the worktree cwd), registry AA/modelgrep evidence, capability/readiness findings; `node src/cli.mjs audit <project>`. Pin≠default is only a warning when the lane flags pass `--model <pin>`; pin≠used blocks. Brief `tasks/agent-dsh-fleet-audit.md` | core | — |
+| T10b | Provider credit/balance check (DeepSeek balance, OpenRouter credits; empty account = not ready, the 402 case); reads keys, so orchestrator under exception with two reviewers | core (security) | T10a |
+| T10c | Weekly trigger (supervisor or user timer) that runs T10a+T10b and posts the report to the orchestrator inbox; stale marking/re-pin stays an orchestrator decision | ops | T10a, T10b |
 | T11 | Find why the AA catalog has no coding/agentic index (projection, tier or upstream change) | research | — |
 | T13 | No blocking child-process calls on the server path (48 sync sites in 20 files); scans run async with timeouts or in a worker thread; serve the last snapshot while refreshing. Measured 2026-11-27: cold `/api/roles` waited 8.5 s behind the state build, warm 2 ms. Likely the same cause as T0 | core, perf | — |
 | T13b | Startup still blocks: right after a restart (2026-11-28) a cheap `/api/roles` waited 5.6 s while the first state build, the supervisor warm tick and the capability registry ran; steady state is 3 ms. Find the remaining sync work on startup | core, perf | T13 ✓ |
