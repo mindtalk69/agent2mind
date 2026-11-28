@@ -409,7 +409,8 @@
       const grouped = groupNodes(agents.map((a) => ({
         id: a.id, label: a.label || a.id, tone: a.tone || 'idle',
         active: !!a.active, working: !!a.working, pending: !!a.pending,
-        state: a.state || 'idle', provider: a.provider || ''
+        state: a.state || 'idle', provider: a.provider || '',
+        alert: !!a.alert
       })), maxVisible);
       const live = new Set(grouped.visible.map((a) => a.id));
       for (const [id, node] of state.nodes) {
@@ -450,6 +451,7 @@
         node.btn.classList.toggle('is-active', !!a.active);
         node.btn.classList.toggle('is-working', !!a.working);
         node.btn.classList.toggle('is-pending', !!a.pending);
+        node.btn.classList.toggle('has-notice-alert', !!a.alert);
         node.btn.setAttribute('aria-label', a.label + ' — ' + (a.state || 'idle') + ', open details');
         const emblem = node.btn.querySelector('.atomic-emblem i');
         if (emblem && emblem.textContent !== String(a.label || a.id).charAt(0).toUpperCase()) {
@@ -512,9 +514,14 @@
       return null;
     }
 
+    // B2b: an alerted agent folded behind "+N idle" (narrow panel) keeps no
+    // individual node, so the overflow button itself carries the ring and
+    // names the alerted ids. paintNoticeRings re-derives the ring live from
+    // the stored ids when the alert set changes between syncs.
     function renderOverflow(overflow) {
-      state.overflowIds = overflow.map((a) => a.id);
-      const n = overflow.length;
+      const list = Array.isArray(overflow) ? overflow : [];
+      state.overflowIds = list.map((a) => a.id);
+      const n = list.length;
       if (!n) {
         if (state.overflowBtn && state.overflowBtn.parentNode) {
           state.overflowBtn.parentNode.removeChild(state.overflowBtn);
@@ -531,8 +538,17 @@
         state.nodeLayer.appendChild(btn);
         state.overflowBtn = btn;
       }
+      const alertIds = list.filter((a) => a && a.alert).map((a) => String(a.id));
+      state.overflowBtn.dataset.overflowIds = list.map((a) => String(a.id)).join(' ');
+      state.overflowBtn.classList.toggle('has-notice-alert', alertIds.length > 0);
+      const label = n + ' idle agents grouped — activate to inspect';
       state.overflowBtn.textContent = '+' + n + ' idle';
-      state.overflowBtn.setAttribute('aria-label', n + ' idle agents grouped — activate to inspect');
+      state.overflowBtn.title = alertIds.length
+        ? label + ' — notice alert for ' + alertIds.join(', ')
+        : label;
+      state.overflowBtn.setAttribute('aria-label', alertIds.length
+        ? label + ' — notice alert for ' + alertIds.join(', ')
+        : label);
     }
 
     /* ----- layout: full 360 deg slow revolution ----------------------------- */

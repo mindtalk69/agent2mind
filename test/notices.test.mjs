@@ -158,17 +158,32 @@ test('collection sorts instants, limits the feed and counts undismissed actionab
   const [audit, run, blocked] = notices;
   assert.deepEqual(run, {
     id: run.id, at: runs[0].at, kind: 'failure', severity: 'medium', title: 'Muse was stopped before finishing review',
-    agent: 'muse', project: 'project', branch: 'review', moved: null, source: 'run'
+    agent: 'muse', project: 'project', branch: 'review', moved: null, source: 'run', dismissed: false
   });
   assert.deepEqual(audit, {
     id: audit.id, at: events[1].at, kind: 'audit', severity: 'info', title: 'Audit summary',
-    agent: null, project: 'project', branch: null, moved: null, source: 'inbox'
+    agent: null, project: 'project', branch: null, moved: null, source: 'inbox', dismissed: false
   });
   assert.equal(new Set(notices.map(n => n.id)).size, 3);
   for (const notice of notices) assert.match(notice.id, /^[0-9a-f]{12}$/);
+  for (const notice of notices) assert.equal(notice.dismissed, false);
   const next = collectNotices({ events: events.toReversed(), runs, now: Date.now(), dismissed: { [run.id]: at }, limit: 2 });
-  assert.deepEqual(next, { notices: [audit, run], unread: 0 });
+  assert.deepEqual(next, { notices: [audit, { ...run, dismissed: true }], unread: 0 });
   assert.equal(collectNotices({ events, runs, dismissed: { [blocked.id]: at } }).unread, 1);
+});
+
+test('every notice carries a dismissed flag from the dismiss store', () => {
+  const events = [
+    report('blocked', { id: 'keep', detail: 'Worker stopped' }),
+    report('blocked', { id: 'drop', detail: 'Another worker failed' })
+  ];
+  const { notices, unread } = collectNotices({ events, dismissed: {} });
+  assert.ok(notices.every(n => n.dismissed === false));
+  assert.equal(unread, 2);
+  const stamped = collectNotices({ events, dismissed: { [notices[0].id]: at } });
+  assert.equal(stamped.notices.find(n => n.id === notices[0].id).dismissed, true);
+  assert.equal(stamped.notices.find(n => n.id === notices[1].id).dismissed, false);
+  assert.equal(stamped.unread, 1);
 });
 
 test('only the newest audit per project appears and audits do not count as unread', () => {
@@ -241,8 +256,12 @@ test('notices routes validate dismissals, keep auth and persist private state', 
     assert.equal(fs.existsSync(stateFile), false);
     assert.deepEqual(await (await post({ ids: [first] })).json(), { ok: true, unread: 1 });
     assert.equal((await get()).unread, 1);
+    assert.deepEqual((await get()).notices.map(n => n.dismissed), [true, false]);
     assert.deepEqual(await (await post({ all: true })).json(), { ok: true, unread: 0 });
-    assert.deepEqual((await get()).notices, feed.notices);
+    const cleared = await get();
+    assert.equal(cleared.unread, 0);
+    assert.deepEqual(cleared.notices.map(n => n.id), feed.notices.map(n => n.id));
+    assert.ok(cleared.notices.every(n => n.dismissed === true));
     assert.equal(fs.statSync(stateFile).mode & 0o777, 0o600);
 
     const reloaded = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e',

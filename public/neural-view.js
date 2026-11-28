@@ -492,6 +492,7 @@
         n.def.model = a.model || '';
         n.workTarget = a.working ? 1 : 0;
         n.def.active = !!a.active;
+        n.def.alert = !!a.alert;
         paintNode(n);
       });
       for (const [id, n] of state.nodes) {
@@ -547,6 +548,7 @@
       if (name && name.textContent !== n.def.label) name.textContent = n.def.label;
       n.btn.dataset.tone = n.def.tone || 'idle';
       n.btn.dataset.state = n.def.sub || 'idle';
+      n.btn.classList.toggle('has-notice-alert', !!n.def.alert);
       n.btn.classList.toggle('is-active', !!n.def.active);
       n.btn.classList.toggle('is-working', n.workTarget === 1);
       n.btn.classList.toggle('is-pinned', !!n.pinned);
@@ -1104,7 +1106,28 @@
       for (const [, n] of state.nodes) n.btn.classList.toggle('is-selected', n.id === id);
     }
 
-    return { mount, sync, ingest, destroy, setSelected, state, fit };
+    // Operator notices (B2): refresh the cached alert flags without a full
+    // sync, so a live ring cannot be cleared by the next paintNode (pin,
+    // labels, drag). Reads the same agent ids paintNoticeRings toggles.
+    function syncAlerts(alerts) {
+      const has = (id) => {
+        if (alerts instanceof Set) return alerts.has(id);
+        if (Array.isArray(alerts)) return alerts.indexOf(id) !== -1;
+        return false;
+      };
+      for (const [id, n] of state.nodes) {
+        // B5: role nodes (hermes, jev, reviewer) are marked by the dashboard
+        // too — keep their cached def in agreement so a repaint keeps the ring.
+        if (!n || !n.def || id === 'orchestrator') continue;
+        const on = has(id);
+        if (!!n.def.alert !== on || n.btn.classList.contains('has-notice-alert') !== on) {
+          n.def.alert = on;
+          paintNode(n);
+        }
+      }
+    }
+
+    return { mount, sync, ingest, destroy, setSelected, syncAlerts, state, fit };
   }
 
   api.createController = createController;

@@ -123,6 +123,148 @@ test('orbits spread wide on desktop and taller in narrow panels', () => {
   assert.ok(narrow[2].ry / narrow[2].rx > wide[2].ry / wide[2].rx * 0.9, 'narrow orbits read taller');
 });
 
+/* Stub-DOM tests: the alert ring lives in the rendered node markup, so these
+ * drive the real mount/sync path with minimal fake elements. Removing the
+ * class toggle in sync() or renderOverflow() fails them. */
+function fakeClassList() {
+  const set = new Set();
+  return {
+    add: (c) => set.add(c),
+    remove: (c) => set.delete(c),
+    toggle: (c, force) => {
+      if (force === undefined) { if (set.has(c)) set.delete(c); else set.add(c); }
+      else if (force) set.add(c); else set.delete(c);
+    },
+    contains: (c) => set.has(c)
+  };
+}
+
+function fakeStyle() {
+  return { setProperty: () => {} };
+}
+
+function fakeEl() {
+  const kids = [];
+  const el = {
+    children: kids,
+    firstChild: null,
+    dataset: {},
+    style: fakeStyle(),
+    className: '',
+    textContent: '',
+    title: '',
+    value: '',
+    hidden: false,
+    parentNode: null,
+    type: '',
+    clientWidth: 1120,
+    clientHeight: 700,
+    classList: fakeClassList(),
+    setAttribute: () => {},
+    getAttribute: () => null,
+    appendChild: (c) => { c.parentNode = el; kids.push(c); el.firstChild = kids[0]; return c; },
+    removeChild: (c) => {
+      const i = kids.indexOf(c);
+      if (i >= 0) kids.splice(i, 1);
+      if (c.parentNode === el) c.parentNode = null;
+      el.firstChild = kids[0] || null;
+      return c;
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    querySelector: () => fakeEl(),
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ width: 1120, height: 700 }),
+    focus: () => {}
+  };
+  return el;
+}
+
+function withStubDom(fn) {
+  const prev = {
+    document: globalThis.document,
+    raf: globalThis.requestAnimationFrame,
+    caf: globalThis.cancelAnimationFrame
+  };
+  globalThis.document = {
+    createElement: () => fakeEl(),
+    createElementNS: () => fakeEl(),
+    body: fakeEl()
+  };
+  globalThis.requestAnimationFrame = () => 0;
+  globalThis.cancelAnimationFrame = () => {};
+  try {
+    fn();
+  } finally {
+    if (prev.document === undefined) delete globalThis.document;
+    else globalThis.document = prev.document;
+    if (prev.raf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = prev.raf;
+    if (prev.caf === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = prev.caf;
+  }
+}
+
+test('sync paints the alert ring on the rendered node markup', () => {
+  withStubDom(() => {
+    const agents = [
+      { id: 'codex', label: 'codex', alert: true },
+      { id: 'pi', label: 'pi' }
+    ];
+    const ctl = A.createController({ getAgents: () => agents });
+    ctl.mount(fakeEl());
+    ctl.sync();
+    const ring = (id) => ctl.state.nodes.get(id).btn.classList.contains('has-notice-alert');
+    assert.ok(ring('codex'), 'alerted agent node carries the ring class');
+    assert.ok(!ring('pi'), 'quiet agent node carries no ring');
+    ctl.destroy();
+  });
+});
+
+test('a folded alerted agent rings the overflow button and names its ids', () => {
+  withStubDom(() => {
+    // Six idle agents in a 560 px panel: maxVisibleFor folds the last one.
+    const agents = [
+      { id: 'a', label: 'a' },
+      { id: 'b', label: 'b' },
+      { id: 'c', label: 'c' },
+      { id: 'd', label: 'd' },
+      { id: 'e', label: 'e' },
+      { id: 'f', label: 'f', alert: true }
+    ];
+    const ctl = A.createController({ getAgents: () => agents });
+    const root = fakeEl();
+    root.getBoundingClientRect = () => ({ width: 560, height: 600 });
+    root.clientWidth = 560;
+    root.clientHeight = 600;
+    ctl.mount(root);
+    ctl.sync();
+    assert.ok(!ctl.state.nodes.has('f'), 'the sixth idle agent folds into the overflow');
+    const over = ctl.state.overflowBtn;
+    assert.ok(over, 'a narrow panel shows the overflow button');
+    assert.ok(over.classList.contains('has-notice-alert'), 'overflow rings for a hidden alerted agent');
+    assert.equal(over.title, '1 idle agents grouped — activate to inspect — notice alert for f', 'overflow title names the exact alerted id');
+    assert.equal(over.dataset.overflowIds, 'f', 'hidden ids are stored for live updates');
+    ctl.destroy();
+  });
+});
+
+test('the overflow button stays quiet when no hidden agent is alerted', () => {
+  withStubDom(() => {
+    const agents = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, label: id }));
+    const ctl = A.createController({ getAgents: () => agents });
+    const root = fakeEl();
+    root.getBoundingClientRect = () => ({ width: 560, height: 600 });
+    ctl.mount(root);
+    ctl.sync();
+    const over = ctl.state.overflowBtn;
+    assert.ok(over, 'a narrow panel shows the overflow button');
+    assert.ok(!over.classList.contains('has-notice-alert'), 'no hidden alert means no ring');
+    assert.ok(!String(over.title).includes('notice alert'), 'no hidden alert means no alert title');
+    ctl.destroy();
+  });
+});
+
 test('labelHalf, fitScale and separateAngles keep labels readable', () => {
   assert.ok(A.labelHalf('a-much-longer-agent-name') > A.labelHalf('pi'), 'wider labels need more room');
   assert.equal(A.fitScale(400, 300, 1120, 700), 1.12, 'small fleets may grow slightly');

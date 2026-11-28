@@ -103,6 +103,13 @@
         <option value="solaris-titanium">Solaris Titanium · Light</option>
       </select>
     </label>
+    <div class="notices-wrap">
+      <button id="notices-btn" class="btn ghost notices-btn" aria-label="Notices" aria-haspopup="true" aria-expanded="false" title="Operator notices">
+        <svg class="notices-bell" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9a6 6 0 1 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+        <span id="notices-count" class="notices-count" hidden></span>
+      </button>
+      <div id="notices-pop" class="notices-pop" hidden role="dialog" aria-label="Notices"></div>
+    </div>
     <a id="drift-chip" class="drift-chip" href="#dash-agents" hidden title="Observed model differs from strategy — jump to the drifted agent">DRIFT</a>
     <a id="export" class="btn primary" href="/api/export" download="STRATEGY.md">Export strategy</a>
     <details class="overflow-menu" id="header-menu">
@@ -628,6 +635,7 @@
 <script src="/agent-character.js" defer></script>
 <script src="/command-characters.js" defer></script>
 <script src="/capability-view.js" defer></script>
+<script src="/notices-view.js" defer></script>
 <script src="/assign-validation.js" defer></script>
 <script src="/catalog.js" defer></script>
 <script src="/roles.js" defer></script>
