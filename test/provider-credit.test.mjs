@@ -30,7 +30,6 @@ test('deepseek request goes to the balance URL with the bearer key only', async 
 test('errors are classified, never ok, and never carry the key', async () => {
   const cases = [
     [json(401, { error: 'bad key' }), 'auth'],
-    [json(402, {}), 'payment-required'],
     [json(500, {}), 'http-500'],
     [json(200, { nope: true }), 'bad-response'],
     [async () => { throw new TypeError('fetch failed'); }, 'network']
@@ -42,6 +41,11 @@ test('errors are classified, never ok, and never carry the key', async () => {
     assert.equal(statusFor(e), 'unknown');
     assert.ok(!JSON.stringify(e).includes(KEY));
   }
+  // 402 Payment Required: the account is empty, not unknown (PRD D5).
+  const paid = await deepseekCredit({ key: KEY, fetchImpl: json(402, {}) });
+  assert.equal(paid.error, 'payment-required');
+  assert.equal(statusFor(paid), 'empty');
+  assert.ok(!JSON.stringify(paid).includes(KEY));
   const none = await deepseekCredit({ key: null, fetchImpl: () => { throw new Error('must not fetch'); } });
   assert.equal(none.error, 'no-key');
 });
@@ -82,4 +86,43 @@ test('billing provider mapping is explicit; unlisted agents are unknown', () => 
   assert.equal(billingProvider({ id: 'pi', capacity: { provider: 'openrouter' } }), 'openrouter');
   assert.equal(billingProvider({ id: 'codex', capacity: { provider: 'openai' } }), null);
   assert.equal(billingProvider(null), null);
+});
+
+test('a cached balance older than 24h is unknown (stale), never ok/low', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-credit-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'provider-credits.json');
+  const at = Date.parse('2026-11-28T12:00:00Z');
+  await refreshProviderCredits({ fetchImpl: json(200, balance(10)), readKey: () => KEY, openrouter: async () => ({ ok: false }), file, now: at });
+  assert.equal(readProviderCredits(file, { now: at + 3600e3 }).providers.deepseek.status, 'ok');
+  const old = readProviderCredits(file, { now: at + 25 * 3600e3 }).providers.deepseek;
+  assert.equal(old.status, 'unknown');
+  assert.match(old.error, /stale cache from 2026-11-28T12:00:00/);
+});
+
+test('default key read honours DEEPSEEK_API_KEY like the provider CLI', async (t) => {
+  const prev = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = KEY;
+  t.after(() => { if (prev === undefined) delete process.env.DEEPSEEK_API_KEY; else process.env.DEEPSEEK_API_KEY = prev; });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-credit-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let auth = null;
+  await refreshProviderCredits({
+    fetchImpl: async (url, init) => { auth = init.headers.authorization; return json(200, balance(3))(); },
+    openrouter: async () => ({ ok: false }), file: path.join(dir, 'c.json')
+  });
+  assert.equal(auth, 'Bearer ' + KEY);
+});
+
+test('a hung OpenRouter leg is bounded by the timeout', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-credit-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const started = Date.now();
+  const out = await refreshProviderCredits({
+    fetchImpl: json(200, balance(3)), readKey: () => KEY, openrouter: () => new Promise(() => {}),
+    timeoutMs: 50, file: path.join(dir, 'c.json')
+  });
+  assert.ok(Date.now() - started < 2000);
+  assert.equal(out.providers.openrouter.status, 'unknown');
+  assert.equal(out.providers.openrouter.error, 'timeout');
 });

@@ -23,7 +23,8 @@
     "test/fleet-audit.test.mjs",
     "docs/prd/2026-11-27-autonomous-loop.md",
     "tasks/T10b-provider-credit.task.json",
-    ".gitignore"
+    ".gitignore",
+    "test/readable.test.mjs"
   ],
   "verify": "node --test test/provider-credit.test.mjs test/fleet-audit.test.mjs && npm test && node src/cli.mjs audit agent2mind --credits",
   "limits": {
@@ -46,7 +47,8 @@
       "test/fleet-audit.test.mjs",
       "docs/prd/2026-11-27-autonomous-loop.md",
       "tasks/T10b-provider-credit.task.json",
-      ".gitignore"
+      ".gitignore",
+      "test/readable.test.mjs"
     ],
     "acceptance": "as above",
     "limits": {
