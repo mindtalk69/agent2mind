@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-28T05:48:38.350Z",
+  "updated": "2026-11-28T09:10:35.325Z",
   "roles": {
     "orchestrator": {
       "provider": "anthropic",
@@ -43,15 +43,15 @@
       "retries": null
     },
     "reviewer": {
-      "provider": "kimi",
-      "model": "kimi-k2.7-code",
+      "provider": "native",
+      "model": "hy3",
       "fallback": [],
       "reasoningEffort": null,
       "temperature": null,
       "maxTokens": null,
       "timeoutMs": null,
       "retries": null,
-      "reviewerPolicy": "disabled"
+      "reviewerPolicy": "mandatory"
     }
   }
 }
