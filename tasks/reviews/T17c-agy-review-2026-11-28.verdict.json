@@ -1,0 +1,44 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-3.8-flash-high",
+  "task": "T17c-security-hardening",
+  "base": "91df8b8",
+  "head": "54a621d",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/mcp-guard.mjs",
+      "line": 27,
+      "summary": "dispatchArgErrors REF_RE rejects git refs containing '+' (e.g. semver build metadata tags v1.0.0+build or fix/c++); benign under current naming conventions."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "bin/agent-project",
+      "line": 57,
+      "summary": "agent-project CLI does not call dispatchArgErrors on --base or --timeout for direct operator runs; supervisor already guards autonomous dispatch."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/mcp-guard.mjs",
+      "line": 19,
+      "summary": "UNTRUSTED_CHANNELS export is retained for backward compatibility but is unused now that isUntrusted uses TRUSTED_CHANNELS allowlist."
+    }
+  ],
+  "checks": [
+    "git diff 91df8b8 54a621d inspected in full across all 4 implementation files, tests, and task manifest",
+    "probes on isUntrusted allowlist: explicit 'local' trusted, missing/null/undefined/legacy/unknown strings fail closed",
+    "probes on base/timeout dispatchArgErrors: options (--attack-ref, -x), traversal (..), unicode, @{-1}, refs/..., and long strings (>200) rejected; normal shas, origin/main, agent/x/y, and valid durations pass",
+    "probes on normalizeTaskPackage: invalid base/timeout routed to needs-clarification; defaultDispatch refuses without spawn",
+    "probes on provider plan canonical home: target.home resolved once via realPathOf, rendered changes and homeBound bound to canonical path, preventing symlink swap races while preserving normal homes",
+    "probes on bin/agent-project: relative --dispatcher and AGENT2MIND_DISPATCH rejected with exit 2",
+    "node --test test/security-hardening.test.mjs -> 6 tests, 6 pass, 0 fail",
+    "npm test -> 1132 tests, 1132 pass, 0 fail, 0 skipped, 0 cancelled"
+  ],
+  "unverified": [
+    "No live dispatcher daemon or external model API invoked; offline test suites and simulated harnesses only",
+    "Windows/path.delimiter behavior and non-standard multi-account AGENT2MIND_AGENT_HOME setups not exercised"
+  ]
+}
