@@ -36,7 +36,7 @@ let child = null;
 before(async () => {
   const { spawn } = await import('node:child_process');
   child = spawn(process.execPath, ['src/server.mjs'], { cwd: ROOT, env: { ...process.env,
-    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'rr-test-token', A2M_ASSESSMENTS: 'off',
+    HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'rr-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
     AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: home,
     AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
     JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '' }, stdio: 'ignore' });

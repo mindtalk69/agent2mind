@@ -164,7 +164,7 @@ test('setup and geo routes return cache-only snapshots behind the existing token
   const preload = path.join(dir, 'no-network.mjs');
   fs.writeFileSync(preload, 'globalThis.fetch = () => { throw Error("No external network permitted"); };');
   const child = spawn(process.execPath, ['--import', preload, 'src/server.mjs'], { cwd: new URL('..', import.meta.url), env: {
-    ...process.env, HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'geo-test', A2M_ASSESSMENTS: 'off', A2M_GEO_REFRESH: 'off',
+    ...process.env, HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'geo-test', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
     AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir,
     AGENT2MIND_PROVIDERS: registry, AGENT2MIND_HOST_GEO: '1.35,103.82,Singapore'
   }, stdio: 'ignore' });

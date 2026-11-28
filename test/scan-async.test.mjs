@@ -171,7 +171,7 @@ syncBuiltinESMExports();
   const child = cp.spawn(process.execPath, ['--import', preload, 'src/server.mjs'], {
     cwd: path.resolve(import.meta.dirname, '..'), env: { ...process.env,
       HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'async-test',
-      A2M_ASSESSMENTS: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off', NODE_ENV: 'test',
+      A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off', NODE_ENV: 'test',
       OPENROUTER_API_KEY: '' }, stdio: 'ignore'
   });
   const get = (route) => fetch(`http://127.0.0.1:${port}${route}`, { headers: { authorization: 'Bearer async-test' } });

@@ -227,7 +227,7 @@ syncBuiltinESMExports();
     cwd: path.resolve(import.meta.dirname, '..'),
     env: { ...process.env,
       HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'startup-test',
-      A2M_ASSESSMENTS: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
+      A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
       NODE_ENV: 'test', OPENROUTER_API_KEY: '' },
     stdio: 'ignore'
   });
@@ -326,7 +326,7 @@ async function startWorkerServer(preload, port, timeoutMs) {
     cwd: path.resolve(import.meta.dirname, '..'),
     env: { ...process.env,
       HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'worker-test',
-      A2M_ASSESSMENTS: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
+      A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
       A2M_SPEND_TIMEOUT_MS: String(timeoutMs), NODE_ENV: 'test', OPENROUTER_API_KEY: '' },
     stdio: ['ignore', 'ignore', 'pipe']
   });
