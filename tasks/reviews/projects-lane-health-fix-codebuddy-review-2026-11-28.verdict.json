@@ -1,0 +1,57 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "projects-lane-health-fix",
+  "base": "8394018",
+  "head": "2da2c31",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 9658,
+      "summary": "The only lane-health refresh trigger is applyRescanDocs (Rescan checked docs), which rewrites docs that runFleetAudit never reads (src/audit-schedule.mjs:23-64); header Refresh state (#rescan -> archRefreshState at :9279) calls load(true,true) -> fetchLaneAudit(false), so after a lane pin/enablement change plus header refresh the cells keep pre-change verdicts until the 5-minute TTL expires. Acceptable as scoped by the lead's fix brief (af035af) and display-only; recommend wiring a forced audit into archRefreshState in a follow-up if operator semantics require it."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/projects-audit.mjs",
+      "line": 84,
+      "summary": "The flight.started > at guard is unreachable: get() captures at=now() at :79 and reaches :84 without an await, so any existing flight started in an earlier get() call and flight.started <= at with a monotonic clock (tests use a constant fake clock). Two rapid get({refresh:true}) calls during a cold compute both take refreshAfter at :85 and coalesce correctly; no behavior depends on :84. Speculative code under karpathy rule 2."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/projects-audit.mjs",
+      "line": 60,
+      "summary": "A synchronously throwing compute leaves flight pinned to the rejected entry: the async IIFE's finally at :60 runs before flight = entry at :63, so the finally sees the old flight (null). Inline probe: first get() rejected 'sync boom' and every later non-refresh get() returned the same rejection with compute called only once. Not reachable in production because the server's compute is async (src/server.mjs:108) and the test at test/projects-audit.test.mjs:142 uses Promise.reject; flagged because the helper is exported and its acceptance criterion says a throwing compute must not poison the cache."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "test/projects-audit.test.mjs",
+      "line": 71,
+      "summary": "The six added tests cover createProjectsAuditCache but not the rewritten HTTP route at src/server.mjs:821-829 (auth placement, TTL/refresh, error mapping), per-project {error} rendering, or the hand-copied laneHealthRule at public/app.js:1613-1622 versus laneHealthCell at src/projects-audit.mjs:26-35. Verified here by live probe and source reading; carried forward from round-1 N2."
+    }
+  ],
+  "checks": [
+    "git diff 8394018 2da2c31 inspected: 4 files, +197/-31, confined to the round-2 fixes; git status clean before and after review (no implementation file touched)",
+    "Round-1 S1 resolved: public/app.js:341 calls fetchLaneAudit(false) in load(); only fetchLaneAudit(true) at :9658 in applyRescanDocs; ?refresh=1 built only at :1653 gated by wantRefresh",
+    "Round-1 S2 resolved: public/app.js:1644-1646 queues a refresh during a flight, :1664-1667 sends one ?refresh=1 after it settles and paints last; :1669-1671 clears the flight",
+    "Round-1 N1 addressed: createProjectsAuditCache at src/projects-audit.mjs:43-89 coalesces concurrent gets; live probe two concurrent cold GETs 11.5 s with same at (round 1: 16.2 s, different at values)",
+    "node --check src/server.mjs, public/app.js, src/projects-audit.mjs, test/projects-audit.test.mjs: 4/4 pass",
+    "node --test test/projects-audit.test.mjs: 10 tests, 10 pass, 0 fail, 0 skipped (112 ms)",
+    "npm test: 1295 tests, 1295 pass, 0 fail, 0 cancelled, 0 skipped (48.4 s); round 1 had 1289, +6 new cache tests",
+    "node src/cli.mjs audit agent2mind: 10 lanes, 6 ok, 1 stale, 3 not-routable; per-lane verdicts match the endpoint snapshot",
+    "Spare-port 17517 probe with A2M_FLEET_AUDIT=off (never 7317/7417): cold 11.5 s same at for two concurrent GETs, warm 6 ms, refresh 10.4 s new at, two concurrent refreshes 21.7 s distinct at, all HTTP 200, 12 projects, agent2mind 6/1/3, audit creditsAt null",
+    "grep -rn 'fetchLaneAudit|projects/audit' public/ src/ test/: only public/app.js:341 (false), :9658 (true), URL at :1653 plus comments/route/helper declarations; no other load(true) path sends ?refresh=1",
+    "Inline cache probes: async compute failure still runs the queued refresh (v2, 2 calls); a failed refresh leaves the last good value (v1) for a later cold get(); synchronous compute throw pins flight (N3); flight.started > at cannot be reached with a monotonic clock (N2)",
+    "Karpathy rules: changes limited to the three round-1 items plus tests, comments explain the queue/serialization choices, each fix has a verifiable check; N2 is the one speculative-code exception"
+  ],
+  "unverified": [
+    "No browser session: pill colors, tooltips and the actual click-to-paint sequence checked from source/generated HTML, not visually in light and dark themes",
+    "No automated HTTP-route or app.js cell-rule test (N4); live probe used an isolated spare port with the audit schedule off, not a production schedule",
+    "flight.started > at and the synchronous-throw case exercised only with injected fake clocks/computes, not through the server",
+    "No external network, provider keys, live dispatch or write action; the Rescan checked docs POST was not actually applied (docs are out of scope)"
+  ]
+}
