@@ -1,0 +1,56 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "projects-lane-health",
+  "base": "a2ca240",
+  "head": "8394018",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 338,
+      "summary": "fetchLaneAudit(!!refresh) runs on every load(true) (25+ call sites, e.g. the assign/apply flow at :10363), not only the Rescan button, so ordinary post-action reloads send ?refresh=1 and bypass the 5-minute cache. Measured: 10.46 s for a refresh vs 6 ms for a warm hit, re-running all 12 audits each time."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 1636,
+      "summary": "The laneAuditFlight guard returns the in-flight promise and ignores the refresh flag. The cold audit takes 11.5 s, so clicking Rescan during that window never sends ?refresh=1; load(true) has already replaced S, so the pending response paints pre-rescan verdicts that persist up to the 5-minute TTL."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 806,
+      "summary": "TTL cache has no in-flight coalescing (unlike refreshInFlight in refreshState at :136): two concurrent cold GETs both ran the 12-project audit loop (16.2 s total, two different at values), and three concurrent refreshes took 24.7 s vs 10.5 s alone. Wasted local work, not a stall: a sibling /api/version during an audit answered in 45 ms."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/projects-audit.test.mjs",
+      "line": 1,
+      "summary": "Only the four pure-helper acceptance cases are automated; the route's auth inheritance, TTL/?refresh=1, per-project error entries and the app.js copy of laneHealthRule are unverified by tests and were checked by manual probe and side-by-side reading."
+    }
+  ],
+  "checks": [
+    "git diff a2ca240 8394018 inspected: 5 files, +186/-2, including lead's generated-data removal; no implementation file edited by review",
+    "node --check src/server.mjs && node --check public/app.js && node --check src/projects-audit.mjs && node --check test/projects-audit.test.mjs: 4/4 pass",
+    "node --test test/projects-audit.test.mjs: 4 tests, 4 pass, 0 fail",
+    "npm test: 1289 tests, 1289 pass, 0 fail, 0 skipped",
+    "node src/cli.mjs audit agent2mind (post-snapshot): 10 lanes, 6 ok, 1 stale, 3 not-routable; per-lane verdicts match endpoint exactly",
+    "Endpoint probe on spare port 17517 with A2M_FLEET_AUDIT=off: cold 11.55 s, 12 projects, agent2mind 6 ok/1 stale/3 not-routable; warm 6 ms same at; ?refresh=1 10.46 s new at; creditsAt null (no credit refresh)",
+    "Concurrency probes on ports 17518/17519: sibling /api/version 45 ms during audit; two concurrent cold requests 16.2 s with different at values; three concurrent refreshes 24.7 s, all HTTP 200",
+    "Route at src/server.mjs:806 sits after the authorized() gate at :411; inherits no-store, SAMEORIGIN and no-referrer; no earlier /api/projects/* route shadows /api/projects/audit",
+    "Filter !project.fleet.lanes.length matches scheduleTick at src/audit-schedule.mjs:157; runFleetAudit called without refreshCredits or deps",
+    "esc() at public/app.js:251 escapes & < > \" '; all tooltip/error/text/dataset sinks in laneCellInner are escaped, so finding details cannot break out of the title attribute",
+    "Pill tokens --status-{completed,waiting,failed}-{fg,bg,border} defined in dark (:18-20) and light (:75-77) theme blocks plus overrides; app.js laneHealthRule matches src laneHealthCell rule for counts, zero omission, — fallback and bad>warn>ok precedence"
+  ],
+  "unverified": [
+    "No browser session: pill colors and multi-line tooltips checked from CSS token definitions and generated HTML, not visually in light/dark themes",
+    "No automated test for the HTTP route, cache/refresh, per-project error entries or the app.js cell copy",
+    "CLI parity only confirmed after the capabilities snapshot was generated; the pre-snapshot CLI run reported 10 not-routable",
+    "No live dispatch, provider keys or external network; no write action exercised (display-only, out of scope)"
+  ]
+}
