@@ -335,6 +335,10 @@ async function load(refresh, forceCapabilities) {
     // server keeps its own order (by dispatches) for other readers.
     if (Array.isArray(S?.scan?.projects)) S.scan.projects.sort(byProjectName);
     render();
+    // Lane-health audits are expensive (one fleet audit per project), so a
+    // state rescan never refreshes them implicitly. Only the Refresh state
+    // action (archRefreshState) asks for a lane-audit refresh.
+    fetchLaneAudit(false);
   } finally {
     projectsLoadEnd();
   }
@@ -1599,6 +1603,76 @@ function costLine() {
   return parts.length ? 'estimated from listed rates × observed tokens: ' + parts.join(' · ') : 'no priced model is selected yet — pick an OpenRouter model to get a money estimate.';
 }
 
+// Lane health (fleet audit verdicts) for the Projects table. The table never
+// blocks on it: cells render a placeholder first, then paintLaneCells fills
+// them in once /api/projects/audit answers.
+let laneAuditFlight = null;
+// A refresh asked for while a fetch is in flight runs once right after that
+// fetch settles — never as a parallel duplicate. At most one refresh waits.
+let laneAuditRefreshQueued = false;
+function laneHealthRule(summary) {
+  const ok = (summary && summary.ok) || 0;
+  const stale = (summary && summary.stale) || 0;
+  const blocked = (summary && summary.notRoutable) || 0;
+  const parts = [];
+  if (ok) parts.push(ok + ' ok');
+  if (stale) parts.push(stale + ' stale');
+  if (blocked) parts.push(blocked + ' blocked');
+  return { text: parts.length ? parts.join(' · ') : '—', cls: blocked ? 'bad' : stale ? 'warn' : 'ok' };
+}
+function laneCellInner(name) {
+  const entry = S.laneAudit && S.laneAudit.projects && S.laneAudit.projects[name];
+  if (entry && entry.error) return `<span class="lane-health bad" title="${esc(entry.error)}">audit failed</span>`;
+  if (S.laneAuditError && !S.laneAudit) return `<span class="lane-health bad" title="${esc(S.laneAuditError)}">audit failed</span>`;
+  if (!S.laneAudit) return '<span class="src">…</span>';
+  if (!entry) return '—';
+  const cell = laneHealthRule(entry.summary);
+  const bad = (entry.lanes || []).filter((l) => l.verdict !== 'ok').map((l) => {
+    const label = l.lane ? `${l.agent} / ${l.lane}` : l.agent;
+    const details = (l.findings || []).map((f) => f.detail).filter(Boolean).join('; ');
+    return `${label}: ${l.verdict}${details ? ' — ' + details : ''}`;
+  });
+  const title = bad.length ? ` title="${esc(bad.join('\n'))}"` : '';
+  return `<span class="lane-health ${cell.cls}"${title}>${esc(cell.text)}</span>`;
+}
+function paintLaneCells() {
+  for (const td of document.querySelectorAll('[data-lane-cell]')) td.innerHTML = laneCellInner(td.dataset.laneCell);
+}
+function fetchLaneAudit(refresh) {
+  // A refresh during an in-flight fetch is remembered and sent once right
+  // after that fetch settles; every other overlap just joins the flight.
+  if (laneAuditFlight) {
+    if (refresh) laneAuditRefreshQueued = true;
+    return laneAuditFlight;
+  }
+  laneAuditFlight = (async () => {
+    try {
+      let wantRefresh = !!refresh;
+      for (;;) {
+        try {
+          const r = await fetch('/api/projects/audit' + (wantRefresh ? '?refresh=1' : ''));
+          const d = await r.json();
+          if (!r.ok || !d || d.ok !== true) throw new Error((d && d.error) || ('HTTP ' + r.status));
+          S.laneAudit = d;
+          S.laneAuditError = null;
+        } catch (err) {
+          S.laneAudit = null;
+          S.laneAuditError = String((err && err.message) || err);
+        }
+        // Requests run strictly one at a time, so the response just stored
+        // is always the newest — an older response can never paint over it.
+        paintLaneCells();
+        if (!laneAuditRefreshQueued) break;
+        laneAuditRefreshQueued = false;
+        wantRefresh = true;
+      }
+    } finally {
+      laneAuditFlight = null;
+    }
+  })();
+  return laneAuditFlight;
+}
+
 function renderProjects() {
   const DOC_KEYS = ['claude', 'agents', 'context', 'log', 'ladder', 'policy'];
   const allChecked = S.scan.projects.length > 0 && S.scan.projects.every((p) => S.strategy.projects[p.name]?.apply);
@@ -1640,12 +1714,13 @@ function renderProjects() {
       <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
       <td class="src">${esc(p.lastDispatch || '—')}</td>
       <td class="src" title="Source: ${esc(agentSource)} · ${esc(fleetNote)}"><span>${esc(shownAgents.join(', ') || '—')}</span><span class="src agent-source${pending ? ' pending' : ''}">${esc(agentSource)}</span></td>
+      <td data-lane-cell="${esc(p.name)}">${laneCellInner(p.name)}</td>
       <td>${docsBtn}</td>
       <td class="src">${gaps.length ? '<span class="gap">' + esc(gaps.join(', ')) + '</span>' : '—'}</td>
       <td><button class="btn ghost mini btn-with-icon" data-diagram="${esc(p.name)}" title="Open the saved fleet.json lane map"><svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5 6 2l4 2 4-1.5v11L10 15l-4-2-4 1.5zM6 2v11m4-9v11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>map</span></button></td>
     </tr>`;
   }).join('');
-  $('#projects').innerHTML = `<thead><tr><th><label class="chk"><input type="checkbox" data-projects-all ${allChecked ? 'checked' : ''} ${someChecked && !allChecked ? 'data-indeterminate="1"' : ''} ${S.scan.projects.length ? '' : 'disabled'} aria-label="select all projects" /> all projects</label></th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>docs</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
+  $('#projects').innerHTML = `<thead><tr><th><label class="chk"><input type="checkbox" data-projects-all ${allChecked ? 'checked' : ''} ${someChecked && !allChecked ? 'data-indeterminate="1"' : ''} ${S.scan.projects.length ? '' : 'disabled'} aria-label="select all projects" /> all projects</label></th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>lanes</th><th>docs</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
   const all = document.querySelector('[data-projects-all]');
   if (all && someChecked && !allChecked) all.indeterminate = true;
   updateProjectTools();
@@ -9209,6 +9284,10 @@ async function archRefreshState() {
   if (label) label.textContent = 'Refreshing…';
   try {
     await load(true, true);
+    // The header/Architecture Refresh state button is the lane-health
+    // refresh trigger. load() never refreshes the audit implicitly
+    // (it only joins the flight), so ask for the refresh here.
+    fetchLaneAudit(true);
     archLog('observe', 'State refreshed', `${S.summary.ready}/${S.summary.agents} agents ready · ${S.scan.projects.length} projects`, 'cyan');
     toast('state refreshed');
   } catch (e) {
