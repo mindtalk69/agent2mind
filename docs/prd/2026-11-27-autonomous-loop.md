@@ -1,6 +1,6 @@
 # PRD: autonomous orchestration loop
 
-Status: **draft r4** · Owner: Claude (orchestrator) · Date: 2026-11-27
+Status: **draft r5** · Owner: Claude (orchestrator) · Date: 2026-11-27
 
 ## Goal
 
@@ -102,7 +102,20 @@ JEV call itself.
 | T15 | Risk-based review of the loop modules (`assessment`, `plan`, `delegation`, `coordination`, ~4.3k lines) | review | — |
 | T16 | `a2m-priv`: root-owned helper with a fixed allowlist of named root actions; per-action mode auto / approve / manual in a root-owned policy; sudoers allows only this helper; backup + `/var/log/a2m-priv.jsonl` per run. Security work: orchestrator implements, independent review, operator installs once with sudo | core (orchestrator, security) | — |
 | T12 | One assignment source: the AGENTS.md/CLAUDE.md lane table is built from `data/strategy.json` (agent2mind: `opencode` only) while `docs/agents/fleet.json` has 10 lanes; generate the table from `fleet.json`. Until fixed, Apply would rebuild agent2mind's `fleet.json` with 1 lane instead of 10. Also: the written `policy.maxConcurrent` is stale in most projects (3 where 7-8 lanes are ready); the scheduler ignores it, but other agents read it | core | — |
+| T17 | Security fixes from T14 blocking findings: S-B1 `/api/apply` posted `strategy.targets` can write outside the agent home (contain every target via `normalizeTarget`, assert containment before write); S-B2 a project `fleet.json` `runtime.dispatcher` picks the executable `agent-project` runs (allowlist operator-configured dispatchers, realpath + owner check); S-B3 MCP `assessment_submit` takes `authorization.by/dispatch` from the caller (bind to an authenticated orchestrator channel, restrict `projectRoot`/`brief` to scanned projects). Security: orchestrator implements, independent review | core (orchestrator, security) | T14 ✓ |
+| T18 | Loop fixes from T15 blocking findings: L-B1 routine tasks skip review (`plan.mjs:535` short-circuit; folds into T2), L-B4 `decide('accept')` has no state/review guard (`assessment.mjs:870`), L-B5 recovery budget off by one (`assessment.mjs:834` vs `delegation.mjs:388`; verified: attempts 2 → blocked) | core | T15 ✓ |
+| T19 | Plan-backed recovery dead end (L-B2): worker failure never updates the plan task, replacement job is superseded as a duplicate; `authorizeRecovery`/`recordRevalidation` have no callers. With L-B3 (`markVerifying` never called) this is the core of T6 | core | T15 ✓, T6 |
 | R* | Independent review of each task, separate session | review | its task |
+
+### Review results 2026-11-27
+
+- T14 security review (codebuddy/hy3, JEV accept p=0.88): 3 blocking, 4 should-fix, 4 notes:
+  `tasks/reviews/security-review-2026-11-27.md`.
+- T15 loop review (codebuddy/hy3, JEV accept p=0.83): 5 blocking, 13 should-fix, 4 notes:
+  `tasks/reviews/loop-review-2026-11-27.md`. Lead verified S-B1, L-B1, L-B3, L-B5 against the code.
+- JEV escalated every implementation assignment (T0, T1, T13) on every lane tried, codex included
+  (confidence 0.04-0.37), while accepting both reviews. Held for the operator; re-ask once briefs
+  include the review findings.
 
 ## R9: every lane verified against current evidence
 
