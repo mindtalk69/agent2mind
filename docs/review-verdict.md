@@ -1,0 +1,48 @@
+# Review verdict files
+
+Each review report has a machine-readable verdict beside it. Replace the report's extension with
+`.verdict.json`; for example, `tasks/reviews/example.md` pairs with
+`tasks/reviews/example.verdict.json`.
+
+The verdict is a JSON object with all fields shown here:
+
+```json
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "T27",
+  "base": "a47bc56",
+  "head": "0123456789abcdef0123456789abcdef01234567",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 42,
+      "summary": "The scheduler accepts the task before the required reviewer verdict is recorded."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/review-verdict.test.mjs",
+      "line": null,
+      "summary": "Add a test for malformed verdict data."
+    }
+  ],
+  "checks": ["node --test test/review-verdict.test.mjs -> passed"],
+  "unverified": ["Integration with the autonomous review gate"]
+}
+```
+
+`verdict` is `accept` or `reject`; a reject needs at least one `blocking` finding, and an accept
+must have none. `should-fix` and `note` findings are allowed on an accept. Finding IDs are unique,
+severity is `blocking`, `should-fix`, or `note`, and each finding has a repository-relative `file`,
+an integer `line` or `null`, and a one-line `summary`. `base` and `head` are 7-40 digit hexadecimal
+Git SHAs. `reviewer` is written as `agent/model`; `task` is the task ID. `checks` and `unverified`
+are arrays of non-empty strings.
+
+Use `parseVerdict(text)` to parse and validate JSON; it returns `{ ok, verdict, errors }`. On malformed
+JSON, `verdict` is `null`; on parsed but invalid data, it contains the parsed value and `errors`
+describes validation failures. `validateVerdict(obj)` returns `{ ok, errors }`.
+`isCleanAccept(verdict)` returns true for an accept with no blocking findings (including accepts with
+`should-fix` or `note` findings). `verdictPathFor(reportPath)` computes the paired filename.
