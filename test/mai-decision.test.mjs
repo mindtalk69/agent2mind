@@ -63,12 +63,12 @@ test('HTTP errors and transport/JSON failures are unavailable and do not leak ke
 
 test('shadow outcomes never override any primary outcome', async () => {
   for (const verdict of ['accept', 'escalate', 'unavailable']) {
-    const result = await assess(input, { ...config(body()), provider: 'both', checkDecision: async () => ({ ok: verdict !== 'unavailable', verdict }) });
+    const result = await assess(input, { ...config(body()), provider: 'both', fallback: false, checkDecision: async () => ({ ok: verdict !== 'unavailable', verdict }) });
     assert.equal(result.outcome, verdict);
     assert.equal(result.provider, 'jev');
     assert.equal(result.shadow.outcome, 'accept');
   }
-  const result = await assess(input, { ...config(null), provider: 'both', checkDecision: async () => ({ ok: true, verdict: 'accept' }) });
+  const result = await assess(input, { ...config(null), provider: 'both', fallback: false, checkDecision: async () => ({ ok: true, verdict: 'accept' }) });
   assert.equal(result.outcome, 'accept');
   assert.equal(result.shadow.outcome, 'unavailable');
 });

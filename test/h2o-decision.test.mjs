@@ -133,7 +133,7 @@ test('HTTP, transport and invalid JSON failures are unavailable without leaking 
 test('provider env is honored while explicit provider wins', async t => {
   environment(t, { A2M_ASSESSOR_PROVIDER: 'h2o' });
   assert.equal((await assess(input)).error, 'not_configured');
-  assert.equal((await assess(input, { provider: 'jev', checkDecision: async () => ({ ok: true, verdict: 'accept' }) })).provider, 'jev');
+  assert.equal((await assess(input, { provider: 'jev', fallback: false, checkDecision: async () => ({ ok: true, verdict: 'accept' }) })).provider, 'jev');
 });
 
 test('named shadows and all preserve every primary outcome and start in parallel', async () => {
@@ -143,6 +143,7 @@ test('named shadows and all preserve every primary outcome and start in parallel
         let started = false;
         const result = await assess(input, { ...config(response()), provider, shadow,
           fetch: async () => { started = true; return { ok: true, json: async () => response() }; },
+          fallback: false,
           checkDecision: async () => { await new Promise(resolve => setImmediate(resolve)); assert.equal(started, true); return { ok: verdict !== 'unavailable', verdict }; }
         });
         assert.equal(result.provider, 'jev');
@@ -153,7 +154,7 @@ test('named shadows and all preserve every primary outcome and start in parallel
       }
     }
   }
-  const result = await assess(input, { provider: 'jev', shadow: 'missing', checkDecision: async () => ({ ok: true, verdict: 'accept' }) });
+  const result = await assess(input, { provider: 'jev', shadow: 'missing', fallback: false, checkDecision: async () => ({ ok: true, verdict: 'accept' }) });
   assert.equal(result.outcome, 'accept');
   assert.equal(result.shadow.error, 'unknown-assessor');
 });
@@ -161,7 +162,7 @@ test('named shadows and all preserve every primary outcome and start in parallel
 test('three-assessor replay counts unavailable local results without changing JEV', async t => {
   environment(t);
   const result = await replay([{ input, primary: { outcome: 'accept' } }], {
-    jev: args => assess(args, { checkDecision: async () => ({ ok: true, verdict: 'accept' }) }),
+    jev: args => assess(args, { fallback: false, checkDecision: async () => ({ ok: true, verdict: 'accept' }) }),
     'mai-decision': args => assess(args, { ...config(response()), provider: 'mai-decision' }),
     'h2o-lightning': args => assess(args, { provider: 'h2o-lightning' })
   });
@@ -174,13 +175,13 @@ test('three-assessor replay counts unavailable local results without changing JE
 test('unavailable H2O shadows preserve JEV and boolean false disables shadowing', async t => {
   environment(t);
   for (const verdict of ['accept', 'escalate', 'unavailable']) {
-    const result = await assess(input, { provider: 'jev', shadow: 'h2o',
+    const result = await assess(input, { provider: 'jev', shadow: 'h2o', fallback: false,
       checkDecision: async () => ({ ok: verdict !== 'unavailable', verdict }) });
     assert.equal(result.outcome, verdict);
     assert.equal(result.shadow.error, 'not_configured');
     assert.equal(result.shadow.outcome, 'unavailable');
   }
-  const result = await assess(input, { shadow: false, checkDecision: async () => ({ ok: true, verdict: 'accept' }), fetch: () => assert.fail() });
+  const result = await assess(input, { shadow: false, fallback: false, checkDecision: async () => ({ ok: true, verdict: 'accept' }), fetch: () => assert.fail() });
   assert.equal(result.provider, 'jev');
   assert.equal(result.shadow, undefined);
 });

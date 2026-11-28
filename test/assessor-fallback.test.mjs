@@ -42,6 +42,19 @@ test('MS Decision decides when JEV errors', async () => {
   });
 });
 
+test('MS Decision escalation is returned when JEV is unavailable', async () => {
+  const result = await assess(input, {
+    checkDecision: async () => ({ ok: false, error: 'no_api_key' }),
+    assessMai: async () => ({ ok: true, outcome: 'escalate', provider: 'mai-decision' })
+  });
+  assert.equal(result.outcome, 'escalate');
+  assert.equal(result.decidedBy, 'ms-decision');
+  assert.equal(result.fallback, true);
+  assert.deepEqual(result.primary, {
+    provider: 'jev', outcome: 'unavailable', detail: 'no_api_key'
+  });
+});
+
 test('both unavailable results include both provider details', async () => {
   const result = await assess(input, {
     checkDecision: async () => ({ ok: false, error: 'no_api_key', detail: 'JEV key missing' }),

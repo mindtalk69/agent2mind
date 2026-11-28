@@ -37,8 +37,7 @@ export async function assess(input = {}, config = {}) {
     fetchedAt: new Date().toISOString()
   };
   if (outcome !== 'unavailable') return { ...primary, decidedBy: 'jev' };
-  if (config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off'
-    || (config.checkDecision && !config.assessMai)) return primary;
+  if (config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off') return primary;
 
   let fallbackResult;
   try { fallbackResult = await (config.assessMai || assessMai)(input, config); }
