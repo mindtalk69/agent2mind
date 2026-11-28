@@ -1,0 +1,50 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "notices-ui-fix3",
+  "base": "a066499",
+  "head": "a733679",
+  "findings": [
+    {
+      "id": "B2b",
+      "severity": "blocking",
+      "file": "public/style.css",
+      "line": 4901,
+      "summary": "The Atomic __idle overflow button now receives has-notice-alert (atomic-view.js:543, app.js:471-474) and the alerted ids in its title/aria-label (atomic-view.js:546-551), but no loaded stylesheet renders a ring for that class: style.css:4687 styles .atomic-overflow as a 1px dashed var(--faint) pill, style.css:4901-4902 ring only .atomic-node .atomic-emblem and .neural-node .neural-core, and compact-panel.css has no atomic-overflow rule. Scenario: narrow (<640 px) Atomic pane, sixth idle agent (codex) folded into +N idle, codex gets a high notice; paintNoticeRings adds the class but the button stays a faint dashed pill with no red ring/glow, so the operator still cannot see the hidden alert without hovering for the title (unavailable on touch). This is the round-2 codex B2 defect; the item-4 tests (atomic-view.test.mjs:245, notices-view.test.mjs:335) assert only the class, so they pass. Fix: add an .atomic-overflow.has-notice-alert rule (border/box-shadow, light theme) beside style.css:4901, which requires widening the brief's Files allowlist to public/style.css, or set an in-scope inline style/hook."
+    },
+    {
+      "id": "B2b-live",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 471,
+      "summary": "paintNoticeRings re-derives the overflow ring class from data-overflow-ids (app.js:471-474) but never refreshes the button's title or aria-label; renderOverflow writes those only during an Atomic sync (atomic-view.js:546-551). Scenario: narrow pane, folded codex quiet, overflow title '1 idle agents grouped - activate to inspect'; a 60 s poll brings a notice for codex, the ring class is added but title/aria-label still omit codex until the next architecture sync, and after the notice clears the stale title can still name codex. Item 4's 'include the alerted agent ids in its title' is met only at sync time, not on the live poll path. Fix: compute the alerted hidden ids from the hidden list and NOTICE_ALERTS and update title/aria-label on every paintNoticeRings pass."
+    },
+    {
+      "id": "B1-window",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 519,
+      "summary": "dismissNoticesRequest checks r.ok at app.js:510-511, then awaits r.json() at :512, and only afterwards raises NOTICES_FLOOR = ++NOTICES_SEQ at :519. A pre-dismiss poll that resolves while the 200 response body is being parsed can still apply because the floor is still 0; if r.json() rejects, the catch returns at :513-515 without setting the floor at all, so a later stale poll can apply. The test stub resolves json immediately and gates the poll until after the dismiss, so it does not cover this window. Scenario: dismiss a notice, the POST returns 200 but its body is slow or its JSON parse rejects, and a pre-dismiss poll applies its stale payload before the forced refresh (which may itself fail). Fix: raise the floor immediately after if (!r.ok) throw, before any further await, and treat an unused-body parse failure as non-fatal since the server already dismissed."
+    }
+  ],
+  "checks": [
+    "git diff a066499 a733679 read in full; --stat = 7 files, +611/-69; --name-status: public/app.js, public/atomic-view.js, public/neural-view.js, public/notices-view.js, test/atomic-view.test.mjs, test/neural-view.test.mjs, test/notices-view.test.mjs; log a066499..a733679 contains only a733679; git diff --check clean",
+    "scope: all seven touched files are in the brief's Files; no src/, no package.json/lockfile, no new dependency or CDN script, no secret; public/style.css was not changed (relevant to B2b)",
+    "B1 floor: NOTICES_FLOOR declared app.js:340, raised app.js:519, passed app.js:369-371; shouldApply rejects s <= floor at notices-view.js:137-144; unit test notices-view.test.mjs:130-138 and wiring test :256-294; removing the floor check -> 15/17 with not ok 10 and not ok 12",
+    "B3/N4 inflight: app.js:361-363 creates and registers mine before the IIFE starts; test notices-view.test.mjs:296-311; moving the registration back after the request start -> not ok 13 (16/17)",
+    "B2 Neural: syncAlerts at neural-view.js:1112-1126 updates n.def.alert and repaints; app.js:481-485 calls it; test neural-view.test.mjs:176-201; removing the paintNode class toggle -> not ok 6 and not ok 7 (6/8); removing n.def.alert = on -> not ok 7 (7/8)",
+    "B2b Atomic: overflow class/dataset/title at atomic-view.js:541-551; live re-derive at app.js:471-474; tests atomic-view.test.mjs:224-266 and notices-view.test.mjs:313-343; removing the class toggle or dataset -> not ok 13 (14/15); CSS inspection found no .atomic-overflow.has-notice-alert rule in style.css or compact-panel.css, so the class is invisible",
+    "N1: data-focus-key at notices-view.js:112,119; restore at app.js:421-434; test notices-view.test.mjs:345-380; removing the attributes -> not ok 15 (16/17)",
+    "N3/S1: hasNoticeAlert removed from atomic-view.js and neural-view.js and their exports; no code reference remains; tests assert classList on the rendered node (atomic-view.test.mjs:208-266, neural-view.test.mjs:155-201); removing the real class toggles makes them fail",
+    "brief verify: node --check on public/app.js, public/notices-view.js, public/atomic-view.js, public/neural-view.js passes; node --test test/notices-view.test.mjs test/atomic-view.test.mjs test/neural-view.test.mjs = 40 tests, 40 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo; npm test = 1339 tests, 1339 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0, 19.9 s (Node v22.23.3)",
+    "read-only / environment: no server on 7317/7417, no external network, no implementation file edited; mutation checks ran on throwaway copies outside the repo and the working tree stayed clean; only the two report files were written"
+  ],
+  "unverified": [
+    "Live browser rendering/computed style: the B2b finding comes from the two stylesheets the dashboard loads (public/style.css, public/compact-panel.css), not a rendered probe; the repository has no browser/DOM environment for computed styles.",
+    "Live dismiss/forced-GET HTTP race: the B1-window finding is event-loop reasoning plus the test stub's behavior; I did not run a server with a slow or failing dismiss body. The main forced-GET-failure race is covered by the in-memory test.",
+    "Light-theme appearance of a future overflow ring, and of the existing card/Atomic/Neural rings, was not rendered.",
+    "Touch and screen-reader behavior of the overflow title/aria-label was not exercised.",
+    "npm test was run once (1339/1339); no repeat run for timing flakes.",
+    "The implementer's own report/transcript is not in the branch (the commit body is the brief heading), so the fixes were checked from the diff and code, not from a muse write-up."
+  ]
+}
