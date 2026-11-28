@@ -46,13 +46,69 @@ test('accept with a blocking finding is invalid', () => {
   assert.ok(result.errors.includes('accept verdict cannot have a blocking finding'));
 });
 
-test('invalid verdict and finding severities are rejected', () => {
+test('unknown verdicts are rejected', () => {
   const result = validateVerdict(validVerdict({
-    verdict: 'maybe',
+    verdict: 'approve'
+  }));
+  assert.equal(result.errors[0], 'verdict must be accept or reject');
+});
+
+test('unknown finding severities are rejected', () => {
+  const result = validateVerdict(validVerdict({
     findings: [{ id: 'N1', severity: 'minor', file: 'src/a.mjs', line: null, summary: 'Unexpected severity.' }]
   }));
-  assert.ok(result.errors.includes('verdict must be accept or reject'));
-  assert.ok(result.errors.includes('findings[0].severity must be blocking, should-fix, or note'));
+  assert.equal(result.errors[0], 'findings[0].severity must be blocking, should-fix, or note');
+});
+
+test('required top-level fields are rejected when missing', () => {
+  const cases = [
+    ['verdict', 'verdict must be accept or reject'],
+    ['reviewer', 'reviewer must be an agent/model string'],
+    ['task', 'task must be a non-empty string'],
+    ['base', 'base must be a 7-40 character git SHA'],
+    ['head', 'head must be a 7-40 character git SHA'],
+    ['findings', 'findings must be an array']
+  ];
+  for (const [field, expected] of cases) {
+    const verdict = validVerdict();
+    delete verdict[field];
+    assert.equal(validateVerdict(verdict).errors[0], expected);
+  }
+});
+
+test('findings must be an array', () => {
+  assert.equal(validateVerdict(validVerdict({ findings: null })).errors[0], 'findings must be an array');
+});
+
+test('findings require an id and summary', () => {
+  const finding = { id: 'N1', severity: 'note', file: 'src/a.mjs', line: null, summary: 'A note.' };
+  for (const [override, expected] of [
+    [{ id: undefined }, 'findings[0].id must be a non-empty string'],
+    [{ summary: undefined }, 'findings[0].summary must be a non-empty single line']
+  ]) {
+    assert.equal(validateVerdict(validVerdict({ findings: [{ ...finding, ...override }] })).errors[0], expected);
+  }
+});
+
+test('finding lines must be integers or null', () => {
+  const finding = { id: 'N1', severity: 'note', file: 'src/a.mjs', line: 1.5, summary: 'A note.' };
+  assert.equal(validateVerdict(validVerdict({ findings: [finding] })).errors[0], 'findings[0].line must be an integer or null');
+});
+
+test('finding file must be a string', () => {
+  const finding = { id: 'N1', severity: 'note', file: null, line: null, summary: 'A note.' };
+  assert.equal(validateVerdict(validVerdict({ findings: [finding] })).errors[0], 'findings[0].file must be a relative path without .. segments');
+});
+
+test('checks and unverified must be arrays of non-empty strings', () => {
+  for (const [field, value, expected] of [
+    ['checks', null, 'checks must be an array'],
+    ['checks', [1], 'checks must contain only non-empty strings'],
+    ['unverified', null, 'unverified must be an array'],
+    ['unverified', [1], 'unverified must contain only non-empty strings']
+  ]) {
+    assert.equal(validateVerdict(validVerdict({ [field]: value })).errors[0], expected);
+  }
 });
 
 test('duplicate finding ids are rejected', () => {
@@ -62,11 +118,22 @@ test('duplicate finding ids are rejected', () => {
 });
 
 test('absolute and parent-traversal finding paths are rejected', () => {
-  for (const file of ['/src/a.mjs', 'src/../a.mjs']) {
+  for (const file of ['/src/a.mjs', 'a/../b']) {
     const result = validateVerdict(validVerdict({
       findings: [{ id: 'N1', severity: 'note', file, line: null, summary: 'A note.' }]
     }));
     assert.ok(result.errors.includes('findings[0].file must be a relative path without .. segments'), file);
+  }
+});
+
+test('finding paths may start with two dots when that is part of the filename', () => {
+  const finding = { id: 'N1', severity: 'note', file: '..notes.md', line: null, summary: 'A note.' };
+  assert.deepEqual(validateVerdict(validVerdict({ findings: [finding] })), { ok: true, errors: [] });
+});
+
+test('reviewer requires non-empty agent and model parts', () => {
+  for (const reviewer of ['/', 'agent/', '/model']) {
+    assert.equal(validateVerdict(validVerdict({ reviewer })).errors[0], 'reviewer must be an agent/model string');
   }
 });
 

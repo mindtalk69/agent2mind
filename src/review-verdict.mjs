@@ -11,7 +11,9 @@ export function validateVerdict(obj) {
   }
 
   if (!VERDICTS.has(obj.verdict)) errors.push('verdict must be accept or reject');
-  if (typeof obj.reviewer !== 'string' || !obj.reviewer.trim() || !obj.reviewer.includes('/')) {
+  const reviewerSeparator = typeof obj.reviewer === 'string' ? obj.reviewer.indexOf('/') : -1;
+  if (reviewerSeparator <= 0 || !obj.reviewer.slice(reviewerSeparator + 1).trim()
+      || !obj.reviewer.slice(0, reviewerSeparator).trim()) {
     errors.push('reviewer must be an agent/model string');
   }
   if (typeof obj.task !== 'string' || !obj.task.trim()) errors.push('task must be a non-empty string');
