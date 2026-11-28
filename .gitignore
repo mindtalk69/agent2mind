@@ -22,3 +22,6 @@ openrouter.key
 data/coordination.jsonl
 data/coordination-inbox.jsonl
 package-lock.json
+data/fleet-audit-state.json
+data/fleet-audit-state.json.*
+data/fleet-audit/
