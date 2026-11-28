@@ -1,0 +1,39 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-3.8-flash-high",
+  "task": "should-fix-rule",
+  "base": "289541a",
+  "head": "ef7a9ce",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/orchestration-policy.md",
+      "line": 438,
+      "summary": "Forward reference to docs/review-verdict.md conforms to brief specification ('docs/review-verdict.md once that document exists') pending PRD T25 completion."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "docs/orchestration-policy.md",
+      "line": 444,
+      "summary": "Should-fix rule harmonizes with existing Hermes re-dispatch paragraph; lead acceptance without full re-review when fix matches reviewer suggestion is clearly scoped."
+    }
+  ],
+  "checks": [
+    "git diff 289541a ef7a9ce inspected in full: touches only docs/orchestration-policy.md (+14 lines) and tasks/TEMPLATE.md (+2 lines)",
+    "git diff --stat 289541a ef7a9ce: 2 files changed, 16 insertions(+), 0 deletions(-), no implementation or out-of-scope files touched",
+    "git diff --stat a47bc56 ef7a9ce -- docs/orchestration-policy.md tasks/TEMPLATE.md: verified against brief's a47bc56 base reference",
+    "wording verification: rule matches AGENTS.md rule 4 (reviewer first) and PRD T29 row",
+    "consistency check: no contradictions with blocking/re-review wording at docs/orchestration-policy.md:442-455",
+    "template check: verdict file line properly placed in tasks/TEMPLATE.md under Review evidence",
+    "npm test executed: 1081 tests passing (0 failing, 0 skipped, 0 cancelled)",
+    "node --test test/orchestration-policy.test.mjs test/scaffold.test.mjs test/context.test.mjs: policy and template test suites all pass",
+    "Karpathy guidelines compliance: surgical changes, simplicity first, goal-driven execution verified"
+  ],
+  "unverified": [
+    "No runtime / server execution on ports 7317/7417 (read-only review; constraints respected)",
+    "External network calls not verified (no external network access; tests run offline)",
+    "Future implementation of src/review-verdict.mjs (PRD T25) and docs/review-verdict.md not yet authored or tested"
+  ]
+}
