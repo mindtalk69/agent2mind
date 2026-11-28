@@ -1,0 +1,46 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "review-policy",
+  "base": "289541a",
+  "head": "1a97a4e",
+  "findings": [
+    {
+      "id": "N-1",
+      "severity": "note",
+      "file": "src/review-policy.mjs",
+      "line": 94,
+      "summary": "reviewerRole accepts only an agent id (string or {agent}); the real data/roles.json reviewer object has provider/model but no agent field, so passing it directly silently disables rule 2 (first eligible lane wins). Non-blocking: the JSDoc declares the agent-id contract and the mapped kimi lane is ready:false, so fallback to the next eligible lane is expected today; confirm the eventual caller resolves role to agent id."
+    },
+    {
+      "id": "N-2",
+      "severity": "note",
+      "file": "src/review-policy.mjs",
+      "line": 21,
+      "summary": "Eligibility skips only literal false, so a lane missing ready/enabled is treated as eligible and can be sole reviewer with shortfall 0. Matches repo convention (src/lane.mjs:14) and every real fleet lane sets booleans; not blocking."
+    },
+    {
+      "id": "N-3",
+      "severity": "note",
+      "file": "src/review-policy.mjs",
+      "line": 51,
+      "summary": "Diversity is best-effort: when all eligible lanes share provider and family, the second reviewer is still selected with why 'second eligible review lane' and shortfall 0. Defensible under the brief's word 'prefers'; surface in shortfall/reasons only if two independent reviewers are a hard requirement."
+    }
+  ],
+  "checks": [
+    "node --check src/review-policy.mjs: pass",
+    "node --test test/review-policy.test.mjs: 11 tests, 11 pass, 0 fail",
+    "npm test: 1092 tests, 1092 pass, 0 fail",
+    "Real docs/agents/fleet.json probe: eligible [muse, agy, dsh, codebuddy]; high-impact implementer=dsh role=codebuddy -> [codebuddy, muse]; security implementer=codebuddy -> [muse, agy]; shortfall 0",
+    "git diff --name-status 289541a 1a97a4e: only src/review-policy.mjs and test/review-policy.test.mjs added; no implementation file touched by this review",
+    "All five brief rules verified against source lines and tests; purity/no-I/O checked statically (no imports); shortfall reporting verified by tests 7 and 10",
+    "Karpathy rule 10 (AGENTS.md:50-55): surgical two-file change, no speculative abstractions, executable success criteria"
+  ],
+  "unverified": [
+    "No caller consumes pickReviewers yet; end-to-end wiring into dispatch/assessment is out of scope and untested",
+    "No live provider/model evidence; real fleet lanes carry no provider field so only the model-family fallback was exercised; no network access used",
+    "No server started; ports 7317/7417 untouched",
+    "No fuzz/property testing beyond the six malformed inputs in test 11 (throwing proxies/getters not covered)",
+    "roles.reviewer.reviewerPolicy is currently disabled in data/roles.json, so live role-first selection was not exercised end to end"
+  ]
+}
