@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "projects-lane-health-fix2",
+  "base": "2da2c31",
+  "head": "b5ef806",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 9290,
+      "summary": "fetchLaneAudit(true) is fire-and-forget in archRefreshState: the 'State refreshed' log/toast can paint before the queued /api/projects/audit?refresh=1 response updates lane-health cells (slow audit endpoint). Mirrors prior applyRescanDocs behavior, matches the brief's placement, and the coalescing at app.js:1641-1674 still runs the refresh. Nonblocking."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/projects-audit.mjs",
+      "line": 55,
+      "summary": "Promise.resolve().then(compute) defers compute invocation by one microtask versus the base's synchronous call; a caller inspecting compute side effects immediately after get() would see them a tick later. No current caller relies on sync invocation; this deferral is the brief's suggested fix. Nonblocking."
+    }
+  ],
+  "checks": [
+    "git diff 2da2c31 b5ef806: 3 files (+32/-21), exactly the brief's Files allowlist; no implementation file touched by this review",
+    "node --check src/projects-audit.mjs: pass; node --check public/app.js: pass",
+    "node --test test/projects-audit.test.mjs: 11 tests, 11 pass, 0 fail (new sync-throw test included)",
+    "npm test: 1296 tests, 1296 pass, 0 fail, 0 skipped (~52 s)",
+    "grep -n 'fetchLaneAudit(true)' public/app.js: one hit, line 9290, inside archRefreshState (9279-9299)",
+    "grep -n 'fetchLaneAudit' public/app.js: 341 (false), 1641 (definition), 9290 (true) — no other refresh caller",
+    "grep for 'started' in src/projects-audit.mjs and test/projects-audit.test.mjs: no hits; unreachable branch and field fully removed",
+    "Wiring: #rescan -> archRefreshState (app.js:10345), #arch-refresh -> archRefreshState (app.js:8848), applyRescanDocs bound only to [data-rescan-apply] (app.js:10432)",
+    "Item 1 scenario verified by test/projects-audit.test.mjs:153-165: sync throw rejects first get(), second get() recomputes, calls === 2",
+    "Items 2 behaviour (one queued refresh for refresh-during-compute) covered by unchanged tests at test/projects-audit.test.mjs:110-140",
+    "Karpathy rules 1-4 reviewed: surgical 3-file change, no new deps/abstractions, failing-scenario test added, verify commands run green"
+  ],
+  "unverified": [
+    "No browser/live dashboard: UI click -> DOM lane-health cell update not exercised in a running page",
+    "No servers on 7317/7417 and no external network per constraints; queued ?refresh=1 request not observed against a live endpoint",
+    "fetchLaneAudit(true) fire-and-forget timing (N1) not measured end-to-end; coalescing logic read, not timed",
+    "No base-worktree test comparison for item 2; full base test file read instead to confirm no deleted test was required",
+    "Operator decision that Refresh state (not Rescan docs) is the trigger taken as given from the brief; not re-argued"
+  ]
+}
