@@ -148,6 +148,7 @@ export function collectNotices({ events = [], runs = [], dismissed = {}, now = n
     auditedProjects.add(project);
     return true;
   }).slice(0, limit);
+  for (const notice of page) notice.dismissed = Object.hasOwn(dismissed, notice.id);
   return { notices: page, unread: unreadCount(page, dismissed) };
 }
 

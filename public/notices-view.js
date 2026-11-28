@@ -79,9 +79,10 @@
     return `<div class="notice-where">${parts.join(' \u00B7 ')}</div>`;
   }
 
-  function itemHtml(notice, escape, now) {
+  function itemHtml(notice, escape, now, dismissible) {
     var meta = kindMeta(notice.kind);
     var severity = notice.severity === 'high' ? 'high' : notice.severity === 'medium' ? 'medium' : 'info';
+    var canDismiss = dismissible === undefined ? true : !!dismissible;
     return `<li class="notice-item sev-${escape(severity)}" data-kind="${escape(notice.kind)}">`
       + `<span class="notice-icon" aria-hidden="true">${escape(meta.icon)}</span>`
       + `<div class="notice-body">`
@@ -92,7 +93,7 @@
       + `</div>`
       + whereHtml(notice, escape)
       + `</div>`
-      + `<button type="button" class="notice-dismiss" data-dismiss="${escape(notice.id)}" aria-label="${escape('Dismiss: ' + (notice.title || meta.label))}">\u00D7</button>`
+      + (canDismiss ? `<button type="button" class="notice-dismiss" data-dismiss="${escape(notice.id)}" aria-label="${escape('Dismiss: ' + (notice.title || meta.label))}">\u00D7</button>` : '')
       + `</li>`;
   }
 
@@ -100,8 +101,10 @@
     var opts = options || {};
     var escape = typeof opts.esc === 'function' ? opts.esc : defaultEsc;
     var list = Array.isArray(notices) ? notices.slice().sort(byNewest) : [];
-    var main = list.filter((n) => n && n.kind !== 'audit');
-    var audits = list.filter((n) => n && n.kind === 'audit');
+    var active = list.filter((n) => n && !n.dismissed);
+    var dismissed = list.filter((n) => n && n.dismissed);
+    var main = active.filter((n) => n.kind !== 'audit');
+    var audits = active.filter((n) => n.kind === 'audit');
     var body = main.length
       ? `<ul class="notices-list">${main.map((n) => itemHtml(n, escape, opts.now)).join('')}</ul>`
       : `<p class="notices-empty">${escape('Nothing needs you')}</p>`;
@@ -112,7 +115,11 @@
     var dismissAll = main.length
       ? `<button type="button" class="notices-dismiss-all" data-dismiss-all>${escape('Dismiss all')}</button>`
       : '';
-    return `<div class="notices-panel">${body}${auditBlock}${dismissAll}</div>`;
+    var dismissedBlock = dismissed.length
+      ? `<details class="notices-dismissed"><summary>${escape('Dismissed')} (${dismissed.length})</summary>`
+        + `<ul class="notices-list">${dismissed.map((n) => itemHtml(n, escape, opts.now, false)).join('')}</ul></details>`
+      : '';
+    return `<div class="notices-panel">${body}${auditBlock}${dismissAll}${dismissedBlock}</div>`;
   }
 
   function isActionable(notice) {
@@ -127,7 +134,7 @@
     var badges = {};
     for (var i = list.length - 1; i >= 0; i--) {
       var n = list[i];
-      if (!isActionable(n)) continue;
+      if (!isActionable(n) || n.dismissed) continue;
       var entry = badges[n.agent];
       if (!entry) {
         badges[n.agent] = { kind: n.kind, severity: n.severity, title: n.title, count: 1 };
@@ -148,7 +155,7 @@
     var seen = new Set();
     for (var i = 0; i < list.length; i++) {
       var n = list[i];
-      if (!n) continue;
+      if (!n || n.dismissed) continue;
       if (isActionable(n)) alerts.add(n.agent);
       var moved = n.moved;
       if (moved && moved.from && moved.to) {
