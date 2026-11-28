@@ -1,0 +1,195 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createAssessor, createAssessmentStore, startAssessmentSupervisor } from '../src/assessment.mjs';
+import { createEvidenceCache } from '../src/model-evidence.mjs';
+
+const deferred = () => Promise.withResolvers();
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+function setup(t, { ceiling = null } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-supervisor-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
+  const agents = ['codex', 'pi', 'codebuddy'].map((id) => ({
+    id, enabled: true, ready: true, dispatchable: true, currentModel: 'test-model',
+    tasks: ['core'], models: [{ id: 'test-model', available: true }], capacity: { status: 'idle' }
+  }));
+  const dispatched = [];
+  const assessor = createAssessor({
+    store, cache: createEvidenceCache({ file: null }),
+    readCaps: () => ({ generatedAt: new Date().toISOString(), agents }),
+    readFleet: () => ({ ok: true, assignmentSource: 'local', hash: 'fleet',
+      policy: { exclude: [], maxConcurrentCeiling: ceiling },
+      lanes: agents.map((a) => ({ agent: a.id, lane: 'core', model: a.currentModel, permissions: [] })) }),
+    readEvents: () => [], readRegistryVersion: () => null, readRegistrySnapshot: () => null,
+    record: () => ({}), inbox: () => {},
+    aa: async () => ({ ok: false, error: 'test' }),
+    modelgrep: async () => ({ ok: false, error: 'test' }),
+    ranking: async () => ({ ok: false, error: 'test' }),
+    assess: async () => ({ ok: true, outcome: 'accept' }),
+    dispatch: async ({ job, lane }) => { dispatched.push({ id: job.id, agent: lane.agent }); return { ok: true }; }
+  });
+  const submit = (id) => assessor.submit({
+    id, project: 'test', projectRoot: dir, objective: id, deliverable: 'module',
+    acceptance: ['tests pass'], files: [`src/${id}.mjs`], verify: 'npm test',
+    taskType: 'core', brief: path.join(dir, 'brief.md'), authorization: { by: 'claude', dispatch: true }
+  }).job;
+  return { store, assessor, dispatched, submit };
+}
+
+test('one tick drains three queued jobs at capacity three, without duplicate dispatches', async (t) => {
+  const s = setup(t);
+  const jobs = ['one', 'two', 'three'].map(s.submit);
+  const report = await s.assessor.tick();
+  assert.equal(report.ran.length, 3);
+  assert.deepEqual(new Set(s.dispatched.map((d) => d.id)), new Set(jobs.map((j) => j.id)));
+  assert.equal(new Set(s.dispatched.map((d) => d.agent)).size, 3);
+  assert.ok(jobs.every((j) => s.store.get(j.id).steps.local.maxConcurrent === 3));
+  assert.deepEqual((await s.assessor.tick()).ran, []);
+});
+
+test('a supervisor cycle drains queued jobs with a fake runJob', async (t) => {
+  const s = setup(t);
+  const jobs = ['one', 'two', 'three'].map(s.submit);
+  const started = [];
+  s.assessor.run = async (id) => {
+    const job = s.store.claim(id, 'fake');
+    assert.ok(job, 'the job must be claimable');
+    started.push(id);
+    s.store.put({ ...job, state: 'dispatched', lease: null, steps: { local: { maxConcurrent: 3 } } });
+    return { ok: true, job: s.store.get(id) };
+  };
+  const supervisor = startAssessmentSupervisor({ assessor: s.assessor, intervalMs: 60_000 });
+  t.after(() => supervisor.stop());
+  await supervisor.kick();
+  assert.deepEqual(started, jobs.map((j) => j.id));
+  await supervisor.kick();
+  assert.equal(started.length, 3);
+});
+
+test('draining respects a project capacity ceiling', async (t) => {
+  const s = setup(t, { ceiling: 1 });
+  ['one', 'two', 'three'].forEach(s.submit);
+  await s.assessor.tick();
+  assert.equal(s.dispatched.length, 1);
+  assert.equal(s.store.list().filter((j) => j.state === 'qualified' && j.requires.includes('capacity')).length, 2);
+});
+
+test('tick skips live leases and resumes expired leases once', async (t) => {
+  const s = setup(t);
+  const leased = s.submit('leased');
+  s.store.claim(leased.id, 'another-runner', { now: Date.now(), leaseMs: 60_000 });
+  const expired = s.submit('expired');
+  s.store.claim(expired.id, 'dead-runner', { now: Date.now() - 120_000, leaseMs: 1000 });
+  s.submit('queued');
+  const report = await s.assessor.tick();
+  assert.deepEqual(new Set(report.ran.map((j) => j.id)), new Set([expired.id, s.store.list().find((j) => j.taskId === 'queued').id]));
+  assert.equal(s.store.get(leased.id).lease.owner, 'another-runner');
+  assert.equal(s.store.get(expired.id).resumed, true);
+  assert.equal(s.dispatched.length, 2);
+});
+
+test('explicit maxRuns still bounds a manual tick', async (t) => {
+  const s = setup(t);
+  ['one', 'two', 'three'].forEach(s.submit);
+  assert.equal((await s.assessor.tick({ maxRuns: 1 })).ran.length, 1);
+  assert.equal(s.dispatched.length, 1);
+});
+
+test('draining rechecks leases acquired after the runnable snapshot, even by the same owner', async (t) => {
+  const s = setup(t);
+  const first = s.submit('first');
+  const leased = s.submit('leased-later');
+  const started = [];
+  s.assessor.run = async (id) => {
+    started.push(id);
+    if (id === first.id) s.store.claim(leased.id, s.assessor.deps.owner);
+    const job = s.store.get(id);
+    s.store.put({ ...job, state: 'dispatched', lease: null });
+    return { ok: true, job: s.store.get(id) };
+  };
+  await s.assessor.tick();
+  assert.deepEqual(started, [first.id]);
+  assert.equal(s.store.get(leased.id).state, 'running');
+});
+
+test('timer requests during a running tick coalesce into one follow-up without overlap', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const gate = deferred();
+  let calls = 0;
+  let active = 0;
+  let peak = 0;
+  const supervisor = startAssessmentSupervisor({ intervalMs: 1000, assessor: { async tick() {
+    calls += 1;
+    peak = Math.max(peak, ++active);
+    if (calls === 1) await gate.promise;
+    active -= 1;
+    return { triggered: [], ran: [] };
+  } } });
+  t.after(() => supervisor.stop());
+  t.mock.timers.tick(3000);
+  assert.equal(calls, 1);
+  gate.resolve();
+  await flush();
+  assert.equal(calls, 2);
+  assert.equal(peak, 1);
+});
+
+test('multiple kicks while running produce exactly one follow-up tick', async (t) => {
+  const gate = deferred();
+  let calls = 0;
+  let active = 0;
+  const supervisor = startAssessmentSupervisor({ intervalMs: 60_000, assessor: { async tick() {
+    assert.equal(active++, 0, 'ticks must never overlap');
+    calls += 1;
+    if (calls === 1) await gate.promise;
+    active -= 1;
+    return { triggered: [], ran: [] };
+  } } });
+  t.after(() => supervisor.stop());
+  const first = supervisor.kick();
+  supervisor.kick();
+  supervisor.kick();
+  assert.equal(calls, 1);
+  gate.resolve();
+  await first;
+  await flush();
+  assert.equal(calls, 2);
+});
+
+test('stop discards pending kicks and prevents future ticks', async (t) => {
+  const gate = deferred();
+  let calls = 0;
+  const supervisor = startAssessmentSupervisor({ assessor: { async tick() {
+    calls += 1;
+    await gate.promise;
+    return { triggered: [], ran: [] };
+  } } });
+  t.after(() => supervisor.stop());
+  const first = supervisor.kick();
+  supervisor.kick();
+  supervisor.stop();
+  gate.resolve();
+  await first;
+  await supervisor.kick();
+  assert.equal(calls, 1);
+});
+
+test('a pending request survives a failed tick', async (t) => {
+  const gate = deferred();
+  let calls = 0;
+  const supervisor = startAssessmentSupervisor({ assessor: { async tick() {
+    if (++calls === 1) { await gate.promise; throw new Error('temporary failure'); }
+    return { triggered: [], ran: [] };
+  } } });
+  t.after(() => supervisor.stop());
+  const first = supervisor.kick();
+  supervisor.kick();
+  gate.resolve();
+  await first;
+  await flush();
+  assert.equal(calls, 2);
+});
