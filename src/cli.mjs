@@ -10,6 +10,8 @@ import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
 import { validateLane, readFleet, selectLane, laneRunModel } from './lane.mjs';
+import { dispatchRuns, auditFleet, auditMarkdown } from './fleet-audit.mjs';
+import { createRegistryStore } from './capability-registry.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException, isPreparationTask } from './delegation.mjs';
 import {
   createPlanStore, draftPlan, startPreparation, submitPlan, validatePlan, applyValidation, finalizePlan,
@@ -178,6 +180,37 @@ if (cmd === 'lane') {
   for (const e of r.errors) console.log('  error: ' + e);
   for (const w of r.warnings) console.log('  warn:  ' + w);
   process.exit(r.ok ? 0 : 2);
+}
+if (cmd === 'audit') {
+  // Same project resolution as `lane`: a scanned project name or a path.
+  const arg = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
+  const projectRoot = path.resolve(arg ? ((scan.projects || []).find((p) => p.name === arg)?.dir || path.resolve(arg)) : process.cwd());
+  const found = readFleet(projectRoot);
+  if (found.error) { console.error('audit: ' + found.error); process.exit(2); }
+  const projectName = found.fleet.project || path.basename(projectRoot);
+  const root = (P.PROJECT_ROOTS || []).map((dir) => path.resolve(dir))
+    .find((dir) => projectRoot === dir || projectRoot.startsWith(dir + path.sep));
+  const worktreeRoot = path.join(root || path.dirname(projectRoot), '.worktrees', projectName);
+  const sinceArg = process.argv.includes('--since') ? process.argv[process.argv.indexOf('--since') + 1] : null;
+  const since = sinceArg == null || sinceArg === '' || !Number.isFinite(Number(sinceArg)) ? undefined : Number(sinceArg);
+  let snapshot = null;
+  try { snapshot = createRegistryStore().current(); } catch { snapshot = null; }
+  let caps = { agents: [], generatedAt: null };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(P.dataFile('capabilities.json'), 'utf8'));
+    if (parsed && Array.isArray(parsed.agents)) caps = parsed;
+  } catch { /* no scan snapshot: live stays unknown, never invented */ }
+  const runs = [];
+  for (const agent of [...new Set(found.fleet.lanes.filter((lane) => lane && lane.agent).map((lane) => lane.agent))]) {
+    runs.push(...await dispatchRuns({ agent, home: P.HOME, worktreeRoot, since }));
+  }
+  const report = auditFleet({
+    fleet: found.fleet, agents: caps.agents, agentsGeneratedAt: caps.generatedAt, snapshot, runs,
+    project: projectName, freshnessDays: found.fleet.policy?.freshnessDays
+  });
+  if (process.argv.includes('--json')) { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
+  console.log(auditMarkdown(report));
+  process.exit(0);
 }
 if (cmd === 'sweeps') {
   const valueOf = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] || '' : '');
