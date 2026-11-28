@@ -32,9 +32,60 @@ const scan = await import('../src/scan.mjs');
 const capacity = await import('../src/capacity.mjs');
 
 const AGY_OUTPUT = 'model-a\tModel A\nmodel-b\tModel B\n';
+// Mirrors FALLBACK in src/agy.mjs, which is what the sync path returns when the
+// account listing fails. The async path must return it without shelling out.
+const AGY_FALLBACK = [
+  'gemini-3.7-flash-high',
+  'gemini-3.7-flash-medium',
+  'gemini-3.7-flash-low',
+  'gemini-3.6-flash-high',
+  'gemini-3.6-flash-medium',
+  'gemini-3.6-flash-low',
+  'gemini-3.1-pro-high',
+  'gemini-3.1-pro-low',
+  'claude-sonnet-4-6',
+  'claude-opus-4-6-thinking',
+  'gpt-oss-120b-medium'
+];
 const withoutTime = ({ generatedAt, ...rest }) => rest;
 
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+// Runs before the happy-path scan so the async listing cache is still cold.
+test('a failed or empty async agy listing returns the fallback models without a sync child process', async () => {
+  let agySyncCalls = 0;
+  const isAgy = (command) => String(command).includes('agy');
+  mock.method(cp, 'execFileSync', (command) => {
+    if (isAgy(command)) { agySyncCalls++; return ''; }
+    if (command === 'orca') return 'orca-test\n';
+    if (command === 'git') return 'test-branch\n';
+    return '';
+  });
+  mock.method(cp, 'spawnSync', (command) => {
+    if (isAgy(command)) agySyncCalls++;
+    return { status: 0, stdout: AGY_OUTPUT, stderr: '' };
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const outcome of [new Error('agy models timed out'), '']) {
+      const actual = await scan.scanAllAsync({ run: async (command, args, options) => {
+        if (isAgy(command)) {
+          assert.deepEqual(args, ['models']);
+          assert.equal(options.timeout, 5000);
+          await delay(20);
+          if (outcome instanceof Error) throw outcome;
+          return outcome;
+        }
+        if (command === 'orca') return 'orca-test\n';
+        if (command === 'git') return 'test-branch\n';
+        return '';
+      } });
+      const agy = actual.agents.find((a) => a.id === 'agy');
+      assert.deepEqual(agy.models, AGY_FALLBACK);
+      assert.equal(agySyncCalls, 0, 'the failed async listing fell back to a sync child process');
+    }
+  } finally { mock.restoreAll(); syncBuiltinESMExports(); }
+});
 
 test('async scan lists provider models without a synchronous child process', async () => {
   let agySyncCalls = 0;
@@ -223,4 +274,139 @@ syncBuiltinESMExports();
     child.kill();
     await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
   }
+});
+
+// The spend worker lives in server.mjs, which cannot be imported without starting
+// the dashboard. Mock node:worker_threads in a preload and drive the real state
+// path over HTTP instead.
+const SPEND_RESULT = { byAgent: {}, scanned: 0, total: { input: 0, output: 0, cache: 0, total: 0 } };
+
+function workerPreload(control, marker) {
+  const file = path.join(dir, `worker-preload-${path.basename(marker)}.mjs`);
+  fs.writeFileSync(file, `
+import fs from 'node:fs';
+import wt from 'node:worker_threads';
+import { EventEmitter } from 'node:events';
+import { syncBuiltinESMExports } from 'node:module';
+const control = ${JSON.stringify(control)};
+const marker = ${JSON.stringify(marker)};
+const spend = ${JSON.stringify(SPEND_RESULT)};
+class FakeWorker extends EventEmitter {
+  constructor() {
+    super();
+    let mode = 'ok';
+    try { mode = fs.readFileSync(control, 'utf8').trim() || 'ok'; } catch {}
+    fs.appendFileSync(marker, 'create:' + mode + '\\n');
+    setTimeout(() => {
+      if (mode === 'exit0') this.emit('exit', 0);
+      else if (mode !== 'hang') this.emit('message', spend);
+    }, 10);
+  }
+  terminate() {
+    fs.appendFileSync(marker, 'terminate\\n');
+    return Promise.resolve(0);
+  }
+}
+wt.Worker = FakeWorker;
+syncBuiltinESMExports();
+`);
+  return file;
+}
+
+async function freePort() {
+  const listener = net.createServer();
+  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
+  const port = listener.address().port;
+  await new Promise((resolve) => listener.close(resolve));
+  return port;
+}
+
+async function startWorkerServer(preload, port, timeoutMs) {
+  const child = cp.spawn(process.execPath, ['--import', preload, 'src/server.mjs'], {
+    cwd: path.resolve(import.meta.dirname, '..'),
+    env: { ...process.env,
+      HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'worker-test',
+      A2M_ASSESSMENTS: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
+      A2M_SPEND_TIMEOUT_MS: String(timeoutMs), NODE_ENV: 'test', OPENROUTER_API_KEY: '' },
+    stdio: 'ignore'
+  });
+  const get = (route, options) => fetch(`http://127.0.0.1:${port}${route}`, {
+    headers: { authorization: 'Bearer worker-test' }, ...options
+  });
+  try {
+    await waitFor(async () => {
+      try { await get('/api/roles'); return true; } catch { return false; }
+    }, 'the server to listen');
+  } catch (error) {
+    child.kill();
+    await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
+    throw error;
+  }
+  return { child, get };
+}
+
+async function waitForMarker(marker, text) {
+  await waitFor(() => (fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : '').includes(text),
+    `the spend worker marker ${JSON.stringify(text)}`);
+}
+
+async function stopServer(child) {
+  child.kill();
+  await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
+}
+
+test('a spend worker that exits 0 without a result rejects the state refresh', async () => {
+  const control = path.join(dir, 'worker-exit0.mode');
+  const marker = path.join(dir, 'worker-exit0.log');
+  fs.writeFileSync(control, 'exit0');
+  fs.writeFileSync(marker, '');
+  const preload = workerPreload(control, marker);
+  const port = await freePort();
+  // Long timeout: a rejection well below it proves the exit path settled the
+  // promise rather than the timeout doing it.
+  const { child, get } = await startWorkerServer(preload, port, 10_000);
+  try {
+    // Let the startup warm build consume its exit first, then truncate the log so
+    // the assertions below only describe the explicit request.
+    await waitForMarker(marker, 'terminate');
+    fs.writeFileSync(marker, '');
+    const started = performance.now();
+    const response = await get('/api/state', { signal: AbortSignal.timeout(8000) });
+    const elapsed = performance.now() - started;
+    assert.equal(response.status, 500);
+    assert.ok(elapsed < 5000, `worker exit rejected the refresh in ${Math.round(elapsed)}ms`);
+    const log = fs.readFileSync(marker, 'utf8');
+    assert.match(log, /create:exit0/);
+    assert.match(log, /terminate/);
+  } finally { await stopServer(child); }
+});
+
+test('a spend worker that never answers rejects after the timeout and the refresh recovers', async () => {
+  const control = path.join(dir, 'worker-hang.mode');
+  const marker = path.join(dir, 'worker-hang.log');
+  fs.writeFileSync(control, 'hang');
+  fs.writeFileSync(marker, '');
+  const preload = workerPreload(control, marker);
+  const port = await freePort();
+  const { child, get } = await startWorkerServer(preload, port, 150);
+  try {
+    await waitForMarker(marker, 'terminate');
+    fs.writeFileSync(marker, '');
+    const started = performance.now();
+    const response = await get('/api/state', { signal: AbortSignal.timeout(8000) });
+    const elapsed = performance.now() - started;
+    assert.equal(response.status, 500);
+    assert.ok(elapsed >= 140, `the worker timeout fired after ${Math.round(elapsed)}ms`);
+    const log = fs.readFileSync(marker, 'utf8');
+    assert.match(log, /create:hang/);
+    assert.match(log, /terminate/, 'the timed-out worker was not terminated');
+
+    // refreshInFlight cleared on rejection, so the next request retries and the
+    // successful worker result is cached again.
+    fs.writeFileSync(control, 'ok');
+    const recovered = await get('/api/state', { signal: AbortSignal.timeout(8000) });
+    assert.equal(recovered.status, 200);
+    const state = await recovered.json();
+    assert.ok(state.scan && state.capabilities, 'a later state refresh did not recover');
+  } finally { await stopServer(child); }
 });

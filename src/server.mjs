@@ -160,24 +160,33 @@ async function state({ refresh = false, updateClaudeMd = false } = {}) {
 // worker so a large history cannot stall the dashboard event loop; the shape it
 // returns is unchanged, so the state snapshot is identical.
 const HEALTH_URL = new URL('./health.mjs', import.meta.url).href;
-function spendFromSessionsAsync() {
+// A worker that never posts (or exits before posting) must not keep the state
+// refresh pending forever: refreshInFlight would never clear and every later
+// state() would wait on it. Tests inject a short timeout with
+// A2M_SPEND_TIMEOUT_MS.
+const SPEND_WORKER_TIMEOUT_MS = Number(process.env.A2M_SPEND_TIMEOUT_MS) || 30e3;
+function spendFromSessionsAsync({ timeoutMs = SPEND_WORKER_TIMEOUT_MS } = {}) {
   const code = `const { parentPort } = require('node:worker_threads');
 import(${JSON.stringify(HEALTH_URL)}).then((m) => parentPort.postMessage(m.spendFromSessions()))
   .catch((error) => { throw error; });`;
   return new Promise((resolve, reject) => {
     let settled = false;
+    let timer = null;
     const worker = new Worker(code, { eval: true });
     const finish = (fn, value) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       worker.terminate().catch(() => {});
       fn(value);
     };
+    timer = setTimeout(() => finish(reject, new Error('spendFromSessions worker timed out after ' + timeoutMs + 'ms')), timeoutMs);
+    timer.unref?.();
     worker.once('message', (value) => finish(resolve, value));
     worker.once('error', (error) => finish(reject, error));
-    worker.once('exit', (exitCode) => {
-      if (exitCode !== 0) finish(reject, new Error('spendFromSessions worker exited with code ' + exitCode));
-    });
+    // Any exit before a result is a failure, including exit code 0: the worker
+    // only exits after posting its message on the success path.
+    worker.once('exit', (exitCode) => finish(reject, new Error('spendFromSessions worker exited before returning a result (code ' + exitCode + ')')));
   });
 }
 

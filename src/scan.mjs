@@ -143,9 +143,24 @@ export async function cliModelsAsync(def, { file = path.join(P.STATE_DIR, 'cli-m
 
 // providerModels('agy') shells out with spawnSync. The async scan lists the same
 // account models here instead, on the shared queue, and keeps the same 10-minute
-// freshness for a live listing. A missing binary or an empty listing returns null
-// so collectAgents falls back to discoverAgyModels (and its FALLBACK list) exactly
-// as before; only the successful path is off the event loop.
+// freshness for a live listing. A missing binary, a failed listing or an empty
+// listing returns the known FALLBACK list directly: calling providerModels('agy')
+// here would run another spawnSync on the event loop, which is the blocking path
+// this async listing exists to avoid.
+// Keep this list in sync with FALLBACK in src/agy.mjs (the sync path's source).
+const AGY_FALLBACK_MODELS = [
+  'gemini-3.7-flash-high',
+  'gemini-3.7-flash-medium',
+  'gemini-3.7-flash-low',
+  'gemini-3.6-flash-high',
+  'gemini-3.6-flash-medium',
+  'gemini-3.6-flash-low',
+  'gemini-3.1-pro-high',
+  'gemini-3.1-pro-low',
+  'claude-sonnet-4-6',
+  'claude-opus-4-6-thinking',
+  'gpt-oss-120b-medium'
+];
 const AGY_MODELS_TTL = 10 * 60e3;
 const agyModelsCache = { at: 0, models: null };
 
@@ -153,14 +168,14 @@ async function agyModelsAsync(run, now = Date.now()) {
   if (!AGENTS.some((def) => def.id === 'agy')) return null;
   if (agyModelsCache.models && now - agyModelsCache.at < AGY_MODELS_TTL) return agyModelsCache.models;
   const bin = which('agy');
-  if (!bin) return null;
+  if (!bin) return AGY_FALLBACK_MODELS;
   try {
     const models = parseAgyModelsOutput(await run(bin, ['models'], { timeout: 5000, encoding: 'utf8' }));
-    if (!models.length) return null;
+    if (!models.length) return AGY_FALLBACK_MODELS;
     agyModelsCache.at = now;
     agyModelsCache.models = models;
     return models;
-  } catch { return null; }
+  } catch { return AGY_FALLBACK_MODELS; }
 }
 
 export function readCatalog() {
@@ -583,9 +598,9 @@ export async function scanAllAsync({ run = execText } = {}) {
       try { project.branch = (await limited('git', ['-C', project.dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' })).trim(); } catch {}
     }))
   ]);
-  const providerModelsFor = agyModels
-    ? (id) => (id === 'agy' ? agyModels : providerModels(id))
-    : providerModels;
+  // Never route agy back through providerModels here, even when the async
+  // listing failed: that call would block the event loop in spawnSync.
+  const providerModelsFor = (id) => (id === 'agy' ? (agyModels || AGY_FALLBACK_MODELS) : providerModels(id));
   return { ...header, orca, agents: collectAgents((def) => models.get(def.id) || [], providerModelsFor),
     coordinators: scanCoordinators(), projects, excluded: [...EXCLUDED] };
 }
