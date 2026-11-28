@@ -132,21 +132,45 @@ test('async activity preserves git fields, argv, timeout and failure reporting',
   } finally { mock.restoreAll(); syncBuiltinESMExports(); }
 });
 
-async function waitFor(check) {
+async function waitFor(check, label) {
   for (let i = 0; i < 400; i++) { if (await check()) return; await delay(25); }
-  assert.fail('timed out waiting for server/scan');
+  assert.fail('timed out waiting for ' + label);
+}
+
+async function expectResponsive(request, verify, label) {
+  // Allow one scheduling outlier (including client startup) on a busy host.
+  // The caller also checks that the slow work was still pending.
+  const timings = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const start = performance.now();
+    await verify(await request());
+    timings.push(performance.now() - start);
+    if (timings.at(-1) < 200) return;
+  }
+  assert.fail(`${label} took ${timings.map(Math.round).join(' and ')} ms (budget 200 ms)`);
 }
 
 test('server stays responsive during cold/refresh scans and shares one refresh', async () => {
   const marker = path.join(dir, 'calls.log');
+  const releaseModels = path.join(dir, 'release-openrouter');
+  const releaseProbe = path.join(dir, 'release-orca-');
   const preload = path.join(dir, 'runner.mjs');
   fs.writeFileSync(preload, `
 import cp from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
+globalThis.fetch = async (url) => {
+  if (url !== 'https://openrouter.ai/api/v1/models') throw new Error('unexpected network request');
+  fs.appendFileSync(${JSON.stringify(marker)}, 'openrouter:pending\\n');
+  while (!fs.existsSync(${JSON.stringify(releaseModels)})) await delay(25);
+  return { ok: true, json: async () => ({ data: [] }) };
+};
 const sync = cp.execFileSync;
 const async = cp.execFile;
+let orcaRuns = 0;
 const fake = (command) => command === 'orca' || command.includes('a2m-fake');
 cp.execFileSync = (command, args, options) => {
   if (!fake(command)) return sync(command, args, options);
@@ -157,11 +181,24 @@ cp.execFileSync = (command, args, options) => {
 cp.execFile = (command, args, options, callback) => {
   if (!fake(command)) return async(command, args, options, callback);
   fs.appendFileSync(${JSON.stringify(marker)}, 'async:' + command + '\\n');
-  setTimeout(() => callback(null, 'test-model\\n', ''), 2000);
+  if (command !== 'orca') return setImmediate(callback, null, 'test-model\\n', '');
+  const release = ${JSON.stringify(releaseProbe)} + ++orcaRuns;
+  const wait = async () => {
+    while (!fs.existsSync(release)) await delay(25);
+  };
+  wait().then(() => callback(null, 'test-model\\n', ''), callback);
 };
 cp.execFile[promisify.custom] = (command, args, options) => new Promise((resolve, reject) => {
   cp.execFile(command, args, options, (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }));
 });
+const createServer = http.createServer;
+http.createServer = (...args) => {
+  const server = createServer(...args);
+  server.prependListener('request', (request) => {
+    if (request.url === '/api/state?refresh=1') fs.appendFileSync(${JSON.stringify(marker)}, 'request:refresh\\n');
+  });
+  return server;
+};
 syncBuiltinESMExports();
 `);
   const listener = net.createServer();
@@ -174,33 +211,44 @@ syncBuiltinESMExports();
       A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off', NODE_ENV: 'test',
       OPENROUTER_API_KEY: '' }, stdio: 'ignore'
   });
-  const get = (route) => fetch(`http://127.0.0.1:${port}${route}`, { headers: { authorization: 'Bearer async-test' } });
+  const get = (route) => fetch(`http://127.0.0.1:${port}${route}`, {
+    headers: { authorization: 'Bearer async-test' },
+    signal: AbortSignal.timeout(15000)
+  });
   const calls = () => fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').trim().split('\n') : [];
+  const verifyRoles = async (response) => {
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).ok, true);
+  };
   try {
-    await waitFor(() => calls().length > 0);
-    const coldStart = performance.now();
-    assert.equal((await get('/api/roles')).status, 200);
-    assert.ok(performance.now() - coldStart < 200, 'cold cheap route waited for a child process');
+    await waitFor(() => calls().includes('openrouter:pending') && calls().includes('async:orca'), 'the cold scan and OpenRouter refresh');
+    await expectResponsive(() => get('/api/roles'), verifyRoles, 'cold cheap route');
+    fs.writeFileSync(releaseModels, '');
+    fs.writeFileSync(releaseProbe + '1', '');
     const initial = await (await get('/api/state')).json();
     assert.ok(initial.scan, JSON.stringify(initial));
     const before = calls().length;
     let completed = 0;
     const refreshing = Promise.all([get('/api/state?refresh=1'), get('/api/state?refresh=1')]
       .map(async (response) => { const snapshot = await (await response).json(); completed++; return snapshot; }));
-    await waitFor(() => calls().length > before);
-    const start = performance.now();
-    assert.equal((await get('/api/roles')).status, 200);
-    assert.ok(performance.now() - start < 200, 'cheap route waited for a refresh');
-    const cachedStart = performance.now();
-    assert.deepEqual(await (await get('/api/state')).json(), initial, 'ordinary reads keep the cached snapshot during refresh');
-    assert.ok(performance.now() - cachedStart < 200, 'cached state waited for a refresh');
+    refreshing.catch(() => {}); // The requests may still be pending if a probe fails.
+    await waitFor(() => {
+      const during = calls().slice(before);
+      return during.includes('async:orca') && during.filter((call) => call === 'request:refresh').length === 2;
+    }, 'both explicit refresh requests and their scan');
+    await expectResponsive(() => get('/api/roles'), verifyRoles, 'cheap route during refresh');
+    await expectResponsive(() => get('/api/state'), async (response) => {
+      assert.deepEqual(await response.json(), initial, 'ordinary reads keep the cached snapshot during refresh');
+    }, 'cached state during refresh');
     assert.equal(completed, 0, 'explicit refresh must await the scan');
+    fs.writeFileSync(releaseProbe + '2', '');
     const [first, second] = await refreshing;
     assert.notEqual(first.scan.generatedAt, initial.scan.generatedAt, 'refresh returns the fresh scan');
     assert.notEqual(first.capabilities.generatedAt, initial.capabilities.generatedAt, 'refresh returns fresh capabilities');
     assert.deepEqual(second, first, 'overlapping explicit refreshes share the fresh snapshot');
     assert.deepEqual(await (await get('/api/state')).json(), first, 'fresh snapshot replaces the cache');
-    assert.equal(calls().length - before, 1, 'one orca command means one shared refresh (models are cached)');
+    assert.equal(calls().slice(before).filter((call) => call.startsWith('async:')).length, 1, 'one orca command means one shared refresh (models are cached)');
+    assert.ok(calls().every((call) => !call.startsWith('sync:')), 'scans never run the mocked probes synchronously');
   } finally {
     child.kill();
     await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));

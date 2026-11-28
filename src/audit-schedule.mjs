@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as P from './paths.mjs';
-import { scanAllAsync } from './scan.mjs';
+import { scanProjectInventory } from './scan.mjs';
 import { readFleet } from './lane.mjs';
 import { createRegistryStore } from './capability-registry.mjs';
 import { auditFleet, auditMarkdown, auditSummaryLine, dispatchRuns } from './fleet-audit.mjs';
@@ -156,7 +156,7 @@ export async function scheduleTick({ now = Date.now(), deps = {} } = {}) {
 async function runScheduledTick({ stateFile, date, stamp, at, deps }) {
   const {
     reportDir = P.dataFile('fleet-audit'),
-    scanAll = scanAllAsync,
+    scanAll = async () => ({ home: P.HOME, projects: await scanProjectInventory() }),
     refreshProviderCredits: refresh = refreshProviderCredits,
     inboxFile,
     coordinationOptions
@@ -167,10 +167,14 @@ async function runScheduledTick({ stateFile, date, stamp, at, deps }) {
   let credits = null;
   const saveState = () => writePrivate(stateFile, JSON.stringify(state, null, 2) + '\n');
   const post = ({ status, project, severity, detail, summary }) => {
-    const { event } = normalizeCoordinationEvent({
-      type: 'supervision.report', actor: 'hermes', to: 'claude', status, project, severity, detail, data: { summary }
-    }, { now: date });
-    try { recordCoordination(event, coordinationOptions); } catch { /* the inbox is written independently */ }
+    const input = {
+      at, type: 'supervision.report', actor: 'hermes', to: 'claude', status, project, severity, detail, data: { summary }
+    };
+    // Let the recorder assign a fresh correlation ID. Passing a normalized
+    // event makes it replay the logs to look for an existing handoff.
+    let event;
+    try { ({ event } = recordCoordination(input, coordinationOptions)); } catch { /* the inbox is written independently */ }
+    event ||= normalizeCoordinationEvent(input, { now: date }).event;
     if (appendCoordinationInbox(event, { file: inboxFile })) {
       posted.push(event);
       return true;
