@@ -9,22 +9,26 @@ import { createAssessor, createAssessmentStore, readProjectFleet } from '../src/
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { createPlanStore } from '../src/plan.mjs';
 
-test('T17a r2 S3: the private dispatcher copy is unaffected by later changes to the checked file', () => {
+test('T17a r2 S3 + T17d B1: the private copy is content-addressed, 0700, kept, and unaffected by later changes', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-disp-'));
+  const store = path.join(dir, 'state', 'dispatchers');
   const file = path.join(dir, 'agent-dispatch');
   fs.writeFileSync(file, '#!/bin/sh\necho checked\n'); fs.chmodSync(file, 0o755);
-  const copy = privateDispatcherCopy(file);
-  assert.equal(copy.ok, true, copy.error);
-  assert.equal(fs.statSync(copy.path).mode & 0o777, 0o700);
-  assert.equal(fs.statSync(path.dirname(copy.path)).mode & 0o777, 0o700);
+  const a = privateDispatcherCopy(file, { dir: store });
+  assert.equal(a.ok, true, a.error);
+  assert.equal(fs.statSync(a.path).mode & 0o777, 0o700);
+  assert.equal(fs.statSync(store).mode & 0o777, 0o700);
+  const again = privateDispatcherCopy(file, { dir: store });
+  assert.equal(again.path, a.path, 'same content reuses the same copy');
   fs.writeFileSync(file, '#!/bin/sh\necho swapped\n');
-  assert.match(fs.readFileSync(copy.path, 'utf8'), /checked/);
-  copy.cleanup();
-  assert.equal(fs.existsSync(path.dirname(copy.path)), false);
+  assert.match(fs.readFileSync(a.path, 'utf8'), /checked/, 'the checked copy did not change');
+  assert.ok(fs.existsSync(a.path), 'kept for agent-dispatch --bg, which re-executes "$(realpath "$0")"');
+  const b = privateDispatcherCopy(file, { dir: store });
+  assert.notEqual(b.path, a.path);
 });
 
 test('privateDispatcherCopy reports a missing file instead of throwing', () => {
-  const r = privateDispatcherCopy('/nonexistent/agent-dispatch');
+  const r = privateDispatcherCopy('/nonexistent/agent-dispatch', { dir: fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-store-')) });
   assert.equal(r.ok, false);
   assert.match(r.error, /cannot copy dispatcher/);
 });
@@ -64,4 +68,20 @@ test('T17b r3 N2: the supervisor reassessment re-checks an untrusted job and hol
   const held = a.deps.store.get(sub.job.id);
   assert.equal(held.state, 'awaiting-orchestrator');
   assert.match(JSON.stringify(held), /reassessment refused/);
+});
+
+test('T17d B1: a dispatcher that re-executes "$(realpath "$0")" in the background still runs from the private copy', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-bg-'));
+  const marker = path.join(dir, 'ran-in-background');
+  const file = path.join(dir, 'agent-dispatch');
+  // Mirrors agent-dispatch --bg: the foreground call re-runs itself detached and returns at once.
+  fs.writeFileSync(file, `#!/bin/sh\nif [ "$1" = "--bg" ]; then nohup "$(realpath "$0")" child > /dev/null 2>&1 < /dev/null & exit 0; fi\nsleep 0.3; echo ok > "${marker}"\n`);
+  fs.chmodSync(file, 0o755);
+  const copy = privateDispatcherCopy(file, { dir: path.join(dir, 'store') });
+  assert.equal(copy.ok, true, copy.error);
+  const run = spawnSync(copy.path, ['--bg'], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  for (let i = 0; i < 40 && !fs.existsSync(marker); i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(fs.existsSync(marker), true, 'the background re-exec found its own copy');
 });

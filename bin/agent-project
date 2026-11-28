@@ -230,7 +230,6 @@ function main() {
     if (!copy.ok) { console.error(`agent-project: ${copy.error}; refusing to run it`); return 2; }
   }
   const run = spawnSync(copy ? copy.path : dispatcher, args, { stdio: 'inherit', env, cwd: project });
-  if (copy) copy.cleanup();
   if (run.error) {
     recordCoordination({ type: 'dispatch.failed', project: path.basename(project), objective, taskId, agent: result.lane.agent, correlationId, handoffId, actor: 'dispatcher', status: 'failed', detail: run.error.message, data: { branch, error: run.error.code || 'spawn_error' } });
     console.error('agent-project: ' + run.error.message);
