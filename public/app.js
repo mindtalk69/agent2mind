@@ -336,8 +336,8 @@ async function load(refresh, forceCapabilities) {
     if (Array.isArray(S?.scan?.projects)) S.scan.projects.sort(byProjectName);
     render();
     // Lane-health audits are expensive (one fleet audit per project), so a
-    // state rescan never refreshes them implicitly. Only the Projects Rescan
-    // action (applyRescanDocs) asks for fetchLaneAudit(true).
+    // state rescan never refreshes them implicitly. Only the Refresh state
+    // action (archRefreshState) asks for a lane-audit refresh.
     fetchLaneAudit(false);
   } finally {
     projectsLoadEnd();
@@ -9284,6 +9284,10 @@ async function archRefreshState() {
   if (label) label.textContent = 'Refreshing…';
   try {
     await load(true, true);
+    // The header/Architecture Refresh state button is the lane-health
+    // refresh trigger. load() never refreshes the audit implicitly
+    // (it only joins the flight), so ask for the refresh here.
+    fetchLaneAudit(true);
     archLog('observe', 'State refreshed', `${S.summary.ready}/${S.summary.agents} agents ready · ${S.scan.projects.length} projects`, 'cyan');
     toast('state refreshed');
   } catch (e) {
@@ -9652,10 +9656,6 @@ async function applyRescanDocs() {
     toast(`docs updated: ${written} file(s)${errors ? `; ${errors} project(s) failed` : ''}`);
     closeRescan();
     await load(true);
-    // The one Rescan path that refreshes lane health: docs were rewritten,
-    // so the cached audit may be stale. Queues behind load()'s own audit
-    // fetch when that is still in flight.
-    fetchLaneAudit(true);
   } catch (e) { toast('rescan failed: ' + String(e.message || e)); }
 }
 function closeRescan() {

@@ -149,3 +149,17 @@ test('createProjectsAuditCache does not poison the cache when compute throws', a
   assert.equal(await cache.get(), 'recovered');
   assert.equal(calls, 2);
 });
+
+test('createProjectsAuditCache recovers when compute throws synchronously', async () => {
+  let calls = 0;
+  const cache = createProjectsAuditCache({
+    compute: () => {
+      if (++calls === 1) throw new Error('sync boom');
+      return Promise.resolve('recovered');
+    },
+    now: () => 1000
+  });
+  await assert.rejects(cache.get(), /sync boom/);
+  assert.equal(await cache.get(), 'recovered');
+  assert.equal(calls, 2);
+});

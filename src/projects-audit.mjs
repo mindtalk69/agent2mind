@@ -44,23 +44,22 @@ export function createProjectsAuditCache({ compute, ttlMs = 5 * 60e3, now = Date
   let hasCache = false;
   let cachedAt = 0;
   let cachedValue;
-  let flight = null; // { promise, started }
+  let flight = null; // { promise }
   let queued = null; // promise of the single post-flight refresh run, if any
 
   function startCompute() {
-    const entry = { started: now() };
-    entry.promise = (async () => {
-      try {
-        const value = await compute();
-        cachedAt = now();
-        cachedValue = value;
-        hasCache = true;
-        return value;
-      } finally {
-        if (flight === entry) flight = null;
-      }
-    })();
+    // flight is assigned before compute is invoked, so a compute that throws
+    // synchronously still leaves a tracked entry whose finally clears it.
+    const entry = {};
     flight = entry;
+    entry.promise = Promise.resolve().then(compute).then((value) => {
+      cachedAt = now();
+      cachedValue = value;
+      hasCache = true;
+      return value;
+    }).finally(() => {
+      if (flight === entry) flight = null;
+    });
     return entry;
   }
 
@@ -80,8 +79,6 @@ export function createProjectsAuditCache({ compute, ttlMs = 5 * 60e3, now = Date
     if (!refresh && hasCache && at - cachedAt < ttlMs) return Promise.resolve(cachedValue);
     if (!flight) return startCompute().promise;
     if (!refresh) return flight.promise;
-    // A computation that started after the refresh arrived already covers it.
-    if (flight.started > at) return flight.promise;
     return refreshAfter(flight);
   }
 
