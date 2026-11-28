@@ -53,13 +53,20 @@ if (cmd === 'claude-hooks') { // exits; needs no machine scan
   const { runClaudeHooksCli } = await import('./claude-hooks.mjs');
   process.exit(runClaudeHooksCli(process.argv.slice(3), { home: P.HOME }));
 }
-const scan = scanAll();
-const rows = [];
-for (const p of scan.projects) { try { rows.push(...parseRoutingLog(fs.readFileSync(path.join(p.dir, 'tasks', 'ROUTING-LOG.md'), 'utf8'))); } catch {} }
-const health = fleetHealth(rows);
-const strategy = S.loadStrategy(scan);
+let cachedScan;
+const getScan = () => (cachedScan ??= scanAll());
+let cachedStrategy;
+const getStrategy = () => (cachedStrategy ??= S.loadStrategy(getScan()));
+
+function getHealth() {
+  const rows = [];
+  for (const p of getScan().projects) { try { rows.push(...parseRoutingLog(fs.readFileSync(path.join(p.dir, 'tasks', 'ROUTING-LOG.md'), 'utf8'))); } catch {} }
+  return fleetHealth(rows);
+}
 
 if (cmd === 'scan') {
+  const scan = getScan();
+  const health = getHealth();
   console.log(`home ${scan.home} · orca ${scan.orca || 'n/a'}`);
   for (const a of scan.agents) {
     const h = health.agents[a.id] || {};
@@ -82,7 +89,7 @@ if (cmd === 'scan') {
   process.exit(0);
 }
 if (cmd === 'plan') {
-  const plan = S.buildPlan(strategy, scan, { updateClaudeMd: process.argv.includes('--claude-md') });
+  const plan = S.buildPlan(getStrategy(), getScan(), { updateClaudeMd: process.argv.includes('--claude-md') });
   for (const c of plan.changes) {
     console.log(`\n[${c.kind}] ${c.file}`);
     const b = c.before.split('\n').length, a = c.after.split('\n').length;
@@ -93,7 +100,7 @@ if (cmd === 'plan') {
 }
 if (cmd === 'apply') {
   const yes = process.argv.includes('--yes');
-  const plan = S.buildPlan(strategy, scan, { updateClaudeMd: process.argv.includes('--claude-md') });
+  const plan = S.buildPlan(getStrategy(), getScan(), { updateClaudeMd: process.argv.includes('--claude-md') });
   const res = S.applyPlan(plan, { confirm: yes });
   console.log(JSON.stringify(res, null, 2));
   process.exit(res.applied ? 0 : 1);
@@ -149,6 +156,7 @@ if (cmd === 'key') {
   if (sub === 'rm') { console.log(OR.removeKey() ? 'key file removed (pi/opencode auth untouched)' : 'no key file to remove'); process.exit(0); }
 }
 if (cmd === 'lane') {
+  const scan = getScan();
   // `lane <project>` takes a project name (as every other command does) or a path.
   const arg = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
   const project = arg ? ((scan.projects || []).find((p) => p.name === arg)?.dir || path.resolve(arg)) : process.cwd();
@@ -219,18 +227,20 @@ if (cmd === 'lane') {
   process.exit(r.ok ? 0 : 2);
 }
 if (cmd === 'audit') {
-  // Same project resolution as `lane`: a scanned project name or a path.
+  // Only a project name needs a lookup. The audit uses the saved capabilities snapshot.
   const arg = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
-  const projectRoot = path.resolve(arg ? ((scan.projects || []).find((p) => p.name === arg)?.dir || path.resolve(arg)) : process.cwd());
+  const project = arg && path.basename(arg) === arg ? getScan().projects.find((p) => p.name === arg) : null;
+  const projectRoot = path.resolve(project?.dir || arg || process.cwd());
   const sinceArg = process.argv.includes('--since') ? process.argv[process.argv.indexOf('--since') + 1] : null;
   const since = sinceArg == null || sinceArg === '' || !Number.isFinite(Number(sinceArg)) ? undefined : Number(sinceArg);
-  const { ok, report, error } = await runFleetAudit({ projectRoot, scan, since, refreshCredits: process.argv.includes('--credits') });
+  const { ok, report, error } = await runFleetAudit({ projectRoot, since, refreshCredits: process.argv.includes('--credits') });
   if (!ok) { console.error('audit: ' + error); process.exit(2); }
   if (process.argv.includes('--json')) { console.log(JSON.stringify(report, null, 2)); process.exit(0); }
   console.log(auditMarkdown(report));
   process.exit(0);
 }
 if (cmd === 'sweeps') {
+  const scan = getScan();
   const valueOf = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] || '' : '');
   const target = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
   const projects = target ? scan.projects.filter((project) => project.name === target) : scan.projects;
@@ -331,6 +341,7 @@ if (cmd === 'assign') {
   }
   const target = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : '';
   if (!target) { console.error(usage); process.exit(2); }
+  const scan = getScan();
   const project = scan.projects.find((p) => p.name === target || p.dir === path.resolve(target));
   if (!project) { console.error(`unknown project: ${target} (known: ${scan.projects.map((p) => p.name).join(', ')})`); process.exit(2); }
   const valueOf = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] || '' : '');
@@ -359,6 +370,7 @@ if (cmd === 'assign') {
   }
   const routing = loadRoutingPolicy();
   const allowed = task.taskType && routing.rules && routing.rules[task.taskType] ? new Set(routing.rules[task.taskType]) : null;
+  const strategy = getStrategy();
   const capacity = lanes.length ? buildCapacity({ agents: scan.agents, strategy: strategy.agents, projects: scan.projects }) : {};
   const workers = lanes
     .filter((l) => !allowed || allowed.has(l.agent))
@@ -495,7 +507,7 @@ if (cmd === 'workplan') {
     const found = readFleet(plan.projectRoot);
     if (found.error) return { fleet: { ok: false, error: found.error }, workers: [] };
     const lanes = (found.fleet.lanes || []).filter((lane) => lane && lane.agent);
-    const capacity = lanes.length ? buildCapacity({ agents: scan.agents, strategy: strategy.agents, projects: scan.projects }) : {};
+    const capacity = lanes.length ? buildCapacity({ agents: getScan().agents, strategy: getStrategy().agents, projects: getScan().projects }) : {};
     return {
       fleet: {
         ok: true,
@@ -512,7 +524,7 @@ if (cmd === 'workplan') {
         }))
       },
       workers: lanes.map((lane) => {
-        const agent = scan.agents.find((a) => a.id === lane.agent) || {};
+        const agent = getScan().agents.find((a) => a.id === lane.agent) || {};
         const model = lane.model || (agent.model && agent.model.value) || null;
         const modelRow = model ? (agent.models || []).find((row) => row.id === model) : null;
         return {
@@ -573,7 +585,7 @@ if (cmd === 'workplan') {
   if (action === 'validate') {
     const plan = need(store.get(idArg));
     const { fleet, workers } = fleetFor(plan);
-    const evaluation = validatePlan(plan, { fleet, workers, policy: { ...strategy.policy, ...fleet?.policy } });
+    const evaluation = validatePlan(plan, { fleet, workers, policy: { ...getStrategy().policy, ...fleet?.policy } });
     const next = applyValidation(plan, evaluation);
     const saved = save(next);
     emit(saved, 'plan.validated', {
@@ -620,7 +632,7 @@ if (cmd === 'workplan') {
   if (action === 'gate') {
     const plan = need(store.get(idArg));
     const { fleet, workers } = fleetFor(plan);
-    const result = dispatchGate(plan, { taskId: flag('task') || null, revision: flag('revision') ? Number(flag('revision')) : null, workers, policy: { ...strategy.policy, ...fleet?.policy } });
+    const result = dispatchGate(plan, { taskId: flag('task') || null, revision: flag('revision') ? Number(flag('revision')) : null, workers, policy: { ...getStrategy().policy, ...fleet?.policy } });
     if (json) { console.log(JSON.stringify(result, null, 2)); process.exit(result.ok || result.duplicate ? 0 : 4); }
     if (result.ok) console.log(`dispatch ${result.taskId} → ${result.assignment ? `${result.assignment.agent}/${result.assignment.model}` : 'assigned lane'} (revision ${result.revision})`);
     else for (const blocker of result.blockers) console.log(`blocked ${blocker.code}: ${blocker.detail}`);
@@ -630,7 +642,7 @@ if (cmd === 'workplan') {
   if (action === 'mark-dispatched') {
     const plan = need(store.get(idArg));
     const { fleet, workers } = fleetFor(plan);
-    const gate = dispatchGate(plan, { taskId: flag('task'), workers, policy: { ...strategy.policy, ...fleet?.policy } });
+    const gate = dispatchGate(plan, { taskId: flag('task'), workers, policy: { ...getStrategy().policy, ...fleet?.policy } });
     if (!gate.ok) {
       for (const blocker of gate.blockers) console.error(`workplan: ${blocker.code}: ${blocker.detail}`);
       process.exit(4);
@@ -717,12 +729,14 @@ if (cmd === 'bootstrap') {
   // persisted strategy (or its keys) for "the fleet"; otherwise --all sweeps
   // unrelated repos such as sim-koreksi-old into the fleet.
   const persisted = (() => {
+    if (!all) return [];
+    const strategy = getStrategy();
     try { return Object.keys(JSON.parse(fs.readFileSync(P.DATA_FILE, 'utf8')).projects || {}); }
     catch { return Object.keys(strategy.projects || {}); }
   })();
   const fleet = new Set(persisted);
   const names = all
-    ? scan.projects.map((p) => p.name).filter((n) => n !== self && fleet.has(n))
+    ? getScan().projects.map((p) => p.name).filter((n) => n !== self && fleet.has(n))
     : target ? [target] : [];
   if (!names.length) {
     console.error('usage: node src/cli.mjs bootstrap <project>|--all [--yes]');
@@ -731,7 +745,7 @@ if (cmd === 'bootstrap') {
   let failed = 0;
   for (const project of names) {
     try {
-      const plan = bootstrapPlan({ project, strategy, scan });
+      const plan = bootstrapPlan({ project, strategy: getStrategy(), scan: getScan() });
       console.log(`${project}  (${plan.stack})  ${plan.dir}`);
       for (const e of plan.entries) console.log('  ' + e.action.padEnd(7) + e.file.padEnd(24) + e.note);
       if (yes) {
@@ -762,12 +776,12 @@ if (cmd === 'tooling') {
     console.log('\nthird-party tools: RTK, jCodeMunch (free for non-commercial use), TokenEconomizer, uv.');
     console.log('Review docs/THIRD-PARTY.md. Applying requires: --yes --accept-third-party.');
   }
-  const names = all ? scan.projects.map((p) => p.name) : [name];
+  const names = all ? getScan().projects.map((p) => p.name) : [name];
   let failed = 0;
   let installShown = false;
   for (const project of names) {
     try {
-      const plan = toolingPlan({ project, scan });
+      const plan = toolingPlan({ project, scan: getScan() });
       const s = plan.status;
       console.log(`\n${project}  ${plan.dir}`);
       console.log(`  before: rtk=${s.rtk ? 'yes' : 'no'} codex-hook=${s.codexHook ? 'yes' : 'no'} agents-policy=${s.agentsPolicy ? 'yes' : 'no'} claude-policy=${s.claudePolicy ? 'yes' : 'no'} te=${s.te ? 'yes' : 'no'}`);
@@ -824,6 +838,7 @@ if (cmd === 'new') {
   const arg = (k, d) => { const hit = process.argv.find((a) => a.startsWith('--' + k + '=')); return hit ? hit.split('=')[1] : d; };
   const stack = arg('stack', 'node');
   const lanes = (arg('lanes', '') || '').split(',').filter(Boolean);
+  const strategy = getStrategy();
   const out = scaffold({ name, stack, root: arg('root', undefined), git: arg('git', 'true') !== 'false', lanes, strategy });
   S.saveStrategy(strategy);
   console.log(JSON.stringify(out, null, 2));
@@ -838,14 +853,16 @@ if (cmd === 'policy') {
   if (!all && !target) { console.error('usage: node src/cli.mjs policy <project>|--all [--yes] [--refresh]'); process.exit(2); }
   let names;
   if (all) {
+    const strategy = getStrategy();
     try { names = Object.keys(JSON.parse(fs.readFileSync(P.DATA_FILE, 'utf8')).projects || {}); }
     catch { names = Object.keys(strategy.projects || {}); }
   } else names = [target];
   let planned = 0;
   for (const name of names) {
-    const project = scan.projects.find((p) => p.name === name);
+    const project = getScan().projects.find((p) => p.name === name);
     if (!project) { console.log(`${name}: not in the scan; skipped`); continue; }
     const facts = scanProject(project.dir, { stack: project.stack });
+    const strategy = getStrategy();
     const cfg = (strategy.projects && strategy.projects[name]) || {};
     const block = S.laneBlock(strategy, cfg.agents || [], { overrides: cfg.lanes });
     const policyFile = path.join(project.dir, POLICY_REL);
@@ -891,6 +908,7 @@ if (cmd === 'policy') {
   process.exit(0);
 }
 if (cmd === 'ladder') {
+  const scan = getScan();
   const name = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : scan.projects[0]?.name;
   if (!name) { console.error('no project found; pass a project name or set AGENT2MIND_PROJECT_ROOTS'); process.exit(2); }
   const project = scan.projects.find((p) => p.name === name);
@@ -898,7 +916,7 @@ if (cmd === 'ladder') {
   const rows = collectRows(scan.projects);
   let ladder;
   try {
-    ladder = buildLadder({ project: name, rows, scan, strategy, policy: loadRoutingPolicy() });
+    ladder = buildLadder({ project: name, rows, scan, strategy: getStrategy(), policy: loadRoutingPolicy() });
   } catch (e) { console.error(String(e.message || e)); process.exit(1); }
   const markdown = renderMarkdown(ladder);
   if (process.argv.includes('--json')) { console.log(JSON.stringify(ladder, null, 2)); process.exit(0); }
@@ -922,6 +940,7 @@ if (cmd === 'ladder') {
   process.exit(0);
 }
 if (cmd === 'context') {
+  const scan = getScan();
   const name = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : scan.projects[0]?.name;
   const project = name ? scan.projects.find((p) => p.name === name) : null;
   if (!project) { console.error(name ? `unknown project: ${name}` : 'no project found; pass a project name'); process.exit(2); }
@@ -957,7 +976,7 @@ if (cmd === 'provider') {
   };
   const has = (name) => process.argv.includes('--' + name);
   if (sub === 'list' || sub === 'show') {
-    const state = PR.providerState(strategy, scan);
+    const state = PR.providerState(getStrategy(), getScan());
     if (has('json')) { console.log(JSON.stringify(state, null, 2)); process.exit(0); }
     if (!state.providers.length) console.log('no providers registered. add one: node src/cli.mjs provider add --id azure-foundry --kind azure-foundry --endpoint <url> --models gpt-5.6-sol');
     for (const p of state.providers) {
@@ -985,6 +1004,7 @@ if (cmd === 'provider') {
   if (sub === 'remove' || sub === 'rm') {
     try {
       const id = process.argv[4];
+      const strategy = getStrategy();
       PR.removeProvider(id);
       const key = removeProviderKey(id);
       const unbound = PR.unbindProvider(strategy, id);
@@ -1035,14 +1055,14 @@ if (cmd === 'provider') {
     const agent = process.argv[4];
     if (!agent) { console.error('usage: node src/cli.mjs provider bind <agent> --provider <id> [--fallback <id>] [--model <id>]'); process.exit(2); }
     try {
-      const out = PR.bindProvider(strategy, { agent, provider: flag('provider', 'native'), fallback: flag('fallback'), model: flag('model') });
+      const out = PR.bindProvider(getStrategy(), { agent, provider: flag('provider', 'native'), fallback: flag('fallback'), model: flag('model') });
       S.saveStrategy(out.strategy);
       console.log(`${agent} → ${out.provider ? out.provider.id : 'native'}${out.fallback.length ? ' · fallback ' + out.fallback.map((p) => p.id).join(',') : ''} · model ${out.model || '—'}`);
       process.exit(0);
     } catch (e) { console.error(String(e.message || e)); process.exit(2); }
   }
   if (sub === 'env') {
-    for (const line of PR.providerEnvExports(strategy)) console.log(line);
+    for (const line of PR.providerEnvExports(getStrategy())) console.log(line);
     process.exit(0);
   }
   console.error('usage: node src/cli.mjs provider list|add|remove|key|test|bind|env [--json]');
@@ -1050,7 +1070,7 @@ if (cmd === 'provider') {
 }
 if (cmd === 'export') {
   const sp = spendFromSessions(); const g = gateStats();
-  process.stdout.write(S.exportMarkdown(strategy, scan, health, sp, g));
+  process.stdout.write(S.exportMarkdown(getStrategy(), getScan(), getHealth(), sp, g));
   process.exit(0);
 }
 console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|workplan|coordinate|coordination|claude-hooks|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
