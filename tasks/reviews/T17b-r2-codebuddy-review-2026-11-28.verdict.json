@@ -1,0 +1,55 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "T17b-security-mcp-submit",
+  "base": "590151c",
+  "head": "83ab2328c8f84d3992eb6d255160c91a5225ac79",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/hermes-cli.mjs",
+      "line": 44,
+      "summary": "The local/operator channel is intentionally unchecked; reproduced a local submit with outside paths dispatching, consistent with the documented same-user limit rather than authentication."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 470,
+      "summary": "Untrusted-package base and timeout still reach agent-project argv unchanged; reproduced base '--attack-ref' at dispatch, outside the guard's stated path scope."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 948,
+      "summary": "The authorize re-check validates paths.ok but not canonical equality; a swap to another valid project yields a successful override that the dispatch re-check then blocks."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/mcp-guard.mjs",
+      "line": 37,
+      "summary": "projectRoot must be a direct child of a configured root, so nested worktrees need AGENT2MIND_PROJECT_ROOTS pointed at their parent for the compact-brief MCP flow."
+    }
+  ],
+  "checks": [
+    "git diff 590151c 83ab232 read in full; only the six task-listed files changed; no implementation file edited by this review",
+    "node --test test/security-mcp-submit.test.mjs -> 7/7 pass (0 fail, 0 cancelled, 0 skipped)",
+    "npm test -> 1090/1090 pass (0 fail, 0 cancelled, 0 skipped)",
+    "offline harness reproduced compact-brief MCP submit dispatching with no planId and canonical paths",
+    "offline harness reproduced coordination event with channel:'local' being forced to 'coordination' and an outside-root coordination package triggering zero dispatches",
+    "offline harness reproduced MCP channel override, authorize rejection after brief symlink swap, reassess channel preservation, scheduled recovery channel preservation, local-channel acceptance of outside paths, and base reaching dispatch",
+    "dispatch re-check at src/assessment.mjs:750-757 confirmed before markDispatched at 758 and before deps.dispatch at 781",
+    "all api.submit/store.submit call sites enumerated (mcp/capabilities.mjs:329, src/assessment.mjs:955/973/1003/1019, src/hermes-cli.mjs:44); no additional route into the assessor",
+    "verdict JSON validated against the docs/review-verdict.md schema from branch agent/copilot/review-verdict: accept with zero blocking findings"
+  ],
+  "unverified": [
+    "No live MCP server, HTTP API, daemon supervisor, or real agent-project/agent-dispatch spawn was started (read-only review; no ports 7317/7417, no external network)",
+    "JEV/TypeSafe stubbed with accept/escalate; real-assessor acceptance of attacker-influenced packages not tested (out of scope)",
+    "Real production plan files not used for the residual planId-to-package binding case (N3-adjacent, pre-existing S3)",
+    "Windows path.delimiter, relative/trailing-separator AGENT2MIND_PROJECT_ROOTS entries, symlinked fleet.json outside the project, and multi-account AGENT2MIND_AGENT_HOME not exercised",
+    "agent-dispatch interpretation of --base not verified; only that the value reaches agent-project"
+  ]
+}
