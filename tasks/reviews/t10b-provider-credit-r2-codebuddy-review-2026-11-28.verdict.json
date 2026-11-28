@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t10b-provider-credit-r2",
+  "base": "8eddbc1",
+  "head": "3af8b1a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/provider-credit.mjs",
+      "line": 80,
+      "summary": "Promise.race bounds the audit and clears the wrapper timer, but does not abort the underlying OR.refreshCredits() fetch; a late completion can write a fresh-looking data/openrouter-credits.json after the audit returned unknown/timeout. No key or timer leak; aborting needs openrouter.mjs changes outside the diff."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/provider-credit.mjs",
+      "line": 96,
+      "summary": "now - at <= maxAgeMs accepts negative ages, so a future-dated at (clock rollback or hand-edited cache) stays fresh and keeps ok/low statuses for an account that may now be empty, instead of downgrading to unknown."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/provider-credit.mjs",
+      "line": 63,
+      "summary": "openrouterCredit passes OR's literal 'http 402' through unchanged, so an exhausted OpenRouter account signalled by HTTP 402 yields credit-unknown (info) rather than no-credit (block). The normal limit_remaining:0-with-200 path is correctly mapped to empty; PRD D5's 402 case is DeepSeek-specific."
+    }
+  ],
+  "checks": [
+    "git diff 8eddbc1 3af8b1a inspected: 5 files, +75/-11 (gitignore, provider-credit.mjs, task brief, provider-credit.test.mjs, readable.test.mjs)",
+    "node --test test/provider-credit.test.mjs test/fleet-audit.test.mjs: 33 tests, 33 pass, 0 fail, 0 skipped",
+    "npm test: 1266 tests, 1266 pass, 0 fail, 0 skipped",
+    "CLI audit . --credits with DEEPSEEK_API_KEY/OPENROUTER_API_KEY unset and temp state/home/data: exit 0, 10 lanes (0 ok / 0 stale / 10 not-routable from missing live evidence), credit statuses unknown, cache mode 600 with no key",
+    "Hung-OR timeout probe: timeout/unknown in ~20ms; active handles 1 before and after; no key in cache file",
+    "Late OR rejection probe: no unhandledRejection; result remains timeout/unknown",
+    "Fake-fetch HTTP 200/401/402/403/429/500 probe: only 402 gives payment-required -> empty; all other errors stay unknown",
+    "Stale boundary probe: at+24h fresh, at+24h+1ms unknown with 'stale cache from ...'; future at still fresh (see N2)",
+    "git check-ignore: generated data/provider-credits.json.<pid>.tmp ignored; unrelated .tmp paths not ignored",
+    "Code inspection: OWNER_ONLY is an exact single-path Set; .tmp files are excluded by EXT; unmapped agents still get credit null and no credit finding (N4 unchanged)",
+    "Rule 10 / karpathy-guidelines: surgical diff, each changed line traces to one round-1 fix, no speculative abstraction, behavioral tests added"
+  ],
+  "unverified": [
+    "No live provider calls (fake fetch only): real DeepSeek 402 response shape and real OpenRouter behaviour with a key not exercised",
+    "Brief's literal 'node src/cli.mjs audit agent2mind --credits' failed project-name resolution in this worktree; equivalent 'audit . --credits' with sanitized env was used instead",
+    "readable.test.mjs exemption checked by inspection only, not against an actual mode-600 data/provider-credits.json in the repo (read-only constraint)",
+    "Post-timeout behaviour of the still-running OR fetch (beyond the synthetic late-rejection probe) not verified",
+    "Real clock-rollback / future-dated cache scenario not reproduced (future-at result verified by probe, see N2)"
+  ]
+}
