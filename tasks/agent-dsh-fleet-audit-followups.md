@@ -51,3 +51,5 @@ npm test
 ## Constraints
 No new dependencies; read-only audit (writes nothing). Follow `.agents/skills/karpathy-guidelines/SKILL.md`.
 Budget: project default. Reviewers: codebuddy + muse.
+
+<!-- agent2mind: agent=dsh branch=agent/dsh/fleet-audit-followups base=030dd81 -->
