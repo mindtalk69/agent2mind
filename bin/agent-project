@@ -84,6 +84,10 @@ function main() {
   const fromFleet = fleetInfo.fleet && fleetInfo.fleet.runtime && fleetInfo.fleet.runtime.dispatcher;
   const projectChosen = !opts.dispatcher && !process.env.AGENT2MIND_DISPATCH && !!fromFleet;
   let dispatcher = opts.dispatcher || process.env.AGENT2MIND_DISPATCH || fromFleet || '/usr/local/bin/agent-dispatch';
+  // A relative operator path would resolve against the project when spawned (T17a round-2 review N1).
+  if ((opts.dispatcher || process.env.AGENT2MIND_DISPATCH) && !path.isAbsolute(dispatcher)) {
+    console.error(`agent-project: dispatcher ${dispatcher} must be an absolute path`); return 2;
+  }
   // A dispatcher named by the project's own fleet.json is untrusted until the operator allowed it.
   // From here on the checked real path is used, never the project's string (T17a F2).
   if (projectChosen) {

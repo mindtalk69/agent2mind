@@ -12,7 +12,7 @@ import {
   recordTaskAssessment, recordRevalidation
 } from './plan.mjs';
 import { assess } from './assessor.mjs';
-import { checkTaskPaths, isUntrusted } from './mcp-guard.mjs';
+import { checkTaskPaths, isUntrusted, dispatchArgErrors } from './mcp-guard.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
@@ -127,6 +127,7 @@ export function normalizeTaskPackage(input = {}) {
   if (!task.taskType) missing.push('taskType');
   if (task.planId && task.planRevision == null) missing.push('planRevision (required with planId)');
   if (task.authorization.dispatch && !task.brief) missing.push('brief (required to dispatch)');
+  for (const e of dispatchArgErrors({ base: task.base, timeout: task.timeout })) missing.push(e);
   return { task, missing, authorized: !!task.authorization.by };
 }
 
@@ -466,6 +467,9 @@ export function policyKey(task, local) {
 export function defaultDispatch({ task, lane, job }) {
   const bin = path.join(P.ROOT, 'bin', 'agent-project');
   const branch = `agent/${lane.agent}/${slug(task.id)}`;
+  // Defense in depth: never hand an option-looking base or timeout to agent-project argv.
+  const argErrors = dispatchArgErrors({ base: task.base, timeout: task.timeout });
+  if (argErrors.length) return { ok: false, error: 'invalid_dispatch_args', detail: argErrors.join('; '), branch };
   const args = [bin, '--project', task.projectRoot, '--agent', lane.agent, '--brief', task.brief, '--branch', branch, '--bg'];
   if (task.base) args.push('--base', task.base);
   if (task.timeout) args.push('--timeout', task.timeout);

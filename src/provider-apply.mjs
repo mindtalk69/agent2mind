@@ -48,10 +48,13 @@ export function plan({ targets = [defaultTarget()], agents = [], file, bindings 
           const provider = pid === binding.providerId ? resolved.provider : registry.providers.find((p) => p.id === pid);
           if (pid && !provider) throw new Error(`unknown provider: ${pid}`);
           const model = pid === binding.providerId ? resolved.model || agent.model : agent.providerModels?.[pid] || agent.model;
-          const changes = adapter.render({ provider, model, target });
+          // Render from the canonical home once, so a symlinked home flipped after validation cannot
+          // redirect the write (T17a round-2 review S2); homeBound is that same canonical path.
+          const home = realPathOf(target.home);
+          const changes = adapter.render({ provider, model, target: { ...target, home } });
           if (changes.reason) entry.skipped.push({ agent: id, reason: changes.reason });
           for (const change of changes) {
-            if (change.before !== change.after) entry.changes.push({ ...change, agent: id, homeBound: target.home });
+            if (change.before !== change.after) entry.changes.push({ ...change, agent: id, homeBound: home });
           }
         }
       } catch (error) {

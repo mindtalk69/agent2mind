@@ -1,0 +1,60 @@
+{
+  "id": "T17c-security-hardening",
+  "title": "Security hardening from the T17a/T17b reviews",
+  "taskType": "core",
+  "capabilities": [
+    "core",
+    "security"
+  ],
+  "impact": "high",
+  "acceptance": [
+    "isUntrusted is an allowlist: only an explicit 'local' channel is trusted",
+    "dispatch refuses a base that is not a plain git ref (no leading '-', safe charset) and a timeout that is not a duration, before agent-project argv",
+    "provider plan renders paths from the canonical (realpath) target home and tags homeBound with it, so a symlinked home flipped after validation cannot redirect writes",
+    "agent-project refuses a relative --dispatcher or AGENT2MIND_DISPATCH",
+    "regression tests; npm test green"
+  ],
+  "files": [
+    "src/mcp-guard.mjs",
+    "src/assessment.mjs",
+    "bin/agent-project",
+    "src/provider-apply.mjs",
+    "test/security-hardening.test.mjs",
+    "tasks/T17c-security-hardening.task.json"
+  ],
+  "verify": "node --test test/security-hardening.test.mjs && npm test",
+  "limits": {
+    "minutes": 30,
+    "costUsd": 5
+  },
+  "orchestratorException": {
+    "taskId": "T17c-security-hardening",
+    "reason": "Security hardening; auth/security changes are reserved for the orchestrator.",
+    "alternatives": [
+      "codex: core-capable, but security work is not delegated",
+      "Defer: rejected, operator asked for T17c (2026-11-28)"
+    ],
+    "advantage": "Small, targeted fixes at the existing single points (mcp-guard, defaultDispatch argv, provider plan rendering, agent-project dispatcher resolution), each with a regression test; residual S1/S3 documented.",
+    "files": [
+      "src/mcp-guard.mjs",
+      "src/assessment.mjs",
+      "bin/agent-project",
+      "src/provider-apply.mjs",
+      "test/security-hardening.test.mjs",
+      "tasks/T17c-security-hardening.task.json"
+    ],
+    "acceptance": [
+      "isUntrusted is an allowlist: only an explicit 'local' channel is trusted",
+      "dispatch refuses a base that is not a plain git ref (no leading '-', safe charset) and a timeout that is not a duration, before agent-project argv",
+      "provider plan renders paths from the canonical (realpath) target home and tags homeBound with it, so a symlinked home flipped after validation cannot redirect writes",
+      "agent-project refuses a relative --dispatcher or AGENT2MIND_DISPATCH",
+      "regression tests; npm test green"
+    ],
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "node --test test/security-hardening.test.mjs && npm test",
+    "review": "two independent reviewers (codebuddy, muse) per the T26 rule for security"
+  }
+}
