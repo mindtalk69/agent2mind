@@ -1,0 +1,55 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "review-gate-fix",
+  "base": "7c7d9b9",
+  "head": "74415b6",
+  "findings": [
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/review-gate.mjs",
+      "line": 94,
+      "summary": "consistent() fails closed only while section && !inFinding, so after the first heading finding a later table/prose/bare-bullet finding is treated as detail and ignored; a report '## Findings\\n### S1 - First (should-fix)\\n| B2 | blocking | Second |' with a verdict accept containing only S1 returns true and the gate accepts despite the declared B2 blocking finding. Reject table/id-shaped/prose content after a finding too and add a mixed heading+table test."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/review-gate.mjs",
+      "line": 110,
+      "summary": "A bullet finding with an indented continuation ('## Notes (non-blocking)' + '- N1 - text' wrapped onto the next line) is judged inconsistent because inFinding is set only for headings (:118), and a '- None.' bullet under '## Findings' is also rejected since the no-findings regex is only checked when no entry matched; both are false blocks of a clean review (fail-closed, so a note). Mirror detail handling for bullets and accept '- None.'/' - No findings.'."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 519,
+      "summary": "In the T27 async-dispatch path the rejection handler (:524) passes {...error, error, status: error.code}, so result() takes the run.error branch and a non-zero agent-project exit becomes error:1 with detail=error.message; the sync path returned error:'exit_1' plus the last four stdout/stderr lines. A failed review dispatch still blocks correctly, but the operator summary loses the worker tail and the exit_<code> shape. Map the rejection like the sync path and use a string error code."
+    }
+  ],
+  "checks": [
+    "git diff 7c7d9b9 74415b6: 3 files, +228/-28 (src/assessment.mjs, src/review-gate.mjs, test/review-gate.test.mjs), all in the brief's Files allowlist; full T27 diff 9726d23..74415b6 is the same 3 files, +771/-8; git diff --check clean; no package.json/lockfile or dependency change",
+    "B1 pass: reviewedRefsFor resolves refs/heads/<branch>^{commit} and merge-base(head, task.base); gate records base/head (src/assessment.mjs:1124-1134); reviewTaskFor copies them into reviewOf and puts the attempt hash in the report path (src/review-gate.mjs:38-44); readVerdicts requires exact recorded base/head (src/review-gate.mjs:151-153); tests at test/review-gate.test.mjs:342 and :365; real-git probe returned base 9726d23505c9d660bbb37726cb8ad041558a9c60 / head 74415b6a1df343e72ef71d8fe4fe18febd1aeaf9 and a missing branch throws (fail closed)",
+    "B2 pass: the gate builds its pool from localEligibility with taskType review and the real fleet (src/assessment.mjs:1124-1128), the same function dispatch uses (:660); test :382 adds agy with rules.review omitting it and asserts only dsh/muse dispatch; simulation with main native/hy3 mandatory roles and the real fleet/routing policy shortlisted codebuddy,dsh,muse, excluded agy by 'routing policy does not allow it for review', and selected codebuddy+muse for high impact",
+    "End-to-end temp-store gate simulation with real base/head and fake dispatch (codex implementer, high impact): dispatched codebuddy+muse, wrote attempt-specific report paths, recorded base/head on both review jobs, and accepted on two clean gate-format verdicts",
+    "S1 pass: the section regex is anchored to the heading's own label (src/review-gate.mjs:99); '## Notes (non-blocking)', '## Notes (nonblocking)', '## Note', '## Notes findings' resolve to note; test :400",
+    "S2 partial: direct table/prose/bare-bullet/fence content under '## Findings' now returns false (src/review-gate.mjs:94-95; test :413), but content after the first heading finding is still ignored because inFinding is set at :118 (finding S2)",
+    "N1 pass: re-reads and verifying checks at src/assessment.mjs:1114-1115, :1173-1175, :1182-1183 and :1186-1189; test :461 cancels from inside readFleet and the cancellation is preserved",
+    "N2 pass: bullets are parsed only inside a recognized section (src/review-gate.mjs:90); test :422 covers '## Checks performed' bullets and findings details",
+    "muse N1 pass: advisory with an unreadable fleet reports the fleet error and does not block (src/assessment.mjs:1116-1120, :1189; test :430 shows verifying plus supervision.report plus zero dispatches)",
+    "muse N2 pass: finished/flock logic at src/assessment.mjs:1159-1160 and :1181 lets the available review run, stores verdicts, then blocks with the shortfall; test :442 asserts one dispatch, shortfall 1, preserved verdicts[0].ok and a /shortfall/ summary",
+    "node --check src/review-gate.mjs && node --check src/assessment.mjs && node --check test/review-gate.test.mjs -> OK",
+    "node --test test/review-gate.test.mjs -> 42 tests, 42 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (859 ms)",
+    "npm test (node --test) -> 1204 tests, 1204 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (19.9 s)",
+    "consistent() probes: Findings table/prose/bullet/fence -> false; '## Notes (non-blocking)' single-line -> true; wrapped bullet -> false; '- None.' -> false; table after a heading finding -> true (S2); existing tasks/reviews pairs: 16 pairs, 4 true / 12 false (non-gate manual formats, fail-closed)",
+    "Scope: no servers on 7317/7417, no external network, no implementation file edited; git status clean before writing the report"
+  ],
+  "unverified": [
+    "Live end-to-end agent-project/agent-dispatch execution with a real reviewer agent and real worktree; the gate simulation used fake dispatch and a fake git worktree list, and only reviewedRefsFor ran against real git",
+    "A real capability snapshot: data/capabilities.json is runtime-generated and absent from this checkout; the B2 simulation used a synthetic snapshot built from the real fleet and routing policy, and a real tick would block on a missing/stale snapshot before reviewer selection",
+    "The checked-out data/roles.json is still the pre-T28 kimi/disabled configuration (this branch predates main's 9cf0f41); reviewer selection was simulated with main's native/hy3 mandatory roles and the branch config was not edited (out of scope)",
+    "Multi-process supervisor races beyond the in-process tests; the shared file store/withLock is the real mechanism but two OS processes were not exercised",
+    "The failure-block re-read at src/assessment.mjs:1182-1183 is present but only the fleet-read cancellation race is tested directly",
+    "Dashboard/UI reviewGate counters and operator-facing status text (out of scope)"
+  ]
+}
