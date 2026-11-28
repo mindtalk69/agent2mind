@@ -318,12 +318,16 @@ export function buildCapacity({
 export function laneFreshness(lane = {}, { liveModel = null, freshnessDays = 14, now = Date.now() } = {}) {
   const days = typeof freshnessDays === 'number' && Number.isFinite(freshnessDays) && freshnessDays >= 0 ? freshnessDays : 14;
   const reasons = [];
-  if (!liveModel) reasons.push('live model is unknown');
-  else if (lane.model !== liveModel) reasons.push(`configured model ${lane.model || '(missing)'} differs from live model ${liveModel}`);
+  const codes = [];
+  if (!liveModel) { reasons.push('live model is unknown'); codes.push('live-unknown'); }
+  else if (lane.model !== liveModel) {
+    reasons.push(`configured model ${lane.model || '(missing)'} differs from live model ${liveModel}`);
+    codes.push('pin-live-drift');
+  }
   const checkedAt = new Date(now).getTime();
   const verified = Date.parse(lane.verifiedAt);
-  if (!lane.verifiedAt) reasons.push('verifiedAt is missing');
-  else if (!Number.isFinite(verified) || verified > checkedAt) reasons.push('verifiedAt is invalid or in the future');
-  else if (checkedAt - verified > days * 86400000) reasons.push(`verification is older than ${days} days`);
-  return { model: lane.model || null, verifiedAt: lane.verifiedAt || null, liveModel, freshnessDays: days, stale: reasons.length > 0, reasons };
+  if (!lane.verifiedAt) { reasons.push('verifiedAt is missing'); codes.push('verification-missing'); }
+  else if (!Number.isFinite(verified) || verified > checkedAt) { reasons.push('verifiedAt is invalid or in the future'); codes.push('verification-invalid'); }
+  else if (checkedAt - verified > days * 86400000) { reasons.push(`verification is older than ${days} days`); codes.push('verification-old'); }
+  return { model: lane.model || null, verifiedAt: lane.verifiedAt || null, liveModel, freshnessDays: days, stale: reasons.length > 0, reasons, codes };
 }

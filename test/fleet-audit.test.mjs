@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { dispatchRuns, auditFleet, auditMarkdown, CODEX_AUXILIARY_MODELS } from '../src/fleet-audit.mjs';
+import { laneFreshness } from '../src/capacity.mjs';
 
 const NOW = Date.now();
 const RECENT = new Date(NOW - 60_000).toISOString();
@@ -129,6 +130,46 @@ test('copilot Auto run is evidence the pin did not run', async (t) => {
   assert.equal(report.lanes[0].verdict, 'stale');
 });
 
+test('a run before the last flag change is informational drift, not current drift', () => {
+  const runAt = '2026-11-28T09:40:43.000Z';
+  const flagsAt = '2026-11-28T10:37:13.000Z';
+  const report = auditFleet({
+    fleet: { project: 'proj', lanes: [lane({ verifiedAt: '2026-11-28T10:50:00.000Z' })] },
+    agents: [{ id: 'copilot', currentModel: 'mai-code-2' }],
+    snapshot: matchedSnapshot(),
+    runs: [run('copilot', 'agent-time', runAt, 'gpt-6.1-terra')],
+    project: 'proj', now: Date.parse('2026-11-28T11:00:00.000Z'),
+    flagsChangedAt: Date.parse(flagsAt) // epoch milliseconds
+  });
+  const finding = report.lanes[0].findings.find((item) => item.code === 'pin-used-drift');
+  assert.ok(finding, 'pin-used-drift expected');
+  assert.equal(finding.severity, 'info');
+  assert.match(finding.detail, /run 2026-11-28T09:40:43\.000Z predates the last flag change 2026-11-28T10:37:13\.000Z/);
+  assert.equal(report.lanes[0].verdict, 'ok');
+  assert.equal(report.summary.flagsChangedAt, flagsAt);
+  const markdown = auditMarkdown(report);
+  assert.match(markdown, /gpt-6\.1-terra \(agent-time\) 2026-11-28 09:40/);
+  assert.match(markdown, /flags changed 2026-11-28T10:37:13\.000Z/);
+});
+
+test('a run at or after the last flag change is blocking drift', () => {
+  const runAt = '2026-11-28T11:00:00.000Z';
+  const report = auditFleet({
+    fleet: { project: 'proj', lanes: [lane({ verifiedAt: '2026-11-28T11:05:00.000Z' })] },
+    agents: [{ id: 'copilot', currentModel: 'mai-code-2' }],
+    snapshot: matchedSnapshot(),
+    runs: [run('copilot', 'agent-current', runAt, 'gpt-6.1-terra')],
+    project: 'proj', now: Date.parse('2026-11-28T11:10:00.000Z'),
+    flagsChangedAt: '2026-11-28T10:37:13.000Z' // ISO
+  });
+  const finding = report.lanes[0].findings.find((item) => item.code === 'pin-used-drift');
+  assert.ok(finding, 'pin-used-drift expected');
+  assert.equal(finding.severity, 'block');
+  assert.match(finding.detail, /last run 2026-11-28T11:00:00\.000Z/);
+  assert.doesNotMatch(finding.detail, /predates/);
+  assert.equal(report.lanes[0].verdict, 'stale');
+});
+
 test('codex counts the main model and ignores auxiliary models', async (t) => {
   const home = await tempHome(t);
   const root = path.join(home, 'projects', '.worktrees', 'proj');
@@ -190,6 +231,9 @@ test('default window is the last 14 days, newest first', async (t) => {
   assert.deepEqual(runs.map((entry) => entry.branch), ['new-branch']);
   const widened = await dispatchRuns({ agent: 'copilot', home, worktreeRoot: root, since: 60 });
   assert.deepEqual(widened.map((entry) => entry.branch), ['new-branch', 'old-branch']);
+  // Only a number of days is accepted; other shapes fall back to the default window.
+  const shaped = await dispatchRuns({ agent: 'copilot', home, worktreeRoot: root, since: '60' });
+  assert.deepEqual(shaped.map((entry) => entry.branch), ['new-branch']);
 });
 
 test('pin != live is a warning when the lane flags enforce the pin', () => {
@@ -302,6 +346,44 @@ test('verification age and absence come from laneFreshness', () => {
   const oldFinding = old.lanes[0].findings.find((item) => item.code === 'verification-old');
   assert.match(oldFinding.detail, /older than 14 days/);
   assert.equal(old.lanes[0].verdict, 'stale');
+});
+
+test('invalid or future verifiedAt is its own verification-invalid finding', () => {
+  for (const verifiedAt of ['invalid', new Date(NOW + 60_000).toISOString()]) {
+    const report = auditFleet({
+      fleet: { project: 'proj', lanes: [lane({ verifiedAt })] },
+      agents: [{ id: 'copilot', currentModel: 'mai-code-2' }],
+      snapshot: matchedSnapshot(), runs: [], project: 'proj', now: NOW
+    });
+    const finding = report.lanes[0].findings.find((item) => item.code === 'verification-invalid');
+    assert.ok(finding, `verification-invalid expected for ${verifiedAt}`);
+    assert.equal(finding.severity, 'warn');
+    assert.match(finding.detail, /invalid or in the future/);
+    assert.equal(report.lanes[0].findings.some((item) => item.code === 'verification-missing'), false);
+    assert.equal(report.lanes[0].verdict, 'stale');
+  }
+});
+
+test('laneFreshness returns codes parallel to reasons', () => {
+  const now = Date.parse('2026-11-28T12:00:00Z');
+  const base = { model: 'mai-code-2', verifiedAt: new Date(now - 3_600_000).toISOString() };
+  const cases = [
+    [{ ...base }, { liveModel: 'mai-code-2', now }, []],
+    [{ ...base }, { liveModel: null, now }, ['live-unknown']],
+    [{ ...base }, { liveModel: 'other', now }, ['pin-live-drift']],
+    [{ ...base, verifiedAt: null }, { liveModel: 'mai-code-2', now }, ['verification-missing']],
+    [{ ...base, verifiedAt: 'invalid' }, { liveModel: 'mai-code-2', now }, ['verification-invalid']],
+    [{ ...base, verifiedAt: new Date(now + 60_000).toISOString() }, { liveModel: 'mai-code-2', now }, ['verification-invalid']],
+    [{ ...base, verifiedAt: new Date(now - 15 * 86400000).toISOString() }, { liveModel: 'mai-code-2', now }, ['verification-old']]
+  ];
+  for (const [worker, options, expected] of cases) {
+    const freshness = laneFreshness(worker, options);
+    assert.deepEqual(freshness.codes, expected);
+    assert.equal(freshness.codes.length, freshness.reasons.length);
+  }
+  const both = laneFreshness({ model: 'mai-code-2' }, { liveModel: null, now });
+  assert.deepEqual(both.codes, ['live-unknown', 'verification-missing']);
+  assert.equal(both.codes.length, both.reasons.length);
 });
 
 test('no capabilities is reported for a non-generalist lane', () => {

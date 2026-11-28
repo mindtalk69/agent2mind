@@ -18,25 +18,22 @@ const MAX_FILES = 200;
 function cutoffMs(since, now) {
   const current = typeof now === 'number' ? now : Date.parse(now);
   const base = Number.isFinite(current) ? current : Date.now();
-  if (since == null || since === '') return base - DEFAULT_SINCE_DAYS * DAY_MS;
-  if (since instanceof Date) { const t = since.getTime(); return Number.isFinite(t) ? t : base - DEFAULT_SINCE_DAYS * DAY_MS; }
-  if (typeof since === 'string') {
-    const text = since.trim();
-    if (/^\d+(?:\.\d+)?$/.test(text)) return cutoffMs(Number(text), base);
-    const parsed = Date.parse(text);
-    return Number.isFinite(parsed) ? parsed : base - DEFAULT_SINCE_DAYS * DAY_MS;
-  }
-  if (typeof since === 'number' && Number.isFinite(since)) {
-    if (since > 1e12) return since;              // epoch milliseconds
-    if (since > 1e9) return since * 1000;        // epoch seconds
-    return base - Math.max(0, since) * DAY_MS;   // days
-  }
-  return base - DEFAULT_SINCE_DAYS * DAY_MS;
+  // Callers pass a number of days, or nothing for the default window.
+  const days = typeof since === 'number' && Number.isFinite(since) ? Math.max(0, since) : DEFAULT_SINCE_DAYS;
+  return base - days * DAY_MS;
 }
 
 const isoOrNull = (value) => {
   const t = Date.parse(value);
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
+};
+
+// flagsChangedAt is an ISO string or epoch milliseconds.
+const timestampOrNull = (value) => {
+  if (value == null || value === '') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
 };
 
 async function safeReaddir(dir, options) {
@@ -245,7 +242,7 @@ function externalEvidence(snapshot, project, agent) {
   return { status: matched ? 'matched' : 'none', sources };
 }
 
-function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays }) {
+function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, flagsChangedAt }) {
   const agent = lane.agent;
   const pin = lane.model || null;
   const agentInfo = agents.get(agent) || null;
@@ -276,19 +273,29 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays }
     });
   }
   if (last && last.used && pin && last.used !== pin) {
+    const runAt = Date.parse(last.at);
+    const predates = Number.isFinite(flagsChangedAt) && Number.isFinite(runAt) && runAt < flagsChangedAt;
     findings.push({
       code: 'pin-used-drift',
-      severity: 'block',
-      detail: `last run ${last.branch || '(unknown branch)'} used ${last.used}, not the pinned ${pin}`
+      severity: predates ? 'info' : 'block',
+      detail: `last run ${last.at || '(unknown time)'} on ${last.branch || '(unknown branch)'} used ${last.used}, not the pinned ${pin}${predates
+        ? ` (run ${last.at} predates the last flag change ${new Date(flagsChangedAt).toISOString()})`
+        : ''}`
     });
   }
   if (!live) {
     findings.push({ code: 'live-unknown', severity: 'block', detail: `no live model is known for agent ${agent}` });
   }
 
-  const missing = freshness.reasons.find((reason) => reason === 'verifiedAt is missing' || String(reason).startsWith('verifiedAt is invalid'));
-  const old = freshness.reasons.find((reason) => String(reason).includes('older than'));
+  const freshnessReason = (code) => {
+    const index = Array.isArray(freshness.codes) ? freshness.codes.indexOf(code) : -1;
+    return index >= 0 ? freshness.reasons[index] : null;
+  };
+  const missing = freshnessReason('verification-missing');
+  const invalid = freshnessReason('verification-invalid');
+  const old = freshnessReason('verification-old');
   if (missing) findings.push({ code: 'verification-missing', severity: 'warn', detail: missing });
+  else if (invalid) findings.push({ code: 'verification-invalid', severity: 'warn', detail: invalid });
   else if (old) findings.push({ code: 'verification-old', severity: 'warn', detail: old });
 
   if (external.status !== 'matched') {
@@ -309,7 +316,7 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays }
   if (!enabled) findings.push({ code: 'disabled', severity: 'block', detail: 'lane is disabled' });
 
   const hasBlock = findings.some((finding) => finding.severity === 'block');
-  const hasVerification = findings.some((finding) => finding.code === 'verification-old' || finding.code === 'verification-missing');
+  const hasVerification = findings.some((finding) => finding.code === 'verification-old' || finding.code === 'verification-missing' || finding.code === 'verification-invalid');
   let verdict = 'ok';
   if (!ready || !enabled || !live) verdict = 'not-routable';
   else if (hasBlock || hasVerification) verdict = 'stale';
@@ -317,9 +324,10 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays }
   return { agent, lane: lane.lane || '', pin, live, lastRuns: agentRuns, external, capabilities, ready, enabled, findings, verdict };
 }
 
-export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.now(), freshnessDays, agentsGeneratedAt } = {}) {
+export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.now(), freshnessDays, agentsGeneratedAt, flagsChangedAt } = {}) {
   const current = typeof now === 'number' ? now : Date.parse(now);
   const stamp = Number.isFinite(current) ? current : Date.now();
+  const flagsAt = timestampOrNull(flagsChangedAt);
   const name = project || (fleet && fleet.project) || null;
   const index = normaliseAgents(agents);
   const generated = agentsGeneratedAt
@@ -327,7 +335,7 @@ export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.
     || null;
   const rows = Array.isArray(fleet && fleet.lanes) ? fleet.lanes.filter((lane) => lane && lane.agent) : [];
   const lanes = rows.map((lane) => buildLane({
-    lane, project: name, agents: index, snapshot, runs: Array.isArray(runs) ? runs : [], now: stamp, freshnessDays
+    lane, project: name, agents: index, snapshot, runs: Array.isArray(runs) ? runs : [], now: stamp, freshnessDays, flagsChangedAt: flagsAt
   }));
   const summary = {
     project: name,
@@ -335,6 +343,7 @@ export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.
     ok: lanes.filter((lane) => lane.verdict === 'ok').length,
     stale: lanes.filter((lane) => lane.verdict === 'stale').length,
     notRoutable: lanes.filter((lane) => lane.verdict === 'not-routable').length,
+    flagsChangedAt: flagsAt == null ? null : new Date(flagsAt).toISOString(),
     agentsGeneratedAt: generated
   };
   return { project: name, generatedAt: new Date(stamp).toISOString(), lanes, summary };
@@ -344,6 +353,12 @@ export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.
 
 const cell = (value) => String(value == null || value === '' ? '—' : value).replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
+// UTC date-time at minute precision, e.g. "2026-11-28 09:40".
+const utcMinute = (value) => {
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 16).replace('T', ' ') : null;
+};
+
 export function auditMarkdown(report) {
   const lanes = Array.isArray(report && report.lanes) ? report.lanes : [];
   const summary = (report && report.summary) || {};
@@ -351,14 +366,16 @@ export function auditMarkdown(report) {
   out.push(`# Fleet audit — ${report && report.project ? report.project : '(unknown project)'}`, '');
   out.push(`Generated ${report && report.generatedAt ? report.generatedAt : '—'} · agent evidence ${summary.agentsGeneratedAt || 'unavailable'}`);
   out.push('');
-  out.push(`Summary: ${summary.lanes || 0} lanes · ${summary.ok || 0} ok · ${summary.stale || 0} stale · ${summary.notRoutable || 0} not routable`);
+  out.push(`Summary: ${summary.lanes || 0} lanes · ${summary.ok || 0} ok · ${summary.stale || 0} stale · ${summary.notRoutable || 0} not routable${summary.flagsChangedAt ? ` · flags changed ${summary.flagsChangedAt}` : ''}`);
   out.push('');
   out.push('| Lane | Pin | Live | Last run used | External | Verdict |');
   out.push('| --- | --- | --- | --- | --- | --- |');
   for (const lane of lanes) {
     const label = lane.lane ? `${lane.agent} / ${lane.lane}` : lane.agent;
     const last = lane.lastRuns && lane.lastRuns[0];
-    const used = last ? `${last.used || '—'}${last.branch ? ` (${last.branch})` : ''}` : '—';
+    const used = last
+      ? `${last.used || '—'}${last.branch ? ` (${last.branch})` : ''}${utcMinute(last.at) ? ` ${utcMinute(last.at)}` : ''}`
+      : '—';
     const external = lane.external ? `${lane.external.status}${lane.external.sources && lane.external.sources.length ? ` (${lane.external.sources.map((source) => source.source).join(', ')})` : ''}` : '—';
     out.push(`| ${cell(label)} | ${cell(lane.pin)} | ${cell(lane.live)} | ${cell(used)} | ${cell(external)} | ${cell(lane.verdict)} |`);
   }
