@@ -1,0 +1,45 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-3.8-flash-high",
+  "task": "T17d-security-followups",
+  "base": "0b0272a",
+  "head": "8518fa8",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "bin/agent-project",
+      "line": 233,
+      "summary": "Synchronous copy.cleanup() deletes the privateDispatcherCopy before agent-dispatch background process (--bg) can execute nohup realpath $0."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/lane.mjs",
+      "line": 63,
+      "summary": "privateDispatcherCopy copies only the single executable file into os.tmpdir(), failing if tmp is mounted noexec or if dispatcher references sibling files relative to $0."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/prd/2026-11-27-autonomous-loop.md",
+      "line": 111,
+      "summary": "Documented non-fix for P.HOME assertion at shared apply() writer is sound; splitting provider and strategy writers remains an architectural refactor for the future."
+    }
+  ],
+  "checks": [
+    "git diff 0b0272a 8518fa8 inspected in full across all 4 implementation files, tests, and task manifest",
+    "verified supervisor reassessment (src/assessment.mjs tick step 2) refuses untrusted jobs with tampered symlinks or invalid paths and holds them in awaiting-orchestrator",
+    "verified trusted jobs (channel: 'local') skip tick step 2 path checks and reassess normally",
+    "reproduced background dispatch failure on bin/agent-project --bg with fleet dispatcher /usr/local/bin/agent-dispatch due to premature copy.cleanup()",
+    "verified operator invocations (--dispatcher and AGENT2MIND_DISPATCH) bypass privateDispatcherCopy",
+    "verified documented non-fix for P.HOME assertion in provider-apply.mjs:apply is technically sound to avoid breaking strategy writes to external project directories",
+    "node --test test/security-hardening-2.test.mjs -> 3 tests, 3 pass, 0 fail",
+    "npm test -> 1222 tests, 1222 pass, 0 fail, 0 skipped, 0 cancelled"
+  ],
+  "unverified": [
+    "Windows path semantics and drive-letter resolution",
+    "Multi-account environments where AGENT2MIND_AGENT_HOME points to distinct Linux users",
+    "Live external network and external LLM provider APIs (offline tests only)"
+  ]
+}
