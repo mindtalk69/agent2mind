@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { parseRoutingLog } from './health.mjs';
 import { inspectTooling } from './tooling.mjs';
+
+const exec = promisify(execFile);
 
 const runGit = (dir, args) => {
   const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', timeout: 5000 });
@@ -43,14 +46,33 @@ function agentHistory(rows) {
 // state and tooling. No agent processes are inspected here; this is the
 // cheap file/git layer that can be polled while the diagram is open.
 export function projectActivity(project, { limit = 8 } = {}) {
+  return activitySnapshot(project, limit, [
+    runGit(project.dir, ['branch', '--show-current']),
+    runGit(project.dir, ['status', '--porcelain']),
+    runGit(project.dir, ['log', '-1', '--format=%h%x09%cI%x09%s'])
+  ]);
+}
+
+export async function projectActivityAsync(project, { limit = 8, run = async (bin, args, options) => (await exec(bin, args, options)).stdout } = {}) {
+  const results = [];
+  // Three commands per activity request, sequential to bound child count.
+  for (const args of [['branch', '--show-current'], ['status', '--porcelain'], ['log', '-1', '--format=%h%x09%cI%x09%s']]) {
+    try {
+      const out = await run('git', ['-C', project.dir, ...args], { encoding: 'utf8', timeout: 5000 });
+      results.push({ ok: true, out: (out || '').trim(), err: '' });
+    } catch (e) {
+      results.push({ ok: false, out: String(e.stdout || '').trim(), err: String(e.stderr || '').trim() });
+    }
+  }
+  return activitySnapshot(project, limit, results);
+}
+
+function activitySnapshot(project, limit, [branch, status, head]) {
   let rows = [];
   try {
     rows = parseRoutingLog(fs.readFileSync(path.join(project.dir, 'tasks', 'ROUTING-LOG.md'), 'utf8'));
   } catch {}
 
-  const branch = runGit(project.dir, ['branch', '--show-current']);
-  const status = runGit(project.dir, ['status', '--porcelain']);
-  const head = runGit(project.dir, ['log', '-1', '--format=%h%x09%cI%x09%s']);
   const lines = status.out ? status.out.split('\n').filter(Boolean) : [];
   const [hash, committedAt, subject] = head.out ? head.out.split('\t') : [];
   const error = [branch, status, head].find((x) => !x.ok);

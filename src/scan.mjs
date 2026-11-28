@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hostname, userInfo } from 'node:os';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
@@ -9,6 +10,9 @@ import { providerModels } from './providers.mjs';
 import { detectStack } from './stack.mjs';
 import { projectIcon } from './project-icon.mjs';
 import { docPresence } from './docs.mjs';
+
+const exec = promisify(execFile);
+const execText = async (bin, args, options) => (await exec(bin, args, options)).stdout;
 
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const exists = (p) => { try { return fs.statSync(p); } catch { return null; } };
@@ -110,6 +114,29 @@ export function cliModels(def, { file = path.join(P.STATE_DIR, 'cli-models.json'
   if (!models || !models.length) return (hit && hit.models) || [];
   cache[def.id] = { at: new Date(now).toISOString(), models };
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(cache)); } catch {}
+  return models;
+}
+
+// Async listings re-read before writing: other listings can finish while this
+// command is running, and their successful cache entries must survive.
+export async function cliModelsAsync(def, { file = path.join(P.STATE_DIR, 'cli-models.json'), now = Date.now(), ttlMs = 6 * 3600e3, run = execText } = {}) {
+  if (!def || !Array.isArray(def.modelsCmd) || !def.bin) return [];
+  let cache = {};
+  try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
+  const hit = cache[def.id];
+  if (hit && now - Date.parse(hit.at) < ttlMs) return hit.models || [];
+  let models;
+  try {
+    const out = await run(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    models = [...new Set(String(out).split('\n').flatMap(parseModelLine))].slice(0, 1000);
+  } catch { return (hit && hit.models) || []; }
+  if (!models.length) return (hit && hit.models) || [];
+  try {
+    try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
+    cache[def.id] = { at: new Date(now).toISOString(), models };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cache));
+  } catch {}
   return models;
 }
 
@@ -323,6 +350,12 @@ export function isWorktreeCheckout(dir) {
 }
 
 export function scanProjects() {
+  return collectProjects((dir) => {
+    try { return execFileSync('git', ['-C', dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
+  });
+}
+
+function collectProjects(branchFor) {
   const projects = [];
   for (const root of P.PROJECT_ROOTS) {
     let names = [];
@@ -338,8 +371,7 @@ export function scanProjects() {
       // A linked git worktree (".git" is a file pointing at another repo) is a second checkout of
       // a project already listed, not a project of its own.
       if (isWorktreeCheckout(dir)) continue;
-      let branch = null;
-      try { branch = execFileSync('git', ['-C', dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch {}
+      const branch = branchFor(dir);
       const logPath = path.join(dir, 'tasks', 'ROUTING-LOG.md');
       const logRaw = read(logPath);
       const rows = logRaw ? parseRoutingLog(logRaw) : [];
@@ -380,6 +412,10 @@ function sumClasses(rows) {
 }
 
 export function scanAgents() {
+  return collectAgents(cliModels);
+}
+
+function collectAgents(modelsFor) {
   const catalog = readCatalog();
   const dispatch = readDispatcherDefaults();
   const env = readEnvFlags();
@@ -422,7 +458,7 @@ export function scanAgents() {
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
-    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id), ...cliModels(binPath ? { ...def, bin: binPath } : def)])];
+    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id), ...modelsFor(binPath ? { ...def, bin: binPath } : def)])];
     if (def.catalog === 'pi' && pi?.model && !advertised.includes(pi.model)) advertised.unshift(pi.model);
     // A deployment name configured for a custom provider is the model the agent will use,
     // even when the vendor catalog advertises different ids.
@@ -482,17 +518,47 @@ function pickModel(flags) {
   return m ? m[1] : null;
 }
 
-export function scanAll() {
+function scanHeader() {
   return {
     generatedAt: new Date().toISOString(),
     host: (() => { try { return hostname(); } catch { return null; } })(),
     home: P.HOME,
     account: accountName(),
     agentHomeWritable: (() => { try { fs.accessSync(P.HOME, fs.constants.W_OK); return true; } catch { return false; } })(),
-    orca: orcaVersion(),
-    agents: scanAgents(),
-    coordinators: scanCoordinators(),
-    projects: scanProjects(),
-    excluded: [...EXCLUDED]
   };
+}
+
+export function scanAll() {
+  return { ...scanHeader(), orca: orcaVersion(), agents: scanAgents(),
+    coordinators: scanCoordinators(), projects: scanProjects(), excluded: [...EXCLUDED] };
+}
+
+export async function scanAllAsync({ run = execText } = {}) {
+  const header = scanHeader();
+  // One queue for all child processes, including projects and the Orca probe.
+  let active = 0;
+  const waiting = [];
+  const limited = async (...args) => {
+    if (active >= 4) await new Promise((resolve) => waiting.push(resolve));
+    else active++;
+    try { return await run(...args); }
+    finally {
+      if (waiting.length) waiting.shift()();
+      else active--;
+    }
+  };
+  const projects = collectProjects(() => null);
+  const models = new Map();
+  const [orca] = await Promise.all([
+    limited('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).then((out) => out.trim(), () => null),
+    Promise.all(AGENTS.map(async (def) => {
+      const binPath = which(def.bin);
+      models.set(def.id, await cliModelsAsync(binPath ? { ...def, bin: binPath } : def, { run: limited }));
+    })),
+    Promise.all(projects.map(async (project) => {
+      try { project.branch = (await limited('git', ['-C', project.dir, 'branch', '--show-current'], { timeout: 4000, encoding: 'utf8' })).trim(); } catch {}
+    }))
+  ]);
+  return { ...header, orca, agents: collectAgents((def) => models.get(def.id) || []),
+    coordinators: scanCoordinators(), projects, excluded: [...EXCLUDED] };
 }

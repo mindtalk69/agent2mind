@@ -5,7 +5,7 @@ import { readFleetObservations } from './fleetgeo.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, HOME, STATE_DIR, PROFILE, BASHRC, ENV_FILE, DISPATCH as P_DISPATCH } from './paths.mjs';
-import { scanAll, probeBin } from './scan.mjs';
+import { scanAllAsync, probeBin } from './scan.mjs';
 import { readProjectIcon } from './project-icon.mjs';
 import { AGENTS, addAgent, removeAgent } from './agents.mjs';
 import { discoverAgents } from './discovery.mjs';
@@ -18,7 +18,7 @@ import { TOOL_CATALOG, listState } from './tool-catalog.mjs';
 import { backupFile } from './backup.mjs';
 import { planMcpRegistration, applyMcpRegistration } from './mcp-register.mjs';
 import { thirdPartyPayload } from './third-party.mjs';
-import { projectActivity } from './activity.mjs';
+import { projectActivityAsync } from './activity.mjs';
 import { listRuns, readRunLog, runtimeContext, worktreeBase } from './runs.mjs';
 import { orcaSnapshot, orcaWorkerRead } from './orca-monitor.mjs';
 import { readProcesses, createSessionTracker, dirHasProcess } from './agent-sessions.mjs';
@@ -31,7 +31,7 @@ import { planOrcaSync, applyOrcaSync } from './orca-sync.mjs';
 import { buildCapabilities, writeCapabilitiesSnapshot } from './capabilities.mjs';
 import { createRegistryStore, createRegistryScheduler, catalogChecks, adviseWorkers, validateAssignment, jevEvidence } from './capability-registry.mjs';
 import { checkDecision } from './jev.mjs';
-import { codexRateLimits } from './capacity.mjs';
+import { codexRateLimits, withProcessSnapshotAsync } from './capacity.mjs';
 import { validatePlan } from './routing.mjs';
 import * as AA from './keys.mjs';
 import * as PR from './provider-registry.mjs';
@@ -130,71 +130,81 @@ function allRows(scan) {
   return rows;
 }
 
-function state({ refresh = false, updateClaudeMd = false } = {}) {
+let refreshInFlight = null;
+function refreshState({ updateClaudeMd = false } = {}) {
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try { return await buildState(await scanAllAsync(), { updateClaudeMd }); }
+      finally { refreshInFlight = null; }
+    })();
+    // Cached readers do not await this promise; keep the last good snapshot
+    // on failure, and let a later request retry.
+    refreshInFlight.catch((e) => console.error('state refresh failed:', String(e?.message || e)));
+  }
+  return refreshInFlight;
+}
+async function state({ refresh = false, updateClaudeMd = false } = {}) {
   codexRateLimits().catch(() => {});
-  if (!refresh && !updateClaudeMd && cache.value && Date.now() - cache.at < 15000) return cache.value;
-  return buildState(scanAll(), { updateClaudeMd });
+  if (refresh || updateClaudeMd || !cache.value || Date.now() - cache.at >= 15000) {
+    const pending = refreshState({ updateClaudeMd });
+    return cache.value || pending;
+  }
+  return cache.value;
 }
 
 // Rebuild the shared scan cache from one already-taken scan. Provider write
 // paths use this after invalidating so the response and the cache share a
-// single fresh scanAll() instead of warming the cache and rescanning.
-function buildState(scan, { updateClaudeMd = false } = {}) {
-  for (const p of scan.projects) {
-    try { p.tooling = inspectTooling(p.dir); } catch { p.tooling = null; }
-  }
-  const rows = allRows(scan);
-  const health = fleetHealth(rows);
-  const strategy = S.loadStrategy(scan);
-  const spend = spendFromSessions();
-  const gate = gateStats();
-  const plan = S.buildPlan(strategy, scan, { updateClaudeMd });
-  const ks = OR.keySource();
-  const value = {
-    scan, health, strategy, spend, gate, plan: S.redactPlan(plan),
-    openrouter: {
-      key: OR.keyInfo(),
-      models: OR.modelsCache(),
-      credits: OR.creditsCache()
-    },
-    keys: {
-      aa: AA.aaKeyInfo()
-    },
-    providers: PR.providerState(strategy, scan),
-    // Latest assignment/exception records for the Orchestrator banner. The log
-    // is per-account; an empty or unreadable log simply shows no banner.
-    assignments: readAssignmentRecords().slice(-20),
-    summary: {
-      ready: scan.agents.filter((a) => a.ready).length,
-      agents: scan.agents.length,
-      dispatches: rows.length,
-      projects: scan.projects.length,
-      applied: Object.values(strategy.projects).filter((p) => p.apply).length,
-      drift: scan.agents.filter((a) => {
-        const want = strategy.agents.find((x) => x.id === a.id)?.model;
-        return want && a.model.value && want !== a.model.value;
-      }).map((a) => a.id)
+// single fresh scan instead of warming the cache and rescanning.
+async function buildState(scan, { updateClaudeMd = false } = {}) {
+  const targetCache = cache;
+  return withProcessSnapshotAsync(() => {
+    for (const p of scan.projects) {
+      try { p.tooling = inspectTooling(p.dir); } catch { p.tooling = null; }
     }
-  };
-  try {
-    value.capabilities = buildCapabilities({ scan, strategy, health, observed: spend, openrouter: value.openrouter });
-    writeCapabilitiesSnapshot(value.capabilities);
-  } catch (e) {
-    console.error('capabilities snapshot failed:', String((e && e.message) || e));
-  }
-  cache = { at: Date.now(), value };
-  return value;
+    const rows = allRows(scan);
+    const health = fleetHealth(rows);
+    const strategy = S.loadStrategy(scan);
+    const spend = spendFromSessions();
+    const gate = gateStats();
+    const plan = S.buildPlan(strategy, scan, { updateClaudeMd });
+    const ks = OR.keySource();
+    const value = {
+      scan, health, strategy, spend, gate, plan: S.redactPlan(plan),
+      openrouter: {
+        key: OR.keyInfo(),
+        models: OR.modelsCache(),
+        credits: OR.creditsCache()
+      },
+      keys: {
+        aa: AA.aaKeyInfo()
+      },
+      providers: PR.providerState(strategy, scan),
+      // Latest assignment/exception records for the Orchestrator banner. The log
+      // is per-account; an empty or unreadable log simply shows no banner.
+      assignments: readAssignmentRecords().slice(-20),
+      summary: {
+        ready: scan.agents.filter((a) => a.ready).length,
+        agents: scan.agents.length,
+        dispatches: rows.length,
+        projects: scan.projects.length,
+        applied: Object.values(strategy.projects).filter((p) => p.apply).length,
+        drift: scan.agents.filter((a) => {
+          const want = strategy.agents.find((x) => x.id === a.id)?.model;
+          return want && a.model.value && want !== a.model.value;
+        }).map((a) => a.id)
+      }
+    };
+    try {
+      value.capabilities = buildCapabilities({ scan, strategy, health, observed: spend, openrouter: value.openrouter });
+      writeCapabilitiesSnapshot(value.capabilities);
+    } catch (e) {
+      console.error('capabilities snapshot failed:', String((e && e.message) || e));
+    }
+    if (cache === targetCache) cache = { at: Date.now(), value };
+    return value;
+  });
 }
 
-function refreshCapabilitiesSnapshot() {
-  const scan = scanAll();
-  const health = fleetHealth(allRows(scan));
-  const strategy = S.loadStrategy(scan);
-  const spend = spendFromSessions();
-  const caps = buildCapabilities({ scan, strategy, health, observed: spend, openrouter: { models: OR.modelsCache() } });
-  writeCapabilitiesSnapshot(caps);
-  return caps;
-}
 // Capability registry: advisory profiles with provenance. Off with A2M_CAPABILITY_REGISTRY=off.
 const REGISTRY_STORE = createRegistryStore();
 const REGISTRY = process.env.A2M_CAPABILITY_REGISTRY === 'off' ? null : createRegistryScheduler({
@@ -209,8 +219,8 @@ function registryTick(caps) {
   return caps;
 }
 
-function safeRefreshCapabilities() {
-  try { return refreshCapabilitiesSnapshot(); }
+async function safeRefreshCapabilities() {
+  try { return (await refreshState()).capabilities || null; }
   catch (e) { console.error('capabilities refresh failed:', String((e && e.message) || e)); return null; }
 }
 
@@ -222,13 +232,6 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 // while someone is subscribed; a one-shot snapshot read collects once and
 // leaves no timer behind.
 const LIVE_FEEDS = new Map();
-let LIVE_SCAN = { at: 0, scan: null };
-function liveScan() {
-  if (LIVE_SCAN.scan && Date.now() - LIVE_SCAN.at < 5000) return LIVE_SCAN.scan;
-  const scan = scanAll();
-  LIVE_SCAN = { at: Date.now(), scan };
-  return scan;
-}
 // Claude Code sessions reported by the hook script; see src/claude-hooks.mjs.
 const CLAUDE = createClaudeMonitor();
 let COORDINATION_CACHE = { key: '', at: 0, value: null };
@@ -259,7 +262,7 @@ function collectCoordinationWithClaude() {
 // feed's 1s poll, so CPU rates are measured between real polls.
 const SESSIONS = createSessionTracker();
 async function collectDispatchLive() {
-  const scan = liveScan();
+  const scan = (await state()).scan;
   const raw = listRuns(scan.projects);
   const agentIds = new Set(['claude', ...(scan.agents || []).map((a) => a.bin || a.id).filter(Boolean)]);
   const procs = readProcesses({ agentIds });
@@ -473,7 +476,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/state') {
       const fleetRefresh = url.searchParams.get('refresh') === '1';
-      const st = state({ refresh: fleetRefresh });
+      const st = await state({ refresh: fleetRefresh });
       // The dashboard's Refresh is a fleet refresh: re-check capability evidence too
       // (background; cooldown shared with the manual route).
       if (fleetRefresh && REGISTRY && st.capabilities) REGISTRY.manual(st.capabilities, 'fleet refresh').catch(() => {});
@@ -495,7 +498,7 @@ const server = http.createServer(async (req, res) => {
       if (!agent) return json(res, 400, { ok: false, error: 'agent is required' });
       const projects = (q.get('projects') || '').split(',').map((p) => p.trim()).filter(Boolean);
       if (!projects.length) return json(res, 400, { ok: false, error: 'projects is required' });
-      const st = state({});
+      const st = await state({});
       const snap = REGISTRY_STORE.current();
       const out = validateAssignment({ caps: st.capabilities, snapshot: snap, projects, agent, model: q.get('model') || '', catalogModel: q.get('catalogModel') || null });
       if (q.get('jev') === '1') {
@@ -534,13 +537,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/capabilities/profiles/refresh' && req.method === 'POST') {
       if (!REGISTRY) return json(res, 409, { ok: false, error: 'capability registry is off' });
-      const caps = safeRefreshCapabilities();
+      const caps = await safeRefreshCapabilities();
       if (!caps) return json(res, 500, { ok: false, error: 'capabilities could not be built' });
       const out = await REGISTRY.manual(caps);
       return json(res, out.ok ? 200 : out.error === 'cooldown' ? 429 : 409, out);
     }
     if (url.pathname === '/api/capabilities' && req.method === 'GET') {
-      const st = state({ refresh: url.searchParams.get('refresh') === '1' });
+      const st = await state({ refresh: url.searchParams.get('refresh') === '1' });
       const taskType = url.searchParams.get('taskType') || '';
       const caps = st.capabilities || {};
       return json(res, 200, {
@@ -553,12 +556,12 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const saved = S.saveStrategy(b.strategy);
       cache = { at: 0, value: null };
-      registryTick(safeRefreshCapabilities());
+      safeRefreshCapabilities().then(registryTick);
       return json(res, 200, { ok: true, strategy: saved });
     }
     if (url.pathname === '/api/plan' && req.method === 'POST') {
       const b = await body(req);
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       // Preview is read-only. Saving the posted copy here meant a stale tab could
       // roll data/strategy.json back while merely previewing; validate in memory.
       let s;
@@ -573,14 +576,14 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/apply' && req.method === 'POST') {
       const b = await body(req);
-      let scan = scanAll();
+      let scan = await scanAllAsync();
       const s = b.strategy ? S.saveStrategy(b.strategy) : S.loadStrategy(scan);
       let sync = null;
       if (b.syncOrca && b.confirm === true) {
         const planned = planOrcaSync(scan, s);
         const applied = applyOrcaSync(planned);
         sync = { targetDir: planned.targetDir, actions: planned.actions, applied };
-        if (applied.some((a) => a.applied)) scan = scanAll();
+        if (applied.some((a) => a.applied)) scan = await scanAllAsync();
       } else if (b.syncOrca) {
         const planned = planOrcaSync(scan, s);
         sync = { targetDir: planned.targetDir, actions: planned.actions, applied: [] };
@@ -588,7 +591,7 @@ const server = http.createServer(async (req, res) => {
       const plan = S.buildPlan(s, scan, { updateClaudeMd: !!b.updateClaudeMd });
       const result = S.applyPlan(plan, { confirm: b.confirm === true });
       cache = { at: 0, value: null };
-      registryTick(safeRefreshCapabilities());
+      safeRefreshCapabilities().then(registryTick);
       return json(res, 200, {
         ...result,
         plan: S.redactPlan(plan),
@@ -658,7 +661,7 @@ const server = http.createServer(async (req, res) => {
     // project. SVG is sandboxed so opening it directly cannot run script.
     if (url.pathname === '/api/projects/icon' && req.method === 'GET') {
       const name = url.searchParams.get('name') || '';
-      const project = (state().scan.projects || []).find((p) => p.name === name);
+      const project = ((await state()).scan.projects || []).find((p) => p.name === name);
       const icon = project && project.icon ? readProjectIcon(project.dir, project.icon) : null;
       if (!icon) { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('no icon'); }
       res.writeHead(200, {
@@ -671,7 +674,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/projects/agents' && req.method === 'POST') {
       const b = await body(req);
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const strategy = S.loadStrategy(scan);
       const result = assignProjectAgents(strategy, {
         projects: b.projects, agent: b.agent, action: b.action, model: b.model, scan
@@ -693,13 +696,13 @@ const server = http.createServer(async (req, res) => {
         applied = { ...out, skipped: result.updated.filter((n) => !(saved.projects[n] || {}).apply) };
       }
       cache = { at: 0, value: null };
-      registryTick(safeRefreshCapabilities());
+      safeRefreshCapabilities().then(registryTick);
       return json(res, 200, { ok: true, projects: result.updated, warnings: result.warnings || [], strategy: saved, ...(applied ? { applied } : {}) });
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/context') && req.method === 'GET') {
       let name = '';
       try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/context'.length)); } catch {}
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const p = scan.projects.find((x) => x.name === name);
       if (!p) return json(res, 404, { error: 'unknown project' });
       try {
@@ -719,7 +722,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, out.ok ? 200 : 400, out);
     }
     if (url.pathname === '/api/runs' && req.method === 'GET') {
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const name = url.searchParams.get('project') || '';
       const projects = name ? scan.projects.filter((x) => x.name === name) : scan.projects;
       if (name && !projects.length) return json(res, 404, { error: 'unknown project' });
@@ -732,7 +735,7 @@ const server = http.createServer(async (req, res) => {
       });
     }
     if (url.pathname === '/api/runs/log' && req.method === 'GET') {
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const p = scan.projects.find((x) => x.name === url.searchParams.get('project'));
       if (!p) return json(res, 404, { error: 'unknown project' });
       const out = readRunLog(p.dir, url.searchParams.get('worktree'), { offset: url.searchParams.get('offset') });
@@ -741,16 +744,16 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/activity') && req.method === 'GET') {
       let name = '';
       try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/activity'.length)); } catch {}
-      const scan = scanAll();
+      const scan = (await state()).scan;
       const p = scan.projects.find((x) => x.name === name);
       if (!p) return json(res, 404, { error: 'unknown project' });
-      try { return json(res, 200, projectActivity(p)); }
+      try { return json(res, 200, await projectActivityAsync(p)); }
       catch (e) { return json(res, 500, { error: String((e && e.message) || e) }); }
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/fleet') && req.method === 'GET') {
       let name = '';
       try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/fleet'.length)); } catch {}
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const p = scan.projects.find((x) => x.name === name);
       if (!p) return json(res, 404, { error: 'unknown project' });
       if (!p.hasFleet) return json(res, 404, { error: 'docs/agents/fleet.json missing', file: p.fleetPath, manifest: null });
@@ -765,7 +768,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/architect') && req.method === 'POST') {
       let name = '';
       try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/architect'.length)); } catch {}
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const p = scan.projects.find((x) => x.name === name);
       if (!p) return json(res, 404, { error: 'unknown project' });
       const b = await body(req);
@@ -807,7 +810,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/deploy') && req.method === 'POST') {
       let name = '';
       try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/deploy'.length)); } catch {}
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const p = scan.projects.find((x) => x.name === name);
       if (!p) return json(res, 404, { error: 'unknown project' });
       const b = await body(req);
@@ -838,7 +841,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/routing/check' && req.method === 'POST') {
       const b = await body(req);
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const p = scan.projects.find((x) => x.name === b.project);
       if (!p) return json(res, 404, { error: 'unknown project' });
       const strategy = S.loadStrategy(scan);
@@ -856,8 +859,8 @@ const server = http.createServer(async (req, res) => {
       const input = write ? await body(req) : Object.fromEntries(url.searchParams);
       // Project lookup only needs names/paths; share the cached scan instead
       // of rescanning the machine (same root cause as the provider routes:
-      // every scanAll() here can block ~5s on hanging CLI model listings).
-      const scan = state().scan;
+      // a fresh scan here can wait ~5s on hanging CLI model listings).
+      const scan = (await state()).scan;
       const project = scan.projects.find((p) => p.name === input.project);
       if (!project) return json(res, 400, { error: 'unknown project' });
       if (!AGENTS.some((a) => a.id === input.agent)) return json(res, 400, { error: 'unknown agent' });
@@ -890,7 +893,7 @@ const server = http.createServer(async (req, res) => {
           thirdParty: thirdPartyPayload()
         });
       }
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const wanted = b.project === 'all' ? scan.projects.map((p) => p.name) : [String(b.project || '')];
       const targets = scan.projects.filter((p) => wanted.includes(p.name));
       if (!targets.length) return json(res, 400, { error: 'unknown project' });
@@ -933,7 +936,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/scaffold' && req.method === 'POST') {
       const b = await body(req);
       try {
-        const st = S.loadStrategy(scanAll());
+        const st = S.loadStrategy(await scanAllAsync());
         const out = scaffold({ name: b.name, stack: b.stack, root: b.root, git: b.git !== false, lanes: b.lanes || [], strategy: st });
         S.saveStrategy(st);
         cache = { at: 0, value: null };
@@ -944,7 +947,7 @@ const server = http.createServer(async (req, res) => {
     // the document set; setup hooks and brief templates are not touched.
     if (url.pathname === '/api/projects/rescan' && req.method === 'POST') {
       const b = await body(req);
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const st = S.loadStrategy(scan);
       const names = [...new Set((Array.isArray(b.projects) ? b.projects : [])
         .filter((x) => typeof x === 'string')
@@ -977,7 +980,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/bootstrap' && req.method === 'POST') {
       const b = await body(req);
       try {
-        const scan = scanAll();
+        const scan = await scanAllAsync();
         const st = S.loadStrategy(scan);
         const plan = bootstrapPlan({ project: b.project, strategy: st, scan });
         if (b.apply === true) {
@@ -1020,7 +1023,7 @@ const server = http.createServer(async (req, res) => {
       try {
         if (b.action === 'remove') {
           const ids = removeAgent(b.id);
-          const st = S.loadStrategy(scanAll());
+          const st = S.loadStrategy(await scanAllAsync());
           st.agents = st.agents.filter((a) => a.id !== b.id);
           for (const p of Object.values(st.projects)) p.agents = (p.agents || []).filter((x) => x !== b.id);
           S.saveStrategy(st);
@@ -1035,7 +1038,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/agents/') && url.pathname.endsWith('/verify') && req.method === 'POST') {
       let id = '';
       try { id = decodeURIComponent(url.pathname.slice('/api/agents/'.length, -'/verify'.length)); } catch {}
-      const scan = scanAll();
+      const scan = await scanAllAsync();
       const a = scan.agents.find((x) => x.id === id);
       if (!a) {
         const inStrategy = !!S.loadStrategy(scan).agents.find((x) => x.id === id);
@@ -1104,7 +1107,7 @@ const server = http.createServer(async (req, res) => {
     }
     // These routes share the handler's token/loopback authorization gate.
     if (['/api/setup', '/api/geo'].includes(url.pathname) && req.method === 'GET') {
-      const current = state();
+      const current = await state();
       const target = PR.resolveTarget(current.strategy);
       const registry = PR.loadProviders();
       const bindings = current.strategy.agents.map((agent) => {
@@ -1130,7 +1133,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       // Read-only preview/verify work shares the server's cached scan; the
       // apply path below drops the cache exactly as before.
-      const { scan, strategy } = state();
+      const { scan, strategy } = await state();
       const target = PR.resolveTarget(strategy);
       if (url.pathname === '/api/providers/verify') {
         const agent = strategy.agents.find((a) => a.id === b.agent);
@@ -1152,7 +1155,7 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, result);
     }
     if (url.pathname === '/api/providers' && req.method === 'GET') {
-      return json(res, 200, { ok: true, ...state().providers });
+      return json(res, 200, { ok: true, ...(await state()).providers });
     }
     if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'compatible-agents') !== null) {
       const id = PR.providerRouteId(url.pathname, 'compatible-agents');
@@ -1161,7 +1164,7 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       // Share the server's cached scan/strategy/providers instead of
       // rescanning the machine on every compatible-agents call.
-      const current = state();
+      const current = await state();
       const scan = current.scan;
       const strategy = current.strategy;
       const pstate = current.providers;
@@ -1204,7 +1207,7 @@ const server = http.createServer(async (req, res) => {
       if (!Array.isArray(assignments) || !assignments.length) return json(res, 400, { error: 'assignments must be a nonempty array' });
       // Validate against the shared cached scan; the save below drops the
       // cache exactly as before, and the response reuses the saved strategy.
-      const current = state();
+      const current = await state();
       const scan = current.scan;
       let strategy = current.strategy;
       try {
@@ -1231,7 +1234,7 @@ const server = http.createServer(async (req, res) => {
         // Rebuild the shared cache from the same scan (the saved strategy is
         // reloaded from disk) so the next provider call stays cache-fast.
         return json(res, 200, { ok: true, providerId: provider.id, bound: assignments.map((r) => r.agent),
-          applied, providers: buildState(scan).providers });
+          applied, providers: (await buildState(scan)).providers });
       } catch (e) { return json(res, 400, { error: String(e?.message || e) }); }
     }
     if (req.method === 'POST' && PR.providerRouteId(url.pathname, 'discover') !== null) {
@@ -1246,7 +1249,7 @@ const server = http.createServer(async (req, res) => {
         if (!out.ok) return json(res, 400, { error: 'model discovery failed', detail: out });
         const updated = PR.updateProvider(provider.id, { models: out.models });
         cache = { at: 0, value: null };
-        return json(res, 200, { ok: true, ...out, provider: updated, providers: buildState(scanAll()).providers });
+        return json(res, 200, { ok: true, ...out, provider: updated, providers: (await buildState(await scanAllAsync())).providers });
       } catch (e) {
         return json(res, 400, { error: String((e && e.message) || e) });
       }
@@ -1286,10 +1289,10 @@ const server = http.createServer(async (req, res) => {
           out = { providers: PR.removeProvider(b.id) };
           const key = PV.removeProviderKey(b.id);
           out.keyRemoved = key.removed;
-          const unbound = PR.unbindProvider(state().strategy, b.id);
+          const unbound = PR.unbindProvider((await state()).strategy, b.id);
           if (unbound.changed) S.saveStrategy(unbound.strategy);
         } else if (b.action === 'bind') {
-          const bound = PR.bindProvider(state().strategy, {
+          const bound = PR.bindProvider((await state()).strategy, {
             agent: b.agent, provider: b.provider, fallback: b.fallback, model: b.model
           });
           S.saveStrategy(bound.strategy);
@@ -1306,7 +1309,7 @@ const server = http.createServer(async (req, res) => {
           out = { provider: b.action === 'update' ? PR.updateProvider(b.id, { ...candidate, region: candidate.region ?? '', geo: candidate.geo ?? null }) : PR.addProvider(candidate) };
         }
         cache = { at: 0, value: null };
-        return json(res, 200, { ok: true, ...out, providers: buildState(scanAll()).providers });
+        return json(res, 200, { ok: true, ...out, providers: (await buildState(await scanAllAsync())).providers });
       } catch (e) {
         return json(res, e && e.status ? e.status : 400, { error: String((e && e.message) || e) });
       }
@@ -1384,7 +1387,7 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (url.pathname === '/api/export') {
-      const st = state();
+      const st = await state();
       res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8' });
       return res.end(S.exportMarkdown(st.strategy, st.scan, st.health, st.spend, st.gate));
     }
@@ -1406,7 +1409,7 @@ for (const [label, fn] of [['models', OR.refreshModels], ['credits', OR.refreshC
   try { await fn(); } catch (e) { console.log('  openrouter ' + label + ': ' + (e && e.message || e)); }
 }
 
-setInterval(() => registryTick(safeRefreshCapabilities()), 60000).unref();
+setInterval(() => { safeRefreshCapabilities().then(registryTick); }, 60000).unref();
 
 // Background observations only; request handlers never wait on geo lookup work.
 if (process.env.A2M_GEO_REFRESH !== 'off' && !process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
@@ -1415,10 +1418,11 @@ if (process.env.A2M_GEO_REFRESH !== 'off' && !process.env.NODE_TEST_CONTEXT && p
   setInterval(refreshGeo, 900_000).unref();
 }
 
-server.listen(PORT, HOST, () => {
-  const st = state();
+server.listen(PORT, HOST, async () => {
   const shown = HOST === '0.0.0.0' ? '<this-host>' : HOST;
   console.log('agent2mind  http://' + shown + ':' + PORT + (TOKEN ? '  (token required)' : '  (loopback only, no token)'));
+  let st;
+  try { st = await state(); } catch { return; }
   console.log(`  home      ${st.scan.home}`);
   console.log(`  agents    ${st.summary.ready}/${st.summary.agents} ready`);
   console.log(`  projects  ${st.summary.projects} (${st.summary.applied} with this strategy applied)`);
