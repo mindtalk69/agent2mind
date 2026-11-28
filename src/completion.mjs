@@ -41,6 +41,6 @@ export async function readRunStatus(projectRoot, branch, { exec = execGit } = {}
     const worktree = record?.find((field) => field.startsWith('worktree '))?.slice(9);
     if (!worktree) return null;
     const status = parseStatus(await fs.readFile(path.join(worktree, '.agent-status'), 'utf8'));
-    return status ? { ...status, logTail: await logTail(path.join(worktree, '.agent.log')) } : null;
+    return status ? { ...status, logTail: status.state === 'running' ? '' : await logTail(path.join(worktree, '.agent.log')) } : null;
   } catch { return null; }
 }

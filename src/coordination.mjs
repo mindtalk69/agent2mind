@@ -43,6 +43,7 @@ export const EVENT_TYPES = Object.freeze([
   'dispatch.acknowledged',
   'dispatch.failed',
   'handoff.received',
+  'worker.done',
   'result.reported',
   'orchestrator.decision',
   'plan.preparation',
@@ -477,6 +478,7 @@ export function deriveCoordination(events, { project = null, now = Date.now(), s
       case 'dispatch.requested': group.flags.dispatchRequestedAt = event.at; break;
       case 'dispatch.acknowledged': group.flags.dispatchAckAt = event.at; break;
       case 'dispatch.failed': group.flags.dispatchFailedAt = event.at; break;
+      case 'worker.done':
       case 'result.reported': group.flags.resultAt = event.at; break;
       case 'orchestrator.decision':
         group.flags.decisionAt = event.at;
@@ -683,7 +685,7 @@ export function coordinationEffects(events) {
       effects.push({ kind: 'collab', from: 'jev', label: event.detail || (event.data && event.data.verdict ? `JEV: ${event.data.verdict}` : 'JEV check returned'), handoffId: event.handoffId, correlationId: event.correlationId });
     } else if (event.type === 'dispatch.acknowledged') {
       effects.push({ kind: 'assign', agent: event.agent || null, taskId: event.taskId || null, label: event.detail || event.objective || 'dispatch acknowledged', handoffId: event.handoffId });
-    } else if (event.type === 'result.reported') {
+    } else if (event.type === 'worker.done' || event.type === 'result.reported') {
       effects.push({ kind: 'return', agent: event.agent || null, taskId: event.taskId || null, label: event.detail || event.objective || 'result reported', handoffId: event.handoffId });
     }
   }

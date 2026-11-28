@@ -232,14 +232,16 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         return write({ ...job, state: 'running', resumed: resumed || !!job.resumed, lease: { owner, until: iso(now + leaseMs) }, updatedAt: iso(now) });
       });
     },
-    // Claim a terminal run before reporting it. The persistent marker also
-    // prevents another supervisor from ingesting it while failure() awaits JEV.
-    claimCompletion(id, completion, { run } = {}) {
+    // Lease a terminal run while failure() awaits JEV. A restart can reclaim
+    // an unfinished outcome after expiry, including old markers without leases.
+    claimCompletion(id, completion, { run, now = Date.now(), leaseMs = ASSESSMENT_DEFAULTS.leaseMs } = {}) {
       return withLock(file, () => {
         const job = readAll().get(id);
-        if (!job || job.state !== 'dispatched' || job.steps.completion || job.run !== run
+        if (!job || job.state !== 'dispatched' || Date.parse(job.steps.completion?.claim?.until) > now || job.run !== run
           || job.steps.dispatch?.branch !== completion.branch) return null;
-        return write({ ...job, steps: { ...job.steps, completion }, updatedAt: new Date().toISOString() });
+        return write({ ...job, steps: { ...job.steps, completion: {
+          ...completion, claim: { id: randomUUID(), until: iso(now + leaseMs) }
+        } }, updatedAt: iso(now) });
       });
     },
     readPolicies() { try { return JSON.parse(fs.readFileSync(policies, 'utf8')); } catch { return { schema: 1, policies: {} }; } },
@@ -475,9 +477,16 @@ export function policyKey(task, local) {
 
 /* ---------- default effects ----------------------------------------------------------------- */
 
+function dispatchBranch(task, agent) {
+  // The failed assessment identifies the recovery attempt across restarts,
+  // without changing the original branch or relying on mutable job counts.
+  const suffix = task.recovery?.failedAttempt ? `-r${sha(task.recovery.failedAttempt)}` : '';
+  return `agent/${agent}/${slug(task.id)}${suffix}`;
+}
+
 export function defaultDispatch({ task, lane, job }) {
   const bin = path.join(P.ROOT, 'bin', 'agent-project');
-  const branch = `agent/${lane.agent}/${slug(task.id)}`;
+  const branch = dispatchBranch(task, lane.agent);
   // Defense in depth: never hand an option-looking base or timeout to agent-project argv.
   const argErrors = dispatchArgErrors({ base: task.base, timeout: task.timeout });
   if (argErrors.length) return { ok: false, error: 'invalid_dispatch_args', detail: argErrors.join('; '), branch };
@@ -790,7 +799,7 @@ export function createAssessor(overrides = {}) {
         });
       }
       emit(job, 'assignment.authorized', { to: local.proposed.agent, agent: local.proposed.agent, status: 'authorized', detail: `Orchestrator authorized (${t.authorization.by}); Hermes verified ${local.proposed.agent}/${local.proposed.model}`, data: { authority: t.authorization.by, label: 'Orchestrator authorized' } });
-      const branch = `agent/${local.proposed.agent}/${slug(t.id)}`;
+      const branch = dispatchBranch(t, local.proposed.agent);
       emit(job, 'dispatch.requested', { to: local.proposed.agent, agent: local.proposed.agent, status: 'requested', detail: `agent-project → ${branch}` });
       job = stage(job, 'dispatch', { status: 'requested', agent: local.proposed.agent, model: local.proposed.model, branch });
       let result;
@@ -904,6 +913,14 @@ export function createAssessor(overrides = {}) {
           coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes', capabilitySnapshot: deps.readRegistryVersion() }
         });
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
+      // An expired completion lease may have been reclaimed while JEV ran.
+      // Only its current owner may persist the failure or start recovery.
+      if (job.steps.completion?.claim) {
+        const current = store.get(assessmentId);
+        if (current?.steps.completion?.claim?.id !== job.steps.completion.claim.id) {
+          return { ok: true, duplicate: true, job: current };
+        }
+      }
       const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? (jev.outcome || jev.verdict) : `unavailable (${(jev && jev.error) || 'no answer'})`, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
       if (job.task.planId) {
         const failed = updatePlan(job, (current) => {
@@ -1002,13 +1019,13 @@ export function createAssessor(overrides = {}) {
       const triggered = [];
       // Consume agent-dispatch completions before checking freed capacity.
       for (const pending of store.list()) {
-        if (pending.state !== 'dispatched' || pending.steps.completion) continue;
+        if (pending.state !== 'dispatched' || Date.parse(pending.steps.completion?.claim?.until) > now) continue;
         const branch = pending.steps.dispatch?.branch;
         const status = await deps.readRunStatus(pending.task.projectRoot, branch);
         if (!status || !['done', 'failed', 'setup-failed', 'timeout'].includes(status.state)) continue;
         const completion = { completedAt: status.finished || iso(now), commits: status.commits, branch,
           state: status.state, exit: status.exit };
-        let job = store.claimCompletion(pending.id, completion, { run: pending.run });
+        let job = store.claimCompletion(pending.id, completion, { run: pending.run, now: deps.now(), leaseMs: deps.config.leaseMs });
         if (!job) continue;
         try {
           if (status.state === 'done' && status.exit === 0 && status.commits > 0) {
