@@ -53,7 +53,7 @@ import { researchProviderSupport, researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
 import { readCoordination, deriveCoordination, readCoordinationInbox, startCoordinationSupervisor } from './coordination.mjs';
 import { runFleetAudit, startAuditSchedule } from './audit-schedule.mjs';
-import { projectAuditEntry } from './projects-audit.mjs';
+import { projectAuditEntry, createProjectsAuditCache } from './projects-audit.mjs';
 import { createPlanStore, planSummary } from './plan.mjs';
 import { startAssessmentSupervisor } from './assessment.mjs';
 import { createAdminActions } from './admin-actions.mjs';
@@ -103,8 +103,23 @@ const PUBLIC = path.join(ROOT, 'public');
 let cache = { at: 0, value: null };
 // Lane-health audit snapshot for the Projects tab; runFleetAudit reads the
 // provider-credit cache, so serving this never triggers a credit refresh.
-const PROJECTS_AUDIT_TTL_MS = 5 * 60e3;
-let projectsAuditCache = { at: 0, value: null };
+// Concurrent requests share one computation; a refresh during a running
+// computation queues at most one more run after it (see projects-audit.mjs).
+const projectsAuditCache = createProjectsAuditCache({
+  async compute() {
+    const scan = await scanAllAsync();
+    const projects = {};
+    for (const project of scan.projects) {
+      if (!project.fleet || !Array.isArray(project.fleet.lanes) || !project.fleet.lanes.length) continue;
+      try {
+        projects[project.name] = projectAuditEntry(await runFleetAudit({ projectRoot: project.dir, scan }));
+      } catch (e) {
+        projects[project.name] = { error: String((e && e.message) || e) };
+      }
+    }
+    return { ok: true, at: new Date().toISOString(), projects };
+  }
+});
 // Populate the Codex plan snapshot in the background; the dashboard never
 // blocks on the app-server handshake. buildCapacity reads the cache.
 codexRateLimits().catch(() => {});
@@ -804,23 +819,11 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return json(res, 500, { error: String((e && e.message) || e) }); }
     }
     if (url.pathname === '/api/projects/audit' && req.method === 'GET') {
-      const refresh = url.searchParams.get('refresh') === '1';
-      if (!refresh && projectsAuditCache.value && Date.now() - projectsAuditCache.at < PROJECTS_AUDIT_TTL_MS) {
-        return json(res, 200, projectsAuditCache.value);
+      try {
+        return json(res, 200, await projectsAuditCache.get({ refresh: url.searchParams.get('refresh') === '1' }));
+      } catch (e) {
+        return json(res, 500, { ok: false, error: String((e && e.message) || e) });
       }
-      const scan = await scanAllAsync();
-      const projects = {};
-      for (const project of scan.projects) {
-        if (!project.fleet || !Array.isArray(project.fleet.lanes) || !project.fleet.lanes.length) continue;
-        try {
-          projects[project.name] = projectAuditEntry(await runFleetAudit({ projectRoot: project.dir, scan }));
-        } catch (e) {
-          projects[project.name] = { error: String((e && e.message) || e) };
-        }
-      }
-      const payload = { ok: true, at: new Date().toISOString(), projects };
-      projectsAuditCache = { at: Date.now(), value: payload };
-      return json(res, 200, payload);
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/fleet') && req.method === 'GET') {
       let name = '';

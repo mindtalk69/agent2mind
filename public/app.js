@@ -335,7 +335,10 @@ async function load(refresh, forceCapabilities) {
     // server keeps its own order (by dispatches) for other readers.
     if (Array.isArray(S?.scan?.projects)) S.scan.projects.sort(byProjectName);
     render();
-    fetchLaneAudit(!!refresh);
+    // Lane-health audits are expensive (one fleet audit per project), so a
+    // state rescan never refreshes them implicitly. Only the Projects Rescan
+    // action (applyRescanDocs) asks for fetchLaneAudit(true).
+    fetchLaneAudit(false);
   } finally {
     projectsLoadEnd();
   }
@@ -1604,6 +1607,9 @@ function costLine() {
 // blocks on it: cells render a placeholder first, then paintLaneCells fills
 // them in once /api/projects/audit answers.
 let laneAuditFlight = null;
+// A refresh asked for while a fetch is in flight runs once right after that
+// fetch settles — never as a parallel duplicate. At most one refresh waits.
+let laneAuditRefreshQueued = false;
 function laneHealthRule(summary) {
   const ok = (summary && summary.ok) || 0;
   const stale = (summary && summary.stale) || 0;
@@ -1633,20 +1639,35 @@ function paintLaneCells() {
   for (const td of document.querySelectorAll('[data-lane-cell]')) td.innerHTML = laneCellInner(td.dataset.laneCell);
 }
 function fetchLaneAudit(refresh) {
-  if (laneAuditFlight) return laneAuditFlight;
+  // A refresh during an in-flight fetch is remembered and sent once right
+  // after that fetch settles; every other overlap just joins the flight.
+  if (laneAuditFlight) {
+    if (refresh) laneAuditRefreshQueued = true;
+    return laneAuditFlight;
+  }
   laneAuditFlight = (async () => {
     try {
-      const r = await fetch('/api/projects/audit' + (refresh ? '?refresh=1' : ''));
-      const d = await r.json();
-      if (!r.ok || !d || d.ok !== true) throw new Error((d && d.error) || ('HTTP ' + r.status));
-      S.laneAudit = d;
-      S.laneAuditError = null;
-    } catch (err) {
-      S.laneAudit = null;
-      S.laneAuditError = String((err && err.message) || err);
+      let wantRefresh = !!refresh;
+      for (;;) {
+        try {
+          const r = await fetch('/api/projects/audit' + (wantRefresh ? '?refresh=1' : ''));
+          const d = await r.json();
+          if (!r.ok || !d || d.ok !== true) throw new Error((d && d.error) || ('HTTP ' + r.status));
+          S.laneAudit = d;
+          S.laneAuditError = null;
+        } catch (err) {
+          S.laneAudit = null;
+          S.laneAuditError = String((err && err.message) || err);
+        }
+        // Requests run strictly one at a time, so the response just stored
+        // is always the newest — an older response can never paint over it.
+        paintLaneCells();
+        if (!laneAuditRefreshQueued) break;
+        laneAuditRefreshQueued = false;
+        wantRefresh = true;
+      }
     } finally {
       laneAuditFlight = null;
-      paintLaneCells();
     }
   })();
   return laneAuditFlight;
@@ -9631,6 +9652,10 @@ async function applyRescanDocs() {
     toast(`docs updated: ${written} file(s)${errors ? `; ${errors} project(s) failed` : ''}`);
     closeRescan();
     await load(true);
+    // The one Rescan path that refreshes lane health: docs were rewritten,
+    // so the cached audit may be stale. Queues behind load()'s own audit
+    // fetch when that is still in flight.
+    fetchLaneAudit(true);
   } catch (e) { toast('rescan failed: ' + String(e.message || e)); }
 }
 function closeRescan() {

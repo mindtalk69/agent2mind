@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { laneHealthCell, projectAuditEntry, projectAuditSummary } from '../src/projects-audit.mjs';
+import { laneHealthCell, projectAuditEntry, projectAuditSummary, createProjectsAuditCache } from '../src/projects-audit.mjs';
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
 
 function report(overrides = {}) {
   return {
@@ -64,4 +70,82 @@ test('laneHealthCell gives ok/warn/bad and omits zero counts', () => {
   assert.deepEqual(laneHealthCell({ ok: 0, stale: 2, notRoutable: 0 }), { text: '2 stale', cls: 'warn' });
   assert.deepEqual(laneHealthCell({ ok: 0, stale: 0, notRoutable: 4 }), { text: '4 blocked', cls: 'bad' });
   assert.deepEqual(laneHealthCell(null), { text: '—', cls: 'ok' });
+});
+
+test('createProjectsAuditCache shares one computation between concurrent get() calls', async () => {
+  let calls = 0;
+  const gate = deferred();
+  const cache = createProjectsAuditCache({ compute: () => { calls++; return gate.promise; }, now: () => 1000 });
+  const p1 = cache.get();
+  const p2 = cache.get();
+  gate.resolve('v1');
+  assert.equal(await p1, 'v1');
+  assert.equal(await p2, 'v1');
+  assert.equal(calls, 1);
+});
+
+test('createProjectsAuditCache serves the TTL cache and recomputes after expiry', async () => {
+  let calls = 0;
+  let clock = 0;
+  const cache = createProjectsAuditCache({ compute: async () => `v${++calls}`, ttlMs: 100, now: () => clock });
+  assert.equal(await cache.get(), 'v1');
+  assert.equal(await cache.get(), 'v1');
+  assert.equal(calls, 1);
+  clock += 99;
+  assert.equal(await cache.get(), 'v1');
+  assert.equal(calls, 1);
+  clock += 1;
+  assert.equal(await cache.get(), 'v2');
+  assert.equal(calls, 2);
+});
+
+test('createProjectsAuditCache refresh bypasses a fresh cache', async () => {
+  let calls = 0;
+  const cache = createProjectsAuditCache({ compute: async () => `v${++calls}`, now: () => 1000 });
+  assert.equal(await cache.get(), 'v1');
+  assert.equal(await cache.get({ refresh: true }), 'v2');
+  assert.equal(calls, 2);
+});
+
+test('createProjectsAuditCache queues exactly one more compute for a refresh during a running compute', async () => {
+  let calls = 0;
+  const first = deferred();
+  const cache = createProjectsAuditCache({
+    compute: () => (calls++ === 0 ? first.promise : Promise.resolve(`v${calls}`)),
+    now: () => 1000
+  });
+  const p1 = cache.get();
+  const pRefresh = cache.get({ refresh: true });
+  first.resolve('v1');
+  assert.equal(await p1, 'v1');
+  assert.equal(await pRefresh, 'v2');
+  assert.equal(calls, 2);
+});
+
+test('createProjectsAuditCache coalesces repeated refreshes into one queued run', async () => {
+  let calls = 0;
+  const first = deferred();
+  const cache = createProjectsAuditCache({
+    compute: () => (calls++ === 0 ? first.promise : Promise.resolve(`v${calls}`)),
+    now: () => 1000
+  });
+  const p1 = cache.get();
+  const r1 = cache.get({ refresh: true });
+  const r2 = cache.get({ refresh: true });
+  first.resolve('v1');
+  assert.equal(await p1, 'v1');
+  assert.equal(await r1, 'v2');
+  assert.equal(await r2, 'v2');
+  assert.equal(calls, 2);
+});
+
+test('createProjectsAuditCache does not poison the cache when compute throws', async () => {
+  let calls = 0;
+  const cache = createProjectsAuditCache({
+    compute: () => (++calls === 1 ? Promise.reject(new Error('boom')) : Promise.resolve('recovered')),
+    now: () => 1000
+  });
+  await assert.rejects(cache.get(), /boom/);
+  assert.equal(await cache.get(), 'recovered');
+  assert.equal(calls, 2);
 });
