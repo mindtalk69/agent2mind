@@ -42,6 +42,9 @@ export function allowedDispatchers(env = process.env) {
     .map((f) => f.trim()).filter(Boolean);
 }
 export function checkProjectDispatcher(file, { env = process.env, uid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
+  // A relative value resolves against whatever cwd checks it and against the project when spawned
+  // (T17a F2), so only absolute paths are accepted from a project file.
+  if (!path.isAbsolute(String(file || ''))) return { ok: false, error: `dispatcher ${file} from fleet.json runtime.dispatcher must be an absolute path` };
   const real = realOrNull(String(file || ''));
   if (!real) return { ok: false, error: `dispatcher ${file} does not exist` };
   const allowed = allowedDispatchers(env).map(realOrNull).filter(Boolean);
@@ -49,6 +52,7 @@ export function checkProjectDispatcher(file, { env = process.env, uid = typeof p
   let st;
   try { st = fs.statSync(real); } catch (e) { return { ok: false, error: `cannot stat dispatcher ${real}: ${e.message}` }; }
   if (st.mode & 0o022) return { ok: false, error: `dispatcher ${real} is writable by group or others` };
+  if (!st.isFile()) return { ok: false, error: `dispatcher ${real} is not a regular file` };
   if (uid != null && st.uid !== 0 && st.uid !== uid) return { ok: false, error: `dispatcher ${real} is owned by uid ${st.uid}, not root or this user` };
   return { ok: true, file: real };
 }

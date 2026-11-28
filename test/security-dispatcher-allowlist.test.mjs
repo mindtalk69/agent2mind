@@ -50,6 +50,17 @@ test('a symlink to a non-allowed file does not pass by name', () => {
   assert.equal(checkProjectDispatcher(link, { env: { AGENT2MIND_DISPATCH_ALLOW: '/usr/local/bin/agent-dispatch' } }).ok, false);
 });
 
+test('T17a F2: a relative dispatcher path from fleet.json is rejected', () => {
+  const r = checkProjectDispatcher('./dispatcher', { env: { AGENT2MIND_DISPATCH_ALLOW: './dispatcher' } });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /absolute path/);
+});
+
+test('T17a F3: bin/serve.sh forwards the dispatcher allowlist', () => {
+  const sh = fs.readFileSync(path.join(ROOT, 'bin', 'serve.sh'), 'utf8');
+  assert.equal((sh.match(/AGENT2MIND_DISPATCH_ALLOW="\$\{AGENT2MIND_DISPATCH_ALLOW:-\}"/g) || []).length, (sh.match(/AGENT2MIND_DISPATCH="\$\{AGENT2MIND_DISPATCH:-\}"/g) || []).length);
+});
+
 test('allowedDispatchers always includes the shared dispatcher', () => {
   assert.ok(allowedDispatchers({}).includes('/usr/local/bin/agent-dispatch'));
 });

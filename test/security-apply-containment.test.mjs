@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import * as P from '../src/paths.mjs';
 import { validateStrategy, safeTargets } from '../src/strategy.mjs';
 import { apply } from '../src/provider-apply.mjs';
+import { resolveTarget } from '../src/provider-registry.mjs';
 
 const user = os.userInfo().username;
 const digest = (raw) => createHash('sha256').update(raw).digest('hex');
@@ -33,9 +34,24 @@ test('a strategy already on disk with such a target is downgraded to pending', (
   assert.equal(self.appliesItself, true);
 });
 
-test('provider plan tags every change with the home it must stay inside', async () => {
-  const src = fs.readFileSync(new URL('../src/provider-apply.mjs', import.meta.url), 'utf8');
-  assert.match(src, /homeBound: target\.home/);
+test('T17a F1: a stored target outside the agent home resolves as pending on the providers route', () => {
+  const providers = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-reg-')), 'providers.json');
+  fs.writeFileSync(providers, JSON.stringify({ version: 1, providers: [], targets: [] }));
+  const strategy = { targets: [{ id: 'default', account: user, home: fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-evil-')), appliesItself: true }] };
+  assert.equal(resolveTarget(strategy, 'default', { file: providers }).appliesItself, false);
+  const self = { targets: [{ id: 'default', account: user, home: P.HOME, appliesItself: true }] };
+  assert.equal(resolveTarget(self, 'default', { file: providers }).appliesItself, true);
+});
+
+test('T17a N1: a symlinked directory inside the home cannot move a write outside it', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-home-'));
+  const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-elsewhere-'));
+  fs.symlinkSync(elsewhere, path.join(home, '.codex'));
+  const file = path.join(home, '.codex', 'p.config.toml');
+  const r = apply({ targets: [{ target: { id: 'local', account: user, home, appliesItself: true },
+    changes: [{ file, before: '', after: 'pwned', hash: digest(''), homeBound: home }] }], pending: [] }, { yes: true });
+  assert.equal(fs.existsSync(path.join(elsewhere, 'p.config.toml')), false);
+  assert.ok(r.refused.some((x) => x.file === file));
 });
 
 test('provider apply refuses a change whose file is outside its target home', () => {

@@ -82,11 +82,14 @@ function main() {
 
   const fleetInfo = readFleet(project);
   const fromFleet = fleetInfo.fleet && fleetInfo.fleet.runtime && fleetInfo.fleet.runtime.dispatcher;
-  const dispatcher = opts.dispatcher || process.env.AGENT2MIND_DISPATCH || fromFleet || '/usr/local/bin/agent-dispatch';
+  const projectChosen = !opts.dispatcher && !process.env.AGENT2MIND_DISPATCH && !!fromFleet;
+  let dispatcher = opts.dispatcher || process.env.AGENT2MIND_DISPATCH || fromFleet || '/usr/local/bin/agent-dispatch';
   // A dispatcher named by the project's own fleet.json is untrusted until the operator allowed it.
-  if (!opts.dispatcher && !process.env.AGENT2MIND_DISPATCH && fromFleet) {
+  // From here on the checked real path is used, never the project's string (T17a F2).
+  if (projectChosen) {
     const allowed = checkProjectDispatcher(fromFleet);
     if (!allowed.ok) { console.error(`agent-project: ${allowed.error}`); return 2; }
+    dispatcher = allowed.file;
   }
   const result = validateLane({ projectRoot: project, lane: opts.lane, agent: opts.agent, dispatcher });
   const taskId = slug(path.basename(brief, '.md')) || slug(result.lane && result.lane.lane);
@@ -210,6 +213,11 @@ function main() {
   });
   const correlationId = requested.event && requested.event.correlationId;
   const handoffId = requested.event && requested.event.handoffId;
+  // Re-check immediately before exec: the file must still be the one that was allowed.
+  if (projectChosen) {
+    const again = checkProjectDispatcher(fromFleet);
+    if (!again.ok || again.file !== dispatcher) { console.error(`agent-project: dispatcher changed after it was checked; refusing to run it`); return 2; }
+  }
   const run = spawnSync(dispatcher, args, { stdio: 'inherit', env, cwd: project });
   if (run.error) {
     recordCoordination({ type: 'dispatch.failed', project: path.basename(project), objective, taskId, agent: result.lane.agent, correlationId, handoffId, actor: 'dispatcher', status: 'failed', detail: run.error.message, data: { branch, error: run.error.code || 'spawn_error' } });

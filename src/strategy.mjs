@@ -5,7 +5,7 @@ import { AGENTS, byId, envVar } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolicy } from './delegation.mjs';
-import { defaultTarget, providerById, providerEnvExports, normalizeTarget } from './provider-registry.mjs';
+import { defaultTarget, providerById, providerEnvExports, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
 import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
 import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig } from './scan.mjs';
 import { foundryGooseEndpoint } from './provider-kinds.mjs';
@@ -88,6 +88,8 @@ export function loadStrategy(scan) {
     s.policy = s.policy || {};
     s.policy.delegation = delegationPolicy(s.policy);
     s.policy.recovery = recoveryPolicy(s.policy.recovery);
+    // A target saved before validation existed must not apply itself outside the agent home.
+    if (s.targets != null) s.targets = safeTargets(s.targets);
     return s;
   } catch { const s = defaultStrategy(scan); saveStrategy(s); return s; }
 }
@@ -98,7 +100,6 @@ export function loadStrategy(scan) {
 // A provider target decides where Apply writes agent configs. Only this agent home may apply
 // itself; any other target is pending (it must apply its own plan). A posted strategy must not
 // be able to point a self-applying target at another directory (security review S-B1).
-const sameDir = (a, b) => path.resolve(String(a || '')) === path.resolve(String(b || ''));
 export function targetErrors(targets) {
   if (targets == null) return [];
   if (!Array.isArray(targets)) return ['strategy.targets must be an array'];
@@ -106,7 +107,7 @@ export function targetErrors(targets) {
   for (const raw of targets) {
     let t;
     try { t = normalizeTarget(raw); } catch (e) { errors.push(`target ${raw && raw.id ? raw.id : '?'}: ${e.message}`); continue; }
-    if (t.appliesItself && !sameDir(t.home, P.HOME)) errors.push(`target ${t.id}: only the agent home (${P.HOME}) may apply itself; got ${t.home}`);
+    if (t.appliesItself && !sameRealDir(t.home, P.HOME)) errors.push(`target ${t.id}: only the agent home (${P.HOME}) may apply itself; got ${t.home}`);
   }
   return errors;
 }
@@ -116,7 +117,7 @@ export function safeTargets(targets) {
   return (Array.isArray(targets) ? targets : []).flatMap((raw) => {
     let t;
     try { t = normalizeTarget(raw); } catch { return []; }
-    return [t.appliesItself && !sameDir(t.home, P.HOME) ? { ...t, appliesItself: false } : t];
+    return [homeSafeTarget(t)];
   });
 }
 

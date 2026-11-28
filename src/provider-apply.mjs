@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { ADAPTERS } from './provider-adapters.mjs';
-import { defaultTarget, loadProviders, resolveBinding, resolveBindingRecords } from './provider-registry.mjs';
+import { defaultTarget, loadProviders, resolveBinding, resolveBindingRecords, realPathOf } from './provider-registry.mjs';
 import { providerKeyFile, readProviderKey, testProviderCredential } from './provider-vault.mjs';
 import { providerEnvKey } from './provider-kinds.mjs';
 import { backupFile } from './backup.mjs';
@@ -15,7 +15,7 @@ const digest = (raw) => createHash('sha256').update(raw).digest('hex');
 // docs) are not provider writes and keep their own rules.
 const insideDir = (dir, file) => {
   if (!dir || !path.isAbsolute(String(dir))) return false;
-  const rel = path.relative(path.resolve(String(dir)), path.resolve(String(file || '')));
+  const rel = path.relative(realPathOf(dir), realPathOf(file));
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 };
 const owned = (target) => target.account === os.userInfo().username && target.appliesItself !== false;
