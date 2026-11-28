@@ -12,7 +12,7 @@ const input = { task: 'Implement parser', decision: 'Assign worker', candidates:
 
 test('default JEV adapter preserves verdict and separates confidence from probability', async () => {
   for (const verdict of ['accept', 'escalate']) {
-    const result = await assess(input, { checkDecision: async (args) => {
+    const result = await assess(input, { fallback: false, checkDecision: async (args) => {
       assert.equal(args, input);
       return { ok: true, verdict, confidence: 0.8, usage: { tokens: 12 } };
     } });
@@ -33,19 +33,19 @@ test('unknown providers fail clearly without calling JEV', async () => {
 
 test('credentials, transport failures, silence and invalid verdicts are unavailable', async () => {
   for (const response of [null, { ok: false, error: 'no_api_key' }, { ok: false, verdict: 'accept' }, { ok: true }]) {
-    const result = await assess(input, { checkDecision: async () => response });
+    const result = await assess(input, { fallback: false, checkDecision: async () => response });
     assert.equal(result.ok, false);
     assert.equal(result.outcome, 'unavailable');
     assert.equal(result.probability, null);
   }
-  const result = await assess(input, { checkDecision: async () => { throw new Error('offline'); } });
+  const result = await assess(input, { fallback: false, checkDecision: async () => { throw new Error('offline'); } });
   assert.equal(result.outcome, 'unavailable');
   assert.equal(result.detail, 'offline');
 });
 
 test('invalid probability values never become invented scores', async () => {
   for (const probability of [undefined, null, '', '0.9', NaN, Infinity, -1, 2]) {
-    const result = await assess(input, { checkDecision: async () => ({ ok: true, verdict: 'accept', probability }) });
+    const result = await assess(input, { fallback: false, checkDecision: async () => ({ ok: true, verdict: 'accept', probability }) });
     assert.equal(result.probability, null);
   }
 });
