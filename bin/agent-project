@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { validateLane, readFleet } from '../src/lane.mjs';
+import { validateLane, readFleet, checkProjectDispatcher } from '../src/lane.mjs';
 import { providerById } from '../src/provider-registry.mjs';
 import { canBind, providerFlags, providerEnv } from '../src/provider-adapters.mjs';
 import { providerEnvKey, providerGooseId } from '../src/provider-kinds.mjs';
@@ -81,9 +81,13 @@ function main() {
   if (!fs.existsSync(brief)) { console.error(`agent-project: brief not found: ${brief}`); return 2; }
 
   const fleetInfo = readFleet(project);
-  const dispatcher = opts.dispatcher || process.env.AGENT2MIND_DISPATCH
-    || (fleetInfo.fleet && fleetInfo.fleet.runtime && fleetInfo.fleet.runtime.dispatcher)
-    || '/usr/local/bin/agent-dispatch';
+  const fromFleet = fleetInfo.fleet && fleetInfo.fleet.runtime && fleetInfo.fleet.runtime.dispatcher;
+  const dispatcher = opts.dispatcher || process.env.AGENT2MIND_DISPATCH || fromFleet || '/usr/local/bin/agent-dispatch';
+  // A dispatcher named by the project's own fleet.json is untrusted until the operator allowed it.
+  if (!opts.dispatcher && !process.env.AGENT2MIND_DISPATCH && fromFleet) {
+    const allowed = checkProjectDispatcher(fromFleet);
+    if (!allowed.ok) { console.error(`agent-project: ${allowed.error}`); return 2; }
+  }
   const result = validateLane({ projectRoot: project, lane: opts.lane, agent: opts.agent, dispatcher });
   const taskId = slug(path.basename(brief, '.md')) || slug(result.lane && result.lane.lane);
   // Record the assignment decision at the dispatch boundary. Capacity is not

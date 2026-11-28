@@ -9,6 +9,15 @@ import { providerEnvKey } from './provider-kinds.mjs';
 import { backupFile } from './backup.mjs';
 
 const digest = (raw) => createHash('sha256').update(raw).digest('hex');
+// A provider change may only write inside the home of the target it was rendered for
+// (security review S-B1). plan() tags each provider change with `homeBound`; apply() enforces it,
+// also when buildPlan merged the change into a strategy plan. Untagged changes (env.sh, project
+// docs) are not provider writes and keep their own rules.
+const insideDir = (dir, file) => {
+  if (!dir || !path.isAbsolute(String(dir))) return false;
+  const rel = path.relative(path.resolve(String(dir)), path.resolve(String(file || '')));
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+};
 const owned = (target) => target.account === os.userInfo().username && target.appliesItself !== false;
 const read = (file) => {
   try { return fs.readFileSync(file, 'utf8'); }
@@ -42,7 +51,7 @@ export function plan({ targets = [defaultTarget()], agents = [], file, bindings 
           const changes = adapter.render({ provider, model, target });
           if (changes.reason) entry.skipped.push({ agent: id, reason: changes.reason });
           for (const change of changes) {
-            if (change.before !== change.after) entry.changes.push({ ...change, agent: id });
+            if (change.before !== change.after) entry.changes.push({ ...change, agent: id, homeBound: target.home });
           }
         }
       } catch (error) {
@@ -62,6 +71,10 @@ export function apply(preview, { yes = false, force = false } = {}) {
       continue;
     }
     for (const change of entry.changes) {
+      if (change.homeBound && !insideDir(change.homeBound, change.file)) {
+        result.refused.push({ file: change.file, reason: 'outside the target home' });
+        continue;
+      }
       try {
         const current = read(change.file);
         if (!force && digest(current) !== (change.hash || digest(change.before ?? ''))) {

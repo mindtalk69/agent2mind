@@ -31,6 +31,28 @@ export function dispatcherHasAgent(file, agent) {
   return new RegExp('^\\s*' + String(agent).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\)', 'm').test(raw);
 }
 
+// A project's fleet.json may name a private dispatcher (runtime.dispatcher), but that file is
+// project-controlled and the dispatcher runs with the operator's environment and provider keys.
+// Run it only when the operator allowed that exact file (security review S-B2): the shared
+// dispatcher, AGENT2MIND_DISPATCH, or a path listed in AGENT2MIND_DISPATCH_ALLOW (":"-separated).
+// The file must also be owned by root or this user and not writable by group or others.
+const realOrNull = (f) => { try { return fs.realpathSync(f); } catch { return null; } };
+export function allowedDispatchers(env = process.env) {
+  return ['/usr/local/bin/agent-dispatch', env.AGENT2MIND_DISPATCH || '', ...String(env.AGENT2MIND_DISPATCH_ALLOW || '').split(':')]
+    .map((f) => f.trim()).filter(Boolean);
+}
+export function checkProjectDispatcher(file, { env = process.env, uid = typeof process.getuid === 'function' ? process.getuid() : null } = {}) {
+  const real = realOrNull(String(file || ''));
+  if (!real) return { ok: false, error: `dispatcher ${file} does not exist` };
+  const allowed = allowedDispatchers(env).map(realOrNull).filter(Boolean);
+  if (!allowed.includes(real)) return { ok: false, error: `dispatcher ${file} from fleet.json runtime.dispatcher is not allowed; add it to AGENT2MIND_DISPATCH_ALLOW or pass --dispatcher` };
+  let st;
+  try { st = fs.statSync(real); } catch (e) { return { ok: false, error: `cannot stat dispatcher ${real}: ${e.message}` }; }
+  if (st.mode & 0o022) return { ok: false, error: `dispatcher ${real} is writable by group or others` };
+  if (uid != null && st.uid !== 0 && st.uid !== uid) return { ok: false, error: `dispatcher ${real} is owned by uid ${st.uid}, not root or this user` };
+  return { ok: true, file: real };
+}
+
 export function fleetPath(projectRoot) {
   return path.join(projectRoot, 'docs', 'agents', 'fleet.json');
 }
