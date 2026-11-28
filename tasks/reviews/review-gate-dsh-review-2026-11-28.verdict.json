@@ -1,0 +1,68 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "review-gate",
+  "base": "9726d23",
+  "head": "7c7d9b9",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/review-gate.mjs",
+      "line": 118,
+      "summary": "readVerdicts checks task/reviewer/report consistency but never compares verdict.base/head with the reviewed attempt; the report path is task-reviewer-date (line 24), so a same-day recovery can copy a prior clean report and verdict onto the new review branch and the gate accepts an unverified attempt."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 1118,
+      "summary": "The gate selects reviewers from all capability-eligible fleet lanes, but localEligibility (line 357) re-applies caps.policy.rules.review; agy declares review in fleet.json but is absent from rules.review, so a high-impact task selects muse+agy and the agy review is held, sending the implementation to awaiting-orchestrator instead of auto-accepting two clean reviews."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/review-gate.mjs",
+      "line": 76,
+      "summary": "For a no-id heading the explicit regex searches the whole heading for a severity word, so '## Notes (non-blocking)' matches 'blocking' and line 81 sets section=blocking; note bullets under the existing house-style heading are judged inconsistent and a clean accept is returned to the orchestrator."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/review-gate.mjs",
+      "line": 69,
+      "summary": "consistent only recognises headings and -/*/+ bullets; a finding in a table or prose is invisible, so with JSON findings [] the map size equals the JSON count and consistent returns true, missing the 2026-11-28 clean-JSON-contradicts-report case for that format."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1162,
+      "summary": "The failure path blocks using the job snapshot from line 1138 without re-reading it; unlike the verdict path (lines 1154-1155), a concurrent cancel/accept between the store.list snapshot and this block can be overwritten with awaiting-orchestrator."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/review-gate.mjs",
+      "line": 73,
+      "summary": "Any bullet starting with an id-shaped token is treated as a finding even under non-findings sections; a check bullet such as '- T27 tests pass' has no severity and line 86 returns false, making a clean report inconsistent."
+    }
+  ],
+  "checks": [
+    "git diff 9726d23 7c7d9b9: 3 files, +571/-8, all in the brief's Files allowlist (src/review-gate.mjs, src/assessment.mjs, test/review-gate.test.mjs); no package.json/lockfile change",
+    "node --check src/review-gate.mjs && node --check src/assessment.mjs -> OK; node --check test/review-gate.test.mjs -> OK",
+    "node --test test/review-gate.test.mjs -> 28 tests, 28 pass, 0 fail, 0 skipped",
+    "npm test -> 1190 tests, 1190 pass, 0 fail, 0 cancelled, 0 skipped (18.9 s)",
+    "consistent() probe over existing tasks/reviews pairs and targeted edge cases: '## Notes (non-blocking)' notes -> false; table finding with clean JSON -> true; no secrets or new dependency in the diff",
+    "real-fleet simulation (temp store, real docs/agents/fleet.json and data/capabilities.json, fake dispatch, reviewerPolicy mandatory, high-impact task): muse+agy selected, agy review held by 'routing policy does not allow it for review', implementation awaiting-orchestrator after tick 2",
+    "stale-verdict probe: readVerdicts returned ok:true for review worktree HEAD 9999999 with verdict base/head 1111111/2222222",
+    "git status before writing the report: clean; only the two review files were written"
+  ],
+  "unverified": [
+    "Live end-to-end review dispatch against real agent-dispatch worktrees and a real reviewer agent; no servers on 7317/7417, no external network",
+    "Concurrent-supervisor race on the non-verdict block path (N1); only the verdict-IO cancellation race is tested",
+    "Current data/roles.json has reviewerPolicy disabled and the reviewer role model does not match a ready fleet lane; B2 used a temporary mandatory policy and the real data snapshot",
+    "Dashboard/UI live-sync reviewGate counters and operator-facing status text (out of scope)",
+    "Capability snapshot freshness: checked-in data/capabilities.json is older than the assessment max age, so a real tick would block before reviewer selection unless refreshed"
+  ]
+}
