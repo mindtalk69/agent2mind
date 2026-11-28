@@ -17,9 +17,21 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 
 export const UNTRUSTED_CHANNELS = Object.freeze(['mcp', 'coordination', 'legacy']);
-// Fail closed (T17b round-2 review B1): a job stored before channels existed has none and is
-// treated as untrusted; only an explicit 'local' (operator CLI, in-process callers) skips the check.
-export function isUntrusted(channel) { return !channel || UNTRUSTED_CHANNELS.includes(channel); }
+// Allowlist, fail closed (T17b round-2 B1, round-3 S1): only an explicit 'local' channel (operator
+// CLI, in-process callers) skips the path check; a missing, legacy or unknown channel is checked.
+export const TRUSTED_CHANNELS = Object.freeze(['local']);
+export function isUntrusted(channel) { return !TRUSTED_CHANNELS.includes(channel); }
+
+// `base` and `timeout` become agent-project argv (T17b round-2 review N2: '--attack-ref' reached
+// argv as a base). A base is a plain git ref or sha; a timeout is a duration like 45m.
+const REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/@-]{0,199}$/;
+const DURATION_RE = /^[1-9][0-9]{0,4}[smh]$/;
+export function dispatchArgErrors({ base = null, timeout = null } = {}) {
+  const errors = [];
+  if (base != null && base !== '' && (!REF_RE.test(String(base)) || String(base).includes('..'))) errors.push(`base "${base}" is not a plain git ref`);
+  if (timeout != null && timeout !== '' && !DURATION_RE.test(String(timeout))) errors.push(`timeout "${timeout}" is not a duration like 45m`);
+  return errors;
+}
 const real = (p) => { try { return fs.realpathSync(p); } catch { return null; } };
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 // Inside by path segments, so a legitimate name like "..notes.md" is not mistaken for "..".
