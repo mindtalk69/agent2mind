@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t10b-plus",
+  "base": "a48c1f0",
+  "head": "f7a0574",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "note",
+      "file": "src/provider-credit.mjs",
+      "line": 77,
+      "summary": "Comment 'openrouter.mjs has no timeout of its own' is now false after this diff adds AbortSignal.timeout; the Promise.race is still a useful backstop for injected openrouter functions, but the comment should be updated to avoid a maintainer removing the race and breaking the timeout contract."
+    },
+    {
+      "id": "B2",
+      "severity": "note",
+      "file": "src/openrouter.mjs",
+      "line": 76,
+      "summary": "res.json() body read sits outside the try/catch that classifies failures; if headers arrive (200) but the body stalls until the abort fires, AbortError escapes refreshCredits instead of returning {ok:false,error:'timeout'}. Acceptance criterion still holds: refreshProviderCredits catches/reclassifies via Promise.race (no cache write) and all server.mjs callers absorb the rejection; nonblocking consistency note."
+    }
+  ],
+  "checks": [
+    "git diff a48c1f0 f7a0574 inspected in full (5 files, +108/-6); all files within the brief's files allowlist",
+    "Brief tasks/T10b-plus.task.json, AGENTS.md rule 10, and karpathy-guidelines SKILL.md read",
+    "node --test test/provider-credit.test.mjs test/openrouter-credits.test.mjs: 13 tests, 13 pass, 0 fail",
+    "npm test: 1275 tests, 1275 pass, 0 fail (~57s); no lint script in package.json",
+    "refreshCredits({timeoutMs,fetchImpl}={}) signature compatible with no-arg callers src/server.mjs:1134, :1140, :1447-1448 and provider-credit.mjs:74 wrapper",
+    "Key never returned in refreshCredits results or written to openrouter-credits/provider-credits caches (source/path/fingerprint only); asserted by new tests",
+    "Future-dated cache -> unknown/stale via now-at>=0 predicate (provider-credit.mjs:97) and test",
+    "OpenRouter 402 -> payment-required -> empty (openrouter.mjs:75, provider-credit.mjs:63,25) and test",
+    "Timed-out request aborts its own fetch and returns before CREDITS_CACHE write (openrouter.mjs:66-83); timeout forwarded via provider-credit.mjs:80",
+    "Orchestrator exception block in brief is well-formed (taskId, reason, alternatives, files, acceptance, limits, verification, two reviewers)"
+  ],
+  "unverified": [
+    "No live OpenRouter/DeepSeek endpoint contacted (no external network); abort, 402 and timeout verified only via injected fetchImpl mocks",
+    "Real AbortSignal.timeout behavior on a stalled undici body stream not exercised against a real server (tests simulate by throwing signal.reason); relates to B2",
+    "Orchestrator exception was reviewed only as the brief's self-declared block; backend src/delegation.mjs decision log not inspected",
+    "Future-dated-cache handling tested with synthetic now, not a real skewed system clock"
+  ]
+}
