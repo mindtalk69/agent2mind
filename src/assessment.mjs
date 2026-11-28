@@ -10,7 +10,7 @@ import { recommendFromCapabilities } from './capabilities.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import { readRunStatus } from './completion.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
-import { reviewersFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
+import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
 import { isCleanAccept } from './review-verdict.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, markVerifying, recordFailure, authorizeRecovery,
@@ -119,7 +119,8 @@ export function normalizeTaskPackage(input = {}) {
     reviewOf: t.reviewOf && typeof t.reviewOf === 'object' ? {
       assessmentId: String(t.reviewOf.assessmentId || ''), run: t.reviewOf.run,
       agent: String(t.reviewOf.agent || ''), model: t.reviewOf.model || null,
-      taskId: String(t.reviewOf.taskId || ''), reportPath: String(t.reviewOf.reportPath || '')
+      taskId: String(t.reviewOf.taskId || ''), reportPath: String(t.reviewOf.reportPath || ''),
+      base: t.reviewOf.base || null, head: t.reviewOf.head || null
     } : null,
     recovery: t.recovery && typeof t.recovery === 'object' ? {
       authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
@@ -1110,14 +1111,29 @@ export function createAssessor(overrides = {}) {
           let gate = job.steps.reviewGate;
           if (!gate) {
             const fleet = deps.readFleet(job.task.projectRoot);
+            job = store.get(job.id);
+            if (job?.state !== 'verifying') continue;
             if (!fleet.ok || fleet.assignmentSource !== 'local') {
-              if (gated) block(job, 'review gate requires the project checkout fleet.json', ['orchestrator-decision'], 'awaiting-orchestrator');
+              const reason = `review gate requires the project checkout fleet.json: ${fleet.error || 'assignmentSource is not local'}`;
+              if (gated) block(job, reason, ['orchestrator-decision'], 'awaiting-orchestrator');
+              else report(job, 'verifying', reason);
               continue;
             }
-            const excluded = new Set(fleet.policy.exclude);
-            const selection = reviewersFor(job, { roles, lanes: fleet.lanes.filter((lane) => !excluded.has(lane.agent) && lane.dispatchable !== false) });
-            gate = { ...selection, policy: reviewerPolicy, at: iso(now), jobs: [] };
-            job = stage(job, 'reviewGate', gate);
+            // Use the same routing, model and readiness checks as dispatch.
+            // Busy eligible reviewers stay in the pool and queue normally.
+            const local = localEligibility({ task: { ...job.task, taskType: 'review', capabilities: ['review'],
+              permissions: [], files: [], recovery: null, reviewOf: null }, caps: deps.readCaps(), fleet,
+              active: activeWork(), now: deps.now(), config: deps.config });
+            const selection = reviewersFor(job, { roles, lanes: fleet.lanes.filter((lane) =>
+              local.shortlist.some((candidate) => candidate.agent === lane.agent && candidate.model === lane.model)) });
+            const refs = selection.reviewers.length ? await reviewedRefsFor(job, { exec: overrides.exec }) : {};
+            job = store.get(job.id);
+            if (job?.state !== 'verifying') continue;
+            gate = job.steps.reviewGate;
+            if (!gate) {
+              gate = { ...selection, ...refs, reasons: [...selection.reasons, ...local.reasons], policy: reviewerPolicy, at: iso(now), jobs: [] };
+              job = stage(job, 'reviewGate', gate);
+            }
           }
           // Save the selected pool before submission; deterministic packages
           // resume safely if a process stops midway through these submissions.
@@ -1135,10 +1151,13 @@ export function createAssessor(overrides = {}) {
             if (!submitted.duplicate) triggered.push({ id: submitted.job.id, reason: 'review gate' });
           }
           gate = { ...gate, jobs: reviewJobs.map((review) => review.id) };
+          job = store.get(job.id);
+          if (job?.state !== 'verifying') continue;
           job = save(job, { steps: { reviewGate: gate } });
           const failed = reviewJobs.filter((review) => ['blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown', 'cancelled', 'superseded'].includes(review.state));
           const reasons = [...gate.reasons, ...failed.map((review) => `review ${review.id} failed: ${review.summary || review.state}`)];
-          if (!reasons.length && reviewJobs.every((review) => review.state === 'verifying')) {
+          const finished = reviewJobs.every((review) => review.state === 'verifying');
+          if (!failed.length && reviewJobs.length && finished) {
             const verdicts = await deps.readVerdicts(reviewJobs);
             const notes = [];
             for (const result of verdicts) {
@@ -1159,10 +1178,16 @@ export function createAssessor(overrides = {}) {
               if (!accepted.ok) reasons.push(accepted.error);
             }
           }
-          if (gated && reasons.length) block(job, reasons.join('; '), ['orchestrator-decision'], 'awaiting-orchestrator');
+          if (gated && reasons.length && (failed.length || finished)) {
+            job = store.get(job.id);
+            if (job?.state === 'verifying') block(job, reasons.join('; '), ['orchestrator-decision'], 'awaiting-orchestrator');
+          }
         } catch (error) {
           const current = store.get(job.id);
-          if (gated && current?.state === 'verifying') block(current, `review gate failed: ${error.message}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+          if (current?.state === 'verifying') {
+            if (gated) block(current, `review gate failed: ${error.message}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+            else report(current, 'verifying', `review gate failed: ${error.message}`);
+          }
         }
       }
       // 0. pre-authorized recoveries whose wait (rate-limit reset, network backoff) is over

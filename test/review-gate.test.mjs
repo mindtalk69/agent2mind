@@ -30,8 +30,17 @@ function setup(t, { policy = 'mandatory', impact = 'routine', capabilities = ['c
   fs.writeFileSync(path.join(root, 'docs/agents/fleet.json'), JSON.stringify({ lanes, policy: { exclude: [] } }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
   const events = [], dispatches = [], worktrees = new Map();
+  const implementation = { base: 'aaaaaaa', head: 'bbbbbbb' };
   const exec = async (bin, args) => {
     assert.equal(bin, 'git');
+    if (args[2] === 'rev-parse') {
+      assert.deepEqual(args, ['-C', root, 'rev-parse', '--verify', 'refs/heads/agent/codex/example^{commit}']);
+      return { stdout: implementation.head + '\n' };
+    }
+    if (args[2] === 'merge-base') {
+      assert.deepEqual(args, ['-C', root, 'merge-base', '--', implementation.head, 'HEAD']);
+      return { stdout: implementation.base + '\n' };
+    }
     assert.deepEqual(args, ['-C', root, 'worktree', 'list', '--porcelain', '-z']);
     return { stdout: [...worktrees].map(([branch, worktree]) => `worktree ${worktree}\0HEAD bbbbbbb\0branch refs/heads/${branch}\0\0`).join('') };
   };
@@ -80,7 +89,7 @@ function setup(t, { policy = 'mandatory', impact = 'routine', capabilities = ['c
     if (data !== null) fs.writeFileSync(path.join(worktree, review.task.files[1]), JSON.stringify({ ...data,
       reviewer: `${review.steps.dispatch.agent}/${review.steps.dispatch.model}` }));
   };
-  return { root, dir, job, store, options, assessor, events, dispatches, reviews, finish, worktrees };
+  return { root, dir, job, store, options, assessor, events, dispatches, reviews, finish, worktrees, implementation };
 }
 
 test('role provider/model resolves to a lane; implementer excluded and high/security get two', () => {
@@ -99,7 +108,7 @@ test('review package carries the original criteria, exact attempt, reports, base
   assert.deepEqual(task.dependsOn, [s.job.taskId]);
   assert.equal(task.base, s.job.steps.dispatch.branch);
   assert.equal(task.files.length, 2);
-  assert.match(task.files[0], /^tasks\/reviews\/T27-muse-review-2026-11-28\.md$/);
+  assert.match(task.files[0], /^tasks\/reviews\/T27-muse-review-2026-11-28-[a-f0-9]+\.md$/);
   assert.match(task.files[1], /\.verdict\.json$/);
   assert.deepEqual(task.authorization, { by: 'hermes (review gate)', dispatch: true });
   assert.equal(task.channel, 'local');
@@ -185,6 +194,8 @@ test('consistency compares report ids and severities in both directions', () => 
   assert.equal(consistent('No findings', data), false);
   assert.equal(consistent('## Findings\n### Wrong result (blocking)', verdict()), false);
   assert.equal(consistent('## Findings\n### Wrong result', verdict()), false);
+  assert.equal(consistent('### Wrong result (blocking)', verdict()), false);
+  assert.equal(consistent('# Findings\nS1 — Wrong result (should-fix)', verdict()), false);
   assert.equal(consistent('# T27 review\nNo findings.', verdict()), true);
   assert.equal(consistent('### F1 — A blocking issue was fixed (note)', verdict({ findings: [finding('note', 'F1')] })), true);
   assert.equal(consistent('### f1 — Wrong result (blocking)', verdict()), false);
@@ -326,4 +337,134 @@ test('a consistent nonblocking accept records should-fix findings with the T29 h
   const job = s.store.get(s.job.id);
   assert.equal(job.state, 'accepted');
   assert.match(job.steps.reviewGate.notes.join('; '), /S1.*T29/);
+});
+
+test('same-day recovery cannot reuse a clean verdict from the previous implementation head', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  const first = s.reviews()[0];
+  s.finish(first);
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'accepted');
+  const recovery = { ...s.job, id: `${s.job.id}-recovery`, run: s.job.run + 1 };
+  s.store.put(recovery);
+  s.implementation.head = 'ccccccc';
+  await s.assessor.tick();
+  const second = s.reviews().find((review) => review.task.reviewOf.assessmentId === recovery.id);
+  assert.notEqual(second.task.files[0], first.task.files[0]);
+  assert.equal(second.task.reviewOf.base, s.implementation.base);
+  assert.equal(second.task.reviewOf.head, s.implementation.head);
+  assert.match(fs.readFileSync(s.dispatches.at(-1).task.brief, 'utf8'), /aaaaaaa[\s\S]*ccccccc/);
+  // Copy both old artifacts into the new attempt's paths.
+  s.finish(second, verdict());
+  await s.assessor.tick();
+  assert.equal(s.store.get(recovery.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(recovery.id).summary, /head/);
+});
+
+for (const field of ['base', 'head']) test(`verdict ${field} must match the recorded review snapshot`, async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  const review = s.reviews()[0];
+  s.finish(review, verdict({ [field]: 'ccccccc' }));
+  const rows = await readVerdicts([review], { exec: s.options.exec });
+  assert.equal(rows[0].ok, false);
+  assert.match(rows[0].errors.join(';'), new RegExp(field));
+  s.finish(review);
+  s.implementation.head = 'ddddddd';
+  assert.equal((await readVerdicts([review], { exec: s.options.exec }))[0].ok, true,
+    'validation uses the recorded snapshot, not the current branch head');
+  const legacy = { ...review, task: { ...review.task, reviewOf: { ...review.task.reviewOf, [field]: undefined } } };
+  assert.equal((await readVerdicts([legacy], { exec: s.options.exec }))[0].ok, false,
+    'a legacy review without a snapshot fails closed');
+});
+
+test('review selection applies dispatch eligibility before preferring a reviewer role', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  const agy = { ...lanes[1], agent: 'agy', model: 'agy-review', provider: 'google', lane: 'UI & frontend' };
+  const fleetLanes = [lanes[0], agy, ...lanes.slice(1)];
+  const assessor = createAssessor({ ...s.options,
+    readRoles: () => ({ roles: { reviewer: { provider: 'google', model: 'agy-review', reviewerPolicy: 'mandatory' } } }),
+    readFleet: () => ({ ...readProjectFleet(s.root), lanes: fleetLanes }),
+    readCaps: () => ({ ...s.options.readCaps(), policy: { rules: { review: ['muse', 'dsh'] } },
+      agents: [...s.options.readCaps().agents, { ...s.options.readCaps().agents[1], id: 'agy',
+        currentModel: agy.model, models: [{ id: agy.model, available: true }] }] })
+  });
+  await assessor.tick();
+  assert.deepEqual(s.dispatches.map(({ lane }) => lane.agent).sort(), ['dsh', 'muse']);
+  s.reviews().forEach((review) => s.finish(review));
+  await assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'accepted');
+});
+
+test('notes heading severity comes from its label, including non-blocking annotations', () => {
+  for (const heading of ['Notes (non-blocking)', 'Notes (nonblocking)', 'Note', 'Notes findings']) {
+    assert.equal(consistent(`## ${heading}\n- N1 — A note`, verdict({ findings: [finding('note', 'N1')] })), true, heading);
+  }
+  assert.equal(consistent('## Checks for blocking regressions\n- T27 tests pass', verdict()), true);
+});
+
+for (const content of [
+  '| ID | Severity | Summary |\n| --- | --- | --- |\n| S1 | should-fix | Wrong result |',
+  'S1 — Wrong result (should-fix)',
+  'The implementation has a blocking issue.',
+  '- Wrong result (blocking)',
+  '```text\nB1 — Wrong result\n```'
+]) test(`unparsed findings fail closed: ${content.split('\n')[0]}`, async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], verdict(), `## Findings\n${content}`);
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
+  assert.match(s.store.get(s.job.id).summary, /inconsistent/);
+});
+
+test('checks bullets are not findings, while findings sections permit details and explicit no-findings', () => {
+  assert.equal(consistent('# Review\n## Findings\nNo findings.\n## Checks\n- T27 tests pass\n- B1 regression covered', verdict()), true);
+  assert.equal(consistent('## Findings\n### B1 — Wrong result (blocking)\nExplanation of the issue.\n- Reproduction details\n## Checks\n- T27 tests pass',
+    verdict({ verdict: 'reject', findings: [finding()] })), true);
+  assert.equal(consistent('## Findings\n- N1 — A note (note)\n## Checks\n- T27 tests pass',
+    verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('advisory reports an unreadable fleet without accepting or blocking', async (t) => {
+  const s = setup(t, { policy: 'advisory' });
+  const assessor = createAssessor({ ...s.options, readFleet: () => ({ ok: false, error: 'permission denied' }) });
+  await assessor.tick();
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'verifying');
+  assert.match(job.summary, /review.*fleet/i);
+  assert.match(job.summary, /permission denied/);
+  assert.ok(s.events.some((event) => event.type === 'supervision.report' && /fleet/.test(event.detail)));
+  assert.equal(s.dispatches.length, 0);
+});
+
+test('partial shortfall waits for the available reviewer and preserves its verdict before blocking', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  const assessor = createAssessor({ ...s.options, readFleet: () => ({ ...readProjectFleet(s.root), lanes: lanes.slice(0, 2) }) });
+  await assessor.tick();
+  assert.equal(s.dispatches.length, 1);
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  assert.equal(s.store.get(s.job.id).steps.reviewGate.shortfall, 1);
+  await assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  s.finish(s.reviews()[0], verdict({ findings: [finding('note', 'N1')] }), '## Notes\n### N1 — Wrong result (note)');
+  await assessor.tick();
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.match(job.summary, /shortfall/);
+  assert.equal(job.steps.reviewGate.verdicts[0].ok, true);
+  assert.equal(job.steps.reviewGate.verdicts[0].verdict.findings[0].id, 'N1');
+  assert.equal(s.dispatches.length, 1);
+});
+
+test('review failure handling does not overwrite a concurrent cancellation', async (t) => {
+  const s = setup(t);
+  const assessor = createAssessor({ ...s.options, readFleet: () => {
+    s.assessor.decide({ assessmentId: s.job.id, decision: 'cancel', by: 'claude' });
+    return { ...readProjectFleet(s.root), lanes: [lanes[0]] };
+  } });
+  await assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'cancelled');
+  assert.equal(s.dispatches.length, 0);
 });
