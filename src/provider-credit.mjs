@@ -74,7 +74,7 @@ export async function refreshProviderCredits({
   openrouter = (opts) => OR.refreshCredits(opts), timeoutMs = 15000, file = CREDITS_FILE(), now = Date.now()
 } = {}) {
   const entries = [await deepseekCredit({ key: readKey('deepseek'), fetchImpl, timeoutMs, now })];
-  // openrouter.mjs has no timeout of its own: bound it here so a hung endpoint cannot stall the audit.
+  // refreshCredits aborts its own request; the race is a backstop so an injected or future reader cannot stall the audit.
   let or = null, timer = null;
   const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve({ ok: false, error: 'timeout' }), timeoutMs); });
   try { or = await Promise.race([openrouter({ timeoutMs }), timeout]); } catch (e) { or = { ok: false, error: errorClass(e) }; } finally { clearTimeout(timer); }
