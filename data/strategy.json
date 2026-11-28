@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-24T11:38:09.250Z",
+  "updated": "2026-11-27T18:17:30.513Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -211,6 +211,20 @@
       "providerModels": {
         "opencode-go": "qwen3.8-flash"
       }
+    },
+    {
+      "id": "copilot",
+      "enabled": true,
+      "lane": "core implementation",
+      "model": "fusion",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": "",
+      "provider": "",
+      "providerFallback": [],
+      "providerModels": {}
     }
   ],
   "projects": {
@@ -252,8 +266,35 @@
       "agents": []
     },
     "bedool": {
-      "apply": false,
-      "agents": []
+      "apply": true,
+      "agents": [
+        "copilot",
+        "pi",
+        "agy",
+        "grok",
+        "opencode",
+        "dsh"
+      ],
+      "lanes": {
+        "copilot": {
+          "model": "mai-code-2"
+        },
+        "pi": {
+          "model": "nvidia/nemotron-3-ultra-550b-a55b:free"
+        },
+        "agy": {
+          "model": "gemini-3.8-flash-high"
+        },
+        "grok": {
+          "model": "grok-4.7"
+        },
+        "opencode": {
+          "model": "opencode-go/glm-5.3-flash"
+        },
+        "dsh": {
+          "model": "deepseek-v4-pro"
+        }
+      }
     },
     "bestindo": {
       "apply": false,
@@ -344,7 +385,7 @@
       ]
     },
     "bais-malware": {
-      "apply": true,
+      "apply": false,
       "agents": [
         "opencode",
         "codex",

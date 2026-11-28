@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-26T19:21:45.547Z",
+  "updated": "2026-11-27T16:40:23.271Z",
   "providers": [
     {
       "id": "azure-openai",
@@ -2809,7 +2809,7 @@
       "models": [],
       "source": "manual",
       "createdAt": "2026-11-26T18:23:43.001Z",
-      "updatedAt": "2026-11-26T18:24:24.273Z"
+      "updatedAt": "2026-11-27T16:40:23.271Z"
     },
     {
       "id": "jev",
