@@ -4898,3 +4898,5 @@ html[data-theme="light"] .neural-stage{background:var(--surface);box-shadow:var(
 .notice-badge.medium{border:1px solid var(--status-waiting-border);background:var(--status-waiting-bg);color:var(--status-waiting-fg)}
 .agent-panel.has-notice-alert{box-shadow:0 0 0 2px var(--error),0 0 22px rgba(255,113,133,.28)}
 html[data-theme="light"] .agent-panel.has-notice-alert{box-shadow:0 0 0 2px var(--error),0 6px 18px rgba(197,53,78,.18)}
+.atomic-node.has-notice-alert .atomic-emblem{border-color:var(--error);box-shadow:0 0 0 2px var(--error),0 0 16px rgba(255,113,133,.35)}
+.neural-node.has-notice-alert .neural-core{border-color:var(--error);box-shadow:0 0 0 2px var(--error),0 0 16px rgba(255,113,133,.35)}

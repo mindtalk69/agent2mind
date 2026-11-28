@@ -204,6 +204,19 @@
     return [ev.type || ev.kind, ev.taskId, ev.agent, ev.from, ev.to, ev.at].map(String).join('|');
   }
 
+  // Operator notices (B2): whether an agent id is in the alert set. Accepts
+  // the Set used by the dashboard, an array, or an id-keyed map.
+  function hasNoticeAlert(id, alerts) {
+    if (id == null || id === '') return false;
+    var key = String(id);
+    if (alerts instanceof Set) return alerts.has(id) || alerts.has(key);
+    if (Array.isArray(alerts)) return alerts.indexOf(id) !== -1 || alerts.indexOf(key) !== -1;
+    if (alerts && typeof alerts === 'object') {
+      return Object.prototype.hasOwnProperty.call(alerts, key) && !!alerts[key];
+    }
+    return false;
+  }
+
   // Narrow panels: group excess idle agents behind a "+N idle" node,
   // prioritizing agents with active work. Returns {visible, overflow}.
   function groupNodes(nodes, maxVisible) {
@@ -234,7 +247,7 @@
     hashStr, homePhase, orbitFor, ringCountFor, ringPeriodMs, orbitParams,
     orbitAngle, nodePos, nucleusPos, accentFor, travelDuration, routeKind,
     dedupeKey, groupNodes, maxVisibleFor, reducedMotionEnv,
-    labelHalf, fitScale, separateAngles,
+    labelHalf, fitScale, separateAngles, hasNoticeAlert,
     RING_PERIOD_MS
   };
 
@@ -409,7 +422,8 @@
       const grouped = groupNodes(agents.map((a) => ({
         id: a.id, label: a.label || a.id, tone: a.tone || 'idle',
         active: !!a.active, working: !!a.working, pending: !!a.pending,
-        state: a.state || 'idle', provider: a.provider || ''
+        state: a.state || 'idle', provider: a.provider || '',
+        alert: !!a.alert
       })), maxVisible);
       const live = new Set(grouped.visible.map((a) => a.id));
       for (const [id, node] of state.nodes) {
@@ -450,6 +464,7 @@
         node.btn.classList.toggle('is-active', !!a.active);
         node.btn.classList.toggle('is-working', !!a.working);
         node.btn.classList.toggle('is-pending', !!a.pending);
+        node.btn.classList.toggle('has-notice-alert', !!a.alert);
         node.btn.setAttribute('aria-label', a.label + ' — ' + (a.state || 'idle') + ', open details');
         const emblem = node.btn.querySelector('.atomic-emblem i');
         if (emblem && emblem.textContent !== String(a.label || a.id).charAt(0).toUpperCase()) {

@@ -65,6 +65,19 @@ test('graph step attracts, repels and never teleports', () => {
   assert.equal(pinned[0].x, 10, 'pinned nodes never move');
 });
 
+test('hasNoticeAlert marks alerted agents without prototype collisions', () => {
+  assert.equal(typeof N.hasNoticeAlert, 'function');
+  const alerts = new Set(['codex']);
+  assert.ok(N.hasNoticeAlert('codex', alerts), 'alerted agent rings');
+  assert.ok(!N.hasNoticeAlert('pi', alerts), 'quiet agent has no ring');
+  assert.ok(!N.hasNoticeAlert('codex', new Set()), 'empty set rings nothing');
+  assert.ok(N.hasNoticeAlert('codex', { codex: { count: 1 } }), 'id-keyed maps work');
+  assert.ok(N.hasNoticeAlert('__proto__', ['__proto__']), 'prototype-named ids ring');
+  assert.ok(!N.hasNoticeAlert('constructor', []), 'unlisted prototype names stay quiet');
+  assert.ok(!N.hasNoticeAlert('toString', {}), 'plain-object maps do not inherit Object.prototype');
+  assert.ok(!N.hasNoticeAlert(null, alerts), 'missing id never rings');
+});
+
 test('telemetry never invents values and filter modes only dim', () => {
   const t = N.telemetryFor({ id: 'T1', label: 'work', agent: 'codex', stage: 'running', state: 'running' });
   assert.equal(t.inTokens, 'unavailable');

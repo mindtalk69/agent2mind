@@ -252,6 +252,19 @@
     return s.length > 18 ? s.slice(0, 17) + '…' : (s || 'task');
   }
 
+  // Operator notices (B2): whether an agent id is in the alert set. Accepts
+  // the Set used by the dashboard, an array, or an id-keyed map.
+  function hasNoticeAlert(id, alerts) {
+    if (id == null || id === '') return false;
+    const key = String(id);
+    if (alerts instanceof Set) return alerts.has(id) || alerts.has(key);
+    if (Array.isArray(alerts)) return alerts.indexOf(id) !== -1 || alerts.indexOf(key) !== -1;
+    if (alerts && typeof alerts === 'object') {
+      return Object.prototype.hasOwnProperty.call(alerts, key) && !!alerts[key];
+    }
+    return false;
+  }
+
   // Telemetry row for the panel. Unknown values stay "unavailable", never invented.
   function telemetryFor(task) {
     if (!task) return null;
@@ -313,7 +326,7 @@
   var api = {
     hashStr, accentFor, semanticColor, SEMANTIC, SEMANTIC_HEX, edgeCategory, EDGE_CATS,
     categoryTone, packetDuration, anchorFor, graphStep, dedupeKey, normalizeEvent,
-    shortTask, telemetryFor, SPEEDS, clampSpeed, filterGraph
+    shortTask, telemetryFor, SPEEDS, clampSpeed, filterGraph, hasNoticeAlert
   };
 
   /* ---------- DOM controller ------------------------------------------------ */
@@ -492,6 +505,7 @@
         n.def.model = a.model || '';
         n.workTarget = a.working ? 1 : 0;
         n.def.active = !!a.active;
+        n.def.alert = !!a.alert;
         paintNode(n);
       });
       for (const [id, n] of state.nodes) {
@@ -547,6 +561,7 @@
       if (name && name.textContent !== n.def.label) name.textContent = n.def.label;
       n.btn.dataset.tone = n.def.tone || 'idle';
       n.btn.dataset.state = n.def.sub || 'idle';
+      n.btn.classList.toggle('has-notice-alert', !!n.def.alert);
       n.btn.classList.toggle('is-active', !!n.def.active);
       n.btn.classList.toggle('is-working', n.workTarget === 1);
       n.btn.classList.toggle('is-pinned', !!n.pinned);

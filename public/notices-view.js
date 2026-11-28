@@ -3,7 +3,7 @@
  * Pure rendering functions + data lookup (no DOM, no fetch).
  *
  * Exposes globalThis.A2M_NOTICES = { bellLabel, panelHtml, agentBadges,
- * archAlerts, kindLabel }. Data: GET /api/notices (src/notices.mjs).
+ * archAlerts, kindLabel, shouldApply }. Data: GET /api/notices (src/notices.mjs).
  *
  * Rules:
  * - Every string through the passed `esc` helper.
@@ -129,9 +129,22 @@
       && (notice.severity === 'high' || notice.severity === 'medium');
   }
 
+  // Sequence rule for the GET /api/notices poll: a response started before
+  // a dismiss must never overwrite the state fetched after it. Each fetch
+  // takes the next sequence number; only a newer response applies.
+  function shouldApply(seq, lastApplied) {
+    var s = Number(seq);
+    var last = Number(lastApplied);
+    if (!Number.isFinite(s)) return false;
+    if (!Number.isFinite(last)) return true;
+    return s > last;
+  }
+
   function agentBadges(notices) {
     var list = Array.isArray(notices) ? notices.slice().sort(byNewest) : [];
-    var badges = {};
+    // Null-prototype map: agent ids like `constructor` or `__proto__` get
+    // their own entry instead of colliding with Object.prototype.
+    var badges = Object.create(null);
     for (var i = list.length - 1; i >= 0; i--) {
       var n = list[i];
       if (!isActionable(n) || n.dismissed) continue;
@@ -174,7 +187,8 @@
     panelHtml,
     agentBadges,
     archAlerts,
-    kindLabel
+    kindLabel,
+    shouldApply
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

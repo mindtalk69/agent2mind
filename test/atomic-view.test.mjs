@@ -123,6 +123,19 @@ test('orbits spread wide on desktop and taller in narrow panels', () => {
   assert.ok(narrow[2].ry / narrow[2].rx > wide[2].ry / wide[2].rx * 0.9, 'narrow orbits read taller');
 });
 
+test('hasNoticeAlert marks alerted agents without prototype collisions', () => {
+  assert.equal(typeof A.hasNoticeAlert, 'function');
+  const alerts = new Set(['codex']);
+  assert.ok(A.hasNoticeAlert('codex', alerts), 'alerted agent rings');
+  assert.ok(!A.hasNoticeAlert('pi', alerts), 'quiet agent has no ring');
+  assert.ok(!A.hasNoticeAlert('codex', new Set()), 'empty set rings nothing');
+  assert.ok(A.hasNoticeAlert('codex', ['codex']), 'array alert sets work');
+  assert.ok(A.hasNoticeAlert('__proto__', ['__proto__']), 'prototype-named ids ring');
+  assert.ok(!A.hasNoticeAlert('constructor', []), 'unlisted prototype names stay quiet');
+  assert.ok(!A.hasNoticeAlert('toString', {}), 'plain-object maps do not inherit Object.prototype');
+  assert.ok(!A.hasNoticeAlert('', alerts), 'empty id never rings');
+});
+
 test('labelHalf, fitScale and separateAngles keep labels readable', () => {
   assert.ok(A.labelHalf('a-much-longer-agent-name') > A.labelHalf('pi'), 'wider labels need more room');
   assert.equal(A.fitScale(400, 300, 1120, 700), 1.12, 'small fleets may grow slightly');

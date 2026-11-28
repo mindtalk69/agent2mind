@@ -108,7 +108,7 @@ test('agentBadges and archAlerts skip dismissed notices', () => {
   assert.deepEqual(Object.keys(badges), ['codex']);
   assert.equal(badges.codex.title, 'Live title');
   assert.equal(badges.codex.count, 1);
-  assert.deepEqual(N.agentBadges([gone]), {});
+  assert.deepEqual(Object.keys(N.agentBadges([gone])), []);
   const { alerts, moves } = N.archAlerts([
     mk({ id: '333333333333', agent: 'dsh', dismissed: true, moved: { from: 'dsh', to: 'pi' } }),
     live
@@ -116,6 +116,26 @@ test('agentBadges and archAlerts skip dismissed notices', () => {
   assert.ok(!alerts.has('dsh'), 'dismissed agent does not alert');
   assert.ok(alerts.has('codex'));
   assert.deepEqual(moves, [], 'dismissed moves are ignored');
+});
+
+test('shouldApply drops a stale poll response so a pre-dismiss fetch never wins', () => {
+  assert.equal(typeof N.shouldApply, 'function');
+  assert.ok(N.shouldApply(2, 1), 'newer sequence applies');
+  assert.ok(!N.shouldApply(1, 2), 'older poll response is dropped');
+  assert.ok(!N.shouldApply(2, 2), 'same sequence never re-applies');
+  assert.ok(N.shouldApply(1, 0), 'first fetch applies');
+  assert.ok(!N.shouldApply(NaN, 1), 'non-numeric sequence never applies');
+});
+
+test('agentBadges gives prototype-named agents their own entry', () => {
+  const ctor = mk({ id: 'cccccccccccc', title: 'Ctor failure', at: iso(5), agent: 'constructor' });
+  const proto = mk({ id: 'dddddddddddd', title: 'Proto failure', at: iso(4), agent: '__proto__' });
+  const badges = N.agentBadges([ctor, proto, mk()]);
+  assert.deepEqual(Object.keys(badges).sort(), ['__proto__', 'codex', 'constructor']);
+  assert.equal(badges.constructor.title, 'Ctor failure');
+  assert.equal(badges['__proto__'].title, 'Proto failure');
+  assert.equal(badges.constructor.count, 1);
+  assert.equal(Object.getPrototypeOf(badges), null, 'null-prototype map cannot collide');
 });
 
 test('the dashboard loads the module and wires the bell, the cards and the fetch', () => {

@@ -331,6 +331,11 @@ setInterval(() => {
 let NOTICES = { notices: [], unread: 0, at: null };
 let NOTICES_INFLIGHT = null;
 let NOTICE_ALERTS = new Set();
+// B1: every GET /api/notices takes the next sequence number; a response
+// applies only if newer than the last applied one, so a poll started before
+// a dismiss can never overwrite the forced fetch after it.
+let NOTICES_SEQ = 0;
+let NOTICES_APPLIED = 0;
 
 function noticeView() {
   return (typeof A2M_NOTICES !== 'undefined' && A2M_NOTICES) || null;
@@ -346,28 +351,33 @@ function noticeBadgeHtml(nb) {
 async function fetchNotices(force) {
   // Overlapping callers share one request.
   if (NOTICES_INFLIGHT && !force) return NOTICES_INFLIGHT;
-  NOTICES_INFLIGHT = (async () => {
+  const seq = ++NOTICES_SEQ;
+  let mine = null;
+  mine = (async () => {
     try {
       const r = await fetch('/api/notices', { signal: AbortSignal.timeout(8000) });
       const data = r.ok ? await r.json() : null;
-      if (data && data.ok) {
+      const view = noticeView();
+      const fresh = !view || typeof view.shouldApply !== 'function' || view.shouldApply(seq, NOTICES_APPLIED);
+      if (data && data.ok && fresh) {
         NOTICES = {
           notices: Array.isArray(data.notices) ? data.notices : [],
           unread: Number(data.unread) || 0,
           at: data.at || null
         };
-        const view = noticeView();
         NOTICE_ALERTS = view ? view.archAlerts(NOTICES.notices).alerts : new Set();
+        NOTICES_APPLIED = seq;
+        paintNotices();
       }
     } catch {
       // Keep the last good feed; the next poll retries.
     } finally {
-      NOTICES_INFLIGHT = null;
+      if (NOTICES_INFLIGHT === mine) NOTICES_INFLIGHT = null;
     }
-    paintNotices();
     return NOTICES;
   })();
-  return NOTICES_INFLIGHT;
+  NOTICES_INFLIGHT = mine;
+  return mine;
 }
 
 function paintNotices() {
@@ -379,10 +389,37 @@ function paintNotices() {
     countEl.textContent = label;
     countEl.hidden = !label;
   }
-  const pop = $('#notices-pop');
-  if (pop && !pop.hidden) pop.innerHTML = view.panelHtml(NOTICES.notices, { esc, now: Date.now() });
+  paintNoticesPop();
   paintFleetNoticeBadges();
   paintNoticeRings();
+}
+
+// N1: a poll must not collapse the open panel — keep open <details> groups
+// open and restore focus to the same notice/control. A dismiss may rebuild,
+// so a control that no longer exists simply leaves focus where it is.
+function paintNoticesPop() {
+  const view = noticeView();
+  const pop = $('#notices-pop');
+  if (!view || !pop || pop.hidden) return;
+  const openGroups = new Set(
+    [...pop.querySelectorAll('details')].filter((d) => d.open).map((d) => d.className)
+  );
+  const active = document.activeElement;
+  let focusKey = null;
+  if (active && pop.contains(active)) {
+    if (active.dataset && active.dataset.dismiss) focusKey = 'dismiss:' + active.dataset.dismiss;
+    else if (active.hasAttribute && active.hasAttribute('data-dismiss-all')) focusKey = 'dismiss-all';
+  }
+  pop.innerHTML = view.panelHtml(NOTICES.notices, { esc, now: Date.now() });
+  pop.querySelectorAll('details').forEach((d) => {
+    if (openGroups.has(d.className)) d.open = true;
+  });
+  if (focusKey) {
+    const target = focusKey === 'dismiss-all'
+      ? pop.querySelector('[data-dismiss-all]')
+      : pop.querySelector(`[data-dismiss="${CSS.escape(focusKey.slice(8))}"]`);
+    if (target) target.focus();
+  }
 }
 
 // Live patch: a full Fleet re-render would drop the extra-flags inputs, so the
@@ -408,8 +445,18 @@ function paintFleetNoticeBadges() {
 }
 
 function paintNoticeRings() {
+  // B2: the same red ring in every Architecture view — Cards/Characters agent
+  // panels plus Atomic and Neural per-agent nodes, which carry the agent id
+  // in their own select datasets rather than data-arch-agent.
   document.querySelectorAll('#arch-world [data-arch-agent]').forEach((el) => {
     el.classList.toggle('has-notice-alert', NOTICE_ALERTS.has(el.dataset.archAgent));
+  });
+  document.querySelectorAll('#arch-atomic [data-atomic-select]').forEach((el) => {
+    const id = el.dataset.atomicSelect;
+    if (id && id !== '__idle') el.classList.toggle('has-notice-alert', NOTICE_ALERTS.has(id));
+  });
+  document.querySelectorAll('#arch-neural [data-neural-select]').forEach((el) => {
+    el.classList.toggle('has-notice-alert', NOTICE_ALERTS.has(el.dataset.neuralSelect));
   });
 }
 
@@ -4881,7 +4928,10 @@ function atomicAgents() {
       state,
       active,
       working: state === 'running' || state === 'assigned',
-      pending: state === 'assigned' && !active
+      pending: state === 'assigned' && !active,
+      // B2: the alert set rides the existing agent-data hook, so Atomic and
+      // Neural bake the ring in on sync as well as via paintNoticeRings.
+      alert: NOTICE_ALERTS.has(card.id)
     };
   });
 }
