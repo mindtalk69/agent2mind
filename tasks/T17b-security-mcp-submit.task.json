@@ -1,0 +1,54 @@
+{
+  "id": "T17b-security-mcp-submit",
+  "title": "Security fix S-B3: MCP assessment_submit self-declared dispatch authorization",
+  "taskType": "core",
+  "capabilities": [
+    "core",
+    "security"
+  ],
+  "impact": "high",
+  "acceptance": [
+    "assessment_submit rejects a projectRoot that is not a project under AGENT2MIND_PROJECT_ROOTS with docs/agents/fleet.json (realpath)",
+    "a brief path must resolve inside the projectRoot",
+    "authorization.dispatch true over MCP requires a planId, so the plan dispatch gate (authorized revision) applies",
+    "regression tests reproduce the review scenario; npm test green"
+  ],
+  "files": [
+    "src/mcp-guard.mjs",
+    "mcp/capabilities.mjs",
+    "test/security-mcp-submit.test.mjs",
+    "tasks/T17b-security-mcp-submit.task.json"
+  ],
+  "verify": "node --check src/mcp-guard.mjs && node --check mcp/capabilities.mjs && node --test test/security-mcp-submit.test.mjs && npm test",
+  "limits": {
+    "minutes": 30,
+    "costUsd": 5
+  },
+  "orchestratorException": {
+    "taskId": "T17b-security-mcp-submit",
+    "reason": "Security fix (S-B3 from tasks/reviews/security-review-2026-11-27.md); auth/security changes are reserved for the orchestrator.",
+    "alternatives": [
+      "codex: ready and core-capable, but security work is not delegated",
+      "Hold: rejected, operator asked to run batch 2 in-session (2026-11-28)"
+    ],
+    "advantage": "Validate the submission at the MCP boundary in a pure, testable module: project roots, brief containment, and plan-backed dispatch authorization; no change to assessment.mjs (T19 owns it).",
+    "files": [
+      "src/mcp-guard.mjs",
+      "mcp/capabilities.mjs",
+      "test/security-mcp-submit.test.mjs",
+      "tasks/T17b-security-mcp-submit.task.json"
+    ],
+    "acceptance": [
+      "assessment_submit rejects a projectRoot that is not a project under AGENT2MIND_PROJECT_ROOTS with docs/agents/fleet.json (realpath)",
+      "a brief path must resolve inside the projectRoot",
+      "authorization.dispatch true over MCP requires a planId, so the plan dispatch gate (authorized revision) applies",
+      "regression tests reproduce the review scenario; npm test green"
+    ],
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "node --test test/security-mcp-submit.test.mjs && npm test",
+    "review": "codebuddy/hy3 independent security review in a separate task before merge"
+  }
+}

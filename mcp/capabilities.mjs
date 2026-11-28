@@ -8,6 +8,7 @@ import { modelgrepLookup, createEvidenceCache } from '../src/model-evidence.mjs'
 import { createAssessor } from '../src/assessment.mjs';
 import { createRegistryStore, adviseWorkers } from '../src/capability-registry.mjs';
 import * as P from '../src/paths.mjs';
+import { checkMcpSubmission } from '../src/mcp-guard.mjs';
 
 const SNAPSHOT = process.env.AGENT2MIND_CAPABILITIES || P.dataFile('capabilities.json');
 
@@ -324,6 +325,8 @@ function compactJob(job, full = false) {
 
 async function callTool(name, args) {
   if (name === 'assessment_submit') {
+    const guard = checkMcpSubmission(args.task || {});
+    if (!guard.ok) return textResult({ ok: false, error: 'rejected at the MCP boundary', errors: guard.errors, context: baseContext(null) }, true);
     const a = assessor();
     const sub = a.submit(args.task || {});
     if (!sub.ok) return textResult({ ...sub, context: baseContext(null) }, true);
