@@ -316,11 +316,15 @@ test('the dismiss floor is raised at POST success, before the body resolves', as
   assert.equal(h.snapshot().NOTICES_FLOOR, 2, 'the floor is not raised twice');
 });
 
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function overflowRingBody(css, selector) {
-  const at = css.indexOf(selector);
-  assert.ok(at !== -1, selector + ' rule exists');
-  const open = css.indexOf('{', at);
-  assert.ok(open !== -1, selector + ' rule opens a body');
+  const rule = new RegExp('(?:^|\\n|\\})\\s*' + escapeRegExp(selector) + '\\s*\\{');
+  const found = css.match(rule);
+  assert.ok(found && found.index !== undefined, selector + ' rule exists');
+  const open = found.index + found[0].length - 1;
   const close = css.indexOf('}', open);
   assert.ok(close !== -1, selector + ' rule closes its body');
   return css.slice(open + 1, close);

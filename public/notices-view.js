@@ -3,7 +3,7 @@
  * Pure rendering functions + data lookup (no DOM, no fetch).
  *
  * Exposes globalThis.A2M_NOTICES = { bellLabel, panelHtml, agentBadges,
- * archAlerts, kindLabel, shouldApply }. Data: GET /api/notices (src/notices.mjs).
+ * archAlerts, kindLabel, shouldApply, dismissSucceeded }. Data: GET /api/notices (src/notices.mjs).
  *
  * Rules:
  * - Every string through the passed `esc` helper.

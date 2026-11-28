@@ -222,7 +222,7 @@ test('only the newest audit per project appears and audits do not count as unrea
 
 test('notices routes validate dismissals, keep auth and persist private state', { timeout: 30000 }, async (t) => {
   const root = fixture(t);
-  writeRun(root, 'review', { exit: 143, dispatchLog: 'stopped' });
+  writeRun(root, 'review', { exit: 143, dispatchLog: 'stopped', finished: new Date(Date.now() - 60 * 60 * 1000).toISOString() });
   const inbox = path.join(root, 'coordination-inbox.jsonl');
   fs.writeFileSync(inbox, JSON.stringify(report('blocked', { detail: 'Another worker failed' })) + '\n');
   const stateFile = path.join(root, 'notices-state.json');
