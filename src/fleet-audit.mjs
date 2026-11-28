@@ -245,7 +245,7 @@ function externalEvidence(snapshot, project, agent) {
 
 function creditOf(credits, agentInfo, agent) {
   const provider = billingProvider(agentInfo || { id: agent });
-  if (!provider) return null;
+  if (!provider) return { status: 'unknown', provider: null };
   const entry = credits && credits.providers && credits.providers[provider];
   if (!entry) return { provider, status: 'unknown', error: 'not checked', at: null, balances: [] };
   return { provider, status: entry.status || 'unknown', error: entry.error || null, at: entry.at || null, balances: Array.isArray(entry.balances) ? entry.balances : [] };
@@ -324,11 +324,11 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
     findings.push({ code: 'no-capabilities', severity: 'warn', detail: 'lane declares no capabilities and is not a generalist' });
   }
   const credit = creditOf(credits, agentInfo, agent);
-  if (credit && credit.status === 'empty') {
+  if (credit.status === 'empty') {
     findings.push({ code: 'no-credit', severity: 'block', detail: `${credit.provider} account is empty${credit.balances.length ? ` (${balanceText(credit)})` : ''} at ${credit.at}` });
-  } else if (credit && credit.status === 'low') {
+  } else if (credit.status === 'low') {
     findings.push({ code: 'low-credit', severity: 'warn', detail: `${credit.provider} balance is low: ${balanceText(credit)} at ${credit.at}` });
-  } else if (credit && credit.status === 'unknown') {
+  } else if (credit.provider && credit.status === 'unknown') {
     findings.push({ code: 'credit-unknown', severity: 'info', detail: `${credit.provider} balance is unknown (${credit.error || 'no balance reported'}); run audit --credits` });
   }
   if (!ready) findings.push({ code: 'not-ready', severity: 'block', detail: 'lane is not ready' });
@@ -337,7 +337,7 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
   const hasBlock = findings.some((finding) => finding.severity === 'block');
   const hasVerification = findings.some((finding) => finding.code === 'verification-old' || finding.code === 'verification-missing' || finding.code === 'verification-invalid');
   let verdict = 'ok';
-  if (!ready || !enabled || !live || (credit && credit.status === 'empty')) verdict = 'not-routable';
+  if (!ready || !enabled || !live || credit.status === 'empty') verdict = 'not-routable';
   else if (hasBlock || hasVerification) verdict = 'stale';
 
   return { agent, lane: lane.lane || '', pin, live, lastRuns: agentRuns, external, credit, capabilities, ready, enabled, findings, verdict };
@@ -379,6 +379,10 @@ const utcMinute = (value) => {
   return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 16).replace('T', ' ') : null;
 };
 
+export function auditSummaryLine(summary) {
+  return `Summary: ${summary.lanes || 0} lanes · ${summary.ok || 0} ok · ${summary.stale || 0} stale · ${summary.notRoutable || 0} not routable${summary.flagsChangedAt ? ` · flags changed ${summary.flagsChangedAt}` : ''}`;
+}
+
 export function auditMarkdown(report) {
   const lanes = Array.isArray(report && report.lanes) ? report.lanes : [];
   const summary = (report && report.summary) || {};
@@ -386,7 +390,7 @@ export function auditMarkdown(report) {
   out.push(`# Fleet audit — ${report && report.project ? report.project : '(unknown project)'}`, '');
   out.push(`Generated ${report && report.generatedAt ? report.generatedAt : '—'} · agent evidence ${summary.agentsGeneratedAt || 'unavailable'} · credits ${summary.creditsAt || 'not checked'}`);
   out.push('');
-  out.push(`Summary: ${summary.lanes || 0} lanes · ${summary.ok || 0} ok · ${summary.stale || 0} stale · ${summary.notRoutable || 0} not routable${summary.flagsChangedAt ? ` · flags changed ${summary.flagsChangedAt}` : ''}`);
+  out.push(auditSummaryLine(summary));
   out.push('');
   out.push('| Lane | Pin | Live | Last run used | External | Credit | Verdict |');
   out.push('| --- | --- | --- | --- | --- | --- | --- |');
@@ -397,7 +401,7 @@ export function auditMarkdown(report) {
       ? `${last.used || '—'}${last.branch ? ` (${last.branch})` : ''}${utcMinute(last.at) ? ` ${utcMinute(last.at)}` : ''}`
       : '—';
     const external = lane.external ? `${lane.external.status}${lane.external.sources && lane.external.sources.length ? ` (${lane.external.sources.map((source) => source.source).join(', ')})` : ''}` : '—';
-    const credit = lane.credit ? `${lane.credit.status}${lane.credit.balances.length ? ` (${balanceText(lane.credit)})` : ''}` : '—';
+    const credit = lane.credit?.provider ? `${lane.credit.status}${lane.credit.balances.length ? ` (${balanceText(lane.credit)})` : ''}` : '—';
     out.push(`| ${cell(label)} | ${cell(lane.pin)} | ${cell(lane.live)} | ${cell(used)} | ${cell(external)} | ${cell(credit)} | ${cell(lane.verdict)} |`);
   }
   out.push('');
