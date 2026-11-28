@@ -777,7 +777,7 @@ write a target file.
 | key missing only in the dashboard | key saved in another account's vault | save the key in the account that runs the server (or run the server as that account) |
 | `EADDRINUSE :7317` | an older instance | `ss -lptn 'sport = :7317'` then `kill <pid>` |
 | dashboard loads, Apply fails | server can't write orca's files | run as orca; check `~/.config` ownership |
-| model changed but dispatches unchanged | env not sourced by the coordinator | start the coordinator from a shell that sources `~/.config/agent2mind/env.sh` |
+| model changed but dispatches unchanged | a stale `*_FLAGS` exported in the coordinator shell now wins over the `env.sh` defaults (T31), or the project's `docs/agents/fleet.json` lane pins another model | `unset` the stale variable (or open a fresh shell) and dispatch through `bin/agent-project`, which passes the project pin; `agent-dispatch` sources `env.sh` itself |
 | `opencode` dies: "Go requires a credential" | default provider, no flags | pick an `openrouter/...` model in the card, or pin the default (`sim-koreksi/docs/agents/agent-dispatch.patch`) |
 | `pi` 402 with credit left | requested max_tokens > balance | lower max_tokens / cheaper model |
 | gate escalates on a docs-only diff | old gate asked `access` of every diff | install the patched gate (`docs/agents/gate-push`) |
