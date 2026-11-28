@@ -1,5 +1,21 @@
 # Handoff — state of agent2mind
 
+## 2026-11-28 — Neural Task Network (NTN): living force-directed orchestration graph
+
+Fourth fleet-panel view alongside Cards, Characters and Atomic (`public/neural-view.js`,
+`Neural` view button, `ARCH_UI.fleetView` persisted as `a2m-fleet-view`). The orchestrator is a
+stable central neural core; Hermes, JEV and Reviewer hold separate regional anchors; execution
+agents are discovered from the existing fleet cards (never hardcoded) and reposition through a
+role-anchored force layout with task attraction, repulsion, collision, damping and hysteresis —
+nodes glide toward active clusters and drift home when tasks complete, never teleport. Every real
+effect becomes an energy packet (core + glow + comet tail + trailing particles + arrival ripple)
+along a curved path recomputed each frame; live/fit/reset, play-pause, 0.25–2× speed (default
+0.75×, playback only), drag+pin, labels toggle, type filter, active-only, Fleet/Active/Lifecycle
+modes, task telemetry panel (unknown values read "unavailable", never invented) and a labeled
+Demo mode for synthetic traffic. Stale sources freeze the last-known layout with the stale veil
+and stop new packets. Verified: new `test/neural-view.test.mjs` (6), full `npm test` 1272/1272,
+`git diff --check` clean. No live-browser run: no headless browser on this host.
+
 ## 2026-11-27 — ATOMIC refine: summary strip, fitted orbits, grouped toolbar
 
 Refinement pass on the ATOMIC view (layout, readability, controls).

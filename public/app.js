@@ -3399,7 +3399,7 @@ function renderArchMap(model) {
   // ATOMIC mode condenses the coordination panel to a summary strip (identity,
   // overall state, current task, counts + one expand control); the full panel
   // renders below only on explicit expand. Cards/Characters are untouched.
-  const coordHtml = ARCH_UI.fleetView === 'atomic'
+  const coordHtml = (ARCH_UI.fleetView === 'atomic' || ARCH_UI.fleetView === 'neural')
     ? archAtomicStripHtml(model) + (ARCH_UI.atomicExpanded ? archOrchestratorHtml(model) : '')
     : archOrchestratorHtml(model);
   // The SVG layer sits last in the tab order but behind the panels visually.
@@ -4797,10 +4797,10 @@ function atomicAfterRender() {
   document.querySelectorAll('[data-arch-view]').forEach((btn) => {
     btn.setAttribute('aria-pressed', String(btn.dataset.archView === ARCH_UI.fleetView));
   });
-  // Camera Fit follows the view: it frames the fleet in ATOMIC mode.
+  // Camera Fit follows the view: it frames the fleet in ATOMIC/NEURAL mode.
   document.querySelectorAll('[data-arch-fit]').forEach((btn) => {
     const label = btn.querySelector('span');
-    const atomic = ARCH_UI.fleetView === 'atomic';
+    const atomic = ARCH_UI.fleetView === 'atomic' || ARCH_UI.fleetView === 'neural';
     if (label) label.textContent = atomic ? 'Fit fleet' : 'Fit all';
     btn.dataset.tip = atomic
       ? 'Fit fleet — frame every orbit, node and label (0)'
