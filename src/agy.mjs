@@ -7,7 +7,7 @@ import * as P from './paths.mjs';
 // after some progress chatter; stderr is language-server log noise. This is the
 // account-aware inventory, so a Google AI plan's model set comes from the CLI
 // itself rather than a hardcoded guess.
-const FALLBACK = [
+export const FALLBACK = [
   'gemini-3.7-flash-high',
   'gemini-3.7-flash-medium',
   'gemini-3.7-flash-low',

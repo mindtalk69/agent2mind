@@ -328,8 +328,14 @@ async function startWorkerServer(preload, port, timeoutMs) {
       HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'worker-test',
       A2M_ASSESSMENTS: 'off', A2M_GEO_REFRESH: 'off', A2M_CAPABILITY_REGISTRY: 'off',
       A2M_SPEND_TIMEOUT_MS: String(timeoutMs), NODE_ENV: 'test', OPENROUTER_API_KEY: '' },
-    stdio: 'ignore'
+    stdio: ['ignore', 'ignore', 'pipe']
   });
+  // refreshState() logs a failed build; the log line appears after refreshInFlight
+  // has cleared, so it is the barrier that tells us the startup warm build really
+  // settled (the worker's terminate marker fires earlier).
+  let stderr = '';
+  child.stderr.setEncoding('utf8');
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
   const get = (route, options) => fetch(`http://127.0.0.1:${port}${route}`, {
     headers: { authorization: 'Bearer worker-test' }, ...options
   });
@@ -342,7 +348,10 @@ async function startWorkerServer(preload, port, timeoutMs) {
     await new Promise((resolve) => child.exitCode !== null ? resolve() : child.once('exit', resolve));
     throw error;
   }
-  return { child, get };
+  return {
+    child, get,
+    waitForRefreshFailure: () => waitFor(() => stderr.includes('state refresh failed:'), 'the startup state refresh to settle')
+  };
 }
 
 async function waitForMarker(marker, text) {
@@ -364,11 +373,15 @@ test('a spend worker that exits 0 without a result rejects the state refresh', a
   const port = await freePort();
   // Long timeout: a rejection well below it proves the exit path settled the
   // promise rather than the timeout doing it.
-  const { child, get } = await startWorkerServer(preload, port, 10_000);
+  const { child, get, waitForRefreshFailure } = await startWorkerServer(preload, port, 10_000);
   try {
     // Let the startup warm build consume its exit first, then truncate the log so
-    // the assertions below only describe the explicit request.
+    // the assertions below only describe the explicit request. The refresh only
+    // settles after its ps sample and the spend await, so wait for the failure
+    // log as well: a request that arrives earlier joins the doomed in-flight
+    // refresh and is rejected without creating a worker of its own.
     await waitForMarker(marker, 'terminate');
+    await waitForRefreshFailure();
     fs.writeFileSync(marker, '');
     const started = performance.now();
     const response = await get('/api/state', { signal: AbortSignal.timeout(8000) });
@@ -388,9 +401,10 @@ test('a spend worker that never answers rejects after the timeout and the refres
   fs.writeFileSync(marker, '');
   const preload = workerPreload(control, marker);
   const port = await freePort();
-  const { child, get } = await startWorkerServer(preload, port, 150);
+  const { child, get, waitForRefreshFailure } = await startWorkerServer(preload, port, 150);
   try {
     await waitForMarker(marker, 'terminate');
+    await waitForRefreshFailure();
     fs.writeFileSync(marker, '');
     const started = performance.now();
     const response = await get('/api/state', { signal: AbortSignal.timeout(8000) });

@@ -7,7 +7,7 @@ import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { providerModels } from './providers.mjs';
-import { parseAgyModelsOutput } from './agy.mjs';
+import { FALLBACK as AGY_FALLBACK_MODELS, parseAgyModelsOutput } from './agy.mjs';
 import { detectStack } from './stack.mjs';
 import { projectIcon } from './project-icon.mjs';
 import { docPresence } from './docs.mjs';
@@ -147,20 +147,6 @@ export async function cliModelsAsync(def, { file = path.join(P.STATE_DIR, 'cli-m
 // listing returns the known FALLBACK list directly: calling providerModels('agy')
 // here would run another spawnSync on the event loop, which is the blocking path
 // this async listing exists to avoid.
-// Keep this list in sync with FALLBACK in src/agy.mjs (the sync path's source).
-const AGY_FALLBACK_MODELS = [
-  'gemini-3.7-flash-high',
-  'gemini-3.7-flash-medium',
-  'gemini-3.7-flash-low',
-  'gemini-3.6-flash-high',
-  'gemini-3.6-flash-medium',
-  'gemini-3.6-flash-low',
-  'gemini-3.1-pro-high',
-  'gemini-3.1-pro-low',
-  'claude-sonnet-4-6',
-  'claude-opus-4-6-thinking',
-  'gpt-oss-120b-medium'
-];
 const AGY_MODELS_TTL = 10 * 60e3;
 const agyModelsCache = { at: 0, models: null };
 
