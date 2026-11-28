@@ -1,0 +1,29 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "notices-followups-fix",
+  "base": "6b3fc30",
+  "head": "13a7bff",
+  "findings": [],
+  "checks": [
+    "git diff 6b3fc30 13a7bff: one commit (13a7bff), merge base 6b3fc30; 3 files, +10/-6 (public/notices-view.js +1/-1, test/notices-view.test.mjs +8/-4, test/notices.test.mjs +1/-1); all three in the brief's Files allowlist; no package/lockfile, dependency, secret or unrelated file; git diff --check clean",
+    "node --check public/notices-view.js && node --check test/notices-view.test.mjs && node --check test/notices.test.mjs -> pass; package.json defines no lint script",
+    "node --test test/notices.test.mjs test/notices-view.test.mjs -> 33 tests, 33 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, 806.5 ms (Node v22.23.3)",
+    "npm test -> 1346 tests, 1346 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0, 18.98 s (Node v22.23.3)",
+    "CSS mutation baseline: actual test file against an unmodified throwaway copy of public/ -> 22/22 pass",
+    "CSS mutation: delete only the default .atomic-overflow.has-notice-alert rule (public/style.css:4902), keep the light rule -> not ok 14 ('.atomic-overflow.has-notice-alert rule exists'), 21/22; independently reproduces the lead's deletion check",
+    "CSS mutation: delete only the light html[data-theme=\"light\"] .atomic-overflow.has-notice-alert rule (public/style.css:4903), keep the default -> not ok 14, 21/22",
+    "CSS mutation: empty both ring rule bodies -> not ok 14 ('rings with var(--error)'), 21/22",
+    "header/API parity: public/notices-view.js:5-6 lists bellLabel, panelHtml, agentBadges, archAlerts, kindLabel, shouldApply, dismissSucceeded, matching the seven api keys at :195-203 in order",
+    "route fixture trace: test/notices.test.mjs:225 writes finished = now - 1h via writeRun; src/notices.mjs:58-75 drops only runs older than RUN_MAX_AGE_DAYS (14); test/notices.test.mjs:237 is the only real-server spawn and every other runFailures call pins now (:63, :76, :86, :115, :132, and :93-104); the fixed inbox `at` (:12) is not age-filtered, only sorted/displayed (src/notices.mjs:98-137,143-162)",
+    "searched the repo for another fixed finished=2026-11-28 / T16:05 run fixture -> none outside the module-level at used by pinned-clock unit tests"
+  ],
+  "unverified": [
+    "Rendered browser computed style: the CSS check is a source parser, not a browser probe; light/dark ring appearance was not rendered",
+    "A faked host clock: the route fix was established from the relative timestamp and the shared system clock; the system clock was not changed to re-run the route test at a simulated 2026-12-13",
+    "Full-suite flakiness: npm test ran once (1346/1346); no repeated-run check",
+    "Live dashboard on 7317/7417 was not started (none required for a read-only review)",
+    "Implementer transcript/commit body: the commit body is only the brief heading, so muse's own account cannot be checked from git; the diff and tests were checked directly",
+    "Future CSS formatting: selector-list and same-line-comment forms were not exercised against the new anchored matcher; the current stylesheet and the required deletion case are covered"
+  ]
+}
