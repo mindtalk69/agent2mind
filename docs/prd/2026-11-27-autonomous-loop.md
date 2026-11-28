@@ -98,6 +98,7 @@ JEV call itself.
 | T10 | Weekly fleet audit (R9): live vs pin, AA + modelgrep evidence, stale marking, report | core | — |
 | T11 | Find why the AA catalog has no coding/agentic index (projection, tier or upstream change) | research | — |
 | T13 | No blocking child-process calls on the server path (48 sync sites in 20 files); scans run async with timeouts or in a worker thread; serve the last snapshot while refreshing. Measured 2026-11-27: cold `/api/roles` waited 8.5 s behind the state build, warm 2 ms. Likely the same cause as T0 | core, perf | — |
+| T13b | Startup still blocks: right after a restart (2026-11-28) a cheap `/api/roles` waited 5.6 s while the first state build, the supervisor warm tick and the capability registry ran; steady state is 3 ms. Find the remaining sync work on startup | core, perf | T13 ✓ |
 | T14 | Security review: token check on every route, path handling in file endpoints, POST input validation, secrets in logs, every exec site | review | — |
 | T15 | Risk-based review of the loop modules (`assessment`, `plan`, `delegation`, `coordination`, ~4.3k lines) | review | — |
 | T16 | `a2m-priv`: root-owned helper with a fixed allowlist of named root actions; per-action mode auto / approve / manual in a root-owned policy; sudoers allows only this helper; backup + `/var/log/a2m-priv.jsonl` per run. Security work: orchestrator implements, independent review, operator installs once with sudo | core (orchestrator, security) | — |
