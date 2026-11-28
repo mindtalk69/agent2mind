@@ -105,7 +105,7 @@ test('env.sh stops exporting --model for a config-managed codex', () => {
   const file = S.envFileContent({
     agents: [{ id: 'codex', enabled: true, model: 'gpt-6.1-sol', modelFlag: '--model', baseFlags: '--approve-for-me' }]
   });
-  assert.match(file, /export CODEX_FLAGS="--approve-for-me"/);
+  assert.match(file, /export CODEX_FLAGS="\$\{CODEX_FLAGS:---approve-for-me\}"/);
   assert.doesNotMatch(file, /--model gpt-6\.1-sol/);
 });
 

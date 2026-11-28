@@ -1,0 +1,70 @@
+{
+  "id": "T31-env-default-flags",
+  "title": "Project lane pins win over global env.sh flags at dispatch",
+  "taskType": "core",
+  "capabilities": [
+    "core",
+    "config"
+  ],
+  "impact": "high",
+  "acceptance": [
+    "env.sh exports every *_FLAGS as a default: export X=\"${X:-<value>}\", so a flag passed explicitly (agent-project's per-project fleet pin) wins over the global strategy value",
+    "readEnvFlags unwraps the default form and still reads old-form files",
+    "shell semantics proven: explicit value survives sourcing env.sh; unset gets the default",
+    "CLAUDE.md/README/GUIDE/HANDOFF no longer say env.sh is not sourced by agent-dispatch",
+    "npm test green"
+  ],
+  "files": [
+    "src/strategy.mjs",
+    "src/scan.mjs",
+    "test/env-default-flags.test.mjs",
+    "test/env-preserve.test.mjs",
+    "test/codex-config.test.mjs",
+    "CLAUDE.md",
+    "README.md",
+    "GUIDE.md",
+    "docs/HANDOFF.md",
+    "docs/prd/2026-11-27-autonomous-loop.md",
+    "tasks/T31-env-default-flags.task.json"
+  ],
+  "verify": "node --test test/env-default-flags.test.mjs && npm test",
+  "limits": {
+    "minutes": 30,
+    "costUsd": 5
+  },
+  "orchestratorException": {
+    "taskId": "T31-env-default-flags",
+    "reason": "Config/secrets file generator (env.sh carries key references); config changes are reserved for the orchestrator. Operator approved the behaviour change 2026-11-28.",
+    "alternatives": [
+      "codex: core-capable, but config/secrets generation is not delegated",
+      "Editing the root-owned dispatcher to stop sourcing env.sh: rejected, the env still supplies defaults and keys"
+    ],
+    "advantage": "One-line generator change to POSIX default expansion keeps env.sh as the default source while letting the explicit per-project value win; the reader unwraps it.",
+    "files": [
+      "src/strategy.mjs",
+      "src/scan.mjs",
+      "test/env-default-flags.test.mjs",
+      "test/env-preserve.test.mjs",
+      "test/codex-config.test.mjs",
+      "CLAUDE.md",
+      "README.md",
+      "GUIDE.md",
+      "docs/HANDOFF.md",
+      "docs/prd/2026-11-27-autonomous-loop.md",
+      "tasks/T31-env-default-flags.task.json"
+    ],
+    "acceptance": [
+      "env.sh exports every *_FLAGS as a default: export X=\"${X:-<value>}\", so a flag passed explicitly (agent-project's per-project fleet pin) wins over the global strategy value",
+      "readEnvFlags unwraps the default form and still reads old-form files",
+      "shell semantics proven: explicit value survives sourcing env.sh; unset gets the default",
+      "CLAUDE.md/README/GUIDE/HANDOFF no longer say env.sh is not sourced by agent-dispatch",
+      "npm test green"
+    ],
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "node --test test/env-default-flags.test.mjs && npm test",
+    "review": "two reviewers (muse, agy/dsh)"
+  }
+}
