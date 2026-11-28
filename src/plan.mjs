@@ -1045,6 +1045,7 @@ export function recordFailure(plan, {
   if (!stopped) return { ok: false, error: 'execution_not_confirmed_stopped', detail: 'confirm the attempt stopped or is isolated before reporting a failure', plan: next };
   const task = next.tasks.find((row) => row.id === taskId);
   if (!task) return { ok: false, error: 'task-unknown', plan: next };
+  if (!['dispatched', 'running', 'verifying'].includes(task.state)) return { ok: false, error: 'task-not-active', plan: next };
   task.state = 'awaiting-orchestrator';
   task.failure = {
     at: iso(at || Date.now()),
@@ -1075,6 +1076,17 @@ export function authorizeRecovery(plan, {
   if (!task) return { ok: false, error: 'task-unknown', plan: next };
   if (next.state === 'cancelled') return { ok: false, error: 'plan-cancelled', plan: next };
   if (!RECOVERY_DECISIONS.has(decision)) return { ok: false, error: 'invalid-recovery-decision', allowed: [...RECOVERY_DECISIONS], plan: next };
+  // Authorization may have persisted before the replacement job was saved.
+  // Resume that same decision without resetting an active or completed task.
+  if (task.state === 'ready' && task.recovery?.failedAttempt === task.attempt
+    && task.recovery.decision === decision && task.recovery.by === (text(by, 80) || 'claude')
+    && JSON.stringify(task.recovery.excludeAgents) === JSON.stringify(list(excludeAgents))) {
+    return { ok: true, duplicate: true, plan: next, task, revalidationRequired: task.revalidationRequired,
+      requires: task.revalidationRequired ? ['hermes-revalidation'] : [] };
+  }
+  if (task.state !== 'awaiting-orchestrator' || !task.failure || task.failure.attempt !== task.attempt) {
+    return { ok: false, error: 'task-not-awaiting-recovery', plan: next };
+  }
   const record = {
     at: iso(at || Date.now()),
     by: text(by, 80) || 'claude',
@@ -1107,10 +1119,13 @@ export function recordRevalidation(plan, { taskId, assessment = null, at = null 
   const next = clone(normalizePlan(plan, { now: at || Date.now() }));
   const task = next.tasks.find((row) => row.id === taskId);
   if (!task) return { ok: false, error: 'task-unknown', plan: next };
-  if (assessment) task.assessment = normalizeAssessment({ ...assessment, taskId, revision: next.revision, at: at || Date.now() }, next.revision);
-  task.revalidationRequired = false;
-  next.updatedAt = iso(at || Date.now());
-  return { ok: true, plan: next, task };
+  if (!assessment || (assessment.revision != null && Number(assessment.revision) !== next.revision)) {
+    return { ok: false, error: 'revalidation-assessment-required', plan: next };
+  }
+  const recorded = recordTaskAssessment(next, { taskId, assessment, at });
+  if (!validTaskAssessment(recorded.task, recorded.plan).ok) return { ok: false, error: 'revalidation-assessment-invalid', plan: next };
+  recorded.task.revalidationRequired = false;
+  return recorded;
 }
 
 // Hermes records the assessment it actually obtained on the plan task. This is

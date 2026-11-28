@@ -8,7 +8,8 @@ import { recordCoordination, readCoordination, coordinationInboxPath } from './c
 import { recommendFromCapabilities } from './capabilities.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import {
-  createPlanStore, dispatchGate, markDispatched, recordFailure, recordTaskAssessment
+  createPlanStore, dispatchGate, markDispatched, recordFailure, authorizeRecovery,
+  recordTaskAssessment, recordRevalidation
 } from './plan.mjs';
 import { assess } from './assessor.mjs';
 import { canonicalTypes } from './ladder.mjs';
@@ -526,6 +527,16 @@ export function createAssessor(overrides = {}) {
     data: { assessmentId: job.id, revision: job.revision, run: job.run, ...(fields.data || {}) }
   });
   const save = (job, patch) => { const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } }; store.put(next); return next; };
+  const updatePlan = (job, transform) => {
+    let result;
+    deps.planStore.update(job.task.planId, (current) => {
+      result = current.revision !== job.task.planRevision
+        ? { ok: false, error: 'stale-revision' }
+        : transform(current);
+      return result.ok ? result.plan : null;
+    });
+    return result || { ok: false, error: 'plan-missing' };
+  };
   const stage = (job, name, value) => {
     const next = save(job, { steps: { [name]: { ...value, at: iso(deps.now()) } } });
     if (deps.crashAfter === name) throw Object.assign(new Error(`simulated crash after ${name}`), { simulated: true });
@@ -703,18 +714,23 @@ export function createAssessor(overrides = {}) {
         if (!plan) {
           return { ok: true, job: block(job, `plan ${t.planId} was not found; Hermes cannot dispatch a task from a missing plan`, ['orchestrator-decision'], 'awaiting-orchestrator', { planId: t.planId }) };
         }
-        const linked = recordTaskAssessment(plan, {
-          taskId: planTaskId,
-          assessment: {
+        const linked = updatePlan(job, (current) => {
+          const task = current.tasks.find((row) => row.id === planTaskId);
+          if (task?.revalidationRequired && t.recovery?.failedAttempt !== task.dispatch?.attemptId) {
+            return { ok: false, error: 'recovery-assessment-required' };
+          }
+          const record = task?.revalidationRequired ? recordRevalidation : recordTaskAssessment;
+          return record(current, { taskId: planTaskId, at: deps.now(), assessment: {
+            id: job.id,
             source: verification.provider || 'jev', provider: verification.provider, model: verification.model, confidence: verification.confidence, fetchedAt: verification.fetchedAt, outcome: verification.outcome, via: verification.via,
             policyRef: verification.policyRef || null, probability: verification.probability ?? null,
             detail: `Hermes assessment ${job.id}`, at: iso(deps.now())
-          }
+          } });
         });
         if (!linked.ok) {
-          return { ok: true, job: block(job, `plan task ${planTaskId} is not in plan ${t.planId}`, ['orchestrator-decision'], 'awaiting-orchestrator', { planId: t.planId, planTaskId }) };
+          return { ok: true, job: block(job, `plan task ${planTaskId} assessment could not be recorded: ${linked.error}`, ['orchestrator-decision'], 'awaiting-orchestrator', { planId: t.planId, planTaskId }) };
         }
-        plan = deps.planStore.put(linked.plan);
+        plan = linked.plan;
         planGate = dispatchGate(plan, { taskId: planTaskId, revision: t.planRevision });
         if (!planGate.ok) {
           if (planGate.duplicate) {
@@ -799,8 +815,8 @@ export function createAssessor(overrides = {}) {
       return { ok: true, duplicate, job };
     },
     run: runJob,
-    // Worker failure: preserve evidence, ask JEV about cause, recommend to the
-    // Orchestrator. Never retries or replaces the worker.
+    // Worker failure: preserve evidence, ask JEV about cause, and recover only
+    // within the pre-authorized budget; otherwise return to the Orchestrator.
     async failure({ assessmentId, summary = '', stopped = false, evidence = {}, log = '', exitCode = null, commits = null } = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
@@ -853,6 +869,19 @@ export function createAssessor(overrides = {}) {
         });
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
       const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? (jev.outcome || jev.verdict) : `unavailable (${(jev && jev.error) || 'no answer'})`, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
+      if (job.task.planId) {
+        const failed = updatePlan(job, (current) => {
+          const taskId = job.task.planTaskId || job.task.id;
+          const task = current.tasks.find((row) => row.id === taskId);
+          if (task?.dispatch?.attemptId !== job.id) return { ok: false, error: 'stale-attempt' };
+          return recordFailure(current, { taskId, agent, stopped, summary,
+            evidence: [job.id, JSON.stringify(evidence), log].filter(Boolean), at: deps.now() });
+        });
+        if (!failed.ok) return failed;
+        emit(job, 'plan.task.failed', { agent, taskId: failed.task.id, status: 'failed', detail: failed.detail,
+          data: { planId: failed.plan.id, revision: failed.plan.revision, state: failed.plan.state,
+            task: { id: failed.task.id, state: failed.task.state, agent, attempt: failed.task.attempt }, failure: failed.task.failure } });
+      }
       const scheduledAt = auto && route.delayMinutes ? iso(deps.now() + route.delayMinutes * 60e3) : null;
       let next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false, authority } } : {}) } });
       emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
@@ -880,8 +909,9 @@ export function createAssessor(overrides = {}) {
       if (decision === 'accept') {
         if (job.state === 'accepted') return { ok: true, job };
         if (!['verifying', 'dispatched'].includes(job.state)) return { ok: false, error: `cannot accept assessment in state ${job.state}` };
-        if (!explicitAuthority && !/\breview:\S+\s+accept\b/i.test(String(note))) return { ok: false, error: 'accept requires a reviewer verdict reference (review:<id> accept) or explicit Orchestrator authority' };
-        return decided({ ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), lease: null }) });
+        const review = /\b(review:\S+)\s+accept\b/i.exec(String(note));
+        if (!explicitAuthority && !review) return { ok: false, error: 'accept requires a reviewer verdict reference (review:<id> accept) or explicit Orchestrator authority' };
+        return decided({ ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), acceptedBy: by, reviewRef: review ? review[1] : null, lease: null }) });
       }
       // The Orchestrator may overrule a JEV escalation (or a JEV outage) for one task. It is recorded
       // as an override, never as a JEV approval, is never cached as a policy, and the next run still
@@ -896,8 +926,21 @@ export function createAssessor(overrides = {}) {
       if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
       if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment` }));
       if (decision === 'retry' || decision === 'reassign') {
-        const failedAgent = job.failure && job.failure.agent;
+        // A repeated decision refers to the same replacement, even after it
+        // dispatched. It must never reopen the plan task for another attempt.
+        const existing = store.list().find((row) => row.project === job.project && row.task.recovery?.failedAttempt === job.id);
+        if (existing) return { ok: true, duplicate: true, job: existing };
+        const failedAgent = job.failure?.agent || job.steps.dispatch?.agent;
         const recovery = { authorizedBy: by, failedAttempt: job.id, excludeAgents: excludeAgents || (decision === 'reassign' && failedAgent ? [failedAgent] : []) };
+        if (job.task.planId) {
+          const authorized = updatePlan(job, (current) => {
+            const taskId = job.task.planTaskId || job.task.id;
+            const task = current.tasks.find((row) => row.id === taskId);
+            if (task?.dispatch?.attemptId !== job.id) return { ok: false, error: 'stale-attempt' };
+            return authorizeRecovery(current, { taskId, decision, by, note, excludeAgents: recovery.excludeAgents, at: deps.now() });
+          });
+          if (!authorized.ok) return authorized;
+        }
         save(job, { state: 'superseded', lease: null });
         return decided(api.submit({ ...job.task, recovery, correlationId: job.correlationId }));
       }

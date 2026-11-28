@@ -41,6 +41,8 @@ for (const state of ['dispatched', 'verifying']) {
     assert.equal(s.store.get('asm-test').state, state);
     assert.equal(s.events.length, 0);
     assert.equal(s.decide({ by: 'hermes', note: 'review:r1 accept' }).ok, true);
+    assert.equal(s.store.get('asm-test').acceptedBy, 'hermes');
+    assert.equal(s.store.get('asm-test').reviewRef, 'review:r1');
     assert.equal(s.events.length, 1);
     assert.equal(s.events[0].persistedState, 'accepted', 'persist acceptance before emitting');
     assert.match(s.events[0].detail, /review:r1 accept/);
@@ -50,6 +52,8 @@ for (const state of ['dispatched', 'verifying']) {
     const s = setup(t, state);
     assert.equal(s.decide({ by: 'claude', note: 'operator override' }).ok, true);
     assert.equal(s.store.get('asm-test').state, 'accepted');
+    assert.equal(s.store.get('asm-test').acceptedBy, 'claude');
+    assert.equal(s.store.get('asm-test').reviewRef, null);
     assert.equal(s.events.length, 1);
   });
 }
@@ -63,6 +67,14 @@ test('accept is idempotent and preserves the accepted timestamp without a second
   assert.equal(again.ok, true);
   assert.deepEqual(again.job, before);
   assert.equal(s.events.length, 1);
+});
+
+test('accept persists the matched verdict reference from a longer note', (t) => {
+  const s = setup(t, 'verifying');
+  const result = s.decide({ by: 'claude', note: 'review:old reject; reviewer verdict: review:task-7 accept after verification' });
+  assert.equal(result.ok, true);
+  assert.equal(s.store.get('asm-test').reviewRef, 'review:task-7');
+  assert.equal(s.store.get('asm-test').acceptedBy, 'claude');
 });
 
 test('a failed acceptance save does not emit a decision event', (t) => {
