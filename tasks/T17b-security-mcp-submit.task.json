@@ -19,7 +19,8 @@
     "mcp/capabilities.mjs",
     "test/security-mcp-submit.test.mjs",
     "tasks/T17b-security-mcp-submit.task.json",
-    "test/assessment.test.mjs"
+    "test/assessment.test.mjs",
+    "src/hermes-cli.mjs"
   ],
   "verify": "node --check src/mcp-guard.mjs && node --check mcp/capabilities.mjs && node --test test/security-mcp-submit.test.mjs && npm test",
   "limits": {
@@ -40,7 +41,8 @@
       "mcp/capabilities.mjs",
       "test/security-mcp-submit.test.mjs",
       "tasks/T17b-security-mcp-submit.task.json",
-      "test/assessment.test.mjs"
+      "test/assessment.test.mjs",
+      "src/hermes-cli.mjs"
     ],
     "acceptance": [
       "every submission from an untrusted channel (MCP assessment_submit, coordination objective.submitted events) passes the path check inside api.submit: projectRoot is a project under AGENT2MIND_PROJECT_ROOTS with a regular docs/agents/fleet.json; brief is a regular file inside it; canonical paths are stored",
