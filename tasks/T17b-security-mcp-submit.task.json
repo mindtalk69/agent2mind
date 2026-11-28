@@ -8,16 +8,18 @@
   ],
   "impact": "high",
   "acceptance": [
-    "assessment_submit rejects a projectRoot that is not a project under AGENT2MIND_PROJECT_ROOTS with docs/agents/fleet.json (realpath)",
-    "a brief path must resolve inside the projectRoot",
-    "authorization.dispatch true over MCP requires a planId, so the plan dispatch gate (authorized revision) applies",
-    "regression tests reproduce the review scenario; npm test green"
+    "every submission from an untrusted channel (MCP assessment_submit, coordination objective.submitted events) passes the path check inside api.submit: projectRoot is a project under AGENT2MIND_PROJECT_ROOTS with a regular docs/agents/fleet.json; brief is a regular file inside it; canonical paths are stored",
+    "the channel survives recovery resubmits; decide('authorize') and the dispatch step re-check untrusted-channel jobs (no symlink swap between check and dispatch)",
+    "no planId requirement: the documented compact-brief Hermes flow keeps working",
+    "regression tests replay the round-1 review scenarios F1 (coordination_record) and S1 (authorize); npm test green"
   ],
   "files": [
     "src/mcp-guard.mjs",
+    "src/assessment.mjs",
     "mcp/capabilities.mjs",
     "test/security-mcp-submit.test.mjs",
-    "tasks/T17b-security-mcp-submit.task.json"
+    "tasks/T17b-security-mcp-submit.task.json",
+    "test/assessment.test.mjs"
   ],
   "verify": "node --check src/mcp-guard.mjs && node --check mcp/capabilities.mjs && node --test test/security-mcp-submit.test.mjs && npm test",
   "limits": {
@@ -31,18 +33,20 @@
       "codex: ready and core-capable, but security work is not delegated",
       "Hold: rejected, operator asked to run batch 2 in-session (2026-11-28)"
     ],
-    "advantage": "Validate the submission at the MCP boundary in a pure, testable module: project roots, brief containment, and plan-backed dispatch authorization; no change to assessment.mjs (T19 owns it).",
+    "advantage": "Round 2 after independent REJECT: enforce at the single choke point api.submit for untrusted channels (MCP, coordination), re-check before authorize and dispatch, drop the planId requirement that broke the compact-brief flow.",
     "files": [
       "src/mcp-guard.mjs",
+      "src/assessment.mjs",
       "mcp/capabilities.mjs",
       "test/security-mcp-submit.test.mjs",
-      "tasks/T17b-security-mcp-submit.task.json"
+      "tasks/T17b-security-mcp-submit.task.json",
+      "test/assessment.test.mjs"
     ],
     "acceptance": [
-      "assessment_submit rejects a projectRoot that is not a project under AGENT2MIND_PROJECT_ROOTS with docs/agents/fleet.json (realpath)",
-      "a brief path must resolve inside the projectRoot",
-      "authorization.dispatch true over MCP requires a planId, so the plan dispatch gate (authorized revision) applies",
-      "regression tests reproduce the review scenario; npm test green"
+      "every submission from an untrusted channel (MCP assessment_submit, coordination objective.submitted events) passes the path check inside api.submit: projectRoot is a project under AGENT2MIND_PROJECT_ROOTS with a regular docs/agents/fleet.json; brief is a regular file inside it; canonical paths are stored",
+      "the channel survives recovery resubmits; decide('authorize') and the dispatch step re-check untrusted-channel jobs (no symlink swap between check and dispatch)",
+      "no planId requirement: the documented compact-brief Hermes flow keeps working",
+      "regression tests replay the round-1 review scenarios F1 (coordination_record) and S1 (authorize); npm test green"
     ],
     "limits": {
       "minutes": 30,

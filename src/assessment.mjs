@@ -12,6 +12,7 @@ import {
   recordTaskAssessment, recordRevalidation
 } from './plan.mjs';
 import { assess } from './assessor.mjs';
+import { checkTaskPaths, UNTRUSTED_CHANNELS } from './mcp-guard.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
@@ -495,6 +496,7 @@ function appendRoutingLog(projectRoot, line) {
 export function createAssessor(overrides = {}) {
   const deps = {
     store: overrides.store || createAssessmentStore(),
+    projectRoots: overrides.projectRoots || P.PROJECT_ROOTS,
     planStore: overrides.planStore || createPlanStore(),
     now: overrides.now || (() => Date.now()),
     record: overrides.record || ((event) => recordCoordination(event)),
@@ -745,6 +747,14 @@ export function createAssessor(overrides = {}) {
       if (!t.authorization.dispatch) {
         return { ok: true, job: report(job, 'qualified', `${summaryBase} Dispatch status: qualified; the package does not authorize dispatch.`, { requires: ['dispatch-authorization'] }) };
       }
+      // An untrusted-channel package is re-checked right before dispatch: the canonical paths must
+      // still resolve to what was checked at submit (no symlink swap in between).
+      if (UNTRUSTED_CHANNELS.includes(t.channel)) {
+        const paths = checkTaskPaths(t, { roots: deps.projectRoots });
+        if (!paths.ok || paths.projectRoot !== t.projectRoot || (t.brief && paths.brief !== t.brief)) {
+          return { ok: true, job: block(job, `dispatch refused: task paths changed or no longer valid (${paths.errors.join('; ') || 'canonical path differs from the checked one'})`, ['orchestrator-decision'], 'awaiting-orchestrator', { paths }) };
+        }
+      }
       if (planGate) {
         const marked = markDispatched(plan, {
           taskId: planTaskId, agent: local.proposed.agent, model: local.proposed.model,
@@ -805,9 +815,19 @@ export function createAssessor(overrides = {}) {
 
   const api = {
     deps,
-    submit(input, { reassess = false } = {}) {
+    submit(input, { reassess = false, channel = null } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
+      // The channel decides trust. An explicit option (MCP) or a coordination event wins over a
+      // channel named inside the package, so a package cannot declare itself local; internal
+      // resubmits ({ ...job.task }) keep the stored channel (security review S-B3, T17b).
+      task.channel = channel || (input && input.fromCoordination ? 'coordination' : (input && typeof input.channel === 'string' ? input.channel : 'local'));
+      if (UNTRUSTED_CHANNELS.includes(task.channel)) {
+        const paths = checkTaskPaths(task, { roots: deps.projectRoots });
+        if (!paths.ok) return { ok: false, error: 'rejected_at_boundary', errors: paths.errors, detail: paths.errors.join('; ') };
+        task.projectRoot = paths.projectRoot;
+        if (paths.brief) task.brief = paths.brief;
+      }
       const { job, duplicate } = store.submit(task, { now: deps.now(), reassess });
       if (!duplicate && !input.fromCoordination) {
         emit(job, 'objective.submitted', { from: task.authorization.by, to: 'hermes', actor: task.authorization.by, status: 'sent', detail: `task ${task.id} submitted for assessment`, data: { taskRef: { id: task.id, taskType: task.taskType, files: task.files, dispatch: task.authorization.dispatch } } });
@@ -925,6 +945,10 @@ export function createAssessor(overrides = {}) {
         const v = job.steps.jev;
         if (job.state !== 'awaiting-orchestrator' || !v || v.outcome === 'accept') return { ok: false, error: 'nothing to authorize: the task is not held on a JEV escalation or outage' };
         if (!String(note || '').trim()) return { ok: false, error: 'a note is required to overrule JEV' };
+        if (UNTRUSTED_CHANNELS.includes(job.task.channel)) {
+          const paths = checkTaskPaths(job.task, { roots: deps.projectRoots });
+          if (!paths.ok) return { ok: false, error: 'rejected_at_boundary', errors: paths.errors, detail: paths.errors.join('; ') };
+        }
         return decided({ ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()) } } }) });
       }
       if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
