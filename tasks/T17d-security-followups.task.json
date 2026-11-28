@@ -1,0 +1,58 @@
+{
+  "id": "T17d-security-followups",
+  "title": "T17c hardening follow-ups",
+  "taskType": "core",
+  "capabilities": [
+    "core",
+    "security"
+  ],
+  "impact": "high",
+  "acceptance": [
+    "the supervisor's reassessment re-checks paths for untrusted-channel jobs before resubmitting (single rule for every submit path)",
+    "a project-chosen dispatcher is copied after the check to a private 0700 file and the copy is executed, so swapping the checked file afterwards has no effect",
+    "the owned-target home assertion at the shared write point is documented as not fixed, with the reason",
+    "regression tests; npm test green"
+  ],
+  "files": [
+    "src/assessment.mjs",
+    "bin/agent-project",
+    "src/lane.mjs",
+    "test/security-hardening-2.test.mjs",
+    "tasks/T17d-security-followups.task.json",
+    "docs/prd/2026-11-27-autonomous-loop.md"
+  ],
+  "verify": "node --test test/security-hardening-2.test.mjs && npm test",
+  "limits": {
+    "minutes": 30,
+    "costUsd": 5
+  },
+  "orchestratorException": {
+    "taskId": "T17d-security-followups",
+    "reason": "Security hardening; reserved for the orchestrator.",
+    "alternatives": [
+      "codex: core-capable, security not delegated",
+      "Defer: rejected, operator asked for the T17c follow-ups after T27"
+    ],
+    "advantage": "Close the two remaining reachable-in-principle gaps at their single points (supervisor reassessment, agent-project exec) with tests; document the shared-writer limit.",
+    "files": [
+      "src/assessment.mjs",
+      "bin/agent-project",
+      "src/lane.mjs",
+      "test/security-hardening-2.test.mjs",
+      "tasks/T17d-security-followups.task.json",
+      "docs/prd/2026-11-27-autonomous-loop.md"
+    ],
+    "acceptance": [
+      "the supervisor's reassessment re-checks paths for untrusted-channel jobs before resubmitting (single rule for every submit path)",
+      "a project-chosen dispatcher is copied after the check to a private 0700 file and the copy is executed, so swapping the checked file afterwards has no effect",
+      "the owned-target home assertion at the shared write point is documented as not fixed, with the reason",
+      "regression tests; npm test green"
+    ],
+    "limits": {
+      "minutes": 30,
+      "costUsd": 5
+    },
+    "verification": "node --test test/security-hardening-2.test.mjs && npm test",
+    "review": "two reviewers (muse + agy or codebuddy)"
+  }
+}

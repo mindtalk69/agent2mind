@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { envVar } from './agents.mjs';
 import { scanAgents } from './scan.mjs';
 
@@ -55,6 +56,21 @@ export function checkProjectDispatcher(file, { env = process.env, uid = typeof p
   if (!st.isFile()) return { ok: false, error: `dispatcher ${real} is not a regular file` };
   if (uid != null && st.uid !== 0 && st.uid !== uid) return { ok: false, error: `dispatcher ${real} is owned by uid ${st.uid}, not root or this user` };
   return { ok: true, file: real };
+}
+
+// Copy a checked dispatcher to a private 0700 file and return that path, so replacing the checked file
+// after the check cannot change what runs (T17a round-2 S3, T17d). The caller removes it with cleanup().
+export function privateDispatcherCopy(file, { tmp = os.tmpdir() } = {}) {
+  const dir = fs.mkdtempSync(path.join(tmp, 'a2m-dispatch-'));
+  const copy = path.join(dir, 'agent-dispatch');
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    fs.chmodSync(dir, 0o700);
+    fs.copyFileSync(file, copy);
+    fs.chmodSync(copy, 0o700);
+    if (!fs.readFileSync(file).equals(fs.readFileSync(copy))) { cleanup(); return { ok: false, error: 'dispatcher changed while it was copied' }; }
+    return { ok: true, path: copy, cleanup };
+  } catch (e) { cleanup(); return { ok: false, error: `cannot copy dispatcher: ${e.message}` }; }
 }
 
 export function fleetPath(projectRoot) {
