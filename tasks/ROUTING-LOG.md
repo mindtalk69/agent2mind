@@ -161,3 +161,5 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | codex | core | src/plan.mjs, src/task-type-lint.mjs, src/capability-registry.mjs, tests | dispatched | follow-ups T2 N3, T8 N1/N2, T11b N1; JEV escalated copilot p=0.59, dsh p=0.62; accepted codex p=0.79
 2026-11-29 | codex | core | src/plan-intake.mjs | sent back | T4 r1: codebuddy+muse accept; cross-revision duplicate attempt (muse N1/codebuddy N2) + codebuddy S1 failure-state tests
 2026-11-29 | codex | core | src/plan.mjs, src/task-type-lint.mjs, src/capability-registry.mjs | merged | follow-ups T2 N3, T8 N1/N2, T11b N1; dsh+codebuddy accept; notes: requeued review task does not cancel an old running review job and keeps revalidation/failure fields (dsh N2/N3)
+2026-11-29 | codex | perf | src/assessment.mjs | sent back | T3 r1: dsh+codebuddy accept with should-fix: external appends during/after a tick can wait for the 30 s interval (codebuddy B1/B2, dsh S1); null filename; injected exec
+2026-11-29 | codex | core | src/plan-intake.mjs, test | merged | T4 plan intake (2 rounds; codebuddy+muse accept r2); not yet wired into the supervisor tick (after T3)
