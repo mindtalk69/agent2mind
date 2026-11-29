@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/glm-5.3-flash",
+  "task": "t33-fix",
+  "base": "2b37d3c",
+  "head": "e1795b2",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 11171,
+      "summary": "The form's automatic key save after registration still fails for WorkBuddy (test:true, no force; testProviderCredential keeps the no-probe refusal), so the key lands via the card's Save-key confirm/force path or the CLI — functional, honest, no fetch, but two steps; relatedly the registration detail 'Key stored for the codebuddy CLI' is emitted before anything is stored (the register route never stores a key), though the persisted record does carry the honest 'not tested against an endpoint' half."
+    }
+  ],
+  "checks": [
+    "Read the brief (tasks/claude-t33-fix.md on main), both round-1 reviews, the range diff 2b37d3c..e1795b2, and the fix commit's own 7-file diff separated from bookkeeping commits",
+    "Brief's verify command: node --test test/providers-six.test.mjs test/codebuddy-settings.test.mjs test/notices.test.mjs test/provider-credit.test.mjs — 44/44 pass on a clean checkout",
+    "npm test: 1494/1494 pass, 0 fail, 0 skipped, exit 0",
+    "B1 fixed: data/agents.json:94-108 commits the codebuddy entry (flag --model, flagVerified true, modelsCmd [--help], modelsParse supported-list) byte-identical to src/agents.mjs:20 DEFAULT_AGENTS including orNote; only that entry changed; byId reads it on a clean checkout",
+    "dsh S1 fixed: validateProviderRegistration (src/provider-vault.mjs:194-200) returns accepted with 'not tested against an endpoint' / 'key is required' before testProviderCredential; verified with a throwing fetchImpl that it never fetches; register route (src/server.mjs:1486-1490) now adds the provider and the /test route (:1533) reports accepted/untested",
+    "No-network guard intact: probeUrl throws for workbuddy/codebuddy before any URL/fetch (src/provider-vault.mjs:92-93); no code path sends a WorkBuddy key over the network",
+    "workbuddy.authModes is ['api-key'] only (src/provider-kinds.mjs:227) so the new branch's only fail path is a missing key; KIND_ALIASES is exactly {codebuddy: workbuddy} (:327) and no adapter lists either spelling as experimental, so the raw-kind comparison at provider-adapters.mjs:102 cannot diverge",
+    "canBind canonicalizes the kind (src/provider-adapters.mjs:99); test asserts a raw old kind binds (test/providers-six.test.mjs:267)",
+    "Test rejects help headings (Arguments:/Options:/Commands:/Usage:) in advertised ids (test/codebuddy-settings.test.mjs:84-85)",
+    "README/GUIDE (dsh N1) updated and accurate against the implementation: WorkBuddy named, endpoint optional, no-probe statement, codebuddy --model from --help, native default",
+    "validateProvider canonicalizes the kind before the endpoint-required check (src/provider-registry.mjs:237,248), so endpoint-optional holds through registration",
+    "Traced the full form flow: submit → register (validate:true) → automatic key save → card Save-key confirm/force fallback → key route persists status 'unverified' with an honest detail",
+    "git diff --check 2b37d3c e1795b2 clean; data/agents.json parses; read-only review (only the two report files written); no server started"
+  ],
+  "unverified": [
+    "The Tencent Token Plan terms document itself (no external network); the warning paraphrase is accepted as stated",
+    "A live dashboard/browser round trip (no servers on 7317/7417); the flow is established from code reading plus direct function calls, not HTTP",
+    "A real WorkBuddy key/endpoint (none exists on this machine); the codebuddy CLI's runtime use of CODEBUDDY_API_KEY/CODEBUDDY_BASE_URL",
+    "codebuddy --help output format on CLI versions other than the installed 2.187.0"
+  ]
+}
