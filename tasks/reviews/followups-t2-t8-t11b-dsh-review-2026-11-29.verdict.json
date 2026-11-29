@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "followups-t2-t8-t11b",
+  "base": "c481399",
+  "head": "6a3df21",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/capability-registry.mjs",
+      "line": 116,
+      "summary": "resolveField now uses the latest expiry among non-stale agreeing origins, so a field with two fresh sources and staggered expiries stays fresh past the shorter source's expiry (probe: 1h and 23h expiries -> fresh at +2h, expiresAt 23h) instead of becoming stale at the earliest expiry. This follows the brief's rule 'stale only when no fresh independent origin supports the value' and leaves each observation's own expiresAt intact, but adviseWorkers now keeps the full composite points (src/capability-registry.mjs:555) instead of halving them, and no required test pins the two-fresh-source or adviseWorkers case. Behavior beyond the explicit stale+fresh test, not a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/plan.mjs",
+      "line": 987,
+      "summary": "Requeueing review:<id> while it is dispatched/running does not cancel the old review assessment job. Probe: T1 verifying -> review:T1 dispatched with attemptId old-review-job -> T1 fails -> retry -> review:T1 queued with dispatch null. When the old job completes, src/assessment.mjs:1145 sees task.dispatch?.attemptId !== job.id and blocks it as stale-attempt -> awaiting-orchestrator, so no stale verdict is accepted; the separate assessment review gate is per-attempt (src/review-gate.mjs:39-43) and is invalidated when its parent leaves verifying (src/assessment.mjs:748-752). Safe but leaves an orphaned held/verifying job; cancelling it would require src/assessment.mjs, which the brief excludes."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/plan.mjs",
+      "line": 988,
+      "summary": "The reset clears only state/dispatch/result/reviewer and leaves failure, revalidationRequired, paused and previousState on review:<id>. Probe: a review:T1 with revalidationRequired true is requeued when T1 retries but dispatchGate(review:T1) still returns revalidation-pending until recordRevalidation; a cancelled review:T1 is resurrected as queued. The brief specifies only the three cleared fields, and the conservative revalidation gate is recoverable, so this is a note rather than a defect; a future tightening could clear failure/paused and decide cancelled-review semantics explicitly."
+    }
+  ],
+  "checks": [
+    "git diff c481399 6a3df21 read in full; --stat = 6 files, +79/-13; --name-only = exactly the brief Files allowlist (src/plan.mjs, src/task-type-lint.mjs, src/capability-registry.mjs, test/reviewer-gate.test.mjs, test/task-type-lint.test.mjs, test/capability-registry.test.mjs); no src/assessment.mjs change",
+    "git diff --check c481399 6a3df21 => clean; no package.json/lockfile change, no new dependency, no secret or generated artifact in the diff; git status clean",
+    "node --check src/plan.mjs && node --check src/task-type-lint.mjs && node --check src/capability-registry.mjs => pass; node --check on the three changed test files => pass",
+    "brief How to verify: node --test test/reviewer-gate.test.mjs test/task-type-lint.test.mjs test/capability-registry.test.mjs => 70 tests, 70 pass, 0 fail (~8.6 s)",
+    "npm test => 1..1400, tests 1400, pass 1400, fail 0, cancelled 0, skipped 0, todo 0 (~20.8 s), exit 0",
+    "red check: git archive c481399 into a temp tree, copy the three HEAD test files in, run the same targeted command => 70 tests, 66 pass, 4 fail; the four failures are exactly the new tests (fresh independent origin, mandatory re-dispatch requeue, aggregate unknown types, review mismatch exemption), so each is a real regression test",
+    "T2 probe with real exports: dispatch T1 -> markVerifying -> dispatch review:T1 (attemptId old-review-job) -> recordFailure(T1, stopped) -> authorizeRecovery retry -> markDispatched T1 => T1 attempt 2, reviewer null, review:T1 state queued with dispatch/result/reviewer null; dispatchGate(review:T1) dependency-pending until T1 verifying, then ok",
+    "T11b probe: buildModelProfile with two fresh origins expiring in 1h and 23h => field freshness fresh and expiresAt 23h at +2h (old earliest-expiry behavior would be stale); conflict/all-stale/empty fallbacks unchanged; adviseWorkers halving read at src/capability-registry.mjs:555",
+    "T8 probes/tests: review-typed task with tasks/reviews/*.md and core+capabilities:['review'] => []; one task with deploy+infra => one blocking task-type-unknown listing both names; existing tests unchanged",
+    "AGENTS.md Current direction rule 10 / .agents/skills/karpathy-guidelines/SKILL.md: surgical, simplicity-first, no scope creep, tests fail on base and pass on head"
+  ],
+  "unverified": [
+    "No live orchestrator/Hermes tick or real assessment job was run end-to-end; the running-review outcome was traced through src/assessment.mjs:1145 and :748-752 and plan-level probes, not an actual worker process",
+    "The two-fresh-source expiry change was probed at field level; adviseWorkers halving was checked by reading src/capability-registry.mjs:555, not by a dedicated test",
+    "The plan-level review:<id> task was not re-dispatched through the full CLI/assessment path; the brief's test and plan functions were used",
+    "No UI rendering of expiresAt/freshness was checked",
+    "No external network, live capability refresh or provider/assessment call was made; the suite is hermetic",
+    "The separate assessment review-gate job's live invalidation on a mid-flight implementation failure was reasoned from code, not run"
+  ]
+}
