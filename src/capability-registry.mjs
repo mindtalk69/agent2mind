@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import * as P from './paths.mjs';
 import { canonicalTypes } from './ladder.mjs';
-import { requestedIdentity, reasoningFromFlags, aaEvidence, modelgrepEvidence, aaCatalog, modelgrepLookup, createEvidenceCache, openrouterCatalog, openrouterEvidence } from './model-evidence.mjs';
+import { requestedIdentity, reasoningFromFlags, aaEvidence, modelgrepEvidence, aaCatalog, modelgrepLookup, createEvidenceCache, openrouterCatalog, openrouterEvidence, modelgrepRanking, MODELGREP_RANKINGS_URL, sameModelId } from './model-evidence.mjs';
 
 // Capability registry: two linked records, kept apart on purpose.
 //
@@ -72,6 +72,7 @@ export function buildModelProfile(identity, records, { now = Date.now(), config 
         // The measurement date is rarely published. releaseDate is the model's, not the score's.
         sourceDate: null, modelReleaseDate: (r.matched && r.matched.releaseDate) || null,
         retrievedAt: r.fetchedAt, expiresAt: iso(Date.parse(r.fetchedAt) + expiryFor(cfg, r.source, m.metric)),
+        ...(r.stale ? { stale: true } : {}),
         identityStatus: r.status
       });
     }
@@ -112,7 +113,7 @@ function resolveField(f, now) {
   f.unit = f.conflict || !pick ? null : pick.unit;
   f.benchmarkVersion = f.conflict ? null : pick && pick.benchmarkVersion;
   f.expiresAt = distinct.map((o) => o.expiresAt).sort()[0] || null;
-  f.freshness = freshness(f.expiresAt, now);
+  f.freshness = pick?.stale ? 'stale' : freshness(f.expiresAt, now);
   f.stale = f.freshness === 'stale';
 }
 
@@ -298,7 +299,7 @@ export function lanesFingerprint(caps) {
 // callers share one run. Retries, backoff and the last-good record are the evidence
 // cache's job (createEvidenceCache); a failed source yields an 'unavailable' record and
 // buildModelProfile carries the earlier fields forward as stale.
-export function refreshRegistry({ caps, store = createRegistryStore(), cache = createEvidenceCache(), aa = null, modelgrep = null, openrouter = null, now = Date.now(), config = {} } = {}) {
+export function refreshRegistry({ caps, store = createRegistryStore(), cache = createEvidenceCache(), aa = null, modelgrep = null, openrouter = null, ranking = modelgrepRanking, now = Date.now(), config = {} } = {}) {
   const cfg = { ...REGISTRY_DEFAULTS, ...config };
   if (inflight) return inflight;
   inflight = (async () => {
@@ -322,10 +323,22 @@ export function refreshRegistry({ caps, store = createRegistryStore(), cache = c
       if (fresh && fresh.ok) catalog = fresh;
     }
     const orCatalog = pending.size ? await (openrouter ? openrouter({ cache, now }) : openrouterCatalog({ cache, now })) : null;
+    const codingRanking = pending.size ? await ranking('coding', { cache, now }) : null;
+    // The ranking cache owns the stale cutoff, so an unavailable ranking contributes no field.
+    const codingRows = codingRanking?.ok ? codingRanking.data : [];
     const evidenceByModel = {};
     for (const [key, { id, model }] of pending) {
       const mg = await (modelgrep ? modelgrep(model, { cache, now }) : modelgrepLookup(model, { cache, now }));
       evidenceByModel[key] = [aaEvidence(id, catalog, { now }), openrouterEvidence(id, orCatalog, { now }), modelgrepEvidence(id, mg, { now })];
+      const row = codingRows.find((r) => sameModelId(r?.id || r?.model?.id || r?.model, model));
+      const score = row?.metric_value;
+      if (Number.isFinite(score) && score >= 0 && score <= 100) {
+        evidenceByModel[key].push({
+          source: 'modelgrep-ranking', sourceUrl: `${MODELGREP_RANKINGS_URL}/coding`, status: 'matched',
+          fetchedAt: codingRanking.fetchedAt, stale: codingRanking.stale,
+          metrics: [{ metric: 'modelgrep_coding_composite', value: score }]
+        });
+      }
     }
     return store.commit(buildSnapshot({ caps, evidenceByModel, previous, now, config: cfg }), now);
   })().finally(() => { inflight = null; });
@@ -520,22 +533,25 @@ export function adviseWorkers(snapshot, project, requirements = {}) {
     const W = ADVICE_WEIGHTS;
     const points = [{ factor: 'base', points: W.base }];
     if (req.taskType && canonicalTypes(w.lane).includes(req.taskType)) points.push({ factor: 'lane matches task type', points: W.laneMatch });
-    const want = CODE_TYPES.has(req.taskType) ? 'artificial_analysis_coding_index' : 'artificial_analysis_agentic_index';
+    const code = CODE_TYPES.has(req.taskType);
+    const want = code ? 'artificial_analysis_coding_index' : 'artificial_analysis_agentic_index';
     const usable = (f) => f && f.value != null && !f.conflict;
     const idx = field(model, want);
+    const composite = code ? field(model, 'modelgrep_coding_composite') : null;
+    const benchmark = usable(idx) ? idx : usable(composite) ? composite : null;
     const general = field(model, 'artificial_analysis_intelligence_index');
     const drift = w.modelMatch === 'differs';
     if (drift) {
       // The benchmark belongs to the configured model; it is not evidence for what ran.
-      const bench = usable(idx) ? idx : usable(general) ? general : null;
+      const bench = benchmark || (usable(general) ? general : null);
       if (bench) {
         points.push({ factor: `${bench.metric} ${bench.value} (0 points: the running model differs from configured ${configured.model})`, points: 0 });
         unsure.push(`benchmark ${bench.metric} is not for the running model (configured ${configured.model}, observed ${(w.observed || {}).model}); it differs`);
       } else if (idx && idx.conflict) unsure.push(`${idx.metric} conflicts between sources`);
       else unsure.push('no benchmark for this configuration');
-    } else if (usable(idx)) {
-      const p = Math.min(W.benchmarkMax, Math.round(idx.value / 5)) * (idx.stale ? 0.5 : 1);
-      points.push({ factor: `${idx.metric} ${idx.value}${idx.stale ? ' (stale, halved)' : ''}`, points: p });
+    } else if (benchmark) {
+      const p = Math.min(W.benchmarkMax, Math.round(benchmark.value / 5)) * (benchmark.stale ? 0.5 : 1);
+      points.push({ factor: `${benchmark.metric} ${benchmark.value}${benchmark.stale ? ' (stale, halved)' : ''}`, points: p });
     } else if (usable(general)) {
       // A new model often has only the general index at first; it counts half and says so.
       const p = Math.min(W.benchmarkMax, Math.round(general.value / 5)) * W.generalFallback * (general.stale ? 0.5 : 1);

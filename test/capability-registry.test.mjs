@@ -13,6 +13,7 @@ const id = requestedIdentity({ model: 'gpt-6.1-sol' });
 const ev = (source, metrics, extra = {}) => ({ source, status: 'matched', fetchedAt: new Date(NOW - H).toISOString(), metrics, limitations: [], ...extra });
 const down = (source) => ({ source, status: 'unavailable', fetchedAt: null, metrics: [], limitations: ['lookup failed'] });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'capreg-'));
+const noRanking = async () => ({ ok: false });
 
 const caps = (lanes, agents = []) => ({ agents, projects: lanes.map(([name, ls]) => ({ name, fleet: { lanes: ls } })) });
 const lane = (agent, model, extra = {}) => ({ agent, lane: 'core', model, ...extra });
@@ -89,7 +90,7 @@ test('required tools: false is missing, absent is unknown, and a user note is un
 
 test('versions: model change makes a new version, old one superseded and readable; same facts do not', async () => {
   const store = createRegistryStore({ dir: tmp() });
-  const quiet = { openrouter: async () => ({ ok: false, error: 'x' }), aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: async () => ({ ok: false, error: 'x' }), cache: { get: () => null, put() {}, fail() {} } };
+  const quiet = { openrouter: async () => ({ ok: false, error: 'x' }), aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: async () => ({ ok: false, error: 'x' }), ranking: noRanking, cache: { get: () => null, put() {}, fail() {} } };
   const a = await refreshRegistry({ caps: caps([['p', [lane('codex', 'm1')]]]), store, now: NOW, ...quiet });
   assert.equal(a.changed, true);
   const same = await refreshRegistry({ caps: caps([['p', [lane('codex', 'm1')]]]), store, now: NOW + H, ...quiet });
@@ -107,7 +108,7 @@ test('versions: model change makes a new version, old one superseded and readabl
 
 test('concurrent refreshes share one run', async () => {
   let calls = 0;
-  const opts = { caps: caps([['p', [lane('codex', 'm1')]]]), store: createRegistryStore({ dir: tmp() }), now: NOW, openrouter: async () => ({ ok: false, error: 'x' }), cache: { get: () => null, put() {}, fail() {} }, modelgrep: async () => ({ ok: false, error: 'x' }), aa: async () => { calls += 1; return { ok: false, error: 'no_credentials' }; } };
+  const opts = { caps: caps([['p', [lane('codex', 'm1')]]]), store: createRegistryStore({ dir: tmp() }), now: NOW, openrouter: async () => ({ ok: false, error: 'x' }), cache: { get: () => null, put() {}, fail() {} }, modelgrep: async () => ({ ok: false, error: 'x' }), ranking: noRanking, aa: async () => { calls += 1; return { ok: false, error: 'no_credentials' }; } };
   await Promise.all([refreshRegistry(opts), refreshRegistry(opts)]);
   assert.equal(calls, 1);
 });
@@ -175,7 +176,7 @@ test('new lane missing from an old cached AA catalog asks AA again once; a fresh
                  : { ok: true, cached: false, fetchedAt: new Date(NOW).toISOString(), entries: [{ slug: 'brand-new', name: 'Brand New' }] };
     };
     const cache = { get: () => ({ fresh: true, at: new Date(NOW - ageMs).toISOString() }), put() {}, fail() {} };
-    const out = await refreshRegistry({ caps: caps([['p', [lane('a', 'brand-new')]]]), store: createRegistryStore({ dir: tmp() }), cache, aa, openrouter: async () => ({ ok: false, error: 'x' }), modelgrep: async () => ({ ok: false, error: 'x' }), now: NOW });
+    const out = await refreshRegistry({ caps: caps([['p', [lane('a', 'brand-new')]]]), store: createRegistryStore({ dir: tmp() }), cache, aa, openrouter: async () => ({ ok: false, error: 'x' }), modelgrep: async () => ({ ok: false, error: 'x' }), ranking: noRanking, now: NOW });
     return { calls, status: Object.values(out.snapshot.models)[0].sources[0].status };
   };
   assert.deepEqual(await run(7 * H), { calls: ['cached', 'fetched'], status: 'matched' });
@@ -186,9 +187,42 @@ test('a lane without a model uses the agent model in both refresh and snapshot',
   const seen = [];
   const out = await refreshRegistry({ caps: { agents: [{ id: 'cb', currentModel: 'hy3' }], projects: [{ name: 'p', lanes: [{ agent: 'cb', model: null }] }] },
     store: createRegistryStore({ dir: tmp() }), cache: { get: () => null, put() {}, fail() {} },
-    openrouter: async () => ({ ok: false, error: 'x' }), aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: async (m) => { seen.push(m); return { ok: false, error: 'x' }; }, now: NOW });
+    openrouter: async () => ({ ok: false, error: 'x' }), aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: async (m) => { seen.push(m); return { ok: false, error: 'x' }; }, ranking: noRanking, now: NOW });
   assert.deepEqual(seen, ['hy3']);
   assert.equal(out.snapshot.models.hy3.sources.length, 3);
+});
+
+test('refresh fetches the coding ranking once and records scores only for matching model ids', async () => {
+  const calls = [];
+  const fetchedAt = new Date(NOW - H).toISOString();
+  const opts = {
+    caps: caps([['p', [lane('a', 'openai/gpt-6.2-sol'), lane('b', 'z-ai/glm-5.3-flash'), lane('c', 'alpha'), lane('d', 'beta')]]]),
+    store: createRegistryStore({ dir: tmp() }), cache: { get: () => null }, now: NOW,
+    aa: noRanking, openrouter: noRanking, modelgrep: noRanking,
+    ranking: async (collection) => {
+      calls.push(collection);
+      const data = [
+        { id: 'openai/gpt-6.2-sol', metric_value: 68 },
+        { id: 'z-ai/glm-5.3', metric_value: 73 },
+        { id: 'provider/alpha', metric_value: 0 },
+        { id: 'provider/beta', metric_value: 101 }
+      ];
+      return { ok: true, count: data.length, fetchedAt, stale: true, staleAt: fetchedAt, data };
+    }
+  };
+  const { snapshot: { models } } = await refreshRegistry(opts);
+  assert.deepEqual(calls, ['coding']);
+  const field = models['gpt-6-2-sol'].fields.modelgrep_coding_composite;
+  assert.equal(field.value, 68);
+  assert.equal(field.stale, true, 'a failed ranking refresh marks even a recent score stale');
+  assert.equal(field.observations[0].source, 'modelgrep-ranking');
+  assert.equal(field.observations[0].retrievedAt, fetchedAt);
+  assert.equal(models['glm-5-3-flash'].fields.modelgrep_coding_composite, undefined);
+  assert.equal(models.alpha.fields.modelgrep_coding_composite.value, 0);
+  assert.equal(models.beta.fields.modelgrep_coding_composite, undefined);
+
+  const { snapshot } = await refreshRegistry({ ...opts, ranking: noRanking });
+  assert.equal(snapshot.models['gpt-6-2-sol'].fields.modelgrep_coding_composite, undefined);
 });
 
 test('openrouter: exact id only, per-token prices become per-million, modelgrep copy of the price is not a second origin', async () => {
@@ -276,6 +310,29 @@ test('advice: hard requirements exclude only on known failing values; unknown is
   assert.equal(adviseWorkers(null, 'p', {}).reason, 'no capability snapshot');
 });
 
+test('advice prefers AA coding, then modelgrep coding, then half-weight general intelligence for code tasks', async () => {
+  const { adviseWorkers } = await import('../src/capability-registry.mjs');
+  const coding = ev('artificial-analysis', [{ metric: 'artificial_analysis_coding_index', value: 50 }]);
+  const composite = ev('modelgrep-ranking', [{ metric: 'modelgrep_coding_composite', value: 68 }]);
+  const general = ev('artificial-analysis', [{ metric: 'artificial_analysis_intelligence_index', value: 60 }]);
+  const agent = { id: 'a', ready: true, dispatchable: true, currentModel: 'alpha', observedModel: 'alpha' };
+  const capability = caps([['p', [lane('a', 'alpha')]]], [agent]);
+  for (const [taskType, evidence, factor, points] of [
+    ['core', [coding, composite, general], /artificial_analysis_coding_index/, 10],
+    ['core', [composite, general], /modelgrep_coding_composite/, 14],
+    ['core', [{ ...composite, stale: true }, general], /modelgrep_coding_composite.*stale/, 7],
+    ['core', [general], /general intelligence index/, 6],
+    ['docs', [composite, general], /general intelligence index/, 6]
+  ]) {
+    const snap = buildSnapshot({ caps: capability, now: NOW, evidenceByModel: { alpha: evidence } });
+    const benchmarks = adviseWorkers(snap, 'p', { taskType }).selected.points
+      .filter((p) => /index|composite/.test(p.factor));
+    assert.equal(benchmarks.length, 1);
+    assert.match(benchmarks[0].factor, factor);
+    assert.equal(benchmarks[0].points, points);
+  }
+});
+
 test('advice excludes a worker whose agent cannot run its configured model (e2e finding)', async () => {
   const { adviseWorkers } = await import('../src/capability-registry.mjs');
   const agents = [{ id: 'pi', ready: true, dispatchable: true, models: [{ id: 'nemo', available: true }] }];
@@ -352,7 +409,7 @@ test('catalogModel maps an alias to an exact catalog id; the sent name still dec
     caps: { agents, projects: [{ name: 'p', lanes: [{ agent: 'dsh', model: 'deepseek-flash', catalogModel: 'deepseek/deepseek-v4.1-flash-1017' }] }] },
     store: createRegistryStore({ dir: tmp() }), cache: { get: () => null, put() {}, fail() {} },
     aa: async () => ({ ok: false, error: 'no_credentials' }), openrouter: async () => ({ ok: false, error: 'x' }),
-    modelgrep: async (m) => { seen.push(m); return { ok: false, error: 'x' }; }, now: NOW
+    modelgrep: async (m) => { seen.push(m); return { ok: false, error: 'x' }; }, ranking: noRanking, now: NOW
   });
   const w = out.snapshot.workers[0];
   assert.deepEqual(seen, ['deepseek/deepseek-v4.1-flash-1017'], 'evidence is looked up by the catalog id');

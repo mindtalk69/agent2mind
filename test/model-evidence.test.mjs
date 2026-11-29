@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEvidenceCache, modelgrepRanking, orderEvidenceShortlist, aaEvidence, aaCatalog } from '../src/model-evidence.mjs';
+import { AA_FREE_TOOL, requestedIdentity, createEvidenceCache, modelgrepRanking, orderEvidenceShortlist, aaEvidence, aaCatalog } from '../src/model-evidence.mjs';
 import { gatherEvidence } from '../src/assessment.mjs';
 
 const lanes = [{ agent: 'a', model: 'alpha' }, { agent: 'b', model: 'beta' }];
@@ -18,6 +18,23 @@ test('ranking preserves provenance and expires after one hour', async () => {
   assert.equal(calls, 1);
   await modelgrepRanking('design', { cache, fetchImpl, now: 3600000 });
   assert.equal(calls, 2);
+});
+
+test('ranking keeps its last good result through fetch failure and backoff for up to seven days', async () => {
+  const cache = createEvidenceCache({ file: null });
+  const data = [{ id: 'alpha', metric_value: 68 }];
+  const first = await modelgrepRanking('coding', { cache, now: 0,
+    fetchImpl: async () => ({ ok: true, json: async () => ({ count: 1, data }) }) });
+  const sevenDays = 7 * 24 * 3600e3;
+  let failures = 0;
+  const fetchImpl = async () => { failures++; return { ok: false, status: 503 }; };
+  const stale = { ...first, cached: true, stale: true, staleAt: first.fetchedAt };
+  assert.deepEqual(await modelgrepRanking('coding', { cache, fetchImpl, now: sevenDays - 1 }), stale);
+  assert.deepEqual(await modelgrepRanking('coding', { cache, fetchImpl, now: sevenDays }), stale);
+  assert.equal((await modelgrepRanking('coding', { cache, fetchImpl, now: sevenDays + 1 })).ok, false);
+  assert.equal(failures, 1, 'backoff prevents retries even when last good has expired');
+  assert.equal((await modelgrepRanking('coding', { cache, fetchImpl, now: sevenDays + 3600e3 })).ok, false);
+  assert.equal(failures, 2);
 });
 
 test('empty, missing and 404 collections never use Elo', async () => {
@@ -63,4 +80,30 @@ test('AA missing credentials and failures are unavailable with no score', async 
     assert.equal(evidence.status, 'unavailable');
     assert.deepEqual(evidence.metrics, []);
   }
+});
+
+test('AA free catalog projects and emits the versioned Intelligence Index', async () => {
+  const calls = [];
+  const client = {
+    listTools: async () => [{ name: AA_FREE_TOOL }],
+    call: async (tool, { fields }) => {
+      calls.push({ tool, fields });
+      return JSON.stringify({
+        tier: 'free', intelligence_index_version: 5, pagination: { has_more: false },
+        data: [{ slug: 'alpha', name: 'Alpha', evaluations: {
+          artificial_analysis_intelligence_index: '61.2',
+          artificial_analysis_coding_index: 65,
+          artificial_analysis_agentic_index: 70
+        } }]
+      });
+    }
+  };
+  const catalog = await aaCatalog({ client, cache: createEvidenceCache({ file: null }), now: 0 });
+  assert.equal(catalog.ok, true);
+  assert.deepEqual(calls.map(({ tool, fields }) => [tool, fields.filter((field) => field.startsWith('data.evaluations.'))]), [
+    [AA_FREE_TOOL, ['data.evaluations.artificial_analysis_intelligence_index']]
+  ]);
+  assert.deepEqual(aaEvidence(requestedIdentity({ model: 'alpha' }), catalog, { now: 0 }).metrics, [
+    { metric: 'artificial_analysis_intelligence_index', value: 61.2, version: 'v5' }
+  ]);
 });
