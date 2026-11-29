@@ -1,0 +1,42 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t12-followups",
+  "base": "e750ce3",
+  "head": "7284d89",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 721,
+      "summary": "Fail-closed on a read-only strategy directory is correct: backupFile throws EACCES before any write, applyPlan reports applied:false with the marker pending (loadStrategy swallows but prunes in memory); brief item 1 explicitly requires a failed backup to throw and the r4 review accepts reporting an incomplete Apply. test/strategy-removed.test.mjs:116 was updated to match. Tradeoff: r4's in-place success in a read-only dir is intentionally gone; restoring it would require amending the brief to skip backup on EACCES/EPERM/EROFS."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 714,
+      "summary": "Comment still says a directory that refuses new files falls back to an in-place write, but backupFile at line 721 now fails first, making that fallback unreachable in the named scenario. Code and tests are correct; the comment should be corrected to say a failed backup fails closed."
+    }
+  ],
+  "checks": [
+    "git diff e750ce3 7284d89 inspected; only src/strategy.mjs and test/strategy-removed.test.mjs changed, matching the brief Files allowlist",
+    "node --check src/strategy.mjs: exit 0",
+    "node --test test/strategy-removed.test.mjs: 12/12 pass, 0 fail",
+    "npm test: 1364/1364 pass, 0 fail, 0 cancelled, 0 skipped (Node v22.23.3)",
+    "git diff --check e750ce3 7284d89: clean",
+    "git status --short data/: empty before and after tests; no *.agent2mind.bak.* under data/, backups confined to temp state dir",
+    "Read-error fs code preserved through pruneRemovedAfterApply (ENOENT in thrown message) and applyPlan (could not clear.*ENOENT in result.errors)",
+    "Non-permission write failure still throws without truncating; failed backup leaves a recovery copy",
+    "Each automatic prune produces at most one mode-600 backup and is one-shot per removal marker - acceptable given prunes are rare",
+    "saveStrategy, loadStrategy prune logic, src/backup.mjs and real data/ untouched; no lint script in package.json",
+    "Karpathy four rules checked: no scope widening, no speculative code, verify step present"
+  ],
+  "unverified": [
+    "Live dashboard/CLI Apply against a real data/ (review used temp node:test fixtures)",
+    "Power-loss durability and concurrent strategy writes from separate processes",
+    "Rewritten r4 test against base e750ce3 (worktree kept read-only; verified at head only)",
+    "Live ulimit EFBIG truncation probe from r5 B3 (covered by retained test and code inspection)"
+  ]
+}
