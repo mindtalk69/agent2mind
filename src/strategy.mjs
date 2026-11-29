@@ -722,8 +722,11 @@ function writeStrategyAtomic(file, data) {
     fs.writeFileSync(tmp, text, { mode });
     fs.chmodSync(tmp, mode);
     fs.renameSync(tmp, file);
-  } catch {
+  } catch (e) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+    // Only a directory that refuses a new file may fall back to an in-place write; any other error
+    // (disk full, file-size limit, I/O) must not risk truncating the strategy (codex review r5 B3).
+    if (!['EACCES', 'EPERM', 'EROFS'].includes(e && e.code)) throw e;
     fs.writeFileSync(file, text);
   }
 }
@@ -736,7 +739,11 @@ export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
     try { lanesByProject[c.target.slice('project:'.length)] = (JSON.parse(c.after).lanes || []).map((l) => l && l.agent); } catch { /* not a fleet we can read */ }
   }
   if (!Object.keys(lanesByProject).length) return false;
-  let disk; try { disk = JSON.parse(read(file)); } catch { return false; }
+  // An unreadable strategy here means the removal Apply just carried out stays pending: throw so applyPlan
+  // reports it instead of success (codex review r5 B1).
+  const raw = read(file);
+  if (raw == null) throw new Error(`cannot read ${file}`);
+  const disk = JSON.parse(raw);
   let changed = false;
   for (const [name, agents] of Object.entries(lanesByProject)) {
     const cfg = disk && disk.projects && disk.projects[name];

@@ -130,3 +130,19 @@ test('codex r4 B2/B1: the prune keeps a private strategy private and works in a 
     assert.deepEqual(fs.readdirSync(dir), ['strategy.json'], 'no temp file left');
   } finally { fs.chmodSync(dir, 0o755); }
 });
+
+test('codex r5 B1/B3: an unreadable strategy throws; a non-permission write error never truncates', () => {
+  const changes = [{ target: 'project:demo', kind: 'fleet.json', file: '/x/fleet.json', after: JSON.stringify({ lanes: [] }) }];
+  assert.throws(() => S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], path.join(TMP, 'missing-strategy.json')), /cannot read/);
+  // A non-permission failure (here: the temp path is a directory -> EISDIR) must leave the file untouched.
+  const dir = path.join(TMP, 'nofallback');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'strategy.json');
+  const original = JSON.stringify({ projects: { demo: { removed: ['grok'] } } });
+  fs.writeFileSync(file, original);
+  fs.mkdirSync(`${file}.${process.pid}.tmp`);
+  try {
+    assert.throws(() => S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], file));
+    assert.equal(fs.readFileSync(file, 'utf8'), original, 'not truncated or rewritten');
+  } finally { fs.rmSync(`${file}.${process.pid}.tmp`, { recursive: true, force: true }); }
+});
