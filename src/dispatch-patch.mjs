@@ -124,33 +124,52 @@ export const RUN_TEMPLATE = [
   '}'
 ].join('\n');
 
+const GENERIC_RUN_COMMAND = '       need "${tpl%% *}"; $tpl ${!fv:-} "$prompt" </dev/null ;;';
+const NO_GLOB = '       local -; set -f';
+
 export const GENERIC_RUN_AGENT_FALLBACK = [
   '    *) local tpl fv; tpl=$(run_template "$agent")',
   '       [[ -n $tpl ]] || die "unknown agent \'$agent\' (no $agent) branch and no A2M_RUN_ template in env.sh)"',
   '       fv="$(printf %s "$agent" | tr \'a-z-\' \'A-Z_\')_FLAGS"',
-  '       need "${tpl%% *}"; $tpl ${!fv:-} "$prompt" </dev/null ;;'
+  NO_GLOB,
+  GENERIC_RUN_COMMAND
 ].join('\n');
 
 export const GENERIC_CMD_RUN_FALLBACK = '*) [[ -n $(run_template "$agent") ]] || die "unknown agent \'$agent\'";;';
+const RUN_AGENT_EXPORT = '  export -f run_agent need die';
+const GENERIC_RUN_AGENT_EXPORT = RUN_AGENT_EXPORT + ' run_template';
 
 export function patchGenericDispatcher(text) {
   const src = String(text == null ? '' : text);
   if (!src.trim()) throw new Error('dispatcher source is empty');
-  if (RUN_TEMPLATE_HEADER.test(src)) return { text: src, already: true };
-
   const lines = src.split('\n');
+  const hadTemplate = RUN_TEMPLATE_HEADER.test(src);
   const runAgentAt = lines.indexOf('run_agent() {');
   if (runAgentAt === -1) throw new Error('no `run_agent() {` definition to anchor run_template()');
   const runAgentEnd = lines.indexOf('}', runAgentAt + 1);
+  const cmdRunAt = lines.indexOf('cmd_run() {');
+  const cmdRunEnd = lines.indexOf('}', cmdRunAt + 1);
+  const exportAt = lines.findIndex((line, i) => cmdRunAt !== -1 && i > cmdRunAt && i < cmdRunEnd &&
+    (line === RUN_AGENT_EXPORT || (hadTemplate && line === GENERIC_RUN_AGENT_EXPORT)));
+  if (exportAt === -1) throw new Error('no `export -f run_agent need die` in cmd_run()');
+  if (lines[exportAt] === GENERIC_RUN_AGENT_EXPORT) return { text: src, already: true };
+  lines[exportAt] = GENERIC_RUN_AGENT_EXPORT;
+
+  // Copies made by the previous generic patch already have the helper and both fallbacks.
+  if (hadTemplate) {
+    const commandAt = lines.indexOf(GENERIC_RUN_COMMAND, runAgentAt + 1);
+    if (commandAt === -1 || commandAt >= runAgentEnd) throw new Error('no generic template command in run_agent()');
+    lines.splice(commandAt, 0, NO_GLOB);
+    return { text: lines.join('\n'), already: false };
+  }
+
   const fallbackAt = lines.findIndex((line, i) =>
     i > runAgentAt && i < runAgentEnd && /^    \*\) die "unknown agent '\$agent' \(codex\|opencode[^)]*\)" ;;$/.test(line));
   if (fallbackAt === -1) throw new Error('no run_agent() `*) die "unknown agent …"` fallback');
 
-  const cmdRunAt = lines.indexOf('cmd_run() {');
-  const cmdRunEnd = lines.indexOf('}', cmdRunAt + 1);
   const whitelistFallback = '*) die "unknown agent \'$agent\'";;';
   const whitelistAt = lines.findIndex((line, i) =>
-    cmdRunAt !== -1 && i > cmdRunAt && i < cmdRunEnd && WHITELIST.test(line) &&
+    i > cmdRunAt && i < cmdRunEnd && WHITELIST.test(line) &&
     line.endsWith(whitelistFallback + ' esac'));
   if (whitelistAt === -1) throw new Error('no cmd_run() whitelist with the expected unknown-agent fallback');
 
