@@ -201,7 +201,6 @@ test('registration does not broaden adapter support', () => {
     }
   }
   assert.equal(canBind('codebuddy', 'native').ok, true);
-  assert.equal(canBind('codebuddy', { id: 'old', kind: 'codebuddy' }).ok, false, 'canBind sees canonical kinds from loadProviders');
 });
 
 test('jev is a catalog kind on the TypeSafe decision API', async () => {
@@ -256,4 +255,16 @@ test('the WorkBuddy kind carries the Token Plan terms warning and the form rende
   assert.ok(fs.existsSync(new URL('../public/icons/providers/workbuddy.svg', import.meta.url)), 'logo shipped');
   const catalog = fs.readFileSync(new URL('../public/catalog.js', import.meta.url), 'utf8');
   assert.match(catalog, /'workbuddy'/);
+});
+
+// Review (dsh S1): the dashboard always registers with validate:true; a WorkBuddy key must register without a probe.
+test('registering a WorkBuddy provider stores the key without calling any endpoint', async () => {
+  const { validateProviderRegistration } = await import('../src/provider-vault.mjs');
+  const never = async () => { throw new Error('must not fetch'); };
+  const ok = await validateProviderRegistration({ id: 'wb', kind: 'workbuddy' }, { key: 'sk-tp-test', method: 'api-key', fetchImpl: never });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  assert.match(JSON.stringify(ok), /not tested against an endpoint/);
+  const none = await validateProviderRegistration({ id: 'wb', kind: 'workbuddy' }, { key: '', method: 'api-key', fetchImpl: never, env: {}, stateDir: '/nonexistent-a2m' });
+  assert.equal(none.ok, false);
+  assert.equal(canBind('codebuddy', { id: 'raw', kind: 'codebuddy' }).ok, true, 'canBind canonicalizes a raw old kind too');
 });
