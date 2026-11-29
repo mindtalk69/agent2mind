@@ -141,8 +141,8 @@ for (const [policy, impact, capabilities, expected, finalState] of [
   assert.equal(s.store.get(s.job.id).state, finalState);
 });
 
-test('all high-impact reviewers must finish; clean consistent verdicts accept with reviewRef', async (t) => {
-  const s = setup(t, { impact: 'high' });
+test('high-impact advisory review waits for both reviewers and accepts on clean verdicts', async (t) => {
+  const s = setup(t, { policy: 'advisory', impact: 'high' });
   await s.assessor.tick();
   assert.equal(s.reviews().length, 2);
   s.finish(s.reviews()[0]);
@@ -175,12 +175,26 @@ for (const [name, data, report, reason] of [
   assert.equal(job.reviewRef, undefined);
 });
 
-test('advisory never accepts or blocks, including failed reviews', async (t) => {
+test('routine advisory review records rejection without blocking the implementation', async (t) => {
   const s = setup(t, { policy: 'advisory' });
   await s.assessor.tick();
+  assert.equal(s.reviews().length, 1);
   s.finish(s.reviews()[0], verdict({ verdict: 'reject', findings: [finding()] }), '## Blocking\n### B1 — Wrong result');
   await s.assessor.tick();
-  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'verifying');
+  assert.equal(job.steps.reviewGate.verdicts[0].verdict.verdict, 'reject');
+});
+
+test('a failed intake reports the error and the tick still creates review jobs', async (t) => {
+  const s = setup(t);
+  const assessor = createAssessor({ ...s.options, planIntake: true,
+    planStore: { list() { throw new Error('plan store unavailable'); } }
+  });
+  const result = await assessor.tick({ maxRuns: 0 });
+  assert.equal(result.planIntake.error, 'plan store unavailable');
+  assert.equal(s.reviews().length, 1);
+  assert.deepEqual(result.triggered, [{ id: s.reviews()[0].id, reason: 'review gate' }]);
 });
 
 test('review worker failure returns implementation to the orchestrator without automatic recovery', async (t) => {
