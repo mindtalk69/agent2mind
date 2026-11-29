@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t4-followups",
+  "base": "5a51141",
+  "head": "f6c877a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1164,
+      "summary": "Stale-attempt supersede is gated on job.task.taskType === 'review' at both completion branches (also line 1181), while the brief conditions the rule on the stale-attempt error code only. A non-review job whose plan task was re-dispatched still blocks as awaiting-orchestrator and stays non-final: probe with real plan/assessment exports (recordFailure -> authorizeRecovery -> markDispatched to a new attempt while the old job remains dispatched) ended old job state 'awaiting-orchestrator' with 'worker completed but plan could not enter verification: stale-attempt'. Normal decide() retry/reassign supersedes the old job first (line 1129), so this is an abnormal-plan-mutation edge, not the reachable review deadlock; broaden the condition or document the intended review-only rule."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/plan-intake-wiring.test.mjs",
+      "line": 147,
+      "summary": "The only test proving plan intake submits a replacement after a stale job puts the plan task with no dispatch and never calls markDispatched, so stale-attempt fires because task.dispatch is null rather than because the task was re-dispatched; it would still pass if the markDispatched reset were reverted. The re-dispatch reset path is covered by test/review-gate.test.mjs:222, but that fresh review comes from the review gate, not plan intake. No single test runs reset -> stale completion -> intake submission, so a regression in that sequence could pass both."
+    }
+  ],
+  "checks": [
+    "git diff --stat/--name-only 5a51141 f6c877a: 4 files, +180/-6, exactly the brief's Files allowlist",
+    "git diff --check 5a51141 f6c877a: clean",
+    "node --check src/assessment.mjs, src/plan.mjs, test/plan-intake-wiring.test.mjs, test/review-gate.test.mjs: pass",
+    "node --test test/plan-intake-wiring.test.mjs test/review-gate.test.mjs: 63 tests, 63 pass, 0 fail",
+    "npm test: 1441 tests, 1441 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (~19.2 s), exit 0",
+    "red check: base 5a51141 archive + head test files -> 63 tests, 58 pass, 5 fail (exactly the five added tests)",
+    "git status --short data/: empty before and after the suite",
+    "intake notice: exact event shape, UUID, 300-char detail cap, same error deduped, success resets, inboxNotices -> one failure; verified by test and src/assessment.mjs:1206-1215",
+    "importPlanIntake default at src/assessment.mjs:627 is unchanged; existing intake tests pass",
+    "stale review: old job superseded (final), report event status superseded / severity info, no awaiting-orchestrator, fresh queued review; verified by tests and src/assessment.mjs:697-698, 1163-1183",
+    "markDispatched clears failure=null, revalidationRequired=false, previousState=null at src/plan.mjs:992-994; new unit test passes",
+    "src/plan-intake.mjs:7 final states accepted/cancelled/superseded: superseded old job releases the replacement (new test)",
+    "report severity: superseded is absent from the high-severity list at src/assessment.mjs:686, so info; blocked intake notice maps to high/failure in src/notices.mjs:121-126",
+    "probe of a stale non-review attempt: old job ended awaiting-orchestrator, confirming N1",
+    "AGENTS.md Current direction rule 10 / karpathy-guidelines: surgical, no new dependency, no out-of-scope implementation file",
+    "docs: no README/GUIDE/HANDOFF update required; the change is internal and those files do not describe plan intake or review-gate internals"
+  ],
+  "unverified": [
+    "No live supervisor/Hermes tick with a real worker process; completion and stale behavior exercised through store-backed tests and one real-export plan probe",
+    "No server on 7317/7417 and no dashboard/UI rendering checked",
+    "No external network, JEV, gate-push, provider or model-evidence call",
+    "No write to the real coordination inbox; tests inject inbox and git status data/ is clean",
+    "Review gate's live end-to-end invalidation of an in-flight review not run; code paths and tests used instead",
+    "Implementer's own completion report not available in the branch; review is against the diff, brief, tests and surrounding code"
+  ]
+}
