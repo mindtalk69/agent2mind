@@ -150,3 +150,6 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | copilot | core | src/task-type-lint.mjs, test | dispatched | T8 task-type lint; JEV escalated qwen p=0.49 conf=0.41, accepted copilot p=0.82
 2026-11-29 | dsh | research | tasks/reports/aa-coding-index-2026-11-29.md | dispatched | T11 AA coding/agentic index cause; JEV accept p=0.75
 2026-11-29 | copilot | core | src/task-type-lint.mjs | sent back | T8 r1: codebuddy reject B1 / muse S1 - normalized empty taskType flagged unknown; files-less tasks skipped
+2026-11-29 | codex | core | src/model-evidence.mjs, src/capability-registry.mjs, tests | dispatched | T11b AA intelligence index + modelgrep coding composite; JEV accept p=0.88
+2026-11-29 | codex | core | src/plan.mjs, src/cli.mjs | sent back | T2 r1: dsh+codebuddy accept; dsh S1 retry keeps old review under mandatory (T29 back to worker) + docs + corrupt roles test
+2026-11-29 | copilot | core | src/task-type-lint.mjs, test | merged | T8 task-type lint (2 rounds; codebuddy+muse accept r2); not yet wired into validatePlan (after T2 fix merges)
