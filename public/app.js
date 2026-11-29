@@ -10398,7 +10398,7 @@ function verifyCheckRow(c) {
 // (the generic A2M_RUN_<ID> fallback); agents with a dispatcher branch carry
 // no run template and get no Live test button.
 function canLiveTest(a) {
-  return !!(a && Array.isArray(a.runTemplate) && a.runTemplate.length);
+  return !!(a && Array.isArray(a.runTemplate) && a.runTemplate.length && a.dispatchVia !== 'branch');
 }
 function hasRunTemplate(id) {
   const list = (S && S.scan && Array.isArray(S.scan.agents) ? S.scan.agents : []);
@@ -10425,7 +10425,7 @@ function verifyModal(d) {
         ${context}
         <div class="verify-steps-head"><b>Manual steps</b>${VERIFY_STEPS.length ? `<button type="button" class="btn ghost mini" data-copy-verify-all>Copy all</button>` : ''}</div>
         ${steps}
-        <div class="src">Checked ${esc(new Date(d.checkedAt).toLocaleString())}. Static checks do not send a prompt; run a tiny live task before calling a model verified.</div>
+        <div class="src">Checked ${esc(new Date(d.checkedAt).toLocaleString())}. ${isLiveVerifyResult(d) ? 'Live test: one short prompt was sent with the current model.' : 'Static checks do not send a prompt; run a tiny live task before calling a model verified.'}</div>
       </div>
       <div class="docs-foot"><span class="src">${isLiveVerifyResult(d) ? 'one prompt was sent; the result is recorded for dispatch' : 'read-only verification; no files were written'}</span>${hasRunTemplate(d.agent) ? `<button type="button" class="btn ghost mini" data-verify-live="${esc(d.agent)}">Live test</button>` : ''}<button type="button" class="btn" data-verify-retry="${esc(d.agent)}">Re-run checks</button></div>
     </div>`;

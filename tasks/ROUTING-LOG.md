@@ -206,3 +206,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | opencode | review | src/scan.mjs | accept | cli-models cache: headings never ids, cache keyed by parse mode
 2026-11-29 | codex | core | src/verify.mjs, src/scan.mjs | merged | T32b live test sources env.sh like a dispatch; probe reads stderr help; codebuddy+dsh accept
 2026-11-29 | muse | ui | public/app.js, test/fleet-live-test.test.mjs | dispatched | T32 UI: Fleet/Verify live Test button; JEV accept 0.84
+2026-11-29 | muse | ui | public/app.js, test/fleet-live-test.test.mjs | merged | Fleet/Verify live Test button (T32 UI done); agy+dsh accept; at merge: no Test button for branch agents, live-result body text
