@@ -189,4 +189,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | dsh+kimi | review | src/headless,agents,strategy,scan,verify,server | accept | T25b (+fix) accepted; notes N1-N5 (dsh) logged; merge waits for env guard (its base)
 2026-11-29 | codex | core | src/dispatch-patch.mjs, test | done | T25a fix: export -f run_template, child-shell test, set -f; dsh+kimi review
 2026-11-29 | muse | ui | public/roles.js, public/index.html, tests | done | Settings table to operator design (1461/1461); agy+dsh review whole Settings change
-2026-11-29 | claude | - | data/agents.json | fixed | codebuddy orNote: CodeBuddy CLI on a WorkBuddy account; T26 queued (provider kind -> WorkBuddy, keys from workbuddy.ai)
+2026-11-29 | claude | - | data/agents.json | fixed | codebuddy orNote: CodeBuddy CLI on a WorkBuddy account; T33 queued (provider kind -> WorkBuddy, keys from workbuddy.ai)
