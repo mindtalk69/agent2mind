@@ -1,0 +1,25 @@
+{
+  "verdict": "accept",
+  "reviewer": "kimi/unknown",
+  "task": "t25b-run-templates-fix",
+  "base": "408318a",
+  "head": "cddc525",
+  "findings": [],
+  "checks": [
+    "Inspected git diff 408318a..cddc525 and the fix-only diff b14b6f3..cddc525 against both briefs and AGENTS.md rule 10.",
+    "node --check passed for src/headless.mjs, src/agents.mjs, src/strategy.mjs, src/scan.mjs, src/verify.mjs, and src/server.mjs.",
+    "node --test test/run-template.test.mjs test/env-default-flags.test.mjs: 13 passed, 0 failed.",
+    "node --test test/lane-reverify.test.mjs test/run-template.test.mjs: 15 passed, 0 failed.",
+    "First npm test: 1445 passed, 1 failed at unrelated test/notices.test.mjs:261 (404 instead of 401).",
+    "node --test test/notices.test.mjs: 11 passed, 0 failed; the unrelated failure did not reproduce.",
+    "Second npm test: 1446 passed, 0 failed, 0 skipped.",
+    "git diff --check 408318a cddc525 passed; targeted git status --short data/ was empty.",
+    "Confirmed A2M_RUN_<ID> derivation matches T25a's tr 'a-z-' 'A-Z_' source at 7bee026.",
+    "Confirmed live tests use no shell, a removed temporary cwd, a 120000 ms timeout, and no real model calls; the endpoint records only explicit live:true results."
+  ],
+  "unverified": [
+    "No real model-backed Kilocode request was made; tests used injected runners and a local fixture executable.",
+    "No T25a dispatcher installation or end-to-end dispatch through /usr/local/bin/agent-dispatch was attempted.",
+    "No servers were started on ports 7317 or 7417 and no external network was used."
+  ]
+}
