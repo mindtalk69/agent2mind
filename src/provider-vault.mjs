@@ -84,7 +84,13 @@ export function removeProviderKey(id, { stateDir = P.STATE_DIR } = {}) {
   return { file, removed };
 }
 
+// WorkBuddy / Tencent Token Plan keys may be used only inside supported AI tools, never by API calls from
+// scripts or app backends (https://www.tencentcloud.com/document/product/1300/81315), so agent2mind never
+// calls an endpoint with one; the codebuddy CLI is the only consumer.
+const WORKBUDDY_NO_PROBE = 'not tested: WorkBuddy/Token Plan keys may only be used inside supported AI tools (Tencent terms), so agent2mind never calls the endpoint with them; the codebuddy CLI uses the key';
+
 function probeUrl(provider) {
+  if (['workbuddy', 'codebuddy'].includes(provider.kind)) throw new Error(WORKBUDDY_NO_PROBE);
   let base = canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || PROVIDER_KINDS[provider.kind]?.endpointDefault || '').replace(/\/+$/, '');
   if (!base && provider.kind === 'openai') base = 'https://api.openai.com/v1';
   if (!base && provider.kind === 'openrouter') base = 'https://openrouter.ai/api/v1';
@@ -117,7 +123,6 @@ function probeUrl(provider) {
     case 'kimi':
     case 'deepseek':
     case 'gemini':
-    case 'codebuddy':
     case 'copilot':
     case 'jev': return base + '/models';
     case 'openai': return base + '/models';

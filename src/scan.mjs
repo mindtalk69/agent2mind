@@ -102,6 +102,18 @@ export function parseModelLine(line) {
   return MODEL_ID.test(l) ? [l] : [];
 }
 
+// A CLI without a listing command can print its model ids in --help instead: codebuddy 2.187.0
+// prints `--model <model> ... Currently supported: (default-model, hy3, ...)`. `modelsParse:
+// 'supported-list'` reads exactly that parenthesised list; anything else is parsed line by line.
+export function parseModelListing(out, how = 'lines') {
+  const text = String(out);
+  if (how === 'supported-list') {
+    const m = /Currently supported:\s*\(([^)]*)\)/.exec(text);
+    return m ? [...new Set(m[1].split(',').map((s) => s.trim()).filter((s) => MODEL_ID.test(s)))].slice(0, 1000) : [];
+  }
+  return [...new Set(text.split('\n').flatMap(parseModelLine))].slice(0, 1000);
+}
+
 export function cliModels(def, { file = path.join(P.STATE_DIR, 'cli-models.json'), now = Date.now(), ttlMs = 6 * 3600e3, run = null } = {}) {
   if (!def || !Array.isArray(def.modelsCmd) || !def.bin) return [];
   let cache = {};
@@ -111,7 +123,7 @@ export function cliModels(def, { file = path.join(P.STATE_DIR, 'cli-models.json'
   let models = null;
   try {
     const out = run ? run(def.bin, def.modelsCmd) : execFileSync(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-    models = [...new Set(String(out).split('\n').flatMap(parseModelLine))].slice(0, 1000);
+    models = parseModelListing(out, def.modelsParse);
   } catch { models = null; }
   if (!models || !models.length) return (hit && hit.models) || [];
   cache[def.id] = { at: new Date(now).toISOString(), models };
@@ -130,7 +142,7 @@ export async function cliModelsAsync(def, { file = path.join(P.STATE_DIR, 'cli-m
   let models;
   try {
     const out = await run(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
-    models = [...new Set(String(out).split('\n').flatMap(parseModelLine))].slice(0, 1000);
+    models = parseModelListing(out, def.modelsParse);
   } catch { return (hit && hit.models) || []; }
   if (!models.length) return (hit && hit.models) || [];
   try {

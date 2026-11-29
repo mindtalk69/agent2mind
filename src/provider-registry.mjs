@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
-import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint } from './provider-kinds.mjs';
+import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint, canonicalKind } from './provider-kinds.mjs';
 import { ADAPTERS, canBind, providerEnv } from './provider-adapters.mjs';
 import { providerKeyInfo, providerKeyFile } from './provider-vault.mjs';
 import { CLOUD_REGIONS, projectEquirectangular } from './geo.mjs';
@@ -25,8 +25,9 @@ export function loadProviders({ file = providersFile() } = {}) {
   // older providers.json still points the adapters at /v1.
   const providers = j.providers.map((p) => {
     if (!p || typeof p !== 'object') return p;
-    const endpoint = canonicalEndpoint(p.kind, p.endpoint || p.baseUrl);
-    return endpoint && endpoint !== p.endpoint ? { ...p, endpoint } : p;
+    const kind = canonicalKind(p.kind);
+    const endpoint = canonicalEndpoint(kind, p.endpoint || p.baseUrl);
+    return { ...p, kind, ...(endpoint && endpoint !== p.endpoint ? { endpoint } : {}) };
   });
   return { version: 1, ...j, providers };
 }
@@ -233,6 +234,7 @@ function validUrl(value) {
 export function validateProvider(raw) {
   const errors = [];
   if (!raw || typeof raw !== 'object') return ['provider must be an object'];
+  raw = { ...raw, kind: canonicalKind(raw.kind) };
   if (!ID_RE.test(String(raw.id || ''))) errors.push('id must be 2-32 chars: a-z, 0-9 or -');
   if (!Object.prototype.hasOwnProperty.call(PROVIDER_KINDS, raw.kind)) errors.push(`kind must be one of: ${PROVIDER_KIND_IDS.join(', ')}`);
   const meta = Object.prototype.hasOwnProperty.call(PROVIDER_KINDS, raw.kind) ? PROVIDER_KINDS[raw.kind] : null;
@@ -243,7 +245,7 @@ export function validateProvider(raw) {
   if (raw.validation != null && (typeof raw.validation !== 'object' || typeof raw.validation.ok !== 'boolean' || !['status', 'method', 'validatedAt'].every((k) => typeof raw.validation[k] === 'string'))) errors.push('invalid validation record');
   const endpoint = String(raw.endpoint || raw.baseUrl || '').trim();
   if (endpoint && !validUrl(endpoint)) errors.push('endpoint must be an http(s) URL');
-  if (meta && ['azure-foundry', 'azure-openai', 'custom-openai', 'qwen', 'codebuddy'].includes(raw.kind) && !endpoint) {
+  if (meta && ['azure-foundry', 'azure-openai', 'custom-openai', 'qwen'].includes(raw.kind) && !endpoint) {
     errors.push(`endpoint is required for ${meta.label}`);
   }
   // A `{WorkspaceId}` template parses as a URL, so the generic check above
@@ -272,6 +274,7 @@ export function normalizeProvider(raw) {
     err.status = 400;
     throw err;
   }
+  raw = { ...raw, kind: canonicalKind(raw.kind) };
   const meta = kindMeta(raw.kind);
   const id = String(raw.id).trim().toLowerCase();
   return {

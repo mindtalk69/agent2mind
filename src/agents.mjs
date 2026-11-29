@@ -17,7 +17,7 @@ export const DEFAULT_AGENTS = [
   { id: 'grok',     bin: 'grok',     lane: 'perf & refactor',     catalog: 'grok',        flag: '--model', flagVerified: true,  flagNote: 'grok --help', effort: '--effort', openrouter: 'vendor', orNote: 'xAI auth only' },
   { id: 'muse',     bin: 'muse',     lane: 'docs & migration',    catalog: null,          flag: '--model', flagVerified: true,  flagNote: 'muse --help', effort: '--effort', openrouter: 'vendor', orNote: 'muse --help: provider is meta, echo or local only' },
   { id: 'opencode', bin: 'opencode', lane: 'API & integration',   catalog: 'opencode2',   modelsCmd: ['models'], flag: '-m',      flagVerified: true,  flagNote: 'proven in routing history', openrouter: 'supported', orPrefix: 'openrouter/', orNote: 'needs OPENROUTER_API_KEY in the environment' },
-  { id: 'codebuddy', bin: 'codebuddy', lane: 'review & second opinion', catalog: null,     flag: '', flagVerified: false, flagNote: 'no verified model flag; model lives in ~/.codebuddy/settings.json (Tencent auth only)', openrouter: 'vendor', orNote: 'Tencent CodeBuddy — own auth, no public model catalog' }
+  { id: 'codebuddy', bin: 'codebuddy', lane: 'review & second opinion', catalog: null,     flag: '--model', flagVerified: true, modelsCmd: ['--help'], modelsParse: 'supported-list', flagNote: 'codebuddy --help (2.187.0): --model <id>, ids listed after "Currently supported:"; the default lives in ~/.codebuddy/settings.json', openrouter: 'vendor', orNote: 'CodeBuddy CLI on a WorkBuddy account (Tencent) - native login by default; a WorkBuddy key is optional' },
 ];
 
 const write = (list) => {
