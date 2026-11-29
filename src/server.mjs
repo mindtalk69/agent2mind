@@ -44,6 +44,7 @@ import { providerEnvKey } from './provider-kinds.mjs';
 import * as RC from './role-config.mjs';
 import * as RA from './role-apply.mjs';
 import * as RV from './role-validate.mjs';
+import { roleCapabilities } from './role-capabilities.mjs';
 import * as RR from './role-runtime.mjs';
 import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
@@ -820,6 +821,15 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const result = RC.restoreRoleBackup(b.backup);
       return json(res, 200, result);
+    }
+    // What the role's runtime supports for the provider/model being edited (effort values or the
+    // reason there are none, and the fallback kind). Read-only; the Settings picker calls it on change.
+    if (url.pathname === '/api/roles/capabilities' && req.method === 'GET') {
+      const q = url.searchParams;
+      const roleId = q.get('role') || '';
+      if (!RC.ROLES.includes(roleId)) return json(res, 400, { ok: false, error: `unknown role "${roleId}"` });
+      return json(res, 200, { ok: true, roleId, maxFallback: RC.MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
     }
     if (url.pathname === '/api/roles/usage' && req.method === 'GET') {
       return json(res, 200, { ok: true, usage: RR.readModelUse({ limit: Number(url.searchParams.get('limit')) || 100 }) });

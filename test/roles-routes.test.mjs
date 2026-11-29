@@ -124,6 +124,16 @@ test('T20: apply blocks a non-Anthropic orchestrator, bad effort and bad fallbac
   assert.equal(settings(), before, 'a blocked apply writes nothing');
 });
 
+test('GET /api/roles/capabilities returns the runtime values for the edited provider/model', async () => {
+  const orch = await (await get('/api/roles/capabilities?role=orchestrator&provider=anthropic&model=claude-opus-5-5')).json();
+  assert.deepEqual([orch.ok, orch.effort, orch.fallback, orch.maxFallback], [true, ['low', 'medium', 'high', 'xhigh'], 'models', 3]);
+  const or = await (await get('/api/roles/capabilities?role=hermes&provider=openrouter&model=google%2Fgemini-3.1-flash-lite')).json();
+  assert.equal(or.effort, null);
+  assert.match(or.effortReason, /OpenRouter/);
+  assert.equal((await get('/api/roles/capabilities?role=worker')).status, 400);
+  assert.equal((await fetch(base + '/api/roles/capabilities?role=hermes')).status, 401, 'token required');
+});
+
 test('T20: apply checks the saved effort/fallback when the request omits them', async () => {
   const saved = await post('/api/roles/save', { roles: { orchestrator: { provider: 'anthropic', model: 'claude-opus-5-5', reasoningEffort: 'turbo' } } });
   assert.equal(saved.status, 200);
