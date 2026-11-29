@@ -134,7 +134,7 @@
     },
     {
       "id": "R3",
-      "objective": "MS Decision reads its deployment and timeout from roleConfig(roles, \"ms-decision\") and, on http_error or api_error, tries each role fallback deployment in order. Each attempt is logged with recordModelUse.",
+      "objective": "src/assessor.mjs passes roleConfig(loadRoles().roles, \"ms-decision\") (src/role-config.mjs: {model, timeoutMs, fallback: [{provider, model}]}) into assessMai(input, config); src/mai-decision.mjs request() uses that model as config.deployment (default \"decision-1.1\") and timeoutMs (default 60000); on error http_error or api_error it retries once per role.fallback entry in order with entry.model as the deployment, and logs each attempt with recordModelUse({role: \"ms-decision\", configured, actual, fallback, via: \"mai-decision\"}) from src/role-runtime.mjs.",
       "taskType": "core",
       "capabilities": [
         "core"
@@ -146,9 +146,10 @@
         "test/mai-decision.test.mjs"
       ],
       "acceptance": [
-        "With no roles.json, behaviour is unchanged (decision-1.1, 60 s)",
-        "no_api_key never triggers a fallback",
-        "A fallback attempt writes one model-usage line with fallback: true"
+        "With no roles.json, the request body model is decision-1.1 and the timeout is 60 s (unchanged)",
+        "A role model equal to decision-1.1 ignoring case is sent as decision-1.1 (the live value; Azure casing is unverified)",
+        "no_api_key never triggers a fallback; key source and endpoint unchanged",
+        "Each fallback attempt writes one model-usage line with fallback: true; errors never include a response body or key"
       ],
       "verify": "node --test test/mai-decision.test.mjs test/assessor.test.mjs test/assessor-fallback.test.mjs",
       "dependsOn": [
@@ -159,7 +160,7 @@
     },
     {
       "id": "R4",
-      "objective": "reviewersFor in src/review-gate.mjs prefers the lane matching the reviewer role model, then lanes matching the role fallback models in order.",
+      "objective": "In reviewersFor(job, {lanes, roles}) (src/review-gate.mjs:27), when no lane matches the reviewer role model, walk role.fallback ([{provider, model}], src/role-config.mjs) in order and pass the first lane whose model matches (and provider, when the lane has one) as reviewerRole to pickReviewers.",
       "taskType": "core",
       "capabilities": [
         "core"
@@ -170,7 +171,8 @@
         "test/review-gate.test.mjs"
       ],
       "acceptance": [
-        "Fallback order is respected",
+        "The primary model lane wins when present",
+        "Otherwise the first fallback with a matching lane wins, in list order",
         "The implementer is never chosen as reviewer",
         "Existing review-gate tests pass unchanged"
       ],
@@ -232,7 +234,7 @@
     },
     {
       "id": "R6",
-      "objective": "In public/roles.js replace the free-text effort and fallback inputs with an effort select (values from roleCapabilities via /api/roles) and an ordered fallback picker (catalog models only, max 3).",
+      "objective": "public/roles.js Advanced settings: replace the reasoning text input (data-f=reasoning) with a select filled from GET /api/roles/capabilities?role=&provider=&model= (src/server.mjs, R1c), refetched when provider or model changes; replace the fallback text input with an ordered picker of up to maxFallback rows (provider select from state.providers, model select from that provider models, move up/down, remove). cfg() emits fallback as [{provider, model}] and reasoningEffort only when chosen. Remove the R1a bridge (fallbackText/parseFallback) and update its test.",
       "taskType": "ui",
       "capabilities": [
         "ui"
@@ -244,8 +246,10 @@
       ],
       "acceptance": [
         "No free-text input remains for effort or fallback",
-        "When effort is null the reason is shown instead of a select",
-        "JEV fallback is shown read-only as MS Decision"
+        "When effort is null, effortReason is shown instead of a select",
+        "When fallback is \"fixed\" (jev-decision), it shows read-only \"MS Decision\" and cfg() sends no fallback",
+        "Saving keeps each entry provider and order",
+        "Test and Test all never save or apply (existing test kept)"
       ],
       "verify": "node --test test/roles-ui.test.mjs",
       "dependsOn": [
