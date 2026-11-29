@@ -370,3 +370,40 @@ test('effective maxConcurrent is the ceiling capped by ready, dispatchable assig
   });
   assert.equal(none.policy.maxConcurrent, 0);
 });
+
+// PRD T12: fleet.json is the assignment source. A strategy that lists one agent must not shrink a
+// 10-lane fleet.json on Apply; only an explicit removal drops a lane.
+test('T12: Apply keeps fleet.json lanes the strategy does not list; only removals drop them', () => {
+  const ids = ['codex', 'muse', 'agy', 'dsh', 'kimi', 'grok', 'opencode', 'qwen', 'codebuddy', 'copilot'];
+  const s = {
+    policy: { maxConcurrent: null },
+    agents: ids.map((id) => ({ id, enabled: true, lane: 'core implementation', model: `${id}-m` })),
+    projects: { demo: { apply: true, agents: ['opencode'] } }
+  };
+  const scan = {
+    agents: ids.map((id) => ({ id, lane: 'core implementation', ready: id !== 'kimi', dispatchable: true })),
+    projects: [{ name: 'demo', agentsUsed: [] }]
+  };
+  const existing = JSON.stringify({
+    policy: { maxConcurrent: 3 },
+    lanes: ids.map((id) => ({ agent: id, lane: 'core implementation', model: `${id}-pin`, flags: `--model ${id}-pin`, capabilities: ['core'], verifiedAt: '2026-11-28T00:00:00.000Z' }))
+  });
+  const merged = S.mergeFleet(existing, S.fleetJson(s, 'demo', scan), { scan });
+  assert.deepEqual(merged.lanes.map((l) => l.agent).sort(), [...ids].sort());
+  const qwen = merged.lanes.find((l) => l.agent === 'qwen');
+  assert.equal(qwen.model, 'qwen-pin');
+  assert.equal(qwen.flags, '--model qwen-pin');
+  assert.equal(qwen.verifiedAt, '2026-11-28T00:00:00.000Z');
+  assert.equal(merged.lanes.find((l) => l.agent === 'kimi').ready, false);
+  assert.equal(merged.policy.maxConcurrent, 9, 'maxConcurrent counts the kept lanes that can run now');
+
+  const removed = S.mergeFleet(existing, S.fleetJson(s, 'demo', scan), { removed: ['grok', 'copilot'], scan });
+  assert.equal(removed.lanes.length, 8);
+  assert.ok(!removed.lanes.some((l) => l.agent === 'grok' || l.agent === 'copilot'));
+
+  const block = S.laneBlock(s, ['opencode'], { maxConcurrent: merged.policy.maxConcurrent, ceiling: null, lanes: merged.lanes });
+  for (const id of ids) assert.match(block, new RegExp('\\| `' + id + '` \\|'));
+  assert.match(block, /\| `qwen` \| qwen-pin \| core implementation \| `--model qwen-pin` \|/);
+  const empty = S.laneBlock(s, [], { maxConcurrent: 0, ceiling: null, lanes: [] });
+  assert.match(empty, /no lanes assigned in this project/);
+});

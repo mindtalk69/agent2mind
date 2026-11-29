@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as P from './paths.mjs';
-import { compose, laneBlock, fleetJson, mergeFleet } from './strategy.mjs';
+import { compose, laneBlock, fleetJson, mergeFleet, projectLaneBlock } from './strategy.mjs';
 import { AGENTS } from './agents.mjs';
 import { scanProject, renderClaude, renderAgents, renderContext } from './context.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
@@ -265,11 +265,17 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
   add('tasks/ROUTING-LOG.md', ROUTING_LOG, 'where dispatch history lands');
   const fleetRel = 'docs/agents/fleet.json';
   const fleetNext = { ...fleetJson(strategy, project, scan), stack: p.stack };
+  const cfgProject = (strategy.projects && strategy.projects[project]) || {};
+  // The fleet this plan leaves on disk; the lane tables below are built from it (codex review r2 B2).
+  let fleetFinal = fleetNext;
   if (docsOnly && exists(fleetRel)) {
     // A rescan must keep the machine-readable lane map current without losing
     // hand-written caveats. Ignore generated timestamps when deciding to write.
     const raw = fs.readFileSync(rel(fleetRel), 'utf8');
-    const merged = JSON.stringify(mergeFleet(raw, fleetNext), null, 2) + String.fromCharCode(10);
+    // Removals are carried out only by Apply, which also clears their markers (codex/dsh review r3 B1/B4):
+    // a rescan keeps every lane fleet.json has.
+    fleetFinal = mergeFleet(raw, fleetNext, { scan });
+    const merged = JSON.stringify(fleetFinal, null, 2) + String.fromCharCode(10);
     const normalize = (t) => {
       try {
         const j = JSON.parse(t);
@@ -283,6 +289,8 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
     entries.push({ file: fleetRel, action: same ? 'skip' : 'replace', content: same ? null : merged, note: same ? 'lane map up to date' : 'lane map merged from the strategy' });
   } else {
     add(fleetRel, JSON.stringify(fleetNext, null, 2) + String.fromCharCode(10), 'lane map');
+    // An existing fleet.json that this plan skips stays the assignment source.
+    if (exists(fleetRel)) { try { fleetFinal = JSON.parse(fs.readFileSync(rel(fleetRel), 'utf8')); } catch { /* fall back to the generated map */ } }
   }
   add('.agent-setup.sh', p.stack === 'python' ? pythonHook(dir) : SETUP[p.stack] || SETUP.other, 'dependency step for ' + p.stack);
 
@@ -307,8 +315,14 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
   } else {
     entries.push({ file: policyRel, action: 'create', content: renderPolicy(facts), note: 'canonical coordination policy' });
   }
-  const cfg = (strategy.projects && strategy.projects[project]) || {};
-  const block = laneBlock(strategy, cfg.agents || [], { overrides: cfg.lanes });
+  const finalPolicy = (fleetFinal && fleetFinal.policy) || {};
+  const block = fleetFinal && Array.isArray(fleetFinal.lanes)
+    ? laneBlock(strategy, cfgProject.agents || [], {
+      lanes: fleetFinal.lanes,
+      maxConcurrent: finalPolicy.maxConcurrent ?? null,
+      ceiling: finalPolicy.maxConcurrentCeiling === undefined ? null : finalPolicy.maxConcurrentCeiling
+    })
+    : projectLaneBlock(strategy, project, dir);
 
   // Root instructions: upsert the orchestration-policy pointer (or the full
   // orchestrator block when it already exists), then keep the lane table in

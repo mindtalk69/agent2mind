@@ -862,9 +862,7 @@ if (cmd === 'policy') {
     const project = getScan().projects.find((p) => p.name === name);
     if (!project) { console.log(`${name}: not in the scan; skipped`); continue; }
     const facts = scanProject(project.dir, { stack: project.stack });
-    const strategy = getStrategy();
-    const cfg = (strategy.projects && strategy.projects[name]) || {};
-    const block = S.laneBlock(strategy, cfg.agents || [], { overrides: cfg.lanes });
+    const block = S.projectLaneBlock(getStrategy(), name, project.dir);
     const policyFile = path.join(project.dir, POLICY_REL);
     console.log(`${name}  (${project.stack})  ${project.dir}`);
     if (!fs.existsSync(policyFile)) {

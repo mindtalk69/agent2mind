@@ -1914,11 +1914,14 @@ function renderProjects() {
     // pending list immediately after Assign/Remove, and label it until Apply.
     const strategyAgents = Array.isArray(cfg.agents) ? cfg.agents : null;
     const fleetAgents = Array.isArray(p.fleetAgents) ? p.fleetAgents : [];
-    const same = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+    // Apply keeps every fleet.json lane and drops only explicit removals (PRD T12), so the
+    // pending state is: agents to add (in strategy, not in fleet) or removals still in fleet.
+    const removedPending = (Array.isArray(cfg.removed) ? cfg.removed : []).filter((id) => fleetAgents.includes(id));
+    const toAdd = (strategyAgents || []).filter((id) => !fleetAgents.includes(id));
     let shownAgents = [];
     let agentSource = 'none';
-    if (strategyAgents && !same(strategyAgents, fleetAgents)) {
-      shownAgents = strategyAgents;
+    if (strategyAgents && (toAdd.length || removedPending.length)) {
+      shownAgents = [...fleetAgents.filter((id) => !removedPending.includes(id)), ...toAdd];
       agentSource = 'strategy · pending Apply';
     } else if (fleetAgents.length) {
       shownAgents = fleetAgents;

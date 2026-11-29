@@ -83,6 +83,31 @@ export function loadStrategy(scan) {
     for (const a of scan.agents) if (!s.agents.find((x) => x.id === a.id)) s.agents.push({ id: a.id, enabled: true, lane: a.lane, model: a.model.value || '', effort: '', modelFlag: a.flag, baseFlags: a.baseFlags || '', extraFlags: '', note: '', provider: '', providerFallback: [], providerModels: {} });
     s.projects = s.projects || {};
     for (const p of scan.projects) if (!s.projects[p.name]) s.projects[p.name] = { apply: p.dispatches > 0, agents: p.agentsUsed.filter((x) => byId(x)) };
+    // A removal is pending only while fleet.json still has the lane; once Apply dropped it, forget it
+    // so a lane added back to fleet.json by hand is not dropped again (PRD T12).
+    // The pruned lists are written back (only the `removed` fields), so a stale marker on disk
+    // cannot become pending again when the lane is later restored in fleet.json.
+    const pruned = {};
+    for (const p of scan.projects) {
+      const cfg = s.projects[p.name];
+      // Only a fleet.json that parsed and has a lanes array proves a lane is gone; a missing or broken
+      // file must not clear a pending removal (codex review r2 B3).
+      if (!cfg || !Array.isArray(cfg.removed) || !p.fleet || !Array.isArray(p.fleet.lanes)) continue;
+      const keep = cfg.removed.filter((id) => p.fleetAgents.includes(id));
+      if (keep.length === cfg.removed.length) continue;
+      pruned[p.name] = keep;
+      if (keep.length) cfg.removed = keep; else delete cfg.removed;
+    }
+    if (Object.keys(pruned).length) {
+      try {
+        const disk = JSON.parse(read(P.DATA_FILE));
+        for (const [name, keep] of Object.entries(pruned)) {
+          if (!disk.projects || !disk.projects[name]) continue;
+          if (keep.length) disk.projects[name].removed = keep; else delete disk.projects[name].removed;
+        }
+        writeStrategyAtomic(P.DATA_FILE, disk);
+      } catch { /* the in-memory prune still applies to this load */ }
+    }
     // Existing strategies predate the gate. Resolve defaults in memory rather
     // than rewriting the operator's file behind their back.
     s.policy = s.policy || {};
@@ -366,7 +391,11 @@ export function fleetJson(s, projectName, scan) {
   };
 }
 
-export function mergeFleet(existingRaw, generated) {
+// fleet.json is the assignment source (PRD T12): a lane it already has is kept, unchanged,
+// even when the strategy does not list the agent - only an explicit Projects-tab removal
+// (`strategy.projects[name].removed`) drops it. Before this, Apply rebuilt agent2mind's
+// 10-lane fleet.json from a strategy that listed one agent.
+export function mergeFleet(existingRaw, generated, { removed = [], scan = null } = {}) {
   if (!existingRaw) return generated;
   let old; try { old = JSON.parse(existingRaw); } catch { return generated; }
   if (!old || !Array.isArray(old.lanes)) return generated;
@@ -405,8 +434,22 @@ export function mergeFleet(existingRaw, generated) {
     }
     return merged;
   });
+  const listed = new Set(generated.lanes.map((l) => l.agent));
+  const drop = new Set(Array.isArray(removed) ? removed : []);
+  for (const prev of old.lanes) {
+    if (!prev || !prev.agent || listed.has(prev.agent) || drop.has(prev.agent)) continue;
+    const kept = clean(prev);
+    // The legacy `dispatches: true` meant "used here"; carry it before clean() drops it.
+    if (prev.dispatches === true && kept.usedHere == null) kept.usedHere = true;
+    // Same mechanism facts fleetJson writes for listed lanes, so maxConcurrent counts what runs now.
+    const seen = scan && (scan.agents || []).find((a) => a.id === prev.agent);
+    if (scan) { kept.ready = !!(seen && seen.ready); kept.dispatchable = seen ? seen.dispatchable !== false : null; }
+    lanes.push(kept);
+  }
   const runtime = { ...(old.runtime || {}), ...(generated.runtime || {}) };
   const policy = { ...generated.policy };
+  // The effective limit follows the lanes this file really has, kept ones included.
+  if (Object.hasOwn(policy, 'maxConcurrent')) policy.maxConcurrent = effectiveMaxConcurrent(policy.maxConcurrentCeiling ?? null, lanes);
   if (!Object.hasOwn(policy, 'coordinators') && Object.hasOwn(old.policy || {}, 'coordinators')) {
     policy.coordinators = old.policy.coordinators;
   }
@@ -414,22 +457,27 @@ export function mergeFleet(existingRaw, generated) {
   return { ...old, ...generated, policy, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
 }
 
-export function laneBlock(s, ids, { maxConcurrent, ceiling, overrides } = {}) {
+export function laneBlock(s, ids, { maxConcurrent, ceiling, overrides, lanes } = {}) {
   // `ids` undefined means the global roster block. An explicit array is this
   // project's assignment, and an empty array really means "no lanes assigned" —
   // it must not expand to the whole enabled roster.
   const keep = Array.isArray(ids) ? new Set(ids) : null;
   // `overrides` is the project's per-lane pins (strategy.projects[name].lanes), merged
   // exactly as fleetJson does, so the doc table and fleet.json name the same model.
-  const rows = s.agents.filter((a) => a.enabled && (!keep || keep.has(a.id))).map((a) => {
-    const ov = (overrides && overrides[a.id]) || {};
-    const m = { ...a, model: ov.model || a.model, effort: ov.effort || a.effort };
-    return `| \`${m.id}\` | ${m.model || '—'} | ${m.lane} | \`${compose(m) || '—'}\` |`;
-  });
-  const none = keep && rows.length === 0;
+  // `lanes` (a project's final fleet.json lanes) wins: the table then names exactly what the
+  // file assigns, including lanes the strategy does not list (PRD T12).
+  const rows = Array.isArray(lanes)
+    ? lanes.filter((l) => l && l.agent && l.enabled !== false)
+      .map((l) => `| \`${l.agent}\` | ${l.model || '—'} | ${l.lane || '—'} | \`${l.flags || '—'}\` |`)
+    : s.agents.filter((a) => a.enabled && (!keep || keep.has(a.id))).map((a) => {
+      const ov = (overrides && overrides[a.id]) || {};
+      const m = { ...a, model: ov.model || a.model, effort: ov.effort || a.effort };
+      return `| \`${m.id}\` | ${m.model || '—'} | ${m.lane} | \`${compose(m) || '—'}\` |`;
+    });
+  const none = (keep || Array.isArray(lanes)) && rows.length === 0;
   const hasRows = rows.length > 0;
   if (none) rows.push('| _none_ | — | no lanes assigned in this project | — |');
-  const global = !Array.isArray(ids);
+  const global = !Array.isArray(ids) && !Array.isArray(lanes);
   const configured = ceiling !== undefined ? ceiling : ceilingOf(s.policy);
   const declared = rows.length;
   const limit = maxConcurrent != null
@@ -455,6 +503,23 @@ export function laneBlock(s, ids, { maxConcurrent, ceiling, overrides } = {}) {
     `_Generated by agent2mind on ${TS().slice(0, 10)}. ${scope}; one coordinator dispatches._`,
     '<!-- agent2mind:lanes:end -->'
   ].join('\n');
+}
+
+// The lane table for one project: built from its fleet.json lanes when the file exists (the
+// assignment source, PRD T12), otherwise from the strategy list (a project not set up yet).
+export function projectLaneBlock(s, name, projectDir) {
+  const cfg = (s.projects && s.projects[name]) || {};
+  let fleet = null;
+  try { fleet = JSON.parse(read(path.join(projectDir, 'docs', 'agents', 'fleet.json'))); } catch { fleet = null; }
+  if (fleet && Array.isArray(fleet.lanes)) {
+    const policy = fleet.policy || {};
+    return laneBlock(s, cfg.agents || [], {
+      lanes: fleet.lanes,
+      maxConcurrent: policy.maxConcurrent ?? null,
+      ceiling: policy.maxConcurrentCeiling === undefined ? null : policy.maxConcurrentCeiling
+    });
+  }
+  return laneBlock(s, cfg.agents || [], { overrides: cfg.lanes });
 }
 
 // A generated timestamp is not a change. Without this, every plan preview reports drift
@@ -587,7 +652,7 @@ export function buildPlan(s, scan, opts = {}) {
     if (!proj) continue;
     const file = path.join(proj.dir, 'docs', 'agents', 'fleet.json');
     const before = read(file) || '';
-    const fleet = mergeFleet(before, fleetJson(s, name, scan));
+    const fleet = mergeFleet(before, fleetJson(s, name, scan), { removed: cfg.removed, scan });
     const after = JSON.stringify(fleet, null, 2) + '\n';
     if (before !== after && (!before || withoutFleetStamp(before) !== withoutFleetStamp(after))) {
       changes.push({ target: `project:${name}`, kind: 'fleet.json', file, before, after });
@@ -599,7 +664,7 @@ export function buildPlan(s, scan, opts = {}) {
     const block = laneBlock(s, Array.isArray(cfg.agents) ? cfg.agents : [], {
       maxConcurrent: fleet.policy.maxConcurrent,
       ceiling: fleet.policy.maxConcurrentCeiling,
-      overrides: cfg.lanes
+      lanes: fleet.lanes
     });
     for (const docName of ['CLAUDE.md', 'AGENTS.md']) {
       const doc = path.join(proj.dir, docName);
@@ -641,9 +706,64 @@ export function buildPlan(s, scan, opts = {}) {
     ...(providerPlan.pending.length ? { pending: providerPlan.pending } : {}) };
 }
 
+// After Apply wrote a project's fleet.json, a removal it carried out is done: drop it from the saved
+// strategy at once, so restoring the lane by hand later is not undone by a stale marker (PRD T12,
+// codex review r2 B1). Only the `removed` fields of data/strategy.json are touched.
+// tmp + rename, so a crash mid-write cannot leave a truncated data/strategy.json (dsh review r3 N1).
+// Keeps the file's mode (a private 0600 strategy stays 0600, codex review r4 B2). When the directory
+// does not allow a new file (rename fails) the file is written in place instead (r4 B1); a failure of
+// both throws, so the caller can report it.
+function writeStrategyAtomic(file, data) {
+  const text = JSON.stringify(data, null, 2) + '\n';
+  let mode = 0o600;
+  try { mode = fs.statSync(file).mode & 0o777; } catch { /* new file: owner-only */ }
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, text, { mode });
+    fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+    // Only a directory that refuses a new file may fall back to an in-place write; any other error
+    // (disk full, file-size limit, I/O) must not risk truncating the strategy (codex review r5 B3).
+    if (!['EACCES', 'EPERM', 'EROFS'].includes(e && e.code)) throw e;
+    fs.writeFileSync(file, text);
+  }
+}
+
+export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
+  const done = new Set((written || []).map((w) => w.file));
+  const lanesByProject = {};
+  for (const c of changes || []) {
+    if (c.kind !== 'fleet.json' || !done.has(c.file) || !String(c.target).startsWith('project:')) continue;
+    try { lanesByProject[c.target.slice('project:'.length)] = (JSON.parse(c.after).lanes || []).map((l) => l && l.agent); } catch { /* not a fleet we can read */ }
+  }
+  if (!Object.keys(lanesByProject).length) return false;
+  // An unreadable strategy here means the removal Apply just carried out stays pending: throw so applyPlan
+  // reports it instead of success (codex review r5 B1).
+  const raw = read(file);
+  if (raw == null) throw new Error(`cannot read ${file}`);
+  const disk = JSON.parse(raw);
+  let changed = false;
+  for (const [name, agents] of Object.entries(lanesByProject)) {
+    const cfg = disk && disk.projects && disk.projects[name];
+    if (!cfg || !Array.isArray(cfg.removed)) continue;
+    const keep = cfg.removed.filter((id) => agents.includes(id));
+    if (keep.length === cfg.removed.length) continue;
+    if (keep.length) cfg.removed = keep; else delete cfg.removed;
+    changed = true;
+  }
+  if (changed) writeStrategyAtomic(file, disk);
+  return changed;
+}
+
 export function applyPlan(plan, { confirm = false, force = false } = {}) {
   if (!confirm) return { applied: false, reason: 'preview only' };
   const result = applyProviders({ targets: [{ target: defaultTarget(), changes: plan.changes }], pending: plan.pending }, { yes: true, force });
+  // A removal Apply carried out must not stay pending: report a failure to clear it instead of success.
+  try { pruneRemovedAfterApply(plan.changes, result.written); } catch (e) {
+    result.errors.push({ file: P.DATA_FILE, error: 'could not clear the removal markers Apply carried out: ' + String((e && e.message) || e) });
+  }
   return { applied: result.errors.length === 0 && result.refused.length === 0, written: result.written, at: TS(),
     ...(result.pending.length ? { pending: result.pending } : {}),
     ...(result.errors.length ? { errors: result.errors } : {}),
