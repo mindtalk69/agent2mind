@@ -1,0 +1,54 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "env-shell-safe",
+  "base": "a27f11c",
+  "head": "f9ed2f1",
+  "findings": [
+    {
+      "id": "E3",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 166,
+      "summary": "Duplicate validation errors for a newline (codebuddy r1 N1 still open): baseFlags/extraFlags fail both the single-line loop (166) and shellUnsafe (169-171), and model fails both the whitespace check (162) and shellUnsafe. Concrete: baseFlags '--x\\n--y' returns both 'must be a single line' and 'must not contain $, `, \", \\\\ or }'. Cosmetic dashboard 400 message only; no security impact."
+    },
+    {
+      "id": "E4",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 153,
+      "summary": "SHELL_UNSAFE still permits glob metacharacters *, ? and [ while the dispatcher is documented to expand the flags variable unquoted, so a dashboard-saved extraFlags '--x *' can glob-expand against the dispatcher cwd at dispatch time (wrong argv, no code execution). Pre-existing, outside this brief's sourced-file/eval scope; the dispatcher is outside the repo and was not run (opencode r3 N1 still open)."
+    },
+    {
+      "id": "E5",
+      "severity": "note",
+      "file": "docs/HANDOFF.md",
+      "line": 1724,
+      "summary": "README.md:237-240 and GUIDE.md:158-159 document the env guard, but docs/HANDOFF.md (which carries the adjacent T31 env.sh note at line 1724) has no r1-r5 entry, although the root AGENTS review gate names README/GUIDE/HANDOFF. Nonblocking documentation completeness; the lead note says the HANDOFF entry is written at merge time (kimi r3 N1 partially closed)."
+    }
+  ],
+  "checks": [
+    "Read tasks/claude-env-shell-safe.md on main, the full git diff a27f11c f9ed2f1 (5 commits, 6 files, 167 insertions / 12 deletions), the r4..r5 delta (2 files, 24 insertions), and surrounding compose/validateStrategy/envFileContent/replaceOrAppend/buildPlan/queueDot, envLine/providerEnvExports/keyRef/providerKeyFile/providerId/providerEnv, scan.readEnvFlags, bin/agent-project and server.mjs dotfile template",
+    "node --check src/strategy.mjs PASS; node --check src/provider-registry.mjs PASS",
+    "node --test test/env-default-flags.test.mjs: 6/6 pass",
+    "node --test test/provider-registry.test.mjs: 35/35 pass",
+    "npm test: 1442/1442 pass, 0 fail, 0 skipped/cancelled/todo (matches implementer 1442/1442)",
+    "git diff --check a27f11c f9ed2f1 clean",
+    "No lint script in package.json; npm test is the only suite",
+    "validateStrategy(JSON.parse(data/strategy.json)) returned [] (15 agents, 17 projects), so the guard does not strand current operator values",
+    "Independent E1 probe in a temporary home/state: custom-openai endpoint with embedded LF 'https://gw.example.com/v1\\nexport CODEX_FLAGS=...' and deployment 'ok\\nexport EVIL=$(id)' produced no CR/LF line, no export CODEX_FLAGS and no export EVIL; bash -n passed; sourcing left CODEX_FLAGS/EVIL/CUSTOM_OPENAI_BASE_URL unset; readEnvFlags() returned only GOOSE_FLAGS",
+    "Independent azure-foundry probe: multi-line deployment 'ok\\nexport PWN=1' emitted only the endpoint and vault key reference; the AZURE_FOUNDRY_MODEL line was dropped",
+    "Independent E2 probe: hand-edited auth.envKey 'A$(touch /tmp/a2m-r5-envkey-pwned)' emitted only export CUSTOM_OPENAI_BASE_URL=...; sourcing exited 0 and no marker file was created",
+    "Sink audit: envFileContent/buildPlan are the only writers of P.ENV_FILE/P.PROFILE/P.BASHRC; the server.mjs fresh-account template is static and single-quotes the env path; bin/agent-project passes provider env through spawnSync's env object, not a shell",
+    "keyRef -> providerKeyFile -> providerId re-checked: provider id is constrained by [a-z][a-z0-9-]{1,31}, so no metacharacters/traversal reach the emitted vault path"
+  ],
+  "unverified": [
+    "/usr/local/bin/agent-dispatch is outside this repo; its env.sh sourcing and unquoted flags expansion come from the brief and repo comments, not a dispatcher run",
+    "No real Apply, dashboard save/API round trip, or writes to live env.sh, ~/.profile, ~/.bashrc, Codex/Goose/Pi/OpenCode/Cline configs; verification was plan-level plus temporary-directory sourcing probes",
+    "No real agent binary or dispatcher was invoked with the injected flag; E1 was verified as generation -> sourcing -> readEnvFlags",
+    "Only the local data/strategy.json shape was inspected; other accounts/machines were not",
+    "validateProvider/modelRows still accept and store multi-line provider values; r5 drops them at the env.sh/login-file sink, and TOML/YAML/JSON config injection is outside this brief's sourced-file/eval scope and was not audited",
+    "CR-only values were verified by reading the same /[\\r\\n]/ branch, not by a separate probe; the new test uses LF",
+    "No external network, no provider catalog fetch, no server on 7317/7417"
+  ]
+}
