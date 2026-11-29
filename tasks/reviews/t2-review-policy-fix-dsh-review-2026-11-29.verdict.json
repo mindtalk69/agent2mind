@@ -1,0 +1,56 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t2-review-policy-fix",
+  "base": "e1d1332",
+  "head": "359306b",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "README.md",
+      "line": 785,
+      "summary": "The blanket 'gate task acceptance' wording (README.md:785-790, mirrored at GUIDE.md:448-452) overstates advisory and disabled: only automatic (high/security) and mandatory block acceptance through reviewError, while advisory only surfaces a review and disabled does nothing for routine work. Scenario: an operator selects Advisory expecting routine results to be blocked, but markTaskAccepted returns ok. The brief's required mandatory/clean-verdict/humanApprovalRequired semantics are present and correct; wording precision only."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1176,
+      "summary": "The assessment review loop re-encodes the gating rule at src/assessment.mjs:1176-1179 and short-circuits reviewerPolicy === 'disabled' at :1176, whereas requiresReview upgrades high-impact from disabled/advisory to automatic. Scenario: a high-impact plan task under disabled gets review:<id> and markTaskAccepted returns review-required, but the scheduler never auto-creates the review job because of the :1176 continue. Pre-existing (base reviewError already forced high-impact review; :1176 is unchanged) and the brief limits the assessment change to passing the argument, so it is a note, not a round-2 defect."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/plan.mjs",
+      "line": 973,
+      "summary": "On a new attempt markDispatched clears task.reviewer and reuses an existing review:<id> task without resetting its state (src/plan.mjs:971-981). Scenario: under mandatory, review:T1 is accepted, then T1 fails from verifying and is retried; T1.reviewer is correctly null (acceptance is review-required), but review:T1 stays accepted and dispatchGate(review:T1) returns already-dispatched. The automated review gate is not blocked because it creates a unique review job per attempt (src/review-gate.mjs:38-41) and a fresh verdict can be recorded with workplan task-review --task T1, so this is an edge state, not a failure of the brief's acceptance path."
+    }
+  ],
+  "checks": [
+    "git diff e1d1332 359306b read in full; --stat = 6 files +64/-21 (GUIDE.md, README.md, src/assessment.mjs, src/cli.mjs, src/plan.mjs, test/reviewer-gate.test.mjs); --name-status = exactly those six, all in the brief Files allowlist",
+    "cumulative review from round-1 base 09b418c to HEAD: 6 files +145/-40, same six files, no scope creep",
+    "git diff --check e1d1332 359306b => clean; no package.json/lockfile change, no new dependency, no secret",
+    "node --check src/plan.mjs && node --check src/cli.mjs && node --check src/assessment.mjs && node --check test/reviewer-gate.test.mjs => pass",
+    "node --test test/reviewer-gate.test.mjs test/plan.test.mjs => 36 tests, 36 pass, 0 fail (~8.0 s)",
+    "npm test => 1..1377, tests 1377, pass 1377, fail 0, cancelled 0, skipped 0, todo 0, exit 0 (~19.3 s)",
+    "red check: git archive e1d1332 into a temp tree, copy HEAD test/reviewer-gate.test.mjs, node --test => 20 tests, 16 pass, 4 fail (not ok 4 mandatory re-dispatch, not ok 5 automatic retry keeps reviewer, not ok 9 mandatory routine dispatch-time review task, not ok 11 automatic security dispatch-time review task); same file on HEAD => 20 pass, 0 fail",
+    "lead note 1 (duplicate dispatch): markDispatched returns early for dispatched/running/verifying/accepted at src/plan.mjs:954-956, before task.reviewer = null at :970; dispatchGate also returns duplicate at :872-875. Probe: mandatory dispatch -> recordReview(accept) (state stays dispatched) -> markDispatched duplicate with same attemptId returns {duplicate:true, attempt:1} and preserves the reviewer; test/plan.test.mjs:191-212 pins attempt/attemptId",
+    "lead note 2: requiresReview (src/plan.mjs:532-536) is the single helper used by reviewError (:539) and markDispatched (:971), and validatePlan (:588) / markTaskAccepted (:1009) route through reviewError; it matches assessment.mjs:1177-1178 for non-disabled policies (see N2 for the pre-existing disabled short-circuit)",
+    "lead note 3: assessment.mjs change is only + const roles = deps.readRoles() and the reviewerPolicy argument at :891-896; no other assessment logic changed",
+    "lead note 4: README.md:785-790 and GUIDE.md:448-452 carry the required wording; grep -n 'requires human approval' README.md GUIDE.md => no matches; plan-level humanApprovalRequired enforcement still at src/plan.mjs:757,778,807 (unchanged in round 2)",
+    "lead note 5: test/reviewer-gate.test.mjs:162-166 writes '{' to roles.json and asserts workplan validate exits 4 with a review-required blocker (same as the missing-file case at :156-160), not a crash; loadRoles catches JSON.parse failure and normalizeRoles({}) falls back to the reviewer.reviewerPolicy 'automatic' default (src/role-config.mjs:65-70,99)",
+    "mandatory->mandatory retry probe: attempt 2, reviewer null, review:T1 present exactly once, markTaskAccepted => review-required, validatePlan => review-required",
+    "N3 probe: accept review:T1 before failing T1; after retry review:T1 stays accepted and dispatchGate returns already-dispatched, while T1 still requires a fresh review",
+    "N2 probe: high-impact + disabled adds review:T1 and markTaskAccepted returns review-required, while assessment.mjs:1176 would skip auto-review",
+    "karpathy-guidelines (AGENTS.md:50-55): one helper instead of a duplicated rule, no new dependency/abstraction, only the brief's six files changed, and the fix is red on base (4 failing tests) and green on head",
+    "read-only review: only the two report files written; no implementation file modified; no server on 7317/7417; no external network"
+  ],
+  "unverified": [
+    "No live orchestrator/Hermes tick: the assessment.mjs:891-896 readRoles -> markDispatched integration was reviewed statically and exercised through plan-level functions, not an end-to-end dispatch job.",
+    "No multi-process/concurrent duplicate-dispatch race against one plans store; duplicate protection is state-based and tested single-process only.",
+    "The corrupt roles.json spawn covers workplan validate only; workplan mark-dispatched and accept-task were not separately spawned against a corrupt file (they share the same readReviewerPolicy helper, reviewed statically).",
+    "A mid-plan policy switch (mandatory -> automatic/disabled) was not exercised beyond the N3 note probe; the brief's scope is per-attempt fresh review, not policy migration.",
+    "No real review-gate job/verdict was produced; src/review-gate.mjs was read to confirm it creates a unique review job per attempt."
+  ]
+}
