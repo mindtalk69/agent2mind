@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { envFileContent } from '../src/strategy.mjs';
+import { envFileContent, validateStrategy } from '../src/strategy.mjs';
 
 const strategy = { agents: [
   { id: 'copilot', enabled: true, model: 'fusion', modelFlag: '--model', baseFlags: '' },
@@ -41,4 +41,32 @@ test('readEnvFlags reads the configured value from the default form and from the
     'import { readEnvFlags } from "' + path.resolve('src/scan.mjs') + '"; const f = readEnvFlags(); console.log(JSON.stringify({ c: f.COPILOT_FLAGS && f.COPILOT_FLAGS.value, x: f.CODEX_FLAGS && f.CODEX_FLAGS.value, p: f.PI_FLAGS && f.PI_FLAGS.value }));'],
     { encoding: 'utf8', env: { ...process.env, HOME: home, AGENT2MIND_AGENT_HOME: home, AGENT2MIND_STATE: state } });
   assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').pop()), { c: '--model fusion', x: '--approve-for-me', p: '--model old-form' }, r.stderr);
+});
+
+// env.sh is sourced as shell code, so a flag or model with `$`, a backtick, `"` or `\` must never reach it.
+test('shell metacharacters in flags or models are rejected on save and left out of env.sh', () => {
+  const bad = { agents: [
+    { id: 'copilot', enabled: true, model: 'fusion', modelFlag: '--model', extraFlags: '--x $(touch /tmp/a2m-pwned)' },
+    { id: 'codex', enabled: true, model: 'gpt`id`', modelFlag: '--model' },
+    { id: 'qwen', enabled: true, model: 'q', modelFlag: '--model', baseFlags: '--a "b"', providerModels: { azure: 'm\\x' } }
+  ] };
+  const errors = validateStrategy(bad);
+  assert.ok(errors.some((e) => e.startsWith('copilot: extraFlags')), errors.join('; '));
+  assert.ok(errors.some((e) => e.startsWith('codex: model')), errors.join('; '));
+  assert.ok(errors.some((e) => e.startsWith('qwen: baseFlags')), errors.join('; '));
+  assert.ok(errors.some((e) => e.startsWith('qwen: azure model')), errors.join('; '));
+  assert.deepEqual(validateStrategy(strategy), [], 'normal flags still pass');
+
+  const out = envFileContent(bad);
+  for (const v of ['COPILOT_FLAGS', 'CODEX_FLAGS', 'QWEN_FLAGS']) {
+    assert.doesNotMatch(out, new RegExp(`^export ${v}=`, 'm'));
+    assert.match(out, new RegExp(`^# ${v} left out: `, 'm'));
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-env-'));
+  const file = path.join(dir, 'env.sh');
+  fs.writeFileSync(file, out);
+  const r = spawnSync('bash', ['-c', `. "${file}"; printf ok`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir } });
+  assert.equal(r.stdout, 'ok', r.stderr);
+  assert.equal(fs.existsSync('/tmp/a2m-pwned'), false);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
