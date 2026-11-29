@@ -202,3 +202,6 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | claude | core | T33 | merged | operator approved push before review verdicts; dsh+opencode reviews still running, findings will be followed up
 2026-11-29 | dsh / opencode | review | T33 | reject / reject | B1 tracked data/agents.json lacked the codebuddy entry (test failed on fresh checkout), dsh S1 WorkBuddy could not be registered (probe refused) -> claude fix, merged locally, re-review
 2026-11-29 | dsh / opencode | review | T33 r2 | reject / accept | dsh B1 key-save route still probed -> r3 neverProbed in the key route + server route test; claude cli-models cache fix (stale line-parsed headings blocked codebuddy dispatch) -> opencode review; T32b live-env -> codebuddy+dsh
+2026-11-29 | dsh | review | T33 r3 | accept | S1 README probe wording, S2 registration detail wording fixed at merge; T33 done (3 review rounds after the operator-approved push)
+2026-11-29 | opencode | review | src/scan.mjs | accept | cli-models cache: headings never ids, cache keyed by parse mode
+2026-11-29 | codex | core | src/verify.mjs, src/scan.mjs | merged | T32b live test sources env.sh like a dispatch; probe reads stderr help; codebuddy+dsh accept

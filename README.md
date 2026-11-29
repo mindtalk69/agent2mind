@@ -568,8 +568,8 @@ Dashboard **Fleet → Providers & credentials**:
    provider's list**. Pairs the agent's adapter does not support are refused, and a provider with no
    models cannot be bound.
 
-Eight named vendors are catalog kinds, all API-key (Bearer) over the OpenAI-compatible surface, probed
-at `<base>/models`: **Qwen (Alibaba Model Studio)** (`DASHSCOPE_API_KEY`), **Z.ai (GLM API)**
+Eight named vendors are catalog kinds, all API-key (Bearer) over the OpenAI-compatible surface; all but
+WorkBuddy are probed at `<base>/models`: **Qwen (Alibaba Model Studio)** (`DASHSCOPE_API_KEY`), **Z.ai (GLM API)**
 (`ZAI_API_KEY`, `https://api.z.ai/api/paas/v4`; the GLM Coding Plan uses
 `https://api.z.ai/api/coding/paas/v4` — set that endpoint explicitly instead of editing the plan),
 **Kimi (Moonshot)** (`MOONSHOT_API_KEY`, `https://api.moonshot.ai/v1`; the API platform key, not the

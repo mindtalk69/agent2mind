@@ -197,7 +197,7 @@ export async function validateProviderRegistration(provider, { key = '', method 
   // is present and stores it for the codebuddy CLI, and says plainly that it was not tested.
   if (neverProbed(provider.kind)) {
     return secret
-      ? result(true, 'Key stored for the codebuddy CLI; not tested against an endpoint (Tencent Token Plan terms)')
+      ? result(true, 'Key present; it is saved for the codebuddy CLI next and is not tested against an endpoint (Tencent Token Plan terms)')
       : result(false, 'key is required');
   }
   const probe = await testProviderCredential(provider, secret, { fetchImpl, timeoutMs });
