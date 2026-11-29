@@ -156,3 +156,6 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | codex | core | src/model-evidence.mjs, src/capability-registry.mjs | merged | T11b AA intelligence index + modelgrep coding composite (exact id) + 7-day stale ranking; dsh+codebuddy accept; only grok-4.7 matches the coding top 25
 2026-11-29 | codex | core | src/plan.mjs, src/cli.mjs, src/assessment.mjs, README, GUIDE | merged | T2 review policy (2 rounds, dsh+codebuddy accept r1+r2); follow-ups T2+ (assessment rule copy under disabled; review task not reset on retry)
 2026-11-29 | claude | core | src/plan.mjs, test/plan-task-type-lint.test.mjs | merged | T8 wiring into validatePlan; codebuddy accept; notes N1 review *.md false mismatch, N2 duplicate finding ids
+2026-11-29 | codex | perf | src/assessment.mjs, test | dispatched | T3 event-driven supervisor tick; JEV accept p=0.80
+2026-11-29 | codex | core | src/plan-intake.mjs, test | dispatched | T4 plan intake; JEV escalated dsh p=0.43, copilot p=0.54; accepted codex p=0.88
+2026-11-29 | codex | core | src/plan.mjs, src/task-type-lint.mjs, src/capability-registry.mjs, tests | dispatched | follow-ups T2 N3, T8 N1/N2, T11b N1; JEV escalated copilot p=0.59, dsh p=0.62; accepted codex p=0.79
