@@ -621,7 +621,8 @@ export function createAssessor(overrides = {}) {
     store: overrides.store || createAssessmentStore(),
     projectRoots: overrides.projectRoots || P.PROJECT_ROOTS,
     planStore: overrides.planStore || createPlanStore(),
-    planIntake: overrides.planIntake ?? true,
+    // Keep custom assessment stores isolated from the operator's plans unless they opt in.
+    planIntake: overrides.planIntake ?? !overrides.store,
     now: overrides.now || (() => Date.now()),
     record: overrides.record || ((event) => recordCoordination(event)),
     readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
@@ -1177,20 +1178,28 @@ export function createAssessor(overrides = {}) {
       }
       const planIntake = { skipped: [] };
       if (deps.planIntake) {
-        // Plan intake uses normalizeTaskPackage from this module.
-        const { submitReadyPlanTasks } = await import('./plan-intake.mjs');
-        const { submitted, skipped } = submitReadyPlanTasks({
-          planStore: deps.planStore, store, submit: (pkg, opts) => api.submit(pkg, opts),
-          briefDir: path.join(path.dirname(store.file), 'plan-briefs'), now: deps.now
-        });
-        for (const id of submitted) triggered.push({ id, reason: 'plan intake' });
-        planIntake.skipped = skipped;
+        try {
+          // Plan intake uses normalizeTaskPackage from this module.
+          const { submitReadyPlanTasks } = await import('./plan-intake.mjs');
+          const { submitted, skipped } = submitReadyPlanTasks({
+            planStore: deps.planStore, store, submit: (pkg, opts) => api.submit(pkg, opts),
+            briefDir: path.join(path.dirname(store.file), 'plan-briefs'), now: deps.now
+          });
+          for (const id of submitted) triggered.push({ id, reason: 'plan intake' });
+          planIntake.skipped = skipped;
+          // The intake helper reports scan-level failures without plan or task IDs.
+          const scanFailure = skipped.find(({ planId, taskId }) => planId === null && taskId === null);
+          if (scanFailure) planIntake.error = scanFailure.reason;
+        } catch (error) {
+          planIntake.error = String(error?.message ?? error);
+        }
       }
       // Review the results just ingested, without recursively reviewing review jobs.
       const roles = deps.readRoles();
       const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
       for (let job of store.list()) {
         if (job.state !== 'verifying' || job.task.taskType === 'review') continue;
+        // The plan gate's rule keeps high-impact work at automatic review or higher.
         const gated = requiresReview(job.task, reviewerPolicy);
         if (!gated && reviewerPolicy !== 'advisory') continue;
         try {
