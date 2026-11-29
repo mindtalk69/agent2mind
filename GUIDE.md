@@ -155,6 +155,8 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 5. Restart nothing: `agent-dispatch` sources `~/.config/agent2mind/env.sh` on every run. The file only
    supplies defaults (`export X="${X-value}"`), so a project's own lane pin from `docs/agents/fleet.json`
    (passed by `bin/agent-project`) wins over the global model.
+   Because the file is shell code, Save refuses a model or flags value with `$`, a backtick, `"`, `\`
+   or `}`, and such a value never reaches `env.sh`, `~/.profile` or `~/.bashrc`.
 
 A **red** card with a `!` and **setup required** means a hard setup block: binary not on PATH or no
 dispatcher branch. An **amber** card with **needs setup** means the binary is there but the model or

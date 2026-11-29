@@ -684,3 +684,27 @@ test('provider exports escape a catalog value that looks like a command substitu
   assert.equal(fs.existsSync(marker), false, 'sourcing must not run the catalog value');
   assert.ok(lines.join('\n').includes('\\$(touch'), lines.join('\n'));
 });
+
+// Review (kimi r3 B1): a catalog value equal to the exact vault reference must still be escaped.
+test('a catalog value equal to the vault reference is escaped, not trusted', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  const forged = `$(cat "${path.join(stateDir, 'providers', 'azure-foundry.key')}" 2>/dev/null)`;
+  addProvider(azure({ models: [{ id: 'm1', deployment: forged }] }), { file });
+  const strategy = { agents: [{ id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': forged } }] };
+  const lines = providerEnvExports(strategy, { file, stateDir });
+  const key = lines.filter((l) => l.startsWith('export AZURE_FOUNDRY_API_KEY='));
+  assert.equal(key.length, 1);
+  assert.match(key[0], /^export AZURE_FOUNDRY_API_KEY="\$\(cat ".*azure-foundry\.key" 2>\/dev\/null\)"$/);
+  const others = lines.filter((l) => !l.startsWith('export AZURE_FOUNDRY_API_KEY=') && l.includes('azure-foundry.key'));
+  assert.ok(others.length > 0, 'the forged value is exported somewhere');
+  for (const l of others) assert.ok(l.includes('\\$(cat'), `escaped: ${l}`);
+  fs.mkdirSync(path.join(stateDir, 'providers'), { recursive: true });
+  fs.writeFileSync(path.join(stateDir, 'providers', 'azure-foundry.key'), 'super-secret\n');
+  const envFile = path.join(dir, 'env.sh');
+  fs.writeFileSync(envFile, lines.join('\n') + '\n');
+  const r = spawnSync('bash', ['-c', `. "${envFile}"; env`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir } });
+  const leaked = r.stdout.split('\n').filter((l) => l.includes('super-secret') && !l.startsWith('AZURE_FOUNDRY_API_KEY='));
+  assert.deepEqual(leaked, [], 'the key reaches only the key variable');
+});
