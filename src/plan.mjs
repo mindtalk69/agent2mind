@@ -530,7 +530,7 @@ export function effectiveReviewPolicy(task = {}, configured = 'automatic') {
   return policy;
 }
 
-function requiresReview(task, policy) {
+export function requiresReview(task, policy) {
   if (task.origin === 'reviewer-gate' || task.taskType === 'review') return false;
   const effective = effectiveReviewPolicy(task, policy);
   return effective === 'mandatory' || (effective === 'automatic' && (task.impact === 'high' || task.capabilities.includes('security')));
