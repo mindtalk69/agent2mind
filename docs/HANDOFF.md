@@ -1743,3 +1743,10 @@ now comes from the real dispatcher: built-in branch, or generic branch + templat
 (`POST /api/agents/<id>/verify {live:true}`); an unreadable dispatcher keeps the registry value. Not yet done: the
 operator installs the generic copy once with sudo; the Fleet Test button (UI) follows. Until then kilocode shows
 `dispatchable: false`, which is the truth.
+
+_2026-11-29, T33 (WorkBuddy):_ codebuddy is the CLI/agent; its provider is WorkBuddy (Tencent). The provider kind is
+now `workbuddy` (`KIND_ALIASES` reads an old `kind: codebuddy` entry as `workbuddy`, same id/key/binding); env names
+stay `CODEBUDDY_API_KEY` / `CODEBUDDY_BASE_URL`, the endpoint is optional. codebuddy stays on its **native** login
+(operator). agent2mind never probes or lists models with a WorkBuddy/Token Plan key: Tencent's Token Plan terms allow
+the key only inside supported AI tools, not automated or non-interactive calls; the provider form shows that warning.
+codebuddy takes `--model`; its ids come from `codebuddy --help` ("Currently supported: (...)"); reviews run on hy3.
