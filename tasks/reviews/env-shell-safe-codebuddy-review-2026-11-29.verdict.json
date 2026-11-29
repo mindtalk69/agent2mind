@@ -1,0 +1,53 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/hy3",
+  "task": "env-shell-safe",
+  "base": "a27f11c",
+  "head": "408318a",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 609,
+      "summary": "The guard covers env.sh only: buildPlan still writes compose(a) unescaped through queueDot/replaceOrAppend into ~/.profile and ~/.bashrc. Reproduced with muse extraFlags '--x $(touch /tmp/a2m-dotfile-pwned)': env.sh correctly omits MUSE_FLAGS, but two dotfile changes contain 'export MUSE_FLAGS=\"--model fusion --x $(touch /tmp/a2m-dotfile-pwned)\"', which executes when a login shell sources the file. Same attack class as the brief, left open in another sourced file."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 167,
+      "summary": "validateStrategy checks model, baseFlags, extraFlags and providerModels values but not effort or modelFlag, both folded into compose(). Reproduced: {id:'muse', effort:'$(touch /tmp/a2m-effort-pwned)'} and a modelFlag with '$(...)' both validate with zero errors while buildPlan emits the injected MUSE_FLAGS dotfile line. The save path the brief asked to guard is incomplete."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 164,
+      "summary": "The old newline/baseFlags-extraFlags validation is now a subset of shellUnsafe and overlaps with the new check, producing duplicate error messages for one bad value. Cosmetic."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/env-default-flags.test.mjs",
+      "line": 70,
+      "summary": "The /tmp/a2m-pwned marker is asserted absent but never removed before the test, so a stale file from a prior failed run causes a false failure. Cosmetic."
+    }
+  ],
+  "checks": [
+    "git diff a27f11c 408318a inspected in full",
+    "surrounding data flow read: src/strategy.mjs, src/provider-registry.mjs:460-504, src/agents.mjs:49-54, src/paths.mjs, bin/agent-project",
+    "node --check src/strategy.mjs: PASS",
+    "node --test test/env-default-flags.test.mjs: 4 pass / 0 fail",
+    "npm test: 1437 pass / 0 fail / 0 skipped (matches implementer)",
+    "read-only reproduction via buildPlan, validateStrategy and envFileContent for three injection scenarios",
+    "data/strategy.json shape only: 15 agents, 17 projects, all relevant fields strings with no shell-unsafe values; no current operator save would be rejected",
+    "verified envVar sanitizes ids, providerEnvExports/envLine escapes provider values, lane flags/catalog/goose config are not sourced as shell"
+  ],
+  "unverified": [
+    "/usr/local/bin/agent-dispatch is outside the repo; its sourcing of env.sh taken from brief and code comments",
+    "dashboard-to-API save route not exercised end-to-end; effort/modelFlag reachability inferred from shapes and Add-agent form",
+    "no live Apply run (read-only review): dotfile injection shown at plan generation plus isolated bash substitution, not written to real ~/.profile or ~/.bashrc",
+    "other users' data/strategy.json files not inspected"
+  ]
+}
