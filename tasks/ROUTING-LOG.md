@@ -210,3 +210,5 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | qwen | core | src/review-gate.mjs, test/review-gate.test.mjs | dispatched | role-effort-fallback R4 reviewer fallback order; JEV escalate (conf 0.19, inScope 0.31, level best); operator approved dispatch despite JEV
 2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | dispatched | role-effort-fallback R6 effort select + ordered fallback picker; JEV escalate (conf 0.50, inScope 0.67, level best); operator approved dispatch despite JEV
 2026-11-29 | qwen | core | src/review-gate.mjs, test/review-gate.test.mjs | merged | role-effort-fallback R4 reviewer fallback order; 1 commit, gate-push accept (tests 0.91); merged into claude/role-effort-fallback, branch review RV1/RV2 pending
+2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | fixed | role-effort-fallback R6 picker; review B1: Save before capabilities load wiped stored fallback/effort; sent back with fix spec
+2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | merged | role-effort-fallback R6 + fix 1 into claude/role-effort-fallback; gate-push accept both; branch review RV1/RV2 pending
