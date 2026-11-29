@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
-import { DEFAULT_ROLES } from '../src/role-config.mjs';
+import { DEFAULT_ROLES, MAX_FALLBACK } from '../src/role-config.mjs';
+import { roleCapabilities } from '../src/role-capabilities.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'public', 'roles.js'), 'utf8');
@@ -102,23 +103,68 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
     return hosts.get(key);
   }
 
-  // Replaces the inner HTML of the <div data-model-field> model group.
-  function modelFieldEl(roleId) {
+  function findBalancedDiv(html, openIdx) {
+    const tagRe = /<\/?div\b/g;
+    tagRe.lastIndex = openIdx;
+    let depth = 0;
+    let m;
+    while ((m = tagRe.exec(html))) {
+      if (m[0] === '<div') depth++;
+      else {
+        depth--;
+        if (depth === 0) return { start: openIdx, end: m.index + '</div>'.length };
+      }
+    }
+    return null;
+  }
+
+  function containerEl(roleId, attrName) {
+    const find = () => {
+      const { html, start, chunk } = cardChunk(roleId);
+      const m = chunk.match(new RegExp(`<div\\b[^>]*${attrName}[^>]*>`));
+      if (!m) return null;
+      const absOpen = start + m.index;
+      const span = findBalancedDiv(html, absOpen);
+      assert.ok(span, `balanced ${attrName} container`);
+      return { html, openEnd: absOpen + m[0].length, closeStart: span.end - '</div>'.length };
+    };
     return {
       roleId,
       get innerHTML() {
-        const { chunk } = cardChunk(roleId);
-        const m = chunk.match(/<div data-model-field>([\s\S]*?)<\/div>/);
-        return m ? m[1] : '';
+        const f = find();
+        return f ? f.html.slice(f.openEnd, f.closeStart) : '';
       },
       set innerHTML(next) {
-        const { html, start, chunk } = cardChunk(roleId);
-        const m = chunk.match(/<div data-model-field>([\s\S]*?)<\/div>/);
-        assert.ok(m, 'model field container present');
-        const abs = start + m.index;
-        els['roles-panels'].innerHTML = html.slice(0, abs) + '<div data-model-field>' + next + '</div>' + html.slice(abs + m[0].length);
+        const f = find();
+        assert.ok(f, `${attrName} container present for ${roleId}`);
+        els['roles-panels'].innerHTML = f.html.slice(0, f.openEnd) + next + f.html.slice(f.closeStart);
       },
     };
+  }
+
+  function parseSelectValue(selectHtml) {
+    const opts = [...selectHtml.matchAll(/<option\b[^>]*>([^<]*)<\/option>/g)];
+    const sel = opts.find((o) => /\bselected\b/.test(o[0])) || opts[0];
+    return sel ? (attr(sel[0], 'value') ?? '') : '';
+  }
+
+  function readFallbackRows(roleId) {
+    const { chunk } = cardChunk(roleId);
+    const rows = [];
+    const re = /<div\b[^>]*data-fb-row="\d+"[^>]*>/g;
+    let m;
+    while ((m = re.exec(chunk))) {
+      const span = findBalancedDiv(chunk, m.index);
+      if (!span) continue;
+      const rowHtml = chunk.slice(span.start, span.end);
+      const pm = rowHtml.match(/<select\b[^>]*data-fb-provider="\d+"[^>]*>[\s\S]*?<\/select>/);
+      const mm = rowHtml.match(/<select\b[^>]*data-fb-model="\d+"[^>]*>[\s\S]*?<\/select>/);
+      rows.push({
+        provider: pm ? parseSelectValue(pm[0]) : '',
+        model: mm ? parseSelectValue(mm[0]) : '',
+      });
+    }
+    return rows;
   }
 
   function cardEl(roleId) {
@@ -137,13 +183,37 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
           if (String(sel) === '.role-card') return decision ? hostEl('decisions') : card;
           return null;
         },
+        querySelectorAll(sel) {
+          if (String(sel) === '[data-fb-row]') {
+            return readFallbackRows(roleId).map((r) => ({
+              querySelector(sub) {
+                if (String(sub) === '[data-fb-provider]') return { value: r.provider };
+                if (String(sub) === '[data-fb-model]') return { value: r.model };
+                return null;
+              },
+            }));
+          }
+          return [];
+        },
         querySelector(sel) {
           const flat = String(sel).replace(/"/g, '');
           const m = flat.match(/\[data-f=([^\]]+)\]/);
           if (m) return hasField(roleId, m[1]) ? fieldEl(roleId, m[1]) : null;
           if (/\[data-model-field\]/.test(flat)) {
             const { chunk } = cardChunk(roleId);
-            return /<div data-model-field>/.test(chunk) ? modelFieldEl(roleId) : null;
+            return /<div data-model-field>/.test(chunk) ? containerEl(roleId, 'data-model-field') : null;
+          }
+          if (/\[data-reasoning-field\]/.test(flat)) {
+            const { chunk } = cardChunk(roleId);
+            return /data-reasoning-field/.test(chunk) ? containerEl(roleId, 'data-reasoning-field') : null;
+          }
+          if (/\[data-fallback-field\]/.test(flat)) {
+            const { chunk } = cardChunk(roleId);
+            return /data-fallback-field/.test(chunk) ? containerEl(roleId, 'data-fallback-field') : null;
+          }
+          if (/\[data-fallback-fixed\]/.test(flat)) {
+            const { chunk } = cardChunk(roleId);
+            return /data-fallback-fixed/.test(chunk) ? {} : null;
           }
           if (/\[data-status\]/.test(flat)) {
             if (!statuses.has(roleId)) statuses.set(roleId, { textContent: '', className: '', innerHTML: '' });
@@ -174,15 +244,35 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
     els['roles-panels'].innerHTML = html.slice(0, abs) + value + html.slice(abs + (ve - (vi + vKey.length)));
   }
 
-  function setSelectedModel(roleId, modelId) {
+  function setSelected(roleId, field, value) {
     const { html, start, chunk } = cardChunk(roleId);
-    const selStart = chunk.indexOf('<select data-f="model"');
-    assert.ok(selStart !== -1, `model select rendered for ${roleId}`);
+    const m = chunk.match(new RegExp(`<select\\b[^>]*data-f="${field}"[^>]*>`));
+    assert.ok(m, `${field} select rendered for ${roleId}`);
+    const selStart = m.index;
     const selEnd = chunk.indexOf('</select>', selStart);
     let sel = chunk.slice(selStart, selEnd).replace(/ selected(?=[ >])/g, '');
-    const needle = `value="${modelId}"`;
+    const needle = `value="${value}"`;
     const oi = sel.indexOf(needle);
-    assert.ok(oi !== -1, `option ${modelId} present for ${roleId}`);
+    assert.ok(oi !== -1, `option ${value} present in ${field} for ${roleId}`);
+    sel = sel.slice(0, oi + needle.length) + ' selected' + sel.slice(oi + needle.length);
+    els['roles-panels'].innerHTML = html.slice(0, start + selStart) + sel + html.slice(start + selEnd);
+  }
+
+  function setSelectedModel(roleId, modelId) {
+    setSelected(roleId, 'model', modelId);
+  }
+
+  function setFallbackSelect(roleId, index, kind, value) {
+    const { html, start, chunk } = cardChunk(roleId);
+    const attrName = `data-fb-${kind}="${index}"`;
+    const m = chunk.match(new RegExp(`<select\\b[^>]*${attrName}[^>]*>`));
+    assert.ok(m, `fallback ${kind} select ${index} rendered for ${roleId}`);
+    const selStart = m.index;
+    const selEnd = chunk.indexOf('</select>', selStart);
+    let sel = chunk.slice(selStart, selEnd).replace(/ selected(?=[ >])/g, '');
+    const needle = `value="${value}"`;
+    const oi = sel.indexOf(needle);
+    assert.ok(oi !== -1, `option ${value} present in fallback ${kind} ${index} for ${roleId}`);
     sel = sel.slice(0, oi + needle.length) + ' selected' + sel.slice(oi + needle.length);
     els['roles-panels'].innerHTML = html.slice(0, start + selStart) + sel + html.slice(start + selEnd);
   }
@@ -228,6 +318,12 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
     if (fetchImpl) return fetchImpl(url, opts);
     const ok = (body) => ({ ok: true, status: 200, json: async () => body });
     if (url === '/api/roles') return ok(payload);
+    if (url.startsWith('/api/roles/capabilities?')) {
+      const q = new URL(url, 'http://localhost').searchParams;
+      const roleId = q.get('role') || '';
+      return ok({ ok: true, roleId, maxFallback: MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
+    }
     if (url === '/api/roles/save') return ok({ ok: true });
     if (url === '/api/roles/test') return ok({ ok: true, modelFound: true, latencyMs: 7, count: 2 });
     if (url === '/api/roles/apply') return ok({ ok: true, before: 'old' });
@@ -239,7 +335,7 @@ function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(SRC, sandbox, { filename: 'roles.js' });
-  return { els, calls, docListeners, document, panels, cardEl, fieldEl, readField, hosts, focusCalls, setInputValue, setSelectedModel, statusOf: (id) => statuses.get(id), fire: async (ev, arg = {}) => { for (const h of (docListeners[ev] || [])) await h(arg); } };
+  return { els, calls, docListeners, document, panels, cardChunk, cardEl, fieldEl, readField, readFallbackRows, hosts, focusCalls, setInputValue, setSelected, setSelectedModel, setFallbackSelect, statusOf: (id) => statuses.get(id), fire: async (ev, arg = {}) => { for (const h of (docListeners[ev] || [])) await h(arg); } };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 25));
@@ -305,7 +401,7 @@ test('decisions share one panel pointed at Azure OpenAI', async () => {
   const cards = html.match(/<div class="role-card"/g) || [];
   assert.equal(cards.length, 4, 'orchestrator, hermes, one decisions panel, reviewer');
   assert.ok(html.includes('>Decisions<'), 'single Decisions panel title');
-  assert.doesNotMatch(html, /JEV Decision|MS Decision/, 'no separate Jev-titled decision cards');
+  assert.doesNotMatch(html, />(?:JEV Decision|MS Decision)</, 'no separate Jev-titled decision cards');
   for (const id of ['jev-decision', 'ms-decision']) {
     assert.equal(t.fieldEl(id, 'provider').value, 'azure-openai', `${id} defaults to Azure OpenAI`);
   }
@@ -409,7 +505,7 @@ test('editing a decision role marks the shared Decisions card dirty (S1)', async
     closest: (sel) => (sel === '[data-role]' ? t.cardEl(roleId) : null),
   });
   // Edit jev-decision: the dot lives on the shared outer card, not the inner sub.
-  t.setInputValue('jev-decision', 'fallback', 'm-x');
+  t.setInputValue('jev-decision', 'timeout', '5000');
   await t.fire('input', { target: input('jev-decision') });
   const host = t.hosts.get('decisions');
   assert.ok(host, 'decisions host tracked');
@@ -438,7 +534,7 @@ test('save surfaces a transport failure and re-enables the button (S3)', async (
   } });
   await t.fire('DOMContentLoaded');
   await flush();
-  t.setInputValue('orchestrator', 'fallback', 'm-x');
+  t.setInputValue('orchestrator', 'timeout', '5000');
   await t.fire('input', { target: { matches: () => false, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) } });
   await t.els['roles-save'].clicks[0]();
   await flush();
@@ -455,7 +551,7 @@ test('save surfaces the server error text on non-ok responses (S3)', async () =>
   } });
   await t.fire('DOMContentLoaded');
   await flush();
-  t.setInputValue('orchestrator', 'fallback', 'm-x');
+  t.setInputValue('orchestrator', 'timeout', '5000');
   await t.els['roles-save'].clicks[0]();
   await flush();
   assert.ok(t.els['roles-gate'].innerHTML.includes('boom'), 'server error text shown');
@@ -527,14 +623,28 @@ test('discard keeps the unconfigured-roles banner (N1)', async () => {
 });
 
 test('advanced settings controls are labelled (S4)', async () => {
-  const t = await boot({ ...PAYLOAD, reviewerPolicies: ['strict'] });
+  const payload = {
+    ...PAYLOAD,
+    reviewerPolicies: ['strict'],
+    providers: [{ id: 'anthropic', kind: 'anthropic', label: 'Anthropic', models: ['sonnet', 'opus'] }, ...PAYLOAD.providers],
+    roles: { ...PAYLOAD.roles, orchestrator: { provider: 'anthropic', model: 'sonnet', fallback: [{ provider: 'p1', model: 'm1' }] } },
+  };
+  const t = await boot(payload);
   await t.fire('DOMContentLoaded');
   await flush();
   const html = t.panels();
-  for (const f of ['fallback', 'reasoning', 'temperature', 'maxTokens', 'timeout', 'retries']) {
+  for (const f of ['reasoning', 'temperature', 'maxTokens', 'timeout', 'retries']) {
     assert.ok(html.includes(`for="adv-${f}-orchestrator"`), `label for adv-${f}`);
     assert.ok(html.includes(`id="adv-${f}-orchestrator"`), `id on adv-${f}`);
   }
+  assert.ok(html.includes('id="lbl-fallback-orchestrator"'), 'fallback group label present');
+  assert.ok(html.includes('aria-labelledby="lbl-fallback-orchestrator"'), 'fallback group labelled');
+  assert.ok(html.includes('aria-label="Fallback 1 provider"'), 'fallback provider select labelled');
+  assert.ok(html.includes('aria-label="Fallback 1 model"'), 'fallback model select labelled');
+  assert.ok(html.includes('aria-label="Move fallback 1 up"'), 'fallback move up button labelled');
+  assert.ok(html.includes('aria-label="Move fallback 1 down"'), 'fallback move down button labelled');
+  assert.ok(html.includes('aria-label="Remove fallback 1"'), 'fallback remove button labelled');
+  assert.ok(html.includes('aria-label="Add fallback model"'), 'add fallback button labelled');
   assert.ok(html.includes('for="adv-policy-reviewer"'), 'reviewer policy labelled');
 });
 
@@ -797,17 +907,206 @@ test('pressed view toggle stays visible in the light theme (round 3 S3)', async 
   assert.ok(m[1].includes('--selection') || m[1].includes('--border'), 'pressed ring uses a design token');
 });
 
-test('fallback round-trip keeps each entry provider (R1a bridge until the picker lands)', async () => {
+test('fallback round-trip keeps each entry provider', async () => {
   const payload = { ...PAYLOAD, roles: { ...PAYLOAD.roles,
     hermes: { provider: 'p2', model: 'custom-x', fallback: [{ provider: 'p1', model: 'm1' }, { provider: 'p2', model: 'z:batch' }] } } };
   const t = await boot(payload);
   await t.fire('DOMContentLoaded');
   await flush();
-  assert.equal(t.readField('hermes', 'fallback').value, 'p1:m1, p2:z:batch', 'shown as provider:model');
-  // Unknown prefix stays a plain model id (model ids may contain ':').
-  t.setInputValue('hermes', 'fallback', 'p1:m1, vendor:model:batch, m2');
+  t.els['tab-settings'].hidden = false;
+  assert.deepEqual(t.readFallbackRows('hermes'), [
+    { provider: 'p1', model: 'm1' },
+    { provider: 'p2', model: 'z:batch' },
+  ], 'saved fallback rows rendered with their providers');
+  assert.doesNotMatch(t.panels(), /data-f="fallback"/, 'no free-text fallback input');
+
+  // Add a 3rd fallback row, change its provider and model, then reorder and remove.
+  const clickBtn = (roleId, key, val) => {
+    const btn = { dataset: { [key]: val }, closest: (sel) => (sel === '[data-role]' ? t.cardEl(roleId) : null) };
+    const attrName = key === 'fbAdd' ? '[data-fb-add]' : key === 'fbUp' ? '[data-fb-up]' : key === 'fbDown' ? '[data-fb-down]' : '[data-fb-remove]';
+    return t.fire('click', { target: { closest: (sel) => (sel === attrName ? btn : null) } });
+  };
+  await clickBtn('hermes', 'fbAdd', '');
+  assert.equal(t.readFallbackRows('hermes').length, 3, '3rd row added');
+  assert.doesNotMatch(t.cardChunk('hermes').chunk, /data-fb-add/, 'Add fallback hidden at max 3 rows');
+
+  // Change row 2 (index 2) provider to p1 and pick m2.
+  const fbProv = { value: 'p1', dataset: { fbProvider: '2' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-fb-provider]' ? fbProv : null) } });
+  t.setFallbackSelect('hermes', 2, 'model', 'm2');
+  const fbModel = { value: 'm2', dataset: { fbModel: '2' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-fb-model]' ? fbModel : null) } });
+
+  // Move row 2 up to index 1, then remove index 0.
+  await clickBtn('hermes', 'fbUp', '2');
+  assert.deepEqual(t.readFallbackRows('hermes'), [
+    { provider: 'p1', model: 'm1' },
+    { provider: 'p1', model: 'm2' },
+    { provider: 'p2', model: 'z:batch' },
+  ], 'move up reorders rows');
+  await clickBtn('hermes', 'fbDown', '0');
+  assert.deepEqual(t.readFallbackRows('hermes'), [
+    { provider: 'p1', model: 'm2' },
+    { provider: 'p1', model: 'm1' },
+    { provider: 'p2', model: 'z:batch' },
+  ], 'move down reorders rows');
+  await clickBtn('hermes', 'fbRemove', '1');
+  assert.deepEqual(t.readFallbackRows('hermes'), [
+    { provider: 'p1', model: 'm2' },
+    { provider: 'p2', model: 'z:batch' },
+  ], 'remove deletes row');
+  assert.ok(t.cardChunk('hermes').chunk.includes('data-fb-add'), 'Add fallback returns below max');
+
   await t.els['roles-save'].clicks[0]();
   await flush();
   const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
-  assert.deepEqual(body.roles.hermes.fallback, [{ provider: 'p1', model: 'm1' }, 'vendor:model:batch', 'm2']);
+  assert.deepEqual(body.roles.hermes.fallback, [
+    { provider: 'p1', model: 'm2' },
+    { provider: 'p2', model: 'z:batch' },
+  ]);
+});
+
+test('effort select uses server capabilities, preserves valid saved value, and shows reason when null', async () => {
+  const payload = {
+    ...PAYLOAD,
+    providers: [
+      { id: 'anthropic', kind: 'anthropic', label: 'Anthropic', models: ['sonnet', 'opus'] },
+      { id: 'deepseek', kind: 'deepseek', label: 'DeepSeek', models: ['deepseek-chat', 'deepseek-v4'] },
+      ...PAYLOAD.providers,
+    ],
+    roles: {
+      orchestrator: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'high' },
+      hermes: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
+      reviewer: { provider: 'p1', model: 'm1', reasoningEffort: 'bogus' },
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.doesNotMatch(t.panels(), /<input\b[^>]*data-f="reasoning"/, 'no free-text reasoning input');
+
+  // Orchestrator on anthropic gets effort select with (not set) + server values and saved 'high' selected.
+  const orchReason = t.readField('orchestrator', 'reasoning');
+  assert.equal(orchReason.tag, 'select');
+  assert.deepEqual(orchReason.options, ['', 'low', 'medium', 'high', 'xhigh']);
+  assert.equal(orchReason.value, 'high', 'saved value selected when in list');
+  assert.ok(t.cardChunk('orchestrator').chunk.includes('>(not set)</option>'), 'first option labelled (not set)');
+
+  // Hermes on deepseek-chat has effort: null -> no select, plain text effortReason shown.
+  const hermesChunk = t.cardChunk('hermes').chunk;
+  assert.doesNotMatch(hermesChunk, /<select\b[^>]*data-f="reasoning"/, 'no select when effort is null');
+  assert.ok(hermesChunk.includes('Hermes ignores effort for deepseek-chat'), 'effortReason rendered as plain text');
+
+  // Initial load with capabilities does not falsely mark cards dirty.
+  assert.equal(t.els['roles-save'].disabled, true, 'clean after initial capability load');
+
+  // Changing orchestrator effort marks dirty and emits reasoningEffort on save.
+  t.setSelected('orchestrator', 'reasoning', 'xhigh');
+  const reasonEl = { value: 'xhigh', closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-f="reasoning"]' ? reasonEl : null) } });
+  assert.equal(t.cardEl('orchestrator').classList.contains('is-dirty'), true, 'effort change marks card dirty');
+
+  // Selecting (not set) omits reasoningEffort from cfg/save.
+  t.setSelected('orchestrator', 'reasoning', '');
+  const clearEl = { value: '', closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-f="reasoning"]' ? clearEl : null) } });
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
+  assert.equal('reasoningEffort' in body.roles.orchestrator, false, '(not set) omits reasoningEffort');
+  assert.equal('reasoningEffort' in body.roles.hermes, false, 'null-effort role omits reasoningEffort');
+});
+
+test('changing provider or model refetches capabilities for that card only', async () => {
+  const payload = {
+    ...PAYLOAD,
+    providers: [
+      { id: 'anthropic', kind: 'anthropic', label: 'Anthropic', models: ['sonnet', 'opus'] },
+      { id: 'deepseek', kind: 'deepseek', label: 'DeepSeek', models: ['deepseek-chat', 'deepseek-v4'] },
+      ...PAYLOAD.providers,
+    ],
+    roles: {
+      orchestrator: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'medium' },
+      hermes: { provider: 'deepseek', model: 'deepseek-chat' },
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const initialCapCalls = t.calls.filter((c) => c.url.startsWith('/api/roles/capabilities')).length;
+  assert.equal(initialCapCalls, 5, 'fetches capabilities once per card on first render');
+
+  t.calls.length = 0;
+  // Change hermes model from deepseek-chat to deepseek-v4 -> refetches only hermes.
+  t.setSelected('hermes', 'model', 'deepseek-v4');
+  const modelEv = { value: 'deepseek-v4', closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-f="model"]' ? modelEv : null) } });
+  await flush();
+
+  const capCalls = t.calls.filter((c) => c.url.startsWith('/api/roles/capabilities'));
+  assert.equal(capCalls.length, 1, 'refetches only one card');
+  assert.ok(capCalls[0].url.includes('role=hermes'), 'refetched for hermes');
+  assert.ok(capCalls[0].url.includes('model=deepseek-v4'), 'includes updated model');
+  assert.equal(t.readField('hermes', 'reasoning').tag, 'select', 'hermes effort select appears for deepseek-v4');
+  assert.deepEqual(t.readField('hermes', 'reasoning').options, ['', 'none', 'low', 'medium', 'high', 'max']);
+
+  // Change orchestrator provider from anthropic to p1 -> refetches only orchestrator, effort becomes null reason.
+  t.calls.length = 0;
+  const provEv = { value: 'p1', closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-f="provider"]' ? provEv : null) } });
+  await flush();
+
+  const provCapCalls = t.calls.filter((c) => c.url.startsWith('/api/roles/capabilities'));
+  assert.equal(provCapCalls.length, 1, 'provider change refetches only one card');
+  assert.ok(provCapCalls[0].url.includes('role=orchestrator') && provCapCalls[0].url.includes('provider=p1'));
+  const orchChunk = t.cardChunk('orchestrator').chunk;
+  assert.doesNotMatch(orchChunk, /<select\b[^>]*data-f="reasoning"/, 'select removed when new provider has effort: null');
+  assert.ok(orchChunk.includes('Claude Code runs Anthropic models only'), 'effortReason shown after provider switch');
+});
+
+test('JEV fixed fallback renders read-only text and omits fallback on save', async () => {
+  const payload = {
+    ...PAYLOAD,
+    roles: {
+      ...PAYLOAD.roles,
+      'jev-decision': { provider: 'p1', model: 'm1', fallback: [{ provider: 'p1', model: 'm2' }] },
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const jevChunk = t.cardChunk('jev-decision').chunk;
+  assert.ok(jevChunk.includes('Falls back to MS Decision'), 'JEV shows fixed fallback message');
+  assert.doesNotMatch(jevChunk, /data-fb-row|data-fb-add/, 'JEV renders no fallback picker');
+
+  // Trigger a save via another role edit and verify JEV emits no fallback.
+  t.setSelected('orchestrator', 'model', 'm1');
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
+  assert.equal('fallback' in body.roles['jev-decision'], false, 'cfg() emits no fallback for fixed role');
+});
+
+test('fallback picker omits rows with no model and marks card dirty when edited', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+
+  // Add a fallback row (model starts empty "") and a 2nd row with model m1.
+  const clickAdd = () => {
+    const btn = { dataset: { fbAdd: '' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+    return t.fire('click', { target: { closest: (sel) => (sel === '[data-fb-add]' ? btn : null) } });
+  };
+  await clickAdd();
+  await clickAdd();
+  t.setFallbackSelect('orchestrator', 1, 'model', 'm1');
+  const fbModel = { value: 'm1', dataset: { fbModel: '1' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('change', { target: { closest: (sel) => (sel === '[data-fb-model]' ? fbModel : null) } });
+
+  assert.equal(t.cardEl('orchestrator').classList.contains('is-dirty'), true, 'editing fallback marks card dirty');
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
+  assert.deepEqual(body.roles.orchestrator.fallback, [{ provider: 'p1', model: 'm1' }], 'empty-model row omitted on save');
 });
