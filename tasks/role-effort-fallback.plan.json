@@ -192,13 +192,15 @@
       "owner": "claude",
       "files": [
         "src/server.mjs",
-        "test/role-validate.test.mjs"
+        "test/role-validate.test.mjs",
+        "test/roles-routes.test.mjs"
       ],
       "acceptance": [
         "Apply writes nothing when blocked",
-        "The response lists every reason"
+        "The response lists every reason",
+        "Orchestrator primary provider must be anthropic (T20 runtime fit, incident 2026-11-27)"
       ],
-      "verify": "node --test test/role-validate.test.mjs && node --check src/server.mjs",
+      "verify": "node --test test/role-validate.test.mjs test/roles-routes.test.mjs && node --check src/server.mjs",
       "dependsOn": [
         "R5a"
       ],

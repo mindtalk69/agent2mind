@@ -788,9 +788,16 @@ const server = http.createServer(async (req, res) => {
       // The registry the GET returned is the source of truth: role, provider and
       // model are validated server-side before anything is written.
       const providers = PR.loadProviders().providers;
-      const v = RV.validateRoleAssignment(b.roleId, { provider: b.provider, model: b.model }, providers);
-      if (!v.ok) return json(res, 400, { ok: false, error: v.errors.join('; '), errors: v.errors });
       const stored = RC.loadRoles().roles;
+      // Effort and fallback are checked too (T20): the request's values when sent, else the
+      // saved role's, so Apply never pushes a stored value the runtime cannot take.
+      const saved = (b && typeof b.roleId === 'string' && stored[b.roleId]) || {};
+      const v = RV.validateRoleAssignment(b.roleId, {
+        provider: b.provider, model: b.model,
+        reasoningEffort: b.reasoningEffort !== undefined ? b.reasoningEffort : saved.reasoningEffort,
+        fallback: b.fallback !== undefined ? b.fallback : saved.fallback
+      }, providers);
+      if (!v.ok) return json(res, 400, { ok: false, blocked: true, error: v.errors.join('; '), errors: v.errors });
       const read = RA.readRole(v.roleId, { home: HOME });
       const recorded = (stored[v.roleId] && stored[v.roleId].model) || null;
       const before = read && read.ok ? (read.model ?? null) : recorded;

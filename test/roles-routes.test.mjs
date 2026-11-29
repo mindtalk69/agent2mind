@@ -20,6 +20,7 @@ fs.writeFileSync(path.join(home, '.hermes', 'config.yaml'), [
 // listed: object model rows (one with a deployment); free: empty array; legacy: no models key.
 const listedModels = [{ id: 'listed-model-a', deployment: 'dep-a' }, { id: 'listed-model-b' }];
 fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [
+  { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', endpoint: 'https://anthropic.invalid/v1', models: [{ id: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5' }], auth: { mode: 'api-key' } },
   { id: 'listed', label: 'Listed', kind: 'custom-openai', endpoint: 'https://listed.invalid/v1', models: listedModels, auth: { mode: 'api-key' } },
   { id: 'free', label: 'Free', kind: 'custom-openai', endpoint: 'https://free.invalid/v1', models: [], auth: { mode: 'api-key' } },
   { id: 'legacy', label: 'Legacy', kind: 'custom-openai', endpoint: 'https://legacy.invalid/v1', auth: { mode: 'api-key' } }
@@ -94,10 +95,44 @@ test('apply rejects unknown roles, unregistered providers and bad models with 40
 });
 
 test('apply accepts a listed model and reads back the previous value', async () => {
-  const res = await post('/api/roles/apply', { roleId: 'orchestrator', provider: 'listed', model: 'listed-model-a' });
+  const res = await post('/api/roles/apply', { roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5' });
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, roleId: 'orchestrator', provider: 'listed', model: 'listed-model-a', before: 'old-model' });
-  assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8')).model, 'listed-model-a');
+  assert.deepEqual(await res.json(), { ok: true, roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5', before: 'old-model' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8')).model, 'claude-opus-5-5');
+});
+
+test('T20: apply blocks a non-Anthropic orchestrator, bad effort and bad fallbacks; writes nothing', async () => {
+  const settings = () => fs.readFileSync(path.join(home, '.claude', 'settings.json'), 'utf8');
+  const before = settings();
+  const cases = [
+    [{ roleId: 'orchestrator', provider: 'listed', model: 'listed-model-a' }, /Anthropic models only/],
+    [{ roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5', reasoningEffort: 'max' }, /effort "max" is not supported \(supported: low, medium, high, xhigh\)/],
+    [{ roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5', fallback: [{ provider: 'listed', model: 'listed-model-a' }] }, /fallback listed:listed-model-a: Claude Code runs Anthropic models only/],
+    [{ roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5', fallback: ['claude-nope'] }, /fallback anthropic:claude-nope: model is not registered/],
+    [{ roleId: 'hermes', provider: 'listed', model: 'dep-a', reasoningEffort: 'high' }, /effort "high" is not supported: effort for Hermes on listed is not verified/],
+    [{ roleId: 'hermes', provider: 'listed', model: 'dep-a', fallback: [{ provider: 'ghost', model: 'm' }] }, /fallback ghost:m: provider is not registered/],
+    [{ roleId: 'jev-decision', provider: 'free', model: 'jev-latest', fallback: ['x'] }, /fixed fallback \(MS Decision\)/],
+    [{ roleId: 'hermes', provider: 'free', model: 'a', fallback: ['b', 'c', 'd', 'e'] }, /at most 3/]
+  ];
+  for (const [body, expected] of cases) {
+    const res = await post('/api/roles/apply', body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    const out = await res.json();
+    assert.equal(out.blocked, true);
+    assert.ok(out.errors.some((e) => expected.test(e)), `${JSON.stringify(body)} -> ${out.errors}`);
+  }
+  assert.equal(settings(), before, 'a blocked apply writes nothing');
+});
+
+test('T20: apply checks the saved effort/fallback when the request omits them', async () => {
+  const saved = await post('/api/roles/save', { roles: { orchestrator: { provider: 'anthropic', model: 'claude-opus-5-5', reasoningEffort: 'turbo' } } });
+  assert.equal(saved.status, 200);
+  const res = await post('/api/roles/apply', { roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5' });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /effort "turbo" is not supported/);
+  const ok = await post('/api/roles/apply', { roleId: 'orchestrator', provider: 'anthropic', model: 'claude-opus-5-5', reasoningEffort: 'high', fallback: ['claude-sonnet-5-5'] });
+  assert.equal(ok.status, 200);
+  await post('/api/roles/save', { roles: {} });
 });
 
 test('apply accepts a deployment the registry row holds for hermes', async () => {
