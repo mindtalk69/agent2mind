@@ -989,6 +989,9 @@ export function markDispatched(plan, {
       reviewTask.dispatch = null;
       reviewTask.result = null;
       reviewTask.reviewer = null;
+      reviewTask.failure = null;
+      reviewTask.revalidationRequired = false;
+      reviewTask.previousState = null;
     }
   }
   next.state = ['ready', 'authorized'].includes(next.state) ? 'executing' : next.state;

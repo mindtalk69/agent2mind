@@ -623,6 +623,8 @@ export function createAssessor(overrides = {}) {
     planStore: overrides.planStore || createPlanStore(),
     // Keep custom assessment stores isolated from the operator's plans unless they opt in.
     planIntake: overrides.planIntake ?? !overrides.store,
+    // Plan intake uses normalizeTaskPackage from this module.
+    importPlanIntake: overrides.importPlanIntake || (() => import('./plan-intake.mjs')),
     now: overrides.now || (() => Date.now()),
     record: overrides.record || ((event) => recordCoordination(event)),
     readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
@@ -649,6 +651,7 @@ export function createAssessor(overrides = {}) {
     crashAfter: overrides.crashAfter || null
   };
   const { store } = deps;
+  let previousPlanIntakeError;
 
   if (!deps.readRegistryVersion) deps.readRegistryVersion = () => { const s = deps.readRegistrySnapshot(); return s ? s.version : null; };
   const emit = (job, type, fields = {}) => deps.record({
@@ -691,6 +694,8 @@ export function createAssessor(overrides = {}) {
     emit(job, 'assessment.blocked', { to: 'claude', status: state, detail: detail.slice(0, 1000), requires, data });
     return report(job, state, `Hermes held ${job.taskId}: ${detail}`, { requires, data });
   };
+  const supersedeStaleReview = (job) => report(job, 'superseded',
+    `Hermes superseded ${job.taskId}: the plan task was dispatched again; this attempt is stale`);
 
   // Every automatic recovery reaches the Orchestrator: an info report in the coordination inbox and,
   // when the project keeps one, a line in tasks/ROUTING-LOG.md. An exhausted budget is reported as
@@ -1156,7 +1161,8 @@ export function createAssessor(overrides = {}) {
                 return markVerifying(current, { taskId, at: iso(now) });
               });
               if (!marked.ok) {
-                block(job, `worker completed but plan could not enter verification: ${marked.error}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+                if (marked.error === 'stale-attempt' && job.task.taskType === 'review') supersedeStaleReview(job);
+                else block(job, `worker completed but plan could not enter verification: ${marked.error}`, ['orchestrator-decision'], 'awaiting-orchestrator');
                 continue;
               }
             }
@@ -1170,7 +1176,11 @@ export function createAssessor(overrides = {}) {
               summary: `worker ${status.state} on ${branch}: exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`,
               log: status.logTail, exitCode: status.exit, commits: status.commits,
               evidence: completion });
-            if (!result.ok) block(store.get(job.id), `completion failure could not be recorded: ${result.error}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+            if (!result.ok) {
+              const current = store.get(job.id);
+              if (result.error === 'stale-attempt' && current.task.taskType === 'review') supersedeStaleReview(current);
+              else block(current, `completion failure could not be recorded: ${result.error}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+            }
           }
         } catch (e) {
           block(store.get(job.id), `completion ingestion failed: ${String(e.message || e).slice(0, 300)}`, ['orchestrator-decision'], 'awaiting-orchestrator');
@@ -1179,8 +1189,7 @@ export function createAssessor(overrides = {}) {
       const planIntake = { skipped: [] };
       if (deps.planIntake) {
         try {
-          // Plan intake uses normalizeTaskPackage from this module.
-          const { submitReadyPlanTasks } = await import('./plan-intake.mjs');
+          const { submitReadyPlanTasks } = await deps.importPlanIntake();
           const { submitted, skipped } = submitReadyPlanTasks({
             planStore: deps.planStore, store, submit: (pkg, opts) => api.submit(pkg, opts),
             briefDir: path.join(path.dirname(store.file), 'plan-briefs'), now: deps.now
@@ -1192,6 +1201,18 @@ export function createAssessor(overrides = {}) {
           if (scanFailure) planIntake.error = scanFailure.reason;
         } catch (error) {
           planIntake.error = String(error?.message ?? error);
+        }
+      }
+      const intakeError = planIntake.error;
+      if (intakeError !== previousPlanIntakeError) {
+        previousPlanIntakeError = intakeError;
+        if (intakeError !== undefined) {
+          deps.inbox({
+            type: 'supervision.report', id: randomUUID(), at: iso(now),
+            to: 'claude', actor: 'hermes', from: 'hermes', status: 'blocked', severity: 'high',
+            project: null, agent: null, detail: `Plan intake failed: ${intakeError.slice(0, 300)}`,
+            requires: ['orchestrator-decision'], data: { source: 'plan-intake' }
+          });
         }
       }
       // Review the results just ingested, without recursively reviewing review jobs.
