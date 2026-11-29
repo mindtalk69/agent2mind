@@ -37,16 +37,17 @@ export function lintTaskTypes(tasks) {
 
   for (const task of valid) {
     const declared = declaredTypes(task);
-    for (const value of declared) {
-      if (!KNOWN_TYPES.includes(value)) {
-        findings.push({
-          code: 'task-type-unknown',
-          severity: 'blocking',
-          detail: `Unknown task type "${value}"; known types: ${KNOWN_TYPES.join(', ')}`,
-          taskId: task.id ?? null
-        });
-      }
+    const unknown = declared.filter((value) => !KNOWN_TYPES.includes(value));
+    if (unknown.length) {
+      const names = unknown.map((value) => `"${value}"`).join(', ');
+      findings.push({
+        code: 'task-type-unknown',
+        severity: 'blocking',
+        detail: `Unknown task type${unknown.length === 1 ? '' : 's'} ${names}; known types: ${KNOWN_TYPES.join(', ')}`,
+        taskId: task.id ?? null
+      });
     }
+    if (declared.includes('review')) continue;
     const implied = impliedType(task.files);
     if (implied && !declared.includes(implied)) {
       findings.push({

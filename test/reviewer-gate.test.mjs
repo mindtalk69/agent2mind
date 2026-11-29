@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { normalizePlan, markDispatched, markTaskAccepted, recordReview, recordFailure, authorizeRecovery, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
+import { normalizePlan, markDispatched, markVerifying, markTaskAccepted, recordReview, recordFailure, authorizeRecovery, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
 
 function dispatched(task = {}, reviewerPolicy) {
   const plan = normalizePlan({ id: 'review-test', objective: 'Test review', state: 'authorized',
@@ -69,6 +69,29 @@ for (const reviewerPolicy of ['mandatory', 'automatic']) {
     assert.equal(retry.task.reviewer, null);
   });
 }
+
+test('mandatory re-dispatch requeues the previous attempt’s accepted review task', () => {
+  const reviewerPolicy = 'mandatory';
+  const reviewId = 'review:T1';
+  const plan = dispatched({ impact: 'routine' }, reviewerPolicy);
+  const verifying = markVerifying(plan, { taskId: 'T1' });
+  const reviewDispatch = markDispatched(verifying.plan, { taskId: reviewId, agent: 'goose', reviewerPolicy });
+  const review = recordReview(reviewed(reviewDispatch.plan), { taskId: reviewId, agent: 'muse', outcome: 'accept' });
+  const accepted = markTaskAccepted(review.plan, { taskId: reviewId, result: { outcome: 'accept' }, reviewerPolicy });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.task.state, 'accepted');
+
+  const failed = recordFailure(accepted.plan, { taskId: 'T1', summary: 'verification failed', stopped: true });
+  const recovery = authorizeRecovery(failed.plan, { taskId: 'T1', decision: 'retry', revalidate: false });
+  const retry = markDispatched(recovery.plan, { taskId: 'T1', agent: 'codex', reviewerPolicy });
+  assert.equal(retry.ok, true);
+  assert.equal(retry.task.attempt, 2);
+  assert.equal(retry.task.reviewer, null);
+  const reviewTasks = retry.plan.tasks.filter((task) => task.id === reviewId);
+  assert.deepEqual(reviewTasks.map(({ state, dispatch, result, reviewer }) => ({ state, dispatch, result, reviewer })), [
+    { state: 'queued', dispatch: null, result: null, reviewer: null }
+  ]);
+});
 
 test('mandatory review does not block validation before dispatch', () => {
   const plan = dispatched({ impact: 'routine' });

@@ -112,8 +112,10 @@ function resolveField(f, now) {
   f.value = f.conflict || !pick ? null : pick.value;
   f.unit = f.conflict || !pick ? null : pick.unit;
   f.benchmarkVersion = f.conflict ? null : pick && pick.benchmarkVersion;
-  f.expiresAt = distinct.map((o) => o.expiresAt).sort()[0] || null;
-  f.freshness = pick?.stale ? 'stale' : freshness(f.expiresAt, now);
+  // An agreed value stays fresh until the last supporting origin expires.
+  const supportExpiry = f.conflict ? null : distinct.filter((o) => !o.stale).map((o) => o.expiresAt).sort().at(-1);
+  f.expiresAt = supportExpiry || distinct.map((o) => o.expiresAt).sort()[0] || null;
+  f.freshness = !supportExpiry && pick?.stale ? 'stale' : freshness(f.expiresAt, now);
   f.stale = f.freshness === 'stale';
 }
 

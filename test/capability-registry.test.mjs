@@ -52,6 +52,25 @@ test('evidence past its expiry is labelled stale; field expiry overrides source 
   assert.equal(m.fields.max_output_tokens.freshness, 'stale');
 });
 
+test('an agreeing fresh independent origin keeps the chosen value fresh in either order', () => {
+  const metric = 'modelgrep_coding_composite';
+  const metrics = [{ metric, value: 68 }];
+  const stale = ev('modelgrep-ranking', metrics, { stale: true });
+  const expired = ev('modelgrep-ranking', metrics, { fetchedAt: new Date(NOW - 25 * H).toISOString() });
+  const fresh = ev('other', metrics);
+  const field = (records) => buildModelProfile(id, records, { now: NOW }).fields[metric];
+
+  for (const old of [stale, expired]) {
+    assert.equal(field([old]).stale, true);
+    for (const records of [[old, fresh], [fresh, old]]) {
+      const resolved = field(records);
+      assert.equal(resolved.value, 68);
+      assert.equal(resolved.freshness, 'fresh');
+      assert.equal(resolved.stale, false);
+    }
+  }
+});
+
 test('source outage carries last good fields forward as stale', () => {
   const first = buildModelProfile(id, [ev('artificial-analysis', [{ metric: 'artificial_analysis_coding_index', value: 61 }])], { now: NOW });
   const second = buildModelProfile(id, [down('artificial-analysis')], { now: NOW + H, previous: first });
