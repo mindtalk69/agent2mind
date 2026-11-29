@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -186,6 +185,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
   let snapshot = null;
   let tail = Buffer.alloc(0);
   let tailUndo = null;
+  let bytesWritten = 0n;
   const fingerprint = (data) => createHash('sha256').update(data.subarray(-4096)).digest('hex');
   const readRange = (fd, start, length) => {
     const data = Buffer.alloc(length);
@@ -260,12 +260,15 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
   };
   const write = (job) => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    fs.appendFileSync(file, JSON.stringify(job) + '\n', { mode: 0o600 });
+    const record = Buffer.from(JSON.stringify(job) + '\n');
+    fs.appendFileSync(file, record, { mode: 0o600 });
+    bytesWritten += BigInt(record.length);
     try { fs.chmodSync(file, 0o600); } catch {}
     return job;
   };
   const store = {
     file,
+    writtenBytes() { return bytesWritten; },
     list() { return [...readAll().values()].map((job) => structuredClone(job)); },
     get(id) { const job = readAll().get(id); return job ? structuredClone(job) : null; },
     put(job) { return withLock(file, () => write({ ...job, updatedAt: new Date().toISOString() })); },
@@ -1371,22 +1374,6 @@ function watchedFileVersion(file) {
   } catch { return null; }
 }
 
-async function tickWithStoreWrites(assessor, store, writes) {
-  if (typeof store?.put !== 'function') return assessor.tick();
-  const context = new AsyncLocalStorage();
-  const put = store.put;
-  // Advisory reviews can repeatedly save a gate even when no jobs advance.
-  // Count only puts from this tick, including across awaits.
-  store.put = function (...args) {
-    const job = put.apply(this, args);
-    const tickWrites = context.getStore();
-    if (job && tickWrites) tickWrites.bytes += BigInt(Buffer.byteLength(JSON.stringify(job)) + 1);
-    return job;
-  };
-  try { return await context.run(writes, () => assessor.tick()); }
-  finally { store.put = put; }
-}
-
 export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null,
   watch = fs.watch, debounceMs = 250 } = {}) {
   const a = assessor || createAssessor();
@@ -1453,9 +1440,14 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
         pendingStoreEvent = false;
         const startVersion = watchedFileVersion(storeFile);
         storeVersion = startVersion;
-        const writes = { bytes: 0n };
+        let ownBytes = 0n;
         try {
-          last = await tickWithStoreWrites(a, store, writes);
+          const before = store?.writtenBytes?.();
+          try { last = await a.tick(); }
+          finally {
+            const after = store?.writtenBytes?.();
+            if (before != null && after != null) ownBytes = after - before;
+          }
           if (onReport && (last.triggered.length || last.ran.length)) onReport(last);
         } catch (e) { last = { ok: false, error: String((e && e.message) || e) }; }
         if (!stopped) {
@@ -1463,12 +1455,12 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
           try { await refreshWorktreeWatchers(); } catch { /* Polling is still available. */ }
         }
         const endVersion = watchedFileVersion(storeFile);
-        const ownPutsOnly = writes.bytes > 0n && startVersion && endVersion &&
-          startVersion.identity === endVersion.identity && endVersion.size - startVersion.size === writes.bytes;
+        const ownWritesOnly = ownBytes > 0n && startVersion && endVersion &&
+          startVersion.identity === endVersion.identity && endVersion.size - startVersion.size === ownBytes;
         // Account for changes before treating the end version as seen, even if
         // the watcher event is late. A follow-up can settle when the store is
-        // quiet or its entire growth came from this tick's own JSONL puts.
-        if ((pendingStoreEvent || startVersion?.key !== endVersion?.key) && !(followUp && ownPutsOnly)) pending = true;
+        // quiet or its entire growth came from this tick's store writes.
+        if ((pendingStoreEvent || startVersion?.key !== endVersion?.key) && !(followUp && ownWritesOnly)) pending = true;
         storeVersion = endVersion;
         followUp = true;
       } while (pending && !stopped);

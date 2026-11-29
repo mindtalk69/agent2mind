@@ -130,6 +130,20 @@ test('store writes reported within a tick cannot keep re-queuing it', async (t) 
   assert.equal(calls(), 2);
 });
 
+test('a follow-up settles after submitting and claiming a job', async (t) => {
+  const { supervisor, watchers, dir, calls } = setup(t, {
+    onTick(call, _file, store) {
+      // Bound the number of writes so a failure to settle ends the test.
+      if (call > 4) return;
+      const { job } = store.submit({ id: `review-${call}`, project: 'example', objective: 'Résumé' });
+      store.claim(job.id, 'supervisor');
+      watchers.get(dir).change('jobs.jsonl');
+    }
+  });
+  await supervisor.kick();
+  assert.equal(calls(), 2);
+});
+
 test('an external append during a tick is seen even when its event arrives late', async (t) => {
   const gate = Promise.withResolvers();
   let observed;
@@ -154,10 +168,10 @@ test('an external append during a tick is seen even when its event arrives late'
 test('an external append during the follow-up queues a third tick', async (t) => {
   const followUpStarted = Promise.withResolvers();
   const finishFollowUp = Promise.withResolvers();
-  const { supervisor, watchers, dir, store, calls } = setup(t, {
+  const { supervisor, watchers, dir, file, calls } = setup(t, {
     async onTick(call, _file, store) {
       if (call > 2) return;
-      store.put({ id: 'supervisor-write' });
+      store.submit({ id: `supervisor-write-${call}`, project: 'example' });
       if (call === 1) {
         watchers.get(dir).change('jobs.jsonl');
       } else {
@@ -168,7 +182,7 @@ test('an external append during the follow-up queues a third tick', async (t) =>
   });
   const first = supervisor.kick();
   await followUpStarted.promise;
-  store.put({ id: 'external-append' });
+  createAssessmentStore({ file }).put({ id: 'external-append' });
   watchers.get(dir).change('jobs.jsonl');
   finishFollowUp.resolve();
   await first;
