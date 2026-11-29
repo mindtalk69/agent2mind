@@ -1726,3 +1726,20 @@ _2026-11-28, T31:_ `agent-dispatch` sources `~/.config/agent2mind/env.sh` on eve
 Auto (GPT-6-Luna/Terra) instead of mai-code-2, codex gpt-6.1 instead of 6.2, agy Flash instead of Hydrogen.
 `env.sh` now writes `export X="${X-value}"`; `readEnvFlags` unwraps it. Copilot's own session log
 (`~/.copilot/session-state/*/events.jsonl`, `session.shutdown`) records the model actually used.
+
+_2026-11-29, env.sh guard (orchestrator security exception, 5 rounds; codebuddy, kimi, opencode, dsh):_ `env.sh`,
+`~/.profile` and `~/.bashrc` are sourced as shell code, and agent values were written into them unescaped. Save now
+rejects `$`, a backtick, `"`, `\` or `}` in model, model flag, effort and flags (`shellUnsafe` in `src/strategy.mjs`);
+a hand-edited value like that is left out with a comment. Provider exports (`src/provider-registry.mjs` `envLine`)
+escape every catalog value; the only command substitution is the vault key reference, recognised by a random
+per-call marker (a catalog value cannot forge it); export names are re-checked; values with CR/LF are dropped.
+Open notes: glob characters in flags are still allowed (`[` is legal in model ids); duplicate error text for a newline.
+
+_2026-11-29, T32 (add an agent without a root edit):_ `node tools/patch-dispatcher.mjs --agent generic --out <copy>`
+writes a dispatcher copy with one generic fallback: an agent without its own branch runs `A2M_RUN_<ID>` from env.sh
+(word-split, `set -f`, never eval'd; `run_template` exported to the child shell). agent2mind writes `A2M_RUN_<ID>`
+for agents with a headless `run` contract and no built-in branch (kilocode: `kilocode run --auto`). `dispatchable`
+now comes from the real dispatcher: built-in branch, or generic branch + template + a passing live test
+(`POST /api/agents/<id>/verify {live:true}`); an unreadable dispatcher keeps the registry value. Not yet done: the
+operator installs the generic copy once with sudo; the Fleet Test button (UI) follows. Until then kilocode shows
+`dispatchable: false`, which is the truth.

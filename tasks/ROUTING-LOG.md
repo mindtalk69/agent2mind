@@ -195,3 +195,6 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | kimi | review | - | quota | 5h usage limit; env r4 -> dsh, T32a -> opencode
 2026-11-29 | dsh / agy | review | public/roles.js | reject / accept | Settings: B1 empty live model shows stale saved (both), Apply/restore error states, light toggle, design labels -> muse round 3
 2026-11-29 | codex | core | src/dispatch-patch.mjs, tools/patch-dispatcher.mjs, test | merged | T32a generic dispatcher patch (+fix); dsh+opencode accept; notes: --check keys only on helper presence (repair via --out works); dsh r4 env guard reject E1 CR/LF -> r5
+2026-11-29 | claude | core (security exception) | src/strategy.mjs, src/provider-registry.mjs, tests, README, GUIDE, HANDOFF | merged | env.sh guard r5: codebuddy r1 reject, kimi r1/r3 reject, dsh r4 reject -> fixed; opencode r4 + dsh r5 accept
+2026-11-29 | codex | core | src/headless,agents,strategy,scan,verify,server + docs | merged | T32b run templates + honest dispatchable + live test (+fix); dsh+kimi accept
+2026-11-29 | muse | ui | public/roles.js, public/index.html, test/roles-ui.test.mjs | merged | Settings: redesign 7ac3a57 + fix + operator table design + round 3; dsh+agy accept; note: failed Apply counts as tested in the footer, restore {ok:false} path untested; 1490/1490
