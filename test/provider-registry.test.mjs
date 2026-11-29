@@ -665,3 +665,22 @@ test('provider location persists as region or coordinates, reaches the geo snaps
   updateProvider('az', { region: '', geo: null }, { file });
   assert.equal('region' in providerById('az', { file }) , false);
 });
+
+// Review (kimi B2): a catalog value that starts with `$(` must not be trusted as a vault reference.
+test('provider exports escape a catalog value that looks like a command substitution', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  const marker = path.join(dir, 'pwned');
+  const evil = `$(touch ${marker})`;
+  addProvider(azure({ models: [{ id: 'm1', deployment: evil }] }), { file });
+  const strategy = { agents: [{ id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': evil } }] };
+  const lines = providerEnvExports(strategy, { file, stateDir });
+  assert.ok(lines.some((l) => /^export AZURE_FOUNDRY_API_KEY="\$\(cat ".*azure-foundry\.key" 2>\/dev\/null\)"$/.test(l)), 'the real key reference stays a reference');
+  const envFile = path.join(dir, 'env.sh');
+  fs.writeFileSync(envFile, lines.join('\n') + '\n');
+  const r = spawnSync('bash', ['-c', `. "${envFile}"; printf %s "$AZURE_FOUNDRY_MODEL"`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(fs.existsSync(marker), false, 'sourcing must not run the catalog value');
+  assert.ok(lines.join('\n').includes('\\$(touch'), lines.join('\n'));
+});

@@ -93,3 +93,9 @@ test('an unsafe muse flag never reaches the login files', () => {
   assert.match(out.good || '', /export MUSE_FLAGS="--model m --safe"/, r.stderr);
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+// Review (kimi N1): `}` would close `${X-...}` early and corrupt the value.
+test('a closing brace in flags is rejected', () => {
+  const errors = validateStrategy({ agents: [{ id: 'copilot', enabled: true, model: 'm', modelFlag: '--model', baseFlags: '--format }' }] });
+  assert.ok(errors.some((e) => e.startsWith('copilot: baseFlags')), errors.join('; '));
+});

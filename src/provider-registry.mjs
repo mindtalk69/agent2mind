@@ -465,11 +465,14 @@ function keyRef(id, { stateDir = P.STATE_DIR } = {}) {
   return file;
 }
 
-function envLine(name, value) {
+function envLine(name, value, keyFile = '') {
   const raw = String(value);
   // The key reference is a deliberate command substitution; everything else
-  // (endpoint, model) must not expand shell variables or backticks.
-  const safe = raw.startsWith('$(')
+  // (endpoint, deployment, model) must not expand shell variables or backticks.
+  // Trust only the exact reference the adapters build from the vault file: a
+  // catalog value that merely starts with `$(` is escaped like any other.
+  const isKeyRef = !!keyFile && raw === `$(cat "${keyFile}" 2>/dev/null)`;
+  const safe = isKeyRef
     ? raw.replace(/\\/g, '\\\\')
     : raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`');
   return `export ${name}="${safe}"`;
@@ -487,13 +490,14 @@ export function providerEnvExports(strategy, { file = providersFile(), stateDir 
       const provider = providerById(id, { file });
       if (!provider) continue;
       const model = providerModelFor(strategy, entry.id, id);
+      const keyFile = provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir });
       const env = providerEnv(provider, {
-        keyFile: provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir }),
+        keyFile,
         model,
         agentId: entry.id
       });
       for (const [name, value] of Object.entries(env)) {
-        const line = envLine(name, value);
+        const line = envLine(name, value, keyFile);
         if (seen.has(line)) continue;
         seen.add(line);
         out.push(line);

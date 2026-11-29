@@ -148,8 +148,9 @@ export function safeTargets(targets) {
 }
 
 // env.sh is sourced by agent-dispatch, and agent values are written inside double quotes
-// (`export X="${X-value}"`): `$`, a backtick, `"` or `\` would run or break shell code there.
-const SHELL_UNSAFE = /[$`"\\\r\n]/;
+// (`export X="${X-value}"`): `$`, a backtick, `"` or `\` would run or break shell code there, and
+// `}` would end the `${X-...}` default early and corrupt the value.
+const SHELL_UNSAFE = /[$`"\\}\r\n]/;
 export const shellUnsafe = (value) => SHELL_UNSAFE.test(String(value ?? ''));
 
 export function validateStrategy(s) {
@@ -166,7 +167,7 @@ export function validateStrategy(s) {
     }
     // Every field compose() folds into the flags line.
     for (const key of ['model', 'modelFlag', 'effort', 'baseFlags', 'extraFlags']) {
-      if (shellUnsafe(a[key])) errors.push(`${a.id}: ${key} must not contain $, \`, " or \\ (env.sh is shell code)`);
+      if (shellUnsafe(a[key])) errors.push(`${a.id}: ${key} must not contain $, \`, ", \\ or } (env.sh is shell code)`);
     }
     if (a.provider != null && typeof a.provider !== 'string') errors.push(`${a.id}: provider must be a string`);
     if (a.providerFallback != null && !Array.isArray(a.providerFallback)) errors.push(`${a.id}: providerFallback must be an array`);
