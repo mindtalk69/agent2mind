@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey, canonicalEndpoint } from './provider-kinds.mjs';
+import { foundryBaseUrl, foundryGooseEndpoint, isV1Endpoint, kindMeta, providerEnvKey, providerGooseId, providerLabel, providerEndpointKey, canonicalEndpoint, canonicalKind } from './provider-kinds.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 // Keep this module dependency-free apart from node/providers so it can be used
@@ -96,7 +96,7 @@ export function canBind(agentId, provider) {
       : { ok: false, reason: `${agentId} has no native provider mode` };
   }
   if (!provider.kind) return { ok: false, reason: 'provider has no kind' };
-  if (!adapter.supports.includes(provider.kind)) {
+  if (!adapter.supports.includes(canonicalKind(provider.kind))) {
     return { ok: false, reason: `${adapter.label} does not support ${provider.kind} (supports: ${adapter.supports.join(', ')})` };
   }
   const experimental = (adapter.experimental || []).includes(provider.kind);

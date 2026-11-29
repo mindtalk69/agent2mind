@@ -161,7 +161,7 @@ Ports 443 and 8443 are Caddy/ruang-koreksi. **7317** is ours.
 A **red** card with a `!` and **setup required** means a hard setup block: binary not on PATH or no
 dispatcher branch. An **amber** card with **needs setup** means the binary is there but the model or
 flag still needs attention, or the dispatcher branch never reads that agent's `*_FLAGS` so a model
-chosen here would not reach it. A vendor-managed card (CodeBuddy) has no model picker by design.
+chosen here would not reach it. CodeBuddy takes `--model`; its ids come from `codebuddy --help` (default hy3 from its own settings).
 
 **Where it lands:** Fleet edits are written to `data/strategy.json` first (the save toast waits for
 the server confirmation). Apply then writes the global `~/.config/agent2mind/env.sh`; for every
@@ -316,10 +316,10 @@ after `--yes`. See `docs/THIRD-PARTY.md`; jCodeMunch is free for non-commercial 
 
 1. Choose a kind (Azure AI Foundry, Azure OpenAI, OpenAI, OpenRouter, Anthropic, custom
    OpenAI-compatible; plus the catalog kinds Qwen / Alibaba Model Studio, Z.ai (GLM), Kimi (Moonshot),
-   DeepSeek, CodeBuddy, GitHub Copilot, JEV (TypeSafe) and Gemini (AI Studio), all API-key over OpenAI-compatible endpoints). **id and label are prefilled**; tabbing selects the template, and a duplicate id
+   DeepSeek, WorkBuddy (the codebuddy CLI's provider), GitHub Copilot, JEV (TypeSafe) and Gemini (AI Studio), all API-key over OpenAI-compatible endpoints). **id and label are prefilled**; tabbing selects the template, and a duplicate id
    becomes `azure-foundry-1`. Register the provider account first; models are optional here.
-   Qwen's base URL is workspace- and region-specific, and CodeBuddy's base URL is operator-specific,
-   so both endpoints are required and the `{WorkspaceId}` template is rejected; the other six prefill
+   Qwen's base URL is workspace- and region-specific, while WorkBuddy's base URL is optional (the CLI has a built-in one and its key is never probed: Tencent Token Plan terms),
+   so Qwen's endpoint is required and its `{WorkspaceId}` template is rejected; the other six prefill
    their fixed base. Z.ai's GLM
    Coding Plan uses a different base (`/api/coding/paas/v4`) — override the endpoint, do not mix plans.
 2. Add its models with **Test key & fetch models** in the form, or **Fetch models** on the card after

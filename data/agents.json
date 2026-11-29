@@ -94,11 +94,15 @@
       "bin": "codebuddy",
       "lane": "review & second opinion",
       "catalog": null,
-      "flag": "",
-      "flagVerified": false,
-      "flagNote": "no verified model flag; model lives in ~/.codebuddy/settings.json (Tencent auth only)",
+      "flag": "--model",
+      "flagVerified": true,
+      "flagNote": "codebuddy --help (2.187.0): --model <id>, ids listed after \"Currently supported:\"; the default lives in ~/.codebuddy/settings.json",
       "openrouter": "vendor",
-      "orNote": "Tencent CodeBuddy — own auth, no public model catalog"
+      "orNote": "CodeBuddy CLI on a WorkBuddy account (Tencent) - native login by default; a WorkBuddy key is optional",
+      "modelsCmd": [
+        "--help"
+      ],
+      "modelsParse": "supported-list"
     },
     {
       "id": "kimi",

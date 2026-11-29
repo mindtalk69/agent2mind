@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { readCodebuddySettings, parseModelListing } from '../src/scan.mjs';
 import { buildCapabilities } from '../src/capabilities.mjs';
-import { byId } from '../src/agents.mjs';
+import { byId, DEFAULT_AGENTS } from '../src/agents.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SCAN_URL = pathToFileURL(path.join(ROOT, 'src', 'scan.mjs')).href;
@@ -55,9 +55,12 @@ test('missing, model-less and corrupt settings report no model instead of throwi
 // T33: codebuddy 2.187.0 takes --model <id> and lists its ids in --help ("Currently supported: (...)");
 // the settings file still holds the default. env.sh keeps --dangerously-skip-permissions next to it.
 test('codebuddy takes --model and reads its model list from --help', () => {
-  assert.equal(byId('codebuddy').flag, '--model');
-  assert.deepEqual(byId('codebuddy').modelsCmd, ['--help']);
-  assert.equal(byId('codebuddy').modelsParse, 'supported-list');
+  // Both the shipped default and the tracked roster (data/agents.json, which byId reads) carry it.
+  for (const def of [DEFAULT_AGENTS.find((a) => a.id === 'codebuddy'), byId('codebuddy')]) {
+    assert.equal(def.flag, '--model');
+    assert.deepEqual(def.modelsCmd, ['--help']);
+    assert.equal(def.modelsParse, 'supported-list');
+  }
   const help = '  --model <model>   Model for the current session. Please provide the model ID. Currently supported: (default-model, hy4-preview, hy3, gpt-6.1-sol, bad id!)\n  --fallback-model <model>  ...';
   assert.deepEqual(parseModelListing(help, 'supported-list'), ['default-model', 'hy4-preview', 'hy3', 'gpt-6.1-sol']);
   assert.deepEqual(parseModelListing('no list here', 'supported-list'), []);
@@ -78,6 +81,8 @@ test('without a settings model the lane still has no model (nothing is invented)
   assert.equal(seen.model.value, null, 'no current model is invented');
   // advertised comes only from the CLI's own --help listing (empty when codebuddy is not installed here).
   assert.ok(seen.advertised.every((id) => /^[A-Za-z0-9][\w.:@/-]*$/.test(id)), seen.advertised.join(' '));
+  // Help headings must never leak in as model ids (review: line parsing would match them).
+  for (const heading of ['Arguments:', 'Options:', 'Commands:', 'Usage:']) assert.ok(!seen.advertised.includes(heading), heading);
 });
 
 // Regression: a ready codebuddy with its model set in its own settings was reported as

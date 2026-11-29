@@ -191,6 +191,13 @@ export async function validateProviderRegistration(provider, { key = '', method 
     // Structural validation above requires a credential-free http(s) endpoint.
     return result(true, 'Endpoint URL validated');
   }
+  // WorkBuddy / Token Plan keys are never sent to an endpoint (WORKBUDDY_NO_PROBE): registration checks that a key
+  // is present and stores it for the codebuddy CLI, and says plainly that it was not tested.
+  if (['workbuddy', 'codebuddy'].includes(provider.kind)) {
+    return secret
+      ? result(true, 'Key stored for the codebuddy CLI; not tested against an endpoint (Tencent Token Plan terms)')
+      : result(false, 'key is required');
+  }
   const probe = await testProviderCredential(provider, secret, { fetchImpl, timeoutMs });
   return result(probe.ok, probe.ok
     ? method === 'cli' ? 'Vault/env key detected from command shell and verified against endpoint' : 'Credential and endpoint validated'
