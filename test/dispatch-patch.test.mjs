@@ -4,15 +4,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { CLINE_BRANCH, KIMI_BRANCH, PATH_MARK, patchClineDispatcher, patchKimiDispatcher } from '../src/dispatch-patch.mjs';
+import { CLINE_BRANCH, KIMI_BRANCH, PATH_MARK, patchClineDispatcher, patchGenericDispatcher, patchKimiDispatcher } from '../src/dispatch-patch.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(ROOT, 'tools', 'patch-dispatcher.mjs');
+const SHARED_DISPATCH = '/usr/local/bin/agent-dispatch';
 
 // The shape of the shared dispatcher: a run_agent() case and the cmd_run()
 // whitelist. Kept as a fixture so the transform is tested without root access.
 const FIXTURE = [
   '#!/usr/bin/env bash',
+  '# shellcheck disable=SC2086  # *_FLAGS are intentionally word-split',
   'run_agent() {',
   '  local agent=$1 prompt=$2',
   '  case $agent in',
@@ -122,4 +124,107 @@ test('the CLI writes a private copy, refuses the shared dispatcher, and reports 
   const pathed = spawnSync(process.execPath, [CLI, '--source', source, '--out', withPath, '--path', '/repo/.agents/bin'], { encoding: 'utf8' });
   assert.equal(pathed.status, 0, pathed.stderr);
   assert.match(fs.readFileSync(withPath, 'utf8'), /export PATH="\/repo\/\.agents\/bin:\$PATH"/);
+});
+
+test('the generic CLI writes a private copy and detects the template helper', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-dispatch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const source = path.join(dir, 'agent-dispatch');
+  const out = path.join(dir, 'agent-dispatch.generic');
+  fs.writeFileSync(source, FIXTURE);
+  const cli = (...args) => spawnSync(process.execPath, [CLI, '--agent', 'generic', ...args], { encoding: 'utf8' });
+
+  const needs = cli('--source', source, '--check');
+  assert.equal(needs.status, 1, needs.stderr);
+  assert.match(needs.stdout, /needs the generic run-template branch/);
+
+  const refused = cli('--source', source, '--out', SHARED_DISPATCH);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /refusing to write the shared root-owned dispatcher/);
+  if (fs.existsSync(SHARED_DISPATCH)) {
+    const alias = path.join(dir, 'shared-dispatch');
+    fs.symlinkSync(SHARED_DISPATCH, alias);
+    const refusedAlias = cli('--source', source, '--out', alias);
+    assert.equal(refusedAlias.status, 2);
+    assert.match(refusedAlias.stderr, /refusing to write the shared root-owned dispatcher/);
+  }
+
+  const wrote = cli('--source', source, '--out', out);
+  assert.equal(wrote.status, 0, wrote.stderr);
+  assert.equal(fs.statSync(out).mode & 0o111, 0o111);
+  assert.equal(fs.readFileSync(source, 'utf8'), FIXTURE);
+
+  const already = cli('--source', out, '--check');
+  assert.equal(already.status, 0, already.stderr);
+  assert.match(already.stdout, /has the generic run-template branch/);
+});
+
+test('the generic patch preserves the installed dispatcher branches and is idempotent', (t) => {
+  if (!fs.existsSync(SHARED_DISPATCH)) return t.skip(`no installed dispatcher at ${SHARED_DISPATCH}`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-dispatch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const source = fs.readFileSync(SHARED_DISPATCH, 'utf8');
+  const patched = patchGenericDispatcher(source);
+  assert.equal(patched.already, /^run_template\(\) \{/m.test(source));
+  assert.deepEqual(patchGenericDispatcher(patched.text), { text: patched.text, already: true });
+
+  const codex = /^    codex\).*$/m;
+  assert.match(source, codex);
+  assert.equal(patched.text.match(codex)[0], source.match(codex)[0]);
+  const explicitAgents = /^  case \$agent in codex\|opencode[^)]*\) ;;/m;
+  assert.match(source, explicitAgents);
+  assert.equal(patched.text.match(explicitAgents)[0], source.match(explicitAgents)[0]);
+  assert.match(patched.text, /\*\) \[\[ -n \$\(run_template "\$agent"\) \]\] \|\| die "unknown agent '\$agent'";; esac$/m);
+  assert.match(patched.text, /^# shellcheck disable=SC2086[^\n]*\nrun_agent\(\) \{/m);
+
+  const copy = path.join(dir, 'agent-dispatch');
+  fs.writeFileSync(copy, patched.text);
+  const syntax = spawnSync('bash', ['-n', copy], { encoding: 'utf8' });
+  assert.ifError(syntax.error);
+  assert.equal(syntax.status, 0, syntax.stderr);
+});
+
+test('the generic patch throws when any required dispatcher anchor is missing', () => {
+  assert.throws(() => patchGenericDispatcher(FIXTURE.replace('run_agent()', 'other_agent()')), /run_agent/);
+  assert.throws(() => patchGenericDispatcher(FIXTURE.replace(/^    \*\) die .*\n/m, '')), /run_agent.*fallback/);
+  assert.throws(() => patchGenericDispatcher(FIXTURE.replace(/^  case \$agent in codex.*\n/m, '')), /cmd_run.*whitelist/);
+});
+
+test('the generic run_agent fallback word-splits templates without evaluating them', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-dispatch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { text } = patchGenericDispatcher(FIXTURE);
+  const script = [
+    'set -euo pipefail',
+    'die() { echo "die: $*" >&2; exit 1; }',
+    'need() { command -v "$1" >/dev/null || die "need $1"; }',
+    text.match(/^run_template\(\) \{[\s\S]*?^}/m)[0],
+    text.match(/^run_agent\(\) \{[\s\S]*?^}/m)[0],
+    'run_agent "$1" "hi"'
+  ].join('\n');
+  const run = (agent, env = {}) => {
+    const result = spawnSync('bash', ['-c', script, 'bash', agent], {
+      cwd: dir, env: { PATH: process.env.PATH, ...env }, encoding: 'utf8'
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+
+  const known = run('fooagent', { A2M_RUN_FOOAGENT: 'echo run', FOOAGENT_FLAGS: '--model m' });
+  assert.equal(known.status, 0, known.stderr);
+  assert.equal(known.stdout, 'run --model m hi\n');
+
+  const marker = path.join(dir, 'pwned');
+  const command = '$(touch ' + marker + ')';
+  const literal = run('xx', { A2M_RUN_XX: 'echo ' + command });
+  assert.equal(literal.status, 0, literal.stderr);
+  assert.equal(literal.stdout, command + ' hi\n');
+  assert.equal(fs.existsSync(marker), false);
+
+  for (const [id, env] of [['fooagent', {}], ['Bad;id', {}], ['x', { A2M_RUN_X: 'echo run' }]]) {
+    const unknown = run(id, env);
+    assert.equal(unknown.status, 1, unknown.stderr);
+    assert.match(unknown.stderr, /unknown agent/);
+  }
 });
