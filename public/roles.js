@@ -357,14 +357,29 @@
     if (!root) return {};
     const val = (sel) => root.querySelector(sel)?.value ?? '';
     const c = { provider: val('[data-f=provider]'), model: val('[data-f=model]') };
-    const fixed = (capsState[id] && capsState[id].fallback === 'fixed') || Boolean(root.querySelector('[data-fallback-fixed]'));
+    const caps = capsState[id];
+    const fixed = (caps && caps.fallback === 'fixed') || Boolean(root.querySelector('[data-fallback-fixed]'));
     if (!fixed) {
-      const fb = readFallbackRows(root)
-        .filter((e) => e.model !== '')
-        .slice(0, maxFallbackFor(id));
-      if (fb.length) c.fallback = fb;
+      if (!caps) {
+        // Capabilities have not answered yet: preserve the stored fallback list
+        // instead of reading an unrendered picker as empty.
+        const storedFb = filled(id).fallback;
+        if (Array.isArray(storedFb) && storedFb.length) c.fallback = storedFb.slice();
+      } else if (caps.fallback != null) {
+        const fb = readFallbackRows(root)
+          .filter((e) => e.model !== '')
+          .slice(0, maxFallbackFor(id));
+        if (fb.length) c.fallback = fb;
+      }
     }
-    if (val('[data-f=reasoning]')) c.reasoningEffort = val('[data-f=reasoning]');
+    const reasonEl = root.querySelector('[data-f=reasoning]');
+    if (reasonEl) {
+      if (reasonEl.value) c.reasoningEffort = reasonEl.value;
+    } else if (!caps || caps.ok === false) {
+      // Preserve stored reasoningEffort until capabilities confirm effort is unsupported (null).
+      const storedEffort = filled(id).reasoningEffort;
+      if (typeof storedEffort === 'string' && storedEffort !== '') c.reasoningEffort = storedEffort;
+    }
     if (val('[data-f=temperature]') !== '') c.temperature = Number(val('[data-f=temperature]'));
     if (val('[data-f=maxTokens]') !== '') c.maxTokens = Number(val('[data-f=maxTokens]'));
     if (val('[data-f=timeout]') !== '') c.timeoutMs = Number(val('[data-f=timeout]'));

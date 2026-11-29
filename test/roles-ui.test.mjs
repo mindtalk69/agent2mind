@@ -1110,3 +1110,94 @@ test('fallback picker omits rows with no model and marks card dirty when edited'
   const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
   assert.deepEqual(body.roles.orchestrator.fallback, [{ provider: 'p1', model: 'm1' }], 'empty-model row omitted on save');
 });
+
+test('capabilities fetch never resolves; Save posts stored fallback list and effort unchanged (R6)', async () => {
+  const storedFallback = [{ provider: 'p1', model: 'm1' }, { provider: 'p2', model: 'z:batch' }];
+  const payload = {
+    ...PAYLOAD,
+    providers: [
+      { id: 'anthropic', kind: 'anthropic', label: 'Anthropic', models: ['sonnet', 'opus'] },
+      ...PAYLOAD.providers,
+    ],
+    roles: {
+      ...PAYLOAD.roles,
+      orchestrator: { provider: 'anthropic', model: 'sonnet', reasoningEffort: 'high', fallback: storedFallback },
+      hermes: { provider: 'p2', model: 'custom-x', reasoningEffort: 'medium', fallback: ['m2'] },
+    },
+  };
+  const t = await boot(payload, {
+    fetch: async (url) => {
+      const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+      if (url === '/api/roles') return ok(payload);
+      if (url.startsWith('/api/roles/capabilities?')) return new Promise(() => {});
+      if (url === '/api/roles/save') return ok({ ok: true });
+      throw new Error('unexpected fetch ' + url);
+    },
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const orchChunk = t.cardChunk('orchestrator').chunk;
+  assert.ok(orchChunk.includes('Checking capabilities\u2026'), 'card still waiting on capabilities');
+  assert.doesNotMatch(orchChunk, /<select\b[^>]*data-f="reasoning"/, 'no effort select before capabilities load');
+  assert.doesNotMatch(orchChunk, /data-fb-row/, 'no fallback rows before capabilities load');
+
+  // Even after editing another field and saving while capabilities hang, stored effort and fallback stay intact.
+  t.setInputValue('orchestrator', 'timeout', '15000');
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
+  assert.equal(body.roles.orchestrator.reasoningEffort, 'high', 'stored reasoningEffort preserved before capabilities load');
+  assert.deepEqual(body.roles.orchestrator.fallback, storedFallback, 'stored fallback preserved unchanged before capabilities load');
+  assert.equal(body.roles.hermes.reasoningEffort, 'medium', 'hermes reasoningEffort preserved');
+  assert.deepEqual(body.roles.hermes.fallback, ['m2'], 'legacy string fallback entry preserved as stored');
+});
+
+test('capabilities loaded with effort null; Save posts no reasoningEffort (R6)', async () => {
+  const payload = {
+    ...PAYLOAD,
+    roles: {
+      ...PAYLOAD.roles,
+      orchestrator: { provider: 'p1', model: 'm2', reasoningEffort: 'high' },
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const orchChunk = t.cardChunk('orchestrator').chunk;
+  assert.doesNotMatch(orchChunk, /<select\b[^>]*data-f="reasoning"/, 'no effort select when effort is null');
+  assert.ok(orchChunk.includes('Claude Code runs Anthropic models only'), 'effortReason shown');
+
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
+  assert.equal('reasoningEffort' in body.roles.orchestrator, false, 'null effort omits stored reasoningEffort on save');
+});
+
+test('picker rendered and all rows removed; Save posts no fallback (R6)', async () => {
+  const payload = {
+    ...PAYLOAD,
+    roles: {
+      ...PAYLOAD.roles,
+      orchestrator: { provider: 'p1', model: 'm2', fallback: [{ provider: 'p1', model: 'm1' }, { provider: 'p2', model: 'z:batch' }] },
+    },
+  };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  assert.equal(t.readFallbackRows('orchestrator').length, 2, 'saved fallback rows rendered');
+
+  const removeRow = (idx) => {
+    const btn = { dataset: { fbRemove: String(idx) }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+    return t.fire('click', { target: { closest: (sel) => (sel === '[data-fb-remove]' ? btn : null) } });
+  };
+  await removeRow(0);
+  await removeRow(0);
+  assert.deepEqual(t.readFallbackRows('orchestrator'), [], 'all fallback rows removed');
+  assert.equal(t.cardEl('orchestrator').classList.contains('is-dirty'), true, 'removing all fallback rows marks card dirty');
+
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
+  assert.equal('fallback' in body.roles.orchestrator, false, 'removing all rows clears fallback on save');
+});
