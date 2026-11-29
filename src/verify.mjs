@@ -210,7 +210,9 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
     ? `run_agent() {\n${dispatchRaw}\n}` : dispatchRaw;
   const { ids: branches, generic } = dispatcherBranches(dispatchSource);
   const run = runTemplate(a);
-  if (branches.has(a.id) && a.dispatchable !== false) {
+  if (dispatcher == null && !dispatchRaw) {
+    checks.push(warn('dispatcher', 'dispatcher', `no dispatcher text is available at ${P.DISPATCH}`));
+  } else if (branches.has(a.id) && a.dispatchable !== false) {
     checks.push(pass('dispatcher', 'dispatcher', `agent-dispatch has a ${a.id}) branch`));
     const flagsVar = envVar(a.id);
     const branchLine = dispatchRaw.split('\n').find((l) => flagRe(a.id).test(l)) || '';

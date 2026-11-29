@@ -525,8 +525,10 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     const template = runTemplate(def);
+    const dispatchSupported = def.dispatchable !== false;
     let dispatchVia = null;
-    if (def.dispatchable !== false) {
+    if (!dispatcher) dispatchVia = 'unknown';
+    else if (dispatchSupported) {
       if (branches.has(def.id)) dispatchVia = 'branch';
       else if (generic && template && def.headless?.test?.ok === true) dispatchVia = 'template';
     }
@@ -536,7 +538,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
       observedFlags, model, models, advertised,
       flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote, headless: def.headless || null, research: def.research || null,
       source: def.source || 'manual', addedAt: def.addedAt || null,
-      dispatchable: dispatchVia !== null, runTemplate: template, dispatchVia,
+      dispatchable: dispatchSupported && dispatchVia !== null, runTemplate: template, dispatchVia,
       settingsFile: def.settings ? P.expand(def.settings) : null,
       // codex/goose: the file that owns the model, and whether it overrides --model.
       configFile: def.id === 'codex' && codex.present ? codex.file
