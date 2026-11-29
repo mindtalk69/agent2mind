@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-27T16:40:23.271Z",
+  "updated": "2026-11-29T07:42:29.999Z",
   "providers": [
     {
       "id": "azure-openai",
@@ -2803,13 +2803,13 @@
         "ok": true,
         "status": "accepted",
         "method": "browser",
-        "validatedAt": "2026-11-26T18:24:15.681Z",
+        "validatedAt": "2026-11-29T07:40:51.888Z",
         "detail": "Credential and endpoint validated"
       },
       "models": [],
       "source": "manual",
       "createdAt": "2026-11-26T18:23:43.001Z",
-      "updatedAt": "2026-11-27T16:40:23.271Z"
+      "updatedAt": "2026-11-29T07:42:29.999Z"
     },
     {
       "id": "jev",

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-27T18:17:30.513Z",
+  "updated": "2026-11-29T07:47:55.726Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -216,7 +216,7 @@
       "id": "copilot",
       "enabled": true,
       "lane": "core implementation",
-      "model": "fusion",
+      "model": "mai-code-2",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
