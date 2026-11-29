@@ -1,0 +1,51 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t3-event-tick-fix",
+  "base": "8303f60",
+  "head": "5326666",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1466,
+      "summary": "Termination relies on every repeated per-iteration store write going through store.put. store.submit, store.claim and store.claimCompletion append via write (:261-266) but are not counted by tickWithStoreWrites (:1383). A follow-up whose repeated write bypasses put (writes.bytes stays 0) or mixes an uncounted claim with a counted put (growth exceeds counted bytes) keeps ownPutsOnly false and start != end every iteration; the do/while (:1451-1474) never settles. Concrete path: the restart-crash injection at :946 plus an injected short config.leaseMs re-claims a still-running job (uncounted store.claim) and re-saves a stage (counted put) each iteration. Reproduced with a fake tick alternating put+raw append (6/6 iterations, no settle). The current default advisory-gate re-save is a put, so the brief's stated always-writes path terminates in 2 ticks; this is a latent termination invariant, not a current default failure."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1380,
+      "summary": "Patching store.put on the shared store object can misattribute an in-process write as own if it runs inside the tick's AsyncLocalStorage context. The only other in-worker user today is the parentPort handler at src/server.mjs:418-423, which only calls store.list() in its own context, so nothing is misattributed now; a future in-worker submit handler or tick-called callback that calls put would be counted, suppress the follow-up and hide its change (probe C: chain stopped at 2, write landed). A scoped wrapper store or a store write-sequence counter would remove the coupling."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1467,
+      "summary": "Byte equality can in principle hide an external rewrite: an external truncation/rewrite that nets to the same size as the tick's counted own bytes makes ownPutsOnly true. A plain external append cannot be hidden (growth strictly exceeds own bytes). createAssessmentStore is append-only today with no compaction/rotation of assessments.jsonl, so this is not reachable in the current code; the heuristic silently depends on that invariant."
+    }
+  ],
+  "checks": [
+    "git diff --stat/--numstat/--name-status/--check 8303f60 5326666: 2 files, +150/-36, exactly src/assessment.mjs and test/assessment-supervisor-events.test.mjs; whitespace clean",
+    "git diff $(cat /srv/orca/briefs/agent2mind/codex-t3-event-tick.base) 5326666 -- src/assessment.mjs: only src/assessment.mjs, +143/-4",
+    "node --check src/assessment.mjs and node --check test/assessment-supervisor-events.test.mjs: pass",
+    "node --test test/assessment-supervisor-events.test.mjs: 13 tests, 13 pass, 0 fail",
+    "node --test test/assessment*.test.mjs: 107 tests, 107 pass, 0 fail",
+    "npm test: 1409 tests, 1409 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (~19.1 s)",
+    "Red check: head test file against git archive 8303f60 in /tmp: 9 pass / 4 fail; the 4 are B1, B2/S1, null filename and injected exec",
+    "Byte-count probe: createAssessmentStore.put of a job with multi-byte and control characters appended 134 bytes and counted 134 on two consecutive puts",
+    "Follow-up external append probe: external raw append during the follow-up with a late event produced a third tick",
+    "Uncounted-write probe: fake tick with store.put + raw append each iteration ran 6/6 with no settle (S1)",
+    "In-context writer probe: store.put from a task created inside the tick's async context landed but was counted as own; chain stopped at 2 (N1)",
+    "Source inspection: write/put at src/assessment.mjs:261-271; claim :302; claimCompletion :314; assessor tick :1126; store-event logic :1401-1477; worker handler src/server.mjs:418-423; no compaction/rewrite path for the assessments store"
+  ],
+  "unverified": [
+    "Real assessor.tick() with a live JEV/network call or real dispatch; tests and probes use the brief's fake assessor, and the advisory-gate save->put path was verified by reading the code, not by driving a real verifying job through the gate",
+    "Real fs.watch: the event path was exercised through the injected fake watch; the null-filename case is platform-simulated, not observed on a platform that reports null filenames",
+    "Reachability of the S1 uncounted-write loop in the default production tick; it was reproduced with a synthetic tick, and no default path repeating an uncounted write every iteration was found",
+    "Live server/dashboard/worker thread and concurrent multi-process append races; only deterministic fake-watch orderings were exercised",
+    "git worktree list cost per project root with many roots; reviewed statically (grouped by root, 5 s timeout, failures swallowed), not measured"
+  ]
+}
