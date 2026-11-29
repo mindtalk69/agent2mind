@@ -1,6 +1,6 @@
 {
   "id": "role-effort-fallback",
-  "revision": 4,
+  "revision": 5,
   "project": "agent2mind",
   "projectRoot": "/home/orca/projects/agent2mind",
   "objective": "Make effort and fallback model per role real (PRD T22 first slice, with its T20 checks): offer only values the role's runtime supports, apply them to the runtime, try fallbacks on provider failure, and block Apply on invalid values.",
@@ -99,7 +99,8 @@
       "acceptance": [
         "Only model.default, model.provider, agent.reasoning_effort and fallback_providers change",
         "No key or base_url is written",
-        "A backup is written before every change"
+        "A backup is written before every change",
+        "A null effort leaves agent.reasoning_effort unchanged (Hermes clamps per model itself)"
       ],
       "verify": "node --test test/role-apply.test.mjs",
       "dependsOn": [
@@ -164,7 +165,7 @@
       "capabilities": [
         "core"
       ],
-      "owner": "codex",
+      "owner": "claude",
       "files": [
         "src/role-validate.mjs",
         "test/role-validate.test.mjs"
@@ -188,7 +189,7 @@
       "capabilities": [
         "core"
       ],
-      "owner": "codex",
+      "owner": "claude",
       "files": [
         "src/server.mjs",
         "test/role-validate.test.mjs"
