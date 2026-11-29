@@ -149,3 +149,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | codex | core | src/plan.mjs, src/cli.mjs, tests | dispatched | T2 reviewer policy one meaning (operator: mandatory = review all, accept on verdict); JEV accept p=0.85
 2026-11-29 | copilot | core | src/task-type-lint.mjs, test | dispatched | T8 task-type lint; JEV escalated qwen p=0.49 conf=0.41, accepted copilot p=0.82
 2026-11-29 | dsh | research | tasks/reports/aa-coding-index-2026-11-29.md | dispatched | T11 AA coding/agentic index cause; JEV accept p=0.75
+2026-11-29 | copilot | core | src/task-type-lint.mjs | sent back | T8 r1: codebuddy reject B1 / muse S1 - normalized empty taskType flagged unknown; files-less tasks skipped

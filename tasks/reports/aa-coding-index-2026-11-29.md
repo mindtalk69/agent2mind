@@ -2,7 +2,7 @@
 
 - **Task:** PRD T11, fleet audit 2026-11-27 (research; no code change)
 - **Date:** 2026-11-29
-- **Reviewer:** muse
+- **Author:** dsh · **Reviewer:** muse (non-null counts corrected per muse B1)
 - **Scope:** `src/model-evidence.mjs`, `src/capability-registry.mjs`, the evidence cache
   on disk, and at most three live Artificial Analysis MCP calls.
 
@@ -65,9 +65,9 @@ Field census across all 768 entries:
 | entry | `performance` | 768 | — |
 | `evaluations` | `artificial_analysis_coding_index` | 768 | **0** |
 | `evaluations` | `artificial_analysis_agentic_index` | 768 | **0** |
-| `pricing` | `price_1m_input_tokens` | 768 | 768 |
-| `pricing` | `price_1m_output_tokens` | 768 | 768 |
-| `performance` | `median_output_tokens_per_second` | 768 | 768 |
+| `pricing` | `price_1m_input_tokens` | 768 | 469 |
+| `pricing` | `price_1m_output_tokens` | 768 | 469 |
+| `performance` | `median_output_tokens_per_second` | 768 | 397 |
 
 The two index fields are present with exactly the names we request; every value is `null`. No
 entry has any other `evaluations` key in this projection because we did not request any other
