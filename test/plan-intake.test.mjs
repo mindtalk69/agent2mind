@@ -32,8 +32,8 @@ function setup(t) {
   const run = (overrides = {}) => submitReadyPlanTasks({
     planStore, store, submit, briefDir, now: () => NOW, ...overrides
   });
-  const save = (tasks, id = 'plan-example') => {
-    const plan = authorizePlan({ id, project: 'example', projectRoot: dir,
+  const save = (tasks, id = 'plan-example', revision = 1) => {
+    const plan = authorizePlan({ id, revision, project: 'example', projectRoot: dir,
       objective: 'Complete the example', state: 'ready', tasks }, { at: NOW });
     assert.equal(plan.ok, true);
     return planStore.put(plan.plan);
@@ -82,7 +82,7 @@ test('honors plan state, authorization revision, blocking findings and the task 
   assert.deepEqual(s.calls, []);
 });
 
-test('deduplicates live jobs by plan, task and revision and retries cancelled or superseded jobs', async (t) => {
+test('deduplicates live jobs by plan and task across revisions and retries cancelled or superseded jobs', async (t) => {
   const s = setup(t);
   const plan = s.save([task('A')]);
   await s.run();
@@ -90,14 +90,61 @@ test('deduplicates live jobs by plan, task and revision and retries cancelled or
   for (const state of ['queued', 'running', 'dispatched', 'awaiting-retry']) {
     assert.deepEqual(readyPlanTasks(plan, [{ ...job, state }]), []);
   }
-  for (const changes of [{ planId: 'other' }, { planTaskId: 'other' }, { planRevision: 2 }]) {
+  for (const changes of [{ planId: 'other' }, { planTaskId: 'other' }]) {
     assert.deepEqual(readyPlanTasks(plan, [{ ...job, task: { ...job.task, ...changes } }]), plan.tasks);
   }
+  assert.deepEqual(readyPlanTasks(plan, [{ ...job, task: { ...job.task, planRevision: 2 } }]), []);
   for (const state of ['cancelled', 'superseded']) {
     s.store.put({ ...job, state });
     assert.deepEqual(await s.run(), { submitted: [job.id], skipped: [] });
   }
   assert.equal(s.calls.length, 3);
+});
+
+test('holds intake while the task has an active or held job', async (t) => {
+  const s = setup(t);
+  const plan = s.save([task('A')]);
+  await s.run();
+  const [job] = s.store.list();
+  const states = ['blocked', 'needs-clarification', 'awaiting-orchestrator',
+    'dispatch-unknown', 'dispatched', 'verifying', 'awaiting-retry'];
+  for (const state of states) {
+    s.store.put({ ...job, state });
+    assert.deepEqual(readyPlanTasks(plan, s.store.list()), [], state);
+    assert.deepEqual((await s.run()).submitted, [], state);
+  }
+
+  const amended = s.save([task('A')], plan.id, 2);
+  for (const state of states) {
+    s.store.put({ ...job, state });
+    assert.deepEqual(await s.run(), { submitted: [], skipped: [
+      { planId: plan.id, taskId: 'A', reason: `previous attempt still active (${job.id}, ${state}, r1)` }
+    ] }, state);
+    assert.deepEqual(readyPlanTasks(amended, s.store.list()), [], state);
+  }
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual(fs.readdirSync(s.briefDir), [`${plan.id}-A-r1.md`]);
+});
+
+test('submits the new revision after the previous job becomes final', async (t) => {
+  for (const state of ['cancelled', 'superseded', 'accepted']) {
+    await t.test(state, async (t) => {
+      const s = setup(t);
+      const plan = s.save([task('A')]);
+      await s.run();
+      const [job] = s.store.list();
+      s.store.put({ ...job, state: 'dispatched' });
+      const amended = s.save([task('A')], plan.id, 2);
+      assert.deepEqual(readyPlanTasks(amended, s.store.list()), []);
+
+      s.store.put({ ...job, state });
+      assert.deepEqual(readyPlanTasks(amended, s.store.list()), amended.tasks);
+      const result = await s.run();
+      const [, next] = s.store.list();
+      assert.deepEqual(result, { submitted: [next.id], skipped: [] });
+      assert.equal(next.task.planRevision, 2);
+    });
+  }
 });
 
 test('keeps same-named tasks from different plans in separate Hermes jobs', async (t) => {

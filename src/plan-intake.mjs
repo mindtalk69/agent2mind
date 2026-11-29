@@ -7,21 +7,28 @@ import { dispatchGate } from './plan.mjs';
 const FINAL_JOB_STATES = new Set(['accepted', 'cancelled', 'superseded']);
 
 function checkPlanTasks(plan, jobs, at) {
-  const submitted = new Set();
-  for (const { task, state } of jobs) {
-    if (task?.planId === plan.id && task.planRevision === plan.revision && !FINAL_JOB_STATES.has(state)) {
-      submitted.add(task.planTaskId);
+  const activeJobs = new Map();
+  for (const job of jobs) {
+    const { task, state } = job;
+    if (task?.planId !== plan.id || FINAL_JOB_STATES.has(state)) continue;
+    // Prefer a job from another revision for the skip reason.
+    if (!activeJobs.has(task.planTaskId) || task.planRevision !== plan.revision) {
+      activeJobs.set(task.planTaskId, job);
     }
   }
   return plan.tasks
     .filter((task) => (task.state === 'queued' || task.state === 'ready')
-      && task.origin !== 'reviewer-gate' && !submitted.has(task.id))
-    .map((task) => ({ task, gate: dispatchGate(plan, { taskId: task.id, at }) }));
+      && task.origin !== 'reviewer-gate')
+    .flatMap((task) => {
+      const activeJob = activeJobs.get(task.id);
+      if (activeJob && activeJob.task.planRevision === plan.revision) return [];
+      return [{ task, activeJob, gate: dispatchGate(plan, { taskId: task.id, at }) }];
+    });
 }
 
 export function readyPlanTasks(plan, jobs = []) {
   if (!plan) return [];
-  return checkPlanTasks(plan, jobs).filter(({ gate }) => gate.dispatch).map(({ task }) => task);
+  return checkPlanTasks(plan, jobs).filter(({ activeJob, gate }) => !activeJob && gate.dispatch).map(({ task }) => task);
 }
 
 function writeBrief(file, content) {
@@ -97,10 +104,15 @@ export function submitReadyPlanTasks({ planStore, store, submit, briefDir, now =
     const jobs = store.list();
     const at = typeof now === 'function' ? now() : now;
     for (const plan of planStore.list()) {
-      for (const { task, gate } of checkPlanTasks(plan, jobs, at)) {
+      for (const { task, activeJob, gate } of checkPlanTasks(plan, jobs, at)) {
         // The dispatch gate catches an incomplete brief before a task is ready.
         // Still validate its package so the report identifies the missing fields.
         if (!gate.dispatch && gate.blockers[0]?.code !== 'task-brief-incomplete') continue;
+        if (activeJob) {
+          const { id, state, task: { planRevision } } = activeJob;
+          skip(plan.id, task.id, `previous attempt still active (${id}, ${state}, r${planRevision})`);
+          continue;
+        }
         try {
           const pkg = planTaskPackage(plan, task, { briefDir });
           if (pkg.ok === false) {
