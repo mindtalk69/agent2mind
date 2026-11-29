@@ -1,4 +1,4 @@
-# Task (orchestrator exception, provider config): T33 WorkBuddy provider
+# Task (orchestrator exception, provider config): T33 review fixes (rounds 2-3)
 
 Type: core
 
@@ -13,6 +13,11 @@ provider form; codebuddy registry gets --model and its ids from `codebuddy --hel
 Also fixes a time-bomb test in test/provider-credit.test.mjs (real clock vs a 2026-11-28 cache).
 
 Files:
+- data/agents.json (codebuddy entry only)
+- README.md
+- GUIDE.md
+- src/server.mjs
+- test/workbuddy-key-route.test.mjs (new file)
 - src/provider-kinds.mjs
 - src/provider-registry.mjs
 - src/provider-vault.mjs
