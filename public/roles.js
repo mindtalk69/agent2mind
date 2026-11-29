@@ -112,6 +112,13 @@
   .role-adv{border-top:1px dashed var(--border);padding-top:8px;margin-top:2px}
   .role-adv summary{cursor:pointer;font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px}
   .role-adv .adv-hint{font-size:11px;color:var(--text-muted);margin:0 0 6px}
+  .adv-reason{font-size:12px;color:var(--text-muted);line-height:1.35}
+  .fb-list{display:grid;gap:6px}
+  .fb-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) auto;gap:4px;align-items:center}
+  .fb-row select{font-size:12px;padding:5px 6px}
+  .fb-btns{display:inline-flex;gap:2px;flex:none}
+  .fb-btn{padding:4px 7px;font-size:12px;line-height:1;min-width:26px}
+  .fb-add{justify-self:start;font-size:12px;padding:4px 9px;margin-top:4px}
   .role-foot{display:flex;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--border);flex-wrap:wrap}
   .role-foot .spacer{flex:1}
   .role-status{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted)}
@@ -170,6 +177,11 @@
   // Per-role connection status from real backend test responses only. Never
   // synthesized: 'untested' until a test runs for that role.
   let testState = {};
+  let capsState = {};
+  let capsLoaded = {};
+  let capsReqSeq = {};
+  let userEdited = {};
+  let effortDraft = {};
   let baseline = '';
   let view = 'cards';
   try { view = (typeof localStorage !== 'undefined' && localStorage.getItem('a2m-roles-view')) || 'cards'; } catch { view = 'cards'; }
@@ -259,18 +271,85 @@
     return { ...s, provider: pick(s.provider, b.provider), model: pick(s.model, b.model) };
   }
 
-  // Fallback entries are {provider, model} (src/role-config.mjs). Shown as provider:model; a
-  // typed token keeps its provider only when the prefix is a known provider id, because model
-  // ids may contain ':' themselves (e.g. ':batch'). Anything else is a model on the role's provider.
-  function fallbackText(list) {
-    return (list || []).map((e) => (typeof e === 'string' ? e : (e.provider ? `${e.provider}:${e.model}` : e.model))).join(', ');
+  function maxFallbackFor(id) {
+    const n = capsState[id] && capsState[id].maxFallback;
+    return typeof n === 'number' && n > 0 ? n : 3;
   }
-  function parseFallback(text) {
-    const known = new Set(state.providers.map((p) => p.id));
-    return text.split(',').map((t) => t.trim()).filter(Boolean).map((t) => {
-      const i = t.indexOf(':');
-      return i > 0 && known.has(t.slice(0, i)) ? { provider: t.slice(0, i), model: t.slice(i + 1) } : t;
+
+  function initialFallbackRows(id) {
+    const r = filled(id);
+    const defProv = r.provider || (state.providers[0] && state.providers[0].id) || '';
+    return (Array.isArray(r.fallback) ? r.fallback : []).map((e) => {
+      if (typeof e === 'string') return { provider: defProv, model: e };
+      return { provider: (e && e.provider) || defProv, model: (e && e.model) || '' };
     });
+  }
+
+  function fallbackModelOptions(providerId, current) {
+    const cur = current || '';
+    const models = sortedModels(providerId);
+    const extra = cur && !models.includes(cur)
+      ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : '';
+    return `<option value=""${cur ? '' : ' selected'}>\u2014 none \u2014</option>` + extra +
+      models.map((m) => `<option value="${esc(m)}"${m === cur ? ' selected' : ''}>${esc(m)}</option>`).join('');
+  }
+
+  function fallbackFieldHTML(id, rows, caps) {
+    const lbl = `<label id="lbl-fallback-${id}" title="Extra models tried when the primary model fails">Fallback models</label>`;
+    if (!caps) return `${lbl}<span class="adv-reason">Checking capabilities\u2026</span>`;
+    if (caps.fallback === 'fixed') {
+      return `${lbl}<span class="adv-reason" data-fallback-fixed>Falls back to MS Decision</span>`;
+    }
+    if (caps.fallback == null) {
+      return `${lbl}<span class="adv-reason">No fallback models</span>`;
+    }
+    const max = maxFallbackFor(id);
+    const list = (rows || []).slice(0, max);
+    const rowsHtml = list.map((row, i) => {
+      const provOpts = providerOptions(row.provider) || '<option value="" selected>\u2014 none \u2014</option>';
+      return `<div class="fb-row" data-fb-row="${i}">` +
+        `<select data-fb-provider="${i}" aria-label="Fallback ${i + 1} provider">${provOpts}</select>` +
+        `<select data-fb-model="${i}" aria-label="Fallback ${i + 1} model">${fallbackModelOptions(row.provider, row.model)}</select>` +
+        `<div class="fb-btns">` +
+        `<button type="button" class="btn ghost fb-btn" data-fb-up="${i}" aria-label="Move fallback ${i + 1} up" title="Move up"${i === 0 ? ' disabled' : ''}>\u2191</button>` +
+        `<button type="button" class="btn ghost fb-btn" data-fb-down="${i}" aria-label="Move fallback ${i + 1} down" title="Move down"${i === list.length - 1 ? ' disabled' : ''}>\u2193</button>` +
+        `<button type="button" class="btn ghost fb-btn" data-fb-remove="${i}" aria-label="Remove fallback ${i + 1}" title="Remove">\u00d7</button>` +
+        `</div></div>`;
+    }).join('');
+    const addBtn = list.length < max
+      ? `<button type="button" class="btn ghost fb-add" data-fb-add aria-label="Add fallback model">Add fallback</button>`
+      : '';
+    return `${lbl}<div class="fb-list" role="group" aria-labelledby="lbl-fallback-${id}">${rowsHtml}</div>${addBtn}`;
+  }
+
+  function reasoningFieldHTML(id, current, caps) {
+    const title = 'How hard the model should reason, when the provider supports it';
+    if (!caps) {
+      return `<label title="${title}">Reasoning effort</label><span class="adv-reason" data-effort-reason>Checking capabilities\u2026</span>`;
+    }
+    if (!Array.isArray(caps.effort)) {
+      return `<label title="${title}">Reasoning effort</label><span class="adv-reason" data-effort-reason>${esc(caps.effortReason || '')}</span>`;
+    }
+    const sel = caps.effort.includes(current) ? current : '';
+    const opts = `<option value=""${sel === '' ? ' selected' : ''}>(not set)</option>` +
+      caps.effort.map((v) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(v)}</option>`).join('');
+    return `<label for="adv-reasoning-${id}" title="${title}">Reasoning effort</label>` +
+      `<select id="adv-reasoning-${id}" data-f="reasoning">${opts}</select>`;
+  }
+
+  function readFallbackRows(card) {
+    if (!card || typeof card.querySelectorAll !== 'function') return [];
+    return [...card.querySelectorAll('[data-fb-row]')].map((row) => ({
+      provider: row.querySelector('[data-fb-provider]')?.value ?? '',
+      model: row.querySelector('[data-fb-model]')?.value ?? '',
+    }));
+  }
+
+  function renderFallbackField(id, rows) {
+    const card = document.querySelector(`[data-role="${id}"]`);
+    if (!card) return;
+    const box = card.querySelector('[data-fallback-field]');
+    if (box) box.innerHTML = fallbackFieldHTML(id, rows, capsState[id]);
   }
 
   function cfg(id) {
@@ -278,8 +357,29 @@
     if (!root) return {};
     const val = (sel) => root.querySelector(sel)?.value ?? '';
     const c = { provider: val('[data-f=provider]'), model: val('[data-f=model]') };
-    if (val('[data-f=fallback]')) c.fallback = parseFallback(val('[data-f=fallback]'));
-    if (val('[data-f=reasoning]')) c.reasoningEffort = val('[data-f=reasoning]');
+    const caps = capsState[id];
+    const fixed = (caps && caps.fallback === 'fixed') || Boolean(root.querySelector('[data-fallback-fixed]'));
+    if (!fixed) {
+      if (!caps) {
+        // Capabilities have not answered yet: preserve the stored fallback list
+        // instead of reading an unrendered picker as empty.
+        const storedFb = filled(id).fallback;
+        if (Array.isArray(storedFb) && storedFb.length) c.fallback = storedFb.slice();
+      } else if (caps.fallback != null) {
+        const fb = readFallbackRows(root)
+          .filter((e) => e.model !== '')
+          .slice(0, maxFallbackFor(id));
+        if (fb.length) c.fallback = fb;
+      }
+    }
+    const reasonEl = root.querySelector('[data-f=reasoning]');
+    if (reasonEl) {
+      if (reasonEl.value) c.reasoningEffort = reasonEl.value;
+    } else if (!caps || caps.ok === false) {
+      // Preserve stored reasoningEffort until capabilities confirm effort is unsupported (null).
+      const storedEffort = filled(id).reasoningEffort;
+      if (typeof storedEffort === 'string' && storedEffort !== '') c.reasoningEffort = storedEffort;
+    }
     if (val('[data-f=temperature]') !== '') c.temperature = Number(val('[data-f=temperature]'));
     if (val('[data-f=maxTokens]') !== '') c.maxTokens = Number(val('[data-f=maxTokens]'));
     if (val('[data-f=timeout]') !== '') c.timeoutMs = Number(val('[data-f=timeout]'));
@@ -378,10 +478,8 @@
           <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}</div></div>
         <details class="role-adv"><summary>Advanced settings</summary>
           <p class="adv-hint">Only settings the backend stores per role. Secrets stay in the provider registry, never here.</p>
-          <div class="role-field"><label for="adv-fallback-${id}" title="Extra models tried when the primary model fails">Fallback models (comma-separated, provider:model)</label>
-            <input id="adv-fallback-${id}" data-f="fallback" value="${esc(fallbackText(r.fallback))}" /></div>
-          <div class="role-field"><label for="adv-reasoning-${id}" title="How hard the model should reason, when the provider supports it">Reasoning effort</label>
-            <input id="adv-reasoning-${id}" data-f="reasoning" value="${esc(r.reasoningEffort || '')}" placeholder="low / medium / high" /></div>
+          <div class="role-field" data-fallback-field>${fallbackFieldHTML(id, initialFallbackRows(id), capsState[id])}</div>
+          <div class="role-field" data-reasoning-field>${reasoningFieldHTML(id, effortDraft[id] ?? (r.reasoningEffort || ''), capsState[id])}</div>
           <div class="role-field"><label for="adv-temperature-${id}" title="Sampling temperature, 0 to 2">Temperature</label>
             <input id="adv-temperature-${id}" data-f="temperature" type="number" step="0.1" min="0" max="2" value="${r.temperature ?? ''}" /></div>
           <div class="role-field"><label for="adv-maxTokens-${id}" title="Maximum tokens per response">Max tokens</label>
@@ -434,13 +532,59 @@
       </div>`;
   }
 
+  async function fetchCapabilities(id, providerOverride, modelOverride) {
+    const card = document.querySelector(`[data-role="${id}"]`);
+    if (!card) return;
+    const provider = providerOverride !== undefined ? providerOverride : (card.querySelector('[data-f="provider"]')?.value ?? '');
+    const model = modelOverride !== undefined ? modelOverride : (card.querySelector('[data-f="model"]')?.value ?? '');
+    const seq = (capsReqSeq[id] = (capsReqSeq[id] || 0) + 1);
+    let caps;
+    try {
+      const url = `/api/roles/capabilities?role=${encodeURIComponent(id)}&provider=${encodeURIComponent(provider)}&model=${encodeURIComponent(model)}`;
+      caps = await api(url);
+    } catch {
+      caps = { ok: false, roleId: id, effort: null, effortReason: 'Capabilities unavailable', fallback: id === 'jev-decision' ? 'fixed' : 'models', maxFallback: 3 };
+    }
+    if (seq !== capsReqSeq[id]) return;
+    const liveCard = document.querySelector(`[data-role="${id}"]`);
+    if (!liveCard) return;
+    const prevCaps = capsState[id];
+    capsState[id] = caps;
+    const reasonBox = liveCard.querySelector('[data-reasoning-field]');
+    if (reasonBox) {
+      const curReason = liveCard.querySelector('[data-f="reasoning"]')?.value ?? effortDraft[id] ?? (filled(id).reasoningEffort || '');
+      reasonBox.innerHTML = reasoningFieldHTML(id, curReason, caps);
+    }
+    const fbBox = liveCard.querySelector('[data-fallback-field]');
+    if (fbBox) {
+      const hadPicker = prevCaps && prevCaps.fallback === 'models';
+      const rows = hadPicker ? readFallbackRows(liveCard) : initialFallbackRows(id);
+      fbBox.innerHTML = fallbackFieldHTML(id, rows, caps);
+    }
+    if (!capsLoaded[id]) {
+      capsLoaded[id] = true;
+      if (!userEdited[id] && baseline) {
+        const b = JSON.parse(baseline);
+        b[id] = cfg(id);
+        baseline = JSON.stringify(b);
+      }
+    }
+    markDirty();
+  }
+
   function renderPanels() {
     const el = byId('roles-panels');
     if (!el) return;
+    capsState = {};
+    capsLoaded = {};
+    capsReqSeq = {};
+    userEdited = {};
+    effortDraft = {};
     el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer');
     for (const id of ORDER) paintStatus(id);
     baseline = snapshot();
     markDirty(false);
+    for (const id of ORDER) fetchCapabilities(id);
   }
 
   // Table action icons (inline SVG, stroke = currentColor, no new files).
@@ -756,6 +900,21 @@
     }
   }
 
+  function fbIndex(el, key, attr) {
+    return Number((el.dataset && el.dataset[key]) ?? (el.getAttribute && el.getAttribute(attr)));
+  }
+
+  function mutateFallback(card, fn) {
+    const id = card && card.dataset && card.dataset.role;
+    if (!id) return;
+    if (capsState[id] && capsState[id].fallback !== 'models') return;
+    const rows = readFallbackRows(card);
+    if (fn(rows, id) === false) return;
+    userEdited[id] = true;
+    renderFallbackField(id, rows);
+    markDirty();
+  }
+
   document.addEventListener('click', (e) => {
     const t = e.target;
     if (!t || typeof t.closest !== 'function') return;
@@ -765,6 +924,43 @@
     if (go) { gotoRole(go.dataset.goto); return; }
     const conf = t.closest('[data-configure]');
     if (conf) { gotoRole(conf.dataset.configure); return; }
+    const fbAdd = t.closest('[data-fb-add]');
+    if (fbAdd) {
+      const card = fbAdd.closest('[data-role]');
+      mutateFallback(card, (rows, id) => {
+        if (rows.length >= maxFallbackFor(id)) return false;
+        const prov = card.querySelector('[data-f="provider"]')?.value || filled(id).provider || ((state.providers[0] && state.providers[0].id) || '');
+        rows.push({ provider: prov, model: '' });
+      });
+      return;
+    }
+    const fbUp = t.closest('[data-fb-up]');
+    if (fbUp) {
+      const idx = fbIndex(fbUp, 'fbUp', 'data-fb-up');
+      mutateFallback(fbUp.closest('[data-role]'), (rows) => {
+        if (!Number.isInteger(idx) || idx <= 0 || idx >= rows.length) return false;
+        [rows[idx - 1], rows[idx]] = [rows[idx], rows[idx - 1]];
+      });
+      return;
+    }
+    const fbDown = t.closest('[data-fb-down]');
+    if (fbDown) {
+      const idx = fbIndex(fbDown, 'fbDown', 'data-fb-down');
+      mutateFallback(fbDown.closest('[data-role]'), (rows) => {
+        if (!Number.isInteger(idx) || idx < 0 || idx >= rows.length - 1) return false;
+        [rows[idx], rows[idx + 1]] = [rows[idx + 1], rows[idx]];
+      });
+      return;
+    }
+    const fbRemove = t.closest('[data-fb-remove]');
+    if (fbRemove) {
+      const idx = fbIndex(fbRemove, 'fbRemove', 'data-fb-remove');
+      mutateFallback(fbRemove.closest('[data-role]'), (rows) => {
+        if (!Number.isInteger(idx) || idx < 0 || idx >= rows.length) return false;
+        rows.splice(idx, 1);
+      });
+      return;
+    }
     const btn = t.closest('[data-act]');
     if (!btn) return;
     const scope = btn.closest('[data-for]') || btn.closest('[data-role]');
@@ -783,23 +979,75 @@
     const t = e.target;
     if (!t || typeof t.closest !== 'function') return;
     const prov = t.closest('[data-f="provider"]');
-    if (!prov) return;
-    const card = prov.closest('[data-role]');
-    if (!card) return;
-    const cur = card.querySelector('[data-f="model"]');
-    if (!cur) return;
-    const typed = 'value' in cur ? cur.value : '';
-    const listed = sortedModels(prov.value);
-    const related = !listed.length || listed.includes(typed) ? typed : '';
-    // Replace the whole model field group at once: the filter search input
-    // and the model control render together, so swapping only the control
-    // would strand or duplicate the filter.
-    const field = card.querySelector('[data-model-field]');
-    if (field) field.innerHTML = modelFieldHTML(prov.value, related);
-    else cur.outerHTML = modelFieldHTML(prov.value, related);
-    const logo = card.querySelector('[data-logo]');
-    if (logo) logo.innerHTML = catalogIcon(prov.value);
-    markDirty();
+    if (prov) {
+      const card = prov.closest('[data-role]');
+      if (!card) return;
+      const cur = card.querySelector('[data-f="model"]');
+      if (!cur) return;
+      const typed = 'value' in cur ? cur.value : '';
+      const listed = sortedModels(prov.value);
+      const related = !listed.length || listed.includes(typed) ? typed : '';
+      // Replace the whole model field group at once: the filter search input
+      // and the model control render together, so swapping only the control
+      // would strand or duplicate the filter.
+      const field = card.querySelector('[data-model-field]');
+      if (field) field.innerHTML = modelFieldHTML(prov.value, related);
+      else cur.outerHTML = modelFieldHTML(prov.value, related);
+      const logo = card.querySelector('[data-logo]');
+      if (logo) logo.innerHTML = catalogIcon(prov.value);
+      const roleId = card.dataset && card.dataset.role;
+      if (roleId) userEdited[roleId] = true;
+      markDirty();
+      if (roleId) fetchCapabilities(roleId, prov.value, related);
+      return;
+    }
+    const modelEl = t.closest('[data-f="model"]');
+    if (modelEl) {
+      const card = modelEl.closest('[data-role]');
+      const roleId = card && card.dataset && card.dataset.role;
+      if (roleId) userEdited[roleId] = true;
+      markDirty();
+      if (roleId) {
+        const provVal = card.querySelector('[data-f="provider"]')?.value ?? '';
+        fetchCapabilities(roleId, provVal, modelEl.value ?? '');
+      }
+      return;
+    }
+    const reason = t.closest('[data-f="reasoning"]');
+    if (reason) {
+      const card = reason.closest('[data-role]');
+      const roleId = card && card.dataset && card.dataset.role;
+      if (roleId) {
+        userEdited[roleId] = true;
+        effortDraft[roleId] = reason.value ?? '';
+      }
+      markDirty();
+      return;
+    }
+    const fbProv = t.closest('[data-fb-provider]');
+    if (fbProv) {
+      const idx = fbIndex(fbProv, 'fbProvider', 'data-fb-provider');
+      mutateFallback(fbProv.closest('[data-role]'), (rows) => {
+        if (!Number.isInteger(idx) || idx < 0 || idx >= rows.length) return false;
+        const listed = sortedModels(fbProv.value);
+        rows[idx] = { provider: fbProv.value, model: listed.includes(rows[idx].model) ? rows[idx].model : '' };
+      });
+      return;
+    }
+    const fbModel = t.closest('[data-fb-model]');
+    if (fbModel) {
+      const card = fbModel.closest('[data-role]');
+      const roleId = card && card.dataset && card.dataset.role;
+      if (roleId) userEdited[roleId] = true;
+      markDirty();
+      return;
+    }
+    const anyCard = t.closest('[data-role]');
+    if (anyCard) {
+      const roleId = anyCard.dataset && anyCard.dataset.role;
+      if (roleId) userEdited[roleId] = true;
+      markDirty();
+    }
   });
 
   document.addEventListener('input', (e) => {
@@ -808,7 +1056,11 @@
     const settings = byId('tab-settings');
     if (!settings || settings.hidden) return;
     if (t.matches && t.matches('[data-model-filter]')) { filterModels(t); return; }
-    if (t.closest('[data-role]')) markDirty();
+    const card = t.closest('[data-role]');
+    if (card) {
+      if (card.dataset && card.dataset.role) userEdited[card.dataset.role] = true;
+      markDirty();
+    }
   });
 
   document.addEventListener('DOMContentLoaded', () => {
