@@ -90,3 +90,71 @@ test('replay counts stored results, disagreements, absent baselines and cached c
   await replay([{ input }], assessors, { cache });
   assert.equal(calls, 1);
 });
+
+// R3: deployment, timeout and fallback deployments come from the ms-decision role.
+const roleRun = (role, replies, extra = {}) => {
+  const sent = [];
+  const logged = [];
+  const cfg = { provider: 'mai-decision', key: 'test-secret', role, recordModelUse: (e) => logged.push(e), ...extra,
+    fetch: async (url, options) => {
+      const model = JSON.parse(options.body).model;
+      sent.push(model);
+      const reply = replies[model] ?? replies['*'];
+      return typeof reply === 'number'
+        ? { ok: false, status: reply, headers: { get: () => null }, json: async () => ({}) }
+        : { ok: true, json: async () => reply };
+    } };
+  return { cfg, sent, logged };
+};
+
+test('R3: no role keeps decision-1.1; Decision-1.1 in roles.json is sent as decision-1.1', async () => {
+  for (const role of [{}, { model: '' }, { model: 'Decision-1.1' }]) {
+    const { cfg, sent, logged } = roleRun(role, { '*': body() });
+    const result = await assess(input, cfg);
+    assert.equal(result.outcome, 'accept');
+    assert.deepEqual(sent, ['decision-1.1']);
+    assert.equal(result.deployment, 'decision-1.1');
+    assert.deepEqual(logged, [], 'no fallback, nothing logged');
+  }
+});
+
+test('R3: fallback deployments are tried in order on http/api errors and each attempt is logged', async () => {
+  const role = { provider: 'azure-openai', model: 'Decision-1.1', fallback: [
+    { provider: 'azure-openai', model: 'decision-b' }, { provider: 'other', model: 'skipped' }, { provider: 'azure-openai', model: 'decision-c' }] };
+  const { cfg, sent, logged } = roleRun(role, { 'decision-1.1': 503, 'decision-b': 500, 'decision-c': body() });
+  const result = await assess(input, cfg);
+  assert.deepEqual(sent, ['decision-1.1', 'decision-b', 'decision-c'], 'other-provider entry skipped');
+  assert.equal(result.outcome, 'accept');
+  assert.equal(result.deployment, 'decision-c');
+  assert.deepEqual(logged.map((e) => [e.role, e.configured, e.actual, e.fallback, e.detail]), [
+    ['ms-decision', 'decision-1.1', 'decision-b', true, 'http_error 500'],
+    ['ms-decision', 'decision-1.1', 'decision-c', true, 'answered']
+  ]);
+  for (const e of logged) assert.ok(!/test-secret/.test(JSON.stringify(e)), 'no key in the log');
+});
+
+test('R3: a missing key never triggers a fallback; all fallbacks failing returns the last error', async () => {
+  const role = { model: 'decision-1.1', fallback: [{ model: 'decision-b' }] };
+  // key '' is not nullish, so no vault or env lookup happens: the test does not depend on the machine.
+  const noKey = roleRun(role, { '*': body() }, { key: '' });
+  const r1 = await assess(input, noKey.cfg);
+  assert.equal(r1.error, 'no_api_key');
+  assert.deepEqual(noKey.sent, []);
+  const down = roleRun(role, { '*': 502 });
+  const r2 = await assess(input, down.cfg);
+  assert.deepEqual(down.sent, ['decision-1.1', 'decision-b']);
+  assert.equal(r2.outcome, 'unavailable');
+  assert.equal(r2.error, 'http_error');
+  assert.equal(r2.deployment, 'decision-b');
+});
+
+test('R3: the role timeout reaches the request', async () => {
+  const seen = [];
+  const orig = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => { seen.push(ms); return orig.call(AbortSignal, ms); };
+  try {
+    await assess(input, roleRun({ timeoutMs: 15000 }, { '*': body() }).cfg);
+    await assess(input, roleRun({}, { '*': body() }).cfg);
+  } finally { AbortSignal.timeout = orig; }
+  assert.deepEqual(seen, [15000, 60000]);
+});

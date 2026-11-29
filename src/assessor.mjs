@@ -1,14 +1,22 @@
 import { assessH2o } from './h2o-decision.mjs';
 import { assessMai } from './mai-decision.mjs';
 import { checkDecision } from './jev.mjs';
+import { loadRoles, roleConfig } from './role-config.mjs';
 
 // Probability and confidence describe different evidence; neither supplies the other.
 export const nullableScore = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
 
+// MS Decision runs with its Settings role (deployment, timeout, fallback deployments) unless the
+// caller supplied one. A roles file that cannot be read leaves the built-in defaults.
+const withMsRole = (config) => {
+  if (config.role !== undefined) return config;
+  try { return { ...config, role: roleConfig(loadRoles().roles, 'ms-decision') }; } catch { return config; }
+};
+
 export async function assess(input = {}, config = {}) {
   const rawProvider = config.provider ?? process.env.A2M_ASSESSOR_PROVIDER ?? 'jev';
   const provider = rawProvider === 'h2o' ? 'h2o-lightning' : rawProvider;
-  if (provider === 'mai-decision') return assessMai(input, config);
+  if (provider === 'mai-decision') return assessMai(input, withMsRole(config));
   if (provider === 'h2o-lightning') return assessH2o(input, config);
   if (provider === 'all' || provider === 'both' || (provider === 'jev' && config.shadow)) {
     // Clear shadow on recursive calls so JEV remains the sole primary.
@@ -40,7 +48,7 @@ export async function assess(input = {}, config = {}) {
   if (config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off') return primary;
 
   let fallbackResult;
-  try { fallbackResult = await (config.assessMai || assessMai)(input, config); }
+  try { fallbackResult = await (config.assessMai || assessMai)(input, withMsRole(config)); }
   catch (error) { fallbackResult = { outcome: 'unavailable', detail: String(error?.message || error) }; }
   const fallbackOutcome = ['accept', 'escalate'].includes(fallbackResult?.outcome)
     ? fallbackResult.outcome : 'unavailable';
