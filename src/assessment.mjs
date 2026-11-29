@@ -14,7 +14,7 @@ import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './re
 import { isCleanAccept } from './review-verdict.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, markVerifying, recordFailure, authorizeRecovery,
-  recordTaskAssessment, recordRevalidation
+  recordTaskAssessment, recordRevalidation, requiresReview
 } from './plan.mjs';
 import { assess } from './assessor.mjs';
 import { checkTaskPaths, isUntrusted, dispatchArgErrors } from './mcp-guard.mjs';
@@ -621,6 +621,7 @@ export function createAssessor(overrides = {}) {
     store: overrides.store || createAssessmentStore(),
     projectRoots: overrides.projectRoots || P.PROJECT_ROOTS,
     planStore: overrides.planStore || createPlanStore(),
+    planIntake: overrides.planIntake ?? true,
     now: overrides.now || (() => Date.now()),
     record: overrides.record || ((event) => recordCoordination(event)),
     readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
@@ -1174,13 +1175,23 @@ export function createAssessor(overrides = {}) {
           block(store.get(job.id), `completion ingestion failed: ${String(e.message || e).slice(0, 300)}`, ['orchestrator-decision'], 'awaiting-orchestrator');
         }
       }
+      const planIntake = { skipped: [] };
+      if (deps.planIntake) {
+        // Plan intake uses normalizeTaskPackage from this module.
+        const { submitReadyPlanTasks } = await import('./plan-intake.mjs');
+        const { submitted, skipped } = submitReadyPlanTasks({
+          planStore: deps.planStore, store, submit: (pkg, opts) => api.submit(pkg, opts),
+          briefDir: path.join(path.dirname(store.file), 'plan-briefs'), now: deps.now
+        });
+        for (const id of submitted) triggered.push({ id, reason: 'plan intake' });
+        planIntake.skipped = skipped;
+      }
       // Review the results just ingested, without recursively reviewing review jobs.
       const roles = deps.readRoles();
       const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
       for (let job of store.list()) {
-        if (job.state !== 'verifying' || job.task.taskType === 'review' || reviewerPolicy === 'disabled') continue;
-        const gated = reviewerPolicy === 'mandatory' || (reviewerPolicy === 'automatic'
-          && (job.task.impact === 'high' || job.task.capabilities.includes('security')));
+        if (job.state !== 'verifying' || job.task.taskType === 'review') continue;
+        const gated = requiresReview(job.task, reviewerPolicy);
         if (!gated && reviewerPolicy !== 'advisory') continue;
         try {
           let gate = job.steps.reviewGate;
@@ -1324,7 +1335,7 @@ export function createAssessor(overrides = {}) {
         const r = await api.run(job.id);
         ran.push({ id: job.id, state: r.job && r.job.state, ok: r.ok });
       }
-      return { checkedAt: iso(now), triggered, ran };
+      return { checkedAt: iso(now), triggered, ran, planIntake };
     }
   };
   return api;

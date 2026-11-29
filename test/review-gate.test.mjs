@@ -118,10 +118,15 @@ test('review package carries the original criteria, exact attempt, reports, base
   assert.equal(normalizeTaskPackage(task).task.reviewOf.assessmentId, s.job.id);
 });
 
-for (const [policy, impact, capabilities, expected] of [
-  ['disabled', 'high', ['core'], 0], ['advisory', 'routine', ['core'], 1],
-  ['automatic', 'routine', ['core'], 0], ['automatic', 'high', ['core'], 2],
-  ['automatic', 'routine', ['security'], 2], ['mandatory', 'routine', ['core'], 1]
+for (const [policy, impact, capabilities, expected, finalState] of [
+  ['disabled', 'routine', ['core'], 0, 'verifying'],
+  ['disabled', 'high', ['core'], 2, 'accepted'],
+  ['advisory', 'routine', ['core'], 1, 'verifying'],
+  ['advisory', 'high', ['core'], 2, 'accepted'],
+  ['automatic', 'routine', ['core'], 0, 'verifying'],
+  ['automatic', 'high', ['core'], 2, 'accepted'],
+  ['automatic', 'routine', ['security'], 2, 'accepted'],
+  ['mandatory', 'routine', ['core'], 1, 'accepted']
 ]) test(`${policy}, ${impact}, ${capabilities}: dispatch ${expected} reviewer(s) once`, async (t) => {
   const s = setup(t, { policy, impact, capabilities });
   await s.assessor.tick();
@@ -131,6 +136,9 @@ for (const [policy, impact, capabilities, expected] of [
   assert.equal(s.reviews().length, expected);
   assert.equal(s.store.get(s.job.id).state, 'verifying');
   assert.ok(s.dispatches.every((d) => d.lane.agent !== 'codex'));
+  for (const review of s.reviews()) s.finish(review);
+  await s.assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, finalState);
 });
 
 test('all high-impact reviewers must finish; clean consistent verdicts accept with reviewRef', async (t) => {
