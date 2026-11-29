@@ -1510,14 +1510,16 @@ const server = http.createServer(async (req, res) => {
         const key = String(b.key || '').trim();
         if (!key) return json(res, 400, { error: 'key is required' });
         let test = null;
-        if (b.test !== false) {
+        // WorkBuddy / Token Plan keys are stored for the codebuddy CLI and never sent to an endpoint (T33).
+        const noProbe = PV.neverProbed(provider.kind);
+        if (b.test !== false && !noProbe) {
           test = await PV.testProviderCredential(provider, key);
           if (!test.ok && b.force !== true) {
             return json(res, 400, { error: 'key test failed', detail: test, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
           }
         }
         const saved = PV.saveProviderKey(provider.id, key);
-        PR.updateProvider(provider.id, { validation: { ok: test?.ok === true, status: test?.ok ? 'accepted' : 'unverified', method: provider.registrationMethod || 'api-key', validatedAt: new Date().toISOString(), detail: test?.ok ? 'Credential and endpoint validated' : 'Key saved without successful live validation' } });
+        PR.updateProvider(provider.id, { validation: { ok: test?.ok === true, status: test?.ok ? 'accepted' : 'unverified', method: provider.registrationMethod || 'api-key', validatedAt: new Date().toISOString(), detail: test?.ok ? 'Credential and endpoint validated' : noProbe ? 'Key stored for the codebuddy CLI; not tested against an endpoint (Tencent Token Plan terms)' : 'Key saved without successful live validation' } });
         cache = { at: 0, value: null };
         return json(res, 200, { ok: true, saved, test, key: PV.providerKeyInfo(provider.id, { kind: provider.kind, envKey: providerEnvKey(provider) }) });
       } catch (e) {
