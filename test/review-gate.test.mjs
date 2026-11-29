@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
 import { reviewersFor, reviewTaskFor, consistent, readVerdicts } from '../src/review-gate.mjs';
 import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskPackage, defaultDispatch } from '../src/assessment.mjs';
-import { createPlanStore } from '../src/plan.mjs';
+import { authorizePlan, authorizeRecovery, createPlanStore, markDispatched, markVerifying, recordFailure } from '../src/plan.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { normalizeCoordinationEvent } from '../src/coordination.mjs';
 
@@ -195,6 +195,71 @@ test('a failed intake reports the error and the tick still creates review jobs',
   assert.equal(result.planIntake.error, 'plan store unavailable');
   assert.equal(s.reviews().length, 1);
   assert.deepEqual(result.triggered, [{ id: s.reviews()[0].id, reason: 'review gate' }]);
+});
+
+test('redispatching an implementation clears the plan review recovery flags', () => {
+  const taskId = 'T27';
+  const reviewId = 'review:T27';
+  const authorized = authorizePlan({ state: 'ready', tasks: [{ id: taskId }] }, { at: NOW });
+  const implementation = markDispatched(authorized.plan, { taskId, reviewerPolicy: 'mandatory', at: NOW });
+  const review = markDispatched(implementation.plan, { taskId: reviewId, at: NOW });
+  const failed = recordFailure(review.plan, { taskId: reviewId, stopped: true, summary: 'review failed', at: NOW });
+  const recovery = authorizeRecovery(failed.plan, { taskId: reviewId, decision: 'retry', at: NOW });
+  assert.ok(recovery.task.failure);
+  assert.equal(recovery.task.revalidationRequired, true);
+  assert.equal(recovery.task.previousState, 'awaiting-orchestrator');
+
+  const implementationFailed = recordFailure(recovery.plan, { taskId, stopped: true, at: NOW });
+  const retry = authorizeRecovery(implementationFailed.plan, { taskId, decision: 'retry', at: NOW });
+  const redispatched = markDispatched(retry.plan, { taskId, reviewerPolicy: 'mandatory', at: NOW });
+  const reset = redispatched.plan.tasks.find(({ id }) => id === reviewId);
+  assert.equal(reset.state, 'queued');
+  assert.equal(reset.failure, null);
+  assert.equal(reset.revalidationRequired, false);
+  assert.equal(reset.previousState, null);
+});
+
+test('a stale successful reviewer-gate attempt is superseded and the tick queues a fresh review', async (t) => {
+  const s = setup(t);
+  const { planStore } = s.options;
+  const taskId = s.job.taskId;
+  const reviewId = `review:${taskId}`;
+  const authorized = authorizePlan({ id: 'review-plan', project: 'project', projectRoot: s.root,
+    state: 'ready', tasks: [s.job.task]
+  }, { at: NOW });
+  let plan = markDispatched(authorized.plan, { taskId, attemptId: s.job.id, reviewerPolicy: 'mandatory', at: NOW }).plan;
+  plan = markVerifying(plan, { taskId, at: NOW }).plan;
+  const reviewTask = plan.tasks.find(({ id }) => id === reviewId);
+  const { job: oldReview } = s.assessor.submit({ ...reviewTask, project: plan.project, projectRoot: s.root,
+    planId: plan.id, planRevision: plan.revision, planTaskId: reviewId, authorization: s.job.task.authorization
+  });
+  const branch = 'agent/dsh/old-review';
+  s.store.put({ ...oldReview, state: 'dispatched', steps: { dispatch: { branch, agent: 'dsh' } } });
+  plan = markDispatched(plan, { taskId: reviewId, attemptId: oldReview.id, at: NOW }).plan;
+
+  plan = recordFailure(plan, { taskId, stopped: true, at: NOW }).plan;
+  plan = authorizeRecovery(plan, { taskId, decision: 'retry', at: NOW }).plan;
+  s.store.put({ ...s.job, state: 'superseded' });
+  const replacement = s.store.put({ ...s.job, id: `${s.job.id}-retry`, run: s.job.run + 1,
+    task: { ...s.job.task, planId: plan.id, planRevision: plan.revision, planTaskId: taskId }
+  });
+  plan = markDispatched(plan, { taskId, attemptId: replacement.id, reviewerPolicy: 'mandatory', at: NOW }).plan;
+  planStore.put(markVerifying(plan, { taskId, at: NOW }).plan);
+  s.implementation.head = 'ccccccc';
+
+  const assessor = createAssessor({ ...s.options, planIntake: true,
+    readRunStatus: async (_, candidate) => candidate === branch ? { state: 'done', exit: 0, commits: 1 } : null
+  });
+  const result = await assessor.tick({ maxRuns: 0 });
+
+  assert.equal(s.store.get(oldReview.id).state, 'superseded');
+  assert.deepEqual(s.events.filter(({ type, data }) => type === 'supervision.report' && data.assessmentId === oldReview.id)
+    .map(({ status, severity }) => ({ status, severity })), [{ status: 'superseded', severity: 'info' }]);
+  assert.equal(planStore.get(plan.id).tasks.find(({ id }) => id === reviewId).state, 'queued');
+  const freshReview = s.reviews().find(({ task }) => task.reviewOf?.assessmentId === replacement.id);
+  assert.equal(freshReview?.state, 'queued');
+  assert.equal(freshReview.task.reviewOf.head, 'ccccccc');
+  assert.deepEqual(result.triggered, [{ id: freshReview.id, reason: 'review gate' }]);
 });
 
 test('review worker failure returns implementation to the orchestrator without automatic recovery', async (t) => {
