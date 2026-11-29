@@ -802,7 +802,7 @@ const server = http.createServer(async (req, res) => {
       const read = RA.readRole(v.roleId, { home: HOME });
       const recorded = (stored[v.roleId] && stored[v.roleId].model) || null;
       const before = read && read.ok ? (read.model ?? null) : recorded;
-      let result = RA.applyRole(v.roleId, { provider: v.provider, model: v.model }, { home: HOME });
+      let result = RA.applyRole(v.roleId, { provider: v.provider, model: v.model, reasoningEffort: v.reasoningEffort, fallback: v.fallback }, { home: HOME });
       if (result && result.ok !== true && /no file target/.test(String(result.error || ''))) {
         // Runtime roles (jev-decision, ms-decision, reviewer) take effect through
         // the roles store; recording provider+model there is this role's apply.

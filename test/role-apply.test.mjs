@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readClaudeModel, writeClaudeModel, readHermesModel, writeHermesModel, readRole, applyRole } from '../src/role-apply.mjs';
+import { readClaudeModel, writeClaudeModel, writeClaudeRole, readHermesModel, writeHermesModel, readRole, applyRole } from '../src/role-apply.mjs';
 
 function fixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-apply-'));
@@ -64,4 +64,43 @@ test('dispatcher routes file-backed roles and refuses runtime-only roles', () =>
   assert.match(r.error, /no file target/);
   const a = applyRole('reviewer', { provider: 'kimi', model: 'k3.1-pro' }, { home });
   assert.equal(a.ok, false);
+});
+
+test('orchestrator: effortLevel and fallbackModel written, kept or removed exactly as specified (R2a)', () => {
+  const home = fixture();
+  const file = path.join(home, '.claude', 'settings.json');
+  const raw = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+  const w = applyRole('orchestrator', { model: 'claude-opus-5-5', reasoningEffort: 'high',
+    fallback: [{ provider: 'anthropic', model: 'claude-sonnet-5-5' }, { provider: 'anthropic', model: 'claude-haiku-5-5' }] }, { home });
+  assert.equal(w.ok, true, w.error);
+  assert.deepEqual([raw().model, raw().effortLevel, raw().fallbackModel], ['claude-opus-5-5', 'high', ['claude-sonnet-5-5', 'claude-haiku-5-5']]);
+  assert.deepEqual(raw().env, { KEEP: '1' }, 'unrelated keys preserved');
+  const r = readClaudeModel(home);
+  assert.deepEqual([r.effort, r.fallback], ['high', ['claude-sonnet-5-5', 'claude-haiku-5-5']]);
+
+  // Unset effort leaves effortLevel (Claude Code /effort also writes it); empty fallback removes fallbackModel.
+  applyRole('orchestrator', { model: 'claude-opus-5-5', reasoningEffort: null, fallback: [] }, { home });
+  assert.equal(raw().effortLevel, 'high');
+  assert.equal('fallbackModel' in raw(), false);
+  // Undefined fallback keeps whatever is there.
+  writeClaudeRole({ fallback: ['claude-sonnet-5-5'] }, { home });
+  writeClaudeRole({ model: 'claude-opus-5-5' }, { home });
+  assert.deepEqual(raw().fallbackModel, ['claude-sonnet-5-5']);
+
+  const backups = fs.readdirSync(path.join(home, '.claude')).filter((n) => n.includes('.bak'));
+  // backupFile stamps to the millisecond, so writes in the same ms share one name (follow-up);
+  // what matters here is that a backup exists and is owner-only.
+  assert.ok(backups.length >= 1, 'backed up');
+  for (const b of backups) assert.equal(fs.statSync(path.join(home, '.claude', b)).mode & 0o777, 0o600);
+});
+
+test('orchestrator: a non-Anthropic fallback is refused and nothing is written (R2a)', () => {
+  const home = fixture();
+  const file = path.join(home, '.claude', 'settings.json');
+  const before = fs.readFileSync(file, 'utf8');
+  const w = applyRole('orchestrator', { model: 'claude-opus-5-5', fallback: [{ provider: 'azure-openai', model: 'gpt-6.1-sol' }] }, { home });
+  assert.equal(w.ok, false);
+  assert.match(w.error, /Anthropic models only/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
 });

@@ -18,22 +18,41 @@ export function readClaudeModel(home) {
   if (!raw) return { ok: false, error: 'settings.json unreadable', path: file };
   let j;
   try { j = JSON.parse(raw); } catch { return { ok: false, error: 'settings.json is not valid JSON', path: file }; }
-  return { ok: true, path: file, model: j.model ?? null };
+  return { ok: true, path: file, model: j.model ?? null, effort: j.effortLevel ?? null,
+    fallback: Array.isArray(j.fallbackModel) ? j.fallbackModel : [] };
 }
 
-export function writeClaudeModel(model, { home, backup = true } = {}) {
+export function writeClaudeModel(model, opts = {}) {
+  return writeClaudeRole({ model }, opts);
+}
+
+// Writes only model, effortLevel and fallbackModel (Claude Code settings keys, R0). effort
+// null/undefined leaves effortLevel alone: Claude Code's /effort also persists it. fallback is
+// owned by Settings: a list replaces fallbackModel, an empty list removes it, undefined keeps it.
+// Fallbacks must be Anthropic models (Claude Code runs Anthropic models only).
+export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup = true } = {}) {
   const file = claudeSettingsPath(home);
   const raw = read(file);
   let j = {};
   if (raw) { try { j = JSON.parse(raw); } catch { return { ok: false, error: 'settings.json is not valid JSON', path: file }; } }
+  if (Array.isArray(fallback)) {
+    const foreign = fallback.filter((f) => f && typeof f === 'object' && f.provider && f.provider !== 'anthropic');
+    if (foreign.length) return { ok: false, error: `Claude Code runs Anthropic models only (fallback ${foreign.map((f) => `${f.provider}:${f.model}`).join(', ')})`, path: file };
+  }
   const before = j.model ?? null;
-  j.model = String(model);
+  if (model != null) j.model = String(model);
+  if (effort != null && effort !== '') j.effortLevel = String(effort);
+  if (Array.isArray(fallback)) {
+    const ids = fallback.map((f) => (typeof f === 'string' ? f : f && f.model)).filter(Boolean).map(String);
+    if (ids.length) j.fallbackModel = ids; else delete j.fallbackModel;
+  }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   fs.writeFileSync(tmp, JSON.stringify(j, null, 2) + '\n', { mode: 0o600 });
   if (backup && raw) backupFile(file);
   fs.renameSync(tmp, file);
-  return { ok: true, path: file, before, after: String(model), backup: backup && raw ? true : null };
+  return { ok: true, path: file, before, after: j.model ?? null, effort: j.effortLevel ?? null,
+    fallback: j.fallbackModel || [], backup: backup && raw ? true : null };
 }
 
 // ---- hermes: ~/.hermes/config.yaml (line-based, owner-only) ------------------
@@ -82,7 +101,7 @@ export function readRole(roleId, { home = process.env.HOME } = {}) {
 }
 
 export function applyRole(roleId, cfg, { home = process.env.HOME, backup = true } = {}) {
-  if (roleId === 'orchestrator') return writeClaudeModel(cfg.model, { home, backup });
+  if (roleId === 'orchestrator') return writeClaudeRole({ model: cfg.model, effort: cfg.reasoningEffort, fallback: cfg.fallback }, { home, backup });
   if (roleId === 'hermes') return writeHermesModel({ provider: cfg.provider, model: cfg.model }, { home, backup });
   return { ok: false, error: `role ${roleId} has no file target (runtime/env target)`, roleId };
 }

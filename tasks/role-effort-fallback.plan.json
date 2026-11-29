@@ -92,13 +92,15 @@
       "owner": "claude",
       "files": [
         "src/role-apply.mjs",
+        "src/server.mjs",
         "test/role-apply.test.mjs"
       ],
       "acceptance": [
         "Only the model, effortLevel and fallbackModel keys change; other keys are kept",
-        "A null effort or empty fallback removes the key",
+        "An unset effort leaves effortLevel unchanged (Claude Code /effort also writes it); an empty fallback list removes fallbackModel",
         "A backup is written before every change",
-        "A non-Anthropic fallback is refused"
+        "A non-Anthropic fallback is refused",
+        "/api/roles/apply passes the checked effort and fallback to applyRole"
       ],
       "verify": "node --test test/role-apply.test.mjs",
       "dependsOn": [
