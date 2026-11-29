@@ -1,0 +1,75 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t12-r3",
+  "base": "a962b50",
+  "head": "f4d5f64",
+  "findings": [
+    {
+      "id": "B4",
+      "severity": "blocking",
+      "file": "src/scaffold.mjs",
+      "line": 275,
+      "summary": "The codex r2 B1 failure mode survives on the Rescan-docs writer. bootstrapPlan({docsOnly:true}) now passes removed to mergeFleet, so Rescan writes a fleet without the removed lane, but only applyPlan calls pruneRemovedAfterApply (src/strategy.mjs:737); bootstrapApply (src/scaffold.mjs:377) and the /api/projects/rescan route (src/server.mjs:1120) never consume it. Repro in /tmp: fleet has codex, strategy.projects.demo={apply:true,agents:[],removed:['codex']}; bootstrapPlan docsOnly plans a replace fleet with lanes:[]; bootstrapApply writes it; the strategy still has removed:['codex']; restoring codex in fleet.json before the next load keeps the marker and the next buildPlan drops codex again. Fix: do not pass removed in the docsOnly merge, or prune after bootstrapApply; the current B2 test never sets removed."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 730,
+      "summary": "Strategy writes on load/apply remain non-atomic and unbacked: pruneRemovedAfterApply (and loadStrategy at src/strategy.mjs:108) use plain fs.writeFileSync on data/strategy.json with no .agent2mind.bak and no rename. A crash mid-write can truncate the strategy; a read-only load mutates state. Carried from dsh round-2 N1, now on a second writer."
+    },
+    {
+      "id": "N5",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 408,
+      "summary": "A lane the strategy lists is still rebuilt from strategy settings on Apply (`{ ...clean(prev), ...l }`), including lane/effort/usedHere and provider fields; provider pins can be deleted when the strategy has none. The brief only promises unlisted lanes stay unchanged; unchanged by design, carried from dsh round-2 N5."
+    },
+    {
+      "id": "N6",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 446,
+      "summary": "A kept lane still refreshes only ready/dispatchable, never usedHere, so a lane dispatched after the last Apply can stay usedHere:false and under-report the 'use an unused lane' signal. History, not permission; unchanged by design, carried from dsh round-2 N6."
+    },
+    {
+      "id": "N7",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 1919,
+      "summary": "An id present in both strategy.projects[name].agents and .removed is shown as 'strategy · pending Apply' while mergeFleet keeps it because listed.has(prev.agent) short-circuits the drop (src/strategy.mjs:440). Hand-edit/API-only edge; unchanged by design, carried from dsh round-2 N7."
+    },
+    {
+      "id": "N8",
+      "severity": "note",
+      "file": "test/strategy-removed.test.mjs",
+      "line": 60,
+      "summary": "The B1 fix is tested only through its helper: pruneRemovedAfterApply is called directly and no test drives applyPlan (or bootstrapApply) with a fleet.json change. The call site at src/strategy.mjs:737 and the Rescan path are untested end-to-end, so a future refactor could drop the call with no red test."
+    }
+  ],
+  "checks": [
+    "Read git show 54d74be and git show c50d259 in full and git diff a962b50 f4d5f64 -- src/ test/, separating main's unrelated merge changes from the T12 changes.",
+    "Verified codex r2 B1 fixed: /tmp probe through real buildPlan+applyPlan wrote a fleet without codex and cleared projects.demo.removed at once; restoring codex in fleet.json before the next load kept it.",
+    "Verified codex r2 B2 / dsh r2 S1 fixed: /tmp probe with saved fleet codex and strategy opencode produced a 2-lane fleet, maxConcurrent 2, and both AGENTS.md/CLAUDE.md listing both lanes and 'Max 2 concurrent'.",
+    "Verified codex r2 B3 fixed: loadStrategy keeps removed:['codex'] for null, {} and non-array lanes; a valid {lanes:[]} prunes and persists it (src/strategy.mjs:95).",
+    "Verified codex r2 S1 fixed: usedHere null and undefined with legacy dispatches:true become true; explicit false is preserved (src/strategy.mjs:443).",
+    "Verified dsh r2 S2/N2/N3 fixed: PRD T12 row marked Fixed (docs/prd/2026-11-27-autonomous-loop.md:117), the stale 'In memory only.' comment and task acceptance line updated, and the unused cfg removed from src/cli.mjs.",
+    "Verified the merge resolution in src/cli.mjs:865 is S.projectLaneBlock(getStrategy(), name, project.dir), with getStrategy defined at src/cli.mjs:59; no conflict markers in src/ or test/.",
+    "node --test test/strategy.test.mjs test/projects.test.mjs -> 27/27 pass, 0 fail; plus test/strategy-removed.test.mjs -> 34/34 pass.",
+    "npm test -> 1..1359, 1359 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0, 20.6 s.",
+    "node src/cli.mjs plan -> exit 0, 3 files (bedool fleet.json 150-150, CLAUDE.md 571-571, AGENTS.md 966-966), 1 privileged item.",
+    "node src/cli.mjs policy agent2mind preview (no --yes) -> exit 0, 2 files would update, 10-row lane table, Max 10 concurrent; no write.",
+    "node --check on src/cli.mjs, src/scaffold.mjs, src/strategy.mjs and src/server.mjs passed; git diff --check scoped to the six T12 files is clean.",
+    "Reproduced B4 in /tmp with bootstrapPlan({docsOnly:true}) + bootstrapApply: planned/written fleet lanes [], strategy removed still ['codex']; a next load against the written fleet would prune it, but a manual restore keeps the marker and the next buildPlan drops the lane again.",
+    "git status clean after all probes; temp AGENT2MIND_AGENT_HOME/DATA/STATE; no server on 7317/7417; no external network."
+  ],
+  "unverified": [
+    "The live Projects dashboard and the real POST /api/projects/rescan HTTP path were not exercised (servers on 7317/7417 are out of scope); B4 was reproduced by calling bootstrapPlan({docsOnly:true}) + bootstrapApply in /tmp, the same code the route calls.",
+    "Real Apply was not run against real projects (read-only review); B1 was reproduced with a temp project, temp home/data and the real buildPlan/applyPlan, not via the CLI or /api/apply.",
+    "The merge of main's unrelated notices/scan/audit changes was not re-reviewed; only the src/cli.mjs policy resolution was inspected and the full suite passed.",
+    "Cross-project lane-table churn was not exhaustively diffed; only the three files node src/cli.mjs plan reports (bedool) were inspected.",
+    "The persistence guarantee is asserted for removed/policy, not byte-identity of every other strategy field; it comes from re-reading the disk copy before editing.",
+    "No JEV or external model evidence was needed or collected for this review."
+  ]
+}
