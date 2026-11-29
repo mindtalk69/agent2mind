@@ -754,7 +754,7 @@ function renderFleet() {
           ${h.lastDate ? `<span class="tag">${esc(h.lastDate)}</span>` : '<span class="tag">no history</span>'}
         </div>
       </div>
-      <div class="card-actions"><button type="button" class="btn ghost mini" data-verify="${esc(a.id)}" title="Run static checks and get copyable manual steps for anything outside agent2mind">Verify</button></div>
+      <div class="card-actions"><button type="button" class="btn ghost mini" data-verify="${esc(a.id)}" title="Run static checks and get copyable manual steps for anything outside agent2mind">Verify</button>${canLiveTest(a) ? `<button type="button" class="btn ghost mini" data-verify-live="${esc(a.id)}" title="Run the live headless test (sends one short prompt)">Test</button>` : ''}</div>
       <div class="src dispatch">${h.dispatches || 0} dispatches${h.trend != null ? ` · trend ${h.trend > 0 ? '+' : ''}${h.trend}` : ''}</div>
       ${providerMark(a, s.model || a.model.value)}
     </div>`;
@@ -10391,7 +10391,21 @@ let VERIFY_GEN = 0;
 
 function verifyCheckRow(c) {
   const cls = c.status === 'pass' ? 'ok' : c.status === 'warn' ? 'warn' : c.status === 'fail' ? 'bad' : 'skip';
-  return `<div class="verify-check"><b class="dot ${cls}"></b><div><b>${esc(c.label)}</b><span>${esc(c.detail)}</span></div><span class="tag ${cls === 'bad' ? 'bad' : cls === 'warn' ? 'warn' : cls === 'ok' ? 'ok' : ''}">${esc(c.status)}</span></div>`;
+  const out = c.output != null && String(c.output) !== '' ? `<pre class="verify-cmd">${esc(c.output)}</pre>` : '';
+  return `<div class="verify-check"><b class="dot ${cls}"></b><div><b>${esc(c.label)}</b><span>${esc(c.detail)}</span>${out}</div><span class="tag ${cls === 'bad' ? 'bad' : cls === 'warn' ? 'warn' : cls === 'ok' ? 'ok' : ''}">${esc(c.status)}</span></div>`;
+}
+// An agent can run the live headless test only through its run template
+// (the generic A2M_RUN_<ID> fallback); agents with a dispatcher branch carry
+// no run template and get no Live test button.
+function canLiveTest(a) {
+  return !!(a && Array.isArray(a.runTemplate) && a.runTemplate.length);
+}
+function hasRunTemplate(id) {
+  const list = (S && S.scan && Array.isArray(S.scan.agents) ? S.scan.agents : []);
+  return canLiveTest(list.find((x) => x && x.id === id));
+}
+function isLiveVerifyResult(d) {
+  return Array.isArray(d && d.checks) && d.checks.some((c) => c && c.id === 'live');
 }
 function verifyModal(d) {
   VERIFY_STEPS = Array.isArray(d.manual) ? d.manual : [];
@@ -10413,32 +10427,34 @@ function verifyModal(d) {
         ${steps}
         <div class="src">Checked ${esc(new Date(d.checkedAt).toLocaleString())}. Static checks do not send a prompt; run a tiny live task before calling a model verified.</div>
       </div>
-      <div class="docs-foot"><span class="src">read-only verification; no files were written</span><button type="button" class="btn" data-verify-retry="${esc(d.agent)}">Re-run checks</button></div>
+      <div class="docs-foot"><span class="src">${isLiveVerifyResult(d) ? 'one prompt was sent; the result is recorded for dispatch' : 'read-only verification; no files were written'}</span>${hasRunTemplate(d.agent) ? `<button type="button" class="btn ghost mini" data-verify-live="${esc(d.agent)}">Live test</button>` : ''}<button type="button" class="btn" data-verify-retry="${esc(d.agent)}">Re-run checks</button></div>
     </div>`;
 }
-function verifyLoading() {
+function verifyLoading(live) {
   return `<div class="modal-bg"></div><div class="modal-panel verify-panel">
     <div class="modal-head"><b>verify</b><span class="src">checking the agent</span><button class="x" data-close-verify>×</button></div>
-    <div class="docs-body"><div class="scan-loading"><span class="spinner"></span><div><b>Running static checks…</b><div class="why">Binary, CLI startup, model flag, advertised model, dispatcher branch and Orca support.</div></div></div></div>
-    <div class="docs-foot"><span class="src">no prompt is sent</span><button class="btn danger" disabled>Checking…</button></div>
+    <div class="docs-body"><div class="scan-loading"><span class="spinner"></span><div><b>${live ? 'Sending one prompt... (up to 2 minutes)' : 'Running static checks…'}</b><div class="why">${live ? 'One short prompt with the current model; the result is recorded for dispatch.' : 'Binary, CLI startup, model flag, advertised model, dispatcher branch and Orca support.'}</div></div></div></div>
+    <div class="docs-foot"><span class="src">${live ? 'one prompt is being sent' : 'no prompt is sent'}</span><button class="btn danger" disabled>Checking…</button></div>
   </div>`;
 }
-async function openVerify(id) {
+async function openVerify(id, { live = false } = {}) {
   const el = $('#verify-modal');
   if (!el) return;
+  if (live && typeof confirm === 'function' && !confirm(`Send one short prompt ("Reply with exactly: OK") to ${id} with its current model? This uses a little of its quota.`)) return;
   const gen = ++VERIFY_GEN;
   VERIFY_AGENT = id;
   VERIFY_STEPS = [];
-  el.innerHTML = verifyLoading();
+  el.innerHTML = verifyLoading(live);
   el.hidden = false;
   try {
-    const r = await fetch(`/api/agents/${encodeURIComponent(id)}/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    const r = await fetch(`/api/agents/${encodeURIComponent(id)}/verify`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: live ? '{"live":true}' : '{}' });
     const text = await r.text();
     let d = {};
     try { d = JSON.parse(text); } catch { d = { error: text.slice(0, 300) || ('HTTP ' + r.status) }; }
     if (gen !== VERIFY_GEN) return;
     if (!r.ok) throw new Error(`HTTP ${r.status}${d.error ? ': ' + d.error : ''}${d.hint ? ' — ' + d.hint : ''}`);
     el.innerHTML = verifyModal(d);
+    if (live && Array.isArray(d.checks) && (d.checks.find((c) => c && c.id === 'live') || {}).status === 'pass') load(true);
   } catch (e) {
     if (gen !== VERIFY_GEN) return;
     el.innerHTML = `<div class="modal-bg" data-close-verify></div><div class="modal-panel verify-panel">
@@ -10656,6 +10672,8 @@ document.addEventListener('click', async (e) => {
   if (e.target.closest('[data-copy-env]')) return copyEnvCommand();
   const verifyBtn = e.target.closest('[data-verify]');
   if (verifyBtn) return openVerify(verifyBtn.dataset.verify);
+  const liveVerifyBtn = e.target.closest('[data-verify-live]');
+  if (liveVerifyBtn) return openVerify(liveVerifyBtn.dataset.verifyLive, { live: true });
   if (e.target.closest('[data-close-verify]')) return closeVerify();
   const retryVerify = e.target.closest('[data-verify-retry]');
   if (retryVerify) return openVerify(retryVerify.dataset.verifyRetry || VERIFY_AGENT);
