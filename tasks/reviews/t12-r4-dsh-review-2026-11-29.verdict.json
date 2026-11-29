@@ -1,0 +1,45 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t12-r4",
+  "base": "f4d5f64",
+  "head": "1855390",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 713,
+      "summary": "The atomic part is fixed: writeStrategyAtomic writes ${file}.${pid}.tmp and renames it, and both prune writers use it (src/strategy.mjs:108, :737). Residual gaps: no .agent2mind.bak copy is kept, and saveStrategy (src/strategy.mjs:187) still writes data/strategy.json in place, so a crash during a normal API/CLI save can truncate it and the next load falls back to defaultStrategy. Pre-existing, outside the two writers r3 N1 named; not a gate failure. Readability only: the prune contract comment now sits above writeStrategyAtomic rather than pruneRemovedAfterApply (src/strategy.mjs:709-712)."
+    },
+    {
+      "id": "N8",
+      "severity": "note",
+      "file": "test/strategy-removed.test.mjs",
+      "line": 103,
+      "summary": "The new regression proves Rescan keeps a marked-removed lane (the B4 half), but nothing drives applyPlan end-to-end with a fleet.json change and asserts the marker is consumed; the B1 test still calls pruneRemovedAfterApply directly. If a future refactor drops the prune call at src/strategy.mjs:737, the suite stays green and the stale-marker data-loss path returns. Nice-to-have coverage, not a gate failure."
+    }
+  ],
+  "checks": [
+    "Reviewed only commit 1855390 (single 5-file, +30/-5 commit) and confirmed every path is in tasks/T12-assignment-source.task.json's Files: allowlist, including the newly added .gitignore.",
+    "Read bootstrapPlan docs-only branch, bootstrapApply, loadStrategy, mergeFleet, fleetJson, pruneRemovedAfterApply, applyPlan, buildPlan, assignProjectAgents, the /api/projects/rescan route, and public/app.js removedPending.",
+    "Confirmed mergeFleet is called with removed only from Apply (src/strategy.mjs:655); the docs-only call at src/scaffold.mjs:277 passes only { scan }, so Rescan docs keeps every lane fleet.json has.",
+    "Probed the r3 B4 sequence in /tmp with real bootstrapPlan({docsOnly:true}) + bootstrapApply then buildPlan + applyPlan. Head: docs plan/write keeps ['codex','grok'], marker stays ['grok'], Apply drops to ['codex'] and clears the marker. Base f4d5f64: docs plan/write drops to ['codex'] while the marker stays ['grok'] (r3 defect reproduced).",
+    "Ran the new regression test against base f4d5f64 with the head test file: 1 fail (expected ['codex','grok'], actual ['codex']); green on head.",
+    "node --test test/strategy.test.mjs test/projects.test.mjs -> 27/27 pass, 0 fail, exit 0.",
+    "node --test test/strategy-removed.test.mjs -> 8/8 pass, 0 fail, exit 0.",
+    "npm test -> 1..1360, 1360 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0, 19.7 s.",
+    "node src/cli.mjs plan -> exit 0, 3 files (bedool fleet.json 150-150, CLAUDE.md 571-571, AGENTS.md 966-966), 1 privileged item; no write.",
+    "node --check on src/scaffold.mjs, src/strategy.mjs and test/strategy-removed.test.mjs passed; git diff --check on the commit clean; no conflict markers.",
+    "Confirmed the Projects 'pending Apply' predicate (public/app.js:1919-1925) shows a removal only while the lane is still in fleet.json, which is now the only state Rescan leaves.",
+    "git status clean after all probes; probes used temp AGENT2MIND_AGENT_HOME/DATA/STATE; no server on 7317/7417; no external network."
+  ],
+  "unverified": [
+    "The live Projects dashboard and the real POST /api/projects/rescan HTTP path were not exercised (servers on 7317/7417 are out of scope); the probe calls the same bootstrapPlan/bootstrapApply the route calls.",
+    "Real Apply was not run against real projects (read-only review); the Apply half of the probe used a temp project and temp AGENT2MIND_DATA/STATE.",
+    "Atomicity was verified by code inspection and successful prune paths, not by crash injection; no fsync/durability claim is made, and the missing backup is recorded as N1.",
+    "Cross-project lane-table churn was not exhaustively diffed; only the three files node src/cli.mjs plan reports (bedool) were inspected.",
+    "The main-branch merge f4d5f64 and unrelated notices/scan/audit changes were not re-reviewed; only the T12 commit was in scope.",
+    "No JEV or external model evidence was needed or collected for this review."
+  ]
+}
