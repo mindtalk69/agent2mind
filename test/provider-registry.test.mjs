@@ -708,3 +708,24 @@ test('a catalog value equal to the vault reference is escaped, not trusted', () 
   const leaked = r.stdout.split('\n').filter((l) => l.includes('super-secret') && !l.startsWith('AZURE_FOUNDRY_API_KEY='));
   assert.deepEqual(leaked, [], 'the key reaches only the key variable');
 });
+
+// Review (dsh r4 E1/E2): a CR/LF value or an invalid export name never becomes an env.sh line.
+test('provider exports drop values with line breaks and invalid export names', () => {
+  const dir = tempDir();
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  addProvider(azure({ models: [{ id: 'm1', deployment: 'ok\nexport EVIL=$(id)' }] }), { file });
+  const strategy = { agents: [{ id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': 'ok\nexport EVIL=$(id)' } }] };
+  const lines = providerEnvExports(strategy, { file, stateDir });
+  assert.ok(lines.every((l) => !/[\r\n]/.test(l)), lines.join(' | '));
+  assert.ok(!lines.join('\n').includes('EVIL'), lines.join(' | '));
+  // An envKey that slipped past save-time validation (hand-edited providers.json) is re-checked on export.
+  const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  raw.providers[0].models = [{ id: 'm1', deployment: 'm1' }];
+  raw.providers[0].auth.envKey = 'A$(touch /tmp/a2m-envkey-pwned)';
+  fs.writeFileSync(file, JSON.stringify(raw));
+  const strategy2 = { agents: [{ id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: { 'azure-foundry': 'm1' } }] };
+  const lines2 = providerEnvExports(strategy2, { file, stateDir });
+  assert.ok(lines2.every((l) => /^export [A-Z_][A-Z0-9_]*="/.test(l)), lines2.join(' | '));
+  assert.ok(!lines2.join('\n').includes('touch'), lines2.join(' | '));
+});

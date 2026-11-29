@@ -475,6 +475,9 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
   if (!ENV_NAME.test(String(name))) return null;
   const raw = String(value);
+  // One export per line: env.sh rewrites keep operator lines by matching `export X=` per line, so a value
+  // with CR/LF would split into a second line that a later rewrite keeps unescaped. Leave it out.
+  if (/[\r\n]/.test(raw)) return null;
   if (keyMarker && keyFile && raw === `$(cat "${keyMarker}" 2>/dev/null)`) {
     return `export ${name}="$(cat \"${keyFile}\" 2>/dev/null)"`;
   }
