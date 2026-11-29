@@ -101,6 +101,34 @@ test('role provider/model resolves to a lane; implementer excluded and high/secu
   assert.equal(reviewersFor(job, { lanes: [lanes[0]], roles: roles('mandatory') }).shortfall, 2);
 });
 
+test('reviewer role walks primary then fallbacks in order, skipping the implementer', () => {
+  const job = { task: {}, steps: { dispatch: { agent: 'codex' } } };
+  const reviewer = (r) => ({ roles: { reviewer: r } });
+  const primary = { provider: 'deepseek', model: 'review-two', fallback: [{ provider: 'meta', model: 'review-one' }] };
+  assert.equal(reviewersFor(job, { lanes, roles: reviewer(primary) }).reviewers[0].agent, 'dsh');
+
+  const missing = { provider: 'anthropic', model: 'unmatched', fallback: [{ provider: 'meta', model: 'review-one' }] };
+  assert.equal(reviewersFor(job, { lanes, roles: reviewer(missing) }).reviewers[0].agent, 'muse');
+  const ordered = { ...missing, fallback: [{ provider: 'meta', model: 'review-one' }, { provider: 'deepseek', model: 'review-two' }] };
+  assert.equal(reviewersFor(job, { lanes, roles: reviewer(ordered) }).reviewers[0].agent, 'muse');
+  const reversed = { ...ordered, fallback: [ordered.fallback[1], ordered.fallback[0]] };
+  assert.equal(reviewersFor(job, { lanes, roles: reviewer(reversed) }).reviewers[0].agent, 'dsh');
+
+  const implementer = { task: {}, steps: { dispatch: { agent: 'dsh' } } };
+  assert.equal(reviewersFor(implementer, { lanes, roles: reviewer(primary) }).reviewers[0].agent, 'muse');
+  const allSelf = { task: {}, steps: { dispatch: { agent: 'dsh' } } };
+  const selfOnly = { provider: 'deepseek', model: 'review-two', fallback: [{ provider: 'deepseek', model: 'review-two-alt' }] };
+  const lanesAlt = [...lanes, { agent: 'dsh2', model: 'review-two-alt', provider: 'deepseek', capabilities: ['review'], ready: true, enabled: true, permissions: [] }];
+  assert.notEqual(reviewersFor(allSelf, { lanes: lanesAlt, roles: reviewer(selfOnly) }).reviewers[0].agent, 'dsh');
+
+  const providerless = { agent: 'free', model: 'review-two', capabilities: ['review'], ready: true, enabled: true, permissions: [] };
+  assert.equal(reviewersFor(job, { lanes: [...lanes, providerless],
+    roles: reviewer({ provider: 'other', model: 'review-two' }) }).reviewers[0].agent, 'free');
+
+  assert.equal(reviewersFor(job, { lanes, roles: reviewer({ provider: 'x', model: 'none', fallback: [{ provider: 'y', model: 'nada' }] }) })
+    .reviewers[0].agent, 'muse', 'no matching candidate keeps the first eligible lane');
+});
+
 test('review package carries the original criteria, exact attempt, reports, base and authority', (t) => {
   const s = setup(t);
   const task = reviewTaskFor(s.job, { agent: 'muse', model: 'review-one' });
