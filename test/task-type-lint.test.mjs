@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FILE_RULES, lintTaskTypes } from '../src/task-type-lint.mjs';
+import { normalizePlan } from '../src/plan.mjs';
 
 const task = (id, taskType, files, capabilities = []) => ({
   id, taskType, files, capabilities
@@ -77,5 +78,27 @@ test('empty and malformed input returns no findings', () => {
   assert.deepEqual(lintTaskTypes(), []);
   assert.deepEqual(lintTaskTypes(null), []);
   assert.deepEqual(lintTaskTypes([]), []);
-  assert.deepEqual(lintTaskTypes([{ id: 'missing-files', taskType: 'nonsense' }]), []);
+  assert.deepEqual(lintTaskTypes([null, 'missing-files', 42]), []);
+});
+
+test('normalized capabilities-only task has no unknown task type', () => {
+  const plan = normalizePlan({
+    tasks: [{ id: 'tests', capabilities: ['tests'] }]
+  });
+  assert.deepEqual(lintTaskTypes(plan.tasks), []);
+});
+
+test('unknown task type is checked without files', () => {
+  const findings = lintTaskTypes([{ id: 'deploy', taskType: 'deploy' }]);
+  assert.deepEqual(findings.map(({ code, severity }) => ({ code, severity })), [
+    { code: 'task-type-unknown', severity: 'blocking' }
+  ]);
+});
+
+test('empty task type and capabilities produce no unknown finding', () => {
+  assert.deepEqual(lintTaskTypes([{
+    id: 'empty',
+    taskType: '',
+    capabilities: []
+  }]), []);
 });

@@ -13,7 +13,7 @@ function declaredTypes(task) {
   const values = [];
   if (task.taskType !== undefined && task.taskType !== null) values.push(task.taskType);
   if (Array.isArray(task.capabilities)) values.push(...task.capabilities);
-  return [...new Set(values)];
+  return [...new Set(values.filter((value) => typeof value === 'string' && value.trim().length > 0))];
 }
 
 function impliedType(files) {
@@ -27,7 +27,12 @@ function impliedType(files) {
 
 export function lintTaskTypes(tasks) {
   if (!Array.isArray(tasks)) return [];
-  const valid = tasks.filter((task) => task && typeof task === 'object' && Array.isArray(task.files));
+  const valid = tasks
+    .filter((task) => task && typeof task === 'object' && !Array.isArray(task))
+    .map((task) => ({
+      ...task,
+      files: Array.isArray(task.files) ? task.files : []
+    }));
   const findings = [];
 
   for (const task of valid) {
