@@ -1,6 +1,6 @@
 {
   "id": "role-effort-fallback",
-  "revision": 6,
+  "revision": 7,
   "project": "agent2mind",
   "projectRoot": "/home/orca/projects/agent2mind",
   "objective": "Make effort and fallback model per role real (PRD T22 first slice, with its T20 checks): offer only values the role's runtime supports, apply them to the runtime, try fallbacks on provider failure, and block Apply on invalid values.",
@@ -141,7 +141,7 @@
       "capabilities": [
         "core"
       ],
-      "owner": "codex",
+      "owner": "claude",
       "files": [
         "src/mai-decision.mjs",
         "src/assessor.mjs",
@@ -313,6 +313,13 @@
       ],
       "impact": "high",
       "routine": false
+    }
+  ],
+  "operatorDecisions": [
+    {
+      "at": "2026-11-29",
+      "by": "operator",
+      "decision": "Dispatch R4 (qwen) and R6 (agy) despite JEV escalate (final round: R4 conf 0.19/inScope 0.31, R6 conf 0.50/inScope 0.67, both level best); R3 implemented by the Orchestrator (assessor = decision gate)."
     }
   ]
 }
