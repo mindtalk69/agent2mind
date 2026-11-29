@@ -1,0 +1,36 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t11b-quality-signal",
+  "base": "ce46707",
+  "head": "38d6ad8",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/model-evidence.mjs",
+      "line": 497,
+      "summary": "Acceptance grep still returns two lines because :497 (modelgrep) and :574 (OpenRouter) map republished AA fields incl. the retired coding/agentic names; per lead note 4 these are not the AA projection, and AA_FIELDS/aaEvidence no longer reference them. Expected, no action."
+    }
+  ],
+  "checks": [
+    "node --check src/model-evidence.mjs && node --check src/capability-registry.mjs -> OK",
+    "node --test test/model-evidence.test.mjs test/capability-registry.test.mjs -> 40 tests, 40 pass, 0 fail",
+    "npm test -> 1368 tests, 1368 pass, 0 fail, 0 skipped/todo",
+    "grep retired AA fields in src/model-evidence.mjs -> only lines 497 and 574 (republished mappings, allowed by lead note 4); no AA_FIELDS/aaEvidence projection row",
+    "sameModelId against 10 real docs/agents/fleet.json ids plus near-miss ranking rows -> glm-5.3 !~ opencode-go/glm-5.3-flash, kimi-k3 !~ kimi-code/k3.1-pro, gpt-6.2 !~ gpt-6.2-sol; only exact ids match",
+    "stale ranking direct check: fetch fail at +1d and backoff at +1d -> ok:true, stale:true, staleAt set, data present; at +8d -> ok:false; RANKING_MAX_STALE_MS=604800000, boundary 7d inclusive",
+    "createEvidenceCache.fail keeps lastGood {at,value}; post-fail get exposes it so catch path returns prior good value",
+    "adviseWorkers order via test/capability-registry.test.mjs:310 -> coding index 50=10pts > composite 68=14pts (stale=7pts) > general 60=6pts; docs task unchanged at general 6pts; factor text names source",
+    "AA projection test asserts only artificial_analysis_intelligence_index requested and emitted; retired fields in fixture not projected",
+    "resolveField isolation: buildModelProfile with [stale src-A, fresh src-B] same metric/value -> field stale:true but src-B observation stale stays false",
+    "no live network in tests: all refreshRegistry call sites inject ranking/noRanking; scheduler tests inject refresh; server tests set A2M_CAPABILITY_REGISTRY=off and/or A2M_FLEET_AUDIT=off",
+    "karpathy-guidelines rules 1-4: surgical (4 brief-listed files), simple (one small helper, no new deps), goal-driven with verify tests"
+  ],
+  "unverified": [
+    "no live AA/modelgrep/OpenRouter responses (external network prohibited by brief); validated via injected fetchImpl/cache/ranking only",
+    "real modelgrep coding ranking response shape (id, metric_value, 0-100 scale) not checked against a live payload",
+    "stale ranking persistence across process restarts (on-disk cache file) not exercised; tests used in-memory or stub caches",
+    "live quota/backoff timing and the A2M_CAPABILITY_REGISTRY server refresh path not exercised end-to-end"
+  ]
+}
