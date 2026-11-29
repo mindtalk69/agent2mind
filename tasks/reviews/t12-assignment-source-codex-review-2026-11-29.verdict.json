@@ -1,0 +1,50 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6.2-sol",
+  "task": "t12-assignment-source",
+  "base": "bac6d5a",
+  "head": "caf5585",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 90,
+      "summary": "A successful Projects Remove leaves the saved removal marker in place. Restoring the lane directly in fleet.json makes the marker pending again, and the next Apply drops the restored lane."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/scaffold.mjs",
+      "line": 311,
+      "summary": "Projects Rescan docs keeps ten lanes in fleet.json but replaces the ten-row AGENTS.md and CLAUDE.md tables with the one strategy row. The CLI policy writer also uses the strategy list."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/strategy.mjs",
+      "line": 424,
+      "summary": "An unlisted legacy lane with dispatches=true loses its recorded usage because the merge discards dispatches without carrying the value into usedHere."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 389,
+      "summary": "Listed opencode still receives the strategy lane label and provider on Apply, matching the pinned base and the brief's scope."
+    }
+  ],
+  "checks": [
+    "Reviewed the exact pinned diff, brief, PRD T12, and AGENTS.md rule 10. The changed files fit the brief allowlist.",
+    "Focused brief tests passed 27/27. npm test passed 1345/1345 on the isolated rerun.",
+    "The dry-run CLI plan exited 0. Syntax checks and git diff --check passed. No lint script is declared.",
+    "An in-memory plan using the committed strategy and fleet with project Apply enabled kept ten lanes and ten rows in each document, with maxConcurrent recomputed from 3 to 7.",
+    "Temporary fixture checks reproduced the stale removal and Rescan docs regressions, confirmed Assign clears the removal, and identified legacy usage loss.",
+    "Stub-DOM checks confirmed the Projects pending rules for partial strategy, additions, and removals. The global lane block matched the base byte for byte.",
+    "The passing suite and plan had temporary-directory write confinement and a loopback network guard. Both checked fleet files match the pinned Git blob."
+  ],
+  "unverified": [
+    "Live dashboard rendering and clicks.",
+    "Production Apply, provider calls, and dispatch through installed or project-private dispatchers."
+  ]
+}
