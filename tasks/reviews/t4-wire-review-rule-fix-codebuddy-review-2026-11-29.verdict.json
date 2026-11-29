@@ -1,0 +1,44 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t4-wire-review-rule-fix",
+  "base": "a5a49e3",
+  "head": "e123d22",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/review-gate.test.mjs",
+      "line": 189,
+      "summary": "The failing-intake test injects a planStore whose list() throws, which is swallowed inside submitReadyPlanTasks and surfaced via the null/null skipped entry read at src/assessment.mjs:1190-1192; the outer try/catch around await import('./plan-intake.mjs') at src/assessment.mjs:1181-1195 is not exercised. Scenario: a dynamic-import rejection (module syntax/load error) would still set planIntake.error and continue, but no test pins that path. Non-blocking: the brief explicitly permits either failure injection and the guard is present in code."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 625,
+      "summary": "Defaulting planIntake to !overrides.store means a caller that injects a custom assessment store for isolation but expects intake must explicitly pass planIntake: true, or ready plans stop being submitted with no error or log. Scenario: a future startAssessmentSupervisor refactor passes a store override in production without the flag; intake silently stops. This is the brief's chosen tradeoff (production has no store override and intake was confirmed on at runtime), recorded as an operational consequence, not a defect."
+    }
+  ],
+  "checks": [
+    "git diff --name-status a5a49e3 e123d22: 3 files modified, all on the brief Files allowlist; no out-of-scope edits",
+    "git diff --stat 4e531c1 HEAD: 4 files, +146/-14; the extra src/plan.mjs line is the round-1 export of requiresReview, not this round",
+    "node --check src/assessment.mjs: exit 0",
+    "node --test test/plan-intake-wiring.test.mjs test/review-gate.test.mjs: 58 tests, 58 pass, 0 fail, 0 skipped",
+    "npm test: 1436 tests, 1436 pass, 0 fail, 0 skipped",
+    "AGENT2MIND_PLANS=<temp plans.jsonl with one ready authorized plan> node --test test/assessment-supervisor.test.mjs test/assessment-recovery-budget.test.mjs: 17 tests, 17 pass, 0 fail, 0 skipped",
+    "B1 (lead decision: intended, not re-raised): high-impact under advisory locked by test/review-gate.test.mjs:144 and the matrix case at :125 plus the comment at src/assessment.mjs:1202; consistent with effectiveReviewPolicy/requiresReview at src/plan.mjs:525-536",
+    "S1: import and submitReadyPlanTasks wrapped in try/catch at src/assessment.mjs:1181-1195; planIntake.error set at :1192/:1194 and returned at :1347; review loop at :1197+ still runs; test/review-gate.test.mjs:189 asserts the error with only a review-gate job triggered",
+    "dsh N2: src/assessment.mjs:625 defaults intake off for an injected store; test/plan-intake-wiring.test.mjs:65 mocks fs.readFileSync and confirms no read of the default plan file",
+    "Real server assessor probe: AGENT2MIND_STATE in a temp dir, AGENT2MIND_PLANS on the ready plan, createAssessor with no store override: tick returned triggered [{reason:'plan intake'}] and planIntake {skipped: []}; production path src/server.mjs:414 -> startAssessmentSupervisor -> createAssessor() confirmed",
+    "Karpathy guidelines (AGENTS.md rule 10) checked: simplicity, surgical scope to allowlisted files, and a verify step for each change"
+  ],
+  "unverified": [
+    "Live dispatch and services: no servers on 7317/7417 and no external network; all submissions used fake dispatch and temp stores, so real Hermes dispatch, lane eligibility and JEV were not exercised",
+    "The outer dynamic-import failure branch is not covered by an automated test (N1); only the helper's internal scan-failure path is asserted",
+    "Full npm test was run without a ready plan in AGENT2MIND_PLANS; only the two named tests were run under that env, as the lead requested",
+    "Long-running supervisor behavior with a continuously growing real plan store (only two consecutive ticks exercised)",
+    "gate-push and JEV were not run (no tool/network in this review); scope was confirmed by direct git diff against the allowlist",
+    "The cumulative round-1 diff (4e531c1..a5a49e3) was inspected for file scope only; its behavior was reviewed in round 1 and is not re-reviewed here"
+  ]
+}
