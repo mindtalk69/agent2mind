@@ -711,9 +711,11 @@ export function buildPlan(s, scan, opts = {}) {
 // strategy at once, so restoring the lane by hand later is not undone by a stale marker (PRD T12,
 // codex review r2 B1). Only the `removed` fields of data/strategy.json are touched.
 // tmp + rename, so a crash mid-write cannot leave a truncated data/strategy.json (dsh review r3 N1).
-// Keeps the file's mode (a private 0600 strategy stays 0600, codex review r4 B2). When the directory
-// does not allow a new file (rename fails) the file is written in place instead (r4 B1); a failure of
-// both throws, so the caller can report it.
+// Keeps the file's mode (a private 0600 strategy stays 0600, codex review r4 B2). An existing file is
+// backed up first (review gate); a directory that refuses new files therefore fails closed at the backup,
+// before anything is written (T12 follow-ups, dsh review B1). The in-place fallback below remains only
+// for a permission error on the tmp write or rename after the backup succeeded; any failure throws, so
+// the caller can report it.
 function writeStrategyAtomic(file, data) {
   const text = JSON.stringify(data, null, 2) + '\n';
   let mode = 0o600;
