@@ -157,8 +157,13 @@ test('applyPlan prunes a carried-out removal with a mode-600 backup and preserve
   const before = JSON.stringify({ lanes: [{ agent: 'x' }] });
   const after = JSON.stringify({ lanes: [{ agent: 'codex' }] });
   fs.writeFileSync(fleetFile, before);
-  fs.writeFileSync(P.DATA_FILE, JSON.stringify({ projects: { demo: { agents: [], removed: ['x'] } } }));
+  const strategyBefore = JSON.stringify({ projects: { demo: { agents: [], removed: ['x'] } } });
+  fs.writeFileSync(P.DATA_FILE, strategyBefore);
   fs.chmodSync(P.DATA_FILE, 0o640);
+  const strategyDir = path.dirname(P.DATA_FILE);
+  const backupNames = () => fs.readdirSync(strategyDir)
+    .filter((name) => name.startsWith(path.basename(P.DATA_FILE) + '.agent2mind.bak.'));
+  const backupsBefore = new Set(backupNames());
   const result = S.applyPlan({
     changes: [{ target: 'project:demo', kind: 'fleet.json', file: fleetFile, before, after }]
   }, { confirm: true });
@@ -166,10 +171,31 @@ test('applyPlan prunes a carried-out removal with a mode-600 backup and preserve
   assert.equal(JSON.parse(fs.readFileSync(fleetFile, 'utf8')).lanes.some((lane) => lane.agent === 'x'), false);
   assert.equal(JSON.parse(fs.readFileSync(P.DATA_FILE, 'utf8')).projects.demo.removed, undefined);
   assert.equal(fs.statSync(P.DATA_FILE).mode & 0o777, 0o640, 'strategy mode preserved');
-  const backups = fs.readdirSync(path.dirname(P.DATA_FILE))
-    .filter((name) => name.startsWith(path.basename(P.DATA_FILE) + '.agent2mind.bak.'));
-  assert.ok(backups.length > 0, 'strategy backup exists');
-  assert.equal(fs.statSync(path.join(path.dirname(P.DATA_FILE), backups.at(-1))).mode & 0o777, 0o600);
+  const newBackups = backupNames().filter((name) => !backupsBefore.has(name));
+  assert.equal(newBackups.length, 1, 'Apply creates exactly one new strategy backup');
+  const backup = path.join(strategyDir, newBackups[0]);
+  assert.equal(fs.statSync(backup).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(backup, 'utf8'), strategyBefore);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+});
+
+test('write strategy to a new path without creating a backup', (t) => {
+  const dir = path.join(TMP, 'new-strategy');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'strategy.json');
+  const original = JSON.stringify({ projects: { demo: { agents: [], removed: ['grok'] } } });
+  const readFileSync = fs.readFileSync;
+  // The exported prune path reads first; mock that one read while keeping the target absent.
+  t.mock.method(fs, 'readFileSync', (name, ...args) => (
+    path.resolve(String(name)) === path.resolve(file) ? original : readFileSync(name, ...args)
+  ));
+  const changes = [{ target: 'project:demo', kind: 'fleet.json', file: '/x/fleet.json', after: JSON.stringify({ lanes: [] }) }];
+
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], file), true);
+  assert.equal(fs.existsSync(file), true);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).projects.demo.removed, undefined);
+  assert.deepEqual(fs.readdirSync(dir).filter((name) => name.includes('.agent2mind.bak.')), []);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 });
 
