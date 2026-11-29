@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/glm-5.3-flash",
+  "task": "env-shell-safe",
+  "base": "a27f11c",
+  "head": "edb1bb3",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "should-fix",
+      "file": "src/provider-registry.mjs",
+      "line": 478,
+      "summary": "envLine escapes the value but not the export name; the name comes from providerEnvKey (provider.auth.envKey in providers.json), which is validated only on save (validateProvider requires [A-Z][A-Z0-9_]*) and never re-validated by loadProviders on read. A hand-edited providers.json with auth.envKey like 'A$(touch /tmp/x)' makes envFileContent (src/strategy.mjs:332) emit 'export A$(touch /tmp/x)=\"...\"' into env.sh, and sourcing it (agent-dispatch does so on every run) executes the injected command — confirmed end-to-end by probe. Not dashboard-reachable (save path throws), so should-fix rather than blocking; buildPlan's login-file path is regex-gated (src/strategy.mjs:655) so .profile/.bashrc stay clean. Fix: validate/normalize the export name in envLine like the value, with a regression test mirroring the kimi-B2 test."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 153,
+      "summary": "SHELL_UNSAFE rejects $, backtick, quote, backslash, } and newlines but not glob metacharacters (*, ?, [). Per the repo's own comment (src/strategy.mjs:123-125) the dispatcher expands the flags variable unquoted, so '--x *' in extraFlags passes the save guard and would glob-expand against the dispatcher's cwd at dispatch time — wrong argv, no code execution, pre-existing behavior outside this brief's sourced-file/eval scope."
+    }
+  ],
+  "checks": [
+    "git diff a27f11c edb1bb3 read in full plus surrounding code: validateStrategy/envFileContent/compose/buildPlan/queueDot/replaceOrAppend, keyRef/envLine/providerEnvExports, loadProviders/validateProvider/normalizeProvider, providerEnv (provider-adapters), providerEnvKey/providerKeyFile/envVar, readEnvFlags, bin/agent-project provider-env use",
+    "all five prior findings re-verified closed: codebuddy B1 (MUSE_FLAGS login-file gate strategy.mjs:610-613 + subprocess test), codebuddy B2 (modelFlag/effort in the key list strategy.mjs:169-171), kimi B1 (exact vault-reference match provider-registry.mjs:474-477), kimi B2 (catalog $( value escaped, marker-file test), kimi N1 (} in SHELL_UNSAFE + test)",
+    "probes: escaping round-trip byte-exact through bash double-quoted sourcing ($( ), \" \\ ` } packed in one value, no execution, value identical); hand-edited providers.json auth.envKey injects into env.sh name position and executes on sourcing, .profile/.bashrc confirmed clean via the buildPlan regex gate",
+    "node --check src/strategy.mjs and src/provider-registry.mjs — clean",
+    "node --test test/env-default-flags.test.mjs — 4/4 pass",
+    "npm test — 1440/1440 pass, 0 fail, 0 skipped, 0 cancelled (matches implementer count)"
+  ],
+  "unverified": [
+    "/usr/local/bin/agent-dispatch itself (outside the repo) not read; unquoted-expansion claim behind N1 taken from repo comments",
+    "interactive-shell history expansion (!) in env.sh not tested; dispatcher sources it non-interactively",
+    "providerEnv keyValue path (literal key) verified unreachable from providerEnvExports by reading the single call site, not by execution",
+    "codex config.toml / goose config.yaml / pi settings.json injection (TOML/YAML/JSON, not shell-sourced) out of scope, not audited"
+  ]
+}
