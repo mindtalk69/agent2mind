@@ -185,3 +185,8 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | codebuddy | review | - | rate limited | 429 until 18:37 local; reviews moved to kimi/opencode
 2026-11-29 | muse | ui | public/roles.js, tests | done | Settings fix r1 (1455/1455); round 2 table design dispatched on top; one review for both
 2026-11-29 | codex | core | src/scan.mjs, src/verify.mjs | done | T25b fix: unreadable dispatcher = unknown (1446/1446); dsh+kimi review
+2026-11-29 | kimi | review | src/provider-registry.mjs | reject | env guard r3: B1 catalog value equal to exact vault ref still trusted -> r4 64613c6 (random marker, env-name re-check, docs); opencode r3 accept
+2026-11-29 | dsh+kimi | review | src/headless,agents,strategy,scan,verify,server | accept | T25b (+fix) accepted; notes N1-N5 (dsh) logged; merge waits for env guard (its base)
+2026-11-29 | codex | core | src/dispatch-patch.mjs, test | done | T25a fix: export -f run_template, child-shell test, set -f; dsh+kimi review
+2026-11-29 | muse | ui | public/roles.js, public/index.html, tests | done | Settings table to operator design (1461/1461); agy+dsh review whole Settings change
+2026-11-29 | claude | - | data/agents.json | fixed | codebuddy orNote: CodeBuddy CLI on a WorkBuddy account; T26 queued (provider kind -> WorkBuddy, keys from workbuddy.ai)
