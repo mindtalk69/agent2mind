@@ -1,0 +1,76 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t33-fix",
+  "base": "2b37d3c",
+  "head": "e1795b2",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/provider-vault.mjs",
+      "line": 196,
+      "summary": "The S1 fix does not store the key. validateProviderRegistration returns ok:true/status:'accepted' for a WorkBuddy key at provider-vault.mjs:196-199 but writes nothing; the dashboard then calls POST /api/providers/<id>/key with {test:true} and no force (public/app.js:11171-11172), the route calls testProviderCredential (src/server.mjs:1514), probeUrl throws WORKBUDDY_NO_PROBE, and the route returns 400 at :1515-1516 without reaching saveProviderKey. A new WorkBuddy provider is therefore added with validation.ok:true but no key file; the user sees 'Provider registered, but key not saved' and must use the separate Manage-providers force path. A direct probe in a temp stateDir confirmed validate ok:true, providerKeyFile('wb') absent, testProviderCredential ok:false, and only a direct saveProviderKey wrote the file. The new test at test/providers-six.test.mjs:261 calls validateProviderRegistration for the key path (plus a separate canBind assertion) but never checks the key file, so its 'stores the key' name is false. Fix: make testProviderCredential return a skipped success for workbuddy/codebuddy (like azure-cli), or skip the key test for these kinds, or send force:true from the registration flow; add a test that asserts providerKeyFile(id) exists after the registration/key flow."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "README.md",
+      "line": 480,
+      "summary": "README still contradicts T33. README.md:480-483 calls CodeBuddy a vendor-managed CLI with no model flag/catalog configured only in ~/.codebuddy/settings.json 'without passing a --model flag', while data/agents.json now sets flag:'--model', modelsCmd:['--help'], modelsParse:'supported-list', README.md:192 and GUIDE.md:164 say the opposite, and public/app.js:698 treats an agent as vendor-managed only when !a.flag. README.md:571 also says all eight catalog kinds are 'probed at <base>/models', but WorkBuddy is never probed (src/provider-vault.mjs:196, src/provider-discovery.mjs:47-50), as the same paragraph admits at :579. Update 480-483 and qualify 571."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/codebuddy-settings.test.mjs",
+      "line": 85,
+      "summary": "The new N2 heading check is vacuous when codebuddy is not on PATH: seen.advertised is then [], so the loop over Arguments:/Options:/Commands:/Usage: asserts nothing and a line-parsing regression would still pass. With installed codebuddy 2.187.0 the parser returned 26 ids and no heading leaked, and the dedicated parser test at :62 covers the exact list, so the current parser is correct. Add a hermetic fixture/stub-binary test so the guard does not depend on the host PATH."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/providers-six.test.mjs",
+      "line": 68,
+      "summary": "Stale test titles: :68 says 'Qwen and CodeBuddy need real endpoints' while the body now asserts workbuddy and old-kind codebuddy validate bare; :101 says 'all five kinds' while the loop covers five of the six catalog kinds and deliberately excludes WorkBuddy. Rename them to the current contract."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "tasks/claude-t33-fix.md",
+      "line": 16,
+      "summary": "The fix brief on main is byte-identical to tasks/claude-t33-workbuddy.md and its Files allowlist (:16-30) lists only src/, public/ and tests, but e1795b2 also changes data/agents.json, README.md and GUIDE.md. The lead notes explicitly requested those fixes, so they are authorized in practice, but the recorded Files scope does not match the diff; record the scope amendment in the brief."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/provider-adapters.mjs",
+      "line": 102,
+      "summary": "canBind applies canonicalKind to the adapter.supports check (:99) but passes the raw provider.kind to the experimental check (:102). No current adapter marks workbuddy/codebuddy experimental, so there is no behavior change today; canonicalize once (const kind = canonicalKind(provider.kind)) and use it for both checks."
+    }
+  ],
+  "checks": [
+    "Read tasks/claude-t33-fix.md and tasks/claude-t33-workbuddy.md on main (byte-identical), AGENTS.md 'Current direction' rule 10, .agents/skills/karpathy-guidelines/SKILL.md, docs/orchestration-policy.md review rules, and the round-1 dsh/opencode reports and verdicts",
+    "Read git diff 2b37d3c e1795b2 (14 files, +207/-21) and git show e1795b2 --stat (7 files, +49/-20), plus surrounding code in src/provider-vault.mjs, provider-registry.mjs, provider-kinds.mjs, provider-adapters.mjs, provider-discovery.mjs, src/server.mjs provider routes, public/app.js provider form/key flow, tests, README.md, GUIDE.md and data/agents.json",
+    "Brief verify: node --test test/providers-six.test.mjs test/codebuddy-settings.test.mjs test/notices.test.mjs test/provider-credit.test.mjs => 44 tests, 44 pass, 0 fail, exit 0 (round 1 was 43/42/1)",
+    "Full suite: npm test (node --test) => 1494 tests, 1494 pass, 0 fail, 0 skipped, 0 cancelled, 0 todo, exit 0, on the clean review worktree with committed data/agents.json",
+    "B1 roster fix: data/agents.json codebuddy has flag '--model', flagVerified true, modelsCmd ['--help'], modelsParse 'supported-list'; DEFAULT_AGENTS and byId('codebuddy') agree; test passes without live data",
+    "S1 probe: with a temp stateDir and an injected fetchImpl that throws 'must not fetch', validateProviderRegistration returned ok:true; providerKeyFile('wb') did not exist; testProviderCredential returned ok:false with WORKBUDDY_NO_PROBE; saveProviderKey wrote the file only when called directly. Read src/server.mjs:1510-1522 and public/app.js:11169-11177 (registration sends test:true, no force)",
+    "opencode N1: canBind applies canonicalKind at src/provider-adapters.mjs:99; all-adapter x all-kind test passes; only ADAPTERS.codebuddy lists workbuddy; raw {kind:'codebuddy'} now binds; experimental lookup remains raw (N4)",
+    "Alias/canonical boundaries: loadProviders, validateProvider, normalizeProvider, kindMeta and canonicalEndpoint canonicalize codebuddy -> workbuddy; the existing kind:codebuddy test keeps the same id, env names and no CODEBUDDY_BASE_URL when the endpoint is empty",
+    "No-network audit: probeUrl (src/provider-vault.mjs:93) and endpointFor (src/provider-discovery.mjs:44-50) still reject workbuddy/codebuddy before fetchWithAuth; the new validateProviderRegistration branch returns before testProviderCredential; the injected fetch was never called",
+    "Env/warning/logo: bound-codebuddy test still emits only a CODEBUDDY_API_KEY=$(cat ...) reference and no empty CODEBUDDY_BASE_URL; warning is set via textContent; WorkBuddy SVG test passes",
+    "Parser: installed codebuddy 2.187.0 --help parsed to 26 ids with no help heading leaked; exact-list parser test passes",
+    "node --check on every changed .mjs/.js file passes; git diff --check 2b37d3c e1795b2 is clean; package.json has no lint script (test: node --test only)",
+    "Read-only: git status --short empty; only the two report files added; no server on 7317/7417; no external network"
+  ],
+  "unverified": [
+    "No running dashboard/server or browser HTTP round trip (constraint: no servers on 7317/7417); B1 is established from a direct function-level probe plus the src/server.mjs and public/app.js code path",
+    "No real WorkBuddy key, endpoint, network probe or model discovery (no external network); the no-probe guard was checked with an injected fetchImpl that throws and was never called; Tencent's Token Plan terms were not fetched",
+    "No live Apply, dispatch or /usr/local/bin/agent-dispatch run; env exports and flag composition were checked by tests and code reading",
+    "codebuddy runtime behavior with CODEBUDDY_API_KEY in -p mode and CODEBUDDY_BASE_URL precedence was not exercised",
+    "The live /home/orca/projects/agent2mind/data/agents.json and vault were not used or modified; this review used the committed worktree only",
+    "README.md and GUIDE.md were read, not rendered; the docs findings are textual",
+    "src/mai-decision.mjs's configurable provider-key read path was not exercised (unchanged by this fix)",
+    "The fix brief's Files scope does not formally cover data/agents.json/README.md/GUIDE.md (N3); there is no amended brief on main to verify against"
+  ]
+}
