@@ -1,0 +1,56 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t3-event-tick",
+  "base": "c481399",
+  "head": "8303f60",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1407,
+      "summary": "External store appends can still be dropped until the 30 s interval, so R6's no-idle-wait target can be missed. (a) Once a tick's own store write sets storeFollowUpQueued at :1411, the flag is reset only once per tick() invocation (:1435), so during the follow-up tick an external submit/MCP append that lands after the follow-up's last relevant store read is discarded at :1410; the post-tick snapshot at :1443 then includes it, so the delayed watcher event is also ignored at :1407. (b) Even on a clean tick, an append whose watcher event is delivered after the tick is compared at :1407 against a storeVersionAfterTick taken at :1443 that already includes it, so it is ignored. Reproduced with a fake watch + temp store: tick1 self-writes and fires its own event, tick2 reads ['self1'], then appends 'external' and fires its event, delayed event after tick2 => exactly 2 ticks and reads [tick1: [], tick2: ['self1']]; 'external' is never read. Clean tick with append+event during the tick => 2 ticks (works); append during tick with event delivered after => 1 tick. The new 'store writes reported within a tick cannot keep re-queuing it' test (test/assessment-supervisor-events.test.mjs:107-120) covers only self-writes. Not blocking: no store record is lost and the 30 s interval still picks it up; the residual is latency. Fix by distinguishing the versions this tick wrote from external versions (or the brief's short post-tick cooldown) while keeping a hard bound, and add a regression test for an external append during a follow-up."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1396,
+      "summary": "watchFile's listener is (_, filename) => { if (filename === name) onChange(); }. Node's fs.watch may pass filename === null when the platform/filesystem does not report a name; null never equals the store basename or '.agent-status', so both the store watcher and every worktree watcher stay silent and the feature silently degrades to the 30 s interval without an error. Linux, the deployment target, reports filenames, so there is no current impact. Probe: fake watcher change(null) => 0 ticks in 400 ms. Treat null as a change (the listener is already scoped to this directory) or fall back to a stat comparison."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1349,
+      "summary": "dispatchedWorktreeDirs re-implements readRunStatus's 'git worktree list --porcelain -z' lookup with the module-global execAsync instead of the assessor's injected exec/readRunStatus (createAssessor passes overrides.exec at src/assessment.mjs:636; the original lookup is src/completion.mjs:32-43). Behaviour matches today and correctly supports custom worktree locations, but callers that inject exec for tests/sandboxing are bypassed and a future change to completion.mjs's porcelain parsing will not propagate; the brief says 'reuse whatever path helper deps.readRunStatus uses; find it, do not re-derive differently'. Grouping by projectRoot keeps the cost at one git process per root per tick. No production failure observed; a shared exported helper or passing the assessor's exec would remove the duplication."
+    }
+  ],
+  "checks": [
+    "git diff --stat/--numstat/--name-status c481399 8303f60 => 2 files, +303/-4: M src/assessment.mjs (117/4) and A test/assessment-supervisor-events.test.mjs (186/0); both in the brief Files allowlist; no package.json/lockfile, dependency, secret or src/server.mjs change",
+    "git diff --check c481399 8303f60 => clean; one commit (8303f60) on base c481399",
+    "node --check src/assessment.mjs && node --check test/assessment-supervisor-events.test.mjs => pass",
+    "node --test test/assessment-supervisor-events.test.mjs => 9 tests, 9 pass, 0 fail (~0.4 s)",
+    "node --test test/assessment*.test.mjs => 103 tests, 103 pass, 0 fail (~5.2 s)",
+    "npm test => 1..1405, tests 1405, pass 1405, fail 0, cancelled 0, skipped 0, todo 0, exit 0 (~19.1 s, Node v22.23.3)",
+    "red check: git archive c481399 into a temp tree + head test/assessment-supervisor-events.test.mjs => 0 pass, 9 fail; the same file on head => 9 pass, 0 fail",
+    "brief acceptance report: temp store + real fs.watch, append at +101 ms, tick at +354 ms, 1 tick, watching {store:true, worktrees:0}; well under 30 s",
+    "self-trigger: real fs.watch, tick writes and waits 100 ms for its own event => exactly 2 ticks then stopped (1.5 s); tick writes and returns before delivery => 1 tick; no endless loop",
+    "lead note 2 common case: external append during a clean tick with its event delivered during the tick => 2 ticks (queued follow-up)",
+    "lead note 2 lost cases: fake watch + temp store, tick1 self-write+event then tick2 external append+event => exactly 2 ticks, reads [tick1: [], tick2: ['self1']], external never read; append during tick with event after the tick => 1 tick",
+    "lead note 3: dispatchedWorktreeDirs groups by projectRoot (one git process per root, parallel Promise.all, timeout 5000, maxBuffer 1 MiB, per-root catch at src/assessment.mjs:1346-1360); refresh runs after every tick at :1445-1446; the supervisor is started inside the dashboard-supervisors Worker (src/server.mjs:434-440 calls runDashboardSupervisors; :413-419 starts it), not the HTTP loop",
+    "lead note 4: stop closes store and all worktree watchers (src/assessment.mjs:1463-1466); stale worktree watchers close at :1419-1423; sync watch throw and async 'error' both fall back to the interval (tests at test/assessment-supervisor-events.test.mjs:158-173); persistent:false at :1395; status().watching at :1468",
+    "lead note 5: fake watcher change(null) => 0 ticks in 400 ms (see N1)",
+    "lead note 6: gate-push -C . tasks/agent-codex-t3-event-tick.md c481399 8303f60 => {\"verdict\":\"escalate\",\"failed\":\"scope\",\"extra\":\"test/assessment-supervisor-events.test.mjs\"} because of the brief's ' (new file)' suffix; with only that suffix removed, gate-push --dry => {\"verdict\":\"dry-ok\",\"mode\":\"questions\",\"asked\":\"tests\",\"files\":[\"src/assessment.mjs\",\"test/assessment-supervisor-events.test.mjs\"]}; known false positive, diff is in scope",
+    "karpathy-guidelines (AGENTS.md:50-55): two small private helpers, no new dependency or speculative abstraction, no unrelated refactor, only the brief's two files; new tests are red on base and green on head"
+  ],
+  "unverified": [
+    "The worktree event path was exercised with the injected fake watch (the test creates a real git worktree but still injects the watcher); no real fs.watch was run against a live .agent-status write. The store path was verified with real fs.watch.",
+    "No multi-project/scale run of dispatchedWorktreeDirs: the one-git-process-per-projectRoot shape, 5 s timeout and per-root catch were reviewed statically, not measured with many roots and dispatched jobs.",
+    "The null-filename behaviour is code-level and fake-watch only; no non-Linux platform was available.",
+    "The implementer's own timestamp report is not part of the branch commit; the brief's acceptance proof was reproduced independently rather than checked against a committed transcript.",
+    "No live server, dashboard, worker thread or real dispatch was started; the supervisor was exercised through unit/probe harnesses only. No concurrent multi-process append race beyond the deterministic fake-watch ordering.",
+    "No real JEV/network call was involved; the S1 window was reasoned from the code and the up-to-5 s git refresh, not measured with a live JEV call."
+  ]
+}
