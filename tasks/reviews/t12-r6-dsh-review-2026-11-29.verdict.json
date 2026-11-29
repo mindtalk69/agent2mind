@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t12-r6",
+  "base": "031d74e",
+  "head": "0558bc0",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 730,
+      "summary": "The permission-error fallback is still a truncating in-place write and saveStrategy (src/strategy.mjs:187) still writes in place with no .agent2mind.bak backup, so a crash inside the fallback window can lose the strategy. This is the r5 N1 trade-off the operator accepted for the final round; the r5 B3 non-permission corruption vector is closed, so it is not a gate failure."
+    },
+    {
+      "id": "N8",
+      "severity": "note",
+      "file": "test/strategy-removed.test.mjs",
+      "line": 136,
+      "summary": "The new regression calls pruneRemovedAfterApply directly (:136, :145); it never drives applyPlan. Removing or bypassing the prune call at src/strategy.mjs:764 would leave the suite green while Apply again reports success without clearing the marker. Coverage improvement, not a gate failure; the path was exercised by a temporary end-to-end probe."
+    },
+    {
+      "id": "N10",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 745,
+      "summary": "read() collapses every read failure to null, so the throw reports only 'cannot read <file>' and loses EACCES/ENOENT. The throw also fires before checking whether any project has a pending removal, so an unreadable strategy turns a successful fleet Apply into applied:false even when nothing needed clearing. Conservative and acceptable; surfacing the error code and skipping the throw when the readable strategy proves no marker is pending would be nicer."
+    }
+  ],
+  "checks": [
+    "Reviewed only 031d74e..0558bc0 (git show 0558bc0): two files, src/strategy.mjs and test/strategy-removed.test.mjs, both in the T12 brief's Files allowlist; no dependency/lockfile/secret/unrelated change; git diff --check clean; no conflict markers.",
+    "npm test: 1362/1362 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (18.9 s); one more test than r5's 1361.",
+    "Brief focused tests (node --test test/strategy.test.mjs test/projects.test.mjs): 27/27 pass, exit 0. test/strategy-removed.test.mjs: 10/10 pass, exit 0.",
+    "node src/cli.mjs plan: exit 0, bedool fleet.json 150->150, CLAUDE.md 571->571, AGENTS.md 966->966, 3 files, 1 privileged item, no write.",
+    "node --check on both changed JS files passed.",
+    "Head vs base (git archive 031d74e) prune probes: unreadable strategy -> head throws 'cannot read ...', base returns false; invalid JSON -> head throws SyntaxError, base returns false; EISDIR non-permission failure -> head throws EISDIR and leaves the file byte-identical, base returns true and rewrites it (CHANGED); EACCES fallback in a 0555 dir -> head returns true, marker cleared, mode 0600, no temp file.",
+    "End-to-end applyPlan probes (temp HOME/DATA/STATE): unreadable strategy -> head applied:false with the cleanup error, fleet written, marker kept; base applied:true, errors:[], marker kept (r5 B1 reproduced on base). Read-only strategy dir -> head applied:true, errors:[], marker cleared, mode 0600, no temp file. Invalid JSON -> head applied:false with the parse error.",
+    "New regression run against the base implementation with the head test file: 1 fail (/cannot read/ assertion), green at head; the EISDIR/no-truncation half is also red on base per the direct probe.",
+    "No server was started, no listener on 7317/7417, no external network; git status clean after probes apart from these report files."
+  ],
+  "unverified": [
+    "Live Projects dashboard and the real HTTP Apply/rescan routes (servers on 7317/7417 are out of scope); the probes call the same applyPlan/pruneRemovedAfterApply functions.",
+    "No real Apply against production project data; all probes used temporary AGENT2MIND_DATA/AGENT2MIND_STATE/HOME and temp fleet.json files.",
+    "Crash/durability and fsync behaviour were not injected; the in-place fallback window and missing backup are recorded as N1, not measured.",
+    "Concurrent writers from separate processes were not exercised (the temp name is per-process).",
+    "Non-Linux EPERM/EROFS behaviour was not exercised; probes ran on Linux as uid 999(orca), umask 0022. As root, chmod 0555 would not exercise the read-only fallback.",
+    "JEV / external model evidence was not needed for this review."
+  ]
+}
