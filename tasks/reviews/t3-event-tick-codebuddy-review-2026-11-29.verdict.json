@@ -1,0 +1,60 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t3-event-tick",
+  "base": "c481399",
+  "head": "8303f60",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1443,
+      "summary": "End-of-tick version snapshot swallows a late watcher event for an external append that landed during the tick: storeVersionAfterTick (:1443) is read from the file's current state, so :1407 discards the notification because it matches. Probe: external append during tick 1, event delivered after the tick's snapshot -> calls stays 1 (job waits for the 30s interval). Fallback bounds it; should-fix, not blocking."
+    },
+    {
+      "id": "B2",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1410,
+      "summary": "storeFollowUpQueued mutes genuine external events during the follow-up tick: the guard is reset once per tick() invocation at :1435, outside the do/while at :1437-1448, so :1410 suppresses events in the follow-up iteration. Probe sequence tick-1 > tick-2 > external-append > external-event-fired ends with no tick-3. Interval fallback bounds it; should-fix, not blocking."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1396,
+      "summary": "onChange fires only when filename === name. Linux inotify reports a directory-watch filename (target platform, verified), but platforms returning a null filename would never wake on store/status changes and would silently fall back to the 30s interval. Suggest calling onChange on null filename and letting the version check dedupe."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1349,
+      "summary": "dispatchedWorktreeDirs re-implements readRunStatus's git worktree list command (same args, 5000ms timeout, 1MiB buffer) rather than reusing a helper; readRunStatus (src/completion.mjs:33-45) exports no path helper and the brief limits Files to assessment.mjs plus the test, so the duplication is faithful today but can drift if the status lookup changes."
+    }
+  ],
+  "checks": [
+    "git diff c481399 8303f60 read in full: +303/-4 across exactly two brief-listed files (M src/assessment.mjs, A test/assessment-supervisor-events.test.mjs); git diff --check clean",
+    "node --check src/assessment.mjs: OK",
+    "node --test test/assessment-supervisor-events.test.mjs: 9 tests, 9 pass, 0 fail (~0.28s)",
+    "npm test: 1405 tests, 1405 pass, 0 fail, 0 cancelled, 0 skipped (~54.7s)",
+    "Acceptance demo (temp store, fake assessor, real fs.watch): warm tick at +4001ms; external job line appended at +5002ms woke a tick at +5253ms (251ms latency); 2 ticks total after 2.3s post-append (no self-loop). No demo artifact was committed in 8303f60, so I ran it myself.",
+    "Lead note 1 (self-trigger loop): probes with every-tick writes and in-tick own-write events end at 2 ticks, not a loop; storeVersionAfterTick (:1443) and storeFollowUpQueued (:1410, reset at :1435 outside the do/while) bound follow-ups to one per tick() invocation",
+    "Lead note 2 (lost wake-ups): confirmed normal append wakes via size/mtimeNs version difference; B1 and B2 identify two orderings where the notification is swallowed, both bounded by the interval at :1453",
+    "Lead note 3 (git worktree cost/timeout/thread): one git worktree list per distinct projectRoot per tick (Map grouping :1337-1344, Promise.all :1346), timeout 5000ms/maxBuffer 1MiB :1350, errors swallowed :1358/:1446; runs in the supervisor worker thread created at src/server.mjs:434-440, not the HTTP loop",
+    "Lead note 4 (lifecycle/fallback): stop() closes store + worktree watchers and clears debounce (:1457-1467); watchers for jobs leaving dispatched are closed (:1419-1423); sync/async watch errors clear registry entries and interval keeps ticking (:1398, :1414, :1426); all watches use persistent:false and recursive:false (:1395)",
+    "Lead note 5: null-filename portability gap documented as N1",
+    "Lead note 6: gate-push scope escalation on the new test file treated as the known false positive; not raised",
+    "Surrounding code read: src/completion.mjs:33-45 (readRunStatus), src/assessment.mjs:158-270 (store appendFileSync/lock), src/server.mjs:402-469 (supervisor worker)",
+    "karpathy-guidelines: only brief-listed files changed, no new dependency, no refactor of tick()/server/store, nine focused tests plus full suite green; B1/B2 noted as incomplete guard logic",
+    "Read-only review: only the two report files written; no implementation file modified, no server on 7317/7417, no external network"
+  ],
+  "unverified": [
+    "No live service or real dispatch: demo used a fake assessor, so a full a.tick() (network evidence, JEV, dispatch) interacting with watcher events was not observed end-to-end",
+    "B1/B2 reproduced with injected/fake watchers and synchronous event delivery; inotify delivery latency on the production host under load was not measured",
+    "No multi-process stress test of concurrent external appenders against one assessment store",
+    "Non-Linux platforms (N1 null filename) not executed",
+    "No second independent reviewer verdict available at review time; gate-push/JEV and external network out of scope by constraint"
+  ]
+}
