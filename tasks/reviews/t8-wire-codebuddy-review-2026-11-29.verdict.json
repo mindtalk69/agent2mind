@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t8-wire",
+  "base": "3f643ae",
+  "head": "26b2808",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/plan.mjs",
+      "line": 612,
+      "summary": "Reviewer-gate tasks (taskType review, files tasks/*.review.md) get a false-positive task-type-mismatch advisory because the lint's *.md rule implies docs; advisory only, dispatch unaffected. Concrete: gemini-provider.plan.json G2 detail 'G2 touches only docs files but is typed review'."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/plan.mjs",
+      "line": 612,
+      "summary": "Two unknown declared types on one task yield two blocking task-type-unknown findings with the same id (finding() builds severity:code:taskId at line 427). Concrete: taskType 'deploy' + capabilities ['devops'] -> two findings id 'blocking:task-type-unknown:A'. Gate still blocks correctly; only keyed-list rendering could collide."
+    }
+  ],
+  "checks": [
+    "git diff 3f643ae 26b2808: only src/plan.mjs (+5) and test/plan-task-type-lint.test.mjs (+26), no out-of-scope file",
+    "node --check src/task-type-lint.mjs: OK",
+    "node --test test/task-type-lint.test.mjs: 13 pass, 0 fail",
+    "node --test test/plan-task-type-lint.test.mjs: 2 pass, 0 fail",
+    "npm test: 1396 pass, 0 fail, 0 skipped",
+    "blocking/advisory mapping: lint.severity drives both array placement and finding().severity consistently; probe confirmed unknown->blocking, mismatch->advisory",
+    "import cycle: plan.mjs -> task-type-lint.mjs -> ladder.mjs -> health.mjs -> {paths,agents}.mjs, no edge back to plan.mjs",
+    "all 7 tasks/*.plan.json parsed and validated: task types core/ui/review/research/docs/api all known; zero new blocking findings",
+    "fleet lane capabilities core/docs/migration/research/review/ui all in KNOWN_TYPES",
+    "reviewer-gate tasks (taskType review) pass the blocking unknown check; prior B1 empty-taskType false positive confirmed resolved",
+    "karpathy rule 10: minimal, surgical, no new dependency or weakened test",
+    "read-only review: no implementation file written, no servers, no external network"
+  ],
+  "unverified": [
+    "gate-push, JEV and external-network behavior (out of scope by constraint)",
+    "no second (muse) t8-wire verdict present at review time",
+    "live service runtime plan state not inspected (no servers started)",
+    "duplicate finding-id rendering in the dashboard reasoned from finding() id format, not observed in a browser"
+  ]
+}
