@@ -1,0 +1,46 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t4-followups",
+  "base": "5a51141",
+  "head": "f6c877a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1164,
+      "summary": "Supersede is guarded by taskType === 'review' at :1164 and :1181. The brief's item 3 is scoped to a stale review attempt, so the guard is a faithful reading. Scenario outside that scope: a stale implementation job whose plan dispatch.attemptId was replaced would fall through to block(awaiting-orchestrator), a non-final state that plan-intake treats as an active job (src/plan-intake.mjs:7,:13), skipping a fresh submission. Not reached in normal recovery because api.decide supersedes the old job at :1129 before submitting the replacement. Scope judgment for the lead, not a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1172,
+      "summary": "The else-if (job.task.reviewOf) failure branch reports awaiting-orchestrator with no stale-attempt check. Scenario: a review-gate job (always carries reviewOf, src/review-gate.mjs:66) whose plan review task was redispatched fails with nonzero exit and stays non-final instead of superseded. No resubmission deadlock: review-gate jobs carry no planId, plan-intake excludes origin === 'reviewer-gate' (src/plan-intake.mjs:21), and a fresh review gets a new task id from the new implementation attempt (src/review-gate.mjs:39-41). The brief asks only for branches that return stale-attempt; this branch returns none. Non-blocking observation."
+    }
+  ],
+  "checks": [
+    "git diff --stat 5a51141 f6c877a: 4 files, +180/-6; all on the brief Files allowlist (src/assessment.mjs, src/plan.mjs, test/plan-intake-wiring.test.mjs, test/review-gate.test.mjs); no out-of-scope edits",
+    "git status --short data/: empty output",
+    "node --check src/assessment.mjs: exit 0",
+    "node --check src/plan.mjs: exit 0",
+    "node --test test/plan-intake-wiring.test.mjs test/review-gate.test.mjs: 63 tests, 63 pass, 0 fail, 0 cancelled, 0 skipped",
+    "npm test: 1441 tests, 1441 pass, 0 fail, 0 cancelled, 0 skipped (numbered subtests 1..1438); matches implementer's 1441/1441",
+    "Dedupe: test/plan-intake-wiring.test.mjs:92-133 drives error/same-error/success/error and asserts inbox counts 1/1/1/2, distinct UUID, and 300-char truncation; previousPlanIntakeError at src/assessment.mjs:654 lives in the createAssessor closure, and startAssessmentSupervisor calls a.tick() repeatedly on one assessor (:1420,:1487)",
+    "Injectable import default unchanged: src/assessment.mjs:627 default () => import('./plan-intake.mjs'), called at :1192",
+    "Intake event shape matches brief exactly at src/assessment.mjs:1210-1215; both failure sources covered (throw :1202-1204, null/null skipped :1199-1201); src/notices.mjs untouched",
+    "superseded severity is info: src/assessment.mjs:686 severity list excludes superseded; both new tests assert {status:'superseded', severity:'info'}",
+    "markDispatched clears failure/revalidationRequired/previousState at src/plan.mjs:992-994, pinned by test/review-gate.test.mjs:200-220 after recordFailure + authorizeRecovery set them",
+    "No plan-intake deadlock: superseded is in FINAL_JOB_STATES at src/plan-intake.mjs:7 and excluded from the active-job map at :13; wired tests at test/plan-intake-wiring.test.mjs:150-175 and test/review-gate.test.mjs:253-267 assert the stale job becomes superseded and a fresh review/intake job is triggered",
+    "Completion-loop stale-attempt sites enumerated: markVerifying via updatePlan (:1154-1162, stale at :1157, handled :1164) and api.failure (:1175-1178, stale at :1050, handled :1181); the api.decide stale check at :1124 is outside the loop; task-not-active and revision errors still block",
+    "Karpathy guidelines (AGENTS.md rule 10, .agents/skills/karpathy-guidelines/SKILL.md) checked: surgical four-file scope, one small shared helper instead of duplication, no speculative config, and a verify step (test) for each change"
+  ],
+  "unverified": [
+    "Live dispatch and services: no servers on 7317/7417 and no external network; job completions used injected readRunStatus/record, so real worker status reads, JEV and lane eligibility were not exercised",
+    "Real coordination-inbox writes: only an injected inbox was tested; writeInbox at src/assessment.mjs:601-607 was not exercised",
+    "Long-running supervisor behavior with a continuously growing real plan store (only consecutive in-memory ticks exercised)",
+    "Multi-process/concurrent claim of the same stale review job was not reproduced; reasoning relies on the claim guard at src/assessment.mjs:1149 and api.failure:1039-1043",
+    "gate-push and JEV were not run (no tool/network in this review); scope was confirmed by direct git diff against the allowlist"
+  ]
+}
