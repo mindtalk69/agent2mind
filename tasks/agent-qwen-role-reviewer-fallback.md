@@ -18,7 +18,7 @@ Files:
 - Incorrect-result impact: moderate - the wrong first reviewer is picked; the review itself still runs.
 - Review depth: moderate.
 - Independent reviewer: dsh (RV1) and codebuddy (RV2), separate sessions, after all plan tasks.
-- Base: 9ff66be (branch claude/role-effort-fallback)
+- Base: branch claude/role-effort-fallback at dispatch (exact sha in /srv/orca/briefs/agent2mind/<dispatch>.base)
 - Head or immutable artifact: fill at review handoff
 
 ## Scope

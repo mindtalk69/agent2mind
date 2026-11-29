@@ -19,7 +19,7 @@ Files:
   drops or reorders entries would silently change the operator's fallback order.
 - Review depth: moderate.
 - Independent reviewer: dsh (RV1) and codebuddy (RV2), separate sessions, after all plan tasks.
-- Base: 9ff66be (branch claude/role-effort-fallback)
+- Base: branch claude/role-effort-fallback at dispatch (exact sha in /srv/orca/briefs/agent2mind/<dispatch>.base)
 - Head or immutable artifact: fill at review handoff
 
 ## Interfaces (fixed - do not change the server)
