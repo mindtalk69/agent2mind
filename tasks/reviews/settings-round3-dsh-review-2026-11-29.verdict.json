@@ -1,0 +1,47 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "settings-round3",
+  "base": "b50b354",
+  "head": "f231e60",
+  "findings": [
+    {
+      "id": "R3-N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 674,
+      "summary": "applyRole records a failed Apply as testState={state:'bad'}, so tableFooter (public/roles.js:447) counts it as a role 'tested' and shows '1 of 5 roles tested - 1 failed' even though no connection Test ran; concrete: Apply Orchestrator with a server-rejected model (400), switch to Table, red dot plus tested/failed footer. The brief explicitly permits 'fail with the error', so non-blocking; a separate apply-error state would keep the footer meaning connection tests only."
+    },
+    {
+      "id": "R3-N2",
+      "severity": "note",
+      "file": "test/roles-ui.test.mjs",
+      "line": 737,
+      "summary": "The new restore test makes /api/roles/restore throw, but the normal server failure shape is HTTP 200 {ok:false,error} (src/server.mjs:795-798, src/role-config.mjs:122-128), handled by the untested else branch at public/roles.js:699-700; concrete: unreadable backup returns {ok:false,error:'backup unreadable'}, gate shows the error and finally re-enables, but no test asserts that branch. Code reviewed by inspection; non-blocking."
+    }
+  ],
+  "checks": [
+    "git diff --stat/--numstat/--name-only b50b354 f231e60: exactly public/roles.js and test/roles-ui.test.mjs, +189/-15; no src/, public/index.html, public/style.css, package.json or lockfile change",
+    "git diff --check b50b354 f231e60: clean",
+    "node --check public/roles.js: pass",
+    "node --test test/roles-ui.test.mjs: 32 tests, 32 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (~1.62 s)",
+    "npm test: 1469 tests, 1469 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (~30.9 s), exit 0",
+    "B1: cleared live model and provider switch that resets the model both render an em dash, not the saved m2/custom-x; tests test/roles-ui.test.mjs:668,680; code public/roles.js:470-474",
+    "S1: apply returning a 200 {ok:false} body and apply throwing both clear is-testing and record the error in the table; tests test/roles-ui.test.mjs:695,718; code public/roles.js:671-685",
+    "S2: a thrown restore failure shows the error in #roles-gate and re-enables the button; test test/roles-ui.test.mjs:737; code public/roles.js:688-707",
+    "N1 (dsh): table Role column renders the five short names; cards keep long labels; test test/roles-ui.test.mjs:754; code ROLE_SHORT public/roles.js:16-22 and render:478",
+    "N1 (agy): Test button aria-label carries the per-role result; test test/roles-ui.test.mjs:767; code public/roles.js:480-486",
+    "S3: pressed toggle adds an inset 1px var(--selection) ring; --selection is #45D9FF dark and #007A99 light (public/style.css:6,65); source-level test test/roles-ui.test.mjs:793",
+    "Design invariants: exactly 3 headers, 5 rows, icon-only toggle with aria-pressed, exact footer strings, Test/Test all never save or apply, escaping test test/roles-ui.test.mjs:652 all pass; footer semantics caveat is R3-N1",
+    "Environment: no chromium/firefox/playwright or jsdom installed; no server started or queried; no external network"
+  ],
+  "unverified": [
+    "Visual rendering in a browser: light/dark pressed state, computed contrast, row height, narrow horizontal scroll and spinner/tooltip visuals were not observed; the S3 test is a source-level regex, not a rendered contrast check.",
+    "Live provider connection tests: no external network, so footer ok/fail states were exercised with stub responses only.",
+    "Live dashboard/API read on this worktree: no server was started because of the 7317/7417 constraint.",
+    "Live Save/Apply/Restore/Discard mutations: no live server; those paths are covered by stub tests only.",
+    "Red check: the new tests were not run against a rebuilt b50b354 tree, so they were not proven to fail on the base.",
+    "Restore {ok:false} body path: reviewed by code only; see R3-N2.",
+    "Implementer's own report beyond the commit message: the 1469/1469 count was verified independently by rerunning npm test, not compared with a separate report."
+  ]
+}
