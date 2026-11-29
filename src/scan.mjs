@@ -4,7 +4,7 @@ import { hostname, userInfo } from 'node:os';
 import { execFile, execFileSync } from 'node:child_process';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar } from './agents.mjs';
+import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar, runTemplate } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { providerModels } from './providers.mjs';
@@ -178,9 +178,17 @@ export function readCatalog() {
   return out;
 }
 
+export function dispatcherBranches(raw = read(P.DISPATCH)) {
+  const source = raw || '';
+  const cmdRun = source.match(/^cmd_run\(\)[ \t]*\{([\s\S]*?)^}/m)?.[1] || '';
+  const whitelist = cmdRun.match(/^[ \t]*case[ \t]+\$agent[ \t]+in[ \t]+([a-z][a-z0-9_-]*(?:\|[a-z][a-z0-9_-]*)*)\)[ \t]*;;/m)?.[1];
+  const runAgent = source.match(/^run_agent\(\)[ \t]*\{([\s\S]*?)^}/m)?.[1] || '';
+  const ids = whitelist ? whitelist.split('|') : [...runAgent.matchAll(/^[ \t]*([a-z][a-z0-9_-]*)\)/gm)].map((m) => m[1]);
+  return { ids: new Set(ids), generic: source.includes('run_template()') };
+}
+
 // default flags live in the dispatcher: `codex) need codex; codex exec ${CODEX_FLAGS:---approve-for-me} "$prompt" ;;`
-export function readDispatcherDefaults() {
-  const raw = read(P.DISPATCH);
+export function readDispatcherDefaults(raw = read(P.DISPATCH)) {
   const out = {};
   if (!raw) return out;
   const re = /^\s*([a-z][a-z0-9]*)\)\s*need\s+\w+;\s*\w+\s+\w*\s*\$\{([A-Z_]+):-([^}]*)\}/gm;
@@ -460,7 +468,9 @@ export function scanAgents() {
 
 function* agentEntries(modelsFor, providerModelsFor = providerModels) {
   const catalog = readCatalog();
-  const dispatch = readDispatcherDefaults();
+  const dispatcher = read(P.DISPATCH);
+  const dispatch = readDispatcherDefaults(dispatcher);
+  const { ids: branches, generic } = dispatcherBranches(dispatcher);
   const env = readEnvFlags();
   const pi = readPiSettings();
   const codex = readCodexConfig();
@@ -514,12 +524,19 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     if (def.id === 'cline' && modelFromFlags && !advertised.includes(modelFromFlags)) advertised.unshift(modelFromFlags);
     let models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
+    const template = runTemplate(def);
+    let dispatchVia = null;
+    if (def.dispatchable !== false) {
+      if (branches.has(def.id)) dispatchVia = 'branch';
+      else if (generic && template && def.headless?.test?.ok === true) dispatchVia = 'template';
+    }
     yield {
       id: def.id, lane: def.lane, bin: def.bin, binPath, ready: !!binPath,
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models, advertised,
       flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote, headless: def.headless || null, research: def.research || null,
-      source: def.source || 'manual', addedAt: def.addedAt || null, dispatchable: def.dispatchable !== false,
+      source: def.source || 'manual', addedAt: def.addedAt || null,
+      dispatchable: dispatchVia !== null, runTemplate: template, dispatchVia,
       settingsFile: def.settings ? P.expand(def.settings) : null,
       // codex/goose: the file that owns the model, and whether it overrides --model.
       configFile: def.id === 'codex' && codex.present ? codex.file

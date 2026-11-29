@@ -1,6 +1,13 @@
 // Known non-interactive contracts for CLIs that need more than top-level --help.
 // These are documentation facts, not proof of local auth or a model response.
 export const HEADLESS = {
+  kilocode: {
+    helpArgs: ['run', '--help'],
+    required: ['--auto'],
+    command: 'kilocode run --auto "$prompt"',
+    run: ['kilocode', 'run', '--auto'],
+    docs: 'kilo run --help (7.8.40)'
+  },
   goose: {
     helpArgs: ['run', '--help'],
     required: ['-t', '--no-session'],

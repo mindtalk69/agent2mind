@@ -242,16 +242,27 @@ or brief templates — use `bootstrap` for that.
   fallback; a found headless command is attached, otherwise the agent is registered as unverified.
   Known contracts (Goose, Cline) are probed through their real subcommand help. A new agent
   appears with a **scanned · new** badge and an amber **needs setup** state until it has a default model
-  and verified flag; **dispatch unsupported** means `agent-dispatch` has no branch for it yet.
+  and verified flag. **Dispatch unsupported** means the roster disables dispatch or the scanner
+  finds no built-in branch or live-verified generic run template for that CLI.
 - **Verify**: press **Verify** on a card for read-only checks and copyable manual steps. Context7 is
   documentation only; it cannot prove the local binary, auth or model response.
 - **Remove**: `×` on the card. History stays in the routing logs; only the roster entry goes away.
 
-An agent whose binary isn't on PATH is registered but shown **not ready** — honest, not broken.
-**Dispatch unsupported** is narrower than “can only be run by hand”: it means the shared dispatcher
-has no branch. Cline and Freebuff are the current examples; Kimi had that status until 2026-11-10,
-when it gained the shared branch and a roster flag. [`docs/KIMI.md`](docs/KIMI.md) has the check, the
-per-account login and the regeneration route (`tools/patch-dispatcher.mjs`).
+An agent whose binary isn't on PATH is shown as **not ready**.
+
+#### Adding an agent without a dispatcher branch
+
+Register the agent through `POST /api/agents` with a `headless.run` argv prefix starting with its
+`bin`, such as `["demo", "run"]`. Kilocode already has the `kilocode run --auto` template.
+Enable the agent and **Apply** to export `A2M_RUN_<ID>` in `env.sh`.
+
+Generate the generic fallback once with `node tools/patch-dispatcher.mjs --agent generic --out ~/agent-dispatch.new`.
+The operator can use the [README's install commands](README.md#adding-an-agent-without-a-dispatcher-branch)
+to back up and replace the shared dispatcher.
+
+Verify with a live test by sending `{"live":true}` to `POST /api/agents/<id>/verify`. Once the
+generic fallback is installed and the live check records a pass, an agent that allows dispatch
+becomes dispatchable.
 
 ### 4.5 Create a new project
 
