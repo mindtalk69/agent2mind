@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import * as P from './paths.mjs';
@@ -465,13 +466,22 @@ function keyRef(id, { stateDir = P.STATE_DIR } = {}) {
   return file;
 }
 
-function envLine(name, value) {
+const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
+
+// `keyMarker` is a random token handed to the adapter in place of the vault path for this call only,
+// so the one command substitution env.sh may contain - the vault reference - cannot be forged by a
+// catalog value (endpoint, deployment, model): those are escaped like any other value. The variable
+// name comes from providers.json too and is re-checked here, not only on save.
+function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
+  if (!ENV_NAME.test(String(name))) return null;
   const raw = String(value);
-  // The key reference is a deliberate command substitution; everything else
-  // (endpoint, model) must not expand shell variables or backticks.
-  const safe = raw.startsWith('$(')
-    ? raw.replace(/\\/g, '\\\\')
-    : raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`');
+  // One export per line: env.sh rewrites keep operator lines by matching `export X=` per line, so a value
+  // with CR/LF would split into a second line that a later rewrite keeps unescaped. Leave it out.
+  if (/[\r\n]/.test(raw)) return null;
+  if (keyMarker && keyFile && raw === `$(cat "${keyMarker}" 2>/dev/null)`) {
+    return `export ${name}="$(cat \"${keyFile}\" 2>/dev/null)"`;
+  }
+  const safe = raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\$/g, '\\$').replace(/`/g, '\\`');
   return `export ${name}="${safe}"`;
 }
 
@@ -487,13 +497,16 @@ export function providerEnvExports(strategy, { file = providersFile(), stateDir 
       const provider = providerById(id, { file });
       if (!provider) continue;
       const model = providerModelFor(strategy, entry.id, id);
+      const keyFile = provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir });
+      const keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
       const env = providerEnv(provider, {
-        keyFile: provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir }),
+        keyFile: keyMarker,
         model,
         agentId: entry.id
       });
       for (const [name, value] of Object.entries(env)) {
-        const line = envLine(name, value);
+        const line = envLine(name, value, { keyMarker, keyFile });
+        if (!line) continue;
         if (seen.has(line)) continue;
         seen.add(line);
         out.push(line);

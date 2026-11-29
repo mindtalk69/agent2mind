@@ -147,6 +147,12 @@ export function safeTargets(targets) {
   });
 }
 
+// env.sh is sourced by agent-dispatch, and agent values are written inside double quotes
+// (`export X="${X-value}"`): `$`, a backtick, `"` or `\` would run or break shell code there, and
+// `}` would end the `${X-...}` default early and corrupt the value.
+const SHELL_UNSAFE = /[$`"\\}\r\n]/;
+export const shellUnsafe = (value) => SHELL_UNSAFE.test(String(value ?? ''));
+
 export function validateStrategy(s) {
   const errors = [];
   if (!s || typeof s !== 'object' || !Array.isArray(s.agents)) return ['strategy.agents must be an array'];
@@ -159,13 +165,17 @@ export function validateStrategy(s) {
     for (const key of ['baseFlags', 'extraFlags']) {
       if (a[key] != null && /[\r\n]/.test(String(a[key]))) errors.push(`${a.id}: ${key} must be a single line`);
     }
+    // Every field compose() folds into the flags line.
+    for (const key of ['model', 'modelFlag', 'effort', 'baseFlags', 'extraFlags']) {
+      if (shellUnsafe(a[key])) errors.push(`${a.id}: ${key} must not contain $, \`, ", \\ or } (env.sh is shell code)`);
+    }
     if (a.provider != null && typeof a.provider !== 'string') errors.push(`${a.id}: provider must be a string`);
     if (a.providerFallback != null && !Array.isArray(a.providerFallback)) errors.push(`${a.id}: providerFallback must be an array`);
     if (a.providerModels != null && (typeof a.providerModels !== 'object' || Array.isArray(a.providerModels))) {
       errors.push(`${a.id}: providerModels must be an object`);
     }
     for (const [provider, model] of Object.entries(a.providerModels || {})) {
-      if (/\s/.test(String(model || ''))) errors.push(`${a.id}: ${provider} model must be one token`);
+      if (/\s/.test(String(model || '')) || shellUnsafe(model)) errors.push(`${a.id}: ${provider} model must be one token without $, \`, " or \\`);
     }
   }
   const maxConcurrent = s.policy && s.policy.maxConcurrent;
@@ -304,7 +314,10 @@ export function envFileContent(s) {
     // (found 2026-11-28: copilot ran Auto instead of mai-code-2, codex 6.1 instead of 6.2). With
     // `${X-value}` an explicitly passed value wins (even an empty one: a lane with no flags means "the
     // dispatcher's own default", as agent-project warns) and this file only fills in an unset variable.
-    if (value) lines.push(`export ${v}="\${${v}-${value}}"`);
+    // validateStrategy rejects these on save; a hand-edited strategy.json must still never put shell
+    // code into a file the dispatcher sources, so the line is left out and the plan diff shows why.
+    if (value && shellUnsafe(value)) lines.push(`# ${v} left out: its value contains $, \`, " or \\`);
+    else if (value) lines.push(`export ${v}="\${${v}-${value}}"`);
   }
   let providerExports = [];
   try { providerExports = providerEnvExports(s); } catch {}
@@ -595,7 +608,9 @@ export function buildPlan(s, scan, opts = {}) {
       }
     }
     if (a.id === 'muse') {
-      for (const f of [P.PROFILE, P.BASHRC]) queueDot(f, 'MUSE_FLAGS', compose(a), `agent:${a.id}`);
+      // Login files are sourced too: an unsafe value never reaches them (validateStrategy rejects it on save).
+      const flags = compose(a);
+      if (!shellUnsafe(flags)) for (const f of [P.PROFILE, P.BASHRC]) queueDot(f, 'MUSE_FLAGS', flags, `agent:${a.id}`);
     }
     // codex with a custom provider keeps its model in config.toml. Edit only that
     // assignment; provider blocks, hooks and trust state stay byte-identical.

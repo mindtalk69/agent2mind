@@ -234,6 +234,10 @@ menu that would fail.
    wrapper) before dispatch. Variables the generator does not own (for example the
    `AZURE_OPENAI_API_KEY` that codex's `env_key` names) are kept under a **Preserved** comment —
    a rewrite never silently deletes an operator-set export.
+   `env.sh`, `~/.profile` and `~/.bashrc` are sourced as shell code, so Save rejects a model, model flag,
+   effort or flags value containing `$`, a backtick, `"`, `\` or `}`; a hand-edited value like that is
+   left out of `env.sh` (with a comment saying why) and out of the login files. Provider values
+   (endpoint, deployment, model) are always escaped; only the vault key reference is a command.
 2. `~/.pi/agent/settings.json` — `defaultModel` (pi keeps its model here, not in flags).
 3. `~/.profile` and `~/.bashrc` — muse's `export MUSE_FLAGS=…` line, replaced in place (never duplicated).
 4. `<project>/docs/agents/fleet.json` for every project you tick — **merged** into an existing
