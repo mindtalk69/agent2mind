@@ -1,0 +1,76 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "settings-table-design",
+  "base": "4b1c85d",
+  "head": "b50b354",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "public/roles.js",
+      "line": 458,
+      "summary": "renderTable() selects the live value with `live.provider || saved.provider` / `live.model || saved.model`, so an empty live model (the select's valid \"— none —\" option, or the reset after switching to a provider that does not list the current model) falls back to the saved payload. Concrete: Cards -> Orchestrator model claude-opus-5-5 -> select \"— none —\" (unsaved) -> Table still shows claude-opus-5-5 while cfg/Test/Save use model ''. Reproduced with the test harness (setSelectedModel('orchestrator','') -> table cell shows the saved m2). This is the B1 class the previous review rejected; the added B1 test only covers m2 -> m1. Use an existence check or only fall back when cfg() returned {}."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 637,
+      "summary": "applyRole() sets testState[id] = { state: 'testing' } and clears it only on success (line 648). On r.ok === false (lines 650-652) or a thrown request (653-655) it writes the error into the card status DOM but leaves testState testing. A later statusHTML/renderTable then shows the spinner, is-testing/aria-busy and the blue st-testing dot indefinitely; even Save -> load -> renderPanels restores \"Testing...\". Reproduced with the harness: Apply 400 then Table -> row is-testing and rt-dot st-testing. This is the fix brief's S3 \"Testing... clears on any error\" item; set testState[id] to bad in both failure branches (or use a finally that resets a non-terminal state)."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 659,
+      "summary": "api() now throws on a non-ok response (lines 171-188), but restore() (lines 658-665) is the remaining Settings caller without try/catch/finally. A 500 or network error from /api/roles/backups or /api/roles/restore rejects out of the click handler with no notice, no flash, no state change and the button still enabled; before the S3 change the parsed body made this path show \"No previous versions\". Wrap restore in try/catch, show the error, and add a test."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 9,
+      "summary": "The table renders ROLE_LABELS, so the Role column shows \"Assistant · Hermes\" (line 9) and \"Microsoft Decision\" (line 11) where the operator's design sketch lists \"Hermes\" and \"MS Decision\" and requirement 2 says role name with no sub-label. The long labels are also the card/flow names, so this may be an intentional consistency choice; if not, use the short names in the table and update the test's names map."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/roles-ui.test.mjs",
+      "line": 351,
+      "summary": "The B1 test changes m2 -> m1 (non-empty), so it cannot catch the || fallback, and no test clicks Apply at all: the harness only stubs /api/roles/apply (lines 233, 620) and the only assertion is that Test never calls it (line 515), so applyRole success/failure is uncovered. That is why B1 and S1 slipped. Add a live-empty-model table test and an Apply-failure test that switches to Table and asserts state !== 'testing'; consider a Configure focus test."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 438,
+      "summary": "tableFooter() counts any role with ok/bad testState (line 438) and markDirty() (line 775) never clears testState on an edit. Concrete: Test Orchestrator (green), change its model m2 -> m1 without saving, Table shows the live m1 with the old green dot and footer \"1 of 5 roles tested · 0 failed\". Reproduced with the harness. The counts are of real past tests, so not blocking, but \"REAL state only\" is better served by clearing/resetting testState[id] when a provider or model changes (or marking the dot stale)."
+    }
+  ],
+  "checks": [
+    "git diff --stat/--name-only 16c368f b50b354: 3 files, +184/-23, exactly public/index.html, public/roles.js, test/roles-ui.test.mjs",
+    "git diff --check 16c368f b50b354: clean; no package.json/lockfile change; muse's two commits touch no src/, public/style.css or other tab",
+    "node --check public/roles.js: pass",
+    "node --test test/roles-ui.test.mjs: 24 tests, 24 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "npm test: 1461 tests, 1461 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo (~23.35 s), exit 0",
+    "API bodies: save {roles}, test {roleId, config}, apply {roleId, provider, model}, restore {backup} unchanged vs base; server test route is read-only (src/role-validate.mjs:76-104)",
+    "Safety rule: testRole/testAll only call /api/roles/test; test at test/roles-ui.test.mjs:501 asserts no save/apply; server /api/roles/test validates and discovers only",
+    "Escaping: every dynamic table innerHTML string passes esc(); catalogIcon allowlist; advanced numeric fields are server-normalised numbers (src/role-config.mjs:42-56)",
+    "CSS: 22 var(--*) tokens used in public/roles.js resolve in public/style.css dark/light or the local .roles-center/[data-accent] rules",
+    "Table design: 3 headers, 5 rows, role icon+bold name, live provider/model lines, two icon buttons with aria-label/title, spinner+dot, exact footer strings, aria-pressed toggle; tests at test/roles-ui.test.mjs:560-650",
+    "agy findings: B2/S1/S2/S4/N1/N2/N3 fixed by code+tests; agy B1 and S3 only partially fixed (see findings B1/S1/S2)",
+    "B1 reproduced with the test harness: clear the model then Table shows the saved m2; S1 reproduced: Apply 400 then Table row is-testing/st-testing; N3 reproduced: green dot after editing a tested role",
+    "Spare port 18673 with A2M_FLEET_AUDIT=off and isolated state (never 7317/7417): GET / 200 51442 bytes, GET /roles.js 200 46014 bytes, GET /api/roles 200 rolesConfigured true / 5 roles / 10 providers; read-only",
+    "Live rows from the payload: Anthropic/claude-opus-5-5, DeepSeek/deepseek-flash, TypeSafe AI/jev-latest, fender-2765/Decision-1.1, native/hy3; footer none-tested",
+    "AGENTS.md Current direction rule 10 / karpathy-guidelines: surgical, no new dependency, no scope widening"
+  ],
+  "unverified": [
+    "No browser or headless browser (chromium/firefox/playwright/jsdom absent); visual screenshot comparison, computed contrast, light/dark appearance, responsive horizontal scroll and spinner/tooltip visuals were not observed in a real browser",
+    "No live /api/roles/test call (external network/credentials); ok/fail footer states were exercised with stubbed responses in test/roles-ui.test.mjs",
+    "No live Save/Apply/Restore/Discard POST (would write the checkout's data/roles.json); those paths are covered by the stub tests only. The spare-port /api/roles read the checkout's real data/roles.json and provider registry; no write occurred",
+    "The implementer's own live-table report and test-count report are not in the branch/commit message; the 1461/1461 claim was verified independently with npm test",
+    "Real browser Configure scrollIntoView/focus behavior was not observed; only the table Test focus restoration is unit-tested",
+    "No red check against a rebuilt base tree to prove the added tests fail on the base"
+  ]
+}

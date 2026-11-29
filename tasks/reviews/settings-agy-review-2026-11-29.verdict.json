@@ -1,0 +1,62 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/Gemini 4 Hydrogen (High)",
+  "task": "settings-table-design",
+  "base": "4b1c85d",
+  "head": "b50b354",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 458,
+      "summary": "renderTable() uses `live.model || saved.model` (and `live.provider || saved.provider`), so clearing a model or switching to a provider that resets the model select to \"\" causes Table view to display the stale saved model alongside the new provider."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 637,
+      "summary": "applyRole() sets `testState[id] = { state: 'testing' }` before POST /api/roles/apply and never resets it in the `!r.ok` or `catch` branches; switching to Table view after a failed Apply renders that role's Test button spinning with `pointer-events: none`."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 56,
+      "summary": "`.roles-view button[aria-pressed=\"true\"]` uses `background: var(--control-bg)` over `.roles-assign-panel`'s `var(--panel)`; in light theme (`--panel: #FFFFFF`, `--control-bg: rgba(255,255,255,.70)`), the active toggle button has no visible fill difference."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 468,
+      "summary": "In Table view, `.rt-dot` is `aria-hidden=\"true\"` with `title` only and the Test button's `aria-label` is \"Test <Role>\", so per-role pass/fail details are not exposed to screen readers."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 658,
+      "summary": "`restore()` lacks a try/catch around `api()` to surface backup/restore errors in `#roles-gate`, and numeric advanced fields (lines 363-369) interpolate without `esc()` (mitigated by server-side `num()` normalization)."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 83,
+      "summary": "Unused `.role-card.flash` CSS rule remains at line 83, and `#roles-overview` (`public/index.html:380`) places `aria-label` on a generic `<div>` without a landmark/group role."
+    }
+  ],
+  "checks": [
+    "node --check public/roles.js (exit 0)",
+    "node --test test/roles-ui.test.mjs (24/24 passed)",
+    "npm test (1461/1461 passed, 0 failed, 0 skipped, 44.06s)",
+    "git diff 16c368f b50b354, git diff 89dff80 b50b354, and full read of public/roles.js, public/index.html (#tab-settings), public/catalog.js, and test/roles-ui.test.mjs",
+    "CSS variable audit of public/roles.js against public/style.css dark and light theme blocks",
+    "Spare-port server smoke check (A2M_FLEET_AUDIT=off, port 41081, isolated temp state) verifying GET /, GET /roles.js, and GET /api/roles"
+  ],
+  "unverified": [
+    "Live browser rendering, computed light/dark contrast, narrow-screen horizontal table scroll, and real DOM event sequences (no headless browser installed in this environment)"
+  ]
+}
