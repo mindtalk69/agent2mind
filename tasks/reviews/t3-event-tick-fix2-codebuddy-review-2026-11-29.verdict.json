@@ -1,0 +1,39 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t3-event-tick-fix2",
+  "base": "5326666",
+  "head": "e489b98",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1445,
+      "summary": "ownBytes is measured from a per-store-instance cumulative counter read around a.tick(), not scoped to the tick's async context (the round-2 AsyncLocalStorage patch was removed). Scenario if a future in-process caller of the supervisor worker writes to the same store object during a follow-up tick: those bytes count as own, ownWritesOnly becomes true, and that genuine write waits for the 30 s interval. Today the only in-process writer to that store is a.tick() itself (server worker message handler only calls store.list(); external writers use separate store objects/processes), and the brief prescribes this design, so this is a non-blocking assumption to document."
+    }
+  ],
+  "checks": [
+    "git diff --name-only 5326666 e489b98: only src/assessment.mjs and test/assessment-supervisor-events.test.mjs changed; both in the brief's allowlist; review wrote only the two report files.",
+    "grep -n 'appendFileSync|writeFileSync|write(' src/assessment.mjs: sole store-file append at line 264 inside write(); other appends are coordination inbox (605), ROUTING-LOG (614), policy temp file (335), task brief (1222) - all separate files.",
+    "put/submit (incl. supersede at 289)/claim/claimCompletion all call write() (274, 301, 312, 323): dsh S1 resolved.",
+    "writtenBytes counts the exact Buffer passed to appendFileSync: record = Buffer.from(JSON.stringify(job) + '\\n'), bytesWritten += BigInt(record.length) (263-265); new test uses a multi-byte UTF-8 objective (Résumé): codebuddy C1 resolved.",
+    "grep -n 'AsyncLocalStorage|store.put =' src/assessment.mjs: no output (clean); grep -rn writtenBytes: definition at 271 and reads at 1445/1448 only: dsh N1 resolved.",
+    "src/server.mjs:418-427 worker message handler only calls store.list(); createAssessor deps.store (assessment.mjs:621) is the same object tick() writes via save/claim/submit/claimCompletion (658, 709, 970, 1313, 1142); main HTTP thread has no assessment-store write path - no in-process write outside the tick counted as own.",
+    "Advisory review gate re-saves through save() -> store.put (658, 1231, 1250) and store.submit (1226), all via write(): test 'store writes reported within a tick cannot keep re-queuing it' settles at exactly 2 calls, no loop.",
+    "New test 'a follow-up settles after submitting and claiming a job' (test/assessment-supervisor-events.test.mjs:133-145) asserts calls()===2; on base 5326666 only put was counted, so it would have reached the call>4 guard - meaningful regression test.",
+    "External append during the follow-up still triggers a third tick: test uses createAssessmentStore({file}).put (a separate store) and watcher change (test:168-190); late-event (147-166) and null-filename (192-207) tests also pass.",
+    "node --check src/assessment.mjs: OK.",
+    "node --test test/assessment-supervisor-events.test.mjs: 14 tests, 14 pass, 0 fail (13 existing + 1 new).",
+    "grep -n 'AsyncLocalStorage|store.put =' src/assessment.mjs: no output.",
+    "npm test: 1410 tests, 1410 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo.",
+    "git diff $(cat /srv/orca/briefs/agent2mind/codex-t3-event-tick.base) HEAD -- src/assessment.mjs: cumulative diff vs round-1 base reviewed; round-2 put patch fully removed, no dead code.",
+    "karpathy-guidelines: surgical two-file change, no new dependency/abstraction, goal-driven verify step present (syntax, targeted tests, full suite, grep)."
+  ],
+  "unverified": [
+    "No live server started on 7317/7417 (constraint); real fs.watch delivery, EMFILE recovery and debounce under load were not exercised end-to-end - tests inject a fake watch.",
+    "Cumulative diff reviewed statically only; no runtime comparison against a round-1 build.",
+    "A concurrent second in-process writer to the same store object was not exercised because none exists in the current runtime; N1 conclusion rests on source inspection of src/server.mjs and createAssessor.",
+    "Two real OS processes appending simultaneously were not exercised; external-append behaviour verified only via the injected fake-watch tests with a separate store instance."
+  ]
+}
