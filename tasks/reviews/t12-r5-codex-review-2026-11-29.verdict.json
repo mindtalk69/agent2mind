@@ -1,0 +1,41 @@
+{
+  "verdict": "reject",
+  "reviewer": "codex/gpt-6.2-sol",
+  "task": "t12-r5",
+  "base": "1855390",
+  "head": "031d74e",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 739,
+      "summary": "When strategy.json becomes unreadable after planning, Apply writes the fleet change and returns applied: true while the marker remains on disk. Restoring the lane before the next load causes the next plan to remove it again. Propagate strategy read and parse failures during cleanup."
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 727,
+      "summary": "A temporary write failure triggers an in-place retry that truncates the strategy. With a 2,048-byte process file-size limit, the base retained all 8,288 bytes of valid JSON while head left 2,048 bytes of invalid JSON and reported EFBIG. Restrict the fallback to directory permission failures."
+    },
+    {
+      "id": "N8",
+      "severity": "note",
+      "file": "test/strategy-removed.test.mjs",
+      "line": 116,
+      "summary": "The new test calls the prune helper directly, so removing the prune call from applyPlan would still leave this test green. The review's temporary end-to-end probes covered the caller."
+    }
+  ],
+  "checks": [
+    "Reviewed only 1855390..031d74e against the T12 brief and round-four Codex and dsh reports. Both changed paths are in the brief's allowlist.",
+    "The brief's full chain passed on a temporary Git archive with Node v22.23.3: 27/27 focused tests, 1361/1361 npm tests, and CLI plan exit 0 with two fixture changes. Git warned about branch lookup for the fixture without .git.",
+    "The passing run confined writes to its temporary directory, placed state under the fixture home, allowed loopback networking, and blocked ports 7317 and 7417.",
+    "The removal suite passed 9/9 at head. The new test failed against the base implementation on the expected 0600 mode assertion (got 0644). Syntax checks and git diff --check passed. No lint script is defined.",
+    "Temporary base and head probes verified 0600 preservation during Apply and load-time prune, successful fallback in a 0555 directory, a reported write failure at 0400 in that directory, the stale marker after an unreadable strategy, and strategy truncation under a process file-size limit."
+  ],
+  "unverified": [
+    "Live dashboard and production Apply. The review exercised Apply against isolated on-disk fixtures and inspected the CLI and API callers.",
+    "Power-loss durability and simultaneous strategy writes by multiple processes."
+  ]
+}
