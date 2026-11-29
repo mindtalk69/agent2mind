@@ -87,7 +87,7 @@ JEV call itself.
 |---|---|---|---|
 | T0 | Investigate the supervisor pickup stall (`docs/HANDOFF.md:16`); fix with a regression test | core | — |
 | T1 | MS Decision as JEV fallback; models from `roles.json` | core | — |
-| T2 | Reviewer policy + reviewer agent from `roles.json`; accept on reviewer verdict | core | — |
+| T2 | **Done 2026-11-29** (codex, 2 rounds; dsh + codebuddy accept): one reviewer-policy rule in the plan gate (`requiresReview`) - mandatory = every implementation task reviewed, a clean verdict accepts (operator decision 2026-11-29, no human approval from the reviewer policy); automatic = high or security; a new attempt always clears the old review; CLI and the assessment plan-dispatch pass the configured policy. Follow-ups (T2+): the assessment loop re-encodes the rule and skips high-impact review under `disabled` (dsh N2, codebuddy N1); a retried task reuses its `review:<id>` task without resetting it (dsh N3). Was: reviewer policy + reviewer agent from `roles.json`; accept on reviewer verdict | core | — |
 | T3 | Event-driven supervisor tick, queued re-tick | core, perf | T0 |
 | T4 | Authorized plan tasks submitted as Hermes jobs | core | — |
 | T5 | Runtime adapter contract (dispatch, status, done, cancel); agent-dispatch as adapter #1 | core, api | open decision D1 |
