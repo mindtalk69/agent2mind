@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validateRoleConfig, testRoleConnection } from '../src/role-validate.mjs';
+import { validateRoleConfig, testRoleConnection, validateEffortAndFallback } from '../src/role-validate.mjs';
 
 const provider = { id: 'deepseek', kind: 'custom-openai', endpoint: 'https://api.deepseek.com/v1', auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } };
 const env = { DEEPSEEK_API_KEY: 'sk-test-123' };
@@ -49,4 +49,23 @@ test('testRoleConnection short-circuits on invalid config without a network call
   assert.equal(r.ok, false);
   assert.equal(r.error, 'invalid config');
   assert.equal(called, false, 'no network when config invalid');
+});
+
+test('validateEffortAndFallback accepts the operator Hermes setup and normalizes it', () => {
+  const providers = [
+    { id: 'openrouter', models: ['google/gemini-3.1-flash-lite', 'google/gemini-2.5-flash', 'z-ai/glm-5.1'] },
+    { id: 'deepseek', models: ['deepseek-v4-pro'] }
+  ];
+  const v = validateEffortAndFallback('hermes', {
+    provider: 'openrouter', model: 'google/gemini-3.1-flash-lite',
+    fallback: [{ provider: 'openrouter', model: 'google/gemini-2.5-flash' }, { provider: 'deepseek', model: 'deepseek-v4-pro' }, { provider: 'openrouter', model: 'z-ai/glm-5.1' }]
+  }, providers);
+  assert.equal(v.ok, true, String(v.errors));
+  assert.equal(v.reasoningEffort, null);
+  assert.equal(v.fallback.length, 3);
+  // Effort on the OpenRouter primary is refused with the reason, not silently kept.
+  const e = validateEffortAndFallback('hermes', { provider: 'openrouter', model: 'google/gemini-3.1-flash-lite', reasoningEffort: 'high' }, providers);
+  assert.match(e.errors[0], /OpenRouter publishes supported efforts per model/);
+  // DeepSeek v4 primary takes its plugin levels.
+  assert.equal(validateEffortAndFallback('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'max' }, providers).ok, true);
 });
