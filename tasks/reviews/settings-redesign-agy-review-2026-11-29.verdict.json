@@ -1,0 +1,81 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/Gemini 4 Hydrogen (High)",
+  "task": "settings-redesign",
+  "base": "4b1c85d",
+  "head": "7ac3a57",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "public/roles.js",
+      "line": 387,
+      "summary": "renderTable() reads filled(id) (saved state.roles) instead of live cfg(id), so unsaved card edits disappear in Table view while Test and Save still operate on the edited cfg(id) values."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "public/roles.js",
+      "line": 613,
+      "summary": "Provider change handler replaces only [data-f=\"model\"] outerHTML without removing the sibling [data-model-filter] input, duplicating or stranding search filter inputs when switching providers."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 656,
+      "summary": "Decisions card places data-role on inner .role-sub elements while [data-dirty] is on the outer .role-card header, so jev-decision/ms-decision never show the per-card unsaved dot or .is-dirty border."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 347,
+      "summary": "role-info buttons have data-info attributes but no click/keydown handler (only title tooltip), and decisionsCard() leaves JEV's data-info, title, and aria-label on the combined Decisions card."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 493,
+      "summary": "api() does not check r.ok and save()/testAll()/testRole()/applyRole() lack try/finally, leaving #roles-save or #roles-test-all permanently disabled and roles stuck in Testing... on fetch or JSON errors."
+    },
+    {
+      "id": "S4",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 320,
+      "summary": "Advanced settings inputs/select lack for/id or aria-label associations, and Test in Table view calls renderTable() which replaces wrap.innerHTML and drops keyboard focus."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 639,
+      "summary": "Discard handler calls showNotice('', '') instead of renderGate(), hiding the unconfigured-roles warning banner when rolesConfigured is false."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 98,
+      "summary": "Provider .catalog-icon in .role-provider-row and .prov-row inherits the 40x40px default from public/style.css instead of a compact 20-24px size."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/roles-ui.test.mjs",
+      "line": 1,
+      "summary": "test/roles-ui.test.mjs was not updated to cover Table view, Test all, Discard, per-role dirty tracking, model search filtering, or provider switching with >6 models."
+    }
+  ],
+  "checks": [
+    "npm test (node --test): 1442/1442 passed, 0 failed",
+    "node --test test/roles-ui.test.mjs test/roles-routes.test.mjs test/role-config.test.mjs test/role-validate.test.mjs test/role-apply.test.mjs test/role-runtime.test.mjs: 27/27 passed, 0 failed",
+    "git diff 4b1c85d 7ac3a57 and git show 4b1c85d:public/roles.js line-by-line review of escaping, /api/roles payloads, Test/Test all read-only behavior, dirty tracking, view sync, keyboard/ARIA, and CSS",
+    "Spare-port server check (A2M_FLEET_AUDIT=off, isolated temp dir, ephemeral port): verified 200 OK on /, /roles.js, /api/roles and resolved all CSS custom properties in public/roles.js against public/style.css dark and light theme blocks"
+  ],
+  "unverified": [
+    "Live visual browser rendering, responsive breakpoints, computed contrast, and real browser DOM interaction (no headless browser such as chromium/playwright available in this environment)"
+  ]
+}
