@@ -796,3 +796,18 @@ test('pressed view toggle stays visible in the light theme (round 3 S3)', async 
   assert.ok(m[1].includes('box-shadow') || m[1].includes('border'), 'pressed state has more than a flat background');
   assert.ok(m[1].includes('--selection') || m[1].includes('--border'), 'pressed ring uses a design token');
 });
+
+test('fallback round-trip keeps each entry provider (R1a bridge until the picker lands)', async () => {
+  const payload = { ...PAYLOAD, roles: { ...PAYLOAD.roles,
+    hermes: { provider: 'p2', model: 'custom-x', fallback: [{ provider: 'p1', model: 'm1' }, { provider: 'p2', model: 'z:batch' }] } } };
+  const t = await boot(payload);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.equal(t.readField('hermes', 'fallback').value, 'p1:m1, p2:z:batch', 'shown as provider:model');
+  // Unknown prefix stays a plain model id (model ids may contain ':').
+  t.setInputValue('hermes', 'fallback', 'p1:m1, vendor:model:batch, m2');
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
+  assert.deepEqual(body.roles.hermes.fallback, [{ provider: 'p1', model: 'm1' }, 'vendor:model:batch', 'm2']);
+});

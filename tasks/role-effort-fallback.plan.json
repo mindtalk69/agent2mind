@@ -1,0 +1,286 @@
+{
+  "id": "role-effort-fallback",
+  "revision": 4,
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "Make effort and fallback model per role real (PRD T22 first slice, with its T20 checks): offer only values the role's runtime supports, apply them to the runtime, try fallbacks on provider failure, and block Apply on invalid values.",
+  "outcome": "Settings shows an effort select and an ordered fallback picker (max 3, catalog only) per role where supported, with the reason where not; Apply writes orchestrator effortLevel/fallbackModel to ~/.claude/settings.json and Hermes agent.reasoning_effort/fallback_providers to ~/.hermes/config.yaml (backed up, read back); JEV/MS Decision read their role config and MS Decision tries fallbacks in order with every transition logged; the reviewer falls back in order; the role check rejects unsupported values. Evidence: tasks/role-effort-fallback.R0.md. Operator selection 2026-11-29 for Hermes: primary openrouter google/gemini-3.1-flash-lite; fallbacks in order openrouter google/gemini-2.5-flash, deepseek deepseek-v4-pro (native, pinned), openrouter z-ai/glm-5.1. Hermes effort enabled where its provider plugin supports it. OpenRouter key bound into ~/.hermes/.env by the Orchestrator (backup 2026-11-29T14-57-15-002Z). The selection is applied only through Apply after R2 and R5, so the role check runs on it.",
+  "stopping": [
+    "All task verify commands pass and npm test is green (result recorded honestly)",
+    "Two independent reviews (dsh, codebuddy) accept the combined diff; R1/R2 are config work done by the Orchestrator and reviewed by both",
+    "Test / Test all never save or apply; Claude Code fallback entries are Anthropic models only; every file write backed up (.agent2mind.bak.<ts>, mode 600)",
+    "Merge and push only after operator approval"
+  ],
+  "tasks": [
+    {
+      "id": "R1a",
+      "objective": "Change the role fallback field from a list of model strings to an ordered list of {provider, model} objects, max 3, deduplicated, never equal to the primary. A legacy string entry loads as {provider: <role provider>, model: <string>}.",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "claude",
+      "files": [
+        "src/role-config.mjs",
+        "test/role-config.test.mjs"
+      ],
+      "acceptance": [
+        "normalizeRole returns fallback as {provider, model}[] with at most 3 entries",
+        "A roles.json written before this change loads with the same models",
+        "Existing role-config tests pass unchanged"
+      ],
+      "verify": "node --test test/role-config.test.mjs",
+      "dependsOn": [],
+      "impact": "high",
+      "routine": false
+    },
+    {
+      "id": "R1b",
+      "objective": "New module src/role-capabilities.mjs exporting roleCapabilities(roleId, cfg) -> {effort: string[]|null, effortReason: string|null, fallback: \"models\"|\"fixed\"|null}, using only the values recorded in tasks/role-effort-fallback.R0.md.",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "claude",
+      "files": [
+        "src/role-capabilities.mjs",
+        "test/role-capabilities.test.mjs"
+      ],
+      "acceptance": [
+        "orchestrator effort = low, medium, high, xhigh",
+        "hermes effort = none, low, medium, high, max for deepseek-flash and deepseek-v4+ models; null with a reason for any other model",
+        "jev-decision, ms-decision and reviewer effort = null with a reason",
+        "jev-decision fallback = fixed; all other roles = models"
+      ],
+      "verify": "node --test test/role-capabilities.test.mjs",
+      "dependsOn": [
+        "R1a"
+      ],
+      "impact": "high",
+      "routine": false
+    },
+    {
+      "id": "R2a",
+      "objective": "In src/role-apply.mjs, the orchestrator apply also writes effortLevel and fallbackModel (array of model ids) to ~/.claude/settings.json; readClaudeModel returns them.",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "claude",
+      "files": [
+        "src/role-apply.mjs",
+        "test/role-apply.test.mjs"
+      ],
+      "acceptance": [
+        "Only the model, effortLevel and fallbackModel keys change; other keys are kept",
+        "A null effort or empty fallback removes the key",
+        "A backup is written before every change",
+        "A non-Anthropic fallback is refused"
+      ],
+      "verify": "node --test test/role-apply.test.mjs",
+      "dependsOn": [
+        "R1b"
+      ],
+      "impact": "high",
+      "routine": false
+    },
+    {
+      "id": "R2b",
+      "objective": "In src/role-apply.mjs, the hermes apply also writes agent.reasoning_effort and the top-level fallback_providers list to ~/.hermes/config.yaml; readHermesModel returns them.",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "claude",
+      "files": [
+        "src/role-apply.mjs",
+        "test/role-apply.test.mjs"
+      ],
+      "acceptance": [
+        "Only model.default, model.provider, agent.reasoning_effort and fallback_providers change",
+        "No key or base_url is written",
+        "A backup is written before every change"
+      ],
+      "verify": "node --test test/role-apply.test.mjs",
+      "dependsOn": [
+        "R2a"
+      ],
+      "impact": "high",
+      "routine": false
+    },
+    {
+      "id": "R3",
+      "objective": "MS Decision reads its deployment and timeout from roleConfig(roles, \"ms-decision\") and, on http_error or api_error, tries each role fallback deployment in order. Each attempt is logged with recordModelUse.",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "codex",
+      "files": [
+        "src/mai-decision.mjs",
+        "src/assessor.mjs",
+        "test/mai-decision.test.mjs"
+      ],
+      "acceptance": [
+        "With no roles.json, behaviour is unchanged (decision-1.1, 60 s)",
+        "no_api_key never triggers a fallback",
+        "A fallback attempt writes one model-usage line with fallback: true"
+      ],
+      "verify": "node --test test/mai-decision.test.mjs test/assessor.test.mjs test/assessor-fallback.test.mjs",
+      "dependsOn": [
+        "R1a"
+      ],
+      "impact": "moderate",
+      "routine": false
+    },
+    {
+      "id": "R4",
+      "objective": "reviewersFor in src/review-gate.mjs prefers the lane matching the reviewer role model, then lanes matching the role fallback models in order.",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "qwen",
+      "files": [
+        "src/review-gate.mjs",
+        "test/review-gate.test.mjs"
+      ],
+      "acceptance": [
+        "Fallback order is respected",
+        "The implementer is never chosen as reviewer",
+        "Existing review-gate tests pass unchanged"
+      ],
+      "verify": "node --test test/review-gate.test.mjs test/review-policy.test.mjs",
+      "dependsOn": [
+        "R1a"
+      ],
+      "impact": "moderate",
+      "routine": false
+    },
+    {
+      "id": "R5a",
+      "objective": "validateRole in src/role-validate.mjs rejects an effort value not listed by roleCapabilities and reports each fallback model missing from the provider catalog.",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "codex",
+      "files": [
+        "src/role-validate.mjs",
+        "test/role-validate.test.mjs"
+      ],
+      "acceptance": [
+        "Each failing value is named in the result",
+        "No new network code",
+        "Test never saves or applies (existing test kept)"
+      ],
+      "verify": "node --test test/role-validate.test.mjs",
+      "dependsOn": [
+        "R1b"
+      ],
+      "impact": "high",
+      "routine": false
+    },
+    {
+      "id": "R5b",
+      "objective": "POST /api/roles/apply in src/server.mjs returns blocked with the R5a reasons when validateRole fails for effort or fallback.",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "codex",
+      "files": [
+        "src/server.mjs",
+        "test/role-validate.test.mjs"
+      ],
+      "acceptance": [
+        "Apply writes nothing when blocked",
+        "The response lists every reason"
+      ],
+      "verify": "node --test test/role-validate.test.mjs && node --check src/server.mjs",
+      "dependsOn": [
+        "R5a"
+      ],
+      "impact": "high",
+      "routine": false
+    },
+    {
+      "id": "R6",
+      "objective": "In public/roles.js replace the free-text effort and fallback inputs with an effort select (values from roleCapabilities via /api/roles) and an ordered fallback picker (catalog models only, max 3).",
+      "taskType": "ui",
+      "capabilities": [
+        "ui"
+      ],
+      "owner": "agy",
+      "files": [
+        "public/roles.js",
+        "test/roles-ui.test.mjs"
+      ],
+      "acceptance": [
+        "No free-text input remains for effort or fallback",
+        "When effort is null the reason is shown instead of a select",
+        "JEV fallback is shown read-only as MS Decision"
+      ],
+      "verify": "node --test test/roles-ui.test.mjs",
+      "dependsOn": [
+        "R1b"
+      ],
+      "impact": "moderate",
+      "routine": false
+    },
+    {
+      "id": "RV1",
+      "objective": "Independent review of the combined diff of R1a-R6 (exact base/head given at dispatch, real test output attached). Report findings only; do not edit implementation files.",
+      "taskType": "review",
+      "capabilities": [
+        "review"
+      ],
+      "owner": "dsh",
+      "origin": "reviewer-gate",
+      "files": [
+        "tasks/reviews/role-effort-fallback-dsh.md"
+      ],
+      "acceptance": [
+        "Each finding has a file:line location and is marked blocking or nonblocking",
+        "Lists the checks performed and the areas not verified"
+      ],
+      "verify": "git diff --check <base> <head>",
+      "dependsOn": [
+        "R2b",
+        "R3",
+        "R4",
+        "R5b",
+        "R6"
+      ],
+      "impact": "high",
+      "routine": false
+    },
+    {
+      "id": "RV2",
+      "objective": "Independent review of the combined diff of R1a-R6 (exact base/head given at dispatch, real test output attached). Report findings only; do not edit implementation files.",
+      "taskType": "review",
+      "capabilities": [
+        "review"
+      ],
+      "owner": "codebuddy",
+      "origin": "reviewer-gate",
+      "files": [
+        "tasks/reviews/role-effort-fallback-codebuddy.md"
+      ],
+      "acceptance": [
+        "Each finding has a file:line location and is marked blocking or nonblocking",
+        "Lists the checks performed and the areas not verified"
+      ],
+      "verify": "git diff --check <base> <head>",
+      "dependsOn": [
+        "R2b",
+        "R3",
+        "R4",
+        "R5b",
+        "R6"
+      ],
+      "impact": "high",
+      "routine": false
+    }
+  ]
+}

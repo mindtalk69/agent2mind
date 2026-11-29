@@ -36,15 +36,39 @@ export const rolesFile = () => process.env.AGENT2MIND_ROLES || P.dataFile('roles
 const str = (v, def) => (typeof v === 'string' && v.trim() ? v.trim() : def);
 const num = (v, def, min = null, max = null) =>
   (typeof v === 'number' && Number.isFinite(v) && (min === null || v >= min) && (max === null || v <= max)) ? v : def;
-const modelList = (v) => (Array.isArray(v) ? v.filter((m) => typeof m === 'string' && m && !/\s/.test(m)) : []);
+export const MAX_FALLBACK = 3;
+const modelId = (m) => (typeof m === 'string' && m.trim() && !/\s/.test(m.trim()) ? m.trim() : '');
+
+// Fallback is an ordered list of {provider, model}; a role may fall back to another provider
+// (Hermes: openrouter -> deepseek). A legacy string entry means the role's own provider.
+// Kept: at most MAX_FALLBACK, no duplicates, never the primary route itself.
+export function fallbackList(v, { provider = '', model = '' } = {}) {
+  if (!Array.isArray(v)) return [];
+  const out = [];
+  const seen = new Set([`${provider}\n${model}`]);
+  for (const e of v) {
+    const entry = typeof e === 'string'
+      ? { provider, model: modelId(e) }
+      : { provider: modelId(e && e.provider) || provider, model: modelId(e && e.model) };
+    if (!entry.model) continue;
+    const key = `${entry.provider}\n${entry.model}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+    if (out.length === MAX_FALLBACK) break;
+  }
+  return out;
+}
 
 // Config-store normalization: empty/null means "unset", never back-filled.
 export function normalizeRole(id, raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
+  const provider = str(r.provider, '');
+  const model = str(r.model, '');
   const out = {
-    provider: str(r.provider, ''),
-    model: str(r.model, ''),
-    fallback: modelList(r.fallback),
+    provider,
+    model,
+    fallback: fallbackList(r.fallback, { provider, model }),
     reasoningEffort: str(r.reasoningEffort, null),
     temperature: num(r.temperature, null, 0, 2),
     maxTokens: num(r.maxTokens, null, 1, 2000000),
@@ -86,10 +110,14 @@ export function saveRoles(data, { file = rolesFile(), backup = true } = {}) {
 export function roleConfig(roles, id) {
   const base = DEFAULT_ROLES[id] || {};
   const s = (roles && roles[id]) || {};
+  const provider = s.provider || base.provider || '';
+  const model = s.model || base.model || '';
   const out = {
-    provider: s.provider || base.provider || '',
-    model: s.model || base.model || '',
-    fallback: (s.fallback && s.fallback.length) ? s.fallback : (base.fallback || []),
+    provider,
+    model,
+    // Re-normalized against the effective primary: an entry stored without a provider
+    // (role provider unset at save time) resolves to the provider the role really runs.
+    fallback: fallbackList((s.fallback && s.fallback.length) ? s.fallback : (base.fallback || []), { provider, model }),
     reasoningEffort: s.reasoningEffort != null ? s.reasoningEffort : (base.reasoningEffort ?? null),
     temperature: s.temperature != null ? s.temperature : (base.temperature ?? null),
     maxTokens: s.maxTokens != null ? s.maxTokens : (base.maxTokens ?? null),

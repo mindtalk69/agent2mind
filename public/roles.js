@@ -259,12 +259,26 @@
     return { ...s, provider: pick(s.provider, b.provider), model: pick(s.model, b.model) };
   }
 
+  // Fallback entries are {provider, model} (src/role-config.mjs). Shown as provider:model; a
+  // typed token keeps its provider only when the prefix is a known provider id, because model
+  // ids may contain ':' themselves (e.g. ':batch'). Anything else is a model on the role's provider.
+  function fallbackText(list) {
+    return (list || []).map((e) => (typeof e === 'string' ? e : (e.provider ? `${e.provider}:${e.model}` : e.model))).join(', ');
+  }
+  function parseFallback(text) {
+    const known = new Set(state.providers.map((p) => p.id));
+    return text.split(',').map((t) => t.trim()).filter(Boolean).map((t) => {
+      const i = t.indexOf(':');
+      return i > 0 && known.has(t.slice(0, i)) ? { provider: t.slice(0, i), model: t.slice(i + 1) } : t;
+    });
+  }
+
   function cfg(id) {
     const root = document.querySelector(`[data-role="${id}"]`);
     if (!root) return {};
     const val = (sel) => root.querySelector(sel)?.value ?? '';
     const c = { provider: val('[data-f=provider]'), model: val('[data-f=model]') };
-    if (val('[data-f=fallback]')) c.fallback = val('[data-f=fallback]').split(',').map((s) => s.trim()).filter(Boolean);
+    if (val('[data-f=fallback]')) c.fallback = parseFallback(val('[data-f=fallback]'));
     if (val('[data-f=reasoning]')) c.reasoningEffort = val('[data-f=reasoning]');
     if (val('[data-f=temperature]') !== '') c.temperature = Number(val('[data-f=temperature]'));
     if (val('[data-f=maxTokens]') !== '') c.maxTokens = Number(val('[data-f=maxTokens]'));
@@ -364,8 +378,8 @@
           <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}</div></div>
         <details class="role-adv"><summary>Advanced settings</summary>
           <p class="adv-hint">Only settings the backend stores per role. Secrets stay in the provider registry, never here.</p>
-          <div class="role-field"><label for="adv-fallback-${id}" title="Extra models tried when the primary model fails">Fallback models (comma-separated)</label>
-            <input id="adv-fallback-${id}" data-f="fallback" value="${esc((r.fallback || []).join(', '))}" /></div>
+          <div class="role-field"><label for="adv-fallback-${id}" title="Extra models tried when the primary model fails">Fallback models (comma-separated, provider:model)</label>
+            <input id="adv-fallback-${id}" data-f="fallback" value="${esc(fallbackText(r.fallback))}" /></div>
           <div class="role-field"><label for="adv-reasoning-${id}" title="How hard the model should reason, when the provider supports it">Reasoning effort</label>
             <input id="adv-reasoning-${id}" data-f="reasoning" value="${esc(r.reasoningEffort || '')}" placeholder="low / medium / high" /></div>
           <div class="role-field"><label for="adv-temperature-${id}" title="Sampling temperature, 0 to 2">Temperature</label>
