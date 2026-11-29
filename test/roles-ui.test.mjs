@@ -27,11 +27,14 @@ const PAYLOAD = {
 // Minimal DOM: string-backed panels plus button/section stubs. The model
 // field reader/writer re-parses the rendered HTML so cfg() and the provider
 // change handler run against what renderPanels actually emitted.
-function boot(payload, { backups = [] } = {}) {
+function boot(payload, { backups = [], fetch: fetchImpl = null } = {}) {
   const calls = [];
   const docListeners = {};
   const els = {};
   const statuses = new Map();
+  const cards = new Map();
+  const hosts = new Map();
+  const focusCalls = [];
 
   const panels = () => els['roles-panels'].innerHTML;
 
@@ -83,42 +86,138 @@ function boot(payload, { backups = [] } = {}) {
       },
     };
   }
-  function cardEl(roleId) {
+  function hostEl(key) {
+    if (!hosts.has(key)) {
+      const dot = { hidden: true };
+      const set = new Set();
+      hosts.set(key, {
+        dot,
+        classList: {
+          toggle(c, v) { if (v) set.add(c); else set.delete(c); },
+          contains(c) { return set.has(c); },
+        },
+        querySelector(sel) { return /\[data-dirty\]/.test(String(sel)) ? dot : null; },
+      });
+    }
+    return hosts.get(key);
+  }
+
+  // Replaces the inner HTML of the <div data-model-field> model group.
+  function modelFieldEl(roleId) {
     return {
-      dataset: { role: roleId },
-      querySelector(sel) {
-        const flat = String(sel).replace(/"/g, '');
-        const m = flat.match(/\[data-f=([^\]]+)\]/);
-        if (m) return hasField(roleId, m[1]) ? fieldEl(roleId, m[1]) : null;
-        if (/\[data-status\]/.test(flat)) {
-          if (!statuses.has(roleId)) statuses.set(roleId, { textContent: '', className: '' });
-          return statuses.get(roleId);
-        }
-        return null;
+      roleId,
+      get innerHTML() {
+        const { chunk } = cardChunk(roleId);
+        const m = chunk.match(/<div data-model-field>([\s\S]*?)<\/div>/);
+        return m ? m[1] : '';
+      },
+      set innerHTML(next) {
+        const { html, start, chunk } = cardChunk(roleId);
+        const m = chunk.match(/<div data-model-field>([\s\S]*?)<\/div>/);
+        assert.ok(m, 'model field container present');
+        const abs = start + m.index;
+        els['roles-panels'].innerHTML = html.slice(0, abs) + '<div data-model-field>' + next + '</div>' + html.slice(abs + m[0].length);
       },
     };
   }
 
+  function cardEl(roleId) {
+    if (!cards.has(roleId)) {
+      const decision = roleId === 'jev-decision' || roleId === 'ms-decision';
+      const dot = { hidden: true };
+      const set = new Set();
+      const card = {
+        dataset: { role: roleId },
+        dot,
+        classList: {
+          toggle(c, v) { if (v) set.add(c); else set.delete(c); },
+          contains(c) { return set.has(c); },
+        },
+        closest(sel) {
+          if (String(sel) === '.role-card') return decision ? hostEl('decisions') : card;
+          return null;
+        },
+        querySelector(sel) {
+          const flat = String(sel).replace(/"/g, '');
+          const m = flat.match(/\[data-f=([^\]]+)\]/);
+          if (m) return hasField(roleId, m[1]) ? fieldEl(roleId, m[1]) : null;
+          if (/\[data-model-field\]/.test(flat)) {
+            const { chunk } = cardChunk(roleId);
+            return /<div data-model-field>/.test(chunk) ? modelFieldEl(roleId) : null;
+          }
+          if (/\[data-status\]/.test(flat)) {
+            if (!statuses.has(roleId)) statuses.set(roleId, { textContent: '', className: '', innerHTML: '' });
+            return statuses.get(roleId);
+          }
+          if (/\[data-dirty\]/.test(flat)) return decision ? null : dot;
+          return null;
+        },
+      };
+      cards.set(roleId, card);
+    }
+    return cards.get(roleId);
+  }
+
+  // String-level edits of the rendered panels, standing in for user input
+  // the stub DOM cannot produce (selected options, input values).
+  function setInputValue(roleId, f, value) {
+    const { html, start, chunk } = cardChunk(roleId);
+    const needle = `data-f="${f}"`;
+    const i = chunk.indexOf(needle);
+    assert.ok(i !== -1, `${f} field rendered for ${roleId}`);
+    const vKey = 'value="';
+    const vi = chunk.indexOf(vKey, i);
+    const tagEnd = chunk.indexOf('>', i);
+    assert.ok(vi !== -1 && vi < tagEnd, `value follows ${f} for ${roleId}`);
+    const ve = chunk.indexOf('"', vi + vKey.length);
+    const abs = start + vi + vKey.length;
+    els['roles-panels'].innerHTML = html.slice(0, abs) + value + html.slice(abs + (ve - (vi + vKey.length)));
+  }
+
+  function setSelectedModel(roleId, modelId) {
+    const { html, start, chunk } = cardChunk(roleId);
+    const selStart = chunk.indexOf('<select data-f="model"');
+    assert.ok(selStart !== -1, `model select rendered for ${roleId}`);
+    const selEnd = chunk.indexOf('</select>', selStart);
+    let sel = chunk.slice(selStart, selEnd).replace(/ selected(?=[ >])/g, '');
+    const needle = `value="${modelId}"`;
+    const oi = sel.indexOf(needle);
+    assert.ok(oi !== -1, `option ${modelId} present for ${roleId}`);
+    sel = sel.slice(0, oi + needle.length) + ' selected' + sel.slice(oi + needle.length);
+    els['roles-panels'].innerHTML = html.slice(0, start + selStart) + sel + html.slice(start + selEnd);
+  }
+
   const mk = (id, text = '') => {
-    const e = { id, innerHTML: '', textContent: text, hidden: true, clicks: [], addEventListener(ev, fn) { if (ev === 'click') e.clicks.push(fn); } };
+    const e = { id, innerHTML: '', textContent: text, hidden: true, attrs: {}, clicks: [],
+      setAttribute(k, v) { e.attrs[k] = v; e[k] = v; },
+      addEventListener(ev, fn) { if (ev === 'click') e.clicks.push(fn); } };
     els[id] = e;
     return e;
   };
   mk('roles-gate'); mk('roles-overview'); mk('roles-panels'); mk('roles-providers');
+  mk('roles-table-wrap'); mk('roles-test-all'); mk('roles-discard');
+  mk('roles-view-cards'); mk('roles-view-table'); mk('roles-unsaved');
   mk('roles-save', 'Save configuration'); mk('roles-restore', 'Restore previous'); mk('tab-settings');
 
   const document = {
     head: { appendChild() {} },
+    activeElement: null,
     createElement() { return { textContent: '' }; },
     getElementById: (id) => els[id] || null,
     querySelector(sel) {
-      if (sel.startsWith('#')) return els[sel.slice(1)] || null;
-      const two = sel.match(/\[data-role="([^"]+)"\] \[data-status\]/);
+      const s = String(sel);
+      const forM = s.match(/\[data-for="([^"]+)"\]/);
+      if (forM) {
+        const id = forM[1];
+        return { dataset: { for: id }, focus() { focusCalls.push(id); } };
+      }
+      if (s.startsWith('#') && !s.includes(' ')) return els[s.slice(1)] || null;
+      const two = s.match(/\[data-role="([^"]+)"\] \[data-status\]/);
       if (two) {
-        if (!statuses.has(two[1])) statuses.set(two[1], { textContent: '', className: '' });
+        if (!statuses.has(two[1])) statuses.set(two[1], { textContent: '', className: '', innerHTML: '' });
         return statuses.get(two[1]);
       }
-      const one = sel.match(/\[data-role="([^"]+)"\]/);
+      const one = s.match(/\[data-role="([^"]+)"\]/);
       if (one) return cardEl(one[1]);
       return null;
     },
@@ -126,21 +225,21 @@ function boot(payload, { backups = [] } = {}) {
   };
   const fetch = async (url, opts = {}) => {
     calls.push({ url, method: opts.method || 'GET', body: opts.body });
-    return {
-      json: async () => {
-        if (url === '/api/roles') return payload;
-        if (url === '/api/roles/save') return { ok: true };
-        if (url === '/api/roles/backups') return { backups };
-        if (url === '/api/roles/restore') return { ok: true };
-        throw new Error('unexpected fetch ' + url);
-      },
-    };
+    if (fetchImpl) return fetchImpl(url, opts);
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(payload);
+    if (url === '/api/roles/save') return ok({ ok: true });
+    if (url === '/api/roles/test') return ok({ ok: true, modelFound: true, latencyMs: 7, count: 2 });
+    if (url === '/api/roles/apply') return ok({ ok: true, before: 'old' });
+    if (url === '/api/roles/backups') return ok({ backups });
+    if (url === '/api/roles/restore') return ok({ ok: true });
+    throw new Error('unexpected fetch ' + url);
   };
   const sandbox = { document, fetch, setTimeout: () => 0, clearTimeout: () => {}, console };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(SRC, sandbox, { filename: 'roles.js' });
-  return { els, calls, docListeners, panels, cardEl, fieldEl, readField, fire: async (ev, arg = {}) => { for (const h of (docListeners[ev] || [])) await h(arg); } };
+  return { els, calls, docListeners, document, panels, cardEl, fieldEl, readField, hosts, focusCalls, setInputValue, setSelectedModel, statusOf: (id) => statuses.get(id), fire: async (ev, arg = {}) => { for (const h of (docListeners[ev] || [])) await h(arg); } };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 25));
@@ -247,4 +346,212 @@ test('changing the provider select keeps only related models', async () => {
   const body = JSON.parse(last.body);
   assert.deepEqual(body.roles.orchestrator, { provider: 'p1', model: 'm2' });
   assert.deepEqual(body.roles.hermes, { provider: 'p2', model: '' });
+});
+
+test('table view shows live unsaved edits, not saved values (B1)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  // Unsaved card edit: orchestrator m2 -> m1, without saving.
+  t.setSelectedModel('orchestrator', 'm1');
+  assert.equal(t.readField('orchestrator', 'model').value, 'm1');
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.ok(table.includes('p1 / m1'), 'table shows the live edited model');
+  assert.doesNotMatch(table, /p1 \/ m2/, 'saved value no longer shown for the edited role');
+});
+
+test('switching providers three times leaves one filter input and one model control (B2)', async () => {
+  const big = (id, prefix) => ({ id, kind: 'other', label: id, models: Array.from({ length: 8 }, (_, i) => `${prefix}${i}`) });
+  const t = await boot({ ...PAYLOAD, providers: [...PAYLOAD.providers, big('big1', 'b'), big('big2', 'c')] });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  assert.equal(t.docListeners.change.length, 1);
+  const onChange = t.docListeners.change[0];
+  const asProviderEvent = (roleId, providerId) => {
+    const prov = { value: providerId, closest: (sel) => (sel === '[data-role]' ? t.cardEl(roleId) : null) };
+    return { target: { closest: (sel) => (sel === '[data-f="provider"]' ? prov : null) } };
+  };
+  const orchChunk = () => {
+    const html = t.panels();
+    const start = html.indexOf('data-role="orchestrator"');
+    let end = html.length;
+    for (const other of ['hermes', 'jev-decision', 'ms-decision', 'reviewer']) {
+      const i = html.indexOf(`data-role="${other}"`, start + 1);
+      if (i !== -1 && i < end) end = i;
+    }
+    return html.slice(start, end);
+  };
+  const counts = () => ({
+    filters: (t.panels().match(/data-model-filter/g) || []).length,
+    controls: (orchChunk().match(/data-f="model"/g) || []).length,
+  });
+  assert.deepEqual(counts(), { filters: 0, controls: 1 });
+  onChange(asProviderEvent('orchestrator', 'big1'));
+  assert.deepEqual(counts(), { filters: 1, controls: 1 });
+  onChange(asProviderEvent('orchestrator', 'big2'));
+  assert.deepEqual(counts(), { filters: 1, controls: 1 });
+  onChange(asProviderEvent('orchestrator', 'big1'));
+  assert.deepEqual(counts(), { filters: 1, controls: 1 });
+  onChange(asProviderEvent('orchestrator', 'p2'));
+  assert.deepEqual(counts(), { filters: 0, controls: 1 }, 'no filter stranded above free text');
+});
+
+test('editing a decision role marks the shared Decisions card dirty (S1)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const input = (roleId) => ({
+    matches: () => false,
+    closest: (sel) => (sel === '[data-role]' ? t.cardEl(roleId) : null),
+  });
+  // Edit jev-decision: the dot lives on the shared outer card, not the inner sub.
+  t.setInputValue('jev-decision', 'fallback', 'm-x');
+  await t.fire('input', { target: input('jev-decision') });
+  const host = t.hosts.get('decisions');
+  assert.ok(host, 'decisions host tracked');
+  assert.equal(host.classList.contains('is-dirty'), true, 'shared Decisions card shows dirty');
+  assert.equal(host.dot.hidden, false, 'shared dirty dot visible');
+  assert.equal(t.cardEl('orchestrator').classList.contains('is-dirty'), false, 'unedited card stays clean');
+});
+
+test('info affordances are non-interactive text; Decisions header has no JEV-only info (S2)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const html = t.panels();
+  assert.doesNotMatch(html, /data-info=/, 'no inert data-info buttons');
+  assert.doesNotMatch(html, /<button[^>]*role-info/, 'info affordance is not a button');
+  assert.ok(html.includes('class="role-info"'), 'info text still rendered');
+  assert.ok(html.includes('aria-hidden="true">&#9432;'), 'glyph marked decorative');
+  assert.ok(html.includes('<span class="sr-only">'), 'info text exposed to screen readers');
+});
+
+test('save surfaces a transport failure and re-enables the button (S3)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url, opts) => {
+    if (url === '/api/roles/save') throw new Error('net down');
+    if (url === '/api/roles') return { ok: true, status: 200, json: async () => PAYLOAD };
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.setInputValue('orchestrator', 'fallback', 'm-x');
+  await t.fire('input', { target: { matches: () => false, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) } });
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  assert.ok(t.els['roles-gate'].innerHTML.includes('net down'), 'transport error shown');
+  assert.equal(t.els['roles-gate'].hidden, false, 'gate visible on error');
+  assert.equal(t.els['roles-save'].disabled, false, 'save re-enabled after failure');
+});
+
+test('save surfaces the server error text on non-ok responses (S3)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    if (url === '/api/roles/save') return { ok: false, status: 500, json: async () => ({ ok: false, error: 'boom' }) };
+    if (url === '/api/roles') return { ok: true, status: 200, json: async () => PAYLOAD };
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.setInputValue('orchestrator', 'fallback', 'm-x');
+  await t.els['roles-save'].clicks[0]();
+  await flush();
+  assert.ok(t.els['roles-gate'].innerHTML.includes('boom'), 'server error text shown');
+  assert.equal(t.els['roles-save'].disabled, false, 'save re-enabled after server error');
+});
+
+test('test role clears Testing and shows the error when the request fails (S3)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    if (url === '/api/roles/test') throw new Error('conn refused');
+    if (url === '/api/roles') return { ok: true, status: 200, json: async () => PAYLOAD };
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => {
+    if (sel === '[data-act]') return btn;
+    return null;
+  } } });
+  await flush();
+  assert.equal(t.calls.filter((c) => c.url === '/api/roles/test').length, 1);
+  const st = t.statusOf('orchestrator');
+  assert.ok(st, 'status rendered');
+  assert.ok(st.className.includes('st-bad'), 'Testing cleared to failed');
+  assert.ok(st.innerHTML.includes('conn refused'), 'error shown, not stuck on Testing');
+});
+
+test('test all re-enables its button after a failure (S3)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    if (url === '/api/roles/test') throw new Error('conn refused');
+    if (url === '/api/roles') return { ok: true, status: 200, json: async () => PAYLOAD };
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.equal(t.els['roles-test-all'].disabled || false, false, 'starts enabled');
+  await t.els['roles-test-all'].clicks[0]();
+  await flush();
+  assert.equal(t.els['roles-test-all'].disabled, false, 'test all re-enabled after failure');
+});
+
+test('Test and Test all never save or apply (safety rule)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  const target = { closest: (sel) => (sel === '[data-act]' ? btn : null) };
+  await t.fire('click', { target });
+  await flush();
+  await t.els['roles-test-all'].clicks[0]();
+  await flush();
+  const urls = t.calls.map((c) => c.url);
+  assert.ok(urls.includes('/api/roles/test'), 'test endpoint used');
+  assert.equal(urls.filter((u) => u === '/api/roles/save').length, 0, 'never saves');
+  assert.equal(urls.filter((u) => u === '/api/roles/apply').length, 0, 'never applies');
+});
+
+test('discard keeps the unconfigured-roles banner (N1)', async () => {
+  const t = await boot({ ...PAYLOAD, rolesConfigured: false });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.ok(t.els['roles-gate'].innerHTML.includes('Define roles to begin.'), 'gate warns before discard');
+  await t.els['roles-discard'].clicks[0]();
+  await flush();
+  assert.equal(t.els['roles-gate'].hidden, false, 'gate still visible after discard');
+  assert.ok(t.els['roles-gate'].innerHTML.includes('Define roles to begin.'), 'banner kept after discard');
+});
+
+test('advanced settings controls are labelled (S4)', async () => {
+  const t = await boot({ ...PAYLOAD, reviewerPolicies: ['strict'] });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const html = t.panels();
+  for (const f of ['fallback', 'reasoning', 'temperature', 'maxTokens', 'timeout', 'retries']) {
+    assert.ok(html.includes(`for="adv-${f}-orchestrator"`), `label for adv-${f}`);
+    assert.ok(html.includes(`id="adv-${f}-orchestrator"`), `id on adv-${f}`);
+  }
+  assert.ok(html.includes('for="adv-policy-reviewer"'), 'reviewer policy labelled');
+});
+
+test('table Test restores focus to the same button (S4)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  t.els['roles-view-table'].clicks[0]();
+  t.document.activeElement = { dataset: { for: 'orchestrator', act: 'test' } };
+  const btn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  assert.ok(t.focusCalls.includes('orchestrator'), 'focus restored to the same Test button');
+});
+
+test('provider icons in role rows are sized 20-24px (N2)', async () => {
+  assert.ok(SRC.includes('.role-provider-row .catalog-icon'), 'role rows override catalog icon size');
+  assert.ok(SRC.includes('.prov-row .catalog-icon'), 'provider rows override catalog icon size');
+  assert.ok(SRC.includes('width:22px;height:22px'), 'icons pinned to 22px');
 });

@@ -90,7 +90,8 @@
   .role-head .rn{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px}
   .role-head .rs{font-size:11px;color:var(--text-muted)}
   .role-head .dirty-dot{font-size:11px;color:var(--amber);font-weight:600}
-  .role-info{margin-left:auto;flex:none;border:0;background:transparent;color:var(--text-muted);cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
+  .role-info{margin-left:auto;flex:none;border:0;background:transparent;color:var(--text-muted);cursor:help;font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
+  .role-provider-row .catalog-icon,.role-provider-row .catalog-icon img,.prov-row .catalog-icon,.prov-row .catalog-icon img{width:22px;height:22px}
   .role-body{padding:2px 12px 10px;display:grid;gap:8px}
   .role-field{display:grid;gap:3px;min-width:0}
   .role-field label{font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px}
@@ -147,7 +148,24 @@
 
   const $ = (s) => document.querySelector(s);
   const byId = (id) => (typeof document.getElementById === 'function' ? document.getElementById(id) : null);
-  const api = async (url, opts) => { const r = await fetch(url, opts); return r.json(); };
+  const api = async (url, opts) => {
+    let r;
+    try {
+      r = await fetch(url, opts);
+    } catch (e) {
+      throw new Error((e && e.message) || String(e));
+    }
+    let d = null;
+    try {
+      d = r.json ? await r.json() : null;
+    } catch {
+      d = null;
+    }
+    if (!r.ok) {
+      throw new Error((d && (d.error || d.message)) || `request failed${r.status ? ` (${r.status})` : ''}`);
+    }
+    return d;
+  };
 
   function esc(s) {
     return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -314,22 +332,22 @@
         <div class="role-field"><label id="lbl-prov-${id}">Provider</label>
           <div class="role-provider-row"><span data-logo aria-hidden="true">${catalogIcon(r.provider)}</span><select data-f="provider" aria-labelledby="lbl-prov-${id}">${providerOptions(r.provider)}</select></div></div>
         <div class="role-field"><label>Model</label>
-          ${modelFieldHTML(r.provider, r.model || '')}</div>
+          <div data-model-field>${modelFieldHTML(r.provider, r.model || '')}</div></div>
         <details class="role-adv"><summary>Advanced settings</summary>
           <p class="adv-hint">Only settings the backend stores per role. Secrets stay in the provider registry, never here.</p>
-          <div class="role-field"><label title="Extra models tried when the primary model fails">Fallback models (comma-separated)</label>
-            <input data-f="fallback" value="${esc((r.fallback || []).join(', '))}" /></div>
-          <div class="role-field"><label title="How hard the model should reason, when the provider supports it">Reasoning effort</label>
-            <input data-f="reasoning" value="${esc(r.reasoningEffort || '')}" placeholder="low / medium / high" /></div>
-          <div class="role-field"><label title="Sampling temperature, 0 to 2">Temperature</label>
-            <input data-f="temperature" type="number" step="0.1" min="0" max="2" value="${r.temperature ?? ''}" /></div>
-          <div class="role-field"><label title="Maximum tokens per response">Max tokens</label>
-            <input data-f="maxTokens" type="number" min="1" value="${r.maxTokens ?? ''}" /></div>
-          <div class="role-field"><label title="How long a connection test may take, in milliseconds">Timeout (ms)</label>
-            <input data-f="timeout" type="number" min="1000" value="${r.timeoutMs ?? ''}" /></div>
-          <div class="role-field"><label title="How often a failed call is retried">Retries</label>
-            <input data-f="retries" type="number" min="0" max="10" value="${r.retries ?? ''}" /></div>
-          ${policyOpts ? `<div class="role-field"><label title="How strictly review gates block acceptance">Reviewer policy</label><select data-f="policy">${policyOpts}</select></div>` : ''}
+          <div class="role-field"><label for="adv-fallback-${id}" title="Extra models tried when the primary model fails">Fallback models (comma-separated)</label>
+            <input id="adv-fallback-${id}" data-f="fallback" value="${esc((r.fallback || []).join(', '))}" /></div>
+          <div class="role-field"><label for="adv-reasoning-${id}" title="How hard the model should reason, when the provider supports it">Reasoning effort</label>
+            <input id="adv-reasoning-${id}" data-f="reasoning" value="${esc(r.reasoningEffort || '')}" placeholder="low / medium / high" /></div>
+          <div class="role-field"><label for="adv-temperature-${id}" title="Sampling temperature, 0 to 2">Temperature</label>
+            <input id="adv-temperature-${id}" data-f="temperature" type="number" step="0.1" min="0" max="2" value="${r.temperature ?? ''}" /></div>
+          <div class="role-field"><label for="adv-maxTokens-${id}" title="Maximum tokens per response">Max tokens</label>
+            <input id="adv-maxTokens-${id}" data-f="maxTokens" type="number" min="1" value="${r.maxTokens ?? ''}" /></div>
+          <div class="role-field"><label for="adv-timeout-${id}" title="How long a connection test may take, in milliseconds">Timeout (ms)</label>
+            <input id="adv-timeout-${id}" data-f="timeout" type="number" min="1000" value="${r.timeoutMs ?? ''}" /></div>
+          <div class="role-field"><label for="adv-retries-${id}" title="How often a failed call is retried">Retries</label>
+            <input id="adv-retries-${id}" data-f="retries" type="number" min="0" max="10" value="${r.retries ?? ''}" /></div>
+          ${policyOpts ? `<div class="role-field"><label for="adv-policy-${id}" title="How strictly review gates block acceptance">Reviewer policy</label><select id="adv-policy-${id}" data-f="policy">${policyOpts}</select></div>` : ''}
         </details>
       </div>
       <div class="role-foot">
@@ -344,7 +362,7 @@
     return `<div class="role-head"><span class="role-ic">${ICONS[id]}</span>` +
       `<div><div class="rn">${esc(ROLE_LABELS[id])}<span class="dirty-dot" data-dirty hidden>\u25cf unsaved</span></div>` +
       `<div class="rs">${esc(ROLE_SUBS[id])}</div></div>` +
-      `<button type="button" class="role-info" data-info="${id}" title="${esc(ROLE_INFO[id])}" aria-label="About ${esc(ROLE_LABELS[id])}">&#9432;</button></div>`;
+      `<span class="role-info" title="${esc(ROLE_INFO[id])}"><span aria-hidden="true">&#9432;</span><span class="sr-only">${esc(ROLE_INFO[id])}</span></span></div>`;
   }
 
   function roleCard(id) {
@@ -363,7 +381,9 @@
       </div>`;
     return `
       <div class="role-card" data-accent="decisions">
-        ${roleHead('jev-decision').replace(esc(ROLE_LABELS['jev-decision']), 'Decisions').replace(esc(ROLE_SUBS['jev-decision']), 'JEV &amp; Microsoft Decision')}
+        ${`<div class="role-head"><span class="role-ic">${ICONS['jev-decision']}</span>` +
+          `<div><div class="rn">Decisions<span class="dirty-dot" data-dirty hidden>\u25cf unsaved</span></div>` +
+          `<div class="rs">JEV &amp; Microsoft Decision</div></div></div>`}
         <div class="role-body"><div class="decisions-cols">
           ${half('jev-decision')}
           ${half('ms-decision')}
@@ -384,7 +404,17 @@
     const wrap = byId('roles-table-wrap');
     if (!wrap) return;
     const rows = ORDER.map((id) => {
-      const r = filled(id);
+      // Live card edits win: cards stay mounted (hidden, not removed) in
+      // table view, so cfg() reflects unsaved input. Fall back to the saved
+      // payload only when the cards are not rendered yet.
+      let live = {};
+      try {
+        live = cfg(id) || {};
+      } catch {
+        live = {};
+      }
+      const saved = filled(id);
+      const r = { ...saved, provider: live.provider || saved.provider, model: live.model || saved.model };
       const { st, label } = statusHTML(id);
       return `<tr><td><span class="rt-role"><span class="role-ic">${ICONS[id]}</span><span>${esc(ROLE_LABELS[id])}<span class="rt-sub">${esc(ROLE_SUBS[id])}</span></span></span></td>` +
         `<td><span class="rt-model">${esc(r.provider || '\u2014')} / ${esc(r.model || '\u2014')}</span></td>` +
@@ -462,42 +492,52 @@
     }
     const saveBtn = byId('roles-save');
     if (saveBtn) saveBtn.disabled = true;
-    const r = await api('/api/roles/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roles }) });
-    if (r.ok) {
-      await load();
-      flash('roles-save', 'Saved');
-    } else {
-      showNotice('<div><b>Save failed:</b> ' + esc(r.error || 'unknown error') + '. Your edits are preserved.</div>', 'err');
-      markDirty(true);
+    try {
+      const r = await api('/api/roles/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roles }) });
+      if (r.ok) {
+        await load();
+        flash('roles-save', 'Saved');
+      } else {
+        showNotice('<div><b>Save failed:</b> ' + esc(r.error || 'unknown error') + '. Your edits are preserved.</div>', 'err');
+      }
+    } catch (e) {
+      showNotice('<div><b>Save failed:</b> ' + esc((e && e.message) || String(e)) + '. Your edits are preserved.</div>', 'err');
+    } finally {
+      // Recompute from the live form so the button re-enables whenever edits
+      // remain, even when the request failed before touching state.
+      markDirty();
     }
+  }
+
+  // Re-rendering the table replaces the focused Test button mid-interaction.
+  // The Test button is the only control carrying data-for, so refocusing it
+  // by role restores keyboard focus to the same button.
+  function restoreTableFocus(forId) {
+    if (!forId) return;
+    let next = null;
+    try {
+      next = document.querySelector(`#roles-table-wrap [data-for="${forId}"]`);
+    } catch {
+      next = null;
+    }
+    if (next && next.focus) {
+      try {
+        next.focus();
+      } catch { /* focus is best-effort */ }
+    }
+  }
+
+  function focusedTableRole() {
+    const a = typeof document !== 'undefined' ? document.activeElement : null;
+    return (a && a.dataset && a.dataset.for) || null;
   }
 
   async function testRole(id) {
+    const focusId = focusedTableRole();
     testState[id] = { state: 'testing' };
     paintStatus(id);
     if (view === 'table') renderTable();
-    const r = await api('/api/roles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, config: cfg(id) }) });
-    if (r.ok) {
-      testState[id] = r.modelFound
-        ? { state: 'ok', latencyMs: r.latencyMs, count: r.count, modelFound: true }
-        : { state: 'bad', text: `Model NOT listed \u00b7 ${r.latencyMs}ms \u00b7 ${r.count} models` };
-    } else {
-      testState[id] = { state: 'bad', text: (r.error || 'failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : '') };
-    }
-    paintStatus(id);
-    if (view === 'table') renderTable();
-  }
-
-  async function testAll() {
-    const btn = byId('roles-test-all');
-    if (btn) btn.disabled = true;
-    for (const id of ORDER) {
-      // Read each config fresh so edits made mid-run still test correctly.
-      testState[id] = { state: 'testing' };
-      paintStatus(id);
-    }
-    if (view === 'table') renderTable();
-    for (const id of ORDER) {
+    try {
       const r = await api('/api/roles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, config: cfg(id) }) });
       if (r.ok) {
         testState[id] = r.modelFound
@@ -506,10 +546,44 @@
       } else {
         testState[id] = { state: 'bad', text: (r.error || 'failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : '') };
       }
-      paintStatus(id);
+    } catch (e) {
+      testState[id] = { state: 'bad', text: (e && e.message) || String(e) };
     }
-    if (view === 'table') renderTable();
-    if (btn) btn.disabled = false;
+    paintStatus(id);
+    if (view === 'table') { renderTable(); restoreTableFocus(focusId || id); }
+  }
+
+  async function testAll() {
+    const btn = byId('roles-test-all');
+    const focusId = focusedTableRole();
+    if (btn) btn.disabled = true;
+    try {
+      for (const id of ORDER) {
+        // Read each config fresh so edits made mid-run still test correctly.
+        testState[id] = { state: 'testing' };
+        paintStatus(id);
+      }
+      if (view === 'table') renderTable();
+      for (const id of ORDER) {
+        try {
+          const r = await api('/api/roles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, config: cfg(id) }) });
+          if (r.ok) {
+            testState[id] = r.modelFound
+              ? { state: 'ok', latencyMs: r.latencyMs, count: r.count, modelFound: true }
+              : { state: 'bad', text: `Model NOT listed \u00b7 ${r.latencyMs}ms \u00b7 ${r.count} models` };
+          } else {
+            testState[id] = { state: 'bad', text: (r.error || 'failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : '') };
+          }
+        } catch (e) {
+          testState[id] = { state: 'bad', text: (e && e.message) || String(e) };
+        }
+        paintStatus(id);
+      }
+      if (view === 'table') renderTable();
+    } finally {
+      if (btn) btn.disabled = false;
+      if (view === 'table') restoreTableFocus(focusId);
+    }
   }
 
   async function applyRole(id) {
@@ -520,13 +594,17 @@
       if (el) { el.className = `role-status ${st}`; el.innerHTML = `<i aria-hidden="true"></i><span>${esc(label)}</span>`; }
     };
     await statusText('st-testing', 'Applying\u2026');
-    const c = cfg(id);
-    const r = await api('/api/roles/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, provider: c.provider, model: c.model }) });
-    if (r.ok) {
-      testState[id] = undefined;
-      await statusText('st-ok', `Applied${r.before != null ? ` (was ${r.before})` : ''}`);
-    } else {
-      await statusText('st-bad', (r.error || 'apply failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : ''));
+    try {
+      const c = cfg(id);
+      const r = await api('/api/roles/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, provider: c.provider, model: c.model }) });
+      if (r.ok) {
+        testState[id] = undefined;
+        await statusText('st-ok', `Applied${r.before != null ? ` (was ${r.before})` : ''}`);
+      } else {
+        await statusText('st-bad', (r.error || 'apply failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : ''));
+      }
+    } catch (e) {
+      await statusText('st-bad', (e && e.message) || String(e));
     }
   }
 
@@ -610,7 +688,12 @@
     const typed = 'value' in cur ? cur.value : '';
     const listed = sortedModels(prov.value);
     const related = !listed.length || listed.includes(typed) ? typed : '';
-    cur.outerHTML = modelFieldHTML(prov.value, related);
+    // Replace the whole model field group at once: the filter search input
+    // and the model control render together, so swapping only the control
+    // would strand or duplicate the filter.
+    const field = card.querySelector('[data-model-field]');
+    if (field) field.innerHTML = modelFieldHTML(prov.value, related);
+    else cur.outerHTML = modelFieldHTML(prov.value, related);
     const logo = card.querySelector('[data-logo]');
     if (logo) logo.innerHTML = catalogIcon(prov.value);
     markDirty();
@@ -636,7 +719,7 @@
     if (saveBtn) saveBtn.addEventListener('click', save);
     if (restoreBtn) restoreBtn.addEventListener('click', restore);
     if (testAllBtn) testAllBtn.addEventListener('click', testAll);
-    if (discardBtn) discardBtn.addEventListener('click', () => { testState = {}; renderPanels(); renderTable(); showNotice('', ''); });
+    if (discardBtn) discardBtn.addEventListener('click', () => { testState = {}; renderPanels(); renderTable(); renderGate(); });
     if (viewCards) viewCards.addEventListener('click', () => { view = 'cards'; applyView(); });
     if (viewTable) viewTable.addEventListener('click', () => { view = 'table'; applyView(); });
     load();
@@ -650,14 +733,22 @@
     if (saveBtn) saveBtn.disabled = !dirty;
     const discard = byId('roles-discard');
     if (discard) discard.hidden = !dirty;
+    // The two decision roles share one outer .role-card (with the single
+    // dirty dot): either role's edits mark the shared card, so combine them
+    // with OR instead of letting the clean role un-toggle the edited one.
+    const mineFor = (id) => JSON.stringify(cfg(id)) !== JSON.stringify(baseline ? JSON.parse(baseline)[id] : {});
+    const decisionsMine = mineFor('jev-decision') || mineFor('ms-decision');
     for (const id of ORDER) {
       const card = document.querySelector(`[data-role="${id}"]`);
-      if (card && card.classList) {
-        const mine = JSON.stringify(cfg(id)) !== JSON.stringify(baseline ? JSON.parse(baseline)[id] : {});
-        card.classList.toggle('is-dirty', dirty && mine);
-        const dot = card.querySelector ? card.querySelector('[data-dirty]') : null;
-        if (dot) dot.hidden = !(dirty && mine);
-      }
+      if (!card) continue;
+      // Toggling must land on the outer .role-card, not the inner .role-sub.
+      const host = (card.closest && card.closest('.role-card')) || card;
+      if (!host.classList) continue;
+      const mine = (id === 'jev-decision' || id === 'ms-decision') ? decisionsMine : mineFor(id);
+      host.classList.toggle('is-dirty', dirty && mine);
+      const dot = (host.querySelector && host.querySelector('[data-dirty]')) ||
+        (card.querySelector && card.querySelector('[data-dirty]'));
+      if (dot) dot.hidden = !(dirty && mine);
     }
   }
 })();
