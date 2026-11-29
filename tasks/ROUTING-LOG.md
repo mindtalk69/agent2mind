@@ -165,3 +165,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | codex | core | src/plan-intake.mjs, test | merged | T4 plan intake (2 rounds; codebuddy+muse accept r2); not yet wired into the supervisor tick (after T3)
 2026-11-29 | codex | perf | src/assessment.mjs | sent back | T3 r2: dsh+codebuddy accept; should-fix: own-write count misses submit/claim paths and copies the write format -> store-level write counter (r3)
 2026-11-29 | codex | perf | src/assessment.mjs, test | merged | T3 event-driven supervisor (3 rounds; dsh+codebuddy accept r3): store + .agent-status watchers, 250 ms debounce, store-level own-write counter, 30 s interval kept; notes: same-instance writer outside a tick would count as own; absent store + null filename waits for interval
+2026-11-29 | codex | core | src/assessment.mjs, src/plan.mjs, tests | dispatched | T4 wiring into tick + requiresReview in the review loop (T2 follow-up); JEV accept p=0.88 (dsh escalated p=0.50)
