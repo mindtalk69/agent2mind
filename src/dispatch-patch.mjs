@@ -111,3 +111,52 @@ export function patchClineDispatcher(text, { branch = CLINE_BRANCH, pathPrepend 
     pathLine: pathLine || undefined
   };
 }
+
+export const RUN_TEMPLATE_HEADER = /^[ \t]*run_template\(\)/m;
+export const RUN_TEMPLATE = [
+  '# agent2mind: an agent without its own branch runs the argv template A2M_RUN_<ID> from env.sh',
+  "# (written by agent2mind; word-split, never eval'd). Always returns 0 so set -e never trips on it.",
+  'run_template() {',
+  '  local id v',
+  '  [[ $1 =~ ^[a-z][a-z0-9_-]{1,24}$ ]] || return 0',
+  '  id=$(printf %s "$1" | tr \'a-z-\' \'A-Z_\'); v="A2M_RUN_$id"',
+  '  printf %s "${!v:-}"; return 0',
+  '}'
+].join('\n');
+
+export const GENERIC_RUN_AGENT_FALLBACK = [
+  '    *) local tpl fv; tpl=$(run_template "$agent")',
+  '       [[ -n $tpl ]] || die "unknown agent \'$agent\' (no $agent) branch and no A2M_RUN_ template in env.sh)"',
+  '       fv="$(printf %s "$agent" | tr \'a-z-\' \'A-Z_\')_FLAGS"',
+  '       need "${tpl%% *}"; $tpl ${!fv:-} "$prompt" </dev/null ;;'
+].join('\n');
+
+export const GENERIC_CMD_RUN_FALLBACK = '*) [[ -n $(run_template "$agent") ]] || die "unknown agent \'$agent\'";;';
+
+export function patchGenericDispatcher(text) {
+  const src = String(text == null ? '' : text);
+  if (!src.trim()) throw new Error('dispatcher source is empty');
+  if (RUN_TEMPLATE_HEADER.test(src)) return { text: src, already: true };
+
+  const lines = src.split('\n');
+  const runAgentAt = lines.indexOf('run_agent() {');
+  if (runAgentAt === -1) throw new Error('no `run_agent() {` definition to anchor run_template()');
+  const runAgentEnd = lines.indexOf('}', runAgentAt + 1);
+  const fallbackAt = lines.findIndex((line, i) =>
+    i > runAgentAt && i < runAgentEnd && /^    \*\) die "unknown agent '\$agent' \(codex\|opencode[^)]*\)" ;;$/.test(line));
+  if (fallbackAt === -1) throw new Error('no run_agent() `*) die "unknown agent …"` fallback');
+
+  const cmdRunAt = lines.indexOf('cmd_run() {');
+  const cmdRunEnd = lines.indexOf('}', cmdRunAt + 1);
+  const whitelistFallback = '*) die "unknown agent \'$agent\'";;';
+  const whitelistAt = lines.findIndex((line, i) =>
+    cmdRunAt !== -1 && i > cmdRunAt && i < cmdRunEnd && WHITELIST.test(line) &&
+    line.endsWith(whitelistFallback + ' esac'));
+  if (whitelistAt === -1) throw new Error('no cmd_run() whitelist with the expected unknown-agent fallback');
+
+  lines[fallbackAt] = GENERIC_RUN_AGENT_FALLBACK;
+  lines[whitelistAt] = lines[whitelistAt].replace(whitelistFallback, GENERIC_CMD_RUN_FALLBACK);
+  const helperAt = lines[runAgentAt - 1]?.startsWith('# shellcheck disable=SC2086') ? runAgentAt - 1 : runAgentAt;
+  lines.splice(helperAt, 0, RUN_TEMPLATE, '');
+  return { text: lines.join('\n'), already: false };
+}
