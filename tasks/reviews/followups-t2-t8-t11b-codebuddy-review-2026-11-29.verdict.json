@@ -1,0 +1,55 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "followups-t2-t8-t11b",
+  "base": "c481399",
+  "head": "6a3df21",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/capability-registry.mjs",
+      "line": 116,
+      "summary": "resolveField now sets expiresAt to the latest non-stale origin expiry instead of the earliest of all, so an all-fresh field (e.g. context_length_tokens 128000 from AA fetched 25h ago with 24h TTL and OpenRouter fetched 1h ago) stays fresh until the later expiry; correct per the brief's 'fresh origin supports value' rule and harmless because expiresAt is read only by freshness() inside resolveField, but it widens the window past the shorter-lived source and is not directly asserted by the new test."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/plan.mjs",
+      "line": 987,
+      "summary": "The review:<id> reset runs only when requiresReview is true and origin is reviewer-gate; a routine task retried after the role policy changes from mandatory to advisory keeps its accepted attempt-1 review row. Acceptance stays gated correctly, but the plan retains a misleading artifact. Resetting the plan row also does not cancel in-flight review work; assessment review jobs are attempt-scoped (src/review-gate.mjs:31) and their verdicts are checked against the exact attempt (src/assessment.mjs:748-753), so no stale verdict can satisfy the retry."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/task-type-lint.mjs",
+      "line": 50,
+      "summary": "The mismatch suppression applies to any task declaring review, not just the *.md/docs case in the brief: a review-typed task touching only public/app.js no longer gets the task-type-mismatch advisory. As requested, advisory only, and the blocking unknown-type check runs before the continue."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "test/capability-registry.test.mjs",
+      "line": 55,
+      "summary": "The four brief-mandated tests pass, but two lead-note edge cases are not directly asserted: the capability test pairs only stale/expired origins with a fresh one (no all-fresh unequal-expiry expiresAt assertion), and test/reviewer-gate.test.mjs:73 resets only an accepted review task, not one still dispatched/running when the implementation is re-dispatched."
+    }
+  ],
+  "checks": [
+    "git diff c481399 6a3df21: 6 files, +79/-13, all in the brief Files list; no src/assessment.mjs change, no dependency or package file change",
+    "node --check src/plan.mjs && node --check src/task-type-lint.mjs && node --check src/capability-registry.mjs: 3/3 OK",
+    "node --test test/reviewer-gate.test.mjs test/task-type-lint.test.mjs test/capability-registry.test.mjs: 70 tests, 70 pass, 0 fail",
+    "npm test: 1400 tests, 1400 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "Each of the four brief items traced to its diff hunk and a named new test: plan.mjs:978-992 / reviewer-gate.test.mjs:73; task-type-lint.mjs:50 / task-type-lint.test.mjs:55; task-type-lint.mjs:40-49 / task-type-lint.test.mjs:29; capability-registry.mjs:115-119 / capability-registry.test.mjs:55",
+    "Repo-wide consumer audit: field expiresAt is read only by freshness() in resolveField; describeWorker, catalogChecks, adviseWorkers and jevEvidence read freshness/stale, so the min-to-max expiry change cannot bypass a downstream halving gate today",
+    "Review-gate audit: plan task id review:<id> differs from attempt-scoped assessment review job ids; src/assessment.mjs:748-753 and :1239 bind verdicts to the exact implementation attempt",
+    "PRD rows T2/T8/T11b cross-checked against the brief; AGENTS.md rule 10 and karpathy-guidelines rules 1-4 satisfied (surgical, no new dependency, executable verify step)",
+    "Read-only review: only the two report files written; no implementation file touched, no server on 7317/7417, no external network"
+  ],
+  "unverified": [
+    "No live AA/modelgrep/OpenRouter/JEV responses; freshness reasoning uses unit fixtures and code reading only",
+    "No live service/scheduler started, so the assessment review-gate path with a reset plan review task was not exercised end-to-end (N2 is from source inspection)",
+    "npm test was run on head 6a3df21 only; the base c481399 was not re-run",
+    "No second reviewer verdict for this branch was present at review time",
+    "Dashboard rendering of the de-duplicated finding ids was not observed in a browser"
+  ]
+}
