@@ -477,10 +477,10 @@ binding. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
 verified flag. **Dispatch unsupported** means the roster disables dispatch or the scanner finds no
 built-in branch or live-verified generic run template for that CLI.
-A vendor-managed CLI with no model flag/catalog — CodeBuddy — shows **vendor-managed** instead of a
-model picker; configure its model in the vendor CLI itself. agent2mind reads that choice from
-`~/.codebuddy/settings.json` (`model`) for the account running the scan and reports it as the lane's
-current model, without passing a `--model` flag. Goose accepts `--model`/`--provider` on
+CodeBuddy (T33) takes `--model <id>`; its ids are read from `codebuddy --help` ("Currently supported: (...)")
+and cached like other CLI listings. Its default comes from `~/.codebuddy/settings.json` (`model`, hy3 here),
+which agent2mind reports as the lane's current model; env.sh passes `--model` next to
+`--dangerously-skip-permissions`. Goose accepts `--model`/`--provider` on
 `goose run`, but its provider and auth still live in `~/.config/goose`.
 
 **Verify** on any card runs read-only static checks: binary, CLI startup, model flag, advertised

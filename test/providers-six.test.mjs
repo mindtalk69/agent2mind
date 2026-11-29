@@ -65,7 +65,7 @@ test('providerState exposes the six kinds so the Providers form lists them', () 
   }
 });
 
-test('registry validation: fixed kinds validate bare; Qwen and CodeBuddy need real endpoints', () => {
+test('registry validation: fixed kinds and WorkBuddy validate bare; Qwen needs a real endpoint', () => {
   assert.deepEqual(validateProvider({ id: 'zai', kind: 'zai' }), []);
   assert.deepEqual(validateProvider({ id: 'kimi', kind: 'kimi' }), []);
   assert.deepEqual(validateProvider({ id: 'deepseek', kind: 'deepseek' }), []);
@@ -98,7 +98,7 @@ test('canonicalEndpoint fills the kind path and leaves other hosts alone', () =>
     'https://api.z.ai/api/coding/paas/v4');
 });
 
-test('model discovery hits base + /models with a Bearer key for all five kinds', async () => {
+test('model discovery hits base + /models with a Bearer key for the catalog kinds except WorkBuddy', async () => {
   const calls = [];
   const fetchImpl = async (url, opts) => {
     calls.push({ url, headers: opts.headers });
