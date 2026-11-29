@@ -56,36 +56,83 @@ export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup
 }
 
 // ---- hermes: ~/.hermes/config.yaml (line-based, owner-only) ------------------
+// Registry provider ids that are also Hermes provider plugin names (verified in
+// ~/.hermes/hermes-agent/plugins/model-providers). A fallback on any other provider is refused
+// rather than written under a name Hermes may not know.
+export const HERMES_PROVIDERS = Object.freeze(['openrouter', 'deepseek', 'anthropic', 'gemini']);
+// Every value written into the YAML is a plain id: no quotes, spaces, '#' or newlines.
+const SAFE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
+const isTop = (line) => /^[A-Za-z_]/.test(line);
+
 export function readHermesModel(home) {
   const file = hermesConfigPath(home);
   const raw = read(file);
   if (!raw) return { ok: false, error: 'config.yaml unreadable', path: file };
-  let inModel = false, model = null, provider = null;
+  let block = null, model = null, provider = null, effort = null;
+  const fallback = [];
   for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
-    if (/^model:\s*$/.test(line)) { inModel = true; continue; }
-    if (inModel && /^[A-Za-z_]/.test(line)) break; // next top-level key
-    if (!inModel) continue;
-    const d = line.match(/^\s+default:\s*["']?([^"'\s#]+)/);
-    if (d) model = d[1];
-    const p = line.match(/^\s+provider:\s*["']?([^"'\s#]+)/);
-    if (p) provider = p[1];
+    if (isTop(line)) { block = (line.match(/^([A-Za-z_]+):\s*$/) || [])[1] || null; continue; }
+    const v = (re) => { const m = line.match(re); return m ? m[1] : null; };
+    if (block === 'model') {
+      model = v(/^\s+default:\s*["']?([^"'\s#]+)/) ?? model;
+      provider = v(/^\s+provider:\s*["']?([^"'\s#]+)/) ?? provider;
+    } else if (block === 'agent') {
+      effort = v(/^  reasoning_effort:\s*["']?([^"'\s#]+)/) ?? effort;
+    } else if (block === 'fallback_providers') {
+      const p = v(/^\s+-\s+provider:\s*["']?([^"'\s#]+)/);
+      if (p) fallback.push({ provider: p, model: null });
+      const m = v(/^\s+model:\s*["']?([^"'\s#]+)/);
+      if (m && fallback.length) fallback[fallback.length - 1].model = m;
+    }
   }
-  return { ok: true, path: file, model, provider };
+  return { ok: true, path: file, model, provider, effort, fallback };
 }
 
-export function writeHermesModel({ provider, model }, { home, backup = true } = {}) {
+// Writes model.default/model.provider, agent.reasoning_effort and the top-level fallback_providers
+// list; nothing else. effort null/undefined leaves reasoning_effort alone (Hermes clamps it per
+// model); a fallback list replaces fallback_providers, an empty list removes it, undefined keeps it.
+export function writeHermesModel({ provider, model, effort, fallback } = {}, { home, backup = true } = {}) {
   const file = hermesConfigPath(home);
   const raw = read(file);
   if (!raw) return { ok: false, error: 'config.yaml unreadable', path: file };
-  let inModel = false, changed = 0;
-  const out = raw.replace(/\r\n/g, '\n').split('\n').map((line) => {
-    if (/^model:\s*$/.test(line)) { inModel = true; return line; }
-    if (inModel && /^[A-Za-z_]/.test(line)) { inModel = false; return line; }
-    if (!inModel) return line;
-    if (model && /^\s+default:\s*/.test(line)) { changed++; return line.replace(/^(\s+default:\s*).*$/, `$1"${model}"`); }
-    if (provider && /^\s+provider:\s*/.test(line)) { changed++; return line.replace(/^(\s+provider:\s*).*$/, `$1"${provider}"`); }
-    return line;
-  });
+  const fb = Array.isArray(fallback) ? fallback.map((f) => (typeof f === 'string' ? { provider, model: f } : f)) : null;
+  const values = [model, provider, effort, ...(fb || []).flatMap((f) => [f && f.provider, f && f.model])].filter((x) => x != null && x !== '');
+  const unsafe = values.find((x) => !SAFE_VALUE.test(String(x)));
+  if (unsafe !== undefined) return { ok: false, error: `refusing to write ${JSON.stringify(String(unsafe))} into config.yaml`, path: file };
+  const foreign = (fb || []).filter((f) => !HERMES_PROVIDERS.includes(f.provider));
+  if (foreign.length) return { ok: false, error: `Hermes fallback provider not verified: ${foreign.map((f) => f.provider).join(', ')} (verified: ${HERMES_PROVIDERS.join(', ')})`, path: file };
+
+  let block = null, changed = 0, effortSet = false, inFallback = false;
+  const lines = raw.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+  const out = [];
+  for (const line of lines) {
+    if (isTop(line)) {
+      inFallback = false;
+      if (effort && block === 'agent' && !effortSet) { out.push(`  reasoning_effort: "${effort}"`); effortSet = true; changed++; }
+      block = (line.match(/^([A-Za-z_]+):/) || [])[1] || null;
+      if (block === 'fallback_providers' && fb) { inFallback = true; continue; } // dropped; re-added below
+      out.push(line);
+      continue;
+    }
+    // Only the list's own lines (indented or '-') belong to the replaced block; a column-0
+    // comment or blank line ends it, so section banners between keys survive.
+    if (inFallback && /^(\s+\S|-)/.test(line)) continue;
+    inFallback = false;
+    if (block === 'model' && model && /^\s+default:\s*/.test(line)) { changed++; out.push(line.replace(/^(\s+default:\s*).*$/, `$1"${model}"`)); continue; }
+    if (block === 'model' && provider && /^\s+provider:\s*/.test(line)) { changed++; out.push(line.replace(/^(\s+provider:\s*).*$/, `$1"${provider}"`)); continue; }
+    if (block === 'agent' && effort && /^  reasoning_effort:/.test(line)) {
+      if (!/^  reasoning_effort:\s*["']?[^"'\s#]+["']?\s*(#.*)?$/.test(line)) return { ok: false, error: 'agent.reasoning_effort uses the dict form; edit it by hand', path: file };
+      effortSet = true; changed++; out.push(`  reasoning_effort: "${effort}"`); continue;
+    }
+    out.push(line);
+  }
+  if (effort && block === 'agent' && !effortSet) { out.push(`  reasoning_effort: "${effort}"`); effortSet = true; changed++; }
+  if (effort && !effortSet) return { ok: false, error: 'config.yaml has no agent: block for reasoning_effort', path: file };
+  if (fb && fb.length) {
+    out.push('fallback_providers:');
+    for (const f of fb) out.push(`  - provider: "${f.provider}"`, `    model: "${f.model}"`);
+    changed++;
+  }
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   fs.writeFileSync(tmp, out.join('\n') + '\n', { mode: 0o600 });
   if (backup) backupFile(file);
@@ -102,6 +149,6 @@ export function readRole(roleId, { home = process.env.HOME } = {}) {
 
 export function applyRole(roleId, cfg, { home = process.env.HOME, backup = true } = {}) {
   if (roleId === 'orchestrator') return writeClaudeRole({ model: cfg.model, effort: cfg.reasoningEffort, fallback: cfg.fallback }, { home, backup });
-  if (roleId === 'hermes') return writeHermesModel({ provider: cfg.provider, model: cfg.model }, { home, backup });
+  if (roleId === 'hermes') return writeHermesModel({ provider: cfg.provider, model: cfg.model, effort: cfg.reasoningEffort, fallback: cfg.fallback }, { home, backup });
   return { ok: false, error: `role ${roleId} has no file target (runtime/env target)`, roleId };
 }

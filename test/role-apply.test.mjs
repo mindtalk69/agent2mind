@@ -104,3 +104,79 @@ test('orchestrator: a non-Anthropic fallback is refused and nothing is written (
   assert.match(w.error, /Anthropic models only/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
+
+// A config shaped like the live ~/.hermes/config.yaml: banners, an agent block with
+// reasoning_effort, sections after it.
+function hermesHome(extra = []) {
+  const home = fixture();
+  fs.writeFileSync(path.join(home, '.hermes', 'config.yaml'), [
+    'model:', '  default: "deepseek-flash"', '  provider: "deepseek"',
+    '# ====', '# Agent Behavior', '# ====',
+    'agent:', '  max_turns: 500', '  # reasoning_effort: "" (comment, untouched)', '  reasoning_effort: "medium"', '',
+    ...extra,
+    '# ====', '# Gateway', '# ====', 'gateway:', '  port: 7317'
+  ].join('\n') + '\n');
+  return home;
+}
+const hermesRaw = (home) => fs.readFileSync(path.join(home, '.hermes', 'config.yaml'), 'utf8');
+const OPERATOR = {
+  provider: 'openrouter', model: 'google/gemini-3.1-flash-lite', reasoningEffort: null,
+  fallback: [{ provider: 'openrouter', model: 'google/gemini-2.5-flash' }, { provider: 'deepseek', model: 'deepseek-v4-pro' }, { provider: 'openrouter', model: 'z-ai/glm-5.1' }]
+};
+
+test('hermes: operator setup writes model + fallback_providers, keeps effort and every other line (R2b)', () => {
+  const home = hermesHome();
+  const before = hermesRaw(home);
+  const w = applyRole('hermes', OPERATOR, { home });
+  assert.equal(w.ok, true, w.error);
+  const r = readHermesModel(home);
+  assert.deepEqual([r.provider, r.model, r.effort], ['openrouter', 'google/gemini-3.1-flash-lite', 'medium'], 'unset effort leaves medium');
+  assert.deepEqual(r.fallback, OPERATOR.fallback);
+  const after = hermesRaw(home);
+  // Only the two model lines changed; the list is appended; banners, comments and sections intact.
+  const removed = before.split('\n').filter((l) => !after.split('\n').includes(l));
+  assert.deepEqual(removed, ['  default: "deepseek-flash"', '  provider: "deepseek"']);
+  assert.match(after, /# Gateway\n# ====\ngateway:\n  port: 7317\nfallback_providers:\n  - provider: "openrouter"\n    model: "google\/gemini-2.5-flash"\n/);
+  assert.ok(!/api_key|base_url/.test(after), 'no key or base_url written');
+});
+
+test('hermes: effort replaces only the live reasoning_effort line; replace and remove fallback keep banners (R2b)', () => {
+  const home = hermesHome(['fallback_providers:', '  - provider: "deepseek"', '    model: "deepseek-chat"', '']);
+  applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'max', fallback: [{ provider: 'deepseek', model: 'deepseek-flash' }] }, { home });
+  let raw = hermesRaw(home);
+  assert.match(raw, /\n  reasoning_effort: "max"\n/);
+  assert.match(raw, /# reasoning_effort: "" \(comment, untouched\)/);
+  assert.deepEqual(readHermesModel(home).fallback, [{ provider: 'deepseek', model: 'deepseek-flash' }]);
+  assert.equal((raw.match(/^fallback_providers:/gm) || []).length, 1, 'one list, old one replaced');
+  assert.match(raw, /# ====\n# Gateway\n# ====\ngateway:/, 'banners after the replaced block survive');
+  applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback: [] }, { home });
+  raw = hermesRaw(home);
+  assert.equal(/fallback_providers/.test(raw), false, 'empty list removes it');
+  assert.match(raw, /# ====\n# Gateway\n# ====\ngateway:/);
+  // Undefined fallback keeps the list.
+  applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback: [{ provider: 'openrouter', model: 'z-ai/glm-5.1' }] }, { home });
+  writeHermesModel({ provider: 'deepseek', model: 'deepseek-v4-pro' }, { home });
+  assert.deepEqual(readHermesModel(home).fallback, [{ provider: 'openrouter', model: 'z-ai/glm-5.1' }]);
+});
+
+test('hermes: refuses unsafe values, unverified fallback providers and the dict effort form; writes nothing (R2b)', () => {
+  const home = hermesHome();
+  const before = hermesRaw(home);
+  const cases = [
+    [{ provider: 'deepseek', model: 'x"\nevil: 1' }, /refusing to write/],
+    [{ provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high # x' }, /refusing to write/],
+    [{ provider: 'deepseek', model: 'deepseek-flash', fallback: [{ provider: 'azure-openai', model: 'gpt-6.1-sol' }] }, /not verified: azure-openai/]
+  ];
+  for (const [cfg, expected] of cases) {
+    const w = applyRole('hermes', cfg, { home });
+    assert.equal(w.ok, false);
+    assert.match(w.error, expected);
+  }
+  assert.equal(hermesRaw(home), before);
+  const dict = hermesHome();
+  fs.writeFileSync(path.join(dict, '.hermes', 'config.yaml'), hermesRaw(dict).replace('  reasoning_effort: "medium"', '  reasoning_effort:\n    enabled: true\n    effort: thinking'));
+  const d = applyRole('hermes', { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' }, { home: dict });
+  assert.equal(d.ok, false);
+  assert.match(d.error, /dict form/);
+  assert.ok(hermesRaw(dict).includes('effort: thinking'));
+});
