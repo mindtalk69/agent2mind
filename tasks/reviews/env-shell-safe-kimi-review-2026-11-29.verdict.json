@@ -1,0 +1,45 @@
+{
+  "verdict": "reject",
+  "reviewer": "kimi/k3.1-pro",
+  "task": "env-shell-safe",
+  "base": "a27f11c",
+  "head": "408318a",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 609,
+      "summary": "Unvalidated modelFlag/effort values pass save and reach compose(a) writes to Muse's sourced .profile/.bashrc; an in-memory buildPlan probe emitted $(printf MUSE_EXECUTED), which ran when sourced. Hand-edited unsafe global flags also bypass env.sh's omission through this dotfile path."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/provider-registry.mjs",
+      "line": 472,
+      "summary": "Provider catalog deployment values beginning with $( are mistaken for trusted vault references and appended unescaped to env.sh. An Azure OpenAI deployment $(printf PROVIDER_EXECUTED) passed normalizeProvider and validateStrategy, then executed when the generated content was sourced."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 318,
+      "summary": "An unquoted } in flags closes ${VAR-default} early and corrupts the value: baseFlags '--format }' becomes '--format  --model safe}' after sourcing. It does not escape double quotes or execute code."
+    }
+  ],
+  "checks": [
+    "Full diff a27f11c..408318a inspected; only src/strategy.mjs and test/env-default-flags.test.mjs changed (+42/-3); git diff --check passed.",
+    "node --check src/strategy.mjs passed.",
+    "node --test test/env-default-flags.test.mjs: 4/4 passed.",
+    "npm test: 1437/1437 passed, 0 failed/cancelled/skipped/todo.",
+    "Base data/strategy.json shape (15 agents, 17 projects) returns no errors from the new validateStrategy.",
+    "In-memory buildPlan/dotfile and provider/env.sh probes executed with bash -c confirmed B1 and B2 without writing configuration or marker files.",
+    "Clean-environment shell probe confirmed single quotes and ordinary shell punctuation remain literal; a separate probe confirmed the non-execution } corruption in N1.",
+    "Lane overrides, provider exports, catalog deployments, Codex/Goose config writes, and replaceOrAppend dotfile writes were traced."
+  ],
+  "unverified": [
+    "No real Apply, live shell-profile/configuration writes, or live agent-dispatch run under the read-only constraint.",
+    "No external provider/catalog requests and no servers on 7317/7417; provider scenarios used an in-memory registry.",
+    "Codex/Goose runtime behavior for malformed hand-edited model values was not executed."
+  ]
+}
