@@ -194,3 +194,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | dsh | review | src/dispatch-patch.mjs | accept | T32a (+fix); N1 --check keys only on helper presence
 2026-11-29 | kimi | review | - | quota | 5h usage limit; env r4 -> dsh, T32a -> opencode
 2026-11-29 | dsh / agy | review | public/roles.js | reject / accept | Settings: B1 empty live model shows stale saved (both), Apply/restore error states, light toggle, design labels -> muse round 3
+2026-11-29 | codex | core | src/dispatch-patch.mjs, tools/patch-dispatcher.mjs, test | merged | T32a generic dispatcher patch (+fix); dsh+opencode accept; notes: --check keys only on helper presence (repair via --out works); dsh r4 env guard reject E1 CR/LF -> r5
