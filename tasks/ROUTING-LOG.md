@@ -207,3 +207,5 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | codex | core | src/verify.mjs, src/scan.mjs | merged | T32b live test sources env.sh like a dispatch; probe reads stderr help; codebuddy+dsh accept
 2026-11-29 | muse | ui | public/app.js, test/fleet-live-test.test.mjs | dispatched | T32 UI: Fleet/Verify live Test button; JEV accept 0.84
 2026-11-29 | muse | ui | public/app.js, test/fleet-live-test.test.mjs | merged | Fleet/Verify live Test button (T32 UI done); agy+dsh accept; at merge: no Test button for branch agents, live-result body text
+2026-11-29 | qwen | core | src/review-gate.mjs, test/review-gate.test.mjs | dispatched | role-effort-fallback R4 reviewer fallback order; JEV escalate (conf 0.19, inScope 0.31, level best); operator approved dispatch despite JEV
+2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | dispatched | role-effort-fallback R6 effort select + ordered fallback picker; JEV escalate (conf 0.50, inScope 0.67, level best); operator approved dispatch despite JEV
