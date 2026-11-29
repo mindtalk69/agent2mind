@@ -97,6 +97,9 @@ const MODEL_ID = /^[A-Za-z0-9][\w.:@/-]*$/;
 export function parseModelLine(line) {
   const l = String(line).trim();
   if (/^models?$/i.test(l)) return [];
+  // A help heading ("Options:", "Commands:") is never a model id; a CLI listing in --help reached line mode
+  // once and cached them (codebuddy, 2026-11-29).
+  if (/:$/.test(l)) return [];
   const named = /^(\S+)\s+\(([^()\s]+)\)$/.exec(l);
   if (named) return [named[1], named[2]].filter((m) => MODEL_ID.test(m));
   return MODEL_ID.test(l) ? [l] : [];
@@ -119,14 +122,16 @@ export function cliModels(def, { file = path.join(P.STATE_DIR, 'cli-models.json'
   let cache = {};
   try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
   const hit = cache[def.id];
-  if (hit && now - Date.parse(hit.at) < ttlMs) return hit.models || [];
+  // A cached list made with another parse mode is not evidence for this one (stale line-parsed headings).
+  const last = hit && (hit.parse || 'lines') === (def.modelsParse || 'lines') ? hit.models || [] : [];
+  if (last.length && now - Date.parse(hit.at) < ttlMs) return last;
   let models = null;
   try {
     const out = run ? run(def.bin, def.modelsCmd) : execFileSync(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
     models = parseModelListing(out, def.modelsParse);
   } catch { models = null; }
-  if (!models || !models.length) return (hit && hit.models) || [];
-  cache[def.id] = { at: new Date(now).toISOString(), models };
+  if (!models || !models.length) return last;
+  cache[def.id] = { at: new Date(now).toISOString(), models, parse: def.modelsParse || 'lines' };
   try { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(cache)); } catch {}
   return models;
 }
@@ -138,16 +143,18 @@ export async function cliModelsAsync(def, { file = path.join(P.STATE_DIR, 'cli-m
   let cache = {};
   try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
   const hit = cache[def.id];
-  if (hit && now - Date.parse(hit.at) < ttlMs) return hit.models || [];
+  // A cached list made with another parse mode is not evidence for this one (stale line-parsed headings).
+  const last = hit && (hit.parse || 'lines') === (def.modelsParse || 'lines') ? hit.models || [] : [];
+  if (last.length && now - Date.parse(hit.at) < ttlMs) return last;
   let models;
   try {
     const out = await run(def.bin, def.modelsCmd, { timeout: 5000, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
     models = parseModelListing(out, def.modelsParse);
-  } catch { return (hit && hit.models) || []; }
-  if (!models.length) return (hit && hit.models) || [];
+  } catch { return last; }
+  if (!models.length) return last;
   try {
     try { cache = JSON.parse(fs.readFileSync(file, 'utf8')) || {}; } catch {}
-    cache[def.id] = { at: new Date(now).toISOString(), models };
+    cache[def.id] = { at: new Date(now).toISOString(), models, parse: def.modelsParse || 'lines' };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(cache));
   } catch {}
