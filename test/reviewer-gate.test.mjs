@@ -6,10 +6,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { normalizePlan, markDispatched, markTaskAccepted, recordReview, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
 
-function dispatched(impact = 'high') {
+function dispatched(task = {}) {
   const plan = normalizePlan({ id: 'review-test', objective: 'Test review', state: 'authorized',
-    authorization: { revision: 1, by: 'user' }, tasks: [{ id: 'T1', objective: 'Implement', impact,
-      taskType: 'core', files: ['src/example.mjs'], acceptance: ['works'], verify: 'npm test' }] });
+    authorization: { revision: 1, by: 'user' }, tasks: [{ id: 'T1', objective: 'Implement', impact: 'high',
+      taskType: 'core', files: ['src/example.mjs'], acceptance: ['works'], verify: 'npm test', ...task }] });
   return markDispatched(plan, { taskId: 'T1', agent: 'codex' }).plan;
 }
 const reviewed = (plan, extra = {}) => recordReview(plan, { taskId: 'T1', agent: 'goose', outcome: 'accept', ...extra }).plan;
@@ -39,21 +39,18 @@ test('high impact acceptance enforces independent accepted review and resolved f
   assert.equal(plan.tasks[0].reviewer, null);
 });
 
-test('routine work skips review and reviewer validation rejects malformed records', () => {
-  const plan = dispatched('routine');
+test('routine dispatch adds no review task and reviewer validation rejects malformed records', () => {
+  const plan = dispatched({ impact: 'routine' });
   assert.equal(plan.tasks.length, 1);
-  assert.equal(accept(plan).ok, true);
   assert.equal(recordReview(plan, { taskId: 'unknown' }).error, 'task-unknown');
   assert.equal(recordReview(plan, { taskId: 'T1', agent: 'goose', outcome: 'maybe' }).error, 'invalid-review-outcome');
   assert.equal(recordReview(plan, { taskId: 'T1', outcome: 'accept' }).error, 'reviewer-required');
 });
 
-test('missing review blocks validation after dispatch but does not prevent initial planning', () => {
-  const plan = dispatched();
-  assert.ok(validatePlan(plan).blocking.some((f) => f.code === 'review-required'));
-  assert.ok(!validatePlan(reviewed(plan)).blocking.some((f) => f.code.startsWith('review-')));
+test('mandatory review does not block validation before dispatch', () => {
+  const plan = dispatched({ impact: 'routine' });
   plan.tasks[0].dispatch = null;
-  assert.ok(!validatePlan(plan).blocking.some((f) => f.code === 'review-required'));
+  assert.equal(validatePlan(plan, { reviewerPolicy: 'mandatory' }).ok, true);
 });
 
 test('reviewer can dispatch when implementation is verifying, before acceptance', () => {
@@ -63,23 +60,81 @@ test('reviewer can dispatch when implementation is verifying, before acceptance'
   assert.equal(dispatchGate(plan, { taskId: 'review:T1' }).ok, true);
 });
 
-test('reviewer policies: disabled/advisory skip, mandatory requires human approval, high-impact never disabled', () => {
+test('effective reviewer policy defaults to automatic and preserves high-impact review', () => {
   assert.deepEqual(REVIEWER_POLICIES, ['disabled', 'advisory', 'automatic', 'mandatory']);
   assert.equal(effectiveReviewPolicy({ impact: 'high' }, 'disabled'), 'automatic', 'high-impact cannot be disabled');
   assert.equal(effectiveReviewPolicy({ impact: 'high' }, 'advisory'), 'automatic');
   assert.equal(effectiveReviewPolicy({ impact: 'high' }, 'mandatory'), 'mandatory');
   assert.equal(effectiveReviewPolicy({ impact: 'routine' }, 'disabled'), 'disabled');
   assert.equal(effectiveReviewPolicy({ impact: 'routine' }, 'bogus'), 'automatic');
+});
 
-  const plan = dispatched(); // high-impact, no reviewer recorded yet
-  assert.equal(markTaskAccepted(plan, { taskId: 'T1' }).error, 'review-required');
-  // disabled/advisory on high-impact is bumped to automatic, so review is still required.
-  assert.equal(markTaskAccepted(plan, { taskId: 'T1', reviewerPolicy: 'disabled' }).error, 'review-required');
+const securityTask = { capabilities: ['core', 'security'] };
+const highImpactTask = { impact: 'high', assessment: { outcome: 'accept' } };
+for (const [name, reviewerPolicy, task, reviewRequired] of [
+  ['routine implementation', 'mandatory', {}, true],
+  ['routine implementation', 'automatic', {}, false],
+  ['security implementation', 'automatic', securityTask, true],
+  ['security implementation', 'advisory', securityTask, false],
+  ['security implementation', 'disabled', securityTask, false],
+  ['reviewer-gate task', 'mandatory', { origin: 'reviewer-gate' }, false],
+  ['review task type', 'mandatory', { taskType: 'review' }, false],
+  ['high-impact implementation', 'mandatory', highImpactTask, true],
+  ['high-impact implementation', 'advisory', highImpactTask, true],
+  ['high-impact implementation', 'disabled', highImpactTask, true]
+]) {
+  test(`${reviewerPolicy} policy for ${name} at validation and acceptance`, () => {
+    const plan = dispatched({ impact: 'routine', ...task });
+    const options = { reviewerPolicy };
+    const validation = validatePlan(plan, options);
+    const acceptance = markTaskAccepted(plan, { taskId: 'T1', ...options });
+    if (reviewRequired) {
+      assert.ok(validation.blocking.some((f) => f.taskId === 'T1' && f.code === 'review-required'));
+      assert.equal(acceptance.error, 'review-required');
+      const reviewedPlan = reviewed(plan);
+      assert.equal(validatePlan(reviewedPlan, options).ok, true);
+      assert.equal(markTaskAccepted(reviewedPlan, { taskId: 'T1', ...options }).ok, true);
+    } else {
+      assert.equal(validation.ok, true);
+      assert.equal(acceptance.ok, true);
+    }
+  });
+}
 
-  const reviewedPlan = reviewed(plan); // independent accepted review by goose
-  assert.equal(markTaskAccepted(reviewedPlan, { taskId: 'T1', reviewerPolicy: 'mandatory' }).error, 'human-approval-required');
-  const humanOk = { ...reviewedPlan, tasks: reviewedPlan.tasks.map((t) => (t.id === 'T1' ? { ...t, humanApproval: true } : t)) };
-  assert.equal(markTaskAccepted(humanOk, { taskId: 'T1', reviewerPolicy: 'mandatory' }).ok, true);
+test('workplan validate and accept-task use the configured reviewer policy and default to automatic', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-policy-'));
+  try {
+    const file = path.join(dir, 'plans.jsonl');
+    const roles = path.join(dir, 'roles.json');
+    const store = createPlanStore({ file });
+    const run = (action, ...args) => spawnSync(process.execPath, ['src/cli.mjs', 'workplan', action, 'review-test', ...args, '--json'], {
+      encoding: 'utf8', env: {
+        ...process.env, AGENT2MIND_PLANS: file, AGENT2MIND_STATE: dir, AGENT2MIND_ROLES: roles,
+        AGENT2MIND_DATA: dir, AGENT2MIND_AGENT_HOME: dir, AGENT2MIND_PROJECT_ROOTS: dir, PATH: dir
+      }
+    });
+    const assertReviewRequired = (plan) => {
+      store.put(plan);
+      const validation = run('validate');
+      assert.equal(validation.status, 4, validation.stderr || validation.stdout);
+      assert.ok(JSON.parse(validation.stdout).plan.blocking.some((f) => f.code === 'review-required'));
+      const acceptance = run('accept-task', '--task', 'T1');
+      assert.equal(acceptance.status, 4);
+      assert.match(acceptance.stderr, /review-required/);
+    };
+
+    const routine = dispatched({ impact: 'routine' });
+    fs.writeFileSync(roles, JSON.stringify({ roles: { reviewer: { reviewerPolicy: 'mandatory' } } }));
+    assertReviewRequired(routine);
+    store.put(reviewed(routine));
+    assert.equal(run('accept-task', '--task', 'T1').status, 0);
+
+    fs.rmSync(roles);
+    assertReviewRequired(dispatched({ impact: 'routine', ...securityTask }));
+    store.put(routine);
+    assert.equal(run('validate').status, 0);
+    assert.equal(run('accept-task', '--task', 'T1').status, 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('task-review CLI persists outcomes and repeated findings', () => {
