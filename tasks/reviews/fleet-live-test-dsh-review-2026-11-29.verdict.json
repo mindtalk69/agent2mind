@@ -1,0 +1,65 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "fleet-live-test",
+  "base": "ae42d1b",
+  "head": "2d12b87",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/fleet-live-test.test.mjs",
+      "line": 263,
+      "summary": "The Fleet-card test only inspects the card-actions source line; it never asserts the enclosing map is S.scan.agents (app.js:694). Mutating renderFleet to S.strategy.agents (a derived list without runTemplate) still passes 14/14 while the Test button can never render - the exact derived-object regression the lead asked about. Production code is correct; test strength only. Suggest asserting S.scan.agents.map or extracting fleetCardActions(a)."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 10401,
+      "summary": "canLiveTest gates only on a non-empty runTemplate, while scan.mjs:563 sets runTemplate unconditionally for every agent. A branch agent whose registry entry carries a manual headless.run (the shape test/run-template.test.mjs:119 installs for codex) gets dispatchVia 'branch' and a non-empty runTemplate, so Fleet shows Test and clicking it runs the template directly. Current data is clean: 13/13 scanned agents have runTemplate null, and the brief's literal condition is met. Gate on dispatchVia !== 'branch' only if the branch/no-template invariant must be enforced."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 10428,
+      "summary": "verifyModal still renders the pre-existing body line 'Static checks do not send a prompt; run a tiny live task before calling a model verified.' on live results, while the footer correctly switches to 'one prompt was sent'. The brief item 4 named the footer, so this is a UX note; the two lines give contradictory next-step advice on a live pass."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 10407,
+      "summary": "The footer is chosen by isLiveVerifyResult(d) (presence of a check id 'live'), not by the request mode. A live POST to an agent with no run template returns fail 'live' detail 'no run template is configured' without sending a prompt, but the modal would claim one prompt was sent. Not reachable through the shipped buttons (both gated on runTemplate/hasRunTemplate), only via the API or a console openVerify call."
+    }
+  ],
+  "checks": [
+    "git diff ae42d1b 2d12b87: 2 files, +306/-9; public/app.js +27/-9 (M), test/fleet-live-test.test.mjs +279/-0 (A); both in the brief's Files; no src/, index.html, style.css, dependency or secret; git diff --check clean",
+    "gate scope escalation: the only non-app.js file is the new test the brief explicitly lists, so the reported escalation is a false positive, not a scope violation",
+    "node --check public/app.js: OK",
+    "node --check test/fleet-live-test.test.mjs: OK",
+    "node --test test/fleet-live-test.test.mjs: 14 pass, 0 fail, 0 cancelled, 0 skipped",
+    "npm test: 1512 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, 27.6 s (Node v22.23.3); reproduces implementer 1512/1512",
+    "Fleet card object is the scan agent: app.js:694 S.scan.agents.map; server.mjs:249 value={scan,...}; server.mjs:156-158 refreshState->scanAllAsync; scan.mjs:549/563 template/runTemplate; read-only scanAgents() probe: 13/13 runTemplate null + dispatchVia branch, synthetic template ['kilocode','run','--auto'] gives canLiveTest true",
+    "confirm() before any live POST: app.js:10443 before the fetch at 10450; cancel returns with no DOM change and no fetch; test + mutation M3",
+    "body exactly {\"live\":true}: app.js:10450; server parses live===true at server.mjs:1214; test + mutation M2",
+    "VERIFY_GEN guard on both paths: app.js:10454 (after parse before r.ok) and :10459 (catch); source-count test requires 2; overlap test; mutation M6",
+    "load(true) after a pass only: app.js:10457 gated on live check status === pass; pass/fail tests; mutation M4",
+    "output snippet escaped: verifyCheckRow app.js:10394 uses esc (app.js:251 escapes & < > \" '); test with <script>; mutation M1",
+    "no Live test for branch agents in current data: all 13 scanned agents runTemplate null; modal gate hasRunTemplate; mutation M7",
+    "static Verify unchanged: openVerify(id) defaults live=false, body '{}', no confirm, no load; verifyLoading(false) and static footer text unchanged; test 'a static run keeps the old contract'",
+    "no live prompt sent: all live-path tests stub fetch; no real agent invoked; no server started",
+    "mutation checks on /tmp copies: M1 unescape output 13/14, M2 body space 13/14, M3 no confirm 12/14, M4 no load 13/14, M5 canLiveTest true 11/14, M6 no guards 12/14, M7 hasRunTemplate true 12/14, M8 static live footer 12/14; M9 renderFleet S.strategy.agents still 14/14 (S1 test gap)",
+    "karpathy rule 10: 27 lines in one production file, reuses openVerify/verifyLoading, no dependency/config, no unrelated refactor; the 279-line test is the brief's acceptance-test deliverable; S1 is the one test that does not bite",
+    "read-only review: only the two report files written; the test run modified no implementation file; no server on 7317/7417; no external network"
+  ],
+  "unverified": [
+    "Implementer's dashboard-on-spare-port report: not in the branch/commit and not supplied; no dashboard was started in this review",
+    "Real browser rendering of the Fleet Test button, modal footer, output <pre> and confirm() dialog; verified from source and extracted-helper tests only",
+    "A live prompt against a real agent: deliberately not run; verifyAgentLive/runLiveCommand read, not executed",
+    "A real template agent in the shipped environment: no registered agent has a runTemplate, so the positive button path is exercised only with synthetic scan data",
+    "gate-push tool not run; scope checked directly with git (known false positive for the new test file)",
+    "full-suite flakiness: one npm test run plus one focused-file run; no repeated-run stress test"
+  ]
+}
