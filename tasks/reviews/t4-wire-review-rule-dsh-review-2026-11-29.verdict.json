@@ -1,0 +1,56 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t4-wire-review-rule",
+  "base": "4e531c1",
+  "head": "a5a49e3",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1181,
+      "summary": "submitReadyPlanTasks never throws, but the await import('./plan-intake.mjs') that calls it sits outside try/catch: a missing or broken intake module makes every tick reject after completions are consumed, skipping the review gate, recovery, event intake, reassessment and dispatch for that cycle (supervisor catches it, so the process survives but the cycle is lost until the module is restored)."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1194,
+      "summary": "advisory + high-impact is a second changed cell: base ran two reviewers ungated and left the job verifying, requiresReview/effectiveReviewPolicy now upgrades high impact under advisory to automatic, so a clean verdict pair auto-accepts and findings block. It follows the brief's one-rule goal and the plan gate and is codified in test/review-gate.test.mjs:125, but contradicts the brief's 'advisory still reviews without gating as today'; lead should confirm intent."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 624,
+      "summary": "Default-on planIntake plus the default createPlanStore means existing tick tests that do not pass planStore read the operator's real AGENT2MIND_PLANS: with a temp store holding one ready authorized plan, 2 of 17 tests in assessment-supervisor.test.mjs and assessment-recovery-budget.test.mjs fail from an extra intake job. Default-on is per brief and those test files are outside the Files allowlist; follow-up should pass planIntake:false or a temp planStore there."
+    }
+  ],
+  "checks": [
+    "git diff 4e531c1 a5a49e3 read in full; --stat = 4 files +100/-10; --name-status = M src/assessment.mjs, M src/plan.mjs, A test/plan-intake-wiring.test.mjs, M test/review-gate.test.mjs, all in the brief Files allowlist",
+    "git diff --check clean; no package.json/lockfile change, no new dependency, no secret; src/plan-intake.mjs untouched",
+    "node --check src/assessment.mjs && node --check src/plan.mjs => pass",
+    "node --test test/plan-intake-wiring.test.mjs test/review-gate.test.mjs => 1..56, tests 56, pass 56, fail 0 (~0.93 s)",
+    "grep -n \"reviewerPolicy === 'mandatory' ||\" src/assessment.mjs => no output (exit 1), inline rule gone",
+    "npm test => 1..1431 top-level, tests 1434, pass 1434, fail 0, cancelled 0, skipped 0, todo 0, exit 0 (~19.3 s)",
+    "trace: intake block at src/assessment.mjs:1178-1188 sits after the completion-ingestion loop (:1131-1175) and before the review loop (:1190), runs once per tick, pushes non-duplicate submitted ids as {reason:'plan intake'} and copies skipped into result.planIntake.skipped",
+    "new test asserts one submission on tick 1, triggered exactly [{id, reason:'plan intake'}], planIntake.skipped [], exact plan brief path, second tick triggered [] with one job, planIntake:false no job and no brief dir, and a missing-verify skip row",
+    "submitReadyPlanTasks exception safety probed directly: throwing planStore.list returns {submitted:[], skipped:[{planId:null, taskId:null, reason:'boom'}]}; null store returns a skip row; no throw",
+    "failing dynamic import probed in a temp git archive of a5a49e3 with src/plan-intake.mjs renamed: tick() rejects ERR_MODULE_NOT_FOUND before the review loop (S1); supervisor wrapper at src/assessment.mjs:1462-1464 catches it and records {ok:false}",
+    "policy x impact x security matrix computed for base and head (16 cells): only disabled/high (none -> 2 reviewers gated, intended) and advisory/high (2 reviewers ungated -> 2 reviewers gated, N1) change; disabled/routine both skip; advisory/routine both review ungated; automatic/various and mandatory unchanged",
+    "review-job exemption verified: reviewTaskFor sets taskType 'review'; the loop taskType guard and requiresReview's taskType/origin guards both exempt it; tests at test/review-gate.test.mjs:144-159 assert no recursive reviews",
+    "gate-push -C . tasks/agent-codex-t4-wire-review-rule.md 4e531c1 a5a49e3 => {verdict:'escalate', failed:'scope', extra:'test/plan-intake-wiring.test.mjs'}; known false positive because the new test file is in the brief Files list (tasks/agent-codex-t4-wire-review-rule.md:16)",
+    "test hermeticity probed with AGENT2MIND_PLANS pointing at a temp file containing one ready authorized plan: node --test test/assessment-supervisor.test.mjs test/assessment-recovery-budget.test.mjs => 2/17 fail from an extra intake submission (N2); current real store has no ready task and npm test is green",
+    "AGENTS.md rule 10 / karpathy-guidelines: surgical change (one export, one intake block, one rule substitution), no new dependency or speculative abstraction, no out-of-scope file, goal-driven tests, full suite green",
+    "read-only review: only the two report files written; no implementation file modified; no server started on 7317/7417; no external network; probes used temp directories that were removed"
+  ],
+  "unverified": [
+    "No live supervisor/Hermes tick against a real Orca dispatch or real project checkout; intake and review-gate integration was exercised only through injected test doubles and temp stores.",
+    "The dynamic-import failure was simulated by renaming src/plan-intake.mjs in a temp git archive, not by a real broken deployment or a module-level syntax error.",
+    "The non-hermeticity probe covered only test/assessment-supervisor.test.mjs and test/assessment-recovery-budget.test.mjs; other tests constructing createAssessor without planStore were inspected but not exhaustively run against a populated plan store.",
+    "No mid-plan switch of roles.json reviewerPolicy was exercised for the advisory/high cell; the matrix was computed from effectiveReviewPolicy and the committed test.",
+    "gate-push is a black box here; its scope internals were not inspected. The lead identified this escalation as a known false positive and the brief Files list confirms the test file is in scope.",
+    "No real ready plan with dependencies, multi-revision recovery, or a concurrent second supervisor was driven through the new intake in this session; the unchanged test/plan-intake.test.mjs covers the broader intake semantics and passes in npm test."
+  ]
+}
