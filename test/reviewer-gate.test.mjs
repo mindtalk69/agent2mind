@@ -4,13 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { normalizePlan, markDispatched, markTaskAccepted, recordReview, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
+import { normalizePlan, markDispatched, markTaskAccepted, recordReview, recordFailure, authorizeRecovery, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
 
-function dispatched(task = {}) {
+function dispatched(task = {}, reviewerPolicy) {
   const plan = normalizePlan({ id: 'review-test', objective: 'Test review', state: 'authorized',
     authorization: { revision: 1, by: 'user' }, tasks: [{ id: 'T1', objective: 'Implement', impact: 'high',
       taskType: 'core', files: ['src/example.mjs'], acceptance: ['works'], verify: 'npm test', ...task }] });
-  return markDispatched(plan, { taskId: 'T1', agent: 'codex' }).plan;
+  return markDispatched(plan, { taskId: 'T1', agent: 'codex', reviewerPolicy }).plan;
 }
 const reviewed = (plan, extra = {}) => recordReview(plan, { taskId: 'T1', agent: 'goose', outcome: 'accept', ...extra }).plan;
 const accept = (plan) => markTaskAccepted(plan, { taskId: 'T1' });
@@ -46,6 +46,29 @@ test('routine dispatch adds no review task and reviewer validation rejects malfo
   assert.equal(recordReview(plan, { taskId: 'T1', agent: 'goose', outcome: 'maybe' }).error, 'invalid-review-outcome');
   assert.equal(recordReview(plan, { taskId: 'T1', outcome: 'accept' }).error, 'reviewer-required');
 });
+
+for (const reviewerPolicy of ['mandatory', 'automatic']) {
+  test(`routine re-dispatch clears the previous review under ${reviewerPolicy} policy`, () => {
+    // The previous attempt may have started before mandatory review was configured.
+    const plan = reviewed(dispatched({ impact: 'routine' }));
+    const failed = recordFailure(plan, { taskId: 'T1', summary: 'verification failed', stopped: true });
+    assert.equal(failed.ok, true);
+    const recovery = authorizeRecovery(failed.plan, { taskId: 'T1', decision: 'retry', revalidate: false });
+    assert.equal(recovery.ok, true);
+    const retry = markDispatched(recovery.plan, { taskId: 'T1', agent: 'codex', reviewerPolicy });
+    assert.equal(retry.ok, true);
+    assert.equal(retry.task.attempt, 2);
+    const acceptance = markTaskAccepted(retry.plan, { taskId: 'T1', reviewerPolicy });
+    if (reviewerPolicy === 'mandatory') {
+      assert.equal(acceptance.error, 'review-required');
+      assert.deepEqual(retry.plan.tasks.map((task) => task.id), ['T1', 'review:T1']);
+    } else {
+      assert.equal(acceptance.ok, true);
+      assert.deepEqual(retry.plan.tasks.map((task) => task.id), ['T1']);
+    }
+    assert.equal(retry.task.reviewer, null);
+  });
+}
 
 test('mandatory review does not block validation before dispatch', () => {
   const plan = dispatched({ impact: 'routine' });
@@ -83,8 +106,9 @@ for (const [name, reviewerPolicy, task, reviewRequired] of [
   ['high-impact implementation', 'advisory', highImpactTask, true],
   ['high-impact implementation', 'disabled', highImpactTask, true]
 ]) {
-  test(`${reviewerPolicy} policy for ${name} at validation and acceptance`, () => {
-    const plan = dispatched({ impact: 'routine', ...task });
+  test(`${reviewerPolicy} policy for ${name} at dispatch, validation and acceptance`, () => {
+    const plan = dispatched({ impact: 'routine', ...task }, reviewerPolicy);
+    assert.equal(plan.tasks.some((row) => row.id === 'review:T1'), reviewRequired);
     const options = { reviewerPolicy };
     const validation = validatePlan(plan, options);
     const acceptance = markTaskAccepted(plan, { taskId: 'T1', ...options });
@@ -134,6 +158,12 @@ test('workplan validate and accept-task use the configured reviewer policy and d
     store.put(routine);
     assert.equal(run('validate').status, 0);
     assert.equal(run('accept-task', '--task', 'T1').status, 0);
+
+    fs.writeFileSync(roles, '{');
+    store.put(dispatched({ impact: 'routine', ...securityTask }));
+    const validation = run('validate');
+    assert.equal(validation.status, 4, validation.stderr || validation.stdout);
+    assert.ok(JSON.parse(validation.stdout).plan.blocking.some((f) => f.code === 'review-required'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

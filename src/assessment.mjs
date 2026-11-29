@@ -888,9 +888,11 @@ export function createAssessor(overrides = {}) {
         }
       }
       if (planGate) {
+        const roles = deps.readRoles();
         const marked = markDispatched(plan, {
           taskId: planTaskId, agent: local.proposed.agent, model: local.proposed.model,
-          attemptId: job.id, at: iso(deps.now())
+          attemptId: job.id, at: iso(deps.now()),
+          reviewerPolicy: roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy
         });
         if (!marked.ok) {
           return { ok: true, job: block(job, `plan dispatch gate could not record the dispatch: ${marked.error}`, ['orchestrator-decision'], 'awaiting-orchestrator', { planId: t.planId }) };

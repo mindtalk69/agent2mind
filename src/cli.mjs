@@ -461,6 +461,7 @@ if (cmd === 'workplan') {
   const action = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : 'list';
   const idArg = process.argv[4] && !process.argv[4].startsWith('--') ? process.argv[4] : null;
   const store = createPlanStore();
+  const readReviewerPolicy = () => roleConfig(loadRoles().roles || {}, 'reviewer').reviewerPolicy;
   const emit = (plan, type, extra = {}) => {
     try {
       return recordCoordination({
@@ -588,7 +589,7 @@ if (cmd === 'workplan') {
     const { fleet, workers } = fleetFor(plan);
     const evaluation = validatePlan(plan, {
       fleet, workers, policy: { ...getStrategy().policy, ...fleet?.policy },
-      reviewerPolicy: roleConfig(loadRoles().roles || {}, 'reviewer').reviewerPolicy
+      reviewerPolicy: readReviewerPolicy()
     });
     const next = applyValidation(plan, evaluation);
     const saved = save(next);
@@ -651,7 +652,9 @@ if (cmd === 'workplan') {
       for (const blocker of gate.blockers) console.error(`workplan: ${blocker.code}: ${blocker.detail}`);
       process.exit(4);
     }
-    const result = markDispatched(plan, { taskId: flag('task'), agent: flag('agent') || null });
+    const result = markDispatched(plan, {
+      taskId: flag('task'), agent: flag('agent') || null, reviewerPolicy: readReviewerPolicy()
+    });
     if (!result.ok) { console.error(`workplan: ${result.error}`); process.exit(4); }
     const saved = save(result.plan);
     if (!result.duplicate) emit(saved, 'plan.task.dispatched', { taskId: flag('task'), data: { task: result.task } });
@@ -675,7 +678,7 @@ if (cmd === 'workplan') {
     const plan = need(store.get(idArg));
     const result = markTaskAccepted(plan, {
       taskId: flag('task'), result: flag('result') || null,
-      reviewerPolicy: roleConfig(loadRoles().roles || {}, 'reviewer').reviewerPolicy
+      reviewerPolicy: readReviewerPolicy()
     });
     if (!result.ok) { console.error(`workplan: ${result.error}`); process.exit(4); }
     const saved = save(result.plan);

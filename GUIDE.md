@@ -445,9 +445,11 @@ the role to its real config target with a backup and drift readback
 records the selection in `roles.json` and `before` is the previously recorded model. **Save**
 persists to `data/roles.json`; **Restore previous** rolls back to the last backed-up version.
 
-Reviewer policies — **Disabled / Advisory / Automatic / Mandatory** — gate plan review. High-impact
-tasks are never auto-approved: they force at least automatic review, and `mandatory` additionally
-requires human approval (`human-approval-required`).
+Reviewer policies (**Disabled / Advisory / Automatic / Mandatory**) gate task acceptance. High-impact
+tasks require at least automatic review. Under `mandatory`, every implementation task needs an
+accepted independent review. A clean reviewer verdict lets the orchestrator accept the task (operator
+decision, 2026-11-29). Human approval is required for plans marked `humanApprovalRequired` and for
+merging or pushing `main`.
 
 Every model use is logged to `<state>/model-usage.jsonl` (readable at `/api/roles/usage`) with the
 configured model, the actual model, and whether a fallback transition occurred.
