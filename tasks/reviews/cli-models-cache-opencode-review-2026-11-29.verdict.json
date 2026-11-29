@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/glm-5.3-flash",
+  "task": "cli-models-cache",
+  "base": "8ea59e4",
+  "head": "d47a19f",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 102,
+      "summary": "The new /:$/ guard drops any line ending in ':', narrowing MODEL_ID which allowed a trailing colon (base accepted 'Options:' and 'foo:' as ids — the live bug mechanism). A hypothetical model id that genuinely ends with ':' would now be dropped, but no known CLI issues such ids: colon-bearing ids are mid-id (ollama 'llama3:latest' still parses, verified empirically). Tradeoff documented in the code comment."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 127,
+      "summary": "Behavior change: a cached empty list within TTL now re-runs the listing (base returned [] immediately). Nearly unobservable: neither version ever writes an empty list (the write requires models.length truthy), so the case is reachable only from a foreign or hand-edited cache file. Worst case one extra listing per call for a CLI persistently returning empty output; failure still returns last ([]). Accepted."
+    }
+  ],
+  "checks": [
+    "git diff 8ea59e4 d47a19f: 2 files (+35/-7: src/scan.mjs +14/-7, test/codebuddy-settings.test.mjs +21/-0) exactly match the brief's Files allowlist; no unrelated edits, no deleted tests, no .skip; git diff --check clean",
+    "node --test test/codebuddy-settings.test.mjs -> 7 tests, 7 pass, 0 fail (35.8s)",
+    "npm test -> 1495 tests, 1495 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (matches implementer's 1495/1495)",
+    "Empirical parse check on head src/scan.mjs: 'Options:'/'Commands:'/'Arguments:'/'Models:' -> []; 'llama3:latest', 'vendor/model', 'Qwen4-Max (qmodel_latest)' still parse",
+    "Empirical parse check on base logic extracted from 8ea59e4:src/scan.mjs: 'Options:' and 'foo:' were accepted as ids, confirming the bug mechanism",
+    "Line-by-line sync/async comparison: cliModels (:125-136) and cliModelsAsync (:146-160) have identical last computation, TTL gate on last.length, return last on failure/empty, and parse recording; the only structural difference (async pre-write re-read at :156) is pre-existing concurrency protection, untouched",
+    "Cache-file consumer survey: grep for cli-models.json across the repo — only src/scan.mjs and tests read/write it; the new parse field breaks no reader; cache is keyed by def.id with one mode per def, so no cross-def leakage; old entries without parse default to 'lines', matching parseModelListing's default parameter and invalidating the contaminated codebuddy entry",
+    "Pre-existing cache tests (test/scan-cli-models.test.mjs, test/scan-async.test.mjs) use defs without modelsParse so mode matching preserves their expectations; all pass",
+    "The new test covers both brief behaviors: heading rejection, mode-mismatch re-list, parse recorded on disk, and no cross-mode fallback on a failed listing"
+  ],
+  "unverified": [
+    "Real codebuddy 2.187.0 --help output: binary unavailable; relied on the brief's incident description and the test's simulated help text",
+    "Whether any real CLI issues model ids ending in ':' — no external network; judged by regex analysis and known id shapes",
+    "parseModelListing's 'Currently supported:' marker regex against a live binary (pre-existing, unchanged by this diff, out of scope)",
+    "Cross-process races on cli-models.json (pre-existing, out of scope)"
+  ]
+}
