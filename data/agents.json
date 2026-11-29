@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-25T16:43:01.406Z",
+  "updated": "2026-11-29T13:15:30.589Z",
   "agents": [
     {
       "id": "codex",
@@ -260,6 +260,28 @@
       "advertised": [
         "fusion"
       ]
+    },
+    {
+      "id": "kilocode",
+      "bin": "kilocode",
+      "lane": "unassigned",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": false,
+      "flagNote": "added from the dashboard",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "",
+      "source": "manual",
+      "addedAt": null,
+      "dispatchable": true,
+      "headless": {
+        "test": {
+          "ok": true,
+          "at": "2026-11-29T13:15:30.587Z",
+          "output": "OK\n"
+        }
+      }
     }
   ]
 }

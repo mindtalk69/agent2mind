@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-29T07:47:55.726Z",
+  "updated": "2026-11-29T09:22:59.235Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -217,6 +217,20 @@
       "enabled": true,
       "lane": "core implementation",
       "model": "mai-code-2",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "",
+      "extraFlags": "",
+      "note": "",
+      "provider": "",
+      "providerFallback": [],
+      "providerModels": {}
+    },
+    {
+      "id": "kilocode",
+      "enabled": true,
+      "lane": "unassigned",
+      "model": "",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
