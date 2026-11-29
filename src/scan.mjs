@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hostname, userInfo } from 'node:os';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar, runTemplate } from './agents.mjs';
@@ -64,7 +64,10 @@ export function probeBin(bin, { helpArgs = ['--help'] } = {}) {
   if (!p) return { bin, found: false, path: null, modelFlag: null, effortFlag: null, version: null, help: '', helpArgs };
   const args = Array.isArray(helpArgs) && helpArgs.length ? helpArgs : ['--help'];
   let help = '';
-  try { help = execFileSync(p, args, { timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { help = String(e.stdout || '') + String(e.stderr || ''); }
+  try {
+    const { stdout, stderr } = spawnSync(p, args, { timeout: 6000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    help = (stdout ?? '') + (stderr ?? '');
+  } catch {}
   let version = null;
   try { version = execFileSync(p, ['--version'], { timeout: 6000, encoding: 'utf8' }).trim().split('\n')[0]; } catch {}
   const modelFlag = (help.match(/--[a-z-]*model[a-z-]*/) || [])[0] || null;

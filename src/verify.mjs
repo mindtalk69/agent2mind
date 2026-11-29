@@ -115,6 +115,12 @@ function headlessStep(a, h, missing = []) {
   };
 }
 
+function runLiveCommand(bin, args, options) {
+  return execFileSync('bash', [
+    '-c', '[ -f "$1" ] && . "$1"; shift; exec "$@"', 'a2m-live', P.ENV_FILE, bin, ...args
+  ], options);
+}
+
 function liveCheck(run, strategy, runLive) {
   const label = 'live headless test';
   if (!Array.isArray(run) || !run.length) return fail('live', label, 'no run template is configured');
@@ -125,6 +131,7 @@ function liveCheck(run, strategy, runLive) {
     const [bin, ...prefix] = run;
     const args = [...prefix, ...flags, 'Reply with exactly: OK'];
     const output = String(runLive(bin, args, { cwd, timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' }));
+    // Kilo can exit 0 on provider errors, so require OK on stdout as well.
     const result = output.includes('OK') ? pass('live', label, 'the CLI exited successfully and returned OK')
       : fail('live', label, 'stdout did not contain OK');
     return { ...result, output: output.slice(0, 200) };
@@ -137,7 +144,7 @@ function liveCheck(run, strategy, runLive) {
 }
 
 // Verify stays read-only and sends no prompt unless live is explicitly requested.
-export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = null, orcaId = null, live = false, runLive = execFileSync } = {}) {
+export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = null, orcaId = null, live = false, runLive = runLiveCommand } = {}) {
   const checks = [];
   const steps = [];
   const a = agent || {};

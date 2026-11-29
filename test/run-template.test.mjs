@@ -67,6 +67,24 @@ test('dispatcher detection prefers cmd_run and limits its fallback to run_agent'
   }
 });
 
+test('probeBin captures stderr help on success and both streams on failure', () => {
+  const bin = path.join(dir, '.local', 'bin', 'a2m-help-fixture');
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  fs.writeFileSync(bin, `#!/bin/sh
+case "$*" in
+  '--version') echo '1.0.0' ;;
+  'run --help') echo '--auto --model' >&2 ;;
+  '--help') echo 'Usage:'; echo '--model' >&2; exit 1 ;;
+  *) exit 2 ;;
+esac
+`, { mode: 0o755 });
+
+  const probe = scan.probeBin('a2m-help-fixture', { helpArgs: ['run', '--help'] });
+  assert.equal(probe.help, '--auto --model\n');
+  assert.equal(probe.modelFlag, '--model');
+  assert.equal(scan.probeBin('a2m-help-fixture').help, 'Usage:\n--model\n');
+});
+
 test('scan preserves registry dispatchability for manual agents with a missing or empty dispatcher', (t) => {
   const manual = agents.addAgent({ id: 'manual-runner', headless: { run: ['manual-runner', 'run'] } });
   const disabled = agents.addAgent({ id: 'disabled-runner', dispatchable: false });
@@ -93,9 +111,10 @@ test('Verify warns when the dispatcher file is missing', () => {
   assert.equal(out.ok, true);
 });
 
-test('env.sh rewrites managed run defaults and omits built-in, disabled and unsafe templates', () => {
+test('env.sh rewrites managed run defaults and omits built-in, disabled and unsafe templates', (t) => {
   fs.writeFileSync(dispatcher, branches + whitelist);
   fs.writeFileSync(envFile, 'export A2M_RUN_KILOCODE="old"\nexport A2M_RUN_REMOVED="old"\nexport OPERATOR_TOKEN="kept"\n');
+  t.after(() => fs.rmSync(envFile, { force: true }));
   agents.addAgent({ id: 'kilocode' });
   agents.byId('codex').headless = { run: ['codex', 'exec'] };
   agents.byId('demo').headless.run = ['demo', '$(x)']; // simulate a hand-edited registry
@@ -172,6 +191,23 @@ test('Verify runs the template and composed flags as argv in a temporary directo
   assert.equal(check(error, 'live').status, 'fail');
   assert.equal(fs.existsSync(failedCwd), false);
   assert.equal(check(verifyAgent(agent, { ...options, runLive: () => 'other response' }), 'live').status, 'fail');
+});
+
+test('default live Verify sources env.sh and passes template arguments literally', (t) => {
+  const bin = path.join(dir, 'live fixture');
+  fs.writeFileSync(envFile, 'export A2M_TEST_LIVE_ENV=sourced\n');
+  t.after(() => fs.rmSync(envFile, { force: true }));
+  fs.writeFileSync(bin, `#!/bin/sh
+if [ "$A2M_TEST_LIVE_ENV" = sourced ] && [ "$#" -eq 2 ] &&
+    [ "$1" = '$(touch x)' ] && [ "$2" = 'Reply with exactly: OK' ] && [ ! -e x ]; then
+  echo 'OK'
+else
+  echo 'fixture environment or arguments did not match'
+fi
+`, { mode: 0o755 });
+  const agent = { id: 'demo', bin, binPath: bin, ready: true, headless: { run: [bin, '$(touch x)'] } };
+  const out = verifyAgent(agent, { dispatcher: generic, live: true, probe: { found: true } });
+  assert.equal(check(out, 'live').status, 'pass', check(out, 'live').output);
 });
 
 test('POST Verify records only explicitly requested live checks and refreshes dispatchability', async () => {
