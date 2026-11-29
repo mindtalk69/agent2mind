@@ -1,0 +1,72 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t25b-run-templates-fix",
+  "base": "408318a",
+  "head": "cddc525",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/verify.mjs",
+      "line": 227,
+      "summary": "Verify's generic-template pass is wiring-only and deliberately ignores the scan's dispatchable flag: a registry-disabled template agent (e.g. kilocode with dispatchable:false, a run template and a dispatcher containing run_template()) gets a dispatcher PASS while scan keeps dispatchable:false; a branch agent with the same roster disable fails at :225-226. The asymmetry is defensible because template agents are dispatchable:false in the normal pre-live state, but the detail text could avoid implying dispatchability; scan remains authoritative. Non-blocking."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/agents.mjs",
+      "line": 90,
+      "summary": "The brief-mandated token regex requires an alphanumeric first character, so a registry headless.run cannot contain a leading-dash option: POST /api/agents with run ['demo','run','--yes'] throws 'headless.run must contain 1-8 safe argv tokens starting with bin'. The curated HEADLESS.kilocode ['kilocode','run','--auto'] works only because it is in code and bypasses addAgent; README:520 documents putting CLI options in strategy flags. Exactly the fix brief's regex, so not a deviation; note for any new CLI that needs a fixed leading-dash token in run."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/verify.mjs",
+      "line": 67,
+      "summary": "The one-time command that Verify and the docs print, 'node tools/patch-dispatcher.mjs --agent generic --out ~/agent-dispatch.new', is T25a, not present on this head: tools/patch-dispatcher.mjs:40 only accepts kimi|cline and exits 2 with \"unknown --agent 'generic' (kimi or cline)\". T25a (a8fb620) is a sibling from a27f11c and is not an ancestor of cddc525; the T25b brief delegates the tool to T25a, so this is a merge-order dependency rather than a T25b code defect. T25a is currently rejected by its own review (run_template not exported to the child shell), so the end-to-end generic path is not yet proven."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/verify.mjs",
+      "line": 121,
+      "summary": "A live check on a branch-only agent records a failed test: POST /api/agents/codex/verify with {live:true} gives liveCheck run=null (HEADLESS has no codex template), returns fail('live', ..., 'no run template is configured'), and src/server.mjs:1232 records headless.test={ok:false, at, output:'no run template is configured'} on codex. Codex stays dispatchable via its branch (scan ignores test when a branch exists), so no functional break; the normal dashboard Verify button sends {} (public/app.js:10432), so an explicit live request is required. Consider skipping the record when no template exists."
+    },
+    {
+      "id": "N5",
+      "severity": "note",
+      "file": "src/agents.mjs",
+      "line": 43,
+      "summary": "load() now accepts an empty agents array: data/agents.json {\"agents\":[]} yields a zero-agent roster on restart instead of reseeding DEFAULT_AGENTS (the previous condition required j.agents.length). Arguably more correct, but it is a one-line, untested change outside the T25b brief; the atomic temp+rename in write() is justified by the new live worker reading the registry, the empty-array change is separate. Keep only if the operator wants that behavior."
+    }
+  ],
+  "checks": [
+    "git diff 408318a cddc525: 9 files, +488/-59, all inside the T25b brief's Files allowlist; no new dependency, no secret",
+    "git diff b14b6f3 cddc525: 3 files, +33/-3 (src/scan.mjs, src/verify.mjs, test/run-template.test.mjs); the five failing lane-reverify tests were not edited",
+    "git diff --check 408318a cddc525 is clean",
+    "node --check on src/headless.mjs, src/agents.mjs, src/strategy.mjs, src/scan.mjs, src/verify.mjs, src/server.mjs and test/run-template.test.mjs: all pass",
+    "node --test test/lane-reverify.test.mjs test/run-template.test.mjs: 15 tests, 15 pass, 0 fail (fix brief's How to verify)",
+    "node --test test/run-template.test.mjs test/env-default-flags.test.mjs: 13 tests, 13 pass, 0 fail (T25b brief's How to verify)",
+    "npm test: 1446 tests, 1446 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (matches implementer's 1446/1446)",
+    "git status --short data/ prints nothing; the only worktree changes are the two untracked review files",
+    "dispatcherBranches on the real /usr/local/bin/agent-dispatch: ids include codex and copilot (15 ids), generic:false",
+    "runEnvVar vs T25a tr 'a-z-' 'A-Z_': 8/8 sampled ids (kilocode, codex, opencode, minimax-code, dsh, qwen3, foo_bar, codebuddy) match; addAgent id regex equals the T25a helper's ^[a-z][a-z0-9_-]{1,24}$",
+    "addAgent rejects ['demo','$(x)'], ['demo','run;'], ['other','run'], [], 'demo run', ['demo',1], 9 tokens; accepts ['demo','run','provider/model']; writes a neighboring agents.json.agent2mind.bak.* with the prior bytes and mode 0600; caller-supplied headless.test is dropped",
+    "envFileContent writes export A2M_RUN_KILOCODE=\"${A2M_RUN_KILOCODE-kilocode run --auto}\", omits codex (branch), disabled agent and unsafe hand-edited template (comment), drops stale managed A2M_RUN_* and preserves OPERATOR_TOKEN",
+    "scan: readable branch -> branch/true; generic+template+test.ok -> template/true; no test.ok -> null/false; missing and empty dispatcher -> registry value + unknown (manual true, disabled false); recorded output truncates at 200 chars",
+    "verify: missing dispatcher file -> dispatcher warn and ok:true; template without generic -> fail plus 'node tools/patch-dispatcher.mjs --agent generic' step and no sudoedit; generic+template -> pass naming A2M_RUN_KILOCODE",
+    "live path: injected runLive receives argv ['run','--auto','--model','vendor/model','--quiet','Reply with exactly: OK'] and options {cwd:<mkdtemp>, timeout:120000, stdio:['ignore','pipe','pipe'], encoding:'utf8'}; temp cwd empty during the call and removed after success and after throw; default runner is execFileSync without a shell",
+    "server: {} body -> no live check and no registry write; {live:true} -> live pass, headless.test {ok:true, at, output:'OK\\n'}, cache reset, scan dispatchVia 'template'; failing binary records ok:false and scan dispatchable:false",
+    "no live model calls: every test live path injects runLive or uses the local shell fixture; the only default execFileSync is the production path",
+    "node tools/patch-dispatcher.mjs --agent generic --out /tmp/a2m-should-not-write.new at this head exits 2 with \"unknown --agent 'generic' (kimi or cline)\" and writes nothing (T25a is not an ancestor)",
+    "AGENTS.md rule 10 / karpathy-guidelines: full diff read; fix is small and targeted, no new abstraction or dependency; only N5 is an out-of-brief behavior change"
+  ],
+  "unverified": [
+    "end-to-end install of the T25a generic dispatcher and a real dispatch: T25a is a sibling (a8fb620, not an ancestor of cddc525) and its own review found a blocking export defect (run_template not exported to the child shell), so the static generic detection, A2M_RUN naming and live CLI check are verified but 'generic + template + passing live test => real dispatch starts' cannot be proven from this branch alone",
+    "a real live model call: none was made (no network, no live model calls in tests, per the brief)",
+    "real kilocode 7.8.40 behavior beyond the curated HEADLESS contract and the test fixture; the live invocation shape was checked with an injected runner and a local shell fixture, not the vendor binary",
+    "the dashboard/UI path for live Verify: the normal button sends {} (public/app.js:10432), so only the API/test path for {live:true} was exercised",
+    "the effect of the generated A2M_RUN_* line when the real env.sh is sourced under set -u and word-split by the dispatcher: checked as text and against T25a's mapping, not executed against the installed dispatcher"
+  ]
+}
