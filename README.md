@@ -470,14 +470,13 @@ contracts (Goose `goose run --no-session -t`, Cline `--yolo --json`, Kimi `kimi 
 with its headless command already visible. For grok those are three different things: `-p/--single`
 is the one-shot prompt dispatch uses; `grok agent …` is Grok's ACP server (stdio / serve / headless
 over the WebSocket relay) — no interactive UI, but it speaks a protocol rather than taking a prompt;
-and `--agent <NAME>` only picks an agent profile, leaving the TUI interactive. Unverified
-agents remain manual-only and **Verify** shows the exact outside steps. The list covers the
-roster defaults plus Kimi, Cline and Qwen Code; Cline and Qwen Code stay **dispatch
-unsupported** until `agent-dispatch` has branches for them. Goose has a `goose)` branch that passes `${GOOSE_FLAGS:-}`; its provider/model still live in
+and `--agent <NAME>` only picks an agent profile, leaving the TUI interactive. The list covers the
+roster defaults plus Kimi, Cline and Qwen Code. Goose has a `goose)` branch that passes `${GOOSE_FLAGS:-}`. Its provider and model live in
 `~/.config/goose`, so agent2mind now reads that config and writes it only through an explicit provider
 binding. A new agent lands
 with a **scanned · new** badge and an amber **needs setup** state until it has a default model and a
-verified flag; a non-dispatchable CLI (no `agent-dispatch` branch) stays marked **dispatch unsupported**.
+verified flag. **Dispatch unsupported** means the roster disables dispatch or the scanner finds no
+built-in branch or live-verified generic run template for that CLI.
 A vendor-managed CLI with no model flag/catalog — CodeBuddy — shows **vendor-managed** instead of a
 model picker; configure its model in the vendor CLI itself. agent2mind reads that choice from
 `~/.codebuddy/settings.json` (`model`) for the account running the scan and reports it as the lane's
@@ -485,7 +484,7 @@ current model, without passing a `--model` flag. Goose accepts `--model`/`--prov
 `goose run`, but its provider and auth still live in `~/.config/goose`.
 
 **Verify** on any card runs read-only static checks: binary, CLI startup, model flag, advertised
-model, `agent-dispatch` branch, `*_FLAGS` plumbing and Orca support. Failures open copyable
+model, `agent-dispatch` wiring, `*_FLAGS` plumbing and Orca support. Failures open copyable
 step-by-step manual commands;
 Context7 queries are offered for flag/auth documentation, but Context7 is not proof of local auth or
 a model response. Static checks never send a prompt; run a tiny live task before calling a model
@@ -501,8 +500,7 @@ Its history starts at zero, which is the "a lane exists only after ~3 logged dis
 **Models vs agents.** Qwen and MiniMax are *models*; **Kimi** and **Qwen Code** are also separate
 CLIs. Use the models through `pi` / `opencode`; both CLIs are discoverable under `.agents/bin` —
 Kimi gained a shared `agent-dispatch` branch on 2026-11-10 (its first lane is in `sapa-bnn` — see
-[`docs/KIMI.md`](docs/KIMI.md) for the per-account login), while Qwen Code was added on 2026-11-12
-and is detected but still non-dispatchable. The separate `qwencloud` binary from
+[`docs/KIMI.md`](docs/KIMI.md) for the per-account login). The separate `qwencloud` binary from
 `@qwencloud/qwencloud-cli` is QwenCloud's account/model CLI, not a coding agent, and never appears
 in discovery. The Fleet models row keeps Qwen, MiniMax and Kimi visible with family colors even when
 the catalog lacks an id — a catalog miss is amber **not in catalog**, never hidden. Add a CLI only when it
@@ -518,6 +516,30 @@ Cheap options already in the catalog (prices are OpenRouter's, per 1M tokens):
 | `minimax/minimax-m3.1-flash` | $0.15 / $0.60 | 1M | the model opencode lost, now reachable |
 | `moonshotai/kimi-k2.7-code` | $0.671 / $3.35 | 262k | code review / hard diffs |
 | `moonshotai/kimi-k3.1-pro` | $2.00 / $10.00 | 1M | rare, highest-stakes review |
+
+### Adding an agent without a dispatcher branch
+
+Register the CLI with `headless.run`, an argv prefix whose first token matches `bin`. For example,
+send `{"id":"demo","bin":"demo","headless":{"run":["demo","run"]}}` to `POST /api/agents`.
+Custom templates accept one to eight tokens that start with a letter or digit. Put CLI options in
+the agent's strategy flags. Kilocode already has a built-in template, `kilocode run --auto`.
+Enable the agent and **Apply** to write its `A2M_RUN_<ID>` default to `env.sh`.
+
+If Verify reports that the shared dispatcher needs the generic fallback, generate a copy and have
+the operator install it once for all agents that use templates.
+
+```bash
+node tools/patch-dispatcher.mjs --agent generic --out ~/agent-dispatch.new
+bash -n ~/agent-dispatch.new
+sudo cp -p /usr/local/bin/agent-dispatch /usr/local/bin/agent-dispatch.bak.$(date +%Y%m%d-%H%M%S)
+sudo install -m 755 ~/agent-dispatch.new /usr/local/bin/agent-dispatch
+```
+
+To verify with a live test, send `{"live":true}` to `POST /api/agents/<id>/verify` using the
+dashboard's normal authentication. The CLI receives the configured flags and a prompt asking for
+`OK`. With the generic fallback installed, the scanner marks the agent dispatchable after a passing
+test is recorded, unless the registry explicitly disables dispatch. The dashboard's **Verify**
+button runs the static checks.
 
 ## Providers and credentials
 

@@ -1,8 +1,13 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import * as P from './paths.mjs';
-import { probeBin } from './scan.mjs';
-import { envVar } from './agents.mjs';
+import { dispatcherBranches, probeBin } from './scan.mjs';
+import { envVar, runEnvVar, runTemplate } from './agents.mjs';
 import { ORCA_AGENT } from './orca-deploy.mjs';
+import { compose } from './strategy.mjs';
+import { HEADLESS } from './headless.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 const flagRe = (id) => new RegExp(`^\\s*${String(id).replace(/[^a-z0-9_-]/gi, '')}\\)`, 'm');
@@ -10,8 +15,6 @@ const pass = (id, label, detail) => ({ id, label, status: 'pass', detail });
 const warn = (id, label, detail, step) => ({ id, label, status: 'warn', detail, step });
 const fail = (id, label, detail, step) => ({ id, label, status: 'fail', detail, step });
 const skip = (id, label, detail) => ({ id, label, status: 'skip', detail });
-
-import { HEADLESS } from './headless.mjs';
 
 function installStep(a) {
   return {
@@ -48,16 +51,23 @@ function modelStep(a, selected, advertised) {
       : [`# no advertised catalog was found for ${a.id}`, `# check ${a.bin} --help / its provider config, then choose a model`]
   };
 }
-function dispatcherStep(a) {
+function dispatcherStep(a, run) {
+  if (!run) {
+    return {
+      id: 'dispatcher',
+      title: `Register a run template for ${a.id}`,
+      why: `agent-dispatch needs ${runEnvVar(a.id)} to launch this CLI.`,
+      commands: [`# register ${a.id} with a headless.run argv prefix, then Apply and verify with a live test`]
+    };
+  }
   return {
     id: 'dispatcher',
-    title: `Add a dispatcher branch for ${a.id}`,
-    why: `agent-dispatch has no ${a.id}) branch, so automatic dispatch cannot start this CLI.`,
+    title: 'Install the generic dispatcher fallback once',
+    why: `agent-dispatch needs generic run-template support to read ${runEnvVar(a.id)}.`,
     commands: [
-      `sudoedit /usr/local/bin/agent-dispatch`,
-      `# add a ${a.id}) branch under run_agent(); use the CLI's real headless command`,
-      ...(a.headless ? [`# headless contract: ${a.headless.command}`] : []),
-      `# or keep the shared file untouched: node tools/patch-dispatcher.mjs --out ~/bin/agent-dispatch`,
+      `node tools/patch-dispatcher.mjs --agent generic --out ~/agent-dispatch.new`,
+      `sudo cp -p /usr/local/bin/agent-dispatch /usr/local/bin/agent-dispatch.bak.$(date +%Y%m%d-%H%M%S)`,
+      `sudo install -m 755 ~/agent-dispatch.new /usr/local/bin/agent-dispatch`,
       `sudo bash -n /usr/local/bin/agent-dispatch`,
       `sudo systemctl restart agent2mind`,
       `# then re-run Verify`
@@ -105,15 +115,35 @@ function headlessStep(a, h, missing = []) {
   };
 }
 
-// Static, deterministic verification. It never sends a model prompt; the
-// operator gets explicit copyable steps for anything agent2mind cannot do.
-export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = null, orcaId = null } = {}) {
+function liveCheck(run, strategy, runLive) {
+  const label = 'live headless test';
+  if (!Array.isArray(run) || !run.length) return fail('live', label, 'no run template is configured');
+  let cwd;
+  try {
+    cwd = fs.mkdtempSync(path.join(tmpdir(), 'a2m-headless-'));
+    const flags = compose(strategy).split(/\s+/).filter(Boolean);
+    const [bin, ...prefix] = run;
+    const args = [...prefix, ...flags, 'Reply with exactly: OK'];
+    const output = String(runLive(bin, args, { cwd, timeout: 120000, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' }));
+    const result = output.includes('OK') ? pass('live', label, 'the CLI exited successfully and returned OK')
+      : fail('live', label, 'stdout did not contain OK');
+    return { ...result, output: output.slice(0, 200) };
+  } catch (error) {
+    const output = String(error?.stdout || error?.stderr || error?.message || error).slice(0, 200);
+    return { ...fail('live', label, 'the live command could not complete successfully'), output };
+  } finally {
+    if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+// Verify stays read-only and sends no prompt unless live is explicitly requested.
+export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = null, orcaId = null, live = false, runLive = execFileSync } = {}) {
   const checks = [];
   const steps = [];
   const a = agent || {};
   const s = strategy || {};
-  const headless = a.headless || HEADLESS[a.id] || null;
-  const runProbe = a.ready ? (probe || probeBin(a.bin, { helpArgs: headless ? (headless.helpArgs || ['--help']) : ['--help'] })) : { found: false };
+  const headless = { ...HEADLESS[a.id], ...a.headless };
+  const runProbe = a.ready ? (probe || probeBin(a.bin, { helpArgs: headless.helpArgs })) : { found: false };
   const selected = String(s.model || a.model?.value || '').trim();
   const advertised = Array.isArray(a.advertised) ? a.advertised : [];
 
@@ -134,7 +164,7 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
   else if (!runProbe || !runProbe.modelFlag) { checks.push(fail('flag', 'model flag', `${a.flag} was not found in --help`)); steps.push(flagStep(a)); }
   else checks.push(pass('flag', 'model flag', `${runProbe.modelFlag} found in --help`));
 
-  if (headless) {
+  if (Array.isArray(headless.required) && typeof headless.command === 'string') {
     const help = String(runProbe.help || '');
     const missing = headless.required.filter((f) => !help.includes(f));
     if (!runProbe.found) {
@@ -175,8 +205,12 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
   else checks.push(pass('model', 'model', `${selected} is advertised by ${a.bin}`));
 
   const dispatchRaw = dispatcher == null ? read(P.DISPATCH) : String(dispatcher);
-  const hasBranch = flagRe(a.id).test(dispatchRaw);
-  if (hasBranch && a.dispatchable !== false) {
+  // Callers may supply just a branch fragment instead of a full dispatcher.
+  const dispatchSource = dispatcher != null && /^\s*[a-z][a-z0-9_-]*\)/.test(dispatchRaw)
+    ? `run_agent() {\n${dispatchRaw}\n}` : dispatchRaw;
+  const { ids: branches, generic } = dispatcherBranches(dispatchSource);
+  const run = runTemplate(a);
+  if (branches.has(a.id) && a.dispatchable !== false) {
     checks.push(pass('dispatcher', 'dispatcher', `agent-dispatch has a ${a.id}) branch`));
     const flagsVar = envVar(a.id);
     const branchLine = dispatchRaw.split('\n').find((l) => flagRe(a.id).test(l)) || '';
@@ -186,10 +220,16 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
       checks.push(warn('dispatcher-flags', 'dispatcher flags', `the ${a.id}) branch never reads ${flagsVar}; a model or flags set here would not reach ${a.bin}`));
       steps.push(flagsStep(a, flagsVar));
     }
+  } else if (branches.has(a.id)) {
+    checks.push(fail('dispatcher', 'dispatcher', `${a.id} is marked dispatch unsupported in the roster`));
+  } else if (generic && run) {
+    checks.push(pass('dispatcher', 'dispatcher', `agent-dispatch can run ${runEnvVar(a.id)} from env.sh`));
   } else {
-    checks.push(fail('dispatcher', 'dispatcher', a.dispatchable === false ? 'no dispatcher branch; agent-dispatch cannot schedule it' : `no ${a.id}) branch in agent-dispatch`));
-    steps.push(dispatcherStep(a));
+    checks.push(fail('dispatcher', 'dispatcher', `no ${a.id}) branch in agent-dispatch and ${run ? 'the generic fallback is missing' : 'no run template is configured'}`));
+    steps.push(dispatcherStep(a, run));
   }
+
+  if (live) checks.push(liveCheck(run, { ...s, id: a.id }, runLive));
 
   const supported = orcaId === null ? !!ORCA_AGENT[a.id] : !!orcaId;
   if (supported) checks.push(pass('orca', 'Orca deploy', `agent id ${ORCA_AGENT[a.id] || orcaId}`));
@@ -204,8 +244,9 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
   return {
     agent: a.id, model: selected || null, checkedAt: new Date().toISOString(),
     ok: failures === 0, status: failures ? 'blocked' : warnings ? 'needs_attention' : 'ready',
-    summary: failures ? `${failures} blocking check(s)` : warnings ? `${warnings} warning(s)` : 'all static checks passed',
+    summary: failures ? `${failures} blocking check(s)` : warnings ? `${warnings} warning(s)` : live ? 'all checks passed' : 'all static checks passed',
     checks, manual: steps, context7,
-    note: 'Static checks only. They do not prove authentication or a model response; run a tiny live task before marking verified.'
+    note: live ? 'Live verification checks for an OK response from the configured command.'
+      : 'Static checks only. They do not prove authentication or a model response; run a tiny live task before marking verified.'
   };
 }

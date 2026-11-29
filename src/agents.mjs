@@ -1,6 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
+import { backupFile } from './backup.mjs';
+import { HEADLESS } from './headless.mjs';
 
 // The roster is data, not code: data/agents.json. The defaults below seed it once.
 // flag / flagVerified come from `<bin> --help` probes on this machine (2026-10-26).
@@ -18,14 +21,26 @@ export const DEFAULT_AGENTS = [
 ];
 
 const write = (list) => {
+  backupFile(REG);
   fs.mkdirSync(path.dirname(REG), { recursive: true });
-  fs.writeFileSync(REG, JSON.stringify({ version: 1, updated: new Date().toISOString(), agents: list }, null, 2) + '\n');
+  const contents = JSON.stringify({ version: 1, updated: new Date().toISOString(), agents: list }, null, 2) + '\n';
+  const previous = fs.statSync(REG, { throwIfNoEntry: false });
+  const mode = previous ? previous.mode & 0o777 : 0o666;
+  const temporary = `${REG}.tmp-${randomUUID()}`;
+  // A live Verify worker may load the registry while the dashboard saves it.
+  try {
+    fs.writeFileSync(temporary, contents, { mode, flag: 'wx' });
+    if (previous) fs.chmodSync(temporary, mode);
+    fs.renameSync(temporary, REG);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
 };
 
 function load() {
   try {
     const j = JSON.parse(fs.readFileSync(REG, 'utf8'));
-    if (Array.isArray(j.agents) && j.agents.length) return j.agents;
+    if (Array.isArray(j.agents)) return j.agents;
   } catch {}
   const seed = DEFAULT_AGENTS.map((a) => ({ ...a }));
   write(seed);
@@ -53,6 +68,9 @@ export const envVar = (id) => String(id || '')
   .replace(/[^A-Z0-9_]/g, '_')
   .replace(/^([0-9])/, '_$1') + '_FLAGS';
 
+export const runEnvVar = (id) => `A2M_RUN_${envVar(id).slice(0, -'_FLAGS'.length)}`;
+export const runTemplate = (agent) => agent.headless?.run || HEADLESS[agent.id]?.run || null;
+
 export function addAgent(spec) {
   const id = String(spec.id || '').trim().toLowerCase();
   if (!/^[a-z][a-z0-9_-]{1,24}$/.test(id)) throw new Error('id must be 2-25 chars: a-z, 0-9, _ or -');
@@ -60,6 +78,20 @@ export function addAgent(spec) {
   const bin = String(spec.bin || id).trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/.test(bin)) {
     throw new Error('bin must be a bare command name on PATH (letters, digits, . _ @ + -; no slashes)');
+  }
+  let headless;
+  if (spec.headless != null) {
+    if (typeof spec.headless !== 'object' || Array.isArray(spec.headless)) throw new Error('headless must be an object');
+    headless = { ...spec.headless };
+    delete headless.test; // Test evidence is written by recordHeadlessTest.
+    if (Object.hasOwn(headless, 'run')) {
+      const run = Array.isArray(headless.run) ? [...headless.run] : [];
+      if (run.length < 1 || run.length > 8 || run[0] !== bin
+          || !run.every((token) => typeof token === 'string' && /^[A-Za-z0-9][A-Za-z0-9._@+=:\/,-]*$/.test(token))) {
+        throw new Error('headless.run must contain 1-8 safe argv tokens starting with bin');
+      }
+      headless.run = run;
+    }
   }
   const agent = {
     id, bin,
@@ -77,17 +109,27 @@ export function addAgent(spec) {
     // The listing command runs without a shell (execFileSync), so plain argv tokens only.
     ...(Array.isArray(spec.modelsCmd) && spec.modelsCmd.length && spec.modelsCmd.length <= 4
       && spec.modelsCmd.every((t) => typeof t === 'string' && /^[A-Za-z0-9-][\w.=-]*$/.test(t)) ? { modelsCmd: [...spec.modelsCmd] } : {}),
-    ...(spec.headless ? { headless: spec.headless } : {}),
+    ...(headless ? { headless } : {}),
     ...(spec.research ? { research: spec.research } : {})
   };
-  AGENTS = [...AGENTS, agent];
-  write(AGENTS);
+  const next = [...AGENTS, agent];
+  write(next);
+  AGENTS = next;
   return agent;
+}
+
+export function recordHeadlessTest(id, { ok, at, output }) {
+  const agent = byId(id);
+  if (!agent) throw new Error('unknown agent: ' + id);
+  const headless = { ...agent.headless, test: { ok, at, output: String(output ?? '').slice(0, 200) } };
+  write(AGENTS.map((a) => a === agent ? { ...a, headless } : a));
+  agent.headless = headless;
 }
 
 export function removeAgent(id) {
   if (!byId(id)) throw new Error('unknown agent: ' + id);
-  AGENTS = AGENTS.filter((a) => a.id !== id);
-  write(AGENTS);
+  const next = AGENTS.filter((a) => a.id !== id);
+  write(next);
+  AGENTS = next;
   return AGENTS.map((a) => a.id);
 }

@@ -8,7 +8,7 @@ import path from 'node:path';
 import { ROOT, HOME, STATE_DIR, PROFILE, BASHRC, ENV_FILE, DISPATCH as P_DISPATCH } from './paths.mjs';
 import { scanAllAsync, probeBin } from './scan.mjs';
 import { readProjectIcon } from './project-icon.mjs';
-import { AGENTS, addAgent, removeAgent } from './agents.mjs';
+import { AGENTS, addAgent, byId, recordHeadlessTest, removeAgent } from './agents.mjs';
 import { discoverAgents } from './discovery.mjs';
 import { fleetHealth, parseRoutingLog, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
@@ -208,6 +208,23 @@ import(${JSON.stringify(HEALTH_URL)}).then((m) => parentPort.postMessage(m.spend
     // Any exit before a result is a failure, including exit code 0: the worker
     // only exits after posting its message on the success path.
     worker.once('exit', (exitCode) => finish(reject, new Error('spendFromSessions worker exited before returning a result (code ' + exitCode + ')')));
+  });
+}
+
+// A live CLI can take up to two minutes. Keep its synchronous runner off the HTTP event loop.
+function verifyAgentLive(agent, strategy) {
+  const moduleUrl = new URL('./verify.mjs', import.meta.url).href;
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads');
+      import(${JSON.stringify(moduleUrl)}).then(({ verifyAgent }) => {
+        const { agent, strategy } = workerData;
+        parentPort.postMessage(verifyAgent(agent, { strategy, live: true }));
+      }).catch((error) => { throw error; });
+    `, { eval: true, workerData: { agent, strategy } });
+    worker.once('message', resolve);
+    worker.once('error', reject);
+    worker.once('exit', (code) => reject(new Error(`live verification exited before returning a result (code ${code})`)));
   });
 }
 
@@ -1157,7 +1174,11 @@ const server = http.createServer(async (req, res) => {
           let next = c;
           try {
             const got = await researchCandidate(c);
-            if (got.headless) next = { ...c, headless: got.headless };
+            if (got.headless) {
+              // runTemplate resolves curated argv directly. Registry tokens have their own validation.
+              const { run, ...headless } = got.headless;
+              next = { ...c, headless };
+            }
             research.push({ id: c.id, ...got.research });
             next = { ...next, research: got.research };
           } catch (e) {
@@ -1190,6 +1211,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/api/agents/') && url.pathname.endsWith('/verify') && req.method === 'POST') {
       let id = '';
       try { id = decodeURIComponent(url.pathname.slice('/api/agents/'.length, -'/verify'.length)); } catch {}
+      const live = (await body(req))?.live === true;
       const scan = await scanAllAsync();
       const a = scan.agents.find((x) => x.id === id);
       if (!a) {
@@ -1204,7 +1226,14 @@ const server = http.createServer(async (req, res) => {
       try {
         const strategy = S.loadStrategy(scan);
         const sa = strategy.agents.find((x) => x.id === id) || {};
-        return json(res, 200, verifyAgent(a, { strategy: sa }));
+        if (!live) return json(res, 200, verifyAgent(a, { strategy: sa }));
+        const registered = byId(id);
+        const result = await verifyAgentLive(a, sa);
+        if (byId(id) !== registered) return json(res, 409, { error: 'agent registration changed during the live test' });
+        const check = result.checks.find((c) => c.id === 'live');
+        recordHeadlessTest(id, { ok: check.status === 'pass', at: result.checkedAt, output: check.output });
+        cache = { at: 0, value: null };
+        return json(res, 200, result);
       } catch (e) {
         console.error('verify failed', id, e && e.stack || e);
         return json(res, 500, { error: String((e && e.message) || e) });
