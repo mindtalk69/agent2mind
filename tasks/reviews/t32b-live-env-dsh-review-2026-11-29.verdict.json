@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t32b-live-env",
+  "base": "f4d9b01",
+  "head": "60654ce",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 69,
+      "summary": "probeBin now concatenates stderr into help for every exit-0 probe, so a warning line containing a flag-like token or the word 'provider' can seed modelFlag/effortFlag/providerLine even when the real help is on stdout. Scenario: a CLI whose real flag is -m exits 0 and prints 'warning: --model is deprecated' to stderr; the unchanged regex at src/scan.mjs:73 then reports --model, and verifyAgent passes the model-flag check against a flag the CLI does not accept. I probed all 15 installed CLIs and found no current misread (only agy changes, correctly: its help is entirely on stderr and now yields --model/--effort); this is a residual note because the brief explicitly requires capturing both streams and suppressing stderr would have missed kilocode."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "data/agents.json",
+      "line": 97,
+      "summary": "The sole npm test failure is pre-existing and not caused by this diff: test/codebuddy-settings.test.mjs:58 expects byId('codebuddy').flag === '--model', but the tracked roster still has \"flag\": \"\" at data/agents.json:97. The diff touches only src/scan.mjs, src/verify.mjs and test/run-template.test.mjs; main commits e1795b2 after this branch's base to set the codebuddy --model entry. Recorded so the 1494/1495 count is not mistaken for a defect in this change; no action in this task."
+    }
+  ],
+  "checks": [
+    "git diff --stat f4d9b01 60654ce = 3 files +50/-4; --name-status = M src/scan.mjs, M src/verify.mjs, M test/run-template.test.mjs, all three in the brief Files allowlist; no out-of-scope file touched",
+    "git diff --check f4d9b01 60654ce clean; no package.json/lockfile change, no new dependency, no secret; data/agents.json untouched",
+    "node --check src/scan.mjs, src/verify.mjs and test/run-template.test.mjs = pass",
+    "node --test test/run-template.test.mjs = 1..11, tests 11, pass 11, fail 0, exit 0 (~2.10 s); new live test ok 10, new stderr-help test ok 3",
+    "npm test = 1..1495, tests 1495, pass 1494, fail 1, exit 1 (~22.47 s); sole failure not ok 422 codebuddy takes --model and reads its model list from --help",
+    "node --test test/codebuddy-settings.test.mjs = 5/6 pass; failure at test/codebuddy-settings.test.mjs:58:10 with '' !== '--model'; byId reads data/agents.json:97 which still has flag \"\"; main e1795b2 (not an ancestor of f4d9b01) fixes it, and the diff does not touch data/ or src/agents.mjs",
+    "src/verify.mjs:118-122: bash -c script is the fixed literal '[ -f \"$1\" ] && . \"$1\"; shift; exec \"$@\"'; a2m-live is $0, P.ENV_FILE is $1, bin and all flags/prompt follow as positional parameters, and exec \"$@\" is quoted; verify.mjs:147 defaults runLive to runLiveCommand",
+    "test/run-template.test.mjs:196-211 proves env.sh sourcing and literal argv: temp env.sh exports A2M_TEST_LIVE_ENV=sourced and the fake bin prints OK only when it is set, $1 equals the literal '$(touch x)', $2 is the prompt, and no x file exists; the default runLive is used",
+    "env.sh missing is tolerated: '[ -f \"$1\" ] && . \"$1\"' has its non-zero status discarded by the following ';' and bash -c has no set -e; the existing POST Verify test runs the child with no env.sh and passes; this matches /usr/local/bin/agent-dispatch line 28, which sources $HOME/.config/agent2mind/env.sh before set -euo pipefail, and P.ENV_FILE defaults to the same path (deploy/agent2mind.service sets no AGENT2MIND_STATE)",
+    "pass rule preserved: execFileSync throws on non-zero, liveCheck catch at src/verify.mjs:138-140 returns fail, and only a zero exit reaches output.includes('OK') at :135; comment at :134 explains the kilo exit-0 trap; existing tests cover thrown-command and no-OK-output failures at test/run-template.test.mjs:187-193",
+    "probeBin stderr help checked against consumers: verify.mjs:171-176 (modelFlag presence and help.includes for headless required), discovery.mjs:55-70 (modelFlag, providerLine), server.mjs:1242-1244 / public/app.js:10769 (display); extra stderr can only add to help.includes, and no consumer treats stderr as an error",
+    "15-CLI probe comparison (old success=stdout-only vs new stdout+stderr, using each CLI's registry/HEADLESS helpArgs): only agy parsed fields change (stdout 0, stderr 3511, status 0 -> new --model/--effort, a fix); codex 103 B stderr warning and muse 116 B stderr update-check error change no parsed field; cleanly-run CLIs otherwise unchanged; kilocode/opencode/goose/pi could not be sampled cleanly because this sandbox's HOME is read-only (EROFS)",
+    "spawnSync vs execFileSync edge-case probe: exit 0 adds stderr as intended; exit 3 and timeout (sleep 5, 300 ms) produce the same stdout+stderr as the old catch; EACCES yields empty help in both; spawnSync never throws so the catch {} at src/scan.mjs:70 is dead but harmless, and ignoring r.error/r.status is not a regression because the old catch flattened the same partial output",
+    "karpathy-guidelines / AGENTS.md rule 10: the change is surgical (3 allowlisted files, one 5-line helper), has no new dependency or speculative abstraction, keeps the existing liveCheck flow, and adds one real behavioral test per brief objective; the t.after cleanup at test/run-template.test.mjs:117 is directly needed for env.sh test isolation"
+  ],
+  "unverified": [
+    "No real live model call was made (no external network and the brief forbids live calls in tests); the live path was exercised only with a fake bin and a temp env.sh.",
+    "kilocode, opencode, goose and pi could not be probed cleanly in this review sandbox because their HOME/state directories are read-only and they failed on EROFS writes; their stream behavior is taken from the brief, the code and the installed dispatcher, not a clean local run.",
+    "The new test was not run against the base source to demonstrate a red-to-green transition; the base default runLive = execFileSync is evident from the diff and the fixture requires the sourced variable, so the base would fail it.",
+    "No real agent-dispatch dispatch of a project was run; the comparison with dispatcher line 28 is a static read of /usr/local/bin/agent-dispatch.",
+    "Did not test env.sh containing set -e, a syntax error, non-exported assignments, or stdout output during sourcing; only the dashboard-generated export-line form and the installed dispatcher's structure were considered.",
+    "Did not exhaustively probe every CLI build/version; the stream comparison covered the 15 CLIs currently installed, and four could not run cleanly.",
+    "The pre-existing codebuddy failure was verified from the test run, data/agents.json and main's e1795b2; the full suite was not re-run on the base commit."
+  ]
+}
