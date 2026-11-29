@@ -27,6 +27,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as P from './paths.mjs';
 import { laneFreshness } from './capacity.mjs';
+import { lintTaskTypes } from './task-type-lint.mjs';
 
 export const SCHEMA_VERSION = 1;
 
@@ -605,6 +606,10 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
       const assessment = validTaskAssessment(task, p);
       if (!assessment.ok) blocking.push(finding('assessment-required', `${label}: ${assessment.reason}`, { taskId: task.id ?? null, source: 'jev' }));
     }
+  }
+  // Task types must be known and fit the files touched (PRD T8, R1: delegate by capability, not habit).
+  for (const lint of lintTaskTypes(p.tasks)) {
+    (lint.severity === 'blocking' ? blocking : advisory).push(finding(lint.code, lint.detail, { severity: lint.severity, taskId: lint.taskId }));
   }
 
   const cycles = dependencyCycles(p.tasks);
