@@ -190,3 +190,7 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | codex | core | src/dispatch-patch.mjs, test | done | T25a fix: export -f run_template, child-shell test, set -f; dsh+kimi review
 2026-11-29 | muse | ui | public/roles.js, public/index.html, tests | done | Settings table to operator design (1461/1461); agy+dsh review whole Settings change
 2026-11-29 | claude | - | data/agents.json | fixed | codebuddy orNote: CodeBuddy CLI on a WorkBuddy account; T33 queued (provider kind -> WorkBuddy, keys from workbuddy.ai)
+2026-11-29 | opencode | review | src/strategy.mjs, src/provider-registry.mjs | accept | env guard r4; notes N1 globs (dispatcher concern; '[' is legal in model ids), N2 message omits }, N3 HANDOFF at merge
+2026-11-29 | dsh | review | src/dispatch-patch.mjs | accept | T32a (+fix); N1 --check keys only on helper presence
+2026-11-29 | kimi | review | - | quota | 5h usage limit; env r4 -> dsh, T32a -> opencode
+2026-11-29 | dsh / agy | review | public/roles.js | reject / accept | Settings: B1 empty live model shows stale saved (both), Apply/restore error states, light toggle, design labels -> muse round 3
