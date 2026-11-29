@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t4-plan-intake",
+  "base": "c481399",
+  "head": "5d3224b",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/plan-intake.test.mjs",
+      "line": 90,
+      "summary": "Dedupe test covers only queued/running/dispatched/awaiting-retry as blocking and cancelled/superseded as non-blocking; it omits blocked, needs-clarification, awaiting-orchestrator and dispatch-unknown, so the critical rule that a failure held for the Orchestrator is never auto-resubmitted is not locked in by a test. Implementation is correct (verified across all 13 JOB_STATES); add those states to the loop."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/plan-intake.mjs",
+      "line": 4,
+      "summary": "Importing normalizeTaskPackage from assessment.mjs creates an ESM cycle once the lead wires plan-intake into the assessment tick. Safe today because no top-level code reads the imported bindings; recommend lazy import in the tick or extracting normalizeTaskPackage to avoid future top-level use."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/plan-intake.mjs",
+      "line": 77,
+      "summary": "Stable pkg.id across revisions means a new revision's submit supersedes the previous revision's job even when it is running/dispatched (assessment.mjs:282-286). Confirmed by simulation; intake does not cancel the worker, so the wiring step must ensure the in-flight attempt is stopped. Pre-existing assessment behavior, not a defect in this diff."
+    }
+  ],
+  "checks": [
+    "git diff --name-status c481399 5d3224b: exactly two new files, both on the brief Files allowlist (src/plan-intake.mjs, test/plan-intake.test.mjs); no out-of-scope implementation edits",
+    "node --check src/plan-intake.mjs: exit 0",
+    "node --test test/plan-intake.test.mjs: 10 tests, 10 pass, 0 fail, 0 skipped",
+    "npm test: 1406 tests, 1406 pass, 0 fail, 0 skipped",
+    "readyPlanTasks against one synthetic job per JOB_STATES value: all 10 non-final states block resubmission; only accepted/cancelled/superseded allow it",
+    "dispatchGate dependency probe: B dependsOn A returns blockers[0].code=dependency-pending while A is queued/ready, dispatch=true once A is accepted; checkPlanTasks filters on that gate result",
+    "Revision simulation: rev-1 job marked running, rev-2 intake submits a new queued job with the same taskId and supersedes the old job via assessment.mjs:282-286",
+    "fs.linkSync EEXIST probe: error.path === temporary and error.dest === file, satisfying the benign-collision branch; brief mode 600 / dir 700 and content sections asserted by test 7",
+    "safeBriefId call order: unsafe ids rejected before any brief file write; test 9 covers ../outside",
+    "ESM cycle review: no top-level use of cross-imported bindings in either module, so the planned assessment.mjs -> plan-intake.mjs edge is safe as written",
+    "Karpathy guidelines (AGENTS.md rule 10) checked: simplicity, surgical scope, delegation of gate/validation rules, verify step run"
+  ],
+  "unverified": [
+    "Future integration: plan-intake is not wired into the assessment.mjs tick in this diff, so end-to-end tick behavior and the ESM cycle under the real import graph were reasoned about but not executed",
+    "Two-process simultaneous submitReadyPlanTasks race on the same brief filename was not stress-tested; only the EEXIST error shape and differing-content rejection were checked",
+    "Live dispatch, lane eligibility and JEV were not exercised: constraints forbid servers on 7317/7417 and external network; all submissions used a fake submit with temp stores",
+    "gate-push was not run; scope was confirmed by direct git diff --name-status inspection against the brief allowlist",
+    "safeBriefId exotic ids (unicode, leading dots, very long names) were not enumerated beyond slash/backslash/NUL rejection"
+  ]
+}
