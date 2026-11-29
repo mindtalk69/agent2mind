@@ -11,6 +11,15 @@
     'ms-decision': 'Microsoft Decision',
     reviewer: 'Reviewer'
   };
+  // Short row names the operator's design uses in the compact table.
+  // Cards keep the longer ROLE_LABELS above; the table uses these.
+  const ROLE_SHORT = {
+    orchestrator: 'Orchestrator',
+    hermes: 'Hermes',
+    'jev-decision': 'JEV',
+    'ms-decision': 'MS Decision',
+    reviewer: 'Reviewer'
+  };
   const ROLE_SUBS = {
     orchestrator: 'Planning & task routing',
     hermes: 'Tools & task execution',
@@ -53,7 +62,7 @@
   .roles-unsaved i{width:8px;height:8px;border-radius:50%;background:var(--amber)}
   .roles-view{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
   .roles-view button{background:transparent;border:0;color:var(--text-muted);font-size:12px;padding:6px 10px;cursor:pointer}
-  .roles-view button[aria-pressed="true"]{background:var(--control-bg);color:var(--text-primary)}
+  .roles-view button[aria-pressed="true"]{background:var(--control-bg);color:var(--text-primary);box-shadow:inset 0 0 0 1px var(--selection);font-weight:600}
   .roles-view button:focus-visible,.roles-flow-node:focus-visible,.role-card button:focus-visible,.role-card select:focus-visible,.role-card input:focus-visible,.roles-table-wrap button:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
   .roles-gate{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:12px;font-size:12px}
   .roles-gate.warn{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 12%,transparent)}
@@ -447,7 +456,10 @@
     const rows = ORDER.map((id) => {
       // Live card edits win: cards stay mounted (hidden, not removed) in
       // table view, so cfg() reflects unsaved input. Fall back to the saved
-      // payload only when the cards are not rendered yet.
+      // payload only when the cards are not rendered yet (cfg returns {}).
+      // The key check is explicit, not ||, so a cleared "" model or provider
+      // shows "—" — exactly what Save would send — instead of the stale
+      // saved value.
       let live = {};
       try {
         live = cfg(id) || {};
@@ -455,16 +467,23 @@
         live = {};
       }
       const saved = filled(id);
-      const r = { ...saved, provider: live.provider || saved.provider, model: live.model || saved.model };
+      const r = {
+        ...saved,
+        provider: (('provider' in live ? live.provider : saved.provider) ?? saved.provider),
+        model: (('model' in live ? live.model : saved.model) ?? saved.model),
+      };
       const { st, label } = statusHTML(id);
       const testing = testState[id] && testState[id].state === 'testing';
       const dotCls = st === 'st-ok' ? 'st-ok' : st === 'st-bad' ? 'st-bad' : st === 'st-testing' ? 'st-testing' : 'st-untested';
-      const roleName = ROLE_LABELS[id];
+      const roleName = ROLE_SHORT[id] || ROLE_LABELS[id];
       const accent = (id === 'jev-decision' || id === 'ms-decision') ? 'decisions' : id;
+      // The status dot is aria-hidden, so the Test button's label carries the
+      // result for screen readers (not only the dot's title tooltip).
+      const testLabel = testing ? `Test ${roleName} \u2014 testing` : `Test ${roleName} \u2014 ${label}`;
       return `<tr data-accent="${accent}"><td><span class="rt-role"><span class="role-ic">${ICONS[id]}</span><b>${esc(roleName)}</b></span></td>` +
         `<td><span class="rt-prov">${esc(providerLabel(r.provider) || '\u2014')}<span class="rt-model">${esc(r.model || '\u2014')}</span></span></td>` +
         `<td><span class="rt-actions">` +
-        `<button type="button" class="rt-iconbtn${testing ? ' is-testing' : ''}" data-act="test" data-for="${id}" aria-label="Test ${esc(roleName)}" title="Test ${esc(roleName)}${testing ? '' : ` \u00b7 ${esc(label)}`}"${testing ? ' aria-busy="true"' : ''}>${testing ? SPIN_SVG : BOLT_SVG}</button>` +
+        `<button type="button" class="rt-iconbtn${testing ? ' is-testing' : ''}" data-act="test" data-for="${id}" aria-label="${esc(testLabel)}" title="Test ${esc(roleName)}${testing ? '' : ` \u00b7 ${esc(label)}`}"${testing ? ' aria-busy="true"' : ''}>${testing ? SPIN_SVG : BOLT_SVG}</button>` +
         `<span class="rt-dot ${dotCls}" title="${esc(label)}" aria-hidden="true"></span>` +
         `<button type="button" class="rt-iconbtn" data-configure="${id}" aria-label="Configure ${esc(roleName)}" title="Configure ${esc(roleName)}">${SLIDERS_SVG}</button>` +
         `</span></td></tr>`;
@@ -636,6 +655,7 @@
   async function applyRole(id) {
     testState[id] = { state: 'testing' };
     paintStatus(id);
+    if (view === 'table') renderTable();
     const statusText = async (st, label) => {
       const el = document.querySelector(`[data-role="${id}"] [data-status]`);
       if (el) { el.className = `role-status ${st}`; el.innerHTML = `<i aria-hidden="true"></i><span>${esc(label)}</span>`; }
@@ -646,22 +666,44 @@
       const r = await api('/api/roles/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, provider: c.provider, model: c.model }) });
       if (r.ok) {
         testState[id] = undefined;
+        if (view === 'table') renderTable();
         await statusText('st-ok', `Applied${r.before != null ? ` (was ${r.before})` : ''}`);
       } else {
-        await statusText('st-bad', (r.error || 'apply failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : ''));
+        // Record the failure so the table view clears its testing spinner.
+        const text = (r.error || 'apply failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : '');
+        testState[id] = { state: 'bad', text };
+        paintStatus(id);
+        if (view === 'table') renderTable();
+        await statusText('st-bad', text);
       }
     } catch (e) {
-      await statusText('st-bad', (e && e.message) || String(e));
+      const text = (e && e.message) || String(e);
+      testState[id] = { state: 'bad', text };
+      paintStatus(id);
+      if (view === 'table') renderTable();
+      await statusText('st-bad', text);
     }
   }
 
   async function restore() {
-    const backups = await api('/api/roles/backups');
-    const list = backups.backups || [];
-    if (!list.length) { flash('roles-restore', 'No previous versions'); return; }
-    const latest = list[0];
-    const r = await api('/api/roles/restore', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ backup: latest }) });
-    if (r.ok) { testState = {}; await load(); flash('roles-restore', 'Restored'); } else flash('roles-restore', 'Restore failed');
+    const btn = byId('roles-restore');
+    if (btn) btn.disabled = true;
+    try {
+      const backups = await api('/api/roles/backups');
+      const list = (backups && backups.backups) || [];
+      if (!list.length) { flash('roles-restore', 'No previous versions'); return; }
+      const latest = list[0];
+      const r = await api('/api/roles/restore', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ backup: latest }) });
+      if (r.ok) {
+        testState = {}; await load(); flash('roles-restore', 'Restored');
+      } else {
+        showNotice('<div><b>Restore failed:</b> ' + esc(r.error || 'unknown error') + '. Your edits are preserved.</div>', 'err');
+      }
+    } catch (e) {
+      showNotice('<div><b>Restore failed:</b> ' + esc((e && e.message) || String(e)) + '. Your edits are preserved.</div>', 'err');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function isDirty() {

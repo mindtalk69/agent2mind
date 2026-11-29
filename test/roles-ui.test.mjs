@@ -579,11 +579,11 @@ test('each table row has role name, live provider+model lines and two icon butto
   const table = t.els['roles-table-wrap'].innerHTML;
   const body = (table.match(/<tbody>[\s\S]*?<\/tbody>/) || [''])[0];
   assert.equal((body.match(/<tr\b/g) || []).length, 5, 'one row per role');
-  const names = { orchestrator: 'Orchestrator', hermes: 'Assistant \u00b7 Hermes', 'jev-decision': 'JEV', 'ms-decision': 'Microsoft Decision', reviewer: 'Reviewer' };
+  const names = { orchestrator: 'Orchestrator', hermes: 'Hermes', 'jev-decision': 'JEV', 'ms-decision': 'MS Decision', reviewer: 'Reviewer' };
   for (const id of ORDER) {
     assert.ok(table.includes(`data-for="${id}"`), `${id} test button targets the role`);
     assert.ok(table.includes(`data-configure="${id}"`), `${id} configure button present`);
-    assert.ok(table.includes(`aria-label="Test ${names[id]}"`), `${id} test aria-label`);
+    assert.ok(table.includes(`aria-label="Test ${names[id]} \u2014 `), `${id} test aria-label carries the status`);
     assert.ok(table.includes(`aria-label="Configure ${names[id]}"`), `${id} configure aria-label`);
     assert.ok(table.includes(`<b>${names[id]}</b>`), `${id} bold role name, no sub-label`);
   }
@@ -663,4 +663,136 @@ test('table escapes provider and model strings (round 2)', async () => {
   assert.ok(table.includes('&lt;P&amp;X&gt;'), 'provider display name escaped');
   assert.ok(table.includes('>a&amp;b<'), 'model value escaped');
   assert.doesNotMatch(table, /<P&X>/, 'no raw markup in table');
+});
+
+test('table shows \u2014 for a cleared model, not the saved model (round 3 B1)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.setSelectedModel('orchestrator', '');
+  assert.equal(t.readField('orchestrator', 'model').value, '', 'model cleared to none');
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.doesNotMatch(table, />m2</, 'stale saved model not shown after clear');
+  assert.ok(table.includes('>\u2014<'), 'cleared model renders as \u2014');
+});
+
+test('table shows \u2014 after a provider switch resets the model (round 3 B1)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  const onChange = t.docListeners.change[0];
+  onChange({ target: { closest: (sel) => (sel === '[data-f="provider"]'
+    ? { value: 'p1', closest: (s) => (s === '[data-role]' ? t.cardEl('hermes') : null) }
+    : null) } });
+  assert.equal(t.fieldEl('hermes').value, '', 'unrelated model resets');
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.doesNotMatch(table, />custom-x</, 'stale saved model not shown after reset');
+  assert.ok(table.includes('>\u2014<'), 'reset model renders as \u2014');
+});
+
+test('apply returning non-ok clears the testing state (round 3 S1)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url, opts = {}) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') return ok({ ok: false, error: 'denied' });
+    if (url === '/api/roles/save') return ok({ ok: true });
+    if (url === '/api/roles/test') return ok({ ok: true, modelFound: true, latencyMs: 7, count: 2 });
+    if (url === '/api/roles/backups') return ok({ backups: [] });
+    if (url === '/api/roles/restore') return ok({ ok: true });
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  t.els['roles-view-table'].clicks[0]();
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('orchestrator') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.doesNotMatch(table, /is-testing/, 'no stuck spinner after non-ok apply');
+  assert.ok(table.includes('denied'), 'apply error recorded in table status');
+});
+
+test('apply throwing clears the testing state (round 3 S1)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/apply') throw new Error('apply blew up');
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  t.els['roles-view-table'].clicks[0]();
+  const btn = { dataset: { act: 'apply' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('reviewer') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.doesNotMatch(table, /is-testing/, 'no stuck spinner after apply throw');
+  assert.ok(table.includes('apply blew up'), 'thrown error recorded in table status');
+});
+
+test('restore failure shows the error and re-enables the button (round 3 S2)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/backups') return ok({ backups: ['b1'] });
+    if (url === '/api/roles/restore') throw new Error('disk gone');
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.els['roles-restore'].clicks[0]();
+  await flush();
+  assert.ok(t.els['roles-gate'].innerHTML.includes('disk gone'), 'restore error shown in gate');
+  assert.equal(t.els['roles-gate'].hidden, false, 'gate visible on restore failure');
+  assert.equal(t.els['roles-restore'].disabled, false, 'restore re-enabled after failure');
+});
+
+test('table uses the five short design names (round 3 N1)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  for (const n of ['Orchestrator', 'Hermes', 'JEV', 'MS Decision', 'Reviewer']) {
+    assert.ok(table.includes(`<b>${n}</b>`), `${n} row present`);
+  }
+  assert.doesNotMatch(table, /Assistant \u00b7 Hermes/, 'no long card label in table');
+  assert.doesNotMatch(table, /Microsoft Decision/, 'no long card label in table');
+});
+
+test('table Test button aria-label carries the test result (round 3 N1)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url, opts = {}) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/test') {
+      const b = JSON.parse(opts.body || '{}');
+      if (b.roleId === 'hermes') return ok({ ok: false, error: 'bad creds' });
+      return ok({ ok: true, modelFound: true, latencyMs: 7, count: 2 });
+    }
+    if (url === '/api/roles/save') return ok({ ok: true });
+    if (url === '/api/roles/apply') return ok({ ok: true, before: 'old' });
+    if (url === '/api/roles/backups') return ok({ backups: [] });
+    if (url === '/api/roles/restore') return ok({ ok: true });
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  const btn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('hermes') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.ok(table.includes('aria-label="Test Hermes \u2014 bad creds"'), 'failed result in Test aria-label');
+});
+
+test('pressed view toggle stays visible in the light theme (round 3 S3)', async () => {
+  const m = SRC.match(/\.roles-view button\[aria-pressed="true"\]\{([^}]*)\}/);
+  assert.ok(m, 'pressed rule present');
+  assert.ok(m[1].includes('box-shadow') || m[1].includes('border'), 'pressed state has more than a flat background');
+  assert.ok(m[1].includes('--selection') || m[1].includes('--border'), 'pressed ring uses a design token');
 });
