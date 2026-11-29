@@ -179,3 +179,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | agy | review | public/roles.js | reject | Settings redesign 7ac3a57: B1 table shows saved not edited values, B2 duplicate model filter on provider switch, S1-S4, N1-N3
 2026-11-29 | muse | ui | public/roles.js, test/roles-ui.test.mjs | dispatched | Settings redesign fixes; JEV muse accept 0.76 (agy escalate 0.54)
 2026-11-29 | codebuddy | review | src/strategy.mjs | reject | env guard r1: B1 MUSE_FLAGS login-file sink, B2 effort/modelFlag unchecked -> claude r2 7e28a1d, re-review dispatched
+2026-11-29 | codex | core | src/scan.mjs, src/verify.mjs | sent back | T25b: 5 existing tests fail - missing dispatcher made every agent non-dispatchable; fix = unknown keeps registry value
