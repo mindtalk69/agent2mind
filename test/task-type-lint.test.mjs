@@ -26,6 +26,14 @@ test('unknown task types and capabilities are blocking', () => {
   assert.match(findings[1].detail, /infra.*known types:.*core/);
 });
 
+test('reports all unknown types on one task in a single blocking finding', () => {
+  const findings = lintTaskTypes([task('bad-types', 'deploy', ['src/thing.mjs'], ['infra'])]);
+  assert.deepEqual(findings.map(({ code, severity, taskId }) => ({ code, severity, taskId })), [
+    { code: 'task-type-unknown', severity: 'blocking', taskId: 'bad-types' }
+  ]);
+  assert.match(findings[0].detail, /deploy.*infra.*known types:/);
+});
+
 test('security is a known task type', () => {
   assert.deepEqual(lintTaskTypes([
     task('security', 'security', ['src/auth.mjs'], ['security'])
@@ -42,6 +50,13 @@ test('ui-only files typed core produce an advisory mismatch', () => {
 
 test('ui-only files typed ui have no mismatch', () => {
   assert.deepEqual(lintTaskTypes([task('dashboard', 'ui', ['public/app.js', 'app.css'])]), []);
+});
+
+test('review tasks can write Markdown reports without a type mismatch', () => {
+  assert.deepEqual(lintTaskTypes([
+    task('review-type', 'review', ['tasks/reviews/report.md']),
+    task('review-capability', 'core', ['tasks/reviews/other-report.md'], ['review'])
+  ]), []);
 });
 
 test('mixed files imply no task type', () => {

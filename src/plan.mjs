@@ -975,7 +975,8 @@ export function markDispatched(plan, {
   task.reviewer = null;
   if (requiresReview(task, reviewerPolicy)) {
     const reviewerId = `review:${task.id}`;
-    if (!next.tasks.some((row) => row.id === reviewerId)) {
+    const reviewTask = next.tasks.find((row) => row.id === reviewerId);
+    if (!reviewTask) {
       next.tasks.push(normalizeTask({
         id: reviewerId, objective: `Independently review ${task.id}: ${task.objective}`,
         taskType: 'review', capabilities: ['review'], impact: 'routine',
@@ -983,6 +984,11 @@ export function markDispatched(plan, {
         acceptance: ['Record an independent review outcome and findings for ' + task.id],
         verify: task.verify
       }, next.tasks.length));
+    } else if (reviewTask.origin === 'reviewer-gate') {
+      reviewTask.state = 'queued';
+      reviewTask.dispatch = null;
+      reviewTask.result = null;
+      reviewTask.reviewer = null;
     }
   }
   next.state = ['ready', 'authorized'].includes(next.state) ? 'executing' : next.state;
