@@ -1,0 +1,41 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/hy3",
+  "task": "t4-wire-review-rule",
+  "base": "4e531c1",
+  "head": "a5a49e3",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 1194,
+      "summary": "High-impact work under reviewerPolicy='advisory' is now gated. requiresReview delegates to effectiveReviewPolicy (src/plan.mjs:529), which upgrades advisory to automatic for high impact, so clean verdicts auto-accept and blocking verdicts send the job to awaiting-orchestrator. Brief Scope item 2 and lead note require advisory to keep reviewing ungated. Reproduced at runtime: advisory/high with two blocking verdicts moved the job from verifying to awaiting-orchestrator. New test table (test/review-gate.test.mjs:125) encodes ['advisory','high',['core'],2,'accepted'], locking in the changed behaviour; existing advisory tests cover only routine impact."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1181,
+      "summary": "The lazy `await import('./plan-intake.mjs')` is unguarded. submitReadyPlanTasks never throws (src/plan-intake.mjs:103-135 converts failures to skipped entries), but an import rejection propagates out of tick(), aborting the review loop, scheduled recoveries, coordination intake, reassessment and queued-job runs for that tick. Reproduced with an ESM loader that throws on resolving the module: tick() rejected on consecutive calls; the supervisor catches it at src/assessment.mjs:1463 but the tick's work is lost."
+    }
+  ],
+  "checks": [
+    "Inspected git diff 4e531c1 a5a49e3 (4 files, +100/-10) and surrounding code in src/assessment.mjs, src/plan.mjs, src/plan-intake.mjs, src/review-gate.mjs and the two test files",
+    "node --check src/assessment.mjs && node --check src/plan.mjs: pass",
+    "grep -n \"reviewerPolicy === 'mandatory' ||\" src/assessment.mjs: no match (inline rule removed)",
+    "node --test test/plan-intake-wiring.test.mjs test/review-gate.test.mjs: 56 pass, 0 fail",
+    "npm test: 1434 pass, 0 fail",
+    "Evaluated all 16 policy x impact x security cells comparing the old inline expression to requiresReview; only disabled/high (intended) and advisory/high (B1) changed",
+    "Reproduced advisory/high gating end-to-end with injected fleet/dispatch and blocking verdicts",
+    "Reproduced tick() rejection under a failing dynamic import using an ESM loader, twice",
+    "Verified plan-intake wiring: once per tick after completions, submitted ids in triggered with reason 'plan intake', skipped in planIntake.skipped, lazy import avoids ESM cycle, planIntake:false disables it",
+    "git status: only the two report files added; no implementation file touched"
+  ],
+  "unverified": [
+    "No live server or real agent dispatch (constraint: no servers on 7317/7417, no external network); tests use injected dispatch and status fakes",
+    "Gate-push scope escalation on the new test file was not treated as a finding (lead note 4: known false positive)",
+    "task.origin === 'reviewer-gate' on a non-review job was not observed in practice; source shows origin and taskType coincide at src/plan.mjs:982",
+    "Supervisor behaviour after many repeated import failures was not measured beyond two rejected ticks"
+  ]
+}
