@@ -93,7 +93,7 @@ JEV call itself.
 | T5 | Runtime adapter contract (dispatch, status, done, cancel); agent-dispatch as adapter #1 | core, api | open decision D1 |
 | T6 | Completion ingestion: worker done → verify → `markVerifying` → review task; failure → `failure()` | core | T5 |
 | T7 | Orca adapter (`orca orchestration worker-start`, worker_done) | api | T5, D2 |
-| T8 | Task-type lint at plan validation (R1) | core | — |
+| T8 | **Done 2026-11-29**: `src/task-type-lint.mjs` (copilot, 2 rounds, codebuddy + muse accept) wired into `validatePlan` by the orchestrator (codebuddy accept): unknown task type blocks; type vs files mismatch and an all-core plan are advisory. Follow-ups (T8+): review tasks whose files are `*.md` get a false docs-mismatch advisory (codebuddy N1); two unknown types on one task give two findings with the same id (N2). Was: task-type lint at plan validation (R1) | core | — |
 | T9 | Tests per task; README/GUIDE/HANDOFF; correct CLAUDE.md "does not run the dispatch queue" | tests, docs | each |
 | T10 | Weekly fleet audit (R9), split 2026-11-28: | core | — |
 | T10a | Read-only audit report per project: pin vs agent default ("live") vs model a dispatch actually used (copilot/codex session logs matched to the worktree cwd), registry AA/modelgrep evidence, capability/readiness findings; `node src/cli.mjs audit <project>`. Pin≠default is only a warning when the lane flags pass `--model <pin>`; pin≠used blocks. Brief `tasks/agent-dsh-fleet-audit.md` | core | — |

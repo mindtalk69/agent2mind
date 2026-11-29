@@ -155,3 +155,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | copilot | core | src/task-type-lint.mjs, test | merged | T8 task-type lint (2 rounds; codebuddy+muse accept r2); not yet wired into validatePlan (after T2 fix merges)
 2026-11-29 | codex | core | src/model-evidence.mjs, src/capability-registry.mjs | merged | T11b AA intelligence index + modelgrep coding composite (exact id) + 7-day stale ranking; dsh+codebuddy accept; only grok-4.7 matches the coding top 25
 2026-11-29 | codex | core | src/plan.mjs, src/cli.mjs, src/assessment.mjs, README, GUIDE | merged | T2 review policy (2 rounds, dsh+codebuddy accept r1+r2); follow-ups T2+ (assessment rule copy under disabled; review task not reset on retry)
+2026-11-29 | claude | core | src/plan.mjs, test/plan-task-type-lint.test.mjs | merged | T8 wiring into validatePlan; codebuddy accept; notes N1 review *.md false mismatch, N2 duplicate finding ids
