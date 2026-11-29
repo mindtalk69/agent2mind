@@ -357,8 +357,9 @@ test('table view shows live unsaved edits, not saved values (B1)', async () => {
   assert.equal(t.readField('orchestrator', 'model').value, 'm1');
   t.els['roles-view-table'].clicks[0]();
   const table = t.els['roles-table-wrap'].innerHTML;
-  assert.ok(table.includes('p1 / m1'), 'table shows the live edited model');
-  assert.doesNotMatch(table, /p1 \/ m2/, 'saved value no longer shown for the edited role');
+  assert.ok(table.includes('P1'), 'table shows the live provider display name');
+  assert.ok(table.includes('>m1<'), 'table shows the live edited model');
+  assert.doesNotMatch(table, />m2</, 'saved value no longer shown for the edited role');
 });
 
 test('switching providers three times leaves one filter input and one model control (B2)', async () => {
@@ -554,4 +555,112 @@ test('provider icons in role rows are sized 20-24px (N2)', async () => {
   assert.ok(SRC.includes('.role-provider-row .catalog-icon'), 'role rows override catalog icon size');
   assert.ok(SRC.includes('.prov-row .catalog-icon'), 'provider rows override catalog icon size');
   assert.ok(SRC.includes('width:22px;height:22px'), 'icons pinned to 22px');
+});
+
+test('table has exactly the 3 headers Role, Provider / Model, Action (round 2)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  const head = (table.match(/<thead>[\s\S]*?<\/thead>/) || [''])[0];
+  assert.equal((head.match(/<th\b/g) || []).length, 3, 'exactly 3 header cells');
+  assert.ok(head.includes('>Role<'), 'Role header');
+  assert.ok(head.includes('>Provider / Model<'), 'Provider / Model header');
+  assert.ok(head.includes('>Action<'), 'Action header');
+  assert.doesNotMatch(head, /Status/, 'no Status column');
+});
+
+test('each table row has role name, live provider+model lines and two icon buttons (round 2)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  const body = (table.match(/<tbody>[\s\S]*?<\/tbody>/) || [''])[0];
+  assert.equal((body.match(/<tr\b/g) || []).length, 5, 'one row per role');
+  const names = { orchestrator: 'Orchestrator', hermes: 'Assistant \u00b7 Hermes', 'jev-decision': 'JEV', 'ms-decision': 'Microsoft Decision', reviewer: 'Reviewer' };
+  for (const id of ORDER) {
+    assert.ok(table.includes(`data-for="${id}"`), `${id} test button targets the role`);
+    assert.ok(table.includes(`data-configure="${id}"`), `${id} configure button present`);
+    assert.ok(table.includes(`aria-label="Test ${names[id]}"`), `${id} test aria-label`);
+    assert.ok(table.includes(`aria-label="Configure ${names[id]}"`), `${id} configure aria-label`);
+    assert.ok(table.includes(`<b>${names[id]}</b>`), `${id} bold role name, no sub-label`);
+  }
+  // Live cfg values: provider display name plus dimmed model line.
+  assert.ok(table.includes('P1'), 'orchestrator provider display name');
+  assert.ok(table.includes('>m2<'), 'orchestrator live model line');
+  assert.ok(table.includes('P2'), 'hermes provider display name');
+  assert.ok(table.includes('>custom-x<'), 'hermes live model line');
+  assert.ok(table.includes('data-for="jev-decision"'), 'JEV is its own row');
+  assert.ok(table.includes('data-for="ms-decision"'), 'MS Decision is its own row');
+  assert.doesNotMatch(table, /rt-sub/, 'no sub-label in table rows');
+});
+
+test('table footer reports the none-tested state (round 2)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.ok(table.includes('Connection status has not been verified'), 'none-tested footer');
+  assert.ok(table.includes('to test a role'), 'footer points at the test action');
+});
+
+test('table footer reports tested and failed counts from real tests (round 2)', async () => {
+  const t = await boot(PAYLOAD, { fetch: async (url, opts = {}) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(PAYLOAD);
+    if (url === '/api/roles/test') {
+      const b = JSON.parse(opts.body || '{}');
+      if (b.roleId === 'hermes') return ok({ ok: false, error: 'bad creds' });
+      return ok({ ok: true, modelFound: true, latencyMs: 7, count: 2 });
+    }
+    if (url === '/api/roles/save') return ok({ ok: true });
+    if (url === '/api/roles/apply') return ok({ ok: true, before: 'old' });
+    if (url === '/api/roles/backups') return ok({ backups: [] });
+    if (url === '/api/roles/restore') return ok({ ok: true });
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  t.els['roles-view-table'].clicks[0]();
+  const clickTest = (roleId) => {
+    const btn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl(roleId) : null) };
+    return t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  };
+  await clickTest('orchestrator');
+  await flush();
+  await clickTest('hermes');
+  await flush();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.ok(table.includes('2 of 5 roles tested \u00b7 1 failed'), 'tested/failed counts from real results');
+});
+
+test('cards/table toggle buttons carry aria-pressed (round 2)', async () => {
+  const t = await boot(PAYLOAD);
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.equal(t.els['roles-view-cards'].attrs['aria-pressed'], 'true', 'cards active initially');
+  assert.equal(t.els['roles-view-table'].attrs['aria-pressed'], 'false', 'table inactive initially');
+  t.els['roles-view-table'].clicks[0]();
+  assert.equal(t.els['roles-view-cards'].attrs['aria-pressed'], 'false', 'cards pressed off in table view');
+  assert.equal(t.els['roles-view-table'].attrs['aria-pressed'], 'true', 'table pressed on in table view');
+});
+
+test('table escapes provider and model strings (round 2)', async () => {
+  // The p2 label carries markup-like content straight from the payload (never
+  // through an HTML attribute); the hermes model goes through the free-text
+  // input round-trip, which cannot carry angle brackets in this stub.
+  const t = await boot({ ...PAYLOAD,
+    providers: PAYLOAD.providers.map((p) => (p.id === 'p2' ? { ...p, label: '<P&X>' } : p)) });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.setInputValue('hermes', 'model', 'a&b');
+  t.els['roles-view-table'].clicks[0]();
+  const table = t.els['roles-table-wrap'].innerHTML;
+  assert.ok(table.includes('&lt;P&amp;X&gt;'), 'provider display name escaped');
+  assert.ok(table.includes('>a&amp;b<'), 'model value escaped');
+  assert.doesNotMatch(table, /<P&X>/, 'no raw markup in table');
 });
