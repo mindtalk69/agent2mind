@@ -521,8 +521,8 @@ export function jevAssessmentState(plan = {}) {
 
 export const REVIEWER_POLICIES = ['disabled', 'advisory', 'automatic', 'mandatory'];
 
-// High-impact work never downgrades below automatic review (autonomous approval
-// is restricted); a configured 'mandatory' additionally requires human approval.
+// High-impact work never downgrades below automatic review. Mandatory review
+// requires an accepted independent review for every implementation task.
 export function effectiveReviewPolicy(task = {}, configured = 'automatic') {
   const policy = REVIEWER_POLICIES.includes(configured) ? configured : 'automatic';
   if (task.impact === 'high' && (policy === 'disabled' || policy === 'advisory')) return 'automatic';
@@ -530,14 +530,14 @@ export function effectiveReviewPolicy(task = {}, configured = 'automatic') {
 }
 
 function reviewError(task, policy = 'automatic') {
+  if (task.origin === 'reviewer-gate' || task.taskType === 'review') return null;
   const effective = effectiveReviewPolicy(task, policy);
   if (effective === 'disabled' || effective === 'advisory') return null;
-  if (task.impact !== 'high') return null;
+  if (effective === 'automatic' && task.impact !== 'high' && !task.capabilities.includes('security')) return null;
   if (!task.reviewer || !text(task.reviewer.agent)) return 'review-required';
   if (task.reviewer.agent === task.dispatch?.agent) return 'reviewer-not-independent';
   if (task.reviewer.outcome !== 'accept') return 'review-rejected';
   if ((task.reviewer.findings || []).some((f) => f.severity === 'blocking' && f.resolved !== true)) return 'review-findings-unresolved';
-  if (effective === 'mandatory' && task.humanApproval !== true) return 'human-approval-required';
   return null;
 }
 

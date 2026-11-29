@@ -10,6 +10,7 @@ import { loadRoutingPolicy } from './routing.mjs';
 import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
 import { validateLane, readFleet, selectLane, laneRunModel, pinRunEvidence } from './lane.mjs';
+import { loadRoles, roleConfig } from './role-config.mjs';
 import { auditMarkdown, dispatchRuns } from './fleet-audit.mjs';
 import { runFleetAudit } from './audit-schedule.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException, isPreparationTask } from './delegation.mjs';
@@ -585,7 +586,10 @@ if (cmd === 'workplan') {
   if (action === 'validate') {
     const plan = need(store.get(idArg));
     const { fleet, workers } = fleetFor(plan);
-    const evaluation = validatePlan(plan, { fleet, workers, policy: { ...getStrategy().policy, ...fleet?.policy } });
+    const evaluation = validatePlan(plan, {
+      fleet, workers, policy: { ...getStrategy().policy, ...fleet?.policy },
+      reviewerPolicy: roleConfig(loadRoles().roles || {}, 'reviewer').reviewerPolicy
+    });
     const next = applyValidation(plan, evaluation);
     const saved = save(next);
     emit(saved, 'plan.validated', {
@@ -669,7 +673,10 @@ if (cmd === 'workplan') {
   }
   if (action === 'accept-task') {
     const plan = need(store.get(idArg));
-    const result = markTaskAccepted(plan, { taskId: flag('task'), result: flag('result') || null });
+    const result = markTaskAccepted(plan, {
+      taskId: flag('task'), result: flag('result') || null,
+      reviewerPolicy: roleConfig(loadRoles().roles || {}, 'reviewer').reviewerPolicy
+    });
     if (!result.ok) { console.error(`workplan: ${result.error}`); process.exit(4); }
     const saved = save(result.plan);
     emit(saved, 'plan.task.accepted', { taskId: flag('task'), data: { task: result.task } });
