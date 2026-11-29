@@ -1,0 +1,46 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t4-wire-review-rule-fix",
+  "base": "a5a49e3",
+  "head": "e123d22",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/review-gate.test.mjs",
+      "line": 189,
+      "summary": "The committed failing-intake test injects planStore.list() that throws, which submitReadyPlanTasks already catches internally (src/plan-intake.mjs:133-135); it exercises the new scan-error mapping at src/assessment.mjs:1190-1192, not the lazy `await import` catch at src/assessment.mjs:1181-1195 that round-1 S1 named. Concrete scenario: remove the outer try/catch around the import and this committed test still passes (the helper never throws); only a missing-module probe catches the regression. The guard is present and was verified here by a temp-archive probe (module renamed -> tick continued and reported `planIntake.error: Cannot find module ...`). Non-blocking: the brief explicitly allows either failing-intake variant."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1194,
+      "summary": "planIntake.error is only stored in the tick result. The supervisor report hook at src/assessment.mjs:1471 fires only when triggered/ran are non-empty, and src/server.mjs:414-416 logs only those counts, so a persistent intake failure is never emitted as a supervision.report/inbox event. Concrete scenario: src/plan-intake.mjs goes missing or the plan store becomes unreadable; every tick sets planIntake.error, but the server prints `0 triggered, 0 run` and no alert reaches the coordination inbox; only supervisor.status().last exposes it. Non-blocking: the brief asked only to record the error and continue the tick."
+    }
+  ],
+  "checks": [
+    "git diff --name-status a5a49e3 e123d22: only src/assessment.mjs, test/plan-intake-wiring.test.mjs, test/review-gate.test.mjs — all in the brief's Files allowlist",
+    "git diff --stat a5a49e3 e123d22: 3 files, +59/-17; git diff --check clean; no package.json/lockfile change or new dependency",
+    "git diff --stat 4e531c1 e123d22 (cumulative base from /srv/orca/briefs/agent2mind/codex-t4-wire-review-rule.base): 4 files, +146/-14, adding only round-1's src/plan.mjs export",
+    "node --check src/assessment.mjs, test/plan-intake-wiring.test.mjs, test/review-gate.test.mjs: exit 0",
+    "node --test test/plan-intake-wiring.test.mjs test/review-gate.test.mjs: 58 tests, 58 pass, 0 fail, 0 skipped",
+    "npm test: 1436 tests, 1436 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo; pipefail exit 0",
+    "B1 lock: test/review-gate.test.mjs:144-159 now uses policy advisory + impact high and asserts 2 reviewers, accepted, acceptedBy 'hermes (review gate)' and reviewRef; matrix row advisory/high -> 2 -> accepted at test/review-gate.test.mjs:125; comment at src/assessment.mjs:1202. Intended per orchestrator decision, not raised as a finding",
+    "S1 guard: src/assessment.mjs:1180-1196 wraps both the lazy await import and submitReadyPlanTasks in try/catch and records planIntake.error; temp-archive probe with src/plan-intake.mjs renamed returned planIntake.error 'Cannot find module ...' and still called readRoles/readEvents, returning a normal tick report instead of rejecting",
+    "dsh N2 real-store scenario: temp AGENT2MIND_PLANS with one ready authorized plan (confirmed dispatchable by the production-default probe), then AGENT2MIND_PLANS=<temp> node --test test/assessment-supervisor.test.mjs test/assessment-recovery-budget.test.mjs -> 17 tests, 17 pass, 0 fail",
+    "dsh N2 production default: createAssessor({}) with no store override (AGENT2MIND_STATE/AGENT2MIND_PLANS temp) reports planIntake true and its tick submitted the ready authorized plan (triggered reason 'plan intake', planIntake {skipped:[]}); production call sites src/server.mjs:413-416, src/assessment.mjs:1399 and src/hermes-cli.mjs:37 pass no store",
+    "Hygiene test read: test/plan-intake-wiring.test.mjs:65-81 with an injected store and no planIntake shows no trigger, an empty assessment store and no readFileSync of the default plan file; setup() defaults planIntake true at :11 so the wiring tests opt in",
+    "Failing-intake test read: test/review-gate.test.mjs:189-198 asserts planIntake.error text and that the same tick still creates the review job",
+    "Karpathy rule 10 checked: two small production hunks plus tests, no new abstraction/dependency, no out-of-scope file, added tests are the goal-driven verify step, full suite green"
+  ],
+  "unverified": [
+    "No live supervisor/Hermes tick against a real Orca dispatch or a real project checkout; intake and the review gate were exercised with injected doubles and temp stores only",
+    "The S1 import failure was simulated by renaming src/plan-intake.mjs in a temp git archive, not by a real broken deployment or a module syntax error",
+    "The populated-real-store probe used a single ready authorized task with no dependencies; other plan states and multi-revision plans were not replayed against the supervisor tests",
+    "Only test/assessment-supervisor.test.mjs and test/assessment-recovery-budget.test.mjs were exercised with a populated plan store (per the lead note); other assessor-constructing tests were not swept for real-store reads",
+    "gate-push/the diff gate was not run (no tool/network in this review); scope was confirmed by direct git diff --name-status against the allowlists",
+    "Whether the dashboard renders supervisor.status().last.planIntake.error was not checked; this is the observability gap in finding N2"
+  ]
+}
