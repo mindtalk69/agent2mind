@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t3-event-tick-fix2",
+  "base": "5326666",
+  "head": "e489b98",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1445,
+      "summary": "ownBytes is after-before on a store-instance-global counter, so a same-instance writer outside the tick (e.g. a future in-worker submit handler) that runs while a.tick() is awaited is counted as own; its bytes make the growth equality at :1458 true and suppress the follow-up until the interval tick. Probe 2 reproduced this with a setImmediate store.put via the same store instance. Not reachable today: the only in-worker user (src/server.mjs:418-423) calls store.list() only, assessment HTTP routes are GET-only, and CLI/hermes writers are separate processes with separate store instances. A per-tick write token/sequence would remove the corner; no action required now."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1412,
+      "summary": "The optional round-2 C3 item is not implemented: when the store file is absent and the watcher delivers a null/undefined filename, version and storeVersion are both null so the dedup returns early and no tick is requested; wake-up waits for the interval tick. The brief marked this optional, and the existing null-filename test starts from an existing file, so it passes. Carryover only."
+    }
+  ],
+  "checks": [
+    "git diff --numstat 5326666 e489b98: src/assessment.mjs +16/-24, test/assessment-supervisor-events.test.mjs +17/-3, exactly the brief's Files allowlist; git diff --check clean",
+    "Cumulative vs round-1 base c481399: src/assessment.mjs +136/-5, test/assessment-supervisor-events.test.mjs +288/-0, no file outside the brief",
+    "node --check src/assessment.mjs and node --check test/assessment-supervisor-events.test.mjs: exit 0 both",
+    "grep -n \"AsyncLocalStorage|store.put =\" src/assessment.mjs: no output (exit 1); tickWithStoreWrites deleted and the node:async_hooks import removed",
+    "Store append audit: write() is the only append to the assessments file; put :274, submit :289/:301, claim :312, claimCompletion :323 all route through it; writePolicy :335 writes the separate policy file; writeInbox :605 and appendRoutingLog :614 write other files; no other assessments.jsonl writer in src/",
+    "Byte-exactness probe: Buffer.from(JSON.stringify(job)+'\\n') is appended and record.length added; counter equalled file size at 0/51/418/848/899 bytes across put, Unicode submit, claim and put",
+    "Supervisor window: before :1445, a.tick() :1447, after in finally :1448; ownWritesOnly :1458 keeps identity plus exact growth; fake store without writtenBytes leaves ownBytes 0n and preserves the round-2 one-follow-up behaviour",
+    "node --test test/assessment-supervisor-events.test.mjs: 14 tests, 14 pass, 0 fail",
+    "npm test: 1410 tests, 1410 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (~19.2 s)",
+    "Red check: head test file against the 5326666 tree in /tmp: 13 pass / 1 fail, and the only failure is the new 'a follow-up settles after submitting and claiming a job' test",
+    "Mixed-write probe (round-2 S1 shape) submit+claim+put every iteration: settled at 2 calls",
+    "Same-instance concurrent-writer probe: a setImmediate store.put during the follow-up landed in the file and the chain stopped at 2 ticks (N1)",
+    "In-process writer audit: src/server.mjs:418-423 parentPort handler only calls store.list(); assessment HTTP routes GET-only (src/server.mjs:512-519); hermes-runtime and CLI build their own store instances",
+    "Advisory review-gate re-save: save -> store.put is a counted tick write; test :116 settles at 2 calls",
+    "External append: test :168 uses a second store instance and reaches 3 calls; test :147 covers the late-event variant",
+    "Read createAssessmentStore/withLock, all store mutators, the supervisor loop, the advisory gate, and the server worker handler"
+  ],
+  "unverified": [
+    "Real Linux fs.watch event delivery; tests use an injected fake watcher and the null-filename case is synthetic",
+    "Live advisory review-gate tick with real fleet/roles/JEV/dispatch inputs; termination inferred from code plus synthetic always-writes/mixed-write tests",
+    "Real dispatch spawn (bin/agent-project --bg) and OS-level concurrent multi-process appends; a second store instance covered external-writer semantics only",
+    "Whether a future in-worker writer will share the supervisor's store instance (N1 is a design observation from a probe)",
+    "No servers started on 7317/7417 and no end-to-end dashboard verification, per constraints"
+  ]
+}
