@@ -1,0 +1,55 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t11b-quality-signal",
+  "base": "ce46707",
+  "head": "38d6ad8",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/capability-registry.mjs",
+      "line": 116,
+      "summary": "The new `f.freshness = pick?.stale ? 'stale' : ...` uses distinct[0] (first independent origin in record order), so a stale observation marks the field stale even when a second independent origin reports the same value fresh: buildModelProfile records [modelgrep-ranking stale 68, other-source fresh 68] -> stale; reversed order -> fresh. Not reachable today because modelgrep-ranking is the only emitter of modelgrep_coding_composite and its record has only that metric, so the current composite is single-origin and correct; note for a future second source."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/model-evidence.mjs",
+      "line": 242,
+      "summary": "The AA catalog cache key did not change, and the old projection never requested the Intelligence Index. The live cache row aa:catalog:aa_language_models_free at 2026-11-28T19:20:47.522Z has 768 rows with 0 carrying artificial_analysis_intelligence_index (768 carry the retired coding key), so a fresh cache hit keeps returning no Intelligence Index until the 24h TTL expires (~2026-11-29T19:20Z at review time 07:14Z) or the cache is cleared; the missing() recheck does not fire because the model is matched. Modelgrep republished intelligence covers some fleet models in the meantime. Deliberate tradeoff: the brief puts the cache file out of scope and AA quota was 99/100 used (reset 2026-11-30T06:52Z), so forcing a refetch would likely hit quota_low."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/capability-registry.mjs",
+      "line": 333,
+      "summary": "Coverage, not matching correctness: the live modelgrep:ranking:coding lastGood (2026-11-26, 25 rows, values 45.4-97) matches only grok-4.7 -> x-ai/grok-4.7 among the 10 fleet lanes. kimi-code/k3.1-pro vs moonshotai/kimi-k3, opencode-go/glm-5.3-flash vs z-ai/glm-5.3, gemini-4-hydrogen-high vs google/gemini-4-hydrogen and Qwen3.8-Flash vs qwen/qwen3.8-max-0902 are correctly rejected near misses/variants; gpt-6.2-sol, muse-spark-1.3, deepseek/deepseek-v4.1-flash-1017, hy3 and mai-code-2 are absent from the coding top 25. Exact-id matching is working as specified; coverage will improve only when ranking rows or fleet aliases/catalogModel align."
+    }
+  ],
+  "checks": [
+    "git diff ce46707 38d6ad8: 4 files, +143/-20, all in the brief Files allowlist; single commit 38d6ad8; no package/lockfile/dependency or secret change; git diff --check clean",
+    "read-only review; only the two report files written; no implementation file modified; no server on 7317/7417; no external network; live caches read only, write probe used a /tmp copy",
+    "node --check src/model-evidence.mjs && node --check src/capability-registry.mjs -> OK",
+    "brief grep for the retired AA fields in src/model-evidence.mjs -> only :497 (modelgrep republished mapping) and :574 (OpenRouter republished mapping); no AA projection/aaEvidence row",
+    "node --test test/model-evidence.test.mjs test/capability-registry.test.mjs -> 40 tests, 40 pass, 0 fail",
+    "the same two test files against a git archive of base ce46707 -> 36 pass / 4 fail, and the 4 failures are exactly the 4 new tests (coding-ranking refresh, advice order, stale ranking, AA Intelligence projection/emission)",
+    "npm test -> 1..1368, tests 1368, pass 1368, fail 0, cancelled 0, skipped 0, todo 0, exit 0 (~19.6s)",
+    "exact-id matrix with docs/agents/fleet.json ids and near-miss ranking rows: gpt-6.2-sol matches openai/gpt-6.2-sol not -mini; kimi-code/k3.1-pro matches exact not kimi-code/k3 or kimi-k3; opencode-go/glm-5.3-flash matches exact not z-ai/glm-5.3; deepseek/deepseek-v4.1-flash-1017 matches exact not the non-dated id",
+    "end-to-end refreshRegistry with the real fleet lane list plus exact and near-miss ranking rows: one ranking('coding') call; codex 68 (not -mini 90), dsh 42 (not 88), kimi 61 (not 99), opencode 55 (not 73), muse 33; non-matching lanes get no field",
+    "stale ranking with the real createEvidenceCache: success then 503 at +6d returns ok:true stale:true with staleAt = original fetch; fail() keeps lastGood and the catch path returns it; exactly 7d still stale per committed test; 7d+1ms ok:false; backoff prevents refetch",
+    "copy of the live modelgrep:ranking:coding cache row (ok:false, lastGood 2026-11-26T20:46:34.825Z, 25 rows) plus injected 503 -> ok:true stale:true staleAt 2026-11-26T20:46:34.825Z cached:true count:25",
+    "end-to-end adviseWorkers: core fresh composite 68 -> modelgrep_coding_composite 68 = 14 points; stale -> (stale, halved) = 7; docs ignores the composite -> general intelligence index 60 half weight = 6; coding index preferred when present",
+    "stale propagation: a stale composite record leaves the fresh AA Intelligence field fresh (value 60) and does not mutate other observations; the multi-origin same-metric order caveat is N1",
+    "no live network in the new tests: all inject fetchImpl/aa/modelgrep/openrouter/ranking or a fake AA client; full npm test finishes in ~19.6s",
+    "AGENTS.md Current direction rule 10 / karpathy-guidelines: surgical one-field/one-record/one-injected-parameter change, no new dependency or abstraction, tests fail on base and pass on head"
+  ],
+  "unverified": [
+    "no live Artificial Analysis or modelgrep fetch (no external network and AA quota was 99/100 used); the AA projection/emission is verified by the committed fake client, the T11 report and the read-only cache census, not a fresh AA response",
+    "modelgrep ranking row shape verified from the cached 2026-11-26 lastGood payload, not a fresh ranking fetch",
+    "no production refreshRegistry/tick, dispatch, dashboard or server run on 7317/7417",
+    "the AA cache/TTL transition and post-2026-11-30 quota behaviour were reasoned from code and cache timestamps, not executed",
+    "AA direct Intelligence and modelgrep/OpenRouter republished Intelligence were not compared live; a value/version skew would make the existing resolveField conflict rule null the general fallback (pre-existing, not exercised by the new tests)",
+    "the implementer's own completion report listing changed assertions is not in the diff; the diff contains no changed retired-field assertions to list"
+  ]
+}
