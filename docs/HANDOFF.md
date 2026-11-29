@@ -1750,3 +1750,55 @@ stay `CODEBUDDY_API_KEY` / `CODEBUDDY_BASE_URL`, the endpoint is optional. codeb
 (operator). agent2mind never probes or lists models with a WorkBuddy/Token Plan key: Tencent's Token Plan terms allow
 the key only inside supported AI tools, not automated or non-interactive calls; the provider form shows that warning.
 codebuddy takes `--model`; its ids come from `codebuddy --help` ("Currently supported: (...)"); reviews run on hy3.
+
+## Next session: per-role configuration (written 2026-11-29 for a fresh session)
+
+**Start here.** The operator wants more configuration per role in Settings - orchestrator, assistant (Hermes),
+decision (JEV + MS Decision), reviewer - starting with **effort** and **fallback model per role** (operator
+2026-11-29). This is PRD T20 (role check), T22 (role profiles) and T21 (model-neutral orchestrator); read those rows
+in `docs/prd/2026-11-27-autonomous-loop.md` first, then this section.
+
+**What is live now (main, pushed):**
+- Settings tab: role cards + the operator's table design (Role | Provider/Model | Action; icon toggle; live edited
+  values; footer reports only real test state). Files: `public/roles.js` (CSS inline at the top), `public/index.html`.
+- Role data: `data/roles.json` (`AGENT2MIND_ROLES` overrides), schema and defaults in `src/role-config.mjs`:
+  `ROLES = orchestrator, hermes, jev-decision, ms-decision, reviewer`; each role has `provider, model, fallback[],
+  reasoningEffort, temperature, maxTokens, timeoutMs, retries` (+ `reviewerPolicy` for reviewer). `roleConfig()`
+  merges saved over defaults; `saveRoles()` backs up.
+- Validation/test: `src/role-validate.mjs` (connection + model availability through the provider registry, no new
+  network code). Apply: `src/role-apply.mjs`. Runtime log: `src/role-runtime.mjs` (configured vs actual model,
+  fallback transitions, one JSON line per use).
+- API: `/api/roles` (+ `/api/roles/apply`, backups/restore) in `src/server.mjs`.
+
+**The gap for effort + fallback (verified 2026-11-29, re-check before planning):**
+- Both fields already exist in the schema and can be typed as free text under "Advanced settings" in
+  `public/roles.js` (~lines 267-370: `data-f=fallback` comma list, `data-f=reasoning` text).
+- Nothing applies them: `src/role-apply.mjs` does not read `reasoningEffort` or `fallback`; `role-runtime.mjs`
+  only logs a fallback transition. So today they are stored but have no effect.
+- Needed: (1) per role, an effort **select** offered only when the role's runtime/model supports it (values from
+  the provider/model, never invented: e.g. Claude Code effort for the orchestrator, `reasoning_effort` for
+  OpenAI-style APIs; none for a model without it) and a fallback **model picker** from the provider catalog (not
+  free text), ordered, max a few entries; (2) apply them for real per runtime: orchestrator via
+  `~/.claude/settings.json` / project `.claude/settings.json` (T22 per-project apply), Hermes and JEV/MS Decision per
+  call (find where `roleConfig(..., 'hermes' | 'jev-decision' | 'ms-decision')` is consumed - `src/assessment.mjs`,
+  `src/jev.mjs`, decision callers) and try the fallback list on a provider failure, logging through
+  `role-runtime.mjs`; reviewer: map to the dispatched reviewer agent's flags; (3) T20 role check validates the
+  effort value and that each fallback is available before Apply; (4) tests per role.
+
+**Rules that must keep holding:**
+- Test / Test all never save or apply. Incident 2026-11-27: the Settings tab wrote `gpt-6.1-sol` into
+  `~/.claude/settings.json` (restored to `claude-opus-5-5` 2026-11-28). Claude Code runs Anthropic models only.
+- Every write is backed up (`.agent2mind.bak.<ts>`, mode 600); provider keys stay in the 600 vault; `env.sh`,
+  `~/.profile`, `~/.bashrc` are shell code - values pass `shellUnsafe` (`src/strategy.mjs`).
+- Plans skill-first; Hermes + JEV check; reviewer first, orchestrator validates; security/config work is done by the
+  orchestrator with two independent reviewers; merge/push needs the operator's approval.
+
+**Also live from this session (2026-11-29):** env.sh shell guard; T32 generic dispatcher (installed by the operator;
+kilocode dispatchable through `A2M_RUN_KILOCODE`, live test passed); T33 WorkBuddy provider (codebuddy stays
+native, hy3 for reviews; never probe a WorkBuddy key - Tencent Token Plan terms); cli-models cache keyed by parse
+mode; Fleet live Test button (if merged - check `tasks/ROUTING-LOG.md`).
+
+**Open follow-ups (small):** a failed Apply counts as "tested" in the Settings footer; glob characters allowed in
+flags; `patch-dispatcher --check` keys only on the helper; a failed (not completed) review job has no stale check;
+probeBin concatenates stderr, so a CLI warning could seed modelFlag; a full Apply would rewrite three bedool files
+(unrelated drift, not applied). Backlog: T16 a2m-priv, T7 (needs D2), T13e.
