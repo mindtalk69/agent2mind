@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t12-test-hardening",
+  "base": "5a51141",
+  "head": "b6308ab",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "note",
+      "file": "test/strategy-removed.test.mjs",
+      "line": 189,
+      "summary": "B4 proves the no-backup guard, but only through a mocked read of an otherwise unreachable branch. writeStrategyAtomic is only called after a successful strategy read: loadStrategy returns early when read(P.DATA_FILE) is null (src/strategy.mjs:72-73) and pruneRemovedAfterApply throws when its read fails (src/strategy.mjs:749-750). The test fakes that read with t.mock.method(fs, 'readFileSync', ...), so it does not exercise a live Apply/new-file path; it models data/strategy.json disappearing between the read and the write (TOCTOU). The assertion is still real: in a /tmp copy, making backupFile create an empty backup for a missing file turns the B4 test red (12/13 pass), while removing the backupFile(file) call leaves B4 green but fails the B3 and r4 tests (11/13). A direct seam or a caller that intentionally creates a new strategy would make the coverage direct; the brief forbids adding src/ exports, so the mock is a reasonable workaround."
+    },
+    {
+      "id": "B2",
+      "severity": "note",
+      "file": "test/strategy-removed.test.mjs",
+      "line": 196,
+      "summary": "The B4 test asserts existence, content and absence of a backup, but not the new file's mode or the atomic write path. writeStrategyAtomic defaults a new file to 0600 (src/strategy.mjs:720-721) and writes via tmp+rename; a regression that created a brand-new strategy with mode 0644, or wrote it in place, would stay green. Probe: changing the mode initialization to 0o644 in a /tmp copy leaves the B4 test passing. The brief's B4 acceptance only requires 'file written, zero backups', so this is a residual coverage gap, not a gate failure; asserting statSync(file).mode & 0o777 === 0o600 would close it."
+    }
+  ],
+  "checks": [
+    "git rev-parse/log confirms base 5a51141 and head b6308ab on agent/copilot/t12-test-hardening; the review worktree is at b6308ab and was clean before writing the reports",
+    "git diff --stat 5a51141 b6308ab = 1 file, +31/-5 (test/strategy-removed.test.mjs only), the brief's sole Files entry; no src/, dependency, lockfile, secret or data/ change; git diff --check clean; git diff --numstat = 31 5 test/strategy-removed.test.mjs",
+    "Read writeStrategyAtomic (src/strategy.mjs:719-736), pruneRemovedAfterApply (:738-764), applyPlan (:766-776), loadStrategy (:72-125), backupFile (src/backup.mjs:8-16) and both writeStrategyAtomic callers (:109, :761)",
+    "node --check test/strategy-removed.test.mjs => OK; no eslint/prettier/lint config exists in the repo and package.json has no lint script",
+    "node --test test/strategy-removed.test.mjs => 13 tests, 13 pass, 0 fail, stable over five consecutive runs (base had 12 tests)",
+    "npm test => exit 0; tests 1437, pass 1437, fail 0, cancelled 0, skipped 0, todo 0 (19.5 s), matching the lead's 1437/1437",
+    "B3 exactness: :160-166 snapshots strategy.json.agent2mind.bak.* names immediately before applyPlan; :174-178 require exactly one new name, mode 0600, and bytes equal to the pre-Apply strategyBefore string; a /tmp mutation removing backupFile(file) fails the B3 test (11/13 pass), so earlier backups cannot satisfy it",
+    "B4 judgment: a /tmp mutation making backupFile create an empty backup for a missing source fails the B4 test (12/13 pass), so the test proves the no-backup guard rather than only the mock; the real statSync/copyFileSync run against a genuinely absent file",
+    "The B4 post-write content assertion at :197 uses the pre-mock readFileSync reference saved at :187, so it reads the real file; the mock only supplies the helper's precondition read",
+    "git status --short data/ empty before and after npm test; no *.agent2mind.bak.* in the repo tree; worktree clean apart from the two report files",
+    "No server on 7317/7417 started, no external network used, no implementation file edited; test-isolation env (AGENT2MIND_DATA/STATE to mkdtemp before importing paths.mjs) inspected and holds"
+  ],
+  "unverified": [
+    "The B4 branch is only reachable in production if data/strategy.json is deleted between the read and the write (TOCTOU); no concurrent-deletion or crash-window scenario was exercised - the test fabricates the state with a mock (B1).",
+    "A new strategy's 0600 default mode and the tmp+rename path for a brand-new file are not asserted (B2); only probed that a 0644 default still passes.",
+    "Concurrent applies/prunes and backup-name collisions were not exercised; backupFile uses a millisecond stamp() and copyFileSync overwrites on collision, so a same-millisecond name could be in backupsBefore and make B3's 'exactly one new backup' count 0 (false failure, not false pass). Not observed in five runs.",
+    "The suite ran as non-root Linux (uid 999 orca, umask 0022) only; Windows/macOS and root-mode behavior were not exercised.",
+    "The live CLI/dashboard Apply and the operator's real data/ were not touched; all evidence is the test suite plus /tmp mutation probes."
+  ]
+}
