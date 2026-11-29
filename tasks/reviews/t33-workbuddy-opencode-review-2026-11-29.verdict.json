@@ -1,0 +1,54 @@
+{
+  "verdict": "reject",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "t33-workbuddy",
+  "base": "3283554",
+  "head": "2b37d3c",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "data/agents.json",
+      "line": 97,
+      "summary": "Tracked roster still has the old codebuddy entry (flag \"\", flagVerified false, no modelsCmd/modelsParse) while src/agents.mjs:20 and test/codebuddy-settings.test.mjs:58 expect --model; the update exists only as an uncommitted working-tree change in the main checkout (backups data/agents.json.agent2mind.bak.20261129174911/20261129192132). On any clean checkout of the branch npm test fails 1/1493 ('' !== '--model'); merging does not carry the fix. Commit the roster update on the branch."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/provider-adapters.mjs",
+      "line": 99,
+      "summary": "canBind compares provider.kind against adapter.supports without canonicalKind, so a raw {kind:'codebuddy'} body is refused where the canonical kind would bind. All production callers feed loadProviders-normalized providers, so it fails closed (no wrong accept); test asserts the refusal."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "data/providers.json",
+      "line": null,
+      "summary": "No codebuddy/workbuddy provider entry exists on the branch or in the live checkout and the vault has no workbuddy.key, so env.sh exports no CODEBUDDY_API_KEY and codebuddy stays on native login per the operator decision; alias compatibility is covered by the synthetic load test."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 210,
+      "summary": "compose() strips only --model patterns from baseFlags, so codebuddy's --dangerously-skip-permissions survives the kind rename; verified live: env.sh exports CODEBUDDY_FLAGS=\"--dangerously-skip-permissions --model hy3\" and strategy keeps baseFlags."
+    }
+  ],
+  "checks": [
+    "Read full diff 3283554..2b37d3c (15 files) and surrounding code of every touched boundary (provider-kinds, provider-registry, provider-adapters, provider-vault, provider-discovery, scan, strategy compose/envFileContent, server canBind callers, public/app.js, headless, notices).",
+    "canonicalKind applied at every boundary: loadProviders (registry:28), validateProvider (:237), normalizeProvider (:277), kindMeta (kinds:331), canonicalEndpoint (kinds:307); providerEnvKey/EndpointKey/Label/GooseId route through kindMeta; remaining direct PROVIDER_KINDS[...] uses are post-canonicalization or unreachable.",
+    "Searched every key consumer for network sends: probeUrl throws for both kinds before any fetch (vault:93), endpointFor throws before any fetch (discovery:47-50), provider-credit bills only deepseek, researchProviderSupport sends no key, app.js fetches only local /api. No path sends a WorkBuddy key.",
+    "Ran the brief's verify on this clean checkout: 42/43 (1 fail = B1); full npm test: 1492/1493.",
+    "Ran codebuddy --help (installed 2.187.0) and parseModelListing on its real output: 26 ids, matches CLI text, no invented ids; MODEL_ID filters 'bad id!'.",
+    "Adapter isolation: only ADAPTERS.codebuddy lists 'workbuddy'; loop test covers every adapter x kind and allows exactly codebuddy/workbuddy; native default intact.",
+    "Logo SVG inspected: 29 tags, no script/handlers/href/xlink/image/foreignObject; only URL is the SVG xmlns.",
+    "Warning rendered via textContent with hidden toggle; test asserts not innerHTML.",
+    "Compared repo data/agents.json, live data/agents.json + backups, src/agents.mjs defaults, live data/strategy.json, live env.sh, and vault key directory."
+  ],
+  "unverified": [
+    "Tencent Token Plan terms document content (external network prohibited by review constraints); warning paraphrase taken as stated.",
+    "codebuddy runtime behavior with CODEBUDDY_API_KEY in -p mode and CODEBUDDY_BASE_URL precedence (needs a live account run); docs-based comments accepted as stated.",
+    "Provider-form warning rendering in a running browser (code reading + string assertions only).",
+    "codebuddy --help output format on CLI versions other than the installed 2.187.0."
+  ]
+}
