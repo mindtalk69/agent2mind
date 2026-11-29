@@ -1,0 +1,62 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t33-workbuddy",
+  "base": "3283554",
+  "head": "2b37d3c",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "test/codebuddy-settings.test.mjs",
+      "line": 58,
+      "summary": "The branch's own test fails in a fresh worktree: byId('codebuddy').flag is '' because src/agents.mjs:40-47 loads the committed data/agents.json first, and data/agents.json:97 still has the old entry (flag '', no modelsCmd/modelsParse). node --test on the brief's four files gives 43 tests / 42 pass / 1 fail; npm test gives 1493 / 1492 pass / 1 fail. With AGENT2MIND_DATA=$(mktemp -d) the test seeds DEFAULT_AGENTS and passes 6/6. The implementer's 1493/1493 is only reproducible with the live checkout's out-of-diff data/agents.json update; commit the roster update (backup exists) or make the test hermetic."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/provider-vault.mjs",
+      "line": 194,
+      "summary": "The dashboard cannot register or update a WorkBuddy provider: public/app.js:11162-11163 always sends validate:true; validateProviderRegistration calls testProviderCredential, probeUrl throws WORKBUDDY_NO_PROBE at :93, :141 returns ok:false, :195 returns invalid, and src/server.mjs:1486-1488 answers 400 before addProvider. A direct validateProviderRegistration({id:'wb',kind:'workbuddy',auth:{mode:'api-key'}}, key) returned ok:false and never fetched. The key-save route has a confirm fallback that retries with force:true (public/app.js:11074-11077), so an existing provider's key can be saved; the add/update route has no skip/force path, so a new WorkBuddy provider can only be added by CLI 'provider add' plus 'provider key set --force' or a providers.json edit. Treat no-probe as a skipped success (like azure-cli) or add an explicit no-probe flag that skips validation and the key test without sending the key."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "README.md",
+      "line": 192,
+      "summary": "README/GUIDE still describe codebuddy as a provider/vendor-locked agent: README.md:192 says 'Tencent CodeBuddy - own auth, no public model catalog', lines 577-578 say keys come from codebuddy.ai/profile/keys and the endpoint is required, and line 660 lists codebuddy as vendor-locked/not offered; GUIDE.md:164/319/321 still show CodeBuddy as a provider with an operator-specific base URL. T33 renames the provider kind to workbuddy, makes the endpoint optional, and makes codebuddy the one adapter that accepts a WorkBuddy provider. README/GUIDE are outside the brief's Files allowlist; docs/HANDOFF.md on main already has the T33 entry, so this is a follow-up docs fix."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/codebuddy-settings.test.mjs",
+      "line": 80,
+      "summary": "The 'nothing is invented' test was relaxed from assert.deepEqual(seen.advertised, []) to an id-shape-only regex. If parseModelListing regressed to line parsing, the real codebuddy --help headings 'Arguments:', 'Options:' and 'Commands:' all match that regex and would be advertised as models while the test still passes. The parser code is correct today (only the parenthesised 'Currently supported:' list) and the parser test at line 62 covers the exact list, so this is regression-protection only."
+    }
+  ],
+  "checks": [
+    "Read tasks/claude-t33-workbuddy.md on main, AGENTS.md 'Current direction' rule 10, .agents/skills/karpathy-guidelines/SKILL.md, and the full git diff 3283554 2b37d3c (2 commits, 15 files, 183 insertions / 51 deletions)",
+    "Alias audit: canonicalKind applied in loadProviders (src/provider-registry.mjs:26-31), validateProvider (:237), normalizeProvider (:277), kindMeta (src/provider-kinds.mjs:330-334), canonicalEndpoint (:305-314); temp providers.json kind:codebuddy loads as workbuddy with same id, canBind true, codebuddy.key reference and no CODEBUDDY_BASE_URL when endpoint is empty (the 'an existing kind:codebuddy provider loads as workbuddy...' test passes)",
+    "Network audit: probeUrl rejects workbuddy/codebuddy (src/provider-vault.mjs:93); endpointFor throws before fetch (src/provider-discovery.mjs:47-51); testProviderCredential catches before fetch (:141); all readProviderKey/testProviderCredential/discoverProviderModels callers (cli, provider-apply, server, role-validate) are covered; provider-credit only reads DeepSeek/OpenRouter; no WorkBuddy key reaches fetchWithAuth",
+    "Env audit: bound-codebuddy test emits only CODEBUDDY_API_KEY=\"$(cat .../codebuddy.key ...)\" and no CODEBUDDY_BASE_URL; envFileContent probe produced CODEBUDDY_FLAGS=\"${CODEBUDDY_FLAGS---dangerously-skip-permissions --model hy3}\", matching live /home/orca/.config/agent2mind/env.sh:10",
+    "Adapter audit: only ADAPTERS.codebuddy lists workbuddy; the all-adapter x all-kind test passes, including codebuddy/native true and codebuddy/old-kind false",
+    "Logo audit: public/icons/providers/workbuddy.svg has no script, event handler, href/xlink or external reference; only xmlns and internal # references",
+    "Warning audit: public/app.js:1036-1037 sets meta.warning via textContent and toggles hidden; #provider-kind-warning is created at :1284; PROVIDER_KINDS.workbuddy.warning carries the Tencent terms text",
+    "Parser audit: parseModelListing (src/scan.mjs:105-115) reads only the parenthesised 'Currently supported:' list, filters through MODEL_ID, dedupes and caps at 1000; installed codebuddy 2.187.0 --help parsed to 26 real ids and cannot invent ids",
+    "Notices and time-bomb tests pass; test/notices.test.mjs expects Codebuddy (WorkBuddy), and test/provider-credit.test.mjs reads the cache at the same clock it was written with",
+    "Exact brief command: node --test test/providers-six.test.mjs test/codebuddy-settings.test.mjs test/notices.test.mjs test/provider-credit.test.mjs => 43 tests, 42 pass, 1 fail (not ok 3)",
+    "npm test => 1493 tests, 1492 pass, 1 fail, 0 skipped/cancelled/todo, exit 1",
+    "node --test test/codebuddy-settings.test.mjs with AGENT2MIND_DATA=$(mktemp -d) => 6/6 pass, proving the code default works and the failure is the stale tracked data/agents.json",
+    "node --check on all changed JS (src/*.mjs, public/app.js, public/catalog.js) pass; git diff --check 3283554 2b37d3c clean; no lint script in package.json",
+    "Data comparison: live /home/orca/projects/agent2mind/data/agents.json has flag --model, flagVerified true, modelsCmd ['--help'], modelsParse 'supported-list' and differs only in orNote wording from src/agents.mjs DEFAULT_AGENTS; the branch's committed data/agents.json has flag '' and no modelsCmd/modelsParse",
+    "Read-only review: only the two report files written; no server on 7317/7417; no external network; no implementation file changed"
+  ],
+  "unverified": [
+    "No running dashboard/server or browser round trip; S1 is established from a direct validateProviderRegistration call plus the public/app.js and src/server.mjs code path, not an HTTP request",
+    "No real WorkBuddy key, endpoint, network probe or model discovery; the no-probe guard was checked with an injected fetchImpl that throws and was never called",
+    "No live Apply, dispatch or external /usr/local/bin/agent-dispatch run; env.sh flag composition was simulated and compared with the live env.sh",
+    "README/GUIDE documentation was read, not executed; N1 is a documentation drift outside the brief's Files allowlist",
+    "src/mai-decision.mjs:11 can read a provider key by a configurable providerId with a fixed Azure Foundry env-key name; no normal assessment path sets that id to a WorkBuddy provider, and it was not exercised",
+    "The live checkout's data/agents.json is an uncommitted operator edit (backup exists); this review did not modify or commit it"
+  ]
+}
