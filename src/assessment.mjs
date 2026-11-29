@@ -1333,26 +1333,139 @@ export function assessmentSummary(job, local, evidence, verification, now = Date
   return `Selected ${p.agent}/${p.model}${p.reasoning ? ' (' + p.reasoning + ')' : ''}: assigned, ready and dispatchable in ${job.project}${p.rank ? `, recommend_model rank #${p.rank}` : ', not ranked by recommend_model'}, ${local.shortlist.length} eligible lane(s). Evidence: ${ev}. ${jev}.`;
 }
 
-export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null } = {}) {
+async function dispatchedWorktreeDirs(jobs) {
+  const branchesByRoot = new Map();
+  for (const job of jobs) {
+    const root = job.task?.projectRoot;
+    const branch = job.steps?.dispatch?.branch;
+    if (job.state !== 'dispatched' || !root || !branch) continue;
+    if (!branchesByRoot.has(root)) branchesByRoot.set(root, new Set());
+    branchesByRoot.get(root).add(`branch refs/heads/${branch}`);
+  }
+  const dirs = new Set();
+  await Promise.all([...branchesByRoot].map(async ([root, branches]) => {
+    try {
+      // Match readRunStatus's Git lookup, including custom worktree locations.
+      const { stdout } = await execAsync('git', ['-C', root, 'worktree', 'list', '--porcelain', '-z'], {
+        encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024
+      });
+      for (const entry of stdout.split('\0\0')) {
+        const fields = entry.split('\0');
+        if (!fields.some((field) => branches.has(field))) continue;
+        const dir = fields.find((field) => field.startsWith('worktree '))?.slice(9);
+        if (dir) dirs.add(dir);
+      }
+    } catch { /* Git lookup unavailable for this project; polling still runs. */ }
+  }));
+  return dirs;
+}
+
+function watchedFileVersion(file) {
+  if (!file) return null;
+  try {
+    const stat = fs.statSync(file, { bigint: true });
+    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+  } catch { return null; }
+}
+
+export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null,
+  watch = fs.watch, debounceMs = 250 } = {}) {
   const a = assessor || createAssessor();
+  const store = a.deps?.store;
+  const storeFile = store?.file;
+  const worktreeWatchers = new Map();
+  let storeWatcher = null;
+  let storeVersionAfterTick = null;
+  let debounce = null;
   let running = false;
   let pending = false;
+  let storeFollowUpQueued = false;
   let stopped = false;
   let last = null;
+
+  const requestTick = () => {
+    if (stopped) return;
+    clearTimeout(debounce);
+    if (running) { pending = true; return; }
+    debounce = setTimeout(tick, debounceMs);
+    debounce.unref?.();
+  };
+  const watchFile = (dir, name, onChange, onError) => {
+    try {
+      const watcher = watch(dir, { recursive: false, persistent: false }, (_, filename) => {
+        if (filename === name) onChange();
+      });
+      watcher.on('error', () => { watcher.close(); onError(); });
+      return watcher;
+    } catch { return null; }
+  };
+  const refreshStoreWatcher = () => {
+    if (!storeFile || storeWatcher) return;
+    storeWatcher = watchFile(path.dirname(storeFile), path.basename(storeFile), () => {
+      const version = watchedFileVersion(storeFile);
+      // Ignore delayed notifications for the exact file version left by the tick.
+      if (version !== null && version === storeVersionAfterTick) return;
+      if (running) {
+        // A tick may write again while processing its own store notification.
+        if (storeFollowUpQueued) return;
+        storeFollowUpQueued = true;
+      }
+      requestTick();
+    }, () => { storeWatcher = null; });
+  };
+  const refreshWorktreeWatchers = async () => {
+    const dirs = await dispatchedWorktreeDirs(store?.list?.() || []);
+    if (stopped) return;
+    for (const [dir, watcher] of worktreeWatchers) {
+      if (dirs.has(dir)) continue;
+      watcher.close();
+      worktreeWatchers.delete(dir);
+    }
+    for (const dir of dirs) {
+      if (worktreeWatchers.has(dir)) continue;
+      const watcher = watchFile(dir, '.agent-status', requestTick, () => worktreeWatchers.delete(dir));
+      if (watcher) worktreeWatchers.set(dir, watcher);
+    }
+  };
   const tick = async () => {
     if (stopped) return;
+    clearTimeout(debounce);
     if (running) { pending = true; return; }
     running = true;
+    storeFollowUpQueued = false;
     try {
       do {
         pending = false;
-        try { last = await a.tick(); if (onReport && (last.triggered.length || last.ran.length)) onReport(last); }
-        catch (e) { last = { ok: false, error: String((e && e.message) || e) }; }
+        try {
+          last = await a.tick();
+          if (onReport && (last.triggered.length || last.ran.length)) onReport(last);
+        } catch (e) { last = { ok: false, error: String((e && e.message) || e) }; }
+        storeVersionAfterTick = watchedFileVersion(storeFile);
+        if (!stopped) {
+          refreshStoreWatcher();
+          try { await refreshWorktreeWatchers(); } catch { /* Polling is still available. */ }
+        }
       } while (pending && !stopped);
     }
     finally { running = false; }
   };
+  refreshStoreWatcher();
   const timer = setInterval(tick, intervalMs); timer.unref?.();
   const warm = setTimeout(tick, 4000); warm.unref?.();
-  return { kick: tick, stop() { stopped = true; pending = false; clearInterval(timer); clearTimeout(warm); }, status() { return { running: !stopped, intervalMs, last }; }, assessor: a };
+  return {
+    kick: tick,
+    stop() {
+      stopped = true;
+      pending = false;
+      clearInterval(timer);
+      clearTimeout(warm);
+      clearTimeout(debounce);
+      storeWatcher?.close();
+      storeWatcher = null;
+      for (const watcher of worktreeWatchers.values()) watcher.close();
+      worktreeWatchers.clear();
+    },
+    status() { return { running: !stopped, intervalMs, last, watching: { store: !!storeWatcher, worktrees: worktreeWatchers.size } }; },
+    assessor: a
+  };
 }
