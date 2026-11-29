@@ -1,0 +1,34 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t2-review-policy-fix",
+  "base": "e1d1332",
+  "head": "359306b",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1176,
+      "summary": "Pre-existing disabled + high-impact gating asymmetry, out of scope: assessment skips all review jobs when reviewerPolicy === 'disabled', while plan.mjs:528,535 still bumps a high-impact task to automatic and requires review. Scenario: with disabled policy, a high-impact task gets a review:T1 gate task but no reviewer is ever dispatched, so accept-task keeps failing with review-required. Unchanged from round-1 base 09b418c; mandatory/automatic now match assessment exactly."
+    }
+  ],
+  "checks": [
+    "git diff e1d1332 359306b: 6 files, +64/-21; cumulative 09b418c..HEAD: 6 files, +145/-40; no implementation file touched by review",
+    "node --check src/plan.mjs && node --check src/cli.mjs && node --check src/assessment.mjs: pass",
+    "node --test test/reviewer-gate.test.mjs test/plan.test.mjs: 36 tests, 36 pass, 0 fail",
+    "npm test: 1377 tests, 1377 pass, 0 fail",
+    "grep -n 'requires human approval' README.md GUIDE.md: no matches",
+    "empirical duplicate-dispatch probe: same attemptId preserves a review recorded after first dispatch (duplicate: true, changed: false, reviewer goose, attempt 1)",
+    "src grep: requiresReview is the single gate used by reviewError:539 and markDispatched:971; gated expression matches assessment.mjs:1177-1178",
+    "assessment.mjs diff is only roles read plus reviewerPolicy argument; review-*.mjs, role-config.mjs, data/, package.json untouched",
+    "corrupt roles.json CLI test present (test/reviewer-gate.test.mjs:161-166), 8 spawns total (+1 vs round 1), status 4 with review-required as for missing roles",
+    "test -s report and JSON.parse of verdict file: pass"
+  ],
+  "unverified": [
+    "No live dispatcher/scheduler run with real roles.json, JEV/MS decision path or fleet; assessment review-job loop checked statically and via unit tests only",
+    "Corrupt-roles behavior verified for workplan validate only; workplan dispatch and task-review with corrupt roles not exercised",
+    "advisory and disabled policies checked by unit tests and static inspection, not end-to-end with a real fleet",
+    "No server started (ports 7317/7417 untouched); no external network calls"
+  ]
+}
