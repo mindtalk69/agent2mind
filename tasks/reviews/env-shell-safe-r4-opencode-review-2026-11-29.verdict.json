@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/glm-5.3-flash",
+  "task": "env-shell-safe",
+  "base": "a27f11c",
+  "head": "64613c6",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 150,
+      "summary": "SHELL_UNSAFE does not reject glob characters *, ? and [, while the repo's own comment says the dispatcher expands the flags variable unquoted: a dashboard-saved '--x *' globs against the dispatcher cwd at dispatch time. Wrong argv only, no code execution; carried from the round-3 review, pre-existing behavior outside this brief's sourced-file/eval scope."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 174,
+      "summary": "SHELL_UNSAFE rejects } (line 153) but the providerModels error text and the envFileContent left-out comment (line 319) list only $, backtick, \" and \\, so a }-only value is refused with a message that does not name it. Cosmetic; the rejection itself is correct and tested."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "docs/HANDOFF.md",
+      "line": null,
+      "summary": "The branch updates README.md and GUIDE.md (kimi r3 N1) but not docs/HANDOFF.md. Earlier rounds' HANDOFF entries were added at merge time (42f06ea, 7d04e2c pattern), but AGENTS.md's docs-honesty rule lists HANDOFF for behavior changes, so the merge should append the r4 entry."
+    }
+  ],
+  "checks": [
+    "Read main:tasks/claude-env-shell-safe.md; full diff a27f11c..64613c6 (6 files, +143/-12); git diff --check clean; only the two review files written.",
+    "node --check src/strategy.mjs and src/provider-registry.mjs passed.",
+    "node --test test/env-default-flags.test.mjs: 6/6 pass.",
+    "npm test: 1441/1441 pass, 0 fail/skipped/cancelled, matching the implementer's count.",
+    "Every prior finding re-verified closed: codebuddy r1 B1/B2 (+N1/N2), kimi r1 B1/B2/N1, kimi r3 B1/N1, opencode r3 B1/N1.",
+    "Isolated-env probes: a catalog deployment/providerModels value equal to the exact old-style vault reference is escaped and the secret reaches only AZURE_FOUNDRY_API_KEY when sourced; a hand-edited envKey name 'A$(touch ...)' produces no export line and no execution; unsafe muse flags appear in neither env.sh nor the .profile/.bashrc plan changes; a value packing $(, backtick, \", \\ and } round-trips byte-identical through double-quoted sourcing with no marker file.",
+    "Functional check: a normal api-key provider still emits a working vault reference (sourcing read the real key and the plain model value); azure-cli emits no key line; the marker guard requires both marker and keyFile truthy.",
+    "Adapter template exactness: all five $(cat \"${keyFile}\" 2>/dev/null) sites in src/provider-adapters.mjs match the marker comparison byte for byte.",
+    "All shell sinks traced: envFileContent, buildPlan muse gate, provider login-file loop (name regex gated), replaceOrAppend, server.mjs fresh-account template (static), planProviders targets (TOML/YAML/JSON), bin/agent-project (spawn env, no shell); no eval of strategy/provider data (server.mjs Worker evaluates a static template only).",
+    "Save path wired: POST /api/strategy runs validateStrategy (src/server.mjs:714); committed data/strategy.json (15 agents) validates with zero errors.",
+    "keyRef/providerKeyFile/providerId path derivation re-checked: id constrained by ID_RE, no metacharacters or traversal possible in the emitted keyFile."
+  ],
+  "unverified": [
+    "/usr/local/bin/agent-dispatch is outside the repo; the unquoted-expansion premise of N1 comes from the repo's documented comments, not a dispatcher run.",
+    "No real Apply; login files were exercised as generated plan content and temp-file sourcing only.",
+    "Interactive-shell behaviors (! history expansion) not tested; the dispatcher sources env.sh non-interactively.",
+    "Codex/Goose/Pi/OpenCode/Cline native TOML/YAML/JSON config files receive model values unescaped by design; outside this brief's sourced-file/eval scope and not audited.",
+    "The keyValue in-memory path of providerEnv is never passed by providerEnvExports (verified by reading the single call site, not by execution)."
+  ]
+}
