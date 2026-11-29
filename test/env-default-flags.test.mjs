@@ -48,13 +48,17 @@ test('shell metacharacters in flags or models are rejected on save and left out 
   const bad = { agents: [
     { id: 'copilot', enabled: true, model: 'fusion', modelFlag: '--model', extraFlags: '--x $(touch /tmp/a2m-pwned)' },
     { id: 'codex', enabled: true, model: 'gpt`id`', modelFlag: '--model' },
-    { id: 'qwen', enabled: true, model: 'q', modelFlag: '--model', baseFlags: '--a "b"', providerModels: { azure: 'm\\x' } }
+    { id: 'qwen', enabled: true, model: 'q', modelFlag: '--model', baseFlags: '--a "b"', providerModels: { azure: 'm\\x' } },
+    { id: 'muse', enabled: true, model: 'm', modelFlag: '--model $(id)', effort: '`id`' }
   ] };
+  fs.rmSync('/tmp/a2m-pwned', { force: true });
   const errors = validateStrategy(bad);
   assert.ok(errors.some((e) => e.startsWith('copilot: extraFlags')), errors.join('; '));
   assert.ok(errors.some((e) => e.startsWith('codex: model')), errors.join('; '));
   assert.ok(errors.some((e) => e.startsWith('qwen: baseFlags')), errors.join('; '));
   assert.ok(errors.some((e) => e.startsWith('qwen: azure model')), errors.join('; '));
+  assert.ok(errors.some((e) => e.startsWith('muse: modelFlag')), errors.join('; '));
+  assert.ok(errors.some((e) => e.startsWith('muse: effort')), errors.join('; '));
   assert.deepEqual(validateStrategy(strategy), [], 'normal flags still pass');
 
   const out = envFileContent(bad);
@@ -69,4 +73,23 @@ test('shell metacharacters in flags or models are rejected on save and left out 
   assert.equal(r.stdout, 'ok', r.stderr);
   assert.equal(fs.existsSync('/tmp/a2m-pwned'), false);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// Review (codebuddy B1): buildPlan also writes MUSE_FLAGS into ~/.profile and ~/.bashrc, which are sourced too.
+test('an unsafe muse flag never reaches the login files', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-home-'));
+  const state = path.join(home, 'state');
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(home, '.profile'), '# profile\n');
+  fs.writeFileSync(path.join(home, '.bashrc'), '# bashrc\n');
+  const code = `import { buildPlan } from ${JSON.stringify(path.resolve('src/strategy.mjs'))};
+    const plan = (extraFlags) => buildPlan({ agents: [{ id: 'muse', enabled: true, model: 'm', modelFlag: '--model', extraFlags }], projects: {} }, { agents: [], projects: [] });
+    const dots = (p) => p.changes.filter((c) => /\\.(profile|bashrc)$/.test(c.file)).map((c) => c.after).join('');
+    console.log(JSON.stringify({ bad: dots(plan('--x $(touch /tmp/a2m-dot-pwned)')), good: dots(plan('--safe')) }));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code],
+    { encoding: 'utf8', env: { ...process.env, HOME: home, AGENT2MIND_AGENT_HOME: home, AGENT2MIND_STATE: state } });
+  const out = JSON.parse(r.stdout.trim().split('\n').pop() || '{}');
+  assert.doesNotMatch(out.bad || '', /MUSE_FLAGS/, r.stderr);
+  assert.match(out.good || '', /export MUSE_FLAGS="--model m --safe"/, r.stderr);
+  fs.rmSync(home, { recursive: true, force: true });
 });

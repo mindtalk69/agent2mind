@@ -164,7 +164,8 @@ export function validateStrategy(s) {
     for (const key of ['baseFlags', 'extraFlags']) {
       if (a[key] != null && /[\r\n]/.test(String(a[key]))) errors.push(`${a.id}: ${key} must be a single line`);
     }
-    for (const key of ['model', 'baseFlags', 'extraFlags']) {
+    // Every field compose() folds into the flags line.
+    for (const key of ['model', 'modelFlag', 'effort', 'baseFlags', 'extraFlags']) {
       if (shellUnsafe(a[key])) errors.push(`${a.id}: ${key} must not contain $, \`, " or \\ (env.sh is shell code)`);
     }
     if (a.provider != null && typeof a.provider !== 'string') errors.push(`${a.id}: provider must be a string`);
@@ -606,7 +607,9 @@ export function buildPlan(s, scan, opts = {}) {
       }
     }
     if (a.id === 'muse') {
-      for (const f of [P.PROFILE, P.BASHRC]) queueDot(f, 'MUSE_FLAGS', compose(a), `agent:${a.id}`);
+      // Login files are sourced too: an unsafe value never reaches them (validateStrategy rejects it on save).
+      const flags = compose(a);
+      if (!shellUnsafe(flags)) for (const f of [P.PROFILE, P.BASHRC]) queueDot(f, 'MUSE_FLAGS', flags, `agent:${a.id}`);
     }
     // codex with a custom provider keeps its model in config.toml. Edit only that
     // assignment; provider blocks, hooks and trust state stay byte-identical.
