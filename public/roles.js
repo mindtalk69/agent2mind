@@ -1,97 +1,215 @@
-// Settings → AI Models & Agent Roles. Self-contained; uses the dashboard design tokens.
+// Settings → AI Models & Agent Roles control center. Self-contained; uses the
+// dashboard design tokens only (no hardcoded theme colors). Talks to the
+// existing role APIs (/api/roles, /save, /test, /apply, /backups, /restore)
+// and never invents providers, models, latency or connection results.
 (function () {
   'use strict';
   const ROLE_LABELS = {
     orchestrator: 'Orchestrator',
-    hermes: 'Assistant (Hermes)',
+    hermes: 'Assistant · Hermes',
     'jev-decision': 'JEV',
     'ms-decision': 'Microsoft Decision',
     reviewer: 'Reviewer'
   };
   const ROLE_SUBS = {
-    orchestrator: 'Planning, task routing, reasoning, coordination',
-    hermes: 'Assistant interaction, tool execution, task assistance',
-    'jev-decision': 'Decision intelligence, decision-specific reasoning',
+    orchestrator: 'Planning & task routing',
+    hermes: 'Tools & task execution',
+    'jev-decision': 'Decision intelligence',
     'ms-decision': 'Independent decision engine',
-    reviewer: 'Verification, validation, quality assessment, approval'
+    reviewer: 'Verification & approval'
   };
+  const ROLE_INFO = {
+    orchestrator: 'Plans the work and routes tasks to workers. Its provider and model set the default reasoning quality for the whole fleet.',
+    hermes: 'Executes assigned tasks with tools. Pick a fast, tool-capable model here.',
+    'jev-decision': 'First decision engine. Scores routing and recovery choices before they run.',
+    'ms-decision': 'Second, independent decision engine on Azure OpenAI. Optional challenger that double-checks JEV.',
+    reviewer: 'Reviews completed work before acceptance. Never the implementer; the reviewer policy sets how strict it is.'
+  };
+  // Cards shown in the grid. The two decision engines render as one connected
+  // group card; the compact table still lists all five roles separately.
   const ORDER = ['orchestrator', 'hermes', 'jev-decision', 'ms-decision', 'reviewer'];
+  const GRID = ['orchestrator', 'hermes', 'decisions', 'reviewer'];
+  const REQUIRED = ['orchestrator', 'hermes', 'jev-decision', 'reviewer'];
+
+  // Inline role glyphs (stroke = currentColor, so they follow every theme).
+  const ICONS = {
+    orchestrator: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="3" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="3" cy="13" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="13" cy="13" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.8v3.4M8 8.2L3.8 11.4M8 8.2l4.2 3.2" stroke="currentColor" stroke-width="1.3"/></svg>',
+    hermes: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2" y="2" width="12" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 13.5h6M8 11v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M5 5.5h6M5 8h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    'jev-decision': '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1.5v2.2M8 12.3v2.2M1.5 8h2.2M12.3 8h2.2M3.4 3.4l1.5 1.5M11.1 11.1l1.5 1.5M12.6 3.4l-1.5 1.5M4.9 11.1l-1.5 1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    'ms-decision': '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="4" cy="4" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4" cy="12" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="12" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.6 4.6C8 5.5 8 6.8 10 7.2M5.6 11.4c2.4-.9 2.4-2.2 4.4-2.6" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>',
+    reviewer: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.8l4.5 1.7v3.4c0 3-1.9 5-4.5 6.1-2.6-1.1-4.5-3.1-4.5-6.1V3.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.8 7.8l1.6 1.6 2.8-3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+  };
 
   const CSS = `
-  .roles-gate{display:flex;gap:10px;align-items:center;padding:12px 14px;border:1px solid var(--amber);border-radius:8px;background:color-mix(in srgb,var(--amber) 12%,transparent);margin-bottom:14px}
-  .roles-gate b{color:var(--amber)}
-  .roles-overview{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0 16px;font:12px var(--font-mono);color:var(--text-muted)}
-  .roles-overview .ro-node{border:1px solid var(--border);border-radius:6px;padding:5px 10px;background:var(--control-bg);color:var(--text-secondary)}
-  .roles-overview .ro-node.jev{border-color:var(--jev-fg,var(--selection))}
-  .roles-overview .ro-arrow{color:var(--dim)}
-  .roles-panels{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
-  .role-card{border:1px solid var(--border);border-radius:8px;background:var(--panel);overflow:hidden}
-  .role-head{display:flex;align-items:baseline;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border)}
-  .role-head .rn{font-weight:600;font-size:13px}
+  .roles-center{--ro-violet:var(--violet);--ro-cyan:var(--cyan);--ro-amber:var(--amber);--ro-mint:var(--mint)}
+  .roles-head{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}
+  .roles-title{display:flex;gap:10px;align-items:center;min-width:0}
+  .roles-title-icon{display:inline-flex;color:var(--text-secondary);flex:none}
+  .roles-title h2{margin:0}
+  .roles-subtitle{margin:2px 0 0;font-size:12px;color:var(--text-muted)}
+  .roles-head-side{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .roles-scope{font:11px var(--font-mono);color:var(--text-muted);border:1px solid var(--border);border-radius:99px;padding:3px 10px;background:var(--control-bg)}
+  .roles-unsaved{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--amber)}
+  .roles-unsaved i{width:8px;height:8px;border-radius:50%;background:var(--amber)}
+  .roles-view{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+  .roles-view button{background:transparent;border:0;color:var(--text-muted);font-size:12px;padding:6px 10px;cursor:pointer}
+  .roles-view button[aria-pressed="true"]{background:var(--control-bg);color:var(--text-primary)}
+  .roles-view button:focus-visible,.roles-flow-node:focus-visible,.role-card button:focus-visible,.role-card select:focus-visible,.role-card input:focus-visible,.roles-table-wrap button:focus-visible{outline:2px solid var(--selection);outline-offset:2px}
+  .roles-gate{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:12px;font-size:12px}
+  .roles-gate.warn{border-color:var(--amber);background:color-mix(in srgb,var(--amber) 12%,transparent)}
+  .roles-gate.err{border-color:var(--bad,var(--error));background:color-mix(in srgb,var(--bad,var(--error)) 10%,transparent)}
+  .roles-gate b{font-weight:600}
+  .roles-flow{display:flex;align-items:stretch;gap:4px;margin:2px 0 14px;overflow-x:auto;padding:2px}
+  .roles-flow-node{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;background:var(--control-bg);color:var(--text-primary);padding:6px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
+  .roles-flow-node:hover{border-color:var(--selection)}
+  .roles-flow-node .ro-ic{display:inline-flex}
+  .roles-flow-node b{font-weight:600}
+  .roles-flow-node small{color:var(--text-muted);font-size:11px}
+  .roles-flow-node[data-accent="orchestrator"] .ro-ic{color:var(--ro-violet)}
+  .roles-flow-node[data-accent="hermes"] .ro-ic{color:var(--ro-cyan)}
+  .roles-flow-node[data-accent="decisions"] .ro-ic{color:var(--ro-amber)}
+  .roles-flow-node[data-accent="reviewer"] .ro-ic{color:var(--ro-mint)}
+  .roles-flow-link{align-self:center;color:var(--text-muted);flex:none;font-size:12px}
+  .roles-flow-sub{display:flex;gap:4px}
+  .roles-flow-cap{font-size:11px;color:var(--text-muted);margin:-8px 0 14px}
+  .roles-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;align-items:start}
+  .role-card{border:1px solid var(--border);border-radius:10px;background:var(--panel);overflow:hidden;min-width:0}
+  .role-card[data-accent]{border-top:2px solid var(--ro-accent,var(--border))}
+  .role-card[data-accent="orchestrator"]{--ro-accent:var(--ro-violet)}
+  .role-card[data-accent="hermes"]{--ro-accent:var(--ro-cyan)}
+  .role-card[data-accent="decisions"]{--ro-accent:var(--ro-amber)}
+  .role-card[data-accent="reviewer"]{--ro-accent:var(--ro-mint)}
+  .role-card.is-dirty{border-color:var(--amber)}
+  .role-card.flash{border-color:var(--success)}
+  .role-head{display:flex;gap:8px;align-items:flex-start;padding:10px 12px 8px}
+  .role-ic{flex:none;width:28px;height:28px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:var(--control-bg);border:1px solid var(--border)}
+  [data-accent="orchestrator"] .role-ic{color:var(--ro-violet)}
+  [data-accent="hermes"] .role-ic{color:var(--ro-cyan)}
+  [data-accent="decisions"] .role-ic{color:var(--ro-amber)}
+  [data-accent="reviewer"] .role-ic{color:var(--ro-mint)}
+  .role-head .rn{font-weight:600;font-size:13px;display:flex;align-items:center;gap:6px}
   .role-head .rs{font-size:11px;color:var(--text-muted)}
-  .role-body{padding:10px 12px;display:grid;gap:8px}
-  .role-field{display:grid;gap:3px}
+  .role-head .dirty-dot{font-size:11px;color:var(--amber);font-weight:600}
+  .role-info{margin-left:auto;flex:none;border:0;background:transparent;color:var(--text-muted);cursor:pointer;font-size:13px;line-height:1;padding:2px 4px;border-radius:4px}
+  .role-body{padding:2px 12px 10px;display:grid;gap:8px}
+  .role-field{display:grid;gap:3px;min-width:0}
   .role-field label{font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px}
-  .role-body select,.role-body input{background:var(--input-bg,var(--control-bg));color:var(--input-color,var(--text-primary));border:1px solid var(--border);border-radius:6px;padding:6px 8px;font:13px var(--font-sans);width:100%}
+  .role-provider-row{display:flex;gap:6px;align-items:center;min-width:0}
+  .role-provider-row .catalog-icon{flex:none}
+  .role-provider-row select{flex:1;min-width:0}
+  .role-body select,.role-body input{background:var(--input-bg,var(--control-bg));color:var(--input-color,var(--text-primary));border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:13px;width:100%;min-width:0}
+  .role-body input[type="search"]{font-size:12px;padding:5px 8px}
+  .role-adv{border-top:1px dashed var(--border);padding-top:8px;margin-top:2px}
   .role-adv summary{cursor:pointer;font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px}
-  .role-adv[open] summary{margin-bottom:8px}
-  .role-foot{display:flex;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--border)}
-  .role-status{font:11px var(--font-mono);color:var(--text-muted)}
-  .role-status.ok{color:var(--good,#3fb950)}
-  .role-status.bad{color:var(--bad,var(--error))}
+  .role-adv .adv-hint{font-size:11px;color:var(--text-muted);margin:0 0 6px}
+  .role-foot{display:flex;gap:8px;align-items:center;padding:10px 12px;border-top:1px solid var(--border);flex-wrap:wrap}
+  .role-foot .spacer{flex:1}
+  .role-status{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--text-muted)}
+  .role-status i{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+  .role-status.st-untested{color:var(--amber)}
+  .role-status.st-testing{color:var(--selection)}
+  .role-status.st-ok{color:var(--success)}
+  .role-status.st-bad{color:var(--error)}
+  .role-status.st-idle{color:var(--text-muted)}
+  .role-status small{font-weight:400}
+  .role-sub{display:grid;gap:8px;min-width:0}
+  .role-sub+.role-sub{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
+  .role-subhead{font-size:11px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;display:flex;align-items:center;gap:6px}
+  .decisions-cols{display:grid;gap:0}
+  @media (min-width:1400px){.decisions-cols{grid-template-columns:1fr 1fr;gap:12px}.decisions-cols .role-sub+.role-sub{margin-top:0;padding-top:0;border-top:0;border-left:1px solid var(--border);padding-left:12px}}
+  .roles-table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+  .roles-table{width:100%;border-collapse:collapse;font-size:13px;min-width:560px}
+  .roles-table th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--text-muted);text-align:left;padding:10px 12px;border-bottom:1px solid var(--border)}
+  .roles-table td{padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:middle}
+  .roles-table tr:last-child td{border-bottom:0}
+  .roles-table .rt-role{display:flex;align-items:center;gap:8px;font-weight:600}
+  .roles-table .rt-sub{display:block;font-weight:400;font-size:11px;color:var(--text-muted)}
+  .roles-table .rt-model{font-family:var(--font-mono);font-size:12px}
+  .roles-table .rt-actions{display:flex;gap:6px}
   .roles-providers{display:grid;gap:6px;margin-bottom:14px}
   .prov-row{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:12px}
   .prov-row .pid{font-family:var(--font-mono);color:var(--text-secondary)}
   .prov-row .pkind{color:var(--text-muted)}
   .roles-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}
-  .role-sub{display:grid;gap:8px}
-  .role-sub+.role-sub{margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
-  .role-subhead{font-size:11px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px}
+  .roles-subhead{font-size:11px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px}
+  @media (max-width:700px){.roles-head{flex-direction:column;align-items:stretch}.roles-head-side{justify-content:flex-start}}
+  @media (prefers-reduced-motion:reduce){.roles-center *{animation:none!important;transition:none!important}}
   `;
 
   let state = { roles: {}, defaults: {}, providers: [], rolesConfigured: false, reviewerPolicies: [] };
+  // Per-role connection status from real backend test responses only. Never
+  // synthesized: 'untested' until a test runs for that role.
+  let testState = {};
+  let baseline = '';
+  let view = 'cards';
+  try { view = (typeof localStorage !== 'undefined' && localStorage.getItem('a2m-roles-view')) || 'cards'; } catch { view = 'cards'; }
+  if (view !== 'table') view = 'cards';
 
   const $ = (s) => document.querySelector(s);
+  const byId = (id) => (typeof document.getElementById === 'function' ? document.getElementById(id) : null);
   const api = async (url, opts) => { const r = await fetch(url, opts); return r.json(); };
 
-  async function load() {
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  }
+
+  function catalogIcon(providerId) {
+    const p = state.providers.find((x) => x.id === providerId);
+    const kind = (p && p.kind) || 'custom';
+    const label = (p && (p.label || p.id)) || providerId || '?';
     try {
-      const d = await api('/api/roles');
-      state = { ...state, ...d };
-      render();
-    } catch (e) {
-      $('#roles-panels').innerHTML = '<p class="role-status bad">Failed to load roles: ' + (e.message || e) + '</p>';
+      if (typeof window !== 'undefined' && window.CATALOG && typeof window.CATALOG.icon === 'function') {
+        return window.CATALOG.icon(kind, label);
+      }
+    } catch { /* fall through to the letter tile */ }
+    return `<span class="catalog-icon"><span class="catalog-letter" aria-hidden="true">${esc(String(label).slice(0, 1).toUpperCase())}</span></span>`;
+  }
+
+  // Model ids for a provider row. Entries may be strings or { id } objects;
+  // a missing/empty `models` array means "free text" (never invent ids here).
+  function modelsFor(providerId) {
+    const p = state.providers.find((x) => x.id === providerId);
+    const ms = p && Array.isArray(p.models) ? p.models : [];
+    return ms.map((m) => (typeof m === 'string' ? m : m && m.id)).filter(Boolean);
+  }
+
+  function sortedModels(providerId) {
+    return modelsFor(providerId).slice().sort((a, b) =>
+      String(a).localeCompare(String(b), undefined, { numeric: true }));
+  }
+
+  // Select scoped to the provider's models; falls back to the free-text
+  // input when the provider lists no models. Keeps `data-f="model"` so the
+  // cfg() contract (strings for provider/model) is unchanged.
+  function modelFieldHTML(providerId, current) {
+    const cur = current || '';
+    const models = sortedModels(providerId);
+    if (!models.length) {
+      return `<input data-f="model" value="${esc(cur)}" placeholder="e.g. sonnet, deepseek-chat" aria-label="Model identifier" />`;
     }
+    const extra = cur && !models.includes(cur)
+      ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : '';
+    const filter = models.length > 6
+      ? `<input type="search" data-model-filter placeholder="Filter ${models.length} models\u2026" aria-label="Filter models" />` : '';
+    return filter + `<select data-f="model" aria-label="Model">` +
+      `<option value=""${cur ? '' : ' selected'}>\u2014 none \u2014</option>` + extra +
+      models.map((m) => `<option value="${esc(m)}"${m === cur ? ' selected' : ''}>${esc(m)}</option>`).join('') +
+      `</select>`;
   }
 
-  function render() {
-    renderGate();
-    renderOverview();
-    renderPanels();
-    renderProviders();
+  function providerOptions(sel) {
+    const cur = state.providers.some((p) => p.id === sel) ? '' : (sel ? `<option value="${esc(sel)}">${esc(sel)}</option>` : '');
+    return cur + state.providers.map((p) => `<option value="${esc(p.id)}" ${p.id === sel ? 'selected' : ''}>${esc(p.id)}</option>`).join('');
   }
 
-  function renderGate() {
-    const el = $('#roles-gate');
-    if (state.rolesConfigured) { el.hidden = true; return; }
-    el.hidden = false;
-    el.innerHTML = '<b>Define roles to begin.</b> Each role needs a provider + model before dispatch. Workers stay separate (Providers tab).';
-  }
-
-  function renderOverview() {
-    const nodes = ['Orchestrator', 'Hermes', 'Decisions', 'Reviewer'];
-    $('#roles-overview').innerHTML = nodes.map((n, i) =>
-      `<span class="ro-node${n === 'Decisions' ? ' jev' : ''}">${n}</span>` +
-      (i < nodes.length - 1 ? '<span class="ro-arrow">→</span>' : '')
-    ).join('');
-  }
-
-  function renderProviders() {
-    const el = $('#roles-providers');
-    if (!state.providers.length) { el.innerHTML = '<p class="role-status">No providers registered — add them on the Providers tab first.</p>'; return; }
-    el.innerHTML = state.providers.map((p) =>
-      `<div class="prov-row"><span class="pid">${p.id}</span><span class="pkind">${p.kind}${p.label ? ' · ' + p.label : ''}</span></div>`
-    ).join('');
+  function filled(id) {
+    // Empty stored values fall back per field: a fresh roles.json keeps every
+    // role as an empty object, which must not shadow the defaults (otherwise
+    // no provider is ever preselected and the first list entry just shows).
+    const s = (state.roles && state.roles[id]) || {};
+    const b = (state.defaults && state.defaults[id]) || {};
+    const pick = (v, d) => (v === '' || v == null ? d : v);
+    return { ...s, provider: pick(s.provider, b.provider), model: pick(s.model, b.model) };
   }
 
   function cfg(id) {
@@ -109,53 +227,130 @@
     return c;
   }
 
+  function snapshot() {
+    const o = {};
+    for (const id of ORDER) o[id] = cfg(id);
+    return JSON.stringify(o);
+  }
+
+  // Status pill content. Text always names the state (never color-only);
+  // `st` picks the theme-adaptive color.
+  function statusHTML(id) {
+    const t = testState[id];
+    const r = filled(id);
+    if (t && t.state === 'testing') return { st: 'st-testing', label: 'Testing\u2026' };
+    if (t && t.state === 'ok') return { st: 'st-ok', label: `Verified \u00b7 ${t.latencyMs}ms \u00b7 ${t.count} models${t.modelFound ? '' : ' \u00b7 model NOT listed'}` };
+    if (t && t.state === 'bad') return { st: 'st-bad', label: t.text || 'Connection failed' };
+    if (!state.providers.length) return { st: 'st-idle', label: 'No providers' };
+    if (!r.provider || !r.model) return { st: 'st-untested', label: 'Configuration required' };
+    return { st: 'st-untested', label: 'Not tested' };
+  }
+
+  function paintStatus(id) {
+    const el = document.querySelector(`[data-role="${id}"] [data-status]`);
+    if (!el) return;
+    const { st, label } = statusHTML(id);
+    el.className = `role-status ${st}`;
+    el.innerHTML = `<i aria-hidden="true"></i><span>${esc(label)}</span>`;
+    if (typeof el.setAttribute === 'function') el.setAttribute('role', 'status');
+  }
+
+  function paintAllStatuses() {
+    for (const id of ORDER) paintStatus(id);
+    if (view === 'table') renderTable();
+  }
+
+  function showNotice(html, tone) {
+    const el = byId('roles-gate');
+    if (!el) return;
+    if (!html) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.className = `roles-gate ${tone === 'err' ? 'err' : 'warn'}`;
+    el.innerHTML = html;
+  }
+
+  function renderGate() {
+    // Contextual alert only: nothing rendered when roles are configured and
+    // no error is active (no permanent empty amber bar).
+    if (state.rolesConfigured) { showNotice('', ''); return; }
+    showNotice('<div><b>Define roles to begin.</b> Each role needs a provider + model before dispatch. Workers stay separate (Providers tab).</div>', 'warn');
+  }
+
+  function flowNode(id, sub) {
+    return `<button type="button" class="roles-flow-node" data-goto="${id}" data-accent="${id === 'jev-decision' || id === 'ms-decision' ? 'decisions' : id}" title="Open ${esc(ROLE_LABELS[id])} configuration">` +
+      `<span class="ro-ic">${ICONS[id]}</span><span><b>${esc(ROLE_LABELS[id])}</b><br><small>${esc(sub)}</small></span></button>`;
+  }
+
+  function renderOverview() {
+    const el = byId('roles-overview');
+    if (!el) return;
+    const arrow = '<span class="roles-flow-link" aria-hidden="true">\u2192</span>';
+    el.innerHTML =
+      flowNode('orchestrator', 'Plan') + arrow +
+      flowNode('hermes', 'Execute') + arrow +
+      `<span class="roles-flow-sub" role="group" aria-label="Decision intelligence engines">${flowNode('jev-decision', 'Reason')}${flowNode('ms-decision', '2nd opinion')}</span>` + arrow +
+      flowNode('reviewer', 'Validate');
+    const cap = byId('roles-overview-cap');
+    if (!cap) {
+      const p = document.createElement('p');
+      p.id = 'roles-overview-cap';
+      p.className = 'roles-flow-cap';
+      p.textContent = 'Role relationships, not live routing. Click a role to open its configuration.';
+      if (typeof el.after === 'function') el.after(p);
+      else if (el.parentNode) el.parentNode.insertBefore(p, el.nextSibling);
+    }
+  }
+
   // One decisions panel for both decision roles. Each half keeps its own
   // data-role block, so cfg/test/apply and the provider-change re-scope keep
   // working per role unchanged.
   function roleInner(id) {
-    // Empty stored values fall back per field: a fresh roles.json keeps every
-    // role as an empty object, which must not shadow the defaults (otherwise
-    // no provider is ever preselected and the first list entry just shows).
-    const s = (state.roles && state.roles[id]) || {};
-    const b = (state.defaults && state.defaults[id]) || {};
-    const filled = (v, d) => (v === '' || v == null ? d : v);
-    const r = { ...s, provider: filled(s.provider, b.provider), model: filled(s.model, b.model) };
+    const r = filled(id);
     const policyOpts = id === 'reviewer'
-      ? state.reviewerPolicies.map((p) => `<option value="${p}" ${r.reviewerPolicy === p ? 'selected' : ''}>${p}</option>`).join('')
+      ? state.reviewerPolicies.map((p) => `<option value="${esc(p)}" ${r.reviewerPolicy === p ? 'selected' : ''}>${esc(p)}</option>`).join('')
       : '';
     return `
       <div class="role-body">
-        <div class="role-field"><label>Provider</label>
-          <select data-f="provider">${providerOptions(r.provider)}</select></div>
+        <div class="role-field"><label id="lbl-prov-${id}">Provider</label>
+          <div class="role-provider-row"><span data-logo aria-hidden="true">${catalogIcon(r.provider)}</span><select data-f="provider" aria-labelledby="lbl-prov-${id}">${providerOptions(r.provider)}</select></div></div>
         <div class="role-field"><label>Model</label>
           ${modelFieldHTML(r.provider, r.model || '')}</div>
-        <details class="role-adv"><summary>Advanced</summary>
-          <div class="role-field"><label>Fallback models (comma-separated)</label>
-            <input data-f="fallback" value="${(r.fallback || []).join(', ')}" /></div>
-          <div class="role-field"><label>Reasoning effort</label>
-            <input data-f="reasoning" value="${r.reasoningEffort || ''}" placeholder="low / medium / high" /></div>
-          <div class="role-field"><label>Temperature</label>
+        <details class="role-adv"><summary>Advanced settings</summary>
+          <p class="adv-hint">Only settings the backend stores per role. Secrets stay in the provider registry, never here.</p>
+          <div class="role-field"><label title="Extra models tried when the primary model fails">Fallback models (comma-separated)</label>
+            <input data-f="fallback" value="${esc((r.fallback || []).join(', '))}" /></div>
+          <div class="role-field"><label title="How hard the model should reason, when the provider supports it">Reasoning effort</label>
+            <input data-f="reasoning" value="${esc(r.reasoningEffort || '')}" placeholder="low / medium / high" /></div>
+          <div class="role-field"><label title="Sampling temperature, 0 to 2">Temperature</label>
             <input data-f="temperature" type="number" step="0.1" min="0" max="2" value="${r.temperature ?? ''}" /></div>
-          <div class="role-field"><label>Max tokens</label>
+          <div class="role-field"><label title="Maximum tokens per response">Max tokens</label>
             <input data-f="maxTokens" type="number" min="1" value="${r.maxTokens ?? ''}" /></div>
-          <div class="role-field"><label>Timeout (ms)</label>
+          <div class="role-field"><label title="How long a connection test may take, in milliseconds">Timeout (ms)</label>
             <input data-f="timeout" type="number" min="1000" value="${r.timeoutMs ?? ''}" /></div>
-          <div class="role-field"><label>Retries</label>
+          <div class="role-field"><label title="How often a failed call is retried">Retries</label>
             <input data-f="retries" type="number" min="0" max="10" value="${r.retries ?? ''}" /></div>
-          ${policyOpts ? `<div class="role-field"><label>Reviewer policy</label><select data-f="policy">${policyOpts}</select></div>` : ''}
+          ${policyOpts ? `<div class="role-field"><label title="How strictly review gates block acceptance">Reviewer policy</label><select data-f="policy">${policyOpts}</select></div>` : ''}
         </details>
       </div>
       <div class="role-foot">
-        <button class="btn ghost" data-act="test">Test</button>
-        <button class="btn" data-act="apply">Apply</button>
-        <span class="role-status" data-status></span>
+        <button type="button" class="btn ghost" data-act="test">Test</button>
+        <button type="button" class="btn" data-act="apply">Apply</button>
+        <span class="spacer"></span>
+        <span class="role-status st-untested" data-status role="status"></span>
       </div>`;
+  }
+
+  function roleHead(id) {
+    return `<div class="role-head"><span class="role-ic">${ICONS[id]}</span>` +
+      `<div><div class="rn">${esc(ROLE_LABELS[id])}<span class="dirty-dot" data-dirty hidden>\u25cf unsaved</span></div>` +
+      `<div class="rs">${esc(ROLE_SUBS[id])}</div></div>` +
+      `<button type="button" class="role-info" data-info="${id}" title="${esc(ROLE_INFO[id])}" aria-label="About ${esc(ROLE_LABELS[id])}">&#9432;</button></div>`;
   }
 
   function roleCard(id) {
     return `
-      <div class="role-card" data-role="${id}">
-        <div class="role-head"><span class="rn">${ROLE_LABELS[id]}</span><span class="rs">${ROLE_SUBS[id]}</span></div>
+      <div class="role-card" data-role="${id}" data-accent="${id}">
+        ${roleHead(id)}
         ${roleInner(id)}
       </div>`;
   }
@@ -163,82 +358,176 @@
   function decisionsCard() {
     const half = (id) => `
       <div class="role-sub" data-role="${id}">
-        <div class="role-subhead">${ROLE_LABELS[id]} · ${ROLE_SUBS[id]}</div>
+        <div class="role-subhead"><span class="role-ic">${ICONS[id]}</span>${esc(ROLE_LABELS[id])} \u00b7 ${esc(ROLE_SUBS[id])}</div>
         ${roleInner(id)}
       </div>`;
     return `
-      <div class="role-card">
-        <div class="role-head"><span class="rn">Decisions</span><span class="rs">JEV &amp; Microsoft Decision · Azure OpenAI</span></div>
-        <div class="role-body">
+      <div class="role-card" data-accent="decisions">
+        ${roleHead('jev-decision').replace(esc(ROLE_LABELS['jev-decision']), 'Decisions').replace(esc(ROLE_SUBS['jev-decision']), 'JEV &amp; Microsoft Decision')}
+        <div class="role-body"><div class="decisions-cols">
           ${half('jev-decision')}
           ${half('ms-decision')}
-        </div>
+        </div></div>
       </div>`;
   }
 
   function renderPanels() {
-    $('#roles-panels').innerHTML =
-      roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer');
+    const el = byId('roles-panels');
+    if (!el) return;
+    el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer');
+    for (const id of ORDER) paintStatus(id);
+    baseline = snapshot();
+    markDirty(false);
   }
 
-  function providerOptions(sel) {
-    const cur = state.providers.some((p) => p.id === sel) ? '' : (sel ? `<option value="${sel}">${sel}</option>` : '');
-    return cur + state.providers.map((p) => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${p.id}</option>`).join('');
+  function renderTable() {
+    const wrap = byId('roles-table-wrap');
+    if (!wrap) return;
+    const rows = ORDER.map((id) => {
+      const r = filled(id);
+      const { st, label } = statusHTML(id);
+      return `<tr><td><span class="rt-role"><span class="role-ic">${ICONS[id]}</span><span>${esc(ROLE_LABELS[id])}<span class="rt-sub">${esc(ROLE_SUBS[id])}</span></span></span></td>` +
+        `<td><span class="rt-model">${esc(r.provider || '\u2014')} / ${esc(r.model || '\u2014')}</span></td>` +
+        `<td><span class="role-status ${st}" role="status"><i aria-hidden="true"></i><span>${esc(label)}</span></span></td>` +
+        `<td><span class="rt-actions"><button type="button" class="btn ghost" data-act="test" data-for="${id}">Test</button>` +
+        `<button type="button" class="btn ghost" data-configure="${id}">Configure</button></span></td></tr>`;
+    }).join('');
+    wrap.innerHTML = `<table class="roles-table"><caption class="sr-only">Model assignments per role</caption>` +
+      `<thead><tr><th scope="col">Role</th><th scope="col">Provider / Model</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>` +
+      `<tbody>${rows}</tbody></table>` +
+      `<p class="roles-flow-cap" style="margin:8px 2px 2px">Model assignments are based on the current configuration. Connection status comes from real tests only.</p>`;
   }
 
-  function esc(s) {
-    return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function renderProviders() {
+    const el = byId('roles-providers');
+    if (!el) return;
+    if (!state.providers.length) { el.innerHTML = '<p class="role-status st-idle" role="status"><i aria-hidden="true"></i><span>No providers registered \u2014 add them on the Providers tab first.</span></p>'; return; }
+    el.innerHTML = state.providers.map((p) =>
+      `<div class="prov-row">${catalogIcon(p.id)}<span class="pid">${esc(p.id)}</span><span class="pkind">${esc(p.kind)}${p.label ? ' \u00b7 ' + esc(p.label) : ''}</span></div>`
+    ).join('');
   }
 
-  // Model ids for a provider row. Entries may be strings or { id } objects;
-  // a missing/empty `models` array means "free text" (never invent ids here).
-  function modelsFor(providerId) {
-    const p = state.providers.find((x) => x.id === providerId);
-    const ms = p && Array.isArray(p.models) ? p.models : [];
-    return ms.map((m) => (typeof m === 'string' ? m : m && m.id)).filter(Boolean);
+  function applyView() {
+    const panels = byId('roles-panels');
+    const wrap = byId('roles-table-wrap');
+    const cards = view === 'cards';
+    if (panels) panels.hidden = !cards;
+    if (wrap) { wrap.hidden = cards; if (!cards) renderTable(); }
+    const vc = byId('roles-view-cards');
+    const vt = byId('roles-view-table');
+    if (vc) vc.setAttribute('aria-pressed', String(cards));
+    if (vt) vt.setAttribute('aria-pressed', String(!cards));
+    try { if (typeof localStorage !== 'undefined') localStorage.setItem('a2m-roles-view', view); } catch { /* private mode: view just resets */ }
   }
 
-  // Select scoped to the provider's models; falls back to the free-text
-  // input when the provider lists no models. Keeps `data-f="model"` so the
-  // cfg() contract (strings for provider/model) is unchanged.
-  function modelFieldHTML(providerId, current) {
-    const cur = current || '';
-    // Sorted so long provider lists scan the same way in every panel.
-    const models = modelsFor(providerId).slice().sort((a, b) =>
-      String(a).localeCompare(String(b), undefined, { numeric: true }));
-    if (!models.length) {
-      return `<input data-f="model" value="${esc(cur)}" placeholder="e.g. sonnet, deepseek-chat" />`;
+  async function load() {
+    try {
+      const d = await api('/api/roles');
+      state = { ...state, ...d };
+      render();
+    } catch (e) {
+      const panels = byId('roles-panels');
+      if (panels) panels.innerHTML = '<p class="role-status st-bad" role="alert"><i aria-hidden="true"></i><span>Failed to load roles: ' + esc(e.message || e) + '</span></p>';
     }
-    const extra = cur && !models.includes(cur)
-      ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : '';
-    return `<select data-f="model">` +
-      `<option value=""${cur ? '' : ' selected'}>— none —</option>` + extra +
-      models.map((m) => `<option value="${esc(m)}"${m === cur ? ' selected' : ''}>${esc(m)}</option>`).join('') +
-      `</select>`;
+  }
+
+  function render() {
+    renderGate();
+    renderOverview();
+    renderPanels();
+    renderTable();
+    applyView();
+    renderProviders();
+  }
+
+  function validateAll(roles) {
+    const errors = [];
+    for (const id of REQUIRED) {
+      if (!roles[id].provider) errors.push(`${ROLE_LABELS[id]}: provider is required`);
+      if (!roles[id].model) errors.push(`${ROLE_LABELS[id]}: model is required`);
+      else if (/\s/.test(roles[id].model)) errors.push(`${ROLE_LABELS[id]}: model must not contain whitespace`);
+    }
+    return errors;
   }
 
   async function save() {
     const roles = {};
     for (const id of ORDER) roles[id] = cfg(id);
+    // Missing fields are a warning, not a blocker: the server normalizes
+    // partial configs and the first-run gate flags them. Blocking here would
+    // prevent saving work in progress.
+    const errors = validateAll(roles);
+    if (errors.length) {
+      showNotice('<div><b>Incomplete:</b> ' + esc(errors.join('; ')) + ' Saving anyway.</div>', 'warn');
+    }
+    const saveBtn = byId('roles-save');
+    if (saveBtn) saveBtn.disabled = true;
     const r = await api('/api/roles/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roles }) });
-    if (r.ok) { await load(); flash('roles-save', 'Saved'); } else flash('roles-save', 'Save failed');
+    if (r.ok) {
+      await load();
+      flash('roles-save', 'Saved');
+    } else {
+      showNotice('<div><b>Save failed:</b> ' + esc(r.error || 'unknown error') + '. Your edits are preserved.</div>', 'err');
+      markDirty(true);
+    }
   }
 
   async function testRole(id) {
-    const status = document.querySelector(`[data-role="${id}"] [data-status]`);
-    status.textContent = 'testing…'; status.className = 'role-status';
+    testState[id] = { state: 'testing' };
+    paintStatus(id);
+    if (view === 'table') renderTable();
     const r = await api('/api/roles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, config: cfg(id) }) });
-    if (r.ok) { status.textContent = `✓ ${r.latencyMs}ms · ${r.count} models${r.modelFound ? '' : ' · model NOT listed'}`; status.className = 'role-status ' + (r.modelFound ? 'ok' : 'bad'); }
-    else { status.textContent = '✗ ' + (r.error || 'failed') + (r.errors ? ' · ' + r.errors.join('; ') : ''); status.className = 'role-status bad'; }
+    if (r.ok) {
+      testState[id] = r.modelFound
+        ? { state: 'ok', latencyMs: r.latencyMs, count: r.count, modelFound: true }
+        : { state: 'bad', text: `Model NOT listed \u00b7 ${r.latencyMs}ms \u00b7 ${r.count} models` };
+    } else {
+      testState[id] = { state: 'bad', text: (r.error || 'failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : '') };
+    }
+    paintStatus(id);
+    if (view === 'table') renderTable();
+  }
+
+  async function testAll() {
+    const btn = byId('roles-test-all');
+    if (btn) btn.disabled = true;
+    for (const id of ORDER) {
+      // Read each config fresh so edits made mid-run still test correctly.
+      testState[id] = { state: 'testing' };
+      paintStatus(id);
+    }
+    if (view === 'table') renderTable();
+    for (const id of ORDER) {
+      const r = await api('/api/roles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, config: cfg(id) }) });
+      if (r.ok) {
+        testState[id] = r.modelFound
+          ? { state: 'ok', latencyMs: r.latencyMs, count: r.count, modelFound: true }
+          : { state: 'bad', text: `Model NOT listed \u00b7 ${r.latencyMs}ms \u00b7 ${r.count} models` };
+      } else {
+        testState[id] = { state: 'bad', text: (r.error || 'failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : '') };
+      }
+      paintStatus(id);
+    }
+    if (view === 'table') renderTable();
+    if (btn) btn.disabled = false;
   }
 
   async function applyRole(id) {
-    const status = document.querySelector(`[data-role="${id}"] [data-status]`);
-    status.textContent = 'applying…'; status.className = 'role-status';
+    testState[id] = { state: 'testing' };
+    paintStatus(id);
+    const statusText = async (st, label) => {
+      const el = document.querySelector(`[data-role="${id}"] [data-status]`);
+      if (el) { el.className = `role-status ${st}`; el.innerHTML = `<i aria-hidden="true"></i><span>${esc(label)}</span>`; }
+    };
+    await statusText('st-testing', 'Applying\u2026');
     const c = cfg(id);
     const r = await api('/api/roles/apply', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, provider: c.provider, model: c.model }) });
-    if (r.ok) { status.textContent = '✓ applied' + (r.before != null ? ` (was ${r.before})` : ''); status.className = 'role-status ok'; }
-    else { status.textContent = '✗ ' + (r.error || 'apply failed'); status.className = 'role-status bad'; }
+    if (r.ok) {
+      testState[id] = undefined;
+      await statusText('st-ok', `Applied${r.before != null ? ` (was ${r.before})` : ''}`);
+    } else {
+      await statusText('st-bad', (r.error || 'apply failed') + (r.errors ? ' \u00b7 ' + r.errors.join('; ') : ''));
+    }
   }
 
   async function restore() {
@@ -247,30 +536,68 @@
     if (!list.length) { flash('roles-restore', 'No previous versions'); return; }
     const latest = list[0];
     const r = await api('/api/roles/restore', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ backup: latest }) });
-    if (r.ok) { await load(); flash('roles-restore', 'Restored'); } else flash('roles-restore', 'Restore failed');
+    if (r.ok) { testState = {}; await load(); flash('roles-restore', 'Restored'); } else flash('roles-restore', 'Restore failed');
+  }
+
+  function isDirty() {
+    return baseline !== '' && snapshot() !== baseline;
+  }
+
+  function gotoRole(id) {
+    if (view !== 'cards') { view = 'cards'; applyView(); }
+    const card = document.querySelector(`[data-role="${id}"]`);
+    if (!card) return;
+    const host = card.closest ? (card.closest('.role-card') || card) : card;
+    if (host.scrollIntoView) {
+      try { host.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch { host.scrollIntoView(); }
+    }
+    const sel = card.querySelector ? card.querySelector('[data-f=provider]') : null;
+    if (sel && sel.focus) sel.focus({ preventScroll: true });
   }
 
   let flashTimer = null;
   function flash(id, msg) {
-    const btn = document.getElementById(id);
+    const btn = byId(id);
     if (!btn) return;
     const old = btn.textContent; btn.textContent = msg;
     clearTimeout(flashTimer); flashTimer = setTimeout(() => { btn.textContent = old; }, 1500);
   }
 
+  function filterModels(input) {
+    const card = input.closest ? input.closest('[data-role]') : null;
+    if (!card) return;
+    const q = (input.value || '').toLowerCase();
+    const sel = card.querySelector ? card.querySelector('[data-f=model]') : null;
+    if (!sel || !sel.options) return;
+    for (const opt of sel.options) {
+      if (!opt.value) { opt.hidden = false; continue; }
+      opt.hidden = q !== '' && !opt.text.toLowerCase().includes(q) && !opt.value.toLowerCase().includes(q);
+    }
+  }
+
   document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-act]');
-    if (!btn || !document.getElementById('tab-settings') || document.getElementById('tab-settings').hidden) return;
-    const card = btn.closest('[data-role]');
-    const act = btn.dataset.act;
-    if (act === 'test') testRole(card.dataset.role);
-    else if (act === 'apply') applyRole(card.dataset.role);
+    const t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    const settings = byId('tab-settings');
+    if (!settings || settings.hidden) return;
+    const go = t.closest('[data-goto]');
+    if (go) { gotoRole(go.dataset.goto); return; }
+    const conf = t.closest('[data-configure]');
+    if (conf) { gotoRole(conf.dataset.configure); return; }
+    const btn = t.closest('[data-act]');
+    if (!btn) return;
+    const scope = btn.closest('[data-for]') || btn.closest('[data-role]');
+    const id = (btn.dataset && btn.dataset.for) || (scope && scope.dataset && (scope.dataset.for || scope.dataset.role));
+    if (!id) return;
+    if (btn.dataset.act === 'test') testRole(id);
+    else if (btn.dataset.act === 'apply') applyRole(id);
   });
 
   // Re-scope the Model field when the card's Provider select changes. The
   // previous model carries over only when the new provider actually lists
   // it; otherwise the field resets so the model always relates to the
   // selected provider. A provider with no model list keeps free text.
+  // The provider logo follows the selection.
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (!t || typeof t.closest !== 'function') return;
@@ -281,17 +608,56 @@
     const cur = card.querySelector('[data-f="model"]');
     if (!cur) return;
     const typed = 'value' in cur ? cur.value : '';
-    const listed = modelsFor(prov.value);
+    const listed = sortedModels(prov.value);
     const related = !listed.length || listed.includes(typed) ? typed : '';
     cur.outerHTML = modelFieldHTML(prov.value, related);
+    const logo = card.querySelector('[data-logo]');
+    if (logo) logo.innerHTML = catalogIcon(prov.value);
+    markDirty();
+  });
+
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    const settings = byId('tab-settings');
+    if (!settings || settings.hidden) return;
+    if (t.matches && t.matches('[data-model-filter]')) { filterModels(t); return; }
+    if (t.closest('[data-role]')) markDirty();
   });
 
   document.addEventListener('DOMContentLoaded', () => {
     const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
-    const saveBtn = document.getElementById('roles-save');
-    const restoreBtn = document.getElementById('roles-restore');
+    const saveBtn = byId('roles-save');
+    const restoreBtn = byId('roles-restore');
+    const testAllBtn = byId('roles-test-all');
+    const discardBtn = byId('roles-discard');
+    const viewCards = byId('roles-view-cards');
+    const viewTable = byId('roles-view-table');
     if (saveBtn) saveBtn.addEventListener('click', save);
     if (restoreBtn) restoreBtn.addEventListener('click', restore);
+    if (testAllBtn) testAllBtn.addEventListener('click', testAll);
+    if (discardBtn) discardBtn.addEventListener('click', () => { testState = {}; renderPanels(); renderTable(); showNotice('', ''); });
+    if (viewCards) viewCards.addEventListener('click', () => { view = 'cards'; applyView(); });
+    if (viewTable) viewTable.addEventListener('click', () => { view = 'table'; applyView(); });
     load();
   });
+
+  function markDirty(force) {
+    const dirty = typeof force === 'boolean' ? force : isDirty();
+    const unsaved = byId('roles-unsaved');
+    if (unsaved) unsaved.hidden = !dirty;
+    const saveBtn = byId('roles-save');
+    if (saveBtn) saveBtn.disabled = !dirty;
+    const discard = byId('roles-discard');
+    if (discard) discard.hidden = !dirty;
+    for (const id of ORDER) {
+      const card = document.querySelector(`[data-role="${id}"]`);
+      if (card && card.classList) {
+        const mine = JSON.stringify(cfg(id)) !== JSON.stringify(baseline ? JSON.parse(baseline)[id] : {});
+        card.classList.toggle('is-dirty', dirty && mine);
+        const dot = card.querySelector ? card.querySelector('[data-dirty]') : null;
+        if (dot) dot.hidden = !(dirty && mine);
+      }
+    }
+  }
 })();
