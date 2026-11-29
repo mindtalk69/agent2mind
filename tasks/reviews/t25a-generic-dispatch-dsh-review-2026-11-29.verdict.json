@@ -1,0 +1,53 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t25a-generic-dispatch",
+  "base": "4b1c85d",
+  "head": "a8fb620",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/dispatch-patch.mjs",
+      "line": 160,
+      "summary": "patchGenericDispatcher inserts run_template() at :160 but leaves the generated copy's `export -f run_agent need die` line unchanged (installed dispatcher :170). cmd_run invokes run_agent in a child bash -c (:172); a child inherits only exported functions, so run_template is undefined. Scenario: with A2M_RUN_FOOAGENT='echo run', the parent whitelist check passes, then the child prints `run_template: command not found` and dies `unknown agent 'fooagent' (no fooagent) branch and no A2M_RUN_ template in env.sh)`; every generic dispatch fails before any agent starts. Reproduced with an export -f/child-shell harness. Fix: export run_template in the generated copy and add the child-shell test from S1."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/dispatch-patch.test.mjs",
+      "line": 194,
+      "summary": "The behavior test at :194-229 puts run_template and run_agent in the same bash script (:204 calls run_agent), so it passes while the production child-shell path fails (B1). It never exports run_agent or starts bash -c; a test that does so with A2M_RUN_FOOAGENT set would have caught B1. The real-dispatcher test only checks text and bash -n, not the export boundary."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/dispatch-patch.mjs",
+      "line": 131,
+      "summary": "`$tpl` and `${!fv:-}` are expanded unquoted at :131, so pathname expansion applies: A2M_RUN_FOO='echo *.log' or FOO_FLAGS='*' expands against the dispatch cwd. T25b's generated templates come from tokens validated without glob metacharacters, and built-in branches already expand *_FLAGS unquoted, so this is not a regression and not a T25a blocker; document it or set -f around the generic invocation if hand-written templates are supported."
+    }
+  ],
+  "checks": [
+    "git diff 4b1c85d a8fb620 in full: 3 files, +187/-19, all in the brief's Files (src/dispatch-patch.mjs, tools/patch-dispatcher.mjs, test/dispatch-patch.test.mjs); no other file, no new dependency, no secret",
+    "generated a copy from the real /usr/local/bin/agent-dispatch with tools/patch-dispatcher.mjs --agent generic: the diff is exactly the three brief snippets (helper above the # shellcheck disable=SC2086 comment, the run_agent fallback, the cmd_run *) fallback); bash -n passes; --check exits 1 before and 0 after",
+    "node --check src/dispatch-patch.mjs and node --check tools/patch-dispatcher.mjs pass; git diff --check clean",
+    "node --test test/dispatch-patch.test.mjs test/security-dispatcher-allowlist.test.mjs => 18/18 pass (10 dispatch-patch + 8 security)",
+    "npm test => 1440 tests, 1440 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0",
+    "the only conditional skip in test/dispatch-patch.test.mjs is at line 163 (if (!fs.existsSync(SHARED_DISPATCH)) return t.skip(...)); it is conditional and did not trigger because the real dispatcher exists; there is no unconditional skip in that file",
+    "idempotence (already:true), missing-anchor throws, the unchanged codex branch and the unchanged explicit cmd_run whitelist are covered by tests and pass",
+    "--out /usr/local/bin/agent-dispatch and a symlink alias to it are refused with exit 2; the tool writes only the private --out; the real root file was not written",
+    "behavior tests: A2M_RUN_FOOAGENT='echo run' + FOOAGENT_FLAGS='--model m' -> 'run --model m hi'; $(touch ...) stays literal and no marker file appears; unknown ids including Bad;id and single-letter x die; built-in unchanged",
+    "agent-id mapping: src/agents.mjs:51-54 envVar/addAgent restrict ids to ^[a-z][a-z0-9_-]{1,24}$; the helper regex matches and tr 'a-z-' 'A-Z_' agrees; the brief's A2M_RUN_X one-character example is unreachable and the test's A2M_RUN_XX adaptation is correct",
+    "built-in shadowing: explicit case branches precede *) in run_agent, and the explicit cmd_run whitelist is untouched; a template cannot override codex or another built-in",
+    "set -euo pipefail: local tpl fv and tpl=$(...) are separate commands (no local masking), and run_template ends with return 0; the observed failure is the missing export (B1), not a set -e trap",
+    "B1 reproduction: export -f run_agent need die then A2M_RUN_FOOAGENT='echo run' bash -c with run_agent fooagent hi => `run_template: command not found` then `unknown agent 'fooagent' ... no A2M_RUN_ template`",
+    "AGENTS.md rule 10: surgical 3-file diff, no new dependency, the helper is the smallest insertion; the blocking defect is a real-path correctness gap, not an overbuild"
+  ],
+  "unverified": [
+    "end-to-end installation of the generated copy at /usr/local/bin/agent-dispatch and a live dispatch as root; the root file cannot be written here, and the child-shell harness reproduces B1 without installing",
+    "a real new-agent CLI/model run; no network or live model was used; the generic path fails at the export boundary before any binary starts",
+    "hardlink-to-root refusal (the workspace and /usr/local are on different filesystems in this worktree); the exact-path and symlink cases were exercised and the inode check is present",
+    "the full cmd_run path with worktree creation and agent invocation (side effects); only function-level, syntax, text and generated-copy checks were performed",
+    "pathname expansion (N1) was reasoned from shell semantics; the suite does not test a glob in a template or flags"
+  ]
+}
