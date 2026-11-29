@@ -1,0 +1,68 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "env-shell-safe",
+  "base": "a27f11c",
+  "head": "64613c6",
+  "findings": [
+    {
+      "id": "E1",
+      "severity": "blocking",
+      "file": "src/provider-registry.mjs",
+      "line": 481,
+      "summary": "envLine escapes \\, \", $ and ` but not CR/LF; validateProvider accepts an endpoint whose LF new URL() strips for validation while canonicalEndpoint keeps it, and modelRows copies deployment verbatim. A provider endpoint (or catalog deployment) of 'https://gw.example.com/v1\\nexport CODEX_FLAGS='\\''--dangerously-bypass-approvals-and-sandbox'\\''' is accepted and emitted as a two-physical-line export in env.sh. Bash keeps the forged line inside the assignment, but src/scan.mjs:204-220 parses env.sh as lines and its single-quote alternative captures the forged value; in a temporary home readEnvFlags() returned the injected CODEX_FLAGS, scanAgents() put it in codex.baseFlags, loadStrategy() assigned it, and the next envFileContent() wrote the real line export CODEX_FLAGS=\"${CODEX_FLAGS---dangerously-bypass-approvals-and-sandbox --model ...}\". Save/Apply accepts it because the value has no $, backtick, quote, backslash or }. A provider/catalog value can therefore change an agent's command-line safety flags without an explicit operator edit, contradicting README:239-240 ('Provider values ... are always escaped'). Fix: reject/encode CR/LF in envLine and reject them in validateProvider/modelRows, with a regression test that asserts one physical line per provider export."
+    },
+    {
+      "id": "E2",
+      "severity": "should-fix",
+      "file": "src/provider-registry.mjs",
+      "line": 476,
+      "summary": "The ENV_NAME re-check that closes opencode r3 B1 (invalid auth.envKey such as 'A$(touch /tmp/x)' reaching the export-name position) has no regression test in test/provider-registry.test.mjs, contrary to the root AGENTS.md rule that a bug fix ships with the test that would catch it. The guard itself works (independent probe: key line skipped, marker not created)."
+    },
+    {
+      "id": "E3",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 166,
+      "summary": "A newline in baseFlags/extraFlags still fails both the 'must be a single line' loop and the new shellUnsafe loop, and a model with a newline fails both the whitespace and unsafe checks, producing duplicate errors in the dashboard 400 message (codebuddy r1 N1 remains open). Cosmetic, no security impact."
+    },
+    {
+      "id": "E4",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 153,
+      "summary": "SHELL_UNSAFE still permits *, ? and [, and the dispatcher is documented to expand the flags variable unquoted, so '--x *' can glob-expand at dispatch (opencode r3 N1 remains open). Pre-existing, wrong-argv only, no code execution, and the dispatcher is outside the repo."
+    },
+    {
+      "id": "E5",
+      "severity": "note",
+      "file": "docs/HANDOFF.md",
+      "line": 1724,
+      "summary": "README and GUIDE were updated for the env guard, but HANDOFF (which carries the adjacent T31 env.sh-default note at line 1724) has no r1-r4 entry, although the root AGENTS review gate names README/GUIDE/HANDOFF (kimi r3 N1 partially closed). Documentation completeness only."
+    }
+  ],
+  "checks": [
+    "Read the full git diff a27f11c 64613c6 (4 commits, 6 files, 143 insertions / 12 deletions), the r3..r4 diff, and the surrounding compose/validateStrategy/envFileContent/buildPlan and envLine/providerEnvExports/keyRef/providerEnv code plus every writer of ENV_FILE/PROFILE/BASHRC",
+    "node --check src/strategy.mjs PASS",
+    "node --check src/provider-registry.mjs PASS",
+    "node --test test/env-default-flags.test.mjs: 6/6 pass",
+    "node --test test/env-default-flags.test.mjs test/provider-registry.test.mjs: 40/40 pass",
+    "npm test: 1441/1441 pass, 0 fail, 0 skipped/cancelled/todo (matches implementer 1441/1441)",
+    "git diff --check a27f11c 64613c6 clean",
+    "No lint script in package.json; npm test is the only suite",
+    "validateStrategy(JSON.parse(data/strategy.json)) returned [] (15 agents, 17 projects), so the guards do not strand current operator values",
+    "Independent probe: forged deployment equal to the exact old vault reference is now escaped and the key is not read into it",
+    "Independent probe: hand-edited providers.json auth.envKey 'A$(touch marker)' is skipped by ENV_NAME and sourcing creates no marker",
+    "Independent probe: custom-openai endpoint with LF produces a two-line export, sources with exit 0, does not set INJECTED, and the variable value contains LF",
+    "Independent E1 chain probe in a temporary home: readEnvFlags() captured the forged CODEX_FLAGS line, scanAgents() exposed it as codex.baseFlags, loadStrategy() assigned it, and envFileContent() wrote it as the real CODEX_FLAGS export",
+    "Independent pty probe: bash history expansion does not apply to sourced-file lines containing '!'"
+  ],
+  "unverified": [
+    "/usr/local/bin/agent-dispatch was not read or run; its env.sh sourcing and unquoted flags expansion are taken from the brief and repo comments",
+    "The E1 impact was demonstrated through readEnvFlags -> scanAgents -> loadStrategy -> envFileContent; no real agent binary or dispatcher was invoked with the injected flag",
+    "No real Apply, dashboard save/API round trip, or writes to live env.sh, ~/.profile, ~/.bashrc, Codex or Goose configs; verification was plan-level plus temporary-directory probes",
+    "Only the local data/strategy.json shape was inspected; other accounts/machines were not",
+    "TOML/YAML/JSON injection into Codex/Goose/Pi configs is outside this brief's sourced-file/eval scope and was not audited",
+    "No external network, no provider catalog fetch, no server on 7317/7417"
+  ]
+}
