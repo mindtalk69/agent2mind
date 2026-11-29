@@ -113,7 +113,7 @@ test('review r3 B1/B4: Rescan docs keeps a lane marked removed; only Apply carri
   assert.deepEqual(lanes.map((l) => l.agent).sort(), ['codex', 'grok']);
 });
 
-test('codex r4 B2/B1: the prune keeps a private strategy private and works in a read-only directory', () => {
+test('codex r4 B2/B1: the prune keeps a private strategy private and fails closed if backup cannot be written', () => {
   const dir = path.join(TMP, 'ro');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'strategy.json');
@@ -122,18 +122,21 @@ test('codex r4 B2/B1: the prune keeps a private strategy private and works in a 
   write(); fs.chmodSync(file, 0o600);
   assert.equal(S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], file), true);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600, 'mode kept');
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith('strategy.json.agent2mind.bak.')) fs.rmSync(path.join(dir, name));
+  }
   write(); fs.chmodSync(file, 0o600);
   fs.chmodSync(dir, 0o555);
   try {
-    assert.equal(S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], file), true);
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).projects.demo.removed, undefined, 'written in place');
+    assert.throws(() => S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], file), (error) => error.code === 'EACCES');
+    assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify({ projects: { demo: { removed: ['grok'] } } }), 'unchanged when backup fails');
     assert.deepEqual(fs.readdirSync(dir), ['strategy.json'], 'no temp file left');
   } finally { fs.chmodSync(dir, 0o755); }
 });
 
 test('codex r5 B1/B3: an unreadable strategy throws; a non-permission write error never truncates', () => {
   const changes = [{ target: 'project:demo', kind: 'fleet.json', file: '/x/fleet.json', after: JSON.stringify({ lanes: [] }) }];
-  assert.throws(() => S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], path.join(TMP, 'missing-strategy.json')), /cannot read/);
+  assert.throws(() => S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], path.join(TMP, 'missing-strategy.json')), /cannot read .*ENOENT/);
   // A non-permission failure (here: the temp path is a directory -> EISDIR) must leave the file untouched.
   const dir = path.join(TMP, 'nofallback');
   fs.mkdirSync(dir, { recursive: true });
@@ -145,4 +148,43 @@ test('codex r5 B1/B3: an unreadable strategy throws; a non-permission write erro
     assert.throws(() => S.pruneRemovedAfterApply(changes, [{ file: '/x/fleet.json' }], file));
     assert.equal(fs.readFileSync(file, 'utf8'), original, 'not truncated or rewritten');
   } finally { fs.rmSync(`${file}.${process.pid}.tmp`, { recursive: true, force: true }); }
+});
+
+test('applyPlan prunes a carried-out removal with a mode-600 backup and preserves strategy mode', (t) => {
+  const dir = path.join(TMP, 'apply-prune');
+  fs.mkdirSync(dir, { recursive: true });
+  const fleetFile = path.join(dir, 'fleet.json');
+  const before = JSON.stringify({ lanes: [{ agent: 'x' }] });
+  const after = JSON.stringify({ lanes: [{ agent: 'codex' }] });
+  fs.writeFileSync(fleetFile, before);
+  fs.writeFileSync(P.DATA_FILE, JSON.stringify({ projects: { demo: { agents: [], removed: ['x'] } } }));
+  fs.chmodSync(P.DATA_FILE, 0o640);
+  const result = S.applyPlan({
+    changes: [{ target: 'project:demo', kind: 'fleet.json', file: fleetFile, before, after }]
+  }, { confirm: true });
+  assert.equal(result.applied, true);
+  assert.equal(JSON.parse(fs.readFileSync(fleetFile, 'utf8')).lanes.some((lane) => lane.agent === 'x'), false);
+  assert.equal(JSON.parse(fs.readFileSync(P.DATA_FILE, 'utf8')).projects.demo.removed, undefined);
+  assert.equal(fs.statSync(P.DATA_FILE).mode & 0o777, 0o640, 'strategy mode preserved');
+  const backups = fs.readdirSync(path.dirname(P.DATA_FILE))
+    .filter((name) => name.startsWith(path.basename(P.DATA_FILE) + '.agent2mind.bak.'));
+  assert.ok(backups.length > 0, 'strategy backup exists');
+  assert.equal(fs.statSync(path.join(path.dirname(P.DATA_FILE), backups.at(-1))).mode & 0o777, 0o600);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+});
+
+test('applyPlan reports the strategy read error code', () => {
+  const dir = path.join(TMP, 'apply-read-error');
+  fs.mkdirSync(dir, { recursive: true });
+  const fleetFile = path.join(dir, 'fleet.json');
+  const before = JSON.stringify({ lanes: [{ agent: 'x' }] });
+  const after = JSON.stringify({ lanes: [] });
+  fs.writeFileSync(fleetFile, before);
+  fs.rmSync(P.DATA_FILE, { force: true });
+  const result = S.applyPlan({
+    changes: [{ target: 'project:demo', kind: 'fleet.json', file: fleetFile, before, after }]
+  }, { confirm: true });
+  assert.equal(result.applied, false);
+  assert.ok(result.errors.some((entry) => /could not clear.*ENOENT/.test(entry.error)), JSON.stringify(result.errors));
+  fs.rmSync(dir, { recursive: true, force: true });
 });

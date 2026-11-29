@@ -9,6 +9,7 @@ import { defaultTarget, providerById, providerEnvExports, normalizeTarget, homeS
 import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
 import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig } from './scan.mjs';
 import { foundryGooseEndpoint } from './provider-kinds.mjs';
+import { backupFile } from './backup.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -717,6 +718,7 @@ function writeStrategyAtomic(file, data) {
   const text = JSON.stringify(data, null, 2) + '\n';
   let mode = 0o600;
   try { mode = fs.statSync(file).mode & 0o777; } catch { /* new file: owner-only */ }
+  backupFile(file);
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, text, { mode });
@@ -741,8 +743,9 @@ export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
   if (!Object.keys(lanesByProject).length) return false;
   // An unreadable strategy here means the removal Apply just carried out stays pending: throw so applyPlan
   // reports it instead of success (codex review r5 B1).
-  const raw = read(file);
-  if (raw == null) throw new Error(`cannot read ${file}`);
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); }
+  catch (e) { throw new Error(`cannot read ${file}: ${(e && (e.code || e.message)) || String(e)}`); }
   const disk = JSON.parse(raw);
   let changed = false;
   for (const [name, agents] of Object.entries(lanesByProject)) {
