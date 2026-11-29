@@ -5,11 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { startAssessmentSupervisor } from '../src/assessment.mjs';
+import { createAssessmentStore, createAssessor, startAssessmentSupervisor } from '../src/assessment.mjs';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup(t, { intervalMs = 30_000, onTick = () => {}, watchError } = {}) {
+function setup(t, { intervalMs = 30_000, debounceMs, onTick = () => {}, watchError, exec } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-supervisor-events-'));
   const file = path.join(dir, 'jobs.jsonl');
   const watchers = new Map();
@@ -27,10 +27,13 @@ function setup(t, { intervalMs = 30_000, onTick = () => {}, watchError } = {}) {
     watchers.set(directory, watcher);
     return watcher;
   };
-  const supervisor = startAssessmentSupervisor({ intervalMs, watch, assessor: {
-    deps: { store: { file, list: () => jobs } },
+  const store = createAssessmentStore({ file });
+  const assessor = createAssessor({ store, exec });
+  store.list = () => jobs;
+  const supervisor = startAssessmentSupervisor({ intervalMs, debounceMs, watch, assessor: {
+    deps: assessor.deps,
     async tick() {
-      await onTick(++calls, file);
+      await onTick(++calls, file, store);
       return { triggered: [], ran: [] };
     }
   } });
@@ -38,7 +41,7 @@ function setup(t, { intervalMs = 30_000, onTick = () => {}, watchError } = {}) {
     supervisor.stop();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  return { supervisor, watchers, file, dir, jobs, advance, calls: () => calls };
+  return { supervisor, watchers, file, dir, jobs, store, advance, calls: () => calls };
 }
 
 test('a store file event wakes the supervisor after the debounce', async (t) => {
@@ -86,29 +89,37 @@ test('events during a tick queue exactly one immediate follow-up', async (t) => 
   assert.equal(calls(), 2);
 });
 
-test('notifications for the tick’s writes are ignored and a later append wakes it', async (t) => {
+test('one write causes one follow-up and a later external append wakes the supervisor', async (t) => {
   const { supervisor, watchers, dir, file, advance, calls } = setup(t, {
-    onTick: (_, file) => fs.appendFileSync(file, '{"id":"supervisor-write"}\n')
+    debounceMs: 10,
+    onTick(call, file) {
+      if (call !== 1) return;
+      fs.appendFileSync(file, '{"id":"supervisor-write"}\n');
+      watchers.get(dir).change('jobs.jsonl');
+    }
   });
   await supervisor.kick();
   const watcher = watchers.get(dir);
+  assert.equal(calls(), 2);
   watcher.change('jobs.jsonl');
-  await advance(250);
-  assert.equal(calls(), 1);
+  await advance(2000);
+  assert.equal(calls(), 2);
   fs.appendFileSync(file, '{"id":"external-append"}\n');
   watcher.change('jobs.jsonl');
-  await advance(250);
-  assert.equal(calls(), 2);
+  await advance(10);
+  assert.equal(calls(), 3);
   watcher.change('jobs.jsonl');
-  await advance(250);
-  assert.equal(calls(), 2);
+  await advance(10);
+  assert.equal(calls(), 3);
 });
 
 test('store writes reported within a tick cannot keep re-queuing it', async (t) => {
   const { supervisor, watchers, dir, advance, calls } = setup(t, {
-    async onTick(call, file) {
-      if (call > 2) return;
-      fs.appendFileSync(file, JSON.stringify({ id: 'review', updatedAt: call }) + '\n');
+    async onTick(call, _file, store) {
+      // Keep writing until the guard settles the chain. Cap the probe so a
+      // regression fails the assertion instead of hanging the test runner.
+      if (call > 4) return;
+      store.put({ id: 'review', state: 'verifying' });
       await flush();
       watchers.get(dir).change('jobs.jsonl');
     }
@@ -117,6 +128,68 @@ test('store writes reported within a tick cannot keep re-queuing it', async (t) 
   assert.equal(calls(), 2);
   await advance(500);
   assert.equal(calls(), 2);
+});
+
+test('an external append during a tick is seen even when its event arrives late', async (t) => {
+  const gate = Promise.withResolvers();
+  let observed;
+  const { supervisor, watchers, dir, file, advance, calls } = setup(t, {
+    debounceMs: 10,
+    async onTick(call, file) {
+      if (call === 1) await gate.promise;
+      else observed = fs.readFileSync(file, 'utf8');
+    }
+  });
+  const first = supervisor.kick();
+  const record = '{"id":"external-append"}\n';
+  fs.appendFileSync(file, record);
+  gate.resolve();
+  await first;
+  watchers.get(dir).change('jobs.jsonl');
+  await advance(10);
+  assert.equal(calls(), 2);
+  assert.equal(observed, record);
+});
+
+test('an external append during the follow-up queues a third tick', async (t) => {
+  const followUpStarted = Promise.withResolvers();
+  const finishFollowUp = Promise.withResolvers();
+  const { supervisor, watchers, dir, store, calls } = setup(t, {
+    async onTick(call, _file, store) {
+      if (call > 2) return;
+      store.put({ id: 'supervisor-write' });
+      if (call === 1) {
+        watchers.get(dir).change('jobs.jsonl');
+      } else {
+        followUpStarted.resolve();
+        await finishFollowUp.promise;
+      }
+    }
+  });
+  const first = supervisor.kick();
+  await followUpStarted.promise;
+  store.put({ id: 'external-append' });
+  watchers.get(dir).change('jobs.jsonl');
+  finishFollowUp.resolve();
+  await first;
+  assert.equal(calls(), 3);
+});
+
+test('missing filenames wake the supervisor when the store version changes', async (t) => {
+  const { watchers, dir, file, advance, calls } = setup(t, { debounceMs: 10 });
+  const watcher = watchers.get(dir);
+  for (const filename of [null, undefined]) {
+    const before = calls();
+    fs.appendFileSync(file, '{"id":"external-append"}\n');
+    watcher.change(filename);
+    await advance(9);
+    assert.equal(calls(), before);
+    await advance(1);
+    assert.equal(calls(), before + 1);
+    watcher.change(filename);
+    await advance(10);
+    assert.equal(calls(), before + 1);
+  }
 });
 
 function addDispatchedJob(dir, jobs) {
@@ -153,6 +226,21 @@ test('a dispatched worktree wakes the supervisor on status changes until the job
   assert.equal(calls(), 2);
   assert.deepEqual(supervisor.status().watching, { store: true, worktrees: 0 });
   assert.ok(!watchers.has(worktree));
+});
+
+test('worktree lookup uses the assessor’s injected exec', async (t) => {
+  const commands = [];
+  const { supervisor, watchers, dir, jobs } = setup(t, { exec: async (command, args) => {
+    commands.push([command, ...args]);
+    return { stdout: `worktree ${worktree}\0branch refs/heads/${branch}\0\0` };
+  } });
+  const projectRoot = path.join(dir, 'project');
+  const worktree = path.join(dir, 'custom worktree');
+  const branch = 'agent/codex/example';
+  jobs.push({ state: 'dispatched', task: { projectRoot }, steps: { dispatch: { branch } } });
+  await supervisor.kick();
+  assert.deepEqual(commands, [['git', '-C', projectRoot, 'worktree', 'list', '--porcelain', '-z']]);
+  assert.ok(watchers.has(worktree));
 });
 
 test('watch setup errors leave the fallback interval active', async (t) => {

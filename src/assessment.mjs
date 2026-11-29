@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -629,6 +630,7 @@ export function createAssessor(overrides = {}) {
     aa: overrides.aa || null,
     modelgrep: overrides.modelgrep || null,
     ranking: overrides.ranking || modelgrepRanking,
+    exec: overrides.exec,
     jev: (input) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
     dispatch: overrides.dispatch || ((input) => defaultDispatch({ ...input, exec: overrides.execDispatch || execAsync })),
     readRoles: overrides.readRoles || loadRoles,
@@ -1333,7 +1335,7 @@ export function assessmentSummary(job, local, evidence, verification, now = Date
   return `Selected ${p.agent}/${p.model}${p.reasoning ? ' (' + p.reasoning + ')' : ''}: assigned, ready and dispatchable in ${job.project}${p.rank ? `, recommend_model rank #${p.rank}` : ', not ranked by recommend_model'}, ${local.shortlist.length} eligible lane(s). Evidence: ${ev}. ${jev}.`;
 }
 
-async function dispatchedWorktreeDirs(jobs) {
+async function dispatchedWorktreeDirs(jobs, exec) {
   const branchesByRoot = new Map();
   for (const job of jobs) {
     const root = job.task?.projectRoot;
@@ -1346,7 +1348,7 @@ async function dispatchedWorktreeDirs(jobs) {
   await Promise.all([...branchesByRoot].map(async ([root, branches]) => {
     try {
       // Match readRunStatus's Git lookup, including custom worktree locations.
-      const { stdout } = await execAsync('git', ['-C', root, 'worktree', 'list', '--porcelain', '-z'], {
+      const { stdout } = await exec('git', ['-C', root, 'worktree', 'list', '--porcelain', '-z'], {
         encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024
       });
       for (const entry of stdout.split('\0\0')) {
@@ -1364,8 +1366,25 @@ function watchedFileVersion(file) {
   if (!file) return null;
   try {
     const stat = fs.statSync(file, { bigint: true });
-    return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}`;
+    const identity = `${stat.dev}:${stat.ino}`;
+    return { identity, size: stat.size, key: `${identity}:${stat.size}:${stat.mtimeNs}` };
   } catch { return null; }
+}
+
+async function tickWithStoreWrites(assessor, store, writes) {
+  if (typeof store?.put !== 'function') return assessor.tick();
+  const context = new AsyncLocalStorage();
+  const put = store.put;
+  // Advisory reviews can repeatedly save a gate even when no jobs advance.
+  // Count only puts from this tick, including across awaits.
+  store.put = function (...args) {
+    const job = put.apply(this, args);
+    const tickWrites = context.getStore();
+    if (job && tickWrites) tickWrites.bytes += BigInt(Buffer.byteLength(JSON.stringify(job)) + 1);
+    return job;
+  };
+  try { return await context.run(writes, () => assessor.tick()); }
+  finally { store.put = put; }
 }
 
 export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null,
@@ -1375,11 +1394,11 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
   const storeFile = store?.file;
   const worktreeWatchers = new Map();
   let storeWatcher = null;
-  let storeVersionAfterTick = null;
+  let storeVersion = null;
   let debounce = null;
   let running = false;
   let pending = false;
-  let storeFollowUpQueued = false;
+  let pendingStoreEvent = false;
   let stopped = false;
   let last = null;
 
@@ -1393,7 +1412,7 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
   const watchFile = (dir, name, onChange, onError) => {
     try {
       const watcher = watch(dir, { recursive: false, persistent: false }, (_, filename) => {
-        if (filename === name) onChange();
+        if (filename == null || filename === name) onChange(filename);
       });
       watcher.on('error', () => { watcher.close(); onError(); });
       return watcher;
@@ -1401,20 +1420,15 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
   };
   const refreshStoreWatcher = () => {
     if (!storeFile || storeWatcher) return;
-    storeWatcher = watchFile(path.dirname(storeFile), path.basename(storeFile), () => {
+    storeWatcher = watchFile(path.dirname(storeFile), path.basename(storeFile), (filename) => {
       const version = watchedFileVersion(storeFile);
-      // Ignore delayed notifications for the exact file version left by the tick.
-      if (version !== null && version === storeVersionAfterTick) return;
-      if (running) {
-        // A tick may write again while processing its own store notification.
-        if (storeFollowUpQueued) return;
-        storeFollowUpQueued = true;
-      }
-      requestTick();
+      if (version?.key === storeVersion?.key && (version || filename == null)) return;
+      if (running) pendingStoreEvent = true;
+      else requestTick();
     }, () => { storeWatcher = null; });
   };
   const refreshWorktreeWatchers = async () => {
-    const dirs = await dispatchedWorktreeDirs(store?.list?.() || []);
+    const dirs = await dispatchedWorktreeDirs(store?.list?.() || [], a.deps?.exec ?? execAsync);
     if (stopped) return;
     for (const [dir, watcher] of worktreeWatchers) {
       if (dirs.has(dir)) continue;
@@ -1432,19 +1446,31 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
     clearTimeout(debounce);
     if (running) { pending = true; return; }
     running = true;
-    storeFollowUpQueued = false;
+    let followUp = false;
     try {
       do {
         pending = false;
+        pendingStoreEvent = false;
+        const startVersion = watchedFileVersion(storeFile);
+        storeVersion = startVersion;
+        const writes = { bytes: 0n };
         try {
-          last = await a.tick();
+          last = await tickWithStoreWrites(a, store, writes);
           if (onReport && (last.triggered.length || last.ran.length)) onReport(last);
         } catch (e) { last = { ok: false, error: String((e && e.message) || e) }; }
-        storeVersionAfterTick = watchedFileVersion(storeFile);
         if (!stopped) {
           refreshStoreWatcher();
           try { await refreshWorktreeWatchers(); } catch { /* Polling is still available. */ }
         }
+        const endVersion = watchedFileVersion(storeFile);
+        const ownPutsOnly = writes.bytes > 0n && startVersion && endVersion &&
+          startVersion.identity === endVersion.identity && endVersion.size - startVersion.size === writes.bytes;
+        // Account for changes before treating the end version as seen, even if
+        // the watcher event is late. A follow-up can settle when the store is
+        // quiet or its entire growth came from this tick's own JSONL puts.
+        if ((pendingStoreEvent || startVersion?.key !== endVersion?.key) && !(followUp && ownPutsOnly)) pending = true;
+        storeVersion = endVersion;
+        followUp = true;
       } while (pending && !stopped);
     }
     finally { running = false; }
