@@ -1,0 +1,39 @@
+{
+  "verdict": "reject",
+  "reviewer": "kimi/unknown",
+  "task": "env-shell-safe",
+  "base": "a27f11c",
+  "head": "edb1bb3",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/provider-registry.mjs",
+      "line": 474,
+      "summary": "The vault-reference exemption is value-based for every provider env entry. A validated Azure OpenAI deployment equal to the exact $(cat ...) reference is emitted unescaped; a temporary-file reproduction showed sourcing it reads the vault credential into AZURE_OPENAI_DEPLOYMENT_NAME. Limit the exemption to actual credential entries."
+    },
+    {
+      "id": "N1",
+      "severity": "should-fix",
+      "file": "src/strategy.mjs",
+      "line": 150,
+      "summary": "The new rejection, env.sh omission, and Muse login-file skip behavior is not documented in README.md, GUIDE.md, or docs/HANDOFF.md as required by AGENTS.md."
+    }
+  ],
+  "checks": [
+    "Inspected git diff a27f11c edb1bb3: 3 commits, 4 files, 104 insertions, 9 deletions",
+    "node --check src/strategy.mjs: passed",
+    "node --check src/provider-registry.mjs: passed",
+    "node --test test/env-default-flags.test.mjs: 6/6 passed",
+    "node --test test/env-default-flags.test.mjs test/provider-registry.test.mjs: 39/39 passed",
+    "npm test: 1440/1440 passed, 0 failed, 0 skipped",
+    "Direct Bash sourcing reproduction confirmed the exact-vault-reference non-credential bypass",
+    "Rechecked prior Muse login-file, effort/modelFlag, $( prefix, and closing-brace findings",
+    "No lint script is defined in package.json"
+  ],
+  "unverified": [
+    "No real Apply, dispatcher, dashboard, or real user shell startup files were exercised",
+    "Legacy unsafe exports already present on disk were not inspected or tested for cleanup",
+    "Arbitrary attacker-selected command execution through the exact fixed vault reference was not claimed or tested"
+  ]
+}
