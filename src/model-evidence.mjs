@@ -37,8 +37,7 @@ export const MODELGREP_URL = 'https://modelgrep.com/api/v1/models';
 const AA_FIELDS = [
   'tier', 'intelligence_index_version', 'pagination',
   'data.slug', 'data.name',
-  'data.evaluations.artificial_analysis_coding_index',
-  'data.evaluations.artificial_analysis_agentic_index',
+  'data.evaluations.artificial_analysis_intelligence_index',
   'data.pricing.price_1m_input_tokens', 'data.pricing.price_1m_output_tokens',
   'data.performance.median_output_tokens_per_second'
 ];
@@ -329,8 +328,7 @@ export function aaEvidence(identity, catalog, { now = Date.now() } = {}) {
   const ev = e.evaluations || {};
   const version = catalog.indexVersion != null ? `v${catalog.indexVersion}` : null;
   const metrics = [
-    { metric: 'artificial_analysis_coding_index', value: num(ev.artificial_analysis_coding_index), version },
-    { metric: 'artificial_analysis_agentic_index', value: num(ev.artificial_analysis_agentic_index), version },
+    { metric: 'artificial_analysis_intelligence_index', value: num(ev.artificial_analysis_intelligence_index), version },
     { metric: 'price_1m_input_tokens_usd', value: num(e.pricing && e.pricing.price_1m_input_tokens) },
     { metric: 'price_1m_output_tokens_usd', value: num(e.pricing && e.pricing.price_1m_output_tokens) },
     { metric: 'median_output_tokens_per_second', value: num(e.performance && e.performance.median_output_tokens_per_second) }
@@ -367,13 +365,22 @@ export function sameModelId(candidate, wanted) {
 
 export const MODELGREP_RANKINGS_URL = 'https://modelgrep.com/api/v1/rankings';
 export const RANKING_TTL_MS = 60 * 60 * 1000;
+export const RANKING_MAX_STALE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function staleRanking(lastGood, now) {
+  const age = now - Date.parse(lastGood?.at);
+  if (lastGood?.value?.ok && age >= 0 && age <= RANKING_MAX_STALE_MS) {
+    return { ...lastGood.value, cached: true, stale: true, staleAt: lastGood.at };
+  }
+  return null;
+}
 
 export async function modelgrepRanking(collection, { fetchImpl = globalThis.fetch, cache = null, now = Date.now(), timeoutMs = 10000 } = {}) {
   const slug = String(collection || '').trim();
   const cacheKey = `modelgrep:ranking:${slug}`;
   const hit = cache ? cache.get(cacheKey, now) : null;
   if (hit && hit.ok && now - Date.parse(hit.at) < RANKING_TTL_MS) return { ...hit.value, cached: true };
-  if (hit && hit.backoff) return { ok: false, error: hit.error, fetchedAt: hit.at, cached: true };
+  if (hit && hit.backoff) return staleRanking(hit.lastGood, now) ?? { ok: false, error: hit.error, fetchedAt: hit.at, cached: true };
   const fetchedAt = new Date(now).toISOString();
   try {
     const res = await fetchImpl(`${MODELGREP_RANKINGS_URL}/${encodeURIComponent(slug)}`, {
@@ -390,7 +397,7 @@ export async function modelgrepRanking(collection, { fetchImpl = globalThis.fetc
   } catch (e) {
     const error = errorCode(e, 'modelgrep_unreachable');
     if (cache) cache.fail(cacheKey, error, now);
-    return { ok: false, error, fetchedAt };
+    return staleRanking(cache?.get(cacheKey, now)?.lastGood, now) ?? { ok: false, error, fetchedAt };
   }
 }
 
