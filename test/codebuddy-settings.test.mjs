@@ -105,3 +105,24 @@ test('capability matrix marks the settings model available for a ready codebuddy
   assert.equal(model.available, true);
   assert.equal(model.current, true);
 });
+
+// Found live 2026-11-29: a line-parsed --help listing cached the headings for 6 h ("Arguments:", "Options:", ...)
+// and agent-project refused codebuddy's real model. Headings are never ids, and a cache from another parse mode
+// is ignored.
+test('help headings are never model ids, and a cache from another parse mode is re-listed', async () => {
+  const { parseModelLine, cliModels } = await import('../src/scan.mjs');
+  assert.deepEqual(parseModelLine('Options:'), []);
+  assert.deepEqual(parseModelLine('hy3'), ['hy3']);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-climodels-'));
+  const file = path.join(dir, 'cli-models.json');
+  const now = Date.parse('2026-11-29T12:40:00Z');
+  fs.writeFileSync(file, JSON.stringify({ codebuddy: { at: '2026-11-29T12:34:34.567Z', models: ['Arguments:', 'Options:', 'Commands:'] } }));
+  const def = { id: 'codebuddy', bin: 'codebuddy', modelsCmd: ['--help'], modelsParse: 'supported-list' };
+  const help = '--model <model>  Currently supported: (hy4-preview, hy3)';
+  assert.deepEqual(cliModels(def, { file, now, run: () => help }), ['hy4-preview', 'hy3']);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).codebuddy.parse, 'supported-list');
+  // A failed listing never falls back to the other mode's stale list.
+  fs.writeFileSync(file, JSON.stringify({ codebuddy: { at: '2026-11-29T12:34:34.567Z', models: ['Options:'] } }));
+  assert.deepEqual(cliModels(def, { file, now, run: () => { throw new Error('boom'); } }), []);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
