@@ -1,0 +1,49 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/hy3",
+  "task": "t8-task-type-lint",
+  "base": "09b418c",
+  "head": "fffeafa",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/task-type-lint.mjs",
+      "line": 14,
+      "summary": "declaredTypes() skips only undefined/null taskType, but the brief's input contract is normalized plan tasks and normalizePlan (src/plan.mjs:164) always yields '' for an absent taskType. Scenario: normalizePlan({tasks:[{id:'lint-by-cap',capabilities:['tests'],files:['test/foo.test.mjs']}]}) produces {taskType:'',capabilities:['tests']}; lintTaskTypes (lines 35-43) emits a blocking task-type-unknown for \"\". Reproduced with node. This blocks every capability-only task (the rule-2 recommended pattern) once wired into validatePlan, which normalizes at src/plan.mjs:556. Surrounding code treats '' as absent by truthiness (src/plan.mjs:592). Minimal fix: if (task.taskType) values.push(task.taskType)."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/task-type-lint.mjs",
+      "line": 30,
+      "summary": "Tasks without a files array are filtered out before any check, so their unknown types go unreported: lintTaskTypes([{id:'no-files',taskType:'deploy'}]) returns []. Matches the brief's explicit acceptance criterion (task without files -> [] without throwing); normalized tasks always have a files array (src/plan.mjs:160) and empty allowlists are already blocked by validatePlan (src/plan.mjs:589). Not blocking."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/task-type-lint.mjs",
+      "line": null,
+      "summary": "Module is not wired into validatePlan (no lintTaskTypes reference outside the module and its test). Expected per the brief ('the orchestrator wires it into validatePlan after review; do not edit src/plan.mjs') and lead note 4, so end-to-end behavior inside validatePlan could not be exercised. Not blocking."
+    }
+  ],
+  "checks": [
+    "git diff 09b418c fffeafa: 2 new files (src/task-type-lint.mjs +69, test/task-type-lint.test.mjs +81), +150/-0; no out-of-scope file touched (src/plan.mjs, src/ladder.mjs unchanged)",
+    "node --check src/task-type-lint.mjs: OK",
+    "node --test test/task-type-lint.test.mjs: 10 tests, 10 pass, 0 fail, 0 skipped",
+    "npm test: 1374 tests, 1374 pass, 0 fail, 0 skipped",
+    "Concrete normalized-input probe: capabilities-only task -> {taskType:'', capabilities:['tests']}; lintTaskTypes returned one blocking task-type-unknown for \"\" (B1 reproduced)",
+    "Concrete probes on normalized tasks: 3 core tasks -> one concentration finding with taskId null; ui-only files typed core -> one advisory mismatch; ui-only files typed ui -> []; mixed files -> []",
+    "Malformed-input probe: lintTaskTypes([{id:'no-files',taskType:'deploy'}]) -> [] (N2 reproduced)",
+    "Input contract read at src/plan.mjs:160,164-167,556,589,592 and src/ladder.mjs:21-32; KNOWN_TYPES = TYPES ids + security as briefed",
+    "Brief acceptance criteria audited: all listed cases have named tests except empty-string taskType; module is 69 lines (<~80), pure, sole import TYPES from ladder.mjs, FILE_RULES exported",
+    "Karpathy rule 10: surgical two-file diff, no new dependency/config/abstraction, no test weakened to pass",
+    "Constraints honored: no servers on 7317/7417, no external network, no implementation file modified; only the two report files written"
+  ],
+  "unverified": [
+    "Module not wired into validatePlan, so finding conversion and the actual blocking gate in validatePlan were not exercised end to end (lead follows up after T2)",
+    "No muse review verdict existed in tasks/reviews/ at review time; this is codebuddy's independent verdict only",
+    "Real-world plans with deliberately blank taskType were not enumerated across data/; blast radius inferred from normalizePlan's contract and validatePlan's truthiness semantics",
+    "Gate-push (new file) scope escalation (lead note 3) was not re-run: no gate-push code is present in this diff"
+  ]
+}
