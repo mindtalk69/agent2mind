@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/glm-5.3-flash",
+  "task": "t25a-generic-dispatch-fix",
+  "base": "4b1c85d",
+  "head": "7bee026",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tools/patch-dispatcher.mjs",
+      "line": 46,
+      "summary": "generic --check tests only RUN_TEMPLATE_HEADER, so a copy from the rejected a8fb620 patcher (helper present, export/NO_GLOB missing) reports 'already has' although still broken; re-running with --out repairs it (verified byte-identical to a fresh patch). Reachable only for artifacts of the rejected, never-merged branch."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/dispatch-patch.mjs",
+      "line": 159,
+      "summary": "the hadTemplate repair branch fixes the export line and re-inserts 'local -; set -f' but does not re-check that the cmd_run whitelist fallback is already the generic form. Unreachable for copies produced by either patcher version (both patch all anchors atomically or throw); a hand-assembled text could hit it and would then die 'unknown agent' in the parent, fail-visible."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/dispatch-patch.mjs",
+      "line": 128,
+      "summary": "'local -; set -f' relies on bash 5.2's 'local -' (restore of $- on return), as the fix brief pins; machine runs bash 5.2.21. On older bash, 'local -' prints an error and returns 1 but ';'-separated 'set -f' still applies and the child bash -c has no set -e, so the impact is a stderr line, not wrong behavior."
+    }
+  ],
+  "checks": [
+    "diff of a copy generated from the real /usr/local/bin/agent-dispatch is exactly four hunks: run_template() helper, run_agent() fallback (with local -; set -f), cmd_run() whitelist fallback, export -f line with run_template; explicit whitelist and built-in branches byte-identical",
+    "copy passes bash -n; --check exits 1 on source and 0 on copy; patching the copy again returns already: true",
+    "--out /usr/local/bin/agent-dispatch refused (exit 2); md5 of the real dispatcher unchanged after all operations (no root write)",
+    "production child-shell shape verified by hand under set -euo pipefail: export -f run_agent need die run_template + bash -c 'run_agent \"$@\"' with A2M_RUN_FOOAGENT='echo *' FOOAGENT_FLAGS='--model m' prints literal '* --model m hi', exit 0",
+    "same scenario on a previous-patch copy fails with 'run_template: command not found' + 'unknown agent' (dsh's B1 reproduced), proving the discriminating power",
+    "the committed child-shell test scenario run against the a8fb620 patcher module fails (status 1, 'run_template: command not found') and passes on 7bee026 — new test fails on the previous patch as the fix brief requires",
+    "repair path: previous-patch copy of the real file repaired by the current tool is byte-identical to a fresh patch of the real file, bash -n clean",
+    "node --check on src/dispatch-patch.mjs and tools/patch-dispatcher.mjs passes",
+    "node --test test/dispatch-patch.test.mjs = 12/12; with test/security-dispatcher-allowlist.test.mjs = 20/20; npm test = 1442 pass / 0 fail / 0 skipped (real-dispatcher test ran, not skipped)",
+    "anchor strictness: mutated or missing export line, run_agent fallback, whitelist or helper anchor each throws with a targeted message and nothing is written",
+    "no-eval and set -e/-u safety: 'echo $(touch pwned)' template prints literally with no file created; 'Bad;id' and 1-char id die 'unknown agent'; run_template always returns 0; ${!v:-}/${!fv:-} unset-safe; glob restore after run_agent asserted via '[[ $- != *f* ]]'",
+    "diff scope: 4b1c85d..7bee026 = 3 files (+253/−21), all in the briefs' Files: allowlists; fix round a8fb620..7bee026 = 2 files (+73/−9); git diff --check clean; no new dependency, no secret"
+  ],
+  "unverified": [
+    "end-to-end generic dispatch through an installed root dispatcher (never installed; all runs on temp copies)",
+    "T25b integration: provenance and shape of A2M_RUN_<ID> values written to env.sh (out of this diff's scope)",
+    "behavior on bash versions other than 5.2.21 and on non-Linux hosts (see finding N3)",
+    "internal logic of test/security-dispatcher-allowlist.test.mjs beyond its pass/fail result (no allowlist code changed in this diff)"
+  ]
+}
