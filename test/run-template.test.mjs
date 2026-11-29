@@ -67,6 +67,32 @@ test('dispatcher detection prefers cmd_run and limits its fallback to run_agent'
   }
 });
 
+test('scan preserves registry dispatchability for manual agents with a missing or empty dispatcher', (t) => {
+  const manual = agents.addAgent({ id: 'manual-runner', headless: { run: ['manual-runner', 'run'] } });
+  const disabled = agents.addAgent({ id: 'disabled-runner', dispatchable: false });
+  t.after(() => fs.rmSync(dispatcher, { force: true }));
+
+  for (const contents of [null, '']) {
+    if (contents === null) fs.rmSync(dispatcher, { force: true });
+    else fs.writeFileSync(dispatcher, contents);
+
+    const scanned = scan.scanAgents();
+    for (const registered of [manual, disabled]) {
+      const agent = scanned.find((a) => a.id === registered.id);
+      assert.equal(agent.dispatchable, registered.dispatchable);
+      assert.equal(agent.dispatchVia, 'unknown');
+    }
+  }
+});
+
+test('Verify warns when the dispatcher file is missing', () => {
+  const agent = { id: 'manual-runner', bin: 'manual-runner', binPath: '/fixture/manual-runner', ready: true };
+  const probe = { found: true, version: '1.0.0' };
+  const out = verifyAgent(agent, { probe, orcaId: 'manual-runner' });
+  assert.equal(check(out, 'dispatcher').status, 'warn');
+  assert.equal(out.ok, true);
+});
+
 test('env.sh rewrites managed run defaults and omits built-in, disabled and unsafe templates', () => {
   fs.writeFileSync(dispatcher, branches + whitelist);
   fs.writeFileSync(envFile, 'export A2M_RUN_KILOCODE="old"\nexport A2M_RUN_REMOVED="old"\nexport OPERATOR_TOKEN="kept"\n');
