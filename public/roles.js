@@ -118,15 +118,35 @@
   .role-subhead{font-size:11px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;display:flex;align-items:center;gap:6px}
   .decisions-cols{display:grid;gap:0}
   @media (min-width:1400px){.decisions-cols{grid-template-columns:1fr 1fr;gap:12px}.decisions-cols .role-sub+.role-sub{margin-top:0;padding-top:0;border-top:0;border-left:1px solid var(--border);padding-left:12px}}
-  .roles-table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+  .roles-assign-panel{border:1px solid var(--border);border-radius:10px;background:var(--panel);overflow:hidden}
+  .roles-assign-panel #roles-panels{padding:0 12px 12px}
+  .roles-assign-panel #roles-panels[hidden]{display:none}
+  .roles-assign-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px}
+  .roles-assign-head h3{margin:0;font-size:15px;font-weight:700}
+  .roles-view button{display:inline-flex;align-items:center;justify-content:center;padding:6px 8px}
+  .roles-view button svg{width:16px;height:16px}
+  .roles-table-wrap{overflow-x:auto}
   .roles-table{width:100%;border-collapse:collapse;font-size:13px;min-width:560px}
-  .roles-table th{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--text-muted);text-align:left;padding:10px 12px;border-bottom:1px solid var(--border)}
-  .roles-table td{padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:middle}
-  .roles-table tr:last-child td{border-bottom:0}
-  .roles-table .rt-role{display:flex;align-items:center;gap:8px;font-weight:600}
-  .roles-table .rt-sub{display:block;font-weight:400;font-size:11px;color:var(--text-muted)}
-  .roles-table .rt-model{font-family:var(--font-mono);font-size:12px}
-  .roles-table .rt-actions{display:flex;gap:6px}
+  .roles-table th{font-size:12px;font-weight:400;color:var(--text-muted);text-align:left;padding:10px 12px;border-bottom:1px solid var(--border)}
+  .roles-table td{padding:12px;border-bottom:1px solid var(--border);vertical-align:middle}
+  .roles-table tbody tr:last-child td{border-bottom:0}
+  .roles-table .rt-role{display:flex;align-items:center;gap:10px;font-weight:700;font-size:13px}
+  .roles-table .rt-prov{display:block;font-size:13px;color:var(--text-primary)}
+  .roles-table .rt-model{display:block;font-size:12px;color:var(--text-muted);margin-top:2px}
+  .roles-table .rt-actions{display:flex;gap:2px;align-items:center}
+  .rt-iconbtn{background:transparent;border:0;color:var(--text-secondary);padding:6px;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+  .rt-iconbtn:hover{color:var(--text-primary);background:var(--control-bg)}
+  .rt-iconbtn svg{width:16px;height:16px}
+  .rt-iconbtn.is-testing{pointer-events:none;color:var(--selection)}
+  .rt-iconbtn.is-testing svg{animation:rt-spin 1s linear infinite}
+  @keyframes rt-spin{to{transform:rotate(360deg)}}
+  .rt-dot{width:8px;height:8px;border-radius:50%;background:var(--amber);flex:none;margin-left:2px}
+  .rt-dot.st-ok{background:var(--success)}
+  .rt-dot.st-bad{background:var(--error)}
+  .rt-dot.st-untested,.rt-dot.st-idle{background:var(--amber)}
+  .rt-dot.st-testing{background:var(--selection)}
+  .roles-table-foot{display:flex;gap:8px;align-items:flex-start;margin:0;padding:10px 12px;font-size:12px;color:var(--text-muted)}
+  .roles-table-foot svg{flex:none;margin-top:1px;width:14px;height:14px}
   .roles-providers{display:grid;gap:6px;margin-bottom:14px}
   .prov-row{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--border);border-radius:6px;font-size:12px}
   .prov-row .pid{font-family:var(--font-mono);color:var(--text-secondary)}
@@ -400,6 +420,27 @@
     markDirty(false);
   }
 
+  // Table action icons (inline SVG, stroke = currentColor, no new files).
+  const BOLT_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M9 1.5L3 9h4l-1 5.5L12 7H8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+  const SPIN_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="28" stroke-dashoffset="10" stroke-linecap="round"/></svg>';
+  const SLIDERS_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 5h12M2 11h12" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="6" cy="5" r="1.8" fill="var(--panel)" stroke="currentColor" stroke-width="1.3"/><circle cx="10" cy="11" r="1.8" fill="var(--panel)" stroke="currentColor" stroke-width="1.3"/></svg>';
+  const INFO_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.4v3.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="5" r="0.9" fill="currentColor"/></svg>';
+
+  // Display name for a provider id: registry label when present, else the id.
+  function providerLabel(providerId) {
+    const p = state.providers.find((x) => x.id === providerId);
+    return (p && (p.label || p.id)) || providerId || '';
+  }
+
+  // Footer reports real session state only: testState holds real backend test
+  // responses (or failures), never synthesized results.
+  function tableFooter() {
+    const tested = ORDER.filter((id) => testState[id] && (testState[id].state === 'ok' || testState[id].state === 'bad'));
+    if (!tested.length) return 'Connection status has not been verified - use \u26a1 to test a role.';
+    const failed = tested.filter((id) => testState[id].state === 'bad').length;
+    return `${tested.length} of ${ORDER.length} roles tested \u00b7 ${failed} failed`;
+  }
+
   function renderTable() {
     const wrap = byId('roles-table-wrap');
     if (!wrap) return;
@@ -416,16 +457,22 @@
       const saved = filled(id);
       const r = { ...saved, provider: live.provider || saved.provider, model: live.model || saved.model };
       const { st, label } = statusHTML(id);
-      return `<tr><td><span class="rt-role"><span class="role-ic">${ICONS[id]}</span><span>${esc(ROLE_LABELS[id])}<span class="rt-sub">${esc(ROLE_SUBS[id])}</span></span></span></td>` +
-        `<td><span class="rt-model">${esc(r.provider || '\u2014')} / ${esc(r.model || '\u2014')}</span></td>` +
-        `<td><span class="role-status ${st}" role="status"><i aria-hidden="true"></i><span>${esc(label)}</span></span></td>` +
-        `<td><span class="rt-actions"><button type="button" class="btn ghost" data-act="test" data-for="${id}">Test</button>` +
-        `<button type="button" class="btn ghost" data-configure="${id}">Configure</button></span></td></tr>`;
+      const testing = testState[id] && testState[id].state === 'testing';
+      const dotCls = st === 'st-ok' ? 'st-ok' : st === 'st-bad' ? 'st-bad' : st === 'st-testing' ? 'st-testing' : 'st-untested';
+      const roleName = ROLE_LABELS[id];
+      const accent = (id === 'jev-decision' || id === 'ms-decision') ? 'decisions' : id;
+      return `<tr data-accent="${accent}"><td><span class="rt-role"><span class="role-ic">${ICONS[id]}</span><b>${esc(roleName)}</b></span></td>` +
+        `<td><span class="rt-prov">${esc(providerLabel(r.provider) || '\u2014')}<span class="rt-model">${esc(r.model || '\u2014')}</span></span></td>` +
+        `<td><span class="rt-actions">` +
+        `<button type="button" class="rt-iconbtn${testing ? ' is-testing' : ''}" data-act="test" data-for="${id}" aria-label="Test ${esc(roleName)}" title="Test ${esc(roleName)}${testing ? '' : ` \u00b7 ${esc(label)}`}"${testing ? ' aria-busy="true"' : ''}>${testing ? SPIN_SVG : BOLT_SVG}</button>` +
+        `<span class="rt-dot ${dotCls}" title="${esc(label)}" aria-hidden="true"></span>` +
+        `<button type="button" class="rt-iconbtn" data-configure="${id}" aria-label="Configure ${esc(roleName)}" title="Configure ${esc(roleName)}">${SLIDERS_SVG}</button>` +
+        `</span></td></tr>`;
     }).join('');
     wrap.innerHTML = `<table class="roles-table"><caption class="sr-only">Model assignments per role</caption>` +
-      `<thead><tr><th scope="col">Role</th><th scope="col">Provider / Model</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>` +
+      `<thead><tr><th scope="col">Role</th><th scope="col">Provider / Model</th><th scope="col">Action</th></tr></thead>` +
       `<tbody>${rows}</tbody></table>` +
-      `<p class="roles-flow-cap" style="margin:8px 2px 2px">Model assignments are based on the current configuration. Connection status comes from real tests only.</p>`;
+      `<p class="roles-table-foot" role="status"><span aria-hidden="true">${INFO_SVG}</span><span>${esc(tableFooter())}</span></p>`;
   }
 
   function renderProviders() {
