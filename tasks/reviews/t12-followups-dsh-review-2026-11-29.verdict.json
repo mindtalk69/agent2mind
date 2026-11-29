@@ -1,0 +1,59 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t12-followups",
+  "base": "e750ce3",
+  "head": "7284d89",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "should-fix",
+      "file": "src/strategy.mjs",
+      "line": 715,
+      "summary": "The comment at :714-716 and the in-place fallback at :727-733 still say a directory that refuses a new file gets an in-place write, but backupFile(file) at :721 also creates a file in that directory and now throws EACCES first. In the documented scenario (data/ 0555, strategy.json 0600) the fallback is never reached, and the rewritten r4 test (test/strategy-removed.test.mjs:131) expects exactly that failure. Behavior is intentional per the brief; update the comment and either remove the now-effectively-dead fallback or document the narrow rename-failure case it still serves, in a follow-up."
+    },
+    {
+      "id": "B2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 767,
+      "summary": "Accepted fail-closed tradeoff. Scenario: data/ is 0555 and a project's fleet.json is writable; applyPlan writes the fleet change, then pruneRemovedAfterApply throws EACCES from the backup and applyPlan returns applied:false with an error, so node src/cli.mjs apply --yes exits 1 even though the primary change landed. The marker stays pending and self-heals on the next writable load/prune, and no overwrite happens without a backup. Fail-closed is judged correct here; this note records the residual reporting cost so a later change does not treat it as a bug."
+    },
+    {
+      "id": "B3",
+      "severity": "note",
+      "file": "test/strategy-removed.test.mjs",
+      "line": 169,
+      "summary": "The e2e backup assertion can be satisfied by earlier tests. All tests share $TMP/data; the loadStrategy test at :16-33 prunes twice and the test at :60-67 prunes again, each taking a mode-600 backup before the e2e test runs. The e2e test only checks backups.length > 0 and the mode of backups.at(-1) (directory order, not creation order), so a regression that skipped the backup only for the applyPlan path would still pass on the old backups. Suggested hardening: snapshot backup names before applyPlan and require a newly appeared strategy.json.agent2mind.bak.* file, then check its mode."
+    },
+    {
+      "id": "B4",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 721,
+      "summary": "The brief's 'a new file gets no backup' acceptance item is verified by inspection only. writeStrategyAtomic is not exported and both callers (loadStrategy prune at :109 and pruneRemovedAfterApply at :759) read the strategy first, so the missing-file branch (backupFile returns null at src/backup.mjs:10) is never exercised by the branch's tests; a future regression in that branch would not be caught here."
+    }
+  ],
+  "checks": [
+    "git rev-parse confirms head 7284d89 on agent/copilot/t12-followups and base e750ce3; git diff e750ce3 7284d89 read in full",
+    "git diff --stat e750ce3 7284d89 = 2 files, +51/-6: src/strategy.mjs (+5/-2) and test/strategy-removed.test.mjs (+46/-4), both in the brief Files allowlist; no data/ change; git diff --check clean",
+    "src/strategy.mjs:721 calls backupFile(file) before the tmp write; src/backup.mjs:8-16 copies to <file>.agent2mind.bak.<stamp> and chmods 0600; backupFile returns null when the file is missing",
+    "src/strategy.mjs:746-748 reads with fs.readFileSync in try/catch and throws cannot read <file>: <code or message>; read() at :14, saveStrategy, loadStrategy logic and src/backup.mjs unchanged per the brief",
+    "applyPlan callers inspected: src/cli.mjs:104 (exit res.applied ? 0 : 1), src/server.mjs:737,840,951,986,1384; applyPlan pushes the prune message into result.errors at src/strategy.mjs:767-768",
+    "node --check src/strategy.mjs => OK",
+    "node --test test/strategy-removed.test.mjs => 1..12, 12 pass, 0 fail (10 pre-existing incl. rewritten r4 test + 2 new)",
+    "npm test => 1,364 tests, 1,364 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (18.9 s)",
+    "git status --short data/ empty before and after npm test; find . -name '*.agent2mind.bak.*' (excluding node_modules) => none; suite changed no tracked or untracked repo file",
+    "test isolation verified: test/strategy-removed.test.mjs:8-12 sets AGENT2MIND_DATA/AGENT2MIND_STATE to a mkdtemp root before importing paths.mjs; cleanup via after at :9, t.after at :173 and :189; e2e test uses P.DATA_FILE, not the repo data/",
+    "Fail-closed judgment: review gate requires backups, the fleet.json write is authoritative, the marker is idempotent and pruned in memory by loadStrategy, and applyPlan reports the error; skipping the backup would violate the gate and risk truncation",
+    "E2E backup assertion provenance checked against earlier tests in the same shared $TMP/data (B3); missing-file branch checked against both call sites (B4)",
+    "no implementation file touched; git status clean apart from the two report files; no server on 7317/7417 started; no external network"
+  ],
+  "unverified": [
+    "Read-only-directory test assumes a non-root user and a POSIX filesystem where mode 0555 denies create; the suite ran as orca and passed, but as root (or on a filesystem ignoring directory mode bits) backupFile would succeed and the EACCES assertion would fail. Not tested under root.",
+    "The CLI/dashboard Apply against the operator's real read-only data/ directory was not run; the fail-closed conclusion comes from the unit test plus source/caller inspection, not a live end-to-end run against the deployed state.",
+    "Concurrent applies/prunes in multiple processes on the same data/strategy.json (backup-name collisions, last-writer-wins) were not exercised; the suite is single-process per file.",
+    "Backup retention/growth was not measured; no cleanup exists in the repo and this branch adds one more backup source. Out of scope per the brief.",
+    "Dashboard/UI rendering of applied:false with a successful fleet.json write was not exercised; only the returned object and the CLI exit code were inspected."
+  ]
+}
