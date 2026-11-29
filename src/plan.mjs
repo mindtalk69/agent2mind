@@ -529,11 +529,14 @@ export function effectiveReviewPolicy(task = {}, configured = 'automatic') {
   return policy;
 }
 
-function reviewError(task, policy = 'automatic') {
-  if (task.origin === 'reviewer-gate' || task.taskType === 'review') return null;
+function requiresReview(task, policy) {
+  if (task.origin === 'reviewer-gate' || task.taskType === 'review') return false;
   const effective = effectiveReviewPolicy(task, policy);
-  if (effective === 'disabled' || effective === 'advisory') return null;
-  if (effective === 'automatic' && task.impact !== 'high' && !task.capabilities.includes('security')) return null;
+  return effective === 'mandatory' || (effective === 'automatic' && (task.impact === 'high' || task.capabilities.includes('security')));
+}
+
+function reviewError(task, policy) {
+  if (!requiresReview(task, policy)) return null;
   if (!task.reviewer || !text(task.reviewer.agent)) return 'review-required';
   if (task.reviewer.agent === task.dispatch?.agent) return 'reviewer-not-independent';
   if (task.reviewer.outcome !== 'accept') return 'review-rejected';
@@ -942,7 +945,7 @@ export function dispatchGate(plan, {
 }
 
 export function markDispatched(plan, {
-  taskId, agent = null, model = null, attemptId = null, at = null
+  taskId, agent = null, model = null, attemptId = null, at = null, reviewerPolicy = 'automatic'
 } = {}) {
   const next = clone(normalizePlan(plan, { now: at || Date.now() }));
   if (next.state === 'cancelled') return { ok: false, error: 'plan-cancelled', plan: next };
@@ -963,9 +966,9 @@ export function markDispatched(plan, {
     revision: next.revision,
     at: dispatchedAt
   };
-  // A new attempt needs a fresh review; the reviewer task itself is routine.
-  if (task.impact === 'high') {
-    task.reviewer = null;
+  // A review belongs to the previous attempt.
+  task.reviewer = null;
+  if (requiresReview(task, reviewerPolicy)) {
     const reviewerId = `review:${task.id}`;
     if (!next.tasks.some((row) => row.id === reviewerId)) {
       next.tasks.push(normalizeTask({

@@ -783,7 +783,10 @@ registered provider, non-empty model that the provider's registry row lists when
 writing; success returns the readback `{ok, roleId, provider, model, before}` — `before` being the
 previously applied file value, or the previously recorded model for the runtime roles, whose apply
 persists to `roles.json`. Reviewer policies (Disabled / Advisory / Automatic / Mandatory) gate
-plan review — high-impact tasks are never auto-approved and `mandatory` requires human approval.
+task acceptance. High-impact tasks require at least automatic review. Under `mandatory`, every
+implementation task needs an accepted independent review. A clean reviewer verdict lets the
+orchestrator accept the task (operator decision, 2026-11-29). Human approval is required for plans
+marked `humanApprovalRequired` and for merging or pushing `main`.
 Model use is logged to `<state>/model-usage.jsonl` (`/api/roles/usage`) with configured-vs-actual
 model and fallback transitions. Modules: `src/role-config.mjs`, `src/role-apply.mjs`,
 `src/role-validate.mjs`, `src/role-runtime.mjs`.
