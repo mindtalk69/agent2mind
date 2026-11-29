@@ -1033,6 +1033,8 @@ function updateProviderRegistrationHints() {
   // The id is validated before insertion into a copyable command. No command runs in the browser/server.
   $('#provider-cli-cmd').textContent = auth.value === 'azure-cli' ? 'az login && az account show'
     : (meta.cliHint?.startsWith('az login') ? providerKind('openai').cliHint : meta.cliHint || '').replaceAll('<id>', safeId);
+  const warning = $('#provider-kind-warning');
+  if (warning) { warning.textContent = meta.warning ? `Terms: ${meta.warning}` : ''; warning.hidden = !meta.warning; }
   const portal = $('#provider-browser-link');
   const url = meta.portalUrl || meta.docs || '';
   portal.hidden = !url;
@@ -1279,6 +1281,7 @@ function providerModalHtml() {
               <pre id="provider-cli-cmd"></pre><button type="button" class="btn ghost" data-copy-provider-cli>Copy command</button>
               <p>Azure CLI / Entra credentials are managed by the consuming app; this check confirms configuration only.</p>
             </div>
+            <p id="provider-kind-warning" class="wide" role="note" hidden></p>
             <div class="wide provider-method-panel" data-registration-panel="browser" hidden>
               <a id="provider-browser-link" class="btn ghost" target="_blank" rel="noopener noreferrer">Open Provider Portal in Browser</a>
               <p>Sign in to the official portal, then paste the key and endpoint below to validate.</p>

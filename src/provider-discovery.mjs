@@ -44,10 +44,10 @@ function endpointFor(provider, key) {
     case 'copilot':
     case 'jev':
       return (base || kindMeta(kind).endpointDefault) + '/models';
+    case 'workbuddy':
     case 'codebuddy':
-      // Like Qwen: no safe default to guess, the operator endpoint is required.
-      if (!base) throw new Error('endpoint is required to list CodeBuddy models; use the actual CodeBuddy base URL, not a placeholder');
-      return base + '/models';
+      // Never called with a WorkBuddy/Token Plan key (Tencent terms: supported AI tools only).
+      throw new Error('no model discovery for WorkBuddy: its keys may only be used inside supported AI tools; codebuddy --help lists the models');
     case 'custom-openai':
       if (!base) throw new Error('endpoint is required to list models');
       return base + '/models';

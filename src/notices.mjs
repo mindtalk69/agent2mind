@@ -13,8 +13,12 @@ const STATE_FILE = P.dataFile('notices-state.json');
 export const RUN_MAX_AGE_DAYS = 14;
 const RUN_MAX_AGE_MS = RUN_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
 
+// The account behind a CLI when its name differs: a codebuddy limit or sign-in is a WorkBuddy one (T33).
+const ACCOUNT_OF = { codebuddy: 'WorkBuddy' };
+
 export function noticeFor(failure, { agent, task = 'the task' }) {
-  const name = agent ? agent[0].toUpperCase() + agent.slice(1) : 'An agent';
+  const base = agent ? agent[0].toUpperCase() + agent.slice(1) : 'An agent';
+  const name = agent && ACCOUNT_OF[agent] ? `${base} (${ACCOUNT_OF[agent]})` : base;
   const failed = (title) => ({ kind: 'failure', severity: 'medium', title });
   switch (failure.class) {
     case 'credits':

@@ -9,7 +9,7 @@ import { testProviderCredential } from '../src/provider-vault.mjs';
 import { validateProvider, normalizeProvider, providerState } from '../src/provider-registry.mjs';
 import { canBind, ADAPTERS } from '../src/provider-adapters.mjs';
 
-const SIX = ['qwen', 'zai', 'kimi', 'deepseek', 'codebuddy', 'copilot'];
+const SIX = ['qwen', 'zai', 'kimi', 'deepseek', 'workbuddy', 'copilot'];
 const QWEN_WS = 'https://ws123456.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1';
 const CODEBUDDY_BASE = 'https://www.codebuddy.ai';
 const COPILOT_BASE = 'https://models.github.ai/inference';
@@ -27,23 +27,24 @@ test('the six named providers are catalog kinds with api-key auth', () => {
   assert.equal(PROVIDER_KINDS.zai.envKey, 'ZAI_API_KEY');
   assert.equal(PROVIDER_KINDS.kimi.envKey, 'MOONSHOT_API_KEY');
   assert.equal(PROVIDER_KINDS.deepseek.envKey, 'DEEPSEEK_API_KEY');
-  assert.equal(PROVIDER_KINDS.codebuddy.envKey, 'CODEBUDDY_API_KEY');
+  assert.equal(PROVIDER_KINDS.workbuddy.envKey, 'CODEBUDDY_API_KEY');
   assert.equal(PROVIDER_KINDS.copilot.envKey, 'GITHUB_TOKEN');
 });
 
-test('three fixed bases prefill concrete defaults; Qwen and CodeBuddy stay endpoint-required', () => {
+test('three fixed bases prefill concrete defaults; Qwen stays endpoint-required, WorkBuddy is optional', () => {
   assert.equal(PROVIDER_KINDS.zai.endpointDefault, 'https://api.z.ai/api/paas/v4');
   assert.equal(PROVIDER_KINDS.kimi.endpointDefault, 'https://api.moonshot.ai/v1');
   assert.equal(PROVIDER_KINDS.deepseek.endpointDefault, 'https://api.deepseek.com');
 
   // No guessed defaults: the operator's real endpoint is required.
-  for (const id of ['qwen', 'codebuddy']) {
+  for (const id of ['qwen', 'workbuddy']) {
     assert.equal(PROVIDER_KINDS[id].endpointDefault, undefined, `${id} has no default`);
     assert.equal(PROVIDER_KINDS[id].baseUrl, undefined, `${id} has no base URL`);
   }
   // The workspace host is a template: never prefilled, never a guessed default.
   assert.match(PROVIDER_KINDS.qwen.endpointPlaceholder, /\{WorkspaceId\}/);
-  assert.match(PROVIDER_KINDS.codebuddy.endpointPlaceholder, /codebuddy\.ai/);
+  assert.match(PROVIDER_KINDS.workbuddy.endpointPlaceholder, /optional/);
+  assert.equal(PROVIDER_KINDS.workbuddy.label, 'WorkBuddy');
   assert.equal(PROVIDER_KINDS.copilot.endpointDefault, 'https://models.github.ai/inference');
   for (const id of SIX) {
     const meta = PROVIDER_KINDS[id];
@@ -71,10 +72,11 @@ test('registry validation: fixed kinds validate bare; Qwen and CodeBuddy need re
   assert.deepEqual(validateProvider({ id: 'cb', kind: 'codebuddy', endpoint: CODEBUDDY_BASE }), []);
   assert.deepEqual(validateProvider({ id: 'cp', kind: 'copilot' }), []);
 
-  for (const kind of ['qwen', 'codebuddy']) {
-    const missing = validateProvider({ id: 'x', kind });
-    assert.ok(missing.some((e) => e.includes('endpoint is required')), `missing ${kind} endpoint rejected`);
-  }
+  const missing = validateProvider({ id: 'x', kind: 'qwen' });
+  assert.ok(missing.some((e) => e.includes('endpoint is required')), 'missing qwen endpoint rejected');
+  // WorkBuddy: the CLI has a built-in endpoint, so none is required; the old kind name still validates.
+  assert.deepEqual(validateProvider({ id: 'wb', kind: 'workbuddy' }), []);
+  assert.deepEqual(validateProvider({ id: 'cb', kind: 'codebuddy' }), []);
 
   // A {WorkspaceId} template parses as a URL, so it needs the narrow kind rule.
   const template = validateProvider({ id: 'qwen', kind: 'qwen', endpoint: 'https://{WorkspaceId}.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1' });
@@ -107,11 +109,11 @@ test('model discovery hits base + /models with a Bearer key for all five kinds',
     zai: 'https://api.z.ai/api/paas/v4/models',
     kimi: 'https://api.moonshot.ai/v1/models',
     deepseek: 'https://api.deepseek.com/models',
-    codebuddy: `${CODEBUDDY_BASE}/models`,
     copilot: `${COPILOT_BASE}/models`
   };
-  for (const kind of SIX) {
-    const provider = kind === 'qwen' ? { kind, endpoint: QWEN_WS } : kind === 'codebuddy' ? { kind, endpoint: CODEBUDDY_BASE } : { kind };
+  // WorkBuddy is never discovered over the network (Tencent Token Plan terms); covered in the fails-closed test.
+  for (const kind of SIX.filter((k) => k !== 'workbuddy')) {
+    const provider = kind === 'qwen' ? { kind, endpoint: QWEN_WS } : kind === 'workbuddy' ? { kind, endpoint: CODEBUDDY_BASE } : { kind };
     const out = await discoverProviderModels(provider, `key-${kind}`, { fetchImpl });
     assert.equal(out.ok, true, kind);
     assert.equal(calls.at(-1).url, expected[kind], `${kind} URL`);
@@ -145,8 +147,8 @@ test('discovery fails closed: no Qwen endpoint, rejected key, missing model list
   assert.equal(denied.ok, false);
   assert.equal(denied.error, 'http_401');
   await assert.rejects(
-    () => discoverProviderModels({ kind: 'codebuddy' }, 'k', { fetchImpl: async () => { throw new Error('must not fetch'); } }),
-    /endpoint is required/
+    () => discoverProviderModels({ kind: 'codebuddy', endpoint: CODEBUDDY_BASE }, 'k', { fetchImpl: async () => { throw new Error('must not fetch'); } }),
+    /no model discovery for WorkBuddy/
   );
   const noList = await discoverProviderModels({ kind: 'kimi' }, 'k', {
     fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) })
@@ -163,7 +165,6 @@ test('live key probe uses the same URLs and never reports success on a rejected 
     [{ kind: 'zai' }, 'https://api.z.ai/api/paas/v4/models'],
     [{ kind: 'kimi' }, 'https://api.moonshot.ai/v1/models'],
     [{ kind: 'deepseek' }, 'https://api.deepseek.com/models'],
-    [{ kind: 'codebuddy', endpoint: CODEBUDDY_BASE }, `${CODEBUDDY_BASE}/models`],
     [{ kind: 'copilot' }, `${COPILOT_BASE}/models`],
     [{ kind: 'qwen', endpoint: QWEN_WS }, `${QWEN_WS}/models`]
   ];
@@ -179,20 +180,28 @@ test('live key probe uses the same URLs and never reports success on a rejected 
   });
   assert.equal(bad.ok, false);
   assert.equal(bad.error, 'http_403');
-  for (const kind of ['qwen', 'codebuddy']) {
-    const noEndpoint = await testProviderCredential({ kind }, 'secret', { fetchImpl });
-    assert.equal(noEndpoint.ok, false, kind);
-    assert.match(noEndpoint.error, /endpoint is required/, kind);
+  const noEndpoint = await testProviderCredential({ kind: 'qwen' }, 'secret', { fetchImpl });
+  assert.equal(noEndpoint.ok, false);
+  assert.match(noEndpoint.error, /endpoint is required/);
+  // WorkBuddy keys are never sent to an endpoint by agent2mind, with or without a base URL.
+  for (const provider of [{ kind: 'workbuddy' }, { kind: 'codebuddy', endpoint: CODEBUDDY_BASE }]) {
+    const r = await testProviderCredential(provider, 'secret', { fetchImpl: async () => { throw new Error('must not fetch'); } });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /never calls the endpoint/);
   }
 });
 
 test('registration does not broaden adapter support', () => {
+  // T33: the codebuddy CLI is the one adapter that takes the WorkBuddy kind (native stays its default).
+  const allowed = new Set(['codebuddy/workbuddy']);
   for (const agent of Object.keys(ADAPTERS)) {
     for (const kind of [...SIX, 'jev']) {
       const check = canBind(agent, { id: kind, kind });
-      assert.equal(check.ok, false, `${agent}/${kind} stays unsupported`);
+      assert.equal(check.ok, allowed.has(`${agent}/${kind}`), `${agent}/${kind}`);
     }
   }
+  assert.equal(canBind('codebuddy', 'native').ok, true);
+  assert.equal(canBind('codebuddy', { id: 'old', kind: 'codebuddy' }).ok, false, 'canBind sees canonical kinds from loadProviders');
 });
 
 test('jev is a catalog kind on the TypeSafe decision API', async () => {
@@ -217,4 +226,34 @@ test('jev is a catalog kind on the TypeSafe decision API', async () => {
   const out = await testProviderCredential({ kind: 'jev' }, 'secret', { fetchImpl: (url) => { urls.push(url); return Promise.resolve({ ok: true, status: 200, json: async () => ({ data: [] }) }); } });
   assert.equal(out.ok, true);
   assert.equal(urls.at(-1), 'https://api.typesafe.ai/v1/models', 'jev probe URL');
+});
+
+// T33: a provider saved with the old kind name keeps working after the rename (operator added one 2026-11-29).
+test('an existing kind:codebuddy provider loads as workbuddy with the same id, endpoint and env names', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { loadProviders, providerEnvExports } = await import('../src/provider-registry.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-wb-'));
+  const file = path.join(dir, 'providers.json');
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [{ id: 'codebuddy', kind: 'codebuddy', label: 'CodeBuddy', endpoint: '', models: [], auth: { mode: 'api-key', envKey: 'CODEBUDDY_API_KEY' } }] }));
+  const [p] = loadProviders({ file }).providers;
+  assert.equal(p.id, 'codebuddy');
+  assert.equal(p.kind, 'workbuddy');
+  assert.equal(canBind('codebuddy', p).ok, true);
+  const lines = providerEnvExports({ agents: [{ id: 'codebuddy', enabled: true, model: 'hy3', provider: 'codebuddy', providerFallback: [], providerModels: {} }] }, { file, stateDir: path.join(dir, 'state') });
+  assert.ok(lines.some((l) => /^export CODEBUDDY_API_KEY="\$\(cat ".*codebuddy\.key" 2>\/dev\/null\)"$/.test(l)), lines.join(' | '));
+  assert.ok(!lines.some((l) => l.startsWith('export CODEBUDDY_BASE_URL=')), 'no endpoint set -> the CLI keeps its built-in one');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the WorkBuddy kind carries the Token Plan terms warning and the form renders it as text', async () => {
+  const fs = await import('node:fs');
+  assert.match(PROVIDER_KINDS.workbuddy.warning, /supported AI tools/);
+  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(app, /id="provider-kind-warning"/);
+  assert.match(app, /warning\.textContent = meta\.warning/, 'set as text, never innerHTML');
+  assert.ok(fs.existsSync(new URL('../public/icons/providers/workbuddy.svg', import.meta.url)), 'logo shipped');
+  const catalog = fs.readFileSync(new URL('../public/catalog.js', import.meta.url), 'utf8');
+  assert.match(catalog, /'workbuddy'/);
 });

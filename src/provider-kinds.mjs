@@ -209,22 +209,27 @@ export const PROVIDER_KINDS = {
     apiVersionHint: 'optional',
     docs: 'https://api-docs.deepseek.com/api/list-models.md'
   },
-  // Tencent CodeBuddy (codebuddy.ai): the operator's own base URL is required —
-  // like Qwen there is no safe default to guess. Keys come from
-  // https://www.codebuddy.ai/profile/keys and are read as CODEBUDDY_API_KEY.
-  codebuddy: {
+  // WorkBuddy (workbuddy.ai) is the provider behind the CodeBuddy CLI (operator 2026-11-29; the kind was
+  // called `codebuddy` before, which KIND_ALIASES still reads). The CLI reads CODEBUDDY_API_KEY and
+  // CODEBUDDY_BASE_URL (https://www.workbuddy.ai/docs/cli/env-vars); the key is used in -p mode. The
+  // docs call CODEBUDDY_BASE_URL an override of the product endpoint, so the base URL is optional (the CLI
+  // has a built-in one) and is exported only when set. Without a key the CLI uses the account login
+  // (native). WorkBuddy and CodeBuddy are both Tencent products, hence one CLI and one set of variables.
+  workbuddy: {
     registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
-    portalUrl: 'https://www.codebuddy.ai/profile/keys',
+    portalUrl: 'https://www.workbuddy.ai',
     cliHint: 'test -n "$CODEBUDDY_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$CODEBUDDY_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
-    label: 'CodeBuddy',
+    label: 'WorkBuddy',
     envKey: 'CODEBUDDY_API_KEY',
     endpointKey: 'CODEBUDDY_BASE_URL',
     endpointLabel: 'Base URL',
-    endpointPlaceholder: 'https://www.codebuddy.ai',
+    endpointPlaceholder: 'optional - leave empty to use the CLI built-in endpoint',
     authModes: ['api-key'],
     codexWireApi: 'chat',
     apiVersionHint: 'optional',
-    docs: 'https://www.workbuddy.ai/docs/cli/env-vars'
+    docs: 'https://www.workbuddy.ai/docs/cli/env-vars',
+    // Shown on the provider form. agent2mind never probes this key (src/provider-vault.mjs).
+    warning: 'Tencent Token Plan terms: the key may be used only inside supported AI tools, not by automated scripts or non-interactive batch calls. Unattended codebuddy -p dispatch may break these terms; keep codebuddy on its native login for dispatch unless Tencent confirms. agent2mind never tests this key against the endpoint.'
   },
   // GitHub Copilot via the GitHub Models inference API: OpenAI-compatible and
   // keyed by a GitHub personal access token (fine-grained PAT with the
@@ -299,7 +304,7 @@ export const PROVIDER_KINDS = {
 // another host is left untouched.
 export function canonicalEndpoint(kind, value) {
   const text = String(value || '').trim().replace(/\/+$/, '');
-  const meta = PROVIDER_KINDS[kind];
+  const meta = PROVIDER_KINDS[canonicalKind(kind)];
   if (!text || !meta || !meta.baseUrl) return text;
   let given, base;
   try { given = new URL(text); base = new URL(meta.baseUrl); } catch { return text; }
@@ -318,7 +323,12 @@ export function isV1Endpoint(endpoint) {
 
 export const PROVIDER_KIND_IDS = Object.keys(PROVIDER_KINDS);
 
+// Old kind names still read from providers.json and API bodies, mapped to the current kind.
+export const KIND_ALIASES = Object.freeze({ codebuddy: 'workbuddy' });
+export const canonicalKind = (kind) => (Object.prototype.hasOwnProperty.call(KIND_ALIASES, kind) ? KIND_ALIASES[kind] : kind);
+
 export function kindMeta(kind) {
+  kind = canonicalKind(kind);
   if (!Object.prototype.hasOwnProperty.call(PROVIDER_KINDS, kind)) {
     throw new Error(`unknown provider kind "${kind}" (known: ${PROVIDER_KIND_IDS.join(', ')})`);
   }

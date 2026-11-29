@@ -77,7 +77,8 @@ test('refresh writes a 600 cache with status and fingerprint, never the key', as
   assert.ok(!raw.includes(KEY));
   assert.match(out.providers.deepseek.fingerprint, /^[0-9a-f]{12}$/);
   assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-  assert.deepEqual(readProviderCredits(file), out);
+  // Read at the same clock the cache was written with; the real clock made this a time bomb (stale after 24h).
+  assert.deepEqual(readProviderCredits(file, { now: Date.parse('2026-11-28T12:00:00Z') }), out);
   assert.equal(readProviderCredits(path.join(dir, 'missing.json')), null);
 });
 

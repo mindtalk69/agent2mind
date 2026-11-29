@@ -131,9 +131,9 @@ test('done runs without commits surface only provider refusals', (t) => {
 
   const { notices } = collectNotices({ runs: runFailures({ roots: [root], now: new Date(at) }) });
   assert.deepEqual(notices.map(({ branch, kind, title }) => [branch, kind, title]).sort(), [
-    ['auth', 'sign-in', 'Codebuddy needs to sign in again'],
-    ['credits', 'top-up', 'Codebuddy needs a top-up'],
-    ['policy-audit', 'plan-limit', 'Codebuddy hit its plan limit - resets 2026-11-29 14:02 UTC+8']
+    ['auth', 'sign-in', 'Codebuddy (WorkBuddy) needs to sign in again'],
+    ['credits', 'top-up', 'Codebuddy (WorkBuddy) needs a top-up'],
+    ['policy-audit', 'plan-limit', 'Codebuddy (WorkBuddy) hit its plan limit - resets 2026-11-29 14:02 UTC+8']
   ]);
 });
 
@@ -291,4 +291,11 @@ test('notices routes validate dismissals, keep auth and persist private state', 
     child.kill();
     await exit;
   }
+});
+
+test('a codebuddy limit or sign-in names the WorkBuddy account (T33)', async () => {
+  const { noticeFor } = await import('../src/notices.mjs');
+  assert.equal(noticeFor({ class: 'rate_limit', resetMinutes: 30 }, { agent: 'codebuddy' }).title, 'Codebuddy (WorkBuddy) hit its plan limit - resets in 30 min');
+  assert.equal(noticeFor({ class: 'auth' }, { agent: 'codebuddy' }).title, 'Codebuddy (WorkBuddy) needs to sign in again');
+  assert.equal(noticeFor({ class: 'auth' }, { agent: 'kimi' }).title, 'Kimi needs to sign in again');
 });
