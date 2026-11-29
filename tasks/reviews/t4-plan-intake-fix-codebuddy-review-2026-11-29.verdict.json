@@ -1,0 +1,45 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "t4-plan-intake-fix",
+  "base": "5d3224b",
+  "head": "dd2e044",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/plan-intake.mjs",
+      "line": 110,
+      "summary": "Gate-first ordering suppresses the cross-revision skip reason for a task that is also gate-blocked. Verified scenario: r1 job for task B is dispatched, r2 authorizes B with dependsOn A where A is queued (dispatchGate -> dependency-pending); submitReadyPlanTasks submitted A and returned skipped: [], so B was neither submitted nor explained. Non-blocking: B is legitimately not dispatchable and gate-blocked tasks were already silent before the fix, so this is an observability gap in the new skip-reason path, not a resubmission/correctness defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/plan-intake.mjs",
+      "line": 31,
+      "summary": "Any non-final job for planId+planTaskId now hard-blocks the next revision until it reaches accepted/cancelled/superseded. Scenario: an r1 worker left dispatched with no report means r2 can never dispatch from intake until another actor finalizes r1. This is the lead's explicitly required behavior (r1 dispatched blocks r2; r2 goes only after r1 is cancelled/superseded/accepted), recorded as an operational consequence: future supervisor-tick wiring must own finalizing old jobs. Not a defect in this diff."
+    }
+  ],
+  "checks": [
+    "git diff --name-status 5d3224b dd2e044: only src/plan-intake.mjs and test/plan-intake.test.mjs modified, both on the brief Files allowlist; no out-of-scope edits",
+    "git diff --name-status c481399 dd2e044 (cumulative): only the two allowlisted new files added (137 + 242 lines)",
+    "node --check src/plan-intake.mjs: exit 0",
+    "node --test test/plan-intake.test.mjs: 15 tests (12 top-level + 3 subtests), 15 pass, 0 fail, 0 skipped",
+    "npm test: 1411 tests, 1411 pass, 0 fail, 0 skipped",
+    "Cross-revision state matrix over all 13 JOB_STATES: only accepted/cancelled/superseded release r2; blocked, needs-clarification, awaiting-orchestrator, dispatch-unknown, dispatched, verifying, queued, running, qualified, awaiting-retry all hold it",
+    "Same-revision active r1 job -> submitReadyPlanTasks returns {submitted:[],skipped:[]} (silent skip); r2 current -> exactly one skip entry naming r1 job id/state/revision",
+    "Release-on-final probe for cancelled/superseded/accepted: r1 dispatched blocked r2, then r2 submitted exactly one new job with planRevision 2",
+    "Three-revision probe (r1 dispatched + r2 verifying, r3 current): nothing submitted; reason prefers the cross-revision r2 job, confirming the activeJobs selection rule at src/plan-intake.mjs:15",
+    "Keying probe: jobs with a different planTaskId or planId do not block",
+    "dispatchGate purity probe: dispatchGate(plan,{taskId}) did not mutate the plan object",
+    "grep over src/: no importer of checkPlanTasks/readyPlanTasks/submitReadyPlanTasks/planTaskPackage outside the two allowlisted files, so the checkPlanTasks return-shape change breaks no current caller",
+    "Karpathy guidelines (AGENTS.md rule 10) checked: simplicity, surgical scope, gate delegation, verify step run"
+  ],
+  "unverified": [
+    "Future integration: plan-intake.mjs is not wired into the assessment.mjs tick in this diff, so end-to-end tick behavior and the ESM import graph after wiring were not executed",
+    "Live dispatch / services: constraints forbid servers on 7317/7417 and external network; all submissions used a fake submit with temp stores, so real Hermes dispatch, lane eligibility and JEV were not exercised",
+    "Two-process simultaneous submitReadyPlanTasks race on the same brief filename was not stress-tested; round-1 EEXIST-shape and differing-content checks are unchanged",
+    "gate-push diff gate was not run (no tool/network in this review); scope was confirmed by direct git diff --name-status inspection against the allowlist",
+    "Multiple revisions of one plan coexisting in planStore were not exercised; createPlanStore.put overwrites by plan id, so only the latest revision was tested"
+  ]
+}
