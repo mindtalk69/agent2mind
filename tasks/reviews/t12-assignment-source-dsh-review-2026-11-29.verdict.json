@@ -1,0 +1,75 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "t12-assignment-source",
+  "base": "bac6d5a",
+  "head": "caf5585",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "tasks/T12-assignment-source.task.json",
+      "line": 18,
+      "summary": "The recorded orchestrator exception is invalid/ineffective, so the direct implementation of config-writing files is not authorized by the delegation gate. Run `node src/cli.mjs assign agent2mind --task tasks/T12-assignment-source.task.json --no-record --json`: it returns `decision: \"delegate\"` (selected qwen) because `taskType:\"core\"` has ready capable lanes and the task does not set `reservedForOrchestrator: true`, so the exception is never evaluated. Force the exception path with `\"reservedForOrchestrator\": true` (temp copy) and it returns `decision: \"blocked\"` (exit 4) with `limits.minutes: 60 exceeds the policy maximum of 30` (live `data/strategy.json` policy.delegation.maxDirectExecutionMinutes = 30; see `src/delegation.mjs:28` and `:351`). Fix: add `reservedForOrchestrator: true` and set `limits.minutes` to 30 (or lower) in both the top-level `limits` (line 18) and `orchestratorException.limits` (line 26), then re-run the gate and record the `orchestrator-exception` decision. The code diff itself needs no change."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/scaffold.mjs",
+      "line": 311,
+      "summary": "Only `buildPlan` now builds the lane table from fleet.json; `bootstrapPlan` (`src/scaffold.mjs:311`, written to AGENTS.md/CLAUDE.md at `:317-325`) and the `policy` command (`src/cli.mjs:850`, written at `:881-883`) still call `laneBlock(strategy, cfg.agents, {overrides: cfg.lanes})` without `lanes`. Concrete: after T12's Apply writes the 10-row agent2mind table, `node src/cli.mjs policy agent2mind --yes` replaces it with the 1-row opencode table (I measured 1 row via the legacy call vs 10 rows via the buildPlan call); fleet.json stays 10. `src/scaffold.mjs` and `src/cli.mjs` are outside the brief's Files allowlist, so this is a follow-up task: pass the project's fleet.json lanes to `laneBlock` in those two callers."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "AGENTS.md",
+      "line": 71,
+      "summary": "The repo still tells the operator the T12 bug is open: `AGENTS.md:71-76` says \"Do not run Apply ... until PRD task T12 is fixed: it rebuilds each project's fleet.json ... and would drop nine lanes\" and repeats the lane-table/fleet.json disagreement as a known gap; `docs/prd/2026-11-27-autonomous-loop.md:117` still says \"Until fixed, Apply would rebuild agent2mind's fleet.json with 1 lane instead of 10\" and does not record the fix. Both are false after this branch and the first stops the operator deploying it. `AGENTS.md` is outside the brief's Files allowlist and the listed PRD is unchanged, so this is a lead-owned follow-up when accepting T12."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 413,
+      "summary": "A lane the strategy *does* list is still rebuilt from strategy settings (`src/strategy.mjs:389-418`), not kept verbatim. With the real agent2mind data, opencode's lane changes `\"review\" -> \"API & integration\"`, `effort` becomes `null`, and `provider`/`providerFallback`/`providerModels`/`fallbackModels`/`usedHere` are added; lines 413-416 delete `provider*` from a listed lane when the strategy has none, so a saved provider pin can be lost. The brief only promises unlisted lanes are unchanged and the test asserts exactly that, so T12 need not stop this; a follow-up should merge listed lanes field-by-field if fleet.json is meant to be the source for every field."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 424,
+      "summary": "`usedHere` is scan-derived history, but the kept-lane branch (`src/strategy.mjs:424-428`) refreshes only `ready`/`dispatchable`; an unlisted lane dispatched after the last Apply stays `usedHere: false` forever, so `src/capabilities.mjs:107` and the orchestrator's \"give assigned lanes with usedHere: false bounded work\" rule keep under-reporting its use. Low impact (history, not permission) and the brief's \"unchanged\" makes the freeze defensible; a one-line refresh next to ready/dispatchable would fix it."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 1912,
+      "summary": "The Projects-tab pending rule and mergeFleet use opposite precedence for the hand-edited case where the same id is in both `agents` and `removed`: `public/app.js:1912-1918` hides the lane and labels the row \"strategy · pending Apply\" (removed wins), while `mergeFleet` keeps it because `listed.has(prev.agent)` short-circuits the drop (`src/strategy.mjs:423`). Also, `removed` without an `agents` array shows no pending even though Apply would drop the lane. No UI button produces either state (assign clears removed; remove clears agents), so this is a hand-edit/direct-POST-only inconsistency."
+    }
+  ],
+  "checks": [
+    "git diff bac6d5a caf5585 read in full; --stat = 7 files +157/-14; every changed path is in the brief's Files allowlist; docs/prd/2026-11-27-autonomous-loop.md is listed but unchanged; git diff --check clean",
+    "node --check passes on public/app.js, src/projects.mjs, src/strategy.mjs; no dependency/lockfile change; no secret in the diff",
+    "Brief item 1 (mergeFleet keeps unlisted lanes, drops only removed): code read at src/strategy.mjs:381-439 plus new test test/strategy.test.mjs:376-409; 10 lanes kept, pins/flags/verifiedAt preserved, kimi ready:false, grok+copilot dropped",
+    "Brief item 2 (assignProjectAgents remove/assign): code at src/projects.mjs:37-48 plus new test test/projects.test.mjs:78-88",
+    "Brief item 3 (loadStrategy forgets applied removal in memory): code at src/strategy.mjs:86-93 plus new test test/strategy-removed.test.mjs:14-27; strategy file retains the original removed list",
+    "Brief item 4 (buildPlan table + maxConcurrent from final fleet): code at src/strategy.mjs:619,628-632; new test plus in-memory buildPlan reproduction with the branch's 10-lane fleet gave 10 lanes, 10 table rows, maxConcurrent 7",
+    "Brief item 5 (Projects tab pending rule): public/app.js:1908-1928 read; add/remove/apply state transitions traced; normal flows consistent, hand-edited edge in N3",
+    "Brief item 6 (regression): reproduced with buildPlan; explicit removal removed grok+copilot gave 8 lanes, 8 rows, maxConcurrent 6",
+    "Brief item 7 (npm test green): 1345 tests, 1345 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (19.5 s); focused T12 files 28/28; strategy+projects 27/27",
+    "node src/cli.mjs plan (brief verify) exit 0, 3 files would change (bedool); inspected: bedool lane objects and policy unchanged before/after, doc diff is row order (strategy -> fleet order) and the generated date only",
+    "global laneBlock(s) path: code read at src/strategy.mjs:450-461 and existing tests at test/strategy.test.mjs:328,334; global call has no ids/lanes so it stays the roster path",
+    "removal flow end to end traced: Projects Remove -> projects[name].removed -> buildPlan/mergeFleet drops the lane -> loadStrategy filters removed against scan fleetAgents -> assign clears it; UI /api/apply saves then rescans (public/app.js:10793-10798)",
+    "delegation gate run read-only with --no-record: as-is decision=delegate (qwen); with reservedForOrchestrator=true decision=blocked (exit 4), limits.minutes 60 exceeds policy max 30; no T12 record exists in ~/.config/agent2mind/assignments.jsonl",
+    "lane-table writer divergence measured: legacy laneBlock(strategy,['opencode'],{overrides}) = 1 row vs buildPlan laneBlock(...,{lanes}) = 10 rows",
+    "no fleet.json written outside tmp by tests: git status clean; worktree docs/agents/fleet.json mtime 02:28:08 (pre-test); new test uses mkdtemp + AGENT2MIND_DATA/AGENT2MIND_STATE; plan step is read-only",
+    "no server started on 7317/7417; no external network; all probes local and read-only"
+  ],
+  "unverified": [
+    "The Projects tab was not exercised in a live browser (servers on 7317/7417 are out of scope); renderProjects was reviewed statically and the server routes traced.",
+    "The real Apply was not run (read-only). Lane retention, removal and table results come from unit tests and an in-memory buildPlan against the branch's fleet.json; no project file was written.",
+    "No T12-assignment-source record exists in ~/.config/agent2mind/assignments.jsonl, so B1 is reproduced from the branch task JSON and the live policy, not from an original gate transcript.",
+    "Lane-table churn across all projects was not exhaustively diffed; only the three files the plan reports (bedool) were inspected."
+  ]
+}
