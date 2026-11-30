@@ -218,3 +218,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-30 | dsh | review | tasks/reviews/role-effort-fallback-dsh-r2.* | merged | RV1 r2 accept f40245f; S3 (quoted/digit-initial key swallowed) fixed by lead eeef426, regression test fails on old code; npm test 1546/1546
 2026-11-30 | claude | integration | role-effort-fallback | merged | main d6dd02b pushed with operator approval; worker branches cleaned; 7417 restarted (new code live), 7317 needs sudo restart
 2026-11-30 | qwen | core | src/role-validate.mjs src/server.mjs public/roles.js + tests | dispatched | N1 reviewer native role (plan reviewer-native-role r1)
+2026-11-30 | qwen | core | src/role-validate.mjs src/server.mjs public/roles.js + tests | merged | N1 into integration branch; 1553/1553, gate-push accept 0.92; new tests fail on base
