@@ -2,10 +2,10 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-11-28T05:53:27.478Z",
+  "updated": "2026-11-30T08:15:37.482Z",
   "reviewed": "2026-11-17",
   "policy": {
-    "maxConcurrent": 10,
+    "maxConcurrent": 11,
     "onlyCoordinatorDispatches": true,
     "exclude": [
       "claude"
@@ -230,6 +230,25 @@
       ],
       "verifiedAt": "2026-11-28T17:17:44.272Z",
       "verifiedBy": "run agent-copilot-store-cache-fix 2026-11-28T10:38:51.677Z"
+    },
+    {
+      "agent": "omp",
+      "lane": "core implementation",
+      "model": "openrouter/tencent/hy4-flash",
+      "ready": true,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "core"
+      ],
+      "flags": "-p --auto-approve --model openrouter/tencent/hy4-flash",
+      "note": "Operator added omp (oh-my-pi 19.3.0) on 2026-11-30. Runs on its own OpenRouter login (modelRoles default tencent/hy4-flash). Dispatch via the generic template A2M_RUN_OMP=omp + OMP_FLAGS. Live verify OK 2026-11-30; no project outcome yet, so keep to bounded tasks until ~3 logged dispatches (laneRule).",
+      "caveats": [
+        "new lane: no logged dispatches yet"
+      ],
+      "verifiedAt": "2026-11-30T08:15:37.482Z",
+      "verifiedBy": "live verify POST /api/agents/omp/verify 2026-11-30"
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits)."

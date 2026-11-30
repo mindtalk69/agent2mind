@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-29T09:22:59.235Z",
+  "updated": "2026-11-30T08:14:48.192Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -236,6 +236,20 @@
       "baseFlags": "",
       "extraFlags": "",
       "note": "",
+      "provider": "",
+      "providerFallback": [],
+      "providerModels": {}
+    },
+    {
+      "id": "omp",
+      "enabled": true,
+      "lane": "core implementation",
+      "model": "openrouter/tencent/hy4-flash",
+      "effort": "",
+      "modelFlag": "--model",
+      "baseFlags": "-p --auto-approve",
+      "extraFlags": "",
+      "note": "oh-my-pi CLI on its own OpenRouter login; added 2026-11-30",
       "provider": "",
       "providerFallback": [],
       "providerModels": {}
