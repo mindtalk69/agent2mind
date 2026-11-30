@@ -1,0 +1,39 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "role-effort-fallback-r2",
+  "base": "0d7d44e",
+  "head": "f40245f",
+  "findings": [
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "src/role-apply.mjs",
+      "line": 123,
+      "summary": "New held-line logic swallows a top-level key that isTop (:65, /^[A-Za-z_]/) does not recognise. Concrete temp-config scenario: fallback_providers followed by a quoted top-level key `\"gateway\":` and its indented `  port: 7317`; writeHermesModel with a non-empty fallback returns ok:true, `\"gateway\":` is held as if a comment (:125), the indented child matches the list-line branch (:124) and clears held, so the key and child are silently deleted (PyYAML before keys model,fallback_providers,gateway; after keys model,fallback_providers). Same for fallback:[] removal and for digit-initial keys. The file still parses, so the loss is silent. Not reachable from the current Hermes config (all 29 live top-level keys are plain [A-Za-z_]), so non-blocking, but the fix's stated rule 'the replaced block runs to the next top-level key' is not fully implemented; extend isTop/the boundary check to quoted and digit-initial keys and add a probe."
+    }
+  ],
+  "checks": [
+    "git diff 0d7d44e f40245f: 10 files, +170/-10; production changes are exactly src/role-apply.mjs, src/role-validate.mjs, src/role-capabilities.mjs, plus tests/plan/log; no package.json or dependency change",
+    "git diff f40245f HEAD -- src test public is empty; the worktree code is exactly head f40245f, so the suite result below is the head's result",
+    "npm test -> 1..1542, # tests 1545, # pass 1545, # fail 0, # cancelled 0, # skipped 0, # todo 0, exit 0",
+    "node --test test/role-apply.test.mjs test/role-validate.test.mjs test/role-capabilities.test.mjs test/roles-routes.test.mjs -> 31/31 pass, 0 fail",
+    "node --check src/role-apply.mjs src/role-validate.mjs src/role-capabilities.mjs -> pass; git diff --check 0d7d44e f40245f -> clean",
+    "B1 verified closed: blank line between entries, column-0 comment between entries, blank immediately after the key, list at EOF (replace and remove), banner directly before the next key, blank+banner before the next key, CRLF input and no trailing newline all return ok:true and parse with PyYAML before and after; exactly one fallback_providers key, no orphan list lines, next key/banner preserved, readback matches the new fallback",
+    "B1 verified on a temp copy of the live ~/.hermes/config.yaml with an injected middle fallback_providers (blank+comment between entries): replace keeps gateway and appends the new list; remove deletes the list and keeps gateway; both parse with PyYAML",
+    "S1 verified closed at the route: five malformed-entry payloads (model with space, empty model, null, missing model, second entry malformed) -> HTTP 400 blocked:true with 'fallback entry N: model must be a non-empty id without spaces' and byte-identical settings.json; non-array -> 'fallback must be a list', unchanged; valid fallback -> 200 and written",
+    "S2 verified closed: writeHermesModel([null]), ([{provider:deepseek}]), ([{provider:deepseek,model:''}]), ([42]) and (['']) all return ok:false 'every fallback entry needs a model' with no throw and the file unchanged; a valid string fallback still works",
+    "Capability change verified: roleCapabilities(hermes, deepseek) gives effort for deepseek-flash, deepseek-v4-pro, deepseek-v4.1, deepseek-v10 and DEEPSEEK-V5, and null for deepseek-v3, deepseek-vl2, deepseek-v and deepseek-v2.5",
+    "New S3 reproduced: a quoted top-level key after the replaced block (with an indented child) is deleted for both replace and removal while ok:true and the file still parses; a digit-initial key is the same class",
+    "N1 not re-raised: the /api/roles/apply route passes v.fallback from fallbackList (always {provider,model} objects) to writeClaudeRole, so the direct-call string gap is unreachable; plan follow-up F7 still proposed",
+    "Live config shape read-only: 29 top-level keys, all plain [A-Za-z_]; temp copies with effort high and fallback add/remove/keep parse with PyYAML and change only model.default, agent.reasoning_effort and the fallback block"
+  ],
+  "unverified": [
+    "No Apply was run against the real ~/.claude/settings.json or ~/.hermes/config.yaml; all writes were to temporary homes, and the live config was only read and copied",
+    "The installed Hermes runtime was not executed; the capability lists still rest on R0's recorded schema evidence, and the v>=4 rule was checked in code only",
+    "The dashboard/UI was not exercised in this round (f40245f does not change it); CSS/layout and live network behaviour were not rendered",
+    "The quoted/digit-initial-key regression was reproduced on synthetic temp configs only; its real-world reachability is inferred from the fixed Hermes schema, not observed",
+    "The full npm test suite uses temp state/env overrides and does not prove live provider behaviour",
+    "The independent RV2 (codebuddy) report was deliberately not read"
+  ]
+}
