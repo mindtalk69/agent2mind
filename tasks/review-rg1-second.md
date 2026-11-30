@@ -5,8 +5,10 @@ Type: review
 ## Goal
 Review branch `agent/codex/review-gate-no-findings-prose-r1d6b62b7622c4095` (head f25c0b5, base 69413db) against
 its brief `tasks/review-gate-no-findings-prose.md` and AGENTS.md "Current direction" (karpathy-guidelines). Verdict
-accept or reject. The first reviewer is codebuddy/hy3. The gate's second reviewer, muse, was held by JEV and cannot be
-re-routed, so this review replaces it. This is review-gate code: high impact, and it must stay fail-closed.
+accept or reject. The first reviewer is codebuddy/hy3, whose report is on branch
+`agent/codebuddy/review-18e80aa2d5341676-codebuddy`. Do NOT read that report before writing your own. The gate's
+second review was held by JEV, and the dsh attempt failed on a missing credential, so this review replaces it. This is
+review-gate code: high impact, and it must stay fail-closed.
 
 Files:
 - tasks/reviews/review-gate-no-findings-prose-second-review-2026-12-01.md
