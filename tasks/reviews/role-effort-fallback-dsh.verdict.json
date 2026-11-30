@@ -1,0 +1,63 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "role-effort-fallback",
+  "base": "4e51eba",
+  "head": "0d7d44e",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/role-apply.mjs",
+      "line": 119,
+      "summary": "writeHermesModel ends an existing fallback_providers block at a blank line or column-0 comment, so entries after it are left orphaned and the appended list makes a previously valid config.yaml invalid YAML while returning ok:true."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/role-validate.mjs",
+      "line": 78,
+      "summary": "validateEffortAndFallback silently drops a fallback entry whose model is empty or contains whitespace, so /api/roles/apply returns 200 with fallback [] and deletes the existing fallbackModel instead of returning 400 and naming the bad value."
+    },
+    {
+      "id": "S2",
+      "severity": "note",
+      "file": "src/role-apply.mjs",
+      "line": 102,
+      "summary": "writeHermesModel throws TypeError on a null/undefined fallback entry and writes the string \"undefined\" for an entry without model; not reachable through /api/roles/apply because validation normalizes first, but direct callers get an exception or a bad value."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/role-apply.mjs",
+      "line": 39,
+      "summary": "writeClaudeRole's Anthropic-only fallback check only inspects object entries with a provider, so a string fallback such as [\"gpt-6.1-sol\"] is written; the server route normalizes strings and blocks it via the registry, so this is a direct-call/defense-in-depth gap."
+    }
+  ],
+  "checks": [
+    "git diff --stat 4e51eba 0d7d44e -> 23 files, +1945/-101; read the full production and test diffs",
+    "npm test -> 1541/1541 pass, 0 fail, 0 cancelled, 0 skipped, exit 0",
+    "node --test test/role-config.test.mjs test/role-capabilities.test.mjs test/role-apply.test.mjs test/role-validate.test.mjs test/roles-routes.test.mjs test/roles-ui.test.mjs test/review-gate.test.mjs test/review-policy.test.mjs test/mai-decision.test.mjs -> 153/153 pass",
+    "node --check on src/role-apply.mjs, src/role-validate.mjs, src/role-capabilities.mjs, src/role-config.mjs, src/server.mjs, src/mai-decision.mjs, src/assessor.mjs, src/review-gate.mjs, public/roles.js -> pass",
+    "git diff --check 4e51eba 0d7d44e -> clean",
+    "writeClaudeRole on temp copies: model/effortLevel/fallbackModel only, unrelated keys kept, null effort keeps effortLevel, [] removes fallbackModel, non-Anthropic object fallback refused before write with the file byte-identical, backups mode 600",
+    "writeHermesModel on a temp copy of the live config shape: model.default/model.provider rewritten, one reasoning_effort line, operator openrouter+deepseek chain applied, no key/base_url written, banners and next key preserved, readback matches, no duplicate top-level keys",
+    "writeHermesModel hostile inputs: newline, 'a: b', '#c', quotes, backslash, tab, leading dash, effort with '#', dict effort, missing agent block and unverified fallback provider all refused before any write with the file unchanged",
+    "writeHermesModel blank line / column-0 comment inside fallback_providers -> B1 reproduced; PyYAML parses the config before Apply and fails after Apply while writeHermesModel returns ok:true",
+    "validateEffortAndFallback malformed fallback entry -> returns ok with fallback [] and apply removes the existing fallbackModel (S1 reproduced against a temp settings.json)",
+    "writeHermesModel fallback [null] -> TypeError before the write (S2); writeClaudeRole fallback ['gpt-6.1-sol'] -> written (N1), while the server route rejects the normalized equivalent via the registry",
+    "/api/roles/apply blocked path: route test asserts 400 blocked:true and settings unchanged for non-Anthropic orchestrator, unsupported effort, bad fallback provider/model, fixed JEV fallback and >3 fallbacks",
+    "GET /api/roles/capabilities: orchestrator effort list, Hermes/OpenRouter reason, unknown role 400, missing token 401",
+    "R6 UI VM tests: no free-text effort/fallback inputs, null effort shows reason, fixed fallback read-only and no fallback on save, per-card capability refetch, reorder/remove/max 3 keep provider+order, Save before capabilities load preserves stored values, Test/Test all never save or apply",
+    "R3/R4 tests: decision-1.1 default and casing, timeout, ordered fallback, no fallback on no_api_key, usage logging without a key; reviewer primary->fallback order with implementer excluded and provider compared only when the lane declares one",
+    "Provider catalog check: openrouter lists google/gemini-3.1-flash-lite, google/gemini-2.5-flash and z-ai/glm-5.1; deepseek lists deepseek-v4-pro; anthropic lists claude-opus-5-5"
+  ],
+  "unverified": [
+    "No Apply was run against the real ~/.claude/settings.json or ~/.hermes/config.yaml; only temp copies were written",
+    "The installed Claude Code 2.1.332 and Hermes runtimes were not executed; the capability lists rely on R0's recorded schema/plugin evidence",
+    "The dashboard was tested through the VM harness, not a real browser; CSS/layout and live network behaviour were not rendered",
+    "Azure Decision deployment-name casing for deployments other than decision-1.1/Decision-1.1 was not tested against Azure",
+    "The full npm test suite uses temp state/env overrides and does not prove live provider behaviour",
+    "The independent RV2 (codebuddy) report was deliberately not read"
+  ]
+}
