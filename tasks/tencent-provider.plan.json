@@ -1,0 +1,24 @@
+{
+  "id": "tencent-provider",
+  "revision": 1,
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "Operator 2026-11-30: codebuddy is the product CLI, Tencent is the provider (CodeBuddy Pro / Token Plan). Rename the provider kind workbuddy -> tencent, keep old kinds loading, and classify codebuddy's quota errors so recovery waits or reroutes correctly.",
+  "outcome": "Provider forms and registry say Tencent (CodeBuddy); existing workbuddy/codebuddy providers load unchanged as kind tencent; codebuddy frequency-limit/quota logs classify as rate_limit/credits.",
+  "stopping": "P1+P2 merged after P3 accept, npm test green, operator approves merge to main.",
+  "tasks": [
+    { "id": "P1", "objective": "Rename provider kind workbuddy -> tencent (brief tasks/agent-qwen-tencent-provider-kind.md).", "taskType": "core", "capabilities": ["core"], "owner": "qwen",
+      "files": ["src/provider-kinds.mjs", "src/provider-discovery.mjs", "src/provider-adapters.mjs", "src/provider-vault.mjs", "public/catalog.js", "public/icons/providers/tencent.svg", "test/providers-six.test.mjs"],
+      "acceptance": ["kind tencent with label 'Tencent (CodeBuddy)'", "KIND_ALIASES maps workbuddy and codebuddy to tencent", "never-probed and discovery refusal keep holding for all three names", "npm test green"],
+      "verify": "node --test test/providers-six.test.mjs && npm test", "dependsOn": [], "impact": "moderate", "routine": false },
+    { "id": "P2", "objective": "Classify codebuddy quota errors (brief tasks/agent-dsh-codebuddy-quota-errors.md).", "taskType": "tail", "capabilities": ["tail"], "owner": "dsh",
+      "files": ["src/delegation.mjs", "test/delegation.test.mjs"],
+      "acceptance": ["frequency limit / quota_token_limit -> rate_limit", "quota_balance_exhausted / 20097 / month allocated quota exceeded -> credits", "existing classifications unchanged", "npm test green"],
+      "verify": "node --test test/delegation.test.mjs && npm test", "dependsOn": [], "impact": "moderate", "routine": false },
+    { "id": "P3", "objective": "Independent review of P1+P2 (exact base/head at dispatch).", "taskType": "review", "capabilities": ["review"], "owner": "codebuddy", "origin": "reviewer-gate",
+      "files": ["tasks/reviews/tencent-provider-codebuddy.md", "tasks/reviews/tencent-provider-codebuddy.verdict.json"],
+      "acceptance": ["Findings with file:line and severity", "Checks performed and areas not verified"],
+      "verify": "test -s tasks/reviews/tencent-provider-codebuddy.md", "dependsOn": ["P1", "P2"], "impact": "moderate", "routine": false }
+  ],
+  "operatorDecisions": [ { "date": "2026-11-30", "decision": "codebuddy = CLI, Tencent = provider; plan the rename and quota-error handling as a small task (operator: yes).", "by": "operator" } ]
+}
