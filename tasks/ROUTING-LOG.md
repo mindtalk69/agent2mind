@@ -207,3 +207,12 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | codex | core | src/verify.mjs, src/scan.mjs | merged | T32b live test sources env.sh like a dispatch; probe reads stderr help; codebuddy+dsh accept
 2026-11-29 | muse | ui | public/app.js, test/fleet-live-test.test.mjs | dispatched | T32 UI: Fleet/Verify live Test button; JEV accept 0.84
 2026-11-29 | muse | ui | public/app.js, test/fleet-live-test.test.mjs | merged | Fleet/Verify live Test button (T32 UI done); agy+dsh accept; at merge: no Test button for branch agents, live-result body text
+2026-11-29 | qwen | core | src/review-gate.mjs, test/review-gate.test.mjs | dispatched | role-effort-fallback R4 reviewer fallback order; JEV escalate (conf 0.19, inScope 0.31, level best); operator approved dispatch despite JEV
+2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | dispatched | role-effort-fallback R6 effort select + ordered fallback picker; JEV escalate (conf 0.50, inScope 0.67, level best); operator approved dispatch despite JEV
+2026-11-29 | qwen | core | src/review-gate.mjs, test/review-gate.test.mjs | merged | role-effort-fallback R4 reviewer fallback order; 1 commit, gate-push accept (tests 0.91); merged into claude/role-effort-fallback, branch review RV1/RV2 pending
+2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | fixed | role-effort-fallback R6 picker; review B1: Save before capabilities load wiped stored fallback/effort; sent back with fix spec
+2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | merged | role-effort-fallback R6 + fix 1 into claude/role-effort-fallback; gate-push accept both; branch review RV1/RV2 pending
+2026-11-30 | dsh, codebuddy | review | tasks/reviews/role-effort-fallback-{dsh,codebuddy}.* | dispatched | RV1/RV2 on 4e51eba..0d7d44e, operator approved despite earlier JEV escalation
+2026-11-30 | codebuddy | review | tasks/reviews/role-effort-fallback-codebuddy.* | merged | RV2 accept; S1 = same Hermes block bug as dsh B1; notes N1/N2 -> F5/F6
+2026-11-30 | dsh | review | tasks/reviews/role-effort-fallback-dsh.* | merged | RV1 reject B1 (Hermes fallback block orphaned after blank/comment line); fixed by lead in f40245f with S1/S2 + codebuddy N3; N1 -> F7; re-review dispatched
+2026-11-30 | dsh | review | tasks/reviews/role-effort-fallback-dsh-r2.* | merged | RV1 r2 accept f40245f; S3 (quoted/digit-initial key swallowed) fixed by lead eeef426, regression test fails on old code; npm test 1546/1546

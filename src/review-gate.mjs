@@ -26,10 +26,16 @@ export async function reviewedRefsFor(job, { exec = execGit } = {}) {
 
 export function reviewersFor(job, { lanes = [], roles = {} } = {}) {
   const role = roleConfig(roles.roles || roles, 'reviewer');
-  const preferred = lanes.find((lane) => lane.model === role.model
-    && (!lane.provider || lane.provider === role.provider));
-  return pickReviewers({ task: job.task, lanes, implementer: job.steps?.dispatch?.agent,
-    reviewerRole: preferred?.agent });
+  const implementer = job.steps?.dispatch?.agent;
+  // Walk the role's primary model first, then its fallback list in order:
+  // the first candidate with a usable lane decides which reviewer goes first.
+  const candidates = [{ provider: role.provider, model: role.model }, ...(role.fallback || [])];
+  const preferred = candidates
+    .map((candidate) => lanes.find((lane) => lane.model === candidate.model
+      && (!lane.provider || lane.provider === candidate.provider)
+      && lane.agent !== implementer))
+    .find((lane) => lane);
+  return pickReviewers({ task: job.task, lanes, implementer, reviewerRole: preferred?.agent });
 }
 
 export function reviewTaskFor(job, reviewer) {

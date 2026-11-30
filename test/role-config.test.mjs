@@ -29,7 +29,43 @@ test('normalizeRole clamps out-of-range numerics and drops whitespace models', (
   assert.equal(r.temperature, null, 'temperature >2 is rejected');
   assert.equal(r.maxTokens, null, 'negative maxTokens rejected');
   assert.equal(r.retries, null, 'retries >10 rejected');
-  assert.deepEqual(r.fallback, ['opus']);
+  assert.deepEqual(r.fallback, [{ provider: 'anthropic', model: 'opus' }], 'legacy string -> role provider');
+});
+
+test('fallback: ordered {provider, model}, cross-provider, max 3, deduped, never the primary', () => {
+  const r = normalizeRole('hermes', {
+    provider: 'openrouter', model: 'google/gemini-3.1-flash-lite',
+    fallback: [
+      { provider: 'openrouter', model: 'google/gemini-2.5-flash' },
+      { provider: 'deepseek', model: 'deepseek-v4-pro' },
+      'google/gemini-2.5-flash',
+      { provider: 'openrouter', model: 'google/gemini-3.1-flash-lite' },
+      { provider: 'openrouter', model: 'z-ai/glm-5.1' },
+      { provider: 'openrouter', model: 'z-ai/glm-5.3' },
+      { provider: 'x', model: 'bad model' }, null, 7
+    ]
+  });
+  assert.deepEqual(r.fallback, [
+    { provider: 'openrouter', model: 'google/gemini-2.5-flash' },
+    { provider: 'deepseek', model: 'deepseek-v4-pro' },
+    { provider: 'openrouter', model: 'z-ai/glm-5.1' }
+  ]);
+});
+
+test('roles.json written before the {provider, model} change loads with the same models', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-roles-legacy-'));
+  const file = path.join(dir, 'roles.json');
+  fs.writeFileSync(file, JSON.stringify({ version: 1, roles: { orchestrator: { provider: 'anthropic', model: 'claude-opus-5-5', fallback: ['claude-sonnet-5-5', 'claude-haiku-5-5'] } } }));
+  assert.deepEqual(loadRoles({ file }).roles.orchestrator.fallback, [
+    { provider: 'anthropic', model: 'claude-sonnet-5-5' },
+    { provider: 'anthropic', model: 'claude-haiku-5-5' }
+  ]);
+});
+
+test('roleConfig resolves a provider-less fallback entry to the provider the role runs', () => {
+  const roles = normalizeRoles({ roles: { orchestrator: { model: 'opus', fallback: ['sonnet'] } } }).roles;
+  assert.deepEqual(roles.orchestrator.fallback, [{ provider: '', model: 'sonnet' }], 'store keeps it unset');
+  assert.deepEqual(roleConfig(roles, 'orchestrator').fallback, [{ provider: 'anthropic', model: 'sonnet' }]);
 });
 
 test('reviewer policy only accepts the four known values; unknown -> null', () => {

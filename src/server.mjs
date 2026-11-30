@@ -44,6 +44,7 @@ import { providerEnvKey } from './provider-kinds.mjs';
 import * as RC from './role-config.mjs';
 import * as RA from './role-apply.mjs';
 import * as RV from './role-validate.mjs';
+import { roleCapabilities } from './role-capabilities.mjs';
 import * as RR from './role-runtime.mjs';
 import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
@@ -788,13 +789,20 @@ const server = http.createServer(async (req, res) => {
       // The registry the GET returned is the source of truth: role, provider and
       // model are validated server-side before anything is written.
       const providers = PR.loadProviders().providers;
-      const v = RV.validateRoleAssignment(b.roleId, { provider: b.provider, model: b.model }, providers);
-      if (!v.ok) return json(res, 400, { ok: false, error: v.errors.join('; '), errors: v.errors });
       const stored = RC.loadRoles().roles;
+      // Effort and fallback are checked too (T20): the request's values when sent, else the
+      // saved role's, so Apply never pushes a stored value the runtime cannot take.
+      const saved = (b && typeof b.roleId === 'string' && stored[b.roleId]) || {};
+      const v = RV.validateRoleAssignment(b.roleId, {
+        provider: b.provider, model: b.model,
+        reasoningEffort: b.reasoningEffort !== undefined ? b.reasoningEffort : saved.reasoningEffort,
+        fallback: b.fallback !== undefined ? b.fallback : saved.fallback
+      }, providers);
+      if (!v.ok) return json(res, 400, { ok: false, blocked: true, error: v.errors.join('; '), errors: v.errors });
       const read = RA.readRole(v.roleId, { home: HOME });
       const recorded = (stored[v.roleId] && stored[v.roleId].model) || null;
       const before = read && read.ok ? (read.model ?? null) : recorded;
-      let result = RA.applyRole(v.roleId, { provider: v.provider, model: v.model }, { home: HOME });
+      let result = RA.applyRole(v.roleId, { provider: v.provider, model: v.model, reasoningEffort: v.reasoningEffort, fallback: v.fallback }, { home: HOME });
       if (result && result.ok !== true && /no file target/.test(String(result.error || ''))) {
         // Runtime roles (jev-decision, ms-decision, reviewer) take effect through
         // the roles store; recording provider+model there is this role's apply.
@@ -813,6 +821,15 @@ const server = http.createServer(async (req, res) => {
       const b = await body(req);
       const result = RC.restoreRoleBackup(b.backup);
       return json(res, 200, result);
+    }
+    // What the role's runtime supports for the provider/model being edited (effort values or the
+    // reason there are none, and the fallback kind). Read-only; the Settings picker calls it on change.
+    if (url.pathname === '/api/roles/capabilities' && req.method === 'GET') {
+      const q = url.searchParams;
+      const roleId = q.get('role') || '';
+      if (!RC.ROLES.includes(roleId)) return json(res, 400, { ok: false, error: `unknown role "${roleId}"` });
+      return json(res, 200, { ok: true, roleId, maxFallback: RC.MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
     }
     if (url.pathname === '/api/roles/usage' && req.method === 'GET') {
       return json(res, 200, { ok: true, usage: RR.readModelUse({ limit: Number(url.searchParams.get('limit')) || 100 }) });

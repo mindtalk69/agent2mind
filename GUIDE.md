@@ -440,19 +440,24 @@ On the **Architecture** tab, each worker panel can switch between its standard c
 The **Settings** tab hosts the five global roles — one provider + model each, separate from
 per-project worker lanes:
 
-| Role | Where its model is applied |
-|---|---|
-| Orchestrator (Claude, lead) | `~/.claude/settings.json` → `"model"` |
-| Assistant / Hermes | `~/.hermes/config.yaml` → `model.default` / `model.provider` |
-| JEV Decision | decision assessor (pinned `jev-latest`) |
-| MS Decision | Microsoft Decision assessor (pinned `microsoft-decision-1.1`) |
-| Reviewer | default reviewer model + reviewer policy |
+| Role | Where its model is applied | Effort | Fallback (max 3, in order) |
+|---|---|---|---|
+| Orchestrator (Claude, lead) | `~/.claude/settings.json` → `"model"` | `effortLevel`: low / medium / high / xhigh | `fallbackModel` (Anthropic models only) |
+| Assistant / Hermes | `~/.hermes/config.yaml` → `model.default` / `model.provider` | `agent.reasoning_effort` for DeepSeek `deepseek-flash` and v4+ (none/low/medium/high/max); none on OpenRouter (Hermes clamps per model) | top-level `fallback_providers: [{provider, model}]`; providers openrouter, deepseek, anthropic, gemini |
+| JEV Decision | decision assessor (pinned `jev-latest`) | none (API has no effort) | fixed: MS Decision |
+| MS Decision | Microsoft Decision assessor (default deployment `decision-1.1`) | none | other deployments of the same provider, tried on `http_error` / `api_error` |
+| Reviewer | default reviewer model + reviewer policy | none yet | next reviewer models, implementer lane skipped |
 
 Per role you set provider, primary + fallback models, reasoning effort, temperature, max tokens,
-timeout and retries. The provider list in the tab carries each registered provider's `models`
+timeout and retries. Effort is a select offered only where the role's runtime supports it (otherwise
+the card shows why), and fallbacks are picked from the provider catalog, not typed;
+`GET /api/roles/capabilities?role=&provider=&model=` returns what a role supports. A role with no
+effort set leaves the runtime's own value alone; an empty fallback list removes the runtime's list. The provider list in the tab carries each registered provider's `models`
 exactly as `providers.json` holds them — the registry is the source of truth. **Test** runs a real
 connection/model-availability check (latency, model listed). **Apply** validates server-side first
-(known role, registered provider, model listed by the provider when it lists any) and then writes
+(known role, registered provider, model listed by the provider when it lists any; the orchestrator
+must be Anthropic; effort must be one the role supports; each fallback must be registered and
+well-formed — otherwise 400 `blocked` and nothing is written) and then writes
 the role to its real config target with a backup and drift readback
 `{ok, roleId, provider, model, before}`; for the runtime roles (JEV/MS Decision, Reviewer) apply
 records the selection in `roles.json` and `before` is the previously recorded model. **Save**

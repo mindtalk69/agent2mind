@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readClaudeModel, writeClaudeModel, readHermesModel, writeHermesModel, readRole, applyRole } from '../src/role-apply.mjs';
+import { readClaudeModel, writeClaudeModel, writeClaudeRole, readHermesModel, writeHermesModel, readRole, applyRole } from '../src/role-apply.mjs';
 
 function fixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-apply-'));
@@ -64,4 +64,159 @@ test('dispatcher routes file-backed roles and refuses runtime-only roles', () =>
   assert.match(r.error, /no file target/);
   const a = applyRole('reviewer', { provider: 'kimi', model: 'k3.1-pro' }, { home });
   assert.equal(a.ok, false);
+});
+
+test('orchestrator: effortLevel and fallbackModel written, kept or removed exactly as specified (R2a)', () => {
+  const home = fixture();
+  const file = path.join(home, '.claude', 'settings.json');
+  const raw = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+  const w = applyRole('orchestrator', { model: 'claude-opus-5-5', reasoningEffort: 'high',
+    fallback: [{ provider: 'anthropic', model: 'claude-sonnet-5-5' }, { provider: 'anthropic', model: 'claude-haiku-5-5' }] }, { home });
+  assert.equal(w.ok, true, w.error);
+  assert.deepEqual([raw().model, raw().effortLevel, raw().fallbackModel], ['claude-opus-5-5', 'high', ['claude-sonnet-5-5', 'claude-haiku-5-5']]);
+  assert.deepEqual(raw().env, { KEEP: '1' }, 'unrelated keys preserved');
+  const r = readClaudeModel(home);
+  assert.deepEqual([r.effort, r.fallback], ['high', ['claude-sonnet-5-5', 'claude-haiku-5-5']]);
+
+  // Unset effort leaves effortLevel (Claude Code /effort also writes it); empty fallback removes fallbackModel.
+  applyRole('orchestrator', { model: 'claude-opus-5-5', reasoningEffort: null, fallback: [] }, { home });
+  assert.equal(raw().effortLevel, 'high');
+  assert.equal('fallbackModel' in raw(), false);
+  // Undefined fallback keeps whatever is there.
+  writeClaudeRole({ fallback: ['claude-sonnet-5-5'] }, { home });
+  writeClaudeRole({ model: 'claude-opus-5-5' }, { home });
+  assert.deepEqual(raw().fallbackModel, ['claude-sonnet-5-5']);
+
+  const backups = fs.readdirSync(path.join(home, '.claude')).filter((n) => n.includes('.bak'));
+  // backupFile stamps to the millisecond, so writes in the same ms share one name (follow-up);
+  // what matters here is that a backup exists and is owner-only.
+  assert.ok(backups.length >= 1, 'backed up');
+  for (const b of backups) assert.equal(fs.statSync(path.join(home, '.claude', b)).mode & 0o777, 0o600);
+});
+
+test('orchestrator: a non-Anthropic fallback is refused and nothing is written (R2a)', () => {
+  const home = fixture();
+  const file = path.join(home, '.claude', 'settings.json');
+  const before = fs.readFileSync(file, 'utf8');
+  const w = applyRole('orchestrator', { model: 'claude-opus-5-5', fallback: [{ provider: 'azure-openai', model: 'gpt-6.1-sol' }] }, { home });
+  assert.equal(w.ok, false);
+  assert.match(w.error, /Anthropic models only/);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+// A config shaped like the live ~/.hermes/config.yaml: banners, an agent block with
+// reasoning_effort, sections after it.
+function hermesHome(extra = []) {
+  const home = fixture();
+  fs.writeFileSync(path.join(home, '.hermes', 'config.yaml'), [
+    'model:', '  default: "deepseek-flash"', '  provider: "deepseek"',
+    '# ====', '# Agent Behavior', '# ====',
+    'agent:', '  max_turns: 500', '  # reasoning_effort: "" (comment, untouched)', '  reasoning_effort: "medium"', '',
+    ...extra,
+    '# ====', '# Gateway', '# ====', 'gateway:', '  port: 7317'
+  ].join('\n') + '\n');
+  return home;
+}
+const hermesRaw = (home) => fs.readFileSync(path.join(home, '.hermes', 'config.yaml'), 'utf8');
+const OPERATOR = {
+  provider: 'openrouter', model: 'google/gemini-3.1-flash-lite', reasoningEffort: null,
+  fallback: [{ provider: 'openrouter', model: 'google/gemini-2.5-flash' }, { provider: 'deepseek', model: 'deepseek-v4-pro' }, { provider: 'openrouter', model: 'z-ai/glm-5.1' }]
+};
+
+test('hermes: operator setup writes model + fallback_providers, keeps effort and every other line (R2b)', () => {
+  const home = hermesHome();
+  const before = hermesRaw(home);
+  const w = applyRole('hermes', OPERATOR, { home });
+  assert.equal(w.ok, true, w.error);
+  const r = readHermesModel(home);
+  assert.deepEqual([r.provider, r.model, r.effort], ['openrouter', 'google/gemini-3.1-flash-lite', 'medium'], 'unset effort leaves medium');
+  assert.deepEqual(r.fallback, OPERATOR.fallback);
+  const after = hermesRaw(home);
+  // Only the two model lines changed; the list is appended; banners, comments and sections intact.
+  const removed = before.split('\n').filter((l) => !after.split('\n').includes(l));
+  assert.deepEqual(removed, ['  default: "deepseek-flash"', '  provider: "deepseek"']);
+  assert.match(after, /# Gateway\n# ====\ngateway:\n  port: 7317\nfallback_providers:\n  - provider: "openrouter"\n    model: "google\/gemini-2.5-flash"\n/);
+  assert.ok(!/api_key|base_url/.test(after), 'no key or base_url written');
+});
+
+test('hermes: effort replaces only the live reasoning_effort line; replace and remove fallback keep banners (R2b)', () => {
+  const home = hermesHome(['fallback_providers:', '  - provider: "deepseek"', '    model: "deepseek-chat"', '']);
+  applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'max', fallback: [{ provider: 'deepseek', model: 'deepseek-flash' }] }, { home });
+  let raw = hermesRaw(home);
+  assert.match(raw, /\n  reasoning_effort: "max"\n/);
+  assert.match(raw, /# reasoning_effort: "" \(comment, untouched\)/);
+  assert.deepEqual(readHermesModel(home).fallback, [{ provider: 'deepseek', model: 'deepseek-flash' }]);
+  assert.equal((raw.match(/^fallback_providers:/gm) || []).length, 1, 'one list, old one replaced');
+  assert.match(raw, /# ====\n# Gateway\n# ====\ngateway:/, 'banners after the replaced block survive');
+  applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback: [] }, { home });
+  raw = hermesRaw(home);
+  assert.equal(/fallback_providers/.test(raw), false, 'empty list removes it');
+  assert.match(raw, /# ====\n# Gateway\n# ====\ngateway:/);
+  // Undefined fallback keeps the list.
+  applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback: [{ provider: 'openrouter', model: 'z-ai/glm-5.1' }] }, { home });
+  writeHermesModel({ provider: 'deepseek', model: 'deepseek-v4-pro' }, { home });
+  assert.deepEqual(readHermesModel(home).fallback, [{ provider: 'openrouter', model: 'z-ai/glm-5.1' }]);
+});
+
+test('hermes: refuses unsafe values, unverified fallback providers and the dict effort form; writes nothing (R2b)', () => {
+  const home = hermesHome();
+  const before = hermesRaw(home);
+  const cases = [
+    [{ provider: 'deepseek', model: 'x"\nevil: 1' }, /refusing to write/],
+    [{ provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high # x' }, /refusing to write/],
+    [{ provider: 'deepseek', model: 'deepseek-flash', fallback: [{ provider: 'azure-openai', model: 'gpt-6.1-sol' }] }, /not verified: azure-openai/]
+  ];
+  for (const [cfg, expected] of cases) {
+    const w = applyRole('hermes', cfg, { home });
+    assert.equal(w.ok, false);
+    assert.match(w.error, expected);
+  }
+  assert.equal(hermesRaw(home), before);
+  const dict = hermesHome();
+  fs.writeFileSync(path.join(dict, '.hermes', 'config.yaml'), hermesRaw(dict).replace('  reasoning_effort: "medium"', '  reasoning_effort:\n    enabled: true\n    effort: thinking'));
+  const d = applyRole('hermes', { provider: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' }, { home: dict });
+  assert.equal(d.ok, false);
+  assert.match(d.error, /dict form/);
+  assert.ok(hermesRaw(dict).includes('effort: thinking'));
+});
+
+test('hermes: a blank line or comment inside an old fallback_providers list does not orphan entries (RV B1)', () => {
+  const home = hermesHome(['fallback_providers:', '  - provider: "deepseek"', '    model: "deepseek-chat"', '',
+    '# second entry', '  - provider: "openrouter"', '    model: "z-ai/glm-5.1"', '']);
+  const w = applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback: [{ provider: 'deepseek', model: 'deepseek-flash' }] }, { home });
+  assert.equal(w.ok, true, w.error);
+  const raw = hermesRaw(home);
+  assert.equal((raw.match(/^fallback_providers:/gm) || []).length, 1);
+  assert.equal(/deepseek-chat|second entry|z-ai\/glm-5\.1/.test(raw), false, 'no line of the old list survives');
+  assert.match(raw, /\n\n# ====\n# Gateway\n# ====\ngateway:/, 'blank line and banner before the next key survive');
+  assert.deepEqual(readHermesModel(home).fallback, [{ provider: 'deepseek', model: 'deepseek-flash' }]);
+  // Removing the list at the end of the file keeps the held trailing lines too.
+  const tail = hermesHome();
+  fs.appendFileSync(path.join(tail, '.hermes', 'config.yaml'), 'fallback_providers:\n  - provider: "deepseek"\n\n    model: "deepseek-chat"\n# end\n');
+  applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback: [] }, { home: tail });
+  assert.match(hermesRaw(tail), /port: 7317\n# end\n$/);
+});
+
+test('hermes: a fallback entry without a model is refused, nothing written (RV S2)', () => {
+  const home = hermesHome();
+  const before = hermesRaw(home);
+  for (const fallback of [[null], [{ provider: 'deepseek' }]]) {
+    const w = writeHermesModel({ provider: 'deepseek', model: 'deepseek-v4-pro', fallback }, { home });
+    assert.equal(w.ok, false);
+    assert.match(w.error, /needs a model/);
+  }
+  assert.equal(hermesRaw(home), before);
+});
+
+test('hermes: quoted and digit-initial top-level keys end the replaced block (RV1 r2 S3)', () => {
+  for (const key of ['"gateway":', "'gw':", '2fa:']) {
+    for (const fallback of [[{ provider: 'deepseek', model: 'deepseek-flash' }], []]) {
+      const home = hermesHome(['fallback_providers:', '  - provider: "deepseek"', '    model: "deepseek-chat"', key, '  port: 9']);
+      assert.equal(applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback }, { home }).ok, true);
+      const raw = hermesRaw(home);
+      assert.ok(raw.includes(`\n${key}\n  port: 9\n`), `${key} and its child kept (fallback ${fallback.length})`);
+      assert.equal(raw.includes('deepseek-chat'), false);
+    }
+  }
 });

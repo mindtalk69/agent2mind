@@ -18,55 +18,130 @@ export function readClaudeModel(home) {
   if (!raw) return { ok: false, error: 'settings.json unreadable', path: file };
   let j;
   try { j = JSON.parse(raw); } catch { return { ok: false, error: 'settings.json is not valid JSON', path: file }; }
-  return { ok: true, path: file, model: j.model ?? null };
+  return { ok: true, path: file, model: j.model ?? null, effort: j.effortLevel ?? null,
+    fallback: Array.isArray(j.fallbackModel) ? j.fallbackModel : [] };
 }
 
-export function writeClaudeModel(model, { home, backup = true } = {}) {
+export function writeClaudeModel(model, opts = {}) {
+  return writeClaudeRole({ model }, opts);
+}
+
+// Writes only model, effortLevel and fallbackModel (Claude Code settings keys, R0). effort
+// null/undefined leaves effortLevel alone: Claude Code's /effort also persists it. fallback is
+// owned by Settings: a list replaces fallbackModel, an empty list removes it, undefined keeps it.
+// Fallbacks must be Anthropic models (Claude Code runs Anthropic models only).
+export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup = true } = {}) {
   const file = claudeSettingsPath(home);
   const raw = read(file);
   let j = {};
   if (raw) { try { j = JSON.parse(raw); } catch { return { ok: false, error: 'settings.json is not valid JSON', path: file }; } }
+  if (Array.isArray(fallback)) {
+    const foreign = fallback.filter((f) => f && typeof f === 'object' && f.provider && f.provider !== 'anthropic');
+    if (foreign.length) return { ok: false, error: `Claude Code runs Anthropic models only (fallback ${foreign.map((f) => `${f.provider}:${f.model}`).join(', ')})`, path: file };
+  }
   const before = j.model ?? null;
-  j.model = String(model);
+  if (model != null) j.model = String(model);
+  if (effort != null && effort !== '') j.effortLevel = String(effort);
+  if (Array.isArray(fallback)) {
+    const ids = fallback.map((f) => (typeof f === 'string' ? f : f && f.model)).filter(Boolean).map(String);
+    if (ids.length) j.fallbackModel = ids; else delete j.fallbackModel;
+  }
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   fs.writeFileSync(tmp, JSON.stringify(j, null, 2) + '\n', { mode: 0o600 });
   if (backup && raw) backupFile(file);
   fs.renameSync(tmp, file);
-  return { ok: true, path: file, before, after: String(model), backup: backup && raw ? true : null };
+  return { ok: true, path: file, before, after: j.model ?? null, effort: j.effortLevel ?? null,
+    fallback: j.fallbackModel || [], backup: backup && raw ? true : null };
 }
 
 // ---- hermes: ~/.hermes/config.yaml (line-based, owner-only) ------------------
+// Registry provider ids that are also Hermes provider plugin names (verified in
+// ~/.hermes/hermes-agent/plugins/model-providers). A fallback on any other provider is refused
+// rather than written under a name Hermes may not know.
+export const HERMES_PROVIDERS = Object.freeze(['openrouter', 'deepseek', 'anthropic', 'gemini']);
+// Every value written into the YAML is a plain id: no quotes, spaces, '#' or newlines.
+const SAFE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
+// A top-level mapping key: any column-0 line that is not blank, a comment or a list dash
+// (covers quoted and digit-initial keys, RV1 r2 S3).
+const isTop = (line) => /^[^\s#-]/.test(line);
+
 export function readHermesModel(home) {
   const file = hermesConfigPath(home);
   const raw = read(file);
   if (!raw) return { ok: false, error: 'config.yaml unreadable', path: file };
-  let inModel = false, model = null, provider = null;
+  let block = null, model = null, provider = null, effort = null;
+  const fallback = [];
   for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
-    if (/^model:\s*$/.test(line)) { inModel = true; continue; }
-    if (inModel && /^[A-Za-z_]/.test(line)) break; // next top-level key
-    if (!inModel) continue;
-    const d = line.match(/^\s+default:\s*["']?([^"'\s#]+)/);
-    if (d) model = d[1];
-    const p = line.match(/^\s+provider:\s*["']?([^"'\s#]+)/);
-    if (p) provider = p[1];
+    if (isTop(line)) { block = (line.match(/^([A-Za-z_]+):\s*$/) || [])[1] || null; continue; }
+    const v = (re) => { const m = line.match(re); return m ? m[1] : null; };
+    if (block === 'model') {
+      model = v(/^\s+default:\s*["']?([^"'\s#]+)/) ?? model;
+      provider = v(/^\s+provider:\s*["']?([^"'\s#]+)/) ?? provider;
+    } else if (block === 'agent') {
+      effort = v(/^  reasoning_effort:\s*["']?([^"'\s#]+)/) ?? effort;
+    } else if (block === 'fallback_providers') {
+      const p = v(/^\s+-\s+provider:\s*["']?([^"'\s#]+)/);
+      if (p) fallback.push({ provider: p, model: null });
+      const m = v(/^\s+model:\s*["']?([^"'\s#]+)/);
+      if (m && fallback.length) fallback[fallback.length - 1].model = m;
+    }
   }
-  return { ok: true, path: file, model, provider };
+  return { ok: true, path: file, model, provider, effort, fallback };
 }
 
-export function writeHermesModel({ provider, model }, { home, backup = true } = {}) {
+// Writes model.default/model.provider, agent.reasoning_effort and the top-level fallback_providers
+// list; nothing else. effort null/undefined leaves reasoning_effort alone (Hermes clamps it per
+// model); a fallback list replaces fallback_providers, an empty list removes it, undefined keeps it.
+export function writeHermesModel({ provider, model, effort, fallback } = {}, { home, backup = true } = {}) {
   const file = hermesConfigPath(home);
   const raw = read(file);
   if (!raw) return { ok: false, error: 'config.yaml unreadable', path: file };
-  let inModel = false, changed = 0;
-  const out = raw.replace(/\r\n/g, '\n').split('\n').map((line) => {
-    if (/^model:\s*$/.test(line)) { inModel = true; return line; }
-    if (inModel && /^[A-Za-z_]/.test(line)) { inModel = false; return line; }
-    if (!inModel) return line;
-    if (model && /^\s+default:\s*/.test(line)) { changed++; return line.replace(/^(\s+default:\s*).*$/, `$1"${model}"`); }
-    if (provider && /^\s+provider:\s*/.test(line)) { changed++; return line.replace(/^(\s+provider:\s*).*$/, `$1"${provider}"`); }
-    return line;
-  });
+  const fb = Array.isArray(fallback) ? fallback.map((f) => (typeof f === 'string' ? { provider, model: f } : f)) : null;
+  if (fb && fb.some((f) => !f || typeof f !== 'object' || !f.model)) return { ok: false, error: 'every fallback entry needs a model', path: file };
+  const values = [model, provider, effort, ...(fb || []).flatMap((f) => [f && f.provider, f && f.model])].filter((x) => x != null && x !== '');
+  const unsafe = values.find((x) => !SAFE_VALUE.test(String(x)));
+  if (unsafe !== undefined) return { ok: false, error: `refusing to write ${JSON.stringify(String(unsafe))} into config.yaml`, path: file };
+  const foreign = (fb || []).filter((f) => !HERMES_PROVIDERS.includes(f.provider));
+  if (foreign.length) return { ok: false, error: `Hermes fallback provider not verified: ${foreign.map((f) => f.provider).join(', ')} (verified: ${HERMES_PROVIDERS.join(', ')})`, path: file };
+
+  let block = null, changed = 0, effortSet = false, inFallback = false;
+  let held = []; // blank / column-0 comment lines met inside the replaced block
+  const lines = raw.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+  const out = [];
+  for (const line of lines) {
+    if (isTop(line)) {
+      out.push(...held); held = [];
+      inFallback = false;
+      if (effort && block === 'agent' && !effortSet) { out.push(`  reasoning_effort: "${effort}"`); effortSet = true; changed++; }
+      block = (line.match(/^([A-Za-z_]+):/) || [])[1] || null;
+      if (block === 'fallback_providers' && fb) { inFallback = true; continue; } // dropped; re-added below
+      out.push(line);
+      continue;
+    }
+    // The replaced block runs to the next top-level key. Its list lines (indented or '-') are
+    // dropped; blank and column-0 comment lines are held: dropped if more list lines follow
+    // (they sat inside the list), kept if the next key follows (a banner between keys).
+    if (inFallback) {
+      if (/^(\s+\S|-)/.test(line)) { held = []; continue; }
+      held.push(line); continue;
+    }
+    if (block === 'model' && model && /^\s+default:\s*/.test(line)) { changed++; out.push(line.replace(/^(\s+default:\s*).*$/, `$1"${model}"`)); continue; }
+    if (block === 'model' && provider && /^\s+provider:\s*/.test(line)) { changed++; out.push(line.replace(/^(\s+provider:\s*).*$/, `$1"${provider}"`)); continue; }
+    if (block === 'agent' && effort && /^  reasoning_effort:/.test(line)) {
+      if (!/^  reasoning_effort:\s*["']?[^"'\s#]+["']?\s*(#.*)?$/.test(line)) return { ok: false, error: 'agent.reasoning_effort uses the dict form; edit it by hand', path: file };
+      effortSet = true; changed++; out.push(`  reasoning_effort: "${effort}"`); continue;
+    }
+    out.push(line);
+  }
+  out.push(...held);
+  if (effort && block === 'agent' && !effortSet) { out.push(`  reasoning_effort: "${effort}"`); effortSet = true; changed++; }
+  if (effort && !effortSet) return { ok: false, error: 'config.yaml has no agent: block for reasoning_effort', path: file };
+  if (fb && fb.length) {
+    out.push('fallback_providers:');
+    for (const f of fb) out.push(`  - provider: "${f.provider}"`, `    model: "${f.model}"`);
+    changed++;
+  }
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   fs.writeFileSync(tmp, out.join('\n') + '\n', { mode: 0o600 });
   if (backup) backupFile(file);
@@ -82,7 +157,7 @@ export function readRole(roleId, { home = process.env.HOME } = {}) {
 }
 
 export function applyRole(roleId, cfg, { home = process.env.HOME, backup = true } = {}) {
-  if (roleId === 'orchestrator') return writeClaudeModel(cfg.model, { home, backup });
-  if (roleId === 'hermes') return writeHermesModel({ provider: cfg.provider, model: cfg.model }, { home, backup });
+  if (roleId === 'orchestrator') return writeClaudeRole({ model: cfg.model, effort: cfg.reasoningEffort, fallback: cfg.fallback }, { home, backup });
+  if (roleId === 'hermes') return writeHermesModel({ provider: cfg.provider, model: cfg.model, effort: cfg.reasoningEffort, fallback: cfg.fallback }, { home, backup });
   return { ok: false, error: `role ${roleId} has no file target (runtime/env target)`, roleId };
 }
