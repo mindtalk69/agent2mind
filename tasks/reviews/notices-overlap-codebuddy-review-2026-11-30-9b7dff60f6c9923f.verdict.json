@@ -1,0 +1,22 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "notices-overlap",
+  "base": "7a8aeca86da8b056adbbaad72ac7e08e08fc39bd",
+  "head": "e5e494538754c437eb002bbaa18162c920d03f61",
+  "findings": [],
+  "checks": [
+    "git diff 7a8aeca86da8b056adbbaad72ac7e08e08fc39bd e5e494538754c437eb002bbaa18162c920d03f61 read in full; git diff --stat confirms 2 files / 25 insertions",
+    "node --test test/notices-view.test.mjs -> 23 tests, 23 pass, 0 fail",
+    "npm test -> 1567 tests, 1567 pass, 0 fail",
+    "Replayed the new test's zIndexOf logic against git show <base>:public/style.css via stdin -> base .top z-index is NO_Z_INDEX, so the test fails on base as required; .modal=60, .inspector-scrim=55",
+    "Enumerated all z-index declarations in public/style.css -> page content <=45, header 50, full-screen layers 55/56/58/60/70, so the boundary is correct",
+    "Read public/index.html:56-123 and public/style.css:945-952,4870-4877 -> notices popover descends from .top; KPI tiles are later page content"
+  ],
+  "unverified": [
+    "No browser/rendered-layout verification of the popover visually clearing the KPI tiles or of clipping by any overflow:hidden ancestor",
+    "No interaction test of the notices popover with an active modal, inspector scrim, or fullscreen map fallback; ordering checked statically from z-index values",
+    "Responsive/mobile .top overrides checked for z-index conflicts but not visually exercised at narrow widths",
+    "Test parses CSS with a regex, so future rewrites such as z-index:var(--z-header) would fail the test despite correct rendering"
+  ]
+}
