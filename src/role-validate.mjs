@@ -10,6 +10,26 @@ import { roleCapabilities } from './role-capabilities.mjs';
 const modelId = (m) => (m && (m.id || m.slug || m.name || m.model)) || '';
 const stripPrefix = (s) => String(s || '').replace(/^[^/]+\//, '');
 
+// Pseudo-provider for "the agent runs on its own CLI login" (e.g. codebuddy on a
+// WorkBuddy account). Not a registry row: the proof is a ready scanned agent, never a key probe.
+export const NATIVE_PROVIDER = 'native';
+const nativeOnlyError = 'provider "native" is only for the reviewer role (it runs on the reviewer agent\'s own CLI login)';
+const nativeMissingError = (model) => `no ready agent runs "${model}" on its own login`;
+
+// The first ready scanned agent that runs `model` on its own login. Scan rows carry
+// `model: {value, source}`; plain-string models and the advertised `models` array also count.
+export function nativeAgentFor(model, agents = []) {
+  const want = typeof model === 'string' ? model.trim() : '';
+  if (!want) return null;
+  for (const a of Array.isArray(agents) ? agents : []) {
+    if (!a || a.ready !== true) continue;
+    const current = a.model && typeof a.model === 'object' ? a.model.value : a.model;
+    if (current === want) return a;
+    if (Array.isArray(a.models) && a.models.includes(want)) return a;
+  }
+  return null;
+}
+
 // Model references exactly as the provider registry row holds them: plain
 // strings or rows carrying id/deployment (plus discovery-style slug/name/model).
 // Nothing is synthesized, reordered or dropped.
@@ -31,7 +51,7 @@ export function providerModelRefs(provider) {
 // provider a registered one, and the model either one of the ids the provider's
 // registry row lists or — when the row lists none — any well-formed string.
 // One distinct error per failed condition; fails closed.
-export function validateRoleAssignment(roleId, cfg = {}, providers = []) {
+export function validateRoleAssignment(roleId, cfg = {}, providers = [], { agents = [] } = {}) {
   const errors = [];
   if (!ROLES.includes(roleId)) errors.push(`unknown role "${roleId}" (expected one of: ${ROLES.join(', ')})`);
   const provider = typeof cfg.provider === 'string' ? cfg.provider.trim() : '';
@@ -40,22 +60,27 @@ export function validateRoleAssignment(roleId, cfg = {}, providers = []) {
   if (!model) errors.push('model is required');
   else if (/\s/.test(model)) errors.push('model must not contain whitespace');
   if (provider) {
-    const row = providers.find((p) => p && p.id === provider);
-    if (!row) errors.push(`provider "${provider}" is not registered`);
-    else if (model && !/\s/.test(model)) {
-      const refs = providerModelRefs(row);
-      if (refs.length && !refs.includes(model)) {
-        const shown = refs.slice(0, 12).join(', ');
-        errors.push(`model "${model}" is not registered for provider "${provider}" (registered: ${shown}${refs.length > 12 ? `, +${refs.length - 12} more` : ''})`);
+    if (provider === NATIVE_PROVIDER) {
+      if (roleId !== 'reviewer') errors.push(nativeOnlyError);
+      else if (model && !/\s/.test(model) && !nativeAgentFor(model, agents)) errors.push(nativeMissingError(model));
+    } else {
+      const row = providers.find((p) => p && p.id === provider);
+      if (!row) errors.push(`provider "${provider}" is not registered`);
+      else if (model && !/\s/.test(model)) {
+        const refs = providerModelRefs(row);
+        if (refs.length && !refs.includes(model)) {
+          const shown = refs.slice(0, 12).join(', ');
+          errors.push(`model "${model}" is not registered for provider "${provider}" (registered: ${shown}${refs.length > 12 ? `, +${refs.length - 12} more` : ''})`);
+        }
       }
     }
   }
   // Runtime fit: Claude Code runs Anthropic models only (incident 2026-11-27: the Settings tab
   // wrote gpt-6.1-sol into ~/.claude/settings.json).
-  if (roleId === 'orchestrator' && provider && provider !== 'anthropic') {
+  if (roleId === 'orchestrator' && provider && provider !== 'anthropic' && provider !== NATIVE_PROVIDER) {
     errors.push(`orchestrator runs in Claude Code, which runs Anthropic models only (provider "${provider}")`);
   }
-  const extra = validateEffortAndFallback(roleId, { ...cfg, provider, model }, providers);
+  const extra = validateEffortAndFallback(roleId, { ...cfg, provider, model }, providers, { agents });
   errors.push(...extra.errors);
   return { ok: errors.length === 0, errors, roleId, provider, model, reasoningEffort: extra.reasoningEffort, fallback: extra.fallback };
 }
@@ -63,7 +88,7 @@ export function validateRoleAssignment(roleId, cfg = {}, providers = []) {
 // T20 effort + fallback check. Effort must be one of the values the role's runtime supports
 // (role-capabilities.mjs); each fallback must be a registered provider and, when that provider
 // lists models, one of them. Unset effort / empty fallback are always valid.
-export function validateEffortAndFallback(roleId, cfg = {}, providers = []) {
+export function validateEffortAndFallback(roleId, cfg = {}, providers = [], { agents = [] } = {}) {
   const errors = [];
   const provider = typeof cfg.provider === 'string' ? cfg.provider.trim() : '';
   const model = typeof cfg.model === 'string' ? cfg.model.trim() : '';
@@ -87,6 +112,11 @@ export function validateEffortAndFallback(roleId, cfg = {}, providers = []) {
   }
   for (const f of fallback) {
     const label = `fallback ${f.provider || '(no provider)'}:${f.model}`;
+    if (f.provider === NATIVE_PROVIDER) {
+      if (roleId !== 'reviewer') errors.push(`${label}: ${nativeOnlyError}`);
+      else if (!nativeAgentFor(f.model, agents)) errors.push(`${label}: ${nativeMissingError(f.model)}`);
+      continue;
+    }
     if (roleId === 'orchestrator' && f.provider !== 'anthropic') { errors.push(`${label}: Claude Code runs Anthropic models only`); continue; }
     const row = providers.find((p) => p && p.id === f.provider);
     if (!row) { errors.push(`${label}: provider is not registered`); continue; }
@@ -96,14 +126,18 @@ export function validateEffortAndFallback(roleId, cfg = {}, providers = []) {
   return { ok: errors.length === 0, errors, reasoningEffort: effort, fallback };
 }
 
-// Non-network validation against the provider registry + key vault.
-export function validateRoleConfig(roleId, cfg, providers = [], { stateDir, env = process.env } = {}) {
+// Non-network validation against the provider registry + key vault. A ready scanned
+// agent takes the place of registry + key checks for the reviewer's "native" provider.
+export function validateRoleConfig(roleId, cfg, providers = [], { stateDir, env = process.env, agents = [] } = {}) {
   const c = normalizeRole(roleId, cfg);
   const errors = [];
   if (!c.provider) errors.push('provider is required');
   if (!c.model) errors.push('model is required');
   if (c.model && /\s/.test(c.model)) errors.push('model must not contain whitespace');
-  if (c.provider) {
+  if (c.provider === NATIVE_PROVIDER) {
+    if (roleId !== 'reviewer') errors.push(nativeOnlyError);
+    else if (c.model && !/\s/.test(c.model) && !nativeAgentFor(c.model, agents)) errors.push(nativeMissingError(c.model));
+  } else if (c.provider) {
     const p = providers.find((x) => x.id === c.provider);
     if (!p) errors.push(`provider "${c.provider}" is not registered`);
     else {
@@ -118,12 +152,18 @@ export function validateRoleConfig(roleId, cfg, providers = [], { stateDir, env 
 // Network connection + dynamic model-availability test. `discoverImpl` and
 // `keyImpl` are injectable for tests; defaults hit the real discovery path.
 export async function testRoleConnection(roleId, cfg, providers = [], {
-  stateDir, env = process.env, timeoutMs = 15000, discoverImpl = discoverProviderModels, keyImpl = readProviderKey
+  stateDir, env = process.env, timeoutMs = 15000, discoverImpl = discoverProviderModels, keyImpl = readProviderKey, agents = []
 } = {}) {
   const c = normalizeRole(roleId, cfg);
   const base = { roleId, provider: c.provider, model: c.model };
-  const v = validateRoleConfig(roleId, cfg, providers, { stateDir, env });
+  const v = validateRoleConfig(roleId, cfg, providers, { stateDir, env, agents });
   if (!v.ok) return { ...base, ok: false, error: 'invalid config', errors: v.errors };
+  if (roleId === 'reviewer' && c.provider === NATIVE_PROVIDER) {
+    // The agent's own CLI login is the proof: never probe discovery or a WorkBuddy key
+    // (Tencent Token Plan terms).
+    const agent = nativeAgentFor(c.model, agents);
+    return { ...base, ok: true, native: true, agent: agent.id, modelFound: true, latencyMs: null, count: null, models: [], error: null };
+  }
   const p = providers.find((x) => x.id === c.provider);
   const key = keyImpl(c.provider, { kind: p.kind, envKey: p.auth && p.auth.envKey, stateDir, env });
   const started = Date.now();
