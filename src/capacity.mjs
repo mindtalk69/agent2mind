@@ -356,7 +356,7 @@ export function laneModelAvailability({ lane = null, model, modelRow = null, fre
     const source = /\bnot[ -](?:ready|dispatchable)\b/i.test(reason) ? 'not-ready' : 'not-advertised';
     return { available: false, source, reason };
   }
-  if (lane && lane.model === model) {
+  if (lane && model && lane.model === model) {
     const { codes } = laneFreshness(lane, { liveModel: model, freshnessDays, now });
     if (!codes.some((code) => code.startsWith('verification-'))) {
       return { available: true, source: 'lane-verified', reason: 'the lane has a fresh verification for this model' };

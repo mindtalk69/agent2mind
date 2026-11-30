@@ -126,3 +126,18 @@ test('the capability hash changes when unknown becomes available or unavailable'
     assert.notEqual(capabilitiesHash(caps), unknown);
   }
 });
+
+test('review N2: a null model never counts as lane-verified', () => {
+  const lane = { model: null, verifiedAt: daysAgo(1) };
+  for (const model of [null, undefined, '']) {
+    const got = capacity.laneModelAvailability({ lane, model, now: NOW });
+    assert.equal(got.available, null);
+    assert.equal(got.source, 'unknown');
+  }
+});
+
+test('review N1: re-verifying a lane changes the registry lanes fingerprint', async () => {
+  const { lanesFingerprint } = await import('../src/capability-registry.mjs');
+  const caps = (verifiedAt) => ({ projects: [{ name: 'p', lanes: [{ agent: 'copilot', model: 'mai-code-2', verifiedAt }] }] });
+  assert.notEqual(lanesFingerprint(caps(daysAgo(20))), lanesFingerprint(caps(daysAgo(0))));
+});

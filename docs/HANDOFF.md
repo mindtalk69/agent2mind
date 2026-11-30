@@ -1,5 +1,15 @@
 # Handoff — state of agent2mind
 
+## 2026-11-30 — Three-state model availability (plan model-availability)
+
+copilot's CLI publishes no model list, so every model it ran was marked unavailable and JEV rated the
+lane "wrong" although `copilot --model mai-code-2` works (smoke test 2026-11-30; an unknown model exits 1).
+`laneModelAvailability` (`src/capacity.mjs`) is now the one rule: advertised -> true; a list without the
+model, or not ready -> false; no list -> true only with a fresh lane verification of that model, else
+null (unknown, refused by assessment). Used by assessment, recommendations, the registry (JEV evidence)
+and `cli workplan`. `lanesFingerprint` includes `verifiedAt`, so a re-verify refreshes the registry.
+Re-verify copilot before 2026-12-12: `node src/cli.mjs lane agent2mind --lane "core implementation" --agent copilot --reverify`.
+
 ## 2026-11-28 — Neural Task Network (NTN): living force-directed orchestration graph
 
 Fourth fleet-panel view alongside Cards, Characters and Atomic (`public/neural-view.js`,
