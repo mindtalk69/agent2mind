@@ -40,3 +40,10 @@ test('returned lists are copies; the frozen sources cannot be mutated by a calle
   assert.deepEqual(roleCapabilities('orchestrator', { provider: 'anthropic' }).effort, [...CLAUDE_CODE_EFFORTS]);
   assert.ok(Object.isFrozen(HERMES_DEEPSEEK_EFFORTS));
 });
+
+test('hermes: deepseek effort needs a numeric version >= 4, not any deepseek-v prefix (RV N3)', () => {
+  for (const model of ['deepseek-vl2', 'deepseek-v', 'deepseek-v2.5']) {
+    assert.equal(roleCapabilities('hermes', { provider: 'deepseek', model }).effort, null, model);
+  }
+  assert.ok(roleCapabilities('hermes', { provider: 'deepseek', model: 'deepseek-v10' }).effort);
+});

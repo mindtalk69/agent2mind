@@ -75,6 +75,11 @@ export function validateEffortAndFallback(roleId, cfg = {}, providers = []) {
   }
   const raw = Array.isArray(cfg.fallback) ? cfg.fallback : [];
   if (cfg.fallback != null && !Array.isArray(cfg.fallback)) errors.push('fallback must be a list');
+  // A malformed entry is an error, never silently dropped (dropping it would apply a shorter list).
+  raw.forEach((e, i) => {
+    const m = typeof e === 'string' ? e : (e && typeof e === 'object' ? e.model : null);
+    if (typeof m !== 'string' || !m.trim() || /\s/.test(m.trim())) errors.push(`fallback entry ${i + 1}: model must be a non-empty id without spaces`);
+  });
   const fallback = fallbackList(raw, { provider, model });
   if (raw.length > MAX_FALLBACK) errors.push(`fallback allows at most ${MAX_FALLBACK} models (got ${raw.length})`);
   if (fallback.length && caps.fallback !== 'models') {

@@ -180,3 +180,31 @@ test('hermes: refuses unsafe values, unverified fallback providers and the dict 
   assert.match(d.error, /dict form/);
   assert.ok(hermesRaw(dict).includes('effort: thinking'));
 });
+
+test('hermes: a blank line or comment inside an old fallback_providers list does not orphan entries (RV B1)', () => {
+  const home = hermesHome(['fallback_providers:', '  - provider: "deepseek"', '    model: "deepseek-chat"', '',
+    '# second entry', '  - provider: "openrouter"', '    model: "z-ai/glm-5.1"', '']);
+  const w = applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback: [{ provider: 'deepseek', model: 'deepseek-flash' }] }, { home });
+  assert.equal(w.ok, true, w.error);
+  const raw = hermesRaw(home);
+  assert.equal((raw.match(/^fallback_providers:/gm) || []).length, 1);
+  assert.equal(/deepseek-chat|second entry|z-ai\/glm-5\.1/.test(raw), false, 'no line of the old list survives');
+  assert.match(raw, /\n\n# ====\n# Gateway\n# ====\ngateway:/, 'blank line and banner before the next key survive');
+  assert.deepEqual(readHermesModel(home).fallback, [{ provider: 'deepseek', model: 'deepseek-flash' }]);
+  // Removing the list at the end of the file keeps the held trailing lines too.
+  const tail = hermesHome();
+  fs.appendFileSync(path.join(tail, '.hermes', 'config.yaml'), 'fallback_providers:\n  - provider: "deepseek"\n\n    model: "deepseek-chat"\n# end\n');
+  applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback: [] }, { home: tail });
+  assert.match(hermesRaw(tail), /port: 7317\n# end\n$/);
+});
+
+test('hermes: a fallback entry without a model is refused, nothing written (RV S2)', () => {
+  const home = hermesHome();
+  const before = hermesRaw(home);
+  for (const fallback of [[null], [{ provider: 'deepseek' }]]) {
+    const w = writeHermesModel({ provider: 'deepseek', model: 'deepseek-v4-pro', fallback }, { home });
+    assert.equal(w.ok, false);
+    assert.match(w.error, /needs a model/);
+  }
+  assert.equal(hermesRaw(home), before);
+});

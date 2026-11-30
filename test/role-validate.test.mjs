@@ -69,3 +69,12 @@ test('validateEffortAndFallback accepts the operator Hermes setup and normalizes
   // DeepSeek v4 primary takes its plugin levels.
   assert.equal(validateEffortAndFallback('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', reasoningEffort: 'max' }, providers).ok, true);
 });
+
+test('validateEffortAndFallback names a malformed fallback entry instead of dropping it (RV S1)', () => {
+  const providers = [{ id: 'anthropic', models: ['claude-opus-5-5', 'claude-sonnet-5-5'] }];
+  for (const bad of ['', 'claude sonnet', null, { provider: 'anthropic' }, { provider: 'anthropic', model: '  ' }]) {
+    const v = validateEffortAndFallback('orchestrator', { provider: 'anthropic', model: 'claude-opus-5-5', fallback: [{ provider: 'anthropic', model: 'claude-sonnet-5-5' }, bad] }, providers);
+    assert.equal(v.ok, false, JSON.stringify(bad));
+    assert.match(v.errors.join('\n'), /fallback entry 2: model must be/);
+  }
+});

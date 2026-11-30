@@ -96,6 +96,7 @@ export function writeHermesModel({ provider, model, effort, fallback } = {}, { h
   const raw = read(file);
   if (!raw) return { ok: false, error: 'config.yaml unreadable', path: file };
   const fb = Array.isArray(fallback) ? fallback.map((f) => (typeof f === 'string' ? { provider, model: f } : f)) : null;
+  if (fb && fb.some((f) => !f || typeof f !== 'object' || !f.model)) return { ok: false, error: 'every fallback entry needs a model', path: file };
   const values = [model, provider, effort, ...(fb || []).flatMap((f) => [f && f.provider, f && f.model])].filter((x) => x != null && x !== '');
   const unsafe = values.find((x) => !SAFE_VALUE.test(String(x)));
   if (unsafe !== undefined) return { ok: false, error: `refusing to write ${JSON.stringify(String(unsafe))} into config.yaml`, path: file };
@@ -103,10 +104,12 @@ export function writeHermesModel({ provider, model, effort, fallback } = {}, { h
   if (foreign.length) return { ok: false, error: `Hermes fallback provider not verified: ${foreign.map((f) => f.provider).join(', ')} (verified: ${HERMES_PROVIDERS.join(', ')})`, path: file };
 
   let block = null, changed = 0, effortSet = false, inFallback = false;
+  let held = []; // blank / column-0 comment lines met inside the replaced block
   const lines = raw.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
   const out = [];
   for (const line of lines) {
     if (isTop(line)) {
+      out.push(...held); held = [];
       inFallback = false;
       if (effort && block === 'agent' && !effortSet) { out.push(`  reasoning_effort: "${effort}"`); effortSet = true; changed++; }
       block = (line.match(/^([A-Za-z_]+):/) || [])[1] || null;
@@ -114,10 +117,13 @@ export function writeHermesModel({ provider, model, effort, fallback } = {}, { h
       out.push(line);
       continue;
     }
-    // Only the list's own lines (indented or '-') belong to the replaced block; a column-0
-    // comment or blank line ends it, so section banners between keys survive.
-    if (inFallback && /^(\s+\S|-)/.test(line)) continue;
-    inFallback = false;
+    // The replaced block runs to the next top-level key. Its list lines (indented or '-') are
+    // dropped; blank and column-0 comment lines are held: dropped if more list lines follow
+    // (they sat inside the list), kept if the next key follows (a banner between keys).
+    if (inFallback) {
+      if (/^(\s+\S|-)/.test(line)) { held = []; continue; }
+      held.push(line); continue;
+    }
     if (block === 'model' && model && /^\s+default:\s*/.test(line)) { changed++; out.push(line.replace(/^(\s+default:\s*).*$/, `$1"${model}"`)); continue; }
     if (block === 'model' && provider && /^\s+provider:\s*/.test(line)) { changed++; out.push(line.replace(/^(\s+provider:\s*).*$/, `$1"${provider}"`)); continue; }
     if (block === 'agent' && effort && /^  reasoning_effort:/.test(line)) {
@@ -126,6 +132,7 @@ export function writeHermesModel({ provider, model, effort, fallback } = {}, { h
     }
     out.push(line);
   }
+  out.push(...held);
   if (effort && block === 'agent' && !effortSet) { out.push(`  reasoning_effort: "${effort}"`); effortSet = true; changed++; }
   if (effort && !effortSet) return { ok: false, error: 'config.yaml has no agent: block for reasoning_effort', path: file };
   if (fb && fb.length) {

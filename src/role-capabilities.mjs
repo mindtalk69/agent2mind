@@ -12,7 +12,8 @@ export const HERMES_DEEPSEEK_EFFORTS = Object.freeze(['none', 'low', 'medium', '
 // thinking-capable canonical `deepseek-flash`. Other DeepSeek models ignore effort.
 const hermesDeepseekThinks = (model) => {
   const m = String(model || '').toLowerCase();
-  return m === 'deepseek-flash' || (m.startsWith('deepseek-v') && !m.startsWith('deepseek-v3'));
+  const v = m.match(/^deepseek-v(\d+)/);
+  return m === 'deepseek-flash' || Boolean(v && Number(v[1]) >= 4);
 };
 
 const none = (reason, fallback) => ({ effort: null, effortReason: reason, fallback });
