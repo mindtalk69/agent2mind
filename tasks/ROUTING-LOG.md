@@ -213,3 +213,5 @@ this repository yet; the ladder stays absent until one does.
 2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | fixed | role-effort-fallback R6 picker; review B1: Save before capabilities load wiped stored fallback/effort; sent back with fix spec
 2026-11-29 | agy | ui | public/roles.js, test/roles-ui.test.mjs | merged | role-effort-fallback R6 + fix 1 into claude/role-effort-fallback; gate-push accept both; branch review RV1/RV2 pending
 2026-11-30 | dsh, codebuddy | review | tasks/reviews/role-effort-fallback-{dsh,codebuddy}.* | dispatched | RV1/RV2 on 4e51eba..0d7d44e, operator approved despite earlier JEV escalation
+2026-11-30 | codebuddy | review | tasks/reviews/role-effort-fallback-codebuddy.* | merged | RV2 accept; S1 = same Hermes block bug as dsh B1; notes N1/N2 -> F5/F6
+2026-11-30 | dsh | review | tasks/reviews/role-effort-fallback-dsh.* | merged | RV1 reject B1 (Hermes fallback block orphaned after blank/comment line); fixed by lead in f40245f with S1/S2 + codebuddy N3; N1 -> F7; re-review dispatched

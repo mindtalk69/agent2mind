@@ -350,6 +350,21 @@
       "id": "F4",
       "objective": "copilot lane pins mai-code-2, which cannot run (canRunConfiguredModel false).",
       "status": "proposed"
+    },
+    {
+      "id": "F5",
+      "objective": "public/roles.js: renderPanels resets capsReqSeq, so a stale capabilities response from a previous render can pass the guard (codebuddy N1).",
+      "status": "proposed"
+    },
+    {
+      "id": "F6",
+      "objective": "src/mai-decision.mjs: a malformed 200 response is api_error and walks every fallback deployment; separate parse failures (codebuddy N2).",
+      "status": "proposed"
+    },
+    {
+      "id": "F7",
+      "objective": "writeClaudeRole: a string fallback entry skips the Anthropic-only check on direct calls (route already blocks it) (dsh N1).",
+      "status": "proposed"
     }
   ]
 }
