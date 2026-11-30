@@ -1744,6 +1744,11 @@ now comes from the real dispatcher: built-in branch, or generic branch + templat
 operator installs the generic copy once with sudo; the Fleet Test button (UI) follows. Until then kilocode shows
 `dispatchable: false`, which is the truth.
 
+_2026-11-30 correction: the provider is **Tencent** (kind `tencent`, label "Tencent (CodeBuddy)"; the operator's
+plan is CodeBuddy Pro at codebuddy.ai/profile/plans-usage, recorded in `data/capacity.json`); `workbuddy` and `codebuddy`
+load as aliases. codebuddy quota errors classify as credits (`quota_balance_exhausted`, 20097) or rate_limit
+(`frequency limit`) in `src/delegation.mjs`. Plan `tasks/tencent-provider.plan.json`. The T33 note below is history._
+
 _2026-11-29, T33 (WorkBuddy):_ codebuddy is the CLI/agent; its provider is WorkBuddy (Tencent). The provider kind is
 now `workbuddy` (`KIND_ALIASES` reads an old `kind: codebuddy` entry as `workbuddy`, same id/key/binding); env names
 stay `CODEBUDDY_API_KEY` / `CODEBUDDY_BASE_URL`, the endpoint is optional. codebuddy stays on its **native** login

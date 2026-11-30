@@ -1,5 +1,5 @@
 // T33 review (dsh r2 B1): the dashboard saves a key through POST /api/providers/<id>/key with test:true.
-// A WorkBuddy key is never probed, so that route must store it (mode 600) without calling any endpoint.
+// A Tencent (formerly WorkBuddy) key is never probed, so that route must store it (mode 600) without calling any endpoint.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-test('a WorkBuddy key saved from the dashboard is stored without a probe', { timeout: 60000 }, async (t) => {
+test('a Tencent key saved from the dashboard is stored without a probe', { timeout: 60000 }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-wbkey-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const listener = net.createServer();

@@ -79,7 +79,7 @@ test('validateEffortAndFallback names a malformed fallback entry instead of drop
   }
 });
 
-// Provider "native": the reviewer agent's own CLI login (e.g. codebuddy/hy3 on WorkBuddy).
+// Provider "native": the reviewer agent's own CLI login (e.g. codebuddy/hy3 on Tencent CodeBuddy Pro).
 const nativeAgents = [{ id: 'codebuddy', ready: true, model: { value: 'hy3', source: '~/.codebuddy/settings.json' } }];
 
 test('nativeAgentFor returns the first ready agent running the model', () => {
@@ -138,7 +138,7 @@ test('testRoleConnection for reviewer native reads the scan and never the networ
   const r = await testRoleConnection('reviewer', { provider: 'native', model: 'hy3' }, [], opts);
   assert.deepEqual(r, { roleId: 'reviewer', provider: 'native', model: 'hy3', ok: true, native: true, agent: 'codebuddy', modelFound: true, latencyMs: null, count: null, models: [], error: null });
   assert.equal(net, 0, 'no discovery call');
-  assert.equal(keys, 0, 'no key read (WorkBuddy key stays untouched)');
+  assert.equal(keys, 0, 'no key read (Tencent key stays untouched)');
 
   const bad = await testRoleConnection('reviewer', { provider: 'native', model: 'hy3' }, [], { ...opts, agents: [] });
   assert.equal(bad.ok, false);

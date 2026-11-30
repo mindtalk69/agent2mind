@@ -11,7 +11,7 @@ const modelId = (m) => (m && (m.id || m.slug || m.name || m.model)) || '';
 const stripPrefix = (s) => String(s || '').replace(/^[^/]+\//, '');
 
 // Pseudo-provider for "the agent runs on its own CLI login" (e.g. codebuddy on a
-// WorkBuddy account). Not a registry row: the proof is a ready scanned agent, never a key probe.
+// Tencent CodeBuddy Pro account). Not a registry row: the proof is a ready scanned agent, never a key probe.
 export const NATIVE_PROVIDER = 'native';
 const nativeOnlyError = 'provider "native" is only for the reviewer role (it runs on the reviewer agent\'s own CLI login)';
 const nativeMissingError = (model) => `no ready agent runs "${model}" on its own login`;
@@ -159,7 +159,7 @@ export async function testRoleConnection(roleId, cfg, providers = [], {
   const v = validateRoleConfig(roleId, cfg, providers, { stateDir, env, agents });
   if (!v.ok) return { ...base, ok: false, error: 'invalid config', errors: v.errors };
   if (roleId === 'reviewer' && c.provider === NATIVE_PROVIDER) {
-    // The agent's own CLI login is the proof: never probe discovery or a WorkBuddy key
+    // The agent's own CLI login is the proof: never probe discovery or a Tencent key
     // (Tencent Token Plan terms).
     const agent = nativeAgentFor(c.model, agents);
     return { ...base, ok: true, native: true, agent: agent.id, modelFound: true, latencyMs: null, count: null, models: [], error: null };
