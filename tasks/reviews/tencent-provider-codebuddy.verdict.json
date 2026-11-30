@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "tencent-provider",
+  "base": "deb154d",
+  "head": "f56d211",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "should-fix",
+      "file": "src/delegation.mjs",
+      "line": 653,
+      "summary": "New \\b20097\\b credits alternative matches a bare 20097 in normal worker output: 'Wrote /home/orca/builds/20097/report.json; next task starting' classifiesFailure -> credits (not task), so recoveryForFailure routes to another lane as out-of-credits and notices.mjs emits a top-up notice. Brief explicitly requested this pattern and the real line also matches 'month allocated quota exceeded', so not blocking; tie the number to an error marker or drop the redundant alternative."
+    },
+    {
+      "id": "B2",
+      "severity": "note",
+      "file": "src/delegation.mjs",
+      "line": 653,
+      "summary": "'billing' in the credits rule is pre-existing at base deb154d, not introduced by P2; 'Reading /home/orca/projects/billing-service/config.json' still classifies as credits. Recorded so the billing/20097-in-a-path false-match check is complete; not a P2 regression."
+    }
+  ],
+  "checks": [
+    "Reviewed full git diff deb154d f56d211 (23 files: implementation, tests, docs, plan and briefs) plus source at head",
+    "Old kinds load as tencent: loadProviders/normalizeProvider/validateProvider canonicalize (provider-registry.mjs:28,237,277); canBind canonicalizes before supports (provider-adapters.mjs:99); KIND_ALIASES maps workbuddy and codebuddy to tencent (provider-kinds.mjs:330); id/key file/envKey/agent bindings preserved, covered by providers-six.test.mjs:239-280",
+    "Tencent key never sent under any of the three names: vault probeUrl/neverProbed (provider-vault.mjs:92-96,139-149), discovery endpointFor throws before fetch (provider-discovery.mjs:47-52,142), registration short-circuits (provider-vault.mjs:188-203), server key/test/discover/validate routes (server.mjs:1442-1473,1516-1556) all covered; injected-fetch tests confirm",
+    "User-visible text: grep -i workbuddy src public at head = 12 hits, all alias/neverProbed/discovery code, comments explaining the old name, and the docs URL the P1 brief ordered kept unchanged; no user-facing label/notice/note retains WorkBuddy",
+    "Icon: workbuddy.svg -> tencent.svg is a 100% rename; public/catalog.js:4 lists tencent and not workbuddy; test asserts new icon exists and old icon gone",
+    "P2 rule order credits (delegation.mjs:653) before rate_limit (:655); real quota_balance_exhausted/429 line -> credits, 'usage exceeds frequency limit' -> rate_limit, quota_token_limit -> rate_limit, existing Anthropic 429/OpenRouter 402/dns samples unchanged (delegation.test.mjs:318-339)",
+    "Direct classifyFailure probes reproduced required classes plus the 20097/billing false matches in findings B1/B2",
+    "npm test: 1556 pass, 0 fail, 0 skipped (lead's 1556/1556 confirmed); no servers on 7317/7417"
+  ],
+  "unverified": [
+    "No live key probe or network call (task constraints); key-safety verified by source tracing and throwing-fetch tests only",
+    "No dashboard/UI run or server on 7317/7417; icon and Tencent form warning checked from source/file existence, not in a browser",
+    "No real ~/.codebuddy/logs file read; P2 checked against the brief's literal line and synthetic strings only",
+    "/api/providers/* routes not exercised live; behavior inferred from src/server.mjs and the existing key-route test",
+    "Tencent Token Plan terms, codebuddy.ai portal URL and legacy workbuddy.ai docs host not checked externally (no external network)"
+  ]
+}
