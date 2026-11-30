@@ -1,0 +1,56 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "role-effort-fallback",
+  "base": "4e51eba",
+  "head": "0d7d44e",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/role-apply.mjs",
+      "line": 113,
+      "summary": "A blank line inside an existing fallback_providers list stops the block rewrite, orphaning old list lines and appending a second top-level key that can break Hermes config parsing."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 540,
+      "summary": "renderPanels resets the capabilities sequence counter on re-render, so a late response from the previous render can pass the guard and overwrite fresh effort/fallback capabilities."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/mai-decision.mjs",
+      "line": 32,
+      "summary": "A malformed 200 response is folded into api_error and retried across all fallback deployments, which can mask a response-schema regression."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/role-capabilities.mjs",
+      "line": 15,
+      "summary": "DeepSeek effort detection accepts any deepseek-v* except v3, broader than the R0 evidence of deepseek-flash and deepseek-v4+ only."
+    }
+  ],
+  "checks": [
+    "git diff 4e51eba 0d7d44e: 23 files, 1945 insertions, 101 deletions inspected",
+    "npm test: 1541 pass / 1541 total, 0 fail, 0 skipped (48.8 s), matching the lead result at head",
+    "Focused suites all green: role-config 9/9, role-capabilities 4/4, role-apply 8/8, mai-decision 9/9, review-gate 57/57, role-validate 4/4, roles-routes 11/11, roles-ui 40/40",
+    "node --check on all nine changed JS modules: OK",
+    "Compared roleCapabilities and role-validate against tasks/role-effort-fallback.R0.md and plan acceptance criteria",
+    "Traced fallbackList/normalizeRole/roleConfig dedupe, legacy strings, MAX_FALLBACK=3 and effective-provider resolution",
+    "Traced assessMai deployment order, retryable errors, timeout, skip of cross-provider fallbacks, logging and no_api_key behavior; checked assessor.withMsRole",
+    "Traced reviewersFor primary-then-fallback order and implementer-lane exclusion; checked role-config, role-apply, role-validate, server and public/roles.js diffs",
+    "Confirmed capabilities route 400/401 behavior and token gate in server.mjs and test/roles-routes.test.mjs",
+    "Reproduced the S1 YAML rewrite with a temp HOME under /tmp; no real ~/.claude, ~/.hermes or vault writes; no implementation/test file edited"
+  ],
+  "unverified": [
+    "No live Apply against the machine's real ~/.claude/settings.json or ~/.hermes/config.yaml",
+    "No real browser session for the Settings picker; UI assessed via test/roles-ui.test.mjs DOM harness and source reading",
+    "Real Hermes YAML parser behavior on the S1 output was not executed outside this checkout",
+    "Azure deployment names other than Decision-1.1/decision-1.1 casing were not tested against the live endpoint",
+    "The paired reviewer gate was not exercised end-to-end; parseVerdict and consistent() were checked directly"
+  ]
+}
