@@ -1,0 +1,34 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "reviewer-native-role",
+  "base": "19b9008",
+  "head": "776227d",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/role-validate.mjs",
+      "line": 159,
+      "summary": "testRoleConnection validates only via validateRoleConfig, which never inspects cfg.fallback; reviewer {native/hy3, fallback:[{native,ghost}]} with a ready hy3 agent reports ok:true native:true on /api/roles/test and renders a green 'native · codebuddy ready', yet /api/roles/apply returns 400 'fallback native:ghost: no ready agent runs \"ghost\" on its own login' (Apply uses validateRoleAssignment -> validateEffortAndFallback, which does check the scan). Pre-existing test-vs-apply split for primary connections, Apply is the enforcement gate, so non-blocking."
+    }
+  ],
+  "checks": [
+    "git diff 19b9008 776227d reviewed across src/role-validate.mjs, src/server.mjs, public/roles.js and all three test files; ROUTING-LOG.md line came from dispatch commit 6a40cbc, not qwen's implementation",
+    "npm test: 1553 pass / 0 fail / 0 cancelled / 0 skipped; HEAD 6570203 differs from 776227d only by the N2 brief and a log line",
+    "Apply gate: server.mjs:797-802 -> validateRoleAssignment; native primary rejected for orchestrator/hermes/jev-decision/ms-decision (role-validate.mjs:63-65) and native fallback rejected for them (:115-118); inline probes confirm both paths; applyRole writes files only for orchestrator/hermes (role-apply.mjs:159-163) and is gated before called",
+    "Native test path: testRoleConnection returns at role-validate.mjs:161-166 before keyImpl (:168) or discoverImpl (:171); unit test asserts discoverImpl/keyImpl call counts are 0 and result shape matches the spec",
+    "nativeAgentFor (role-validate.mjs:21-31) rejects ready !== true, wrong model, and empty agents; accepts model.value, plain-string model and the advertised models array; unit tests and inline probes confirm",
+    "Legacy string fallback on a native reviewer resolves through fallbackList (role-config.mjs:45-61) to provider native and is checked against the scan: ['glm-5'] with a ready glm-5 agent passes, ['ghost-9'] is blocked",
+    "Label escaping: public/roles.js:404 builds 'native · <agent> ready'; emitted through esc() at :417, :646-647 and :825",
+    "Cached scan: server.mjs:785 and :801 use (await state()).scan.agents || []; state() (:169-176) serves a 15s cache and only refreshes when empty/stale; no per-request scanAllAsync() in these routes; route test stubs a ready codebuddy/hy3 and confirms agent:'codebuddy'",
+    "review-gate consistency: reviewersFor (review-gate.mjs:27-39) with lane.provider defaulting to 'native' (lane.mjs:190) selects codebuddy/hy3 for a native reviewer primary, selects qwen/qwen3 via fallback when the primary model is absent, resolves a legacy string fallback, and does not regress a kimi reviewer; verified by inline probes",
+    "New tests fail on base: at 19b9008 validateRoleAssignment has no native branch ('provider \"native\" is not registered') and the server passes no agents; confirmed from base source via git show (no stash, read-only review)"
+  ],
+  "unverified": [
+    "Live WorkBuddy login / provider key / running server on 7317 or 7417: not probed by constraint; scan row shape (ready = !!binPath, model.value from ~/.codebuddy/settings.json) read from src/scan.mjs:527,558 rather than observed on a real install",
+    "gate-push accept signal (lead reported 0.92) not re-run; read-only review",
+    "New tests not executed against a clean base worktree (read-only constraint); base behaviour established by reading base source from git",
+    "Malformed agent strings in a native UI result fuzz-tested only by reasoning about esc() usage, not by a dedicated test"
+  ]
+}
