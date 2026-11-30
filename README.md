@@ -807,8 +807,12 @@ per-project worker lanes): Orchestrator (`~/.claude/settings.json`), Assistant/H
 fallback models, reasoning effort, temperature, token limits, timeout, retries, a real connection
 test, and Save/Apply/Restore. `GET /api/roles` returns each registered provider's `models` exactly
 as the provider registry holds them, and `POST /api/roles/apply` validates server-side (known role,
-registered provider, non-empty model that the provider's registry row lists when it lists any) before
-writing; success returns the readback `{ok, roleId, provider, model, before}` — `before` being the
+registered provider, non-empty model that the provider's registry row lists when it lists any;
+Anthropic-only orchestrator; effort from `GET /api/roles/capabilities`; at most 3 registered fallback
+models) before writing, and returns 400 `blocked` without writing on failure. Effort and fallback are
+applied for real: orchestrator `effortLevel`/`fallbackModel`, Hermes `agent.reasoning_effort` (DeepSeek
+v4+/flash only) and `fallback_providers`, MS Decision deployment fallback, reviewer fallback order;
+JEV's fallback is fixed (MS Decision). Success returns the readback `{ok, roleId, provider, model, before}` — `before` being the
 previously applied file value, or the previously recorded model for the runtime roles, whose apply
 persists to `roles.json`. Reviewer policies (Disabled / Advisory / Automatic / Mandatory) gate
 task acceptance. High-impact tasks require at least automatic review. Under `mandatory`, every

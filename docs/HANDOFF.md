@@ -1770,7 +1770,18 @@ in `docs/prd/2026-11-27-autonomous-loop.md` first, then this section.
   fallback transitions, one JSON line per use).
 - API: `/api/roles` (+ `/api/roles/apply`, backups/restore) in `src/server.mjs`.
 
-**The gap for effort + fallback (verified 2026-11-29, re-check before planning):**
+**Done 2026-11-30 (plan `role-effort-fallback` r8, branch `claude/role-effort-fallback`):** effort + fallback
+per role are applied for real - see GUIDE 4.11 for the per-role table. Modules: `src/role-capabilities.mjs`
+(what each runtime supports, from R0 evidence `tasks/role-effort-fallback.R0.md`), `src/role-validate.mjs`
+`validateEffortAndFallback`, `src/role-apply.mjs` `writeClaudeRole` / `writeHermesModel`, `src/mai-decision.mjs`
+deployment fallback, `src/review-gate.mjs` reviewer fallback, Settings effort select + fallback picker in
+`public/roles.js`. Reviews: codebuddy accept, dsh reject -> fixed -> accept (`tasks/reviews/role-effort-fallback-*`).
+Not live until merged, services restarted and Hermes Apply clicked (operator setup: openrouter
+google/gemini-3.1-flash-lite; fallbacks google/gemini-2.5-flash, deepseek deepseek-v4-pro, openrouter z-ai/glm-5.1).
+Follow-ups F1-F7 in the plan file (F1: compact JEV request, head-to-head 2026-11-30). Still open from T22: named
+profiles and per-project apply.
+
+**The gap as it was (2026-11-29, historical):**
 - Both fields already exist in the schema and can be typed as free text under "Advanced settings" in
   `public/roles.js` (~lines 267-370: `data-f=fallback` comma list, `data-f=reasoning` text).
 - Nothing applies them: `src/role-apply.mjs` does not read `reasoningEffort` or `fallback`; `role-runtime.mjs`
