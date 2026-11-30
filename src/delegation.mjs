@@ -641,15 +641,18 @@ export function readAssignmentRecords(file = defaultAssignmentLog()) {
 // Signals taken from real worker logs on this server (.agent.log, 2026-10/11): Azure/codex
 // "exceeded token rate limit", Anthropic "HTTP 429 ... Limit resets at", "dns error: failed to
 // lookup address", "Reconnecting... 5/5", OpenRouter 402 on :free keys, agy UNAUTHENTICATED,
-// agent-dispatch exit 124 (timeout) and 143 (killed). First matching class wins, in this order,
-// because one log often holds several (a rate limit also prints "Reconnecting").
+// agent-dispatch exit 124 (timeout) and 143 (killed). codebuddy (Tencent) quota wording comes from
+// ~/.codebuddy/logs on 2026-11-28/29 (quota_balance_exhausted, "frequency limit") and the Tencent
+// Token Plan docs (quota_token_limit, error 20097, "month allocated quota exceeded", "tpm rate
+// limit"). First matching class wins, in this order, because one log often holds several (a rate
+// limit also prints "Reconnecting").
 const FAILURE_RULES = [
   // "unauthorized" alone is ambiguous: a reviewer's "unauthorized disclosure" is not a login failure.
   // Count it only next to a status/error marker (HTTP 401 Unauthorized, {"error":"Unauthorized"}).
   ['auth', /\b401\b|unauthenticated|(?:\b40[13]\b|status|http|error|code)\W{0,20}unauthori[sz]ed|\bunauthori[sz]ed\W{0,10}(?:error|request|status)|invalid api key|please (re-?)?log ?in|login required|authentication failed/i],
-  ['credits', /\b402\b|insufficient (credits|funds|balance|quota)|payment required|out of credits|billing|exceeded your current quota|credit balance/i],
+  ['credits', /\b402\b|insufficient (credits|funds|balance|quota)|payment required|out of credits|billing|exceeded your current quota|credit balance|quota_balance_exhausted|month allocated quota exceeded|\b20097\b/i],
   ['context', /context (length|window)( exceeded| is too| too)|maximum context|prompt is too long|too many tokens|max_tokens .{0,40}(exceed|too large)|input too long/i],
-  ['rate_limit', /\b429\b|rate.?limit|too many requests|usage limit|at capacity|overloaded|limit resets/i],
+  ['rate_limit', /\b429\b|rate.?limit|too many requests|usage limit|at capacity|overloaded|limit resets|frequency limit|quota_token_limit/i],
   ['network', /dns error|failed to lookup address|name resolution|econnreset|econnrefused|etimedout|enotfound|socket hang up|fetch failed|reconnecting\.\.\.|network error|\b50[234]\b|bad gateway|service unavailable|gateway time-?out|error connecting to/i]
 ];
 const TASK_RULE = /rejected due to unacceptable risk|permission (request )?(was )?(rejected|denied)|err_pnpm_recursive_(run|exec)_first_fail|tests? failed|failing tests?|assertionerror|npm err! test|# fail [1-9]|exit code [1-9].{0,20}test|type ?error.{0,20}(ts|tsc)|tsc .{0,30}error|lint(ing)? (failed|errors?)/i;
