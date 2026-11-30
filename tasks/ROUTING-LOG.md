@@ -224,3 +224,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-30 | qwen | core | provider-kinds/discovery/adapters/vault, catalog, icon, test | dispatched | P1 workbuddy -> tencent kind (plan tencent-provider r1)
 2026-11-30 | dsh | tail | src/delegation.mjs test/delegation.test.mjs | dispatched | P2 codebuddy quota error classes
 2026-11-30 | dsh | tail | src/delegation.mjs test/delegation.test.mjs | merged | P2 into integration; 1555/1555, gate-push accept 0.91; new test fails on base
+2026-11-30 | qwen | core | provider kinds/discovery/adapters/vault, catalog, icon, test | merged | P1 into integration; 1554/1554, gate-push accept 0.91; lead renamed remaining WorkBuddy text (notices.mjs user-visible, agents.mjs note, comments, docs) not in the brief's file list
