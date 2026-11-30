@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import * as P from './paths.mjs';
+import { findModelAvailabilityRow } from './capabilities.mjs';
+import { laneModelAvailability } from './capacity.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import { requestedIdentity, reasoningFromFlags, aaEvidence, modelgrepEvidence, aaCatalog, modelgrepLookup, createEvidenceCache, openrouterCatalog, openrouterEvidence, modelgrepRanking, MODELGREP_RANKINGS_URL, sameModelId } from './model-evidence.mjs';
 
@@ -137,15 +139,15 @@ const eitherFalse = (a, b) => (a === false || b === false ? false : a === null &
 
 // A lane is the project's own assignment; its model is the configured model.
 // observed* comes from execution records (capabilities.agents[].observedModel). Unknown stays null.
-export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
+export function buildWorkerProfile({ project, lane, agent, freshnessDays, now = Date.now() }) {
   const ident = laneIdentity(lane, agent);
   const configured = ident.sent || null;          // the name the agent is configured to send
   const observed = (agent && agent.observedModel) || null;
   const reasoning = ident.reasoning;
   const health = (agent && agent.health) || {};
-  const listedModel = agent && Array.isArray(agent.models) && configured
-    ? (agent.models.find((m) => m && m.id === configured) || null)
-    : null;
+  const modelAvailable = agent && configured ? laneModelAvailability({
+    lane, model: configured, modelRow: findModelAvailabilityRow(agent, configured), freshnessDays, now
+  }).available : null;
   // Tools are booleans or unknown (null). Only shell is declared by a lane today.
   const tools = { shell: typeof lane.shell === 'boolean' ? lane.shell : null };
   return {
@@ -166,11 +168,7 @@ export function buildWorkerProfile({ project, lane, agent, now = Date.now() }) {
       ready: eitherFalse(bool(lane.ready), bool(agent && agent.ready)),
       dispatchable: eitherFalse(bool(lane.dispatchable), bool(agent && agent.dispatchable)),
       enabled: lane.enabled !== false, flagVerified: agent ? bool(agent.flagVerified) : null,
-      // Can this agent run its configured model? From the agent's advertised models; a listed
-      // model with no availability field is unknown, not false.
-      modelAvailable: agent && Array.isArray(agent.models) && configured
-        ? (listedModel ? bool(listedModel.available) : false)
-        : null,
+      modelAvailable,
       caveats: lane.caveats || [], capacity: (agent && agent.capacity) || null
     },
     // task-tested: counts only. A score with no sample is reported as unknown, not 0.
@@ -223,7 +221,7 @@ export function buildSnapshot({ caps, evidenceByModel = {}, previous = null, now
   const workers = [];
   for (const p of (caps && caps.projects) || []) {
     for (const lane of projectLanes(p)) {
-      const w = buildWorkerProfile({ project: p.name, lane, agent: agents.get(lane.agent), now });
+      const w = buildWorkerProfile({ project: p.name, lane, agent: agents.get(lane.agent), freshnessDays: p.freshnessDays ?? p.fleet?.policy?.freshnessDays, now });
       const id = laneIdentity(lane, agents.get(lane.agent));
       w.modelKey = id.wanted || null;
       if (id.wanted && !models[id.wanted]) {
@@ -236,7 +234,7 @@ export function buildSnapshot({ caps, evidenceByModel = {}, previous = null, now
   // The version tracks facts that change advice (configuration, observed model, values),
   // not the clock: a refresh that learns nothing new does not create a version.
   const facts = {
-    workers: workers.map((w) => [w.key, w.configured, w.observed.model, w.readiness.ready, w.outcomes.dispatches]),
+    workers: workers.map((w) => [w.key, w.configured, w.observed.model, w.readiness.ready, w.readiness.modelAvailable, w.outcomes.dispatches]),
     models: Object.fromEntries(Object.entries(models).map(([k, m]) => [k, Object.values(m.fields).map((x) => [x.metric, x.value, x.conflict, x.stale])]))
   };
   // The lanes this snapshot was built from: lets a restarted scheduler notice a lane change.
@@ -440,7 +438,7 @@ export function catalogChecks(snapshot, workerKey, { requiredTools = [] } = {}) 
   add('readiness', r.ready == null ? 'unknown' : r.ready && r.dispatchable && r.enabled ? 'pass' : 'fail', r.ready == null ? 'agent not seen by the scan' : `ready ${r.ready}, dispatchable ${r.dispatchable}, enabled ${r.enabled}`);
 
   add('model-available', r.modelAvailable === true ? 'pass' : r.modelAvailable === false ? 'fail' : 'unknown',
-    r.modelAvailable === true ? 'the agent advertises its configured model' : r.modelAvailable === false ? `the agent does not advertise ${configured.model}` : 'agent models unknown');
+    r.modelAvailable === true ? 'the configured model is available' : r.modelAvailable === false ? `the configured model ${configured.model} is unavailable` : 'model availability is unknown');
 
   const untested = [
     'task success with this exact configuration',
