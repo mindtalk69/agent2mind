@@ -83,6 +83,7 @@ export function consistent(reportMd, verdict) {
   let section = null;
   let sectionLevel = 0;
   let inFinding = false;
+  let declaredNoFindings = false;
   let fenced = false;
   for (const line of reportMd.split(/\r?\n/)) {
     if (/^\s*(```|~~~)/.test(line)) {
@@ -97,18 +98,29 @@ export function consistent(reportMd, verdict) {
     const clean = (entry || line.replace(/^\s*\|\s*/, '')).replace(/[*`]/g, '').trim();
     const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.exec(clean)?.[1];
     const noFindings = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)[.!]?$/i.test(clean);
+    if (section && !heading) {
+      // Reject Markdown block syntax, including ordered list markers that
+      // the entry parser does not handle.
+      if (declaredNoFindings
+          && /^\s*(?:[|>]|(?:[-*+]|\d+[.)])(?:\s|$)|(?:-{2,}|={2,}|\*{3,}|_{3,})\s*$)/.test(line)) return false;
+      if (noFindings) declaredNoFindings = true;
+    }
     if (!entry) {
       // An ID at the start of prose or a table row is another finding,
       // not detail belonging to the previous entry. Unsupported forms fail closed.
       if (section && id) return false;
-      // Prose/tables are allowed as a parsed finding's details, but cannot
-      // silently replace finding declarations in a Findings section.
-      if (section && !inFinding && line.trim() && !noFindings) return false;
+      // Prose may explain a declared finding or summarize a clean review.
+      if (section && !inFinding && !declaredNoFindings && line.trim()) return false;
       continue;
     }
     const group = heading && /^(blocking|should[- ]fix|notes?)(?:\s+(?:findings|issues))?(?:\s*\([^)]*\))?\s*:?$/i.exec(clean)?.[1];
     const generic = heading && /^(?:review )?findings\s*:?$/i.test(clean);
-    if (heading?.[1].length === 1 && !group && !generic) { section = null; inFinding = false; continue; }
+    if (heading?.[1].length === 1 && !group && !generic) {
+      section = null;
+      inFinding = false;
+      declaredNoFindings = false;
+      continue;
+    }
     const explicit = /[([]\s*(blocking|should[- ]fix|note)\s*[)\]]/i.exec(clean)?.[1]?.toLowerCase().replace(' ', '-');
     if (!id) {
       if (heading) {
@@ -116,13 +128,14 @@ export function consistent(reportMd, verdict) {
         section = group ? group.toLowerCase().replace(' ', '-').replace(/^notes$/, 'note') : generic ? 'findings' : null;
         sectionLevel = heading[1].length;
         inFinding = false;
+        declaredNoFindings = false;
       } else if (!inFinding && !noFindings) {
         return false;
       }
       continue;
     }
     const severity = explicit || (section !== 'findings' && section) || (/^B\d+$/i.test(id) ? 'blocking' : /^S\d+$/i.test(id) ? 'should-fix' : /^N\d+$/i.test(id) ? 'note' : null);
-    if (!severity || findings.has(id)) return false;
+    if (declaredNoFindings || !severity || findings.has(id)) return false;
     findings.set(id, severity);
     inFinding = true;
   }

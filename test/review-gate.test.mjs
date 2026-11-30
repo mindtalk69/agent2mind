@@ -317,6 +317,35 @@ test('consistency compares report ids and severities in both directions', () => 
   assert.equal(consistent('### f1 — Wrong result (blocking)', verdict()), false);
 });
 
+test('the notices-overlap report can summarize a clean review in its findings section', () => {
+  const report = '../tasks/reviews/notices-overlap-codebuddy-review-2026-11-30-9b7dff60f6c9923f';
+  const markdown = fs.readFileSync(new URL(report + '.md', import.meta.url), 'utf8');
+  const data = JSON.parse(fs.readFileSync(new URL(report + '.verdict.json', import.meta.url), 'utf8'));
+  assert.equal(consistent(markdown, data), true);
+  assert.equal(consistent(markdown, { ...data, findings: [finding('note', 'N1')] }), false);
+});
+
+test('a no-findings declaration permits only prose until the section ends', () => {
+  const clean = '## Findings\nNo findings.\nThe implementation meets the criteria.';
+  assert.equal(consistent(clean + '\n## Checks\n- B1 regression covered', verdict()), true);
+  assert.equal(consistent('## Findings\nThe implementation meets the criteria.', verdict()), false);
+  for (const content of [
+    'B1 — Wrong result',
+    '- A bullet without an ID',
+    '1. An ordered list item',
+    '| ID | Severity | Summary |',
+    '> A quoted block',
+    '---',
+    '### A nested heading',
+    '```text\nB1 — Wrong result\n```'
+  ]) {
+    assert.equal(consistent(clean + '\n' + content, verdict()), false, content);
+  }
+  const note = verdict({ findings: [finding('note', 'N1')] });
+  assert.equal(consistent(clean + '\n- N1 — A note', note), false);
+  assert.equal(consistent(clean + '\n### N1 — A note', note), false);
+});
+
 test('readVerdicts reads exact worktree branch, handles missing files and never reads project-root artifacts', async (t) => {
   const s = setup(t);
   await s.assessor.tick();

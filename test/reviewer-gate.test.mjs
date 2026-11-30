@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { normalizePlan, markDispatched, markVerifying, markTaskAccepted, recordReview, recordFailure, authorizeRecovery, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
 
 function dispatched(task = {}, reviewerPolicy) {
@@ -14,6 +15,41 @@ function dispatched(task = {}, reviewerPolicy) {
 }
 const reviewed = (plan, extra = {}) => recordReview(plan, { taskId: 'T1', agent: 'goose', outcome: 'accept', ...extra }).plan;
 const accept = (plan) => markTaskAccepted(plan, { taskId: 'T1' });
+
+test('an assessment on review hold requires explicit authority and a matching review reference', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-review-hold-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createAssessmentStore({ file: path.join(dir, 'assessments.jsonl') });
+  const assessor = createAssessor({ store, record: () => {} });
+  const task = { id: 'example', objective: 'Implement example', projectRoot: dir };
+  const held = { id: 'implementation', taskId: task.id, task, state: 'awaiting-orchestrator',
+    steps: { dispatch: { agent: 'codex' }, reviewGate: { jobs: ['gate-review'] } } };
+  const jevHeld = { ...held, id: 'jev-hold', steps: { jev: { outcome: 'escalate' } } };
+  store.put(held);
+  store.put(jevHeld);
+
+  const note = 'review:gate-review accept';
+  for (const [assessmentId, by, decisionNote] of [
+    [held.id, 'hermes (review gate)', note],
+    [held.id, undefined, note],
+    [held.id, 'claude', 'review:another-review accept'],
+    [held.id, 'claude', 'review:gate-review reject'],
+    [held.id, 'claude', 'operator override'],
+    [jevHeld.id, 'claude', note]
+  ]) {
+    const before = store.get(assessmentId);
+    const result = assessor.decide({ assessmentId, decision: 'accept', by, note: decisionNote });
+    assert.equal(result.ok, false, JSON.stringify({ assessmentId, by, note: decisionNote }));
+    assert.deepEqual(store.get(assessmentId), before);
+  }
+
+  const result = assessor.decide({ assessmentId: held.id, decision: 'accept', by: 'claude', note });
+  assert.equal(result.ok, true, result.error);
+  const accepted = store.get(held.id);
+  assert.equal(accepted.state, 'accepted');
+  assert.equal(accepted.acceptedBy, 'claude');
+  assert.equal(accepted.reviewRef, 'review:gate-review');
+});
 
 test('dispatch creates exactly one routine reviewer task and preserves it on normalization', () => {
   const plan = dispatched();
