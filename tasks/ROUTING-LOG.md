@@ -216,3 +216,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-30 | codebuddy | review | tasks/reviews/role-effort-fallback-codebuddy.* | merged | RV2 accept; S1 = same Hermes block bug as dsh B1; notes N1/N2 -> F5/F6
 2026-11-30 | dsh | review | tasks/reviews/role-effort-fallback-dsh.* | merged | RV1 reject B1 (Hermes fallback block orphaned after blank/comment line); fixed by lead in f40245f with S1/S2 + codebuddy N3; N1 -> F7; re-review dispatched
 2026-11-30 | dsh | review | tasks/reviews/role-effort-fallback-dsh-r2.* | merged | RV1 r2 accept f40245f; S3 (quoted/digit-initial key swallowed) fixed by lead eeef426, regression test fails on old code; npm test 1546/1546
+2026-11-30 | claude | integration | role-effort-fallback | merged | main d6dd02b pushed with operator approval; worker branches cleaned; 7417 restarted (new code live), 7317 needs sudo restart
