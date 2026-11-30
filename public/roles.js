@@ -400,7 +400,9 @@
     const t = testState[id];
     const r = filled(id);
     if (t && t.state === 'testing') return { st: 'st-testing', label: 'Testing\u2026' };
-    if (t && t.state === 'ok') return { st: 'st-ok', label: `Verified \u00b7 ${t.latencyMs}ms \u00b7 ${t.count} models${t.modelFound ? '' : ' \u00b7 model NOT listed'}` };
+    if (t && t.state === 'ok') return t.native
+      ? { st: 'st-ok', label: `native \u00b7 ${t.agent} ready` }
+      : { st: 'st-ok', label: `Verified \u00b7 ${t.latencyMs}ms \u00b7 ${t.count} models${t.modelFound ? '' : ' \u00b7 model NOT listed'}` };
     if (t && t.state === 'bad') return { st: 'st-bad', label: t.text || 'Connection failed' };
     if (!state.providers.length) return { st: 'st-idle', label: 'No providers' };
     if (!r.provider || !r.model) return { st: 'st-untested', label: 'Configuration required' };
@@ -764,7 +766,9 @@
     try {
       const r = await api('/api/roles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, config: cfg(id) }) });
       if (r.ok) {
-        testState[id] = r.modelFound
+        testState[id] = r.native
+          ? { state: 'ok', native: true, agent: r.agent, modelFound: true }
+          : r.modelFound
           ? { state: 'ok', latencyMs: r.latencyMs, count: r.count, modelFound: true }
           : { state: 'bad', text: `Model NOT listed \u00b7 ${r.latencyMs}ms \u00b7 ${r.count} models` };
       } else {
@@ -792,7 +796,9 @@
         try {
           const r = await api('/api/roles/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roleId: id, config: cfg(id) }) });
           if (r.ok) {
-            testState[id] = r.modelFound
+            testState[id] = r.native
+              ? { state: 'ok', native: true, agent: r.agent, modelFound: true }
+              : r.modelFound
               ? { state: 'ok', latencyMs: r.latencyMs, count: r.count, modelFound: true }
               : { state: 'bad', text: `Model NOT listed \u00b7 ${r.latencyMs}ms \u00b7 ${r.count} models` };
           } else {

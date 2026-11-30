@@ -17,6 +17,13 @@ fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify({ m
 fs.writeFileSync(path.join(home, '.hermes', 'config.yaml'), [
   'model:', '  default: "deepseek-chat"', '  provider: "deepseek"', 'gateway:', '  port: 7317'
 ].join('\n') + '\n');
+// Stub the scan for provider "native": a codebuddy on PATH under the test home, running
+// hy3 per its own settings.json. which() searches HOME/.local/bin explicitly, and with
+// AGENT2MIND_DISPATCH/CODEBUDDY_FLAGS emptied the scanned model always comes from the stub.
+fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+fs.writeFileSync(path.join(home, '.local', 'bin', 'codebuddy'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+fs.mkdirSync(path.join(home, '.codebuddy'), { recursive: true });
+fs.writeFileSync(path.join(home, '.codebuddy', 'settings.json'), JSON.stringify({ model: 'hy3' }));
 // listed: object model rows (one with a deployment); free: empty array; legacy: no models key.
 const listedModels = [{ id: 'listed-model-a', deployment: 'dep-a' }, { id: 'listed-model-b' }];
 fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [
@@ -40,6 +47,7 @@ before(async () => {
     HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: 'rr-test-token', A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off',
     AGENT2MIND_DATA: dir, AGENT2MIND_STATE: dir, AGENT2MIND_AGENT_HOME: home,
     AGENT2MIND_PROJECT_ROOTS: dir, AGENT2MIND_PROVIDERS: registry,
+    AGENT2MIND_DISPATCH: path.join(dir, 'no-agent-dispatch'), CODEBUDDY_FLAGS: '',
     JEV_KEY_FILE: path.join(dir, 'missing-jev-key'), TYPESAFE_API_KEY: '' }, stdio: 'ignore' });
   for (let i = 0; i < 100; i++) {
     try { await fetch(base, { signal: AbortSignal.timeout(1000) }); return; } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
@@ -183,4 +191,31 @@ test('save still normalizes through RC.saveRoles and keeps backups', async () =>
   assert.equal(stored.roles.hermes.provider, 'listed');
   const backups = await (await get('/api/roles/backups')).json();
   assert.ok(backups.backups.length >= 1, 'save backed up the previous roles.json');
+});
+
+test('reviewer native: test and apply use the cached scan; other roles reject native', async () => {
+  const passed = await (await post('/api/roles/test', { roleId: 'reviewer', config: { provider: 'native', model: 'hy3' } })).json();
+  assert.equal(passed.ok, true, JSON.stringify(passed));
+  assert.equal(passed.native, true);
+  assert.equal(passed.agent, 'codebuddy', 'the ready scanned agent answers without any probe');
+  assert.equal(passed.modelFound, true);
+  assert.equal(passed.latencyMs, null);
+
+  const ghost = await (await post('/api/roles/test', { roleId: 'reviewer', config: { provider: 'native', model: 'no-such-model-7' } })).json();
+  assert.equal(ghost.ok, false);
+  assert.equal(ghost.error, 'invalid config');
+  assert.match(ghost.errors.join('\n'), /no ready agent runs "no-such-model-7" on its own login/);
+
+  const applied = await post('/api/roles/apply', { roleId: 'reviewer', provider: 'native', model: 'hy3' });
+  assert.equal(applied.status, 200);
+  assert.equal((await applied.json()).ok, true);
+  const stored = JSON.parse(fs.readFileSync(rolesFile, 'utf8'));
+  assert.equal(stored.roles.reviewer.provider, 'native');
+  assert.equal(stored.roles.reviewer.model, 'hy3');
+
+  for (const roleId of ['orchestrator', 'hermes', 'jev-decision', 'ms-decision']) {
+    const res = await post('/api/roles/apply', { roleId, provider: 'native', model: 'hy3' });
+    assert.equal(res.status, 400, roleId);
+    assert.match((await res.json()).error, /provider "native" is only for the reviewer role/, roleId);
+  }
 });
