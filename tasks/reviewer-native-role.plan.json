@@ -11,9 +11,18 @@
       "id": "N1",
       "objective": "Native reviewer support in the role check, role test, routes and Settings status label (brief tasks/agent-qwen-reviewer-native-role.md).",
       "taskType": "core",
-      "capabilities": ["core"],
+      "capabilities": [
+        "core"
+      ],
       "owner": "qwen",
-      "files": ["src/role-validate.mjs", "src/server.mjs", "public/roles.js", "test/role-validate.test.mjs", "test/roles-routes.test.mjs", "test/roles-ui.test.mjs"],
+      "files": [
+        "src/role-validate.mjs",
+        "src/server.mjs",
+        "public/roles.js",
+        "test/role-validate.test.mjs",
+        "test/roles-routes.test.mjs",
+        "test/roles-ui.test.mjs"
+      ],
       "acceptance": [
         "validateRoleAssignment/validateRoleConfig/validateEffortAndFallback accept provider native for reviewer (primary and fallback) only when a ready agent runs the model; reject native for every other role with the stated message",
         "testRoleConnection for reviewer native makes no network call and reads no key; returns native:true and the agent id",
@@ -30,18 +39,39 @@
       "id": "N2",
       "objective": "Independent review of N1 (exact base/head given at dispatch).",
       "taskType": "review",
-      "capabilities": ["review"],
+      "capabilities": [
+        "review"
+      ],
       "owner": "codebuddy",
       "origin": "reviewer-gate",
-      "files": ["tasks/reviews/reviewer-native-role-codebuddy.md", "tasks/reviews/reviewer-native-role-codebuddy.verdict.json"],
-      "acceptance": ["Findings with file:line and severity", "Checks performed and areas not verified"],
+      "files": [
+        "tasks/reviews/reviewer-native-role-codebuddy.md",
+        "tasks/reviews/reviewer-native-role-codebuddy.verdict.json"
+      ],
+      "acceptance": [
+        "Findings with file:line and severity",
+        "Checks performed and areas not verified"
+      ],
       "verify": "test -s tasks/reviews/reviewer-native-role-codebuddy.md",
-      "dependsOn": ["N1"],
+      "dependsOn": [
+        "N1"
+      ],
       "impact": "moderate",
       "routine": false
     }
   ],
   "operatorDecisions": [
-    { "date": "2026-11-30", "decision": "Fix the reviewer role test for provider native as a small task (operator: yes).", "by": "operator" }
+    {
+      "date": "2026-11-30",
+      "decision": "Fix the reviewer role test for provider native as a small task (operator: yes).",
+      "by": "operator"
+    }
+  ],
+  "followUps": [
+    {
+      "id": "F8",
+      "objective": "Role Test checks only the primary; Apply also checks fallbacks. Make Test validate fallbacks too (or label it primary-only) so a green Test cannot precede a blocked Apply (codebuddy N2 note N1).",
+      "status": "proposed"
+    }
   ]
 }
