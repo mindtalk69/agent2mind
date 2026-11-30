@@ -1,0 +1,30 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "review-gate-no-findings-prose",
+  "base": "69413db869f37695a78b7d7e7ba948699a010a14",
+  "head": "f25c0b5d3d4280c43f4f38bade2bbe68ada2da0e",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1109,
+      "summary": "Accepting a gate hold leaves requires=['orchestrator-decision'] and the hold summary on the accepted job."
+    }
+  ],
+  "checks": [
+    "git diff 69413db869f37695a78b7d7e7ba948699a010a14 f25c0b5d3d4280c43f4f38bade2bbe68ada2da0e read in full; git diff --stat confirms 4 files / 94 insertions / 7 deletions",
+    "git rev-parse HEAD -> worktree is exactly at reviewed head f25c0b5d3d4280c43f4f38bade2bbe68ada2da0e",
+    "node --check on src/review-gate.mjs, src/assessment.mjs, test/review-gate.test.mjs, test/reviewer-gate.test.mjs -> all pass",
+    "node --test test/review-gate.test.mjs test/reviewer-gate.test.mjs -> 81 tests, 81 pass, 0 fail",
+    "npm test -> 1570 tests, 1570 pass, 0 fail",
+    "Replayed base consistent() from git show 69413db:src/review-gate.mjs against the notices-overlap fixture -> false; same report minus its summary sentence -> true",
+    "Probed head consistent() edge cases: clean+prose true; prose without declaration false; bullet/ordered item/table/quote/rule/nested heading/fence/ID line and declaration+verdict finding all false"
+  ],
+  "unverified": [
+    "No end-to-end live run of a job held by the review gate then accepted via the Orchestrator CLI/daemon; the accept path was verified only at the assessor unit level",
+    "No live review generation; consistent() was exercised against the checked-in notices-overlap fixture and synthetic reports",
+    "Report layouts absent from the test corpus (for example a table inside a Findings section before any declaration) were only spot-checked"
+  ]
+}
