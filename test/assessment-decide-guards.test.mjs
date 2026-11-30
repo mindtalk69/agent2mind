@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createAssessor, createAssessmentStore, JOB_STATES } from '../src/assessment.mjs';
+import { createEvidenceCache } from '../src/model-evidence.mjs';
 
 function setup(t, state) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-decide-'));
@@ -83,4 +84,54 @@ test('a failed acceptance save does not emit a decision event', (t) => {
   assert.throws(() => s.decide({ by: 'claude' }), /disk full/);
   assert.equal(s.events.length, 0);
   assert.equal(s.store.get('asm-test').state, 'dispatched');
+});
+
+test('an in-flight assessment preserves a cancel recorded while JEV is pending', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-decide-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'jobs.jsonl');
+  const store = createAssessmentStore({ file });
+  const decisionAssessor = createAssessor({ store: createAssessmentStore({ file }), record: () => ({}) });
+  const enteredJev = Promise.withResolvers();
+  const jev = Promise.withResolvers();
+  const agent = { id: 'codex', enabled: true, ready: true, dispatchable: true,
+    currentModel: 'test-model', models: [{ id: 'test-model', available: true }] };
+  let dispatches = 0;
+  const assessor = createAssessor({
+    store, cache: createEvidenceCache({ file: null }),
+    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
+    readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
+      lanes: [{ agent: agent.id, lane: 'core', model: agent.currentModel }] }),
+    readRegistrySnapshot: () => null, record: () => ({}), inbox: () => {},
+    aa: async () => ({ ok: false, error: 'test' }),
+    modelgrep: async () => ({ ok: false, error: 'test' }),
+    ranking: async () => ({ ok: false, error: 'test' }),
+    assess: () => { enteredJev.resolve(); return jev.promise; },
+    dispatch: async () => { dispatches += 1; return { ok: true }; }
+  });
+  const { job } = assessor.submit({
+    id: 'test', project: 'test', projectRoot: dir, objective: 'test assessment', deliverable: 'module',
+    acceptance: ['tests pass'], files: ['src/test.mjs'], verify: 'npm test', taskType: 'core',
+    brief: path.join(dir, 'brief.md'), authorization: { by: 'claude', dispatch: true }
+  });
+  const run = assessor.run(job.id);
+  await Promise.race([
+    enteredJev.promise,
+    run.then(() => assert.fail('the run completed before reaching JEV'))
+  ]);
+  try {
+    assert.equal(decisionAssessor.decide({ assessmentId: job.id, decision: 'cancel' }).ok, true);
+    const cancelled = store.get(job.id);
+    assert.equal(cancelled.state, 'cancelled');
+    const bytes = fs.statSync(file).size;
+
+    jev.resolve({ ok: true, outcome: 'accept' });
+    assert.equal((await run).job.state, 'cancelled');
+    assert.deepEqual(store.get(job.id), cancelled);
+    assert.equal(fs.statSync(file).size, bytes);
+    assert.equal(dispatches, 0);
+  } finally {
+    jev.resolve({ ok: true, outcome: 'accept' });
+    await run;
+  }
 });

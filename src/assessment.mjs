@@ -162,6 +162,13 @@ export function defaultAssessmentStore() {
   return process.env.AGENT2MIND_ASSESSMENTS || path.join(P.STATE_DIR, 'assessments.jsonl');
 }
 
+class AssessmentRunStopped extends Error {
+  constructor(job) {
+    super(`assessment ${job.id} is ${job.state}`);
+    this.job = structuredClone(job);
+  }
+}
+
 function withLock(file, fn) {
   const lock = `${file}.lock`;
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -272,7 +279,14 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     writtenBytes() { return bytesWritten; },
     list() { return [...readAll().values()].map((job) => structuredClone(job)); },
     get(id) { const job = readAll().get(id); return job ? structuredClone(job) : null; },
-    put(job) { return withLock(file, () => write({ ...job, updatedAt: new Date().toISOString() })); },
+    put(job, { duringRun = false } = {}) {
+      return withLock(file, () => {
+        // Serialize the terminal-state check with decisions from other store writers.
+        const current = duringRun ? readAll().get(job.id) : null;
+        if (current?.state === 'cancelled' || current?.state === 'superseded') throw new AssessmentRunStopped(current);
+        return write({ ...job, updatedAt: new Date().toISOString() });
+      });
+    },
     // Atomic submit: an identical task revision is never queued twice.
     submit(task, { now = Date.now(), reassess = false } = {}) {
       return withLock(file, () => {
@@ -395,6 +409,10 @@ export function capabilitiesHash(caps) {
 const prefix = (s) => s.replace(/\*+$/, '');
 const overlaps = (a, b) => a.some((x) => b.some((y) => x === y || x.startsWith(prefix(y)) && y.endsWith('*') || y.startsWith(prefix(x)) && x.endsWith('*') || x.startsWith(y.endsWith('/') ? y : y + '/') || y.startsWith(x.endsWith('/') ? x : x + '/')));
 
+function laneBusy(agent, projectActive, taskId) {
+  return agent.capacity?.status === 'busy' || projectActive.some((work) => work.taskId !== taskId && work.agent === agent.id);
+}
+
 export function localEligibility({ task, caps, fleet, active = [], now = Date.now(), config = ASSESSMENT_DEFAULTS } = {}) {
   const cfg = { ...ASSESSMENT_DEFAULTS, ...(config || {}) };
   const out = { status: 'eligible', reasons: [], uncertainties: [], shortlist: [], ineligible: [], excluded: [], queued: [] };
@@ -450,8 +468,7 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     // all ready lanes in this project.
     if (task.reviewOf && (lane.agent !== task.reviewOf.agent || model !== task.reviewOf.model
       || !lane.capabilities?.includes('review'))) continue;
-    const activeOnLane = projectActive.some((a) => a.taskId !== task.id && a.agent === lane.agent);
-    const busy = !!(agent.capacity && agent.capacity.status === 'busy') || activeOnLane;
+    const busy = laneBusy(agent, projectActive, task.id);
     if (agent.flagVerified === false && (agent.flag || !model)) out.uncertainties.push(`${lane.agent}: model flag is not verified`);
     if (agent.capacity && agent.capacity.tokenHeadroom == null) out.uncertainties.push(`${lane.agent}: token headroom unknown`);
     out.shortlist.push({
@@ -668,7 +685,11 @@ export function createAssessor(overrides = {}) {
     ...fields,
     data: { assessmentId: job.id, revision: job.revision, run: job.run, ...(fields.data || {}) }
   });
-  const save = (job, patch) => { const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } }; store.put(next); return next; };
+  const save = (job, patch, options) => {
+    const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
+    store.put(next, options);
+    return next;
+  };
   const updatePlan = (job, transform) => {
     let result;
     deps.planStore.update(job.task.planId, (current) => {
@@ -679,29 +700,33 @@ export function createAssessor(overrides = {}) {
     });
     return result || { ok: false, error: 'plan-missing' };
   };
-  const stage = (job, name, value) => {
-    const next = save(job, { steps: { [name]: { ...value, at: iso(deps.now()) } } });
-    if (deps.crashAfter === name) throw Object.assign(new Error(`simulated crash after ${name}`), { simulated: true });
-    return next;
-  };
   const activeWork = () => store.list()
     .filter((j) => j.state === 'dispatched')
     .map((j) => ({ project: j.project, taskId: j.taskId, files: j.task.files, agent: j.steps.dispatch && j.steps.dispatch.agent }));
 
-  const report = (job, state, summary, extra = {}) => {
-    const rec = emit(job, 'supervision.report', {
-      to: 'claude', status: state,
-      severity: ['blocked', 'awaiting-orchestrator', 'dispatch-unknown', 'needs-clarification'].includes(state) ? 'high' : 'info',
-      detail: summary.slice(0, 1200), requires: extra.requires || [],
-      data: { state, ...(extra.data || {}) }
-    });
-    if (rec && rec.event) deps.inbox(rec.event);
-    return save(job, { state, summary, reportedAt: iso(deps.now()), requires: extra.requires || [], lease: null, ...(extra.patch || {}) });
+  const jobWriters = (persist) => {
+    const stage = (job, name, value) => {
+      const next = persist(job, { steps: { [name]: { ...value, at: iso(deps.now()) } } });
+      if (deps.crashAfter === name) throw Object.assign(new Error(`simulated crash after ${name}`), { simulated: true });
+      return next;
+    };
+    const report = (job, state, summary, extra = {}) => {
+      const rec = emit(job, 'supervision.report', {
+        to: 'claude', status: state,
+        severity: ['blocked', 'awaiting-orchestrator', 'dispatch-unknown', 'needs-clarification'].includes(state) ? 'high' : 'info',
+        detail: summary.slice(0, 1200), requires: extra.requires || [],
+        data: { state, ...(extra.data || {}) }
+      });
+      if (rec && rec.event) deps.inbox(rec.event);
+      return persist(job, { state, summary, reportedAt: iso(deps.now()), requires: extra.requires || [], lease: null, ...(extra.patch || {}) });
+    };
+    const block = (job, detail, requires = ['orchestrator-decision'], state = 'blocked', data = {}) => {
+      emit(job, 'assessment.blocked', { to: 'claude', status: state, detail: detail.slice(0, 1000), requires, data });
+      return report(job, state, `Hermes held ${job.taskId}: ${detail}`, { requires, data });
+    };
+    return { stage, report, block };
   };
-  const block = (job, detail, requires = ['orchestrator-decision'], state = 'blocked', data = {}) => {
-    emit(job, 'assessment.blocked', { to: 'claude', status: state, detail: detail.slice(0, 1000), requires, data });
-    return report(job, state, `Hermes held ${job.taskId}: ${detail}`, { requires, data });
-  };
+  const { stage, report, block } = jobWriters(save);
   const supersedeStaleReview = (job) => report(job, 'superseded',
     `Hermes superseded ${job.taskId}: the plan task was dispatched again; this attempt is stale`);
 
@@ -723,6 +748,8 @@ export function createAssessor(overrides = {}) {
   async function runJob(id) {
     let job = store.claim(id, deps.owner, { now: deps.now(), leaseMs: deps.config.leaseMs });
     if (!job) return { ok: false, error: 'not claimable (unknown, finished, or leased by another runner)', job: store.get(id) };
+    const saveRun = (job, patch) => save(job, patch, { duringRun: true });
+    const { stage, report, block } = jobWriters(saveRun);
     const t = job.task;
     let plan = null;
     let planTaskId = t.planTaskId || t.id;
@@ -961,6 +988,7 @@ export function createAssessor(overrides = {}) {
       job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: (result && result.error) || 'dispatch failed' });
       return { ok: true, job: report(job, 'awaiting-orchestrator', `${summaryBase} Dispatch status: failed (${(result && result.error) || 'unknown'}); awaiting Orchestrator decision.`, { requires: ['orchestrator-decision'] }) };
     } catch (e) {
+      if (e instanceof AssessmentRunStopped) throw e;
       if (e && e.simulated) throw e; // the lease stays; a later runner resumes
       const latest = store.get(id) || job;
       return { ok: false, error: String((e && e.message) || e), job: block(latest, `assessment error: ${String((e && e.message) || e).slice(0, 200)}`, ['orchestrator-decision'], 'blocked') };
@@ -988,7 +1016,13 @@ export function createAssessor(overrides = {}) {
       }
       return { ok: true, duplicate, job };
     },
-    run: runJob,
+    async run(id) {
+      try { return await runJob(id); }
+      catch (e) {
+        if (e instanceof AssessmentRunStopped) return { ok: true, job: e.job };
+        throw e;
+      }
+    },
     // Worker failure: preserve evidence, ask JEV about cause, and recover only
     // within the pre-authorized budget; otherwise return to the Orchestrator.
     async failure({ assessmentId, summary = '', stopped = false, evidence = {}, log = '', exitCode = null, commits = null } = {}) {
@@ -1152,7 +1186,8 @@ export function createAssessor(overrides = {}) {
     // jobs needing a stage or a newly observed failure needing recovery.
     async tick({ maxRuns = Infinity } = {}) {
       const now = deps.now();
-      const capsHash = capabilitiesHash(deps.readCaps());
+      const caps = deps.readCaps();
+      const capsHash = capabilitiesHash(caps);
       const registryVersion = deps.readRegistryVersion();
       const triggered = [];
       // Consume agent-dispatch completions before checking freed capacity.
@@ -1356,7 +1391,13 @@ export function createAssessor(overrides = {}) {
         else if (capsHash && local.capsHash && capsHash !== local.capsHash) reason = 'model availability or capabilities changed';
         else if (registryVersion && local.registryVersion && registryVersion !== local.registryVersion) reason = `capability evidence changed (snapshot ${local.registryVersion} -> ${registryVersion})`;
         else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
-        else if ((job.requires || []).includes('capacity') && activeWork().filter((a) => a.project === job.project).length < (local.maxConcurrent || 0)) reason = 'capacity freed';
+        else if ((job.requires || []).includes('capacity')) {
+          const projectActive = activeWork().filter((a) => a.project === job.project);
+          if (projectActive.length < (local.maxConcurrent || 0) && local.shortlist?.some((lane) => {
+            const agent = caps?.agents?.find((a) => a.id === lane.agent);
+            return agent && !laneBusy(agent, projectActive, job.taskId);
+          })) reason = 'capacity freed';
+        }
         if (reason) {
           // Same rule as api.submit for untrusted channels (T17b round-3 N2, T17d): re-check the stored
           // paths before a reassessment resubmits them; a job whose paths no longer pass is held.

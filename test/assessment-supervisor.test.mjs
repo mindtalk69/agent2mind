@@ -37,7 +37,7 @@ function setup(t, { ceiling = null } = {}) {
     acceptance: ['tests pass'], files: [`src/${id}.mjs`], verify: 'npm test',
     taskType: 'core', brief: path.join(dir, 'brief.md'), authorization: { by: 'claude', dispatch: true }
   }).job;
-  return { store, assessor, dispatched, submit };
+  return { store, assessor, agents, dispatched, submit };
 }
 
 test('one tick drains three queued jobs at capacity three, without duplicate dispatches', async (t) => {
@@ -76,6 +76,35 @@ test('draining respects a project capacity ceiling', async (t) => {
   await s.assessor.tick();
   assert.equal(s.dispatched.length, 1);
   assert.equal(s.store.list().filter((j) => j.state === 'qualified' && j.requires.includes('capacity')).length, 2);
+});
+
+test('capacity reassessment waits for a shortlisted lane to become idle', async (t) => {
+  const s = setup(t);
+  for (const agent of s.agents) agent.capacity.status = 'busy';
+  const job = s.submit('waiting');
+  await s.assessor.tick();
+  const qualified = s.store.get(job.id);
+  assert.equal(qualified.state, 'qualified');
+  assert.deepEqual(qualified.requires, ['capacity']);
+  assert.equal(qualified.steps.local.activeCount, 0);
+  assert.ok(qualified.steps.local.shortlist.every((lane) => lane.busy));
+  const recordCount = () => fs.readFileSync(s.store.file, 'utf8').trimEnd().split('\n').length;
+  const before = recordCount();
+  const reports = [];
+  const supervisor = startAssessmentSupervisor({
+    assessor: s.assessor, intervalMs: 60_000, onReport: (report) => reports.push(report)
+  });
+  t.after(() => supervisor.stop());
+
+  for (let i = 0; i < 3; i += 1) await supervisor.kick();
+  assert.equal(recordCount(), before);
+  assert.deepEqual(reports, []);
+
+  s.agents[0].capacity.status = 'idle';
+  await supervisor.kick();
+  assert.deepEqual(reports.flatMap((report) => report.triggered), [{ id: job.id, reason: 'capacity freed' }]);
+  assert.equal(s.store.get(job.id).run, qualified.run + 1);
+  assert.deepEqual(s.dispatched, [{ id: job.id, agent: s.agents[0].id }]);
 });
 
 test('tick skips live leases and resumes expired leases once', async (t) => {
