@@ -62,7 +62,9 @@ export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup
 export const HERMES_PROVIDERS = Object.freeze(['openrouter', 'deepseek', 'anthropic', 'gemini']);
 // Every value written into the YAML is a plain id: no quotes, spaces, '#' or newlines.
 const SAFE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$/;
-const isTop = (line) => /^[A-Za-z_]/.test(line);
+// A top-level mapping key: any column-0 line that is not blank, a comment or a list dash
+// (covers quoted and digit-initial keys, RV1 r2 S3).
+const isTop = (line) => /^[^\s#-]/.test(line);
 
 export function readHermesModel(home) {
   const file = hermesConfigPath(home);

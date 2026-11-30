@@ -208,3 +208,15 @@ test('hermes: a fallback entry without a model is refused, nothing written (RV S
   }
   assert.equal(hermesRaw(home), before);
 });
+
+test('hermes: quoted and digit-initial top-level keys end the replaced block (RV1 r2 S3)', () => {
+  for (const key of ['"gateway":', "'gw':", '2fa:']) {
+    for (const fallback of [[{ provider: 'deepseek', model: 'deepseek-flash' }], []]) {
+      const home = hermesHome(['fallback_providers:', '  - provider: "deepseek"', '    model: "deepseek-chat"', key, '  port: 9']);
+      assert.equal(applyRole('hermes', { provider: 'deepseek', model: 'deepseek-v4-pro', fallback }, { home }).ok, true);
+      const raw = hermesRaw(home);
+      assert.ok(raw.includes(`\n${key}\n  port: 9\n`), `${key} and its child kept (fallback ${fallback.length})`);
+      assert.equal(raw.includes('deepseek-chat'), false);
+    }
+  }
+});
