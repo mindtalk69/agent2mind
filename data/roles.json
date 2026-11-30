@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-28T09:10:35.325Z",
+  "updated": "2026-11-30T04:12:22.418Z",
   "roles": {
     "orchestrator": {
       "provider": "anthropic",
@@ -13,9 +13,22 @@
       "retries": null
     },
     "hermes": {
-      "provider": "deepseek",
-      "model": "deepseek-flash",
-      "fallback": [],
+      "provider": "openrouter",
+      "model": "google/gemini-3.1-flash-lite",
+      "fallback": [
+        {
+          "provider": "openrouter",
+          "model": "google/gemini-2.5-flash"
+        },
+        {
+          "provider": "deepseek",
+          "model": "deepseek-v4-pro"
+        },
+        {
+          "provider": "openrouter",
+          "model": "z-ai/glm-5.1"
+        }
+      ],
       "reasoningEffort": null,
       "temperature": null,
       "maxTokens": null,
