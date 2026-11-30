@@ -1094,8 +1094,17 @@ export function createAssessor(overrides = {}) {
       };
       if (decision === 'accept') {
         if (job.state === 'accepted') return { ok: true, job };
-        if (!['verifying', 'dispatched'].includes(job.state)) return { ok: false, error: `cannot accept assessment in state ${job.state}` };
-        const review = /\b(review:\S+)\s+accept\b/i.exec(String(note));
+        const refs = String(note).matchAll(/\b(review:(\S+))\s+accept\b/gi);
+        let review;
+        if (['verifying', 'dispatched'].includes(job.state)) {
+          review = refs.next().value;
+        } else {
+          const gateJobs = job.steps?.reviewGate?.jobs;
+          if (job.state === 'awaiting-orchestrator' && explicitAuthority && Array.isArray(gateJobs)) {
+            review = [...refs].find(([, , id]) => gateJobs.includes(id));
+          }
+          if (!review) return { ok: false, error: `cannot accept assessment in state ${job.state}` };
+        }
         if (!explicitAuthority && !review) return { ok: false, error: 'accept requires a reviewer verdict reference (review:<id> accept) or explicit Orchestrator authority' };
         return decided({ ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), acceptedBy: by, reviewRef: review ? review[1] : null, lease: null }) });
       }
