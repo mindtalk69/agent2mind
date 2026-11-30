@@ -1,6 +1,6 @@
 {
   "id": "role-effort-fallback",
-  "revision": 7,
+  "revision": 8,
   "project": "agent2mind",
   "projectRoot": "/home/orca/projects/agent2mind",
   "objective": "Make effort and fallback model per role real (PRD T22 first slice, with its T20 checks): offer only values the role's runtime supports, apply them to the runtime, try fallbacks on provider failure, and block Apply on invalid values.",
@@ -270,13 +270,14 @@
       "owner": "dsh",
       "origin": "reviewer-gate",
       "files": [
-        "tasks/reviews/role-effort-fallback-dsh.md"
+        "tasks/reviews/role-effort-fallback-dsh.md",
+        "tasks/reviews/role-effort-fallback-dsh.verdict.json"
       ],
       "acceptance": [
         "Each finding has a file:line location and is marked blocking or nonblocking",
         "Lists the checks performed and the areas not verified"
       ],
-      "verify": "git diff --check <base> <head>",
+      "verify": "test -s tasks/reviews/role-effort-fallback-dsh.md && node -e 'JSON.parse(require(\"fs\").readFileSync(\"tasks/reviews/role-effort-fallback-dsh.verdict.json\"))'",
       "dependsOn": [
         "R2b",
         "R3",
@@ -297,13 +298,14 @@
       "owner": "codebuddy",
       "origin": "reviewer-gate",
       "files": [
-        "tasks/reviews/role-effort-fallback-codebuddy.md"
+        "tasks/reviews/role-effort-fallback-codebuddy.md",
+        "tasks/reviews/role-effort-fallback-codebuddy.verdict.json"
       ],
       "acceptance": [
         "Each finding has a file:line location and is marked blocking or nonblocking",
         "Lists the checks performed and the areas not verified"
       ],
-      "verify": "git diff --check <base> <head>",
+      "verify": "test -s tasks/reviews/role-effort-fallback-codebuddy.md && node -e 'JSON.parse(require(\"fs\").readFileSync(\"tasks/reviews/role-effort-fallback-codebuddy.verdict.json\"))'",
       "dependsOn": [
         "R2b",
         "R3",
@@ -320,6 +322,34 @@
       "at": "2026-11-29",
       "by": "operator",
       "decision": "Dispatch R4 (qwen) and R6 (agy) despite JEV escalate (final round: R4 conf 0.19/inScope 0.31, R6 conf 0.50/inScope 0.67, both level best); R3 implemented by the Orchestrator (assessor = decision gate)."
+    },
+    {
+      "date": "2026-11-30",
+      "decision": "Dispatch RV1 (dsh) and RV2 (codebuddy) on main 4e51eba..0d7d44e despite earlier JEV escalation; add the compact JEV request as a follow-up (not in this plan scope).",
+      "by": "operator"
+    }
+  ],
+  "followUps": [
+    {
+      "id": "F1",
+      "objective": "JEV compact request that keeps the real facts (src/jev.mjs): head-to-head showed compact truthful requests raise JEV in-scope by 0.2-0.4.",
+      "status": "proposed",
+      "source": "scratchpad h2h 2026-11-30"
+    },
+    {
+      "id": "F2",
+      "objective": "backupFile millisecond collision: two writes in the same ms share a backup name.",
+      "status": "proposed"
+    },
+    {
+      "id": "F3",
+      "objective": "Guard the Hermes primary provider against unverified names (fallback entries are already guarded).",
+      "status": "proposed"
+    },
+    {
+      "id": "F4",
+      "objective": "copilot lane pins mai-code-2, which cannot run (canRunConfiguredModel false).",
+      "status": "proposed"
     }
   ]
 }
