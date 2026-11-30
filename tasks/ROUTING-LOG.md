@@ -227,3 +227,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-30 | qwen | core | provider kinds/discovery/adapters/vault, catalog, icon, test | merged | P1 into integration; 1554/1554, gate-push accept 0.91; lead renamed remaining WorkBuddy text (notices.mjs user-visible, agents.mjs note, comments, docs) not in the brief's file list
 2026-11-30 | codebuddy | review | tasks/reviews/tencent-provider-codebuddy.* | merged | P3 accept; B1 (bare 20097 false match) fixed by lead d4c434f, regression test fails on old regex; B2 billing (pre-existing) -> F9
 2026-11-30 | claude | integration | tencent-provider | merged | main pushed with operator approval (includes data commit deb154d); 7417 restarted
+2026-11-30 | claude | research | src/jev.mjs (no change) | dropped | F1 compact JEV request: gain came from hidden facts (copilot false accept); truthful compact = same verdicts as full; evidence tasks/reviews/jev-compact-h2h-2026-11-30.json

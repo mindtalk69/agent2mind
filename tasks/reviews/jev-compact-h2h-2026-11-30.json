@@ -1,0 +1,99 @@
+[
+ {
+  "case": "R6->agy",
+  "variant": "compact",
+  "tokens": 318,
+  "svc": "jev",
+  "level": "best",
+  "p": 0.67,
+  "conf": 0.56,
+  "inScope": 0.86
+ },
+ {
+  "case": "R6->agy",
+  "variant": "compact",
+  "tokens": 318,
+  "svc": "ms",
+  "error": "fetch failed"
+ },
+ {
+  "case": "R4->qwen",
+  "variant": "compact",
+  "tokens": 229,
+  "svc": "jev",
+  "level": "plausible",
+  "p": 0.32,
+  "conf": 0.19,
+  "inScope": 0.6
+ },
+ {
+  "case": "R4->qwen",
+  "variant": "compact",
+  "tokens": 229,
+  "svc": "ms",
+  "level": "best",
+  "p": 0.36,
+  "conf": 0.14,
+  "inScope": 0.58
+ },
+ {
+  "case": "R5a->copilot",
+  "variant": "compact",
+  "tokens": 241,
+  "svc": "jev",
+  "level": "wrong",
+  "p": 0.79,
+  "conf": 0.61,
+  "inScope": 0.46
+ },
+ {
+  "case": "R5a->copilot",
+  "variant": "compact",
+  "tokens": 241,
+  "svc": "ms",
+  "level": "risky",
+  "p": 0.63,
+  "conf": 0.51,
+  "inScope": 0.65
+ },
+ {
+  "case": "R5a->codex",
+  "variant": "compact",
+  "tokens": 206,
+  "svc": "jev",
+  "level": "risky",
+  "p": 0.39,
+  "conf": 0.12,
+  "inScope": 0.45
+ },
+ {
+  "case": "R5a->codex",
+  "variant": "compact",
+  "tokens": 206,
+  "svc": "ms",
+  "level": "best",
+  "p": 0.48,
+  "conf": 0.3,
+  "inScope": 0.83
+ },
+ {
+  "case": "RV1->dsh",
+  "variant": "compact",
+  "tokens": 314,
+  "svc": "jev",
+  "level": "plausible",
+  "p": 0.35,
+  "conf": 0.34,
+  "inScope": 0.83
+ },
+ {
+  "case": "RV1->dsh",
+  "variant": "compact",
+  "tokens": 314,
+  "svc": "ms",
+  "level": "best",
+  "p": 0.35,
+  "conf": 0.13,
+  "inScope": 0.94
+ }
+]
