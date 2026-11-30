@@ -947,6 +947,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--code-fg);
   padding:18px 28px 16px;flex-wrap:wrap;border-bottom:1px solid var(--header-line);
   background:var(--header-bg);
   backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  z-index:50; /* header menus/notices must paint above page content */
 }
 .top:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--selection) 55%,transparent),color-mix(in srgb,var(--orchestrator) 45%,transparent),transparent)}
 .brand{display:flex;gap:14px;align-items:center;min-width:0}
