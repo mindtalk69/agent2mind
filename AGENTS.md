@@ -68,6 +68,15 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
     values. Never edit `data/roles.json`, `~/.claude/settings.json` or `~/.hermes/config.yaml` model
     fields by hand or from a worker task.
 
+13. **The orchestrator implements only as a last resort (operator, 2026-11-30).** Every executable task,
+    including small fixes, CSS, config/data edits and review findings, goes to Hermes as a task package
+    (MCP `assessment_submit`, or an `objective.submitted` coordination record with `data.taskPackage`).
+    Hermes picks the worker with JEV and dispatches; the orchestrator never dispatches workers directly.
+    Review findings return to the same worker through Hermes. The orchestrator writes plans, briefs,
+    `tasks/` records and the routing log, reviews, and merges; it changes code or config itself only
+    with a recorded exception (orchestrator contract §5) after delegated attempts failed or when no
+    lane has the capability, and tells the operator first.
+
 `docs/agents/fleet.json` is the assignment source (PRD T12, 2026-11-29): Apply keeps every lane it
 already has and drops a lane only after an explicit Remove in the Projects tab
 (`strategy.projects[name].removed`). Generated lane tables are built from the final `fleet.json` lanes.
