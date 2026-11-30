@@ -2,13 +2,33 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
-import { buildCapacity } from './capacity.mjs';
+import { buildCapacity, laneModelAvailability } from './capacity.mjs';
 import { readProviderCredits } from './provider-credit.mjs';
 import { delegationPolicy } from './delegation.mjs';
 import { canonicalTypes } from './ladder.mjs';
 
 const ORID = (id) => String(id || '').replace(/^openrouter\//, '');
 const cleanPrice = (v) => (Number.isFinite(v) && v >= 0 ? v : null);
+const notAdvertised = { available: false, reason: 'not advertised by this agent' };
+const notReady = { available: false, reason: 'agent is not ready or not dispatchable' };
+
+export function modelRowFromScan(agent, model, advertisedList = agent.advertised || agent.models || []) {
+  const verified = advertisedList.includes(model);
+  if (!agent.ready || agent.dispatchable === false) return { verified, ...notReady };
+  if (verified) return { verified, available: true, reason: 'advertised by the agent' };
+  if (advertisedList.length) return { verified, ...notAdvertised };
+  return { verified, available: null, reason: 'agent publishes no model list' };
+}
+
+export function findModelAvailabilityRow(agent, model) {
+  const rows = Array.isArray(agent?.models) ? agent.models : [];
+  const row = rows.find((m) => m?.id === model);
+  if (row) return row;
+  if (agent?.ready === false || agent?.dispatchable === false) return notReady;
+  // A pin can be absent from the snapshot when it differs from the current model.
+  if (rows.some((m) => m?.verified === true || m?.available === true)) return notAdvertised;
+  return null;
+}
 
 function catalogIndex(openrouter) {
   const rows = (openrouter && openrouter.models && openrouter.models.models) || [];
@@ -48,6 +68,7 @@ function fleetProjects(scan) {
     maxConcurrentCeiling: p.fleet?.policy?.maxConcurrentCeiling === undefined
       ? (p.fleet?.policy?.maxConcurrent ?? null)
       : p.fleet.policy.maxConcurrentCeiling,
+    freshnessDays: p.fleet?.policy?.freshnessDays ?? null,
     lanes: (Array.isArray(p.fleet?.lanes) ? p.fleet.lanes : [])
       .filter((l) => l && l.agent)
       .map((l) => ({
@@ -61,6 +82,7 @@ function fleetProjects(scan) {
         // wrote the same boolean as `dispatches`; read both.
         usedHere: !!(l.usedHere ?? l.dispatches),
         verified: l.verified || null,
+        verifiedAt: l.verifiedAt ?? null,
         // Read by the capability registry. Unknown stays null.
         shell: typeof l.shell === 'boolean' ? l.shell : null,
         effort: l.effort || null,
@@ -130,7 +152,7 @@ function scoreRow(agent, row, { taskType = '', ruleRank = -1, fleetLane = '', fl
   return { score: Math.round(score * 10) / 10, reasons };
 }
 
-export function recommendFromCapabilities(caps, { taskType = '', limit = 5, lanes = null, onlyAssigned = false, excludeAgents = null, activeAgents = null } = {}) {
+export function recommendFromCapabilities(caps, { taskType = '', limit = 5, lanes = null, onlyAssigned = false, excludeAgents = null, activeAgents = null, freshnessDays, now = Date.now() } = {}) {
   const rules = caps.policy?.rules || {};
   const ruleList = taskType && Array.isArray(rules[taskType]) ? rules[taskType] : null;
   const allowed = ruleList ? new Set(ruleList) : null;
@@ -148,7 +170,9 @@ export function recommendFromCapabilities(caps, { taskType = '', limit = 5, lane
     const ruleRank = ruleList ? ruleList.indexOf(a.id) : -1;
     const activeCount = activeMap ? (activeMap.get(a.id) || 0) : 0;
     for (const m of a.models || []) {
-      if (!m.id || !m.available) continue;
+      if (!m.id) continue;
+      if (m.available !== true && (m.available !== null ||
+        laneModelAvailability({ lane, model: m.id, modelRow: m, freshnessDays, now }).available !== true)) continue;
       const ranked = scoreRow(a, m, {
         taskType, ruleRank,
         fleetLane: lane ? lane.lane : '',
@@ -208,21 +232,12 @@ export function buildCapabilities({ scan, strategy, health, openrouter, observed
       : [];
     const advertisedList = [...new Set([...(a.advertised || a.models || []), ...boundModels])];
     const ids = [...new Set([...(a.models || []), ...boundModels, current].filter(Boolean))];
-    const models = ids.map((id) => {
-      const meta = modelMeta(index, id);
-      const verified = advertisedList.includes(id);
-      return {
-        id,
-        current: id === current,
-        available: !!a.ready && a.dispatchable !== false && (!!a.flag || verified) && verified,
-        verified,
-        reason: verified ? 'advertised by the agent' : 'not advertised by this agent',
-        context: meta.context,
-        promptPerM: meta.promptPerM,
-        completionPerM: meta.completionPerM,
-        free: meta.free
-      };
-    });
+    const models = ids.map((id) => ({
+      id,
+      current: id === current,
+      ...modelRowFromScan(a, id, advertisedList),
+      ...modelMeta(index, id)
+    }));
     const managed = !(a.models || []).length && !a.flagVerified;
     if (!models.length) models.push({ id: null, current: true, available: false, verified: false, managed: true, context: null, promptPerM: null, completionPerM: null, free: false });
     return {

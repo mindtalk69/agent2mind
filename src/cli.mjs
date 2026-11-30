@@ -21,7 +21,8 @@ import {
 } from './plan.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from './coordination.mjs';
 import { planSweeps, sweepShellScript, sweepSummary } from './sweeps.mjs';
-import { buildCapacity, laneFreshness } from './capacity.mjs';
+import { buildCapacity, laneFreshness, laneModelAvailability } from './capacity.mjs';
+import { modelRowFromScan } from './capabilities.mjs';
 import { backupFile } from './backup.mjs';
 import * as OR from './openrouter.mjs';
 import * as AA from './keys.mjs';
@@ -528,7 +529,8 @@ if (cmd === 'workplan') {
       workers: lanes.map((lane) => {
         const agent = getScan().agents.find((a) => a.id === lane.agent) || {};
         const model = lane.model || (agent.model && agent.model.value) || null;
-        const modelRow = model ? (agent.models || []).find((row) => row.id === model) : null;
+        const modelRow = model && agent.id ? modelRowFromScan(agent, model) : null;
+        const freshnessDays = found.fleet.policy?.freshnessDays;
         return {
           id: lane.agent,
           capabilities: Array.isArray(lane.capabilities) ? lane.capabilities : [],
@@ -537,8 +539,8 @@ if (cmd === 'workplan') {
           model,
           verifiedAt: lane.verifiedAt,
           liveModel: agent.model?.value || null,
-          freshnessDays: found.fleet.policy?.freshnessDays,
-          modelAvailable: modelRow ? !!modelRow.available : null,
+          freshnessDays,
+          modelAvailable: modelRow ? laneModelAvailability({ lane, model, modelRow, freshnessDays }).available : null,
           ready: !!agent.ready && lane.ready !== false,
           dispatchable: agent.dispatchable !== false && lane.dispatchable !== false,
           enabled: lane.enabled !== false,

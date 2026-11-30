@@ -346,3 +346,21 @@ export function laneFreshness(lane = {}, { liveModel = null, freshnessDays = 14,
   else if (checkedAt - verified > days * 86400000) { reasons.push(`verification is older than ${days} days`); codes.push('verification-old'); }
   return { model: lane.model || null, verifiedAt: lane.verifiedAt || null, liveModel, freshnessDays: days, stale: reasons.length > 0, reasons, codes };
 }
+
+export function laneModelAvailability({ lane = null, model, modelRow = null, freshnessDays = 14, now = Date.now() } = {}) {
+  if (modelRow?.available === true) {
+    return { available: true, source: 'advertised', reason: modelRow.reason || 'advertised by the agent' };
+  }
+  if (modelRow?.available === false) {
+    const reason = modelRow.reason || 'not advertised by this agent';
+    const source = /\bnot[ -](?:ready|dispatchable)\b/i.test(reason) ? 'not-ready' : 'not-advertised';
+    return { available: false, source, reason };
+  }
+  if (lane && model && lane.model === model) {
+    const { codes } = laneFreshness(lane, { liveModel: model, freshnessDays, now });
+    if (!codes.some((code) => code.startsWith('verification-'))) {
+      return { available: true, source: 'lane-verified', reason: 'the lane has a fresh verification for this model' };
+    }
+  }
+  return { available: null, source: 'unknown', reason: 'no model list or fresh lane verification for this model' };
+}

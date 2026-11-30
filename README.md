@@ -1053,7 +1053,10 @@ Hermes, and JEV panels remain unchanged.
 
 The matrix marks a model available only when the agent is ready, dispatchable, **and** the agent
 actually advertises that model. A model typed into strategy but not advertised by the CLI stays
-`verified:false` and is excluded from recommendations. Every agent also gets a capacity record:
+`verified:false` and is excluded from recommendations. An agent whose CLI publishes no model list
+(copilot) gets `available: null` (unknown, not false): the lane's pinned model then counts as
+available only while the lane's `verifiedAt` is within `policy.freshnessDays` (default 14); otherwise
+assignment refuses it with "availability unknown … re-verify the lane". Every agent also gets a capacity record:
 idle/busy (live process/worktree evidence), provider (model/config), OpenRouter credits when
 applicable, and token/reset headroom only when a real source exists. Codex plan usage is read from
 its local `account/rateLimits/read` app-server API (usedPercent, plan type, reset time); other

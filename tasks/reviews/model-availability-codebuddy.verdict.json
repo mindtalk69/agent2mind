@@ -1,0 +1,59 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "model-availability",
+  "base": "9b7c052",
+  "head": "a02de0f",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/plan.mjs",
+      "line": 402,
+      "summary": "workerEligible still blocks only on modelAvailable === false, so a null (unknown) worker is not refused on availability for routine tasks. Scenario: a no-list agent with no fresh verification can be considered for a routine task. Not a regression of this diff: CLI fleetFor looked up (agent.models||[]).find(row=>row.id===model) while real scan agents hold models as strings (src/scan.mjs:547), so modelAvailable was already null for every worker before the change; the new helper only adds false for advertised-list agents without the pin (tightening) and true on fresh verification. High-impact tasks are separately gated by laneFreshness at src/plan.mjs:400 and required JEV assessment; the registry snapshot is advisory only."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/capacity.mjs",
+      "line": 359,
+      "summary": "Latent null-equals-null branch: laneModelAvailability({lane:{model:null,verifiedAt:fresh},model:null}) returns {available:true,source:'lane-verified'} because null===null passes the guard and laneFreshness emits only live-unknown, not a verification-* code. Confirmed by direct probe. Unreachable from all current callers: localEligibility routes a null model to the 'no model configured' branch (src/assessment.mjs:437), recommendFromCapabilities skips rows without m.id, buildWorkerProfile requires a truthy configured model, and CLI workplan requires a modelRow. The brief prescribes this guard, so noted for robustness only."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 442,
+      "summary": "The unknown reason does not distinguish a missing verifiedAt from one that is stale, future-dated or malformed. Scenario: a no-list lane with a 20-day-old verification is ineligible with 'model X availability unknown (the agent publishes no model list); re-verify the lane', the same message used when verification is absent. Gate decision is correct in every case; only operator diagnostics are coarser. This reason string is explicitly specified by the brief."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/capabilities.mjs",
+      "line": 233,
+      "summary": "Strategy-bound models still count as advertised for an agent with advertised: []. Scenario: if strategy.agents[id].providerModels binds the pin, the model row is available:true without any lane verification. Pre-existing behavior (the old row used the same advertisedList through verified) and an explicit declaration rather than an unknown state; unchanged by this diff."
+    }
+  ],
+  "checks": [
+    "git diff 9b7c052 a02de0f: 6 files, +208/-39, within the M1 allowlist; no implementation or test file touched by this review",
+    "node --check on all six changed files: all OK",
+    "node --test test/model-availability.test.mjs: 8 tests, 8 pass, 0 fail",
+    "npm test: 1564 tests, 1564 pass, 0 fail, 0 skipped (matches lead figure)",
+    "src/capacity.mjs:333-366 read: laneFreshness emits verification-missing/invalid/old and laneModelAvailability rejects any verification-* code; liveModel:model prevents pin-live drift from being misread as proof",
+    "Direct probes: garbage, future-dated, 20-day-old (14-day default), no verifiedAt and different-model lanes all yield available null; 1-day-old exact-pin lane yields true/lane-verified",
+    "freshnessDays traced end to end: readProjectFleet src/assessment.mjs:377 -> localEligibility :419/:440 and recommendFromCapabilities :468; fleetProjects src/capabilities.mjs:71 -> buildSnapshot src/capability-registry.mjs:224; CLI workplan src/cli.mjs:533. Probe: 20-day-old verification null at 14 days, true at 30 days; new fleet-read test covers 30 days",
+    "Gate paths: localEligibility src/assessment.mjs:438-443 returns 'is not available' for an advertised list without the pin and 'availability unknown' for no-list/unverified, neither reaching readyLanes; not-ready/not-dispatchable agents are rejected at :427-430 and by findModelAvailabilityRow/modelRowFromScan",
+    "findModelAvailabilityRow src/capabilities.mjs:23 probe: pin absent from rows yields false for an agent advertising ['x','y'] and null for a no-list agent; no advertised-list agent without the pin becomes available even with a fresh lane verification across buildWorkerProfile, localEligibility, recommendFromCapabilities and CLI workplan",
+    "capabilitiesHash test 8 confirms null->true and null->false change the hash; buildSnapshot probe produced distinct factsHash for modelAvailable null/true/false (src/capability-registry.mjs:237)",
+    "Import graph capability-registry -> capabilities -> capacity with no back-edge; registry and assessment modules load cleanly",
+    "Consumer grep over src/ and public/: other .available hits are unrelated (task counts, credits, orchestrator/snapshot); plan.mjs analyzed in N1 and not newly opened by null",
+    "Karpathy guidelines: surgical diff, one exported helper plus one row helper, per-behavior tests, no new dependency/config/abstraction",
+    "Constraints honored: read-only review, no servers on 7317/7417, no external network, no provider key read, only the two report files written"
+  ],
+  "unverified": [
+    "New tests were not re-run against base 9b7c052; the 7/8 base-failure claim is from the task brief and base behavior was inferred from the diff rather than executed (a separate worktree would write files outside the report allowlist)",
+    "No real copilot CLI or live lane verification exercised: servers on 7317/7417, external network and provider keys are forbidden by the task; all evidence is fixture-based or code-level",
+    "Full createAssessor().runJob()/JEV supervisor path not exercised end to end; localEligibility, buildWorkerProfile, buildSnapshot and recommendFromCapabilities were exercised directly and through tests",
+    "Real docs/agents/fleet.json lane contents not evaluated beyond fixture shapes; no fleet file was read for keys or modified"
+  ]
+}
