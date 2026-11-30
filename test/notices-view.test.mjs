@@ -486,6 +486,30 @@ test('the dashboard loads the module and wires the bell, the cards and the fetch
   assert.match(app, /data-dismiss/, 'dismiss buttons are handled');
 });
 
+test('the header stays above page content but below full-screen layers', () => {
+  const css = fs.readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const zIndexOf = (selector, mustContain) => {
+    const re = new RegExp('(?:^|\\n|\\})\\s*' + escapeRegExp(selector) + '\\s*\\{', 'g');
+    let found;
+    let picked = null;
+    while ((found = re.exec(css)) !== null) {
+      const open = found.index + found[0].length - 1;
+      const close = css.indexOf('}', open);
+      assert.ok(close !== -1, selector + ' rule closes its body');
+      const body = css.slice(open + 1, close);
+      if (!mustContain || body.includes(mustContain)) { picked = body; break; }
+    }
+    assert.ok(picked !== null, selector + ' rule exists');
+    const m = picked.match(/z-index\s*:\s*(\d+)/);
+    assert.ok(m, selector + ' rule sets a z-index');
+    return Number(m[1]);
+  };
+  const top = zIndexOf('.top', 'backdrop-filter');
+  assert.ok(top >= 50, '.top z-index (' + top + ') keeps header menus/notices above page content');
+  assert.ok(top < zIndexOf('.modal'), '.top z-index stays below .modal');
+  assert.ok(top < zIndexOf('.inspector-scrim'), '.top z-index stays below .inspector-scrim');
+});
+
 test('the dashboard wires the dismiss floor, overflow ring, summary focus and neural sync', () => {
   // Floor rule via the exported function: a pre-dismiss response never applies.
   assert.equal(N.shouldApply(1, 1, 2), false, 'a response at or below the floor never applies');
