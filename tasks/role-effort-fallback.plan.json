@@ -350,7 +350,8 @@
     {
       "id": "F4",
       "objective": "copilot lane pins mai-code-2, which cannot run (canRunConfiguredModel false).",
-      "status": "proposed"
+      "status": "moved",
+      "evidence": "2026-11-30: mai-code-2 runs (copilot smoke test OK; unknown model rejected). Cause is the scanner treating no model list as unavailable; plan tasks/model-availability.plan.json."
     },
     {
       "id": "F5",

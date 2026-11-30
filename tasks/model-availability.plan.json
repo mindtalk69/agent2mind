@@ -1,0 +1,42 @@
+{
+  "id": "model-availability",
+  "revision": 1,
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "F4 (role-effort-fallback) reworked 2026-11-30: copilot can run mai-code-2 (smoke-tested), but an agent that publishes no model list gets every model marked unavailable. Make availability three-state (true/false/unknown) and let a fresh lane verification count as proof it runs.",
+  "outcome": "copilot lane shows canRunConfiguredModel true while its verification is fresh; agents with a model list behave as before; unknown never counts as available without fresh verification.",
+  "stopping": "M1 merged after M2 and M3 accept, npm test green, operator approves merge to main.",
+  "tasks": [
+    {
+      "id": "M1",
+      "objective": "Three-state model availability (brief tasks/agent-codex-model-availability.md).",
+      "taskType": "core",
+      "capabilities": ["core"],
+      "owner": "codex",
+      "files": ["src/capacity.mjs", "src/capabilities.mjs", "src/capability-registry.mjs", "src/assessment.mjs", "src/cli.mjs", "test/model-availability.test.mjs"],
+      "acceptance": ["laneModelAvailability helper with true/false/null", "copilot-shaped agent: true with fresh verification, null without", "listed agent without the model stays false", "npm test green"],
+      "verify": "node --test test/model-availability.test.mjs && npm test",
+      "dependsOn": [],
+      "impact": "high",
+      "routine": false
+    },
+    {
+      "id": "M2",
+      "objective": "Independent review of M1 (dispatch gate path) by dsh.",
+      "taskType": "review", "capabilities": ["review"], "owner": "dsh",
+      "files": ["tasks/reviews/model-availability-dsh-review-2026-11-30.md"],
+      "dependsOn": ["M1"], "impact": "high", "routine": false
+    },
+    {
+      "id": "M3",
+      "objective": "Independent review of M1 by codebuddy.",
+      "taskType": "review", "capabilities": ["review"], "owner": "codebuddy",
+      "files": ["tasks/reviews/model-availability-codebuddy-review-2026-11-30.md"],
+      "dependsOn": ["M1"], "impact": "high", "routine": false
+    }
+  ],
+  "decisions": [
+    "2026-11-30 operator: 'pick that works' -> three-state availability plus fresh lane verification as evidence.",
+    "Unknown (null) is not available: without fresh verification the gate still refuses, with a clearer reason."
+  ]
+}
