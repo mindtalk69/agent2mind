@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "model-availability",
+  "base": "9b7c052",
+  "head": "a02de0f",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/capability-registry.mjs",
+      "line": 296,
+      "summary": "lanesFingerprint (used by createRegistryScheduler.tick at :375-379) hashes model/flags/ready but not verifiedAt, so a fresh lane re-verification does not trigger a registry refresh. Concrete scenario: the copilot lane is re-verified at 10:00; registry readiness.modelAvailable should flip null->true, but the next ticks see the same fingerprint and JEV/the capability drawer keep reading canRunConfiguredModel null until the daily refreshMs pass or the manual refresh button. It errs toward unknown/false and the dispatch assessment reads the live fleet.json, so it is not a safety hole; adding verifiedAt to the fingerprint would make the registry match the plan outcome sooner."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/capacity.mjs",
+      "line": 359,
+      "summary": "The lane check is lane && lane.model === model, so model:null with a lane whose model is also null passes; laneFreshness then yields live-unknown (not a verification-* code) and a fresh verifiedAt returns available:true / lane-verified. No current caller can reach it: localEligibility handles 'no model configured' first (src/assessment.mjs:437), recommendFromCapabilities skips !m.id, buildWorkerProfile guards configured, and cli.mjs guards model. Latent helper edge only; requiring a non-null model in the lane branch would fail closed if a future caller drops one of those guards."
+    }
+  ],
+  "checks": [
+    "Reviewed the full diff 9b7c052..a02de0f: six files, all inside the brief's Files allowlist (src/capacity.mjs, src/capabilities.mjs, src/capability-registry.mjs, src/assessment.mjs, src/cli.mjs, test/model-availability.test.mjs); src/plan.mjs untouched; no dependency/lockfile/secret change; git diff --check clean; no conflict markers.",
+    "npm test at head: 1564/1564 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (~29 s).",
+    "node --test test/model-availability.test.mjs: 8/8 pass, exit 0.",
+    "Base comparison: git archive 9b7c052 extracted to /tmp with the head test file -> 7 of 8 tests fail (only the listed-agent regression guard passes), confirming the new tests target the change.",
+    "node --check on src/capacity.mjs, src/capabilities.mjs, src/capability-registry.mjs, src/assessment.mjs, src/cli.mjs and test/model-availability.test.mjs: pass.",
+    "Helper probes at a fixed clock: advertised -> true/advertised; listed non-member -> false/not-advertised; not-ready -> false/not-ready; 1-day fresh lane -> true/lane-verified; 20-day, missing, invalid, future and different-model lanes -> null/unknown.",
+    "Unknown gate probe: localEligibility treats available === null as an ineligibility reason (src/assessment.mjs:442); recommendFromCapabilities skips a null row unless laneModelAvailability returns true (src/capabilities.mjs:172-175).",
+    "Listed-agent regression probe: advertised ['a','b'], pin c, row c absent -> findModelAvailabilityRow notAdvertised(false); buildWorkerProfile modelAvailable false and localEligibility 'model c is not available' even with a fresh lane verification.",
+    "Real-data probe: data/capabilities.json copilot row available:null against this worktree's fleet copilot lane (verifiedAt 2026-11-28) at a snapshot-fresh clock -> localEligibility eligible/proposed copilot/mai-code-2 with 1-day-fresh verification; missing, 2026-11-01, 2026-12-10 and invalid verifiedAt -> blocked with 'model mai-code-2 availability unknown (the agent publishes no model list); re-verify the lane'.",
+    "Absent-pin probes: findModelAvailabilityRow on a no-list agent returns null then the lane check decides; on a listed agent with advertised rows marked verified it returns notAdvertised(false). Raw-scan modelRowFromScan (the cli workplan path) produces the same outcomes.",
+    "freshnessDays propagation: readProjectFleet exposes policy.freshnessDays and localEligibility/recommendFromCapabilities receive it; buildSnapshot passes caps.projects[].freshnessDays into buildWorkerProfile; cli workplan passes found.fleet.policy.freshnessDays (src/cli.mjs:533,543). Probe with a 20-day verification and freshnessDays:30 -> recommend row + registry modelAvailable true; default 14 -> no row + null. The new test covers the assessment path end-to-end through a temporary fleet.json.",
+    "Hash checks: capabilitiesHash changes for null->true and null->false (src/assessment.mjs:387-391); registry factsHash differs between a fresh (true) and 20-day-stale (null) snapshot because readiness.modelAvailable is in the facts (src/capability-registry.mjs:237).",
+    "No import cycle: importing capability-registry.mjs first, then capabilities.mjs and assessment.mjs, loads cleanly; capabilities.mjs does not import capability-registry.mjs.",
+    "Consumer grep of src/ and public/: only capabilities.mjs and assessment.mjs read capability model-row available; plan.mjs uses strict modelAvailable === false; dashboard/architecture code uses agent-level readiness, and the registry/JEV path reads readiness.modelAvailable. Null does not silently flip a consumer.",
+    "Read-only hygiene: only the two report files were written; no server on 7317/7417; no listener started; no external network; no provider key read."
+  ],
+  "unverified": [
+    "gate-push accept 0.86 is the lead's reported figure; no JEV/provider key and no external network in this session, so it was not reproduced and is not treated as independent evidence.",
+    "Live dashboard, HTTP /api/capabilities* routes and the registry scheduler were not started or observed (servers on 7317/7417 are out of scope). N1 is derived from reading lanesFingerprint/tick, not from a live refresh.",
+    "The workplan CLI path was exercised at the function level (modelRowFromScan + laneModelAvailability on a raw-scan-shaped agent), not end-to-end; fleetFor needs a live getScan() and a stored plan. The surrounding fleetFor code is unchanged.",
+    "lane --reverify was not run because it writes fleet.json (read-only review); the probes use the verification already present in docs/agents/fleet.json.",
+    "No external model evidence, network lookup or provider API was used.",
+    "Non-Linux clock/timezone behaviour was not exercised; all probes ran on the current host with ISO-8601 verifiedAt values."
+  ]
+}
