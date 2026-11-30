@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { validateRoleConfig, testRoleConnection, validateEffortAndFallback } from '../src/role-validate.mjs';
+import { validateRoleConfig, testRoleConnection, validateEffortAndFallback, validateRoleAssignment, nativeAgentFor } from '../src/role-validate.mjs';
 
 const provider = { id: 'deepseek', kind: 'custom-openai', endpoint: 'https://api.deepseek.com/v1', auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } };
 const env = { DEEPSEEK_API_KEY: 'sk-test-123' };
@@ -77,4 +77,73 @@ test('validateEffortAndFallback names a malformed fallback entry instead of drop
     assert.equal(v.ok, false, JSON.stringify(bad));
     assert.match(v.errors.join('\n'), /fallback entry 2: model must be/);
   }
+});
+
+// Provider "native": the reviewer agent's own CLI login (e.g. codebuddy/hy3 on WorkBuddy).
+const nativeAgents = [{ id: 'codebuddy', ready: true, model: { value: 'hy3', source: '~/.codebuddy/settings.json' } }];
+
+test('nativeAgentFor returns the first ready agent running the model', () => {
+  assert.equal(nativeAgentFor('hy3', nativeAgents).id, 'codebuddy');
+  assert.equal(nativeAgentFor('hy3', [{ id: 'off', ready: false, model: { value: 'hy3' } }]), null, 'an installed-but-not-ready row is not proof');
+  assert.equal(nativeAgentFor('hy3', [{ id: 'other', ready: true, model: { value: 'glm-5' } }]), null, 'another model is not a match');
+  assert.equal(nativeAgentFor('hy3', [{ id: 'flat', ready: true, model: 'hy3' }]).id, 'flat', 'a plain string model counts');
+  assert.equal(nativeAgentFor('hy3', [{ id: 'listed', ready: true, model: { value: null }, models: ['hy3', 'glm-5'] }]).id, 'listed', 'the advertised models array counts');
+  assert.equal(nativeAgentFor('hy3', []), null, 'no agents: null');
+});
+
+test('reviewer native validates against the scan, not the registry or the key vault', () => {
+  const ok = validateRoleAssignment('reviewer', { provider: 'native', model: 'hy3' }, [], { agents: nativeAgents });
+  assert.equal(ok.ok, true, String(ok.errors));
+  const cfgOk = validateRoleConfig('reviewer', { provider: 'native', model: 'hy3' }, [], { env: {}, stateDir: '/nonexistent', agents: nativeAgents });
+  assert.equal(cfgOk.ok, true, String(cfgOk.errors));
+
+  const missing = validateRoleAssignment('reviewer', { provider: 'native', model: 'hy3' }, [], { agents: [] });
+  assert.equal(missing.ok, false);
+  assert.match(missing.errors.join('\n'), /no ready agent runs "hy3" on its own login/);
+  const notReady = validateRoleConfig('reviewer', { provider: 'native', model: 'hy3' }, [], { env: {}, agents: [{ id: 'codebuddy', ready: false, model: { value: 'hy3' } }] });
+  assert.equal(notReady.ok, false);
+  assert.match(notReady.errors.join('\n'), /no ready agent runs "hy3" on its own login/);
+});
+
+test('native is reviewer-only: rejected as primary and as fallback for every other role', () => {
+  const providers = [{ id: 'deepseek', models: ['deepseek-chat'] }];
+  for (const roleId of ['orchestrator', 'hermes', 'jev-decision', 'ms-decision']) {
+    const primary = validateRoleAssignment(roleId, { provider: 'native', model: 'hy3' }, providers, { agents: nativeAgents });
+    assert.equal(primary.ok, false, roleId);
+    assert.match(primary.errors.join('\n'), /provider "native" is only for the reviewer role/, roleId);
+    const cfg = validateRoleConfig(roleId, { provider: 'native', model: 'hy3' }, providers, { env: {}, agents: nativeAgents });
+    assert.match(cfg.errors.join('\n'), /provider "native" is only for the reviewer role/, roleId);
+    const fb = validateEffortAndFallback(roleId, { provider: 'deepseek', model: 'deepseek-chat', fallback: [{ provider: 'native', model: 'hy3' }] }, providers, { agents: nativeAgents });
+    assert.match(fb.errors.join('\n'), /provider "native" is only for the reviewer role/, roleId);
+  }
+});
+
+test('reviewer native fallback entries need a ready agent too', () => {
+  const agents = [...nativeAgents, { id: 'zcode', ready: true, model: { value: 'glm-5' } }];
+  const ok = validateEffortAndFallback('reviewer', { provider: 'native', model: 'hy3', fallback: [{ provider: 'native', model: 'glm-5' }] }, [], { agents });
+  assert.equal(ok.ok, true, String(ok.errors));
+  const bad = validateEffortAndFallback('reviewer', { provider: 'native', model: 'hy3', fallback: [{ provider: 'native', model: 'ghost-1' }] }, [], { agents });
+  assert.equal(bad.ok, false);
+  assert.match(bad.errors.join('\n'), /no ready agent runs "ghost-1" on its own login/);
+});
+
+test('testRoleConnection for reviewer native reads the scan and never the network or a key', async () => {
+  let net = 0; let keys = 0;
+  const opts = {
+    env: {},
+    agents: nativeAgents,
+    discoverImpl: async () => { net++; return { ok: true, models: [] }; },
+    keyImpl: () => { keys++; return 'sk-never'; }
+  };
+  const r = await testRoleConnection('reviewer', { provider: 'native', model: 'hy3' }, [], opts);
+  assert.deepEqual(r, { roleId: 'reviewer', provider: 'native', model: 'hy3', ok: true, native: true, agent: 'codebuddy', modelFound: true, latencyMs: null, count: null, models: [], error: null });
+  assert.equal(net, 0, 'no discovery call');
+  assert.equal(keys, 0, 'no key read (WorkBuddy key stays untouched)');
+
+  const bad = await testRoleConnection('reviewer', { provider: 'native', model: 'hy3' }, [], { ...opts, agents: [] });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error, 'invalid config');
+  assert.match(bad.errors.join('\n'), /no ready agent runs "hy3" on its own login/);
+  assert.equal(net, 0);
+  assert.equal(keys, 0);
 });

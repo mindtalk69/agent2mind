@@ -1201,3 +1201,38 @@ test('picker rendered and all rows removed; Save posts no fallback (R6)', async 
   const body = JSON.parse(t.calls.find((c) => c.url === '/api/roles/save').body);
   assert.equal('fallback' in body.roles.orchestrator, false, 'removing all rows clears fallback on save');
 });
+
+test('native reviewer result renders "native · <agent> ready" (testRole and testAll)', async () => {
+  const payload = { ...PAYLOAD, roles: { ...PAYLOAD.roles, reviewer: { provider: 'native', model: 'hy3' } } };
+  const t = await boot(payload, { fetch: async (url) => {
+    const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+    if (url === '/api/roles') return ok(payload);
+    if (url.startsWith('/api/roles/capabilities?')) {
+      const q = new URL(url, 'http://localhost').searchParams;
+      const roleId = q.get('role') || '';
+      return ok({ ok: true, roleId, maxFallback: MAX_FALLBACK,
+        ...roleCapabilities(roleId, { provider: q.get('provider') || '', model: q.get('model') || '' }) });
+    }
+    if (url === '/api/roles/test') return ok({ ok: true, native: true, agent: 'codebuddy', modelFound: true, latencyMs: null, count: null, models: [] });
+    if (url === '/api/roles/save') return ok({ ok: true });
+    if (url === '/api/roles/apply') return ok({ ok: true, before: 'old' });
+    if (url === '/api/roles/backups') return ok({ backups: [] });
+    throw new Error('unexpected fetch ' + url);
+  } });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  t.els['tab-settings'].hidden = false;
+  // An unknown stored provider like "native" stays selectable without a registry row.
+  assert.ok(t.panels().includes('value="native"'), 'native provider option rendered from the stored value');
+  const btn = { dataset: { act: 'test' }, closest: (sel) => (sel === '[data-role]' ? t.cardEl('reviewer') : null) };
+  await t.fire('click', { target: { closest: (sel) => (sel === '[data-act]' ? btn : null) } });
+  await flush();
+  const st = t.statusOf('reviewer');
+  assert.ok(st.className.includes('st-ok'), 'native test result is ok');
+  assert.ok(st.innerHTML.includes('native \u00b7 codebuddy ready'), st.innerHTML);
+  assert.doesNotMatch(st.innerHTML, /Verified/, 'no fake latency/count for a native pass');
+  // testAll takes the same branch.
+  await t.els['roles-test-all'].clicks[0]();
+  await flush();
+  assert.ok(t.statusOf('reviewer').innerHTML.includes('native \u00b7 codebuddy ready'), 'test all keeps the native label');
+});

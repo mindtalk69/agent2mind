@@ -781,7 +781,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/roles/test' && req.method === 'POST') {
       const b = await body(req);
       const providers = PR.loadProviders().providers;
-      const result = await RV.testRoleConnection(b.roleId, b.config, providers);
+      // The cached scan answers provider "native" (a ready agent on its own CLI login).
+      const result = await RV.testRoleConnection(b.roleId, b.config, providers, { agents: (await state()).scan.agents || [] });
       return json(res, 200, result);
     }
     if (url.pathname === '/api/roles/apply' && req.method === 'POST') {
@@ -797,7 +798,7 @@ const server = http.createServer(async (req, res) => {
         provider: b.provider, model: b.model,
         reasoningEffort: b.reasoningEffort !== undefined ? b.reasoningEffort : saved.reasoningEffort,
         fallback: b.fallback !== undefined ? b.fallback : saved.fallback
-      }, providers);
+      }, providers, { agents: (await state()).scan.agents || [] });
       if (!v.ok) return json(res, 400, { ok: false, blocked: true, error: v.errors.join('; '), errors: v.errors });
       const read = RA.readRole(v.roleId, { home: HOME });
       const recorded = (stored[v.roleId] && stored[v.roleId].model) || null;

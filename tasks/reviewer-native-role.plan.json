@@ -1,0 +1,77 @@
+{
+  "id": "reviewer-native-role",
+  "revision": 1,
+  "project": "agent2mind",
+  "projectRoot": "/home/orca/projects/agent2mind",
+  "objective": "The reviewer role may use provider \"native\" (the reviewer agent's own CLI login, e.g. codebuddy/hy3 on WorkBuddy). Settings Test and Apply accept it when a ready scanned agent runs that model; no network probe, never a WorkBuddy key probe. Other roles keep rejecting \"native\".",
+  "outcome": "Settings Test all passes for reviewer native/hy3 with label 'native · codebuddy ready'; Apply records it; orchestrator/hermes/decision roles still reject native.",
+  "stopping": "N1 merged after N2 accept, npm test green, operator approves merge to main.",
+  "tasks": [
+    {
+      "id": "N1",
+      "objective": "Native reviewer support in the role check, role test, routes and Settings status label (brief tasks/agent-qwen-reviewer-native-role.md).",
+      "taskType": "core",
+      "capabilities": [
+        "core"
+      ],
+      "owner": "qwen",
+      "files": [
+        "src/role-validate.mjs",
+        "src/server.mjs",
+        "public/roles.js",
+        "test/role-validate.test.mjs",
+        "test/roles-routes.test.mjs",
+        "test/roles-ui.test.mjs"
+      ],
+      "acceptance": [
+        "validateRoleAssignment/validateRoleConfig/validateEffortAndFallback accept provider native for reviewer (primary and fallback) only when a ready agent runs the model; reject native for every other role with the stated message",
+        "testRoleConnection for reviewer native makes no network call and reads no key; returns native:true and the agent id",
+        "/api/roles/test and /api/roles/apply pass the cached scan agents",
+        "Settings shows 'native · <agent> ready' for a passing native test",
+        "npm test green; new tests fail on main"
+      ],
+      "verify": "node --test test/role-validate.test.mjs test/roles-routes.test.mjs test/roles-ui.test.mjs && npm test",
+      "dependsOn": [],
+      "impact": "moderate",
+      "routine": false
+    },
+    {
+      "id": "N2",
+      "objective": "Independent review of N1 (exact base/head given at dispatch).",
+      "taskType": "review",
+      "capabilities": [
+        "review"
+      ],
+      "owner": "codebuddy",
+      "origin": "reviewer-gate",
+      "files": [
+        "tasks/reviews/reviewer-native-role-codebuddy.md",
+        "tasks/reviews/reviewer-native-role-codebuddy.verdict.json"
+      ],
+      "acceptance": [
+        "Findings with file:line and severity",
+        "Checks performed and areas not verified"
+      ],
+      "verify": "test -s tasks/reviews/reviewer-native-role-codebuddy.md",
+      "dependsOn": [
+        "N1"
+      ],
+      "impact": "moderate",
+      "routine": false
+    }
+  ],
+  "operatorDecisions": [
+    {
+      "date": "2026-11-30",
+      "decision": "Fix the reviewer role test for provider native as a small task (operator: yes).",
+      "by": "operator"
+    }
+  ],
+  "followUps": [
+    {
+      "id": "F8",
+      "objective": "Role Test checks only the primary; Apply also checks fallbacks. Make Test validate fallbacks too (or label it primary-only) so a green Test cannot precede a blocked Apply (codebuddy N2 note N1).",
+      "status": "proposed"
+    }
+  ]
+}
