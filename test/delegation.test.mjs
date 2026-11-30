@@ -326,6 +326,10 @@ test('classifier: codebuddy quota logs map to credits or rate_limit', () => {
   assert.equal(c('quota_balance_exhausted'), 'credits');
   assert.equal(c('error 20097: month allocated quota exceeded'), 'credits');
   assert.equal(c('month allocated quota exceeded'), 'credits');
+  // P3 B1: the bare number only counts next to an error marker, never in a path or id.
+  assert.equal(c('{"code":20097,"msg":"quota"}'), 'credits');
+  assert.equal(c('errcode=20097'), 'credits');
+  assert.notEqual(c('Wrote /home/orca/builds/20097/report.json; next task starting'), 'credits');
   // The frequency wording has no 429 and is a rate limit, not a task failure.
   assert.equal(c('usage exceeds frequency limit'), 'rate_limit');
   assert.equal(c('quota_token_limit'), 'rate_limit');
