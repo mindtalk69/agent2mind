@@ -6,7 +6,8 @@ import path from 'node:path';
 import {
   DELEGATION_DEFAULTS, delegationPolicy, evaluateAssignment, validateException,
   planRecovery, planOwnershipTransfer, evaluateIntegration, assignmentRecord,
-  completeException, integrationRecord, appendAssignmentRecord, readAssignmentRecords
+  completeException, integrationRecord, appendAssignmentRecord, readAssignmentRecords,
+  classifyFailure
 } from '../src/delegation.mjs';
 
 const worker = (over = {}) => ({
@@ -313,4 +314,27 @@ test('an explicit delegation-first opt-out permits direct work without an except
 test('assign CLI allows an exception or a preparation task when fleet.json has empty lanes', () => {
   const cli = fs.readFileSync(new URL('../src/cli.mjs', import.meta.url), 'utf8');
   assert.match(cli, /if \(fleet\.error \|\| \(!lanes\.length && !exception && !isPreparationTask\(task\)\)\)/);
+});
+
+/* ---------- codebuddy (Tencent) quota wording ---------------------------------------------- */
+
+test('classifier: codebuddy quota logs map to credits or rate_limit', () => {
+  const c = (log) => classifyFailure({ log }).class;
+  // A real ~/.codebuddy/logs line (2026-11-28/29): quota gone, the 429 must not win.
+  const quotaLine = '{"error_category":"quota","error_subcategory":"quota_balance_exhausted","http_status_code":429}';
+  assert.equal(c(quotaLine), 'credits');
+  assert.equal(c('quota_balance_exhausted'), 'credits');
+  assert.equal(c('error 20097: month allocated quota exceeded'), 'credits');
+  assert.equal(c('month allocated quota exceeded'), 'credits');
+  // The frequency wording has no 429 and is a rate limit, not a task failure.
+  assert.equal(c('usage exceeds frequency limit'), 'rate_limit');
+  assert.equal(c('quota_token_limit'), 'rate_limit');
+  assert.equal(c('tpm rate limit'), 'rate_limit');
+});
+
+test('classifier: pre-existing samples keep their class', () => {
+  const c = (log) => classifyFailure({ log }).class;
+  assert.equal(c('Provider said: HTTP 429: rate limit exceeded.\nLimit resets at 01:50 (in 49m).'), 'rate_limit');
+  assert.equal(c('OpenRouter 402: requested max_tokens exceeds what this key affords'), 'credits');
+  assert.equal(c('error (Connect): dns error: failed to lookup address information'), 'network');
 });
