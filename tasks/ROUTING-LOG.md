@@ -220,3 +220,4 @@ this repository yet; the ladder stays absent until one does.
 2026-11-30 | qwen | core | src/role-validate.mjs src/server.mjs public/roles.js + tests | dispatched | N1 reviewer native role (plan reviewer-native-role r1)
 2026-11-30 | qwen | core | src/role-validate.mjs src/server.mjs public/roles.js + tests | merged | N1 into integration branch; 1553/1553, gate-push accept 0.92; new tests fail on base
 2026-11-30 | codebuddy | review | tasks/reviews/reviewer-native-role-codebuddy.* | merged | N2 accept; note (Test checks primary only, Apply checks fallbacks) -> F8
+2026-11-30 | claude | integration | reviewer-native-role | merged | main pushed with operator approval; 7417 restarted
