@@ -6,7 +6,8 @@ import { promisify } from 'node:util';
 import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
-import { recommendFromCapabilities } from './capabilities.mjs';
+import { findModelAvailabilityRow, recommendFromCapabilities } from './capabilities.mjs';
+import { laneModelAvailability } from './capacity.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import { readRunStatus } from './completion.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
@@ -364,6 +365,7 @@ export function readProjectFleet(root) {
     name: fleet.project || path.basename(dir), updated: fleet.updated || null,
     lanes: (Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent).map((l) => ({
       agent: String(l.agent), lane: l.lane || '', model: l.model ?? null, flags: l.flags || '',
+      verifiedAt: l.verifiedAt ?? null,
       provider: l.provider || null, family: l.family || null, capabilities: list(l.capabilities),
       ready: l.ready == null ? null : !!l.ready, dispatchable: l.dispatchable == null ? null : !!l.dispatchable,
       usedHere: l.usedHere == null && l.dispatches == null ? null : !!(l.usedHere ?? l.dispatches),
@@ -372,6 +374,7 @@ export function readProjectFleet(root) {
     policy: {
       maxConcurrent: policy.maxConcurrent ?? null,
       maxConcurrentCeiling: policy.maxConcurrentCeiling === undefined ? null : policy.maxConcurrentCeiling,
+      freshnessDays: policy.freshnessDays ?? null,
       exclude: list(policy.exclude),
       // null when the file predates policy.recovery: recovery then needs the task's own pre-authorization.
       recovery: recoveryPolicy(policy.recovery, null)
@@ -384,7 +387,7 @@ export function readProjectFleet(root) {
 export function capabilitiesHash(caps) {
   if (!caps) return null;
   return sha((caps.agents || []).map((a) => [a.id, !!a.enabled, !!a.ready, !!a.dispatchable, a.currentModel || null,
-    (a.models || []).filter((m) => m.available).map((m) => m.id).sort()]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
+    (a.models || []).filter((m) => m.available !== false).map((m) => [m.id, m.available ?? null]).sort()]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))));
 }
 
 /* ---------- 1. local eligibility ------------------------------------------------------------ */
@@ -413,6 +416,7 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
   const allowedByPolicy = task.taskType && rules[task.taskType] ? new Set(rules[task.taskType]) : null;
   const recoveryExcluded = new Set((task.recovery && task.recovery.excludeAgents) || []);
   const policyExcluded = new Set(fleet.policy.exclude);
+  const freshnessDays = fleet.policy?.freshnessDays;
   const projectActive = active.filter((a) => a.project === task.project);
   const readyLanes = [];
   for (const lane of fleet.lanes) {
@@ -430,9 +434,13 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     const laneMatchesTask = task.taskType ? canonicalTypes(lane.lane || (agent && agent.lane) || '').includes(task.taskType) : false;
     if (allowedByPolicy && !allowedByPolicy.has(lane.agent) && !laneMatchesTask) reasons.push(`routing policy does not allow it for ${task.taskType}`);
     const model = lane.model || (agent && agent.currentModel) || null;
-    const modelRow = agent && model ? (agent.models || []).find((m) => m.id === model) : null;
     if (agent && !model) reasons.push('no model configured');
-    else if (agent && !(modelRow && modelRow.available)) reasons.push(`model ${model} is not available`);
+    else if (agent) {
+      const modelRow = findModelAvailabilityRow(agent, model);
+      const { available } = laneModelAvailability({ lane, model, modelRow, freshnessDays, now });
+      if (available === false) reasons.push(`model ${model} is not available`);
+      if (available === null) reasons.push(`model ${model} availability unknown (the agent publishes no model list); re-verify the lane`);
+    }
     const missingPerms = task.permissions.filter((p) => !lane.permissions.includes(p));
     if (missingPerms.length) reasons.push(`missing permissions: ${missingPerms.join(', ')}`);
     if (reasons.length) { out.ineligible.push({ agent: lane.agent, lane: lane.lane, model, reasons }); continue; }
@@ -457,7 +465,7 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
 
   // recommend_model is the initial ranking only. Intersect it with the
   // eligible lanes; never add an unassigned agent because it ranks high.
-  const ranked = recommendFromCapabilities(caps, { taskType: task.taskType, limit: 20, lanes: fleet.lanes });
+  const ranked = recommendFromCapabilities(caps, { taskType: task.taskType, limit: 20, lanes: fleet.lanes, freshnessDays, now });
   const rankOf = new Map();
   ranked.forEach((row, i) => { const k = `${row.agent}|${row.model}`; if (!rankOf.has(k)) rankOf.set(k, { rank: i + 1, score: row.score }); });
   for (const row of ranked) {
