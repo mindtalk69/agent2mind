@@ -1528,7 +1528,7 @@ const server = http.createServer(async (req, res) => {
         const key = String(b.key || '').trim();
         if (!key) return json(res, 400, { error: 'key is required' });
         let test = null;
-        // WorkBuddy / Token Plan keys are stored for the codebuddy CLI and never sent to an endpoint (T33).
+        // Tencent (CodeBuddy Pro / Token Plan) keys are stored for the codebuddy CLI and never sent to an endpoint (T33).
         const noProbe = PV.neverProbed(provider.kind);
         if (b.test !== false && !noProbe) {
           test = await PV.testProviderCredential(provider, key);

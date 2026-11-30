@@ -189,7 +189,7 @@ Verified against each CLI on this machine — not assumed:
 | `grok` | no | xAI auth only |
 | `muse` | no | `muse --help`: provider is `meta`, `echo` or `local` |
 | `dsh` | no | DeepSeek harness, own provider; no `--model` flag, model lives in its profile |
-| `codebuddy` | no | CodeBuddy CLI on a WorkBuddy (Tencent) account — native login by default; `--model`, ids from `codebuddy --help` |
+| `codebuddy` | no | CodeBuddy CLI on a Tencent account (CodeBuddy Pro) — native login by default; `--model`, ids from `codebuddy --help` |
 | `claude` | excluded | by policy |
 
 Pi and OpenCode support OpenRouter; Codex also has an experimental registry adapter.
@@ -569,13 +569,13 @@ Dashboard **Fleet → Providers & credentials**:
    models cannot be bound.
 
 Eight named vendors are catalog kinds, all API-key (Bearer) over the OpenAI-compatible surface; all but
-WorkBuddy are probed at `<base>/models`: **Qwen (Alibaba Model Studio)** (`DASHSCOPE_API_KEY`), **Z.ai (GLM API)**
+Tencent are probed at `<base>/models`: **Qwen (Alibaba Model Studio)** (`DASHSCOPE_API_KEY`), **Z.ai (GLM API)**
 (`ZAI_API_KEY`, `https://api.z.ai/api/paas/v4`; the GLM Coding Plan uses
 `https://api.z.ai/api/coding/paas/v4` — set that endpoint explicitly instead of editing the plan),
 **Kimi (Moonshot)** (`MOONSHOT_API_KEY`, `https://api.moonshot.ai/v1`; the API platform key, not the
 Kimi Code subscription), **DeepSeek** (`DEEPSEEK_API_KEY`, `https://api.deepseek.com`),
-**WorkBuddy** (the provider behind the codebuddy CLI, formerly the `codebuddy` kind, which still loads;
-`CODEBUDDY_API_KEY`, keys from workbuddy.ai, endpoint optional because the CLI has a built-in one; agent2mind
+**Tencent (CodeBuddy)** (the provider behind the codebuddy CLI, kind `tencent`; the old kinds `workbuddy` and
+`codebuddy` still load; `CODEBUDDY_API_KEY`, plan and keys at codebuddy.ai, endpoint optional because the CLI has a built-in one; agent2mind
 never tests or probes this key — Tencent's Token Plan terms allow it only inside supported AI tools — and
 codebuddy stays on its native login unless you bind it), **GitHub Copilot** (`GITHUB_TOKEN`, a personal access token
 with the `models` scope, `https://models.github.ai/inference`) and **Google Gemini (AI Studio)** (`GEMINI_API_KEY`,
@@ -660,7 +660,7 @@ are honoured by the shared dispatcher.
 Adapters are explicit, not guessed: Codex, Goose, Pi, OpenCode and Cline support the Azure /
 OpenAI-compatible kinds (Cline maps custom endpoints to its `openai-native` id);
 vendor-locked agents (`agy`, `grok`, `muse`, `dsh`) are not
-offered; `codebuddy` takes Native (default) or a WorkBuddy provider. Nothing here needs sudo: the dashboard runs as `orca` and writes Orca's own configs.
+offered; `codebuddy` takes Native (default) or a Tencent provider. Nothing here needs sudo: the dashboard runs as `orca` and writes Orca's own configs.
 Root-only steps stay copyable, and a narrow root helper is an optional later step — the unit has
 `NoNewPrivileges=yes`, so a plain sudo button cannot work.
 

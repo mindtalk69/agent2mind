@@ -209,17 +209,19 @@ export const PROVIDER_KINDS = {
     apiVersionHint: 'optional',
     docs: 'https://api-docs.deepseek.com/api/list-models.md'
   },
-  // WorkBuddy (workbuddy.ai) is the provider behind the CodeBuddy CLI (operator 2026-11-29; the kind was
-  // called `codebuddy` before, which KIND_ALIASES still reads). The CLI reads CODEBUDDY_API_KEY and
-  // CODEBUDDY_BASE_URL (https://www.workbuddy.ai/docs/cli/env-vars); the key is used in -p mode. The
-  // docs call CODEBUDDY_BASE_URL an override of the product endpoint, so the base URL is optional (the CLI
-  // has a built-in one) and is exported only when set. Without a key the CLI uses the account login
-  // (native). WorkBuddy and CodeBuddy are both Tencent products, hence one CLI and one set of variables.
-  workbuddy: {
+  // Tencent is the provider (CodeBuddy Pro / Token Plan, plans at
+  // https://www.codebuddy.ai/profile/plans-usage); codebuddy is the product CLI, not the provider
+  // (operator 2026-11-30, correcting the 2026-11-29 statement that named this kind `workbuddy`;
+  // KIND_ALIASES still reads the old names `workbuddy` and `codebuddy`). The CLI reads
+  // CODEBUDDY_API_KEY and CODEBUDDY_BASE_URL (the env-var docs still live on the old workbuddy.ai
+  // host); the key is used in -p mode. The docs call CODEBUDDY_BASE_URL an override of the product
+  // endpoint, so the base URL is optional (the CLI has a built-in one) and is exported only when set.
+  // Without a key the CLI uses the account login (native).
+  tencent: {
     registrationMethods: ['api-key', 'cli', 'browser', 'endpoint'],
-    portalUrl: 'https://www.workbuddy.ai',
+    portalUrl: 'https://www.codebuddy.ai/profile/plans-usage',
     cliHint: 'test -n "$CODEBUDDY_API_KEY" && mkdir -p ~/.config/agent2mind/providers && (umask 077; printf "%s\\n" "$CODEBUDDY_API_KEY" > ~/.config/agent2mind/providers/<id>.key) && chmod 600 ~/.config/agent2mind/providers/<id>.key',
-    label: 'WorkBuddy',
+    label: 'Tencent (CodeBuddy)',
     envKey: 'CODEBUDDY_API_KEY',
     endpointKey: 'CODEBUDDY_BASE_URL',
     endpointLabel: 'Base URL',
@@ -324,7 +326,8 @@ export function isV1Endpoint(endpoint) {
 export const PROVIDER_KIND_IDS = Object.keys(PROVIDER_KINDS);
 
 // Old kind names still read from providers.json and API bodies, mapped to the current kind.
-export const KIND_ALIASES = Object.freeze({ codebuddy: 'workbuddy' });
+// `workbuddy` was the 2026-11-29 name of this kind; `codebuddy` predates it. Both now load as `tencent`.
+export const KIND_ALIASES = Object.freeze({ codebuddy: 'tencent', workbuddy: 'tencent' });
 export const canonicalKind = (kind) => (Object.prototype.hasOwnProperty.call(KIND_ALIASES, kind) ? KIND_ALIASES[kind] : kind);
 
 export function kindMeta(kind) {

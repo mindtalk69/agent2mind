@@ -221,3 +221,8 @@ this repository yet; the ladder stays absent until one does.
 2026-11-30 | qwen | core | src/role-validate.mjs src/server.mjs public/roles.js + tests | merged | N1 into integration branch; 1553/1553, gate-push accept 0.92; new tests fail on base
 2026-11-30 | codebuddy | review | tasks/reviews/reviewer-native-role-codebuddy.* | merged | N2 accept; note (Test checks primary only, Apply checks fallbacks) -> F8
 2026-11-30 | claude | integration | reviewer-native-role | merged | main pushed with operator approval; 7417 restarted
+2026-11-30 | qwen | core | provider-kinds/discovery/adapters/vault, catalog, icon, test | dispatched | P1 workbuddy -> tencent kind (plan tencent-provider r1)
+2026-11-30 | dsh | tail | src/delegation.mjs test/delegation.test.mjs | dispatched | P2 codebuddy quota error classes
+2026-11-30 | dsh | tail | src/delegation.mjs test/delegation.test.mjs | merged | P2 into integration; 1555/1555, gate-push accept 0.91; new test fails on base
+2026-11-30 | qwen | core | provider kinds/discovery/adapters/vault, catalog, icon, test | merged | P1 into integration; 1554/1554, gate-push accept 0.91; lead renamed remaining WorkBuddy text (notices.mjs user-visible, agents.mjs note, comments, docs) not in the brief's file list
+2026-11-30 | codebuddy | review | tasks/reviews/tencent-provider-codebuddy.* | merged | P3 accept; B1 (bare 20097 false match) fixed by lead d4c434f, regression test fails on old regex; B2 billing (pre-existing) -> F9

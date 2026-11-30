@@ -44,10 +44,12 @@ function endpointFor(provider, key) {
     case 'copilot':
     case 'jev':
       return (base || kindMeta(kind).endpointDefault) + '/models';
+    case 'tencent':
     case 'workbuddy':
     case 'codebuddy':
-      // Never called with a WorkBuddy/Token Plan key (Tencent terms: supported AI tools only).
-      throw new Error('no model discovery for WorkBuddy: its keys may only be used inside supported AI tools; codebuddy --help lists the models');
+      // Never called with a Tencent Token Plan key (terms: supported AI tools only).
+      // workbuddy/codebuddy are the old kind names; KIND_ALIASES maps both to tencent.
+      throw new Error('no model discovery for Tencent: its keys may only be used inside supported AI tools; codebuddy --help lists the models');
     case 'custom-openai':
       if (!base) throw new Error('endpoint is required to list models');
       return base + '/models';

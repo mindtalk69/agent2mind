@@ -316,9 +316,9 @@ after `--yes`. See `docs/THIRD-PARTY.md`; jCodeMunch is free for non-commercial 
 
 1. Choose a kind (Azure AI Foundry, Azure OpenAI, OpenAI, OpenRouter, Anthropic, custom
    OpenAI-compatible; plus the catalog kinds Qwen / Alibaba Model Studio, Z.ai (GLM), Kimi (Moonshot),
-   DeepSeek, WorkBuddy (the codebuddy CLI's provider), GitHub Copilot, JEV (TypeSafe) and Gemini (AI Studio), all API-key over OpenAI-compatible endpoints). **id and label are prefilled**; tabbing selects the template, and a duplicate id
+   DeepSeek, Tencent (CodeBuddy; the codebuddy CLI's provider), GitHub Copilot, JEV (TypeSafe) and Gemini (AI Studio), all API-key over OpenAI-compatible endpoints). **id and label are prefilled**; tabbing selects the template, and a duplicate id
    becomes `azure-foundry-1`. Register the provider account first; models are optional here.
-   Qwen's base URL is workspace- and region-specific, while WorkBuddy's base URL is optional (the CLI has a built-in one and its key is never probed: Tencent Token Plan terms),
+   Qwen's base URL is workspace- and region-specific, while Tencent's base URL is optional (the CLI has a built-in one and its key is never probed: Tencent Token Plan terms),
    so Qwen's endpoint is required and its `{WorkspaceId}` template is rejected; the other six prefill
    their fixed base. Z.ai's GLM
    Coding Plan uses a different base (`/api/coding/paas/v4`) — override the endpoint, do not mix plans.
