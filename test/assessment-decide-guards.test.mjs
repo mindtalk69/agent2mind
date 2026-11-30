@@ -86,52 +86,161 @@ test('a failed acceptance save does not emit a decision event', (t) => {
   assert.equal(s.store.get('asm-test').state, 'dispatched');
 });
 
-test('an in-flight assessment preserves a cancel recorded while JEV is pending', async (t) => {
+function setupRun(t, { onRecord, authorizeDispatch = true, ...overrides } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-decide-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'jobs.jsonl');
   const store = createAssessmentStore({ file });
   const decisionAssessor = createAssessor({ store: createAssessmentStore({ file }), record: () => ({}) });
-  const enteredJev = Promise.withResolvers();
-  const jev = Promise.withResolvers();
   const agent = { id: 'codex', enabled: true, ready: true, dispatchable: true,
     currentModel: 'test-model', models: [{ id: 'test-model', available: true }] };
-  let dispatches = 0;
+  const events = [];
+  const inbox = [];
+  const dispatches = [];
   const assessor = createAssessor({
     store, cache: createEvidenceCache({ file: null }),
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
       lanes: [{ agent: agent.id, lane: 'core', model: agent.currentModel }] }),
-    readRegistrySnapshot: () => null, record: () => ({}), inbox: () => {},
+    readRegistrySnapshot: () => null, readEvents: () => [],
+    record: (e) => {
+      const event = { ...e, persistedState: store.get(e.data.assessmentId).state };
+      events.push(event);
+      onRecord?.(event, decisionAssessor);
+      return { event };
+    },
+    inbox: (event) => inbox.push(event),
     aa: async () => ({ ok: false, error: 'test' }),
     modelgrep: async () => ({ ok: false, error: 'test' }),
     ranking: async () => ({ ok: false, error: 'test' }),
-    assess: () => { enteredJev.resolve(); return jev.promise; },
-    dispatch: async () => { dispatches += 1; return { ok: true }; }
+    assess: async () => ({ ok: true, outcome: 'accept' }),
+    dispatch: async ({ job }) => { dispatches.push(job.id); return { ok: true }; },
+    ...overrides
   });
   const { job } = assessor.submit({
     id: 'test', project: 'test', projectRoot: dir, objective: 'test assessment', deliverable: 'module',
     acceptance: ['tests pass'], files: ['src/test.mjs'], verify: 'npm test', taskType: 'core',
-    brief: path.join(dir, 'brief.md'), authorization: { by: 'claude', dispatch: true }
+    brief: path.join(dir, 'brief.md'), authorization: { by: 'claude', dispatch: authorizeDispatch }
   });
-  const run = assessor.run(job.id);
-  await Promise.race([
-    enteredJev.promise,
-    run.then(() => assert.fail('the run completed before reaching JEV'))
-  ]);
-  try {
-    assert.equal(decisionAssessor.decide({ assessmentId: job.id, decision: 'cancel' }).ok, true);
-    const cancelled = store.get(job.id);
-    assert.equal(cancelled.state, 'cancelled');
-    const bytes = fs.statSync(file).size;
+  const decide = (decision) => decisionAssessor.decide({ assessmentId: job.id, decision });
+  return { assessor, store, job, decide, events, inbox, dispatches };
+}
 
-    jev.resolve({ ok: true, outcome: 'accept' });
-    assert.equal((await run).job.state, 'cancelled');
-    assert.deepEqual(store.get(job.id), cancelled);
-    assert.equal(fs.statSync(file).size, bytes);
-    assert.equal(dispatches, 0);
+function pauseCall(result) {
+  const entered = Promise.withResolvers();
+  const pending = Promise.withResolvers();
+  return {
+    entered: entered.promise,
+    call: () => { entered.resolve(); return pending.promise; },
+    resume: () => pending.resolve(result)
+  };
+}
+
+async function withPausedRun({ assessor, job }, pause, check) {
+  const run = assessor.run(job.id);
+  try {
+    await Promise.race([
+      pause.entered,
+      run.then(() => assert.fail('the run completed before reaching the paused step'))
+    ]);
+    await check(run);
   } finally {
-    jev.resolve({ ok: true, outcome: 'accept' });
+    pause.resume();
     await run;
   }
+}
+
+for (const [decision, state] of [['cancel', 'cancelled'], ['reassign', 'superseded']]) {
+  test(`an in-flight assessment stays ${state} after JEV returns`, async (t) => {
+    const jev = pauseCall({ ok: true, outcome: 'accept' });
+    const s = setupRun(t, { assess: jev.call });
+    await withPausedRun(s, jev, async (run) => {
+      assert.equal(s.decide(decision).ok, true);
+      const terminal = s.store.get(s.job.id);
+      assert.equal(terminal.state, state);
+      const bytes = fs.statSync(s.store.file).size;
+
+      jev.resume();
+      assert.deepEqual((await run).job, terminal);
+      assert.deepEqual(s.store.get(s.job.id), terminal);
+      assert.equal(fs.statSync(s.store.file).size, bytes);
+      assert.deepEqual(s.dispatches, []);
+    });
+  });
+}
+
+test('a cancel after JEV accepts prevents the dispatch call', async (t) => {
+  let cancelled;
+  const s = setupRun(t, {
+    onRecord: (event, decisions) => {
+      if (event.type !== 'dispatch.requested') return;
+      cancelled = decisions.decide({ assessmentId: event.data.assessmentId, decision: 'cancel' }).job;
+    }
+  });
+  const { job } = await s.assessor.run(s.job.id);
+  assert.equal(cancelled.steps.jev.outcome, 'accept');
+  assert.equal(job.state, 'cancelled');
+  assert.deepEqual(s.store.get(s.job.id), job);
+  assert.deepEqual(s.dispatches, []);
+});
+
+test('a terminal guard dropping a run-scoped report leaves no report event or inbox entry', async (t) => {
+  const s = setupRun(t, {
+    authorizeDispatch: false,
+    onRecord: (event, decisions) => {
+      if (event.type === 'assignment.verified') {
+        decisions.decide({ assessmentId: event.data.assessmentId, decision: 'cancel' });
+      }
+    }
+  });
+  const { job } = await s.assessor.run(s.job.id);
+  assert.equal(job.state, 'cancelled');
+  assert.deepEqual(s.events.filter((event) => event.type === 'supervision.report'), []);
+  assert.deepEqual(s.inbox, []);
+});
+
+test('a successful run-scoped report sees the persisted state', async (t) => {
+  const s = setupRun(t, { authorizeDispatch: false });
+  assert.equal((await s.assessor.run(s.job.id)).job.state, 'qualified');
+  const reports = s.events.filter((event) => event.type === 'supervision.report');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].persistedState, 'qualified');
+  assert.deepEqual(s.inbox, reports);
+});
+
+test('a dispatch acknowledged after cancellation records the branch and reports it once without ingesting completion', async (t) => {
+  const branch = 'agent/codex/launched-branch';
+  const dispatch = pauseCall({ ok: true, branch });
+  const polled = [];
+  const s = setupRun(t, {
+    dispatch: dispatch.call,
+    readRunStatus: async (_root, branch) => {
+      polled.push(branch);
+      return { state: 'done', exit: 0, commits: 1 };
+    }
+  });
+  await withPausedRun(s, dispatch, async (run) => {
+    assert.equal(s.decide('cancel').ok, true);
+    const cancelled = s.store.get(s.job.id);
+    assert.equal(cancelled.steps.dispatch.status, 'requested');
+    const before = fs.readFileSync(s.store.file, 'utf8').trimEnd().split('\n').length;
+
+    dispatch.resume();
+    const { job } = await run;
+    assert.equal(job.state, 'cancelled');
+    assert.equal(job.steps.dispatch.status, 'acknowledged-after-cancel');
+    assert.equal(job.steps.dispatch.branch, branch);
+    assert.deepEqual(s.store.get(s.job.id), job);
+    assert.equal(fs.readFileSync(s.store.file, 'utf8').trimEnd().split('\n').length, before + 1);
+
+    await s.assessor.tick();
+    assert.deepEqual(polled, []);
+    assert.deepEqual(s.store.get(s.job.id), job);
+    const reports = s.events.filter((event) => event.type === 'supervision.report');
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].to, 'claude');
+    assert.deepEqual(reports[0].requires, ['orchestrator-decision']);
+    assert.ok(reports[0].detail.includes(branch));
+    assert.deepEqual(s.inbox, reports);
+  });
 });

@@ -8,8 +8,9 @@ import { createEvidenceCache } from '../src/model-evidence.mjs';
 
 const deferred = () => Promise.withResolvers();
 const flush = () => new Promise((resolve) => setImmediate(resolve));
+const recordCount = (store) => fs.readFileSync(store.file, 'utf8').trimEnd().split('\n').length;
 
-function setup(t, { ceiling = null } = {}) {
+function setup(t, { ceiling = null, files = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-supervisor-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
@@ -25,6 +26,7 @@ function setup(t, { ceiling = null } = {}) {
       policy: { exclude: [], maxConcurrentCeiling: ceiling },
       lanes: agents.map((a) => ({ agent: a.id, lane: 'core', model: a.currentModel, permissions: [] })) }),
     readEvents: () => [], readRegistryVersion: () => null, readRegistrySnapshot: () => null,
+    readRunStatus: async () => null,
     record: () => ({}), inbox: () => {},
     aa: async () => ({ ok: false, error: 'test' }),
     modelgrep: async () => ({ ok: false, error: 'test' }),
@@ -34,7 +36,7 @@ function setup(t, { ceiling = null } = {}) {
   });
   const submit = (id) => assessor.submit({
     id, project: 'test', projectRoot: dir, objective: id, deliverable: 'module',
-    acceptance: ['tests pass'], files: [`src/${id}.mjs`], verify: 'npm test',
+    acceptance: ['tests pass'], files: files ?? [`src/${id}.mjs`], verify: 'npm test',
     taskType: 'core', brief: path.join(dir, 'brief.md'), authorization: { by: 'claude', dispatch: true }
   }).job;
   return { store, assessor, agents, dispatched, submit };
@@ -88,8 +90,7 @@ test('capacity reassessment waits for a shortlisted lane to become idle', async 
   assert.deepEqual(qualified.requires, ['capacity']);
   assert.equal(qualified.steps.local.activeCount, 0);
   assert.ok(qualified.steps.local.shortlist.every((lane) => lane.busy));
-  const recordCount = () => fs.readFileSync(s.store.file, 'utf8').trimEnd().split('\n').length;
-  const before = recordCount();
+  const before = recordCount(s.store);
   const reports = [];
   const supervisor = startAssessmentSupervisor({
     assessor: s.assessor, intervalMs: 60_000, onReport: (report) => reports.push(report)
@@ -97,7 +98,7 @@ test('capacity reassessment waits for a shortlisted lane to become idle', async 
   t.after(() => supervisor.stop());
 
   for (let i = 0; i < 3; i += 1) await supervisor.kick();
-  assert.equal(recordCount(), before);
+  assert.equal(recordCount(s.store), before);
   assert.deepEqual(reports, []);
 
   s.agents[0].capacity.status = 'idle';
@@ -105,6 +106,29 @@ test('capacity reassessment waits for a shortlisted lane to become idle', async 
   assert.deepEqual(reports.flatMap((report) => report.triggered), [{ id: job.id, reason: 'capacity freed' }]);
   assert.equal(s.store.get(job.id).run, qualified.run + 1);
   assert.deepEqual(s.dispatched, [{ id: job.id, agent: s.agents[0].id }]);
+});
+
+test('capacity reassessment waits for conflicting work to end even with idle lanes', async (t) => {
+  const s = setup(t, { files: ['src/shared.mjs'] });
+  const holder = s.submit('holder');
+  const waiter = s.submit('waiter');
+  await s.assessor.tick();
+
+  const qualified = s.store.get(waiter.id);
+  assert.equal(qualified.state, 'qualified');
+  assert.deepEqual(qualified.requires, ['capacity']);
+  assert.ok(qualified.steps.local.activeCount < qualified.steps.local.maxConcurrent);
+  assert.ok(qualified.steps.local.shortlist.some((lane) => !lane.busy));
+  assert.match(qualified.steps.local.queued.join(), /conflict with holder/);
+  const before = recordCount(s.store);
+  for (let i = 0; i < 3; i += 1) await s.assessor.tick();
+  assert.equal(recordCount(s.store), before);
+
+  assert.equal(s.assessor.decide({ assessmentId: holder.id, decision: 'accept', by: 'claude' }).ok, true);
+  assert.deepEqual((await s.assessor.tick()).triggered, [{ id: waiter.id, reason: 'capacity freed' }]);
+  assert.deepEqual((await s.assessor.tick()).triggered, []);
+  assert.equal(s.store.get(waiter.id).run, qualified.run + 1);
+  assert.deepEqual(s.dispatched.map(({ id }) => id), [holder.id, waiter.id]);
 });
 
 test('tick skips live leases and resumes expired leases once', async (t) => {
