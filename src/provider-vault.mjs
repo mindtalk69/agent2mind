@@ -84,15 +84,16 @@ export function removeProviderKey(id, { stateDir = P.STATE_DIR } = {}) {
   return { file, removed };
 }
 
-// WorkBuddy / Tencent Token Plan keys may be used only inside supported AI tools, never by API calls from
+// Tencent Token Plan (CodeBuddy Pro) keys may be used only inside supported AI tools, never by API calls from
 // scripts or app backends (https://www.tencentcloud.com/document/product/1300/81315), so agent2mind never
 // calls an endpoint with one; the codebuddy CLI is the only consumer.
 // Kinds whose keys agent2mind stores for a CLI but never sends anywhere itself.
-export const neverProbed = (kind) => kind === 'workbuddy' || kind === 'codebuddy';
-const WORKBUDDY_NO_PROBE = 'not tested: WorkBuddy/Token Plan keys may only be used inside supported AI tools (Tencent terms), so agent2mind never calls the endpoint with them; the codebuddy CLI uses the key';
+// tencent is the current kind; workbuddy/codebuddy are its old names (see KIND_ALIASES), covered raw.
+export const neverProbed = (kind) => kind === 'tencent' || kind === 'workbuddy' || kind === 'codebuddy';
+const TENCENT_NO_PROBE = 'not tested: Tencent Token Plan keys may only be used inside supported AI tools, so agent2mind never calls the endpoint with them; the codebuddy CLI uses the key';
 
 function probeUrl(provider) {
-  if (neverProbed(provider.kind)) throw new Error(WORKBUDDY_NO_PROBE);
+  if (neverProbed(provider.kind)) throw new Error(TENCENT_NO_PROBE);
   let base = canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || PROVIDER_KINDS[provider.kind]?.endpointDefault || '').replace(/\/+$/, '');
   if (!base && provider.kind === 'openai') base = 'https://api.openai.com/v1';
   if (!base && provider.kind === 'openrouter') base = 'https://openrouter.ai/api/v1';
@@ -193,7 +194,7 @@ export async function validateProviderRegistration(provider, { key = '', method 
     // Structural validation above requires a credential-free http(s) endpoint.
     return result(true, 'Endpoint URL validated');
   }
-  // WorkBuddy / Token Plan keys are never sent to an endpoint (WORKBUDDY_NO_PROBE): registration checks that a key
+  // Tencent Token Plan keys are never sent to an endpoint (TENCENT_NO_PROBE): registration checks that a key
   // is present and stores it for the codebuddy CLI, and says plainly that it was not tested.
   if (neverProbed(provider.kind)) {
     return secret

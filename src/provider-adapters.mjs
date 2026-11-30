@@ -58,16 +58,16 @@ export const ADAPTERS = {
     writes: '~/.cline/data/settings/providers.json + env',
     note: 'Custom OpenAI-compatible providers use Cline\'s openai-native id; the key is stored once per account by `cline auth` (or supplied through the provider env).'
   },
-  // CodeBuddy CLI 2.187.0: native = the account login (default); a WorkBuddy key is read from
-  // CODEBUDDY_API_KEY in -p mode, CODEBUDDY_BASE_URL only when the operator set one
-  // (https://www.workbuddy.ai/docs/cli/env-vars).
+  // CodeBuddy CLI 2.187.0: native = the account login (default); a Tencent (CodeBuddy Pro / Token Plan)
+  // key is read from CODEBUDDY_API_KEY in -p mode, CODEBUDDY_BASE_URL only when the operator set one
+  // (env-var docs: the old-name workbuddy.ai host, see KIND_ALIASES).
   codebuddy: {
     id: 'codebuddy',
     label: 'CodeBuddy CLI',
-    supports: ['native', 'workbuddy'],
+    supports: ['native', 'tencent'],
     experimental: [],
     writes: 'env only (CODEBUDDY_API_KEY, CODEBUDDY_BASE_URL when set)',
-    note: 'Native uses the codebuddy account login; binding a WorkBuddy provider makes -p runs use its key instead.'
+    note: 'Native uses the codebuddy account login; binding a Tencent provider makes -p runs use its key instead.'
   },
   qwen: {
     id: 'qwen',

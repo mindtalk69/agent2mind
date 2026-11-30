@@ -1,7 +1,7 @@
 // Shared zero-build catalog primitives. Callers supply product-specific content.
 (() => {
   const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const icons = new Set(['openai', 'anthropic', 'azure', 'openrouter', 'opencode-go', 'sumopod', 'custom-openai', 'qwen', 'kimi', 'deepseek', 'gemini', 'zai', 'codebuddy', 'workbuddy', 'copilot']);
+  const icons = new Set(['openai', 'anthropic', 'azure', 'openrouter', 'opencode-go', 'sumopod', 'custom-openai', 'qwen', 'kimi', 'deepseek', 'gemini', 'zai', 'codebuddy', 'tencent', 'copilot']);
   function icon(kind, label) {
     if (kind === 'azure-openai' || kind === 'azure-foundry') kind = 'azure';
     const tile = `<span class="catalog-letter" aria-hidden="true">${escape(String(label || '?').slice(0, 1).toUpperCase())}</span>`;
