@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-29T07:42:29.999Z",
+  "updated": "2026-12-01T06:00:27.504Z",
   "providers": [
     {
       "id": "azure-openai",
@@ -2730,7 +2730,7 @@
         "ok": true,
         "status": "accepted",
         "method": "api-key",
-        "validatedAt": "2026-11-26T11:52:41.406Z",
+        "validatedAt": "2026-12-01T06:00:27.503Z",
         "detail": "Credential and endpoint validated"
       },
       "models": [
@@ -2743,7 +2743,7 @@
       ],
       "source": "manual",
       "createdAt": "2026-11-26T11:52:24.527Z",
-      "updatedAt": "2026-11-26T11:52:41.407Z"
+      "updatedAt": "2026-12-01T06:00:27.504Z"
     },
     {
       "id": "anthropic",
