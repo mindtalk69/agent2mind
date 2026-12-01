@@ -73,7 +73,8 @@ export const ADAPTERS = {
   // (@deepseek-ai/dsh-credentials-local disabled: true), so a DeepSeek provider
   // binding is read from the environment only. Like CodeBuddy, the base URL is
   // an override of the CLI's built-in endpoint and is exported only when the
-  // provider record sets one; native means dsh's own credentials store.
+  // provider record sets one that differs from the kind default (the bare
+  // default would 404); native means dsh's own credentials store.
   dsh: {
     id: 'dsh',
     label: 'DSH',
@@ -415,13 +416,17 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
   }
   // dsh (headless profile) reads a DeepSeek binding from the environment. The
   // kind's default base URL is not written: dsh has its own built-in endpoint,
-  // so DEEPSEEK_BASE_URL is exported only when the provider record sets one —
-  // the same "override only" rule CodeBuddy's tencent kind follows.
+  // and overriding it with the bare host breaks every request with HTTP_404
+  // (DSH1b). The Settings form prefills the kind default, so a cleared field
+  // can come back as that default — with or without a trailing slash it is
+  // canonicalized away and exports nothing, the same "override only" rule
+  // CodeBuddy's tencent kind follows.
   if (agentId === 'dsh') {
     const base = provider.endpoint || provider.baseUrl
       ? canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl)
       : '';
-    if (base) out[providerEndpointKey(provider)] = base;
+    const builtIn = String(kindMeta(provider.kind).endpointDefault || kindMeta(provider.kind).baseUrl || '').replace(/\/+$/, '');
+    if (base && base !== builtIn) out[providerEndpointKey(provider)] = base;
     if (keyValue) out[providerEnvKey(provider)] = keyValue;
     else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;
     return out;

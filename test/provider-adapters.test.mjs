@@ -61,13 +61,25 @@ test('dsh env is the vault key reference plus only an operator-set base URL', ()
   assert.deepEqual(out, {
     DEEPSEEK_API_KEY: '$(cat "/state/providers/deepseek-main.key" 2>/dev/null)'
   });
+  // The kind default — the Settings form prefill, with or without a trailing
+  // slash — is not an override: dsh's own route already points there, and
+  // exporting the bare host made every request fail HTTP_404 (DSH1b).
+  for (const endpoint of ['https://api.deepseek.com', 'https://api.deepseek.com/']) {
+    const withDefault = providerEnv(
+      { id: 'deepseek-main', kind: 'deepseek', endpoint },
+      { agentId: 'dsh', keyValue: 'sentinel-deepseek-key-value' }
+    );
+    assert.deepEqual(withDefault, {
+      DEEPSEEK_API_KEY: 'sentinel-deepseek-key-value'
+    });
+  }
   const withEndpoint = providerEnv(
-    { id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://api.deepseek.com' },
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://proxy.example/v1' },
     { agentId: 'dsh', keyValue: 'sentinel-deepseek-key-value' }
   );
   assert.deepEqual(withEndpoint, {
     DEEPSEEK_API_KEY: 'sentinel-deepseek-key-value',
-    DEEPSEEK_BASE_URL: 'https://api.deepseek.com'
+    DEEPSEEK_BASE_URL: 'https://proxy.example/v1'
   });
 });
 

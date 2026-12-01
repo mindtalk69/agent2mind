@@ -8,7 +8,7 @@ import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolic
 import { defaultTarget, providerById, providerEnvExports, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
 import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
 import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig, dispatcherBranches } from './scan.mjs';
-import { foundryGooseEndpoint } from './provider-kinds.mjs';
+import { foundryGooseEndpoint, providerEndpointKey, providerEnvKey } from './provider-kinds.mjs';
 import { backupFile } from './backup.mjs';
 
 const TS = () => new Date().toISOString();
@@ -298,6 +298,27 @@ export function envFileContent(s) {
   // from this strategy; only variables agent2mind never writes are preserved.
   for (const def of AGENTS) managed.add(envVar(def.id));
   for (const a of s.agents) managed.add(envVar(a.id));
+  // Variables a bound adapter owns (its kind's key/endpoint names) are
+  // regenerated from the provider registry on every Apply, so a stale line
+  // must not survive in the preserved block: Apply once wrote
+  // DEEPSEEK_BASE_URL="https://api.deepseek.com" for dsh, the endpoint was
+  // cleared back to the kind default, and the leftover export kept overriding
+  // dsh's built-in endpoint, breaking every request with HTTP_404 (DSH1b).
+  // Only these owned names are dropped; anything else an operator added to
+  // env.sh (an Azure key for codex's `env_key`, a proxy token) still survives.
+  try {
+    for (const a of s.agents) {
+      if (!a.enabled) continue;
+      const ids = [a.provider, ...(a.providerFallback || [])].filter((id, i, all) => id && id !== 'native' && all.indexOf(id) === i);
+      for (const id of ids) {
+        const provider = providerById(id);
+        if (!provider) continue;
+        managed.add(providerEnvKey(provider));
+        const endpointKey = providerEndpointKey(provider);
+        if (endpointKey) managed.add(endpointKey);
+      }
+    }
+  } catch {}
   const preserved = [];
   for (const line of String(read(P.ENV_FILE) || '').split('\n')) {
     const m = line.match(/^\s*export\s+([A-Z][A-Z0-9_]*)=/);
