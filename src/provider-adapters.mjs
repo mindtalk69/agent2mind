@@ -406,17 +406,30 @@ export function clineConfig(raw, provider, { model = '', home = process.env.HOME
 // (`https://API.DEEPSEEK.COM`, `https://api.deepseek.com:443/`), and
 // `canonicalEndpoint` returns the given text unchanged for those, so the
 // final comparison uses URL's own normalization: the host is lowercased and
-// a scheme's default port is dropped. Other kinds keep comparing through
-// `canonicalEndpoint` alone.
-function sameEndpoint(a, b) {
+// a scheme's default port is dropped. The normalized `URL.href`s (trailing
+// slashes removed) are compared whole, so a query or fragment difference
+// counts as different — an endpoint that differs from the kind default only
+// by a query is still an override. Unparseable input falls back to the
+// trimmed string comparison. Other kinds keep comparing through
+// `canonicalEndpoint` alone. `envFileContent` reuses this to decide whether
+// a preserved endpoint line is the stale kind default or an operator value.
+export function sameEndpoint(a, b) {
   const ta = String(a || '').trim().replace(/\/+$/, '');
   const tb = String(b || '').trim().replace(/\/+$/, '');
   if (ta === tb) return true;
   try {
-    const ua = new URL(ta);
-    const ub = new URL(tb);
-    return ua.origin === ub.origin && ua.pathname.replace(/\/+$/, '') === ub.pathname.replace(/\/+$/, '');
+    return new URL(ta).href.replace(/\/+$/, '') === new URL(tb).href.replace(/\/+$/, '');
   } catch { return false; }
+}
+
+// The endpoint a dsh-style adapter treats as "no override": the kind's own
+// default. `providerEnv` compares against it and exports nothing when the
+// configured endpoint matches; `providerEnvExportInfo` records the same pair
+// as `defaultOnly` so a preserved line for that variable is dropped only when
+// its value is exactly this default.
+export function kindDefaultEndpoint(kind) {
+  const meta = kindMeta(kind);
+  return canonicalEndpoint(kind, meta.endpointDefault || meta.baseUrl || '');
 }
 
 export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
@@ -443,7 +456,7 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
     const base = provider.endpoint || provider.baseUrl
       ? canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl)
       : '';
-    const builtIn = canonicalEndpoint(provider.kind, kindMeta(provider.kind).endpointDefault || kindMeta(provider.kind).baseUrl || '');
+    const builtIn = kindDefaultEndpoint(provider.kind);
     if (base && !sameEndpoint(base, builtIn)) out[providerEndpointKey(provider)] = base;
     if (keyValue) out[providerEnvKey(provider)] = keyValue;
     else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;

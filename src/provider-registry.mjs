@@ -5,7 +5,7 @@ import os from 'node:os';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
 import { PROVIDER_KINDS, PROVIDER_KIND_IDS, kindMeta, providerEnvKey, canonicalEndpoint, canonicalKind } from './provider-kinds.mjs';
-import { ADAPTERS, canBind, providerEnv } from './provider-adapters.mjs';
+import { ADAPTERS, canBind, providerEnv, kindDefaultEndpoint } from './provider-adapters.mjs';
 import { providerKeyInfo, providerKeyFile } from './provider-vault.mjs';
 import { CLOUD_REGIONS, projectEquirectangular } from './geo.mjs';
 
@@ -488,49 +488,34 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
   return `export ${name}="${safe}"`;
 }
 
-// Exports for env.sh. The key is a shell reference to the vault file, never a
-// literal. This is the same pattern the OpenRouter and AA vaults already use.
-export function providerEnvExports(strategy, { file = providersFile(), stateDir = P.STATE_DIR } = {}) {
-  const out = [];
-  const seen = new Set();
-  for (const entry of (strategy && strategy.agents) || []) {
-    if (!entry.enabled) continue;
-    const ids = [entry.provider, ...(entry.providerFallback || [])].filter((id, i, all) => id && id !== 'native' && all.indexOf(id) === i);
-    for (const id of ids) {
-      const provider = providerById(id, { file });
-      if (!provider) continue;
-      const model = providerModelFor(strategy, entry.id, id);
-      const keyFile = provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir });
-      const keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
-      const env = providerEnv(provider, {
-        keyFile: keyMarker,
-        model,
-        agentId: entry.id
-      });
-      for (const [name, value] of Object.entries(env)) {
-        const line = envLine(name, value, { keyMarker, keyFile });
-        if (!line) continue;
-        if (seen.has(line)) continue;
-        seen.add(line);
-        out.push(line);
-      }
-    }
-  }
-  return out;
-}
-
-// The variable names the bound adapters can write for each enabled binding:
-// the names `providerEnv` returns for the binding as configured, plus the
-// names it returns for the same binding with an endpoint override set to a
-// non-default placeholder — an adapter that only overrides its endpoint
-// variable (dsh) must still own that name when the current endpoint is the
-// kind default, so a stale line for it is dropped rather than preserved.
+// Exports for env.sh, plus the ownership bookkeeping Apply needs to decide
+// which preserved lines it may drop. One pass over the bindings renders the
+// lines and derives both sets, so ownership always matches exactly what this
+// same render wrote:
+// - `lines`: the export lines, as `providerEnvExports` returns them.
+// - `owned`: every variable name a binding's adapter returned as configured.
+//   Apply writes a replacement for these in the same render, so a preserved
+//   line with one of these names may be dropped. No placeholder probe feeds
+//   this set: a name nothing writes now (a Tencent/codebuddy binding with no
+//   endpoint) owns nothing and its operator line is preserved.
+// - `defaultOnly`: endpoint variables an adapter writes only for a
+//   non-default endpoint (dsh), mapped to that kind's default URL. Nothing is
+//   written for them now, so a preserved line survives unless its value is
+//   exactly the kind default — the stale kind-default line Apply itself once
+//   wrote (compared by the caller with `sameEndpoint`).
+// The probe that finds those variables renders the same binding with a
+// placeholder endpoint: a name the probe writes but the configured binding
+// does not is an override-only endpoint variable.
 // Same binding iteration, `keyFile` rule (empty for `azure-cli`, which writes
-// no key) and `agentId` as `providerEnvExports`. A provider that throws is
-// skipped on its own; one broken entry must not stop the others, and the
-// remaining owned names must still apply.
-export function providerEnvOwnedNames(strategy, { file = providersFile(), stateDir = P.STATE_DIR } = {}) {
+// no key) and `agentId` as `providerEnvExports`. Each binding is wrapped in
+// its own try/catch: a provider that throws is skipped on its own, owns
+// nothing and preserves its lines, while the remaining bindings still render
+// and still own their names.
+export function providerEnvExportInfo(strategy, { file = providersFile(), stateDir = P.STATE_DIR } = {}) {
+  const lines = [];
   const owned = new Set();
+  const defaultOnly = new Map();
+  const seen = new Set();
   for (const entry of (strategy && strategy.agents) || []) {
     if (!entry.enabled) continue;
     const ids = [entry.provider, ...(entry.providerFallback || [])].filter((id, i, all) => id && id !== 'native' && all.indexOf(id) === i);
@@ -542,13 +527,30 @@ export function providerEnvOwnedNames(strategy, { file = providersFile(), stateD
         const keyFile = provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir });
         const keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
         const args = { keyFile: keyMarker, model, agentId: entry.id };
-        for (const name of Object.keys(providerEnv(provider, args))) owned.add(name);
+        const env = providerEnv(provider, args);
+        for (const name of Object.keys(env)) owned.add(name);
+        // The lines come first: they are the essential output, so a probe
+        // failure below can only lose `defaultOnly` entries (the safe
+        // direction, lines preserved), never a rendered line.
+        for (const [name, value] of Object.entries(env)) {
+          const line = envLine(name, value, { keyMarker, keyFile });
+          if (!line) continue;
+          if (seen.has(line)) continue;
+          seen.add(line);
+          lines.push(line);
+        }
         const probe = { ...provider, endpoint: 'https://a2m-owned-names-probe.invalid/v1' };
-        for (const name of Object.keys(providerEnv(probe, args))) owned.add(name);
+        for (const name of Object.keys(providerEnv(probe, args))) {
+          if (!(name in env)) defaultOnly.set(name, kindDefaultEndpoint(provider.kind));
+        }
       } catch {}
     }
   }
-  return owned;
+  return { lines, owned, defaultOnly };
+}
+
+export function providerEnvExports(strategy, opts = {}) {
+  return providerEnvExportInfo(strategy, opts).lines;
 }
 
 export function providerState(strategy, scan, { file = providersFile(), stateDir = P.STATE_DIR, env = process.env } = {}) {

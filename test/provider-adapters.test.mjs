@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADAPTERS, adapterFor, canBind, providerEnv, providerConfigChange } from '../src/provider-adapters.mjs';
+import { ADAPTERS, adapterFor, canBind, providerEnv, providerConfigChange, sameEndpoint } from '../src/provider-adapters.mjs';
 
 const provider = { id: 'azure-main', kind: 'azure-foundry', endpoint: 'https://example.openai.azure.com/openai/v1', wireApi: 'chat' };
 const target = { home: '/target/account' };
@@ -92,6 +92,22 @@ test('dsh env is the vault key reference plus only an operator-set base URL', ()
     DEEPSEEK_API_KEY: 'sentinel-deepseek-key-value',
     DEEPSEEK_BASE_URL: 'https://proxy.example/v1'
   });
+});
+
+// The endpoint comparison is what decides "override or built-in route". A
+// query or fragment difference counts as different: `https://api.deepseek.com/?x=1`
+// is not the kind default, so dsh exports it as an override. Host case and an
+// explicit default port are still normalized by URL, and unparseable text
+// falls back to the trimmed string comparison.
+test('sameEndpoint treats a query or fragment difference as a different endpoint', () => {
+  assert.equal(sameEndpoint('https://api.deepseek.com', 'https://api.deepseek.com/'), true);
+  assert.equal(sameEndpoint('https://API.DEEPSEEK.COM', 'https://api.deepseek.com:443/'), true);
+  assert.equal(sameEndpoint('https://api.deepseek.com/?x=1', 'https://api.deepseek.com'), false);
+  assert.equal(sameEndpoint('https://api.deepseek.com/?x=1', 'https://api.deepseek.com/?x=1'), true);
+  assert.equal(sameEndpoint('https://api.deepseek.com/#frag', 'https://api.deepseek.com'), false);
+  assert.equal(sameEndpoint('https://api.deepseek.com/v1', 'https://api.deepseek.com'), false);
+  assert.equal(sameEndpoint('not a url', 'not a url'), true);
+  assert.equal(sameEndpoint('not a url', ''), false);
 });
 
 test('dsh renders no file changes; its configuration is app-managed', () => {

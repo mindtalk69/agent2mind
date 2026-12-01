@@ -5,7 +5,8 @@ import { AGENTS, byId, envVar, runEnvVar, runTemplate } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolicy } from './delegation.mjs';
-import { defaultTarget, providerById, providerEnvExports, providerEnvOwnedNames, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
+import { defaultTarget, providerById, providerEnvExports, providerEnvExportInfo, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
+import { sameEndpoint } from './provider-adapters.mjs';
 import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
 import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig, dispatcherBranches } from './scan.mjs';
 import { foundryGooseEndpoint } from './provider-kinds.mjs';
@@ -14,6 +15,15 @@ import { backupFile } from './backup.mjs';
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
 const mkdirp = (d) => fs.mkdirSync(d, { recursive: true });
+// The value side of a preserved `export NAME="value"` line, with one pair of
+// surrounding double or single quotes removed, so it can be compared with the
+// kind default endpoint (`sameEndpoint`).
+function stripSurroundingQuotes(v) {
+  const t = String(v).trim();
+  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) return t.slice(1, -1);
+  if (t.length >= 2 && t.startsWith("'") && t.endsWith("'")) return t.slice(1, -1);
+  return t;
+}
 
 // `strategy.policy.maxConcurrent` is an optional fleet-wide throttle. The
 // default is no ceiling: the fleet/roster and the project assignment already
@@ -298,24 +308,41 @@ export function envFileContent(s) {
   // from this strategy; only variables agent2mind never writes are preserved.
   for (const def of AGENTS) managed.add(envVar(def.id));
   for (const a of s.agents) managed.add(envVar(a.id));
-  // Variables a bound adapter can write (providerEnvOwnedNames, including the
-  // endpoint variable an override-only adapter like dsh writes when the
-  // endpoint differs from the kind default) are regenerated from the provider
-  // registry on every Apply, so a stale line must not survive in the
-  // preserved block: Apply once wrote DEEPSEEK_BASE_URL="https://api.deepseek.com"
+  // One pass renders the provider exports and derives, from those same
+  // bindings, which preserved lines this render may drop. A name the render
+  // writes itself (`owned`) is replaced in the same render, so its stale
+  // line must not survive: Apply once wrote DEEPSEEK_BASE_URL="https://api.deepseek.com"
   // for dsh, the endpoint was cleared back to the kind default, and the
   // leftover export kept overriding dsh's built-in endpoint, breaking every
-  // request with HTTP_404 (DSH1b). Only these owned names are dropped;
-  // anything else an operator added to env.sh (an Azure key for codex's
-  // `env_key` when the binding uses azure-cli, a proxy token for a kind whose
-  // adapter writes OPENAI_* names) still survives. A provider whose adapter
-  // throws is skipped inside providerEnvOwnedNames; the rest still own
-  // their names.
-  for (const name of providerEnvOwnedNames(s)) managed.add(name);
+  // request with HTTP_404 (DSH1b). An override-only endpoint variable
+  // (`defaultOnly`, e.g. DEEPSEEK_BASE_URL when the endpoint is the kind
+  // default) is written only when the operator sets a non-default endpoint:
+  // its preserved line is dropped below only when the line's value is that
+  // kind default, so an operator's other value survives. Anything else an
+  // operator added to env.sh (an Azure key for codex's `env_key` when the
+  // binding uses azure-cli, a proxy token for a kind whose adapter writes
+  // OPENAI_* names) still survives. A provider whose adapter throws is
+  // skipped inside providerEnvExportInfo: it owns nothing, its lines are
+  // preserved, and the remaining bindings still render and still own theirs.
+  let providerExports = [];
+  let defaultOnly = new Map();
+  try {
+    const info = providerEnvExportInfo(s);
+    providerExports = info.lines;
+    for (const name of info.owned) managed.add(name);
+    defaultOnly = info.defaultOnly;
+  } catch {}
   const preserved = [];
   for (const line of String(read(P.ENV_FILE) || '').split('\n')) {
-    const m = line.match(/^\s*export\s+([A-Z][A-Z0-9_]*)=/);
+    const m = line.match(/^\s*export\s+([A-Z][A-Z0-9_]*)=(.*)$/);
     if (!m || managed.has(m[1]) || m[1].startsWith('A2M_RUN_')) continue;
+    // A stale kind-default endpoint line is dropped only when its value is
+    // that default (quotes stripped, compared with `sameEndpoint`); any other
+    // value is an operator override and is preserved unchanged.
+    if (defaultOnly.has(m[1])) {
+      const value = stripSurroundingQuotes(m[2]);
+      if (sameEndpoint(value, defaultOnly.get(m[1]))) continue;
+    }
     const trimmed = line.trim();
     if (trimmed && !preserved.includes(trimmed)) preserved.push(trimmed);
   }
@@ -338,8 +365,6 @@ export function envFileContent(s) {
       else if (value) lines.push(`export ${v}="\${${v}-${value}}"`);
     }
   }
-  let providerExports = [];
-  try { providerExports = providerEnvExports(s); } catch {}
   const hasProviderOpenRouter = providerExports.some((line) => /^export OPENROUTER_API_KEY=/.test(line));
   if (!hasProviderOpenRouter && s.agents.some((a) => a.enabled && isOpenRouterId(a.model)) && !process.env.OPENROUTER_API_KEY) {
     lines.push('# OpenRouter: read from the key file agent2mind owns, falling back to pi\'s auth file.');
