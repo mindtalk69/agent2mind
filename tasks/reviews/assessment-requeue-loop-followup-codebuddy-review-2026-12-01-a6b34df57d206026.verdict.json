@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "assessment-requeue-loop-followup",
+  "base": "5be93e9b37ca8d64d6784cd6c2eb2c1e76266e56",
+  "head": "7f24c48f1cee54b085edb0e64d5def72f8aa5a24",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 288,
+      "summary": "The run-mismatch guard is an extra production change beyond the one-line brief; it is required by the reassess test but leaves a late dispatch after reassess un-reported while cancel/supersede report it."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/assessment-decide-guards.test.mjs",
+      "line": 248,
+      "summary": "The supersede-during-dispatch and post-acknowledgment cancel tests pass against the base source, so they add branch coverage rather than regression protection; only the reassess test fails on base."
+    }
+  ],
+  "checks": [
+    "git diff 5be93e9b37ca8d64d6784cd6c2eb2c1e76266e56 7f24c48f1cee54b085edb0e64d5def72f8aa5a24 read in full; diff --stat confirms only the three declared files",
+    "node --check src/assessment.mjs / test/assessment-decide-guards.test.mjs / test/assessment-supervisor.test.mjs -> all ok",
+    "node --test test/assessment-supervisor.test.mjs test/assessment-decide-guards.test.mjs -> 41 pass, 0 fail",
+    "npm test -> 1584 pass, 0 fail, 0 skipped",
+    "base reproduction in isolated temp tree (git show 5be93e9:src/assessment.mjs with head tests) -> 38 pass, 3 fail, exactly the caps-outage and both reassess-during-dispatch cases",
+    "source traced around put/acknowledgeDispatchAfterCancel/submit/claim, localEligibility, runJob catch, decide/reassess and tick step 2"
+  ],
+  "unverified": [
+    "Cross-process interleaving of withLock and store snapshot invalidation; all probes are single-process with injected fakes",
+    "No real worker launch, so the safety of an unreported branch after reassess was not observed end to end",
+    "Other blocked causes (unreadable fleet, stale snapshot, no eligible lane) not individually tested; they share the eligible-only predicate",
+    "Production tick rate, debounce timing and incident-scale store cost not measured"
+  ]
+}
