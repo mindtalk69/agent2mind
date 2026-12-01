@@ -6,12 +6,12 @@ import { loadRoles, roleConfig } from './role-config.mjs';
 // Probability and confidence describe different evidence; neither supplies the other.
 export const nullableScore = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
 
-// Pure jevEvidence ({ capabilitySnapshot, candidates }) with a null/empty snapshot, or with no
-// registered candidate, cannot support a JEV verdict. Assignment and failure-advice spread that
-// object together with lane facts (taskType, lanes); those inputs are not this shape and still call JEV.
+// Any evidence object with a capabilitySnapshot key is judged by the snapshot and its candidates,
+// whatever other keys it carries. Routing and failure-advice both spread jevEvidence with lane facts.
+// A null/empty snapshot, or no registered candidate, cannot support a JEV verdict; MS Decision
+// (or unavailable) is the honest answer.
 function capabilityEvidenceGap(evidence) {
   if (!evidence || typeof evidence !== 'object' || !('capabilitySnapshot' in evidence)) return null;
-  if ('lanes' in evidence || 'taskType' in evidence) return null;
   const rows = Array.isArray(evidence.candidates) ? evidence.candidates : [];
   const registered = rows.some((row) => row && row.registered === true);
   const snapshot = evidence.capabilitySnapshot;

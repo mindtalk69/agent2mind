@@ -149,10 +149,36 @@ test('inputs without jevEvidence still call JEV', async () => {
   }
 });
 
-test('lane evidence with a null snapshot still calls JEV', async () => {
+test('routing evidence with a null snapshot skips JEV and MS Decision accepts', async () => {
   let jevCalls = 0;
+  let maiCalls = 0;
   const args = evidenced({
     capabilitySnapshot: null, note: 'no capability snapshot; facts unknown', candidates: [],
+    projectRoot: '/tmp/proj', taskType: 'core', capabilities: ['core'],
+    lanes: [{ agent: 'worker', lane: 'core' }], agents: [], historyLimit: 5
+  });
+  const result = await assess(args, {
+    checkDecision: async () => { jevCalls += 1; return { ok: true, verdict: 'escalate' }; },
+    assessMai: async (received) => {
+      maiCalls += 1;
+      assert.equal(received, args);
+      return { ok: true, outcome: 'accept', provider: 'mai-decision', detail: 'MS accepted' };
+    }
+  });
+  assert.equal(jevCalls, 0);
+  assert.equal(maiCalls, 1);
+  assert.equal(result.outcome, 'accept');
+  assert.equal(result.decidedBy, 'ms-decision');
+  assert.equal(result.fallback, true);
+  assert.equal(result.primary.error, 'no_evidence');
+  assert.equal(result.primary.detail, noEvidenceDetail('missing'));
+});
+
+test('routing evidence with a snapshot and a registered candidate still calls JEV', async () => {
+  let jevCalls = 0;
+  const args = evidenced({
+    capabilitySnapshot: 'abcabcabcabc', note: 'facts',
+    candidates: [{ worker: 'pi', registered: true }],
     projectRoot: '/tmp/proj', taskType: 'core', capabilities: ['core'],
     lanes: [{ agent: 'worker', lane: 'core' }], agents: [], historyLimit: 5
   });
@@ -161,12 +187,12 @@ test('lane evidence with a null snapshot still calls JEV', async () => {
     checkDecision: async (received) => {
       jevCalls += 1;
       assert.equal(received, args);
-      return { ok: true, verdict: 'escalate' };
+      return { ok: true, verdict: 'accept' };
     },
     assessMai: async () => { throw new Error('MS should not run'); }
   });
   assert.equal(jevCalls, 1);
-  assert.equal(result.outcome, 'escalate');
+  assert.equal(result.outcome, 'accept');
   assert.equal(result.decidedBy, 'jev');
 });
 
