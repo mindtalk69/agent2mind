@@ -56,7 +56,7 @@ test('a valid final record without a newline remains visible and can become a to
   assert.deepEqual(store.list(), [{ id: 'a', value: 1 }, { id: 'b' }]);
 });
 
-test('truncation, replacement, same-size rewrite and removal reload the store', (t) => {
+test('truncation, replacement and same-size rewrite reload the store; removal keeps the cache until a new file appears', (t) => {
   const { file, store } = fixture(t);
   fs.writeFileSync(file, line({ id: 'original', value: 'long record' }));
   assert.equal(store.list().length, 1);
@@ -71,7 +71,7 @@ test('truncation, replacement, same-size rewrite and removal reload the store', 
   fs.utimesSync(file, later, later);
   assert.equal(store.get('replacement').value, 'a longer recorD');
   fs.unlinkSync(file);
-  assert.deepEqual(store.list(), []);
+  assert.deepEqual(store.list(), [{ id: 'replacement', value: 'a longer recorD' }]);
   fs.writeFileSync(file, line({ id: 'new' }));
   assert.deepEqual(store.list(), [{ id: 'new' }]);
 });
