@@ -1,0 +1,46 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "st1-store-growth",
+  "base": "88fe40c",
+  "head": "ada6635",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 273,
+      "summary": "Keep-cache-on-any-error can show pre-compaction jobs while the replacement file is unreadable; bounded by the retained old-inode snapshot and self-heals on the next successful read. Explicit fix-round-1 tradeoff, not a defect."
+    },
+    {
+      "id": "B2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 275,
+      "summary": "First-load non-ENOENT error is reported with its path but surfaces as an uncaught stack trace in one-shot CLI commands; supervisor, MCP and HTTP callers all catch it, so no service crash."
+    },
+    {
+      "id": "B3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1389,
+      "summary": "JSON.stringify verdict comparison is key-order sensitive: an injected readVerdicts with unstable key order could reintroduce the advisory-policy write loop. Production readVerdicts parses a stable file, and the regression test records 0 extra appends."
+    }
+  ],
+  "checks": [
+    "Inspected git diff 88fe40c ada6635 (3 files, +187/-30) and surrounding store, supervisor, gate, verdict, MCP, HTTP and CLI code",
+    "node --check src/assessment.mjs at head: passed",
+    "Brief verify command at head: 88 tests, 88 pass, 0 fail; npm test at head: 1596 tests, 1596 pass, 0 fail",
+    "Focused suite including assessment-store-cache at head: 95 tests, 95 pass, 0 fail",
+    "New tests replayed against base 88fe40c: 14 tests, 7 pass, 7 fail, all for the intended old behavior (5-vs-1 and 6-vs-0 record counts, 2 MB store decoded empty, ENOENT/directory cache behavior)",
+    "22-case base-vs-head differential parser harness: 22/22 identical outputs, 0 diffs for provisional tails, malformed lines, split UTF-8, reloads and large appends",
+    "Error-path probes at head: cache retained through directory error and ENOENT, new-inode replacement reloaded, supervisor wrapper recorded first-load throw in status().last",
+    "First-round review B finding B1 confirmed resolved; gate-write and fingerprint equivalence reviewed"
+  ],
+  "unverified": [
+    "No real 537 MB / >512 MiB operator store was read; tests use the injected 1 MiB decode limit and ~2 MB synthetic records",
+    "No live compaction, permission failure or filesystem I/O error injected into a running service",
+    "MCP assessment_decide and /api/assessments handled statically; no server started, no ports 7317/7417, no ~/.config/agent2mind or ~/.dsh access",
+    "No concurrency stress test with two live supervisors writing the same store"
+  ]
+}
