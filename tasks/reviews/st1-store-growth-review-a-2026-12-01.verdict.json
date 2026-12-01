@@ -1,0 +1,39 @@
+{
+  "verdict": "accept",
+  "reviewer": "grok/grok-4.7",
+  "task": "st1-store-growth",
+  "base": "88fe40c",
+  "head": "bb2b73f",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 275,
+      "summary": "After a successful load, a non-ENOENT read error returns the cached jobs and keeps the old snapshot (src/assessment.mjs:275). Reproduced: a loaded {id:live, state:verifying} file was replaced by rename with an unreadable (mode 000) new inode containing cancelled plus {id:fresh}; list() kept the verifying job. After chmod 0600 the next list() loaded cancelled and fresh. A readable new inode reloads immediately. ENOENT still clears the cache. While the read keeps failing, the supervisor tick acts on the frozen map and this path does not log."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1395,
+      "summary": "The jobs-list guard stops the named write loop. The verdict save at src/assessment.mjs:1395 still runs every tick when every review is verifying and the implementation stays verifying. Measured: routine task, advisory policy, clean verdict; three further ticks appended 3 implementation records and the state stayed verifying. The brief leaves that save unchanged. updatedAt, lease, and gate.at are not liveness inputs for this skip; RG1 reads reviewGate.jobs, which is saved when the id list changes, before block(); RQ1 still applies only to qualified jobs."
+    }
+  ],
+  "checks": [
+    "git diff --name-status 88fe40c bb2b73f: only src/assessment.mjs and test/assessment-store.test.mjs",
+    "node --check src/assessment.mjs on bb2b73f: ok",
+    "node --test test/assessment-store.test.mjs test/reviewer-gate.test.mjs test/review-gate.test.mjs plus test/assessment-store-cache.test.mjs on bb2b73f: 93 pass, 0 fail (store 5, cache 7, review-gate files 81)",
+    "new tests copied onto 88fe40c: 1 pass, 4 fail. Five ticks wrote 5 records (5 !== 1). Oversized toString returned []. Directory on first load did not throw. Directory after load returned [] instead of the cached job. Missing file still returned [].",
+    "npm test on bb2b73f with AGENT2MIND_STATE in an empty temp dir: 1593 pass, 1 fail. The failure is test/provider-registry.test.mjs legacy binding migration (path escapes target home) caused by that env var. provider-registry.mjs is outside the diff. Same file without the env var: 35 pass, 0 fail.",
+    "Differential harness, base store vs head store, 41 checks, 0 mismatches: complete and blank lines, malformed lines, missing ids, duplicate ids, provisional tail, torn provisional restored, split UTF-8, three incremental chunks, 5000-byte append plus a short append, readable inode replace, ENOENT clear and recreate. Intentional differences asserted separately: first-load directory and mode 000 throw with the path; later unreadable replace keeps the cache until the file is readable again.",
+    "Caller probes on head: assessor.tick and assessor.decide throw on a first-load directory and the message includes the path. startAssessmentSupervisor().kick() records status().last.ok false with that message and leaves status().running true.",
+    "Karpathy: the edit is limited to the jobs-list compare and the line-wise read plus the error policy the brief requires. No new dependency, no record-format change, no compaction."
+  ],
+  "unverified": [
+    "HTTP server and MCP process were not started. GET /api/assessments (src/server.mjs:442 and :1604) and MCP tools/call (mcp/capabilities.mjs:688) were read; both files match 88fe40c.",
+    "node src/cli.mjs hermes was not run. hermes state/tick/decide (src/hermes-cli.mjs:57-78) have no try/catch, so a first-load throw exits the one-shot process with the error message.",
+    "The live assessments file was not read. The large-file test is about 2MB with Buffer#toString stubbed above 1MB.",
+    "A single JSON line large enough to throw from toString was not built. After a successful load that throw would take the N1 path."
+  ]
+}
