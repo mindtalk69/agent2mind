@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "assessment-requeue-loop",
+  "base": "1749a6392b74ee49848337e0d67efd93b52e7ab9",
+  "head": "fd5e253c0d72472d42c90230fe2699b5f87f723e",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1394,
+      "summary": "A job qualified for a workspace file conflict still reassesses on every tick because idle shortlisted lanes satisfy the capacity-freed check."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 713,
+      "summary": "The terminal-state guard runs at persist time, after report events and dispatch side effects that can therefore outlive a cancel."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/assessment-decide-guards.test.mjs",
+      "line": 89,
+      "summary": "No regression test covers the superseded guard or a cancel arriving after JEV acceptance but before dispatch acknowledgment."
+    }
+  ],
+  "checks": [
+    "git diff 1749a6392b74ee49848337e0d67efd93b52e7ab9 fd5e253c0d72472d42c90230fe2699b5f87f723e inspected in full",
+    "node --test test/assessment-supervisor.test.mjs test/assessment-decide-guards.test.mjs -> 29 pass, 0 fail",
+    "npm test -> 1572 pass, 0 fail",
+    "base reproduction (git archive 1749a63 + new tests) -> 27 pass, 2 fail, confirming both new tests reproduce the reported bugs",
+    "scratch probe of a file-conflict-qualified job against the head -> capacity freed on 3 consecutive ticks, 15 records added, run 1 to 4, no dispatch"
+  ],
+  "unverified": [
+    "True cross-process interleaving of the file lock and store snapshot invalidation during a cancel",
+    "End-to-end behavior with real JEV and real agent-project dispatch rather than injected fakes",
+    "Dashboard rendering of a supervision.report event emitted for a job already cancelled",
+    "startAssessmentSupervisor with real fs.watch, debounce, and follow-up ticks"
+  ]
+}
