@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-01T03:56:22.558Z",
+  "updated": "2026-12-01T06:57:56.837Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -60,12 +60,17 @@
       "id": "dsh",
       "enabled": true,
       "lane": "long-tail fixes",
-      "model": "deepseek-v4-pro",
+      "model": "deepseek-flash",
       "effort": "",
       "modelFlag": "",
       "baseFlags": "--profile headless",
       "extraFlags": "",
-      "note": ""
+      "note": "",
+      "provider": "deepseek",
+      "providerFallback": [],
+      "providerModels": {
+        "deepseek": "deepseek-flash"
+      }
     },
     {
       "id": "pi",
