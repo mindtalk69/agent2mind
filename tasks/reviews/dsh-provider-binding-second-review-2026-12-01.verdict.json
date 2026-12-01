@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "grok/grok-4.7",
+  "task": "dsh-provider-binding",
+  "base": "1cf1f9d",
+  "head": "92babc3",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/providers-six.test.mjs",
+      "line": 205,
+      "summary": "Outside the brief Files list, the registration guard allow set gains only dsh/deepseek. That single token is what keeps the existing 8×7 matrix green. Every other pair in the 56-pair matrix is still refused, the other 15 catalog kinds are refused for dsh, and no other adapter accepts deepseek."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 296,
+      "summary": "After an Apply that wrote DEEPSEEK_BASE_URL, clearing the provider endpoint does not remove that line from env.sh. envFileContent preserves export names outside its owned set, and the Preserved section is appended after the generated block, so the stale base URL remains the value the shell keeps. The key line stays a $(cat) vault reference. Reproduced in a temp STATE. Same writer behavior as the other generated provider env names; strategy.mjs is outside this brief."
+    }
+  ],
+  "checks": [
+    "git diff --stat 1cf1f9d 92babc3: 4 files, +109/-3 (provider-adapters.mjs, provider-adapters.test.mjs, provider-apply.test.mjs, providers-six.test.mjs); provider-apply.mjs unchanged; 1cf1f9d is an ancestor of 92babc3",
+    "node --check on the four changed files: pass",
+    "node --test test/provider-adapters.test.mjs test/provider-apply.test.mjs: 13 pass, 0 fail",
+    "npm test (node --test): 1589 pass, 0 fail, 0 skipped",
+    "canBind matrix at 92babc3: 56/56 pairs match allow set {codebuddy/tencent, dsh/deepseek}; dsh accepts only native and deepseek; 15 other catalog kinds refused; only dsh accepts deepseek; native providerEnvExports returns []",
+    "temp providerEnvExports and temp envFileContent with sentinel-deepseek-key-value in the vault file: sentinel absent from rendered text; DEEPSEEK_BASE_URL emitted on the first render only when endpoint or baseUrl is set"
+  ],
+  "unverified": [
+    "Did not read ~/.config/agent2mind/providers/, the real env.sh, or ~/.dsh/",
+    "Did not run buildPlan/applyPlan, source the generated env lines, or start dsh",
+    "Did not check .profile/.bashrc removal of a stale DEEPSEEK_BASE_URL (queueDot only replaces or appends)",
+    "No servers on 7317/7417 and no external network"
+  ]
+}
