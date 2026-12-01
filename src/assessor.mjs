@@ -6,6 +6,24 @@ import { loadRoles, roleConfig } from './role-config.mjs';
 // Probability and confidence describe different evidence; neither supplies the other.
 export const nullableScore = (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
 
+// Any evidence object with a capabilitySnapshot key is judged by the snapshot and its candidates,
+// whatever other keys it carries. Routing and failure-advice both spread jevEvidence with lane facts.
+// A null/empty snapshot, or no registered candidate, cannot support a JEV verdict; MS Decision
+// (or unavailable) is the honest answer.
+function capabilityEvidenceGap(evidence) {
+  if (!evidence || typeof evidence !== 'object' || !('capabilitySnapshot' in evidence)) return null;
+  const rows = Array.isArray(evidence.candidates) ? evidence.candidates : [];
+  const registered = rows.some((row) => row && row.registered === true);
+  const snapshot = evidence.capabilitySnapshot;
+  const missing = snapshot == null || snapshot === '';
+  if (!missing && registered) return null;
+  return {
+    ok: false,
+    error: 'no_evidence',
+    detail: `no capability evidence for JEV (snapshot ${missing ? 'missing' : snapshot}, registered candidates 0)`
+  };
+}
+
 // MS Decision runs with its Settings role (deployment, timeout, fallback deployments) unless the
 // caller supplied one. A roles file that cannot be read leaves the built-in defaults.
 const withMsRole = (config) => {
@@ -32,9 +50,11 @@ export async function assess(input = {}, config = {}) {
       : { ...primary, shadow: results[0] };
   }
   if (provider !== 'jev') return { ok: false, error: 'unknown-assessor' };
-  let result;
-  try { result = await (config.checkDecision || checkDecision)(input); }
-  catch (error) { result = { ok: false, error: 'api_error', detail: String(error?.message || error) }; }
+  let result = capabilityEvidenceGap(input.evidence);
+  if (!result) {
+    try { result = await (config.checkDecision || checkDecision)(input); }
+    catch (error) { result = { ok: false, error: 'api_error', detail: String(error?.message || error) }; }
+  }
   const outcome = result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
   const primary = {
     ...result,
@@ -56,7 +76,10 @@ export async function assess(input = {}, config = {}) {
     return {
       ...fallbackResult,
       decidedBy: 'ms-decision', fallback: true,
-      primary: { provider: 'jev', outcome: 'unavailable', detail: primary.detail }
+      primary: {
+        provider: 'jev', outcome: 'unavailable', detail: primary.detail,
+        ...(primary.error === 'no_evidence' ? { error: primary.error } : {})
+      }
     };
   }
   const fallbackDetail = typeof fallbackResult?.detail === 'string'

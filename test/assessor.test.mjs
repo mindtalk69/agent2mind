@@ -144,6 +144,17 @@ test('pipeline persists identity, nullable probability and timestamp, including 
     store, now: () => now, record: () => ({ ok: true }), inbox: () => {}, readEvents: () => [],
     readFleet: () => ({ ok: true, assignmentSource: 'local', hash: 'fleet', lanes: [lane], policy: { exclude: [] } }),
     readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents: [{ id: 'codex', ready: true, enabled: true, dispatchable: true, currentModel: 'fixture-model', models: [{ id: 'fixture-model', available: true }], capacity: { status: 'idle' } }] }),
+    // Registered codex/fixture so jevEvidence yields a snapshot and one registered candidate.
+    readRegistrySnapshot: () => ({
+      version: 'abcabcabcabc',
+      workers: [{
+        project: 'fixture', worker: 'codex', key: 'fixture/codex', lane: 'core',
+        configured: { model: 'fixture-model', reasoning: null, catalogFacts: 'all' },
+        observed: { model: 'fixture-model' }, modelMatch: 'same',
+        readiness: { modelAvailable: true, ready: true, dispatchable: true, caveats: [] },
+        outcomes: { dispatches: null, score: null, scope: 'agent' }
+      }]
+    }),
     aa: async () => ({ ok: false, error: 'unavailable' }),
     modelgrep: async () => ({ ok: false, error: 'unavailable' }),
     ranking: async () => ({ ok: false, error: 'unavailable' }),

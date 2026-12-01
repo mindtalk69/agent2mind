@@ -25,7 +25,7 @@ function fixture({ lanes = null } = {}) {
   };
   fs.writeFileSync(path.join(root, 'docs', 'agents', 'fleet.json'), JSON.stringify(fleet));
   fs.writeFileSync(path.join(root, 'brief.md'), '# brief\n');
-  return { dir, root, fleetFile: path.join(root, 'docs', 'agents', 'fleet.json') };
+  return { dir, root, fleet, fleetFile: path.join(root, 'docs', 'agents', 'fleet.json') };
 }
 
 const agent = (id, model, extra = {}) => ({
@@ -60,6 +60,21 @@ const mgOk = async (model, { now }) => ({ ok: true, fetchedAt: new Date(now).toI
 const mgDown = async () => ({ ok: false, error: 'modelgrep_unreachable' });
 const jevAccept = async () => ({ ok: true, verdict: 'accept', probability: 0.82, confidence: 0.8 });
 
+// Shape jevEvidence reads. One registered worker per lane, for project proj.
+function registrySnapshot(lanes, version = 'abcabcabcabc') {
+  return {
+    version,
+    models: {},
+    workers: lanes.map((lane) => ({
+      project: 'proj', worker: lane.agent, key: `proj/${lane.agent}`, lane: lane.lane,
+      configured: { model: lane.model, reasoning: null, catalogFacts: 'all' },
+      observed: { model: lane.model }, modelMatch: 'same',
+      readiness: { modelAvailable: true, ready: true, dispatchable: true, caveats: [] },
+      outcomes: { dispatches: null, score: null, scope: 'agent' }
+    }))
+  };
+}
+
 function setup(opts = {}) {
   const f = fixture(opts);
   const events = [];
@@ -74,8 +89,9 @@ function setup(opts = {}) {
     record: (e) => { const event = { ...e, id: `${events.length}`, at: new Date(NOW).toISOString() }; events.push(event); return { ok: true, event }; },
     readCaps: () => caps(),
     readRegistryVersion: opts.readRegistryVersion || (() => null),
-    readRegistrySnapshot: opts.readRegistrySnapshot || (() => null),
+    readRegistrySnapshot: opts.readRegistrySnapshot || (() => registrySnapshot(f.fleet.lanes)),
     readFleet: (root) => readProjectFleet(root),
+    config: opts.config,
     readEvents: () => [],
     aa: opts.aa || (({ cache: c, now: n }) => aaCatalog({ client: aaClient, cache: c, now: n })),
     modelgrep: opts.modelgrep || mgOk,
@@ -96,6 +112,7 @@ function setup(opts = {}) {
     store, cache, now: () => NOW + 10 * 60e3, owner: 'runner-2',
     record: (e) => { const event = { ...e, id: `r2-${events.length}`, at: new Date(NOW + 600e3).toISOString() }; events.push(event); return { ok: true, event }; },
     readCaps: () => ({ ...caps(), generatedAt: new Date(NOW + 9 * 60e3).toISOString() }),
+    readRegistrySnapshot: () => registrySnapshot(f.fleet.lanes),
     readFleet: readProjectFleet, readEvents: () => [],
     aa: ({ cache: c, now: n }) => aaCatalog({ client: aaClient, cache: c, now: n }), modelgrep: mgOk,
     jev: jevAccept, dispatch: async ({ lane }) => { dispatched.push(lane.agent); return { ok: true }; }, inbox: () => {},
@@ -464,7 +481,7 @@ test('a new capability-registry snapshot re-assesses a qualified job; the same s
 });
 
 test('no registry snapshot: nothing is recorded or invented', async () => {
-  const s = setup();
+  const s = setup({ readRegistrySnapshot: () => null, config: { assessor: { fallback: false } } });
   const id = s.assessor.submit(s.pkg({ authorization: { by: 'claude', dispatch: false } })).job.id;
   await s.assessor.run(id);
   assert.equal(s.store.get(id).steps.local.registryVersion, null);
@@ -472,14 +489,40 @@ test('no registry snapshot: nothing is recorded or invented', async () => {
 });
 
 test('JEV receives the real values from the snapshot, and the request names it', async () => {
-  const snap = { version: 'cafecafecafe', supersededBy: null, models: {}, workers: [] };
+  const snap = registrySnapshot([
+    { agent: 'codex', lane: 'core', model: 'gpt-5.6-sol' },
+    { agent: 'pi', lane: 'tests', model: 'zlm-5.3-flash' }
+  ], 'cafecafecafe');
+  const codex = snap.workers.find((w) => w.worker === 'codex');
+  codex.configured.reasoning = 'high';
+  codex.readiness.caveats = ['scan lag'];
+  codex.outcomes = { dispatches: 4, score: 88, scope: 'lane' };
   const s = setup({ readRegistryVersion: () => 'cafecafecafe', readRegistrySnapshot: () => snap });
   await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
   const call = s.jevCalls[0];
   assert.equal(call.evidence.capabilitySnapshot, 'cafecafecafe');
   assert.equal(call.coordination.capabilitySnapshot, 'cafecafecafe');
-  assert.ok(call.evidence.candidates.length >= 1);
-  assert.equal(call.evidence.candidates[0].registered, false, 'not in the snapshot: said, not invented');
+  const candidate = call.evidence.candidates.find((c) => c.worker === 'codex');
+  assert.equal(candidate.registered, true);
+  assert.equal(candidate.lane, 'core');
+  assert.equal(candidate.configuredModel, 'gpt-5.6-sol');
+  assert.equal(candidate.reasoning, 'high');
+  assert.equal(candidate.observedModel, 'gpt-5.6-sol');
+  assert.equal(candidate.modelMatch, 'same');
+  assert.equal(candidate.canRunConfiguredModel, true);
+  assert.equal(candidate.ready, true);
+  assert.equal(candidate.dispatchable, true);
+  assert.deepEqual(candidate.caveats, ['scan lag']);
+  assert.equal(candidate.catalogFacts, 'all');
+  assert.deepEqual(candidate.loggedOutcomes, { dispatches: 4, healthScore: 88, scope: 'lane' });
+
+  const absent = setup({
+    readRegistrySnapshot: () => registrySnapshot([], 'cafecafecafe'),
+    config: { assessor: { fallback: false } }
+  });
+  const held = await absent.assessor.run(absent.assessor.submit(absent.pkg()).job.id);
+  assert.equal(absent.jevCalls.length, 0);
+  assert.equal(held.job.steps.jev.error, 'no_evidence');
 });
 
 test('a cached JEV approval is not reused after the capability snapshot changes', async () => {
@@ -630,7 +673,7 @@ test('a short rate limit is retried on the same worker after the reset, by the t
   let now = NOW;
   const s = setup();
   const runner = createAssessor({ store: s.store, cache: s.cache, now: () => now, owner: 'r', record: (e) => { s.events.push(e); return { ok: true, event: e }; },
-    readCaps: () => ({ ...caps(), generatedAt: new Date(now).toISOString() }), readRegistryVersion: () => null, readRegistrySnapshot: () => null, readFleet: readProjectFleet, readEvents: () => [],
+    readCaps: () => ({ ...caps(), generatedAt: new Date(now).toISOString() }), readRegistryVersion: () => null, readRegistrySnapshot: () => registrySnapshot(s.f.fleet.lanes), readFleet: readProjectFleet, readEvents: () => [],
     aa: async () => ({ ok: false, error: 'no_credentials' }), modelgrep: mgOk, jev: jevAccept, dispatch: async ({ lane }) => { s.dispatched.push(lane.agent); return { ok: true }; }, inbox: () => {} });
   const id = runner.submit(s.pkg({ authorization: { by: 'claude', dispatch: true, recovery: { maxAttempts: 2 } } })).job.id;
   await runner.run(id);
