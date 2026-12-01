@@ -66,6 +66,152 @@ test('both unavailable results include both provider details', async () => {
   assert.equal(result.fallbackDetail, 'MS key missing');
 });
 
+const evidenced = (evidence) => ({ ...input, evidence });
+const noEvidenceDetail = (snapshot) => `no capability evidence for JEV (snapshot ${snapshot}, registered candidates 0)`;
+
+test('null capability snapshot skips JEV and MS Decision accepts', async () => {
+  for (const capabilitySnapshot of [null, '']) {
+    let jevCalls = 0;
+    const args = evidenced({ capabilitySnapshot, note: 'no capability snapshot; facts unknown', candidates: [] });
+    const result = await assess(args, {
+      checkDecision: async () => { jevCalls += 1; return { ok: true, verdict: 'accept' }; },
+      assessMai: async (received) => {
+        assert.equal(received, args);
+        return { ok: true, outcome: 'accept', provider: 'mai-decision', detail: 'MS accepted' };
+      }
+    });
+    assert.equal(jevCalls, 0);
+    assert.equal(result.outcome, 'accept');
+    assert.equal(result.decidedBy, 'ms-decision');
+    assert.equal(result.fallback, true);
+    assert.equal(result.primary.error, 'no_evidence');
+    assert.equal(result.primary.detail, noEvidenceDetail('missing'));
+  }
+});
+
+test('unregistered candidates skip JEV and MS Decision accepts', async () => {
+  for (const candidates of [[{ worker: 'ghost', registered: false }, { worker: 'other', registered: false }], []]) {
+    let jevCalls = 0;
+    const args = evidenced({ capabilitySnapshot: 'abcabcabcabc', project: 'fixture', candidates });
+    const result = await assess(args, {
+      checkDecision: async () => { jevCalls += 1; return { ok: true, verdict: 'escalate' }; },
+      assessMai: async () => ({ ok: true, outcome: 'accept', provider: 'mai-decision' })
+    });
+    assert.equal(jevCalls, 0);
+    assert.equal(result.outcome, 'accept');
+    assert.equal(result.decidedBy, 'ms-decision');
+    assert.equal(result.fallback, true);
+    assert.equal(result.primary.error, 'no_evidence');
+    assert.equal(result.primary.detail, noEvidenceDetail('abcabcabcabc'));
+  }
+});
+
+test('one registered candidate still calls JEV', async () => {
+  let jevCalls = 0;
+  const args = evidenced({
+    capabilitySnapshot: 'abcabcabcabc', note: 'facts', project: 'fixture',
+    candidates: [{ worker: 'ghost', registered: false }, { worker: 'pi', registered: true }]
+  });
+  const result = await assess(args, {
+    fallback: false,
+    checkDecision: async (received) => {
+      jevCalls += 1;
+      assert.equal(received, args);
+      return { ok: true, verdict: 'accept' };
+    },
+    assessMai: async () => { throw new Error('MS should not run'); }
+  });
+  assert.equal(jevCalls, 1);
+  assert.equal(result.outcome, 'accept');
+  assert.equal(result.decidedBy, 'jev');
+});
+
+test('inputs without jevEvidence still call JEV', async () => {
+  const cases = [
+    input,
+    evidenced({ taskType: 'core', lanes: [{ agent: 'worker', lane: 'core' }] }),
+    evidenced({ candidates: [{ worker: 'pi', registered: false }] })
+  ];
+  for (const args of cases) {
+    let jevCalls = 0;
+    const result = await assess(args, {
+      fallback: false,
+      checkDecision: async (received) => {
+        jevCalls += 1;
+        assert.equal(received, args);
+        return { ok: true, verdict: 'accept' };
+      },
+      assessMai: async () => { throw new Error('MS should not run'); }
+    });
+    assert.equal(jevCalls, 1);
+    assert.equal(result.outcome, 'accept');
+    assert.equal(result.decidedBy, 'jev');
+  }
+});
+
+test('lane evidence with a null snapshot still calls JEV', async () => {
+  let jevCalls = 0;
+  const args = evidenced({
+    capabilitySnapshot: null, note: 'no capability snapshot; facts unknown', candidates: [],
+    projectRoot: '/tmp/proj', taskType: 'core', capabilities: ['core'],
+    lanes: [{ agent: 'worker', lane: 'core' }], agents: [], historyLimit: 5
+  });
+  const result = await assess(args, {
+    fallback: false,
+    checkDecision: async (received) => {
+      jevCalls += 1;
+      assert.equal(received, args);
+      return { ok: true, verdict: 'escalate' };
+    },
+    assessMai: async () => { throw new Error('MS should not run'); }
+  });
+  assert.equal(jevCalls, 1);
+  assert.equal(result.outcome, 'escalate');
+  assert.equal(result.decidedBy, 'jev');
+});
+
+test('disabled fallback reports unavailable no_evidence without calling MS Decision', async () => {
+  let maiCalls = 0;
+  const result = await assess(evidenced({ capabilitySnapshot: null, candidates: [] }), {
+    fallback: false,
+    checkDecision: async () => { throw new Error('JEV should not run'); },
+    assessMai: async () => { maiCalls += 1; return { outcome: 'accept' }; }
+  });
+  assert.equal(maiCalls, 0);
+  assert.equal(result.ok, false);
+  assert.equal(result.outcome, 'unavailable');
+  assert.equal(result.error, 'no_evidence');
+  assert.equal(result.provider, 'jev');
+  assert.equal(result.model, 'jev-latest');
+  assert.equal(result.via, 'jev');
+  assert.equal(result.probability, null);
+  assert.equal(result.confidence, null);
+  assert.equal(result.decidedBy, undefined);
+  assert.equal(result.detail, noEvidenceDetail('missing'));
+  assert.equal(Number.isFinite(Date.parse(result.fetchedAt)), true);
+});
+
+test('shadow mode keeps the unavailable JEV primary and still runs the shadow', async () => {
+  let jevCalls = 0;
+  const result = await assess(evidenced({ capabilitySnapshot: null, candidates: [] }), {
+    provider: 'both',
+    key: 'test-secret',
+    fetch: async () => ({ ok: true, json: async () => ({ answers: {
+      best: { probabilities: { 3: 0.8 }, legend: { 3: 'best' }, confidence: 0.2 },
+      safe: { noul: 0.9 }
+    } }) }),
+    checkDecision: async () => { jevCalls += 1; return { ok: true, verdict: 'accept' }; }
+  });
+  assert.equal(jevCalls, 0);
+  assert.equal(result.outcome, 'unavailable');
+  assert.equal(result.error, 'no_evidence');
+  assert.equal(result.provider, 'jev');
+  assert.equal(result.decidedBy, undefined);
+  assert.equal(result.fallback, undefined);
+  assert.equal(result.shadow.outcome, 'accept');
+  assert.equal(result.shadow.provider, 'mai-decision');
+});
+
 test('fallback can be disabled by config or environment', async (t) => {
   let maiCalls = 0;
   const config = {
@@ -84,5 +230,14 @@ test('fallback can be disabled by config or environment', async (t) => {
   process.env.A2M_ASSESSOR_FALLBACK = 'off';
   const disabledByEnvironment = await assess(input, config);
   assert.equal(disabledByEnvironment.outcome, 'unavailable');
+  assert.equal(maiCalls, 0);
+
+  const skipped = await assess(evidenced({ capabilitySnapshot: null, candidates: [] }), {
+    checkDecision: async () => { throw new Error('JEV should not run'); },
+    assessMai: async () => { maiCalls += 1; return { outcome: 'accept' }; }
+  });
+  assert.equal(skipped.outcome, 'unavailable');
+  assert.equal(skipped.error, 'no_evidence');
+  assert.equal(skipped.detail, noEvidenceDetail('missing'));
   assert.equal(maiCalls, 0);
 });
