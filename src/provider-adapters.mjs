@@ -69,6 +69,19 @@ export const ADAPTERS = {
     writes: 'env only (CODEBUDDY_API_KEY, CODEBUDDY_BASE_URL when set)',
     note: 'Native uses the codebuddy account login; binding a Tencent provider makes -p runs use its key instead.'
   },
+  // DSH runs `--profile headless` with its own credentials store disabled
+  // (@deepseek-ai/dsh-credentials-local disabled: true), so a DeepSeek provider
+  // binding is read from the environment only. Like CodeBuddy, the base URL is
+  // an override of the CLI's built-in endpoint and is exported only when the
+  // provider record sets one; native means dsh's own credentials store.
+  dsh: {
+    id: 'dsh',
+    label: 'DSH',
+    supports: ['native', 'deepseek'],
+    experimental: [],
+    writes: 'env only (DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL when set)',
+    note: 'Native uses dsh\'s own credentials store; binding a DeepSeek provider makes headless runs read the key from the environment.'
+  },
   qwen: {
     id: 'qwen',
     label: 'Qwen Code',
@@ -400,6 +413,19 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
     if (model) out.OPENAI_MODEL = model;
     return out;
   }
+  // dsh (headless profile) reads a DeepSeek binding from the environment. The
+  // kind's default base URL is not written: dsh has its own built-in endpoint,
+  // so DEEPSEEK_BASE_URL is exported only when the provider record sets one —
+  // the same "override only" rule CodeBuddy's tencent kind follows.
+  if (agentId === 'dsh') {
+    const base = provider.endpoint || provider.baseUrl
+      ? canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl)
+      : '';
+    if (base) out[providerEndpointKey(provider)] = base;
+    if (keyValue) out[providerEnvKey(provider)] = keyValue;
+    else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;
+    return out;
+  }
   const endpoint = provider.kind === 'azure-foundry'
     ? foundryGooseEndpoint(provider.endpoint || provider.baseUrl)
     : canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || meta.baseUrl);
@@ -495,7 +521,7 @@ export function providerConfigChanges(agentId, provider, { model = '', home = pr
 
 // Renderers only read the supplied target's files; applying changes is the caller's job.
 for (const adapter of Object.values(ADAPTERS)) {
-  adapter.managed = adapter.id !== 'qwen';
+  adapter.managed = adapter.id !== 'qwen' && adapter.id !== 'dsh';
   adapter.reason = adapter.managed ? null : 'env-only adapter; configuration is app-managed';
   adapter.render = ({ provider, model, target, fs: fileSystem = fs }) => {
     if (!adapter.managed || !provider || provider === 'native' || provider.kind === 'native') {

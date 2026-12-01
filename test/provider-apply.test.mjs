@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { plan, apply, verify } from '../src/provider-apply.mjs';
+import { providerEnvExports } from '../src/provider-registry.mjs';
+import { providerKeyFile } from '../src/provider-vault.mjs';
 
 function fixture(t) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-apply-'));
@@ -77,6 +79,43 @@ test('unmanaged adapter reason survives JSON serialization', (t) => {
   const result = JSON.parse(JSON.stringify(plan({ ...f.options, agents: ['qwen'] })));
   assert.match(result.targets[0].skipped[0].reason, /app-managed/);
   assert.equal(result.targets[0].changes.length, 0);
+});
+
+test('planning a dsh→deepseek binding writes no file change; the env-only adapter is skipped', (t) => {
+  const f = fixture(t);
+  const registry = JSON.parse(fs.readFileSync(f.file));
+  registry.providers[0] = { id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } };
+  registry.models[0] = { id: 'model', providerId: 'deepseek-main', deployment: 'deepseek-v4-pro', wireApi: 'chat' };
+  registry.bindings[0] = { agent: 'dsh', target: 'local', mode: 'provider', providerId: 'deepseek-main', modelId: 'model' };
+  fs.writeFileSync(f.file, JSON.stringify(registry));
+  const result = JSON.parse(JSON.stringify(plan({ ...f.options, agents: ['dsh'] })));
+  assert.equal(result.targets[0].changes.length, 0);
+  assert.match(result.targets[0].skipped[0].reason, /app-managed/);
+});
+
+test('a dsh→deepseek binding renders env.sh exports that reference the vault, never the key', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-dsh-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  const strategy = { agents: [{ id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }] };
+  const keyFile = providerKeyFile('deepseek-main', { stateDir });
+  fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+  fs.writeFileSync(keyFile, 'sentinel-deepseek-key-value\n');
+  // Without an endpoint: only the key line, referencing the vault file.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [{ id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }] }));
+  let lines = providerEnvExports(strategy, { file, stateDir });
+  let text = lines.join('\n');
+  assert.ok(lines.some((l) => /^export DEEPSEEK_API_KEY="\$\(cat ".*providers\/deepseek-main\.key" 2>\/dev\/null\)"$/.test(l)), text);
+  assert.ok(!lines.some((l) => l.startsWith('export DEEPSEEK_BASE_URL=')), 'no endpoint set -> dsh keeps its built-in endpoint');
+  assert.ok(!text.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
+  // With an endpoint: the override line appears next to the key line.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [{ id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://api.deepseek.com', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }] }));
+  lines = providerEnvExports(strategy, { file, stateDir });
+  text = lines.join('\n');
+  assert.ok(lines.some((l) => /^export DEEPSEEK_API_KEY="\$\(cat ".*providers\/deepseek-main\.key" 2>\/dev\/null\)"$/.test(l)), text);
+  assert.equal(lines.filter((l) => /^export DEEPSEEK_BASE_URL=/.test(l)).length, 1, text);
+  assert.ok(!text.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
 });
 
 test('verification reports missing credentials and unreachable endpoints honestly', async (t) => {
