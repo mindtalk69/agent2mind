@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { adapterFor } from '../src/provider-adapters.mjs';
+import { ADAPTERS, adapterFor, canBind, providerEnv, providerConfigChange } from '../src/provider-adapters.mjs';
 
 const provider = { id: 'azure-main', kind: 'azure-foundry', endpoint: 'https://example.openai.azure.com/openai/v1', wireApi: 'chat' };
 const target = { home: '/target/account' };
@@ -38,4 +38,44 @@ test('unmanaged and native renderers return no changes with a reason', () => {
     assert.match(changes.reason, /app-managed/);
   }
   assert.throws(() => adapterFor('codex').render({ provider }), /target home/);
+});
+
+test('dsh is an env-only adapter that binds native and DeepSeek only', () => {
+  const adapter = ADAPTERS.dsh;
+  assert.ok(adapter, 'dsh has an adapter');
+  assert.deepEqual(adapter.supports, ['native', 'deepseek']);
+  assert.match(adapter.writes, /^env only \(DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL when set\)$/);
+  assert.match(adapter.note, /credentials store/, 'native means dsh\'s own credentials store');
+  assert.equal(canBind('dsh', 'native').ok, true);
+  assert.equal(canBind('dsh', { id: 'deepseek-main', kind: 'deepseek' }).ok, true);
+  const refused = canBind('dsh', { id: 'or', kind: 'openrouter' });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'DSH does not support openrouter (supports: native, deepseek)');
+});
+
+test('dsh env is the vault key reference plus only an operator-set base URL', () => {
+  const out = providerEnv(
+    { id: 'deepseek-main', kind: 'deepseek' },
+    { agentId: 'dsh', keyFile: '/state/providers/deepseek-main.key' }
+  );
+  assert.deepEqual(out, {
+    DEEPSEEK_API_KEY: '$(cat "/state/providers/deepseek-main.key" 2>/dev/null)'
+  });
+  const withEndpoint = providerEnv(
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://api.deepseek.com' },
+    { agentId: 'dsh', keyValue: 'sentinel-deepseek-key-value' }
+  );
+  assert.deepEqual(withEndpoint, {
+    DEEPSEEK_API_KEY: 'sentinel-deepseek-key-value',
+    DEEPSEEK_BASE_URL: 'https://api.deepseek.com'
+  });
+});
+
+test('dsh renders no file changes; its configuration is app-managed', () => {
+  assert.equal(adapterFor('dsh').managed, false);
+  const p = { id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://api.deepseek.com' };
+  assert.equal(providerConfigChange('dsh', p, { model: 'deepseek-v4-pro' }), null);
+  const changes = adapterFor('dsh').render({ provider: p });
+  assert.deepEqual(changes, []);
+  assert.match(changes.reason, /app-managed/);
 });

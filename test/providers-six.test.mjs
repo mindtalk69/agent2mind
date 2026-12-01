@@ -201,7 +201,8 @@ test('live key probe uses the same URLs and never reports success on a rejected 
 
 test('registration does not broaden adapter support', () => {
   // T33/P1: the codebuddy CLI is the one adapter that takes the Tencent kind (native stays its default).
-  const allowed = new Set(['codebuddy/tencent']);
+  // DSH1: dsh is the one adapter that takes the DeepSeek kind (its headless profile is env-only).
+  const allowed = new Set(['codebuddy/tencent', 'dsh/deepseek']);
   for (const agent of Object.keys(ADAPTERS)) {
     for (const kind of [...SIX, 'jev']) {
       const check = canBind(agent, { id: kind, kind });
