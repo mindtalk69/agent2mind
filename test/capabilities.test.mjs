@@ -29,7 +29,7 @@ const openrouter = { models: { models: [
   { id: 'deepseek/deepseek-v4-pro', context: 128000, promptPerM: 0.2, completionPerM: 0.8, free: false }
 ] } };
 const policy = { maxAgents: 3, coordinators: ['claude'], rules: { core: ['codex'], tail: ['dsh'] } };
-const caps = buildCapabilities({ scan, strategy, health: { agents: { codex: { score: 90, dispatches: 10 }, dsh: { score: 50, dispatches: 2 } } }, openrouter, policy, generatedAt: '2026-01-01T00:00:00.000Z' });
+const caps = buildCapabilities({ scan, strategy, health: { agents: { codex: { score: 90, dispatches: 10 }, dsh: { score: 50, dispatches: 2 } } }, openrouter, policy, providerCredits: null, generatedAt: '2026-01-01T00:00:00.000Z' });
 
 test('capability matrix includes each agent and model with live availability', () => {
   assert.equal(caps.agents.length, 3);
@@ -80,7 +80,8 @@ test('a current model the agent does not advertise is not recommended', () => {
     strategy: { agents: [{ id: 'rogue', enabled: true, model: 'custom' }] },
     health: { agents: {} },
     openrouter: { models: { models: [] } },
-    policy: { rules: { core: ['rogue'] } }
+    policy: { rules: { core: ['rogue'] } },
+    providerCredits: null
   });
   const rogue = custom.agents[0];
   const customModel = rogue.models.find((m) => m.id === 'custom');
@@ -94,7 +95,7 @@ test('observed model evidence is attached without replacing the configured model
   const withObs = buildCapabilities({
     scan, strategy,
     health: { agents: {} },
-    openrouter, policy,
+    openrouter, policy, providerCredits: null,
     observed: { byAgent: { codex: { lastModel: 'gpt-5', lastAt: '2026-01-02T00:00:00.000Z', models: { 'gpt-5': 3 } } } },
     generatedAt: '2026-01-02T00:00:00.000Z'
   });
@@ -118,6 +119,7 @@ test('an explicit null ceiling is preserved instead of falling back to the effec
     health: { agents: {} },
     openrouter: { models: { models: [] } },
     policy: { maxAgents: 0, coordinators: [], rules: {} },
+    providerCredits: null,
     generatedAt: '2026-01-01T00:00:00.000Z'
   });
   assert.equal(c.projects[0].maxConcurrent, 4);
@@ -126,6 +128,7 @@ test('an explicit null ceiling is preserved instead of falling back to the effec
 
 test('profile-managed agents (flag "") and provider-bound models are available, and negative sentinel prices are ignored', () => {
   const c = buildCapabilities({
+    providerCredits: null,
     scan: {
       agents: [
         { id: 'codex', lane: 'core implementation', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['gpt-6.1-sol'], model: { value: 'gpt-6.1-sol' } },
@@ -189,5 +192,19 @@ test('profile-managed agents (flag "") and provider-bound models are available, 
 
   const tailRec = recommendFromCapabilities(c, { taskType: 'tail' });
   assert.equal(tailRec[0].agent, 'dsh', 'tail specialist lane dsh ranks #1 on tail tasks');
+});
+
+test('an injected empty DeepSeek balance lowers dsh in tail recommendations', () => {
+  const options = { scan, strategy, openrouter, policy: { rules: { tail: ['dsh', 'codex'] } } };
+  const withoutCredits = buildCapabilities({ ...options, providerCredits: null });
+  const withEmptyCredits = buildCapabilities({
+    ...options,
+    providerCredits: {
+      providers: { deepseek: { status: 'empty', available: false, at: '2026-01-01T00:00:00.000Z' } }
+    }
+  });
+
+  assert.deepEqual(withoutCredits.recommendations.tail.map((r) => r.agent), ['dsh', 'codex']);
+  assert.deepEqual(withEmptyCredits.recommendations.tail.map((r) => r.agent), ['codex', 'dsh']);
 });
 
