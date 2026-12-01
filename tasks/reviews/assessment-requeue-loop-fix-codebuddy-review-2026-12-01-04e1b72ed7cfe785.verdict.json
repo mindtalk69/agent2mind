@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "assessment-requeue-loop-fix",
+  "base": "fd5e253c0d72472d42c90230fe2699b5f87f723e",
+  "head": "8950220603d5bd1036cc69fa7c56656cc74ac72f",
+  "findings": [
+    {
+      "id": "F1",
+      "severity": "should-fix",
+      "file": "test/assessment-decide-guards.test.mjs",
+      "line": null,
+      "summary": "Terminal-dispatch guard branches (superseded, acknowledged status, run mismatch) introduced for S1 have no regression test."
+    },
+    {
+      "id": "F2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1427,
+      "summary": "Any non-queue local status, including blocked, is reported as 'capacity freed' and triggers an unnecessary reassessment."
+    }
+  ],
+  "checks": [
+    "git diff --stat fd5e253 8950220 -> only src/assessment.mjs and the two named test files",
+    "node --check src/assessment.mjs test/assessment-supervisor.test.mjs test/assessment-decide-guards.test.mjs -> exit 0",
+    "node --test test/assessment-supervisor.test.mjs test/assessment-decide-guards.test.mjs -> 35 tests, 35 pass, 0 fail",
+    "npm test -> 1578 tests, 1578 pass, 0 fail, 0 skipped",
+    "base-tree regression check (git archive fd5e253 plus head tests) -> 31 pass, 4 fail, failures are the four new acceptance tests",
+    "Manual trace of persist-before-emit in jobWriters and AssessmentRunStopped handling in api.run"
+  ],
+  "unverified": [
+    "No live agent-dispatch worker was launched; dispatch, run-status and inbox deps are fakes",
+    "Cross-process and double-runner races around acknowledgeDispatchAfterCancel were not exercised",
+    "Downstream rendering/routing of a 'blocked' report whose data.state is cancelled or superseded was not checked end to end",
+    "No external provider, network endpoint or provider key was contacted"
+  ]
+}
