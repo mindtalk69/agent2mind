@@ -270,7 +270,6 @@ async function qualifiedOverride(t) {
   const qualified = s.store.get(job.id);
   assert.equal(qualified.state, 'qualified');
   assert.equal(qualified.steps.jev.via, 'orchestrator-override');
-  assert.equal(qualified.steps.jev.namedAgent, named.agent);
   assert.equal(jev.calls, 1);
   return { s, job, jev, named, qualified };
 }
@@ -314,6 +313,58 @@ test('an orchestrator override is not carried when the fleet assignment changed'
   assert.equal(next.state, 'awaiting-orchestrator');
   assert.notEqual(next.steps.jev.via, 'orchestrator-override');
   assert.equal(next.steps.jev.carriedFromRun, undefined);
+});
+
+test('authorize records the agent and model the override names', async (t) => {
+  const { s, job } = await qualifiedOverride(t);
+  const current = s.store.get(job.id);
+  assert.equal(current.steps.jev.namedAgent, current.steps.local.proposed.agent);
+  assert.equal(current.steps.jev.namedModel, current.steps.local.proposed.model);
+});
+
+test('an override survives two availability reassessments in a row', async (t) => {
+  const { s, job, jev, named } = await qualifiedOverride(t);
+  for (let i = 0; i < 2; i += 1) {
+    const before = s.store.get(job.id);
+    s.store.put({ ...before, reportedAt: new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString() });
+    const report = await s.assessor.tick();
+    const next = s.store.get(job.id);
+    assert.deepEqual(report.triggered, [{ id: job.id, reason: 'assessment expired' }]);
+    assert.equal(next.state, 'qualified');
+    assert.equal(next.steps.jev.via, 'orchestrator-override');
+    assert.equal(next.steps.jev.carriedFromRun, before.run);
+    assert.equal(next.steps.jev.overriddenBy, 'claude');
+    assert.equal(next.steps.jev.note, 'availability only');
+    assert.equal(jev.calls, 1);
+  }
+  const beforeDispatch = s.store.get(job.id);
+  for (const agent of s.agents) agent.capacity.status = agent.id === named.agent ? 'idle' : 'busy';
+  const report = await s.assessor.tick();
+  const next = s.store.get(job.id);
+  assert.deepEqual(report.triggered, [{ id: job.id, reason: 'capacity freed' }]);
+  assert.equal(next.state, 'dispatched');
+  assert.equal(next.steps.dispatch.agent, named.agent);
+  assert.equal(next.steps.jev.via, 'orchestrator-override');
+  assert.equal(next.steps.jev.carriedFromRun, beforeDispatch.run);
+  assert.equal(next.steps.jev.overriddenBy, 'claude');
+  assert.equal(next.steps.jev.note, 'availability only');
+  assert.equal(jev.calls, 1);
+});
+
+test('an override recorded before namedAgent existed is still carried', async (t) => {
+  const { s, job, jev, named } = await qualifiedOverride(t);
+  const stored = s.store.get(job.id);
+  const jevStep = { ...stored.steps.jev };
+  delete jevStep.namedAgent;
+  delete jevStep.namedModel;
+  s.store.put({ ...stored, steps: { ...stored.steps, jev: jevStep } });
+  for (const agent of s.agents) agent.capacity.status = agent.id === named.agent ? 'idle' : 'busy';
+  await s.assessor.tick();
+  const next = s.store.get(job.id);
+  assert.equal(next.state, 'dispatched');
+  assert.equal(next.steps.dispatch.agent, named.agent);
+  assert.equal(next.steps.jev.via, 'orchestrator-override');
+  assert.equal(jev.calls, 1);
 });
 
 test('project capacity ignores per-task recovery exclusions', async (t) => {
