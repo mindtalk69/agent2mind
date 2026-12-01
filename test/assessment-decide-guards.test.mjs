@@ -244,3 +244,105 @@ test('a dispatch acknowledged after cancellation records the branch and reports 
     assert.deepEqual(s.inbox, reports);
   });
 });
+
+test('a dispatch acknowledged after reassignment reports the superseded run once', async (t) => {
+  const branch = 'agent/codex/superseded-branch';
+  const dispatch = pauseCall({ ok: true, branch });
+  const s = setupRun(t, { dispatch: dispatch.call });
+  await withPausedRun(s, dispatch, async (run) => {
+    const replacement = s.decide('reassign');
+    assert.equal(replacement.ok, true);
+    assert.notEqual(replacement.job.id, s.job.id);
+
+    dispatch.resume();
+    const { job } = await run;
+    assert.equal(job.state, 'superseded');
+    assert.equal(job.steps.dispatch.status, 'acknowledged-after-cancel');
+    assert.equal(job.steps.dispatch.branch, branch);
+    assert.deepEqual(s.store.get(s.job.id), job);
+    const reports = s.events.filter((event) => event.type === 'supervision.report');
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].to, 'claude');
+    assert.equal(reports[0].data.state, 'superseded');
+    assert.equal(reports[0].data.branch, branch);
+    assert.deepEqual(reports[0].requires, ['orchestrator-decision']);
+    assert.deepEqual(s.inbox, reports);
+  });
+});
+
+test('a cancel after dispatch acknowledgment reports the orphan once without ingesting completion', async (t) => {
+  const branch = 'agent/codex/acknowledged-branch';
+  const polled = [];
+  let cancelled;
+  const s = setupRun(t, {
+    dispatch: async () => ({ ok: true, branch }),
+    onRecord: (event, decisions) => {
+      if (event.type !== 'dispatch.acknowledged') return;
+      cancelled = decisions.decide({ assessmentId: event.data.assessmentId, decision: 'cancel' }).job;
+    },
+    readRunStatus: async (_root, branch) => {
+      polled.push(branch);
+      return { state: 'done', exit: 0, commits: 1 };
+    }
+  });
+  const { job } = await s.assessor.run(s.job.id);
+  assert.equal(cancelled.steps.dispatch.status, 'acknowledged');
+  assert.equal(job.state, 'cancelled');
+  assert.equal(job.steps.dispatch.status, 'acknowledged-after-cancel');
+  assert.equal(job.steps.dispatch.branch, branch);
+
+  await s.assessor.tick();
+  assert.deepEqual(polled, []);
+  assert.deepEqual(s.store.get(s.job.id), job);
+  const reports = s.events.filter((event) => event.type === 'supervision.report');
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].to, 'claude');
+  assert.equal(reports[0].data.state, 'cancelled');
+  assert.equal(reports[0].data.branch, branch);
+  assert.deepEqual(reports[0].requires, ['orchestrator-decision']);
+  assert.deepEqual(s.inbox, reports);
+});
+
+test('reassessing a cancelled in-flight dispatch leaves the new run untouched', async (t) => {
+  for (const state of ['queued', 'cancelled']) {
+    await t.test(`the replacement run is ${state} when the old dispatch returns`, async (t) => {
+      const oldDispatch = pauseCall({ ok: true, branch: 'agent/codex/old-run' });
+      const newDispatch = pauseCall({ ok: true, branch: 'agent/codex/new-run' });
+      const s = setupRun(t, { dispatch: ({ job }) => job.run === 1 ? oldDispatch.call() : newDispatch.call() });
+      await withPausedRun(s, oldDispatch, async (run) => {
+        assert.equal(s.decide('cancel').ok, true);
+        const reassessment = s.decide('reassess');
+        assert.equal(reassessment.ok, true);
+        assert.equal(reassessment.job.id, s.job.id);
+        assert.equal(reassessment.job.run, s.job.run + 1);
+
+        const checkOldRun = async () => {
+          const replacement = s.store.get(s.job.id);
+          assert.equal(replacement.state, state);
+          const bytes = fs.statSync(s.store.file).size;
+          const eventCount = s.events.length;
+
+          oldDispatch.resume();
+          const stopped = await run;
+          assert.equal(stopped.ok, true);
+          assert.equal(stopped.job.run, replacement.run);
+          assert.deepEqual(stopped.job, replacement);
+          assert.deepEqual(s.store.get(s.job.id), replacement);
+          assert.equal(fs.statSync(s.store.file).size, bytes);
+          assert.equal(s.events.length, eventCount);
+          assert.deepEqual(s.inbox, []);
+        };
+
+        if (state === 'queued') {
+          await checkOldRun();
+        } else {
+          await withPausedRun({ assessor: s.assessor, job: reassessment.job }, newDispatch, async () => {
+            assert.equal(s.decide('cancel').ok, true);
+            assert.equal(s.store.get(s.job.id).steps.dispatch.status, 'requested');
+            await checkOldRun();
+          });
+        }
+      });
+    });
+  }
+});

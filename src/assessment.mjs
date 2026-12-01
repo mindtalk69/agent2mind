@@ -283,9 +283,9 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     get(id) { const job = readAll().get(id); return job ? structuredClone(job) : null; },
     put(job, { duringRun = false } = {}) {
       return withLock(file, () => {
-        // Serialize the terminal-state check with decisions from other store writers.
+        // Serialize the run and terminal-state checks with decisions from other store writers.
         const current = duringRun ? readAll().get(job.id) : null;
-        if (stoppedDuringRun(current)) throw new AssessmentRunStopped(current);
+        if (current && (current.run !== job.run || stoppedDuringRun(current))) throw new AssessmentRunStopped(current);
         return write({ ...job, updatedAt: new Date().toISOString() });
       });
     },
@@ -1424,7 +1424,7 @@ export function createAssessor(overrides = {}) {
         else if (capsHash && local.capsHash && capsHash !== local.capsHash) reason = 'model availability or capabilities changed';
         else if (registryVersion && local.registryVersion && registryVersion !== local.registryVersion) reason = `capability evidence changed (snapshot ${local.registryVersion} -> ${registryVersion})`;
         else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
-        else if ((job.requires || []).includes('capacity') && checkLocalEligibility(job.task, caps, fleet).status !== 'queue') reason = 'capacity freed';
+        else if ((job.requires || []).includes('capacity') && checkLocalEligibility(job.task, caps, fleet).status === 'eligible') reason = 'capacity freed';
         if (reason) {
           // Same rule as api.submit for untrusted channels (T17b round-3 N2, T17d): re-check the stored
           // paths before a reassessment resubmits them; a job whose paths no longer pass is held.

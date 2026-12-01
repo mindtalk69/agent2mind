@@ -108,6 +108,24 @@ test('capacity reassessment waits for a shortlisted lane to become idle', async 
   assert.deepEqual(s.dispatched, [{ id: job.id, agent: s.agents[0].id }]);
 });
 
+test('capacity reassessment skips a qualified job when the capability snapshot is unavailable', async (t) => {
+  const s = setup(t);
+  for (const agent of s.agents) agent.capacity.status = 'busy';
+  const job = s.submit('waiting');
+  await s.assessor.tick();
+  const qualified = s.store.get(job.id);
+  assert.equal(qualified.state, 'qualified');
+  assert.deepEqual(qualified.requires, ['capacity']);
+  const before = recordCount(s.store);
+
+  s.assessor.deps.readCaps = () => null;
+  const ticks = [];
+  for (let i = 0; i < 3; i += 1) ticks.push(await s.assessor.tick());
+  assert.equal(recordCount(s.store), before);
+  assert.deepEqual(ticks.flatMap(({ triggered }) => triggered), []);
+  assert.deepEqual(s.store.get(job.id), qualified);
+});
+
 test('capacity reassessment waits for conflicting work to end even with idle lanes', async (t) => {
   const s = setup(t, { files: ['src/shared.mjs'] });
   const holder = s.submit('holder');
