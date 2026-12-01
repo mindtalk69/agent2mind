@@ -73,6 +73,17 @@ test('dsh env is the vault key reference plus only an operator-set base URL', ()
       DEEPSEEK_API_KEY: 'sentinel-deepseek-key-value'
     });
   }
+  // The same default in another spelling — upper-case host or an explicit
+  // default port — is still the default, not an override.
+  for (const endpoint of ['https://API.DEEPSEEK.COM', 'https://api.deepseek.com:443/']) {
+    const withDefault = providerEnv(
+      { id: 'deepseek-main', kind: 'deepseek', endpoint },
+      { agentId: 'dsh', keyValue: 'sentinel-deepseek-key-value' }
+    );
+    assert.deepEqual(withDefault, {
+      DEEPSEEK_API_KEY: 'sentinel-deepseek-key-value'
+    }, endpoint);
+  }
   const withEndpoint = providerEnv(
     { id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://proxy.example/v1' },
     { agentId: 'dsh', keyValue: 'sentinel-deepseek-key-value' }

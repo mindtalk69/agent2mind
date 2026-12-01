@@ -401,6 +401,24 @@ export function clineConfig(raw, provider, { model = '', home = process.env.HOME
   return { file: path.join(home, '.cline', 'data', 'settings', 'providers.json'), after: JSON.stringify(j, null, 2) + '\n', kind: 'cline provider config' };
 }
 
+// dsh compares its endpoint with the kind default. The Settings form prefill
+// can come back with a different host case or an explicit default port
+// (`https://API.DEEPSEEK.COM`, `https://api.deepseek.com:443/`), and
+// `canonicalEndpoint` returns the given text unchanged for those, so the
+// final comparison uses URL's own normalization: the host is lowercased and
+// a scheme's default port is dropped. Other kinds keep comparing through
+// `canonicalEndpoint` alone.
+function sameEndpoint(a, b) {
+  const ta = String(a || '').trim().replace(/\/+$/, '');
+  const tb = String(b || '').trim().replace(/\/+$/, '');
+  if (ta === tb) return true;
+  try {
+    const ua = new URL(ta);
+    const ub = new URL(tb);
+    return ua.origin === ub.origin && ua.pathname.replace(/\/+$/, '') === ub.pathname.replace(/\/+$/, '');
+  } catch { return false; }
+}
+
 export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
   const out = {};
   const meta = kindMeta(provider.kind);
@@ -425,8 +443,8 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
     const base = provider.endpoint || provider.baseUrl
       ? canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl)
       : '';
-    const builtIn = String(kindMeta(provider.kind).endpointDefault || kindMeta(provider.kind).baseUrl || '').replace(/\/+$/, '');
-    if (base && base !== builtIn) out[providerEndpointKey(provider)] = base;
+    const builtIn = canonicalEndpoint(provider.kind, kindMeta(provider.kind).endpointDefault || kindMeta(provider.kind).baseUrl || '');
+    if (base && !sameEndpoint(base, builtIn)) out[providerEndpointKey(provider)] = base;
     if (keyValue) out[providerEnvKey(provider)] = keyValue;
     else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;
     return out;

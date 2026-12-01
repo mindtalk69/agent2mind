@@ -519,6 +519,38 @@ export function providerEnvExports(strategy, { file = providersFile(), stateDir 
   return out;
 }
 
+// The variable names the bound adapters can write for each enabled binding:
+// the names `providerEnv` returns for the binding as configured, plus the
+// names it returns for the same binding with an endpoint override set to a
+// non-default placeholder — an adapter that only overrides its endpoint
+// variable (dsh) must still own that name when the current endpoint is the
+// kind default, so a stale line for it is dropped rather than preserved.
+// Same binding iteration, `keyFile` rule (empty for `azure-cli`, which writes
+// no key) and `agentId` as `providerEnvExports`. A provider that throws is
+// skipped on its own; one broken entry must not stop the others, and the
+// remaining owned names must still apply.
+export function providerEnvOwnedNames(strategy, { file = providersFile(), stateDir = P.STATE_DIR } = {}) {
+  const owned = new Set();
+  for (const entry of (strategy && strategy.agents) || []) {
+    if (!entry.enabled) continue;
+    const ids = [entry.provider, ...(entry.providerFallback || [])].filter((id, i, all) => id && id !== 'native' && all.indexOf(id) === i);
+    for (const id of ids) {
+      try {
+        const provider = providerById(id, { file });
+        if (!provider) continue;
+        const model = providerModelFor(strategy, entry.id, id);
+        const keyFile = provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir });
+        const keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
+        const args = { keyFile: keyMarker, model, agentId: entry.id };
+        for (const name of Object.keys(providerEnv(provider, args))) owned.add(name);
+        const probe = { ...provider, endpoint: 'https://a2m-owned-names-probe.invalid/v1' };
+        for (const name of Object.keys(providerEnv(probe, args))) owned.add(name);
+      } catch {}
+    }
+  }
+  return owned;
+}
+
 export function providerState(strategy, scan, { file = providersFile(), stateDir = P.STATE_DIR, env = process.env } = {}) {
   const data = loadProviders({ file });
   const strategyAgents = (strategy && strategy.agents) || [];
