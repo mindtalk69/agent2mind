@@ -2,8 +2,8 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-11-30T08:15:37.482Z",
-  "reviewed": "2026-11-17",
+  "updated": "2026-12-01T03:56:22.558Z",
+  "reviewed": "2026-12-01",
   "policy": {
     "maxConcurrent": 11,
     "onlyCoordinatorDispatches": true,
@@ -22,13 +22,40 @@
       "integrationConcurrency": 1,
       "integrationOwner": "worker"
     },
-    "maxConcurrentCeiling": null,
     "recovery": {
       "maxAttempts": 2,
       "unknown": "reassign"
-    }
+    },
+    "maxConcurrentCeiling": null
   },
   "lanes": [
+    {
+      "agent": "opencode",
+      "lane": "API & integration",
+      "model": "opencode-go/glm-5.3-flash",
+      "ready": true,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "review",
+        "core",
+        "research"
+      ],
+      "verified": "2026-11-21",
+      "log_lines": 25,
+      "flags": "-m opencode-go/glm-5.3-flash",
+      "note": "unauthenticated 2026-11-21: providers/opencode-go.key missing",
+      "effort": null,
+      "provider": "opencode-go",
+      "providerFallback": [],
+      "providerModels": {
+        "opencode-go": "glm-5.3-flash"
+      },
+      "fallbackModels": [],
+      "usedHere": true,
+      "caveats": []
+    },
     {
       "agent": "codex",
       "lane": "core implementation",
@@ -126,7 +153,7 @@
       "agent": "kimi",
       "lane": "review",
       "model": "kimi-code/k3.1-pro",
-      "ready": false,
+      "ready": true,
       "dispatchable": true,
       "enabled": true,
       "permissions": [],
@@ -144,7 +171,7 @@
       "agent": "grok",
       "lane": "review",
       "model": "grok-4.7",
-      "ready": false,
+      "ready": true,
       "dispatchable": true,
       "enabled": true,
       "permissions": [],
@@ -157,24 +184,6 @@
       "log_lines": 1,
       "flags": "--always-approve --model grok-4.7",
       "note": "unauthenticated 2026-11-21: grok not signed in"
-    },
-    {
-      "agent": "opencode",
-      "lane": "review",
-      "model": "opencode-go/glm-5.3-flash",
-      "ready": false,
-      "dispatchable": true,
-      "enabled": true,
-      "permissions": [],
-      "capabilities": [
-        "review",
-        "core",
-        "research"
-      ],
-      "verified": "2026-11-21",
-      "log_lines": 25,
-      "flags": "-m opencode-go/glm-5.3-flash",
-      "note": "unauthenticated 2026-11-21: providers/opencode-go.key missing"
     },
     {
       "agent": "qwen",
@@ -251,5 +260,8 @@
       "verifiedBy": "live verify POST /api/agents/omp/verify 2026-11-30"
     }
   ],
-  "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits)."
+  "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits).",
+  "runtime": {
+    "defaultLane": "API & integration"
+  }
 }
