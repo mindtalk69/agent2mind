@@ -212,6 +212,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     try {
       fd = fs.openSync(file, 'r');
       const stat = fs.fstatSync(fd);
+      if (stat.isDirectory()) throw new Error('path is a directory');
       let probe = null;
       let unchangedPrefix = false;
       const sameFile = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino &&
@@ -225,31 +226,26 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       if (!reload && stat.size === snapshot.size && stat.mtimeMs === snapshot.mtimeMs) return jobs;
       const offset = reload ? 0 : snapshot.offset;
       const data = readRange(fd, offset, stat.size - offset);
-      if (reload) {
-        jobs = new Map();
-        tail = Buffer.alloc(0);
-      } else if (tailUndo) {
-        if (tailUndo.had) jobs.set(tailUndo.id, tailUndo.value);
-        else jobs.delete(tailUndo.id);
-      }
-      tailUndo = null;
-      const raw = Buffer.concat([tail, data]);
-      const lastNewline = raw.lastIndexOf(10);
-      const parse = (line, provisional = false) => {
-        if (!line.trim()) return;
+      const raw = reload || !tail.length ? data : Buffer.concat([tail, data]);
+      const parse = (line) => {
+        if (!line.trim()) return null;
         try {
           const job = JSON.parse(line);
-          if (job && job.id) {
-            if (provisional) tailUndo = { id: job.id, had: jobs.has(job.id), value: jobs.get(job.id) };
-            jobs.set(job.id, job);
-          }
+          return job?.id ? job : null;
         } catch { /* incomplete or malformed record */ }
+        return null;
       };
-      for (const line of raw.subarray(0, lastNewline + 1).toString('utf8').split('\n')) parse(line);
-      tail = Buffer.from(raw.subarray(lastNewline + 1));
-      parse(tail.toString('utf8'), true);
-      const fingerprintData = reload ? data : Buffer.concat([probe, data]);
-      snapshot = {
+      // Stage records before changing the cache so a failed read can be retried.
+      const updatedJobs = new Map();
+      let start = 0;
+      for (let end; (end = raw.indexOf(10, start)) !== -1; start = end + 1) {
+        const job = parse(raw.subarray(start, end).toString('utf8'));
+        if (job) updatedJobs.set(job.id, job);
+      }
+      const nextTail = Buffer.from(raw.subarray(start));
+      const provisional = parse(nextTail.toString('utf8'));
+      const fingerprintData = reload || data.length >= 4096 ? data : Buffer.concat([probe, data]);
+      const nextSnapshot = {
         dev: stat.dev,
         ino: stat.ino,
         size: stat.size,
@@ -257,8 +253,28 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         offset: offset + data.length,
         fingerprint: fingerprint(fingerprintData)
       };
+      if (reload) jobs = updatedJobs;
+      else {
+        if (tailUndo) {
+          if (tailUndo.had) jobs.set(tailUndo.id, tailUndo.value);
+          else jobs.delete(tailUndo.id);
+        }
+        for (const [id, job] of updatedJobs) jobs.set(id, job);
+      }
+      tailUndo = null;
+      if (provisional) {
+        const { id } = provisional;
+        tailUndo = { id, had: jobs.has(id), value: jobs.get(id) };
+        jobs.set(id, provisional);
+      }
+      tail = nextTail;
+      snapshot = nextSnapshot;
       return jobs;
-    } catch {
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        if (snapshot) return jobs;
+        throw new Error(`cannot read assessment store ${file}: ${error.message}`, { cause: error });
+      }
       jobs = new Map();
       snapshot = null;
       tail = Buffer.alloc(0);
@@ -1354,7 +1370,10 @@ export function createAssessor(overrides = {}) {
           gate = { ...gate, jobs: reviewJobs.map((review) => review.id) };
           job = store.get(job.id);
           if (job?.state !== 'verifying') continue;
-          job = save(job, { steps: { reviewGate: gate } });
+          const storedJobs = job.steps.reviewGate?.jobs;
+          if (storedJobs?.length !== gate.jobs.length || gate.jobs.some((id, index) => id !== storedJobs[index])) {
+            job = save(job, { steps: { reviewGate: gate } });
+          }
           const failed = reviewJobs.filter((review) => ['blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown', 'cancelled', 'superseded'].includes(review.state));
           const reasons = [...gate.reasons, ...failed.map((review) => `review ${review.id} failed: ${review.summary || review.state}`)];
           const finished = reviewJobs.every((review) => review.state === 'verifying');
