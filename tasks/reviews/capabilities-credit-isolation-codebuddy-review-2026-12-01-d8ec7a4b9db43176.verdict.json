@@ -1,0 +1,24 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "capabilities-credit-isolation",
+  "base": "2267a3b1641fb0dfd1b7c63f74b3d6424b8f9062",
+  "head": "e726e15c5130b92986ed364408438976d84537f5",
+  "findings": [],
+  "checks": [
+    "git diff 2267a3b1641fb0dfd1b7c63f74b3d6424b8f9062 e726e15c5130b92986ed364408438976d84537f5 inspected in full (2 files, 25 insertions, 5 deletions)",
+    "node --test test/capabilities.test.mjs (no credits file) -> 9 pass, 0 fail",
+    "node --test test/capabilities.test.mjs with a fresh data/provider-credits.json whose deepseek entry is {status:empty, available:false} -> 9 pass, 0 fail",
+    "instrumented fs.readFileSync isolation probe -> zero provider-credits.json reads during the capabilities test; positive controls (uninjected buildCapabilities and direct readProviderCredits) did record a read",
+    "base reproduction (git archive 2267a3b + head capabilities test) -> 8 pass, 1 fail, the new credits-input test, confirming it exercises the new parameter",
+    "npm test with the empty-DeepSeek credits file present -> 1605 pass, 0 fail",
+    "git status --short empty after removing the temporary credits fixture and probe files",
+    "package.json has no lint script (lint: NONE), so no linter was run"
+  ],
+  "unverified": [
+    "Live DeepSeek 402/balance behavior; only an injected empty-balance fixture was exercised",
+    "Production src/server.mjs:276 path end to end, which still omits providerCredits and uses the live-file default",
+    "Isolation of other test files that call buildCapabilities without providerCredits (capacity, model-availability, mcp, codebuddy-settings, capability-registry); out of scope and not failing with an empty-DeepSeek file present",
+    "No lint execution because the project defines no lint script"
+  ]
+}
