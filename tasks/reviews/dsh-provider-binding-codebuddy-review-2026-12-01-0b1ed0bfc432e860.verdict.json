@@ -1,0 +1,24 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "dsh-provider-binding",
+  "base": "1cf1f9dbd5cb0794ca8274863a05ab43f3126349",
+  "head": "92babc338fe7eb7bd749be8f300bcd964a72e4d3",
+  "findings": [],
+  "checks": [
+    "Read the full diff 1cf1f9dbd..92babc3 (5 files) plus the brief commit; read at head provider-adapters.mjs, provider-apply.mjs, provider-registry.mjs, provider-kinds.mjs, provider-vault.mjs, relevant strategy.mjs and bin/agent-project to trace both providerEnv consumers",
+    "Adapter registration src/provider-adapters.mjs:72-84 with managed=false at :523-524; canBind (:103-122) canonicalizes before supports. Direct probe: native ok, deepseek ok, openrouter/azure-foundry/tencent/qwen refused with existing message shape",
+    "Env rendering src/provider-adapters.mjs:416-428: DEEPSEEK_API_KEY from providerEnvKey and DEEPSEEK_BASE_URL only when endpoint/baseUrl set; probe over empty, api.deepseek.com, /v1 and gateway endpoints confirmed the endpoint line appears only when set",
+    "Secret safety: providerEnvExports/provider-registry.mjs:493-520 passes a fresh a2m-key-<uuid> marker, envLine (:478-489) substitutes real keyRef only for that marker and escapes other values; end-to-end envFileContent probe with sentinel produced the vault cat reference, no DEEPSEEK_BASE_URL with empty endpoint, and no sentinel in text",
+    "plan() (provider-apply.mjs:28-66) never calls providerEnv; dsh binding yields zero file changes and an app-managed skip reason surviving JSON serialization, covered by provider-apply.test.mjs:84-119",
+    "Dispatch bin/agent-project:118-143 passes canBind and providerEnv({agentId:'dsh',keyValue}), so DEEPSEEK_API_KEY reaches the dispatcher environment; dry-run masks KEY names",
+    "Test changes reviewed: provider-adapters.test.mjs:43-81, provider-apply.test.mjs:84-119, providers-six.test.mjs:202-213 (allowed set now dsh/deepseek, exercised because SIX includes deepseek at :12)",
+    "node --check passed on all 5 changed files; node --test provider-adapters+provider-apply+providers-six: 28 pass 0 fail; npm test: 1589 pass 0 fail 0 skip (exit 0)"
+  ],
+  "unverified": [
+    "No real dsh --profile headless dispatch and no real vault key file read/modified (task constraints); dsh reading DEEPSEEK_API_KEY and DEEPSEEK_BASE_URL override semantics come from the brief and diff comments, checked only against local code paths",
+    "Bound model is recorded but dsh has no --model flag and the adapter writes no config; whether a bound model changes dsh inference was not exercised (pre-existing, outside credential scope)",
+    "No live dashboard/server or Apply run; providerState binding rows and dotfile write propagation (strategy.mjs:655-664) checked by source reading only",
+    "No network calls; key validation/probe behavior not exercised live"
+  ]
+}
