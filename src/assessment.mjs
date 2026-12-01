@@ -310,7 +310,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     // Atomic submit: an identical task revision is never queued twice.
-    submit(task, { now = Date.now(), reassess = false } = {}) {
+    submit(task, { now = Date.now(), reassess = false, carry = null } = {}) {
       return withLock(file, () => {
         const revision = taskRevision(task);
         const id = `asm-${slug(task.id)}-${revision}`;
@@ -335,6 +335,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
           createdAt: existing ? existing.createdAt : iso(now), queuedAt: iso(now), lease: null
         };
         if (reassess && existing) job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
+        if (carry) job.pendingOverride = carry;
         write({ ...job, updatedAt: iso(now) });
         return { job, duplicate: false };
       });
@@ -458,33 +459,38 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
   const policyExcluded = new Set(fleet.policy.exclude);
   const freshnessDays = fleet.policy?.freshnessDays;
   const projectActive = active.filter((a) => a.project === task.project);
-  const readyLanes = [];
+  // Project capacity counts lanes that are ready for the project. Per-task
+  // exclusions (recovery, routing policy, missing permissions) stay on the
+  // shortlist and do not shrink the project's limit.
+  const projectReadyLanes = [];
   for (const lane of fleet.lanes) {
     const agent = (caps.agents || []).find((a) => a.id === lane.agent);
     const reasons = [];
-    if (!agent) reasons.push('not in the machine scan');
+    let projectReady = true;
+    const projectReason = (reason) => { reasons.push(reason); projectReady = false; };
+    if (!agent) projectReason('not in the machine scan');
     else {
-      if (!agent.enabled || lane.enabled === false) reasons.push('disabled');
-      if (!agent.ready || lane.ready === false) reasons.push('not ready');
-      if (agent.capacity?.tokenHeadroom === 'exhausted') reasons.push(`capacity exhausted (${agent.capacity.tokenSource})`);
-      if (!agent.dispatchable || lane.dispatchable === false) reasons.push('dispatcher has no branch for it');
+      if (!agent.enabled || lane.enabled === false) projectReason('disabled');
+      if (!agent.ready || lane.ready === false) projectReason('not ready');
+      if (agent.capacity?.tokenHeadroom === 'exhausted') projectReason(`capacity exhausted (${agent.capacity.tokenSource})`);
+      if (!agent.dispatchable || lane.dispatchable === false) projectReason('dispatcher has no branch for it');
     }
     if (recoveryExcluded.has(lane.agent)) reasons.push('excluded by the recovery decision');
-    if (policyExcluded.has(lane.agent)) reasons.push('excluded by project policy');
+    if (policyExcluded.has(lane.agent)) projectReason('excluded by project policy');
     const laneMatchesTask = task.taskType ? canonicalTypes(lane.lane || (agent && agent.lane) || '').includes(task.taskType) : false;
     if (allowedByPolicy && !allowedByPolicy.has(lane.agent) && !laneMatchesTask) reasons.push(`routing policy does not allow it for ${task.taskType}`);
     const model = lane.model || (agent && agent.currentModel) || null;
-    if (agent && !model) reasons.push('no model configured');
+    if (agent && !model) projectReason('no model configured');
     else if (agent) {
       const modelRow = findModelAvailabilityRow(agent, model);
       const { available } = laneModelAvailability({ lane, model, modelRow, freshnessDays, now });
-      if (available === false) reasons.push(`model ${model} is not available`);
-      if (available === null) reasons.push(`model ${model} availability unknown (the agent publishes no model list); re-verify the lane`);
+      if (available === false) projectReason(`model ${model} is not available`);
+      if (available === null) projectReason(`model ${model} availability unknown (the agent publishes no model list); re-verify the lane`);
     }
     const missingPerms = task.permissions.filter((p) => !lane.permissions.includes(p));
     if (missingPerms.length) reasons.push(`missing permissions: ${missingPerms.join(', ')}`);
+    if (projectReady) projectReadyLanes.push(lane);
     if (reasons.length) { out.ineligible.push({ agent: lane.agent, lane: lane.lane, model, reasons }); continue; }
-    readyLanes.push(lane);
     // A gate review is assigned to one independent reviewer, not re-ranked
     // onto the implementer or the other reviewer's lane. Capacity still uses
     // all ready lanes in this project.
@@ -520,7 +526,7 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
 
   // Project capacity, workspace ownership.
   const ceiling = fleet.policy.maxConcurrentCeiling;
-  const effective = typeof ceiling === 'number' ? Math.min(ceiling, readyLanes.length) : readyLanes.length;
+  const effective = typeof ceiling === 'number' ? Math.min(ceiling, projectReadyLanes.length) : projectReadyLanes.length;
   out.maxConcurrent = effective;
   out.activeCount = projectActive.length;
   if (projectActive.length >= effective) out.queued.push(`project is at its effective maxConcurrent (${projectActive.length}/${effective})`);
@@ -786,6 +792,21 @@ export function createAssessor(overrides = {}) {
     const saveRun = (job, patch) => save(job, patch, { duringRun: true });
     const { stage, report, block } = jobWriters(saveRun, { duringRun: true });
     const t = job.task;
+    // Availability-only reassessment of an Orchestrator override. Applied only when this run
+    // still proposes the agent and model the override named; a changed proposal asks JEV.
+    const carriedVerification = (proposed, key) => {
+      const pending = job.pendingOverride;
+      if (!pending || pending.via !== 'orchestrator-override') return null;
+      if (pending.namedAgent !== proposed?.agent || pending.namedModel !== proposed?.model) return null;
+      return {
+        key, outcome: 'accept', via: 'orchestrator-override', jevOutcome: pending.jevOutcome,
+        overriddenBy: pending.overriddenBy, note: pending.note, carriedFromRun: pending.fromRun,
+        namedAgent: pending.namedAgent, namedModel: pending.namedModel,
+        probability: pending.probability ?? null, confidence: pending.confidence ?? null,
+        provider: pending.provider ?? null, model: pending.model ?? null,
+        fetchedAt: pending.fetchedAt ?? null, error: pending.error ?? null
+      };
+    };
     let plan = null;
     let planTaskId = t.planTaskId || t.id;
     try {
@@ -843,6 +864,8 @@ export function createAssessor(overrides = {}) {
       // ("every eligible lane is busy"), so short-circuit to the queue path and let the
       // "capacity freed" tick auto-dispatch once a lane opens up.
       if (local.status === 'queue') {
+        const carried = carriedVerification(local.proposed, `${policyKey(t, local)}:${deps.config.assessor?.provider ?? 'jev'}`);
+        if (carried) job = stage(job, 'jev', carried);
         return { ok: true, job: report(job, 'qualified', `Dispatch status: queued — ${local.queued.join('; ')}.`, { requires: ['capacity'], data: { queued: local.queued } }) };
       }
 
@@ -880,6 +903,13 @@ export function createAssessor(overrides = {}) {
         && (policy.registryVersion || null) === (local.registryVersion || null));
       const externalMissing = !evidence.records.some((r) => r.requested.agent === local.proposed.agent && r.status !== 'unavailable');
       let verification = job.steps.jev && job.steps.jev.key === key ? job.steps.jev : null;
+      if (!verification) {
+        const carried = carriedVerification(local.proposed, key);
+        if (carried) {
+          verification = carried;
+          job = stage(job, 'jev', verification);
+        }
+      }
       if (!verification && t.routine && t.impact !== 'high' && policyValid) {
         emit(job, 'assignment.verified', { to: 'claude', status: 'verified', agent: local.proposed.agent, detail: `reused JEV-reviewed policy ${key} (expires ${policy.expiresAt})`, data: { policyRef: key, reused: true } });
         verification = { key, outcome: 'accept', via: 'policy', policyRef: key, probability: policy.probability ?? null, confidence: policy.confidence ?? null, provider: policy.provider ?? null, model: policy.assessorModel ?? null, fetchedAt: policy.fetchedAt ?? null };
@@ -1199,7 +1229,8 @@ export function createAssessor(overrides = {}) {
           const changed = paths.ok && (paths.projectRoot !== job.task.projectRoot || (job.task.brief && paths.brief !== job.task.brief));
           if (!paths.ok || changed) return { ok: false, error: 'rejected_at_boundary', errors: paths.ok ? ['task paths changed since they were checked'] : paths.errors, detail: (paths.ok ? ['task paths changed since they were checked'] : paths.errors).join('; ') };
         }
-        return decided({ ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()) } } }) });
+        const proposed = job.steps.local?.proposed || {};
+        return decided({ ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()), namedAgent: proposed.agent ?? null, namedModel: proposed.model ?? null } } }) });
       }
       if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
       if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
@@ -1451,7 +1482,22 @@ export function createAssessor(overrides = {}) {
               continue;
             }
           }
-          const r = store.submit(job.task, { now, reassess: reason });
+          const override = job.steps.jev;
+          const availability = reason === 'capacity freed'
+            || reason === 'model availability or capabilities changed'
+            || reason === 'assessment expired'
+            || String(reason).startsWith('capability evidence changed');
+          // Fleet assignment is not availability: that reassessment asks JEV again.
+          const carry = availability && override?.via === 'orchestrator-override' ? {
+            via: override.via, overriddenBy: override.overriddenBy, note: override.note,
+            jevOutcome: override.jevOutcome, probability: override.probability ?? null,
+            confidence: override.confidence ?? null, provider: override.provider ?? null,
+            model: override.model ?? null, fetchedAt: override.fetchedAt ?? null, error: override.error ?? null,
+            fromRun: job.run,
+            namedAgent: override.namedAgent ?? job.steps.local?.proposed?.agent ?? null,
+            namedModel: override.namedModel ?? job.steps.local?.proposed?.model ?? null
+          } : null;
+          const r = store.submit(job.task, { now, reassess: reason, ...(carry ? { carry } : {}) });
           if (!r.duplicate) triggered.push({ id: r.job.id, reason });
         }
       }
