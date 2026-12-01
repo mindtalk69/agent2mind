@@ -1,0 +1,23 @@
+{
+  "verdict": "accept",
+  "reviewer": "kimi/unknown",
+  "task": "assessment-requeue-loop-followup",
+  "base": "5be93e9",
+  "head": "7f24c48",
+  "findings": [],
+  "checks": [
+    "Inspected git diff 5be93e9..7f24c48: only src/assessment.mjs and the two brief-listed test files changed; git diff --check passed.",
+    "Traced every duringRun writer through runJob/saveRun/store.put, plus decisions, acknowledgeDispatchAfterCancel, and api.run; found no uncovered run writer or legitimate same-run refusal.",
+    "Traced qualified capacity jobs through blocked and eligible states and ran a direct queue -> blocked -> eligible smoke test: no blocked reassessment, then exactly one capacity-freed reassessment and dispatch.",
+    "node --check src/assessment.mjs passed.",
+    "node --test test/assessment-supervisor.test.mjs test/assessment-decide-guards.test.mjs: 41 tests, 41 passed, 0 failed.",
+    "npm test: 1584 tests, 1584 passed, 0 failed, 0 cancelled, 0 skipped, 0 todo.",
+    "Head tests replayed against a temporary archive of base 5be93e9: 41 tests, 38 passed, 3 failed. Blocked-capacity failed with records 10 !== 5; queued replacement failed with run 1 !== 2; its parent also failed. The new reassignment and post-acknowledgment cancellation guard tests passed on base as coverage additions.",
+    "Confirmed the new tests assert terminal state, acknowledged-after-cancel and branch where required, exactly one Orchestrator report, no live completion ingestion, and no old-run writes/events into either replacement state."
+  ],
+  "unverified": [
+    "No real dispatcher, worker, provider, server, or external network call was exercised; those dependencies were mocked.",
+    "The file lock was not stressed with separate operating-system processes; the tests use distinct store instances within one process.",
+    "Long-running supervisor timer/file-watcher behavior was not exercised beyond the repository test suite; the blocked-to-eligible smoke test called tick directly."
+  ]
+}
