@@ -271,15 +271,8 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       snapshot = nextSnapshot;
       return jobs;
     } catch (error) {
-      if (error.code !== 'ENOENT') {
-        if (snapshot) return jobs;
-        throw new Error(`cannot read assessment store ${file}: ${error.message}`, { cause: error });
-      }
-      jobs = new Map();
-      snapshot = null;
-      tail = Buffer.alloc(0);
-      tailUndo = null;
-      return jobs;
+      if (snapshot || error.code === 'ENOENT') return jobs;
+      throw new Error(`cannot read assessment store ${file}: ${error.message}`, { cause: error });
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
@@ -1392,7 +1385,10 @@ export function createAssessor(overrides = {}) {
             // Do not overwrite a concurrent cancellation/decision after file IO.
             job = store.get(job.id);
             if (job.state !== 'verifying') continue;
-            job = save(job, { steps: { reviewGate: { ...gate, verdicts, notes } } });
+            const { verdicts: storedVerdicts, notes: storedNotes } = job.steps.reviewGate || {};
+            if (JSON.stringify({ verdicts, notes }) !== JSON.stringify({ verdicts: storedVerdicts, notes: storedNotes })) {
+              job = save(job, { steps: { reviewGate: { ...gate, verdicts, notes } } });
+            }
             if (gated && !reasons.length) {
               const accepted = api.decide({ assessmentId: job.id, decision: 'accept', by: 'hermes (review gate)', note: `review:${reviewJobs[0].id} accept` });
               if (!accepted.ok) reasons.push(accepted.error);

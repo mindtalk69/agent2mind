@@ -14,12 +14,13 @@ function fixture(t) {
   return { dir, file, store: createAssessmentStore({ file }) };
 }
 
-test('a qualified review updates its implementation gate only once across five ticks', async (t) => {
+function reviewFixture(t, { policy = 'mandatory', reviewState = 'qualified', readVerdicts } = {}) {
   const { dir, file, store } = fixture(t);
   const assessor = createAssessor({
     store, cache: createEvidenceCache({ file: null }),
     readCaps: () => null, readRegistryVersion: () => null, readEvents: () => [],
-    readFleet: () => ({ ok: true }), readRoles: () => ({ reviewer: { reviewerPolicy: 'mandatory' } })
+    readFleet: () => ({ ok: true }), readRoles: () => ({ reviewer: { reviewerPolicy: policy } }),
+    readVerdicts
   });
   const task = {
     id: 'implementation', project: 'test', projectRoot: dir, taskType: 'core',
@@ -33,9 +34,14 @@ test('a qualified review updates its implementation gate only once across five t
       reviewGate: { reviewers: [reviewer], jobs: [], reasons: [], base: 'aaaaaaa', head: 'bbbbbbb' }
     }
   });
-  const review = store.put({ ...store.submit(reviewTaskFor(implementation, reviewer)).job, state: 'qualified' });
+  const review = store.put({ ...store.submit(reviewTaskFor(implementation, reviewer)).job, state: reviewState });
   const implementationRecords = () => fs.readFileSync(file, 'utf8').trimEnd().split('\n')
     .filter((line) => JSON.parse(line).id === implementation.id).length;
+  return { store, assessor, implementation, review, implementationRecords };
+}
+
+test('a qualified review updates its implementation gate only once across five ticks', async (t) => {
+  const { store, assessor, implementation, review, implementationRecords } = reviewFixture(t);
   const before = implementationRecords();
 
   for (let i = 0; i < 5; i += 1) {
@@ -46,6 +52,29 @@ test('a qualified review updates its implementation gate only once across five t
 
   assert.deepEqual(store.get(implementation.id).steps.reviewGate.jobs, [review.id]);
   assert.equal(implementationRecords() - before, 1);
+});
+
+test('an unchanged advisory verdict appends no implementation records across three further ticks', async (t) => {
+  const { store, assessor, implementation, review, implementationRecords } = reviewFixture(t, {
+    policy: 'advisory', reviewState: 'verifying',
+    readVerdicts: async ([job]) => [{
+      jobId: job.id, ok: true, verdict: { verdict: 'accept', findings: [] }, errors: []
+    }]
+  });
+  await assessor.tick();
+  const gate = store.get(implementation.id).steps.reviewGate;
+  assert.equal(gate.verdicts[0].jobId, review.id);
+  assert.equal(gate.verdicts[0].verdict.verdict, 'accept');
+  assert.deepEqual(gate.notes, []);
+  const before = implementationRecords();
+
+  for (let i = 0; i < 3; i += 1) {
+    await assessor.tick();
+    assert.equal(store.get(review.id).state, 'verifying');
+    assert.equal(store.get(implementation.id).state, 'verifying');
+  }
+
+  assert.equal(implementationRecords() - before, 0);
 });
 
 test('a store larger than the string decoding limit is read record by record', (t) => {
@@ -72,6 +101,21 @@ test('a store larger than the string decoding limit is read record by record', (
 test('a missing store starts empty', (t) => {
   const { store } = fixture(t);
   assert.deepEqual(store.list(), []);
+});
+
+test('a loaded store keeps its jobs while the file is missing and reloads a replacement', (t) => {
+  const { file, store } = fixture(t);
+  const cached = { id: 'cached' };
+  fs.writeFileSync(file, JSON.stringify(cached) + '\n');
+  assert.deepEqual(store.list(), [cached]);
+  // Keep the old inode allocated so the replacement cannot reuse it.
+  fs.linkSync(file, `${file}.backup`);
+  fs.unlinkSync(file);
+  assert.deepEqual(store.list(), [cached]);
+
+  const replacement = { id: 'replacement' };
+  fs.writeFileSync(file, JSON.stringify(replacement) + '\n');
+  assert.deepEqual(store.list(), [replacement]);
 });
 
 test('an unreadable store reports its path on first load', (t) => {
