@@ -162,6 +162,15 @@ export function defaultAssessmentStore() {
   return process.env.AGENT2MIND_ASSESSMENTS || path.join(P.STATE_DIR, 'assessments.jsonl');
 }
 
+class AssessmentRunStopped extends Error {
+  constructor(job) {
+    super(`assessment ${job.id} is ${job.state}`);
+    this.job = structuredClone(job);
+  }
+}
+
+const stoppedDuringRun = (job) => job?.state === 'cancelled' || job?.state === 'superseded';
+
 function withLock(file, fn) {
   const lock = `${file}.lock`;
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -272,7 +281,25 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     writtenBytes() { return bytesWritten; },
     list() { return [...readAll().values()].map((job) => structuredClone(job)); },
     get(id) { const job = readAll().get(id); return job ? structuredClone(job) : null; },
-    put(job) { return withLock(file, () => write({ ...job, updatedAt: new Date().toISOString() })); },
+    put(job, { duringRun = false } = {}) {
+      return withLock(file, () => {
+        // Serialize the terminal-state check with decisions from other store writers.
+        const current = duringRun ? readAll().get(job.id) : null;
+        if (stoppedDuringRun(current)) throw new AssessmentRunStopped(current);
+        return write({ ...job, updatedAt: new Date().toISOString() });
+      });
+    },
+    acknowledgeDispatchAfterCancel(id, { run, branch, now }) {
+      return withLock(file, () => {
+        const current = readAll().get(id);
+        const dispatch = current?.steps.dispatch;
+        if (!stoppedDuringRun(current) || current.run !== run || !['requested', 'acknowledged'].includes(dispatch?.status)) return null;
+        // Preserve the terminal decision. Only the dispatch acknowledgment may be added.
+        return write({ ...current, updatedAt: iso(now), steps: { ...current.steps, dispatch: {
+          ...dispatch, status: 'acknowledged-after-cancel', branch, at: iso(now)
+        } } });
+      });
+    },
     // Atomic submit: an identical task revision is never queued twice.
     submit(task, { now = Date.now(), reassess = false } = {}) {
       return withLock(file, () => {
@@ -395,6 +422,10 @@ export function capabilitiesHash(caps) {
 const prefix = (s) => s.replace(/\*+$/, '');
 const overlaps = (a, b) => a.some((x) => b.some((y) => x === y || x.startsWith(prefix(y)) && y.endsWith('*') || y.startsWith(prefix(x)) && x.endsWith('*') || x.startsWith(y.endsWith('/') ? y : y + '/') || y.startsWith(x.endsWith('/') ? x : x + '/')));
 
+function laneBusy(agent, projectActive, taskId) {
+  return agent.capacity?.status === 'busy' || projectActive.some((work) => work.taskId !== taskId && work.agent === agent.id);
+}
+
 export function localEligibility({ task, caps, fleet, active = [], now = Date.now(), config = ASSESSMENT_DEFAULTS } = {}) {
   const cfg = { ...ASSESSMENT_DEFAULTS, ...(config || {}) };
   const out = { status: 'eligible', reasons: [], uncertainties: [], shortlist: [], ineligible: [], excluded: [], queued: [] };
@@ -450,8 +481,7 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     // all ready lanes in this project.
     if (task.reviewOf && (lane.agent !== task.reviewOf.agent || model !== task.reviewOf.model
       || !lane.capabilities?.includes('review'))) continue;
-    const activeOnLane = projectActive.some((a) => a.taskId !== task.id && a.agent === lane.agent);
-    const busy = !!(agent.capacity && agent.capacity.status === 'busy') || activeOnLane;
+    const busy = laneBusy(agent, projectActive, task.id);
     if (agent.flagVerified === false && (agent.flag || !model)) out.uncertainties.push(`${lane.agent}: model flag is not verified`);
     if (agent.capacity && agent.capacity.tokenHeadroom == null) out.uncertainties.push(`${lane.agent}: token headroom unknown`);
     out.shortlist.push({
@@ -668,7 +698,11 @@ export function createAssessor(overrides = {}) {
     ...fields,
     data: { assessmentId: job.id, revision: job.revision, run: job.run, ...(fields.data || {}) }
   });
-  const save = (job, patch) => { const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } }; store.put(next); return next; };
+  const save = (job, patch, options) => {
+    const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
+    store.put(next, options);
+    return next;
+  };
   const updatePlan = (job, transform) => {
     let result;
     deps.planStore.update(job.task.planId, (current) => {
@@ -679,29 +713,46 @@ export function createAssessor(overrides = {}) {
     });
     return result || { ok: false, error: 'plan-missing' };
   };
-  const stage = (job, name, value) => {
-    const next = save(job, { steps: { [name]: { ...value, at: iso(deps.now()) } } });
-    if (deps.crashAfter === name) throw Object.assign(new Error(`simulated crash after ${name}`), { simulated: true });
-    return next;
-  };
   const activeWork = () => store.list()
     .filter((j) => j.state === 'dispatched')
     .map((j) => ({ project: j.project, taskId: j.taskId, files: j.task.files, agent: j.steps.dispatch && j.steps.dispatch.agent }));
+  const checkLocalEligibility = (task, caps, fleet, plan = task.planId ? deps.planStore.get(task.planId) : null) => {
+    const planTask = plan?.tasks.find((row) => row.id === (task.planTaskId || task.id));
+    const implementer = planTask?.origin === 'reviewer-gate'
+      ? plan.tasks.find((row) => row.id === planTask.dependsOn[0])?.dispatch?.agent : null;
+    const eligibleTask = implementer ? { ...task, recovery: { ...task.recovery, excludeAgents: [...(task.recovery?.excludeAgents || []), implementer] } } : task;
+    return localEligibility({ task: eligibleTask, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
+  };
 
-  const report = (job, state, summary, extra = {}) => {
+  const emitReport = (job, state, summary, requires, data) => {
     const rec = emit(job, 'supervision.report', {
       to: 'claude', status: state,
       severity: ['blocked', 'awaiting-orchestrator', 'dispatch-unknown', 'needs-clarification'].includes(state) ? 'high' : 'info',
-      detail: summary.slice(0, 1200), requires: extra.requires || [],
-      data: { state, ...(extra.data || {}) }
+      detail: summary.slice(0, 1200), requires,
+      data: { state, ...data }
     });
     if (rec && rec.event) deps.inbox(rec.event);
-    return save(job, { state, summary, reportedAt: iso(deps.now()), requires: extra.requires || [], lease: null, ...(extra.patch || {}) });
   };
-  const block = (job, detail, requires = ['orchestrator-decision'], state = 'blocked', data = {}) => {
-    emit(job, 'assessment.blocked', { to: 'claude', status: state, detail: detail.slice(0, 1000), requires, data });
-    return report(job, state, `Hermes held ${job.taskId}: ${detail}`, { requires, data });
+  const jobWriters = (persist, { duringRun = false } = {}) => {
+    const stage = (job, name, value) => {
+      const next = persist(job, { steps: { [name]: { ...value, at: iso(deps.now()) } } });
+      if (deps.crashAfter === name) throw Object.assign(new Error(`simulated crash after ${name}`), { simulated: true });
+      return next;
+    };
+    const report = (job, state, summary, { requires = [], data, patch, blockedDetail } = {}) => {
+      const persistReport = () => persist(job, { state, summary, reportedAt: iso(deps.now()), requires, lease: null, ...patch });
+      const saved = duringRun ? persistReport() : null;
+      if (blockedDetail !== undefined) {
+        emit(saved || job, 'assessment.blocked', { to: 'claude', status: state, detail: blockedDetail.slice(0, 1000), requires, data });
+      }
+      emitReport(saved || job, state, summary, requires, data);
+      return saved ?? persistReport();
+    };
+    const block = (job, detail, requires = ['orchestrator-decision'], state = 'blocked', data = {}) =>
+      report(job, state, `Hermes held ${job.taskId}: ${detail}`, { requires, data, blockedDetail: detail });
+    return { stage, report, block };
   };
+  const { stage, report, block } = jobWriters(save);
   const supersedeStaleReview = (job) => report(job, 'superseded',
     `Hermes superseded ${job.taskId}: the plan task was dispatched again; this attempt is stale`);
 
@@ -723,6 +774,8 @@ export function createAssessor(overrides = {}) {
   async function runJob(id) {
     let job = store.claim(id, deps.owner, { now: deps.now(), leaseMs: deps.config.leaseMs });
     if (!job) return { ok: false, error: 'not claimable (unknown, finished, or leased by another runner)', job: store.get(id) };
+    const saveRun = (job, patch) => save(job, patch, { duringRun: true });
+    const { stage, report, block } = jobWriters(saveRun, { duringRun: true });
     const t = job.task;
     let plan = null;
     let planTaskId = t.planTaskId || t.id;
@@ -742,10 +795,7 @@ export function createAssessor(overrides = {}) {
       const fleet = deps.readFleet(t.projectRoot);
       const linkedPlan = t.planId ? deps.planStore.get(t.planId) : null;
       const linkedTask = linkedPlan?.tasks.find((row) => row.id === planTaskId);
-      const implementer = linkedTask?.origin === 'reviewer-gate'
-        ? linkedPlan.tasks.find((row) => row.id === linkedTask.dependsOn[0])?.dispatch?.agent : null;
-      const eligibleTask = implementer ? { ...t, recovery: { ...t.recovery, excludeAgents: [...(t.recovery?.excludeAgents || []), implementer] } } : t;
-      const local = localEligibility({ task: eligibleTask, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
+      const local = checkLocalEligibility(t, caps, fleet, linkedPlan);
       local.registryVersion = deps.readRegistryVersion();
       emit(job, 'assessment.local.checked', {
         capabilitySnapshot: local.registryVersion,
@@ -935,9 +985,19 @@ export function createAssessor(overrides = {}) {
       try { result = await deps.dispatch({ task: t, lane: local.proposed, job }); }
       catch (e) { result = { ok: false, error: 'dispatch_error', detail: String((e && e.message) || e) }; }
       if (result && result.ok) {
-        emit(job, 'dispatch.acknowledged', { from: local.proposed.agent, to: 'hermes', agent: local.proposed.agent, status: 'acknowledged', detail: `dispatcher accepted ${result.branch || branch}${result.detail ? ': ' + result.detail : ''}`.slice(0, 600), data: { branch: result.branch || branch } });
-        job = stage(job, 'dispatch', { status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model, branch: result.branch || branch });
-        return { ok: true, job: report(job, 'dispatched', `${summaryBase} Dispatch status: acknowledged (${result.branch || branch}).`, { patch: { dispatchedAt: iso(deps.now()) } }) };
+        const launchedBranch = result.branch || branch;
+        try {
+          job = stage(job, 'dispatch', { status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model, branch: launchedBranch });
+          emit(job, 'dispatch.acknowledged', { from: local.proposed.agent, to: 'hermes', agent: local.proposed.agent, status: 'acknowledged', detail: `dispatcher accepted ${launchedBranch}${result.detail ? ': ' + result.detail : ''}`.slice(0, 600), data: { branch: launchedBranch } });
+          return { ok: true, job: report(job, 'dispatched', `${summaryBase} Dispatch status: acknowledged (${launchedBranch}).`, { patch: { dispatchedAt: iso(deps.now()) } }) };
+        } catch (e) {
+          if (!(e instanceof AssessmentRunStopped)) throw e;
+          const terminal = store.acknowledgeDispatchAfterCancel(id, { run: job.run, branch: launchedBranch, now: deps.now() });
+          if (!terminal) throw e;
+          emitReport(terminal, 'blocked', `Dispatcher launched ${launchedBranch} while assessment ${id} was ${terminal.state}. Orchestrator decision needed for cleanup.`,
+            ['orchestrator-decision'], { state: terminal.state, branch: launchedBranch });
+          return { ok: true, job: terminal };
+        }
       }
       emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${(result && result.error) || 'dispatch failed'}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: ['orchestrator-decision'] });
       if (plan) {
@@ -961,6 +1021,7 @@ export function createAssessor(overrides = {}) {
       job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: (result && result.error) || 'dispatch failed' });
       return { ok: true, job: report(job, 'awaiting-orchestrator', `${summaryBase} Dispatch status: failed (${(result && result.error) || 'unknown'}); awaiting Orchestrator decision.`, { requires: ['orchestrator-decision'] }) };
     } catch (e) {
+      if (e instanceof AssessmentRunStopped) throw e;
       if (e && e.simulated) throw e; // the lease stays; a later runner resumes
       const latest = store.get(id) || job;
       return { ok: false, error: String((e && e.message) || e), job: block(latest, `assessment error: ${String((e && e.message) || e).slice(0, 200)}`, ['orchestrator-decision'], 'blocked') };
@@ -988,7 +1049,13 @@ export function createAssessor(overrides = {}) {
       }
       return { ok: true, duplicate, job };
     },
-    run: runJob,
+    async run(id) {
+      try { return await runJob(id); }
+      catch (e) {
+        if (e instanceof AssessmentRunStopped) return { ok: true, job: e.job };
+        throw e;
+      }
+    },
     // Worker failure: preserve evidence, ask JEV about cause, and recover only
     // within the pre-authorized budget; otherwise return to the Orchestrator.
     async failure({ assessmentId, summary = '', stopped = false, evidence = {}, log = '', exitCode = null, commits = null } = {}) {
@@ -1152,7 +1219,8 @@ export function createAssessor(overrides = {}) {
     // jobs needing a stage or a newly observed failure needing recovery.
     async tick({ maxRuns = Infinity } = {}) {
       const now = deps.now();
-      const capsHash = capabilitiesHash(deps.readCaps());
+      const caps = deps.readCaps();
+      const capsHash = capabilitiesHash(caps);
       const registryVersion = deps.readRegistryVersion();
       const triggered = [];
       // Consume agent-dispatch completions before checking freed capacity.
@@ -1356,7 +1424,7 @@ export function createAssessor(overrides = {}) {
         else if (capsHash && local.capsHash && capsHash !== local.capsHash) reason = 'model availability or capabilities changed';
         else if (registryVersion && local.registryVersion && registryVersion !== local.registryVersion) reason = `capability evidence changed (snapshot ${local.registryVersion} -> ${registryVersion})`;
         else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
-        else if ((job.requires || []).includes('capacity') && activeWork().filter((a) => a.project === job.project).length < (local.maxConcurrent || 0)) reason = 'capacity freed';
+        else if ((job.requires || []).includes('capacity') && checkLocalEligibility(job.task, caps, fleet).status !== 'queue') reason = 'capacity freed';
         if (reason) {
           // Same rule as api.submit for untrusted channels (T17b round-3 N2, T17d): re-check the stored
           // paths before a reassessment resubmits them; a job whose paths no longer pass is held.
