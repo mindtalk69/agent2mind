@@ -1,0 +1,54 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "queued-authorization-survives",
+  "base": "2267a3b",
+  "head": "14522a2",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/assessment-supervisor.test.mjs",
+      "line": 273,
+      "summary": "All three carry tests fail on base only at the shared helper's new namedAgent assertion, before their behavioral assertions; tests 14/15 are guard tests that would otherwise pass on base. Move the assertion into test 13 so the fails-on-main evidence targets the override-loss bug."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 797,
+      "summary": "No automated test for chained carries or for a pre-change override whose namedAgent/namedModel fall back to steps.local.proposed; both paths were verified empirically by this reviewer with a temporary harness but are not locked down by the suite."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 801,
+      "summary": "A carried override is stamped with the current JEV key (embedding current capsHash/fleetHash) although the decision was reviewed under an earlier key; no policy cache is written for carried overrides, so this is an auditability note only, intended by spec item 1."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 492,
+      "summary": "projectReadyLanes can count lanes barred by a particular task type's routing policy, so maxConcurrent may exceed that type's usable lanes; the per-task shortlist still gates dispatch, so no over-dispatch, and this is the intended project-level fact."
+    }
+  ],
+  "checks": [
+    "git diff 2267a3b 14522a2 -- src/assessment.mjs test/assessment-supervisor.test.mjs read in full; both files within the brief's Files: list",
+    "node --check src/assessment.mjs at head: clean",
+    "head focused tests: node --test test/assessment-supervisor.test.mjs test/assessment.test.mjs = 56/56 pass",
+    "head full suite: npm test = 1608/1608 pass, matching the lead's recorded counts",
+    "head test file against isolated 2267a3b tree: 17 tests, 13 pass, 4 fail (the four new tests); test 16 fails at the intended state dispatched-vs-qualified assertion, tests 13-15 at the helper's new namedAgent field",
+    "temporary harness in isolated head copy: pre-change override fallback carries with carriedFromRun=1, overriddenBy/note/namedAgent/namedModel preserved, JEV calls=1",
+    "temporary harness: two chained availability carries increment carriedFromRun 1 to 2 and preserve override identity, JEV calls=1",
+    "gate-push -C <repo> tasks/queued-authorization-survives.md 2267a3b 14522a2 --dry = dry-ok, mode questions, asked tests, scope files match the brief",
+    "lead questions 1-5 answered in the report with file:line evidence; karpathy-guidelines checked"
+  ],
+  "unverified": [
+    "gate-push stage 3 network-backed tests question not run (external network prohibited); only offline --dry stage executed; lead's gate-push accept taken as reported",
+    "live ~/.config/agent2mind/assessments.jsonl persistence and real JEV/provider behavior not exercised (out of scope; test store and stubs used)",
+    "production docs/agents/fleet.json and live capability snapshot not consulted; project-capacity reasoning from code and fixture data only",
+    "no individual test for assessment expired, model availability or capabilities changed, or capability evidence changed carry reasons (shared availability predicate reviewed by inspection only)"
+  ]
+}
