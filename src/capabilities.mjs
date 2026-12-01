@@ -214,14 +214,17 @@ export function recommendFromCapabilities(caps, { taskType = '', limit = 5, lane
   return picked;
 }
 
-export function buildCapabilities({ scan, strategy, health, openrouter, observed = null, policy = loadRoutingPolicy(), generatedAt = new Date().toISOString() }) {
+export function buildCapabilities({
+  scan, strategy, health, openrouter, observed = null, policy = loadRoutingPolicy(),
+  providerCredits = readProviderCredits(), generatedAt = new Date().toISOString()
+}) {
   const index = catalogIndex(openrouter);
   const strat = new Map((strategy?.agents || []).map((a) => [a.id, a]));
   const rules = policy?.rules || {};
   const delegation = delegationPolicy(strategy?.policy || {});
   const capacities = buildCapacity({
     agents: scan?.agents || [], strategy: strategy?.agents || [], health, openrouter,
-    projects: scan?.projects || [], providerCredits: readProviderCredits()
+    projects: scan?.projects || [], providerCredits
   });
   const agents = (scan?.agents || []).map((a) => {
     const s = strat.get(a.id) || {};
