@@ -532,7 +532,11 @@ test('a provider whose kind is a key is skipped as unknown-kind and leaks nothin
 });
 
 // DSH1c-fix / kimi B1: no `secret-xyz` anywhere the plan is built from —
-// the skip warning carries only the ids and the category.
+// the skip warning carries only the ids and the category. DSH1c-fix2 / kimi
+// S1 adds the plan-level assertion: buildPlan serializes the whole plan (and
+// its redacted copy) with the skip spelled as the kind, the only skip that
+// can reach plan.warnings (buildPlan renders with the real probe, so an
+// injected probeEnv cannot).
 test('a probe credential failure reports probe-failed and the error text stays out of the plan', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -557,6 +561,25 @@ test('a probe credential failure reports probe-failed and the error text stays o
   assert.ok(!JSON.stringify(info).includes('secret-xyz'), 'the secret never appears in the skipped report');
   const out = envFileContent(strategy, { providerInfo: info });
   assert.ok(!out.includes('secret-xyz'), 'the secret never appears in the rendered env.sh');
+
+  // DSH1c-fix2 / kimi S1: the plan level gets the same whole-plan guard the
+  // unknown-kind tests have. `buildPlan` renders the bindings itself with the
+  // real probe, so an injected `probeEnv` cannot reach it — the only skip
+  // that can appear in `plan.warnings` is data-driven. Spell the secret as
+  // the provider kind, the exact leak kimi B1 demonstrated: the fixed
+  // category keeps the plan clean, while the pre-fix source (f8d752b) copied
+  // kindMeta's `unknown provider kind "..."` message — the secret inside it —
+  // straight into the warning.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'azure-foundry', kind: 'secret-xyz-123', endpoint: 'https://proj.services.ai.azure.com', models: [{ id: 'm1', deployment: 'm1' }], auth: { mode: 'api-key' } },
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }
+  ] }));
+  const plan = buildPlan({ agents: strategy.agents, projects: {} }, { agents: [], projects: [] }, {});
+  assert.ok(Array.isArray(plan.warnings) && plan.warnings.length === 1, 'one warning for the skipped binding');
+  assert.match(plan.warnings[0],
+    /^provider binding goose -> azure-foundry skipped \(unknown-kind\); its env\.sh exports were not written$/);
+  assert.ok(!JSON.stringify(plan).includes('secret-xyz'), 'the secret never appears in the plan');
+  assert.ok(!JSON.stringify(redactPlan(plan)).includes('secret-xyz'), 'the secret never appears in the redacted plan');
 });
 
 // DSH1c-fix / kimi N1: the catch must never throw. A thrown
