@@ -1,0 +1,70 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "credit-failure-forward",
+  "base": "4e696d1",
+  "head": "9aacd6b",
+  "findings": [
+    {
+      "id": "A1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1355,
+      "summary": "Recovery decides 'high impact' from job.task.impact only. A plan task with impact:high linked to a low/routine package, or a package with impact:routine but impactLevel:high, still auto-recovers for non-credit classes (e.g. network), although runJob at line 943 and the JEV unsure policy at line 1059 treat it as high impact. Pre-existing, not introduced by CR1, but the 'every other class returns high-impact work to the Orchestrator' invariant holds only for impact:high."
+    },
+    {
+      "id": "A2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1523,
+      "summary": "A review-gate worker that fails with 402 is marked dry but its review job is only reported awaiting-orchestrator; no replacement review is created and the parent implementation stays verifying. This appears deliberate (reviewer-independence route, and forwarding it would be a new route the brief forbids), but it means the operator decision's 'its task goes to another agent' does not cover review jobs."
+    },
+    {
+      "id": "A3",
+      "severity": "note",
+      "file": "src/capacity.mjs",
+      "line": 244,
+      "summary": "Cooldown expiry only suppresses the eligibility overlay. After 7 hours store.creditOutcome(agent) still returns exhausted:true and the creditFailure record remains in assessments.jsonl forever. Eligibility is correct (the agent is proposed again), but 'cleared' means no longer applied, not deleted; stale marks accumulate in the append-only journal."
+    },
+    {
+      "id": "A4",
+      "severity": "note",
+      "file": "src/capacity.mjs",
+      "line": 244,
+      "summary": "creditFailureCapacity requires age >= 0. When agent-dispatch's status.finished is ahead of the assessor's clock at the next eligibility check, the new mark is ignored until the clock catches up. liveEligibility calls deps.now() fresh, so production exposure is a small clock-skew window; with a frozen/injected test clock it persists until time advances. The guard is the right defence against future-dated/forged marks."
+    },
+    {
+      "id": "A5",
+      "severity": "note",
+      "file": "src/capacity.mjs",
+      "line": 242,
+      "summary": "The 6-hour default lives in creditFailureCapacity's default parameter, not in ASSESSMENT_DEFAULTS (src/assessment.mjs:52). localEligibility and the pre-dispatch check pass deps.config.creditCooldownHours, which is undefined unless configured, so the default applies and a 2-hour override works, but the assessor config object does not advertise the knob."
+    },
+    {
+      "id": "A6",
+      "severity": "note",
+      "file": "src/delegation.mjs",
+      "line": 653,
+      "summary": "The credits classifier is a broad text regex (402, billing, quota, ...). A failing test suite whose log contains 402 or 'billing' classifies as credits and now excludes a healthy agent for the cooldown. This is the existing classifier definition the brief asks to use, not a new class, but the 6-hour global consequence raises the cost of a false positive."
+    }
+  ],
+  "checks": [
+    "Reviewed full git diff 4e696d1 9aacd6b (5 files, +369/-45); the fix commit 9aacd6b is test/assessment.test.mjs only (+16/-3) and git diff --check is clean.",
+    "Focused brief command on head: node --test test/assessment-recovery-budget.test.mjs test/capacity.test.mjs test/assessment-plan-recovery.test.mjs -> 51/51 pass (my run of the brief's exact focused command; the lead's 76/76 evidently came from a different focused set).",
+    "Broader focused run on head: assessment.test.mjs + assessment-recovery-budget.test.mjs + capacity.test.mjs + assessment-plan-recovery.test.mjs -> 104/104 pass.",
+    "Full npm test on head -> 1693/1693 pass, 0 fail.",
+    "node --check src/assessment.mjs and src/capacity.mjs -> OK.",
+    "Regression proof: head test/assessment-recovery-budget.test.mjs against a clean 4e696d1 tree -> 13 of 23 fail (new budget, forwarding, cooldown, restart, cancellation, all-dry tests); 10 existing tests pass.",
+    "gate-push with tasks/credit-failure-forward.md on 4e696d1..be9af91 -> accept, tests 0.92.",
+    "gate-push with tasks/credit-failure-forward-fix.md on be9af91..9aacd6b -> accept, tests 0.89.",
+    "Combined-diff gate-push with either single brief escalates on the other brief's authorised files; this is a two-brief splitting artifact, not an out-of-scope file.",
+    "Manual probes confirmed maxAttempts 1 permits exactly one replacement then holds at 1/1; reassessment does not add a slot; a future-dated mark is ignored; a past mark stops excluding after the cooldown; a review worker 402 is marked dry but held."
+  ],
+  "unverified": [
+    "A real provider 402/billing event and production agent-dispatch finished timestamps under clock skew; no network/provider access was used.",
+    "A credit replacement that completes and then passes the review gate end to end (new tests disable the reviewer policy; the code path is unchanged).",
+    "A full plan-backed high-impact task with a low-impact package and a non-credit failure (A1 was shown with impactLevel and reasoned for the linked-plan case).",
+    "A real systemd/service restart (tests create a new store/assessor over the same journal, which is the persistence unit).",
+    "Dashboard/UI rendering of the new 'no eligible fallback' hold and 'queued for reassessment' reason."
+  ]
+}
