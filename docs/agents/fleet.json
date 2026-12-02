@@ -125,7 +125,7 @@
     {
       "agent": "dsh",
       "lane": "review & second opinion",
-      "model": "deepseek-v4-pro",
+      "model": "deepseek-flash",
       "flags": "--profile headless",
       "worktree": "per-task",
       "shell": true,
