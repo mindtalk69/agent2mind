@@ -1,0 +1,24 @@
+{
+  "verdict": "accept",
+  "reviewer": "kimi/k3.1-pro",
+  "task": "dsh-base-url-default-r4",
+  "base": "7118156",
+  "head": "1ba66a0",
+  "findings": [],
+  "checks": [
+    "Inspected git diff 7118156..1ba66a0 and surrounding adapter, registry, strategy, provider-kind, plan, and test code; git diff --check passed.",
+    "node --check passed for all four changed files.",
+    "Focused brief command at 1ba66a0: 59/59 tests passed.",
+    "npm test at 1ba66a0: 1600/1600 tests passed.",
+    "npm test on the merged-equivalent tree of current main 13d10e35 plus the branch's five disjoint-path files: 1623/1623 tests passed.",
+    "Head provider-apply tests overlaid on 7118156: all three new tests failed on the intended ownership/probe/empty-default assertions.",
+    "Additional rejected-value, shared-name, fallback, Tencent, azure-cli, Qwen, probe-atomicity, plan-output, and secret-marker scenarios passed.",
+    "Earlier kimi B1/Q2, muse N1, and codebuddy N1 findings are resolved; codebuddy N2/N3 were also checked."
+  ],
+  "unverified": [
+    "gate-push was not independently run; the lead's accept is reported context only.",
+    "No live Apply, real DSH/CodeBuddy request, external network access, or server on 7317/7417 was used.",
+    "No real ~/.config/agent2mind/, env.sh, vault, or ~/.dsh/ state was read; direct scenarios used temporary directories and sentinels.",
+    "The Settings browser round trip was not exercised."
+  ]
+}
