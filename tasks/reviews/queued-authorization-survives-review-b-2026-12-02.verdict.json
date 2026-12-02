@@ -1,0 +1,31 @@
+{
+  "verdict": "accept",
+  "reviewer": "kimi/kimi-code/k3.1-pro",
+  "task": "queued-authorization-survives",
+  "base": "2267a3b",
+  "head": "14522a2",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "should-fix",
+      "file": "test/assessment-supervisor.test.mjs",
+      "line": 273,
+      "summary": "The shared qualifiedOverride helper asserts the newly added namedAgent field, so all three override tests fail on the base during setup instead of demonstrating their target behavior; moving that assertion out of the helper leaves the same-proposal and capacity regressions failing for the right reasons and the two negative guards passing."
+    }
+  ],
+  "checks": [
+    "Inspected the complete 2267a3b..14522a2 diff and surrounding assessment run, submit, decision, queue, and capacity paths.",
+    "node --check src/assessment.mjs passed on archived head 14522a2.",
+    "Focused brief command passed on archived head: 56/56 tests, 0 failures.",
+    "npm test passed on archived head: 1608/1608 tests, 0 failures.",
+    "Four new tests against base 2267a3b: 0/4 passed; the three override tests failed early at line 273 and capacity failed qualified versus dispatched.",
+    "Four new tests against base with only the new namedAgent helper assertion removed: 2/4 passed; same-proposal and capacity failed for the intended reasons, changed-agent and fleet-change passed.",
+    "Five additional mocked head probes passed: chained carries, same-agent model change, Orchestrator reassess, legacy proposal fallback, and policy non-carry.",
+    "Lead reported gate-push accept; not independently rerun."
+  ],
+  "unverified": [
+    "No live JEV call, real worker dispatch, or production fleet capacity was exercised.",
+    "Orchestrator retry/reassign non-carry was inspected statically but not dynamically probed.",
+    "Gate-push was not independently rerun."
+  ]
+}
