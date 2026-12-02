@@ -28,7 +28,7 @@ test('parseGrokModels filters hidden and non-API models', () => {
 });
 
 test('dsh exposes the built-in DeepSeek account catalog', () => {
-  assert.deepEqual(providerModels('dsh'), ['deepseek-v4-pro', 'deepseek-flash']);
+  assert.deepEqual(providerModels('dsh'), ['deepseek-flash', 'deepseek-v4-pro']);
 });
 
 test('minimax-code exposes its native default model', () => {
