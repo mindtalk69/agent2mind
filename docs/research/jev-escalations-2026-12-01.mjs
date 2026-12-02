@@ -9,11 +9,15 @@
 //   latestPerAssessmentId - latest assessments.jsonl record per id (updatedAt)
 // Per-project breakdowns ride on the same keys under `byProject`/suffix keys.
 //
+// Pinned cutoff for this report revision: the default run reproduces every cited
+// number. Pass an explicit --before only to re-cut the logs to a different slice.
 // Filters (all optional):
 //   --coordination <path>  (default ~/.config/agent2mind/coordination.jsonl)
 //   --assessments <path>   (default ~/.config/agent2mind/assessments.jsonl)
-//   --before <ISO ts>      include only rows with at/updatedAt <= ts, so a past
-//                          report regenerates byte-identically after the logs grow
+//   --before <ISO ts>      (default DEFAULT_BEFORE) include only rows with
+//                          at/updatedAt <= ts, so the report's numbers regenerate
+//                          after the logs grow
+const DEFAULT_BEFORE = '2026-12-02T06:42:53.212Z';
 //
 // Prints counts and aggregates only: no task text, prompts, payloads, secrets,
 // hashes, or emails. Row-level detail is limited to ids, enums, and numbers.
@@ -28,7 +32,7 @@ function flag(name, def) {
 }
 const coordPath = flag('--coordination', os.homedir() + '/.config/agent2mind/coordination.jsonl');
 const assessPath = flag('--assessments', os.homedir() + '/.config/agent2mind/assessments.jsonl');
-const before = flag('--before', null);
+const before = flag('--before', DEFAULT_BEFORE);
 
 const r3 = (x) => (x === null || x === undefined || Number.isNaN(x) ? null : Math.round(x * 1000) / 1000);
 function stats(xs) {
@@ -400,9 +404,9 @@ out.byDate = byDate;
 const byId = new Map();
 let assessLines = 0;
 for await (const o of jsonLines(assessPath)) {
-  assessLines++;
   if (o.id === undefined) continue;
   if (before !== null && typeof o.updatedAt === 'string' && o.updatedAt > before) continue;
+  assessLines++;
   const p = byId.get(o.id);
   if (!p || String(o.updatedAt) > String(p.updatedAt)) byId.set(o.id, o);
 }

@@ -5,6 +5,8 @@ what Hermes sends it, by the JEV model, or by the accept thresholds?
 Method: read-only streaming analysis by one committed script (no new JEV/MS API calls, no
 keys read, no prompts quoted; field presence and lengths only):
 
+All numbers: `node docs/research/jev-escalations-2026-12-01.mjs`, cutoff `2026-12-02T06:42:53.212Z`.
+
 ```bash
 node docs/research/jev-escalations-2026-12-01.mjs \
   [--coordination <path>] [--assessments <path>] [--before <ISO ts>]
@@ -13,8 +15,9 @@ node docs/research/jev-escalations-2026-12-01.mjs \
 Defaults stream `~/.config/agent2mind/coordination.jsonl` and
 `~/.config/agent2mind/assessments.jsonl` line by line (never loaded whole) and print one
 JSON object. Every number below carries its key in that output, e.g. `[k:corpus.jevRequested]`.
-`--before` restricts rows to `at`/`updatedAt <= ts`, so this report regenerates
-byte-identically after the logs grow. Corpus of this revision: first JEV event
+`--before` defaults to the pinned cutoff and restricts rows to `at`/`updatedAt <= ts`,
+so the default run reproduces the numbers below even after the logs grow; an explicit
+`--before` re-cuts the logs to a different slice. Corpus of this revision: first JEV event
 [k:corpus.firstAt] `2026-11-11T06:10:33.927Z`, last event [k:corpus.lastAt]
 `2026-12-02T06:42:18.132Z`, script run [k:generatedAt].
 
@@ -86,8 +89,8 @@ use the agent2mind subset.
   migration 0/1. Agent2mind-only [k:assessments.byTypeAgent2mind]: review 67/23, core
   23/10, api 8/1, ui 5/0, docs 4/0, tests 2/0, research 1/0 (no tail/perf/migration
   rows). The highest escalate rates are tail (6/7), tests (6/8) and ui (8/13)
-  fleet-wide -- on the agent2mind subset those three lanes are 5+2+5 accepts with 0
-  escalates, so that signal belongs to the other projects, not this repo.
+  fleet-wide -- on the agent2mind subset ui is 5/0 and tests 2/0 with no tail rows,
+  so that signal belongs to the other projects, not this repo.
 - By impact. Fleet [k:assessments.byImpact]: high 45/8, routine 96/71. Agent2mind-only
   [k:assessments.byImpactAgent2mind]: high 45/8, routine 65/26 -- all high-impact rows
   are agent2mind. High-impact work almost always ends accepted, via override when JEV
@@ -178,7 +181,7 @@ inScope >= 0.7 AND level in (best, plausible). All 395 escalates had full data
 - Worked example (most-checked correlation [k:mostChecked.completions/projects/agents/firstAt/lastAt]:
   13 completions, bais-malware, agents opencode/qwen/codex, first
   `2026-11-23T08:07:50.352Z`, last `2026-11-23T10:42:53.229Z`).
-  Levels are NOT all best -- risky, best x3, wrong x2, best, wrong, best, wrong x5 --
+  Levels are NOT all best -- risky, best x3, wrong x2, best, wrong, best, wrong x4 --
   task lengths vary (bulk ~1314-1357 with 213/243/344 short rows), and one row accepts
   [k:mostChecked.rows]:
 
