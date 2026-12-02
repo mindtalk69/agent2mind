@@ -86,7 +86,8 @@ export function normalizeTaskPackage(input = {}) {
   const auth = t.authorization && typeof t.authorization === 'object' ? t.authorization : {};
   // Internal retries resubmit normalized packages with impact already collapsed.
   const impactLevel = t.impact === 'high' ? 'high'
-    : t.impact === 'low' || (t.impact === 'routine' && t.impactLevel === 'low') ? 'low' : 'moderate';
+    : ['low', 'moderate', 'high'].includes(t.impactLevel) ? t.impactLevel
+    : t.impact === 'low' ? 'low' : 'moderate';
   const task = {
     id: t.id ? String(t.id) : slug(t.objective),
     project: t.project ? String(t.project) : (t.projectRoot ? path.basename(String(t.projectRoot)) : null),
@@ -160,8 +161,8 @@ export function taskRevision(task) {
     acceptance: t.acceptance, files: t.files, verify: t.verify, taskType: t.taskType,
     capabilities: t.capabilities, tools: t.tools, constraints: t.constraints, dependsOn: t.dependsOn,
     permissions: t.permissions, impact: t.impact, recovery: t.recovery, dispatch: !!(t.authorization && t.authorization.dispatch),
-    // Keep existing high and routine revision IDs. Only low adds a new distinction.
-    ...(t.impactLevel === 'low' ? { impactLevel: 'low' } : {}),
+    // Distinguish low and explicit high on routine packages while preserving existing revision IDs.
+    ...(t.impactLevel === 'low' || (t.impactLevel === 'high' && t.impact !== 'high') ? { impactLevel: t.impactLevel } : {}),
     planId: t.planId, planRevision: t.planRevision, planTaskId: t.planTaskId, ...(t.reviewOf ? { reviewOf: t.reviewOf } : {})
   }));
 }
@@ -948,7 +949,7 @@ export function createAssessor(overrides = {}) {
         } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
         const accepted = !!(res && res.ok && res.outcome === 'accept');
         verification = { key, outcome: accepted ? 'accept' : res && res.ok && res.outcome === 'escalate' ? 'escalate' : 'unavailable', error: res && res.error ? res.error : null, probability: res ? res.probability ?? null : null, confidence: res ? res.confidence ?? null : null, provider: res?.provider ?? null, model: res?.model ?? null, fetchedAt: res?.fetchedAt ?? null, via: res?.via ?? null };
-        if (verification.outcome === 'escalate' && (verification.provider === 'jev' || verification.provider == null)) {
+        if (verification.outcome === 'escalate' && verification.provider === 'jev') {
           const { confidence } = verification;
           const { inScope = null, level = null } = res;
           const agrees = level === 'best' || level === 'plausible';
