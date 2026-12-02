@@ -1,0 +1,32 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "dsh-base-url-default-fix3",
+  "base": "711815676bf369d7b069b1e2f5fe085f8d57a7b5",
+  "head": "1ba66a0f312192e1fac409625dec0041ca4a00ee",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/provider-registry.mjs",
+      "line": 560,
+      "summary": "Deferred commit at :538-560 withholds a binding's configured lines and owned names when the placeholder probe throws (base had committed them before the probe); this is the requested safe behavior and no current adapter throws on the synthetic .invalid URL, but the silent catch at :561 would drop a future adapter's valid exports from env.sh on every rewrite. Awareness only, not a defect against the brief."
+    }
+  ],
+  "checks": [
+    "Read the full 4-file diff 7118156..1ba66a0 (+146/-26, git diff --check clean) plus surrounding source: envLine/providerEnvExportInfo/providerEnvExports (provider-registry.mjs:472-569), envFileContent/stripSurroundingQuotes (strategy.mjs:1-26,300-353), sameEndpoint/kindDefaultEndpoint/providerEnv (provider-adapters.mjs:408-482), canonicalEndpoint/providerEnvKey/providerEndpointKey/foundryGooseEndpoint (provider-kinds.mjs:307-381)",
+    "git cat-file -t confirmed both SHAs are commits; worktree clean at head 1ba66a0",
+    "node --check on src/provider-registry.mjs, src/strategy.mjs, test/provider-apply.test.mjs, test/provider-adapters.test.mjs -> all OK",
+    "Head-vs-base regression proof: git archive of base 7118156 with head's two test files copied in -> node --test test/provider-adapters.test.mjs test/provider-apply.test.mjs = 21 pass / 3 fail; failures are exactly the new CR/LF ownership, probe-throw and empty-default tests; dsh query test passed on base as expected (regression coverage)",
+    "Focused verification from brief: node --test test/provider-adapters.test.mjs test/provider-apply.test.mjs test/provider-registry.test.mjs -> 59 pass / 0 fail",
+    "npm test -> 1600 pass / 0 fail / 0 cancelled / 0 skipped / 0 todo, exit 0",
+    "Acceptance criteria traced to code: envLine CR/LF rejection means the injection value owns nothing (provider-registry.mjs:542-544); deferred commit gives a throwing binding no lines/names (538-560); if(def) guards preserve an empty CODEBUDDY_BASE_URL (provider-registry.mjs:550-551, strategy.mjs:346-350); canonicalEndpoint keeps the query and sameEndpoint treats it as an override (provider-kinds.mjs:307-316, provider-adapters.mjs:416-423,460)",
+    "Scope check: only the brief's 4 files changed; probeEnv option threaded through providerEnvExports with no runtime call-site change; no new dependency, no key/secret read, no network"
+  ],
+  "unverified": [
+    "No live provider key, endpoint request, dashboard or Apply/verify run; correctness established by source tracing and unit suites only",
+    "The probeEnv injection is exercised only by the new stub test; the hypothetical adapter that throws only for the placeholder .invalid endpoint was not observed in src/provider-adapters.mjs",
+    "No operator env.sh from a real deployment was inspected; preserved-line shapes come from the three synthetic test fixtures",
+    "No browser/UI verification; env.sh rendering checked only through envFileContent output"
+  ]
+}
