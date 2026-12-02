@@ -346,6 +346,14 @@ test('a no-findings declaration permits only prose until the section ends', () =
   assert.equal(consistent(clean + '\n### N1 — A note', note), false);
 });
 
+test('a no-findings first sentence may continue with prose that has no finding id', () => {
+  const accepted = '## Findings\n**No findings.** There are no blocking, should-fix, or note findings for this diff. The suite is green.';
+  assert.equal(consistent(accepted, verdict()), true);
+  assert.equal(consistent('## Findings\nNo findings. S1 was considered and rejected.', verdict()), false);
+  assert.equal(consistent(accepted + '\n- item', verdict()), false);
+  assert.equal(consistent(accepted, verdict({ findings: [finding()] })), false);
+});
+
 test('readVerdicts reads exact worktree branch, handles missing files and never reads project-root artifacts', async (t) => {
   const s = setup(t);
   await s.assessor.tick();

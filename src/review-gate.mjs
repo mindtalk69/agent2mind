@@ -97,7 +97,10 @@ export function consistent(reportMd, verdict) {
     const entry = heading?.[2] || (section && /^\s*[-*+]\s+(.+)$/.exec(line)?.[1]);
     const clean = (entry || line.replace(/^\s*\|\s*/, '')).replace(/[*`]/g, '').trim();
     const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.exec(clean)?.[1];
-    const noFindings = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)[.!]?$/i.test(clean);
+    // The declaration may be the whole line, or the first sentence of a prose line.
+    // Prose after "." or "!" is ignored unless it contains a finding id.
+    const declared = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)(?:([.!])([\s\S]*))?$/i.exec(clean);
+    const noFindings = !!declared && !/\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.test(declared[2] || '');
     if (section && !heading) {
       // Reject Markdown block syntax, including ordered list markers that
       // the entry parser does not handle.
