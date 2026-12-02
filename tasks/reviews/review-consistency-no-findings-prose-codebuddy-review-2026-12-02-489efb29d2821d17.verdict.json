@@ -1,0 +1,18 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "review-consistency-no-findings-prose",
+  "base": "f36c63cb3a81fc7a390576f8534f945f86b9b4c6",
+  "head": "1bdf9347e0a407c0b3d0975c49e6ec2e17fab712",
+  "findings": [],
+  "checks": [
+    "node --check src/review-gate.mjs -> passed",
+    "node --test test/review-gate.test.mjs test/reviewer-gate.test.mjs -> 82/82 passed",
+    "npm test -> 1613/1613 passed",
+    "direct consistent() probe of the four acceptance cases plus edge cases -> all results as expected"
+  ],
+  "unverified": [
+    "End-to-end review gate against a live dispatched reviewer worktree (readVerdicts integration) was not re-run; validation is at the consistent() unit level plus existing green integration tests",
+    "Real reviewer prose corpora beyond the notices-overlap fixture were not exhaustively enumerated"
+  ]
+}
