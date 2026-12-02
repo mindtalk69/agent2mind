@@ -443,6 +443,7 @@ export function validTaskAssessment(task = {}, plan = {}) {
   const a = task.assessment;
   if (a) {
     if (a.revision != null && Number(a.revision) !== revision) return { ok: false, reason: `assessment is for revision ${a.revision}, plan is revision ${revision}` };
+    if (a.via === 'policy-unsure' && task.impact === 'high') return { ok: false, reason: 'policy-unsure cannot clear an escalation for high-impact work' };
     const outcome = text(a.outcome || a.verdict).toLowerCase();
     if (outcome === 'accept') return { ok: true, ref: a.id || a.policyRef || null, via: a.via || 'jev', assessment: a };
     if ((a.via === 'policy' || a.via === 'policy-reused' || a.policyRef) && (outcome === 'accept' || outcome === 'policy-reused')) {

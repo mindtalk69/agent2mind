@@ -1,0 +1,139 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { createEvidenceCache } from '../src/model-evidence.mjs';
+import { validTaskAssessment } from '../src/plan.mjs';
+
+function setup(t, verdict, { unsurePolicy, assessMai } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-jev-policy-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
+  const agent = { id: 'codex', enabled: true, ready: true, dispatchable: true,
+    currentModel: 'test-model', models: [{ id: 'test-model', available: true }] };
+  const events = [];
+  const dispatched = [];
+  const jev = t.mock.fn(async () => verdict);
+  const assessor = createAssessor({
+    store, cache: createEvidenceCache({ file: null }),
+    config: { assessor: { provider: 'jev', fallback: !!assessMai, assessMai, unsurePolicy } },
+    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
+    readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
+      lanes: [{ agent: agent.id, lane: 'core', model: agent.currentModel }] }),
+    readRegistrySnapshot: () => ({ version: 'registry-test', models: {}, workers: [{
+      project: 'test', worker: agent.id, key: 'test/codex', lane: 'core',
+      configured: { model: agent.currentModel }, observed: { model: agent.currentModel },
+      readiness: { modelAvailable: true, ready: true, dispatchable: true, caveats: [] }, outcomes: {}
+    }] }),
+    readEvents: () => [], record: (event) => { events.push(event); return {}; },
+    aa: async () => ({ ok: false, error: 'offline fixture' }),
+    modelgrep: async () => ({ ok: false, error: 'offline fixture' }),
+    ranking: async () => ({ ok: false, error: 'offline fixture' }),
+    jev,
+    dispatch: async ({ job }) => { dispatched.push(job.id); return { ok: true }; }
+  });
+  const submit = (impact, extra = {}) => assessor.submit({
+    id: 'test', project: 'test', projectRoot: dir, objective: 'test assessment', deliverable: 'module',
+    acceptance: ['tests pass'], files: ['src/test.mjs'], verify: 'npm test', taskType: 'core',
+    brief: path.join(dir, 'brief.md'), authorization: { by: 'claude', dispatch: true },
+    impact, routine: true, ...extra
+  }).job;
+  return { assessor, store, submit, events, dispatched, jev };
+}
+
+const escalation = (confidence, level, inScope) => ({
+  ok: true, verdict: 'escalate', probability: 0.55, confidence, level, inScope
+});
+
+for (const [name, impact, verdict, impactLevel, jevClass, proceed] of [
+  ['low uncertainty', 'low', escalation(0.2), 'low', 'unsure', true],
+  ['moderate with confidence below the cutoff', 'moderate', escalation(0.3), 'moderate', 'unsure', true],
+  ['moderate with confidence above the cutoff', 'moderate', escalation(0.5, 'plausible'), 'moderate', 'unsure', false],
+  ['moderate at the cutoff', 'moderate', escalation(0.4, 'best'), 'moderate', 'unsure', false],
+  ['high even with zero confidence', 'high', escalation(0, 'best'), 'high', 'unsure', false],
+  ['low with a confident objection', 'low', escalation(0.7, 'wrong'), 'low', 'objects', false],
+  ['low with a scope objection', 'low', escalation(0.2, 'risky', 0.3), 'low', 'objects', false],
+  ['low with best and low scope', 'low', escalation(0.2, 'best', 0.3), 'low', 'unsure', true],
+  ['moderate with plausible and low scope', 'moderate', escalation(0.3, 'plausible', 0.2), 'moderate', 'unsure', true],
+  ['low with best and high confidence', 'low', escalation(0.8, 'best', 0.3), 'low', 'unsure', true],
+  ['unavailable JEV', 'low', { ok: false, error: 'no_api_key' }, 'low', null, false],
+  ['missing impact', undefined, escalation(0.5, 'plausible'), 'moderate', 'unsure', false],
+  ['unknown impact', 'unknown', escalation(0.3), 'moderate', 'unsure', true],
+  ['moderate with missing confidence', 'moderate', escalation(null, 'best'), 'moderate', 'unsure', false]
+]) {
+  test(`JEV unsure policy: ${name}`, async (t) => {
+    const s = setup(t, verdict);
+    const submitted = s.submit(impact);
+    const { job } = await s.assessor.run(submitted.id);
+    assert.equal(job.state, proceed ? 'dispatched' : 'awaiting-orchestrator');
+    assert.equal(job.task.impactLevel, impactLevel);
+    assert.equal(job.task.impact, impact === 'high' ? 'high' : 'routine');
+    assert.equal(job.task.routine, impact !== 'high');
+    assert.deepEqual(s.dispatched, proceed ? [job.id] : []);
+    if (proceed) {
+      const { outcome, via, jevOutcome, jevClass, impactLevel: recordedImpact, probability,
+        confidence, inScope, level, policyRef } = job.steps.jev;
+      assert.deepEqual({ outcome, via, jevOutcome, jevClass, recordedImpact, probability, confidence, inScope, level, policyRef }, {
+        outcome: 'accept', via: 'policy-unsure', jevOutcome: 'escalate', jevClass: 'unsure',
+        recordedImpact: impactLevel, probability: 0.55, confidence: verdict.confidence, inScope: verdict.inScope ?? null,
+        level: verdict.level ?? null, policyRef: 'jev-unsure-policy/2026-12-01'
+      });
+      const verified = s.events.find((event) => event.type === 'assignment.verified');
+      assert.match(verified.detail, /jev-unsure-policy\/2026-12-01/);
+      assert.match(verified.detail, /p=0\.55 conf=/);
+      assert.ok(job.summary.includes(`JEV escalate (unsure) p=0.55 conf=${confidence}, proceeded under jev-unsure-policy (impact ${impactLevel})`));
+    } else {
+      const blocked = s.events.find((event) => event.type === 'assessment.blocked');
+      assert.equal(blocked.data.jevClass, jevClass);
+      assert.equal(blocked.data.impactLevel, impactLevel);
+      assert.match(blocked.detail, verdict.ok ? /JEV escalated the routing decision/ : /JEV is unavailable \(no_api_key\)/);
+      assert.ok(!s.events.some((event) => event.type === 'assignment.verified'));
+    }
+  });
+}
+
+test('policy-unsure dispatch never writes a reusable routine policy', async (t) => {
+  const s = setup(t, escalation(0.2));
+  const writePolicy = t.mock.method(s.store, 'writePolicy');
+  const first = s.submit('low');
+  assert.equal((await s.assessor.run(first.id)).job.state, 'dispatched');
+  assert.equal(s.assessor.decide({ assessmentId: first.id, decision: 'accept', by: 'claude' }).ok, true);
+  const next = s.submit('low', { id: 'next' });
+  assert.equal((await s.assessor.run(next.id)).job.state, 'dispatched');
+  assert.equal(s.jev.mock.callCount(), 2);
+  assert.equal(writePolicy.mock.callCount(), 0);
+  assert.deepEqual(s.store.readPolicies().policies, {});
+});
+
+test('the assessor can override the default actions for low and moderate uncertainty', async (t) => {
+  const s = setup(t, escalation(0.5, 'best'), { unsurePolicy: { low: 'hold', moderateMaxConfidence: 0.6 } });
+  assert.equal((await s.assessor.run(s.submit('low').id)).job.state, 'awaiting-orchestrator');
+  assert.equal((await s.assessor.run(s.submit('moderate', { id: 'moderate' }).id)).job.state, 'dispatched');
+});
+
+test('an MS Decision fallback escalation stays held after JEV is unavailable', async (t) => {
+  const s = setup(t, { ok: false, error: 'no_api_key' }, {
+    assessMai: async () => ({ ok: true, outcome: 'escalate', provider: 'mai-decision', confidence: 0.2 })
+  });
+  const { job } = await s.assessor.run(s.submit('low').id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.equal(job.steps.jev.outcome, 'escalate');
+  assert.equal(s.events.find((event) => event.type === 'assessment.blocked').data.jevClass, null);
+});
+
+test('revising a task from low to moderate changes its assessment revision', (t) => {
+  const s = setup(t, escalation(0.2));
+  const low = s.submit('low');
+  const moderate = s.submit('moderate');
+  assert.notEqual(low.id, moderate.id);
+  assert.equal(s.store.get(low.id).state, 'superseded');
+});
+
+test('plan task assessments accept policy-unsure for moderate impact and hold high impact', () => {
+  const assessment = { outcome: 'accept', via: 'policy-unsure', policyRef: 'jev-unsure-policy/2026-12-01', revision: 1 };
+  const plan = { revision: 1 };
+  assert.equal(validTaskAssessment({ impact: 'moderate', assessment }, plan).via, 'policy-unsure');
+  assert.equal(validTaskAssessment({ impact: 'high', assessment }, plan).ok, false);
+});
