@@ -1,0 +1,46 @@
+{
+  "verdict": "reject",
+  "reviewer": "kimi/kimi-code/k3.1-pro",
+  "task": "provider-env-skipped-bindings",
+  "base": "69ed6ac",
+  "head": "f8d752b",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/provider-registry.mjs",
+      "line": 485,
+      "summary": "Key text survives skipped[].error and redactPlan(...).warnings: an invalid provider kind containing a sentinel sk- key was echoed by the default providerEnv error and remained complete in both raw and browser-redacted plan warnings."
+    },
+    {
+      "id": "N1",
+      "severity": "should-fix",
+      "file": "src/provider-registry.mjs",
+      "line": 486,
+      "summary": "Non-string thrown messages can lose the message or abort the whole render: {message: 0} becomes [object Object], and a null-prototype thrown object escapes the per-binding catch and prevents later valid bindings from rendering."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 9905,
+      "summary": "Warnings are JSON-only; normal dashboard and CLI output do not show them, although the optional key is preserved safely by the API and apply consumers."
+    }
+  ],
+  "checks": [
+    "Inspected the exact 69ed6ac..f8d752b diff and surrounding provider, strategy, CLI, server, and dashboard consumers; only the three briefed files changed.",
+    "node --check passed for src/provider-registry.mjs, src/strategy.mjs, and test/provider-apply.test.mjs at f8d752b.",
+    "node --test test/provider-apply.test.mjs test/provider-adapters.test.mjs test/provider-registry.test.mjs on exact head archive: 62 passed, 0 failed.",
+    "npm test on exact head archive: 1626 passed, 0 failed.",
+    "Head provider-apply test overlaid on base 69ed6ac: 59 passed, 3 failed; missing info.skipped caused two failures and missing buildPlan warnings caused the third.",
+    "Runtime probe: reused providerInfo produced timestamp-normalized env.sh identical to the default envFileContent path; clean plans omitted warnings.",
+    "Runtime secret probe: a key-shaped invalid kind survived in raw plan.warnings and redactPlan(plan).warnings; a probeEnv-thrown sentinel key also survived in skipped[0].error.",
+    "Runtime non-string probe: {message: 0} and {message: false} became [object Object]; Object.create(null) escaped the catch and blocked a later valid dsh render.",
+    "Consumer trace: redactPlan and API serialization preserve warnings, applyPlan ignores them safely, and no plan-key iteration or whole-plan comparison breakage was found; dashboard and CLI do not display them."
+  ],
+  "unverified": [
+    "Gate-push was not rerun; the lead's reported gate-push accept is not independently confirmed.",
+    "No real provider registry, env.sh, vault/key contents, ~/.dsh, or real credentials were inspected or used.",
+    "No live server, manual browser session, or external network test was performed."
+  ]
+}
