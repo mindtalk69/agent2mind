@@ -376,7 +376,15 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
   const write = (job) => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const record = Buffer.from(JSON.stringify(job) + '\n');
-    fs.appendFileSync(file, record, { mode: 0o600 });
+    const { O_APPEND, O_CREAT, O_WRONLY } = fs.constants;
+    // Once loaded, open for append without creating a file if the store was moved.
+    const flag = O_WRONLY | O_APPEND | (snapshot ? 0 : O_CREAT);
+    try {
+      fs.appendFileSync(file, record, { flag, mode: 0o600 });
+    } catch (error) {
+      if (!snapshot || error.code !== 'ENOENT') throw error;
+      throw new Error(`assessment store ${file} is missing; it was loaded before, so a write now would create a partial store. Restore or recreate it first.`, { cause: error });
+    }
     bytesWritten += BigInt(record.length);
     try { fs.chmodSync(file, 0o600); } catch {}
     return job;
