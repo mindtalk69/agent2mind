@@ -1,0 +1,80 @@
+{
+  "verdict": "reject",
+  "reviewer": "grok/grok-4.7",
+  "task": "jev-escalation-research",
+  "base": "8bde75b",
+  "head": "d32c7b0",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 135,
+      "summary": "Checks with a snapshot accept less often (19/190 = 10.0%) than checks without one (59/179 = 33.0%). The paired no-snapshot escalate count is 120/291, not the stated 100/291."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 36,
+      "summary": "The 165 assessments are four projects (agent2mind 63, bais-malware 57, sapa-bnn 43, agent2mind-orca 2), not this repo. Agent2mind has 40 accepts, 9 escalates, and 32 overrides (25 choice-agreeing, 18 accepted), and tail/tests/ui are not its high-escalate types."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 199,
+      "summary": "R3 says review is 8 accepts / 8 escalates in 34 assessments. On the same unfiltered basis as section 1, review is 26 accepts / 8 escalates. Agent2mind review is 21/6 in 27."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 55,
+      "summary": "The six overrides timestamped 2026-12-01 start with review-rq1-followup-second-b (review/high, conf 0.30) and review-gate-held-review (core/high, conf 0.17). RG1 (conf 0.24) and RQ1 were overridden on 2026-11-30. Routing-log lines 235-239 still show those named merges."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 97,
+      "summary": "The four December 1 grok completions on one correlation are not one task at level best every time: the first is level wrong (task length 1307) and the p=0.69 row has task length 148. The p=0.86 / conf=0.75 / inScope=0.57 escalate is a real row."
+    },
+    {
+      "id": "S4",
+      "severity": "should-fix",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 133,
+      "summary": "The 9+5 no-evidence requests on 2026-11-30 and 2026-12-01 all escalated with no agent and no candidates, but lengths run from 17 to 265 and levels include one best and one risky. December 1 confidences include 0.28, outside the stated 0.0-0.12 band."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 43,
+      "summary": "The 129 JEV-provider total imputes 31 missing provider fields as jev. Stored providers are jev 98, missing 31, mai-decision 1. Outcome counts 70/54/5 match that imputation, which the report does not state."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 166,
+      "summary": "A confidence bar near 0.3 would clear 32 of the 54 conf-only escalates, but those rows have no impact field, so the routine-only effect is unmeasured."
+    }
+  ],
+  "checks": [
+    "Diff 8bde75b..d32c7b0 changes only the research report; git diff --check passed.",
+    "Live coordination events at or before 2026-12-01T06:49:50.147Z match the research snapshot: 384 requested, 369 completed, 15 failed. Later live events (513 requested) were excluded.",
+    "Recomputed verdicts, levels, score summaries, the full gate table, 201/291, latest-per-correlation 148/208 with failures 191/160/60, and 16 MAI-rule flips leaving 275/369 (74.5%).",
+    "FIFO-paired all 384 requests to terminals. Paired medians are task length 1418/1325 and candidates 3/3. No-snapshot accepts are 59/78 (31 with no evidence object, 28 with a null snapshot). No-snapshot escalates are 120/291.",
+    "Deduped the 322 MB assessment snapshot to 165 ids and split by project. Unfiltered override join is 33 best / 11 objecting, states 19/9/6/5/2/3. Agent2mind alone is 63 ids, 32 overrides, 25 choice-agreeing, 18 accepted.",
+    "Checked December 1's three codebuddy accepts, the MAI follow-up task id against ROUTING-LOG.md:237, and the six December 1 override task ids.",
+    "Checked source citations on the 8bde75b blobs. Scanned the report for keys, emails, bearer tokens, and long hex strings; none. The round-1 probe quote is gone."
+  ],
+  "unverified": [
+    "Per-lane null benchmark counts on registry snapshot 9fc592dd479e. providers/ was not read.",
+    "H1-H3 causal claims and the safety of any replacement threshold. No A/B or replay was run.",
+    "Assessment-id dedupe of coordination completions. Those events have no assessment id; correlation is the proxy.",
+    "The assessment snapshot against today's live assessments.jsonl, which has been compacted to 4315 lines and is a different corpus."
+  ]
+}
