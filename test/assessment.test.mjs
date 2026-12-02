@@ -402,15 +402,100 @@ test('coordination replay leaves a superseded legacy assessment closed', async (
   const { job: replacement } = s.assessor.submit(s.pkg({ objective: 'Add tokenizer' }));
   assert.equal(s.store.get(legacy.id).state, 'superseded');
   const before = fs.readFileSync(s.store.file, 'utf8');
+  const deliveries = path.join(s.f.dir, 'assessment-deliveries.jsonl');
+  fs.writeFileSync(deliveries, ''); // The legacy event was outside the initial backfill window.
 
   s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
   s.assessor.deps.readEvents = () => [{ type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: pkg } }];
   assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
   assert.equal(fs.readFileSync(s.store.file, 'utf8'), before);
-  assert.equal(fs.existsSync(path.join(s.f.dir, 'assessment-deliveries.jsonl')), false);
+  assert.equal(fs.readFileSync(deliveries, 'utf8'), '');
   assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [
     [legacy.id, 'superseded', 1], [replacement.id, 'queued', 1]
   ]);
+});
+
+test('coordination intake backfills a cancelled legacy job before a resubmission changes its correlation', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const pkg = s.pkg();
+  const e1 = { type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: pkg } };
+  const e2 = { ...e1, id: 'e-2', correlationId: 'c-2' };
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  const { job } = s.assessor.submit({ ...pkg, correlationId: e1.correlationId, fromCoordination: true });
+  const { id } = job;
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  const deliveries = path.join(s.f.dir, 'assessment-deliveries.jsonl');
+  assert.equal(fs.existsSync(deliveries), false);
+  s.assessor.deps.readEvents = () => [e1];
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
+  assert.equal(fs.existsSync(deliveries), true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(deliveries, 'utf8')), {
+    eventId: e1.id, correlationId: e1.correlationId, taskId: pkg.id, jobId: id, at: new Date(NOW).toISOString(), backfill: true
+  });
+
+  s.assessor.deps.readEvents = () => [e1, e2];
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, [{ id, reason: 'task received' }]);
+  assert.equal(s.store.get(id).correlationId, e2.correlationId);
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  for (let i = 0; i < 3; i += 1) {
+    const tick = await s.assessor.tick();
+    assert.deepEqual(tick.triggered, []);
+    assert.deepEqual(tick.ran, []);
+  }
+  assert.deepEqual(s.store.list().map((row) => [row.id, row.state, row.run]), [[id, 'cancelled', 2]]);
+});
+
+test('coordination backfill precedes new deliveries and runs only once across restart', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const events = [1, 2, 3].map((n) => ({
+    type: 'objective.submitted', id: `e-${n}`, correlationId: `c-${n}`, data: { taskPackage: s.pkg({ id: `t${n}` }) }
+  }));
+  const [first, missed, newEvent] = events;
+  const projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.projectRoots = projectRoots;
+  for (const e of [first, missed]) {
+    const { job } = s.assessor.submit({ ...e.data.taskPackage, correlationId: e.correlationId, fromCoordination: true });
+    assert.equal(s.assessor.decide({ assessmentId: job.id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+  }
+  s.assessor.deps.readEvents = () => [newEvent, first];
+  assert.equal((await s.assessor.tick({ maxRuns: 0 })).triggered.length, 1);
+  const deliveries = path.join(s.f.dir, 'assessment-deliveries.jsonl');
+  const before = fs.readFileSync(deliveries, 'utf8');
+  assert.deepEqual(before.trimEnd().split('\n').map((line) => {
+    const { eventId, backfill } = JSON.parse(line);
+    return [eventId, backfill];
+  }), [['e-1', true], ['e-3', undefined]]);
+
+  const store = createAssessmentStore({ file: s.store.file });
+  const restarted = s.secondRunner({ store, projectRoots, readEvents: () => events });
+  assert.deepEqual((await restarted.tick({ maxRuns: 0 })).triggered, []);
+  assert.equal(fs.readFileSync(deliveries, 'utf8'), before);
+  assert.equal(store.list().find((job) => job.taskId === 't2').state, 'cancelled');
+});
+
+test('a distinct coordination event can reuse the correlation of a job with a receipt', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const pkg = s.pkg();
+  const e1 = { type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: pkg } };
+  const e3 = { ...e1, id: 'e-3' };
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  const { job } = s.assessor.submit({ ...pkg, correlationId: e1.correlationId, fromCoordination: true });
+  assert.equal(s.assessor.decide({ assessmentId: job.id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  // A backfilled job keeps its original snapshot, which has no source event ID.
+  const deliveries = path.join(s.f.dir, 'assessment-deliveries.jsonl');
+  fs.writeFileSync(deliveries, JSON.stringify({ eventId: e1.id, correlationId: e1.correlationId,
+    taskId: pkg.id, jobId: job.id, at: new Date(NOW).toISOString(), backfill: true }) + '\n');
+  s.assessor.deps.readEvents = () => [e1, e3];
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, [{ id: job.id, reason: 'task received' }]);
+  assert.equal(s.store.get(job.id).run, 2);
+  assert.equal(s.store.get(job.id).sourceEventId, e3.id);
+  assert.deepEqual(fs.readFileSync(deliveries, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line).eventId), ['e-1', 'e-3']);
 });
 
 test('replays of both coordination submissions stay cancelled after job store compaction and restart', async (t) => {
@@ -464,7 +549,7 @@ test('a failed receipt append leaves no job and the next tick records the delive
   try {
     assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
     assert.deepEqual(s.store.list(), []);
-    assert.equal(fs.existsSync(deliveries), false);
+    assert.equal(fs.readFileSync(deliveries, 'utf8'), '');
   } finally {
     failedAppend.mock.restore();
   }
@@ -570,6 +655,33 @@ test('coordination replays across ticks append no extra receipt lines for a queu
   }
   assert.equal(fs.readFileSync(deliveries, 'utf8'), before);
   assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 1]]);
+});
+
+test('an in-place rewrite of the deliveries log reloads receipts before the old offset', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const e1 = { type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: s.pkg() } };
+  const e9 = { ...e1, id: 'e-9', correlationId: 'c-9' };
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.readEvents = () => [e1];
+  const first = await s.assessor.tick({ maxRuns: 0 });
+  const { id } = first.triggered[0];
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []); // Cache the original receipt.
+
+  const deliveries = path.join(s.f.dir, 'assessment-deliveries.jsonl');
+  const before = fs.statSync(deliveries);
+  const original = fs.readFileSync(deliveries, 'utf8');
+  const restored = JSON.stringify({ ...JSON.parse(original), eventId: e9.id, correlationId: e9.correlationId }) + '\n' + original;
+  fs.writeFileSync(deliveries, restored);
+  const after = fs.statSync(deliveries);
+  assert.equal(after.ino, before.ino);
+  assert.ok(after.size > before.size);
+
+  s.assessor.deps.readEvents = () => [e9];
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
+  assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 1]]);
+  assert.equal(fs.readFileSync(deliveries, 'utf8'), restored);
 });
 
 test('an unreadable receipt file keeps known deliveries and defers new ones until it recovers', async (t) => {

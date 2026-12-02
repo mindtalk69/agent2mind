@@ -224,6 +224,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     }
     return data.subarray(0, bytesRead);
   };
+  const readFingerprintWindow = (fd, end) => readRange(fd, Math.max(0, end - 4096), Math.min(end, 4096));
   const parseRecord = (line) => {
     const text = line.toString('utf8');
     try { return JSON.parse(text); }
@@ -247,16 +248,21 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       if (stat.isDirectory()) throw new Error('path is a directory');
       const { dev, ino, size } = stat;
       const sameFile = deliverySnapshot && dev === deliverySnapshot.dev && ino === deliverySnapshot.ino && size >= deliverySnapshot.size;
-      if (sameFile && size === deliverySnapshot.size) return;
-      const offset = sameFile ? deliverySnapshot.offset : 0;
+      const probe = sameFile ? readFingerprintWindow(fd, deliverySnapshot.size) : null;
+      const unchangedPrefix = probe && fingerprint(probe) === deliverySnapshot.fingerprint;
+      if (unchangedPrefix && size === deliverySnapshot.size) return;
+      const offset = unchangedPrefix ? deliverySnapshot.offset : 0;
       const raw = readRange(fd, offset, size - offset);
       if (raw.length !== size - offset) throw new Error('short read');
       const { records, tail: rest } = readRecords(raw, (receipt) => receipt?.jobId && receipt.eventId);
       const nextTrailingDelivery = rest.length ? parseRecord(rest) : null;
-      if (!sameFile) deliveries = records;
+      // The old trailing line can overlap the probe when it is read again.
+      const fingerprintData = unchangedPrefix && raw.length < 4096
+        ? Buffer.concat([probe, raw.subarray(deliverySnapshot.size - offset)]) : raw;
+      if (!unchangedPrefix) deliveries = records;
       else for (const [eventId, receipt] of records) deliveries.set(eventId, receipt);
       trailingDelivery = nextTrailingDelivery;
-      deliverySnapshot = { dev, ino, size, offset: size - rest.length };
+      deliverySnapshot = { dev, ino, size, offset: size - rest.length, fingerprint: fingerprint(fingerprintData) };
     } catch (error) {
       if (error.code !== 'ENOENT') return error;
       deliveries.clear();
@@ -266,9 +272,20 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       if (fd !== undefined) fs.closeSync(fd);
     }
   };
+  const matchesLegacyDelivery = (job, task) => task.correlationId && job.correlationId === task.correlationId && job.taskId === task.id;
+  const hasDeliveryForJob = (jobId) => {
+    if (trailingDelivery?.eventId && trailingDelivery.jobId === jobId) return true;
+    for (const receipt of deliveries.values()) {
+      if (receipt.jobId === jobId) return true;
+    }
+    return false;
+  };
+  const deliveryReceipt = (task, eventId, job, now) => ({
+    eventId, correlationId: task.correlationId ?? null, taskId: task.id, jobId: job.id, at: iso(now)
+  });
   const writeDelivery = (task, eventId, job, now) => {
     if (!eventId) return;
-    const receipt = { eventId, correlationId: task.correlationId ?? null, taskId: task.id, jobId: job.id, at: iso(now) };
+    const receipt = deliveryReceipt(task, eventId, job, now);
     const separator = deliverySnapshot && deliverySnapshot.offset < deliverySnapshot.size ? '\n' : '';
     fs.appendFileSync(deliveriesFile, `${separator}${JSON.stringify(receipt)}\n`, { mode: 0o600 });
     deliveries.set(eventId, receipt);
@@ -285,7 +302,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       const sameFile = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino &&
         stat.size >= snapshot.size && snapshot.offset === snapshot.size;
       if (sameFile) {
-        probe = readRange(fd, Math.max(0, snapshot.offset - 4096), Math.min(snapshot.offset, 4096));
+        probe = readFingerprintWindow(fd, snapshot.offset);
         unchangedPrefix = fingerprint(probe) === snapshot.fingerprint;
       }
       const reload = !sameFile || !unchangedPrefix ||
@@ -363,6 +380,28 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         } } });
       });
     },
+    backfillDeliveries(events, now) {
+      if (fs.existsSync(deliveriesFile)) return;
+      withLock(file, () => {
+        if (fs.existsSync(deliveriesFile)) return;
+        const existing = [...readAll({ fresh: true }).values()];
+        const lines = [];
+        for (const event of events) {
+          if (!event.id || !event.correlationId) continue;
+          const { task } = normalizeTaskPackage({ ...event.data.taskPackage, correlationId: event.correlationId });
+          const job = existing.find((job) => matchesLegacyDelivery(job, task));
+          if (job) lines.push(JSON.stringify({ ...deliveryReceipt(task, event.id, job, now), backfill: true }) + '\n');
+        }
+        // File existence marks completion, including when no events matched.
+        const tmp = `${deliveriesFile}.${randomUUID()}.tmp`;
+        try {
+          fs.writeFileSync(tmp, lines.join(''), { mode: 0o600 });
+          fs.renameSync(tmp, deliveriesFile);
+        } finally {
+          try { fs.unlinkSync(tmp); } catch {}
+        }
+      });
+    },
     // Atomic submit: an identical task revision is never queued twice.
     submit(task, { now = Date.now(), reassess = false, carry = null, sourceEventId = null } = {}) {
       return withLock(file, () => {
@@ -371,15 +410,15 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
           (trailingDelivery?.eventId === sourceEventId && trailingDelivery.jobId ? trailingDelivery : null));
         // A receipt still counts if its job write failed or the job was removed.
         if (received) return { job: structuredClone(readAll().get(received.jobId) ?? null), duplicate: true };
+        // A miss in a stale index cannot establish that this delivery is new.
+        if (deliveryError) throw new Error(`cannot read assessment deliveries ${deliveriesFile}: ${deliveryError.message}`, { cause: deliveryError });
         const all = readAll({ fresh: !!sourceEventId });
         if (sourceEventId) {
           for (const job of all.values()) {
-            if (task.correlationId && job.correlationId === task.correlationId && job.taskId === task.id) {
+            if (matchesLegacyDelivery(job, task) && !hasDeliveryForJob(job.id)) {
               return { job: structuredClone(job), duplicate: true };
             }
           }
-          // A miss in a stale index cannot establish that this delivery is new.
-          if (deliveryError) throw new Error(`cannot read assessment deliveries ${deliveriesFile}: ${deliveryError.message}`, { cause: deliveryError });
         }
         const revision = taskRevision(task);
         const id = `asm-${slug(task.id)}-${revision}`;
@@ -1561,8 +1600,9 @@ export function createAssessor(overrides = {}) {
       }
       // 1. task packages delivered as coordination records (Orchestrator → Hermes)
       try {
-        for (const e of deps.readEvents()) {
-          if (e.type !== 'objective.submitted' || !e.data || !e.data.taskPackage) continue;
+        const events = [...deps.readEvents()].filter((event) => event.type === 'objective.submitted' && event.data?.taskPackage);
+        store.backfillDeliveries(events, now);
+        for (const e of events) {
           const r = api.submit({ ...e.data.taskPackage, correlationId: e.correlationId, fromCoordination: true }, { sourceEventId: e.id });
           if (r.ok && !r.duplicate) triggered.push({ id: r.job.id, reason: 'task received' });
         }
