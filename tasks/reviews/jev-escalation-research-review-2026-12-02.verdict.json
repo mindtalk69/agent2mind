@@ -1,0 +1,79 @@
+{
+  "verdict": "reject",
+  "reviewer": "kimi/kimi-code/k3.1-pro",
+  "task": "jev-escalation-research",
+  "base": "8bde75b",
+  "head": "93569ed",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 145,
+      "summary": "R1's evidence claim is false: only 33/44 overrides were on best/plausible checks, 11 were on objecting levels, and only 19/44 were accepted; the rest were pending, dispatched, superseded, or cancelled rather than proven merged/accepted."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 147,
+      "summary": "Sixteen MAI-rule flips change the overall escalate rate from 291/369 to 275/369 (74.5%), not roughly 60-70%; lowering confidence alone also cannot flip any confidence+inScope double failure."
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 158,
+      "summary": "R2's claim that empty evidence cannot pass is contradicted by 59 accepts without a snapshot (31 with no evidence object and 28 with null-snapshot evidence); skipping these checks is an unmeasured policy choice, not proven."
+    },
+    {
+      "id": "B4",
+      "severity": "blocking",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 169,
+      "summary": "R3 labels routine review/tail/tests/ui expansion proven from one high-impact core MAI accept; there are no MAI samples for those task types and fallback behavior on unavailable does not establish quality on JEV escalations."
+    },
+    {
+      "id": "B5",
+      "severity": "blocking",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 123,
+      "summary": "The report quotes a complete 20-character probe task, violating the brief's explicit prohibition on full prompts; the text is intentionally not copied into this verdict."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 86,
+      "summary": "201/291 is correct for raw check rows but is not deduplicated by assessment/run; latest-per-correlation gives 148/208 (71.2%), while confidence remains the most common failed gate."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 42,
+      "summary": "Provider totals omit one JEV accept: the snapshot contains 129 JEV assessments (70 accept, 54 escalate, 5 unavailable), plus one MAI accept."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 111,
+      "summary": "The payload join uses the last request per correlation, including later requests; streaming request-to-terminal pairing gives task-length medians 1,418/1,325 and candidate medians 3/3 for accept/escalate, not 1,374/1,174 and 3/2."
+    }
+  ],
+  "checks": [
+    "Reviewed the exact 8bde75b..93569ed diff and both JEV-R1 and JEV-P1 briefs; only the research report changed and git diff --check passed.",
+    "Streamed the original 66 MB coordination snapshot and reproduced 384 requests, 369 completions, 15 failures, 291 escalates, all gate counts, score summaries, and 16 MAI-rule flips.",
+    "Streamed the original 322 MB assessments snapshot, deduplicated 165 IDs by latest updatedAt, and reproduced outcome, type, impact, override, and MAI counts except the provider-total error in S2.",
+    "Tested deduplication by latest correlation ID: 208 escalates and 148 choice-agreeing escalates; confidence/inScope/level failures were 191/160/60.",
+    "Paired all 384 requests to terminal events in stream order; all 369 completions matched and no request remained unmatched, exposing the payload-medians issue in S3.",
+    "Checked source citations from the 93569ed blobs, the cited routing-log merges, and the report for credential/account patterns; no secret or email was found, but B5 is a prohibited complete task quote.",
+    "Required review-file presence and verdict JSON parse verification passed."
+  ],
+  "unverified": [
+    "Historical live registry snapshot per-lane null benchmark counts were not reconstructable from the JSONL snapshots.",
+    "H1-H3 causal explanations, replacement-threshold safety, and MAI quality on the recommended task types have no A/B, replay, or independent routing-quality validation.",
+    "Completion events lack explicit assessment ID/run fields; the deduplicated sensitivity result uses correlation ID as a proxy."
+  ]
+}
