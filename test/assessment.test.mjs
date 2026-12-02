@@ -329,11 +329,109 @@ test('tick picks up a task package delivered through the coordination log, once'
   const s = setup();
   // Coordination is an untrusted channel (S-B3): its project must be a real project under the roots.
   s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
-  s.assessor.deps.readEvents = () => [{ type: 'objective.submitted', correlationId: 'c-1', data: { taskPackage: s.pkg() } }];
+  s.assessor.deps.readEvents = () => [{ type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: s.pkg() } }];
   const tick = await s.assessor.tick();
   assert.equal(tick.triggered[0].reason, 'task received');
   assert.equal(tick.ran[0].state, 'dispatched');
+  assert.equal(s.store.get(tick.ran[0].id).sourceEventId, 'e-1');
   assert.deepEqual((await s.assessor.tick()).triggered, []);
+});
+
+test('coordination replay leaves a cancelled assessment stopped across ticks', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.readEvents = () => [{ type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: s.pkg() } }];
+  const first = await s.assessor.tick();
+  const id = first.ran[0].id;
+  const cancelled = s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' });
+  assert.equal(cancelled.job.state, 'cancelled');
+  const jevCalls = s.jevCalls.length;
+
+  for (let i = 0; i < 3; i += 1) {
+    const tick = await s.assessor.tick();
+    assert.deepEqual(tick.triggered, []);
+    assert.deepEqual(tick.ran, []);
+  }
+  assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 1]]);
+  assert.equal(s.jevCalls.length, jevCalls);
+});
+
+test('coordination replay leaves an accepted legacy assessment closed after a revision formula change', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  const pkg = s.pkg({ impact: 'low' });
+  const event = { type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: pkg } };
+  const { task } = normalizeTaskPackage({ ...pkg, correlationId: event.correlationId });
+  const { impactLevel, ...legacyTask } = task; // Before low impact was included in the revision.
+  assert.notEqual(taskRevision(legacyTask), taskRevision(task));
+  const { job } = s.store.submit({ ...legacyTask, channel: 'coordination' });
+  assert.equal((await s.assessor.run(job.id)).job.state, 'dispatched');
+  assert.equal(s.assessor.decide({ assessmentId: job.id, decision: 'accept', by: 'claude' }).job.state, 'accepted');
+
+  const store = createAssessmentStore({ file: s.store.file });
+  const restarted = s.secondRunner({ store, projectRoots: [path.dirname(s.f.root)], readEvents: () => [event] });
+  const tick = await restarted.tick();
+  assert.deepEqual(tick.triggered, []);
+  assert.deepEqual(tick.ran, []);
+  assert.deepEqual(store.list().map((row) => [row.id, row.state, row.run]), [[job.id, 'accepted', 1]]);
+});
+
+test('a local submission after cancellation starts a new run of the same assessment', (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const pkg = s.pkg();
+  const { job: first } = s.assessor.submit(pkg);
+  assert.equal(s.assessor.decide({ assessmentId: first.id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  const second = s.assessor.submit(pkg);
+  assert.equal(second.duplicate, false);
+  assert.equal(second.job.id, first.id);
+  assert.equal(second.job.state, 'queued');
+  assert.equal(second.job.run, 2);
+});
+
+test('a new coordination event can resubmit a cancelled assessment once', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const pkg = s.pkg();
+  const events = [{ type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: pkg } }];
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.readEvents = () => events;
+  const first = await s.assessor.tick();
+  const id = first.ran[0].id;
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  events.push({ type: 'objective.submitted', id: 'e-2', correlationId: 'c-2', data: { taskPackage: pkg } });
+  const second = await s.assessor.tick();
+  assert.deepEqual(second.triggered, [{ id, reason: 'task received' }]);
+  assert.equal(s.store.get(id).correlationId, 'c-2');
+  assert.equal(s.store.get(id).sourceEventId, 'e-2');
+  assert.equal(s.store.get(id).run, 2);
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  const store = createAssessmentStore({ file: s.store.file });
+  const restarted = s.secondRunner({ store, projectRoots: [path.dirname(s.f.root)], readEvents: () => events });
+  assert.deepEqual((await restarted.tick()).triggered, []);
+  assert.deepEqual(store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 2]]);
+});
+
+test('coordination deliveries of an already queued revision stay consumed after cancellation', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const events = [1, 2].map((n) => ({
+    type: 'objective.submitted', id: `e-${n}`, correlationId: `c-${n}`, data: { taskPackage: s.pkg() }
+  }));
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.readEvents = () => events;
+  const first = await s.assessor.tick({ maxRuns: 0 });
+  assert.equal(first.triggered.length, 1);
+  const { id } = first.triggered[0];
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  assert.deepEqual((await s.assessor.tick()).triggered, []);
+  assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 1]]);
 });
 
 test('localEligibility blocks a stale snapshot and a non-local assignment source', () => {

@@ -203,6 +203,17 @@ function withLock(file, fn) {
 export function createAssessmentStore({ file = defaultAssessmentStore(), policyFile = null } = {}) {
   const policies = policyFile || path.join(path.dirname(file), 'assessment-policies.json');
   let jobs = new Map();
+  // A resubmission can replace the latest snapshot of a job at the same revision.
+  // Keep delivery receipts from earlier runs as well as the current one.
+  let deliveries = new Map();
+  const provisionalDeliveries = new Map();
+  const eventKey = (id) => `event:${id}`;
+  const legacyKey = (correlationId, taskId) => JSON.stringify([correlationId, taskId]);
+  const indexDeliveries = (index, job) => {
+    if (job.sourceEventId) index.set(eventKey(job.sourceEventId), job.id);
+    else if (job.correlationId && job.taskId) index.set(legacyKey(job.correlationId, job.taskId), job.id);
+    if (job.lastDuplicateSourceEventId) index.set(eventKey(job.lastDuplicateSourceEventId), job.id);
+  };
   let snapshot = null;
   let tail = Buffer.alloc(0);
   let tailUndo = null;
@@ -248,10 +259,14 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       };
       // Stage records before changing the cache so a failed read can be retried.
       const updatedJobs = new Map();
+      const updatedDeliveries = new Map();
       let start = 0;
       for (let end; (end = raw.indexOf(10, start)) !== -1; start = end + 1) {
         const job = parse(raw.subarray(start, end).toString('utf8'));
-        if (job) updatedJobs.set(job.id, job);
+        if (job) {
+          updatedJobs.set(job.id, job);
+          indexDeliveries(updatedDeliveries, job);
+        }
       }
       const nextTail = Buffer.from(raw.subarray(start));
       const provisional = parse(nextTail.toString('utf8'));
@@ -272,11 +287,15 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         }
         for (const [id, job] of updatedJobs) jobs.set(id, job);
       }
+      if (reload) deliveries = updatedDeliveries;
+      else for (const [key, id] of updatedDeliveries) deliveries.set(key, id);
+      provisionalDeliveries.clear();
       tailUndo = null;
       if (provisional) {
         const { id } = provisional;
         tailUndo = { id, had: jobs.has(id), value: jobs.get(id) };
         jobs.set(id, provisional);
+        indexDeliveries(provisionalDeliveries, provisional);
       }
       tail = nextTail;
       snapshot = nextSnapshot;
@@ -321,13 +340,22 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     // Atomic submit: an identical task revision is never queued twice.
-    submit(task, { now = Date.now(), reassess = false, carry = null } = {}) {
+    submit(task, { now = Date.now(), reassess = false, carry = null, sourceEventId = null } = {}) {
       return withLock(file, () => {
+        const all = readAll();
+        if (sourceEventId) {
+          const source = eventKey(sourceEventId);
+          const legacy = task.correlationId && legacyKey(task.correlationId, task.id);
+          const received = deliveries.get(source) || provisionalDeliveries.get(source)
+            || deliveries.get(legacy) || provisionalDeliveries.get(legacy);
+          if (received) return { job: structuredClone(all.get(received)), duplicate: true };
+        }
         const revision = taskRevision(task);
         const id = `asm-${slug(task.id)}-${revision}`;
-        const all = readAll();
         const existing = all.get(id);
         if (existing && !reassess && existing.state !== 'cancelled' && existing.state !== 'superseded') {
+          // Consume a distinct delivery of an already-submitted revision without changing its run.
+          if (sourceEventId) write({ ...existing, lastDuplicateSourceEventId: sourceEventId });
           return { job: structuredClone(existing), duplicate: true };
         }
         if (existing && reassess && ACTIVE_STATES.has(existing.state)) return { job: structuredClone(existing), duplicate: true };
@@ -340,6 +368,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const job = {
           schema: 1, id, taskId: task.id, project: task.project, revision,
           correlationId: task.correlationId || (existing && existing.correlationId) || `asm-${slug(task.id)}-${randomUUID().slice(0, 8)}`,
+          ...(sourceEventId ? { sourceEventId } : {}),
           state: 'queued', run: existing ? (existing.run || 1) + 1 : 1,
           // Evidence is reused through the TTL cache, never copied from an older run.
           task, steps: {},
@@ -1112,7 +1141,7 @@ export function createAssessor(overrides = {}) {
 
   const api = {
     deps,
-    submit(input, { reassess = false, channel = null } = {}) {
+    submit(input, { reassess = false, channel = null, sourceEventId = null } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
       // The channel decides trust. An explicit option (MCP) or a coordination event wins over a
@@ -1125,7 +1154,7 @@ export function createAssessor(overrides = {}) {
         task.projectRoot = paths.projectRoot;
         if (paths.brief) task.brief = paths.brief;
       }
-      const { job, duplicate } = store.submit(task, { now: deps.now(), reassess });
+      const { job, duplicate } = store.submit(task, { now: deps.now(), reassess, sourceEventId });
       if (!duplicate && !input.fromCoordination) {
         emit(job, 'objective.submitted', { from: task.authorization.by, to: 'hermes', actor: task.authorization.by, status: 'sent', detail: `task ${task.id} submitted for assessment`, data: { taskRef: { id: task.id, taskType: task.taskType, files: task.files, dispatch: task.authorization.dispatch } } });
       }
@@ -1504,7 +1533,7 @@ export function createAssessor(overrides = {}) {
       try {
         for (const e of deps.readEvents()) {
           if (e.type !== 'objective.submitted' || !e.data || !e.data.taskPackage) continue;
-          const r = api.submit({ ...e.data.taskPackage, correlationId: e.correlationId, fromCoordination: true });
+          const r = api.submit({ ...e.data.taskPackage, correlationId: e.correlationId, fromCoordination: true }, { sourceEventId: e.id });
           if (r.ok && !r.duplicate) triggered.push({ id: r.job.id, reason: 'task received' });
         }
       } catch { /* the log may be unreadable for this account */ }
