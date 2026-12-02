@@ -5,19 +5,20 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
-import { validTaskAssessment } from '../src/plan.mjs';
+import { createPlanStore, validTaskAssessment } from '../src/plan.mjs';
 
-function setup(t, verdict, { unsurePolicy, assessMai } = {}) {
+function setup(t, verdict, { unsurePolicy, assessMai, assess } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-jev-policy-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
+  const planStore = createPlanStore({ file: path.join(dir, 'plans.jsonl') });
   const agent = { id: 'codex', enabled: true, ready: true, dispatchable: true,
     currentModel: 'test-model', models: [{ id: 'test-model', available: true }] };
   const events = [];
   const dispatched = [];
   const jev = t.mock.fn(async () => verdict);
   const assessor = createAssessor({
-    store, cache: createEvidenceCache({ file: null }),
+    store, planStore, cache: createEvidenceCache({ file: null }),
     config: { assessor: { provider: 'jev', fallback: !!assessMai, assessMai, unsurePolicy } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
@@ -31,7 +32,7 @@ function setup(t, verdict, { unsurePolicy, assessMai } = {}) {
     aa: async () => ({ ok: false, error: 'offline fixture' }),
     modelgrep: async () => ({ ok: false, error: 'offline fixture' }),
     ranking: async () => ({ ok: false, error: 'offline fixture' }),
-    jev,
+    jev, assess,
     dispatch: async ({ job }) => { dispatched.push(job.id); return { ok: true }; }
   });
   const submit = (impact, extra = {}) => assessor.submit({
@@ -40,7 +41,7 @@ function setup(t, verdict, { unsurePolicy, assessMai } = {}) {
     brief: path.join(dir, 'brief.md'), authorization: { by: 'claude', dispatch: true },
     impact, routine: true, ...extra
   }).job;
-  return { assessor, store, submit, events, dispatched, jev };
+  return { assessor, store, planStore, submit, events, dispatched, jev };
 }
 
 const escalation = (confidence, level, inScope) => ({
@@ -121,6 +122,63 @@ test('an MS Decision fallback escalation stays held after JEV is unavailable', a
   assert.equal(job.state, 'awaiting-orchestrator');
   assert.equal(job.steps.jev.outcome, 'escalate');
   assert.equal(s.events.find((event) => event.type === 'assessment.blocked').data.jevClass, null);
+});
+
+test('an unsure escalation with no provider stays held', async (t) => {
+  const s = setup(t, null, {
+    assess: async () => ({ ...escalation(0.2, 'best', 0.9), outcome: 'escalate' })
+  });
+  const { job } = await s.assessor.run(s.submit('low').id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.equal(job.steps.jev.outcome, 'escalate');
+  assert.equal(job.steps.jev.provider, null);
+  assert.notEqual(job.steps.jev.via, 'policy-unsure');
+  assert.deepEqual(s.dispatched, []);
+});
+
+test('an explicit high impact level holds a routine package when JEV is unsure', async (t) => {
+  const s = setup(t, escalation(0.2, 'best', 0.9));
+  const routine = s.submit('routine');
+  const high = s.submit('routine', { impactLevel: 'high' });
+  const { job } = await s.assessor.run(high.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.equal(job.task.impactLevel, 'high');
+  assert.equal(job.steps.jev.jevClass, 'unsure');
+  assert.equal(s.store.get(routine.id).state, 'superseded');
+  assert.deepEqual(s.dispatched, []);
+});
+
+test('a high-impact plan task holds a linked low-impact package when JEV is unsure', async (t) => {
+  const s = setup(t, escalation(0.2, 'best', 0.9));
+  const low = s.submit('low', { planId: 'plan-test', planRevision: 1, planTaskId: 'T1' });
+  s.planStore.draft({
+    id: 'plan-test', project: low.project, projectRoot: low.task.projectRoot,
+    objective: low.task.objective, tasks: [{ id: 'T1', impact: 'high' }]
+  });
+  const { job } = await s.assessor.run(low.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.equal(job.task.impactLevel, 'low');
+  assert.equal(job.steps.jev.outcome, 'escalate');
+  assert.equal(job.steps.jev.jevClass, 'unsure');
+  assert.equal(job.steps.jev.impactLevel, 'high');
+  assert.deepEqual(s.dispatched, []);
+});
+
+test('reassessing a stored low-impact package preserves its eligibility for the unsure policy', async (t) => {
+  const s = setup(t, escalation(0.5, 'best', 0.9));
+  const first = s.submit('low');
+  assert.equal((await s.assessor.run(first.id)).job.state, 'dispatched');
+  assert.equal(s.assessor.decide({ assessmentId: first.id, decision: 'accept', by: 'claude' }).ok, true);
+
+  const reassessed = s.assessor.decide({ assessmentId: first.id, decision: 'reassess', by: 'claude' });
+  assert.equal(reassessed.ok, true);
+  assert.equal(reassessed.job.id, first.id);
+  assert.equal(reassessed.job.run, first.run + 1);
+  const { job } = await s.assessor.run(first.id);
+  assert.equal(job.task.impactLevel, 'low');
+  assert.equal(job.state, 'dispatched');
+  assert.equal(job.steps.jev.via, 'policy-unsure');
+  assert.deepEqual(s.dispatched, [first.id, first.id]);
 });
 
 test('revising a task from low to moderate changes its assessment revision', (t) => {
