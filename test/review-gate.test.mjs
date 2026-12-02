@@ -494,11 +494,39 @@ for (const state of ['queued', 'awaiting-orchestrator']) test(`the tick drops a 
   assert.equal(s.store.get(s.job.id).state, 'verifying');
 });
 
-test('runJob drops a gate review with a superseded parent', async (t) => {
+for (const state of ['blocked', 'needs-clarification']) test(`the tick drops a ${state} gate review only after its parent moves on`, async (t) => {
+  const s = setup(t);
+  await s.assessor.tick({ maxRuns: 0 });
+  const [review] = s.reviews();
+  if (state === 'blocked') {
+    fs.writeFileSync(path.join(s.root, 'docs/agents/fleet.json'), JSON.stringify({ lanes: [] }));
+  } else {
+    s.store.put({ ...review, task: { ...review.task, verify: '' } });
+  }
+  const held = await s.assessor.run(review.id);
+  assert.equal(held.job.state, state);
+  assert.equal(held.job.steps.dispatch, undefined);
+
+  // Keep the parent's review gate from independently escalating the held review.
+  const supervisor = createAssessor({ ...s.options, readRoles: () => roles('disabled') });
+  await supervisor.tick({ maxRuns: 0 });
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  assert.equal(s.store.get(review.id).state, state);
+
+  s.store.put({ ...s.store.get(s.job.id), run: 2 });
+  await supervisor.tick({ maxRuns: 0 });
+  const dropped = s.store.get(review.id);
+  assert.equal(dropped.state, 'cancelled');
+  assert.equal(dropped.summary, `gate review dropped: implementation attempt ${s.job.id} run 1 is no longer verifying (verifying)`);
+  assert.deepEqual(dropped.requires, []);
+});
+
+test('runJob drops a gate review with a superseded parent even without an eligible reviewer', async (t) => {
   const s = setup(t);
   await s.assessor.tick({ maxRuns: 0 });
   const [review] = s.reviews();
   s.store.put({ ...s.job, state: 'superseded' });
+  fs.writeFileSync(path.join(s.root, 'docs/agents/fleet.json'), JSON.stringify({ lanes: [] }));
 
   const result = await s.assessor.run(review.id);
 

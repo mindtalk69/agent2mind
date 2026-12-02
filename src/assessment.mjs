@@ -65,7 +65,7 @@ export const JOB_STATES = Object.freeze([
 ]);
 const ACTIVE_STATES = new Set(['queued', 'running']);
 const OPEN_STATES = new Set(['queued', 'running', 'qualified', 'blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown']);
-const PENDING_GATE_REVIEW_STATES = new Set(['queued', 'qualified', 'awaiting-orchestrator']);
+const PENDING_GATE_REVIEW_STATES = new Set(['queued', 'qualified', 'awaiting-orchestrator', 'blocked', 'needs-clarification']);
 
 const sha = (value, n = 16) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex').slice(0, n);
 const list = (v) => (Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : v == null || v === '' ? [] : [String(v)]);
@@ -1011,6 +1011,13 @@ export function createAssessor(overrides = {}) {
       if (!job.steps.ack) {
         emit(job, 'hermes.acknowledged', { status: 'acknowledged', to: 'claude', capabilitySnapshot: deps.readRegistryVersion(), detail: `Hermes received ${job.taskId} (revision ${job.revision}${job.run > 1 ? ', run ' + job.run : ''})` });
         job = stage(job, 'ack', { resumed: !!job.resumed });
+      }
+      // Drop a stale gate review before a hold can leave it waiting for the Orchestrator.
+      if (t.reviewOf && job.steps.dispatch == null) {
+        const parent = store.get(t.reviewOf.assessmentId);
+        if (!verifyingReviewAttempt(parent, t.reviewOf)) {
+          return { ok: true, job: report(job, 'cancelled', gateReviewDropSummary(t.reviewOf, parent)) };
+        }
       }
       // clarification -------------------------------------------------------------------------
       const { missing } = normalizeTaskPackage(t);
