@@ -73,7 +73,8 @@ export const ADAPTERS = {
   // (@deepseek-ai/dsh-credentials-local disabled: true), so a DeepSeek provider
   // binding is read from the environment only. Like CodeBuddy, the base URL is
   // an override of the CLI's built-in endpoint and is exported only when the
-  // provider record sets one; native means dsh's own credentials store.
+  // provider record sets one that differs from the kind default (the bare
+  // default would 404); native means dsh's own credentials store.
   dsh: {
     id: 'dsh',
     label: 'DSH',
@@ -400,6 +401,37 @@ export function clineConfig(raw, provider, { model = '', home = process.env.HOME
   return { file: path.join(home, '.cline', 'data', 'settings', 'providers.json'), after: JSON.stringify(j, null, 2) + '\n', kind: 'cline provider config' };
 }
 
+// dsh compares its endpoint with the kind default. The Settings form prefill
+// can come back with a different host case or an explicit default port
+// (`https://API.DEEPSEEK.COM`, `https://api.deepseek.com:443/`), and
+// `canonicalEndpoint` returns the given text unchanged for those, so the
+// final comparison uses URL's own normalization: the host is lowercased and
+// a scheme's default port is dropped. The normalized `URL.href`s (trailing
+// slashes removed) are compared whole, so a query or fragment difference
+// counts as different — an endpoint that differs from the kind default only
+// by a query is still an override. Unparseable input falls back to the
+// trimmed string comparison. Other kinds keep comparing through
+// `canonicalEndpoint` alone. `envFileContent` reuses this to decide whether
+// a preserved endpoint line is the stale kind default or an operator value.
+export function sameEndpoint(a, b) {
+  const ta = String(a || '').trim().replace(/\/+$/, '');
+  const tb = String(b || '').trim().replace(/\/+$/, '');
+  if (ta === tb) return true;
+  try {
+    return new URL(ta).href.replace(/\/+$/, '') === new URL(tb).href.replace(/\/+$/, '');
+  } catch { return false; }
+}
+
+// The endpoint a dsh-style adapter treats as "no override": the kind's own
+// default. `providerEnv` compares against it and exports nothing when the
+// configured endpoint matches; `providerEnvExportInfo` records the same pair
+// as `defaultOnly` so a preserved line for that variable is dropped only when
+// its value is exactly this default.
+export function kindDefaultEndpoint(kind) {
+  const meta = kindMeta(kind);
+  return canonicalEndpoint(kind, meta.endpointDefault || meta.baseUrl || '');
+}
+
 export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
   const out = {};
   const meta = kindMeta(provider.kind);
@@ -415,13 +447,17 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
   }
   // dsh (headless profile) reads a DeepSeek binding from the environment. The
   // kind's default base URL is not written: dsh has its own built-in endpoint,
-  // so DEEPSEEK_BASE_URL is exported only when the provider record sets one —
-  // the same "override only" rule CodeBuddy's tencent kind follows.
+  // and overriding it with the bare host breaks every request with HTTP_404
+  // (DSH1b). The Settings form prefills the kind default, so a cleared field
+  // can come back as that default — with or without a trailing slash it is
+  // canonicalized away and exports nothing, the same "override only" rule
+  // CodeBuddy's tencent kind follows.
   if (agentId === 'dsh') {
     const base = provider.endpoint || provider.baseUrl
       ? canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl)
       : '';
-    if (base) out[providerEndpointKey(provider)] = base;
+    const builtIn = kindDefaultEndpoint(provider.kind);
+    if (base && !sameEndpoint(base, builtIn)) out[providerEndpointKey(provider)] = base;
     if (keyValue) out[providerEnvKey(provider)] = keyValue;
     else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;
     return out;
