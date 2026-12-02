@@ -39,10 +39,14 @@ import {
 //   - only lanes assigned in the project's own fleet.json are eligible;
 //   - recommend_model ranks, it never promotes an unassigned agent;
 //   - external benchmarks are advisory and never reorder eligibility;
-//   - JEV escalate / no key / error / silence is unverified, never accepted;
+//   - only the recorded unsure policy can clear a JEV escalation without an
+//     Orchestrator decision; no key / error / silence stays unverified;
 //   - dispatch happens only when the Orchestrator's package authorizes it and,
 //     for plan-backed work, the current plan revision's dispatch gate passes;
 //   - a worker failure is reported to the Orchestrator, never auto-recovered.
+
+const UNSURE_POLICY_REF = 'jev-unsure-policy/2026-12-01';
+const UNSURE_POLICY_DEFAULTS = Object.freeze({ low: 'proceed', moderateMaxConfidence: 0.4, high: 'hold' });
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
   assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
@@ -80,6 +84,9 @@ function canonical(value) {
 export function normalizeTaskPackage(input = {}) {
   const t = input && typeof input === 'object' ? input : {};
   const auth = t.authorization && typeof t.authorization === 'object' ? t.authorization : {};
+  // Internal retries resubmit normalized packages with impact already collapsed.
+  const impactLevel = t.impact === 'high' ? 'high'
+    : t.impact === 'low' || (t.impact === 'routine' && t.impactLevel === 'low') ? 'low' : 'moderate';
   const task = {
     id: t.id ? String(t.id) : slug(t.objective),
     project: t.project ? String(t.project) : (t.projectRoot ? path.basename(String(t.projectRoot)) : null),
@@ -96,6 +103,7 @@ export function normalizeTaskPackage(input = {}) {
     dependsOn: list(t.dependsOn),
     permissions: list(t.permissions),
     impact: t.impact === 'high' ? 'high' : 'routine',
+    impactLevel,
     routine: t.routine === true && t.impact !== 'high',
     brief: t.brief ? String(t.brief) : null,
     base: t.base ? String(t.base) : null,
@@ -152,6 +160,8 @@ export function taskRevision(task) {
     acceptance: t.acceptance, files: t.files, verify: t.verify, taskType: t.taskType,
     capabilities: t.capabilities, tools: t.tools, constraints: t.constraints, dependsOn: t.dependsOn,
     permissions: t.permissions, impact: t.impact, recovery: t.recovery, dispatch: !!(t.authorization && t.authorization.dispatch),
+    // Keep existing high and routine revision IDs. Only low adds a new distinction.
+    ...(t.impactLevel === 'low' ? { impactLevel: 'low' } : {}),
     planId: t.planId, planRevision: t.planRevision, planTaskId: t.planTaskId, ...(t.reviewOf ? { reviewOf: t.reviewOf } : {})
   }));
 }
@@ -699,7 +709,13 @@ export function createAssessor(overrides = {}) {
     inbox: overrides.inbox || writeInbox,
     routingLog: overrides.routingLog || appendRoutingLog,
     owner: overrides.owner || `${process.pid}@${process.env.USER || 'unknown'}`,
-    config: { ...ASSESSMENT_DEFAULTS, ...(overrides.config || {}) },
+    config: {
+      ...ASSESSMENT_DEFAULTS, ...overrides.config,
+      assessor: {
+        ...overrides.config?.assessor,
+        unsurePolicy: { ...UNSURE_POLICY_DEFAULTS, ...overrides.config?.assessor?.unsurePolicy }
+      }
+    },
     // Crash injection for restart tests: throw after the named stage persists.
     crashAfter: overrides.crashAfter || null
   };
@@ -825,6 +841,7 @@ export function createAssessor(overrides = {}) {
       const fleet = deps.readFleet(t.projectRoot);
       const linkedPlan = t.planId ? deps.planStore.get(t.planId) : null;
       const linkedTask = linkedPlan?.tasks.find((row) => row.id === planTaskId);
+      const impactLevel = t.impact === 'high' || linkedTask?.impact === 'high' ? 'high' : t.impactLevel ?? 'moderate';
       const local = checkLocalEligibility(t, caps, fleet, linkedPlan);
       local.registryVersion = deps.readRegistryVersion();
       emit(job, 'assessment.local.checked', {
@@ -931,15 +948,40 @@ export function createAssessor(overrides = {}) {
         } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
         const accepted = !!(res && res.ok && res.outcome === 'accept');
         verification = { key, outcome: accepted ? 'accept' : res && res.ok && res.outcome === 'escalate' ? 'escalate' : 'unavailable', error: res && res.error ? res.error : null, probability: res ? res.probability ?? null : null, confidence: res ? res.confidence ?? null : null, provider: res?.provider ?? null, model: res?.model ?? null, fetchedAt: res?.fetchedAt ?? null, via: res?.via ?? null };
+        if (verification.outcome === 'escalate' && (verification.provider === 'jev' || verification.provider == null)) {
+          const { confidence } = verification;
+          const { inScope = null, level = null } = res;
+          const agrees = level === 'best' || level === 'plausible';
+          const objects = !agrees && (confidence >= 0.4 || (inScope != null && inScope < 0.5));
+          const jevClass = objects ? 'objects' : 'unsure';
+          verification = { ...verification, jevClass, impactLevel, inScope, level };
+
+          const { unsurePolicy } = deps.config.assessor;
+          const canProceed = impactLevel !== 'high' && (impactLevel === 'moderate'
+            ? confidence != null && confidence < unsurePolicy.moderateMaxConfidence
+            : unsurePolicy[impactLevel] === 'proceed');
+          if (jevClass === 'unsure' && canProceed) {
+            verification = { ...verification, outcome: 'accept', via: 'policy-unsure', jevOutcome: 'escalate', policyRef: UNSURE_POLICY_REF };
+          }
+        }
         job = stage(job, 'jev', verification);
         if (accepted) {
           emit(job, 'assignment.verified', { to: 'claude', status: 'verified', agent: local.proposed.agent, detail: `JEV accepted ${local.proposed.agent}/${local.proposed.model}`, data: { probability: verification.probability, confidence: verification.confidence } });
           if (t.routine && t.impact !== 'high') store.writePolicy(key, { registryVersion: local.registryVersion || null, verdict: 'accept', probability: verification.probability, confidence: verification.confidence, provider: verification.provider, assessorModel: verification.model, fetchedAt: verification.fetchedAt, agent: local.proposed.agent, model: local.proposed.model, taskType: t.taskType, project: t.project, reviewedAt: iso(deps.now()), expiresAt: iso(deps.now() + deps.config.policyTtlMs), assessmentId: job.id });
+        } else if (verification.via === 'policy-unsure') {
+          const { probability, confidence, inScope, level, policyRef } = verification;
+          emit(job, 'assignment.verified', {
+            to: 'claude', status: 'verified', agent: local.proposed.agent,
+            detail: `JEV escalate (unsure) p=${probability ?? 'unknown'} conf=${confidence ?? 'unknown'} inScope=${inScope ?? 'unknown'} level=${level ?? 'unknown'}, proceeded under ${policyRef} (impact ${impactLevel})`,
+            data: verification
+          });
         }
       }
       if (verification.outcome !== 'accept') {
         const why = verification.outcome === 'escalate' ? 'JEV escalated the routing decision' : `JEV is unavailable (${verification.error || 'no answer'})`;
-        return { ok: true, job: block(job, `${why}; assignment is unverified and held`, ['orchestrator-decision'], 'awaiting-orchestrator', { verification }) };
+        return { ok: true, job: block(job, `${why}; assignment is unverified and held`, ['orchestrator-decision'], 'awaiting-orchestrator', {
+          verification, jevClass: verification.jevClass ?? null, impactLevel
+        }) };
       }
 
       // authorize + dispatch ------------------------------------------------------------------
@@ -1526,7 +1568,13 @@ export function assessmentSummary(job, local, evidence, verification, now = Date
   const p = local.proposed;
   const records = (evidence.records || []).filter((r) => r.requested && r.requested.agent === p.agent);
   const ev = records.map((r) => `${r.source} ${r.status}${r.matched ? ' ' + (r.matched.slug || r.matched.id) : ''}${r.fetchedAt ? ` (${ageText(now - Date.parse(r.fetchedAt))}${r.cached ? ', cached' : ''})` : ''}`).join('; ') || 'none';
-  const jev = verification.via === 'policy' ? `Reused JEV-reviewed policy ${verification.policyRef}` : verification.via === 'orchestrator-override' ? `JEV ${verification.jevOutcome}${verification.probability != null ? ' p=' + verification.probability : ''}, overruled by ${verification.overriddenBy}: ${verification.note}` : `JEV ${verification.outcome}${verification.probability != null ? ' p=' + verification.probability : ''}`;
+  const probability = verification.probability != null ? ` p=${verification.probability}` : '';
+  let jev = `JEV ${verification.outcome}${probability}`;
+  if (verification.via === 'policy') jev = `Reused JEV-reviewed policy ${verification.policyRef}`;
+  if (verification.via === 'orchestrator-override') jev = `JEV ${verification.jevOutcome}${probability}, overruled by ${verification.overriddenBy}: ${verification.note}`;
+  if (verification.via === 'policy-unsure') {
+    jev = `JEV escalate (unsure) p=${verification.probability ?? 'unknown'} conf=${verification.confidence ?? 'unknown'}, proceeded under jev-unsure-policy (impact ${verification.impactLevel})`;
+  }
   return `Selected ${p.agent}/${p.model}${p.reasoning ? ' (' + p.reasoning + ')' : ''}: assigned, ready and dispatchable in ${job.project}${p.rank ? `, recommend_model rank #${p.rank}` : ', not ranked by recommend_model'}, ${local.shortlist.length} eligible lane(s). Evidence: ${ev}. ${jev}.`;
 }
 
