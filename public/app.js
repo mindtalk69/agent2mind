@@ -9906,9 +9906,16 @@ function renderPlan(plan) {
   const el = $('#plan');
   const changes = (plan && plan.changes) || [];
   const syncs = ((plan && plan.syncs) || []).filter((s) => s.action !== 'skip');
+  const warnings = (plan && Array.isArray(plan.warnings)) ? plan.warnings : [];
+  const warnHtml = warnings.length ? `<div class="plan-warn"><b>Warnings</b>${warnings.map((w) => `<div>${esc(w)}</div>`).join('')}</div>` : '';
   if (!changes.length && !syncs.length) {
-    el.className = 'plan empty';
-    el.textContent = 'Nothing to change — the strategy matches every writable target.';
+    if (warnings.length) {
+      el.className = 'plan';
+      el.innerHTML = warnHtml + '<div class="plan-empty-note">No file changes. Review the warnings above.</div>';
+    } else {
+      el.className = 'plan empty';
+      el.textContent = 'Nothing to change — the strategy matches every writable target.';
+    }
   } else {
     const changesHtml = changes.map((c) => `<div class="chg">
       <div class="t">[${esc(c.kind)}] <b>${esc(c.file)}</b></div>
@@ -9920,7 +9927,7 @@ function renderPlan(plan) {
       <div class="m">${s.source ? esc(s.source) : esc(s.reason || '')}${s.target ? ' → ' + esc(s.target) : ''}${s.reason && s.source ? ' · ' + esc(s.reason) : ''}</div>
     </div>`).join('');
     el.className = 'plan';
-    el.innerHTML = changesHtml + syncHtml;
+    el.innerHTML = warnHtml + changesHtml + syncHtml;
   }
   $('#privileged').innerHTML = plan && plan.privileged.length ? `<div class="priv"><b>needs sudo (not writable by this account)</b><div>${esc(plan.privileged[0].reason)}</div><pre>${esc(plan.privileged[0].commands.join('\n'))}</pre></div>` : '';
   $('#apply').disabled = !plan || (!changes.length && !syncs.some((s) => s.action === 'symlink' || s.action === 'mcp'));
