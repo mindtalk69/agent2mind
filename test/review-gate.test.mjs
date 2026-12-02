@@ -354,6 +354,16 @@ test('a no-findings first sentence may continue with prose that has no finding i
   assert.equal(consistent(accepted, verdict({ findings: [finding()] })), false);
 });
 
+test('prose after a no-findings declaration cannot hide a finding', () => {
+  const accepted = '## Findings\n**No findings.** There are no blocking, should-fix, or note findings for this diff. The suite is green.';
+  assert.equal(consistent('## Findings\nNo findings. Clean prose.\nNone. See B1.', verdict()), false);
+  assert.equal(consistent('## Findings\nNo findings.\nSee B1 for details.', verdict()), false);
+  assert.equal(consistent('## Findings\nNo findings. Blocking: missing input validation.', verdict()), false);
+  assert.equal(consistent('## Findings\nNo findings. (should-fix) x', verdict()), false);
+  assert.equal(consistent(accepted, verdict()), true);
+  assert.equal(consistent(accepted + '\nThe suite is green.', verdict()), true);
+});
+
 test('readVerdicts reads exact worktree branch, handles missing files and never reads project-root artifacts', async (t) => {
   const s = setup(t);
   await s.assessor.tick();

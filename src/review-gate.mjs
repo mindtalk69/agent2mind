@@ -85,6 +85,10 @@ export function consistent(reportMd, verdict) {
   let inFinding = false;
   let declaredNoFindings = false;
   let fenced = false;
+  // Unanchored finding id, and a positive severity declaration ("Blocking:" or "(should-fix)").
+  const findingId = /\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i;
+  const positiveSeverity = /(?:(blocking|should[- ]fix|notes?)\s*:|[([]\s*(blocking|should[- ]fix|note)\s*[)\]])/i;
+  const hidesFinding = (text) => findingId.test(text) || positiveSeverity.test(text);
   for (const line of reportMd.split(/\r?\n/)) {
     if (/^\s*(```|~~~)/.test(line)) {
       if (section && !inFinding) return false;
@@ -98,14 +102,16 @@ export function consistent(reportMd, verdict) {
     const clean = (entry || line.replace(/^\s*\|\s*/, '')).replace(/[*`]/g, '').trim();
     const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.exec(clean)?.[1];
     // The declaration may be the whole line, or the first sentence of a prose line.
-    // Prose after "." or "!" is ignored unless it contains a finding id.
+    // It counts only when the trailing prose has no finding id and no positive severity.
     const declared = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)(?:([.!])([\s\S]*))?$/i.exec(clean);
-    const noFindings = !!declared && !/\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.test(declared[2] || '');
+    const noFindings = !!declared && !hidesFinding(declared[2] || '');
     if (section && !heading) {
       // Reject Markdown block syntax, including ordered list markers that
       // the entry parser does not handle.
       if (declaredNoFindings
           && /^\s*(?:[|>]|(?:[-*+]|\d+[.)])(?:\s|$)|(?:-{2,}|={2,}|\*{3,}|_{3,})\s*$)/.test(line)) return false;
+      // Later lines are judged whole: a mid-line id or severity still contradicts the declaration.
+      if (declaredNoFindings && hidesFinding(clean)) return false;
       if (noFindings) declaredNoFindings = true;
     }
     if (!entry) {
