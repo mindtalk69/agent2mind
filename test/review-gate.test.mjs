@@ -444,7 +444,122 @@ test('reviewer routing still requires JEV acceptance', async (t) => {
   // JEV held the review before dispatch. That review stays reported; the parent stays verifying
   // so the Orchestrator can still authorize it. A dispatched or failed review still returns the parent.
   assert.equal(s.store.get(s.job.id).state, 'verifying');
+  assert.equal(s.reviews()[0].state, 'awaiting-orchestrator');
   assert.match(s.reviews()[0].summary, /JEV/);
+});
+
+test('the tick drops a qualified gate review when its parent is accepted', async (t) => {
+  const s = setup(t);
+  const caps = s.options.readCaps();
+  const reviewer = caps.agents.find(({ id }) => id === 'dsh');
+  reviewer.capacity.status = 'busy';
+  const options = { ...s.options, readCaps: () => caps };
+  const assessor = createAssessor(options);
+  await assessor.tick();
+  const [review] = s.reviews();
+  assert.equal(review.state, 'qualified');
+  assert.deepEqual(review.requires, ['capacity']);
+
+  assert.equal(assessor.decide({ assessmentId: s.job.id, decision: 'accept', by: 'claude' }).ok, true);
+  reviewer.capacity.status = 'idle';
+  const eventStart = s.events.length;
+  await Promise.all([assessor.tick(), createAssessor({ ...options, owner: 'other-supervisor' }).tick()]);
+
+  const dropped = s.store.get(review.id);
+  assert.equal(dropped.state, 'cancelled');
+  assert.equal(dropped.run, review.run);
+  assert.equal(dropped.summary, `gate review dropped: implementation attempt ${s.job.id} run 1 is no longer verifying (accepted)`);
+  assert.deepEqual(dropped.requires, []);
+  assert.equal(dropped.steps.dispatch, undefined);
+  assert.equal(s.dispatches.length, 0);
+  assert.deepEqual(s.events.slice(eventStart).filter(({ data }) => data.assessmentId === review.id)
+    .map(({ type, status, to, severity, requires }) => ({ type, status, to, severity, requires })),
+  [{ type: 'supervision.report', status: 'cancelled', to: 'claude', severity: 'info', requires: [] }]);
+});
+
+for (const state of ['queued', 'awaiting-orchestrator']) test(`the tick drops a gate review in ${state} for an old run`, async (t) => {
+  const s = setup(t);
+  const assessor = createAssessor({ ...s.options, assess: async () => ({ ok: true, outcome: 'escalate' }) });
+  await assessor.tick({ maxRuns: state === 'queued' ? 0 : 1 });
+  const [review] = s.reviews();
+  assert.equal(review.state, state);
+
+  // Keep the assessment ID but replace its attempt, as on reassessment.
+  s.store.put({ ...s.store.get(s.job.id), run: 2 });
+  await assessor.tick({ maxRuns: 0 });
+
+  const dropped = s.store.get(review.id);
+  assert.equal(dropped.state, 'cancelled');
+  assert.equal(dropped.summary, `gate review dropped: implementation attempt ${s.job.id} run 1 is no longer verifying (verifying)`);
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+});
+
+for (const state of ['blocked', 'needs-clarification']) test(`the tick drops a ${state} gate review only after its parent moves on`, async (t) => {
+  const s = setup(t);
+  await s.assessor.tick({ maxRuns: 0 });
+  const [review] = s.reviews();
+  if (state === 'blocked') {
+    fs.writeFileSync(path.join(s.root, 'docs/agents/fleet.json'), JSON.stringify({ lanes: [] }));
+  } else {
+    s.store.put({ ...review, task: { ...review.task, verify: '' } });
+  }
+  const held = await s.assessor.run(review.id);
+  assert.equal(held.job.state, state);
+  assert.equal(held.job.steps.dispatch, undefined);
+
+  // Keep the parent's review gate from independently escalating the held review.
+  const supervisor = createAssessor({ ...s.options, readRoles: () => roles('disabled') });
+  await supervisor.tick({ maxRuns: 0 });
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  assert.equal(s.store.get(review.id).state, state);
+
+  s.store.put({ ...s.store.get(s.job.id), run: 2 });
+  await supervisor.tick({ maxRuns: 0 });
+  const dropped = s.store.get(review.id);
+  assert.equal(dropped.state, 'cancelled');
+  assert.equal(dropped.summary, `gate review dropped: implementation attempt ${s.job.id} run 1 is no longer verifying (verifying)`);
+  assert.deepEqual(dropped.requires, []);
+});
+
+test('runJob drops a gate review with a superseded parent even without an eligible reviewer', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick({ maxRuns: 0 });
+  const [review] = s.reviews();
+  s.store.put({ ...s.job, state: 'superseded' });
+  fs.writeFileSync(path.join(s.root, 'docs/agents/fleet.json'), JSON.stringify({ lanes: [] }));
+
+  const result = await s.assessor.run(review.id);
+
+  assert.equal(result.ok, true);
+  const dropped = s.store.get(review.id);
+  assert.equal(dropped.state, 'cancelled');
+  assert.equal(dropped.summary, `gate review dropped: implementation attempt ${s.job.id} run 1 is no longer verifying (superseded)`);
+  assert.deepEqual(dropped.requires, []);
+  assert.equal(s.dispatches.length, 0);
+  assert.deepEqual(s.events.filter(({ type, data }) => type === 'supervision.report' && data.assessmentId === review.id)
+    .map(({ status, to, severity, requires }) => ({ status, to, severity, requires })),
+  [{ status: 'cancelled', to: 'claude', severity: 'info', requires: [] }]);
+});
+
+test('the tick preserves dispatched and completed gate reviews after their parent is accepted', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  await s.assessor.tick();
+  const [running, finished] = s.reviews();
+  s.finish(finished);
+  await s.assessor.tick();
+  assert.equal(s.store.get(running.id).state, 'dispatched');
+  assert.equal(s.store.get(finished.id).state, 'verifying');
+  assert.equal(s.assessor.decide({ assessmentId: s.job.id, decision: 'accept', by: 'claude' }).ok, true);
+
+  await s.assessor.tick();
+
+  assert.equal(s.store.get(running.id).state, 'dispatched');
+  assert.equal(s.store.get(finished.id).state, 'verifying');
+
+  const runningTree = s.worktrees.get(running.steps.dispatch.branch);
+  fs.writeFileSync(path.join(runningTree, '.agent-status'), 'state=failed exit=1 commits=0');
+  await s.assessor.tick();
+  assert.equal(s.store.get(running.id).state, 'awaiting-orchestrator');
 });
 
 test('concurrent supervisors with distinct lease owners dispatch reviews only once', async (t) => {
