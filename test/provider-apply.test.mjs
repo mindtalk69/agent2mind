@@ -18,7 +18,7 @@ const { plan, apply, verify } = await import('../src/provider-apply.mjs');
 const { providerEnvExports, providerEnvExportInfo } = await import('../src/provider-registry.mjs');
 const { providerEnv } = await import('../src/provider-adapters.mjs');
 const { providerKeyFile } = await import('../src/provider-vault.mjs');
-const { envFileContent } = await import('../src/strategy.mjs');
+const { envFileContent, buildPlan } = await import('../src/strategy.mjs');
 
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
@@ -404,6 +404,100 @@ test('a binding whose placeholder probe throws contributes no lines and owns not
   assert.ok(info.lines.some((l) => /^export DEEPSEEK_API_KEY=/.test(l)), 'the next binding still rendered its key line');
   assert.deepEqual([...info.owned].filter((n) => n.startsWith('AZURE_FOUNDRY_')), [], 'the probe-throwing binding owns nothing');
   assert.ok(info.owned.has('DEEPSEEK_API_KEY'), 'the next binding still owns its key name');
+});
+
+// DSH1c: a skipped binding is reported, not swallowed. A binding whose adapter
+// throws contributes no lines but shows up in `skipped` with the strategy
+// agent id and provider id, while the valid dsh binding beside it still
+// renders and still owns its names.
+test('providerEnvExportInfo reports a skipped binding and still renders the others', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  process.env.AGENT2MIND_PROVIDERS = file;
+  t.after(() => { delete process.env.AGENT2MIND_PROVIDERS; });
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'broken-main', kind: 'no-such-kind', endpoint: '', models: [{ id: 'm1' }], auth: { mode: 'api-key', envKey: 'BROKEN_API_KEY' } },
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }
+  ] }));
+  const strategy = { agents: [
+    { id: 'goose', enabled: true, model: 'm1', provider: 'broken-main', providerFallback: [], providerModels: {} },
+    { id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }
+  ] };
+  const info = providerEnvExportInfo(strategy, { file, stateDir });
+  assert.equal(info.skipped.length, 1, 'the throwing binding is reported once');
+  assert.equal(info.skipped[0].agent, 'goose');
+  assert.equal(info.skipped[0].provider, 'broken-main');
+  assert.match(info.skipped[0].error, /unknown provider kind "no-such-kind"/);
+  assert.deepEqual(info.lines.filter((l) => /^export BROKEN_/.test(l)), [], 'the skipped binding contributed no lines');
+  assert.ok(info.lines.some((l) => /^export DEEPSEEK_API_KEY=/.test(l)), 'the valid dsh binding still rendered its key line');
+  assert.ok(info.owned.has('DEEPSEEK_API_KEY'), 'the valid dsh binding still owns its key name');
+});
+
+// DSH1c: an error message that echoes the per-call key marker or the probe
+// endpoint never reaches `skipped` — both are replaced before the first line
+// is kept and capped at 200 characters.
+test('a skipped binding error message is redacted, first-line only and capped', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  process.env.AGENT2MIND_PROVIDERS = file;
+  t.after(() => { delete process.env.AGENT2MIND_PROVIDERS; });
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'azure-foundry', kind: 'azure-foundry', endpoint: 'https://proj.services.ai.azure.com', models: [{ id: 'm1', deployment: 'm1' }], auth: { mode: 'api-key' } },
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }
+  ] }));
+  const strategy = { agents: [
+    { id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: {} },
+    { id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }
+  ] };
+  // `args.keyFile` is the per-call key marker and `provider.endpoint` is the
+  // probe endpoint here, so the thrown message embeds both secrets.
+  const info = providerEnvExportInfo(strategy, { file, stateDir, probeEnv: (provider, args) => {
+    if (provider.kind === 'azure-foundry') throw new Error(`probe ${provider.endpoint} with key ${args.keyFile} ${'x'.repeat(250)}\nsecond line`);
+    return providerEnv(provider, args);
+  } });
+  assert.equal(info.skipped.length, 1);
+  assert.equal(info.skipped[0].agent, 'goose');
+  assert.equal(info.skipped[0].provider, 'azure-foundry');
+  const err = info.skipped[0].error;
+  assert.ok(!err.includes('a2m-owned-names-probe'), 'the probe URL is gone');
+  assert.ok(!err.includes('a2m-key-'), 'the key marker is gone');
+  assert.equal((err.match(/\[redacted\]/g) || []).length, 2, 'both secrets became [redacted]');
+  assert.ok(!err.includes('\n'), 'only the first line is kept');
+  assert.equal(err.length, 200, 'the message is capped at 200 characters');
+});
+
+// DSH1c: buildPlan surfaces skipped bindings as plan warnings, computed from
+// the same providerEnvExportInfo result envFileContent rendered env.sh from —
+// not from a second render with different inputs. The broken kind is spelled
+// as the probe endpoint here: the adapter error echoes it, so the warning
+// must carry the redacted text instead of the URL.
+test('buildPlan warns about skipped provider bindings and stays silent otherwise', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  process.env.AGENT2MIND_PROVIDERS = file;
+  t.after(() => { delete process.env.AGENT2MIND_PROVIDERS; });
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'broken-main', kind: 'https://a2m-owned-names-probe.invalid/v1', endpoint: '', models: [{ id: 'm1' }], auth: { mode: 'api-key', envKey: 'BROKEN_API_KEY' } },
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }
+  ] }));
+  const agents = [
+    { id: 'goose', enabled: true, model: 'm1', provider: 'broken-main', providerFallback: [], providerModels: {} },
+    { id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }
+  ];
+  const plan = buildPlan({ agents, projects: {} }, { agents: [], projects: [] }, {});
+  assert.ok(Array.isArray(plan.warnings) && plan.warnings.length === 1, 'one warning for the skipped binding');
+  assert.match(plan.warnings[0],
+    /^provider binding goose -> broken-main skipped: .*; its env\.sh exports were not written$/);
+  assert.ok(plan.warnings[0].includes('[redacted]'), 'the error text is redacted');
+  assert.ok(!plan.warnings[0].includes('a2m-owned-names-probe'), 'the probe URL never reaches the warning');
+
+  const clean = buildPlan({ agents: [agents[1]], projects: {} }, { agents: [], projects: [] }, {});
+  assert.equal(clean.warnings, undefined, 'a strategy with no skipped binding has no warnings key');
 });
 
 // DSH1b-fix3 / muse N1: a kind with no default endpoint (Tencent) has no

@@ -471,6 +471,26 @@ function keyRef(id, { stateDir = P.STATE_DIR } = {}) {
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
+// The placeholder endpoint the ownership probe below renders with. Error
+// messages from a throwing binding are redacted against it (and the per-call
+// key marker) so the `skipped` report never leaks it.
+const PROBE_ENDPOINT = 'https://a2m-owned-names-probe.invalid/v1';
+
+// `skipped[].error`: first line of the message, at most 200 characters, with
+// the per-call key marker and the probe endpoint replaced. The report feeds
+// Apply warnings, so it must never carry a key, a key marker, key file
+// contents or the probe URL. Redaction runs before the line split and the
+// 200-character cap, so a truncated message can never cut a marker in half
+// and leave part of it behind.
+function skipError(err, { keyMarker = '' } = {}) {
+  let msg = err && err.message ? String(err.message) : String(err);
+  for (const secret of [keyMarker, PROBE_ENDPOINT]) {
+    if (secret) msg = msg.split(secret).join('[redacted]');
+  }
+  msg = msg.split('\n')[0].trim();
+  return msg.length > 200 ? msg.slice(0, 200) : msg;
+}
+
 // `keyMarker` is a random token handed to the adapter in place of the vault path for this call only,
 // so the one command substitution env.sh may contain - the vault reference - cannot be forged by a
 // catalog value (endpoint, deployment, model): those are escaped like any other value. The variable
@@ -515,24 +535,30 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
 // lines, owned names and default entries in local variables and commits them
 // to the result only after the whole binding — configured render and
 // placeholder probe — succeeded: a binding that throws (configured or probe)
-// contributes nothing, so its lines are not committed while the catch records
-// it as skipped, and the remaining bindings still render and still own their
+// contributes nothing, so its lines are not committed. The catch records it
+// in `skipped` (strategy agent id, provider id, first line of the redacted
+// error message) so Apply can report the skip instead of dropping it
+// silently, and the remaining bindings still render and still own their
 // names.
 export function providerEnvExportInfo(strategy, { file = providersFile(), stateDir = P.STATE_DIR, probeEnv = providerEnv } = {}) {
   const lines = [];
   const owned = new Set();
   const defaultOnly = new Map();
+  const skipped = [];
   const seen = new Set();
   for (const entry of (strategy && strategy.agents) || []) {
     if (!entry.enabled) continue;
     const ids = [entry.provider, ...(entry.providerFallback || [])].filter((id, i, all) => id && id !== 'native' && all.indexOf(id) === i);
     for (const id of ids) {
+      // Set inside the try and kept for the catch: the marker this call handed
+      // to the adapter is the one secret an error message could echo back.
+      let keyMarker = '';
       try {
         const provider = providerById(id, { file });
         if (!provider) continue;
         const model = providerModelFor(strategy, entry.id, id);
         const keyFile = provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir });
-        const keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
+        keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
         const args = { keyFile: keyMarker, model, agentId: entry.id };
         const env = providerEnv(provider, args);
         const bLines = [];
@@ -543,7 +569,7 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
           bOwned.add(name);
           bLines.push(line);
         }
-        const probe = { ...provider, endpoint: 'https://a2m-owned-names-probe.invalid/v1' };
+        const probe = { ...provider, endpoint: PROBE_ENDPOINT };
         const bDefault = new Map();
         for (const name of Object.keys(probeEnv(probe, args))) {
           if (!(name in env)) {
@@ -558,10 +584,12 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
         }
         for (const name of bOwned) owned.add(name);
         for (const [name, def] of bDefault) defaultOnly.set(name, def);
-      } catch {}
+      } catch (err) {
+        skipped.push({ agent: entry.id, provider: id, error: skipError(err, { keyMarker }) });
+      }
     }
   }
-  return { lines, owned, defaultOnly };
+  return { lines, owned, defaultOnly, skipped };
 }
 
 export function providerEnvExports(strategy, opts = {}) {
