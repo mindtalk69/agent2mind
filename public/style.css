@@ -605,6 +605,8 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--code-fg);
 .plan pre{margin:8px 0 0;white-space:pre-wrap;color:#93a7c2;max-height:150px;overflow:auto}
 .priv{margin-top:12px;border:1px solid #3a2f17;background:#151107;border-radius:10px;padding:12px;color:#e8d9b0;font-size:12px}
 .priv pre{white-space:pre-wrap;margin:8px 0 0;color:#cbb98a}
+.plan-warn{margin-bottom:12px;border:1px solid #3a2f17;background:#151107;border-radius:10px;padding:12px;color:#e8d9b0;font-size:12px}
+.plan-warn>div{margin-top:4px}
 .toast{position:fixed;right:20px;bottom:20px;background:#16202f;border:1px solid #2b3d59;padding:11px 15px;border-radius:10px;opacity:0;transform:translateY(8px);transition:.25s;font-size:12.5px;pointer-events:none;max-width:420px}
 .toast.on{opacity:1;transform:none}
 .foot{display:flex;justify-content:space-between;gap:16px;padding:8px 28px 30px;color:var(--faint);font-size:11.5px;flex-wrap:wrap}
@@ -1916,6 +1918,7 @@ html[data-theme="light"] .card-provider.t-openrouter{color:#F3F7FC}
 :is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .toast{background:var(--surface);border-color:var(--line);color:var(--text-primary)}
 :is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .priv{border-color:var(--status-waiting-border);background:var(--status-waiting-bg);color:var(--status-waiting-fg)}
 :is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .priv pre{color:var(--status-waiting-fg)}
+:is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .plan-warn{border-color:var(--status-waiting-border);background:var(--status-waiting-bg);color:var(--status-waiting-fg)}
 :is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .plan{color:var(--text-secondary)}
 :is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .plan .chg .t{color:var(--text-primary)}
 :is(html[data-theme="light"],html[data-theme-preset]:not([data-theme-preset="default"])) .plan .chg .m{color:var(--text-muted,var(--faint))}
