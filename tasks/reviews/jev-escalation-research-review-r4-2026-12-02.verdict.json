@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "grok/grok-4.7",
+  "task": "jev-escalation-research",
+  "base": "8bde75b",
+  "head": "ae1767a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 181,
+      "summary": "Two correlations have 13 completions. The script keeps the first in log order, and that trace matches the table (bais-malware, one accept, 7 wrong). The other is bais-malware with 13 escalates and 8 wrong. The report does not say the length is tied."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "docs/research/jev-escalations-2026-12-01.md",
+      "line": 258,
+      "summary": "Of 73 no-evidence pairs dated 2026-11-11 through 2026-11-17, 59 are level best and 34 have confidence >= 0.6. The sentence calls those rows mostly high-confidence best checks. The best-level share is a majority; the high-confidence share is 34/73."
+    }
+  ],
+  "checks": [
+    "Default run of docs/research/jev-escalations-2026-12-01.mjs pins cutoff 2026-12-02T06:42:53.212Z, which the report states at line 8. All 95 [k:] tokens resolve to 132 leaves and match that JSON.",
+    "Live log has grown past the pin: 22 jev.check.* rows and 129 assessment lines are after the cutoff and are excluded. assessments.lines is 4336, equal to in-cutoff lines (4465 nonempty, 0 without an id).",
+    "Explicit --before 2026-11-12T00:00:00.000Z returns 23 requested and 23 completed, so the flag still overrides the default.",
+    "Independent stream reproduced 514/499/15, verdicts 395/104, levels 366/26/27/80, score summaries, gate buckets, 288 choice-agreeing escalates, latest-per-correlation 385/285/211, 17 MAI flips, FIFO medians 1534/1291 and 3/2, snapshot 105/84/325, paired no-snapshot 128 and 59, 267 ids, outcomes 141/79/5, override join 88/0/73/15, and the 24-row 2026-12-01 table.",
+    "mostChecked.rows matches the report table, including the corrected 13-row / 7-wrong sentence. byTypeAgent2mind is ui 5/0, tests 2/0, and has no tail row.",
+    "No-evidence confidence lists for 2026-11-30 and 2026-12-01 and the 15 accepts on 2026-12-02 match the prose. The null via row is the single mai-decision accept.",
+    "Source citations checked on base 8bde75b: jev.mjs:131-134, probability stored at :139, mai-decision.mjs:77, log caps at jev.mjs:49-50, decisionEvidence unavailable defaults at jev.mjs:173-192, interpretationText tail at assessment.mjs:584-596.",
+    "Kimi B1-B5/S1-S3, grok r2 B1-B2/S1-S4/N1-N2, and codebuddy r3 B1/S1/S2/N1 are resolved. Recommendations are labelled supported, supported, unproven, and hypothesis, cite keys, and state fleet-wide versus agent2mind-only scope.",
+    "Leak scan of the report and the script found no email, key token, bearer token, private-key block, or long hex digest, and no quoted task or prompt text."
+  ],
+  "unverified": [
+    "Per-candidate null rates for benchmark fields inside historical registry snapshots. H1 asserts that pattern. Provider directories and key files were not read.",
+    "Whether a lower confidence or inScope bar would be a safe routing change. No replay or A/B was run.",
+    "Merge correctness beyond the wording of tasks/ROUTING-LOG.md lines 235-237 at base 8bde75b, which record the three named rows as merged.",
+    "Row-level scores on the second 13-completion correlation. Only its project, agents, verdict counts, and level counts were tallied."
+  ]
+}
