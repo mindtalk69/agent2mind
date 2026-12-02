@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "provider-env-skipped-bindings",
+  "base": "69ed6acc941a31e59c2e84aa3642cbd12c57f2d1",
+  "head": "f8d752b8fed4d38adc59f261a6c59b05e9d95ad7",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/strategy.mjs",
+      "line": 610,
+      "summary": "redactPlan passes the new warnings through untouched, so key-like text in an adapter error reaches browser API responses unredacted."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 9905,
+      "summary": "renderPlan ignores plan.warnings and the CLI plan command prints only changes, so skipped bindings are invisible in the normal preview/apply UIs."
+    }
+  ],
+  "checks": [
+    "git diff 69ed6acc941a31e59c2e84aa3642cbd12c57f2d1 f8d752b8fed4d38adc59f261a6c59b05e9d95ad7 inspected in full (+152/-13 across 3 files)",
+    "node --check src/provider-registry.mjs && node --check src/strategy.mjs && node --check test/provider-apply.test.mjs -> all passed",
+    "node --test test/provider-apply.test.mjs test/provider-adapters.test.mjs test/provider-registry.test.mjs -> 62 tests, 62 pass, 0 fail",
+    "Base reproduction in /tmp from reviewed base with head test files copied in -> 59 pass, 3 fail; the 3 failures are exactly the new DSH1c tests",
+    "npm test -> 1626 tests, 1626 pass, 0 fail",
+    "Read-only redactPlan probe: warnings with sk-... and DEEPSEEK_API_KEY=... tokens returned unchanged, while redactSecrets masked both",
+    "package.json has no lint script; no linter run",
+    "git status --short empty after all checks"
+  ],
+  "unverified": [
+    "No browser run of Preview/Apply; N1 is based on static reading of public/app.js, src/cli.mjs and server response shapes",
+    "No live provider or real adapter throw; skipped-binding behavior exercised with injected probeEnv throws and an invalid kind",
+    "Multiple warnings, non-Error thrown values, and case-variant or URL-normalized probe endpoints in error text were not probed",
+    "The dotfile render loop at src/strategy.mjs:718 was reviewed but not instrumented to confirm it never writes exports for a skipped binding",
+    "No linter execution (package.json defines no lint script)"
+  ]
+}
