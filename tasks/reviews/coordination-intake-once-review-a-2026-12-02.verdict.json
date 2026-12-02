@@ -1,0 +1,38 @@
+{
+  "verdict": "reject",
+  "reviewer": "kimi/kimi-code/k3.1-pro",
+  "task": "coordination-intake-once",
+  "base": "bce1b9b",
+  "head": "cec1130",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 358,
+      "summary": "After a failed read leaves a supervisor cache at running run 1, replaying an already-recorded e2 following cancellation appends the stale running snapshot after the cancelled record; the probe returned duplicate:true and left the latest job running at run 1, undoing the Orchestrator decision."
+    },
+    {
+      "id": "B2",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 358,
+      "summary": "The duplicate-receipt append does not update the in-memory delivery index; with subsequent failed reads, every replay appends the same receipt again. One initial e2 receipt plus three failed-read replays produced four e2 receipt records."
+    }
+  ],
+  "checks": [
+    "cec1130 node --check src/assessment.mjs: passed",
+    "cec1130 focused assessment tests: 64/64 passed",
+    "cec1130 npm test: 1667/1667 passed",
+    "bce1b9b implementation with cec1130 assessment tests: 59 passed, 5 failed for the intended replay/sourceEventId reasons; unchanged local resubmission passed",
+    "two-store failed-read replay probe: reproduced cancellation overwritten by running run 1",
+    "failed-read duplicate probe: reproduced repeated receipt growth",
+    "healthy incremental, provisional-tail, and inode-reload probes: passed",
+    "gate-push offline --dry scope check: passed; lead reports full gate-push accept"
+  ],
+  "unverified": [
+    "Full network-dependent JEV gate-push was not rerun because external network access was forbidden",
+    "Live deployment and real filesystem faults were not exercised; failed-read probes injected fs.openSync errors while using real appends",
+    "No live/external assessment-log compaction process or MCP transport round trip was exercised"
+  ]
+}
