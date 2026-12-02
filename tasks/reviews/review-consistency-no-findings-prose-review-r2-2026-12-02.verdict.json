@@ -1,0 +1,56 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "review-consistency-no-findings-prose",
+  "base": "f36c63c",
+  "head": "8145bc2",
+  "findings": [
+    {
+      "id": "D1",
+      "severity": "blocking",
+      "file": "src/review-gate.mjs",
+      "line": 89,
+      "summary": "An ID followed by a comma/semicolon/apostrophe/exclamation is not matched by the unanchored findingId lookahead, so `## Findings\\nNo findings. See B1, which is blocking.` with `findings: []` returns consistent()===true at 8145bc2 (false at f36c63c); the same hole survives on later prose lines and on a same-level `## B1, ...` heading, so review B's B1 class (prose after a declaration hides a finding) is not closed."
+    },
+    {
+      "id": "D2",
+      "severity": "should-fix",
+      "file": "src/review-gate.mjs",
+      "line": 90,
+      "summary": "positiveSeverity only matches a severity word immediately followed by `:` or a bracketed severity, so `No findings. Missing validation is blocking.` and `No findings. Blocking finding: missing validation.` still return true with `findings: []` at 8145bc2 (false at f36c63c); review B's B2 literal examples are fixed but the positive-severity class is not fully closed."
+    },
+    {
+      "id": "D3",
+      "severity": "note",
+      "file": "src/review-gate.mjs",
+      "line": 89,
+      "summary": "The unanchored ID test over-rejects ordinary prose containing digit-bearing tokens (`UTF-8`, `OAuth2`, `v2`, `node22`, `sha256`), rejecting clean lines after a declaration (fail closed); it does not hold the motivating real report, whose full text with `findings: []` returns true at head."
+    },
+    {
+      "id": "D4",
+      "severity": "note",
+      "file": "test/review-gate.test.mjs",
+      "line": 349,
+      "summary": "On f36c63c only the positive assertion of the four RC1 assertions is red; the three negative assertions already return false because the accepted line is not recognised as a declaration at all, so they guard the new path on 1bdf934/head but do not prove fail-closed behaviour on main (the brief only requires the positive one to fail on main)."
+    }
+  ],
+  "checks": [
+    "git diff --name-status f36c63c 8145bc2 -> exactly src/review-gate.mjs and test/review-gate.test.mjs; git diff --stat -> 2 files, +28/-1; git diff --check -> clean; no package.json or lockfile change",
+    "node --check src/review-gate.mjs -> exit 0",
+    "node --test test/review-gate.test.mjs test/reviewer-gate.test.mjs -> 83 tests, 83 pass, 0 fail (lead 83/83)",
+    "npm test (head 8145bc2 worktree) -> 1614 tests, 1614 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo, exit 0 (lead 1614/1614)",
+    "gate-push --dry on f36c63c..8145bc2 with the fix brief -> dry-ok, asked tests, files exactly the two allowlisted; model stage not run (external network forbidden); lead's gate-push accept taken as reported",
+    "Direct consistent() probe across f36c63c, 1bdf934 and 8145bc2: lead's adversarial lines (But B1 below is blocking, None. See S-1., No findings! [N1], ### B1 heading, declaration outside Findings) all false at head; comma/semicolon/apostrophe/exclamation ID forms true with findings:[] (D1); Missing validation is blocking. / Blocking finding: true (D2); UTF-8/OAuth2/v2/node22/sha256 clean prose false (D3)",
+    "Fix literals on 8145bc2 -> false: `No findings. Clean prose.\\nNone. See B1.`, `No findings.\\nSee B1 for details.`, `No findings. Blocking: missing input validation.`, `No findings. (should-fix) x`; motivating accepted line -> true; accepted + second clean prose line -> true; accepted + verdict finding -> false",
+    "Four RC1 assertions on f36c63c: accepted -> false (red, declaration not recognised); No findings. S1 ... -> false; accepted + '- item' -> false; accepted + one verdict finding -> false (last three already false on base, D4)",
+    "Full motivating report capabilities-credit-isolation-codebuddy-review-2026-12-01-d8ec7a4b9db43176.md + findings:[] verdict -> consistent() true at head",
+    "Read the whole of consistent() at head (src/review-gate.mjs:80-144), both commit diffs (f36c63c..1bdf934 and 1bdf934..8145bc2), and both new tests; change is surgical and within scope except the D1 fail-open"
+  ],
+  "unverified": [
+    "gate-push model stage (stage 3) was not run because it calls https://api.typesafe.ai, which this review forbids; only the offline scope stage was executed",
+    "No live review job, readVerdicts() or assessor tick was exercised against a real worktree; verification is at the consistent() unit and test-suite level",
+    "No exhaustive fuzz of all report shapes; targeted adversarial probes plus the existing suite were used",
+    "Other real clean reports beyond the motivating codebuddy report were not replayed through consistent() at head",
+    "The unchanged parser paths (severity/heading handling at src/review-gate.mjs:116-144) were read but not independently re-derived for every combination"
+  ]
+}
