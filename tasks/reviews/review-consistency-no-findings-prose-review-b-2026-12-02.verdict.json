@@ -1,0 +1,43 @@
+{
+  "verdict": "reject",
+  "reviewer": "kimi/kimi-code/k3.1-pro",
+  "task": "review-consistency-no-findings-prose",
+  "base": "f36c63c",
+  "head": "1bdf934",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/review-gate.mjs",
+      "line": 113,
+      "summary": "An earlier no-findings declaration lets a later declaration such as `None. See B1.` hide an embedded finding ID and pass with an empty verdict."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/review-gate.mjs",
+      "line": 103,
+      "summary": "Trailing prose can positively declare a severity-only finding, for example `No findings. Blocking: missing input validation.`, and pass with an empty verdict."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/review-gate.mjs",
+      "line": 103,
+      "summary": "The unanchored trailing-ID scan rejects ordinary prose tokens including `utf8`, `sha256`, and `node22`; this fails closed and does not affect the motivating report."
+    }
+  ],
+  "checks": [
+    "Inspected the exact f36c63c..1bdf934 diff and complete consistent() implementation from temporary git archive extractions.",
+    "node --check src/review-gate.mjs on 1bdf934 -> passed",
+    "node --test test/review-gate.test.mjs test/reviewer-gate.test.mjs on 1bdf934 -> 82/82 passed, 0 failed",
+    "npm test on 1bdf934 -> 1613/1613 passed, 0 failed",
+    "Adversarial ID, heading, bullet, table, multiple-declaration, outside-section, and verdict-mismatch cases exercised directly against consistent().",
+    "The four added assertions evaluated separately on f36c63c: only the positive prose assertion fails its expectation; the three negative assertions already pass as fail-closed guards.",
+    "The complete motivating report from the brief returns true with findings: [] on 1bdf934."
+  ],
+  "unverified": [
+    "gate-push and live Hermes/readVerdicts integration were not independently run.",
+    "No external network, live provider, or server behavior was exercised."
+  ]
+}
