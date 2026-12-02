@@ -239,6 +239,12 @@ function readGrokBilling(file = path.join(P.HOME, '.grok', 'auth.json')) {
   } catch { return null; }
 }
 
+export function creditFailureCapacity(capacity, at, { now = Date.now(), creditCooldownHours = 6 } = {}) {
+  const age = now - Date.parse(at);
+  if (!(age >= 0 && age < creditCooldownHours * 3600e3)) return capacity;
+  return { ...capacity, tokenHeadroom: 'exhausted', tokenSource: `credits failure ${at}` };
+}
+
 // Build one capacity record per registered agent, with the same rules for all.
 // Unknowns stay explicit: token headroom and reset time are not invented.
 export function buildCapacity({
