@@ -65,11 +65,17 @@ export const JOB_STATES = Object.freeze([
 ]);
 const ACTIVE_STATES = new Set(['queued', 'running']);
 const OPEN_STATES = new Set(['queued', 'running', 'qualified', 'blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown']);
+const PENDING_GATE_REVIEW_STATES = new Set(['queued', 'qualified', 'awaiting-orchestrator']);
 
 const sha = (value, n = 16) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex').slice(0, n);
 const list = (v) => (Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : v == null || v === '' ? [] : [String(v)]);
 const slug = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'task';
 const iso = (ms) => new Date(ms).toISOString();
+const pendingGateReviewOf = (job) => job?.task?.reviewOf && PENDING_GATE_REVIEW_STATES.has(job.state)
+  && job.steps?.dispatch == null ? job.task.reviewOf : null;
+const verifyingReviewAttempt = (parent, reviewOf) => parent?.state === 'verifying' && parent.run === reviewOf.run;
+const gateReviewDropSummary = ({ assessmentId, run }, parent) =>
+  `gate review dropped: implementation attempt ${assessmentId} run ${run} is no longer verifying (${parent?.state ?? 'missing'})`;
 export const ageText = (ms) => (ms == null || !Number.isFinite(ms) ? 'unknown age' : ms < 60e3 ? `${Math.round(ms / 1000)}s old` : ms < 3600e3 ? `${Math.round(ms / 60e3)}m old` : `${(ms / 3600e3).toFixed(1)}h old`);
 
 function canonical(value) {
@@ -497,6 +503,20 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         if (job.lease && Date.parse(job.lease.until) > now && job.lease.owner !== owner) return null;
         const resumed = job.state === 'running';
         return write({ ...structuredClone(job), state: 'running', resumed: resumed || !!job.resumed, lease: { owner, until: iso(now + leaseMs) }, updatedAt: iso(now) });
+      });
+    },
+    dropStaleGateReview(id, now) {
+      // Check under the same lock as claim() so a dispatch cannot be overwritten.
+      return withLock(file, () => {
+        const all = readAll();
+        const job = all.get(id);
+        const reviewOf = pendingGateReviewOf(job);
+        if (!reviewOf) return null;
+        const parent = all.get(reviewOf.assessmentId);
+        if (verifyingReviewAttempt(parent, reviewOf)) return null;
+        const at = iso(now);
+        return write({ ...job, state: 'cancelled', summary: gateReviewDropSummary(reviewOf, parent),
+          requires: [], lease: null, reportedAt: at, updatedAt: at });
       });
     },
     // Lease a terminal run while failure() awaits JEV. A restart can reclaim
@@ -1023,10 +1043,13 @@ export function createAssessor(overrides = {}) {
       // A review may depend on its exact verifying implementation attempt.
       // Ordinary dependencies still require acceptance.
       const reviewParent = t.reviewOf ? store.get(t.reviewOf.assessmentId) : null;
-      if (t.reviewOf && (!reviewParent || reviewParent.state !== 'verifying'
-        || reviewParent.run !== t.reviewOf.run || reviewParent.task.projectRoot !== t.projectRoot
+      if (t.reviewOf && (!verifyingReviewAttempt(reviewParent, t.reviewOf)
+        || reviewParent.task.projectRoot !== t.projectRoot
         || reviewParent.taskId !== t.reviewOf.taskId || reviewParent.steps.dispatch?.branch !== t.base
         || reviewParent.steps.dispatch?.agent === t.reviewOf.agent)) {
+        if (job.steps.dispatch == null) {
+          return { ok: true, job: report(job, 'cancelled', gateReviewDropSummary(t.reviewOf, reviewParent)) };
+        }
         return { ok: true, job: block(job, 'review implementation attempt is no longer eligible', ['orchestrator-decision'], 'awaiting-orchestrator') };
       }
       // Dependencies are Orchestrator facts: only an accepted dependency counts.
@@ -1705,8 +1728,14 @@ export function createAssessor(overrides = {}) {
           if (r.ok && !r.duplicate) triggered.push({ id: r.job.id, reason: 'task received' });
         }
       } catch { /* the log may be unreadable for this account */ }
-      // 2. qualified-but-undispatched jobs whose inputs changed or expired
+      // 2. Drop stale gate reviews before reconsidering qualified jobs.
       for (const job of store.list()) {
+        const reviewOf = pendingGateReviewOf(job);
+        if (reviewOf && !verifyingReviewAttempt(store.get(reviewOf.assessmentId), reviewOf)) {
+          const dropped = store.dropStaleGateReview(job.id, now);
+          if (dropped) emitReport(dropped, dropped.state, dropped.summary, dropped.requires);
+          continue;
+        }
         if (job.state !== 'qualified') continue;
         const local = job.steps.local || {};
         const fleet = deps.readFleet(job.task.projectRoot);
