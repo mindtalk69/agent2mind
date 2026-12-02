@@ -35,12 +35,13 @@ node --input-type=module -e "...jevEvidence(snap,'agent2mind',[...])..."  # enum
 
 ### Assessments log (this repo; 165 unique assessments, latest record per id)
 
-- `steps.jev` outcomes: accept 71, escalate 54, unavailable 5, no-jev-step 35.
-- Accept provenance: **orchestrator-override 44**, direct JEV accept 14,
-  JEV-reviewed policy reuse 12, mai-decision fallback 1. Only ~20% of current
-  accepts are direct JEV accepts; ~62% are overrides of escalates.
-- By provider: jev 128 (54 escalate, 5 unavailable, 69 accept incl.
-  overrides/policy), **mai-decision 1 (accept)**.
+- `steps.jev` outcomes (basis: latest record per assessment id): accept 71,
+  escalate 54, unavailable 5, no-jev-step 35.
+- Accept provenance (same basis): **orchestrator-override 44**, direct JEV
+  accept 14, JEV-reviewed policy reuse 12, mai-decision fallback 1. Only ~20%
+  of current accepts are direct JEV accepts; ~62% are overrides of escalates.
+- By provider (same basis): jev 129 (54 escalate, 5 unavailable, 70 accept
+  incl. overrides/policy), **mai-decision 1 (accept)**.
 - By task type (accept / escalate): core 31/19, review 26/8, ui 5/8,
   api 5/2, tail 1/6, tests 1/6, docs 1/3, research 1/0, perf 0/1,
   migration 0/1. Tail/tests/ui escalate at the highest rates (small n).
@@ -84,9 +85,15 @@ data (no missing fields), so every failure is a genuine gate failure:
 - Confidence < 0.6 is involved in **269/291 (92.4%)**; inScope < 0.7 in
   235/291 (80.8%); level in 90/291 (30.9%). No escalate fails on level alone.
 - **201/291 escalates (69.1%) agree with the routing choice** (level best or
-  plausible) and fail only on the numeric gates. Among those 201: conf med
-  0.18 (only 14 pass 0.6), inScope med 0.58 (54 pass 0.7), probability med
-  0.45 (44 pass 0.6). Confidence is the binding constraint; inScope second.
+  plausible) and fail only on the numeric gates (basis: raw completed checks;
+  no assessment-id/run dedup). Sensitivity check on latest completion per
+  correlation id (282 correlations; completion rows carry no assessment id or
+  run, so correlation is a proxy, not a perfect run-level key): 148/208
+  escalates agree (**71.2%**). Condition ranking is robust either way
+  (latest-per-correlation: confidence fails in 191, inScope in 160, level in
+  60). Among the raw 201: conf med 0.18 (only 14 pass 0.6), inScope med 0.58
+  (54 pass 0.7), probability med 0.45 (44 pass 0.6). Confidence is the binding
+  constraint; inScope second.
 - Worked example (Dec-01, grok review of DSH1, same task checked 4x):
   p 0.69->0.86, conf 0.46->0.75, inScope 0.29->0.57, level best every time,
   verdict escalate every time. Even p=0.86/conf=0.75 does not accept when
@@ -108,21 +115,26 @@ Payload construction: `src/assessment.mjs:883-891` sends
 stores task/decision truncated (`src/jev.mjs:49-54`: task 2000, decision
 1000 chars) plus evidence `{capabilitySnapshot, candidates: count, sha256}`.
 
-- Task length: accept med 1374 vs escalate med 1174 chars; p90 = 2000 for the
-  whole set, so **>=10% of checks are truncated** at the 2000-char cap.
-  Truncation cuts the Uncertainties/Evidence tail of `interpretationText`.
+- Task length (basis: each completion paired with its own request in log
+  order; all 369 completions matched, none unmatched): accept med 1418 vs
+  escalate med 1325 chars; p90 = 2000 for the whole set, so **>=10% of checks
+  are truncated** at the 2000-char cap. Truncation cuts the
+  Uncertainties/Evidence tail of `interpretationText`. (A naive
+  one-request-per-correlation join overwrites repeats and reports 1374/1174;
+  per-completion pairing is the correct basis.)
 - Decision text is short in both (med ~133-139 chars); not a differentiator.
-- Candidate counts (requested list): accept med 3.0, escalate med 2.0; 21/384
-  requests carry 0 candidates.
+- Candidate counts (requested list, same per-completion pairing basis): accept
+  med 3.0, escalate med 3.0; 21/384 requests carry 0 candidates. (The naive
+  join reports 3.0/2.0.)
 - Registry evidence is frequently hollow: **181/384 (47%) requests have
   `capabilitySnapshot: null`** (=> `jevEvidence` returns `{capabilitySnapshot:
   null, note: 'no capability snapshot; facts unknown', candidates: []}`,
   `src/capability-registry.mjs:581`); 90/384 report 0 evidence candidates;
   97 requests store no evidence at all (mostly <= 2026-11-18 callers, but 9 on
-  11-30 and 5 on 12-01: tiny cross-project probes, e.g. 20-char tasks
-  `beranda-rehabilitasi` with no agent/candidates/snapshot, all escalated
-  level=wrong). Checks with a present snapshot accept far more often (Dec-01:
-  3/3 accepts had `evcands >= 1` and a snapshot id; 120/291 escalates had none).
+  11-30 and 5 on 12-01: tiny cross-project probe tasks (task text ~20 chars)
+  carrying no agent/candidates/snapshot, all escalated level=wrong). Checks with a present snapshot accept far more often
+  (Dec-01: 3/3 accepts had `evcands >= 1` and a snapshot id; per-completion
+  pairing: 100/291 escalates and 59/78 accepts had no snapshot).
 - Fields structurally prone to `'unavailable'` (`src/jev.mjs:175-196`):
   `taskType`, `capabilities`, lane `capabilities`, `provider`, `ready`,
   `health`, `capacity.{status,activeRuns,tokenHeadroom}`, `dispatchOutcomes`
@@ -140,41 +152,60 @@ stores task/decision truncated (`src/jev.mjs:49-54`: task 2000, decision
 
 ## 4. Recommendations (each labelled)
 
-**[proven] R1. Stop gating choice-agreeing checks on confidence alone.**
-201/291 escalates (69%) endorse the routing choice and fail only the numeric
-gates; 44 overrides + 1 MAI accept on such checks all ended merged/accepted,
-zero rejected (§1). Options: (a) accept when level in (best, plausible) AND
-inScope >= 0.7 AND probability >= 0.6 (the MAI rule) -- flips 16/291
-immediately; (b) lower the confidence bar to ~0.3 for routine impact --
-flips roughly half of the conf-only 54 plus part of the conf+inScope 133;
-(c) require only 2-of-3 gates for routine tasks. Expected effect: escalate
-rate 79% -> ~60-70% with (a), lower with (b)/(c), concentrated on checks the
-model already agrees with. Evidence: §2 table, grok 4x-check trace, override
-outcomes. Residual risk: inScope still blocks ~85% of the rest, so this alone
-does not fix the hold rate.
+**[supported] R1. Stop gating choice-agreeing checks on confidence alone.**
+201/291 raw completed escalates (69.1%; 148/208, 71.2% latest per correlation)
+endorse the routing choice and fail only the numeric gates. Override evidence
+is weaker than previously stated: joining the 44 overridden assessments to
+their JEV completions gives 33 on best/plausible levels but 11 on objecting
+(risky/wrong) levels, and only 19/44 ended accepted -- the rest are superseded
+(9), cancelled (6), verifying (5), dispatched (2), or awaiting-orchestrator
+(3), with zero rejected/failed (§1). A non-rejected override is not a measured
+correct routing decision, so the overrides corroborate but do not prove
+safety. Options: (a) accept when level in (best, plausible) AND inScope >= 0.7
+AND probability >= 0.6 (the MAI rule) -- flips 16/291 immediately, leaving
+275/369 escalates (**74.5%**, not ~60-70%); (b) lower the confidence bar to
+~0.3 for routine impact -- flips at most part of the conf-only 54, and none of
+the 133 conf+inScope double failures, which still fail inScope no matter where
+the confidence bar sits; (c) require only 2-of-3 gates for routine tasks.
+Expected effect: concentrated on checks the model already agrees with, but
+modest -- inScope still blocks 235/275 (85%) of what remains after (a), so
+this alone does not fix the hold rate. Evidence: §2 table, grok 4x-check
+trace, corrected override join.
 
-**[proven] R2. Treat empty evidence as `unavailable`, not as low-confidence
-`escalate`.** 47% of requests carry a null snapshot and 23% zero candidates;
-those checks cannot pass by construction (nothing for the model to be
-confident about) yet they consume a full JEV round-trip and return
-near-zero-confidence escalates (e.g. conf 0.0-0.12 on the Dec-01 probe
-checks). In `src/assessment.mjs:893-903`, when `jevEvidence` reports no
-snapshot or zero candidates, skip the JEV call and record `unavailable`
-(which already routes to the MS fallback / policy path, `src/assessor.mjs`).
-Expected effect: ~1/4-1/2 of current escalates become honest
-unavailable verdicts, eligible for MAI fallback instead of misleading
-conf-0.0 escalates. Evidence: §3 snapshot/candidate counts; the single MAI
-accept came through exactly this fallback path.
+**[supported] R2. Treat empty evidence as `unavailable`, not as low-confidence
+`escalate`.** 47% of requests carry a null snapshot and 23% zero candidates,
+yet they consume a full JEV round-trip and return near-zero-confidence
+escalates (conf 0.0-0.12 on the Dec-01 probe checks). Empty evidence does not
+make passing impossible by construction: 59/78 completed accepts had no
+snapshot (31 with no evidence object, all from 2026-11-17 or earlier callers,
+plus 28 with an explicit null snapshot on 11-27..11-29), so skipping such
+calls is a deliberate
+fail-closed policy choice, not a proven consequence of the data. In
+`src/assessment.mjs:893-903`, when `jevEvidence` reports no snapshot or zero
+candidates, skip the JEV call and record `unavailable` (which already routes
+to the MS fallback / policy path, `src/assessor.mjs`). Tradeoff: each skip
+saves a round-trip and avoids a misleading conf-0.0 escalate, but gives up the
+direct-accept path that historically accepted 59 checks without a snapshot.
+Expected conversion to MAI fallback is unmeasured -- ~1/4-1/2 of current
+escalates would become `unavailable` verdicts, but how many MAI then accepts is
+unknown. Evidence: §3 snapshot/candidate counts; the single MAI accept came
+through exactly this fallback path.
 
-**[proven] R3. Keep `mai-decision` as the fallback and extend it to routine
-review/tail/tests/ui lanes.** The only live MAI verdict (p=0.669, conf=0.559)
-accepted a check JEV would have escalated, and it merged cleanly
-(`tasks/ROUTING-LOG.md:237`). Those four lanes escalate at the highest rates
-(tail 6/7, tests 6/7, ui 8/13, review 8/34) on low-stakes tasks. Expected
-effect: converts proven-correct accepts without touching JEV thresholds.
-Evidence: §1 MAI row + routing-log merge lines. This stays within current
-policy (fallback already exists in `src/assessor.mjs`); making it primary for
-any lane is a separate decision, not recommended on n=1.
+**[unproven] R3. Keep `mai-decision` as the fallback; extending it to routine
+review/tail/tests/ui lanes is unproven.** The only live MAI verdict
+(p=0.669, conf=0.559) accepted a high-impact **core** check JEV would have
+escalated, and it merged cleanly (`tasks/ROUTING-LOG.md:237`). There are zero
+MAI observations on the four routine lanes this would extend to, and review --
+8 accepts / 8 escalates in 34 JEV-step assessments -- escalated at a lower rate
+than assessments overall (54/130), so it is not evidence of one of the
+highest-escalating groups. The existing fallback's behavior on JEV
+`unavailable` says nothing about MAI quality on JEV `escalate`. What would
+prove it: MAI decisions on review/tail/tests/ui samples -- a stored-corpus
+replay of past JEV escalates from those lanes through `mai-decision`, or a
+shadow comparison running MAI alongside JEV with reviewer-accept as the gold
+standard. This stays within current policy (fallback already exists in
+`src/assessor.mjs`); making it primary for any lane is a separate decision,
+not recommended on n=1.
 
 **[hypothesis] H1. JEV is underconfident because 'unknown' dominates the
 evidence.** The prompt explicitly equates null with unknown, and benchmark
