@@ -364,6 +364,18 @@ test('prose after a no-findings declaration cannot hide a finding', () => {
   assert.equal(consistent(accepted + '\nThe suite is green.', verdict()), true);
 });
 
+test('no-findings prose is judged by severity words and letter-digit tokens', () => {
+  for (const report of [
+    '## Findings\nNo findings. See B1, which is blocking.',
+    '## Findings\nNo findings.\nSee B1; it matters.',
+    '## Findings\nNo findings. Missing validation is blocking.',
+    '## Findings\nNo findings. Blocking finding: missing validation.'
+  ]) assert.equal(consistent(report, verdict()), false, report);
+  const line = '## Findings\n**No findings.** There are no blocking, should-fix, or note findings for this diff. The suite is green.';
+  assert.equal(consistent(line, verdict()), true);
+  assert.equal(consistent(line + '\nAll checks passed.', verdict()), true);
+});
+
 test('readVerdicts reads exact worktree branch, handles missing files and never reads project-root artifacts', async (t) => {
   const s = setup(t);
   await s.assessor.tick();
