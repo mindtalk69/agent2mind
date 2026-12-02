@@ -1,0 +1,23 @@
+{
+  "verdict": "accept",
+  "reviewer": "grok/grok-4.7",
+  "task": "dsh-base-url-default-r4",
+  "base": "7118156",
+  "head": "1ba66a0",
+  "findings": [],
+  "checks": [
+    "git diff 7118156 1ba66a0 is the four brief files only (+146/-26). Ownership is taken only after envLine returns a line (src/provider-registry.mjs:540-544); lines, owned names, and defaultOnly commit only after probeEnv returns (:554-560); empty defaults are not recorded (:551) and envFileContent ignores a falsy default (src/strategy.mjs:346-350).",
+    "Focused tests on 1ba66a0 with a temp HOME: 59/59 pass, 0 fail. npm test: 1600/1600 pass, 0 fail, 0 skipped. node --check on the two implementation files passed.",
+    "Head apply and adapter tests on 7118156 source: 24 tests, 21 pass, 3 fail. CR/LF drops the operator AZURE_FOUNDRY_MODEL line with no model replacement. Empty CODEBUDDY_BASE_URL is dropped because sameEndpoint('', '') is true. The probe test fails its no-azure-lines assert; unmodified base ignores the new probeEnv stub, and a temp copy forced to throw on the probe host still returns the azure lines and owned names.",
+    "Temp-dir scenarios: rejected CR/LF model, two bindings sharing AZURE_FOUNDRY_MODEL, fallback, tencent empty and custom URL, azure-cli key, qwen SUMOPOD_BASE_URL and SUMOPOD_API_KEY, dsh ?x=1 through providerEnvExports. 48/48 passed. providerEnv does not throw on the probe URL for any kind crossed with the roster agents.",
+    "Probe URL and a2m-key- marker absent from env.sh, export lines, defaultOnly, and the two test files. Key lines stay $(cat <keyFile>). Production callers do not pass probeEnv.",
+    "Prior findings closed: kimi B1, probe-after-render commit, muse N1, codebuddy N1. codebuddy N2 is covered by the new probe-throw test. codebuddy N3 is unchanged and still the safe direction."
+  ],
+  "unverified": [
+    "Lead merged-with-current-main 1623/1623 and gate-push accept (not re-run; no merge).",
+    "buildPlan and cli plan execution (they read the account home). Their queued text is envFileContent and providerEnvExports, scanned in temp dirs.",
+    "Shell-sourcing rendered env.sh; checks were textual.",
+    "Live Apply, a real provider request, external network, and ports 7317/7417.",
+    "No read of ~/.config/agent2mind/ or ~/.dsh/."
+  ]
+}
