@@ -84,6 +84,18 @@ test('dsh env is the vault key reference plus only an operator-set base URL', ()
       DEEPSEEK_API_KEY: 'sentinel-deepseek-key-value'
     }, endpoint);
   }
+  // A query difference from the kind default is a real override and is
+  // exported with the configured value unchanged (codebuddy r3 N1): a future
+  // refactor that stops comparing against the kind default would regress this
+  // while the sameEndpoint unit test stayed green.
+  const withQuery = providerEnv(
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://api.deepseek.com/?x=1' },
+    { agentId: 'dsh', keyValue: 'sentinel-deepseek-key-value' }
+  );
+  assert.deepEqual(withQuery, {
+    DEEPSEEK_API_KEY: 'sentinel-deepseek-key-value',
+    DEEPSEEK_BASE_URL: 'https://api.deepseek.com/?x=1'
+  });
   const withEndpoint = providerEnv(
     { id: 'deepseek-main', kind: 'deepseek', endpoint: 'https://proxy.example/v1' },
     { agentId: 'dsh', keyValue: 'sentinel-deepseek-key-value' }

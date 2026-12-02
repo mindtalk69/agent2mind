@@ -493,25 +493,32 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
 // lines and derives both sets, so ownership always matches exactly what this
 // same render wrote:
 // - `lines`: the export lines, as `providerEnvExports` returns them.
-// - `owned`: every variable name a binding's adapter returned as configured.
-//   Apply writes a replacement for these in the same render, so a preserved
-//   line with one of these names may be dropped. No placeholder probe feeds
-//   this set: a name nothing writes now (a Tencent/codebuddy binding with no
-//   endpoint) owns nothing and its operator line is preserved.
+// - `owned`: every variable name this pass rendered a line for. A name is
+//   owned only when `envLine` returned a line for it — a value `envLine`
+//   rejects (a CR/LF injection attempt) owns nothing, so its preserved
+//   operator line stays. No placeholder probe feeds this set: a name nothing
+//   writes now (a Tencent/codebuddy binding with no endpoint) owns nothing
+//   and its operator line is preserved. A duplicate of a line another
+//   binding already rendered still counts as written.
 // - `defaultOnly`: endpoint variables an adapter writes only for a
 //   non-default endpoint (dsh), mapped to that kind's default URL. Nothing is
 //   written for them now, so a preserved line survives unless its value is
 //   exactly the kind default — the stale kind-default line Apply itself once
-//   wrote (compared by the caller with `sameEndpoint`).
+//   wrote (compared by the caller with `sameEndpoint`). A kind with no
+//   default endpoint records nothing: an empty default must never compare
+//   equal to a preserved value, or a line nothing replaces would be dropped.
 // The probe that finds those variables renders the same binding with a
 // placeholder endpoint: a name the probe writes but the configured binding
 // does not is an override-only endpoint variable.
 // Same binding iteration, `keyFile` rule (empty for `azure-cli`, which writes
-// no key) and `agentId` as `providerEnvExports`. Each binding is wrapped in
-// its own try/catch: a provider that throws is skipped on its own, owns
-// nothing and preserves its lines, while the remaining bindings still render
-// and still own their names.
-export function providerEnvExportInfo(strategy, { file = providersFile(), stateDir = P.STATE_DIR } = {}) {
+// no key) and `agentId` as `providerEnvExports`. Each binding builds its
+// lines, owned names and default entries in local variables and commits them
+// to the result only after the whole binding — configured render and
+// placeholder probe — succeeded: a binding that throws (configured or probe)
+// contributes nothing, so its lines are not committed while the catch records
+// it as skipped, and the remaining bindings still render and still own their
+// names.
+export function providerEnvExportInfo(strategy, { file = providersFile(), stateDir = P.STATE_DIR, probeEnv = providerEnv } = {}) {
   const lines = [];
   const owned = new Set();
   const defaultOnly = new Map();
@@ -528,21 +535,29 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
         const keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
         const args = { keyFile: keyMarker, model, agentId: entry.id };
         const env = providerEnv(provider, args);
-        for (const name of Object.keys(env)) owned.add(name);
-        // The lines come first: they are the essential output, so a probe
-        // failure below can only lose `defaultOnly` entries (the safe
-        // direction, lines preserved), never a rendered line.
+        const bLines = [];
+        const bOwned = new Set();
         for (const [name, value] of Object.entries(env)) {
           const line = envLine(name, value, { keyMarker, keyFile });
           if (!line) continue;
+          bOwned.add(name);
+          bLines.push(line);
+        }
+        const probe = { ...provider, endpoint: 'https://a2m-owned-names-probe.invalid/v1' };
+        const bDefault = new Map();
+        for (const name of Object.keys(probeEnv(probe, args))) {
+          if (!(name in env)) {
+            const def = kindDefaultEndpoint(provider.kind);
+            if (def) bDefault.set(name, def);
+          }
+        }
+        for (const line of bLines) {
           if (seen.has(line)) continue;
           seen.add(line);
           lines.push(line);
         }
-        const probe = { ...provider, endpoint: 'https://a2m-owned-names-probe.invalid/v1' };
-        for (const name of Object.keys(providerEnv(probe, args))) {
-          if (!(name in env)) defaultOnly.set(name, kindDefaultEndpoint(provider.kind));
-        }
+        for (const name of bOwned) owned.add(name);
+        for (const [name, def] of bDefault) defaultOnly.set(name, def);
       } catch {}
     }
   }

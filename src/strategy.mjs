@@ -322,8 +322,9 @@ export function envFileContent(s) {
   // operator added to env.sh (an Azure key for codex's `env_key` when the
   // binding uses azure-cli, a proxy token for a kind whose adapter writes
   // OPENAI_* names) still survives. A provider whose adapter throws is
-  // skipped inside providerEnvExportInfo: it owns nothing, its lines are
-  // preserved, and the remaining bindings still render and still own theirs.
+  // skipped inside providerEnvExportInfo: it contributes nothing — no lines,
+  // no owned names — its operator lines are preserved, and the remaining
+  // bindings still render and still own theirs.
   let providerExports = [];
   let defaultOnly = new Map();
   try {
@@ -337,11 +338,15 @@ export function envFileContent(s) {
     const m = line.match(/^\s*export\s+([A-Z][A-Z0-9_]*)=(.*)$/);
     if (!m || managed.has(m[1]) || m[1].startsWith('A2M_RUN_')) continue;
     // A stale kind-default endpoint line is dropped only when its value is
-    // that default (quotes stripped, compared with `sameEndpoint`); any other
-    // value is an operator override and is preserved unchanged.
-    if (defaultOnly.has(m[1])) {
+    // that default (quotes stripped, compared with `sameEndpoint`) and the
+    // default is non-empty: a kind with no default endpoint (Tencent) has no
+    // stale default to match, so an empty preserved line — nothing is written
+    // to replace it — must survive. Any other value is an operator override
+    // and is preserved unchanged.
+    const def = defaultOnly.get(m[1]);
+    if (def) {
       const value = stripSurroundingQuotes(m[2]);
-      if (sameEndpoint(value, defaultOnly.get(m[1]))) continue;
+      if (sameEndpoint(value, def)) continue;
     }
     const trimmed = line.trim();
     if (trimmed && !preserved.includes(trimmed)) preserved.push(trimmed);
