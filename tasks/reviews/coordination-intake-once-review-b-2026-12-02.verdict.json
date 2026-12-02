@@ -1,0 +1,47 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "coordination-intake-once",
+  "base": "bce1b9b",
+  "head": "cec1130",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 212,
+      "summary": "Delivery receipts are reconstructed from append-only history. A resubmission after cancel writes a fresh job record that keeps only the new sourceEventId/correlationId, so a compacted store (latest record per job, the operator's maintenance path per ST1) loses the earlier receipt and the legacy [correlationId,taskId] key; replaying the old event then sees the cancelled revision as resubmittable (probe: e1 create+cancel, e2 resubmit+cancel, compact, replay e1 -> duplicate:false, state:queued, run:3)."
+    },
+    {
+      "id": "B2",
+      "severity": "should-fix",
+      "file": "test/assessment.test.mjs",
+      "line": 374,
+      "summary": "The restart/replay tests reload an unchanged full-history file, so they pass while the compacted-snapshot path in B1 fails. Add a latest-record-per-job compaction before the second runner and assert the old events stay duplicate/cancelled with no run increment."
+    },
+    {
+      "id": "B3",
+      "severity": "note",
+      "file": "test/assessment.test.mjs",
+      "line": 381,
+      "summary": "Post-cancel resubmit is tested through the local path only; MCP calls the same api.submit without sourceEventId (mcp/capabilities.mjs:329), and no explicit superseded-legacy job is tested, so those labels are covered by construction rather than by a named test."
+    }
+  ],
+  "checks": [
+    "git diff bce1b9b cec1130: only src/assessment.mjs and test/assessment.test.mjs changed",
+    "node --check src/assessment.mjs",
+    "git diff --check bce1b9b cec1130",
+    "focused: node --test test/assessment.test.mjs test/assessment-supervisor.test.mjs -> 64/64 pass",
+    "full: npm test -> 1667/1667 pass",
+    "gate-push -C <head worktree> tasks/coordination-intake-once.md bce1b9b cec1130 -> accept, tests 0.88",
+    "head test file over bce1b9b source: 4 fail / 1 pass; failures are base triggered task-received (reopen/re-create), local resubmit passes",
+    "temp-store probes: full-history reload preserves receipts; latest-record compaction loses e1 and re-queues run 3; provisional/tailUndo and failed-read recovery stay consistent; repeated duplicate submit adds no records; legacy cancelled job + new correlation resubmits run 2"
+  ],
+  "unverified": [
+    "live systemd service and the real ~/.config/agent2mind/assessments.jsonl (not read per task constraint)",
+    "live MCP server / dashboard (no servers on 7317/7417); MCP path inspected in mcp/capabilities.mjs only",
+    "the operator's exact compaction script/format; B1 assumes ST1's latest-record-per-job compaction",
+    "readEvents implementations other than readCoordination; an event without id would silently skip the new check",
+    "long-running soak beyond the existing suite"
+  ]
+}
