@@ -615,7 +615,10 @@ export function redactPlan(plan) {
       ...c,
       before: redactSecrets(c.before),
       after: redactSecrets(c.after)
-    }))
+    })),
+    // Defense in depth: a warning already carries only ids and a fixed
+    // category, but anything secret-shaped that reaches it is masked here too.
+    ...(Array.isArray(plan.warnings) ? { warnings: plan.warnings.map((w) => redactSecrets(w)) } : {})
   };
 }
 
@@ -650,10 +653,12 @@ export function buildPlan(s, scan, opts = {}) {
   }
   // DSH1c: a binding whose render or probe threw contributed no exports and
   // Apply wrote env.sh without its key/endpoint lines — say so in the plan
-  // instead of dropping the skip silently. `skipped[].error` is already
-  // redacted (no key marker, no probe URL, first line, ≤ 200 chars).
+  // instead of dropping the skip silently. `skipped[].error` is a fixed
+  // category ('unknown-kind', 'probe-failed', 'render-failed'), never error
+  // text, so the warning carries no secret; the ids pass through
+  // redactSecrets anyway.
   const warnings = ((providerInfo && providerInfo.skipped) || []).map((k) =>
-    `provider binding ${k.agent} -> ${k.provider} skipped: ${k.error}; its env.sh exports were not written`);
+    `provider binding ${redactSecrets(k.agent)} -> ${redactSecrets(k.provider)} skipped (${k.error}); its env.sh exports were not written`);
 
   for (const a of s.agents) {
     const def = byId(a.id);

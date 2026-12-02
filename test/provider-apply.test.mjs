@@ -18,7 +18,7 @@ const { plan, apply, verify } = await import('../src/provider-apply.mjs');
 const { providerEnvExports, providerEnvExportInfo } = await import('../src/provider-registry.mjs');
 const { providerEnv } = await import('../src/provider-adapters.mjs');
 const { providerKeyFile } = await import('../src/provider-vault.mjs');
-const { envFileContent, buildPlan } = await import('../src/strategy.mjs');
+const { envFileContent, buildPlan, redactPlan } = await import('../src/strategy.mjs');
 
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
@@ -429,16 +429,17 @@ test('providerEnvExportInfo reports a skipped binding and still renders the othe
   assert.equal(info.skipped.length, 1, 'the throwing binding is reported once');
   assert.equal(info.skipped[0].agent, 'goose');
   assert.equal(info.skipped[0].provider, 'broken-main');
-  assert.match(info.skipped[0].error, /unknown provider kind "no-such-kind"/);
+  assert.equal(info.skipped[0].error, 'unknown-kind', 'the category is fixed, never the error message');
   assert.deepEqual(info.lines.filter((l) => /^export BROKEN_/.test(l)), [], 'the skipped binding contributed no lines');
   assert.ok(info.lines.some((l) => /^export DEEPSEEK_API_KEY=/.test(l)), 'the valid dsh binding still rendered its key line');
   assert.ok(info.owned.has('DEEPSEEK_API_KEY'), 'the valid dsh binding still owns its key name');
 });
 
-// DSH1c: an error message that echoes the per-call key marker or the probe
-// endpoint never reaches `skipped` — both are replaced before the first line
-// is kept and capped at 200 characters.
-test('a skipped binding error message is redacted, first-line only and capped', (t) => {
+// DSH1c-fix / kimi B1: a skipped binding's `error` is a fixed category, never
+// raw error text. Pattern redaction cannot be complete (a key need not look
+// like one), so a probe error that embeds the probe endpoint, the per-call
+// key marker and a secret leaves nothing but 'probe-failed'.
+test('a skipped binding reports a fixed category, never raw error text', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'providers.json');
@@ -454,27 +455,25 @@ test('a skipped binding error message is redacted, first-line only and capped', 
     { id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }
   ] };
   // `args.keyFile` is the per-call key marker and `provider.endpoint` is the
-  // probe endpoint here, so the thrown message embeds both secrets.
+  // probe endpoint here, so the thrown message embeds both plus a secret.
   const info = providerEnvExportInfo(strategy, { file, stateDir, probeEnv: (provider, args) => {
-    if (provider.kind === 'azure-foundry') throw new Error(`probe ${provider.endpoint} with key ${args.keyFile} ${'x'.repeat(250)}\nsecond line`);
+    if (provider.kind === 'azure-foundry') throw new Error(`probe ${provider.endpoint} with key ${args.keyFile} credential failed: secret-xyz-123 ${'x'.repeat(250)}\nsecond line`);
     return providerEnv(provider, args);
   } });
   assert.equal(info.skipped.length, 1);
   assert.equal(info.skipped[0].agent, 'goose');
   assert.equal(info.skipped[0].provider, 'azure-foundry');
-  const err = info.skipped[0].error;
-  assert.ok(!err.includes('a2m-owned-names-probe'), 'the probe URL is gone');
-  assert.ok(!err.includes('a2m-key-'), 'the key marker is gone');
-  assert.equal((err.match(/\[redacted\]/g) || []).length, 2, 'both secrets became [redacted]');
-  assert.ok(!err.includes('\n'), 'only the first line is kept');
-  assert.equal(err.length, 200, 'the message is capped at 200 characters');
+  assert.equal(info.skipped[0].error, 'probe-failed', 'the configured render succeeded, so the probe failure is its own category');
+  assert.ok(!JSON.stringify(info).includes('a2m-owned-names-probe'), 'the probe URL never appears');
+  assert.ok(!JSON.stringify(info).includes('a2m-key-'), 'the key marker never appears');
+  assert.ok(!JSON.stringify(info).includes('secret-xyz'), 'the secret never appears');
 });
 
 // DSH1c: buildPlan surfaces skipped bindings as plan warnings, computed from
 // the same providerEnvExportInfo result envFileContent rendered env.sh from —
 // not from a second render with different inputs. The broken kind is spelled
-// as the probe endpoint here: the adapter error echoes it, so the warning
-// must carry the redacted text instead of the URL.
+// as the probe endpoint here: a fixed category is all the warning carries, so
+// the URL (like any error text) cannot reach the plan.
 test('buildPlan warns about skipped provider bindings and stays silent otherwise', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -492,12 +491,112 @@ test('buildPlan warns about skipped provider bindings and stays silent otherwise
   const plan = buildPlan({ agents, projects: {} }, { agents: [], projects: [] }, {});
   assert.ok(Array.isArray(plan.warnings) && plan.warnings.length === 1, 'one warning for the skipped binding');
   assert.match(plan.warnings[0],
-    /^provider binding goose -> broken-main skipped: .*; its env\.sh exports were not written$/);
-  assert.ok(plan.warnings[0].includes('[redacted]'), 'the error text is redacted');
-  assert.ok(!plan.warnings[0].includes('a2m-owned-names-probe'), 'the probe URL never reaches the warning');
+    /^provider binding goose -> broken-main skipped \(unknown-kind\); its env\.sh exports were not written$/);
+  assert.ok(!JSON.stringify(plan).includes('a2m-owned-names-probe'), 'the probe URL spelled as the kind never reaches the plan');
+  assert.ok(!JSON.stringify(redactPlan(plan)).includes('a2m-owned-names-probe'), 'redactPlan keeps it out too');
 
   const clean = buildPlan({ agents: [agents[1]], projects: {} }, { agents: [], projects: [] }, {});
   assert.equal(clean.warnings, undefined, 'a strategy with no skipped binding has no warnings key');
+});
+
+// DSH1c-fix / kimi B1: a hand-edited provider whose kind is a key makes
+// kindMeta throw `unknown provider kind "<kind>"` with the key inside the
+// message. The category is decided by checking the kind against the known
+// kinds — not by parsing the message — so no part of the key reaches
+// `skipped`, `warnings` or redactPlan's output.
+test('a provider whose kind is a key is skipped as unknown-kind and leaks nothing into the plan', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  process.env.AGENT2MIND_PROVIDERS = file;
+  t.after(() => { delete process.env.AGENT2MIND_PROVIDERS; });
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'key-kind', kind: 'sk-live-review-sentinel-0123456789abcdef', endpoint: '', models: [{ id: 'm1' }], auth: { mode: 'api-key', envKey: 'BROKEN_API_KEY' } },
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }
+  ] }));
+  const agents = [
+    { id: 'goose', enabled: true, model: 'm1', provider: 'key-kind', providerFallback: [], providerModels: {} },
+    { id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }
+  ];
+  const info = providerEnvExportInfo({ agents }, { file, stateDir: path.join(dir, 'state') });
+  assert.equal(info.skipped.length, 1, 'the key-kind binding is reported once');
+  assert.equal(info.skipped[0].agent, 'goose');
+  assert.equal(info.skipped[0].provider, 'key-kind');
+  assert.equal(info.skipped[0].error, 'unknown-kind');
+  assert.ok(info.lines.some((l) => /^export DEEPSEEK_API_KEY=/.test(l)), 'the valid dsh binding still rendered its key line');
+
+  const plan = buildPlan({ agents, projects: {} }, { agents: [], projects: [] }, {});
+  assert.equal(plan.warnings[0], 'provider binding goose -> key-kind skipped (unknown-kind); its env.sh exports were not written');
+  assert.ok(!JSON.stringify(plan).includes('sentinel-0123456789'), 'the key never reaches the plan');
+  assert.ok(!JSON.stringify(redactPlan(plan)).includes('sentinel-0123456789'), 'the key never reaches the redacted plan');
+});
+
+// DSH1c-fix / kimi B1: no `secret-xyz` anywhere the plan is built from —
+// the skip warning carries only the ids and the category.
+test('a probe credential failure reports probe-failed and the error text stays out of the plan', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  process.env.AGENT2MIND_PROVIDERS = file;
+  t.after(() => { delete process.env.AGENT2MIND_PROVIDERS; });
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'azure-foundry', kind: 'azure-foundry', endpoint: 'https://proj.services.ai.azure.com', models: [{ id: 'm1', deployment: 'm1' }], auth: { mode: 'api-key' } },
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }
+  ] }));
+  const strategy = { agents: [
+    { id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: {} },
+    { id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }
+  ] };
+  const info = providerEnvExportInfo(strategy, { file, stateDir, probeEnv: (provider, args) => {
+    if (provider.kind === 'azure-foundry') throw new Error('credential failed: secret-xyz-123');
+    return providerEnv(provider, args);
+  } });
+  assert.equal(info.skipped.length, 1);
+  assert.equal(info.skipped[0].error, 'probe-failed');
+  assert.ok(!JSON.stringify(info).includes('secret-xyz'), 'the secret never appears in the skipped report');
+  const out = envFileContent(strategy, { providerInfo: info });
+  assert.ok(!out.includes('secret-xyz'), 'the secret never appears in the rendered env.sh');
+});
+
+// DSH1c-fix / kimi N1: the catch must never throw. A thrown
+// `Object.create(null)` has no usable string form, but it is never stringified:
+// the per-binding catch reads nothing from the thrown value, so the later
+// valid dsh binding still renders.
+test('a probeEnv throwing a null-prototype value still lets the later binding render', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-env-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'providers.json');
+  const stateDir = path.join(dir, 'state');
+  process.env.AGENT2MIND_PROVIDERS = file;
+  t.after(() => { delete process.env.AGENT2MIND_PROVIDERS; });
+  fs.writeFileSync(file, JSON.stringify({ version: 1, providers: [
+    { id: 'azure-foundry', kind: 'azure-foundry', endpoint: 'https://proj.services.ai.azure.com', models: [{ id: 'm1', deployment: 'm1' }], auth: { mode: 'api-key' } },
+    { id: 'deepseek-main', kind: 'deepseek', endpoint: '', models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } }
+  ] }));
+  const strategy = { agents: [
+    { id: 'goose', enabled: true, model: 'm1', provider: 'azure-foundry', providerFallback: [], providerModels: {} },
+    { id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: 'deepseek-main', providerFallback: [], providerModels: {} }
+  ] };
+  const info = providerEnvExportInfo(strategy, { file, stateDir, probeEnv: (provider, args) => {
+    if (provider.kind === 'azure-foundry') throw Object.create(null);
+    return providerEnv(provider, args);
+  } });
+  assert.equal(info.skipped.length, 1, 'the first binding is skipped, not fatal');
+  assert.equal(info.skipped[0].agent, 'goose');
+  assert.equal(info.skipped[0].error, 'probe-failed', 'the configured render succeeded, so the probe failure is its own category');
+  assert.ok(info.lines.some((l) => /^export DEEPSEEK_API_KEY=/.test(l)), 'the later valid dsh binding still renders');
+  assert.ok(info.owned.has('DEEPSEEK_API_KEY'), 'the later valid dsh binding still owns its name');
+});
+
+// DSH1c-fix / codebuddy S1: redactPlan masks anything secret-shaped that
+// reaches a warnings entry, not just change contents.
+test('redactPlan maps warnings through redactSecrets', (t) => {
+  const warnings = ['provider binding dsh -> p skipped (probe-failed); its env.sh exports were not written, token sk-abc123def4567890'];
+  const redacted = redactPlan({ changes: [], warnings });
+  assert.ok(!JSON.stringify(redacted).includes('sk-abc123def4567890'), 'the sk- token is masked');
+  assert.ok(redacted.warnings[0].includes('sk-…7890'), 'the token is masked in place');
+  assert.equal(redactPlan({ changes: [] }).warnings, undefined, 'a plan without warnings keeps no warnings key');
 });
 
 // DSH1b-fix3 / muse N1: a kind with no default endpoint (Tencent) has no
