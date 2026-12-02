@@ -7,7 +7,7 @@ import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { findModelAvailabilityRow, recommendFromCapabilities } from './capabilities.mjs';
-import { laneModelAvailability } from './capacity.mjs';
+import { creditFailureCapacity, laneModelAvailability } from './capacity.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import { readRunStatus } from './completion.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
@@ -43,7 +43,8 @@ import {
 //     Orchestrator decision; no key / error / silence stays unverified;
 //   - dispatch happens only when the Orchestrator's package authorizes it and,
 //     for plan-backed work, the current plan revision's dispatch gate passes;
-//   - a worker failure is reported to the Orchestrator, never auto-recovered.
+//   - worker failures are reported to the Orchestrator, and automatic recovery
+//     uses the task or project's pre-authorized recovery policy.
 
 const UNSURE_POLICY_REF = 'jev-unsure-policy/2026-12-01';
 const UNSURE_POLICY_DEFAULTS = Object.freeze({ low: 'proceed', moderateMaxConfidence: 0.4, high: 'hold' });
@@ -183,6 +184,30 @@ class AssessmentRunStopped extends Error {
 }
 
 const stoppedDuringRun = (job) => job?.state === 'cancelled' || job?.state === 'superseded';
+
+// Use the journal's outcome timestamps, since ingestion can be delayed or
+// happen out of order. For equal timestamps keep the credit failure.
+function latestCreditOutcomes(jobs) {
+  const latest = new Map();
+  const add = (outcome) => {
+    if (!outcome.agent || !Number.isFinite(Date.parse(outcome.at))) return;
+    const previous = latest.get(outcome.agent);
+    const delta = previous ? Date.parse(outcome.at) - Date.parse(previous.at) : Infinity;
+    if (delta > 0 || (delta === 0 && outcome.exhausted)) latest.set(outcome.agent, outcome);
+  };
+  for (const job of jobs) {
+    for (const outcome of job.previousCreditOutcomes || []) add(outcome);
+    const completion = job.steps?.completion;
+    if (completion?.state === 'done' && completion.exit === 0 && completion.commits > 0) {
+      add({ agent: job.steps.dispatch?.agent, at: completion.completedAt, exhausted: false });
+    }
+    if (job.creditFailure) add(job.creditFailure);
+    else if (job.failure?.recommendation?.failureClass === 'credits') {
+      add({ agent: job.failure.agent, at: job.failure.at, exhausted: true });
+    }
+  }
+  return latest;
+}
 
 function withLock(file, fn) {
   const lock = `${file}.lock`;
@@ -361,6 +386,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     writtenBytes() { return bytesWritten; },
     list() { return [...readAll().values()].map((job) => structuredClone(job)); },
     get(id) { const job = readAll().get(id); return job ? structuredClone(job) : null; },
+    creditOutcome(agent) { return structuredClone(latestCreditOutcomes(readAll().values()).get(agent)); },
     put(job, { duringRun = false } = {}) {
       return withLock(file, () => {
         // Serialize the run and terminal-state checks with decisions from other store writers.
@@ -436,6 +462,12 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
           task, steps: {},
           createdAt: existing ? existing.createdAt : iso(now), queuedAt: iso(now), lease: null
         };
+        // Reassessment replaces the job's steps. Keep the worker evidence
+        // that still applies to capacity across tasks and service restarts.
+        if (existing) {
+          const outcomes = [...latestCreditOutcomes([existing]).values()];
+          if (outcomes.length) job.previousCreditOutcomes = outcomes;
+        }
         if (reassess && existing) job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
         if (carry) job.pendingOverride = carry;
         writeDelivery(task, sourceEventId, job, now);
@@ -470,6 +502,15 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         return write({ ...copy, steps: { ...copy.steps, completion: {
           ...completion, claim: { id: randomUUID(), until: iso(now + leaseMs) }
         } }, updatedAt: iso(now) });
+      });
+    },
+    recordCreditFailure(job, at) {
+      return withLock(file, () => {
+        const current = readAll().get(job.id);
+        if (!current || current.run !== job.run || current.steps.completion?.claim?.id !== job.steps.completion?.claim?.id) return null;
+        const agent = current.steps.dispatch?.agent;
+        if (!agent || current.creditFailure) return structuredClone(current);
+        return write({ ...current, creditFailure: { agent, at, exhausted: true } });
       });
     },
     readPolicies() { try { return JSON.parse(fs.readFileSync(policies, 'utf8')); } catch { return { schema: 1, policies: {} }; } },
@@ -545,7 +586,11 @@ function laneBusy(agent, projectActive, taskId) {
   return agent.capacity?.status === 'busy' || projectActive.some((work) => work.taskId !== taskId && work.agent === agent.id);
 }
 
-export function localEligibility({ task, caps, fleet, active = [], now = Date.now(), config = ASSESSMENT_DEFAULTS } = {}) {
+const exhaustedLanes = (ineligible) => ineligible
+  .filter(({ reasons }) => reasons.some((reason) => reason.startsWith('capacity exhausted (')))
+  .map(({ agent }) => agent);
+
+export function localEligibility({ task, caps, fleet, active = [], creditOutcomes = new Map(), now = Date.now(), config = ASSESSMENT_DEFAULTS } = {}) {
   const cfg = { ...ASSESSMENT_DEFAULTS, ...(config || {}) };
   const out = { status: 'eligible', reasons: [], uncertainties: [], shortlist: [], ineligible: [], excluded: [], queued: [] };
   if (!fleet || !fleet.ok) return { ...out, status: 'blocked', reasons: [`project fleet.json unreadable: ${(fleet && fleet.error) || 'missing'}`] };
@@ -579,9 +624,11 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
     const projectReason = (reason) => { reasons.push(reason); projectReady = false; };
     if (!agent) projectReason('not in the machine scan');
     else {
+      const outcome = creditOutcomes.get(lane.agent);
+      const capacity = outcome?.exhausted ? creditFailureCapacity(agent.capacity, outcome.at, { now, creditCooldownHours: cfg.creditCooldownHours }) : agent.capacity;
       if (!agent.enabled || lane.enabled === false) projectReason('disabled');
       if (!agent.ready || lane.ready === false) projectReason('not ready');
-      if (agent.capacity?.tokenHeadroom === 'exhausted') projectReason(`capacity exhausted (${agent.capacity.tokenSource})`);
+      if (capacity?.tokenHeadroom === 'exhausted') projectReason(`capacity exhausted (${capacity.tokenSource})`);
       if (!agent.dispatchable || lane.dispatchable === false) projectReason('dispatcher has no branch for it');
     }
     if (recoveryExcluded.has(lane.agent)) reasons.push('excluded by the recovery decision');
@@ -631,7 +678,11 @@ export function localEligibility({ task, caps, fleet, active = [], now = Date.no
   out.shortlist.sort((a, b) => Number(a.busy) - Number(b.busy) || (a.rank ?? 999) - (b.rank ?? 999) || (b.recommendScore ?? -999) - (a.recommendScore ?? -999) || a.agent.localeCompare(b.agent));
   for (const s of out.shortlist) if (s.rank == null) out.uncertainties.push(`${s.agent}/${s.model} is assigned and eligible but not ranked by recommend_model`);
 
-  if (!out.shortlist.length) return { ...out, status: 'blocked', reasons: ['no assigned lane is eligible for this task'] };
+  if (!out.shortlist.length) {
+    const exhausted = exhaustedLanes(out.ineligible);
+    return { ...out, status: 'blocked', reasons: ['no assigned lane is eligible for this task',
+      ...(exhausted.length ? [`capacity exhausted for ${[...new Set(exhausted)].join(', ')}`] : [])] };
+  }
 
   // Project capacity, workspace ownership.
   const ceiling = fleet.policy.maxConcurrentCeiling;
@@ -843,15 +894,18 @@ export function createAssessor(overrides = {}) {
     });
     return result || { ok: false, error: 'plan-missing' };
   };
-  const activeWork = () => store.list()
+  const activeWork = (jobs) => jobs
     .filter((j) => j.state === 'dispatched')
     .map((j) => ({ project: j.project, taskId: j.taskId, files: j.task.files, agent: j.steps.dispatch && j.steps.dispatch.agent }));
-  const checkLocalEligibility = (task, caps, fleet, plan = task.planId ? deps.planStore.get(task.planId) : null) => {
+  const liveEligibility = (task, caps, fleet, jobs = store.list()) => localEligibility({
+    task, caps, fleet, active: activeWork(jobs), creditOutcomes: latestCreditOutcomes(jobs), now: deps.now(), config: deps.config
+  });
+  const checkLocalEligibility = (task, caps, fleet, plan = task.planId ? deps.planStore.get(task.planId) : null, jobs) => {
     const planTask = plan?.tasks.find((row) => row.id === (task.planTaskId || task.id));
     const implementer = planTask?.origin === 'reviewer-gate'
       ? plan.tasks.find((row) => row.id === planTask.dependsOn[0])?.dispatch?.agent : null;
     const eligibleTask = implementer ? { ...task, recovery: { ...task.recovery, excludeAgents: [...(task.recovery?.excludeAgents || []), implementer] } } : task;
-    return localEligibility({ task: eligibleTask, caps, fleet, active: activeWork(), now: deps.now(), config: deps.config });
+    return liveEligibility(eligibleTask, caps, fleet, jobs);
   };
 
   const emitReport = (job, state, summary, requires, data) => {
@@ -1137,6 +1191,17 @@ export function createAssessor(overrides = {}) {
           return { ok: true, job: block(job, `dispatch refused: task paths changed or no longer valid (${paths.errors.join('; ') || 'canonical path differs from the checked one'})`, ['orchestrator-decision'], 'awaiting-orchestrator', { paths }) };
         }
       }
+      // Evidence and JEV can take long enough for another job to report a
+      // credit failure. Reassess before dispatch so any new lane gets its own verdict.
+      const credit = store.creditOutcome(local.proposed.agent);
+      const capacity = credit?.exhausted && creditFailureCapacity(null, credit.at, {
+        now: deps.now(), creditCooldownHours: deps.config.creditCooldownHours
+      });
+      if (capacity?.tokenHeadroom === 'exhausted') {
+        return { ok: true, job: report(job, 'qualified',
+          `Dispatch status: queued for reassessment — ${local.proposed.agent} capacity exhausted (${capacity.tokenSource}).`,
+          { requires: ['capacity'] }) };
+      }
       if (planGate) {
         const roles = deps.readRoles();
         const marked = markDispatched(plan, {
@@ -1239,19 +1304,31 @@ export function createAssessor(overrides = {}) {
     // Worker failure: preserve evidence, ask JEV about cause, and recover only
     // within the pre-authorized budget; otherwise return to the Orchestrator.
     async failure({ assessmentId, summary = '', stopped = false, evidence = {}, log = '', exitCode = null, commits = null } = {}) {
-      const job = store.get(assessmentId);
+      let job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
       if (!stopped) return { ok: false, error: 'execution_not_confirmed_stopped', detail: 'confirm the attempt has stopped before reporting a failure' };
       const agent = job.steps.dispatch && job.steps.dispatch.agent;
-      const prior = store.list().filter((j) => j.taskId === job.taskId && j.task.recovery).length;
-      const lanes = (job.steps.local && job.steps.local.shortlist) || [];
-      // 1. classify from the worker's own output and exit status
+      const failedAt = job.steps.completion?.completedAt || iso(deps.now());
       const failureClass = classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null, commits: commits ?? evidence.commits ?? null });
-      const retriedSame = !!(job.task.recovery && !(job.task.recovery.excludeAgents || []).length);
+      // A stopped worker's 402 is capacity evidence even if the task's plan
+      // became stale or the recovery advice is still pending.
+      if (failureClass.class === 'credits' && agent) {
+        job = store.recordCreditFailure(job, failedAt);
+        if (!job) return { ok: true, duplicate: true, job: store.get(assessmentId) };
+      }
+      if (stoppedDuringRun(job)) return { ok: true, duplicate: true, job };
+      const jobs = store.list();
+      // A replacement links to the attempt it replaced. The initial package
+      // can carry recovery metadata, and reassessments reuse the link.
+      const prior = new Set(jobs.filter((j) => j.taskId === job.taskId && j.project === job.project
+        && j.task.projectRoot === job.task.projectRoot && (j.task.planId ?? null) === (job.task.planId ?? null) && j.task.recovery?.failedAttempt)
+        .map((j) => j.task.recovery.failedAttempt)).size;
+      const retriedSame = !!(job.task.recovery?.failedAttempt && !(job.task.recovery.excludeAgents || []).length);
       // Recovery authority: the task's own pre-authorization, else the project's fleet.json policy.
       const taskRecovery = job.task.authorization.recovery || {};
-      let projectRecovery = null;
-      try { const f = deps.readFleet(job.task.projectRoot); projectRecovery = f && f.ok ? f.policy.recovery : null; } catch {}
+      let fleet;
+      try { fleet = deps.readFleet(job.task.projectRoot); } catch {}
+      const projectRecovery = fleet?.ok ? fleet.policy?.recovery : null;
       const allowed = taskRecovery.maxAttempts != null ? taskRecovery.maxAttempts : (projectRecovery ? projectRecovery.maxAttempts : 0);
       const authority = taskRecovery.maxAttempts != null
         ? `pre-authorized by ${job.task.authorization.by || 'orchestrator'}`
@@ -1259,6 +1336,9 @@ export function createAssessor(overrides = {}) {
       const route = recoveryForFailure(failureClass, { retriedSame, unknown: taskRecovery.unknown || (projectRecovery && projectRecovery.unknown) || 'orchestrator' });
       // 2. candidates: other lanes; a context failure needs a known larger context window
       let excluded = [agent].filter(Boolean);
+      const forward = failureClass.class === 'credits' || (failureClass.class === 'rate_limit' && route.route === 'other');
+      const local = forward ? checkLocalEligibility({ ...job.task, recovery: { excludeAgents: excluded } }, deps.readCaps(), fleet, undefined, jobs) : null;
+      const lanes = local?.shortlist ?? job.steps.local?.shortlist ?? [];
       if (route.needs === 'larger-context') {
         const ev = jevEvidence(deps.readRegistrySnapshot(), job.project, lanes.map((s) => s.agent));
         const ctx = (a) => { const c = ev.candidates.find((x) => x.worker === a); return c && c.facts ? c.facts.contextTokens : null; };
@@ -1272,7 +1352,7 @@ export function createAssessor(overrides = {}) {
         evidence: { attempts: prior }
       });
       // 3. may Hermes act without asking? Only inside the orchestrator's pre-authorization.
-      const auto = allowed > 0 && prior < allowed && job.task.impact !== 'high' && plan.action !== 'blocked' && plan.action !== 'stopped'
+      const auto = allowed > 0 && prior < allowed && (forward || job.task.impact !== 'high') && plan.action !== 'blocked' && plan.action !== 'stopped'
         && (route.route === 'same' || (route.route === 'other' && plan.action === 'reassign'));
       const decision = route.route === 'same' ? 'retry' : 'reassign';
       const target = route.route === 'same' ? agent : plan.agent || null;
@@ -1289,14 +1369,14 @@ export function createAssessor(overrides = {}) {
           coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes', capabilitySnapshot: deps.readRegistryVersion() }
         });
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
-      // An expired completion lease may have been reclaimed while JEV ran.
-      // Only its current owner may persist the failure or start recovery.
-      if (job.steps.completion?.claim) {
-        const current = store.get(assessmentId);
-        if (current?.steps.completion?.claim?.id !== job.steps.completion.claim.id) {
-          return { ok: true, duplicate: true, job: current };
-        }
+      // Respect a cancellation, reassessment, or reclaimed completion lease
+      // that arrived while JEV was preparing recovery advice.
+      const current = store.get(assessmentId);
+      if (!current || stoppedDuringRun(current) || current.run !== job.run
+        || current.steps.completion?.claim?.id !== job.steps.completion?.claim?.id) {
+        return { ok: true, duplicate: true, job: current };
       }
+      job = current;
       const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? (jev.outcome || jev.verdict) : `unavailable (${(jev && jev.error) || 'no answer'})`, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
       if (job.task.planId) {
         const failed = updatePlan(job, (current) => {
@@ -1312,11 +1392,12 @@ export function createAssessor(overrides = {}) {
             task: { id: failed.task.id, state: failed.task.state, agent, attempt: failed.task.attempt }, failure: failed.task.failure } });
       }
       const scheduledAt = auto && route.delayMinutes ? iso(deps.now() + route.delayMinutes * 60e3) : null;
-      let next = save(job, { failure: { at: iso(deps.now()), agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false, authority } } : {}) } });
+      let next = save(job, { failure: { at: failedAt, agent, summary: String(summary).slice(0, 2000), evidence, recommendation, ...(auto ? { scheduled: { decision, at: scheduledAt || iso(deps.now()), excludeAgents: route.route === 'same' ? [] : excluded, done: false, authority } } : {}) } });
       emit(next, 'result.reported', { from: agent, to: 'hermes', agent, status: 'failed', detail: `worker failure (${failureClass.class}): ${String(summary).slice(0, 300)}`, data: { failure: true, failureClass: failureClass.class, route: route.route, auto } });
       if (auto && !scheduledAt) {
         // Recovery now, inside the pre-authorization; recorded as Hermes acting for the orchestrator.
         const r = api.decide({ assessmentId, decision, by: `hermes (${authority})`, note: `${failureClass.class}: ${route.why}`, excludeAgents: route.route === 'same' ? [] : excluded });
+        if (r.error === 'assessment_cancelled') return { ok: true, job: r.job };
         if (!r.ok || !r.job) {
           const error = r.error || 'no replacement assessment';
           return { ok: false, error, recommendation, job: block(store.get(assessmentId), `automatic recovery failed: ${error}`, ['orchestrator-decision'], 'awaiting-orchestrator') };
@@ -1327,7 +1408,10 @@ export function createAssessor(overrides = {}) {
       }
       if (auto) return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); Hermes retries at ${scheduledAt} (${route.why})`, [], 'awaiting-retry', { recommendation }) };
       const exhausted = allowed > 0 && prior >= allowed ? `recovery budget used (${prior}/${allowed}); ` : '';
-      return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why}); JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
+      const dryAgents = new Set(exhaustedLanes(local?.ineligible || []));
+      if (failureClass.class === 'credits' && agent) dryAgents.add(agent);
+      const noFallback = local && !lanes.length && dryAgents.size ? `; no eligible fallback, capacity exhausted for ${[...dryAgents].join(', ')}` : '';
+      return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why})${noFallback}; JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
     decide({ assessmentId, decision, by = null, note = '', excludeAgents = null } = {}) {
@@ -1376,6 +1460,7 @@ export function createAssessor(overrides = {}) {
       if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
       if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
       if (decision === 'retry' || decision === 'reassign') {
+        if (job.state === 'cancelled') return { ok: false, error: 'assessment_cancelled', job };
         // A repeated decision refers to the same replacement, even after it
         // dispatched. It must never reopen the plan task for another attempt.
         const existing = store.list().find((row) => row.project === job.project && row.task.recovery?.failedAttempt === job.id);
@@ -1436,6 +1521,11 @@ export function createAssessor(overrides = {}) {
             emit(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
               status: 'done', data: completion });
           } else if (job.task.reviewOf) {
+            const failureClass = classifyFailure({ log: status.logTail, exitCode: status.exit, commits: status.commits });
+            if (failureClass.class === 'credits') {
+              job = store.recordCreditFailure(job, completion.completedAt);
+              if (!job || stoppedDuringRun(job)) continue;
+            }
             job = report(job, 'awaiting-orchestrator', `Review worker failed on ${branch}: ${status.state}, exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`, { requires: ['orchestrator-decision'] });
           } else {
             const result = await api.failure({ assessmentId: job.id, stopped: true,
@@ -1503,9 +1593,8 @@ export function createAssessor(overrides = {}) {
             }
             // Use the same routing, model and readiness checks as dispatch.
             // Busy eligible reviewers stay in the pool and queue normally.
-            const local = localEligibility({ task: { ...job.task, taskType: 'review', capabilities: ['review'],
-              permissions: [], files: [], recovery: null, reviewOf: null }, caps: deps.readCaps(), fleet,
-              active: activeWork(), now: deps.now(), config: deps.config });
+            const local = liveEligibility({ ...job.task, taskType: 'review', capabilities: ['review'],
+              permissions: [], files: [], recovery: null, reviewOf: null }, deps.readCaps(), fleet);
             const selection = reviewersFor(job, { roles, lanes: fleet.lanes.filter((lane) =>
               local.shortlist.some((candidate) => candidate.agent === lane.agent && candidate.model === lane.model)) });
             const refs = selection.reviewers.length ? await reviewedRefsFor(job, { exec: overrides.exec }) : {};
@@ -1589,6 +1678,7 @@ export function createAssessor(overrides = {}) {
         if (!sch || sch.done || job.state !== 'awaiting-retry' || Date.parse(sch.at) > now) continue;
         const authority = sch.authority || `pre-authorized by ${job.task.authorization.by || 'orchestrator'}`;
         const r = api.decide({ assessmentId: job.id, decision: sch.decision, by: `hermes (${authority})`, note: `scheduled ${job.failure.recommendation.failureClass} recovery`, excludeAgents: sch.excludeAgents });
+        if (r.error === 'assessment_cancelled') continue;
         if (!r.ok || !r.job) {
           block(store.get(job.id), `automatic recovery failed: ${r.error || 'no replacement assessment'}`, ['orchestrator-decision'], 'awaiting-orchestrator');
           continue;

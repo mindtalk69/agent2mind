@@ -1026,7 +1026,7 @@ test('pre-authorized: a credits failure is redirected by Hermes at once, failed 
   assert.ok(s.types().includes('orchestrator.decision'), 'the automatic decision is recorded');
 });
 
-test('no pre-authorization, or high impact: Hermes recommends and waits', async () => {
+test('credits wait without pre-authorization and reassign with it at high impact; high-impact task failures wait', async () => {
   const s = setup();
   const id = s.assessor.submit(s.pkg()).job.id;
   await s.assessor.run(id);
@@ -1034,11 +1034,24 @@ test('no pre-authorization, or high impact: Hermes recommends and waits', async 
   assert.equal(f.recommendation.auto, false);
   assert.equal(f.job.state, 'awaiting-orchestrator');
   assert.deepEqual(s.dispatched, ['codex']);
+
+  const highImpact = { impact: 'high', routine: false, authorization: { by: 'claude', dispatch: true, recovery: { maxAttempts: 2 } } };
   const s2 = setup();
-  const id2 = s2.assessor.submit(s2.pkg({ impact: 'high', routine: false, authorization: { by: 'claude', dispatch: true, recovery: { maxAttempts: 2 } } })).job.id;
+  const id2 = s2.assessor.submit(s2.pkg(highImpact)).job.id;
   await s2.assessor.run(id2);
   const f2 = await s2.assessor.failure({ assessmentId: id2, summary: 'x', log: '402', stopped: true });
-  assert.equal(f2.recommendation.auto, false);
+  assert.equal(f2.recommendation.auto, true);
+  assert.equal(f2.recovery.decision, 'reassign');
+  assert.equal((await s2.assessor.run(f2.recovery.assessmentId)).job.state, 'dispatched');
+  assert.deepEqual(s2.dispatched, ['codex', 'pi']);
+
+  const s3 = setup();
+  const id3 = s3.assessor.submit(s3.pkg(highImpact)).job.id;
+  await s3.assessor.run(id3);
+  const f3 = await s3.assessor.failure({ assessmentId: id3, summary: 'Tests failed', exitCode: 1, stopped: true });
+  assert.equal(f3.recommendation.failureClass, 'task');
+  assert.equal(f3.recommendation.auto, false);
+  assert.equal(f3.job.state, 'awaiting-orchestrator');
 });
 
 test('a short rate limit is retried on the same worker after the reset, by the tick', async () => {
