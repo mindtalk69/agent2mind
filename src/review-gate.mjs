@@ -85,6 +85,17 @@ export function consistent(reportMd, verdict) {
   let inFinding = false;
   let declaredNoFindings = false;
   let fenced = false;
+  // A severity word outside a negated list ("no blocking, should-fix, or note findings/issues"),
+  // or any token with both a letter and a digit, hides a finding. Following punctuation does not.
+  const hidesFinding = (text) => {
+    const plain = text.replace(/[*`]/g, '');
+    const term = '\\b(?:blocking|should[- ]fix|note)\\b';
+    const sep = '\\s*(?:,\\s*(?:(?:or|and)\\s+)?|(?:or|and)\\s+)';
+    const negated = new RegExp(`\\bno\\s+${term}(?:${sep}${term})*\\s+(?:findings|issues)\\b`, 'gi');
+    const stripped = plain.replace(negated, '');
+    return /\b(?:blocking|should[- ]fix|notes?)\b/i.test(stripped)
+      || /\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+\b/.test(plain);
+  };
   for (const line of reportMd.split(/\r?\n/)) {
     if (/^\s*(```|~~~)/.test(line)) {
       if (section && !inFinding) return false;
@@ -96,13 +107,18 @@ export function consistent(reportMd, verdict) {
     // ID-shaped check bullets are not declarations of findings.
     const entry = heading?.[2] || (section && /^\s*[-*+]\s+(.+)$/.exec(line)?.[1]);
     const clean = (entry || line.replace(/^\s*\|\s*/, '')).replace(/[*`]/g, '').trim();
-    const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.exec(clean)?.[1];
-    const noFindings = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)[.!]?$/i.test(clean);
+    const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.),;!'—–-]|$)/i.exec(clean)?.[1];
+    // The declaration may be the whole line, or the first sentence of a prose line.
+    // It counts only when the trailing prose does not hide a finding.
+    const declared = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)(?:([.!])([\s\S]*))?$/i.exec(clean);
+    const noFindings = !!declared && !hidesFinding(declared[2] || '');
     if (section && !heading) {
       // Reject Markdown block syntax, including ordered list markers that
       // the entry parser does not handle.
       if (declaredNoFindings
           && /^\s*(?:[|>]|(?:[-*+]|\d+[.)])(?:\s|$)|(?:-{2,}|={2,}|\*{3,}|_{3,})\s*$)/.test(line)) return false;
+      // Later lines are judged whole: a severity word or letter-and-digit token still contradicts the declaration.
+      if (declaredNoFindings && hidesFinding(clean)) return false;
       if (noFindings) declaredNoFindings = true;
     }
     if (!entry) {
