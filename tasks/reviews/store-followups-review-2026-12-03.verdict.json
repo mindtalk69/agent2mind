@@ -1,0 +1,36 @@
+{
+  "verdict": "accept",
+  "reviewer": "kimi/kimi-code/k3.1-pro",
+  "task": "store-followups",
+  "base": "a4dcdff",
+  "head": "7b01e3a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/hermes-cli.mjs",
+      "line": 51,
+      "summary": "gate-push's test_skipped warning is a false positive: re-indented process.exit( calls contain its xit\\( substring. The changed test has no skip directive, and both focused and full TAP runs report skipped 0. The gate itself was not rerun."
+    }
+  ],
+  "checks": [
+    "Read the full git diff a4dcdff..7b01e3a: exactly src/assessment.mjs, src/hermes-cli.mjs and test/assessment-store.test.mjs changed (+118/-43), all brief-listed; git diff --check clean; no dependency added",
+    "src/assessment.mjs:351-366 uses O_WRONLY|O_APPEND without O_CREAT once a snapshot exists, maps ENOENT to the exact required error, and preserves O_CREAT for a never-loaded store",
+    "Focused tests prove a loaded/moved store refuses put with the named error and creates no file, restoration reads both original jobs, and a brand-new store still persists its first write",
+    "Direct base probe reproduced the original defect: after load/move/put, a4dcdff recreated the store and subsequent list returned only the new partial record",
+    "Supervisor regression test kicks the real supervisor after moving a loaded queued-job store: running stays true, last.ok is false, last.error names the partial-store risk, and no file is created",
+    "Independent directory-backed-store probes of submit, run, tick, state list, state id, failure and decide: each exited 1, stdout was empty, stderr was exactly one hermes: line, and no stack frame appeared",
+    "git diff -w on src/hermes-cli.mjs shows only the new try/catch beyond indentation; src/cli.mjs:53 delegates hermes tick to this wrapped module, so src/cli.mjs correctly remains unchanged",
+    "Base/head normal CLI comparison for submit, decide success/missing, state list/show, and tick empty/cancelled: exit status, stdout and stderr matched after timestamp normalization with a pinned correlation ID",
+    "node --check passed on all three changed files at the archived head",
+    "node --test test/assessment-store.test.mjs test/assessment.test.mjs: 64 tests, 64 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "npm test: 1684 tests, 1684 pass, 0 fail, 0 cancelled, 0 skipped, 0 todo",
+    "No test.skip/describe.skip/it.skip, skip()/todo() or { skip: ... } directive exists in the changed test; gate warning is explained by process.exit( text",
+    "Review honored scope: no implementation/test file edited, no server or network used, no real operator store accessed; only the two requested review artifacts were written"
+  ],
+  "unverified": [
+    "The gate-push command itself was not rerun; the false positive was established from its stated xit\\( match, source inspection and two independent TAP summaries with skipped 0",
+    "No live long-running supervisor service was restarted; survival and error reporting were verified through the real supervisor's isolated kick() path",
+    "No real worker dispatch, external provider request or non-Linux filesystem behavior was exercised; these are outside this store/CLI follow-up's required verification"
+  ]
+}
