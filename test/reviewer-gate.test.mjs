@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { normalizePlan, markDispatched, markVerifying, markTaskAccepted, recordReview, recordFailure, authorizeRecovery, validatePlan, dispatchGate, createPlanStore, effectiveReviewPolicy, REVIEWER_POLICIES } from '../src/plan.mjs';
 
 function dispatched(task = {}, reviewerPolicy) {
@@ -15,6 +16,117 @@ function dispatched(task = {}, reviewerPolicy) {
 }
 const reviewed = (plan, extra = {}) => recordReview(plan, { taskId: 'T1', agent: 'goose', outcome: 'accept', ...extra }).plan;
 const accept = (plan) => markTaskAccepted(plan, { taskId: 'T1' });
+
+async function setupHeldGateReview(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-held-gate-review-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = createAssessmentStore({ file: path.join(dir, 'assessments.jsonl') });
+  const now = Date.parse('2026-12-01T00:00:00Z');
+  const lanes = [
+    { agent: 'dsh', model: 'review-one', provider: 'deepseek', capabilities: ['review'], permissions: [] },
+    { agent: 'muse', model: 'review-two', provider: 'meta', capabilities: ['review'], permissions: [] }
+  ];
+  const events = [];
+  const worktrees = new Map();
+  const completed = new Set();
+  const offline = async () => ({ ok: false, error: 'offline' });
+  const assessor = createAssessor({
+    store, planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
+    now: () => now, cache: createEvidenceCache({ file: null }),
+    readFleet: () => ({ ok: true, assignmentSource: 'local', lanes, policy: { exclude: [] } }),
+    readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents: lanes.map(({ agent, model }) => ({
+      id: agent, enabled: true, ready: true, dispatchable: true, currentModel: model,
+      models: [{ id: model, available: true }], capacity: { status: 'idle' }
+    })) }),
+    readRoles: () => ({ roles: { reviewer: { provider: 'deepseek', model: 'review-one', reviewerPolicy: 'mandatory' } } }),
+    readEvents: () => [], readRegistrySnapshot: () => null,
+    record: (event) => events.push(event), inbox: () => {}, routingLog: () => {},
+    aa: offline, modelgrep: offline, ranking: offline,
+    assess: async ({ coordination }) => ({ ok: true, outcome: coordination.agent === 'muse' ? 'escalate' : 'accept' }),
+    dispatch: async ({ job, lane }) => {
+      const branch = `agent/${lane.agent}/${job.taskId}`;
+      worktrees.set(branch, path.join(dir, lane.agent));
+      return { ok: true, branch };
+    },
+    readRunStatus: async (_root, branch) => completed.has(branch) ? { state: 'done', exit: 0, commits: 1 } : null,
+    exec: async (_bin, args) => {
+      if (args[2] === 'rev-parse') return { stdout: 'bbbbbbb\n' };
+      if (args[2] === 'merge-base') return { stdout: 'aaaaaaa\n' };
+      assert.equal(args[2], 'worktree');
+      return { stdout: [...worktrees].map(([branch, worktree]) => `worktree ${worktree}\0branch refs/heads/${branch}\0\0`).join('') };
+    }
+  });
+  const { job } = assessor.submit({ id: 'T1', project: 'example', projectRoot: dir,
+    objective: 'Implement example', deliverable: 'Working example', acceptance: ['works'],
+    files: ['src/example.mjs'], verify: 'npm test', taskType: 'core', impact: 'high',
+    authorization: { by: 'claude', dispatch: true } });
+  store.put({ ...job, state: 'verifying', steps: { dispatch: { branch: 'agent/codex/example', agent: 'codex' } } });
+  await assessor.tick();
+  const [first, held] = store.get(job.id).steps.reviewGate.jobs.map((id) => store.get(id));
+  assert.equal(first.state, 'dispatched');
+  assert.equal(held.state, 'awaiting-orchestrator');
+  assert.equal(held.steps.dispatch, undefined);
+  assert.equal(held.failure, undefined);
+  assert.equal(held.steps.jev.outcome, 'escalate');
+
+  const finish = (review) => {
+    const { agent, model, branch } = review.steps.dispatch;
+    const worktree = worktrees.get(branch);
+    const [reportFile, verdictFile] = review.task.files.map((file) => path.join(worktree, file));
+    fs.mkdirSync(path.dirname(reportFile), { recursive: true });
+    fs.writeFileSync(reportFile, '# Review\nNo findings.\n');
+    fs.writeFileSync(verdictFile, JSON.stringify({ verdict: 'accept', reviewer: `${agent}/${model}`,
+      task: 'T1', base: 'aaaaaaa', head: 'bbbbbbb', findings: [], checks: ['inspected diff'], unverified: [] }));
+    completed.add(branch);
+  };
+  finish(first);
+  return { assessor, store, events, job, first, held, finish };
+}
+
+test('a JEV-held gate review leaves the implementation verifying without a parent block', async (t) => {
+  const { assessor, store, events, job, first, held } = await setupHeldGateReview(t);
+  await assessor.tick();
+  assert.equal(store.get(first.id).state, 'verifying');
+  assert.equal(store.get(held.id).state, 'awaiting-orchestrator');
+  assert.equal(store.get(job.id).state, 'verifying');
+  const blocked = events.filter((event) => event.type === 'assessment.blocked');
+  assert.deepEqual(blocked.map((event) => event.data.assessmentId), [held.id]);
+});
+
+test('authorizing a held gate review dispatches it and its clean verdict completes the gate', async (t) => {
+  const { assessor, store, job, held, finish } = await setupHeldGateReview(t);
+  await assessor.tick();
+  const authorized = assessor.decide({ assessmentId: held.id, decision: 'authorize', by: 'claude', note: 'Proceed with this reviewer' });
+  assert.equal(authorized.ok, true, authorized.error);
+  await assessor.tick();
+  const review = store.get(held.id);
+  assert.equal(review.state, 'dispatched', review.summary);
+  assert.equal(store.get(job.id).state, 'verifying');
+
+  finish(review);
+  await assessor.tick();
+  const accepted = store.get(job.id);
+  assert.equal(accepted.state, 'accepted', accepted.summary);
+  assert.equal(accepted.acceptedBy, 'hermes (review gate)');
+  assert.deepEqual(accepted.steps.reviewGate.verdicts.map(({ verdict }) => verdict.verdict), ['accept', 'accept']);
+});
+
+test('cancelling a held gate review moves the implementation to awaiting-orchestrator', async (t) => {
+  const { assessor, store, job, held } = await setupHeldGateReview(t);
+  const cancelled = assessor.decide({ assessmentId: held.id, decision: 'cancel', by: 'claude' });
+  assert.equal(cancelled.job.state, 'cancelled');
+  await assessor.tick();
+  assert.equal(store.get(job.id).state, 'awaiting-orchestrator');
+});
+
+test('a held gate review with a failure still moves the implementation to awaiting-orchestrator', async (t) => {
+  const { assessor, store, job, held } = await setupHeldGateReview(t);
+  const review = store.get(held.id);
+  store.put({ ...review, failure: { summary: 'worker failed' } });
+  await assessor.tick();
+  assert.equal(store.get(job.id).state, 'awaiting-orchestrator');
+  assert.match(store.get(job.id).summary, /review.*fail/i);
+});
 
 test('an assessment on review hold requires explicit authority and a matching review reference', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-review-hold-'));

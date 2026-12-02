@@ -1398,7 +1398,12 @@ export function createAssessor(overrides = {}) {
           if (storedJobs?.length !== gate.jobs.length || gate.jobs.some((id, index) => id !== storedJobs[index])) {
             job = save(job, { steps: { reviewGate: gate } });
           }
-          const failed = reviewJobs.filter((review) => ['blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown', 'cancelled', 'superseded'].includes(review.state));
+          // Pending only when the review was held before dispatch and has no failure.
+          // The parent stays verifying so the Orchestrator can still authorize it.
+          // A worker failure, a started dispatch, or any other terminal review still fails the gate.
+          const pendingHold = (review) => review.state === 'awaiting-orchestrator'
+            && review.steps?.dispatch == null && review.failure == null;
+          const failed = reviewJobs.filter((review) => !pendingHold(review) && ['blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown', 'cancelled', 'superseded'].includes(review.state));
           const reasons = [...gate.reasons, ...failed.map((review) => `review ${review.id} failed: ${review.summary || review.state}`)];
           const finished = reviewJobs.every((review) => review.state === 'verifying');
           if (!failed.length && reviewJobs.length && finished) {
