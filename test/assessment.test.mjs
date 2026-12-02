@@ -378,21 +378,42 @@ test('coordination replay leaves an accepted legacy assessment closed after a re
   assert.deepEqual(store.list().map((row) => [row.id, row.state, row.run]), [[job.id, 'accepted', 1]]);
 });
 
-test('a local submission after cancellation starts a new run of the same assessment', (t) => {
+test('an MCP submission after cancellation starts a new run of the same assessment', (t) => {
   const s = setup();
   t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
   const pkg = s.pkg();
-  const { job: first } = s.assessor.submit(pkg);
+  const { job: first } = s.assessor.submit(pkg, { channel: 'mcp' });
   assert.equal(s.assessor.decide({ assessmentId: first.id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
 
-  const second = s.assessor.submit(pkg);
+  const second = s.assessor.submit(pkg, { channel: 'mcp' });
   assert.equal(second.duplicate, false);
   assert.equal(second.job.id, first.id);
   assert.equal(second.job.state, 'queued');
   assert.equal(second.job.run, 2);
 });
 
-test('a new coordination event can resubmit a cancelled assessment once', async (t) => {
+test('coordination replay leaves a superseded legacy assessment closed', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const pkg = s.pkg();
+  const { task } = normalizeTaskPackage({ ...pkg, correlationId: 'c-1' });
+  const { job: legacy } = s.store.submit({ ...task, channel: 'coordination' });
+  const { job: replacement } = s.assessor.submit(s.pkg({ objective: 'Add tokenizer' }));
+  assert.equal(s.store.get(legacy.id).state, 'superseded');
+  const before = fs.readFileSync(s.store.file, 'utf8');
+
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.readEvents = () => [{ type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: pkg } }];
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
+  assert.equal(fs.readFileSync(s.store.file, 'utf8'), before);
+  assert.equal(fs.existsSync(path.join(s.f.dir, 'assessment-deliveries.jsonl')), false);
+  assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [
+    [legacy.id, 'superseded', 1], [replacement.id, 'queued', 1]
+  ]);
+});
+
+test('replays of both coordination submissions stay cancelled after job store compaction and restart', async (t) => {
   const s = setup();
   t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
   const pkg = s.pkg();
@@ -411,13 +432,58 @@ test('a new coordination event can resubmit a cancelled assessment once', async 
   assert.equal(s.store.get(id).run, 2);
   assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
 
+  const latest = new Map();
+  for (const line of fs.readFileSync(s.store.file, 'utf8').trimEnd().split('\n')) {
+    latest.set(JSON.parse(line).id, line);
+  }
+  fs.writeFileSync(s.store.file, [...latest.values()].join('\n') + '\n');
+
   const store = createAssessmentStore({ file: s.store.file });
   const restarted = s.secondRunner({ store, projectRoots: [path.dirname(s.f.root)], readEvents: () => events });
-  assert.deepEqual((await restarted.tick()).triggered, []);
+  for (let i = 0; i < 3; i += 1) {
+    const tick = await restarted.tick();
+    assert.deepEqual(tick.triggered, []);
+    assert.deepEqual(tick.ran, []);
+  }
   assert.deepEqual(store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 2]]);
 });
 
-test('coordination deliveries of an already queued revision stay consumed after cancellation', async (t) => {
+test('replaying a recorded delivery after a failed job store read appends no job snapshot', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const pkg = s.pkg();
+  const e1 = { type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: pkg } };
+  const e2 = { ...e1, id: 'e-2', correlationId: 'c-2' };
+  const projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.projectRoots = projectRoots;
+  s.assessor.deps.readEvents = () => [e1];
+  const first = await s.assessor.tick({ maxRuns: 0 });
+  const { id } = first.triggered[0];
+  assert.equal(s.store.get(id).state, 'queued');
+
+  const store = createAssessmentStore({ file: s.store.file });
+  const other = s.secondRunner({ store, projectRoots, readEvents: () => [e2] });
+  assert.deepEqual((await other.tick({ maxRuns: 0 })).triggered, []);
+  assert.equal(other.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+  const before = fs.readFileSync(store.file, 'utf8');
+
+  s.assessor.deps.readEvents = () => [e2];
+  const openSync = fs.openSync;
+  const failedRead = t.mock.method(fs, 'openSync', (file, flags, ...args) => {
+    if (file === store.file && flags === 'r') throw Object.assign(new Error('simulated read failure'), { code: 'EIO' });
+    return openSync(file, flags, ...args);
+  });
+  try {
+    assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
+  } finally {
+    failedRead.mock.restore();
+  }
+
+  assert.deepEqual(store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 1]]);
+  assert.equal(fs.readFileSync(store.file, 'utf8'), before);
+});
+
+test('coordination replays across ticks append no extra receipt lines for a queued revision', async (t) => {
   const s = setup();
   t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
   const events = [1, 2].map((n) => ({
@@ -428,10 +494,44 @@ test('coordination deliveries of an already queued revision stay consumed after 
   const first = await s.assessor.tick({ maxRuns: 0 });
   assert.equal(first.triggered.length, 1);
   const { id } = first.triggered[0];
+  const deliveries = path.join(s.f.dir, 'assessment-deliveries.jsonl');
+  const before = fs.readFileSync(deliveries, 'utf8');
+  assert.deepEqual(before.trimEnd().split('\n').map((line) => JSON.parse(line)), [1, 2].map((n) => ({
+    eventId: `e-${n}`, correlationId: `c-${n}`, taskId: 't1', jobId: id, at: new Date(NOW).toISOString()
+  })));
+  assert.equal(fs.statSync(deliveries).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(s.store.file, 'utf8').trimEnd().split('\n').length, 1);
   assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
 
-  assert.deepEqual((await s.assessor.tick()).triggered, []);
+  for (let i = 0; i < 3; i += 1) {
+    assert.deepEqual((await s.assessor.tick()).triggered, []);
+  }
+  assert.equal(fs.readFileSync(deliveries, 'utf8'), before);
   assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 1]]);
+});
+
+test('an unreadable receipt file keeps known deliveries and defers new ones until it recovers', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  const submit = (n) => s.assessor.submit({ ...s.pkg(), correlationId: `c-${n}`, fromCoordination: true }, { sourceEventId: `e-${n}` });
+  const { job } = submit(1);
+  assert.equal(submit(2).duplicate, true);
+  assert.equal(s.assessor.decide({ assessmentId: job.id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+  const deliveries = path.join(s.f.dir, 'assessment-deliveries.jsonl');
+  const before = fs.readFileSync(s.store.file, 'utf8');
+  fs.renameSync(deliveries, `${deliveries}.backup`);
+  fs.mkdirSync(deliveries);
+
+  const replay = submit(2);
+  assert.equal(replay.duplicate, true);
+  assert.equal(replay.job.state, 'cancelled');
+  assert.throws(() => submit(3), /cannot read assessment deliveries/);
+  assert.equal(fs.readFileSync(s.store.file, 'utf8'), before);
+
+  fs.rmdirSync(deliveries);
+  fs.renameSync(`${deliveries}.backup`, deliveries);
+  assert.equal(submit(3).job.run, 2);
 });
 
 test('localEligibility blocks a stale snapshot and a non-local assignment source', () => {

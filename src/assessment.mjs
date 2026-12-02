@@ -168,6 +168,7 @@ export function taskRevision(task) {
 }
 
 /* ---------- persistent store ---------------------------------------------------------------- */
+// Do not compact assessment-deliveries.jsonl with the job store (one receipt per submitted task).
 
 export function defaultAssessmentStore() {
   return process.env.AGENT2MIND_ASSESSMENTS || path.join(P.STATE_DIR, 'assessments.jsonl');
@@ -202,22 +203,15 @@ function withLock(file, fn) {
 
 export function createAssessmentStore({ file = defaultAssessmentStore(), policyFile = null } = {}) {
   const policies = policyFile || path.join(path.dirname(file), 'assessment-policies.json');
+  const deliveriesFile = path.join(path.dirname(file), 'assessment-deliveries.jsonl');
   let jobs = new Map();
-  // A resubmission can replace the latest snapshot of a job at the same revision.
-  // Keep delivery receipts from earlier runs as well as the current one.
-  let deliveries = new Map();
-  const provisionalDeliveries = new Map();
-  const eventKey = (id) => `event:${id}`;
-  const legacyKey = (correlationId, taskId) => JSON.stringify([correlationId, taskId]);
-  const indexDeliveries = (index, job) => {
-    if (job.sourceEventId) index.set(eventKey(job.sourceEventId), job.id);
-    else if (job.correlationId && job.taskId) index.set(legacyKey(job.correlationId, job.taskId), job.id);
-    if (job.lastDuplicateSourceEventId) index.set(eventKey(job.lastDuplicateSourceEventId), job.id);
-  };
   let snapshot = null;
   let tail = Buffer.alloc(0);
   let tailUndo = null;
   let bytesWritten = 0n;
+  let deliveries = new Map();
+  let deliverySnapshot = null;
+  let trailingDelivery = null;
   const fingerprint = (data) => createHash('sha256').update(data.subarray(-4096)).digest('hex');
   const readRange = (fd, start, length) => {
     const data = Buffer.alloc(length);
@@ -229,7 +223,57 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     }
     return data.subarray(0, bytesRead);
   };
-  const readAll = () => {
+  const parseRecord = (line) => {
+    const text = line.toString('utf8');
+    try { return JSON.parse(text); }
+    catch { return null; } // Incomplete or malformed record.
+  };
+  const readRecords = (raw, keyOf) => {
+    const records = new Map();
+    let start = 0;
+    for (let end; (end = raw.indexOf(10, start)) !== -1; start = end + 1) {
+      const record = parseRecord(raw.subarray(start, end));
+      const key = keyOf(record);
+      if (key) records.set(key, record);
+    }
+    return { records, tail: raw.subarray(start) };
+  };
+  const readDeliveries = () => {
+    let fd;
+    try {
+      fd = fs.openSync(deliveriesFile, 'r');
+      const stat = fs.fstatSync(fd);
+      if (stat.isDirectory()) throw new Error('path is a directory');
+      const { dev, ino, size } = stat;
+      const sameFile = deliverySnapshot && dev === deliverySnapshot.dev && ino === deliverySnapshot.ino && size >= deliverySnapshot.size;
+      if (sameFile && size === deliverySnapshot.size) return;
+      const offset = sameFile ? deliverySnapshot.offset : 0;
+      const raw = readRange(fd, offset, size - offset);
+      if (raw.length !== size - offset) throw new Error('short read');
+      const { records, tail: rest } = readRecords(raw, (receipt) => receipt?.jobId && receipt.eventId);
+      const nextTrailingDelivery = rest.length ? parseRecord(rest) : null;
+      if (!sameFile) deliveries = records;
+      else for (const [eventId, receipt] of records) deliveries.set(eventId, receipt);
+      trailingDelivery = nextTrailingDelivery;
+      deliverySnapshot = { dev, ino, size, offset: size - rest.length };
+    } catch (error) {
+      if (error.code !== 'ENOENT') return error;
+      deliveries.clear();
+      trailingDelivery = null;
+      deliverySnapshot = null;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  };
+  const writeDelivery = (task, eventId, job, now) => {
+    if (!eventId) return;
+    const receipt = { eventId, correlationId: task.correlationId ?? null, taskId: task.id, jobId: job.id, at: iso(now) };
+    const separator = deliverySnapshot && deliverySnapshot.offset < deliverySnapshot.size ? '\n' : '';
+    fs.appendFileSync(deliveriesFile, `${separator}${JSON.stringify(receipt)}\n`, { mode: 0o600 });
+    deliveries.set(eventId, receipt);
+    try { fs.chmodSync(deliveriesFile, 0o600); } catch {}
+  };
+  const readAll = ({ fresh = false } = {}) => {
     let fd;
     try {
       fd = fs.openSync(file, 'r');
@@ -249,27 +293,10 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       const offset = reload ? 0 : snapshot.offset;
       const data = readRange(fd, offset, stat.size - offset);
       const raw = reload || !tail.length ? data : Buffer.concat([tail, data]);
-      const parse = (line) => {
-        if (!line.trim()) return null;
-        try {
-          const job = JSON.parse(line);
-          return job?.id ? job : null;
-        } catch { /* incomplete or malformed record */ }
-        return null;
-      };
       // Stage records before changing the cache so a failed read can be retried.
-      const updatedJobs = new Map();
-      const updatedDeliveries = new Map();
-      let start = 0;
-      for (let end; (end = raw.indexOf(10, start)) !== -1; start = end + 1) {
-        const job = parse(raw.subarray(start, end).toString('utf8'));
-        if (job) {
-          updatedJobs.set(job.id, job);
-          indexDeliveries(updatedDeliveries, job);
-        }
-      }
-      const nextTail = Buffer.from(raw.subarray(start));
-      const provisional = parse(nextTail.toString('utf8'));
+      const { records: updatedJobs, tail: rest } = readRecords(raw, (job) => job?.id);
+      const nextTail = Buffer.from(rest);
+      const provisional = nextTail.length ? parseRecord(nextTail) : null;
       const fingerprintData = reload || data.length >= 4096 ? data : Buffer.concat([probe, data]);
       const nextSnapshot = {
         dev: stat.dev,
@@ -287,21 +314,17 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         }
         for (const [id, job] of updatedJobs) jobs.set(id, job);
       }
-      if (reload) deliveries = updatedDeliveries;
-      else for (const [key, id] of updatedDeliveries) deliveries.set(key, id);
-      provisionalDeliveries.clear();
       tailUndo = null;
-      if (provisional) {
+      if (provisional?.id) {
         const { id } = provisional;
         tailUndo = { id, had: jobs.has(id), value: jobs.get(id) };
         jobs.set(id, provisional);
-        indexDeliveries(provisionalDeliveries, provisional);
       }
       tail = nextTail;
       snapshot = nextSnapshot;
       return jobs;
     } catch (error) {
-      if (snapshot || error.code === 'ENOENT') return jobs;
+      if ((!fresh && snapshot) || (!snapshot && error.code === 'ENOENT')) return jobs;
       throw new Error(`cannot read assessment store ${file}: ${error.message}`, { cause: error });
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
@@ -342,23 +365,27 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     // Atomic submit: an identical task revision is never queued twice.
     submit(task, { now = Date.now(), reassess = false, carry = null, sourceEventId = null } = {}) {
       return withLock(file, () => {
-        const all = readAll();
+        const deliveryError = sourceEventId && readDeliveries();
+        const received = sourceEventId && (deliveries.get(sourceEventId) ||
+          (trailingDelivery?.eventId === sourceEventId && trailingDelivery.jobId ? trailingDelivery : null));
+        if (received) return { job: structuredClone(readAll().get(received.jobId)), duplicate: true };
+        const all = readAll({ fresh: !!sourceEventId });
         if (sourceEventId) {
-          const source = eventKey(sourceEventId);
-          const legacy = task.correlationId && legacyKey(task.correlationId, task.id);
-          const received = deliveries.get(source) || provisionalDeliveries.get(source)
-            || deliveries.get(legacy) || provisionalDeliveries.get(legacy);
-          if (received) return { job: structuredClone(all.get(received)), duplicate: true };
+          for (const job of all.values()) {
+            if (task.correlationId && job.correlationId === task.correlationId && job.taskId === task.id) {
+              return { job: structuredClone(job), duplicate: true };
+            }
+          }
+          // A miss in a stale index cannot establish that this delivery is new.
+          if (deliveryError) throw new Error(`cannot read assessment deliveries ${deliveriesFile}: ${deliveryError.message}`, { cause: deliveryError });
         }
         const revision = taskRevision(task);
         const id = `asm-${slug(task.id)}-${revision}`;
         const existing = all.get(id);
-        if (existing && !reassess && existing.state !== 'cancelled' && existing.state !== 'superseded') {
-          // Consume a distinct delivery of an already-submitted revision without changing its run.
-          if (sourceEventId) write({ ...existing, lastDuplicateSourceEventId: sourceEventId });
+        if (existing && (reassess ? ACTIVE_STATES.has(existing.state) : !stoppedDuringRun(existing))) {
+          writeDelivery(task, sourceEventId, existing, now);
           return { job: structuredClone(existing), duplicate: true };
         }
-        if (existing && reassess && ACTIVE_STATES.has(existing.state)) return { job: structuredClone(existing), duplicate: true };
         // An older open revision of the same task is superseded, not deleted.
         for (const other of all.values()) {
           if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
@@ -377,6 +404,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         if (reassess && existing) job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
         if (carry) job.pendingOverride = carry;
         write({ ...job, updatedAt: iso(now) });
+        writeDelivery(task, sourceEventId, job, now);
         return { job, duplicate: false };
       });
     },
