@@ -1,6 +1,6 @@
 # Task: DSH1c fix round 2: plan-level secret assertion for the probe-failure test (DSH1c-fix2)
 
-Type: tests
+Type: api
 
 ## Goal
 Branch `agent/opencode/provider-env-skipped-bindings-fix-rcb79a22be680622f` (head 7ea7bac). Re-reviews: grok accept

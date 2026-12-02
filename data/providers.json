@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-01T06:00:27.504Z",
+  "updated": "2026-12-02T05:24:53.902Z",
   "providers": [
     {
       "id": "azure-openai",
@@ -2730,20 +2730,24 @@
         "ok": true,
         "status": "accepted",
         "method": "api-key",
-        "validatedAt": "2026-12-01T06:00:27.503Z",
+        "validatedAt": "2026-12-02T05:23:25.223Z",
         "detail": "Credential and endpoint validated"
       },
       "models": [
         {
-          "id": "deepseek-flash"
+          "id": "deepseek-flash",
+          "label": "DeepSeek-V4.1-Flash",
+          "deployment": "DeepSeek-V4.1-Flash"
         },
         {
-          "id": "deepseek-v4-pro"
+          "id": "deepseek-v4-pro",
+          "label": "DeepSeek-V4-Pro",
+          "deployment": "DeepSeek-V4-Pro"
         }
       ],
       "source": "manual",
       "createdAt": "2026-11-26T11:52:24.527Z",
-      "updatedAt": "2026-12-01T06:00:27.504Z"
+      "updatedAt": "2026-12-02T05:24:53.901Z"
     },
     {
       "id": "anthropic",
