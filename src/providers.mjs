@@ -44,8 +44,9 @@ export function minimaxCodeModels() {
 
 // dsh has no `models` subcommand; its DeepSeek account plugin starts from the
 // built-in catalog and refreshes it from the account listing at runtime.
+// The scan reports the first entry as the default because dsh exposes no model setting it can read.
 export function dshModels() {
-  return ['deepseek-v4-pro', 'deepseek-flash'];
+  return ['deepseek-flash', 'deepseek-v4-pro'];
 }
 
 // Models the CLI can actually switch to from the signed-in paid account.
