@@ -98,6 +98,7 @@ if (cmd === 'plan') {
     console.log(`  ${b} → ${a} lines`);
   }
   console.log(`\n${plan.changes.length} file(s) would change; ${plan.privileged.length} privileged item(s) need sudo.`);
+  for (const w of plan.warnings || []) console.log(`warning: ${w}`);
   process.exit(0);
 }
 if (cmd === 'apply') {

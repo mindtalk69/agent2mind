@@ -471,6 +471,11 @@ function keyRef(id, { stateDir = P.STATE_DIR } = {}) {
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 
+// The placeholder endpoint the ownership probe below renders with. It lives
+// only in the probe render: a skipped binding reports a fixed error category,
+// never error text, so nothing of it can leak into a report.
+const PROBE_ENDPOINT = 'https://a2m-owned-names-probe.invalid/v1';
+
 // `keyMarker` is a random token handed to the adapter in place of the vault path for this call only,
 // so the one command substitution env.sh may contain - the vault reference - cannot be forged by a
 // catalog value (endpoint, deployment, model): those are escaped like any other value. The variable
@@ -515,21 +520,42 @@ function envLine(name, value, { keyMarker = '', keyFile = '' } = {}) {
 // lines, owned names and default entries in local variables and commits them
 // to the result only after the whole binding — configured render and
 // placeholder probe — succeeded: a binding that throws (configured or probe)
-// contributes nothing, so its lines are not committed while the catch records
-// it as skipped, and the remaining bindings still render and still own their
-// names.
+// contributes nothing, so its lines are not committed. The catch records it
+// in `skipped` (strategy agent id, provider id) so Apply can report the skip
+// instead of dropping it silently, and the remaining bindings still render
+// and still own their names.
+// `skipped[].error` is a fixed category, never error text: no part of the
+// thrown value, the provider's fields or a message is copied out, because
+// pattern redaction cannot be complete (a key need not look like one — a
+// hand-edited provider can make its kind a key). One of:
+// - 'unknown-kind' — the provider's kind is not a known kind, checked against
+//   PROVIDER_KIND_IDS before anything renders (never by parsing a message);
+// - 'probe-failed' — the configured render succeeded, the placeholder probe
+//   threw;
+// - 'render-failed' — anything else.
+// The category is decided by state captured before the throw and the catch
+// reads no property of the thrown value, so the catch itself can never throw
+// and later bindings always render.
 export function providerEnvExportInfo(strategy, { file = providersFile(), stateDir = P.STATE_DIR, probeEnv = providerEnv } = {}) {
   const lines = [];
   const owned = new Set();
   const defaultOnly = new Map();
+  const skipped = [];
   const seen = new Set();
   for (const entry of (strategy && strategy.agents) || []) {
     if (!entry.enabled) continue;
     const ids = [entry.provider, ...(entry.providerFallback || [])].filter((id, i, all) => id && id !== 'native' && all.indexOf(id) === i);
     for (const id of ids) {
+      let error = 'render-failed';
       try {
         const provider = providerById(id, { file });
         if (!provider) continue;
+        // Check the kind against the known kinds before anything renders:
+        // kindMeta would throw on it, and its message would carry the kind.
+        if (!PROVIDER_KIND_IDS.includes(canonicalKind(provider.kind))) {
+          skipped.push({ agent: entry.id, provider: id, error: 'unknown-kind' });
+          continue;
+        }
         const model = providerModelFor(strategy, entry.id, id);
         const keyFile = provider.auth.mode === 'azure-cli' ? '' : keyRef(provider.id, { stateDir });
         const keyMarker = keyFile ? `a2m-key-${randomUUID()}` : '';
@@ -543,7 +569,9 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
           bOwned.add(name);
           bLines.push(line);
         }
-        const probe = { ...provider, endpoint: 'https://a2m-owned-names-probe.invalid/v1' };
+        // The configured render succeeded; from here a throw is the probe's.
+        error = 'probe-failed';
+        const probe = { ...provider, endpoint: PROBE_ENDPOINT };
         const bDefault = new Map();
         for (const name of Object.keys(probeEnv(probe, args))) {
           if (!(name in env)) {
@@ -558,10 +586,14 @@ export function providerEnvExportInfo(strategy, { file = providersFile(), stateD
         }
         for (const name of bOwned) owned.add(name);
         for (const [name, def] of bDefault) defaultOnly.set(name, def);
-      } catch {}
+      } catch {
+        // The category was decided before the throw; nothing of the thrown
+        // value is read here, so the catch can never throw itself.
+        skipped.push({ agent: entry.id, provider: id, error });
+      }
     }
   }
-  return { lines, owned, defaultOnly };
+  return { lines, owned, defaultOnly, skipped };
 }
 
 export function providerEnvExports(strategy, opts = {}) {
