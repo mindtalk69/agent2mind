@@ -1,0 +1,47 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "review-gate-held-review-fix2",
+  "base": "e9409a5",
+  "head": "4ce08d1",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/review-gate.test.mjs",
+      "line": 408,
+      "summary": "Commit 4ce08d1 is boilerplate and omits the brief-required explanation for retargeting the :402 JEV assertion from the parent to the held review."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1404,
+      "summary": "pendingHold also keeps the parent verifying for pre-dispatch non-JEV holds such as 'review implementation attempt is no longer eligible' (:852), which decide('authorize') cannot resolve."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/reviewer-gate.test.mjs",
+      "line": 122,
+      "summary": "The failure test injects job.failure on an undispatched review, while the real review-worker failure (:1297-1298) has steps.dispatch present and no failure; that shape is covered only by unchanged :293."
+    }
+  ],
+  "checks": [
+    "git diff e9409a5 4ce08d1: 3 files, +122/-3; surgical and within the brief's Files allowlist",
+    "Read head review-gate loop (src/assessment.mjs:1346-1439), runJob eligibility (:789-853), JEV/dispatch/failure/decide (:900-1256), src/review-gate.mjs in full, and both original briefs",
+    "node --check src/assessment.mjs at head: clean",
+    "Focused suite at head (reviewer-gate, review-gate, assessment-supervisor): 105 tests, 105 pass, 0 fail",
+    "npm test at head: 1627 tests, 1627 pass, 0 fail",
+    "Targeted at head: review-worker-failure test 1/1; four new RG2 tests 4/4",
+    "Head tests against base source: 102 pass, 3 fail - :402 parent state, held-review parent state, and authorize blocked by 'no longer eligible'",
+    "gate-push -C <repo> tasks/review-gate-held-review-fix2.md e9409a5 4ce08d1: verdict accept, failed empty, tests criterion 0.86",
+    "No other review report for this revision was read; repo untouched apart from the two report files"
+  ],
+  "unverified": [
+    "Live Orchestrator/JEV integration (no servers on 7317/7417, no external network); conclusions are from code and hermetic tests",
+    "Multiple simultaneously held reviews, and a held review combined with another failing review, were reasoned from failed/finished predicates rather than executed",
+    "Literal steps.dispatch:null on an assessment job and a review reassessed into a new run were traced in code but not executed",
+    "The real store under ~/.config/agent2mind/ was not inspected (out of scope)"
+  ]
+}
