@@ -168,6 +168,8 @@ export function taskRevision(task) {
 }
 
 /* ---------- persistent store ---------------------------------------------------------------- */
+// Do not compact assessment-deliveries.jsonl with the job store (one receipt per submitted task).
+// assessment-deliveries.jsonl is backup-critical because losing it can let replay reopen a lineage after its correlation ID changes.
 
 export function defaultAssessmentStore() {
   return process.env.AGENT2MIND_ASSESSMENTS || path.join(P.STATE_DIR, 'assessments.jsonl');
@@ -202,11 +204,15 @@ function withLock(file, fn) {
 
 export function createAssessmentStore({ file = defaultAssessmentStore(), policyFile = null } = {}) {
   const policies = policyFile || path.join(path.dirname(file), 'assessment-policies.json');
+  const deliveriesFile = path.join(path.dirname(file), 'assessment-deliveries.jsonl');
   let jobs = new Map();
   let snapshot = null;
   let tail = Buffer.alloc(0);
   let tailUndo = null;
   let bytesWritten = 0n;
+  let deliveries = new Map();
+  let deliverySnapshot = null;
+  let trailingDelivery = null;
   const fingerprint = (data) => createHash('sha256').update(data.subarray(-4096)).digest('hex');
   const readRange = (fd, start, length) => {
     const data = Buffer.alloc(length);
@@ -218,7 +224,74 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     }
     return data.subarray(0, bytesRead);
   };
-  const readAll = () => {
+  const readFingerprintWindow = (fd, end) => readRange(fd, Math.max(0, end - 4096), Math.min(end, 4096));
+  const parseRecord = (line) => {
+    const text = line.toString('utf8');
+    try { return JSON.parse(text); }
+    catch { return null; } // Incomplete or malformed record.
+  };
+  const readRecords = (raw, keyOf) => {
+    const records = new Map();
+    let start = 0;
+    for (let end; (end = raw.indexOf(10, start)) !== -1; start = end + 1) {
+      const record = parseRecord(raw.subarray(start, end));
+      const key = keyOf(record);
+      if (key) records.set(key, record);
+    }
+    return { records, tail: raw.subarray(start) };
+  };
+  const readDeliveries = () => {
+    let fd;
+    try {
+      fd = fs.openSync(deliveriesFile, 'r');
+      const stat = fs.fstatSync(fd);
+      if (stat.isDirectory()) throw new Error('path is a directory');
+      const { dev, ino, size } = stat;
+      const sameFile = deliverySnapshot && dev === deliverySnapshot.dev && ino === deliverySnapshot.ino && size >= deliverySnapshot.size;
+      const probe = sameFile ? readFingerprintWindow(fd, deliverySnapshot.size) : null;
+      const unchangedPrefix = probe && fingerprint(probe) === deliverySnapshot.fingerprint;
+      if (unchangedPrefix && size === deliverySnapshot.size) return;
+      const offset = unchangedPrefix ? deliverySnapshot.offset : 0;
+      const raw = readRange(fd, offset, size - offset);
+      if (raw.length !== size - offset) throw new Error('short read');
+      const { records, tail: rest } = readRecords(raw, (receipt) => receipt?.jobId && receipt.eventId);
+      const nextTrailingDelivery = rest.length ? parseRecord(rest) : null;
+      // The old trailing line can overlap the probe when it is read again.
+      const fingerprintData = unchangedPrefix && raw.length < 4096
+        ? Buffer.concat([probe, raw.subarray(deliverySnapshot.size - offset)]) : raw;
+      if (!unchangedPrefix) deliveries = records;
+      else for (const [eventId, receipt] of records) deliveries.set(eventId, receipt);
+      trailingDelivery = nextTrailingDelivery;
+      deliverySnapshot = { dev, ino, size, offset: size - rest.length, fingerprint: fingerprint(fingerprintData) };
+    } catch (error) {
+      if (error.code !== 'ENOENT') return error;
+      deliveries.clear();
+      trailingDelivery = null;
+      deliverySnapshot = null;
+    } finally {
+      if (fd !== undefined) fs.closeSync(fd);
+    }
+  };
+  const matchesLegacyDelivery = (job, task) => task.correlationId && job.correlationId === task.correlationId && job.taskId === task.id;
+  const hasDeliveryForJob = (jobId) => {
+    if (trailingDelivery?.eventId && trailingDelivery.jobId === jobId) return true;
+    for (const receipt of deliveries.values()) {
+      if (receipt.jobId === jobId) return true;
+    }
+    return false;
+  };
+  const deliveryReceipt = (task, eventId, job, now) => ({
+    eventId, correlationId: task.correlationId ?? null, taskId: task.id, jobId: job.id, at: iso(now)
+  });
+  const writeDelivery = (task, eventId, job, now) => {
+    if (!eventId) return;
+    const receipt = deliveryReceipt(task, eventId, job, now);
+    const separator = deliverySnapshot && deliverySnapshot.offset < deliverySnapshot.size ? '\n' : '';
+    fs.appendFileSync(deliveriesFile, `${separator}${JSON.stringify(receipt)}\n`, { mode: 0o600 });
+    deliveries.set(eventId, receipt);
+    try { fs.chmodSync(deliveriesFile, 0o600); } catch {}
+  };
+  const readAll = ({ fresh = false } = {}) => {
     let fd;
     try {
       fd = fs.openSync(file, 'r');
@@ -229,7 +302,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       const sameFile = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino &&
         stat.size >= snapshot.size && snapshot.offset === snapshot.size;
       if (sameFile) {
-        probe = readRange(fd, Math.max(0, snapshot.offset - 4096), Math.min(snapshot.offset, 4096));
+        probe = readFingerprintWindow(fd, snapshot.offset);
         unchangedPrefix = fingerprint(probe) === snapshot.fingerprint;
       }
       const reload = !sameFile || !unchangedPrefix ||
@@ -238,23 +311,10 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       const offset = reload ? 0 : snapshot.offset;
       const data = readRange(fd, offset, stat.size - offset);
       const raw = reload || !tail.length ? data : Buffer.concat([tail, data]);
-      const parse = (line) => {
-        if (!line.trim()) return null;
-        try {
-          const job = JSON.parse(line);
-          return job?.id ? job : null;
-        } catch { /* incomplete or malformed record */ }
-        return null;
-      };
       // Stage records before changing the cache so a failed read can be retried.
-      const updatedJobs = new Map();
-      let start = 0;
-      for (let end; (end = raw.indexOf(10, start)) !== -1; start = end + 1) {
-        const job = parse(raw.subarray(start, end).toString('utf8'));
-        if (job) updatedJobs.set(job.id, job);
-      }
-      const nextTail = Buffer.from(raw.subarray(start));
-      const provisional = parse(nextTail.toString('utf8'));
+      const { records: updatedJobs, tail: rest } = readRecords(raw, (job) => job?.id);
+      const nextTail = Buffer.from(rest);
+      const provisional = nextTail.length ? parseRecord(nextTail) : null;
       const fingerprintData = reload || data.length >= 4096 ? data : Buffer.concat([probe, data]);
       const nextSnapshot = {
         dev: stat.dev,
@@ -273,7 +333,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         for (const [id, job] of updatedJobs) jobs.set(id, job);
       }
       tailUndo = null;
-      if (provisional) {
+      if (provisional?.id) {
         const { id } = provisional;
         tailUndo = { id, had: jobs.has(id), value: jobs.get(id) };
         jobs.set(id, provisional);
@@ -282,7 +342,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       snapshot = nextSnapshot;
       return jobs;
     } catch (error) {
-      if (snapshot || error.code === 'ENOENT') return jobs;
+      if ((!fresh && snapshot) || (!snapshot && error.code === 'ENOENT')) return jobs;
       throw new Error(`cannot read assessment store ${file}: ${error.message}`, { cause: error });
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
@@ -320,26 +380,57 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         } } });
       });
     },
+    backfillDeliveries(events, now) {
+      if (fs.existsSync(deliveriesFile)) return;
+      withLock(file, () => {
+        if (fs.existsSync(deliveriesFile)) return;
+        const existing = [...readAll({ fresh: true }).values()];
+        const lines = [];
+        for (const event of events) {
+          if (!event.id || !event.correlationId) continue;
+          const { task } = normalizeTaskPackage({ ...event.data.taskPackage, correlationId: event.correlationId });
+          const job = existing.find((job) => matchesLegacyDelivery(job, task));
+          if (job) lines.push(JSON.stringify({ ...deliveryReceipt(task, event.id, job, now), backfill: true }) + '\n');
+        }
+        // File existence marks completion, including when no events matched.
+        const tmp = `${deliveriesFile}.${randomUUID()}.tmp`;
+        try {
+          fs.writeFileSync(tmp, lines.join(''), { mode: 0o600 });
+          fs.renameSync(tmp, deliveriesFile);
+        } finally {
+          try { fs.unlinkSync(tmp); } catch {}
+        }
+      });
+    },
     // Atomic submit: an identical task revision is never queued twice.
-    submit(task, { now = Date.now(), reassess = false, carry = null } = {}) {
+    submit(task, { now = Date.now(), reassess = false, carry = null, sourceEventId = null } = {}) {
       return withLock(file, () => {
+        const deliveryError = sourceEventId && readDeliveries();
+        const received = sourceEventId && (deliveries.get(sourceEventId) ||
+          (trailingDelivery?.eventId === sourceEventId && trailingDelivery.jobId ? trailingDelivery : null));
+        // A receipt still counts if its job write failed or the job was removed.
+        if (received) return { job: structuredClone(readAll().get(received.jobId) ?? null), duplicate: true };
+        // A miss in a stale index cannot establish that this delivery is new.
+        if (deliveryError) throw new Error(`cannot read assessment deliveries ${deliveriesFile}: ${deliveryError.message}`, { cause: deliveryError });
+        const all = readAll({ fresh: !!sourceEventId });
+        if (sourceEventId) {
+          for (const job of all.values()) {
+            if (matchesLegacyDelivery(job, task) && !hasDeliveryForJob(job.id)) {
+              return { job: structuredClone(job), duplicate: true };
+            }
+          }
+        }
         const revision = taskRevision(task);
         const id = `asm-${slug(task.id)}-${revision}`;
-        const all = readAll();
         const existing = all.get(id);
-        if (existing && !reassess && existing.state !== 'cancelled' && existing.state !== 'superseded') {
+        if (existing && (reassess ? ACTIVE_STATES.has(existing.state) : !stoppedDuringRun(existing))) {
+          writeDelivery(task, sourceEventId, existing, now);
           return { job: structuredClone(existing), duplicate: true };
-        }
-        if (existing && reassess && ACTIVE_STATES.has(existing.state)) return { job: structuredClone(existing), duplicate: true };
-        // An older open revision of the same task is superseded, not deleted.
-        for (const other of all.values()) {
-          if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
-            write({ ...other, state: 'superseded', supersededBy: id, lease: null, updatedAt: iso(now) });
-          }
         }
         const job = {
           schema: 1, id, taskId: task.id, project: task.project, revision,
           correlationId: task.correlationId || (existing && existing.correlationId) || `asm-${slug(task.id)}-${randomUUID().slice(0, 8)}`,
+          ...(sourceEventId ? { sourceEventId } : {}),
           state: 'queued', run: existing ? (existing.run || 1) + 1 : 1,
           // Evidence is reused through the TTL cache, never copied from an older run.
           task, steps: {},
@@ -347,6 +438,13 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         };
         if (reassess && existing) job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
         if (carry) job.pendingOverride = carry;
+        writeDelivery(task, sourceEventId, job, now);
+        // An older open revision of the same task is superseded, not deleted.
+        for (const other of all.values()) {
+          if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
+            write({ ...other, state: 'superseded', supersededBy: id, lease: null, updatedAt: iso(now) });
+          }
+        }
         write({ ...job, updatedAt: iso(now) });
         return { job, duplicate: false };
       });
@@ -1112,7 +1210,7 @@ export function createAssessor(overrides = {}) {
 
   const api = {
     deps,
-    submit(input, { reassess = false, channel = null } = {}) {
+    submit(input, { reassess = false, channel = null, sourceEventId = null } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
       // The channel decides trust. An explicit option (MCP) or a coordination event wins over a
@@ -1125,7 +1223,7 @@ export function createAssessor(overrides = {}) {
         task.projectRoot = paths.projectRoot;
         if (paths.brief) task.brief = paths.brief;
       }
-      const { job, duplicate } = store.submit(task, { now: deps.now(), reassess });
+      const { job, duplicate } = store.submit(task, { now: deps.now(), reassess, sourceEventId });
       if (!duplicate && !input.fromCoordination) {
         emit(job, 'objective.submitted', { from: task.authorization.by, to: 'hermes', actor: task.authorization.by, status: 'sent', detail: `task ${task.id} submitted for assessment`, data: { taskRef: { id: task.id, taskType: task.taskType, files: task.files, dispatch: task.authorization.dispatch } } });
       }
@@ -1502,9 +1600,10 @@ export function createAssessor(overrides = {}) {
       }
       // 1. task packages delivered as coordination records (Orchestrator → Hermes)
       try {
-        for (const e of deps.readEvents()) {
-          if (e.type !== 'objective.submitted' || !e.data || !e.data.taskPackage) continue;
-          const r = api.submit({ ...e.data.taskPackage, correlationId: e.correlationId, fromCoordination: true });
+        const events = [...deps.readEvents()].filter((event) => event.type === 'objective.submitted' && event.data?.taskPackage);
+        store.backfillDeliveries(events, now);
+        for (const e of events) {
+          const r = api.submit({ ...e.data.taskPackage, correlationId: e.correlationId, fromCoordination: true }, { sourceEventId: e.id });
           if (r.ok && !r.duplicate) triggered.push({ id: r.job.id, reason: 'task received' });
         }
       } catch { /* the log may be unreadable for this account */ }
