@@ -1,0 +1,55 @@
+{
+  "verdict": "reject",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "coordination-intake-once",
+  "base": "bce1b9b",
+  "head": "7204fa3",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 377,
+      "summary": "The legacy [correlationId,taskId] key is the only protection for a pre-deploy job, but a same-revision resubmission overwrites the current job's correlationId (line 393) and the legacy branch writes no receipt (fix.md section 2 currently says it must write nothing). Probe on 7204fa3: legacy L(c-1) cancelled; e-2/c-2 resubmission creates run 2; cancel run 2; the next tick replays e-1/c-1 and queues run 3 (correlation c-1, sourceEventId e-1). The Orchestrator's cancel is undone and old work is re-dispatched with a fresh JEV/dispatch; this is the deploy-transition path the brief's legacy clause is meant to cover. Fix by appending the event's receipt when the legacy key matches (backfill) before returning duplicate, with a one-line amendment to fix.md section 2."
+    },
+    {
+      "id": "B2",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 377,
+      "summary": "The legacy fallback runs for every job, including jobs that already have sourceEventId, and its duplicate return writes no receipt. Because the protocol says 'Use one correlationId per objective' (mcp/capabilities.mjs:237), a distinct objective.submitted event that reuses the objective's correlation is silently swallowed: probe e-1/c-1 delivered and cancelled, then e-2/c-1 -> triggered [], run stays 1 cancelled, receipts only e-1; the deliberate resubmission is lost forever. Restrict the fallback to jobs without sourceEventId (or otherwise prove legacy age)."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 249,
+      "summary": "readDeliveries detects replacement only by device/inode/size, unlike readAll's last-4KB fingerprint. An in-place restore/rewrite that keeps the inode and leaves the file at least as large as the snapshot is read from the old offset: a probe with e-9's receipt on disk but only e-1/e-2 indexed missed e-9 and reopened a cancelled job as queued run 2. The header forbids compacting this file and normal restores truncate or rename (both reload correctly), so note only; the store's fingerprint guard would close it."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 402,
+      "summary": "Receipt-before-job is the fix2-spec trade-off: if the job write fails after the receipt (or after the supersede loop), the receipt points at a missing job, replay returns duplicate:true/job:null and never retries, so the package is lost and the old revision can be left superseded with no open job. Specified by tasks/coordination-intake-once-fix2.md section 2; recorded for operators, not raised as a defect."
+    }
+  ],
+  "checks": [
+    "git diff bce1b9b 7204fa3: only src/assessment.mjs and test/assessment.test.mjs (+123/-33 src, +262/-14 test); git diff --check clean",
+    "node --check src/assessment.mjs at 7204fa3: pass",
+    "focused brief command (assessment, assessment-supervisor, assessment-store) at 7204fa3: 76/76 pass, 0 fail",
+    "npm test at 7204fa3: 1672/1672 pass, 0 fail",
+    "gate-push -C <head worktree> tasks/coordination-intake-once.md bce1b9b 7204fa3: accept (criteria.tests 0.91)",
+    "head test/assessment.test.mjs over bce1b9b source: 40 pass / 9 fail; failures are the modified intake test plus 8 new tests, for the expected sourceEventId/reopen/no-receipts reasons; MCP-after-cancel control passes on both",
+    "head test/assessment.test.mjs over 67fe4b2 source: only the two fix2 tests fail (a failed receipt append; a receipt for a missing job), for the expected reasons",
+    "temp-store/intake probes at 7204fa3: B1 legacy resubmit+cancel+replay -> queued run 3; B2 same-correlation distinct event -> no trigger, no receipt, cancelled run 1; N1 in-place rewrite -> run 2 despite the receipt; MCP/local same-revision resubmit control -> run 2",
+    "inspected mcp/capabilities.mjs:329 (no sourceEventId), reassess/retry/reassign/gate-review call sites, readCoordination ascending order and 500-event window, and the one-correlationId-per-objective guidance"
+  ],
+  "unverified": [
+    "live systemd service, real assessment/coordination logs, and ~/.config/agent2mind were not read or touched; B1/B2 use temporary stores with the suite's mocked assessor deps",
+    "no live MCP server/dashboard (no servers on 7317/7417); the MCP path was inspected by code shape and the MCP-channel test, not exercised end to end",
+    "the operator's exact deliveries restore/compaction tooling was not inspected; N1 assumes an in-place rewrite that keeps the inode and does not shrink the file",
+    "no real power loss, disk-full, or filesystem fault; receipt-append failures are the suite's injected EIO/directory cases and B1 uses normal writes",
+    "no long soak; whether a pre-deploy event is still inside the 500-event window when the resubmission is recorded depends on real log traffic and was reasoned, not observed live"
+  ]
+}
