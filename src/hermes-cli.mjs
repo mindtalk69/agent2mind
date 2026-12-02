@@ -34,48 +34,54 @@ if (sub === 'runtime') {
   process.exit(0);
 }
 
-const assessor = createAssessor();
+try {
+  const assessor = createAssessor();
 
-if (sub === 'submit') {
-  const file = valueOf('--task');
-  if (!file) { console.error(USAGE); process.exit(2); }
-  let pkg;
-  try { pkg = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')); } catch (e) { console.error(`hermes submit: cannot read ${file}: ${e.message}`); process.exit(2); }
-  // The operator's own shell: an explicit local channel (not the fail-closed default for stored jobs).
-  const s = assessor.submit(pkg, { channel: 'local' });
-  if (!s.ok) { out(s, `hermes submit: ${s.error} — ${s.detail}`); process.exit(2); }
-  let job = s.job;
-  if (!s.duplicate && !argv.includes('--no-run')) job = (await assessor.run(job.id)).job || assessor.deps.store.get(job.id);
-  out({ duplicate: s.duplicate, job }, `${s.duplicate ? 'duplicate of ' : ''}${line(job)}\n${job.summary || '(queued)'}`);
-  process.exit(0);
-}
-if (sub === 'run') {
-  const r = await assessor.run(argv[1] || '');
-  out(r, r.job ? `${line(r.job)}\n${r.job.summary || ''}${r.ok ? '' : '\n' + r.error}` : r.error);
-  process.exit(r.ok ? 0 : 1);
-}
-if (sub === 'tick') {
-  const r = await assessor.tick();
-  out(r, `checked ${r.checkedAt}; triggered ${r.triggered.length}; ran ${r.ran.length}\n${[...r.triggered.map((t) => `  + ${t.id} (${t.reason})`), ...r.ran.map((x) => `  > ${x.id} → ${x.state}`)].join('\n')}`);
-  process.exit(0);
-}
-if (sub === 'state') {
-  const id = argv[1] && !argv[1].startsWith('--') ? argv[1] : '';
-  const store = assessor.deps.store;
-  if (id) { const job = store.get(id); out(job, job ? JSON.stringify(job, null, 2) : 'unknown assessment'); process.exit(job ? 0 : 1); }
-  const rows = store.list().filter((j) => !valueOf('--project') || j.project === valueOf('--project'));
-  out(rows, rows.map(line).join('\n') || 'no assessments');
-  process.exit(0);
-}
-if (sub === 'failure') {
-  const r = await assessor.failure({ assessmentId: argv[1], summary: valueOf('--summary'), stopped: argv.includes('--stopped') });
-  out(r, r.ok ? `${line(r.job)}\n${r.job.summary}` : `${r.error}${r.detail ? ' — ' + r.detail : ''}`);
-  process.exit(r.ok ? 0 : 1);
-}
-if (sub === 'decide') {
-  const r = assessor.decide({ assessmentId: argv[1], decision: valueOf('--decision'), by: valueOf('--by') || 'claude', note: valueOf('--note') });
-  out(r, r.ok ? line(r.job) : r.error);
-  process.exit(r.ok ? 0 : 1);
+  if (sub === 'submit') {
+    const file = valueOf('--task');
+    if (!file) { console.error(USAGE); process.exit(2); }
+    let pkg;
+    try { pkg = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8')); } catch (e) { console.error(`hermes submit: cannot read ${file}: ${e.message}`); process.exit(2); }
+    // The operator's own shell: an explicit local channel (not the fail-closed default for stored jobs).
+    const s = assessor.submit(pkg, { channel: 'local' });
+    if (!s.ok) { out(s, `hermes submit: ${s.error} — ${s.detail}`); process.exit(2); }
+    let job = s.job;
+    if (!s.duplicate && !argv.includes('--no-run')) job = (await assessor.run(job.id)).job || assessor.deps.store.get(job.id);
+    out({ duplicate: s.duplicate, job }, `${s.duplicate ? 'duplicate of ' : ''}${line(job)}\n${job.summary || '(queued)'}`);
+    process.exit(0);
+  }
+  if (sub === 'run') {
+    const r = await assessor.run(argv[1] || '');
+    out(r, r.job ? `${line(r.job)}\n${r.job.summary || ''}${r.ok ? '' : '\n' + r.error}` : r.error);
+    process.exit(r.ok ? 0 : 1);
+  }
+  if (sub === 'tick') {
+    const r = await assessor.tick();
+    out(r, `checked ${r.checkedAt}; triggered ${r.triggered.length}; ran ${r.ran.length}\n${[...r.triggered.map((t) => `  + ${t.id} (${t.reason})`), ...r.ran.map((x) => `  > ${x.id} → ${x.state}`)].join('\n')}`);
+    process.exit(0);
+  }
+  if (sub === 'state') {
+    const id = argv[1] && !argv[1].startsWith('--') ? argv[1] : '';
+    const store = assessor.deps.store;
+    if (id) { const job = store.get(id); out(job, job ? JSON.stringify(job, null, 2) : 'unknown assessment'); process.exit(job ? 0 : 1); }
+    const rows = store.list().filter((j) => !valueOf('--project') || j.project === valueOf('--project'));
+    out(rows, rows.map(line).join('\n') || 'no assessments');
+    process.exit(0);
+  }
+  if (sub === 'failure') {
+    const r = await assessor.failure({ assessmentId: argv[1], summary: valueOf('--summary'), stopped: argv.includes('--stopped') });
+    out(r, r.ok ? `${line(r.job)}\n${r.job.summary}` : `${r.error}${r.detail ? ' — ' + r.detail : ''}`);
+    process.exit(r.ok ? 0 : 1);
+  }
+  if (sub === 'decide') {
+    const r = assessor.decide({ assessmentId: argv[1], decision: valueOf('--decision'), by: valueOf('--by') || 'claude', note: valueOf('--note') });
+    out(r, r.ok ? line(r.job) : r.error);
+    process.exit(r.ok ? 0 : 1);
+  }
+} catch (error) {
+  const message = String(error?.message ?? error).replace(/[\r\n]+/g, ' ');
+  fs.writeSync(process.stderr.fd, `hermes: ${message}\n`);
+  process.exit(1);
 }
 console.error(USAGE);
 process.exit(2);

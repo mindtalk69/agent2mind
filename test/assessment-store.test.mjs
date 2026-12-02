@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { createAssessor, createAssessmentStore, startAssessmentSupervisor } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { reviewTaskFor } from '../src/review-gate.mjs';
 
@@ -103,6 +104,49 @@ test('a missing store starts empty', (t) => {
   assert.deepEqual(store.list(), []);
 });
 
+test('the first write creates a new store', (t) => {
+  const { file, store } = fixture(t);
+  assert.equal(fs.existsSync(file), false);
+  const job = store.put({ id: 'first' });
+  assert.deepEqual(createAssessmentStore({ file }).list(), [job]);
+});
+
+test('a loaded store refuses to write while its file is missing', (t) => {
+  const { file, store } = fixture(t);
+  const jobs = [store.put({ id: 'first' }), store.put({ id: 'second' })];
+  assert.deepEqual(store.list(), jobs);
+  const backup = `${file}.backup`;
+  fs.renameSync(file, backup);
+
+  assert.throws(() => store.put({ id: 'third' }), {
+    message: `assessment store ${file} is missing; it was loaded before, so a write now would create a partial store. Restore or recreate it first.`
+  });
+  assert.equal(fs.existsSync(file), false);
+  fs.renameSync(backup, file);
+  assert.deepEqual(store.list(), jobs);
+});
+
+test('the supervisor reports a missing store when a queued job needs a write', async (t) => {
+  const { file, store } = fixture(t);
+  const job = store.put({ id: 'queued', state: 'queued' });
+  assert.deepEqual(store.list(), [job]);
+  fs.renameSync(file, `${file}.backup`);
+  const assessor = createAssessor({
+    store, cache: createEvidenceCache({ file: null }),
+    readCaps: () => null, readRegistryVersion: () => null, readEvents: () => [], readRoles: () => ({})
+  });
+  const supervisor = startAssessmentSupervisor({ assessor });
+  t.after(() => supervisor.stop());
+
+  await supervisor.kick();
+
+  const { running, last } = supervisor.status();
+  assert.equal(running, true);
+  assert.equal(last.ok, false);
+  assert.match(last.error, /would create a partial store/);
+  assert.equal(fs.existsSync(file), false);
+});
+
 test('a loaded store keeps its jobs while the file is missing and reloads a replacement', (t) => {
   const { file, store } = fixture(t);
   const cached = { id: 'cached' };
@@ -122,6 +166,23 @@ test('an unreadable store reports its path on first load', (t) => {
   const { file, store } = fixture(t);
   fs.mkdirSync(file);
   assert.throws(() => store.list(), (error) => error.message.includes(file));
+});
+
+test('Hermes CLI reports an unreadable store on one stderr line', (t) => {
+  const { dir, file } = fixture(t);
+  fs.mkdirSync(file);
+  const env = { ...process.env, AGENT2MIND_STATE: dir, AGENT2MIND_DATA: dir, AGENT2MIND_ASSESSMENTS: file };
+  for (const args of [
+    ['src/hermes-cli.mjs', 'hermes', 'state'],
+    ['src/hermes-cli.mjs', 'hermes', 'state', 'missing-job'],
+    ['src/cli.mjs', 'hermes', 'tick']
+  ]) {
+    const result = spawnSync(process.execPath, args, { cwd: new URL('..', import.meta.url), env, encoding: 'utf8' });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, `hermes: cannot read assessment store ${file}: path is a directory\n`);
+  }
 });
 
 test('an unreadable store keeps the loaded jobs and resumes reading when it recovers', (t) => {
