@@ -249,6 +249,149 @@ test('stop discards pending kicks and prevents future ticks', async (t) => {
   assert.equal(calls, 1);
 });
 
+// Authorize a JEV escalation, then hold the job qualified until capacity changes.
+async function qualifiedOverride(t) {
+  const s = setup(t);
+  const jev = { calls: 0 };
+  s.assessor.deps.jev = async () => {
+    jev.calls += 1;
+    return { ok: true, outcome: 'escalate', probability: 0.4 };
+  };
+  const job = s.submit('overruled');
+  await s.assessor.tick();
+  assert.equal(s.store.get(job.id).state, 'awaiting-orchestrator');
+  assert.equal(jev.calls, 1);
+  const named = s.store.get(job.id).steps.local.proposed;
+  assert.equal(s.assessor.decide({
+    assessmentId: job.id, decision: 'authorize', by: 'claude', note: 'availability only'
+  }).ok, true);
+  for (const agent of s.agents) agent.capacity.status = 'busy';
+  await s.assessor.tick();
+  const qualified = s.store.get(job.id);
+  assert.equal(qualified.state, 'qualified');
+  assert.equal(qualified.steps.jev.via, 'orchestrator-override');
+  assert.equal(jev.calls, 1);
+  return { s, job, jev, named, qualified };
+}
+
+test('an orchestrator override survives a capacity reassessment of the same proposal', async (t) => {
+  const { s, job, jev, named, qualified } = await qualifiedOverride(t);
+  for (const agent of s.agents) agent.capacity.status = agent.id === named.agent ? 'idle' : 'busy';
+  const report = await s.assessor.tick();
+  const next = s.store.get(job.id);
+  assert.deepEqual(report.triggered, [{ id: job.id, reason: 'capacity freed' }]);
+  assert.equal(next.state, 'dispatched');
+  assert.equal(next.steps.dispatch.agent, named.agent);
+  assert.equal(next.steps.jev.via, 'orchestrator-override');
+  assert.equal(next.steps.jev.carriedFromRun, qualified.run);
+  assert.equal(next.steps.jev.overriddenBy, 'claude');
+  assert.equal(next.steps.jev.note, 'availability only');
+  assert.equal(jev.calls, 1);
+});
+
+test('an orchestrator override is not carried when the freed lane is a different agent', async (t) => {
+  const { s, job, jev, named } = await qualifiedOverride(t);
+  const other = s.agents.find((agent) => agent.id !== named.agent);
+  for (const agent of s.agents) agent.capacity.status = agent.id === other.id ? 'idle' : 'busy';
+  await s.assessor.tick();
+  const next = s.store.get(job.id);
+  assert.equal(jev.calls, 2);
+  assert.equal(next.state, 'awaiting-orchestrator');
+  assert.notEqual(next.steps.jev.via, 'orchestrator-override');
+  assert.equal(next.steps.jev.carriedFromRun, undefined);
+});
+
+test('an orchestrator override is not carried when the fleet assignment changed', async (t) => {
+  const { s, job, jev, named } = await qualifiedOverride(t);
+  const readFleet = s.assessor.deps.readFleet;
+  s.assessor.deps.readFleet = () => ({ ...readFleet(), hash: 'fleet-changed' });
+  for (const agent of s.agents) agent.capacity.status = agent.id === named.agent ? 'idle' : 'busy';
+  const report = await s.assessor.tick();
+  const next = s.store.get(job.id);
+  assert.deepEqual(report.triggered, [{ id: job.id, reason: 'fleet assignment changed' }]);
+  assert.equal(jev.calls, 2);
+  assert.equal(next.state, 'awaiting-orchestrator');
+  assert.notEqual(next.steps.jev.via, 'orchestrator-override');
+  assert.equal(next.steps.jev.carriedFromRun, undefined);
+});
+
+test('authorize records the agent and model the override names', async (t) => {
+  const { s, job } = await qualifiedOverride(t);
+  const current = s.store.get(job.id);
+  assert.equal(current.steps.jev.namedAgent, current.steps.local.proposed.agent);
+  assert.equal(current.steps.jev.namedModel, current.steps.local.proposed.model);
+});
+
+test('an override survives two availability reassessments in a row', async (t) => {
+  const { s, job, jev, named } = await qualifiedOverride(t);
+  for (let i = 0; i < 2; i += 1) {
+    const before = s.store.get(job.id);
+    s.store.put({ ...before, reportedAt: new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString() });
+    const report = await s.assessor.tick();
+    const next = s.store.get(job.id);
+    assert.deepEqual(report.triggered, [{ id: job.id, reason: 'assessment expired' }]);
+    assert.equal(next.state, 'qualified');
+    assert.equal(next.steps.jev.via, 'orchestrator-override');
+    assert.equal(next.steps.jev.carriedFromRun, before.run);
+    assert.equal(next.steps.jev.overriddenBy, 'claude');
+    assert.equal(next.steps.jev.note, 'availability only');
+    assert.equal(jev.calls, 1);
+  }
+  const beforeDispatch = s.store.get(job.id);
+  for (const agent of s.agents) agent.capacity.status = agent.id === named.agent ? 'idle' : 'busy';
+  const report = await s.assessor.tick();
+  const next = s.store.get(job.id);
+  assert.deepEqual(report.triggered, [{ id: job.id, reason: 'capacity freed' }]);
+  assert.equal(next.state, 'dispatched');
+  assert.equal(next.steps.dispatch.agent, named.agent);
+  assert.equal(next.steps.jev.via, 'orchestrator-override');
+  assert.equal(next.steps.jev.carriedFromRun, beforeDispatch.run);
+  assert.equal(next.steps.jev.overriddenBy, 'claude');
+  assert.equal(next.steps.jev.note, 'availability only');
+  assert.equal(jev.calls, 1);
+});
+
+test('an override recorded before namedAgent existed is still carried', async (t) => {
+  const { s, job, jev, named } = await qualifiedOverride(t);
+  const stored = s.store.get(job.id);
+  const jevStep = { ...stored.steps.jev };
+  delete jevStep.namedAgent;
+  delete jevStep.namedModel;
+  s.store.put({ ...stored, steps: { ...stored.steps, jev: jevStep } });
+  for (const agent of s.agents) agent.capacity.status = agent.id === named.agent ? 'idle' : 'busy';
+  await s.assessor.tick();
+  const next = s.store.get(job.id);
+  assert.equal(next.state, 'dispatched');
+  assert.equal(next.steps.dispatch.agent, named.agent);
+  assert.equal(next.steps.jev.via, 'orchestrator-override');
+  assert.equal(jev.calls, 1);
+});
+
+test('project capacity ignores per-task recovery exclusions', async (t) => {
+  const s = setup(t);
+  const holder = s.submit('holder');
+  await s.assessor.tick();
+  assert.equal(s.dispatched.length, 1);
+  const laneA = s.dispatched[0].agent;
+  const laneB = s.agents.map((agent) => agent.id).find((id) => id !== laneA);
+  const fix = s.assessor.submit({
+    id: 'fix', project: 'test', projectRoot: holder.task.projectRoot, objective: 'fix', deliverable: 'module',
+    acceptance: ['tests pass'], files: ['src/fix.mjs'], verify: 'npm test', taskType: 'core',
+    brief: holder.task.brief, authorization: { by: 'claude', dispatch: true },
+    recovery: {
+      authorizedBy: 'claude', failedAttempt: holder.id,
+      excludeAgents: s.agents.map((agent) => agent.id).filter((id) => id !== laneB)
+    }
+  }).job;
+  await s.assessor.tick();
+  const dispatched = s.store.get(fix.id);
+  assert.equal(dispatched.state, 'dispatched');
+  assert.equal(dispatched.steps.dispatch.agent, laneB);
+  assert.equal(dispatched.steps.local.maxConcurrent, 3);
+  assert.equal(dispatched.steps.local.activeCount, 1);
+  assert.doesNotMatch(dispatched.summary, /effective maxConcurrent \(1\/1\)/);
+});
+
 test('a pending request survives a failed tick', async (t) => {
   const gate = deferred();
   let calls = 0;
