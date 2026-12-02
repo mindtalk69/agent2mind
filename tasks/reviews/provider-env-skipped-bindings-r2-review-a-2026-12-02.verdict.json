@@ -1,0 +1,35 @@
+{
+  "verdict": "accept",
+  "reviewer": "grok/grok-4.7",
+  "task": "provider-env-skipped-bindings",
+  "base": "69ed6ac",
+  "head": "7ea7bac",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 9905,
+      "summary": "renderPlan never reads plan.warnings. A skipped binding with no file diff still shows Nothing to change (public/app.js:9911). CLI plan prints the warning; the fix brief defers the dashboard."
+    }
+  ],
+  "checks": [
+    "git diff 69ed6ac 7ea7bac is four allowlisted files (+262/-14): provider-registry, strategy, cli, provider-apply tests",
+    "node --check on src/provider-registry.mjs, src/strategy.mjs, src/cli.mjs passed",
+    "focused tests at 7ea7bac: 66 pass, 0 fail",
+    "npm test at 7ea7bac: 1630 pass, 0 fail",
+    "seven new tests overlaid on 69ed6ac: 7 fail (info.skipped absent, warnings absent, redactPlan leaves an sk- token)",
+    "same seven tests on f8d752b fail on raw error text, the key-shaped kind, Object.create(null) escaping skipError, and unredacted warnings",
+    "temp-home probe: fixed categories for key-shaped kind, probeEnv throw shapes including non-string messages and Object.create(null), keyRef throw, missing auth, null provider row; probe URL, key marker, key body, and endpoint stay out of skipped.error and warnings",
+    "envFileContent(s), envFileContent(s, {providerInfo}), and plan env.sh after match once the timestamp is normalized; dotfile loop omits the skipped binding and leaves no a2m-key- marker",
+    "consumers traced: CLI plan prints warnings, applyPlan ignores the key, server routes return redactPlan(plan), renderPlan does not throw",
+    "gate log accept for head 7ea7bac6b67fd7754002e535cde9e11bedec04f1 base f8d752b at 2026-12-02T05:12:00Z; gate-push not re-executed",
+    "first-round findings re-read after this review was drafted: kimi B1, kimi N1, muse N1, codebuddy S1 resolved in code; kimi N2, muse N2, codebuddy N1 resolved for CLI and deferred for the dashboard (N1)"
+  ],
+  "unverified": [
+    "No browser session and no server on 7317/7417; dashboard behavior is from reading renderPlan",
+    "CLI plan was not executed against a live strategy",
+    "No real provider registry, env.sh, vault, or ~/.dsh contents were opened",
+    "gate-push was not re-run; the recorded log entry is the accept cited above"
+  ]
+}
