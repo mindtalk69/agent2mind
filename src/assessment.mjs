@@ -169,6 +169,7 @@ export function taskRevision(task) {
 
 /* ---------- persistent store ---------------------------------------------------------------- */
 // Do not compact assessment-deliveries.jsonl with the job store (one receipt per submitted task).
+// assessment-deliveries.jsonl is backup-critical because losing it can let replay reopen a lineage after its correlation ID changes.
 
 export function defaultAssessmentStore() {
   return process.env.AGENT2MIND_ASSESSMENTS || path.join(P.STATE_DIR, 'assessments.jsonl');
@@ -368,7 +369,8 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const deliveryError = sourceEventId && readDeliveries();
         const received = sourceEventId && (deliveries.get(sourceEventId) ||
           (trailingDelivery?.eventId === sourceEventId && trailingDelivery.jobId ? trailingDelivery : null));
-        if (received) return { job: structuredClone(readAll().get(received.jobId)), duplicate: true };
+        // A receipt still counts if its job write failed or the job was removed.
+        if (received) return { job: structuredClone(readAll().get(received.jobId) ?? null), duplicate: true };
         const all = readAll({ fresh: !!sourceEventId });
         if (sourceEventId) {
           for (const job of all.values()) {
@@ -386,12 +388,6 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
           writeDelivery(task, sourceEventId, existing, now);
           return { job: structuredClone(existing), duplicate: true };
         }
-        // An older open revision of the same task is superseded, not deleted.
-        for (const other of all.values()) {
-          if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
-            write({ ...other, state: 'superseded', supersededBy: id, lease: null, updatedAt: iso(now) });
-          }
-        }
         const job = {
           schema: 1, id, taskId: task.id, project: task.project, revision,
           correlationId: task.correlationId || (existing && existing.correlationId) || `asm-${slug(task.id)}-${randomUUID().slice(0, 8)}`,
@@ -403,8 +399,14 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         };
         if (reassess && existing) job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
         if (carry) job.pendingOverride = carry;
-        write({ ...job, updatedAt: iso(now) });
         writeDelivery(task, sourceEventId, job, now);
+        // An older open revision of the same task is superseded, not deleted.
+        for (const other of all.values()) {
+          if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
+            write({ ...other, state: 'superseded', supersededBy: id, lease: null, updatedAt: iso(now) });
+          }
+        }
+        write({ ...job, updatedAt: iso(now) });
         return { job, duplicate: false };
       });
     },

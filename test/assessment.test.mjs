@@ -448,6 +448,68 @@ test('replays of both coordination submissions stay cancelled after job store co
   assert.deepEqual(store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 2]]);
 });
 
+test('a failed receipt append leaves no job and the next tick records the delivery once', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const e1 = { type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: s.pkg() } };
+  const e2 = { ...e1, id: 'e-2', correlationId: 'c-2' };
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.readEvents = () => [e1];
+  const deliveries = path.join(s.f.dir, 'assessment-deliveries.jsonl');
+  const appendFileSync = fs.appendFileSync;
+  const failedAppend = t.mock.method(fs, 'appendFileSync', (file, ...args) => {
+    if (file === deliveries) throw Object.assign(new Error('simulated receipt append failure'), { code: 'EIO' });
+    return appendFileSync(file, ...args);
+  });
+  try {
+    assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
+    assert.deepEqual(s.store.list(), []);
+    assert.equal(fs.existsSync(deliveries), false);
+  } finally {
+    failedAppend.mock.restore();
+  }
+
+  const retry = await s.assessor.tick({ maxRuns: 0 });
+  assert.equal(retry.triggered.length, 1);
+  const { id } = retry.triggered[0];
+  assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [[id, 'queued', 1]]);
+  const receipt = JSON.parse(fs.readFileSync(deliveries, 'utf8'));
+  assert.equal(receipt.eventId, e1.id);
+  assert.equal(receipt.jobId, id);
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  s.assessor.deps.readEvents = () => [e1, e2];
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, [{ id, reason: 'task received' }]);
+  assert.equal(s.store.get(id).correlationId, e2.correlationId);
+  assert.equal(s.assessor.decide({ assessmentId: id, decision: 'cancel', by: 'claude' }).job.state, 'cancelled');
+
+  s.assessor.deps.readEvents = () => [e1];
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
+  assert.deepEqual(s.store.list().map((job) => [job.id, job.state, job.run]), [[id, 'cancelled', 2]]);
+});
+
+test('a receipt for a missing job is a duplicate and intake continues past it', async (t) => {
+  const s = setup();
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const pkg = s.pkg();
+  const event = { type: 'objective.submitted', id: 'e-1', correlationId: 'c-1', data: { taskPackage: pkg } };
+  const { task } = normalizeTaskPackage({ ...pkg, correlationId: event.correlationId });
+  const receipt = { eventId: event.id, correlationId: event.correlationId, taskId: task.id,
+    jobId: `asm-${task.id}-${taskRevision(task)}`, at: new Date(NOW).toISOString() };
+  fs.writeFileSync(path.join(s.f.dir, 'assessment-deliveries.jsonl'), JSON.stringify(receipt) + '\n');
+  assert.deepEqual(s.store.submit(task, { sourceEventId: event.id }), { duplicate: true, job: null });
+
+  let finishedReading = false;
+  s.assessor.deps.projectRoots = [path.dirname(s.f.root)];
+  s.assessor.deps.readEvents = function* () {
+    yield event;
+    finishedReading = true;
+  };
+  assert.deepEqual((await s.assessor.tick({ maxRuns: 0 })).triggered, []);
+  assert.equal(finishedReading, true);
+  assert.deepEqual(s.store.list(), []);
+});
+
 test('replaying a recorded delivery after a failed job store read appends no job snapshot', async (t) => {
   const s = setup();
   t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
