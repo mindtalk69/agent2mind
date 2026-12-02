@@ -441,8 +441,10 @@ test('reviewer routing still requires JEV acceptance', async (t) => {
   await assessor.tick();
   await assessor.tick();
   assert.equal(s.dispatches.length, 0);
-  assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
-  assert.match(s.store.get(s.job.id).summary, /JEV/);
+  // JEV held the review before dispatch. That review stays reported; the parent stays verifying
+  // so the Orchestrator can still authorize it. A dispatched or failed review still returns the parent.
+  assert.equal(s.store.get(s.job.id).state, 'verifying');
+  assert.match(s.reviews()[0].summary, /JEV/);
 });
 
 test('concurrent supervisors with distinct lease owners dispatch reviews only once', async (t) => {
