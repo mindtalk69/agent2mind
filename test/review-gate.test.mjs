@@ -376,6 +376,12 @@ test('no-findings prose is judged by severity words and letter-digit tokens', ()
   assert.equal(consistent(line + '\nAll checks passed.', verdict()), true);
 });
 
+test('hyphenated ids and same-level id headings contradict a no-findings declaration', () => {
+  assert.equal(consistent('## Findings\nNone. See S-1.', verdict()), false);
+  assert.equal(consistent('## Findings\nNo findings.\nSee B-1 and N-12.', verdict()), false);
+  assert.equal(consistent('## Findings\nNo findings.\n## B1, missing check', verdict()), false);
+});
+
 test('readVerdicts reads exact worktree branch, handles missing files and never reads project-root artifacts', async (t) => {
   const s = setup(t);
   await s.assessor.tick();

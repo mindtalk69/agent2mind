@@ -94,7 +94,7 @@ export function consistent(reportMd, verdict) {
     const negated = new RegExp(`\\bno\\s+${term}(?:${sep}${term})*\\s+(?:findings|issues)\\b`, 'gi');
     const stripped = plain.replace(negated, '');
     return /\b(?:blocking|should[- ]fix|notes?)\b/i.test(stripped)
-      || /\b(?=\w*[A-Za-z])(?=\w*\d)[\w-]+\b/.test(plain);
+      || /\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+\b/.test(plain);
   };
   for (const line of reportMd.split(/\r?\n/)) {
     if (/^\s*(```|~~~)/.test(line)) {
@@ -107,7 +107,7 @@ export function consistent(reportMd, verdict) {
     // ID-shaped check bullets are not declarations of findings.
     const entry = heading?.[2] || (section && /^\s*[-*+]\s+(.+)$/.exec(line)?.[1]);
     const clean = (entry || line.replace(/^\s*\|\s*/, '')).replace(/[*`]/g, '').trim();
-    const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.)—–-]|$)/i.exec(clean)?.[1];
+    const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.),;!'—–-]|$)/i.exec(clean)?.[1];
     // The declaration may be the whole line, or the first sentence of a prose line.
     // It counts only when the trailing prose does not hide a finding.
     const declared = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)(?:([.!])([\s\S]*))?$/i.exec(clean);
