@@ -1,0 +1,21 @@
+{
+  "verdict": "accept",
+  "reviewer": "kimi/kimi-code/k3.1-pro",
+  "task": "gate-review-drop",
+  "base": "6bbd1ee",
+  "head": "518b3e5",
+  "findings": [],
+  "checks": [
+    "Inspected git diff 6bbd1ee 518b3e5 and surrounding runJob, store lock/claim/drop, report, review-gate, and tick code; only src/assessment.mjs and test/review-gate.test.mjs changed; git diff --check passed",
+    "Confirmed round-1 B1 is resolved at src/assessment.mjs:1015-1021: stale never-dispatched reviews drop before clarification and local-eligibility holds; the superseded-parent/no-reviewer regression at test/review-gate.test.mjs:524-542 passed",
+    "Confirmed exact-run verifying parents retain pre-dispatch holds, while queued/qualified/awaiting-orchestrator/blocked/needs-clarification stale reviews drop; standalone, dispatched, and finished jobs are excluded",
+    "Confirmed dropStaleGateReview rechecks review and parent under the claim lock, cancellation events are informational with requires [], and tick continue skips only the current stale review's qualified reassessment",
+    "node --check src/assessment.mjs at 518b3e5 -> passed",
+    "node --test test/review-gate.test.mjs test/reviewer-gate.test.mjs at 518b3e5 -> 96/96 passed, 0 failed, 0 skipped",
+    "npm test at 518b3e5 -> 1708/1708 passed, 0 failed, 0 skipped"
+  ],
+  "unverified": [
+    "No live multi-process supervisor or real dispatcher was run; locking and single-event behavior were verified by code inspection and unit-level concurrent ticks with test doubles.",
+    "The lead reports gate-push accept; the external gate was not independently rerun."
+  ]
+}
