@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-02T05:25:21.785Z",
+  "updated": "2026-12-03T07:42:51.304Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -399,11 +399,15 @@
     "agent2mind": {
       "apply": true,
       "agents": [
-        "opencode"
+        "opencode",
+        "goose"
       ],
       "lanes": {
         "opencode": {
           "model": "opencode-go/glm-5.3-flash"
+        },
+        "goose": {
+          "model": "gpt-6-luna"
         }
       }
     },

@@ -2,10 +2,10 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-12-03T06:08:17.787Z",
+  "updated": "2026-12-03T07:42:22.150Z",
   "reviewed": "2026-12-03",
   "policy": {
-    "maxConcurrent": 11,
+    "maxConcurrent": 12,
     "onlyCoordinatorDispatches": true,
     "exclude": [
       "claude"
@@ -55,6 +55,37 @@
       "fallbackModels": [],
       "usedHere": true,
       "caveats": []
+    },
+    {
+      "agent": "goose",
+      "lane": "core implementation",
+      "model": "gpt-6-luna",
+      "ready": true,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "core"
+      ],
+      "log_lines": 0,
+      "flags": "",
+      "note": "Assigned by the operator on 2026-12-03 (\"try it\"). azure_openai provider; the model comes from ~/.config/goose/config.yaml (operator may switch, e.g. gpt-6-astra; any model is fine). Start with bounded tasks.",
+      "caveats": [
+        "New lane: no merged work in this project yet; keep to bounded, low-impact tasks until it has evidence."
+      ],
+      "verifiedAt": "2026-12-03T07:26:18.243Z",
+      "effort": null,
+      "provider": "azure-openai",
+      "providerFallback": [
+        "openrouter"
+      ],
+      "providerModels": {
+        "opencode-go": "glm-5.3-flash",
+        "azure-openai": "gpt-6-luna",
+        "openrouter": "thinkingmachines/inkling-2-mini"
+      },
+      "fallbackModels": [],
+      "usedHere": true
     },
     {
       "agent": "codex",
@@ -258,25 +289,6 @@
       ],
       "verifiedAt": "2026-11-30T08:15:37.482Z",
       "verifiedBy": "live verify POST /api/agents/omp/verify 2026-11-30"
-    },
-    {
-      "agent": "goose",
-      "lane": "core implementation",
-      "model": "gpt-6-luna",
-      "ready": true,
-      "dispatchable": true,
-      "enabled": true,
-      "permissions": [],
-      "capabilities": [
-        "core"
-      ],
-      "log_lines": 0,
-      "flags": "",
-      "note": "Assigned by the operator on 2026-12-03 (\"try it\"). azure_openai provider; the model comes from ~/.config/goose/config.yaml (operator may switch, e.g. gpt-6-astra; any model is fine). Start with bounded tasks.",
-      "caveats": [
-        "New lane: no merged work in this project yet; keep to bounded, low-impact tasks until it has evidence."
-      ],
-      "verifiedAt": "2026-12-03T07:26:18.243Z"
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits).",
