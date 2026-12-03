@@ -6,6 +6,7 @@ import { checkDecision } from '../src/jev.mjs';
 import { recordCoordination, readCoordination, deriveCoordination, readCoordinationInbox } from '../src/coordination.mjs';
 import { modelgrepLookup, createEvidenceCache } from '../src/model-evidence.mjs';
 import { createAssessor } from '../src/assessment.mjs';
+import { approveProposal, rejectProposal } from '../src/a2a-approval.mjs';
 import { createRegistryStore, adviseWorkers } from '../src/capability-registry.mjs';
 import * as P from '../src/paths.mjs';
 
@@ -233,6 +234,22 @@ function toolList() {
       }
     },
     {
+      name: 'a2a_proposal_decide',
+      description: 'Record an Orchestrator decision on an A2A proposal. Approve with an Orchestrator-written brief inside the proposal project, or reject with a note.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string' },
+          decision: { type: 'string', enum: ['approve', 'reject'] },
+          brief: { type: 'string' },
+          note: { type: 'string' },
+          by: { type: 'string', description: 'claude or human' }
+        },
+        required: ['taskId', 'decision', 'by'],
+        additionalProperties: false
+      }
+    },
+    {
       name: 'coordination_record',
       description: 'Record one real coordination exchange: objective.submitted, hermes.acknowledged, jev.check.requested/completed/failed, assignment.verified/authorized/rejected, dispatch.requested/acknowledged/failed, handoff.received, result.reported, or orchestrator.decision. Use one correlationId per objective; a handoff id is derived from project/objective/correlation. This is the source of the dashboard Hermes/JEV panels and timeline; do not record activity that did not happen.',
       inputSchema: {
@@ -350,6 +367,16 @@ async function callTool(name, args) {
   if (name === 'assessment_decide') {
     const r = assessor().decide({ assessmentId: args.assessmentId, decision: args.decision, by: args.by, note: args.note || '', excludeAgents: args.excludeAgents || null });
     return textResult({ ...r, job: r.job ? compactJob(r.job) : undefined, context: baseContext(null) }, !r.ok);
+  }
+  if (name === 'a2a_proposal_decide') {
+    const { taskId, decision, brief, note, by = '' } = args;
+    if (!['approve', 'reject'].includes(decision)) return textResult({ error: 'decision must be approve or reject' }, true);
+    const r = decision === 'approve'
+      ? approveProposal({ taskId, brief, note, by, assessor: assessor() })
+      : rejectProposal({ taskId, note, by });
+    if (!r.ok) return textResult({ ...r, context: baseContext(null) }, true);
+    const { state, assessmentId } = r.proposal;
+    return textResult({ ok: true, taskId, state, assessmentId, context: baseContext(null) });
   }
   if (name === 'coordination_record') {
     const result = recordCoordination({
