@@ -323,6 +323,139 @@ test('consistency compares report ids and severities in both directions', () => 
   assert.equal(consistent('### f1 — Wrong result (blocking)', verdict()), false);
 });
 
+test('the GW4 opencode report agrees with its verdict', () => {
+  const markdown = `# Independent review — a2a-gateway-service (GW4)
+
+Reviewer: opencode/opencode-go/glm-5.3-flash · 2026-12-03
+Diff: \`e9e724abd85c1b543360762831e70f098741c157..b7bfeea4ee980f512330dc4936edae01e9c7e431\`
+
+## Summary
+
+GW4 runs the merged gateway as its own process (\`bin/a2a-gateway.mjs serve\`), behind the GW2
+switch \`A2M_A2A_GATEWAY\`, with a caller CLI (\`callers add/remove/list\`), one audit line per
+request, a per-caller open-proposal cap (20, HTTP 429, nothing written), and an
+\`install-service --a2a\` systemd user unit (\`agent2mind-a2a.service\`, \`Restart=on-failure\`).
+The diff touches exactly the allowed files; \`src/a2a-auth.mjs\` is untouched.
+
+The implementation matches the brief and the contract (\`docs/a2a-gateway.md\` §1, §2, §7, §9).
+All eight acceptance criteria are covered by tests. \`npm test\` is green (1864 pass, 0 fail).
+
+## Findings
+
+There are no blocking findings.
+
+### S1 — The open-proposal cap counts proposals closed as failed, and they present as SUBMITTED (should-fix)
+
+\`src/a2a-gateway.mjs:435\` counts \`proposal.state === 'proposed'\` toward the cap. The GW3 command
+\`hermes proposal <id> --close-failed\` (\`src/a2a-approval.mjs:181\`) sets only
+\`{ reason, closed: 'failed' }\` and leaves \`state: 'proposed'\`, so dead proposals keep occupying
+cap slots forever. A probe against \`createGateway\` confirmed: 20 proposals closed as failed →
+the 21st new SendMessage returns HTTP 429.
+
+Recovery exists but is blind: pre-existing \`statusFor\` ordering (\`case 'proposed'\` returns
+SUBMITTED before the \`closed === 'failed'\` FAILED branch) makes closed-failed tasks read as
+\`TASK_STATE_SUBMITTED\`, and \`CancelTask\` still accepts them (they are not terminal in the view),
+so a capped caller must cancel SUBMITTED-looking dead tasks one by one to free slots. The
+behavior is recoverable, not a lockout, and the SUBMITTED display mismatch plus approve's
+willingness to accept a closed-failed proposal are pre-existing GW3 behavior outside this diff.
+Suggested fix within GW4 scope: the cap predicate also requires \`!proposal.closed\` (or
+close-failed moves the proposal out of \`proposed\`). Follow the repo rule of one regression test.
+
+### N1 — serve's server error handler never stops the server (note)
+
+\`bin/a2a-gateway.mjs:46\` sets \`process.exitCode = 1\` on a server \`error\` event but does not
+close the server. Verified the only realistic case end to end: EADDRINUSE leaves no open
+listener, the loop drains, and the process exits 1 with a clear message, so systemd
+\`Restart=on-failure\` recovers. A later SIGTERM would \`process.exit(0)\` and mask the exitCode;
+harmless in practice. No change required.
+
+## Checks performed
+
+- \`node --check bin/a2a-gateway.mjs src/a2a-gateway.mjs src/install-service.mjs\` → all pass.
+- \`node --test test/a2a-gateway-service.test.mjs test/a2a-gateway.test.mjs test/install-service.test.mjs\`
+  → 53 pass, 0 fail.
+- \`npm test\` → 1864 pass, 0 fail (includes the full suite after the \`parseServiceArgs\`
+  port-default refactor).
+- \`parseServiceArgs\` regression probe: dashboard default stays 7317/\`agent2mind\`, custom port
+  name unchanged, \`--a2a\` defaults 7318/\`agent2mind-a2a\`, \`--a2a --name\` and bad port rejected.
+- Live probe of the bin: EADDRINUSE → exit 1; switch-off → exit 0 (test), non-loopback with no
+  callers → exit 2, no listener (test); SIGTERM → exit 0 and no listener (test).
+- Diff review of the audit path: one \`audit(entry)\` call in a \`finally\`, outcome from HTTP
+  status for empty responses, \`ok\`/JSON-RPC code otherwise; createAuditLog whitelists exactly
+  \`{ at, caller, method, tenant, taskId, outcome }\`, sanitizes to 120 printable chars — no
+  request text or headers reach the audit file.
+- Diff review of the cap: dedupe receipts and \`message.taskId\` note paths return before the
+  cap check; the cap check, taskId generation and save all run inside one
+  \`withProposalJournalLock\` acquisition (cross-process file lock), so the count and write are
+  atomic; refusal happens before \`store.receive\`, so no receipt or proposal line — the test
+  asserts journals byte-identical and no extra proposal event.
+- Verified the cap is per caller across tenants (test sends 19 to beta + 1 to alpha, refusal
+  for alpha; second caller unaffected; cancel frees a slot).
+- Verified the audit entry for a denied request records caller \`-\` and the requested tenant/
+  task id; a throwing audit leaves every response unchanged (unit test asserts statuses and
+  bodies while collecting entries).
+- Verified README §7 approval commands match \`docs/a2a-gateway.md\` §7 verbatim, the README
+  loopback/remote/same-user notes match the code, and the PORT example moved to 7319 to avoid
+  the gateway's 7318 default.
+- Verified \`install-service --a2a\`: fixed name, \`A2M_A2A_*\` env, no \`EnvironmentFile\`/token for
+  the gateway (caller tokens replace the dashboard token; the bin still refuses a non-loopback
+  bind with zero enabled callers — defense in depth), \`Restart=on-failure\`, non-Linux →
+  unsupported, \`uninstall-service --a2a\` disables and removes the unit, dry run writes nothing
+  (\`readdirSync(home)\` empty).
+- Scope: changed files are exactly the brief's Files list; no edits to \`src/a2a-auth.mjs\`.
+
+## Unverified areas
+
+- Real systemd install/start on this machine (the brief forbids it); unit behavior beyond the
+  plan text and dry run is unverified.
+- \`createAuditLog\` behavior under concurrent writers from two gateway processes (append-only
+  JSONL; not exercised here).
+- macOS LaunchAgent path for \`--a2a\` (covered only as an unsupported-kind plan).
+- Long-running behavior of the limiter and audit file growth (design-level, pre-existing GW2).
+`;
+  const data = {
+    "verdict": "accept",
+    "reviewer": "opencode/opencode-go/glm-5.3-flash",
+    "task": "a2a-gateway-service",
+    "base": "e9e724abd85c1b543360762831e70f098741c157",
+    "head": "b7bfeea4ee980f512330dc4936edae01e9c7e431",
+    "findings": [
+      {
+        "id": "S1",
+        "severity": "should-fix",
+        "file": "src/a2a-gateway.mjs",
+        "line": 435,
+        "summary": "The open-proposal cap counts proposals closed as failed (state stays 'proposed'), so dead proposals occupy cap slots and present as TASK_STATE_SUBMITTED; recoverable only by blindly canceling them."
+      },
+      {
+        "id": "N1",
+        "severity": "note",
+        "file": "bin/a2a-gateway.mjs",
+        "line": 46,
+        "summary": "The serve error handler sets exitCode 1 but never closes the server; verified EADDRINUSE still drains and exits 1 so Restart=on-failure recovers, and a later SIGTERM would exit 0."
+      }
+    ],
+    "checks": [
+      "node --check bin/a2a-gateway.mjs && node --check src/a2a-gateway.mjs && node --check src/install-service.mjs -> passed",
+      "node --test test/a2a-gateway-service.test.mjs test/a2a-gateway.test.mjs test/install-service.test.mjs -> 53 pass, 0 fail",
+      "npm test -> 1864 pass, 0 fail",
+      "parseServiceArgs regression probe: dashboard default 7317/agent2mind unchanged; --a2a defaults 7318/agent2mind-a2a; --a2a --name and invalid port rejected",
+      "live bin probe: EADDRINUSE -> exit 1 with message; switch-off -> exit 0 and no listener (test); non-loopback with no callers -> exit 2 and no listener (test); SIGTERM -> exit 0 (test)",
+      "diff review: audit called once per request in finally with exactly {at, caller, method, tenant, taskId, outcome}, no request text or headers; throwing audit leaves responses unchanged (test)",
+      "diff review: cap check, taskId generation and save inside one cross-process journal lock; refusal before store.receive, journals byte-identical and no extra event (test); cap per caller across tenants; cancel frees a slot (test)",
+      "README approval commands match docs/a2a-gateway.md section 7 verbatim; loopback/remote/same-user notes match the code",
+      "install-service --a2a: fixed name agent2mind-a2a, A2M_A2A_* env, no token file, Restart=on-failure, non-Linux unsupported, uninstall disables and removes, dry run writes nothing (tests)"
+    ],
+    "unverified": [
+      "Real systemd install/start of the unit on this machine (forbidden by the brief); unit runtime behavior beyond plan text and dry run",
+      "createAuditLog under concurrent writers from two gateway processes",
+      "macOS LaunchAgent path for --a2a beyond the unsupported-kind plan",
+      "Long-running audit file growth and limiter behavior (pre-existing GW2 design)"
+    ]
+  };
+  assert.equal(consistent(markdown, data), true);
+});
+
 test('the notices-overlap report can summarize a clean review in its findings section', () => {
   const report = '../tasks/reviews/notices-overlap-codebuddy-review-2026-11-30-9b7dff60f6c9923f';
   const markdown = fs.readFileSync(new URL(report + '.md', import.meta.url), 'utf8');
@@ -351,6 +484,27 @@ test('prefixed no-findings declarations use the same trailing-prose rules', () =
       const report = `## Findings\n${prefix} no findings${prose}`;
       assert.equal(consistent(report, verdict()), false, report);
     }
+  }
+});
+
+test('qualified no-findings statements reject only findings of the named severity', () => {
+  for (const [prefix, absent, present, id, otherId] of [
+    ['There are', 'blocking', 'should-fix', 'B1', 'S1'],
+    ['There were', 'should-fix', 'note', 'S1', 'N1'],
+    ['There are', 'note', 'blocking', 'N1', 'B1']
+  ]) {
+    const statement = `## Findings\n${prefix} no ${absent} findings.`;
+    assert.equal(consistent(`${statement}\n### ${otherId} — Wrong result (${present})`,
+      verdict({ findings: [finding(present, otherId)] })), true, statement);
+    assert.equal(consistent(`${statement}\n### ${id} — Wrong result (${absent})`,
+      verdict({ findings: [finding(absent, id)] })), false, statement);
+  }
+});
+
+test('unqualified no-findings declarations still contradict a finding heading', () => {
+  const data = verdict({ findings: [finding('note', 'N1')] });
+  for (const statement of ['No findings.', 'There are no findings.', 'None.']) {
+    assert.equal(consistent(`## Findings\n${statement}\n### N1 — Wrong result (note)`, data), false, statement);
   }
 });
 
