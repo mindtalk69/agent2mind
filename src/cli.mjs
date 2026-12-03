@@ -32,6 +32,7 @@ import { providerEnvKey } from './provider-kinds.mjs';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 import * as P from './paths.mjs';
 
 async function readLaneRunEvidence(projectRoot, scan, found, lane) {
@@ -323,6 +324,59 @@ if (cmd === 'coordination') {
   }
   for (const note of inbox.events.slice(0, 10)) console.log(`inbox    ${note.at} ${note.severity || ''} ${note.detail || ''}`);
   process.exit(0);
+}
+async function runJevReplay(args) {
+  const usage = 'usage: node src/cli.mjs jev replay [--limit N] [--task <id>] [--dry]';
+  let values, limit;
+  try {
+    if (args[0] !== 'replay') throw new Error();
+    ({ values } = parseArgs({ args: args.slice(1), options: {
+      limit: { type: 'string', default: '5' }, task: { type: 'string' }, dry: { type: 'boolean' }
+    } }));
+    limit = Number(values.limit);
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new Error();
+  } catch {
+    console.error(usage);
+    return 2;
+  }
+  const { replayDecisions } = await import('./jev.mjs');
+  let rows;
+  try { rows = await replayDecisions({ limit, taskId: values.task, dry: values.dry }); }
+  catch (error) {
+    console.error(error.code ? `Cannot read JEV payload log (${error.code})` : error.message);
+    return 1;
+  }
+  if (!rows.length) {
+    console.log('No stored JEV payloads matched.');
+  } else if (values.dry) {
+    for (const { sha256, sizes } of rows) console.log(`sha256=${sha256} sizes=${JSON.stringify(sizes)}`);
+  } else {
+    const score = (r) => [r.verdict, r.level, r.probability, r.confidence, r.inScope].map((value) => value ?? '—').join('/');
+    const delta = (old, next) => Number.isFinite(old) && Number.isFinite(next) ? next - old : null;
+    const signed = (value) => value === null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(2)}`;
+    let confidenceDeltas = 0, absoluteConfidenceDelta = 0, verdictFlips = 0, levelFlips = 0, failures = 0;
+    for (const { taskId, agent, result, replayed } of rows) {
+      const prefix = `${taskId ?? '—'} ${agent ?? '—'} | old ${score(result)}`;
+      if (!replayed.ok) {
+        console.log(`${prefix} | new ${replayed.error} | Δconf — ΔinScope —`);
+        failures++;
+        continue;
+      }
+      const confidence = delta(result.confidence, replayed.confidence);
+      const inScope = delta(result.inScope, replayed.inScope);
+      if (confidence !== null) {
+        absoluteConfidenceDelta += Math.abs(confidence);
+        confidenceDeltas++;
+      }
+      if (result.verdict !== replayed.verdict) verdictFlips++;
+      if (result.level !== replayed.level) levelFlips++;
+      console.log(`${prefix} | new ${score(replayed)} | Δconf ${signed(confidence)} ΔinScope ${signed(inScope)}`);
+    }
+    const mean = confidenceDeltas ? (absoluteConfidenceDelta / confidenceDeltas).toFixed(2) : '—';
+    console.log(`mean |Δconf| ${mean} | verdict flips ${verdictFlips} | level flips ${levelFlips}${failures ? ` | failed ${failures}` : ''}`);
+    return failures ? 1 : 0;
+  }
+  return 0;
 }
 if (cmd === 'assign') {
   // Delegation-first gate for one task. The decision is recorded; the
@@ -1084,4 +1138,5 @@ if (cmd === 'export') {
   process.stdout.write(S.exportMarkdown(getStrategy(), getScan(), getHealth(), sp, g));
   process.exit(0);
 }
-console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|workplan|coordinate|coordination|claude-hooks|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+if (cmd === 'jev') process.exitCode = await runJevReplay(process.argv.slice(3));
+else console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|workplan|coordinate|coordination|jev|claude-hooks|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');

@@ -1,9 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseRoutingLog } from './health.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import { recordCoordination } from './coordination.mjs';
+import { STATE_DIR } from './paths.mjs';
+import { withFileLock } from './file-lock.mjs';
 
 function keyPath() {
   return process.env.JEV_KEY_FILE || '/etc/jev/api-key';
@@ -14,6 +16,64 @@ function readKey() {
   const file = keyPath();
   try { return { key: fs.readFileSync(file, 'utf8').trim(), source: 'file', path: file }; }
   catch (e) { return { key: null, source: 'file', path: file, readError: (e && e.code) || 'read_error' }; }
+}
+
+function payloadLogPath() {
+  const override = process.env.AGENT2MIND_JEV_PAYLOADS;
+  return override === 'off' ? null : override || path.join(STATE_DIR, 'jev-payloads.jsonl');
+}
+
+function readPayloadLog(file) {
+  if (!file) return '';
+  try { return fs.readFileSync(file, 'utf8'); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; return ''; }
+}
+
+function keepPayload(entry, key) {
+  const file = payloadLogPath();
+  if (!file) return;
+  try {
+    const line = JSON.stringify(entry) + '\n';
+    // If a caller included the credential in the input, preserve wire fidelity by skipping the record.
+    if (line.includes(JSON.stringify(key).slice(1, -1)) || entry.payload.includes(key)) {
+      console.error('JEV payload log skipped an entry containing the API key');
+      return;
+    }
+    withFileLock(file, { method: 'append', label: 'JEV payload log' }, () => {
+      const raw = readPayloadLog(file);
+      const lines = raw.split('\n').filter(Boolean);
+      if (lines.length >= 500) {
+        const tmp = `${file}.${randomUUID()}.tmp`;
+        try {
+          fs.writeFileSync(tmp, lines.slice(-399).join('\n') + '\n' + line, { flag: 'wx', mode: 0o600 });
+          fs.renameSync(tmp, file);
+        } finally {
+          try { fs.unlinkSync(tmp); } catch {}
+        }
+        return;
+      }
+      const fd = fs.openSync(file, 'a', 0o600);
+      try {
+        fs.fchmodSync(fd, 0o600);
+        fs.writeFileSync(fd, raw && !raw.endsWith('\n') ? '\n' + line : line);
+      } finally {
+        fs.closeSync(fd);
+      }
+    });
+  } catch (error) {
+    console.error(`JEV payload log write failed (${error.code || 'write_error'})`);
+  }
+}
+
+// Keep an echoed authorization value out of diagnostics and persisted metadata.
+function redactKey(value, key) {
+  if (!key) return value;
+  if (typeof value === 'string') return value.replaceAll(key, '[redacted]');
+  if (Array.isArray(value)) return value.map((item) => redactKey(item, key));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([name, item]) => [redactKey(name, key), redactKey(item, key)]));
+  }
+  return value;
 }
 
 // Independent probability check for a routing decision. This is deliberately
@@ -40,7 +100,9 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     from: context.from || 'hermes',
     to: context.to || 'jev'
   };
-  const requested = recordCoordination({
+  const found = readKey();
+  const record = (event, options) => recordCoordination(redactKey(event, found.key), options);
+  const requested = record({
     type: 'jev.check.requested',
     ...base,
     status: 'requested',
@@ -56,7 +118,6 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
   const correlationId = (requested.event && requested.event.correlationId) || context.correlationId || null;
   const handoffId = (requested.event && requested.event.handoffId) || context.handoffId || null;
   const recorded = (event) => ({ correlationId, handoffId, requestedEventId: requested.event ? requested.event.id : null, resultEventId: event && event.id ? event.id : null, recorded: !!requested.ok });
-  const found = readKey();
   if (!found.key) {
     const uid = typeof process.getuid === 'function' ? process.getuid() : null;
     const failed = recordCoordination({
@@ -93,36 +154,67 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
       }
     }
   };
+  const wire = JSON.stringify(payload);
+  const { result, failure } = await sendDecision(wire, key);
+  if (failure) {
+    const failed = record({
+      type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed',
+      ...failure
+    });
+    return { ...result, coordination: recorded(failed.event) };
+  }
+
+  const sha256 = createHash('sha256').update(wire).digest('hex');
+  // Section sizes include JSON quoting and escaping, as they appear in the wire body.
+  const sizes = Object.fromEntries(Object.entries(JSON.parse(wire).state)
+    .map(([field, value]) => [field, Buffer.byteLength(JSON.stringify(value))]));
+  sizes.total = Buffer.byteLength(wire);
+  const { verdict, level, probability, confidence, inScope, reasons, usage } = result;
+  keepPayload({
+    ts: new Date().toISOString(), taskId: base.taskId, agent: base.agent, correlationId,
+    sha256, sizes, payload: wire, result: { verdict, level, probability, confidence, inScope }
+  }, key);
+  const completed = record({
+    type: 'jev.check.completed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'completed',
+    detail: verdict === 'accept' ? 'JEV accepted the routing check' : 'JEV requires review',
+    data: { verdict, level, probability, confidence, inScope, reasons, usage, sha256, sizes }
+  });
+  return { ...result, coordination: recorded(completed.event) };
+}
+
+async function sendDecision(payload, key) {
+  const fail = (error, detail, data = {}, fields = {}) => ({
+    result: { ok: false, error, ...fields }, failure: { detail, data: { error, ...data } }
+  });
   let res;
   try {
     res = await fetch('https://api.typesafe.ai/v1/systemone', {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: payload,
       signal: AbortSignal.timeout(60000)
     });
   } catch (e) {
-    const detail = String((e && e.message) || e);
-    const failed = recordCoordination({ type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed', detail, data: { error: 'api_error' } });
-    return { ok: false, error: 'api_error', detail, coordination: recorded(failed.event) };
+    const detail = redactKey(String((e && e.message) || e), key);
+    return fail('api_error', detail, {}, { detail });
   }
   let body;
   try { body = await res.json(); }
   catch {
-    const failed = recordCoordination({ type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed', detail: `JEV returned HTTP ${res.status} without JSON`, data: { error: 'bad_response', status: res.status } });
-    return { ok: false, error: 'bad_response', status: res.status, coordination: recorded(failed.event) };
+    const status = res.status;
+    return fail('bad_response', `JEV returned HTTP ${status} without JSON`, { status }, { status });
   }
   if (!res.ok) {
-    const failed = recordCoordination({ type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed', detail: `JEV returned HTTP ${res.status}`, data: { error: 'api_error', status: res.status, body } });
-    return { ok: false, error: 'api_error', status: res.status, detail: body, coordination: recorded(failed.event) };
+    const status = res.status;
+    const detail = redactKey(body, key);
+    return fail('api_error', `JEV returned HTTP ${status}`, { status, body: detail }, { status, detail });
   }
-  const a = body.answers || {};
+  const a = body?.answers || {};
   const best = a.best || {};
   const probs = best.probabilities || {};
   // A reply without both answers is a failed check, never an approval or a verdict.
   if (!Object.keys(probs).length || !a.safe || !Number.isFinite(Number(a.safe.noul))) {
-    const failed = recordCoordination({ type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed', detail: 'JEV reply is missing the best or safe answer', data: { error: 'malformed_reply', keys: Object.keys(a).slice(0, 10) } });
-    return { ok: false, error: 'malformed_reply', coordination: recorded(failed.event) };
+    return fail('malformed_reply', 'JEV reply is missing the best or safe answer', { keys: Object.keys(a).slice(0, 10) });
   }
   const top = Object.entries(probs).sort((x, y) => Number(y[1]) - Number(x[1]))[0] || [null, null];
   const level = best.legend?.[top[0]] || top[0] || null;
@@ -132,16 +224,7 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     && inScope != null && inScope >= 0.7
     && (level === 'best' || level === 'plausible')
     ? 'accept' : 'escalate';
-  const completed = recordCoordination({
-    type: 'jev.check.completed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'completed',
-    detail: verdict === 'accept' ? 'JEV accepted the routing check' : 'JEV requires review',
-    data: {
-      verdict, level, probability: top[1] ?? null, confidence, inScope,
-      reasons: verdict === 'accept' ? ['JEV probability and scope checks pass'] : ['JEV confidence/scope/criteria require review'],
-      usage: body.usage || null
-    }
-  });
-  return {
+  return { result: redactKey({
     ok: true,
     verdict,
     level,
@@ -149,9 +232,29 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     confidence,
     inScope,
     reasons: verdict === 'accept' ? ['JEV probability and scope checks pass'] : ['JEV confidence/scope/criteria require review'],
-    usage: body.usage || null,
-    coordination: recorded(completed.event)
-  };
+    usage: body.usage || null
+  }, key) };
+}
+
+export async function replayDecisions({ limit = 5, taskId, dry = false } = {}) {
+  const rows = [];
+  for (const line of readPayloadLog(payloadLogPath()).split('\n').reverse()) {
+    if (!line) continue;
+    let row;
+    try { row = JSON.parse(line); } catch { continue; } // A partial append may leave a torn line.
+    if (typeof row?.payload !== 'string' || !row.result || (taskId !== undefined && row.taskId !== taskId)) continue;
+    rows.push(row);
+    if (rows.length === Math.min(limit, 20)) break;
+  }
+  if (dry || !rows.length) return rows;
+
+  const { key } = readKey();
+  if (!key) throw new Error('JEV API key is not readable');
+  for (const row of rows) {
+    const { result } = await sendDecision(row.payload, key);
+    row.replayed = result;
+  }
+  return rows;
 }
 
 function between(value, max = 4000) {
