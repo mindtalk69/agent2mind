@@ -12,7 +12,7 @@
     "tail": ["dsh", "pi", "goose", "opencode", "grok", "kimi"],
     "migration": ["muse", "dsh", "opencode", "codex"],
     "research": ["agy", "muse", "pi", "opencode", "kimi"],
-    "review": ["kimi", "codebuddy", "grok", "muse", "dsh"]
+    "review": ["agy", "codebuddy", "muse", "dsh", "opencode"]
   },
   "autoDispatch": {
     "enabled": false,
