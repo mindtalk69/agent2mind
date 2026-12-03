@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { createAssessor, createAssessmentStore, JOB_STATES } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 
 const now = Date.parse('2026-12-03T10:00:00Z');
@@ -187,6 +187,12 @@ for (const automatic of [false, true]) {
     assert.match(parent.summary, /replacement limit/);
     assert.ok(parent.summary.includes(third.id));
     assert.ok(!s.assessments.includes('grok'));
+    const jobs = s.store.list();
+    for (const decision of ['reassign', 'retry']) {
+      const repeated = s.assessor.decide({ assessmentId: third.id, decision, by: 'claude' });
+      assert.deepEqual(s.store.list(), jobs);
+      assert.deepEqual(repeated, { ok: false, error: 'review slot replacement limit reached' });
+    }
   });
 }
 
@@ -223,6 +229,13 @@ test('a peer rejection holds the gate when JEV objects to the other reviewer', a
   assert.equal(s.parent().state, 'awaiting-orchestrator');
   assert.match(s.parent().summary, /B1.*Wrong result/);
   assert.equal(s.parent().steps.reviewGate.replaced, undefined);
+  const jobs = s.store.list();
+  const [held] = s.active();
+  for (const decision of ['reassign', 'retry']) {
+    const result = s.assessor.decide({ assessmentId: held.id, decision, by: 'claude' });
+    assert.deepEqual(s.store.list(), jobs);
+    assert.deepEqual(result, { ok: false, error: 'parent held for other reasons' });
+  }
 });
 
 for (const automatic of [false, true]) {
@@ -239,6 +252,70 @@ for (const automatic of [false, true]) {
     assert.match(s.parent().summary, /no eligible replacement reviewer/);
     assert.ok(s.parent().summary.includes(held.id));
     assert.equal(s.active()[0].id, held.id);
+  });
+}
+
+for (const decision of ['reassign', 'retry']) {
+  for (const legacy of [false, true]) {
+    test(`manual ${decision} resumes a pending review slot when a reviewer is eligible (older hold = ${legacy})`, async (t) => {
+      const holds = { codebuddy: decision === 'reassign' ? 'wrong' : 'plausible' };
+      const s = setup(t, { fallback: false, holds });
+      await s.assessor.tick();
+      const [held, peer] = s.active();
+      if (decision === 'reassign') await s.assessor.tick();
+      else {
+        const result = s.assessor.decide({ assessmentId: held.id, decision: 'reassign', by: 'claude' });
+        assert.equal(result.error, 'no eligible replacement reviewer');
+      }
+      const parent = s.parent();
+      assert.equal(parent.state, 'awaiting-orchestrator');
+      if (legacy) {
+        parent.steps.reviewGate.failureHold = null;
+        s.store.put(parent);
+      }
+      if (decision === 'reassign') {
+        const jobs = s.store.list();
+        const unavailable = s.assessor.decide({ assessmentId: held.id, decision, by: 'claude' });
+        assert.equal(unavailable.ok, false);
+        assert.deepEqual(s.store.list(), jobs);
+        s.lanes.push({ ...s.lanes[0], agent: 'dsh', model: 'fallback', provider: 'deepseek' });
+      } else {
+        delete holds.codebuddy;
+      }
+      const result = s.assessor.decide({ assessmentId: held.id, decision, by: 'claude' });
+      assert.equal(result.ok, true, result.error);
+      const gate = s.parent().steps.reviewGate;
+      assert.equal(s.parent().state, 'verifying');
+      assert.deepEqual(gate.jobs, [result.job.id, peer.id]);
+      assert.equal(s.store.get(held.id).state, 'superseded');
+      assert.equal(gate.replaced[0].class, decision === 'reassign' ? 'pre-dispatch-objects' : 'pre-dispatch-hold');
+      assert.deepEqual(s.store.list().filter((job) => job.task.recovery?.failedAttempt === held.id).map(({ id }) => id), [result.job.id]);
+      await s.assessor.tick();
+      const [replacement] = s.active();
+      assert.equal(replacement.state, 'dispatched', replacement.summary);
+      assert.equal(replacement.steps.dispatch.agent, decision === 'retry' ? 'codebuddy' : 'dsh');
+      s.finish(replacement);
+      s.finish(peer);
+      await s.assessor.tick();
+      assert.equal(s.parent().state, 'accepted');
+      assert.equal(s.parent().reviewRef, `review:${replacement.id}`);
+    });
+  }
+}
+
+for (const state of [...JOB_STATES, 'different run']) {
+  test(`a registered review cannot use legacy recovery when the parent is in ${state}`, async (t) => {
+    const s = setup(t);
+    await s.assessor.tick();
+    const [review] = s.active();
+    const parent = s.parent();
+    s.store.put(state === 'different run' ? { ...parent, run: parent.run + 1 } : { ...parent, state });
+    const jobs = s.store.list();
+    for (const decision of ['reassign', 'retry']) {
+      const result = s.assessor.decide({ assessmentId: review.id, decision, by: 'claude' });
+      assert.deepEqual(s.store.list(), jobs);
+      assert.deepEqual(result, { ok: false, error: 'gate review must be replaced through the gate' });
+    }
   });
 }
 
@@ -311,11 +388,10 @@ for (const status of ['state=done exit=0 commits=1', 'state=failed exit=137 comm
     assert.equal(s.parent().state, 'awaiting-orchestrator');
     assert.match(s.parent().summary, /B1.*Wrong result/);
     assert.equal(s.worktrees.size, 2);
+    const jobs = s.store.list();
     const retry = s.assessor.decide({ assessmentId: review.id, decision: 'retry', by: 'claude' });
-    assert.equal(retry.ok, true);
-    await s.assessor.tick();
-    assert.equal(s.store.get(retry.job.id).state, 'cancelled');
-    assert.equal(s.parent().state, 'awaiting-orchestrator');
+    assert.deepEqual(s.store.list(), jobs);
+    assert.deepEqual(retry, { ok: false, error: 'gate review must be replaced through the gate' });
   });
 }
 
@@ -461,9 +537,15 @@ for (const writtenVerdict of [false, true]) {
     if (writtenVerdict) s.writeVerdict(failed, 'reject');
 
     const result = s.assessor.decide({ assessmentId: failed.id, decision: 'retry', by: 'claude' });
+    if (writtenVerdict) {
+      assert.deepEqual(result, { ok: false, error: 'gate review must be replaced through the gate' });
+      assert.equal(s.parent().state, 'awaiting-orchestrator');
+      assert.deepEqual(s.active().map(({ id }) => id), [failed.id, peer.id]);
+      return;
+    }
     assert.equal(result.ok, true, result.error);
     await s.assessor.tick();
-    assert.equal(s.parent().state, writtenVerdict ? 'awaiting-orchestrator' : 'verifying');
-    assert.equal(s.store.get(result.job.id).state, writtenVerdict ? 'cancelled' : 'dispatched');
+    assert.equal(s.parent().state, 'verifying');
+    assert.equal(s.store.get(result.job.id).state, 'dispatched');
   });
 }
