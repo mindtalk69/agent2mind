@@ -193,7 +193,8 @@ test('replacement held by JEV keeps revalidation pending until a valid assessmen
   assert.equal(s.task().revalidationRequired, true);
   assert.equal(s.dispatched.length, 1);
   assert.equal(dispatchGate(s.planStore.get('plan-recovery'), { taskId: 'T1' }).blockers[0].code, 'revalidation-pending');
-  s.assessor.decide({ assessmentId: failure.recovery.assessmentId, decision: 'authorize', by: 'claude', note: 'reviewed escalation' });
+  assert.equal(s.assessor.decide({ assessmentId: failure.recovery.assessmentId, decision: 'authorize',
+    agent: s.store.get(failure.recovery.assessmentId).steps.local.proposed.agent, by: 'claude', note: 'reviewed escalation' }).ok, true);
   assert.equal((await s.assessor.run(failure.recovery.assessmentId)).job.state, 'dispatched');
   assert.equal(s.task().revalidationRequired, false);
   assert.equal(s.dispatched.length, 2);

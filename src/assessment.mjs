@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
@@ -504,7 +504,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     put(job, { duringRun = false, ifCurrent = null } = {}) {
       return withStoreLock('put', () => {
         // Serialize the run and terminal-state checks with decisions from other store writers.
-        const current = duringRun || ifCurrent ? readAll().get(job.id) : null;
+        const current = duringRun || ifCurrent ? readAll({ fresh: !!ifCurrent }).get(job.id) : null;
         if (ifCurrent && !ifCurrent(current)) return null;
         if (current && (current.run !== job.run || stoppedDuringRun(current))) throw new AssessmentRunStopped(current);
         return write({ ...job, updatedAt: new Date().toISOString() });
@@ -1436,7 +1436,7 @@ export function createAssessor(overrides = {}) {
       }
       if (verification.outcome !== 'accept') {
         const why = verification.outcome === 'escalate' ? 'JEV escalated the routing decision' : `JEV is unavailable (${verification.error || 'no answer'})`;
-        return { ok: true, job: block(job, `${why}; assignment is unverified and held`, ['orchestrator-decision'], 'awaiting-orchestrator', {
+        return { ok: true, job: block(job, `${why}. The proposed assignment ${local.proposed.agent}/${local.proposed.model} is unverified and held.`, ['orchestrator-decision'], 'awaiting-orchestrator', {
           verification, jevClass: verification.jevClass ?? null, impactLevel
         }) };
       }
@@ -1769,7 +1769,7 @@ export function createAssessor(overrides = {}) {
       return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why})${noFallback}; JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
-    decide({ assessmentId, decision, by = null, note = '', excludeAgents = null } = {}, { expectedGate = null } = {}) {
+    decide({ assessmentId, decision, by = null, note = '', excludeAgents = null, agent, model } = {}, { expectedGate = null } = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
       const explicitAuthority = typeof by === 'string' && by.trim() && !/^hermes/i.test(by.trim());
@@ -1804,6 +1804,16 @@ export function createAssessor(overrides = {}) {
         if (/^hermes/i.test(String(by))) return { ok: false, error: 'only the Orchestrator can overrule JEV' };
         const v = job.steps.jev;
         if (job.state !== 'awaiting-orchestrator' || !v || v.outcome === 'accept') return { ok: false, error: 'nothing to authorize: the task is not held on a JEV escalation or outage' };
+        if (typeof agent !== 'string' || !agent.trim()) return { ok: false, error: 'an agent is required to authorize an override' };
+        const proposalError = (proposed) => {
+          if (agent === proposed?.agent && (model === undefined || model === proposed.model)) return null;
+          const named = model === undefined ? agent : `${agent}/${model}`;
+          return { ok: false, error: 'proposal_changed',
+            detail: `held for ${proposed?.agent ?? 'unknown'}/${proposed?.model ?? 'unknown'}, authorize named ${named}` };
+        };
+        const proposed = job.steps.local?.proposed;
+        const mismatch = proposalError(proposed);
+        if (mismatch) return mismatch;
         if (!String(note || '').trim()) return { ok: false, error: 'a note is required to overrule JEV' };
         if (isUntrusted(job.task.channel)) {
           // Same rule as the dispatch re-check: the paths must still be valid AND be the ones that
@@ -1812,14 +1822,22 @@ export function createAssessor(overrides = {}) {
           const changed = paths.ok && (paths.projectRoot !== job.task.projectRoot || (job.task.brief && paths.brief !== job.task.brief));
           if (!paths.ok || changed) return { ok: false, error: 'rejected_at_boundary', errors: paths.ok ? ['task paths changed since they were checked'] : paths.errors, detail: (paths.ok ? ['task paths changed since they were checked'] : paths.errors).join('; ') };
         }
-        const proposed = job.steps.local?.proposed || {};
         const override = {
           ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome,
           overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()),
-          namedAgent: proposed.agent ?? null, namedModel: proposed.model ?? null,
+          namedAgent: agent, namedModel: model === undefined ? proposed.model ?? null : model,
           fleetHash: job.steps.local?.fleetHash ?? null
         };
-        return decided({ ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: override } }) });
+        let currentJob;
+        // Persist the override only while the hold we validated is still current.
+        const authorized = save(job, { state: 'queued', lease: null, steps: { jev: override } }, {
+          ifCurrent: (current) => {
+            currentJob = current;
+            return isDeepStrictEqual(current, job);
+          }
+        });
+        if (!authorized) return proposalError(currentJob?.steps.local?.proposed) || { ok: false, error: 'assessment_changed' };
+        return decided({ ok: true, job: authorized });
       }
       if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
       if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));

@@ -45,8 +45,9 @@ async function authorize(t) {
   const { job: held } = await assessor.run(submitted.id);
   assert.equal(held.state, 'awaiting-orchestrator');
   assert.equal(assess.mock.callCount(), 1);
+  const { agent: proposedAgent, model } = held.steps.local.proposed;
   const authorized = assessor.decide({
-    assessmentId: held.id, decision: 'authorize', by: 'claude', note: 'Use the proposed worker'
+    assessmentId: held.id, decision: 'authorize', agent: proposedAgent, model, by: 'claude', note: 'Use the proposed worker'
   });
   assert.equal(authorized.job.state, 'queued');
   assert.equal(authorized.job.steps.jev.via, 'orchestrator-override');

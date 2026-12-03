@@ -25,6 +25,7 @@ const USAGE = `usage: node src/cli.mjs hermes <command>
   clear-dry <agent> [--note <text>]      clear an agent's credit mark after top-up
   failure <assessmentId> --summary <text> --stopped   report a confirmed worker failure
   decide <assessmentId> --decision accept|cancel|reassess|retry|reassign [--by claude]
+  decide <assessmentId> --decision authorize --agent <id> [--model <id>] --note <text> [--by claude]
   proposals [--project p]                list A2A proposals with untrusted request previews
   approve <taskId> --brief <path> [--note <text>]
     Resolve relative --brief paths against the proposal's project root.
@@ -33,9 +34,10 @@ const USAGE = `usage: node src/cli.mjs hermes <command>
   runtime [--hermes-home <dir>]          audit this account's Hermes runtime (no secrets printed)
   add --json for machine output`;
 
-function line(job) {
+function line(job, { labelProposal = false } = {}) {
   const p = job.steps && job.steps.local && job.steps.local.proposed;
-  return `${job.id}  ${job.state.padEnd(22)} ${p ? p.agent + '/' + p.model : '—'}  ${job.requires && job.requires.length ? '[' + job.requires.join(', ') + ']' : ''}`;
+  const proposal = p ? (labelProposal ? 'proposed: ' : '') + p.agent + '/' + p.model : '—';
+  return `${job.id}  ${job.state.padEnd(22)} ${proposal}  ${job.requires && job.requires.length ? '[' + job.requires.join(', ') + ']' : ''}`;
 }
 
 if (sub === 'help' || sub === '-h' || sub === '--help') { console.log(USAGE); process.exit(0); }
@@ -127,9 +129,13 @@ try {
   if (sub === 'state') {
     const id = argv[1] && !argv[1].startsWith('--') ? argv[1] : '';
     const store = assessor.deps.store;
-    if (id) { const job = store.get(id); out(job, job ? JSON.stringify(job, null, 2) : 'unknown assessment'); process.exit(job ? 0 : 1); }
+    if (id) {
+      const job = store.get(id);
+      out(job, job ? JSON.stringify(job, null, 2) : 'unknown assessment');
+      process.exit(job ? 0 : 1);
+    }
     const rows = store.list().filter((j) => !valueOf('--project') || j.project === valueOf('--project'));
-    out(rows, rows.map(line).join('\n') || 'no assessments');
+    out(rows, rows.map((job) => line(job, { labelProposal: true })).join('\n') || 'no assessments');
     process.exit(0);
   }
   if (sub === 'failure') {
@@ -138,8 +144,15 @@ try {
     process.exit(r.ok ? 0 : 1);
   }
   if (sub === 'decide') {
-    const r = assessor.decide({ assessmentId: argv[1], decision: valueOf('--decision'), by: valueOf('--by') || 'claude', note: valueOf('--note') });
-    out(r, r.ok ? line(r.job) : r.error);
+    const decision = valueOf('--decision');
+    const agent = valueOf('--agent');
+    const model = argv.includes('--model') ? valueOf('--model') : undefined;
+    if (decision === 'authorize' && (!agent.trim() || agent.startsWith('--'))) {
+      console.error('hermes decide --decision authorize requires --agent <id>');
+      process.exit(2);
+    }
+    const r = assessor.decide({ assessmentId: argv[1], decision, by: valueOf('--by') || 'claude', note: valueOf('--note'), agent, model });
+    out(r, r.ok ? line(r.job) : `${r.error}${r.detail ? ' — ' + r.detail : ''}`);
     process.exit(r.ok ? 0 : 1);
   }
 } catch (error) {
