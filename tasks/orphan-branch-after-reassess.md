@@ -6,7 +6,7 @@ Type: core
 codebuddy's RQ1 follow-up review, N1 (`tasks/reviews/assessment-requeue-loop-followup-codebuddy-review-2026-12-01-a6b34df57d206026.md`):
 when `deps.dispatch` returns ok after the same assessment id was reassessed (stored `run` is now `run + 1`), the stale
 run's `stage(..., 'dispatch', acknowledged)` throws `AssessmentRunStopped`, `store.acknowledgeDispatchAfterCancel`
-returns `null` because the job is not terminal, and the error propagates (`src/assessment.mjs` ~985-1000). The
+returns `null` because the job is not terminal, and the error propagates (`src/assessment.mjs` ~1265-1290; `store.acknowledgeDispatchAfterCancel` ~412). The
 launched worker branch is then recorded nowhere and nobody is told. A cancel or supersede in the same window does
 report it (`acknowledged-after-cancel`). This task makes the reassess case visible too.
 
@@ -15,7 +15,7 @@ Files:
 - test/assessment-decide-guards.test.mjs
 
 ## Spec
-1. In the dispatch-success catch (~995): when `acknowledgeDispatchAfterCancel` returns `null` and the stored job has a
+1. In the dispatch-success catch (~1278): when `acknowledgeDispatchAfterCancel` returns `null` and the stored job has a
    newer `run`, emit exactly one Orchestrator report naming the launched branch, the stale run number and the current
    run, with `requires: ['orchestrator-decision']`, e.g. "Dispatcher launched <branch> for run <n> after assessment
    <id> was reassessed (now run <m>). Orchestrator decision needed for cleanup." Then end the stale run as today.
