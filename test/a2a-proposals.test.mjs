@@ -18,7 +18,7 @@ const BRIEF = [
   '```bash', 'node --test test/widget.test.mjs', '```', '```sh', 'exit 1', '```'
 ].join('\n');
 
-function setup(t) {
+function setup(t, { skill = 'alpha/tests' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2a-proposals-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const stateDir = path.join(root, 'state');
@@ -31,7 +31,7 @@ function setup(t) {
   fs.writeFileSync(brief, BRIEF);
   fs.mkdirSync(path.dirname(journal), { recursive: true });
   fs.writeFileSync(journal, JSON.stringify({
-    schema: 1, taskId: ID, project: 'alpha', caller: 'alice', skill: 'alpha/tests', request: REQUEST,
+    schema: 1, taskId: ID, project: 'alpha', caller: 'alice', skill, request: REQUEST,
     notes: [{ text: 'untrusted clarification' }], state: 'proposed', createdAt: AT, updatedAt: AT
   }) + '\n');
   const { proposals } = createGateway({ stateDir, baseUrl: 'http://127.0.0.1' });
@@ -107,6 +107,28 @@ test('briefs without Files or a verification block leave the proposal pending', 
   assert.deepEqual(events, []);
 });
 
+test('approval refuses briefs without a task title or an unchecked acceptance item', async (t) => {
+  const { brief, options, submissions, events } = setup(t);
+  const journal = path.join(options.stateDir, 'a2a', 'proposals.jsonl');
+  const original = fs.readFileSync(journal, 'utf8');
+  for (const [label, text, error] of [
+    ['missing task heading', BRIEF.replace('# Task: Add coverage', '# Add coverage'), /# Task:/],
+    ['empty task title', BRIEF.replace('# Task: Add coverage', '# Task:  '), /# Task:/],
+    ['checked item only', BRIEF.replace('- [ ] Cover empty inputs', '- [x] Cover empty inputs'), /Acceptance criteria/],
+    ['checklist in another section', BRIEF.replace('## Acceptance criteria', '## Other'), /Acceptance criteria/]
+  ]) {
+    await t.test(label, () => {
+      fs.writeFileSync(brief, text);
+      const result = approveProposal(options);
+      assert.equal(result.ok, false);
+      assert.match(result.error, error);
+      assert.equal(fs.readFileSync(journal, 'utf8'), original);
+      assert.deepEqual(submissions, []);
+      assert.deepEqual(events, []);
+    });
+  }
+});
+
 test('parseBrief ignores section markers in fenced examples and preserves the first verify block', () => {
   assert.deepEqual(parseBrief([
     '# Task: Add coverage', '## Example', '```md', 'Files:', '- sample.txt', '```', '',
@@ -129,6 +151,20 @@ test('approval refuses an outside brief and a symlink that escapes the tenant', 
   }
   assert.deepEqual(submissions, []);
   assert.equal(proposals.get(ID).state, 'proposed');
+});
+
+test('approval refuses a brief inside another registered project', (t) => {
+  const { root, options, proposals, submissions, events } = setup(t);
+  const beta = path.join(root, 'beta');
+  const fleet = path.join(beta, 'docs', 'agents');
+  fs.mkdirSync(fleet, { recursive: true });
+  fs.writeFileSync(path.join(fleet, 'fleet.json'), '{}');
+  const brief = path.join(beta, 'brief.md');
+  fs.writeFileSync(brief, BRIEF);
+  assert.match(approveProposal({ ...options, brief }).error, /brief.*inside/i);
+  assert.equal(proposals.get(ID).state, 'proposed');
+  assert.deepEqual(submissions, []);
+  assert.deepEqual(events, []);
 });
 
 test('an approved proposal cannot be approved again or rejected', (t) => {
@@ -154,7 +190,61 @@ test('a decision in progress prevents a second decision on the same proposal', (
   assert.deepEqual(events.map(({ status }) => status), ['approved']);
 });
 
-test('a gateway cancellation before assessment submission prevents approval', (t) => {
+test('a decision lock can be recovered only after ten minutes', (t) => {
+  const { options, submissions, proposals } = setup(t);
+  const lock = path.join(options.stateDir, 'a2a', 'proposal-decision.lock');
+  const time = Math.floor(Date.now() / 1000) * 1000;
+  t.mock.method(Date, 'now', () => time);
+  fs.writeFileSync(lock, '', { mode: 0o600 });
+  const atLimit = new Date(time - 10 * 60000);
+  fs.utimesSync(lock, atLimit, atLimit);
+  assert.match(approveProposal(options).error, /decision is already in progress/);
+  assert.equal(proposals.get(ID).state, 'proposed');
+  assert.deepEqual(submissions, []);
+  assert.equal(fs.statSync(lock).mtimeMs, atLimit.getTime());
+
+  const expired = new Date(atLimit.getTime() - 1000);
+  fs.utimesSync(lock, expired, expired);
+  assert.equal(approveProposal(options).ok, true);
+  assert.equal(submissions.length, 1);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test('approval refreshes its decision lock immediately before submission', (t) => {
+  const { options } = setup(t);
+  const lock = path.join(options.stateDir, 'a2a', 'proposal-decision.lock');
+  const earlier = new Date(Date.now() - 5 * 60000);
+  let previousMtime;
+  const now = () => {
+    fs.utimesSync(lock, earlier, earlier);
+    previousMtime = fs.statSync(lock).mtimeMs;
+    return new Date(AT);
+  };
+  const assessor = {
+    submit() {
+      assert.equal(fs.statSync(lock).mode & 0o777, 0o600);
+      assert.ok(fs.statSync(lock).mtimeMs > previousMtime, 'submission needs a refreshed decision lock');
+      return { ok: true, job: { id: 'asm-1' } };
+    }
+  };
+  assert.equal(approveProposal({ ...options, now, assessor }).ok, true);
+});
+
+test('approval stops before submission if its decision lock was replaced', (t) => {
+  const { options, proposals, submissions } = setup(t);
+  const lock = path.join(options.stateDir, 'a2a', 'proposal-decision.lock');
+  const now = () => {
+    fs.unlinkSync(lock);
+    fs.writeFileSync(lock, 'replacement', { flag: 'wx', mode: 0o600 });
+    return new Date(AT);
+  };
+  assert.match(approveProposal({ ...options, now }).error, /decision lock expired/);
+  assert.equal(proposals.get(ID).state, 'proposed');
+  assert.deepEqual(submissions, []);
+  assert.equal(fs.readFileSync(lock, 'utf8'), 'replacement');
+});
+
+test('a proposal already marked canceled before submission cannot be approved', (t) => {
   const { options, proposals, submissions } = setup(t);
   const now = () => {
     proposals.update(ID, { state: 'canceled' });
@@ -204,6 +294,17 @@ test('CLI summary requires an exact 40-hex merge commit', (t) => {
   assert.equal(proposals.get(ID).mergeCommit, mergeCommit);
 });
 
+test('CLI records a proposal question and rejects with the supplied note', (t) => {
+  const { cli, proposals } = setup(t);
+  const question = cli('proposal', ID, '--question', 'Which inputs?');
+  assert.equal(question.status, 0, question.stderr);
+  assert.equal(proposals.get(ID).question, 'Which inputs?');
+  const rejection = cli('reject', ID, '--note', 'Out of scope');
+  assert.equal(rejection.status, 0, rejection.stderr);
+  assert.equal(proposals.get(ID).state, 'rejected');
+  assert.equal(proposals.get(ID).reason, 'Out of scope');
+});
+
 test('proposal texts are redacted and capped', (t) => {
   const { options, proposals } = setup(t);
   const key = 'sk-1234567890123456';
@@ -232,6 +333,33 @@ test('CLI lists a bounded, labeled preview and approves into Hermes without runn
   assert.equal(job.task.channel, 'a2a');
   assert.equal(job.task.brief, options.brief);
   assert.ok(!JSON.stringify(job).includes(REQUEST));
+});
+
+test('CLI help identifies the proposal project root as the base for relative brief paths', (t) => {
+  const { cli } = setup(t);
+  const result = cli('help');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /relative --brief paths.*proposal's project root/i);
+});
+
+test('MCP approval by Claude queues a job with core capability when the proposal has no skill', (t) => {
+  const { run, cli, options, proposals } = setup(t, { skill: null });
+  const result = run(['mcp/capabilities.mjs'], JSON.stringify({
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+      name: 'a2a_proposal_decide', arguments: { taskId: ID, decision: 'approve', by: 'claude', brief: 'brief.md' }
+    }
+  }) + '\n');
+  assert.equal(result.status, 0, result.stderr);
+  const response = JSON.parse(result.stdout).result;
+  assert.equal(response.isError, false, response.content[0].text);
+  const { assessmentId, state } = JSON.parse(response.content[0].text);
+  assert.equal(state, 'approved');
+  assert.equal(proposals.get(ID).assessmentId, assessmentId);
+  const job = JSON.parse(cli('state', assessmentId, '--json').stdout);
+  assert.equal(job.state, 'queued');
+  assert.equal(job.task.brief, options.brief);
+  assert.equal(job.task.authorization.by, 'claude');
+  assert.deepEqual(job.task.capabilities, ['core']);
 });
 
 test('MCP advertises the tool and refuses Hermes approval and rejection', (t) => {

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createGateway } from './a2a-gateway.mjs';
+import { createGateway, withDecisionLock } from './a2a-gateway.mjs';
 import { recordCoordination } from './coordination.mjs';
 import { checkTaskPaths } from './mcp-guard.mjs';
 import * as P from './paths.mjs';
@@ -70,6 +70,8 @@ export function parseBrief(text) {
   }
   if (!files.length) return { error: 'brief must have a Files: bullet list' };
   if (!verify) return { error: 'brief must have a nonempty fenced block under ## How to verify' };
+  if (!objective) return { error: 'brief must have a nonempty # Task: title' };
+  if (!acceptance.length) return { error: 'brief must have a - [ ] item under ## Acceptance criteria' };
   return { files, verify, objective, acceptance };
 }
 
@@ -96,31 +98,11 @@ function withPendingProposal({ taskId, by, stateDir, now }, decide) {
   if (!proposal) return fail('unknown A2A proposal');
   if (proposal.state !== 'proposed') return fail('A2A proposal must be in state proposed');
 
-  // Serialize CLI and MCP decisions across processes, including assessment submission.
-  const lock = path.join(stateDir, 'a2a', 'proposal-decision.lock');
-  let fd;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      fd = fs.openSync(lock, 'wx', 0o600);
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      const existing = fs.statSync(lock, { throwIfNoEntry: false });
-      if (!existing) continue;
-      if (Date.now() - existing.mtimeMs <= 30000) break;
-      // Recover abandoned locks on the same expiry as the gateway journal.
-      fs.rmSync(lock, { force: true });
-    }
-  }
-  if (fd === undefined) return fail('an A2A proposal decision is already in progress');
-  try {
+  return withDecisionLock(stateDir, (refreshLock) => {
     const pending = proposals.get(taskId);
     if (pending?.state !== 'proposed') return fail('A2A proposal must be in state proposed');
-    return decide(proposals, pending);
-  } finally {
-    fs.closeSync(fd);
-    fs.unlinkSync(lock);
-  }
+    return decide(proposals, pending, refreshLock);
+  }, { onBusy: () => fail('an A2A proposal decision is already in progress') });
 }
 
 function recordDecision(record, { taskId, project, caller, state, updatedAt }, by) {
@@ -140,7 +122,7 @@ export function approveProposal({
   taskId, brief, note = '', by = 'claude', stateDir = P.STATE_DIR, projectRoots = P.PROJECT_ROOTS,
   assessor, record = recordCoordination, now = () => new Date()
 }) {
-  return withPendingProposal({ taskId, by, stateDir, now }, (proposals, pending) => {
+  return withPendingProposal({ taskId, by, stateDir, now }, (proposals, pending, refreshLock) => {
     const { project, caller, skill } = pending;
     const projectRoot = tenantRoot(project, projectRoots);
     if (!projectRoot) return fail('A2A proposal project is not registered');
@@ -166,8 +148,8 @@ export function approveProposal({
       impact: 'high', brief: checked.brief, base: 'main', channel: 'a2a', source: { a2a: taskId, caller },
       authorization: { by, dispatch: true, at: now().toISOString(), note }
     };
-    // A gateway cancellation can arrive while the brief is being read.
     if (proposals.get(taskId)?.state !== 'proposed') return fail('A2A proposal must be in state proposed');
+    if (!refreshLock()) return fail('the A2A proposal decision lock expired before submission');
     const submitted = assessor.submit(pkg, { channel: 'a2a' });
     if (!submitted.ok) return fail(submitted.detail || submitted.error);
     const assessmentId = submitted.job.id;

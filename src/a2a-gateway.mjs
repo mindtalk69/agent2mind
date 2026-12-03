@@ -9,12 +9,13 @@ import { redactSecrets } from './strategy.mjs';
 const CARD_PATH = '/.well-known/agent-card.json';
 const RPC_PATH = '/rpc';
 const MAX_BODY = 256 * 1024;
+const DECISION_LOCK_MAX_AGE_MS = 10 * 60 * 1000;
 const METHODS = new Set(['SendMessage', 'GetTask', 'ListTasks', 'CancelTask']);
 const TERMINAL = new Set(['COMPLETED', 'FAILED', 'REJECTED', 'CANCELED']);
 const WAITING = new Set(['queued', 'assessing', 'running', 'qualified']);
 const LOOPBACK = /^(?:::1|(?:::ffff:)?127(?:\.\d{1,3}){3})$/;
 const NON_TEXT = ['raw', 'url', 'data', 'file'];
-const PATCH_FIELDS = ['state', 'brief', 'assessmentId', 'reason', 'summary', 'question', 'mergeCommit', 'cancelRequested'];
+const PATCH_FIELDS = ['state', 'brief', 'assessmentId', 'reason', 'summary', 'question', 'mergeCommit', 'cancelRequested', 'closed'];
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const nonempty = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -80,8 +81,9 @@ function skillIds(project, fleet) {
 }
 
 // Use the assessment store's exclusive lock pattern for both journals.
-function withLock(dir, file, fn) {
-  const lock = `${file}.lock`;
+function withProposalJournalLock(stateDir, fn) {
+  const dir = `${stateDir}/a2a`;
+  const lock = `${dir}/proposals.jsonl.lock`;
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (let i = 0; i < 100; i += 1) {
     let fd;
@@ -99,6 +101,37 @@ function withLock(dir, file, fn) {
     }
   }
   throw new Error('A2A proposal store is locked');
+}
+
+export function withDecisionLock(stateDir, fn, { onBusy } = {}) {
+  const lock = `${stateDir}/a2a/proposal-decision.lock`;
+  // Serialize stale-lock recovery and release without holding the journal during a decision.
+  const fd = withProposalJournalLock(stateDir, () => {
+    const existing = fs.statSync(lock, { throwIfNoEntry: false });
+    if (existing) {
+      if (Date.now() - existing.mtimeMs <= DECISION_LOCK_MAX_AGE_MS) return undefined;
+      fs.unlinkSync(lock);
+    }
+    return fs.openSync(lock, 'wx', 0o600);
+  });
+  if (fd === undefined) return onBusy?.();
+
+  const ifOwned = (update) => withProposalJournalLock(stateDir, () => {
+    const held = fs.fstatSync(fd);
+    const current = fs.statSync(lock, { throwIfNoEntry: false });
+    if (!current || current.ino !== held.ino || current.dev !== held.dev) return false;
+    update();
+    return true;
+  });
+  try {
+    return fn(() => ifOwned(() => {
+      const at = new Date();
+      fs.futimesSync(fd, at, at);
+    }));
+  } finally {
+    try { ifOwned(() => fs.unlinkSync(lock)); }
+    finally { fs.closeSync(fd); }
+  }
 }
 
 function readRecords(file) {
@@ -119,7 +152,7 @@ function readRecords(file) {
   return records;
 }
 
-function appendRecord(file, record, finalize) {
+function appendRecord(file, record) {
   const fd = fs.openSync(file, 'a+', 0o600);
   try {
     fs.fchmodSync(fd, 0o600);
@@ -127,10 +160,7 @@ function appendRecord(file, record, finalize) {
     const { size } = fs.fstatSync(fd);
     // Preserve a torn tail without letting it swallow the next record.
     const prefix = size && fs.readSync(fd, last, 0, 1, size - 1) && last[0] !== 10 ? '\n' : '';
-    // Prepare the journal before attempting any external notification.
-    const finalized = finalize ? finalize(record) : record;
-    fs.appendFileSync(fd, prefix + JSON.stringify(finalized) + '\n');
-    return finalized;
+    fs.appendFileSync(fd, prefix + JSON.stringify(record) + '\n');
   } finally { fs.closeSync(fd); }
 }
 
@@ -138,9 +168,21 @@ function proposalStore(stateDir, now) {
   const dir = `${stateDir}/a2a`;
   const file = `${dir}/proposals.jsonl`;
   const receipts = `${dir}/receipts.jsonl`;
-  const locked = (fn) => withLock(dir, file, fn);
+  const locked = (fn) => withProposalJournalLock(stateDir, fn);
   const latest = () => new Map(readRecords(file).map((proposal) => [proposal.taskId, proposal]));
-  const save = (proposal, finalize) => appendRecord(file, proposal, finalize);
+  function save(proposal, notify) {
+    // Append the proposal before emitting its event, then append the notification outcome.
+    appendRecord(file, proposal);
+    if (!notify) return proposal;
+    const notified = notify(proposal);
+    try {
+      appendRecord(file, notified);
+      return notified;
+    } catch {
+      try { console.error(`[a2a] could not save notification outcome for ${proposal.taskId}`); } catch {}
+      return proposal;
+    }
+  }
   const proposals = {
     list({ project } = {}) {
       return [...latest().values()].reverse()
@@ -191,17 +233,16 @@ function statusFor(proposal, assessment) {
     case 'canceled': return ['CANCELED', proposal.reason || 'canceled'];
   }
   const state = assessment?.state;
+  if (state === 'cancelled' || state === 'superseded') return ['CANCELED', proposal.reason || 'canceled'];
+  if (state === 'accepted') {
+    return nonempty(proposal.mergeCommit) ? ['COMPLETED', proposal.summary] : ['WORKING', 'in review'];
+  }
+  if (proposal.closed === 'failed' && nonempty(proposal.reason)) return ['FAILED', proposal.reason];
   if (!state || WAITING.has(state)) return ['SUBMITTED', 'approved; waiting for a worker'];
   if (state === 'verifying') return ['WORKING', 'in review'];
   if (state === 'awaiting-orchestrator' || state === 'needs-clarification') {
     if (nonempty(proposal.question)) return ['INPUT_REQUIRED', proposal.question];
   }
-  if (state === 'accepted') {
-    return nonempty(proposal.mergeCommit) ? ['COMPLETED', proposal.summary] : ['WORKING', 'in review'];
-  }
-  // GW3 closes an approved failed assessment by recording Claude's reason.
-  if ((state === 'failed' || state === 'blocked') && nonempty(proposal.reason)) return ['FAILED', proposal.reason];
-  if (state === 'cancelled' || state === 'superseded') return ['CANCELED', proposal.reason || 'canceled'];
   return ['WORKING', 'in progress'];
 }
 
@@ -399,18 +440,22 @@ export function createGateway({
   }
 
   function cancel(tenant, id, caller) {
-    return store.locked(() => {
+    const applyCancellation = (canClose) => store.locked(() => {
       const proposal = ownedProposal(id, tenant, caller);
       const task = view(proposal);
       if (isTerminal(task)) throw new RpcError(-32002, 'Task not cancelable');
       const at = iso(now);
-      if (proposal.state === 'proposed') return view(store.save({ ...proposal, state: 'canceled', updatedAt: at }));
+      if (canClose && proposal.state === 'proposed') {
+        return view(store.save({ ...proposal, state: 'canceled', updatedAt: at }));
+      }
       if (!proposal.cancelRequested) {
         const updated = { ...proposal, cancelRequested: at, updatedAt: at };
         return view(store.save(updated, (pending) => emit('objective.cancel.requested', pending)));
       }
       return task;
     });
+    if (ownedProposal(id, tenant, caller).state !== 'proposed') return applyCancellation(false);
+    return withDecisionLock(stateDir, () => applyCancellation(true), { onBusy: () => applyCancellation(false) });
   }
 
   function dispatch(method, params, auth) {
