@@ -59,7 +59,7 @@
     {
       "agent": "goose",
       "lane": "core implementation",
-      "model": "gpt-6-luna",
+      "model": "gpt-6.1-sol",
       "ready": true,
       "dispatchable": true,
       "enabled": true,
@@ -73,7 +73,7 @@
       "caveats": [
         "New lane: no merged work in this project yet; keep to bounded, low-impact tasks until it has evidence."
       ],
-      "verifiedAt": "2026-12-03T07:26:18.243Z",
+      "verifiedAt": "2026-12-03T11:19:11.479Z",
       "effort": null,
       "provider": "azure-openai",
       "providerFallback": [],
