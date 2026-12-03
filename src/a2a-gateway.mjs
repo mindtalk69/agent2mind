@@ -64,8 +64,10 @@ function projectFleets(roots, auth, tenant) {
 }
 
 function skillIds(project, fleet) {
-  const { coordinators = ['claude', 'hermes', 'jev'] } = fleet?.policy ?? {};
-  const excluded = new Set(values(coordinators));
+  const coordinators = fleet?.policy?.coordinators;
+  const valid = Array.isArray(coordinators) && coordinators.length > 0
+    && coordinators.every((agent) => typeof agent === 'string');
+  const excluded = new Set(valid ? coordinators : ['claude', 'hermes', 'jev']);
   const capabilities = new Set();
   for (const lane of values(fleet?.lanes)) {
     if (!isObject(lane) || excluded.has(lane.agent)) continue;
@@ -117,7 +119,7 @@ function readRecords(file) {
   return records;
 }
 
-function appendRecord(file, record) {
+function appendRecord(file, record, finalize) {
   const fd = fs.openSync(file, 'a+', 0o600);
   try {
     fs.fchmodSync(fd, 0o600);
@@ -125,9 +127,11 @@ function appendRecord(file, record) {
     const { size } = fs.fstatSync(fd);
     // Preserve a torn tail without letting it swallow the next record.
     const prefix = size && fs.readSync(fd, last, 0, 1, size - 1) && last[0] !== 10 ? '\n' : '';
-    fs.appendFileSync(fd, prefix + JSON.stringify(record) + '\n');
+    // Prepare the journal before attempting any external notification.
+    const finalized = finalize ? finalize(record) : record;
+    fs.appendFileSync(fd, prefix + JSON.stringify(finalized) + '\n');
+    return finalized;
   } finally { fs.closeSync(fd); }
-  return record;
 }
 
 function proposalStore(stateDir, now) {
@@ -136,7 +140,7 @@ function proposalStore(stateDir, now) {
   const receipts = `${dir}/receipts.jsonl`;
   const locked = (fn) => withLock(dir, file, fn);
   const latest = () => new Map(readRecords(file).map((proposal) => [proposal.taskId, proposal]));
-  const save = (proposal) => appendRecord(file, proposal);
+  const save = (proposal, finalize) => appendRecord(file, proposal, finalize);
   const proposals = {
     list({ project } = {}) {
       return [...latest().values()].reverse()
@@ -342,14 +346,23 @@ export function createGateway({
 
   function emit(type, proposal) {
     const { taskId, project, caller, updatedAt } = proposal;
-    const result = record({ type, at: updatedAt, taskId, project, correlationId: taskId, actor: 'a2a',
-      data: { taskId, project, caller } });
-    let notifyError;
-    if (!result.ok) {
-      notifyError = result.disabled ? 'coordination recording is disabled' : 'coordination event write failed';
-      process.stderr.write(`[a2a] ${type} for ${taskId}: ${notifyError}\n`);
+    let notifyError = 'coordination event write failed';
+    try {
+      const result = record({ type, at: updatedAt, taskId, project, correlationId: taskId, actor: 'a2a',
+        data: { taskId, project, caller } });
+      if (isObject(result)) {
+        if (result.ok === true) notifyError = undefined;
+        else if (result.disabled) notifyError = 'coordination recording is disabled';
+      }
+    } catch { /* Keep the generic diagnostic if the recorder throws. */ }
+    const notified = notifyError === undefined;
+    if (!notified) {
+      // The console handles stderr stream errors, including asynchronous pipe errors.
+      try { console.error(`[a2a] ${type} for ${taskId}: ${notifyError}`); } catch {}
     }
-    return store.save({ ...proposal, notified: result.ok, notifyError });
+    return type === 'objective.proposed'
+      ? { ...proposal, notified, notifyError }
+      : { ...proposal, cancelNotified: notified, cancelNotifyError: notifyError };
   }
 
   function send({ tenant, message, metadata }, caller, fleet) {
@@ -376,12 +389,12 @@ export function createGateway({
       const contextId = randomId();
       const skill = skillIds(tenant, fleet).includes(metadata?.skill) ? metadata.skill : null;
       store.receive(caller, message.messageId, taskId, at);
-      const proposal = store.save({
+      const proposal = {
         schema: 1, taskId, contextId, caller, project: tenant, skill, request: text.slice(0, 20000),
         notes: [], state: 'proposed', brief: null, assessmentId: null, reason: null, summary: null,
         question: null, createdAt: at, updatedAt: at, channel: 'a2a'
-      });
-      return view(emit('objective.proposed', proposal));
+      };
+      return view(store.save(proposal, (pending) => emit('objective.proposed', pending)));
     });
   }
 
@@ -393,8 +406,8 @@ export function createGateway({
       const at = iso(now);
       if (proposal.state === 'proposed') return view(store.save({ ...proposal, state: 'canceled', updatedAt: at }));
       if (!proposal.cancelRequested) {
-        const updated = store.save({ ...proposal, cancelRequested: at, updatedAt: at });
-        return view(emit('objective.cancel.requested', updated));
+        const updated = { ...proposal, cancelRequested: at, updatedAt: at };
+        return view(store.save(updated, (pending) => emit('objective.cancel.requested', pending)));
       }
       return task;
     });
