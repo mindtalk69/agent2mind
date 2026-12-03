@@ -96,7 +96,9 @@ test('a JEV-held gate review leaves the implementation verifying without a paren
 test('authorizing a held gate review dispatches it and its clean verdict completes the gate', async (t) => {
   const { assessor, store, job, held, finish } = await setupHeldGateReview(t);
   await assessor.tick();
-  const authorized = assessor.decide({ assessmentId: held.id, decision: 'authorize', by: 'claude', note: 'Proceed with this reviewer' });
+  const authorized = assessor.decide({
+    assessmentId: held.id, decision: 'authorize', agent: held.steps.local.proposed.agent, by: 'claude', note: 'Proceed with this reviewer'
+  });
   assert.equal(authorized.ok, true, authorized.error);
   await assessor.tick();
   const review = store.get(held.id);

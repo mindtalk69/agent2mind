@@ -263,7 +263,7 @@ async function qualifiedOverride(t) {
   assert.equal(jev.calls, 1);
   const named = s.store.get(job.id).steps.local.proposed;
   assert.equal(s.assessor.decide({
-    assessmentId: job.id, decision: 'authorize', by: 'claude', note: 'availability only'
+    assessmentId: job.id, decision: 'authorize', agent: named.agent, model: named.model, by: 'claude', note: 'availability only'
   }).ok, true);
   for (const agent of s.agents) agent.capacity.status = 'busy';
   await s.assessor.tick();

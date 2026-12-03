@@ -120,12 +120,15 @@ test('Hermes CLI displays the proposal, requires --agent and forwards --agent an
   const s = await hold(t);
   const before = s.store.get(s.job.id);
   const cli = ['src/cli.mjs', 'hermes'];
-  for (const args of [['state'], ['state', s.job.id]]) {
-    const state = s.run([...cli, ...args]);
-    assert.ifError(state.error);
-    assert.equal(state.status, 0, state.stderr);
-    assert.match(state.stdout, /proposed: codex\/test-model/);
-  }
+  const list = s.run([...cli, 'state']);
+  assert.ifError(list.error);
+  assert.equal(list.status, 0, list.stderr);
+  assert.match(list.stdout, /proposed: codex\/test-model/);
+
+  const state = s.run([...cli, 'state', s.job.id]);
+  assert.ifError(state.error);
+  assert.equal(state.status, 0, state.stderr);
+  assert.deepEqual(JSON.parse(state.stdout), before);
   const decide = [...cli, 'decide', s.job.id, '--decision', 'authorize', '--note', 'Use Codex'];
   for (const args of [[], ['--agent'], ['--agent', '--model', 'test-model']]) {
     const missing = s.run([...decide, ...args]);

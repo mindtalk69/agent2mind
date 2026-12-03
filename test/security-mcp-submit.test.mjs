@@ -144,7 +144,8 @@ async function legacyHeldJob(w) {
 test('B1: a legacy (channel-less) job outside the roots cannot be authorized', async () => {
   const w = workspace();
   const h = await legacyHeldJob(w);
-  const r = h.a.decide({ assessmentId: h.id, decision: 'authorize', by: 'claude', note: 'override for test' });
+  const { agent } = h.a.deps.store.get(h.id).steps.local.proposed;
+  const r = h.a.decide({ assessmentId: h.id, decision: 'authorize', agent, by: 'claude', note: 'override for test' });
   assert.equal(r.error, 'rejected_at_boundary', JSON.stringify(r));
   assert.equal(h.dispatched.length, 0);
 });
@@ -177,7 +178,8 @@ test('S1: authorize refuses when the checked brief now resolves to a different f
   assert.equal(ran.job.state, 'awaiting-orchestrator');
   fs.rmSync(path.join(w.project, 'brief.md'));
   fs.symlinkSync(path.join(w.project, 'other.md'), path.join(w.project, 'brief.md'));
-  const r = h.a.decide({ assessmentId: sub.job.id, decision: 'authorize', by: 'claude', note: 'override for test' });
+  const { agent } = ran.job.steps.local.proposed;
+  const r = h.a.decide({ assessmentId: sub.job.id, decision: 'authorize', agent, by: 'claude', note: 'override for test' });
   assert.equal(r.error, 'rejected_at_boundary', JSON.stringify(r));
 });
 

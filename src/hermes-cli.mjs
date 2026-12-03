@@ -131,9 +131,7 @@ try {
     const store = assessor.deps.store;
     if (id) {
       const job = store.get(id);
-      const proposal = job?.steps?.local?.proposed;
-      const detail = job ? JSON.stringify(job, null, 2) : 'unknown assessment';
-      out(job, proposal ? `proposed: ${proposal.agent}/${proposal.model}\n${detail}` : detail);
+      out(job, job ? JSON.stringify(job, null, 2) : 'unknown assessment');
       process.exit(job ? 0 : 1);
     }
     const rows = store.list().filter((j) => !valueOf('--project') || j.project === valueOf('--project'));
