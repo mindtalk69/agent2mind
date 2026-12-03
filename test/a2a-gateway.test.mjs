@@ -163,7 +163,7 @@ test('the HTTP boundary authenticates requests and refuses Origin, unknown route
   assert.deepEqual(g.journal('proposals'), []);
 });
 
-test('card skills exclude configured coordinators and use the default when absent', async (t) => {
+test('card skills use the default exclusions unless coordinators is a nonempty array of strings', async (t) => {
   const g = await setup(t);
   const lanes = [
     { agent: 'claude', capabilities: ['review'] },
@@ -175,7 +175,9 @@ test('card skills exclude configured coordinators and use the default when absen
   for (const [policy, expected] of [
     [{ coordinators: ['claude', 'hermes', 'jev', 'qwen'] }, ['alpha/core']],
     [{}, ['alpha/core', 'alpha/ui']],
-    [{ coordinators: [] }, ['alpha/core', 'alpha/research', 'alpha/review', 'alpha/tests', 'alpha/ui']]
+    [{ coordinators: [] }, ['alpha/core', 'alpha/ui']],
+    [{ coordinators: 'claude' }, ['alpha/core', 'alpha/ui']],
+    [{ coordinators: ['qwen', 42] }, ['alpha/core', 'alpha/ui']]
   ]) {
     g.writeFleet('alpha', { policy, lanes });
     const { body } = await g.request({ headers: { 'x-projects': 'alpha' } });
@@ -250,6 +252,7 @@ test('intake writes a text-free proposal event through the real coordination rec
     assert.equal(raw.includes(REQUEST), false);
   }
   assert.equal(g.proposals.get(task.id).notified, true);
+  assert.deepEqual(g.journal('proposals'), [g.proposals.get(task.id)]);
 });
 
 test('intake stays submitted and records a safe diagnostic when coordination cannot write', async (t) => {
@@ -266,6 +269,37 @@ test('intake stays submitted and records a safe diagnostic when coordination can
   assert.match(line, /^[^\r\n]+\n$/);
   assert.ok(line.includes(task.id));
   assert.equal(line.includes(REQUEST), false);
+});
+
+test('intake survives malformed recorder results and recorder exceptions', async (t) => {
+  t.mock.method(process.stderr, 'write', () => true);
+  for (const [label, record] of [
+    ['undefined', () => undefined],
+    ['null', () => null],
+    ['truthy ok', () => ({ ok: 'yes' })],
+    ['non-object', () => Object.assign([], { ok: true })],
+    ['exception', () => { throw new Error(REQUEST); }]
+  ]) {
+    await t.test(label, async (scenario) => {
+      const g = await setup(scenario, { record });
+      const response = await g.send(message('notify-failed'));
+      assert.equal(response.error, undefined);
+      const { task } = response.result;
+      assert.equal(task.status.state, 'TASK_STATE_SUBMITTED');
+      const { notified, notifyError } = g.proposals.get(task.id);
+      assert.deepEqual({ notified, notifyError }, { notified: false, notifyError: 'coordination event write failed' });
+    });
+  }
+});
+
+test('a stderr write exception does not prevent intake from saving', async (t) => {
+  const stderr = t.mock.method(process.stderr, 'write', () => { throw new Error('closed stderr'); });
+  const g = await setup(t, { record: () => ({ ok: false }) });
+  const response = await g.send(message('stderr-failed'));
+  assert.equal(response.error, undefined);
+  assert.equal(response.result.task.status.state, 'TASK_STATE_SUBMITTED');
+  assert.equal(g.proposals.get(response.result.task.id).notified, false);
+  assert.equal(stderr.mock.callCount(), 1);
 });
 
 test('disabled coordination leaves the proposal submitted with its notification failure recorded', async (t) => {
@@ -384,11 +418,38 @@ test('cancellation closes a proposal or records a request against approved work'
   assert.equal((await cancel(approved)).result.task.status.state, 'TASK_STATE_SUBMITTED');
   assert.equal(g.proposals.get(approved).cancelRequested, AT);
   assert.equal(g.proposals.get(approved).state, 'approved');
+  assert.equal(g.proposals.get(approved).cancelNotified, true);
   g.jobs.set('asm-one', { state: 'dispatched' });
   assert.equal((await cancel(approved)).result.task.status.state, 'TASK_STATE_WORKING');
   const events = g.events.filter(({ type }) => type === 'objective.cancel.requested');
   assert.equal(events.length, 1);
   assert.deepEqual(events[0].data, { taskId: approved, project: 'alpha', caller: 'alice' });
+});
+
+test('cancel requests save one record and preserve the proposed event outcome', async (t) => {
+  t.mock.method(process.stderr, 'write', () => true);
+  for (const proposedNotified of [false, true]) {
+    await t.test(`proposal notified ${proposedNotified}`, async (scenario) => {
+      const g = await setup(scenario, { record: ({ type }) => {
+        if (type === 'objective.proposed') return { ok: proposedNotified };
+        if (proposedNotified) throw new Error(REQUEST);
+        return { ok: true };
+      } });
+      const { id } = (await g.send(message('cancel-approved'))).result.task;
+      g.proposals.update(id, { state: 'approved' });
+      const before = g.journal('proposals');
+      const response = await g.rpc('CancelTask', { tenant: 'alpha', id });
+      assert.equal(response.error, undefined);
+      assert.equal(response.result.task.status.state, 'TASK_STATE_SUBMITTED');
+      const proposal = g.proposals.get(id);
+      assert.deepEqual(g.journal('proposals'), [...before, proposal]);
+      assert.equal(proposal.cancelRequested, AT);
+      assert.equal(proposal.notified, proposedNotified);
+      assert.equal(proposal.notifyError, proposedNotified ? undefined : 'coordination event write failed');
+      assert.equal(proposal.cancelNotified, !proposedNotified);
+      assert.equal(proposal.cancelNotifyError, proposedNotified ? 'coordination event write failed' : undefined);
+    });
+  }
 });
 
 test('Task state projects every assessment phase and only publishes approved status text', async (t) => {
