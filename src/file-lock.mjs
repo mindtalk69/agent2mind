@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 
 const defaultWaitMs = 15_000;
+const defaultStaleMs = 30_000;
 
 function configuredWaitMs() {
   const waitMs = Number(process.env.A2M_STORE_LOCK_WAIT_MS?.trim() || defaultWaitMs);
@@ -10,39 +10,69 @@ function configuredWaitMs() {
 }
 
 function readHolder(lock) {
-  try { return fs.readFileSync(lock, 'utf8').trim() || 'unknown'; }
-  catch { return 'unknown'; }
+  try { return fs.readFileSync(lock, 'utf8').trim(); }
+  catch { return null; }
+}
+
+function isStale(holder, seen, staleMs) {
+  if (holder === null) return false;
+  const match = /^([1-9]\d*)[ \t]+((?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\S+)[ \t]+[^\r\n]+$/.exec(holder);
+  const pid = Number(match?.[1]);
+  if (!match || pid > 0x7fffffff || !Number.isFinite(Date.parse(match[2]))) {
+    return Date.now() - seen.mtimeMs > staleMs;
+  }
+  // No heartbeat: a long callback blocks waiters for as long as its holder is alive.
+  try { process.kill(pid, 0); }
+  catch (error) { return error.code === 'ESRCH'; }
+  return false;
 }
 
 const sameInode = (first, second) => first.ino === second.ino && first.dev === second.dev;
 
-export function removeStaleLock(lock, seen, label = 'store') {
+export function removeStaleLock(lock, seen, label = 'store', staleMs = defaultStaleMs) {
+  let takeover, takeoverFd, candidateFd;
+  let removed = false;
   try {
-    const tomb = `${lock}.stale.${process.pid}.${randomUUID()}`;
-    fs.renameSync(lock, tomb);
-
-    let stale = false;
+    takeover = `${lock}.takeover`;
     try {
-      const moved = fs.statSync(tomb);
-      // The inode may have been recycled since we observed the stale lock.
-      stale = sameInode(moved, seen) && moved.mtimeMs === seen.mtimeMs;
-    } catch {}
-    if (stale) {
-      const holder = readHolder(tomb);
-      fs.unlinkSync(tomb);
-      process.stderr.write(`removed stale ${label} lock: ${lock} (holder: ${holder})\n`);
-      return true;
+      takeoverFd = fs.openSync(takeover, 'wx', 0o600);
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        const takeoverSeen = fs.statSync(takeover);
+        // Recover an abandoned takeover with the same serialized check.
+        if (isStale(readHolder(takeover), takeoverSeen, staleMs)) {
+          removeStaleLock(takeover, takeoverSeen, label, staleMs);
+        }
+      }
+      return false;
     }
+    fs.writeFileSync(takeoverFd, `${process.pid} ${new Date().toISOString()} takeover\n`);
 
-    // The name changed since we observed it. Restore the moved lock without replacing a new one.
-    try { fs.linkSync(tomb, lock); }
-    catch { process.stderr.write(`stale-lock takeover collided: ${lock}\n`); }
-    finally { fs.unlinkSync(tomb); }
-  } catch {} // Another waiter may already have removed the lock.
-  return false;
+    // Read the holder and mtime from the same inode, even if the path changes.
+    candidateFd = fs.openSync(lock, 'r');
+    const current = fs.fstatSync(candidateFd);
+    if (!sameInode(current, seen)) return false;
+    const holder = readHolder(candidateFd);
+    if (!isStale(holder, current, staleMs)) return false;
+    const named = fs.statSync(lock);
+    if (!sameInode(current, named) || current.mtimeMs !== named.mtimeMs) return false;
+    fs.unlinkSync(lock);
+    removed = true;
+    process.stderr.write(`removed stale ${label} lock: ${lock} (holder: ${holder || 'unknown'})\n`);
+  } catch {} // The candidate may already be gone.
+  finally {
+    if (candidateFd !== undefined) {
+      try { fs.closeSync(candidateFd); } catch {}
+    }
+    if (takeoverFd !== undefined) {
+      try { fs.unlinkSync(takeover); } catch {}
+      try { fs.closeSync(takeoverFd); } catch {}
+    }
+  }
+  return removed;
 }
 
-export function withFileLock(file, { method = 'unknown', label = 'store', waitMs = configuredWaitMs(), staleMs = 30_000 } = {}, fn) {
+export function withFileLock(file, { method = 'unknown', label = 'store', waitMs = configuredWaitMs(), staleMs = defaultStaleMs } = {}, fn) {
   const lock = `${file}.lock`;
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const started = performance.now();
@@ -57,14 +87,14 @@ export function withFileLock(file, { method = 'unknown', label = 'store', waitMs
       if (!finalAttempt) {
         let seen;
         try { seen = fs.statSync(lock); } catch {} // The holder may have just released the lock.
-        if (seen && Date.now() - seen.mtimeMs > staleMs && removeStaleLock(lock, seen, label)) {
+        if (seen && isStale(readHolder(lock), seen, staleMs) && removeStaleLock(lock, seen, label, staleMs)) {
           finalAttempt = performance.now() - started >= waitMs;
           continue;
         }
       }
       const elapsed = performance.now() - started;
       if (finalAttempt || elapsed >= waitMs) {
-        throw new Error(`${label} is locked: ${lock} after ${Math.round(elapsed)} ms (holder: ${readHolder(lock)})`);
+        throw new Error(`${label} is locked: ${lock} after ${Math.round(elapsed)} ms (holder: ${readHolder(lock) || 'unknown'})`);
       }
       Atomics.wait(sleeper, 0, 0, Math.min(delay, waitMs - elapsed));
       continue;

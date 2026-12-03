@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { removeStaleLock, withFileLock } from '../src/file-lock.mjs';
+import { createPlanStore } from '../src/plan.mjs';
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-file-lock-'));
@@ -14,11 +15,21 @@ function fixture(t) {
   return { dir, file, lock: `${file}.lock` };
 }
 
-function writeStaleLock(lock) {
+function ageLock(lock) {
   const old = new Date(Date.now() - 31_000);
-  const holder = `12345 ${old.toISOString()} oldWriter`;
-  fs.writeFileSync(lock, `${holder}\n`);
   fs.utimesSync(lock, old, old);
+}
+
+function leaveDeadLock(file, method = 'oldWriter') {
+  const moduleUrl = new URL('../src/file-lock.mjs', import.meta.url).href;
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    const [moduleUrl, file, method] = process.argv.slice(1);
+    const { withFileLock } = await import(moduleUrl);
+    withFileLock(file, { method }, () => process.exit(0));
+  `, moduleUrl, file, method], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(child.status, 0, child.stderr || String(child.error));
+  const holder = fs.readFileSync(`${file}.lock`, 'utf8').trim();
+  assert.match(holder, new RegExp(`^${child.pid} \\S+ ${method}$`));
   return holder;
 }
 
@@ -31,25 +42,25 @@ function setWaitEnv(t, value) {
   });
 }
 
-test('stale removal restores a replacement with its inode and contents intact', (t) => {
-  const { dir, lock } = fixture(t);
-  writeStaleLock(lock);
+test('stale removal preserves a replacement even if its holder is also dead', (t) => {
+  const { dir, file, lock } = fixture(t);
+  const holder = leaveDeadLock(file);
   const seen = fs.statSync(lock);
   const fresh = path.join(dir, 'replacement');
-  fs.writeFileSync(fresh, 'fresh holder\n');
+  fs.writeFileSync(fresh, `${holder}\n`);
   const replacement = fs.statSync(fresh);
   fs.renameSync(fresh, lock);
 
-  assert.doesNotThrow(() => removeStaleLock(lock, seen));
+  assert.equal(removeStaleLock(lock, seen), false);
   assert.equal(fs.statSync(lock).ino, replacement.ino);
-  assert.equal(fs.readFileSync(lock, 'utf8'), 'fresh holder\n');
+  assert.equal(fs.readFileSync(lock, 'utf8'), `${holder}\n`);
   assert.deepEqual(fs.readdirSync(dir), [path.basename(lock)]);
 });
 
-test('stale removal retries acquisition even with a zero wait budget', (t) => {
+test('dead holder is reported and removed even with a fresh mtime and zero wait budget', (t) => {
   const { dir, file, lock } = fixture(t);
   setWaitEnv(t, '0');
-  const holder = writeStaleLock(lock);
+  const holder = leaveDeadLock(file);
   const stderr = t.mock.method(process.stderr, 'write', () => true);
 
   try {
@@ -66,6 +77,130 @@ test('stale removal retries acquisition even with a zero wait budget', (t) => {
     `removed stale test store lock: ${lock} (holder: ${holder})\n`
   ]);
   assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('an old lock held by a live pid times out naming its holder', (t) => {
+  const { file, lock } = fixture(t);
+  const holder = `${process.pid} ${new Date().toISOString()} longWriter`;
+  fs.writeFileSync(lock, holder);
+  ageLock(lock);
+
+  assert.throws(() => withFileLock(file, { waitMs: 0 }, () => assert.fail('lock is held')), (error) => {
+    assert.match(error.message, /after \d+ ms/);
+    assert.ok(error.message.endsWith(`(holder: ${holder})`));
+    return true;
+  });
+  assert.equal(fs.readFileSync(lock, 'utf8'), holder);
+});
+
+test('EPERM from a pid probe preserves an old lock', (t) => {
+  const { file, lock } = fixture(t);
+  const holder = `${process.pid} ${new Date().toISOString()} restrictedWriter`;
+  fs.writeFileSync(lock, holder);
+  ageLock(lock);
+  t.mock.method(process, 'kill', () => { throw Object.assign(new Error('denied'), { code: 'EPERM' }); });
+
+  assert.throws(() => withFileLock(file, { waitMs: 0 }, () => assert.fail('lock is held')), /store is locked/);
+  assert.equal(fs.readFileSync(lock, 'utf8'), holder);
+});
+
+for (const holder of ['', `${process.pid} invalid-timestamp writer`]) {
+  test(`${holder ? 'malformed' : 'empty'} holder is removed only after staleMs`, (t) => {
+    const { file, lock } = fixture(t);
+    fs.writeFileSync(lock, holder);
+    const opts = { waitMs: 0, staleMs: 30_000 };
+    assert.throws(() => withFileLock(file, opts, () => assert.fail('lock is too fresh')), /store is locked/);
+    assert.equal(fs.readFileSync(lock, 'utf8'), holder);
+
+    ageLock(lock);
+    assert.equal(withFileLock(file, opts, () => 'acquired'), 'acquired');
+    assert.equal(fs.existsSync(lock), false);
+  });
+}
+
+test('stale removal preserves a holder that finished writing to the observed inode', (t) => {
+  const { lock } = fixture(t);
+  fs.writeFileSync(lock, '');
+  ageLock(lock);
+  const seen = fs.statSync(lock);
+  const holder = `${process.pid} ${new Date().toISOString()} initializedWriter`;
+  fs.writeFileSync(lock, holder);
+  fs.utimesSync(lock, seen.atime, seen.mtime);
+
+  assert.equal(removeStaleLock(lock, seen), false);
+  assert.equal(fs.readFileSync(lock, 'utf8'), holder);
+});
+
+test('only the waiter holding the takeover lock can remove the dead lock', (t) => {
+  const { dir, file, lock } = fixture(t);
+  const holder = leaveDeadLock(file);
+  const seen = fs.statSync(lock);
+  const unlink = fs.unlinkSync;
+  let contender;
+  t.mock.method(fs, 'unlinkSync', (target) => {
+    if (target === lock && !contender) {
+      contender = { guard: fs.readFileSync(`${lock}.takeover`, 'utf8') };
+      contender.removed = removeStaleLock(lock, seen);
+      contender.holder = fs.readFileSync(lock, 'utf8').trim();
+    }
+    return unlink(target);
+  });
+
+  withFileLock(file, { waitMs: 0, method: 'winner' }, () => {
+    assert.equal(removeStaleLock(lock, seen), false);
+    assert.match(fs.readFileSync(lock, 'utf8'), new RegExp(`^${process.pid} \\S+ winner\n$`));
+  });
+  assert.match(contender.guard, new RegExp(`^${process.pid} \\S+ takeover\n$`));
+  assert.equal(contender.removed, false);
+  assert.equal(contender.holder, holder);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('a dead takeover holder is recovered by one waiter on retry', (t) => {
+  const { dir, file, lock } = fixture(t);
+  const holder = leaveDeadLock(file, 'takeover');
+  const takeover = `${lock}.takeover`;
+  fs.writeFileSync(takeover, holder);
+  const seen = fs.statSync(lock);
+  const unlink = fs.unlinkSync;
+  let contender;
+  t.mock.method(fs, 'unlinkSync', (target) => {
+    if (target === takeover && !contender) {
+      contender = {};
+      contender.removed = removeStaleLock(lock, seen);
+      contender.holder = fs.existsSync(takeover) ? fs.readFileSync(takeover, 'utf8') : null;
+    }
+    return unlink(target);
+  });
+
+  assert.equal(withFileLock(file, { waitMs: 5000 }, () => 'acquired'), 'acquired');
+  assert.deepEqual(contender, { removed: false, holder });
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('release after a real takeover preserves the winner until it unlinks its own lock', (t) => {
+  const { file, lock } = fixture(t);
+  const dead = leaveDeadLock(file);
+  ageLock(lock);
+  const unlink = fs.unlinkSync;
+  let release;
+  t.mock.method(fs, 'unlinkSync', (target) => {
+    if (target === lock && !release && fs.readFileSync(lock, 'utf8').trim() !== dead) {
+      release = { holder: fs.readFileSync(lock, 'utf8') };
+      // The winner has passed its release stat and is paused just before unlink.
+      try { release.result = withFileLock(file, { waitMs: 0 }, () => 'contender acquired'); }
+      catch (error) { release.error = error; }
+      release.after = fs.existsSync(lock) ? fs.readFileSync(lock, 'utf8') : null;
+    }
+    return unlink(target);
+  });
+
+  withFileLock(file, { method: 'winner', waitMs: 0 }, () => ageLock(lock));
+  assert.match(release.holder, new RegExp(`^${process.pid} \\S+ winner\n$`));
+  assert.equal(release.result, undefined);
+  assert.match(release.error?.message, /store is locked/);
+  assert.equal(release.after, release.holder);
+  assert.equal(fs.existsSync(lock), false);
 });
 
 test('release preserves a lock that replaced the holder during its callback', (t) => {
@@ -100,6 +235,21 @@ for (const value of ['', ' \t ', 'not a number', '-1']) {
     });
   });
 }
+
+test('plan store uses the configured wait budget and names the holder on timeout', (t) => {
+  const { file, lock } = fixture(t);
+  const holder = `${process.pid} ${new Date().toISOString()} existingWriter`;
+  fs.writeFileSync(lock, holder);
+  setWaitEnv(t, '75');
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed);
+  t.mock.method(Atomics, 'wait', (_sleeper, _index, _value, ms) => { elapsed += ms; });
+
+  assert.throws(() => createPlanStore({ file }).put({ id: 'plan' }), {
+    message: `plan store is locked: ${lock} after 75 ms (holder: ${holder})`
+  });
+  assert.equal(fs.existsSync(file), false);
+});
 
 const writer = `
   import fs from 'node:fs';
