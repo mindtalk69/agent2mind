@@ -169,6 +169,14 @@ test('invalid event types are refused instead of guessed', () => {
   assert.ok(EVENT_TYPES.includes('objective.submitted'));
 });
 
+test('gateway proposal, decision and cancellation event types are accepted', () => {
+  for (const type of ['objective.proposed', 'objective.proposal.decided', 'objective.cancel.requested']) {
+    const result = normalizeCoordinationEvent({ type, project: 'demo' });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(result.event.type, type);
+  }
+});
+
 test('the browser store applies coordination without a worker task and animates only confirmed events', () => {
   const logs = tempLogs();
   const sent = record(logs, { type: 'objective.submitted', project: 'demo', objective: 'Before tasks exist' });

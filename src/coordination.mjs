@@ -27,6 +27,9 @@ export const SCHEMA_VERSION = 1;
 
 export const EVENT_TYPES = Object.freeze([
   'objective.submitted',
+  'objective.proposed',
+  'objective.proposal.decided',
+  'objective.cancel.requested',
   'hermes.acknowledged',
   'assessment.local.checked',
   'evidence.requested',
