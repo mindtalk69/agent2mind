@@ -6,7 +6,7 @@ import { isOpenRouterId } from './openrouter.mjs';
 import { upsertOrchestrator } from './orchestrator.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolicy } from './delegation.mjs';
 import { defaultTarget, providerById, providerEnvExports, providerEnvExportInfo, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
-import { sameEndpoint } from './provider-adapters.mjs';
+import { azureOpenAIResourceRoot, sameEndpoint } from './provider-adapters.mjs';
 import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
 import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig, dispatcherBranches } from './scan.mjs';
 import { foundryGooseEndpoint } from './provider-kinds.mjs';
@@ -253,7 +253,7 @@ export function alignGooseConfig(raw, model) {
   if (provider === 'azure_openai') {
     scalars.AZURE_OPENAI_DEPLOYMENT_NAME = model;
     const ep = cfg.scalars.AZURE_OPENAI_ENDPOINT;
-    if (ep) scalars.AZURE_OPENAI_ENDPOINT = ep.replace(/\/+$/, '').replace(/\/openai(\/v1)?$/, '');
+    if (ep) scalars.AZURE_OPENAI_ENDPOINT = azureOpenAIResourceRoot(ep);
     const effort = cfg.scalars.GOOSE_THINKING_EFFORT;
     if (effort && effort !== 'none') scalars.GOOSE_THINKING_EFFORT = 'none';
   }
