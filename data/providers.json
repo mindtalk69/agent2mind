@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-02T05:24:53.902Z",
+  "updated": "2026-12-03T07:53:44.223Z",
   "providers": [
     {
       "id": "azure-openai",
@@ -16,7 +16,7 @@
         "ok": true,
         "status": "accepted",
         "method": "api-key",
-        "validatedAt": "2026-11-21T11:02:45.981Z",
+        "validatedAt": "2026-12-03T07:53:44.222Z",
         "detail": "Credential and endpoint validated"
       },
       "models": [
@@ -51,13 +51,12 @@
           "id": "gpt-6-astra"
         },
         {
-          "id": "Decision-1.1",
-          "label": "Microsoft-Decision-1.1"
+          "id": "Decision-1.1"
         }
       ],
       "source": "manual",
       "createdAt": "2026-11-21T11:01:44.801Z",
-      "updatedAt": "2026-11-26T19:04:06.870Z"
+      "updatedAt": "2026-12-03T07:53:44.223Z"
     },
     {
       "id": "openrouter",

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-03T07:42:51.304Z",
+  "updated": "2026-12-03T07:54:13.664Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -147,19 +147,17 @@
       "id": "goose",
       "enabled": true,
       "lane": "core implementation",
-      "model": "gpt-6-luna",
+      "model": "gpt-6.1-sol",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
       "extraFlags": "",
       "note": "",
       "provider": "azure-openai",
-      "providerFallback": [
-        "openrouter"
-      ],
+      "providerFallback": [],
       "providerModels": {
         "opencode-go": "glm-5.3-flash",
-        "azure-openai": "gpt-6-luna",
+        "azure-openai": "gpt-6.1-sol",
         "openrouter": "thinkingmachines/inkling-2-mini"
       }
     },

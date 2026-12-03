@@ -2,7 +2,7 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-12-03T07:42:22.150Z",
+  "updated": "2026-12-03T07:54:13.664Z",
   "reviewed": "2026-12-03",
   "policy": {
     "maxConcurrent": 12,
@@ -76,12 +76,10 @@
       "verifiedAt": "2026-12-03T07:26:18.243Z",
       "effort": null,
       "provider": "azure-openai",
-      "providerFallback": [
-        "openrouter"
-      ],
+      "providerFallback": [],
       "providerModels": {
         "opencode-go": "glm-5.3-flash",
-        "azure-openai": "gpt-6-luna",
+        "azure-openai": "gpt-6.1-sol",
         "openrouter": "thinkingmachines/inkling-2-mini"
       },
       "fallbackModels": [],
