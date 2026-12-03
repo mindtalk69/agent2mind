@@ -219,7 +219,7 @@ function toolList() {
     },
     {
       name: 'assessment_decide',
-      description: 'Record an Orchestrator decision on an assessment: accept, cancel, authorize (overrule a JEV escalation or outage for this task; note required; recorded as an override, then run the assessment to dispatch), reassess, retry (same lanes), or reassign (excludes the failed agent). retry/reassign/reassess start a new, recorded recovery assessment; only the Orchestrator (or human) may call this.',
+      description: 'Record an Orchestrator decision on an assessment: accept, cancel, authorize (overrule a JEV escalation or outage for the named proposal; agent and note required, model optional; recorded as an override, then run the assessment to dispatch), reassess, retry (same lanes), or reassign (excludes the failed agent). retry/reassign/reassess start a new, recorded recovery assessment; only the Orchestrator (or human) may call this.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -227,6 +227,8 @@ function toolList() {
           decision: { type: 'string', enum: ['accept', 'cancel', 'reassess', 'retry', 'reassign', 'authorize'] },
           by: { type: 'string', description: 'claude or human' },
           note: { type: 'string' },
+          agent: { type: 'string', description: 'Proposed agent ID, required for authorize' },
+          model: { type: 'string', description: 'Proposed model ID, optional for authorize' },
           excludeAgents: { type: 'array', items: { type: 'string' } }
         },
         required: ['assessmentId', 'decision', 'by'],
@@ -365,7 +367,8 @@ async function callTool(name, args) {
     return textResult({ ...r, job: r.job ? compactJob(r.job) : undefined, context: baseContext(null) }, !r.ok);
   }
   if (name === 'assessment_decide') {
-    const r = assessor().decide({ assessmentId: args.assessmentId, decision: args.decision, by: args.by, note: args.note || '', excludeAgents: args.excludeAgents || null });
+    const r = assessor().decide({ assessmentId: args.assessmentId, decision: args.decision, by: args.by, note: args.note || '',
+      excludeAgents: args.excludeAgents || null, agent: args.agent, model: args.model });
     return textResult({ ...r, job: r.job ? compactJob(r.job) : undefined, context: baseContext(null) }, !r.ok);
   }
   if (name === 'a2a_proposal_decide') {
