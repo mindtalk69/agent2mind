@@ -7,7 +7,8 @@ const A2A_WIRE = Object.freeze({
   agentCardPath: '/.well-known/agent-card.json',
   versionHeader: 'A2A-Version',
   jsonRpcVersion: '2.0',
-  contentType: 'application/a2a+json',
+  jsonContentType: 'application/json',
+  a2aContentType: 'application/a2a+json',
   bindings: Object.freeze({
     jsonRpc: 'JSONRPC',
     httpJson: 'HTTP+JSON'
@@ -26,6 +27,7 @@ const A2A_WIRE = Object.freeze({
     submitted: 'submitted',
     working: 'working',
     inputRequired: 'input-required',
+    authRequired: 'auth-required',
     completed: 'completed',
     failed: 'failed',
     rejected: 'rejected',
@@ -48,6 +50,7 @@ function safeUrl(raw) {
 }
 
 function endpointFor(endpoints, name) {
+  if (typeof name !== 'string' || !name) return null;
   if (!endpoints || typeof endpoints !== 'object' || !own(endpoints, name)) return null;
   const configured = endpoints[name];
   if (!configured || typeof configured !== 'object') return null;
@@ -88,12 +91,16 @@ function failure(error, detail, token) {
   return { ok: false, error, detail: cleanString(detail, token) };
 }
 
-function headers(token, hasBody = false) {
+function headers(token, hasBody = false, binding = A2A_WIRE.bindings.jsonRpc) {
   const result = {
-    accept: A2A_WIRE.contentType,
+    accept: `${A2A_WIRE.a2aContentType}, ${A2A_WIRE.jsonContentType}`,
     [A2A_WIRE.versionHeader]: A2A_WIRE.protocolVersion
   };
-  if (hasBody) result['content-type'] = A2A_WIRE.contentType;
+  if (hasBody) {
+    result['content-type'] = binding === A2A_WIRE.bindings.jsonRpc
+      ? A2A_WIRE.jsonContentType
+      : A2A_WIRE.a2aContentType;
+  }
   if (token) result.authorization = `Bearer ${token}`;
   return result;
 }
@@ -157,22 +164,37 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     if (!cardResult.ok) return cardResult;
 
     const card = cardResult.data;
-    const service = Array.isArray(card && card.supportedInterfaces)
-      ? card.supportedInterfaces[0]
-      : null;
-    const serviceUrl = safeUrl(service && service.url);
-    if (!serviceUrl || serviceUrl.origin !== endpoint.origin) {
-      return failure('a2a_endpoint_not_allowed', 'A2A Agent Card service origin is not allowed', auth.token);
+    const interfaces = Array.isArray(card && card.supportedInterfaces)
+      ? card.supportedInterfaces
+      : [];
+    const hasSupportedBinding = interfaces.some((candidate) =>
+      candidate && (candidate.protocolBinding === A2A_WIRE.bindings.jsonRpc
+        || candidate.protocolBinding === A2A_WIRE.bindings.httpJson));
+    const service = interfaces.find((candidate) => {
+      const binding = candidate && candidate.protocolBinding;
+      const supported = binding === A2A_WIRE.bindings.jsonRpc
+        || binding === A2A_WIRE.bindings.httpJson;
+      const url = supported ? safeUrl(candidate.url) : null;
+      return url && url.origin === endpoint.origin;
+    });
+    if (!service) {
+      return hasSupportedBinding
+        ? failure('a2a_endpoint_not_allowed', 'A2A Agent Card service origin is not allowed', auth.token)
+        : failure('a2a_protocol', 'A2A Agent Card declares an unsupported binding', auth.token);
     }
-    const binding = service.protocolBinding;
-    if (binding !== A2A_WIRE.bindings.jsonRpc && binding !== A2A_WIRE.bindings.httpJson) {
-      return failure('a2a_protocol', 'A2A Agent Card declares an unsupported binding', auth.token);
-    }
-    return { ok: true, endpoint, token: auth.token, serviceUrl, binding };
+    return {
+      ok: true,
+      endpoint,
+      token: auth.token,
+      serviceUrl: safeUrl(service.url),
+      binding: service.protocolBinding,
+      tenant: typeof service.tenant === 'string' ? service.tenant : ''
+    };
   }
 
   async function call(conn, operation, value) {
-    const { serviceUrl, binding, token } = conn;
+    const { serviceUrl, binding, token, tenant } = conn;
+    const requestValue = tenant ? { ...value, tenant } : value;
     if (binding === A2A_WIRE.bindings.jsonRpc) {
       const response = await request(serviceUrl, token, {
         method: 'POST',
@@ -181,29 +203,30 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
           jsonrpc: A2A_WIRE.jsonRpcVersion,
           id: randomUUID(),
           method: A2A_WIRE.methods[operation],
-          params: value
+          params: requestValue
         })
       });
       return response.ok ? rpcResult(response.data, token) : response;
     }
 
+    const base = `${serviceUrl.toString().replace(/\/?$/, '/')}${tenant ? `${encodeURIComponent(tenant)}/` : ''}`;
     if (operation === 'send') {
-      return request(new URL(A2A_WIRE.paths.send, `${serviceUrl.toString().replace(/\/?$/, '/')}`), token, {
+      return request(new URL(`./${A2A_WIRE.paths.send}`, base), token, {
         method: 'POST',
-        headers: headers(token, true),
-        body: JSON.stringify(value)
+        headers: headers(token, true, binding),
+        body: JSON.stringify(requestValue)
       });
     }
     if (operation === 'get') {
-      return request(new URL(`${A2A_WIRE.paths.get}/${encodeURIComponent(value.id)}`, `${serviceUrl.toString().replace(/\/?$/, '/')}`), token, {
+      return request(new URL(`./${A2A_WIRE.paths.get}/${encodeURIComponent(value.id)}`, base), token, {
         method: 'GET',
-        headers: headers(token)
+        headers: headers(token, false, binding)
       });
     }
-    return request(new URL(`${A2A_WIRE.paths.cancel}/${encodeURIComponent(value.id)}:cancel`, `${serviceUrl.toString().replace(/\/?$/, '/')}`), token, {
+    return request(new URL(`./${A2A_WIRE.paths.cancel}/${encodeURIComponent(value.id)}:cancel`, base), token, {
       method: 'POST',
-      headers: headers(token, true),
-      body: JSON.stringify({ id: value.id })
+      headers: headers(token, true, binding),
+      body: JSON.stringify(requestValue)
     });
   }
 
@@ -252,6 +275,7 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
       [A2A_WIRE.states.submitted]: 'running',
       [A2A_WIRE.states.working]: 'running',
       [A2A_WIRE.states.inputRequired]: 'question',
+      [A2A_WIRE.states.authRequired]: 'question',
       [A2A_WIRE.states.completed]: 'done',
       [A2A_WIRE.states.failed]: 'failed',
       [A2A_WIRE.states.rejected]: 'failed',

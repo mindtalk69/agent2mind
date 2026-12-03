@@ -40,17 +40,24 @@ test('dispatch, poll working and completed, and cancel through A2A JSON-RPC', as
   const calls = [];
   let polls = 0;
   const server = await startServer(async (request, response) => {
-    calls.push({ path: request.url, auth: request.headers.authorization });
+    calls.push({
+      path: request.url,
+      auth: request.headers.authorization,
+      accept: request.headers.accept,
+      contentType: request.headers['content-type']
+    });
     if (request.url === '/.well-known/agent-card.json') {
       return reply(response, {
         supportedInterfaces: [{
           url: `${server.url}/rpc`,
           protocolBinding: 'JSONRPC',
-          protocolVersion: '1.0'
+          protocolVersion: '1.0',
+          tenant: 'local-tenant'
         }]
       });
     }
     const payload = await body(request);
+    assert.equal(payload.params.tenant, 'local-tenant');
     if (payload.method === 'SendMessage') {
       assert.equal(payload.params.message.parts[0].text, task.brief);
       assert.equal(payload.params.message.metadata.taskId, task.id);
@@ -110,10 +117,96 @@ test('dispatch, poll working and completed, and cancel through A2A JSON-RPC', as
   });
   assert.equal(calls.filter((call) => call.path === '/rpc').length, 4);
   assert.ok(calls.every((call) => call.path !== '/.well-known/agent-card.json' || call.auth === 'Bearer secret-token'));
+  assert.ok(calls.every((call) => call.accept.includes('application/json')));
+  assert.ok(calls.filter((call) => call.path === '/rpc').every((call) => call.contentType === 'application/json'));
+});
+
+test('dispatches, gets status, and cancels through A2A HTTP+JSON', async (t) => {
+  const calls = [];
+  let polls = 0;
+  const server = await startServer(async (request, response) => {
+    calls.push({
+      method: request.method,
+      path: request.url,
+      accept: request.headers.accept,
+      contentType: request.headers['content-type']
+    });
+    if (request.url === '/.well-known/agent-card.json') {
+      return reply(response, {
+        supportedInterfaces: [{
+          url: `${server.url}/a2a`,
+          protocolBinding: 'HTTP+JSON',
+          protocolVersion: '1.0',
+          tenant: 'team one'
+        }]
+      });
+    }
+    const payload = await body(request);
+    if (request.url === '/a2a/team%20one/message:send') {
+      assert.equal(request.method, 'POST');
+      assert.equal(payload.tenant, 'team one');
+      assert.equal(payload.message.parts[0].text, task.brief);
+      return reply(response, { task: taskResult('TASK_STATE_SUBMITTED') });
+    }
+    if (request.url === '/a2a/team%20one/tasks/a2a-remote-1') {
+      polls++;
+      return reply(response, taskResult(polls === 1 ? 'TASK_STATE_WORKING' : 'TASK_STATE_COMPLETED'));
+    }
+    if (request.url === '/a2a/team%20one/tasks/a2a-remote-1:cancel') {
+      assert.equal(request.method, 'POST');
+      assert.equal(payload.tenant, 'team one');
+      assert.equal(payload.id, 'a2a-remote-1');
+      return reply(response, taskResult('TASK_STATE_CANCELED', {
+        status: { message: { parts: [{ text: 'Canceled' }] } }
+      }));
+    }
+    return reply(response, { error: 'unexpected request' }, 500);
+  });
+  t.after(server.close);
+
+  const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
+  assert.equal((await adapter.dispatch({ task, lane, job })).ref, 'a2a-remote-1');
+  assert.equal((await adapter.status({ lane, ref: 'a2a-remote-1' })).state, 'running');
+  assert.equal((await adapter.status({ lane, ref: 'a2a-remote-1' })).state, 'done');
+  assert.deepEqual(await adapter.cancel({ lane, ref: 'a2a-remote-1' }), {
+    ok: true,
+    detail: 'Canceled'
+  });
+  assert.ok(calls.every((call) => call.accept.includes('application/json')));
+  assert.ok(calls.filter((call) => call.method === 'POST').every(
+    (call) => call.contentType === 'application/a2a+json'
+  ));
+});
+
+test('uses the first supported and allowed Agent Card interface', async (t) => {
+  const paths = [];
+  const server = await startServer(async (request, response) => {
+    paths.push(request.url);
+    if (request.url === '/.well-known/agent-card.json') {
+      return reply(response, {
+        supportedInterfaces: [
+          { url: `${server.url}/grpc`, protocolBinding: 'GRPC' },
+          { url: 'https://elsewhere.example/rpc', protocolBinding: 'JSONRPC' },
+          { url: `${server.url}/rpc`, protocolBinding: 'JSONRPC' }
+        ]
+      });
+    }
+    const payload = await body(request);
+    return reply(response, {
+      jsonrpc: '2.0',
+      id: payload.id,
+      result: { task: taskResult('TASK_STATE_SUBMITTED') }
+    });
+  });
+  t.after(server.close);
+
+  const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
+  assert.equal((await adapter.dispatch({ task, lane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual(paths, ['/.well-known/agent-card.json', '/rpc']);
 });
 
 test('maps input-required, failure, rejection, cancellation and unknown states', async (t) => {
-  const states = ['input-required', 'failed', 'rejected', 'canceled', 'future-state'];
+  const states = ['input-required', 'auth-required', 'failed', 'rejected', 'canceled', 'future-state'];
   let index = 0;
   const server = await startServer(async (request, response) => {
     if (request.url === '/.well-known/agent-card.json') {
@@ -133,11 +226,11 @@ test('maps input-required, failure, rejection, cancellation and unknown states',
   });
   t.after(server.close);
   const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
-  const expected = ['question', 'failed', 'failed', 'cancelled', 'unknown'];
-  for (const state of expected) {
+  const expected = ['question', 'question', 'failed', 'failed', 'cancelled', 'unknown'];
+  for (const [index, state] of expected.entries()) {
     const result = await adapter.status({ lane, ref: 'a2a-remote-1' });
     assert.equal(result.state, state);
-    if (state === 'question') assert.equal(result.detail, 'Which file should I change?');
+    if (index === 0) assert.equal(result.detail, 'Which file should I change?');
   }
 });
 
@@ -149,6 +242,19 @@ test('rejects unknown and non-loopback HTTP endpoints before requesting', async 
     let calls = 0;
     const adapter = createA2AAdapter({
       endpoints: endpointName === 'remote' ? { remote: { url: endpointUrl } } : {},
+      fetchImpl: async () => { calls++; throw new Error('must not request'); }
+    });
+    const result = await adapter.dispatch({ task, lane: { a2a: endpointName }, job });
+    assert.equal(result.error, 'a2a_endpoint_not_allowed');
+    assert.equal(calls, 0);
+  }
+});
+
+test('rejects missing and non-string lane endpoint names before requesting', async () => {
+  for (const endpointName of [undefined, null, '', 7, {}, []]) {
+    let calls = 0;
+    const adapter = createA2AAdapter({
+      endpoints: { local: { url: 'https://agent.example' } },
       fetchImpl: async () => { calls++; throw new Error('must not request'); }
     });
     const result = await adapter.dispatch({ task, lane: { a2a: endpointName }, job });
@@ -205,6 +311,77 @@ test('maps HTTP and network failures and never returns bearer tokens', async (t)
   assert.equal(networkError.error, 'a2a_network');
   assert.doesNotMatch(JSON.stringify(networkError), new RegExp(token));
   assert.ok(networkError.detail.length <= 300);
+});
+
+test('maps JSON-RPC errors to a2a_protocol and redacts the token', async (t) => {
+  const token = 'rpc-error-secret';
+  const server = await startServer(async (request, response) => {
+    if (request.url === '/.well-known/agent-card.json') {
+      return reply(response, { supportedInterfaces: [{ url: `${server.url}/rpc`, protocolBinding: 'JSONRPC' }] });
+    }
+    const payload = await body(request);
+    reply(response, {
+      jsonrpc: '2.0',
+      id: payload.id,
+      error: { code: -32004, message: `Unsupported operation for ${token}` }
+    });
+  });
+  t.after(server.close);
+
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: server.url, tokenRef: 'ref' } },
+    resolveToken: () => token
+  });
+  const result = await adapter.dispatch({ task, lane, job });
+  assert.equal(result.error, 'a2a_protocol');
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(token));
+});
+
+test('maps token-resolution failures without requesting or leaking errors', async () => {
+  const token = 'resolution-secret';
+  let calls = 0;
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://agent.example', tokenRef: 'ref' } },
+    resolveToken: () => { throw new Error(token); },
+    fetchImpl: async () => { calls++; throw new Error('must not request'); }
+  });
+  const result = await adapter.dispatch({ task, lane, job });
+  assert.deepEqual(result, {
+    ok: false,
+    error: 'a2a_network',
+    detail: 'token resolution failed'
+  });
+  assert.equal(calls, 0);
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(token));
+});
+
+test('accepts an HTTPS endpoint and preserves its origin', async () => {
+  const calls = [];
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://agent.example/base' } },
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      if (String(url) === 'https://agent.example/.well-known/agent-card.json') {
+        return new Response(JSON.stringify({
+          supportedInterfaces: [{
+            url: 'https://agent.example/rpc',
+            protocolBinding: 'JSONRPC'
+          }]
+        }));
+      }
+      return new Response(JSON.stringify({
+        jsonrpc: '2.0',
+        id: 'request',
+        result: { task: taskResult('TASK_STATE_SUBMITTED') }
+      }));
+    }
+  });
+  const result = await adapter.dispatch({ task, lane, job });
+  assert.equal(result.ref, 'a2a-remote-1');
+  assert.deepEqual(calls, [
+    'https://agent.example/.well-known/agent-card.json',
+    'https://agent.example/rpc'
+  ]);
 });
 
 test('redacts a bearer token echoed by successful A2A task data', async (t) => {
