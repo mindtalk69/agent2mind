@@ -180,20 +180,62 @@ for (const decision of ['retry', 'reassign']) {
   });
 }
 
-test('a worker failure cannot reopen a gate also held by the other reviewer’s finding', async (t) => {
+for (const decision of ['retry', 'reassign']) {
+  test(`manual ${decision} refuses a failed reviewer when the peer verdict also holds the gate`, async (t) => {
+    const s = setup(t, { fallback: false });
+    await s.assessor.tick();
+    const [failed, peer] = s.active();
+    s.finish(peer, 'reject');
+    s.writeStatus(failed, 'state=done exit=0 commits=0', modelError);
+    await s.assessor.tick();
+    const held = s.parent();
+    assert.equal(held.state, 'awaiting-orchestrator');
+    assert.equal(held.steps.reviewGate.failureHold, null);
+    assert.match(held.summary, /B1.*Wrong result/);
+    const jobs = s.store.list();
+    const result = s.assessor.decide({ assessmentId: failed.id, decision, by: 'claude' });
+    assert.deepEqual(result, { ok: false, error: 'parent held for other reasons' });
+    await s.assessor.tick();
+    assert.deepEqual(s.store.list(), jobs);
+  });
+}
+
+for (const missing of ['parent', 'reviewGate', 'parent steps']) {
+  test(`replacement submit rejects a missing ${missing} as stale`, async (t) => {
+    const s = setup(t, { fallback: false });
+    await s.assessor.tick();
+    const [review] = s.active();
+    const parent = s.parent();
+    const reviewer = parent.steps.reviewGate.reviewers[0];
+    if (missing === 'parent steps') {
+      delete parent.steps;
+      s.store.put(parent);
+    } else if (missing === 'reviewGate') {
+      delete parent.steps.reviewGate;
+      s.store.put(parent);
+    }
+    const result = s.assessor.submit({
+      ...review.task,
+      reviewOf: { ...review.task.reviewOf, assessmentId: missing === 'parent' ? 'missing-parent' : parent.id },
+      recovery: { authorizedBy: 'claude', failedAttempt: review.id }
+    }, { gateReplacement: { reviewer, resume: true, legacy: true } });
+    assert.deepEqual(result, { ok: false, error: 'stale-review-gate' });
+  });
+}
+
+test('manual retry returns a structured error when the fleet read throws', async (t) => {
   const s = setup(t, { fallback: false });
   await s.assessor.tick();
   const [failed, peer] = s.active();
-  s.finish(peer, 'reject');
+  s.finish(peer);
   s.writeStatus(failed, 'state=done exit=0 commits=0', modelError);
   await s.assessor.tick();
-  assert.equal(s.parent().state, 'awaiting-orchestrator');
-  assert.match(s.parent().summary, /B1.*Wrong result/);
-  const retry = s.assessor.decide({ assessmentId: failed.id, decision: 'retry', by: 'claude' });
-  assert.equal(retry.ok, true);
-  await s.assessor.tick();
-  assert.equal(s.store.get(retry.job.id).state, 'cancelled');
-  assert.equal(s.parent().state, 'awaiting-orchestrator');
+  assert.equal(s.parent().steps.reviewGate.failureHold, failed.id);
+  const assessor = createAssessor({ ...s.options, readFleet: () => { throw new Error('fleet read failed'); } });
+  const jobs = s.store.list();
+  const result = assessor.decide({ assessmentId: failed.id, decision: 'retry', by: 'claude' });
+  assert.deepEqual(result, { ok: false, error: 'fleet read failed' });
+  assert.deepEqual(s.store.list(), jobs);
 });
 
 for (const output of ['missing', 'invalid JSON']) {

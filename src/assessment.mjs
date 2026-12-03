@@ -86,6 +86,8 @@ const gateReviewDropSummary = ({ assessmentId, run }, parent) =>
   `gate review dropped: implementation attempt ${assessmentId} run ${run} is no longer verifying (${parent?.state ?? 'missing'})`;
 const gateFailureClass = (job) => job.failure?.recommendation?.failureClass;
 const gateFailureSummary = (job) => `review ${job.id} failed: ${job.summary || job.state}`;
+const gateWorkerFailure = (job) => job.state === 'awaiting-orchestrator' && job.failure?.stopped
+  && job.steps.dispatch?.branch && !job.failure.reviewOutput;
 const legacyReviewHold = (parent, review) => parent?.steps.reviewGate?.failureHold === undefined
   && parent?.steps.reviewGate?.reasons?.length === 0
   && parent.summary === `Hermes held ${parent.taskId}: ${gateFailureSummary(review)}`
@@ -565,18 +567,18 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         let parent, gate, failed, slot;
         if (gateReplacement) {
           parent = all.get(task.reviewOf.assessmentId);
-          gate = parent?.steps.reviewGate;
+          gate = parent?.steps?.reviewGate;
           failed = all.get(task.recovery.failedAttempt);
           slot = gate?.jobs?.indexOf(failed?.id) ?? -1;
-          const currentHold = gate?.failureHold === failed?.id || (gateReplacement.legacy && legacyReviewHold(parent, failed));
-          const canReplace = gateReplacement.resume ? parent?.state === 'awaiting-orchestrator' && currentHold
-            : parent?.state === 'verifying' && !gate?.replaced?.some((row) => row.replacement === failed?.id);
-          if (slot < 0 || parent.run !== task.reviewOf.run || failed?.state !== 'awaiting-orchestrator'
+          if (!gate || slot < 0 || parent.run !== task.reviewOf.run || failed?.state !== 'awaiting-orchestrator'
             || parent.steps.dispatch?.agent === task.reviewOf.agent
-            || gate.reviewers.some((reviewer, index) => index !== slot && reviewer.agent === task.reviewOf.agent)
-            || !canReplace) {
+            || gate.reviewers.some((reviewer, index) => index !== slot && reviewer.agent === task.reviewOf.agent)) {
             return { error: 'stale-review-gate' };
           }
+          const canReplace = gateReplacement.resume ? parent.state === 'awaiting-orchestrator'
+            && (gate.failureHold === failed.id || (gateReplacement.legacy && legacyReviewHold(parent, failed)))
+            : parent.state === 'verifying' && !gate.replaced?.some((row) => row.replacement === failed.id);
+          if (!canReplace) return { error: 'stale-review-gate' };
         }
         if (existing && (reassess ? ACTIVE_STATES.has(existing.state) : !stoppedDuringRun(existing))) {
           writeDelivery(task, sourceEventId, existing, now);
@@ -1224,7 +1226,10 @@ export function createAssessor(overrides = {}) {
     const excluded = [...new Set([...excludeAgents, ...(failed.task.recovery?.excludeAgents || []),
       parent.steps.dispatch.agent, ...gate.reviewers.filter((reviewer, index) => gate.jobs[index] !== failed.id).map((reviewer) => reviewer.agent),
       ...(!retry ? [agent] : [])])];
-    const { lanes } = gateReviewerPool(parent, deps.readFleet(parent.task.projectRoot), excluded);
+    let fleet;
+    try { fleet = deps.readFleet(parent.task.projectRoot); }
+    catch (error) { return { ok: false, error: String(error?.message ?? error) }; }
+    const { lanes } = gateReviewerPool(parent, fleet, excluded);
     const [reviewer] = reviewersFor(parent, { roles, lanes: retry ? lanes.filter((lane) => lane.agent === agent) : lanes }).reviewers;
     if (!reviewer) return { ok: false, error: 'no eligible replacement reviewer' };
     const recovery = { authorizedBy: by, failedAttempt: failed.id, excludeAgents: excluded };
@@ -1829,10 +1834,14 @@ export function createAssessor(overrides = {}) {
         if (job.task.reviewOf) {
           const parent = store.get(job.task.reviewOf.assessmentId);
           if (parent?.state === 'awaiting-orchestrator' && parent.run === job.task.reviewOf.run) {
+            const gate = parent.steps.reviewGate;
             const legacy = legacyFailureOnly(parent, job);
-            if (parent.steps.reviewGate?.failureHold === job.id || legacy) {
+            if (gate?.failureHold === job.id || legacy) {
               return decided(replaceGateReview(parent, job, { by, resume: true, legacy, retry: decision === 'retry',
                 excludeAgents: newExclusions, roles: deps.readRoles() }));
+            }
+            if (gate?.failureHold === null && gate.jobs.includes(job.id) && gateWorkerFailure(job)) {
+              return { ok: false, error: 'parent held for other reasons' };
             }
           }
         }
@@ -2073,13 +2082,11 @@ export function createAssessor(overrides = {}) {
               if (!accepted.ok) reasons.push(accepted.error);
             }
           }
-          const workerFailure = (review) => review.state === 'awaiting-orchestrator' && review.failure?.stopped
-            && review.steps.dispatch?.branch && !review.failure.reviewOutput;
-          const failureHold = failed.length === 1 && !reasons.length && workerFailure(failed[0]) ? failed[0].id : null;
+          const failureHold = failed.length === 1 && !reasons.length && gateWorkerFailure(failed[0]) ? failed[0].id : null;
           const verdictsClear = !reasons.length;
           for (const review of failed) {
             const failureClass = gateFailureClass(review);
-            if (verdictsClear && workerFailure(review) && failureClass && failureClass !== 'task'
+            if (verdictsClear && gateWorkerFailure(review) && failureClass && failureClass !== 'task'
               && !gate.replaced?.some(({ replacement }) => replacement === review.id)) {
               const by = 'hermes (review gate)';
               const result = replaceGateReview(job, review, { by, roles });
