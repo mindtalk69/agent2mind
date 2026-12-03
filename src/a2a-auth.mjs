@@ -14,7 +14,10 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import * as P from './paths.mjs';
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-const PROXY_HEADERS = ['forwarded', 'x-forwarded-for', 'x-real-ip'];
+// Any header a proxy or CDN adds to describe the original client (dsh S1): the whole X-Forwarded-*
+// family, Forwarded, Via, and the *-client-ip / *-real-ip / *-connecting-ip variants.
+const PROXY_HEADER = /^(?:forwarded|via|x-forwarded-.+|x-original-forwarded-for|.*-client-ip|.*real-ip|.*connecting-ip)$/i;
+const MAX_LIMITER_KEYS = 10_000;
 const CALLER_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PROJECT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -27,15 +30,22 @@ const sha256 = (text) => createHash('sha256').update(text).digest();
 function readCallers(file) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return Array.isArray(data?.callers) ? data.callers : [];
+    // Non-object entries are dropped, so a corrupt entry can never throw during comparison (dsh N3).
+    return Array.isArray(data?.callers) ? data.callers.filter((c) => c && typeof c === 'object' && !Array.isArray(c)) : [];
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw new Error(`a2a callers file unreadable: ${error.code || 'invalid JSON'}`);
   }
 }
 
+// mkdirSync's mode applies only on creation; tighten an existing directory too (dsh N4).
+function privateDir(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.chmodSync(dir, 0o700);
+}
+
 function writeCallers(file, callers) {
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  privateDir(path.dirname(file));
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ schema: 1, callers }, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   fs.chmodSync(tmp, 0o600);
@@ -78,6 +88,11 @@ function limiter(limit, windowMs, now) {
   const hits = new Map();
   return (key) => {
     const t = now();
+    // Bound memory under many distinct peers (dsh N1): drop expired keys, then refuse new keys.
+    if (!hits.has(key) && hits.size >= MAX_LIMITER_KEYS) {
+      for (const [k, v] of hits) if (!v.some((at) => t - at < windowMs)) hits.delete(k);
+      if (hits.size >= MAX_LIMITER_KEYS) return false;
+    }
     const recent = (hits.get(key) || []).filter((at) => t - at < windowMs);
     if (recent.length >= limit) { hits.set(key, recent); return false; }
     recent.push(t);
@@ -102,7 +117,7 @@ export function createAuthenticator({
     // Applied before any token comparison, so guessing tokens is rate limited too.
     if (!byPeer(peer)) return { ok: false, status: 429 };
 
-    const proxied = PROXY_HEADERS.some((h) => headers[h] !== undefined);
+    const proxied = Object.keys(headers).some((h) => PROXY_HEADER.test(h));
     const auth = typeof headers.authorization === 'string' ? headers.authorization : '';
     const match = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(auth);
     if (!match) {
@@ -136,7 +151,8 @@ export function createAuditLog({ file = path.join(P.STATE_DIR, 'a2a', 'audit.jso
       const value = entry[key];
       line[key] = typeof value === 'string' ? value.slice(0, 120).replace(/[^\x20-\x7e]/g, '?') : null;
     }
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    privateDir(path.dirname(file));
     fs.appendFileSync(file, JSON.stringify(line) + '\n', { mode: 0o600 });
+    fs.chmodSync(file, 0o600);
   };
 }

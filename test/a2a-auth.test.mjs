@@ -115,3 +115,47 @@ test('audit lines carry only whitelisted short fields', () => {
   assert.deepEqual(JSON.parse(text), { at: '2026-12-03T00:00:00.000Z', caller: 'partner', method: 'SendMessage', tenant: 'agent2mind', taskId: 'a2a-1', outcome: 'ok' });
   assert.equal(/SECRET|do things/.test(text), false);
 });
+
+test('any proxy or CDN client header makes a loopback request remote (dsh S1)', async () => {
+  const auth = createAuthenticator({ stateDir: tmp(), perMinute: 1000 });
+  for (const h of ['x-forwarded-proto', 'x-forwarded-host', 'via', 'cf-connecting-ip', 'true-client-ip', 'x-client-ip', 'x-original-forwarded-for', 'fastly-client-ip', 'X-Cluster-Client-IP']) {
+    assert.deepEqual(await auth(req('127.0.0.1', { [h.toLowerCase()]: '1' })), { ok: false, status: 401 }, h);
+  }
+  assert.equal((await auth(req('127.0.0.1', { 'content-type': 'application/json', 'a2a-version': '1.0' }))).caller, 'local');
+});
+
+test('non-object caller entries are ignored, never thrown on (dsh N3)', async () => {
+  const stateDir = tmp();
+  const token = addCaller('partner', '*', { stateDir });
+  const file = callersFile({ stateDir });
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  data.callers.unshift(null, 7, ['x']);
+  fs.writeFileSync(file, JSON.stringify(data));
+  const auth = createAuthenticator({ stateDir });
+  assert.equal((await auth(req('203.0.113.5', bearer(token)))).caller, 'partner');
+  assert.equal((await auth(req('203.0.113.5', bearer('w'.repeat(43))))).status, 401);
+});
+
+test('an existing loose vault directory and audit file are tightened (dsh N4)', () => {
+  const stateDir = tmp();
+  const dir = path.dirname(callersFile({ stateDir }));
+  fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
+  fs.chmodSync(dir, 0o755);
+  addCaller('partner', '*', { stateDir });
+  assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  const file = path.join(tmp(), 'a2a', 'audit.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '', { mode: 0o644 });
+  fs.chmodSync(file, 0o644);
+  createAuditLog({ file })({ caller: 'x' });
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+});
+
+test('the limiter stays bounded under many distinct peers (dsh N1)', async () => {
+  let t = 0;
+  const auth = createAuthenticator({ stateDir: tmp(), now: () => t, perMinute: 1 });
+  for (let i = 0; i < 10_000; i++) await auth(req(`2001:db8::${i.toString(16)}`));
+  assert.equal((await auth(req('2001:db8::ffff:1'))).status, 429, 'new peers refused while the table is full');
+  t = 60_001;
+  assert.equal((await auth(req('2001:db8::ffff:1'))).status, 401, 'expired keys are evicted, so new peers are served again');
+});
