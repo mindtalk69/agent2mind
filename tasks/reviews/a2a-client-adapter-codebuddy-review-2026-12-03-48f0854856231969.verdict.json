@@ -1,0 +1,58 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/hy3",
+  "task": "a2a-client-adapter",
+  "base": "7c692dbb13479c92794df0e23e9fce4607103fb4",
+  "head": "2d1950a1355342ac1e41f1550e28fd13582c082f",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/runtimes/a2a.mjs",
+      "line": 191,
+      "summary": "HTTP+JSON send passes 'message:send' as a relative URL argument; WHATWG parses it as scheme 'message:', so fetch throws and every dispatch on the advertised HTTP+JSON binding fails with a2a_network. Probe: card protocolBinding HTTP+JSON -> {ok:false,error:'a2a_network',detail:'A2A request failed'} with no request observed; get/cancel work. Fix: new URL('./message:send', base) plus a binding test."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/runtimes/a2a.mjs",
+      "line": 160,
+      "summary": "Card interface selection hard-codes supportedInterfaces[0]; a valid card listing GRPC first and JSONRPC second is rejected with a2a_protocol even though a supported same-origin interface exists (reproduced). Select the first supported, origin-matching interface instead."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/runtimes/a2a.mjs",
+      "line": 180,
+      "summary": "AgentInterface.tenant is discarded; the A2A proto requires clients to send it on every request to that interface, so multi-tenant agents would reject all calls. Address with S1 when A1 evidence is reconciled."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/a2a-adapter.test.mjs",
+      "line": null,
+      "summary": "All test cards declare JSONRPC, leaving the HTTP+JSON branch untested (how B1 passed CI); also unexercised: JSON-RPC error envelope -> a2a_protocol, token-resolution failure, AbortSignal.timeout, and https: endpoints."
+    }
+  ],
+  "checks": [
+    "git diff 7c692dbb13479c92794df0e23e9fce4607103fb4 2d1950a1355342ac1e41f1550e28fd13582c082f: exactly src/runtimes/a2a.mjs (+284) and test/a2a-adapter.test.mjs (+237), +521/-0, nothing else",
+    "node --check src/runtimes/a2a.mjs: OK (Node v22.23.3)",
+    "node --test test/a2a-adapter.test.mjs: 6 tests, 6 pass, 0 fail",
+    "npm test: 1719 pass, 0 fail, 0 skipped",
+    "git diff --exit-code package.json: clean, no new dependency",
+    "read tasks/a2a-client-adapter.md, tasks/runtime-adapter-contract.md, tasks/a2a-spec-evidence.md; src/runtime-adapter.mjs and docs/research/a2a-2026-12.md absent as brief predicted",
+    "verified redaction paths statically and via tests: cleanText/cleanValue/failure, authorize catch, request catch, rpcResult; token absent from all tested returned fields and thrown messages",
+    "checked wire names against A2A v1.0 spec and specification/a2a.proto: SendMessage/GetTask/CancelTask, /message:send, /tasks/{id}, /tasks/{id}:cancel, /.well-known/agent-card.json, JSONRPC|GRPC|HTTP+JSON, TASK_STATE_*, return_immediately as lowerCamelCase",
+    "in-process probe, multi-interface card: GRPC-first + JSONRPC-second rejected with a2a_protocol (S1)",
+    "in-process probe, HTTP+JSON binding: dispatch fails a2a_network, status/cancel succeed; isolated new URL probe shows 'message:send' parsed as scheme 'message:' (B1)",
+    "read-only review: only the two review files written; no implementation file, live server, merge or push"
+  ],
+  "unverified": [
+    "no real A2A agent contacted; fake server mirrors implementation wire names, so wire compliance was checked against spec text instead",
+    "A1 evidence file docs/research/a2a-2026-12.md absent at review time; A1-vs-implementation reconciliation (notably interface selection and tenant) not done",
+    "live-lane/dispatcher integration out of scope; src/runtime-adapter.mjs does not exist on this base",
+    "https allowlisted endpoints and the real 30s AbortSignal.timeout were not exercised",
+    "token redaction on JSON-RPC protocol error bodies reasoned from code, not covered by a test",
+    "no other reviewer verdict for this task present to cross-check"
+  ]
+}

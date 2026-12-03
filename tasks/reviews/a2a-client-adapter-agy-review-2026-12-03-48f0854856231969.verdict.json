@@ -1,0 +1,55 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "a2a-client-adapter",
+  "base": "7c692dbb13479c92794df0e23e9fce4607103fb4",
+  "head": "2d1950a1355342ac1e41f1550e28fd13582c082f",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/runtimes/a2a.mjs",
+      "line": 10,
+      "summary": "Use application/json for JSON-RPC requests per A2A v1.0.0 §9.1 and include application/json in Accept headers."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/runtimes/a2a.mjs",
+      "line": 160,
+      "summary": "Select the first supported JSONRPC or HTTP+JSON entry in supportedInterfaces instead of checking only index 0."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "test/a2a-adapter.test.mjs",
+      "line": 1,
+      "summary": "Add test coverage for the HTTP+JSON binding branch, JSON-RPC error payloads, and safeUrl/lane edge cases."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/runtimes/a2a.mjs",
+      "line": 167,
+      "summary": "AgentInterface protocolVersion validation and optional tenant routing are not implemented."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/runtimes/a2a.mjs",
+      "line": 51,
+      "summary": "endpointFor does not guard non-string or empty lane.a2a keys; AUTH_REQUIRED maps to unknown and message-only SendMessage replies fail with a2a_protocol."
+    }
+  ],
+  "checks": [
+    "node --check src/runtimes/a2a.mjs -> passed",
+    "node --test test/a2a-adapter.test.mjs -> passed (6/6)",
+    "npm test -> passed (1719/1719)",
+    "git diff --exit-code package.json -> passed"
+  ],
+  "unverified": [
+    "Live interoperability against an external A2A v1.0 server",
+    "Execution of the HTTP+JSON binding branch (src/runtimes/a2a.mjs:190-208)",
+    "Reconciliation against docs/research/a2a-2026-12.md (not present on this base)"
+  ]
+}
