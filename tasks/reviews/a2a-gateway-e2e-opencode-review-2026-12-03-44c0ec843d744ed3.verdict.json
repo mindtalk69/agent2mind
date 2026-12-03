@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "a2a-gateway-e2e",
+  "base": "61896822bad06975c40ca80aad5aa781973248f2",
+  "head": "83110d51016c7f24bed975e5ff04f79ebc390108",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/a2a-gateway-e2e.test.mjs",
+      "line": 238,
+      "summary": "Replay/dedupe assertions are byte-exact and journal-checked (zero appends, one proposal), stronger than the unit layer's faked receipt path."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/a2a-gateway-e2e.test.mjs",
+      "line": 277,
+      "summary": "Adapter cancel() is never driven against the real gateway; CancelTask is covered via raw rpc only (unit tests cover the adapter mapping)."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/a2a-gateway-e2e.test.mjs",
+      "line": 252,
+      "summary": "Clarification note deepEqual copies 'at' from the value under test, so the timestamp cannot fail; note count, text and key set remain meaningful."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "test/a2a-gateway-e2e.test.mjs",
+      "line": 330,
+      "summary": "ETag asserted as changing over the live boundary but 304/If-None-Match revalidation is left to a2a-gateway.test.mjs; nothing untested overall."
+    }
+  ],
+  "checks": [
+    "node --test test/a2a-gateway-e2e.test.mjs -> passed (8/8)",
+    "npm test -> passed (1878/1878)",
+    "git diff base..head --stat -> only test/a2a-gateway-e2e.test.mjs (+338), no production file changed",
+    "traced each scenario's assertions against src/a2a-gateway.mjs, src/a2a-auth.mjs, src/a2a-approval.mjs, src/runtimes/a2a.mjs"
+  ],
+  "unverified": [
+    "HTTP+JSON (non-JSON-RPC) adapter binding against the real gateway (gateway implements JSON-RPC only; unit-level coverage exists)",
+    "concurrency under the real withDecisionLock (cancel racing approval) — unit-level coverage only",
+    "torn-journal and locked-store failure paths — out of e2e scope, unit-level coverage only"
+  ]
+}
