@@ -1,0 +1,79 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "a2a-spec-evidence",
+  "base": "5b8b0388234dd741586780e2c0a07a52fd32663a",
+  "head": "aa88f45a219fe4c5135a86416e77557df311b817",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "docs/research/a2a-2026-12.md",
+      "line": 170,
+      "summary": "Section 4 mixes v0.3 Part wire names into the v1.0 reference and marks v1.0 file fields unconfirmed despite the primary spec defining them"
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "docs/research/a2a-2026-12.md",
+      "line": 76,
+      "summary": "Section 2 leaves three push-notification JSON-RPC method names unconfirmed and omits HTTP verbs and {configId} paths for push-notification REST endpoints"
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "docs/research/a2a-2026-12.md",
+      "line": 285,
+      "summary": "Fleet support table claims agy has Native (client) A2A support based on Gemini CLI docs without evidence for Antigravity CLI"
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "docs/research/a2a-2026-12.md",
+      "line": 117,
+      "summary": "SendMessage returnImmediately placement is ambiguous against SendMessageRequest.configuration"
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "docs/research/a2a-2026-12.md",
+      "line": 21,
+      "summary": "Section 1 contradicts itself on latest version (v1.0.0 vs v1.0.1), leaves v1.0.1 date unconfirmed, and cites two 404 governance mirror URLs"
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "docs/research/a2a-2026-12.md",
+      "line": 210,
+      "summary": "Section 5 omits optional AgentInterface.tenant and Sections 2/6 omit a few wire field details"
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/research/a2a-2026-12.md",
+      "line": 156,
+      "summary": "TASK_STATE_UNSPECIFIED is in the canonical a2a.proto enum and spec section 4.1.3, not only typed bindings"
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "docs/research/a2a-2026-12.md",
+      "line": 328,
+      "summary": "a2a-serve is maintained under the official a2aproject GitHub organization"
+    }
+  ],
+  "checks": [
+    "git diff 5b8b0388234dd741586780e2c0a07a52fd32663a aa88f45a219fe4c5135a86416e77557df311b817 -> reviewed 448-line addition to docs/research/a2a-2026-12.md",
+    "test -f docs/research/a2a-2026-12.md && grep -c fetchedAt docs/research/a2a-2026-12.md -> 69",
+    "Verified primary spec against a2a-protocol.org/latest/specification/, a2a-protocol.org/latest/spec/a2a.json, a2a-protocol.org/latest/whats-new-v1/, a2a-protocol.org/llms.txt, a2aproject/A2A/main/specification/a2a.proto, GOVERNANCE.md, and GitHub Releases API",
+    "Spot-checked cited URLs via curl (a2a-protocol.org blogs, geminicli.com, a2aproject.github.io/a2a-serve, workbuddy.ai v2.143.0/v2.145.0/v2.150.0, terminalblog.com, mindpattern.ai, newreleases.io, getmaxim.ai, changegamer.ai, a2a-wrapper.allsrc.dev, plugin.dshx.dev -> HTTP 200; git.ostrn.org GOVERNANCE mirrors -> HTTP 404)",
+    "Verified agy identity in src/agents.mjs, src/orca-deploy.mjs, src/fleetgeo.mjs, and agy --help -> Antigravity CLI with acp subcommand and no native A2A support",
+    "parseVerdict validation on tasks/reviews/a2a-spec-evidence-agy-review-2026-12-03-2cd4ecbc89fb9e1c.verdict.json",
+    "npm test"
+  ],
+  "unverified": [
+    "PyPI package pages for codex-a2a and opencode-a2a returned a Client Challenge HTML page over curl",
+    "Secondary blog URLs not needed for primary spec verification (atlan.com, codilime.com, dev.to, rightshold.com, futureagi.com, tinyfish.ai, mnemoverse.com, blog.yeyupiaoling.cn, dsh.fish, layer3labs.io, dev.meta.ai, followagents.com, a2alinker.net, claudepluginhub.com, bankyblueprints.com) were not fetched",
+    "Absence of native A2A support in muse and omp was not independently researched beyond verifying agy"
+  ]
+}
