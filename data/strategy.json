@@ -125,7 +125,7 @@
       "id": "codebuddy",
       "enabled": true,
       "lane": "review & second opinion",
-      "model": "hy4-preview",
+      "model": "hy4",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--dangerously-skip-permissions",
