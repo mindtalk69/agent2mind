@@ -59,7 +59,7 @@
     {
       "agent": "goose",
       "lane": "core implementation",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6-luna",
       "ready": true,
       "dispatchable": true,
       "enabled": true,
@@ -73,13 +73,13 @@
       "caveats": [
         "New lane: no merged work in this project yet; keep to bounded, low-impact tasks until it has evidence."
       ],
-      "verifiedAt": "2026-12-03T11:19:11.479Z",
+      "verifiedAt": "2026-12-03T14:45:54.305Z",
       "effort": null,
       "provider": "azure-openai",
       "providerFallback": [],
       "providerModels": {
         "opencode-go": "glm-5.3-flash",
-        "azure-openai": "gpt-6.1-sol",
+        "azure-openai": "gpt-6-luna",
         "openrouter": "thinkingmachines/inkling-2-mini"
       },
       "fallbackModels": [],
