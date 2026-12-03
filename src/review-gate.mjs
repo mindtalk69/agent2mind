@@ -60,7 +60,7 @@ export function reviewTaskFor(job, reviewer) {
     `Inspect the implementation diff and surrounding context. Write only these files:\n${files.map((file) => `- ${file}`).join('\n')}`,
     `Write ${files[1]} using docs/review-verdict.md: task=${task.id}, reviewer=${reviewer.agent}/${reviewer.model}, base=${reviewOf.base}, head=${reviewOf.head}.`,
     'Write the verdict from your own findings; never copy another verdict file.',
-    'For every finding use a Markdown heading: ### <id> — <summary> (<severity>). Severity must be blocking, should-fix, or note. Include exactly the same finding ids and severities in the JSON. State explicitly when there are no findings.',
+    'For every finding use a Markdown heading: ### <id> — <summary> (<severity>). Severity must be blocking, should-fix, or note. Include exactly the same finding ids and severities in the JSON. When there are no findings, write the line `No findings.` under the Findings heading.',
     'Record checks performed and unverified areas. Follow .agents/skills/karpathy-guidelines/SKILL.md. Do not merge or push.'
   ].join('\n\n');
   return {
@@ -85,13 +85,13 @@ export function consistent(reportMd, verdict) {
   let inFinding = false;
   let declaredNoFindings = false;
   let fenced = false;
-  // A severity word outside a negated list ("no blocking, should-fix, or note findings/issues"),
+  // A severity word outside a negated list ("no blocking, should-fix, or note items"),
   // or any token with both a letter and a digit, hides a finding. Following punctuation does not.
   const hidesFinding = (text) => {
     const plain = text.replace(/[*`]/g, '');
     const term = '\\b(?:blocking|should[- ]fix|note)\\b';
     const sep = '\\s*(?:,\\s*(?:(?:or|and)\\s+)?|(?:or|and)\\s+)';
-    const negated = new RegExp(`\\bno\\s+${term}(?:${sep}${term})*\\s+(?:findings|issues)\\b`, 'gi');
+    const negated = new RegExp(`\\bno\\s+${term}(?:${sep}${term})*\\s+(?:findings|issues|items)\\b`, 'gi');
     const stripped = plain.replace(negated, '');
     return /\b(?:blocking|should[- ]fix|notes?)\b/i.test(stripped)
       || /\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+\b/.test(plain);
@@ -110,7 +110,7 @@ export function consistent(reportMd, verdict) {
     const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.),;!'—–-]|$)/i.exec(clean)?.[1];
     // The declaration may be the whole line, or the first sentence of a prose line.
     // It counts only when the trailing prose does not hide a finding.
-    const declared = /^(?:no (?:(?:blocking|should[- ]fix|note) )?findings|none)(?:([.!])([\s\S]*))?$/i.exec(clean);
+    const declared = /^(?:(?:there (?:are|were) )?no (?:(?:blocking|should[- ]fix|note) )?findings|none)(?:([.!])([\s\S]*))?$/i.exec(clean);
     const noFindings = !!declared && !hidesFinding(declared[2] || '');
     if (section && !heading) {
       // Reject Markdown block syntax, including ordered list markers that

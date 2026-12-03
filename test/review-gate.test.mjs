@@ -146,6 +146,12 @@ test('review package carries the original criteria, exact attempt, reports, base
   assert.equal(normalizeTaskPackage(task).task.reviewOf.assessmentId, s.job.id);
 });
 
+test('review instructions specify the exact no-findings line', (t) => {
+  const s = setup(t);
+  const task = reviewTaskFor(s.job, { agent: 'muse', model: 'review-one' });
+  assert.match(task.briefText, /When there are no findings, write the line `No findings\.` under the Findings heading\./);
+});
+
 for (const [policy, impact, capabilities, expected, finalState] of [
   ['disabled', 'routine', ['core'], 0, 'verifying'],
   ['disabled', 'high', ['core'], 2, 'accepted'],
@@ -323,6 +329,29 @@ test('the notices-overlap report can summarize a clean review in its findings se
   const data = JSON.parse(fs.readFileSync(new URL(report + '.verdict.json', import.meta.url), 'utf8'));
   assert.equal(consistent(markdown, data), true);
   assert.equal(consistent(markdown, { ...data, findings: [finding('note', 'N1')] }), false);
+});
+
+test('the dry-agent-until-cleared Muse review can summarize its empty findings', () => {
+  const markdown = `## Findings
+
+There are no findings. No blocking, should-fix, or note items: the diff implements exactly the deliverable against every acceptance criterion, the tests prove it, and the full suite is green.
+`;
+  assert.equal(consistent(markdown, verdict()), true);
+});
+
+test('prefixed no-findings declarations use the same trailing-prose rules', () => {
+  for (const prefix of ['There are', 'There were']) {
+    assert.equal(consistent(`## Findings\n${prefix} no findings. The suite is green.`, verdict()), true);
+    for (const prose of [
+      '. S1 is minor.',
+      ', but one blocking issue.',
+      '. Missing validation is blocking.',
+      '. See input2.'
+    ]) {
+      const report = `## Findings\n${prefix} no findings${prose}`;
+      assert.equal(consistent(report, verdict()), false, report);
+    }
+  }
 });
 
 test('a no-findings declaration permits only prose until the section ends', () => {
