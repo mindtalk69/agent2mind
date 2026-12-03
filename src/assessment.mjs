@@ -10,6 +10,7 @@ import { findModelAvailabilityRow, recommendFromCapabilities } from './capabilit
 import { creditFailureCapacity, laneModelAvailability } from './capacity.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import { readRunStatus } from './completion.mjs';
+import { materializeArtifacts } from './artifact-commit.mjs';
 import { getAdapter } from './runtime-adapter.mjs';
 import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
@@ -52,6 +53,7 @@ export { defaultDispatch } from './runtimes/agent-dispatch.mjs';
 
 const UNSURE_POLICY_REF = 'jev-unsure-policy/2026-12-01';
 const UNSURE_POLICY_DEFAULTS = Object.freeze({ low: 'proceed', moderateMaxConfidence: 0.4, high: 'hold' });
+const STATUS_ERROR_LIMIT = 5;
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
   assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
@@ -414,14 +416,14 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         return write({ ...job, updatedAt: new Date().toISOString() });
       });
     },
-    acknowledgeDispatchAfterCancel(id, { run, branch, now }) {
+    acknowledgeDispatchAfterCancel(id, { run, branch, runtime, ref, now }) {
       return withLock(file, () => {
         const current = readAll().get(id);
         const dispatch = current?.steps.dispatch;
         if (!stoppedDuringRun(current) || current.run !== run || !['requested', 'acknowledged'].includes(dispatch?.status)) return null;
         // Preserve the terminal decision. Only the dispatch acknowledgment may be added.
         return write({ ...current, updatedAt: iso(now), steps: { ...current.steps, dispatch: {
-          ...dispatch, status: 'acknowledged-after-cancel', branch, at: iso(now)
+          ...dispatch, status: 'acknowledged-after-cancel', branch, runtime, ref, at: iso(now)
         } } });
       });
     },
@@ -524,17 +526,52 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
           requires: [], lease: null, reportedAt: at, updatedAt: at });
       });
     },
-    // Lease a terminal run while failure() awaits JEV. A restart can reclaim
-    // an unfinished outcome after expiry, including old markers without leases.
-    claimCompletion(id, completion, { run, now = Date.now(), leaseMs = ASSESSMENT_DEFAULTS.leaseMs } = {}) {
+    recordRuntimeQuestion(id, { run, detail, now }) {
+      const digest = sha(detail);
       return withLock(file, () => {
         const job = readAll().get(id);
-        if (!job || job.state !== 'dispatched' || Date.parse(job.steps.completion?.claim?.until) > now || job.run !== run
+        if (job?.state !== 'dispatched' || job.run !== run || job.steps.runtimeQuestion?.digest === digest
+          || Date.parse(job.steps.completion?.claim?.until) > now) return null;
+        return write({ ...job, updatedAt: iso(now), steps: { ...job.steps, runtimeQuestion: { digest, at: iso(now) } } });
+      });
+    },
+    // Lease a terminal run while ingesting artifacts or awaiting JEV. A restart can reclaim
+    // an unfinished outcome after expiry, including old markers without leases.
+    // Count remote polling errors under the same lock so only one caller claims the fifth.
+    claimCompletion(id, completion, { run, now = Date.now(), leaseMs = ASSESSMENT_DEFAULTS.leaseMs, statusError } = {}) {
+      return withLock(file, () => {
+        const job = readAll().get(id);
+        const previous = job?.steps.completion;
+        if (!job || job.state !== 'dispatched' || Date.parse(previous?.claim?.until) > now || job.run !== run
           || job.steps.dispatch?.branch !== completion.branch) return null;
+        if (statusError !== undefined && (previous?.artifactsIngested || previous?.statusError)) {
+          completion = previous;
+        } else if (statusError !== undefined) {
+          const statusErrors = statusError ? (previous?.statusErrors || 0) + 1 : 0;
+          if (statusErrors >= STATUS_ERROR_LIMIT) {
+            completion = { ...completion, statusErrors, statusError, detail: statusError,
+              completedAt: iso(now), state: 'failed', exit: 1, commits: 0 };
+          } else if (!completion.state) {
+            if (statusError || previous?.statusErrors) {
+              write({ ...job, updatedAt: iso(now), steps: { ...job.steps, completion: { ...previous, statusErrors } } });
+            }
+            return null;
+          } else if (previous?.statusErrors !== undefined) {
+            completion = { ...completion, statusErrors };
+          }
+        }
         const copy = structuredClone(job);
         return write({ ...copy, steps: { ...copy.steps, completion: {
           ...completion, claim: { id: randomUUID(), until: iso(now + leaseMs) }
         } }, updatedAt: iso(now) });
+      });
+    },
+    updateClaimedCompletion(job, completion, now) {
+      return withLock(file, () => {
+        const current = readAll().get(job.id);
+        const claim = current?.steps.completion?.claim;
+        if (current?.state !== 'dispatched' || current.run !== job.run || claim?.id !== job.steps.completion.claim.id) return null;
+        return write({ ...current, updatedAt: iso(now), steps: { ...current.steps, completion: { ...completion, claim } } });
       });
     },
     recordCreditFailure(job, at) {
@@ -585,6 +622,8 @@ export function readProjectFleet(root) {
     name: fleet.project || path.basename(dir), updated: fleet.updated || null,
     lanes: (Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent).map((l) => ({
       agent: String(l.agent), lane: l.lane || '', model: l.model ?? null, flags: l.flags || '',
+      ...(l.runtime ? { runtime: l.runtime } : {}),
+      ...(l.a2a ? { a2a: l.a2a } : {}),
       verifiedAt: l.verifiedAt ?? null,
       provider: l.provider || null, family: l.family || null, capabilities: list(l.capabilities),
       ready: l.ready == null ? null : !!l.ready, dispatchable: l.dispatchable == null ? null : !!l.dispatchable,
@@ -690,7 +729,9 @@ export function localEligibility({ task, caps, fleet, active = [], creditOutcome
     if (agent.capacity && agent.capacity.tokenHeadroom == null) out.uncertainties.push(`${lane.agent}: token headroom unknown`);
     out.shortlist.push({
       agent: lane.agent, lane: lane.lane, model, flags: lane.flags, reasoning: reasoningFromFlags(lane.flags),
-      mode: 'agent-dispatch (background, own worktree)', busy,
+      ...(lane.runtime ? { runtime: lane.runtime } : {}),
+      ...(lane.a2a ? { a2a: lane.a2a } : {}),
+      mode: lane.runtime && lane.runtime !== 'agent-dispatch' ? lane.runtime : 'agent-dispatch (background, own worktree)', busy,
       laneMatch: laneMatchesTask,
       headroom: agent.capacity ? agent.capacity.tokenHeadroom ?? null : null,
       flagVerified: agent.flagVerified ?? null
@@ -866,6 +907,19 @@ export function createAssessor(overrides = {}) {
     readRoles: overrides.readRoles || loadRoles,
     readVerdicts: overrides.readVerdicts || ((jobs) => readVerdicts(jobs, { exec: overrides.exec })),
     readRunStatus: overrides.readRunStatus || ((root, branch) => readRunStatus(root, branch, { exec: overrides.exec })),
+    readStatus: overrides.readStatus || (async ({ task, steps }) => {
+      const { runtime, ref, branch } = steps.dispatch || {};
+      if (!runtime || runtime === 'agent-dispatch') return deps.readRunStatus(task.projectRoot, branch);
+      const status = await getAdapter({ runtime }).status({ task, ref, branch });
+      if (status?.state === 'failed' || status?.state === 'cancelled') {
+        return { state: 'failed', exit: 1, commits: 0, finished: status.at, logTail: status.detail };
+      }
+      if (status?.state === 'setup-failed' || status?.state === 'timeout') {
+        return { ...status, exit: status.exit ?? (status.state === 'timeout' ? 124 : 1),
+          commits: status.commits ?? 0, logTail: status.logTail ?? status.detail };
+      }
+      return status;
+    }),
     inbox: overrides.inbox || writeInbox,
     routingLog: overrides.routingLog || appendRoutingLog,
     owner: overrides.owner || `${process.pid}@${process.env.USER || 'unknown'}`,
@@ -1106,7 +1160,7 @@ export function createAssessor(overrides = {}) {
         job = stage(job, 'jev', verification);
       }
       if (!verification) {
-        const decision = `Assign ${local.proposed.agent}/${local.proposed.model}${local.proposed.reasoning ? ' (' + local.proposed.reasoning + ')' : ''} through agent-dispatch. Only assigned, ready, dispatchable lanes were considered; external evidence is advisory.${externalMissing ? ' External evidence was unavailable for this candidate.' : ''}`;
+        const decision = `Assign ${local.proposed.agent}/${local.proposed.model}${local.proposed.reasoning ? ' (' + local.proposed.reasoning + ')' : ''} through ${local.proposed.runtime || 'agent-dispatch'}. Only assigned, ready, dispatchable lanes were considered; external evidence is advisory.${externalMissing ? ' External evidence was unavailable for this candidate.' : ''}`;
         let res;
         try {
           res = await deps.jev({
@@ -1244,20 +1298,22 @@ export function createAssessor(overrides = {}) {
       }
       emit(job, 'assignment.authorized', { to: local.proposed.agent, agent: local.proposed.agent, status: 'authorized', detail: `Orchestrator authorized (${t.authorization.by}); Hermes verified ${local.proposed.agent}/${local.proposed.model}`, data: { authority: t.authorization.by, label: 'Orchestrator authorized' } });
       const branch = dispatchBranch(t, local.proposed.agent, job.run);
-      emit(job, 'dispatch.requested', { to: local.proposed.agent, agent: local.proposed.agent, status: 'requested', detail: `agent-project → ${branch}` });
+      const runtime = local.proposed.runtime || 'agent-dispatch';
+      emit(job, 'dispatch.requested', { to: local.proposed.agent, agent: local.proposed.agent, status: 'requested', detail: `${runtime === 'agent-dispatch' ? 'agent-project' : runtime} → ${branch}` });
       job = stage(job, 'dispatch', { status: 'requested', agent: local.proposed.agent, model: local.proposed.model, branch });
       let result;
       try { result = await deps.dispatch({ task: t, lane: local.proposed, job }); }
       catch (e) { result = { ok: false, error: 'dispatch_error', detail: String((e && e.message) || e) }; }
       if (result && result.ok) {
         const launchedBranch = result.branch || branch;
+        const ref = result.ref ?? null;
         try {
-          job = stage(job, 'dispatch', { status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model, branch: launchedBranch });
+          job = stage(job, 'dispatch', { status: 'acknowledged', agent: local.proposed.agent, model: local.proposed.model, branch: launchedBranch, runtime, ref });
           emit(job, 'dispatch.acknowledged', { from: local.proposed.agent, to: 'hermes', agent: local.proposed.agent, status: 'acknowledged', detail: `dispatcher accepted ${launchedBranch}${result.detail ? ': ' + result.detail : ''}`.slice(0, 600), data: { branch: launchedBranch } });
           return { ok: true, job: report(job, 'dispatched', `${summaryBase} Dispatch status: acknowledged (${launchedBranch}).`, { patch: { dispatchedAt: iso(deps.now()) } }) };
         } catch (e) {
           if (!(e instanceof AssessmentRunStopped)) throw e;
-          const terminal = store.acknowledgeDispatchAfterCancel(id, { run: job.run, branch: launchedBranch, now: deps.now() });
+          const terminal = store.acknowledgeDispatchAfterCancel(id, { run: job.run, branch: launchedBranch, runtime, ref, now: deps.now() });
           if (!terminal) {
             const current = store.get(id);
             if (current?.run > job.run) {
@@ -1335,10 +1391,15 @@ export function createAssessor(overrides = {}) {
     async failure({ assessmentId, summary = '', stopped = false, evidence = {}, log = '', exitCode = null, commits = null } = {}) {
       let job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
-      if (!stopped) return { ok: false, error: 'execution_not_confirmed_stopped', detail: 'confirm the attempt has stopped before reporting a failure' };
+      const { completedAt, statusError, statusErrors, artifactError } = job.steps.completion || {};
+      if (!stopped && (!statusError || job.state !== 'dispatched')) {
+        return { ok: false, error: 'execution_not_confirmed_stopped', detail: 'confirm the attempt has stopped before reporting a failure' };
+      }
       const agent = job.steps.dispatch && job.steps.dispatch.agent;
-      const failedAt = job.steps.completion?.completedAt || iso(deps.now());
-      const failureClass = classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null, commits: commits ?? evidence.commits ?? null });
+      const failedAt = completedAt || iso(deps.now());
+      const failureClass = statusError || artifactError
+        ? { class: statusError ? 'network' : 'task', signal: statusError || artifactError, exitCode, commits }
+        : classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null, commits: commits ?? evidence.commits ?? null });
       // A stopped worker's 402 is capacity evidence even if the task's plan
       // became stale or the recovery advice is still pending.
       if (failureClass.class === 'credits' && agent) {
@@ -1363,6 +1424,9 @@ export function createAssessor(overrides = {}) {
         ? `pre-authorized by ${job.task.authorization.by || 'orchestrator'}`
         : `pre-authorized by the project recovery policy; task authorized by ${job.task.authorization.by || 'orchestrator'}`;
       const route = recoveryForFailure(failureClass, { retriedSame, unknown: taskRecovery.unknown || (projectRecovery && projectRecovery.unknown) || 'orchestrator' });
+      // Include the last adapter error in the failure path's single coordinator notice.
+      if (statusError) route.why += `. Runtime status polling failed ${statusErrors} times: ${statusError}`;
+      if (!stopped) route.why += '. Worker stop is unconfirmed';
       // 2. candidates: other lanes; a context failure needs a known larger context window
       let excluded = [agent].filter(Boolean);
       const forward = failureClass.class === 'credits' || (failureClass.class === 'rate_limit' && route.route === 'other');
@@ -1381,7 +1445,7 @@ export function createAssessor(overrides = {}) {
         evidence: { attempts: prior }
       });
       // 3. may Hermes act without asking? Only inside the orchestrator's pre-authorization.
-      const auto = allowed > 0 && prior < allowed && (forward || job.task.impact !== 'high') && plan.action !== 'blocked' && plan.action !== 'stopped'
+      const auto = stopped && allowed > 0 && prior < allowed && (forward || job.task.impact !== 'high') && plan.action !== 'blocked' && plan.action !== 'stopped'
         && (route.route === 'same' || (route.route === 'other' && plan.action === 'reassign'));
       const decision = route.route === 'same' ? 'retry' : 'reassign';
       const target = route.route === 'same' ? agent : plan.agent || null;
@@ -1407,7 +1471,8 @@ export function createAssessor(overrides = {}) {
       }
       job = current;
       const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? (jev.outcome || jev.verdict) : `unavailable (${(jev && jev.error) || 'no answer'})`, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
-      if (job.task.planId) {
+      // A transport failure ends monitoring. The plan attempt stays active until execution stops.
+      if (job.task.planId && stopped) {
         const failed = updatePlan(job, (current) => {
           const taskId = job.task.planTaskId || job.task.id;
           const task = current.tasks.find((row) => row.id === taskId);
@@ -1518,17 +1583,56 @@ export function createAssessor(overrides = {}) {
       const capsHash = capabilitiesHash(caps);
       const registryVersion = deps.readRegistryVersion();
       const triggered = [];
-      // Consume agent-dispatch completions before checking freed capacity.
+      // Consume runtime completions before checking freed capacity.
       for (const pending of store.list()) {
-        if (pending.state !== 'dispatched' || Date.parse(pending.steps.completion?.claim?.until) > now) continue;
-        const branch = pending.steps.dispatch?.branch;
-        const status = await deps.readRunStatus(pending.task.projectRoot, branch);
-        if (!status || !['done', 'failed', 'setup-failed', 'timeout'].includes(status.state)) continue;
-        const completion = { completedAt: status.finished || iso(now), commits: status.commits, branch,
-          state: status.state, exit: status.exit };
-        let job = store.claimCompletion(pending.id, completion, { run: pending.run, now: deps.now(), leaseMs: deps.config.leaseMs });
-        if (!job) continue;
+        if (pending.state !== 'dispatched') continue;
+        const { claim, ...recorded } = pending.steps.completion || {};
+        if (Date.parse(claim?.until) > now) continue;
+        const { branch, runtime, agent } = pending.steps.dispatch || {};
+        const remote = runtime && runtime !== 'agent-dispatch';
+        // An ingested bridge result or exhausted poll sequence can be finalized after a restart.
+        const resume = remote && (recorded.artifactsIngested || recorded.statusError);
+        let status;
+        let statusError = remote ? null : undefined;
+        if (resume) status = recorded;
+        else if (remote) {
+          try {
+            status = await deps.readStatus(pending);
+            if (status?.ok === false) statusError = String(status.error || 'adapter_status_error').slice(0, 300);
+          } catch (error) {
+            statusError = String(error?.code || error?.cause?.code || 'adapter_status_error').slice(0, 300);
+          }
+          if (statusError) status = null;
+        } else {
+          status = await deps.readStatus(pending);
+        }
+        const terminal = ['done', 'failed', 'setup-failed', 'timeout'].includes(status?.state);
+        if (!remote && !terminal) continue;
+        const observation = terminal ? { completedAt: status.finished || (remote && status.at) || iso(now), commits: status.commits,
+          branch, state: status.state, exit: status.exit } : { branch };
+        let job = store.claimCompletion(pending.id, observation, { run: pending.run, now: deps.now(), leaseMs: deps.config.leaseMs, statusError });
+        if (!job) {
+          if (remote && status?.state === 'question') {
+            const detail = String(status.detail || 'The worker requested input.').slice(0, 1200);
+            const questioned = store.recordRuntimeQuestion(pending.id, { run: pending.run, detail, now: deps.now() });
+            if (questioned) emitReport(questioned, 'needs-clarification', detail, ['orchestrator-clarification']);
+          }
+          continue;
+        }
+        let { claim: _claim, ...completion } = job.steps.completion;
+        if (completion.artifactsIngested || completion.statusError) status = completion;
         try {
+          if (remote && !completion.artifactsIngested && status.state === 'done') {
+            const result = await materializeArtifacts({
+              projectRoot: job.task.projectRoot, base: job.task.base || 'HEAD', branch,
+              allowedFiles: job.task.files, artifacts: status.artifacts, author: agent, exec: deps.exec
+            });
+            status = result.ok ? { state: 'done', exit: 0, commits: result.commits }
+              : { state: 'failed', exit: 1, commits: 0, artifactError: result.error };
+            completion = { ...completion, ...status, artifactsIngested: true, ...(!result.ok && { detail: result.error }) };
+            job = store.updateClaimedCompletion(job, completion, deps.now());
+            if (!job) continue;
+          }
           if (status.state === 'done' && status.exit === 0 && status.commits > 0) {
             if (job.task.planId) {
               const marked = updatePlan(job, (current) => {
@@ -1549,16 +1653,18 @@ export function createAssessor(overrides = {}) {
             job = report(job, 'verifying', `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`);
             emit(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
               status: 'done', data: completion });
-          } else if (job.task.reviewOf) {
-            const failureClass = classifyFailure({ log: status.logTail, exitCode: status.exit, commits: status.commits });
+          } else if (job.task.reviewOf && !completion.statusError) {
+            const failureClass = status.artifactError ? { class: 'task' }
+              : classifyFailure({ log: status.logTail, exitCode: status.exit, commits: status.commits });
             if (failureClass.class === 'credits') {
               job = store.recordCreditFailure(job, completion.completedAt);
               if (!job || stoppedDuringRun(job)) continue;
             }
-            job = report(job, 'awaiting-orchestrator', `Review worker failed on ${branch}: ${status.state}, exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`, { requires: ['orchestrator-decision'] });
+            job = report(job, 'awaiting-orchestrator', `Review worker failed on ${branch}: ${status.artifactError || status.state}, exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`, { requires: ['orchestrator-decision'] });
           } else {
-            const result = await api.failure({ assessmentId: job.id, stopped: true,
-              summary: `worker ${status.state} on ${branch}: exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`,
+            const error = status.artifactError || completion.statusError;
+            const result = await api.failure({ assessmentId: job.id, stopped: !completion.statusError,
+              summary: `worker ${status.state} on ${branch}: ${error ? `${error}, ` : ''}exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`,
               log: status.logTail, exitCode: status.exit, commits: status.commits,
               evidence: completion });
             if (!result.ok) {
