@@ -1,0 +1,380 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import test from 'node:test';
+import { createGateway } from '../src/a2a-gateway.mjs';
+
+const CARD = '/.well-known/agent-card.json';
+const AT = '2026-12-03T12:00:00.000Z';
+const VERSION = '0.1.0-test';
+const BASE_URL = 'http://127.0.0.1:7318';
+const REQUEST = 'Caller supplied text: do not put this in any package';
+const message = (messageId, extra = {}) => ({
+  messageId, role: 'ROLE_USER', parts: [{ text: REQUEST }], ...extra
+});
+
+async function setup(t, overrides = {}) {
+  const root = fs.mkdtempSync(`${process.env.TMPDIR || '/tmp'}/a2a-gateway-`);
+  const projectRoots = [`${root}/projects`];
+  const stateDir = `${root}/state`;
+  const writeFleet = (project, fleet) => {
+    const dir = `${projectRoots[0]}/${project}/docs/agents`;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(`${dir}/fleet.json`, JSON.stringify(fleet));
+  };
+  writeFleet('alpha', { lanes: [{ agent: 'worker', generalist: true }] });
+  writeFleet('beta', { lanes: [{ agent: 'worker', capabilities: ['tests'] }] });
+  const journal = (name) => {
+    try {
+      return fs.readFileSync(`${stateDir}/a2a/${name}.jsonl`, 'utf8').trim().split('\n').map(JSON.parse);
+    } catch (error) {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    }
+  };
+  const jobs = new Map();
+  const events = [];
+  let serial = 0;
+  const gateway = createGateway({
+    projectRoots, stateDir, baseUrl: BASE_URL, version: VERSION,
+    authenticate: async (req) => ({
+      ok: true, caller: req.headers['x-caller'] || 'alice',
+      projects: req.headers['x-projects']?.split(',') || '*'
+    }),
+    assessments: jobs,
+    record: (event) => events.push(event),
+    now: () => new Date(AT),
+    randomId: () => `00000000-0000-4000-8000-${String(++serial).padStart(12, '0')}`,
+    ...overrides
+  });
+  const server = http.createServer(gateway.handle);
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(root, { force: true, recursive: true });
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const request = ({ method = 'GET', path = CARD, headers = {}, chunks = [] } = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: server.address().port, path, method, headers }, (res) => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { raw += chunk; });
+      res.on('end', () => resolve({
+        status: res.statusCode, headers: res.headers, raw, body: raw ? JSON.parse(raw) : null
+      }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    for (const chunk of chunks) req.write(chunk);
+    req.end();
+  });
+  const rpc = async (method, params, headers) => {
+    const packet = { jsonrpc: '2.0', id: 42, method, params };
+    const response = await request({ method: 'POST', path: '/rpc', headers, chunks: [JSON.stringify(packet)] });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.jsonrpc, '2.0');
+    assert.equal(response.body.id, 42);
+    return response.body;
+  };
+  const send = (msg, extra = {}, headers) => rpc('SendMessage', { tenant: 'alpha', message: msg, ...extra }, headers);
+  const get = async (id) => (await rpc('GetTask', { tenant: 'alpha', id })).result.task;
+  return { ...gateway, stateDir, projectRoots, writeFleet, journal, jobs, events, request, rpc, send, get };
+}
+
+test('card shows only reachable project capabilities and revalidates after fleet edits', async (t) => {
+  const g = await setup(t);
+  const lanes = [
+    { agent: 'internal-worker', generalist: true, capabilities: ['core', 'api'], model: 'private-model',
+      provider: 'private-provider', flags: '--private-flag', note: 'private-note' },
+    { agent: 'coord-agent', capabilities: ['research'] },
+    { agent: 'claude', capabilities: ['review'] }
+  ];
+  g.writeFleet('alpha', { policy: { coordinators: ['coord-agent'] }, lanes });
+  fs.mkdirSync(`${g.projectRoots[0]}/not-a-project/docs/agents/fleet.json`, { recursive: true });
+  const headers = { host: 'caller-controlled.example', 'x-projects': 'missing,beta,alpha,not-a-project' };
+  const first = await g.request({ headers });
+  assert.equal(first.status, 200);
+  assert.equal(first.headers['cache-control'], 'no-cache');
+  assert.match(first.headers.etag, /^".+"$/);
+  assert.deepEqual(first.body, g.card({ ok: true, caller: 'alice', projects: ['missing', 'beta', 'alpha'] }));
+  assert.equal(first.body.name, 'agent2mind fleet');
+  assert.match(first.body.description, /approval/);
+  assert.equal(first.body.version, VERSION);
+  assert.deepEqual(first.body.supportedInterfaces, ['alpha', 'beta'].map((tenant) => ({
+    url: `${BASE_URL}/rpc`, protocolBinding: 'JSONRPC', protocolVersion: '1.0', tenant
+  })));
+  assert.deepEqual(first.body.capabilities, {
+    streaming: false, pushNotifications: false, extensions: [], extendedAgentCard: false
+  });
+  assert.deepEqual(first.body.defaultInputModes, ['text/plain']);
+  assert.deepEqual(first.body.defaultOutputModes, ['text/plain', 'application/json']);
+  assert.deepEqual(first.body.securitySchemes, { bearer: { httpAuthSecurityScheme: { scheme: 'Bearer' } } });
+  assert.deepEqual(first.body.securityRequirements, [{ bearer: [] }]);
+  assert.deepEqual(first.body.skills.map(({ id }) => id), ['alpha/api', 'alpha/core', 'alpha/review', 'beta/tests']);
+  assert.deepEqual(first.body.skills.find(({ id }) => id === 'alpha/core'), {
+    id: 'alpha/core', name: 'core (alpha)',
+    description: 'Core implementation in alpha. Proposal only; the Orchestrator approves and Hermes picks the worker.',
+    tags: ['alpha', 'core']
+  });
+  assert.doesNotMatch(first.raw, /internal-worker|coord-agent|claude|private-|caller-controlled/i);
+  const conditional = { ...headers, 'if-none-match': first.headers.etag };
+  const unchanged = await g.request({ headers: conditional });
+  assert.equal(unchanged.status, 304);
+  assert.equal(unchanged.raw, '');
+  assert.equal(unchanged.headers.etag, first.headers.etag);
+
+  lanes.push({ agent: 'another-worker', capabilities: ['ui'] });
+  g.writeFleet('alpha', { policy: { coordinators: ['coord-agent'] }, lanes });
+  const changed = await g.request({ headers: conditional });
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.etag, first.headers.etag);
+  assert.ok(changed.body.skills.some(({ id }) => id === 'alpha/ui'));
+  assert.deepEqual((await g.request({ headers: { 'x-projects': 'beta' } })).body.skills.map(({ id }) => id), ['beta/tests']);
+});
+
+test('the HTTP boundary authenticates requests and refuses Origin, unknown routes and oversized bodies', async (t) => {
+  const seen = [];
+  const g = await setup(t, {
+    authenticate: async (req) => {
+      seen.push(req.url);
+      return req.headers['x-deny'] ? { ok: false, status: 401 } : { ok: true, caller: 'alice', projects: '*' };
+    }
+  });
+  for (const [method, path] of [['GET', CARD], ['POST', '/rpc'], ['GET', '/missing']]) {
+    assert.equal((await g.request({ method, path, headers: { origin: '', 'x-deny': 'yes' } })).status, 403);
+  }
+  assert.deepEqual(seen, [CARD, '/rpc', '/missing']);
+  assert.equal((await g.request({ path: '/missing', headers: { 'x-deny': 'yes' } })).status, 401);
+  assert.deepEqual(await g.request({ path: '/missing' }).then(({ status, raw }) => [status, raw]), [404, '']);
+  assert.equal((await g.request({ path: '/rpc' })).status, 404);
+  assert.equal((await g.request({
+    method: 'POST', path: '/rpc', chunks: [Buffer.alloc(256 * 1024), Buffer.from('{')]
+  })).status, 413);
+  assert.equal((await g.request({
+    method: 'POST', path: '/rpc', headers: { 'content-length': String(256 * 1024 + 1) },
+    chunks: [Buffer.alloc(256 * 1024 + 1)]
+  })).status, 413);
+  assert.deepEqual(g.journal('proposals'), []);
+});
+
+test('default authentication uses the socket and exposes all loopback projects', async (t) => {
+  const g = await setup(t, { authenticate: undefined });
+  const { body } = await g.request({ headers: { 'x-forwarded-for': '203.0.113.1' } });
+  assert.deepEqual(body.supportedInterfaces.map(({ tenant }) => tenant), ['alpha', 'beta']);
+  const denied = { statusCode: 200, end() {} };
+  await g.handle({ method: 'GET', url: CARD, headers: { host: 'localhost', 'x-forwarded-for': '127.0.0.1' },
+    socket: { remoteAddress: '203.0.113.1' } }, denied);
+  assert.equal(denied.statusCode, 401);
+});
+
+test('intake writes a private receipt before its proposal and deduplicates concurrent retries', async (t) => {
+  const g = await setup(t);
+  const results = await Promise.all([g.send(message('intake'), {
+    configuration: { returnImmediately: false }, metadata: { skill: 'alpha/core', agent: 'injected-worker' }
+  }), g.send(message('intake'), { metadata: { skill: 'alpha/core' } })]);
+  const task = results[0].result.task;
+  assert.deepEqual(results[1].result.task, task);
+  assert.deepEqual(task, {
+    id: 'a2a-00000000-0000-4000-8000-000000000001', contextId: '00000000-0000-4000-8000-000000000002',
+    status: { state: 'TASK_STATE_SUBMITTED', timestamp: AT,
+      message: { role: 'ROLE_AGENT', parts: [{ text: 'awaiting orchestrator approval' }] } },
+    artifacts: []
+  });
+  assert.deepEqual(g.journal('receipts'), [{ schema: 1, caller: 'alice', messageId: 'intake', taskId: task.id, at: AT }]);
+  assert.deepEqual(g.journal('proposals'), [{
+    schema: 1, taskId: task.id, contextId: task.contextId, caller: 'alice', project: 'alpha', skill: 'alpha/core',
+    request: REQUEST, notes: [], state: 'proposed', brief: null, assessmentId: null, reason: null,
+    summary: null, question: null, createdAt: AT, updatedAt: AT, channel: 'a2a'
+  }]);
+  assert.equal(g.events.length, 1);
+  assert.equal(g.events[0].type, 'objective.proposed');
+  assert.deepEqual(g.events[0].data, { taskId: task.id, project: 'alpha', caller: 'alice' });
+  assert.doesNotMatch(JSON.stringify(g.events), /Caller supplied|injected-worker|taskPackage/);
+  for (const [file, mode] of [['', 0o700], ['/receipts.jsonl', 0o600], ['/proposals.jsonl', 0o600]]) {
+    assert.equal(fs.statSync(`${g.stateDir}/a2a${file}`).mode & 0o777, mode);
+  }
+
+  const other = await g.send(message('intake'), { metadata: { skill: 'beta/tests' } }, { 'x-caller': 'bob' });
+  assert.notEqual(other.result.task.id, task.id);
+  assert.equal(g.proposals.get(other.result.task.id).skill, null);
+  assert.equal((await g.send(message('intake'), { tenant: 'beta' })).error.code, -32001);
+});
+
+test('a failed proposal write leaves a receipt and a retry cannot reopen intake', async (t) => {
+  const g = await setup(t);
+  const proposalFile = `${g.stateDir}/a2a/proposals.jsonl`;
+  fs.mkdirSync(`${g.stateDir}/a2a`, { recursive: true });
+  // The target is absent on reads, while creating it through the dangling link fails.
+  fs.symlinkSync(`${g.stateDir}/missing-parent/proposals.jsonl`, proposalFile);
+  assert.equal((await g.send(message('interrupted'))).error.code, -32603);
+  assert.equal(g.journal('receipts').length, 1);
+  fs.unlinkSync(proposalFile);
+  assert.equal((await g.send(message('interrupted'))).error.code, -32001);
+  assert.equal(g.journal('receipts').length, 1);
+  assert.deepEqual(g.journal('proposals'), []);
+  assert.deepEqual(g.events, []);
+});
+
+test('SendMessage validates tenant, role, message id and text parts before recording', async (t) => {
+  const g = await setup(t);
+  for (const [params, headers, code] of [
+    [{ message: message('id') }, {}, -32602],
+    [{ tenant: '../alpha', message: message('id') }, {}, -32001],
+    [{ tenant: 'alpha', message: message('id') }, { 'x-projects': 'beta' }, -32001],
+    [{ tenant: 'alpha', message: message('id', { role: 'ROLE_AGENT' }) }, {}, -32602],
+    [{ tenant: 'alpha', message: message('') }, {}, -32602],
+    [{ tenant: 'alpha', message: message('id', { parts: [] }) }, {}, -32602],
+    [{ tenant: 'alpha', message: message('id', { parts: [{ text: '  ' }] }) }, {}, -32602],
+    [{ tenant: 'alpha', message: message('id', { parts: [{ data: { any: 'thing' } }] }) }, {}, -32005],
+    [{ tenant: 'alpha', message: message('id', { parts: [{ text: REQUEST, raw: 'YQ==' }] }) }, {}, -32005],
+    [{ tenant: 'alpha', message: message('id', { parts: [{ file: { uri: 'https://example.com' } }] }) }, {}, -32005]
+  ]) {
+    const { error } = await g.rpc('SendMessage', params, headers);
+    assert.equal(error.code, code);
+    if (code === -32001) assert.equal(error.message, 'task not found');
+  }
+  assert.deepEqual(g.journal('receipts'), []);
+  assert.deepEqual(g.journal('proposals'), []);
+});
+
+test('clarifications are bounded private notes and retries never append twice', async (t) => {
+  const g = await setup(t);
+  const fresh = await g.send(message('new', { parts: [{ text: 'first' }, { text: 'x'.repeat(20_000) }] }));
+  const id = fresh.result.task.id;
+  assert.equal(g.proposals.get(id).request, `first\n${'x'.repeat(19_994)}`);
+  const note = message('clarify', { taskId: id, parts: [{ text: 'z'.repeat(5000) }] });
+  assert.equal((await g.send(note, {}, { 'x-caller': 'bob' })).error.code, -32001);
+  assert.equal((await g.send(note)).result.task.id, id);
+  assert.equal((await g.send(note)).result.task.id, id);
+  assert.deepEqual(g.proposals.get(id).notes, [{ at: AT, text: 'z'.repeat(4000) }]);
+  assert.equal(g.events.length, 1);
+  g.proposals.update(id, { state: 'rejected', reason: 'Rejected by Claude' });
+  assert.equal((await g.send({ ...note, messageId: 'late' })).error.code, -32004);
+  assert.equal(g.proposals.get(id).notes.length, 1);
+});
+
+test('scoped reads and cancellation hide other callers and tenants', async (t) => {
+  const g = await setup(t);
+  const { id } = (await g.send(message('alpha'))).result.task;
+  const { id: beta } = (await g.send(message('beta'), { tenant: 'beta' })).result.task;
+  const { id: bob } = (await g.send(message('bob'), {}, { 'x-caller': 'bob' })).result.task;
+  for (const method of ['GetTask', 'CancelTask']) {
+    for (const params of [{ tenant: 'alpha', id: beta }, { tenant: 'alpha', id: bob }, { tenant: 'beta', id }]) {
+      assert.deepEqual((await g.rpc(method, params)).error, { code: -32001, message: 'task not found' });
+    }
+  }
+  assert.equal((await g.get(id)).id, id);
+  assert.deepEqual((await g.rpc('ListTasks', { tenant: 'alpha' })).result.tasks.map((task) => task.id), [id]);
+  assert.deepEqual((await g.rpc('ListTasks', { tenant: 'beta' })).result.tasks.map((task) => task.id), [beta]);
+  assert.deepEqual(g.proposals.list({ project: 'alpha' }).map((p) => p.taskId), [bob, id]);
+});
+
+test('ListTasks pages newest first with a default of 50 and an upper bound of 100', async (t) => {
+  const g = await setup(t);
+  const ids = [];
+  for (let i = 0; i < 102; i += 1) ids.unshift((await g.send(message(`task-${i}`))).result.task.id);
+  const first = (await g.rpc('ListTasks', { tenant: 'alpha' })).result;
+  assert.deepEqual(first.tasks.map(({ id }) => id), ids.slice(0, 50));
+  assert.equal(first.pageSize, 50);
+  assert.equal(first.totalSize, 102);
+  assert.ok(first.nextPageToken);
+  const second = (await g.rpc('ListTasks', { tenant: 'alpha', pageSize: 200, pageToken: first.nextPageToken })).result;
+  assert.deepEqual(second.tasks.map(({ id }) => id), ids.slice(50));
+  assert.equal(second.nextPageToken, '');
+  assert.equal(second.pageSize, 100);
+  assert.equal((await g.rpc('ListTasks', { tenant: 'alpha', pageSize: 999 })).result.tasks.length, 100);
+  assert.equal((await g.rpc('ListTasks', { tenant: 'alpha', pageToken: 'invalid!' })).error.code, -32602);
+});
+
+test('cancellation closes a proposal or records a request against approved work', async (t) => {
+  const g = await setup(t);
+  const { id } = (await g.send(message('cancel-proposal'))).result.task;
+  const cancel = (id) => g.rpc('CancelTask', { tenant: 'alpha', id });
+  assert.equal((await cancel(id)).result.task.status.state, 'TASK_STATE_CANCELED');
+  assert.equal(g.proposals.get(id).state, 'canceled');
+  assert.equal((await cancel(id)).error.code, -32002);
+
+  const { id: approved } = (await g.send(message('cancel-approved'))).result.task;
+  g.proposals.update(approved, { state: 'approved', assessmentId: 'asm-one' });
+  g.jobs.set('asm-one', { state: 'queued' });
+  assert.equal((await cancel(approved)).result.task.status.state, 'TASK_STATE_SUBMITTED');
+  assert.equal(g.proposals.get(approved).cancelRequested, AT);
+  assert.equal(g.proposals.get(approved).state, 'approved');
+  g.jobs.set('asm-one', { state: 'dispatched' });
+  assert.equal((await cancel(approved)).result.task.status.state, 'TASK_STATE_WORKING');
+  const events = g.events.filter(({ type }) => type === 'objective.cancel.requested');
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].data, { taskId: approved, project: 'alpha', caller: 'alice' });
+});
+
+test('Task state projects every assessment phase and only publishes approved status text', async (t) => {
+  const g = await setup(t);
+  const { id } = (await g.send(message('states'))).result.task;
+  for (const [proposal, assessment, expected, statusText] of [
+    [{ state: 'proposed' }, 'dispatched', 'SUBMITTED', 'awaiting orchestrator approval'],
+    [{}, 'queued', 'SUBMITTED', 'approved; waiting for a worker'],
+    [{}, 'assessing', 'SUBMITTED', 'approved; waiting for a worker'],
+    [{}, 'running', 'SUBMITTED', 'approved; waiting for a worker'],
+    [{}, 'qualified', 'SUBMITTED', 'approved; waiting for a worker'],
+    [{}, 'dispatched', 'WORKING', 'in progress'],
+    [{}, 'verifying', 'WORKING', 'in review'],
+    [{ question: 'Which file?' }, 'awaiting-orchestrator', 'INPUT_REQUIRED', 'Which file?'],
+    [{ question: 'Which file?' }, 'needs-clarification', 'INPUT_REQUIRED', 'Which file?'],
+    [{}, 'awaiting-orchestrator', 'WORKING', 'in progress'],
+    [{}, 'needs-clarification', 'WORKING', 'in progress'],
+    [{ summary: 'Pending merge' }, 'accepted', 'WORKING', 'in review'],
+    [{ summary: 'Merged', mergeCommit: 'abcdef123' }, 'accepted', 'COMPLETED', 'Merged'],
+    [{}, 'failed', 'WORKING', 'in progress'],
+    [{}, 'blocked', 'WORKING', 'in progress'],
+    [{ reason: 'Closed by Claude' }, 'failed', 'FAILED', 'Closed by Claude'],
+    [{ reason: 'Closed by Claude' }, 'blocked', 'FAILED', 'Closed by Claude'],
+    [{ state: 'rejected', reason: 'Declined' }, 'accepted', 'REJECTED', 'Declined'],
+    [{ state: 'canceled', reason: 'No longer needed' }, 'accepted', 'CANCELED', 'No longer needed'],
+    [{}, 'cancelled', 'CANCELED', 'canceled'],
+    [{}, 'superseded', 'CANCELED', 'canceled']
+  ]) {
+    g.proposals.update(id, { state: 'approved', assessmentId: 'asm-one', question: null, summary: null,
+      mergeCommit: null, reason: null, ...proposal });
+    g.jobs.set('asm-one', { state: assessment, summary: 'internal-worker broke /home/private/log' });
+    const task = await g.get(id);
+    assert.equal(task.status.state, `TASK_STATE_${expected}`);
+    assert.deepEqual(task.status.message, { role: 'ROLE_AGENT', parts: [{ text: statusText }] });
+    assert.doesNotMatch(JSON.stringify(task), /internal-worker|\/home\/private|Caller supplied/);
+    if (expected !== 'COMPLETED') assert.deepEqual(task.artifacts, []);
+  }
+  g.proposals.update(id, { state: 'approved' });
+  g.jobs.set('asm-one', { state: 'superseded', supersededBy: 'asm-two' });
+  g.jobs.set('asm-two', { state: 'dispatched' });
+  assert.equal((await g.get(id)).status.state, 'TASK_STATE_WORKING');
+});
+
+test('completed artifact includes only verdict fields, with findings scrubbed', async (t) => {
+  const g = await setup(t);
+  const { id } = (await g.send(message('complete'))).result.task;
+  g.proposals.update(id, { state: 'approved', assessmentId: 'asm-one', summary: 'Fixed parser', mergeCommit: 'abcdef123' });
+  g.jobs.set('asm-one', { state: 'accepted', steps: { reviewGate: { verdicts: [
+    { ok: true, jobId: 'private-job', reportMd: 'internal-worker', verdict: { verdict: 'accept', reviewer: 'private-agent/private-model',
+      findings: [{ id: 'N1', severity: 'note', file: '/home/private/worktree.js', line: 1,
+        summary: 'Check (/home/private/worktree.js:1), file:///tmp/private-log, "/home/private log", and API_KEY=sk-abcdefghijklmnop' }] } }
+  ] } } });
+  const task = await g.get(id);
+  assert.deepEqual(task.artifacts, [{ artifactId: 'result', name: 'result', parts: [{ data: {
+    summary: 'Fixed parser', mergeCommit: 'abcdef123', verdicts: [{ verdict: 'accept',
+      findings: [{ id: 'N1', severity: 'note', summary: 'Check (<path>), <path>, "<path>", and API_KEY=sk-…mnop' }] }]
+  } }] }]);
+  assert.doesNotMatch(JSON.stringify(task), /private-|\/home\/|abcdefghijkl/);
+});
+
+test('JSON-RPC returns version, method, parse and invalid request errors', async (t) => {
+  const g = await setup(t);
+  assert.equal((await g.rpc('ListTasks', { tenant: 'alpha' }, { 'a2a-version': '0.3' })).error.code, -32009);
+  assert.equal((await g.rpc('ListTasks', { tenant: 'alpha' }, { 'a2a-version': '1.0' })).result.tasks.length, 0);
+  assert.equal((await g.rpc('toString', {})).error.code, -32601);
+  const post = (raw) => g.request({ method: 'POST', path: '/rpc', chunks: [raw] });
+  assert.deepEqual((await post('{"broken":')).body, {
+    jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' }
+  });
+  assert.equal((await post('null')).body.error.code, -32600);
+});
