@@ -94,14 +94,13 @@ test('manual capacity overrides work for providers without a probe', () => {
 
 const creditAt = '2026-11-28T10:00:00.000Z';
 
-test('the credit cooldown overlays capacity until expiry and preserves underlying headroom', () => {
+test('an open credit mark overlays capacity and preserves the underlying headroom', () => {
   const capacity = { status: 'busy', tokenHeadroom: 'low', tokenSource: 'recent billing failures' };
-  const until = Date.parse(creditAt) + 6 * 3600e3;
-  assert.deepEqual(creditFailureCapacity(capacity, creditAt, { now: until - 1 }), {
-    ...capacity, tokenHeadroom: 'exhausted', tokenSource: `credits failure ${creditAt}`
+  assert.deepEqual(creditFailureCapacity(capacity, creditAt), {
+    ...capacity, tokenHeadroom: 'exhausted', tokenSource: `credits failure ${creditAt}; cleared by the operator`
   });
-  assert.equal(creditFailureCapacity(capacity, creditAt, { now: until }), capacity);
-  assert.equal(creditFailureCapacity(capacity, 'invalid', { now: until }), capacity);
+  assert.equal(creditFailureCapacity(capacity, 'invalid'), capacity);
+  assert.equal(capacity.tokenHeadroom, 'low');
 });
 const creditOptions = {
   agents: [{ id: 'dsh', bin: 'dsh' }, agents[1]],

@@ -3,16 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ASSESSMENT_DEFAULTS, createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { spawnSync } from 'node:child_process';
+import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { planRecovery } from '../src/delegation.mjs';
 import { createPlanStore } from '../src/plan.mjs';
+import { readProviderCredits } from '../src/provider-credit.mjs';
 
-function setup(t, maxAttempts = 2, taskRecovery = null, { config, recovery, impact } = {}) {
+function setup(t, maxAttempts = 2, taskRecovery = null, { recovery, impact } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-recovery-budget-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'jobs.jsonl');
+  const creditFile = path.join(dir, 'provider-credits.json');
   const store = createAssessmentStore({ file });
   const events = [];
+  const inbox = [];
   const statuses = new Map();
   let now = Date.now();
   const agents = ['codex', 'pi', 'codebuddy'].map((id) => ({
@@ -20,13 +24,14 @@ function setup(t, maxAttempts = 2, taskRecovery = null, { config, recovery, impa
     models: [{ id: 'test', available: true }], capacity: { status: 'idle', tokenHeadroom: 'ok' }
   }));
   const options = {
-    config, now: () => now, readEvents: () => [],
+    now: () => now, readEvents: () => [],
     planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', lanes: agents.map(({ id }) => ({
       agent: id, lane: 'core', model: 'test', capabilities: ['core'], permissions: []
     })), policy: { recovery: { maxAttempts, unknown: 'reassign' } } }),
     readRegistrySnapshot: () => null, readRegistryVersion: () => null,
     readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents, policy: { rules: { core: agents.map(({ id }) => id) } } }),
+    readProviderCredits: (clock) => readProviderCredits(creditFile, { now: clock }),
     readRoles: () => ({ reviewer: { reviewerPolicy: 'disabled' } }),
     readRunStatus: async (root, branch) => statuses.get(branch),
     aa: async () => ({ ok: false, error: 'offline fixture' }),
@@ -34,7 +39,8 @@ function setup(t, maxAttempts = 2, taskRecovery = null, { config, recovery, impa
     ranking: async () => ({ ok: false, error: 'offline fixture' }),
     assess: async () => ({ ok: true, outcome: 'accept' }),
     dispatch: async () => ({ ok: true }),
-    record: (e) => { events.push(e); return {}; }, inbox: () => {}, routingLog: () => {}
+    record: (event) => { events.push(event); return { event }; },
+    inbox: (event) => inbox.push(event), routingLog: () => {}
   };
   const assessor = createAssessor({ ...options, store });
   const submit = (id, runner = assessor, dispatch = false, project = 'test') => runner.submit({
@@ -63,7 +69,20 @@ function setup(t, maxAttempts = 2, taskRecovery = null, { config, recovery, impa
     return result;
   };
   return {
-    store, assessor, initial, dispatch, fail, events, submit,
+    store, assessor, initial, dispatch, fail, events, inbox, submit, agents,
+    cli: (...args) => {
+      const result = spawnSync(process.execPath, ['src/hermes-cli.mjs', ...args], {
+        cwd: new URL('..', import.meta.url), encoding: 'utf8',
+        env: { ...process.env, AGENT2MIND_STATE: dir, AGENT2MIND_DATA: dir,
+          AGENT2MIND_ASSESSMENTS: file, AGENT2MIND_CAPABILITIES: path.join(dir, 'capabilities.json') }
+      });
+      assert.ifError(result.error);
+      return result;
+    },
+    setCredits: (status, at = new Date(now).toISOString(), provider = 'openrouter') => fs.writeFileSync(creditFile, JSON.stringify({
+      at: new Date(now).toISOString(),
+      providers: { [provider]: { status, at } }
+    })),
     restart: () => createAssessor({ ...options, store: createAssessmentStore({ file }) }),
     advance: (ms) => { now += ms; },
     complete: async (id) => {
@@ -187,35 +206,104 @@ test('a manual replacement uses one budget slot even if reassessed', async (t) =
   assert.match(exhausted.job.summary, /recovery budget used \(2\/2\)/);
 });
 
-test('the assessor defaults to a six-hour credit cooldown', () => {
-  assert.equal(ASSESSMENT_DEFAULTS.creditCooldownHours, 6);
+test('credit exhaustion survives restart and seven hours until the operator clears it', async (t) => {
+  const s = setup(t, 0);
+  const failure = await s.fail(s.initial.id, creditFailure);
+  const mark = failure.job.failure.at;
+  const signal = failure.recommendation.signal;
+
+  const restarted = s.restart();
+  const reassessment = restarted.decide({ assessmentId: s.initial.id, decision: 'reassess', by: 'claude' });
+  assert.equal(reassessment.job.run, 2);
+  s.advance(7 * 3600e3);
+  const dry = await restarted.run(s.submit('dry', restarted).id);
+  assert.equal(dry.job.steps.local.proposed.agent, 'pi');
+  assert.ok(dry.job.steps.local.ineligible.find((row) => row.agent === 'codex')
+    .reasons.includes(`capacity exhausted (credits failure ${mark}; cleared by the operator)`));
+
+  const listing = s.cli('dry', '--json');
+  assert.equal(listing.status, 0, listing.stderr);
+  assert.deepEqual(JSON.parse(listing.stdout).map(({ agent, at, signal }) => ({ agent, at, signal })), [
+    { agent: 'codex', at: mark, signal }
+  ]);
+  const clear = s.cli('clear-dry', 'codex', '--note', 'Topped up');
+  assert.equal(clear.status, 0, clear.stderr);
+  assert.match(clear.stdout, /^[^\n]*codex[^\n]*\n$/);
+  assert.deepEqual(s.store.creditOutcome('codex'), {
+    agent: 'codex', at: s.store.creditOutcome('codex').at, exhausted: false, clearedBy: 'operator', note: 'Topped up'
+  });
+  const after = await restarted.run(s.submit('after', restarted).id);
+  assert.equal(after.job.steps.local.proposed.agent, 'codex');
+  assert.deepEqual(JSON.parse(s.cli('dry', '--json').stdout), []);
+
+  for (const agent of ['missing', 'codex']) {
+    const result = s.cli('clear-dry', agent);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, new RegExp(agent));
+  }
+  const next = s.submit('dry-again');
+  s.dispatch(next.id);
+  await s.fail(next.id, creditFailure);
+  assert.equal(s.cli('clear-dry', 'codex').status, 0);
+  assert.deepEqual(JSON.parse(s.cli('dry', '--json').stdout), []);
 });
 
-for (const cooldown of [6, 2]) {
-  test(`credit exhaustion persists across restart until the ${cooldown}-hour cooldown ends`, async (t) => {
-    const config = cooldown === 6 ? undefined : { creditCooldownHours: cooldown };
-    const s = setup(t, 0, null, { config });
-    s.store.put({ ...s.store.get(s.initial.id), state: 'queued', steps: {} });
-    const before = await s.assessor.run(s.initial.id);
-    assert.equal(before.job.steps.dispatch.agent, 'codex');
-    const failure = await s.fail(s.initial.id, creditFailure);
+test('only a newer ok balance for the billing provider clears a dry mark', async (t) => {
+  const s = setup(t, 0);
+  s.agents[0].capacity.provider = 'openrouter';
+  const failure = await s.fail(s.initial.id, creditFailure);
+  s.advance(1000);
+  s.setCredits('ok', failure.job.failure.at);
+  const unchanged = await s.assessor.run(s.submit('same-time').id);
+  assert.equal(unchanged.job.steps.local.proposed.agent, 'pi');
+  s.setCredits('ok', undefined, 'deepseek');
+  const unrelated = await s.assessor.run(s.submit('different-provider').id);
+  assert.equal(unrelated.job.steps.local.proposed.agent, 'pi');
+  for (const status of ['low', 'empty', 'unknown']) {
+    s.setCredits(status);
+    const dry = await s.assessor.run(s.submit(status).id);
+    assert.equal(dry.job.steps.local.proposed.agent, 'pi', status);
+  }
+  s.setCredits('ok');
+  const after = await s.assessor.run(s.submit('ok').id);
+  assert.equal(after.job.steps.local.proposed.agent, 'codex');
+  s.advance(25 * 3600e3);
+  const restarted = s.restart();
+  const stale = await restarted.run(s.submit('stale-cache', restarted).id);
+  assert.equal(stale.job.steps.local.proposed.agent, 'codex');
+});
 
-    const restarted = s.restart();
-    const reassessment = restarted.decide({ assessmentId: s.initial.id, decision: 'reassess', by: 'claude' });
-    assert.equal(reassessment.job.run, 2);
-    s.advance(cooldown * 3600e3 - 1);
-    const dry = await restarted.run(s.submit('dry', restarted).id);
-    assert.equal(dry.job.steps.local.proposed.agent, 'pi');
-    assert.ok(dry.job.steps.local.ineligible.find((row) => row.agent === 'codex')
-      .reasons.includes(`capacity exhausted (credits failure ${failure.job.failure.at})`));
+test('Hermes sends one operator report per dry period and none for rate limits', async (t) => {
+  const s = setup(t, 0);
+  s.agents[0].capacity.provider = 'openrouter';
+  const first = await s.fail(s.initial.id, creditFailure);
+  const repeat = s.submit('repeat');
+  s.dispatch(repeat.id);
+  s.advance(1000);
+  await s.fail(repeat.id, creditFailure);
+  const rateLimited = s.submit('rate-limited');
+  s.dispatch(rateLimited.id, 'pi');
+  await s.fail(rateLimited.id, '429 rate limit resets in 2 hours');
+  assert.equal(s.store.creditOutcome('pi'), undefined);
 
-    s.advance(1);
-    const after = await restarted.run(s.submit('after', restarted).id);
-    assert.equal(after.job.steps.local.proposed.agent, 'codex');
-  });
-}
+  const notices = () => s.events.filter((event) => event.type === 'supervision.report' && event.data.notifyUser);
+  const [notice] = notices();
+  assert.equal(notices().length, 1);
+  assert.equal(notice.to, 'claude');
+  assert.equal(notice.detail, `Agent codex is out of credit (openrouter, signal ${first.recommendation.signal}). Its work is forwarded to other agents. Top up, then run: node src/hermes-cli.mjs clear-dry codex`);
+  assert.deepEqual(s.inbox.filter((event) => event.data.notifyUser), [notice]);
 
-test('a later successful worker completion clears the credit cooldown across restart', async (t) => {
+  s.advance(1000);
+  s.setCredits('ok');
+  await s.assessor.run(s.submit('provider-restored').id);
+  const next = s.submit('new-dry-period');
+  s.dispatch(next.id);
+  s.advance(1000);
+  await s.fail(next.id, creditFailure);
+  assert.equal(notices().length, 2);
+});
+
+test('a later successful worker completion clears the dry mark across restart', async (t) => {
   const s = setup(t, 0);
   const success = s.submit('success');
   s.dispatch(success.id);

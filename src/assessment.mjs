@@ -8,6 +8,7 @@ import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { findModelAvailabilityRow, recommendFromCapabilities } from './capabilities.mjs';
 import { creditFailureCapacity, laneModelAvailability } from './capacity.mjs';
+import { billingProvider, readProviderCredits } from './provider-credit.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import { readRunStatus } from './completion.mjs';
 import { materializeArtifacts } from './artifact-commit.mjs';
@@ -57,7 +58,6 @@ const STATUS_ERROR_LIMIT = 5;
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
   assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
-  creditCooldownHours: 6,
   policyTtlMs: 24 * 60 * 60 * 1000,     // JEV-reviewed routine policy lifetime
   leaseMs: 5 * 60 * 1000,               // a running job is resumable after this
   maxCandidates: 3,                     // external lookups are made for this many lanes
@@ -199,24 +199,32 @@ class AssessmentRunStopped extends Error {
 const stoppedDuringRun = (job) => job?.state === 'cancelled' || job?.state === 'superseded';
 
 // Use the journal's outcome timestamps, since ingestion can be delayed or
-// happen out of order. For equal timestamps keep the credit failure.
-function latestCreditOutcomes(jobs) {
+// happen out of order. A failure wins a tie with a completion, and the
+// operator can clear a mark recorded in the same millisecond.
+function newerCreditOutcome(outcome, previous) {
+  const at = Date.parse(outcome.at);
+  if (!Number.isFinite(at)) return false;
+  if (!previous) return true;
+  const delta = at - Date.parse(previous.at);
+  return delta > 0 || (delta === 0 && (outcome.clearedBy === 'operator'
+    || (outcome.exhausted && previous.clearedBy !== 'operator')));
+}
+
+function latestCreditOutcomes(records) {
   const latest = new Map();
   const add = (outcome) => {
-    if (!outcome.agent || !Number.isFinite(Date.parse(outcome.at))) return;
-    const previous = latest.get(outcome.agent);
-    const delta = previous ? Date.parse(outcome.at) - Date.parse(previous.at) : Infinity;
-    if (delta > 0 || (delta === 0 && outcome.exhausted)) latest.set(outcome.agent, outcome);
+    if (outcome.agent && newerCreditOutcome(outcome, latest.get(outcome.agent))) latest.set(outcome.agent, outcome);
   };
-  for (const job of jobs) {
+  for (const job of records) {
+    if (job.clearedBy) { add(job); continue; }
     for (const outcome of job.previousCreditOutcomes || []) add(outcome);
     const completion = job.steps?.completion;
     if (completion?.state === 'done' && completion.exit === 0 && completion.commits > 0) {
       add({ agent: job.steps.dispatch?.agent, at: completion.completedAt, exhausted: false });
     }
-    if (job.creditFailure) add(job.creditFailure);
+    if (job.creditFailure) add({ signal: job.failure?.recommendation?.signal, ...job.creditFailure });
     else if (job.failure?.recommendation?.failureClass === 'credits') {
-      add({ agent: job.failure.agent, at: job.failure.at, exhausted: true });
+      add({ agent: job.failure.agent, at: job.failure.at, exhausted: true, signal: job.failure.recommendation.signal });
     }
   }
   return latest;
@@ -268,6 +276,8 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     try { return JSON.parse(text); }
     catch { return null; } // Incomplete or malformed record.
   };
+  // Clear records share the assessment journal and lock but are not jobs.
+  const journalKey = (record) => record?.id || (record?.clearedBy && record.agent ? `credit-clear:${record.agent}` : null);
   const readRecords = (raw, keyOf) => {
     const records = new Map();
     let start = 0;
@@ -350,9 +360,10 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       const data = readRange(fd, offset, stat.size - offset);
       const raw = reload || !tail.length ? data : Buffer.concat([tail, data]);
       // Stage records before changing the cache so a failed read can be retried.
-      const { records: updatedJobs, tail: rest } = readRecords(raw, (job) => job?.id);
+      const { records: updatedJobs, tail: rest } = readRecords(raw, journalKey);
       const nextTail = Buffer.from(rest);
       const provisional = nextTail.length ? parseRecord(nextTail) : null;
+      const provisionalKey = journalKey(provisional);
       const fingerprintData = reload || data.length >= 4096 ? data : Buffer.concat([probe, data]);
       const nextSnapshot = {
         dev: stat.dev,
@@ -371,8 +382,8 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         for (const [id, job] of updatedJobs) jobs.set(id, job);
       }
       tailUndo = null;
-      if (provisional?.id) {
-        const { id } = provisional;
+      if (provisionalKey) {
+        const id = provisionalKey;
         tailUndo = { id, had: jobs.has(id), value: jobs.get(id) };
         jobs.set(id, provisional);
       }
@@ -405,9 +416,13 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
   const store = {
     file,
     writtenBytes() { return bytesWritten; },
-    list() { return [...readAll().values()].map((job) => structuredClone(job)); },
+    list() { return [...readAll().values()].filter((job) => job.id).map((job) => structuredClone(job)); },
     get(id) { const job = readAll().get(id); return job ? structuredClone(job) : null; },
     creditOutcome(agent) { return structuredClone(latestCreditOutcomes(readAll().values()).get(agent)); },
+    dryAgents() {
+      return structuredClone(new Map([...latestCreditOutcomes(readAll().values())]
+        .filter(([, outcome]) => outcome.exhausted)));
+    },
     put(job, { duringRun = false } = {}) {
       return withLock(file, () => {
         // Serialize the run and terminal-state checks with decisions from other store writers.
@@ -574,13 +589,32 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         return write({ ...current, updatedAt: iso(now), steps: { ...current.steps, completion: { ...completion, claim } } });
       });
     },
-    recordCreditFailure(job, at) {
+    recordCreditFailure(job, at, signal, restoredAt) {
       return withLock(file, () => {
-        const current = readAll().get(job.id);
+        const all = readAll({ fresh: true });
+        const current = all.get(job.id);
         if (!current || current.run !== job.run || current.steps.completion?.claim?.id !== job.steps.completion?.claim?.id) return null;
         const agent = current.steps.dispatch?.agent;
-        if (!agent || current.creditFailure) return structuredClone(current);
-        return write({ ...current, creditFailure: { agent, at, exhausted: true } });
+        if (!agent || current.creditFailure) return { job: structuredClone(current), opened: false };
+        const creditFailure = { agent, at, exhausted: true, signal };
+        let previous = latestCreditOutcomes(all.values()).get(agent);
+        const restored = { agent, at: restoredAt, exhausted: false, clearedBy: 'provider', note: null };
+        // A balance refresh can arrive before Hermes sees the stopped run.
+        if (newerCreditOutcome(restored, previous)
+          && (previous?.exhausted || newerCreditOutcome(restored, creditFailure))) previous = write(restored);
+        return {
+          job: write({ ...current, creditFailure }),
+          opened: !previous?.exhausted && newerCreditOutcome(creditFailure, previous)
+        };
+      });
+    },
+    clearDryAgent(agent, { at = iso(Date.now()), clearedBy = 'operator', note = null } = {}) {
+      return withLock(file, () => {
+        const previous = latestCreditOutcomes(readAll({ fresh: true }).values()).get(agent);
+        if (!previous?.exhausted) return null;
+        const clear = { agent, at, exhausted: false, clearedBy, note };
+        if (clearedBy === 'operator' && Date.parse(at) < Date.parse(previous.at)) clear.at = previous.at;
+        return newerCreditOutcome(clear, previous) ? write(clear) : null;
       });
     },
     readPolicies() { try { return JSON.parse(fs.readFileSync(policies, 'utf8')); } catch { return { schema: 1, policies: {} }; } },
@@ -697,7 +731,7 @@ export function localEligibility({ task, caps, fleet, active = [], creditOutcome
     if (!agent) projectReason('not in the machine scan');
     else {
       const outcome = creditOutcomes.get(lane.agent);
-      const capacity = outcome?.exhausted ? creditFailureCapacity(agent.capacity, outcome.at, { now, creditCooldownHours: cfg.creditCooldownHours }) : agent.capacity;
+      const capacity = outcome?.exhausted ? creditFailureCapacity(agent.capacity, outcome.at) : agent.capacity;
       if (!agent.enabled || lane.enabled === false) projectReason('disabled');
       if (!agent.ready || lane.ready === false) projectReason('not ready');
       if (capacity?.tokenHeadroom === 'exhausted') projectReason(`capacity exhausted (${capacity.tokenSource})`);
@@ -884,6 +918,7 @@ export function createAssessor(overrides = {}) {
     now: overrides.now || (() => Date.now()),
     record: overrides.record || ((event) => recordCoordination(event)),
     readCaps: overrides.readCaps || (() => readCapabilitiesSnapshot()),
+    readProviderCredits: overrides.readProviderCredits || ((now) => readProviderCredits(undefined, { now })),
     // Current capability-registry version, or null when the registry has no snapshot.
     readRegistrySnapshot: overrides.readRegistrySnapshot || (() => { try { return createRegistryStore().current(); } catch { return null; } }),
     readRegistryVersion: overrides.readRegistryVersion || null,
@@ -961,8 +996,26 @@ export function createAssessor(overrides = {}) {
   const activeWork = (jobs) => jobs
     .filter((j) => j.state === 'dispatched')
     .map((j) => ({ project: j.project, taskId: j.taskId, files: j.task.files, agent: j.steps.dispatch && j.steps.dispatch.agent }));
+  const creditRestoredAt = (credits, provider) => {
+    const entry = provider && credits?.providers?.[provider];
+    return entry?.status === 'ok' ? entry.at : undefined;
+  };
+  const dryAgents = (caps) => {
+    const dry = store.dryAgents();
+    if (!dry.size) return dry;
+    const credits = deps.readProviderCredits(deps.now());
+    if (!credits) return dry;
+    const agents = (caps === undefined ? deps.readCaps() : caps)?.agents;
+    for (const [agent, mark] of dry) {
+      const provider = billingProvider(agents?.find((row) => row.id === agent) || { id: agent });
+      const at = creditRestoredAt(credits, provider);
+      if (Date.parse(at) > Date.parse(mark.at)
+        && store.clearDryAgent(agent, { at, clearedBy: 'provider' })) dry.delete(agent);
+    }
+    return dry;
+  };
   const liveEligibility = (task, caps, fleet, jobs = store.list()) => localEligibility({
-    task, caps, fleet, active: activeWork(jobs), creditOutcomes: latestCreditOutcomes(jobs), now: deps.now(), config: deps.config
+    task, caps, fleet, active: activeWork(jobs), creditOutcomes: dryAgents(caps), now: deps.now(), config: deps.config
   });
   const checkLocalEligibility = (task, caps, fleet, plan = task.planId ? deps.planStore.get(task.planId) : null, jobs) => {
     const planTask = plan?.tasks.find((row) => row.id === (task.planTaskId || task.id));
@@ -980,6 +1033,21 @@ export function createAssessor(overrides = {}) {
       data: { state, ...data }
     });
     if (rec && rec.event) deps.inbox(rec.event);
+  };
+  const markCreditFailure = (job, at, signal) => {
+    const agent = job.steps.dispatch?.agent;
+    const info = deps.readCaps()?.agents?.find((row) => row.id === agent);
+    const provider = billingProvider(info || { id: agent });
+    const restoredAt = provider ? creditRestoredAt(deps.readProviderCredits(deps.now()), provider) : undefined;
+    const result = store.recordCreditFailure(job, at, signal, restoredAt);
+    if (result?.opened) {
+      const account = provider ?? info?.capacity?.provider ?? 'provider unknown';
+      const detail = `Agent ${agent} is out of credit (${account}, signal ${signal}). Its work is forwarded to other agents. Top up, then run: node src/hermes-cli.mjs clear-dry ${agent}`;
+      const rec = emit(result.job, 'supervision.report', { to: 'claude', agent, status: 'provider-credit',
+        severity: 'high', detail, data: { notifyUser: true, provider: account, signal } });
+      if (rec?.event) deps.inbox(rec.event);
+    }
+    return result?.job;
   };
   const jobWriters = (persist, { duringRun = false } = {}) => {
     const stage = (job, name, value) => {
@@ -1267,11 +1335,9 @@ export function createAssessor(overrides = {}) {
       }
       // Evidence and JEV can take long enough for another job to report a
       // credit failure. Reassess before dispatch so any new lane gets its own verdict.
-      const credit = store.creditOutcome(local.proposed.agent);
-      const capacity = credit?.exhausted && creditFailureCapacity(null, credit.at, {
-        now: deps.now(), creditCooldownHours: deps.config.creditCooldownHours
-      });
-      if (capacity?.tokenHeadroom === 'exhausted') {
+      const credit = dryAgents().get(local.proposed.agent);
+      if (credit) {
+        const capacity = creditFailureCapacity(null, credit.at);
         return { ok: true, job: report(job, 'qualified',
           `Dispatch status: queued for reassessment — ${local.proposed.agent} capacity exhausted (${capacity.tokenSource}).`,
           { requires: ['capacity'] }) };
@@ -1359,6 +1425,7 @@ export function createAssessor(overrides = {}) {
   }
 
   const api = {
+    dryAgents: () => [...dryAgents().values()],
     deps,
     submit(input, { reassess = false, channel = null, sourceEventId = null } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
@@ -1403,7 +1470,7 @@ export function createAssessor(overrides = {}) {
       // A stopped worker's 402 is capacity evidence even if the task's plan
       // became stale or the recovery advice is still pending.
       if (failureClass.class === 'credits' && agent) {
-        job = store.recordCreditFailure(job, failedAt);
+        job = markCreditFailure(job, failedAt, failureClass.signal);
         if (!job) return { ok: true, duplicate: true, job: store.get(assessmentId) };
       }
       if (stoppedDuringRun(job)) return { ok: true, duplicate: true, job };
@@ -1657,7 +1724,7 @@ export function createAssessor(overrides = {}) {
             const failureClass = status.artifactError ? { class: 'task' }
               : classifyFailure({ log: status.logTail, exitCode: status.exit, commits: status.commits });
             if (failureClass.class === 'credits') {
-              job = store.recordCreditFailure(job, completion.completedAt);
+              job = markCreditFailure(job, completion.completedAt, failureClass.signal);
               if (!job || stoppedDuringRun(job)) continue;
             }
             job = report(job, 'awaiting-orchestrator', `Review worker failed on ${branch}: ${status.artifactError || status.state}, exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`, { requires: ['orchestrator-decision'] });
