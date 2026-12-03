@@ -10,10 +10,11 @@ import { spawnSync } from 'node:child_process';
 // see exactly what an install would write and run.
 
 export const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
+export const A2A_PORT = 7318;
 const DEFAULT_PORT = 7317;
 
 export function parseServiceArgs(argv = []) {
-  const opts = { port: DEFAULT_PORT, host: '127.0.0.1', state: '', name: '', dryRun: false, force: false };
+  const opts = { port: undefined, host: '127.0.0.1', state: '', name: '', dryRun: false, force: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => {
@@ -27,15 +28,23 @@ export function parseServiceArgs(argv = []) {
     else if (arg === '--name') opts.name = value();
     else if (arg === '--dry-run') opts.dryRun = true;
     else if (arg === '--force') opts.force = true;
+    else if (arg === '--a2a') opts.a2a = true;
     else throw new Error('unknown option: ' + arg);
   }
+  opts.port ??= opts.a2a ? A2A_PORT : DEFAULT_PORT;
   if (!Number.isInteger(opts.port) || opts.port < 1 || opts.port > 65535) throw new Error('--port must be 1-65535');
   if (opts.name && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(opts.name)) throw new Error('--name may hold letters, digits, dot, dash and underscore');
+  if (opts.a2a && opts.name) throw new Error('--a2a uses the fixed service name agent2mind-a2a');
   return opts;
 }
 
 /** The default port keeps the plain name; any other port gets its own unit, so two instances can coexist. */
-export const serviceName = (opts) => opts.name || (opts.port === DEFAULT_PORT ? 'agent2mind' : 'agent2mind-' + opts.port);
+export function serviceName(opts) {
+  if (opts.a2a) return 'agent2mind-a2a';
+  return opts.name || (opts.port === DEFAULT_PORT ? 'agent2mind' : 'agent2mind-' + opts.port);
+}
+
+const dashboardNeedsToken = (opts) => !opts.a2a && !LOOPBACK_HOSTS.has(opts.host);
 
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 // systemd: quote the value, escape backslash and quote, and double % (a specifier otherwise).
@@ -60,23 +69,30 @@ export function servicePlan(opts, {
 } = {}) {
   const name = serviceName(opts);
   const stateDir = opts.state ? path.resolve(opts.state) : path.join(home, '.config', 'agent2mind');
-  const needsToken = !LOOPBACK_HOSTS.has(opts.host);
+  const needsToken = dashboardNeedsToken(opts);
   if (needsToken && !token) throw new Error('a token is required to bind ' + opts.host);
-  const env = { PORT: String(opts.port), HOST: opts.host };
+  const env = opts.a2a
+    ? { A2M_A2A_GATEWAY: 'on', A2M_A2A_HOST: opts.host, A2M_A2A_PORT: String(opts.port) }
+    : { PORT: String(opts.port), HOST: opts.host };
   if (opts.state) env.AGENT2MIND_STATE = stateDir;
   // A service starts with a bare PATH; the dashboard finds the agent CLIs on PATH, so carry today's.
   if (pathEnv) env.PATH = [...new Set(pathEnv.split(path.delimiter).filter(Boolean))].join(path.delimiter);
   for (const [k, v] of Object.entries({ node, entry, stateDir, ...env })) assertSafe(k, v);
   const url = 'http://' + (opts.host.includes(':') ? '[' + opts.host + ']' : opts.host) + ':' + opts.port;
   const base = { name, url, stateDir, needsToken, files: [], commands: [], notes: [] };
+  if (opts.a2a && platform !== 'linux') {
+    return { ...base, kind: 'unsupported', notes: ['--a2a requires a Linux systemd user service'] };
+  }
 
   if (platform === 'linux') {
     const unitFile = path.join(home, '.config', 'systemd', 'user', name + '.service');
     const envFile = path.join(stateDir, name + '.service.env');
+    const program = opts.a2a ? path.join(path.dirname(entry), 'a2a-gateway.mjs') : entry;
+    const serviceOption = opts.a2a ? ' --a2a' : '';
     const lines = [
-      '# Written by `agent2mind install-service`; remove with `agent2mind uninstall-service`.',
+      '# Written by `agent2mind install-service' + serviceOption + '`; remove with `agent2mind uninstall-service' + serviceOption + '`.',
       '[Unit]',
-      'Description=agent2mind - coding-agent fleet dashboard (' + url + ')',
+      'Description=agent2mind - ' + (opts.a2a ? 'A2A gateway' : 'coding-agent fleet dashboard') + ' (' + url + ')',
       'After=network-online.target',
       'Wants=network-online.target',
       '',
@@ -84,8 +100,8 @@ export function servicePlan(opts, {
       'Type=simple',
       ...Object.entries(env).map(([k, v]) => 'Environment=' + unitQuote(k + '=' + v)),
       ...(needsToken ? ['EnvironmentFile=' + envFile.replace(/%/g, '%%')] : []),
-      'ExecStart=' + unitQuote(node) + ' ' + unitQuote(entry) + ' serve',
-      'Restart=always',
+      'ExecStart=' + unitQuote(node) + ' ' + unitQuote(program) + (opts.a2a ? '' : ' serve'),
+      'Restart=' + (opts.a2a ? 'on-failure' : 'always'),
       'RestartSec=3',
       '',
       '[Install]',
@@ -166,7 +182,7 @@ export function uninstallPlan(opts, { platform = process.platform, home = os.hom
       after: [['systemctl', '--user', 'daemon-reload']]
     };
   }
-  if (platform === 'darwin') {
+  if (platform === 'darwin' && !opts.a2a) {
     const label = 'com.mindtalk69.' + name;
     return {
       kind: 'launchd', name, remove: [path.join(home, 'Library', 'LaunchAgents', label + '.plist')],
@@ -239,7 +255,7 @@ export function runServiceCli(cmd, argv, { entry, log = console.log, error = con
     error('install it first, then run install-service again:  npm install -g agent2mind');
     return 1;
   }
-  const needsToken = !LOOPBACK_HOSTS.has(opts.host);
+  const needsToken = dashboardNeedsToken(opts);
   const token = needsToken ? (process.env.A2M_TOKEN || crypto.randomBytes(24).toString('hex')) : '';
   let plan;
   try { plan = servicePlan(opts, { entry, token }); } catch (e) { error(e.message); return 2; }

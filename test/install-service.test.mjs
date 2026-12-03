@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   parseServiceArgs, serviceName, servicePlan, uninstallPlan, inNpxCache, applyServicePlan, runServiceCli
 } from '../src/install-service.mjs';
@@ -42,6 +44,41 @@ test('linux plan is a systemd user unit on loopback with no token file', () => {
   assert.match(unit.content, /^WantedBy=default\.target$/m);
   assert.doesNotMatch(unit.content, /EnvironmentFile|A2M_TOKEN|AGENT2MIND_STATE/);
   assert.deepEqual(plan.commands.at(-1), ['systemctl', '--user', 'restart', 'agent2mind-7417.service']);
+});
+
+test('the A2A install and uninstall plans target the separate systemd user unit', () => {
+  const opts = parseServiceArgs(['--a2a', '--port', '7418', '--host', '0.0.0.0']);
+  const plan = servicePlan(opts, { ...ctx, platform: 'linux' });
+  assert.equal(plan.name, 'agent2mind-a2a');
+  assert.equal(plan.url, 'http://0.0.0.0:7418');
+  assert.equal(plan.files.length, 1);
+  const [unit] = plan.files;
+  assert.equal(unit.path, '/home/dev/.config/systemd/user/agent2mind-a2a.service');
+  assert.match(unit.content, /^ExecStart="\/usr\/bin\/node" "\/opt\/a2m\/bin\/a2a-gateway\.mjs"$/m);
+  assert.match(unit.content, /^Environment="A2M_A2A_GATEWAY=on"$/m);
+  assert.match(unit.content, /^Environment="A2M_A2A_HOST=0\.0\.0\.0"$/m);
+  assert.match(unit.content, /^Environment="A2M_A2A_PORT=7418"$/m);
+  assert.match(unit.content, /^Restart=on-failure$/m);
+  assert.doesNotMatch(unit.content, /EnvironmentFile|A2M_TOKEN|agent2mind\.mjs/);
+  assert.deepEqual(plan.commands.at(-1), ['systemctl', '--user', 'restart', 'agent2mind-a2a.service']);
+  const uninstall = uninstallPlan(parseServiceArgs(['--a2a']), { ...ctx, platform: 'linux' });
+  assert.deepEqual(uninstall.remove, [unit.path]);
+  assert.deepEqual(uninstall.commands[0], ['systemctl', '--user', 'disable', '--now', 'agent2mind-a2a.service']);
+});
+
+test('the installed CLI prints the default A2A unit in a dry run', { skip: process.platform !== 'linux' }, (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-a2a-unit-'));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const cli = fileURLToPath(new URL('../bin/agent2mind.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [cli, 'install-service', '--a2a', '--dry-run'], {
+    encoding: 'utf8', env: { ...process.env, HOME: home }
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /would write .*\/agent2mind-a2a\.service/);
+  assert.match(result.stdout, /ExecStart=.*\/bin\/a2a-gateway\.mjs/);
+  assert.match(result.stdout, /^Environment="A2M_A2A_HOST=127\.0\.0\.1"$/m);
+  assert.match(result.stdout, /^Environment="A2M_A2A_PORT=7318"$/m);
+  assert.deepEqual(fs.readdirSync(home), []);
 });
 
 test('a non-loopback host needs a token and keeps it out of the unit', () => {

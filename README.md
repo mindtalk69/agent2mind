@@ -15,7 +15,7 @@ one person's memory.
 ```bash
 ./bin/serve.sh                    # current account → http://127.0.0.1:7317
 A2M_RUN_AS=orca ./bin/serve.sh    # manage Orca's agents (uses sudo)
-PORT=7318 ./bin/serve.sh          # standalone alongside the Orca service
+PORT=7319 ./bin/serve.sh          # standalone alongside the Orca service
 ```
 
 Installed with npm, the same server is the `agent2mind` command, and it can keep itself running:
@@ -61,6 +61,40 @@ unit can set them in the environment file instead. Provider metadata is shared i
 `$HOME/.config/agent2mind/providers/`). A key saved by `mlk` is not visible to the `orca` service,
 and vice versa — save it in the account that runs the agents.
 
+
+## A2A gateway
+
+The gateway runs in its own process, so restarting it leaves the dashboard and its workers running.
+Set `A2M_A2A_GATEWAY=on` to start it. It binds to `127.0.0.1:7318` by default, with
+`A2M_A2A_HOST` and `A2M_A2A_PORT` available for overrides.
+
+```bash
+A2M_A2A_GATEWAY=on node bin/a2a-gateway.mjs
+agent2mind install-service --a2a --dry-run
+agent2mind install-service --a2a                 # Linux systemd user unit agent2mind-a2a.service
+agent2mind uninstall-service --a2a
+```
+
+Loopback clients can connect without a token. Remote and proxied clients need a caller's bearer
+token, and the gateway refuses a non-loopback bind until at least one caller is enabled. Callers
+can access only their assigned projects. Local processes running under the same user can read the
+gateway state and are not isolated by caller authentication.
+
+```bash
+node bin/a2a-gateway.mjs callers add partner --projects alpha,beta  # use '*' for all projects
+node bin/a2a-gateway.mjs callers list
+node bin/a2a-gateway.mjs callers remove partner
+```
+
+Save the token when `callers add` prints it. The vault stores its hash. Submitted proposals wait
+for the Orchestrator to approve a task brief or reject the proposal.
+
+```bash
+node src/cli.mjs hermes proposals [--project p] [--json]
+node src/cli.mjs hermes approve <taskId> --brief tasks/<id>.md [--note "..."]
+node src/cli.mjs hermes reject <taskId> --note "<reason>"
+node src/cli.mjs hermes proposal <taskId> --question "<text>" | --summary "<text>" | --close-failed "<reason>"
+```
 
 ## Registry, catalog tabs and start overview
 

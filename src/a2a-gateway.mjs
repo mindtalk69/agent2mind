@@ -29,6 +29,8 @@ class RpcError extends Error {
   }
 }
 
+class ProposalLimitError extends Error {}
+
 const invalidParams = () => new RpcError(-32602, 'Invalid params');
 const taskNotFound = () => new RpcError(-32001, 'task not found');
 
@@ -203,7 +205,7 @@ function proposalStore(stateDir, now) {
     }
   };
   return {
-    locked, proposals, save,
+    locked, latest, proposals, save,
     receipt(caller, messageId) {
       return readRecords(receipts).find((entry) => entry.caller === caller && entry.messageId === messageId);
     },
@@ -342,6 +344,8 @@ export function createGateway({
   projectRoots = P.PROJECT_ROOTS,
   stateDir,
   authenticate = localAuth,
+  audit = () => {},
+  maxOpenProposals = 20,
   assessments = createAssessmentStore(),
   record = recordCoordination,
   baseUrl,
@@ -425,8 +429,14 @@ export function createGateway({
         }));
       }
 
+      const current = store.latest();
+      let open = 0;
+      for (const proposal of current.values()) {
+        if (proposal.caller === caller && proposal.state === 'proposed') open += 1;
+      }
+      if (open >= maxOpenProposals) throw new ProposalLimitError();
       const taskId = `a2a-${randomId()}`;
-      if (proposals.get(taskId)) throw new Error('duplicate generated task id');
+      if (current.has(taskId)) throw new Error('duplicate generated task id');
       const contextId = randomId();
       const skill = skillIds(tenant, fleet).includes(metadata?.skill) ? metadata.skill : null;
       store.receive(caller, message.messageId, taskId, at);
@@ -483,23 +493,31 @@ export function createGateway({
   }
 
   async function handle(req, res) {
+    const path = req.url.split('?', 1)[0];
+    const isCard = req.method === 'GET' && path === CARD_PATH;
+    const auditPath = path.replace(/^https?:\/\/[^/]*/i, '') || '/';
+    const entry = {
+      caller: '-', method: isCard ? 'GET card' : `${req.method} ${auditPath}`, tenant: null, taskId: null, outcome: null
+    };
     try {
       const auth = await authenticate(req);
+      if (auth?.ok) entry.caller = auth.caller;
       if (Object.hasOwn(req.headers, 'origin')) return emptyResponse(req, res, 403);
       if (!auth?.ok) return emptyResponse(req, res, auth?.status ?? 401);
       const { projects } = auth;
       if (projects !== '*' && !(Array.isArray(projects) && [...projects].every((project) => typeof project === 'string'))) {
         return emptyResponse(req, res, 401);
       }
-      const path = req.url.split('?', 1)[0];
-      if (req.method === 'GET' && path === CARD_PATH) {
+      if (isCard) {
         const payload = JSON.stringify(card(auth));
         const etag = `"${createHash('sha256').update(payload).digest('hex')}"`;
         res.setHeader('ETag', etag);
         res.setHeader('Cache-Control', 'no-cache');
         const tags = (req.headers['if-none-match'] || '').split(',').map((tag) => tag.trim().replace(/^W\//, ''));
         if (tags.includes('*') || tags.includes(etag)) return emptyResponse(req, res, 304);
-        return jsonResponse(res, payload);
+        jsonResponse(res, payload);
+        entry.outcome = 'ok';
+        return;
       }
       if (req.method !== 'POST' || path !== RPC_PATH) return emptyResponse(req, res, 404);
 
@@ -511,6 +529,11 @@ export function createGateway({
         let packet;
         try { packet = JSON.parse(body); }
         catch { throw new RpcError(-32700, 'Parse error'); }
+        if (typeof packet?.method === 'string') entry.method = packet.method;
+        const { tenant, id: taskId, message } = packet?.params ?? {};
+        if (typeof tenant === 'string') entry.tenant = tenant;
+        const requestedId = packet?.method === 'SendMessage' ? message?.taskId : taskId;
+        if (typeof requestedId === 'string') entry.taskId = requestedId;
         const validId = packet?.id === null || typeof packet?.id === 'string' || Number.isFinite(packet?.id);
         if (!isObject(packet) || packet.jsonrpc !== '2.0' || typeof packet.method !== 'string' || !validId) {
           throw new RpcError(-32600, 'Invalid request');
@@ -519,13 +542,21 @@ export function createGateway({
         const protocol = req.headers['a2a-version'];
         if (protocol !== undefined && protocol !== '1.0') throw new RpcError(-32009, 'Version not supported');
         response = { result: dispatch(packet.method, packet.params, auth) };
+        if (packet.method === 'SendMessage') entry.taskId = response.result.task.id;
       } catch (error) {
+        if (error instanceof ProposalLimitError) return emptyResponse(req, res, 429);
         const safe = error instanceof RpcError ? error : new RpcError(-32603, 'Internal error');
         response = { error: { code: safe.code, message: safe.message } };
       }
-      return jsonResponse(res, JSON.stringify({ jsonrpc: '2.0', id, ...response }));
+      jsonResponse(res, JSON.stringify({ jsonrpc: '2.0', id, ...response }));
+      entry.outcome = response.error ? String(response.error.code) : 'ok';
     } catch {
+      entry.outcome = '500';
       if (!res.headersSent && !res.destroyed) emptyResponse(req, res, 500);
+    } finally {
+      // The audit writer takes strings for both HTTP statuses and JSON-RPC codes.
+      entry.outcome ??= String(res.statusCode);
+      try { await audit(entry); } catch {}
     }
   }
 
