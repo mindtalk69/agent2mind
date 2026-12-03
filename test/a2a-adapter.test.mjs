@@ -205,6 +205,115 @@ test('uses the first supported and allowed Agent Card interface', async (t) => {
   assert.deepEqual(paths, ['/.well-known/agent-card.json', '/rpc']);
 });
 
+test('selects the configured tenant from an Agent Card', async (t) => {
+  const calls = [];
+  const server = await startServer(async (request, response) => {
+    calls.push(request.url);
+    if (request.url === '/.well-known/agent-card.json') {
+      return reply(response, {
+        supportedInterfaces: [
+          { url: `${server.url}/rpc-a`, protocolBinding: 'JSONRPC', tenant: 'a' },
+          { url: `${server.url}/rpc-b`, protocolBinding: 'JSONRPC', tenant: 'b' }
+        ]
+      });
+    }
+    const payload = await body(request);
+    assert.equal(request.url, '/rpc-b');
+    assert.equal(payload.params.tenant, 'b');
+    return reply(response, {
+      jsonrpc: '2.0',
+      id: payload.id,
+      result: { task: taskResult('TASK_STATE_SUBMITTED') }
+    });
+  });
+  t.after(server.close);
+
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: server.url, tenant: 'b' } }
+  });
+  assert.equal((await adapter.dispatch({ task, lane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-b']);
+});
+
+test('falls back to a tenant on the lane A2A endpoint config', async (t) => {
+  const calls = [];
+  const server = await startServer(async (request, response) => {
+    calls.push(request.url);
+    if (request.url === '/.well-known/agent-card.json') {
+      return reply(response, {
+        supportedInterfaces: [
+          { url: `${server.url}/rpc-a`, protocolBinding: 'JSONRPC', tenant: 'a' },
+          { url: `${server.url}/rpc-b`, protocolBinding: 'JSONRPC', tenant: 'b' }
+        ]
+      });
+    }
+    const payload = await body(request);
+    assert.equal(payload.params.tenant, 'b');
+    return reply(response, {
+      jsonrpc: '2.0',
+      id: payload.id,
+      result: { task: taskResult('TASK_STATE_SUBMITTED') }
+    });
+  });
+  t.after(server.close);
+
+  const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
+  const configuredLane = { a2a: { endpoint: 'local', tenant: 'b' } };
+  assert.equal((await adapter.dispatch({ task, lane: configuredLane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-b']);
+});
+
+test('rejects a configured tenant missing from the Agent Card without sending', async (t) => {
+  const calls = [];
+  const server = await startServer((request, response) => {
+    calls.push(request.url);
+    reply(response, {
+      supportedInterfaces: [
+        { url: `${server.url}/rpc-a`, protocolBinding: 'JSONRPC', tenant: 'a' },
+        { url: `${server.url}/rpc-b`, protocolBinding: 'JSONRPC', tenant: 'b' }
+      ]
+    });
+  });
+  t.after(server.close);
+
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: server.url, tenant: 'c' } }
+  });
+  assert.deepEqual(await adapter.dispatch({ task, lane, job }), {
+    ok: false,
+    error: 'a2a_endpoint_not_allowed',
+    detail: 'A2A Agent Card does not list the configured tenant'
+  });
+  assert.deepEqual(calls, ['/.well-known/agent-card.json']);
+});
+
+test('uses the first matching interface when no tenant is configured', async (t) => {
+  const calls = [];
+  const server = await startServer(async (request, response) => {
+    calls.push(request.url);
+    if (request.url === '/.well-known/agent-card.json') {
+      return reply(response, {
+        supportedInterfaces: [
+          { url: `${server.url}/rpc-a`, protocolBinding: 'JSONRPC', tenant: 'a' },
+          { url: `${server.url}/rpc-b`, protocolBinding: 'JSONRPC', tenant: 'b' }
+        ]
+      });
+    }
+    const payload = await body(request);
+    assert.equal(payload.params.tenant, 'a');
+    return reply(response, {
+      jsonrpc: '2.0',
+      id: payload.id,
+      result: { task: taskResult('TASK_STATE_SUBMITTED') }
+    });
+  });
+  t.after(server.close);
+
+  const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
+  assert.equal((await adapter.dispatch({ task, lane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-a']);
+});
+
 test('maps input-required, failure, rejection, cancellation and unknown states', async (t) => {
   const states = ['input-required', 'auth-required', 'failed', 'rejected', 'canceled', 'future-state'];
   let index = 0;
