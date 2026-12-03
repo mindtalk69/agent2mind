@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
@@ -16,7 +16,7 @@ import { getAdapter } from './runtime-adapter.mjs';
 import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
 import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
-import { isCleanAccept } from './review-verdict.mjs';
+import { isCleanAccept, verdictPathFor } from './review-verdict.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, markVerifying, recordFailure, authorizeRecovery,
   recordTaskAssessment, recordRevalidation, requiresReview
@@ -80,9 +80,60 @@ const slug = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 const iso = (ms) => new Date(ms).toISOString();
 const pendingGateReviewOf = (job) => job?.task?.reviewOf && PENDING_GATE_REVIEW_STATES.has(job.state)
   && job.steps?.dispatch == null ? job.task.reviewOf : null;
-const verifyingReviewAttempt = (parent, reviewOf) => parent?.state === 'verifying' && parent.run === reviewOf.run;
+const verifyingReviewAttempt = (parent, reviewOf, job) => parent?.state === 'verifying' && parent.run === reviewOf.run
+  && (!job.task.recovery?.failedAttempt || parent.steps.reviewGate?.jobs?.includes(job.id));
 const gateReviewDropSummary = ({ assessmentId, run }, parent) =>
   `gate review dropped: implementation attempt ${assessmentId} run ${run} is no longer verifying (${parent?.state ?? 'missing'})`;
+const gateFailureClass = (job) => job.failure?.recommendation?.failureClass;
+const gateFailureSummary = (job) => `review ${job.id} failed: ${job.summary || job.state}`;
+const gateWorkerFailure = (job) => job.state === 'awaiting-orchestrator' && job.failure?.stopped
+  && job.steps.dispatch?.branch && !job.failure.reviewOutput;
+const legacyReviewHold = (parent, review) => parent?.steps.reviewGate?.failureHold === undefined
+  && parent?.steps.reviewGate?.reasons?.length === 0
+  && parent.summary === `Hermes held ${parent.taskId}: ${gateFailureSummary(review)}`
+  && review.summary?.startsWith('Review worker failed on ')
+  && ['done', 'failed', 'setup-failed', 'timeout'].includes(review.steps.completion?.state);
+
+function reviewWorktreeArgs(job) {
+  return ['-C', job.task.projectRoot, 'worktree', 'list', '--porcelain', '-z'];
+}
+const reviewWorktreeOptions = { encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024 };
+
+function reviewOutputPaths(job, worktrees) {
+  const { reviewOf } = job.task;
+  const entry = worktrees.split('\0\0').map((record) => record.split('\0'))
+    .find((fields) => fields.includes(`branch refs/heads/${job.steps.dispatch.branch}`));
+  const worktree = entry?.find((field) => field.startsWith('worktree '))?.slice(9);
+  const files = [reviewOf.reportPath, verdictPathFor(reviewOf.reportPath)];
+  if (files.some((file) => path.isAbsolute(file) || file.split(/[\\/]/).includes('..'))) throw new Error('invalid review path');
+  return worktree ? files.map((file) => path.join(worktree, file)) : [];
+}
+
+// An interrupted review may have written its verdict without committing it.
+// Leave artifact validation to readVerdicts even if only one file was written.
+async function hasReviewOutput(job, exec = promisify(execFile)) {
+  const { stdout } = await exec('git', reviewWorktreeArgs(job), reviewWorktreeOptions);
+  for (const file of reviewOutputPaths(job, stdout)) {
+    try {
+      await fs.promises.lstat(file);
+      return true;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  return false;
+}
+
+function reviewFailureHistory(gate, review) {
+  const failures = [gateFailureSummary(review)];
+  let id = review.id;
+  for (const record of [...(gate.replaced || [])].reverse()) {
+    if (record.replacement !== id) continue;
+    failures.unshift(`review ${record.failed} failed (${record.class})`);
+    id = record.failed;
+  }
+  return failures;
+}
 export const ageText = (ms) => (ms == null || !Number.isFinite(ms) ? 'unknown age' : ms < 60e3 ? `${Math.round(ms / 1000)}s old` : ms < 3600e3 ? `${Math.round(ms / 60e3)}m old` : `${(ms / 3600e3).toFixed(1)}h old`);
 
 function canonical(value) {
@@ -424,9 +475,9 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     readAll();
     return withLock(file, method, fn);
   };
-  const write = (job) => {
+  const append = (...records) => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    const record = Buffer.from(JSON.stringify(job) + '\n');
+    const record = Buffer.from(records.map((job) => JSON.stringify(job) + '\n').join(''));
     const { O_APPEND, O_CREAT, O_WRONLY } = fs.constants;
     // Once loaded, open for append without creating a file if the store was moved.
     const flag = O_WRONLY | O_APPEND | (snapshot ? 0 : O_CREAT);
@@ -438,8 +489,8 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     }
     bytesWritten += BigInt(record.length);
     try { fs.chmodSync(file, 0o600); } catch {}
-    return job;
   };
+  const write = (job) => { append(job); return job; };
   const store = {
     file,
     writtenBytes() { return bytesWritten; },
@@ -450,10 +501,11 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       return structuredClone(new Map([...latestCreditOutcomes(readAll().values())]
         .filter(([, outcome]) => outcome.exhausted)));
     },
-    put(job, { duringRun = false } = {}) {
+    put(job, { duringRun = false, ifCurrent = null } = {}) {
       return withStoreLock('put', () => {
         // Serialize the run and terminal-state checks with decisions from other store writers.
-        const current = duringRun ? readAll().get(job.id) : null;
+        const current = duringRun || ifCurrent ? readAll().get(job.id) : null;
+        if (ifCurrent && !ifCurrent(current)) return null;
         if (current && (current.run !== job.run || stoppedDuringRun(current))) throw new AssessmentRunStopped(current);
         return write({ ...job, updatedAt: new Date().toISOString() });
       });
@@ -492,7 +544,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     // Atomic submit: an identical task revision is never queued twice.
-    submit(task, { now = Date.now(), reassess = false, carry = null, sourceEventId = null } = {}) {
+    submit(task, { now = Date.now(), reassess = false, carry = null, sourceEventId = null, gateReplacement = null } = {}) {
       return withStoreLock('submit', () => {
         const deliveryError = sourceEventId && readDeliveries();
         const received = sourceEventId && (deliveries.get(sourceEventId) ||
@@ -512,6 +564,22 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const revision = taskRevision(task);
         const id = `asm-${slug(task.id)}-${revision}`;
         const existing = all.get(id);
+        let parent, gate, failed, slot;
+        if (gateReplacement) {
+          parent = all.get(task.reviewOf.assessmentId);
+          gate = parent?.steps?.reviewGate;
+          failed = all.get(task.recovery.failedAttempt);
+          slot = gate?.jobs?.indexOf(failed?.id) ?? -1;
+          if (!gate || slot < 0 || parent.run !== task.reviewOf.run || failed?.state !== 'awaiting-orchestrator'
+            || parent.steps.dispatch?.agent === task.reviewOf.agent
+            || gate.reviewers.some((reviewer, index) => index !== slot && reviewer.agent === task.reviewOf.agent)) {
+            return { error: 'stale-review-gate' };
+          }
+          const canReplace = gateReplacement.resume ? parent.state === 'awaiting-orchestrator'
+            && (gate.failureHold === failed.id || (gateReplacement.legacy && legacyReviewHold(parent, failed)))
+            : parent.state === 'verifying' && !gate.replaced?.some((row) => row.replacement === failed.id);
+          if (!canReplace) return { error: 'stale-review-gate' };
+        }
         if (existing && (reassess ? ACTIVE_STATES.has(existing.state) : !stoppedDuringRun(existing))) {
           writeDelivery(task, sourceEventId, existing, now);
           return { job: structuredClone(existing), duplicate: true };
@@ -536,11 +604,31 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         writeDelivery(task, sourceEventId, job, now);
         // An older open revision of the same task is superseded, not deleted.
         for (const other of all.values()) {
+          if (other.id === failed?.id) continue;
           if (other.taskId === task.id && other.project === task.project && other.id !== id && OPEN_STATES.has(other.state)) {
             write({ ...other, state: 'superseded', supersededBy: id, lease: null, updatedAt: iso(now) });
           }
         }
-        write({ ...job, updatedAt: iso(now) });
+        const at = iso(now);
+        if (gateReplacement) {
+          const jobs = gate.jobs.with(slot, id);
+          const reviewers = gate.reviewers.with(slot, gateReplacement.reviewer);
+          const replaced = [...(gate.replaced || []), { failed: failed.id, replacement: id, class: gateFailureClass(failed) || 'unknown', at }];
+          const steps = { ...parent.steps, reviewGate: { ...gate, jobs, reviewers, replaced, failureHold: null } };
+          const resumed = gateReplacement.resume ? {
+            state: 'verifying', summary: `Review ${id} queued to replace failed review ${failed.id}`, requires: [], lease: null
+          } : {};
+          const peers = gateReplacement.resume ? gate.jobs.filter((peer) => peer !== failed.id)
+            .map((peer) => all.get(peer))
+            .filter((peer) => peer?.state === 'cancelled' && !peer.steps.dispatch
+              && peer.task.reviewOf?.run === parent.run && peer.summary === gateReviewDropSummary(peer.task.reviewOf, parent))
+            .map((peer) => ({ ...peer, state: 'queued', summary: null, updatedAt: at })) : [];
+          // Keep registration and reopening under the same lock as claiming or dropping the review.
+          append({ ...job, updatedAt: at }, { ...failed, state: 'superseded', supersededBy: id, lease: null, updatedAt: at },
+            { ...parent, ...resumed, steps, updatedAt: at }, ...peers);
+        } else {
+          write({ ...job, updatedAt: at });
+        }
         return { job, duplicate: false };
       });
     },
@@ -562,7 +650,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const reviewOf = pendingGateReviewOf(job);
         if (!reviewOf) return null;
         const parent = all.get(reviewOf.assessmentId);
-        if (verifyingReviewAttempt(parent, reviewOf)) return null;
+        if (verifyingReviewAttempt(parent, reviewOf, job)) return null;
         const at = iso(now);
         return write({ ...job, state: 'cancelled', summary: gateReviewDropSummary(reviewOf, parent),
           requires: [], lease: null, reportedAt: at, updatedAt: at });
@@ -1007,9 +1095,11 @@ export function createAssessor(overrides = {}) {
   });
   const save = (job, patch, options) => {
     const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
-    store.put(next, options);
-    return next;
+    return store.put(next, options) === null ? null : next;
   };
+  const sameGate = (current, job) => current?.state === 'verifying' && current.run === job.run
+    && JSON.stringify(current.steps.reviewGate?.jobs) === JSON.stringify(job.steps.reviewGate?.jobs);
+  const saveGate = (job, patch) => save(job, patch, { ifCurrent: (current) => sameGate(current, job) });
   const updatePlan = (job, transform) => {
     let result;
     deps.planStore.update(job.task.planId, (current) => {
@@ -1051,6 +1141,13 @@ export function createAssessor(overrides = {}) {
     const eligibleTask = implementer ? { ...task, recovery: { ...task.recovery, excludeAgents: [...(task.recovery?.excludeAgents || []), implementer] } } : task;
     return liveEligibility(eligibleTask, caps, fleet, jobs);
   };
+  const gateReviewerPool = (job, fleet, excludeAgents = []) => {
+    const local = liveEligibility({ ...job.task, taskType: 'review', capabilities: ['review'],
+      permissions: [], files: [], recovery: { excludeAgents }, reviewOf: null }, deps.readCaps(), fleet);
+    const lanes = (fleet?.lanes || []).filter((lane) => local.shortlist.some((candidate) =>
+      candidate.agent === lane.agent && candidate.model === lane.model));
+    return { lanes, reasons: local.reasons };
+  };
 
   const emitReport = (job, state, summary, requires, data) => {
     const rec = emit(job, 'supervision.report', {
@@ -1085,6 +1182,7 @@ export function createAssessor(overrides = {}) {
     const report = (job, state, summary, { requires = [], data, patch, blockedDetail } = {}) => {
       const persistReport = () => persist(job, { state, summary, reportedAt: iso(deps.now()), requires, lease: null, ...patch });
       const saved = duringRun ? persistReport() : null;
+      if (duringRun && !saved) return null;
       if (blockedDetail !== undefined) {
         emit(saved || job, 'assessment.blocked', { to: 'claude', status: state, detail: blockedDetail.slice(0, 1000), requires, data });
       }
@@ -1096,6 +1194,7 @@ export function createAssessor(overrides = {}) {
     return { stage, report, block };
   };
   const { stage, report, block } = jobWriters(save);
+  const { report: reportGate } = jobWriters(saveGate, { duringRun: true });
   const supersedeStaleReview = (job) => report(job, 'superseded',
     `Hermes superseded ${job.taskId}: the plan task was dispatched again; this attempt is stale`);
 
@@ -1112,6 +1211,40 @@ export function createAssessor(overrides = {}) {
       deps.routingLog(job.task.projectRoot, [iso(deps.now()).slice(0, 10), decision === 'retry' ? from : `${from}->${to || '?'}`, job.task.taskType || '-',
         (job.task.files || []).join(' ') || '-', `auto-${decision === 'retry' ? 'retried' : 'reassigned'}`, `${failureClass}: ${why} (hermes, ${authority})`].join(' | '));
     } catch { /* the inbox record is authoritative */ }
+  };
+
+  const submitGateReview = (task, gateReplacement) => {
+    task.brief = path.join(path.dirname(store.file), 'review-briefs', `${task.id}.md`);
+    fs.mkdirSync(path.dirname(task.brief), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(task.brief, task.briefText, { mode: 0o600 });
+    return api.submit(task, { channel: 'local', gateReplacement });
+  };
+
+  const replaceGateReview = (parent, failed, { by, resume = false, legacy = false, retry = false, excludeAgents = [], roles }) => {
+    const gate = parent.steps.reviewGate;
+    const agent = failed.task.reviewOf.agent;
+    const excluded = [...new Set([...excludeAgents, ...(failed.task.recovery?.excludeAgents || []),
+      parent.steps.dispatch.agent, ...gate.reviewers.filter((reviewer, index) => gate.jobs[index] !== failed.id).map((reviewer) => reviewer.agent),
+      ...(!retry ? [agent] : [])])];
+    let fleet;
+    try { fleet = deps.readFleet(parent.task.projectRoot); }
+    catch (error) { return { ok: false, error: String(error?.message ?? error) }; }
+    const { lanes } = gateReviewerPool(parent, fleet, excluded);
+    const [reviewer] = reviewersFor(parent, { roles, lanes: retry ? lanes.filter((lane) => lane.agent === agent) : lanes }).reviewers;
+    if (!reviewer) return { ok: false, error: 'no eligible replacement reviewer' };
+    const recovery = { authorizedBy: by, failedAttempt: failed.id, excludeAgents: excluded };
+    return submitGateReview({ ...reviewTaskFor(parent, reviewer), recovery }, { reviewer, resume, legacy });
+  };
+
+  // Older holds recorded only a summary. Check the stopped worktree before
+  // reopening one, since the old supervisor could have missed an uncommitted verdict.
+  const legacyFailureOnly = (parent, review) => {
+    if (!legacyReviewHold(parent, review) || !review.steps.dispatch?.branch || review.steps.completion.commits > 0) return false;
+    try {
+      const stdout = (overrides.execSync || execFileSync)('git', reviewWorktreeArgs(review), reviewWorktreeOptions);
+      const files = reviewOutputPaths(review, stdout);
+      return files.length > 0 && files.every((file) => !fs.lstatSync(file, { throwIfNoEntry: false }));
+    } catch { return false; }
   };
 
   async function runJob(id) {
@@ -1146,7 +1279,7 @@ export function createAssessor(overrides = {}) {
       // Drop a stale gate review before a hold can leave it waiting for the Orchestrator.
       if (t.reviewOf && job.steps.dispatch == null) {
         const parent = store.get(t.reviewOf.assessmentId);
-        if (!verifyingReviewAttempt(parent, t.reviewOf)) {
+        if (!verifyingReviewAttempt(parent, t.reviewOf, job)) {
           return { ok: true, job: report(job, 'cancelled', gateReviewDropSummary(t.reviewOf, parent)) };
         }
       }
@@ -1181,7 +1314,7 @@ export function createAssessor(overrides = {}) {
       // A review may depend on its exact verifying implementation attempt.
       // Ordinary dependencies still require acceptance.
       const reviewParent = t.reviewOf ? store.get(t.reviewOf.assessmentId) : null;
-      if (t.reviewOf && (!verifyingReviewAttempt(reviewParent, t.reviewOf)
+      if (t.reviewOf && (!verifyingReviewAttempt(reviewParent, t.reviewOf, job)
         || reviewParent.task.projectRoot !== t.projectRoot
         || reviewParent.taskId !== t.reviewOf.taskId || reviewParent.steps.dispatch?.branch !== t.base
         || reviewParent.steps.dispatch?.agent === t.reviewOf.agent)) {
@@ -1456,7 +1589,7 @@ export function createAssessor(overrides = {}) {
   const api = {
     dryAgents: () => [...dryAgents().values()],
     deps,
-    submit(input, { reassess = false, channel = null, sourceEventId = null } = {}) {
+    submit(input, { reassess = false, channel = null, sourceEventId = null, gateReplacement = null } = {}) {
       const { task, authorized } = normalizeTaskPackage(input);
       if (!authorized) return { ok: false, error: 'not_authorized', detail: 'the package has no authorization.by; Hermes assesses only tasks the Orchestrator authorized' };
       // The channel decides trust. An explicit option (MCP) or a coordination event wins over a
@@ -1469,7 +1602,8 @@ export function createAssessor(overrides = {}) {
         task.projectRoot = paths.projectRoot;
         if (paths.brief) task.brief = paths.brief;
       }
-      const { job, duplicate } = store.submit(task, { now: deps.now(), reassess, sourceEventId });
+      const { job, duplicate, error } = store.submit(task, { now: deps.now(), reassess, sourceEventId, gateReplacement });
+      if (error) return { ok: false, error };
       if (!duplicate && !input.fromCoordination) {
         emit(job, 'objective.submitted', { from: task.authorization.by, to: 'hermes', actor: task.authorization.by, status: 'sent', detail: `task ${task.id} submitted for assessment`, data: { taskRef: { id: task.id, taskType: task.taskType, files: task.files, dispatch: task.authorization.dispatch } } });
       }
@@ -1503,6 +1637,29 @@ export function createAssessor(overrides = {}) {
         if (!job) return { ok: true, duplicate: true, job: store.get(assessmentId) };
       }
       if (stoppedDuringRun(job)) return { ok: true, duplicate: true, job };
+      if (job.task.reviewOf && stopped) {
+        const reviewOutput = !!job.steps.dispatch?.branch
+          && (failureClass.commits > 0 || await hasReviewOutput(job, overrides.exec));
+        const current = store.get(job.id);
+        if (!current || stoppedDuringRun(current) || current.run !== job.run
+          || current.steps.completion?.claim?.id !== job.steps.completion?.claim?.id) {
+          return { ok: true, duplicate: true, job: current };
+        }
+        // A normal exit without the required deliverable is a task failure
+        // unless the worker logged an identifiable provider/runtime failure.
+        const missingVerdict = failureClass.class === 'unknown'
+          && (evidence.state === 'done' || (evidence.state === 'failed' && !log.trim()));
+        const classification = reviewOutput || missingVerdict
+          ? 'task' : failureClass.class;
+        const route = recoveryForFailure({ ...failureClass, class: classification });
+        const recommendation = { failureClass: classification, signal: failureClass.signal, ...route,
+          ...(route.markUnavailable ? { markUnavailable: agent } : {}) };
+        const detail = `Review worker ${agent} failed (${classification}): ${summary}${failureClass.signal ? ` (${failureClass.signal})` : ''}`;
+        return { ok: true, recommendation, job: report(current, 'awaiting-orchestrator', detail, {
+          requires: ['orchestrator-decision'], data: { recommendation },
+          patch: { failure: { at: failedAt, agent, summary, evidence, recommendation, stopped, reviewOutput } }
+        }) };
+      }
       const jobs = store.list();
       // A replacement links to the attempt it replaced. The initial package
       // can carry recovery metadata, and reassessments reuse the link.
@@ -1612,7 +1769,7 @@ export function createAssessor(overrides = {}) {
       return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why})${noFallback}; JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
-    decide({ assessmentId, decision, by = null, note = '', excludeAgents = null } = {}) {
+    decide({ assessmentId, decision, by = null, note = '', excludeAgents = null } = {}, { expectedGate = null } = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
       const explicitAuthority = typeof by === 'string' && by.trim() && !/^hermes/i.test(by.trim());
@@ -1635,7 +1792,10 @@ export function createAssessor(overrides = {}) {
           if (!review) return { ok: false, error: `cannot accept assessment in state ${job.state}` };
         }
         if (!explicitAuthority && !review) return { ok: false, error: 'accept requires a reviewer verdict reference (review:<id> accept) or explicit Orchestrator authority' };
-        return decided({ ok: true, job: save(job, { state: 'accepted', acceptedAt: iso(deps.now()), acceptedBy: by, reviewRef: review ? review[1] : null, lease: null }) });
+        const patch = { state: 'accepted', acceptedAt: iso(deps.now()), acceptedBy: by, reviewRef: review ? review[1] : null, lease: null };
+        if (!expectedGate) return decided({ ok: true, job: save(job, patch) });
+        const accepted = sameGate(job, expectedGate) && saveGate(job, patch);
+        return accepted ? decided({ ok: true, job: accepted }) : { ok: false, error: 'stale-review-gate' };
       }
       // The Orchestrator may overrule a JEV escalation (or a JEV outage) for one task. It is recorded
       // as an override, never as a JEV approval, is never cached as a policy, and the next run still
@@ -1671,6 +1831,20 @@ export function createAssessor(overrides = {}) {
         if (existing) return { ok: true, duplicate: true, job: existing };
         const failedAgent = job.failure?.agent || job.steps.dispatch?.agent;
         const newExclusions = list(excludeAgents ?? (decision === 'reassign' ? failedAgent : null));
+        if (job.task.reviewOf) {
+          const parent = store.get(job.task.reviewOf.assessmentId);
+          if (parent?.state === 'awaiting-orchestrator' && parent.run === job.task.reviewOf.run) {
+            const gate = parent.steps.reviewGate;
+            const legacy = legacyFailureOnly(parent, job);
+            if (gate?.failureHold === job.id || legacy) {
+              return decided(replaceGateReview(parent, job, { by, resume: true, legacy, retry: decision === 'retry',
+                excludeAgents: newExclusions, roles: deps.readRoles() }));
+            }
+            if (gate?.failureHold === null && gate.jobs.includes(job.id) && gateWorkerFailure(job)) {
+              return { ok: false, error: 'parent held for other reasons' };
+            }
+          }
+        }
         const recovery = {
           authorizedBy: by, failedAttempt: job.id,
           excludeAgents: [...new Set([...(job.task.recovery?.excludeAgents || []), ...newExclusions])]
@@ -1767,14 +1941,6 @@ export function createAssessor(overrides = {}) {
             job = report(job, 'verifying', `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`);
             emit(job, 'worker.done', { from: job.steps.dispatch.agent, to: 'hermes', agent: job.steps.dispatch.agent,
               status: 'done', data: completion });
-          } else if (job.task.reviewOf && !completion.statusError) {
-            const failureClass = status.artifactError ? { class: 'task' }
-              : classifyFailure({ log: status.logTail, exitCode: status.exit, commits: status.commits });
-            if (failureClass.class === 'credits') {
-              job = markCreditFailure(job, completion.completedAt, failureClass.signal);
-              if (!job || stoppedDuringRun(job)) continue;
-            }
-            job = report(job, 'awaiting-orchestrator', `Review worker failed on ${branch}: ${status.artifactError || status.state}, exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`, { requires: ['orchestrator-decision'] });
           } else {
             const error = status.artifactError || completion.statusError;
             const result = await api.failure({ assessmentId: job.id, stopped: !completion.statusError,
@@ -1788,7 +1954,10 @@ export function createAssessor(overrides = {}) {
             }
           }
         } catch (e) {
-          block(store.get(job.id), `completion ingestion failed: ${String(e.message || e).slice(0, 300)}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+          const current = store.get(job.id);
+          if (current?.state === 'dispatched' && current.run === job.run) {
+            block(current, `completion ingestion failed: ${String(e.message || e).slice(0, 300)}`, ['orchestrator-decision'], 'awaiting-orchestrator');
+          }
         }
       }
       const planIntake = { skipped: [] };
@@ -1823,7 +1992,7 @@ export function createAssessor(overrides = {}) {
       // Review the results just ingested, without recursively reviewing review jobs.
       const roles = deps.readRoles();
       const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
-      for (let job of store.list()) {
+      reviewGate: for (let job of store.list()) {
         if (job.state !== 'verifying' || job.task.taskType === 'review') continue;
         // The plan gate's rule keeps high-impact work at automatic review or higher.
         const gated = requiresReview(job.task, reviewerPolicy);
@@ -1842,51 +2011,51 @@ export function createAssessor(overrides = {}) {
             }
             // Use the same routing, model and readiness checks as dispatch.
             // Busy eligible reviewers stay in the pool and queue normally.
-            const local = liveEligibility({ ...job.task, taskType: 'review', capabilities: ['review'],
-              permissions: [], files: [], recovery: null, reviewOf: null }, deps.readCaps(), fleet);
-            const selection = reviewersFor(job, { roles, lanes: fleet.lanes.filter((lane) =>
-              local.shortlist.some((candidate) => candidate.agent === lane.agent && candidate.model === lane.model)) });
+            const pool = gateReviewerPool(job, fleet);
+            const selection = reviewersFor(job, { roles, lanes: pool.lanes });
             const refs = selection.reviewers.length ? await reviewedRefsFor(job, { exec: overrides.exec }) : {};
             job = store.get(job.id);
             if (job?.state !== 'verifying') continue;
             gate = job.steps.reviewGate;
             if (!gate) {
-              gate = { ...selection, ...refs, reasons: [...selection.reasons, ...local.reasons], policy: reviewerPolicy, at: iso(now), jobs: [] };
+              gate = { ...selection, ...refs, reasons: [...selection.reasons, ...pool.reasons], policy: reviewerPolicy, at: iso(now), jobs: [] };
               job = stage(job, 'reviewGate', gate);
             }
           }
           // Save the selected pool before submission; deterministic packages
           // resume safely if a process stops midway through these submissions.
-          const reviewJobs = [];
-          for (const reviewer of gate.reviewers) {
-            const task = reviewTaskFor(job, reviewer);
-            const existing = store.list().find((review) => review.taskId === task.id && review.task.projectRoot === task.projectRoot);
-            if (existing) { reviewJobs.push(existing); continue; }
-            task.brief = path.join(path.dirname(store.file), 'review-briefs', `${task.id}.md`);
-            fs.mkdirSync(path.dirname(task.brief), { recursive: true, mode: 0o700 });
-            fs.writeFileSync(task.brief, task.briefText, { mode: 0o600 });
-            const submitted = api.submit(task, { channel: 'local' });
-            if (!submitted.ok) throw new Error(submitted.detail || submitted.error);
-            reviewJobs.push(submitted.job);
-            if (!submitted.duplicate) triggered.push({ id: submitted.job.id, reason: 'review gate' });
+          if (gate.jobs.length !== gate.reviewers.length) {
+            const ids = [];
+            for (const reviewer of gate.reviewers) {
+              const task = reviewTaskFor(job, reviewer);
+              const existing = store.list().find((review) => review.taskId === task.id && review.task.projectRoot === task.projectRoot);
+              if (existing) { ids.push(existing.id); continue; }
+              const submitted = submitGateReview(task);
+              if (!submitted.ok) throw new Error(submitted.detail || submitted.error);
+              ids.push(submitted.job.id);
+              if (!submitted.duplicate) triggered.push({ id: submitted.job.id, reason: 'review gate' });
+            }
+            job = store.get(job.id);
+            if (job?.state !== 'verifying') continue;
+            gate = job.steps.reviewGate;
+            if (gate.jobs.length !== ids.length) {
+              gate = { ...gate, jobs: ids };
+              job = save(job, { steps: { reviewGate: gate } });
+            }
           }
-          gate = { ...gate, jobs: reviewJobs.map((review) => review.id) };
-          job = store.get(job.id);
-          if (job?.state !== 'verifying') continue;
-          const storedJobs = job.steps.reviewGate?.jobs;
-          if (storedJobs?.length !== gate.jobs.length || gate.jobs.some((id, index) => id !== storedJobs[index])) {
-            job = save(job, { steps: { reviewGate: gate } });
-          }
+          const reviewJobs = gate.jobs.map((id) => store.get(id));
+          if (reviewJobs.some((review) => !review)) throw new Error('registered review assessment is missing');
           // Pending only when the review was held before dispatch and has no failure.
           // The parent stays verifying so the Orchestrator can still authorize it.
           // A worker failure, a started dispatch, or any other terminal review still fails the gate.
           const pendingHold = (review) => review.state === 'awaiting-orchestrator'
             && review.steps?.dispatch == null && review.failure == null;
           const failed = reviewJobs.filter((review) => !pendingHold(review) && ['blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown', 'cancelled', 'superseded'].includes(review.state));
-          const reasons = [...gate.reasons, ...failed.map((review) => `review ${review.id} failed: ${review.summary || review.state}`)];
+          const reasons = [...gate.reasons];
           const finished = reviewJobs.every((review) => review.state === 'verifying');
-          if (!failed.length && reviewJobs.length && finished) {
-            const verdicts = await deps.readVerdicts(reviewJobs);
+          const readyVerdicts = reviewJobs.filter((review) => review.state === 'verifying' || review.failure?.reviewOutput);
+          if ((finished || failed.length) && readyVerdicts.length) {
+            const verdicts = await deps.readVerdicts(readyVerdicts);
             const notes = [];
             for (const result of verdicts) {
               if (!result.ok) reasons.push(`review ${result.jobId}: ${result.errors.join('; ')}`);
@@ -1898,20 +2067,48 @@ export function createAssessor(overrides = {}) {
               if (result.ok && !isCleanAccept(result.verdict)) reasons.push(`review ${result.jobId} rejected`);
             }
             // Do not overwrite a concurrent cancellation/decision after file IO.
-            job = store.get(job.id);
-            if (job.state !== 'verifying') continue;
+            const current = store.get(job.id);
+            if (!sameGate(current, job)) continue;
+            job = current;
             const { verdicts: storedVerdicts, notes: storedNotes } = job.steps.reviewGate || {};
             if (JSON.stringify({ verdicts, notes }) !== JSON.stringify({ verdicts: storedVerdicts, notes: storedNotes })) {
-              job = save(job, { steps: { reviewGate: { ...gate, verdicts, notes } } });
+              job = saveGate(job, { steps: { reviewGate: { ...gate, verdicts, notes } } });
+              if (!job) continue;
             }
-            if (gated && !reasons.length) {
-              const accepted = api.decide({ assessmentId: job.id, decision: 'accept', by: 'hermes (review gate)', note: `review:${reviewJobs[0].id} accept` });
+            if (gated && finished && !reasons.length) {
+              const ref = gate.replaced?.findLast(({ replacement }) => gate.jobs.includes(replacement))?.replacement ?? reviewJobs[0].id;
+              const accepted = api.decide({ assessmentId: job.id, decision: 'accept', by: 'hermes (review gate)', note: `review:${ref} accept` }, { expectedGate: job });
+              if (accepted.error === 'stale-review-gate') continue;
               if (!accepted.ok) reasons.push(accepted.error);
             }
           }
+          const failureHold = failed.length === 1 && !reasons.length && gateWorkerFailure(failed[0]) ? failed[0].id : null;
+          const verdictsClear = !reasons.length;
+          for (const review of failed) {
+            const failureClass = gateFailureClass(review);
+            if (verdictsClear && gateWorkerFailure(review) && failureClass && failureClass !== 'task'
+              && !gate.replaced?.some(({ replacement }) => replacement === review.id)) {
+              const by = 'hermes (review gate)';
+              const result = replaceGateReview(job, review, { by, roles });
+              if (result.error === 'stale-review-gate') continue reviewGate;
+              if (result.ok) {
+                job = store.get(job.id);
+                gate = job.steps.reviewGate;
+                triggered.push({ id: result.job.id, reason: 'review gate replacement' });
+                notifyAutoRecovery(review, { decision: 'reassign', from: review.task.reviewOf.agent, to: result.job.task.reviewOf.agent,
+                  failureClass, why: 'gate reviewer failed before producing a verdict', authority: by, attempt: 1, allowed: 1, next: result.job.id });
+                continue;
+              }
+              reasons.push(`review ${review.id} replacement failed: ${result.error}`);
+            }
+            reasons.push(...reviewFailureHistory(gate, review));
+          }
           if (gated && reasons.length && (failed.length || finished)) {
-            job = store.get(job.id);
-            if (job?.state === 'verifying') block(job, reasons.join('; '), ['orchestrator-decision'], 'awaiting-orchestrator');
+            const detail = reasons.join('; ');
+            reportGate(job, 'awaiting-orchestrator', `Hermes held ${job.taskId}: ${detail}`, {
+              requires: ['orchestrator-decision'], blockedDetail: detail,
+              patch: { steps: { reviewGate: { ...job.steps.reviewGate, failureHold } } }
+            });
           }
         } catch (error) {
           const current = store.get(job.id);
@@ -1949,7 +2146,7 @@ export function createAssessor(overrides = {}) {
       // 2. Drop stale gate reviews before reconsidering qualified jobs.
       for (const job of store.list()) {
         const reviewOf = pendingGateReviewOf(job);
-        if (reviewOf && !verifyingReviewAttempt(store.get(reviewOf.assessmentId), reviewOf)) {
+        if (reviewOf && !verifyingReviewAttempt(store.get(reviewOf.assessmentId), reviewOf, job)) {
           const dropped = store.dropStaleGateReview(job.id, now);
           if (dropped) emitReport(dropped, dropped.state, dropped.summary, dropped.requires);
           continue;
