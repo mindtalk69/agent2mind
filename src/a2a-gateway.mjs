@@ -229,6 +229,7 @@ function assessmentFor(id, assessments) {
 }
 
 function statusFor(proposal, assessment) {
+  if (proposal.closed === 'failed' && nonempty(proposal.reason)) return ['FAILED', proposal.reason];
   switch (proposal.state) {
     case 'proposed': return ['SUBMITTED', 'awaiting orchestrator approval'];
     case 'rejected': return ['REJECTED', proposal.reason];
@@ -239,7 +240,6 @@ function statusFor(proposal, assessment) {
   if (state === 'accepted') {
     return nonempty(proposal.mergeCommit) ? ['COMPLETED', proposal.summary] : ['WORKING', 'in review'];
   }
-  if (proposal.closed === 'failed' && nonempty(proposal.reason)) return ['FAILED', proposal.reason];
   if (!state || WAITING.has(state)) return ['SUBMITTED', 'approved; waiting for a worker'];
   if (state === 'verifying') return ['WORKING', 'in review'];
   if (state === 'awaiting-orchestrator' || state === 'needs-clarification') {
@@ -432,7 +432,7 @@ export function createGateway({
       const current = store.latest();
       let open = 0;
       for (const proposal of current.values()) {
-        if (proposal.caller === caller && proposal.state === 'proposed') open += 1;
+        if (proposal.caller === caller && proposal.state === 'proposed' && !proposal.closed) open += 1;
       }
       if (open >= maxOpenProposals) throw new ProposalLimitError();
       const taskId = `a2a-${randomId()}`;

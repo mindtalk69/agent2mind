@@ -123,6 +123,7 @@ export function approveProposal({
   assessor, record = recordCoordination, now = () => new Date()
 }) {
   return withPendingProposal({ taskId, by, stateDir, now }, (proposals, pending, refreshLock) => {
+    if (pending.closed) return fail('a closed A2A proposal cannot be approved');
     const { project, caller, skill } = pending;
     const projectRoot = tenantRoot(project, projectRoots);
     if (!projectRoot) return fail('A2A proposal project is not registered');
@@ -175,10 +176,18 @@ export function setProposalText({ taskId, question, summary, mergeCommit, closeF
     return fail('a summary requires a 40-hex merge commit (--merged)');
   }
   if (summary === undefined && mergeCommit !== undefined) return fail('--merged requires a summary');
+  const proposals = proposalStore(stateDir, now);
+  if (closeFailed !== undefined) {
+    const proposal = proposals.get(taskId);
+    if (!proposal) return fail('unknown A2A proposal');
+    if (proposal.state !== 'approved') {
+      return fail('close-failed applies to approved proposals; use reject for a proposal that was never approved');
+    }
+  }
   const text = cleanText(texts[0]);
   const patch = question !== undefined ? { question: text }
     : summary !== undefined ? { summary: text, mergeCommit }
     : { reason: text, closed: 'failed' };
-  const proposal = proposalStore(stateDir, now).update(taskId, patch);
+  const proposal = proposals.update(taskId, patch);
   return proposal ? { ok: true, proposal } : fail('unknown A2A proposal');
 }

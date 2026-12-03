@@ -176,6 +176,15 @@ test('an approved proposal cannot be approved again or rejected', (t) => {
   assert.equal(events.length, 1);
 });
 
+test('approval refuses a legacy closed proposal without submitting or writing a decision', (t) => {
+  const { options, submissions, events, proposals } = setup(t);
+  const closed = proposals.update(ID, { closed: 'failed', reason: 'Previously closed' });
+  assert.equal(approveProposal(options).ok, false);
+  assert.deepEqual(proposals.get(ID), closed);
+  assert.deepEqual(submissions, []);
+  assert.deepEqual(events, []);
+});
+
 test('a decision in progress prevents a second decision on the same proposal', (t) => {
   const { options, proposals, events } = setup(t);
   const assessor = {
@@ -305,12 +314,24 @@ test('CLI records a proposal question and rejects with the supplied note', (t) =
   assert.equal(proposals.get(ID).reason, 'Out of scope');
 });
 
+test('CLI refuses to close a proposed proposal as failed without changing its journal', (t) => {
+  const { cli, options } = setup(t);
+  const journal = path.join(options.stateDir, 'a2a', 'proposals.jsonl');
+  const before = fs.readFileSync(journal, 'utf8');
+  const result = cli('proposal', ID, '--close-failed', 'Build failed');
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout.trim(),
+    'close-failed applies to approved proposals; use reject for a proposal that was never approved');
+  assert.equal(fs.readFileSync(journal, 'utf8'), before);
+});
+
 test('proposal texts are redacted and capped', (t) => {
   const { options, proposals } = setup(t);
   const key = 'sk-1234567890123456';
   assert.equal(setProposalText({ ...options, question: key + ' '.repeat(10) + 'x'.repeat(2100) }).ok, true);
   assert.equal(proposals.get(ID).question.length, 2000);
   assert.ok(!proposals.get(ID).question.includes(key));
+  assert.equal(approveProposal(options).ok, true);
   assert.equal(setProposalText({ ...options, closeFailed: `Build failed: ${key}` }).ok, true);
   assert.equal(proposals.get(ID).reason, 'Build failed: sk-…3456');
 });
