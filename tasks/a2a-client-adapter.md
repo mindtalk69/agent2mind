@@ -3,14 +3,16 @@
 Type: core
 
 ## Goal
-Implement an A2A runtime adapter against the A2 contract (`src/runtime-adapter.mjs`) so a lane could
-later set `runtime: "a2a"`. This is a spike: no real lane uses it. Follow the method names, states
-and auth in `docs/research/a2a-2026-12.md` (A1); where this brief and A1 differ on the wire format,
-A1 wins and you note it.
+Implement an A2A runtime adapter matching the A2 contract (the adapter object shape in
+`tasks/runtime-adapter-contract.md` § Spec) so a lane could later set `runtime: "a2a"`. This is a
+spike: no real lane uses it. Operator 2026-12-03: run in parallel with A1/A2 on copilot. A1
+(`docs/research/a2a-2026-12.md`) is not available yet: use the current official A2A specification
+(a2a-protocol.org / github.com/a2aproject/A2A), write the spec version and URL you used in a header
+comment, and keep wire names (method names, state strings, well-known card path) in one constant
+block so A1 can be reconciled at review with a small diff.
 
 Files:
 - src/runtimes/a2a.mjs
-- src/runtime-adapter.mjs
 - test/a2a-adapter.test.mjs
 
 ## Classification and review
@@ -19,13 +21,13 @@ Files:
 - Incorrect-result impact: moderate (not wired to live dispatch); security-relevant (outbound HTTP, tokens).
 - Review depth: moderate + security checklist below.
 - Independent reviewer: assigned by Hermes.
-- Base: main after A2 (runtime-adapter-contract) and A1 are merged.
+- Base: 5b8b038 (parallel with A2; `src/runtime-adapter.mjs` does not exist on this base — do not create or import it).
 - Head or immutable artifact: fill at review handoff.
 
 ## Spec
 - `src/runtimes/a2a.mjs` exports `createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch })`
-  returning a contract adapter with id `a2a`, and registers a default instance only when
-  `data/runtimes.json` exists (absent file → not registered, no error).
+  returning a contract adapter with id `a2a`. Do NOT register it anywhere; the Orchestrator adds
+  the one registration line after A2 merges.
   - `endpoints`: allowlist `{ "<name>": { url, tokenRef? } }`. `lane.a2a` (string) names the endpoint.
     Unknown name → `{ ok:false, error:'a2a_endpoint_not_allowed' }`. URL must be `https:`, or `http:`
     only for `127.0.0.1`/`::1`/`localhost`.
@@ -41,11 +43,11 @@ Files:
   - Network errors and non-2xx map to `{ ok:false, error:'a2a_http_<status>'|'a2a_network', detail }`
     (redacted, ≤300 chars). Timeout 30 s per request via `AbortSignal.timeout`.
   - Never calls another agent on behalf of the remote agent; no listener; no push-notification server.
-- `src/runtime-adapter.mjs`: only the import/registration line for the a2a module.
 
 ## Scope
 - Out of scope - do NOT touch:
-  - `src/assessment.mjs`, fleet.json, any real lane, UI, `data/runtimes.json` (do not create it).
+  - `src/runtime-adapter.mjs`, `src/runtimes/agent-dispatch.mjs` (A2 owns them), `src/assessment.mjs`,
+    fleet.json, any real lane, UI, `data/runtimes.json` (do not create it).
   - Inbound A2A (exposing Hermes as a server).
 
 ## Acceptance criteria
@@ -58,7 +60,7 @@ Files:
 
 ## How to verify
 ```bash
-node --check src/runtimes/a2a.mjs && node --check src/runtime-adapter.mjs
+node --check src/runtimes/a2a.mjs
 node --test test/a2a-adapter.test.mjs
 npm test
 git diff --exit-code package.json
