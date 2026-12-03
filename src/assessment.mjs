@@ -1093,19 +1093,19 @@ export function createAssessor(overrides = {}) {
     const saveRun = (job, patch) => save(job, patch, { duringRun: true });
     const { stage, report, block } = jobWriters(saveRun, { duringRun: true });
     const t = job.task;
-    // Availability-only reassessment of an Orchestrator override. Applied only when this run
-    // still proposes the agent and model the override named; a changed proposal asks JEV.
-    const carriedVerification = (proposed, key) => {
-      const pending = job.pendingOverride;
-      if (!pending || pending.via !== 'orchestrator-override') return null;
-      if (pending.namedAgent !== proposed?.agent || pending.namedModel !== proposed?.model) return null;
+    // Carry a recorded override only for the same fleet assignment, agent, and model.
+    const carriedVerification = ({ proposed, fleetHash }, key, override = job.pendingOverride) => {
+      if (override?.via !== 'orchestrator-override') return null;
+      if (!override.fleetHash || override.fleetHash !== fleetHash) return null;
+      if (override.namedAgent !== proposed?.agent || override.namedModel !== proposed?.model) return null;
       return {
-        key, outcome: 'accept', via: 'orchestrator-override', jevOutcome: pending.jevOutcome,
-        overriddenBy: pending.overriddenBy, note: pending.note, carriedFromRun: pending.fromRun,
-        namedAgent: pending.namedAgent, namedModel: pending.namedModel,
-        probability: pending.probability ?? null, confidence: pending.confidence ?? null,
-        provider: pending.provider ?? null, model: pending.model ?? null,
-        fetchedAt: pending.fetchedAt ?? null, error: pending.error ?? null
+        key, outcome: 'accept', via: 'orchestrator-override', jevOutcome: override.jevOutcome,
+        overriddenBy: override.overriddenBy, note: override.note,
+        carriedFromRun: override.fromRun ?? override.carriedFromRun, carriedFromKey: override.key,
+        namedAgent: override.namedAgent, namedModel: override.namedModel, fleetHash: override.fleetHash,
+        probability: override.probability ?? null, confidence: override.confidence ?? null,
+        provider: override.provider ?? null, model: override.model ?? null,
+        fetchedAt: override.fetchedAt ?? null, error: override.error ?? null
       };
     };
     let plan = null;
@@ -1176,7 +1176,7 @@ export function createAssessor(overrides = {}) {
       // ("every eligible lane is busy"), so short-circuit to the queue path and let the
       // "capacity freed" tick auto-dispatch once a lane opens up.
       if (local.status === 'queue') {
-        const carried = carriedVerification(local.proposed, `${policyKey(t, local)}:${deps.config.assessor?.provider ?? 'jev'}`);
+        const carried = carriedVerification(local, `${policyKey(t, local)}:${deps.config.assessor?.provider ?? 'jev'}`);
         if (carried) job = stage(job, 'jev', carried);
         return { ok: true, job: report(job, 'qualified', `Dispatch status: queued — ${local.queued.join('; ')}.`, { requires: ['capacity'], data: { queued: local.queued } }) };
       }
@@ -1214,9 +1214,11 @@ export function createAssessor(overrides = {}) {
       const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now()
         && (policy.registryVersion || null) === (local.registryVersion || null));
       const externalMissing = !evidence.records.some((r) => r.requested.agent === local.proposed.agent && r.status !== 'unavailable');
-      let verification = job.steps.jev && job.steps.jev.key === key ? job.steps.jev : null;
+      const priorVerification = job.steps.jev;
+      let verification = priorVerification?.key === key ? priorVerification : null;
       if (!verification) {
-        const carried = carriedVerification(local.proposed, key);
+        const override = priorVerification?.via === 'orchestrator-override' ? priorVerification : job.pendingOverride;
+        const carried = carriedVerification(local, key, override);
         if (carried) {
           verification = carried;
           job = stage(job, 'jev', verification);
@@ -1616,7 +1618,13 @@ export function createAssessor(overrides = {}) {
           if (!paths.ok || changed) return { ok: false, error: 'rejected_at_boundary', errors: paths.ok ? ['task paths changed since they were checked'] : paths.errors, detail: (paths.ok ? ['task paths changed since they were checked'] : paths.errors).join('; ') };
         }
         const proposed = job.steps.local?.proposed || {};
-        return decided({ ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: { ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome, overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()), namedAgent: proposed.agent ?? null, namedModel: proposed.model ?? null } } }) });
+        const override = {
+          ...v, outcome: 'accept', via: 'orchestrator-override', jevOutcome: v.outcome,
+          overriddenBy: by, note: String(note).slice(0, 500), at: iso(deps.now()),
+          namedAgent: proposed.agent ?? null, namedModel: proposed.model ?? null,
+          fleetHash: job.steps.local?.fleetHash ?? null
+        };
+        return decided({ ok: true, job: save(job, { state: 'queued', lease: null, steps: { jev: override } }) });
       }
       if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
       if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
@@ -1934,6 +1942,7 @@ export function createAssessor(overrides = {}) {
             || String(reason).startsWith('capability evidence changed');
           // Fleet assignment is not availability: that reassessment asks JEV again.
           const carry = availability && override?.via === 'orchestrator-override' ? {
+            key: override.key, fleetHash: override.fleetHash,
             via: override.via, overriddenBy: override.overriddenBy, note: override.note,
             jevOutcome: override.jevOutcome, probability: override.probability ?? null,
             confidence: override.confidence ?? null, provider: override.provider ?? null,
