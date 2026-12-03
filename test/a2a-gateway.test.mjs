@@ -239,6 +239,34 @@ test('intake writes a private receipt before its proposal and deduplicates concu
   assert.equal((await g.send(message('intake'), { tenant: 'beta' })).error.code, -32001);
 });
 
+test('the open-proposal cap applies across projects per caller and leaves no records on refusal', async (t) => {
+  const audit = [];
+  const g = await setup(t, { audit: (entry) => audit.push(entry) });
+  const first = message('first');
+  const { id } = (await g.send(first)).result.task;
+  for (let i = 1; i < 20; i += 1) await g.send(message(`proposal-${i}`), { tenant: 'beta' });
+
+  const next = message('over-cap');
+  const receipts = g.journal('receipts');
+  const proposals = g.journal('proposals');
+  const refused = await g.request({ method: 'POST', path: '/rpc', chunks: [JSON.stringify({
+    jsonrpc: '2.0', id: 42, method: 'SendMessage', params: { tenant: 'alpha', message: next }
+  })] });
+  assert.equal(refused.status, 429);
+  assert.equal(refused.raw, '');
+  assert.deepEqual(g.journal('receipts'), receipts);
+  assert.deepEqual(g.journal('proposals'), proposals);
+  assert.equal(g.events.length, 20);
+  assert.deepEqual(audit.at(-1), { caller: 'alice', method: 'SendMessage', tenant: 'alpha', taskId: null, outcome: '429' });
+
+  assert.equal((await g.send(first)).result.task.id, id);
+  await g.send(message('note', { taskId: id }));
+  assert.equal(g.proposals.get(id).notes.length, 1);
+  assert.equal((await g.send(next, {}, { 'x-caller': 'bob' })).result.task.status.state, 'TASK_STATE_SUBMITTED');
+  await g.rpc('CancelTask', { tenant: 'alpha', id });
+  assert.equal((await g.send(next)).result.task.status.state, 'TASK_STATE_SUBMITTED');
+});
+
 test('intake writes a text-free proposal event through the real coordination recorder', async (t) => {
   let savedAtEmit;
   const g = await setup(t, {
@@ -424,7 +452,7 @@ test('scoped reads and cancellation hide other callers and tenants', async (t) =
 });
 
 test('ListTasks pages newest first with a default of 50 and an upper bound of 100', async (t) => {
-  const g = await setup(t);
+  const g = await setup(t, { maxOpenProposals: 102 });
   const ids = [];
   for (let i = 0; i < 102; i += 1) ids.unshift((await g.send(message(`task-${i}`))).result.task.id);
   const first = (await g.rpc('ListTasks', { tenant: 'alpha' })).result;
@@ -615,4 +643,38 @@ test('JSON-RPC returns version, method, parse and invalid request errors', async
     jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' }
   });
   assert.equal((await post('null')).body.error.code, -32600);
+});
+
+test('a throwing audit receives one entry per response without changing the response', async (t) => {
+  const entries = [];
+  const g = await setup(t, {
+    authenticate: async (req) => {
+      if (req.headers['x-deny']) return { ok: false, status: 401 };
+      return { ok: true, caller: 'alice', projects: '*' };
+    },
+    audit(entry) {
+      entries.push(entry);
+      throw new Error('audit file is unavailable');
+    }
+  });
+  const card = await g.request();
+  assert.equal(card.status, 200);
+  assert.equal((await g.request({ headers: { 'if-none-match': card.headers.etag } })).status, 304);
+  const denied = await g.request({
+    method: 'PUT', path: 'http://private:private@localhost/other?secret=query', headers: { 'x-deny': 'secret' }
+  });
+  assert.equal(denied.status, 401);
+  const { id } = (await g.send(message('audited'))).result.task;
+  assert.equal((await g.get(id)).id, id);
+  assert.equal((await g.rpc('GetTask', { tenant: 'alpha', id: 'missing' })).error.code, -32001);
+  assert.equal((await g.request({ method: 'POST', path: '/rpc', chunks: ['{'] })).body.error.code, -32700);
+  assert.deepEqual(entries, [
+    { caller: 'alice', method: 'GET card', tenant: null, taskId: null, outcome: 'ok' },
+    { caller: 'alice', method: 'GET card', tenant: null, taskId: null, outcome: '304' },
+    { caller: '-', method: 'PUT /other', tenant: null, taskId: null, outcome: '401' },
+    { caller: 'alice', method: 'SendMessage', tenant: 'alpha', taskId: id, outcome: 'ok' },
+    { caller: 'alice', method: 'GetTask', tenant: 'alpha', taskId: id, outcome: 'ok' },
+    { caller: 'alice', method: 'GetTask', tenant: 'alpha', taskId: 'missing', outcome: '-32001' },
+    { caller: 'alice', method: 'POST /rpc', tenant: null, taskId: null, outcome: '-32700' }
+  ]);
 });

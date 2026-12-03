@@ -19,6 +19,10 @@ const USAGE = `agent2mind - coding-agent fleet dashboard
 
   agent2mind uninstall-service [--port 7317] [--name <unit>] [--dry-run]
 
+  agent2mind install-service --a2a [--port 7318] [--host 127.0.0.1] [--dry-run]
+      Install the separate A2A gateway systemd user unit (Linux).
+  agent2mind uninstall-service --a2a [--dry-run]
+
   agent2mind scan | plan | apply | ladder | context | lane ...
       The fleet CLI.
 `;
@@ -33,6 +37,10 @@ if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
   const { parseServiceArgs } = await import('../src/install-service.mjs');
   let opts;
   try { opts = parseServiceArgs(rest); } catch (e) { console.error(e.message); process.exit(2); }
+  if (opts.a2a) {
+    console.error('--a2a is only supported by install-service and uninstall-service');
+    process.exit(2);
+  }
   if (rest.includes('--port')) process.env.PORT = String(opts.port);
   if (rest.includes('--host')) process.env.HOST = opts.host;
   if (opts.state) process.env.AGENT2MIND_STATE = opts.state;

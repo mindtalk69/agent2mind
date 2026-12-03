@@ -1,5 +1,7 @@
 # Handoff — state of agent2mind
 
+GW4 adds the separate `agent2mind-a2a.service` Linux user unit, enabled via `agent2mind install-service --a2a` and bound to `127.0.0.1:7318` by default.
+
 ## 2026-11-30 — Three-state model availability (plan model-availability)
 
 copilot's CLI publishes no model list, so every model it ran was marked unavailable and JEV rated the
