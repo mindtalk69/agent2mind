@@ -5,7 +5,8 @@ import path from 'node:path';
 import { createAssessor } from './assessment.mjs';
 import { runtimeAudit, runtimeAuditText } from './hermes-runtime.mjs';
 
-const argv = process.argv.slice(3);
+const argv = process.argv.slice(2);
+if (argv[0] === 'hermes') argv.shift();
 const sub = argv[0] || 'help';
 const valueOf = (flag) => (argv.includes(flag) ? argv[argv.indexOf(flag) + 1] || '' : '');
 const json = argv.includes('--json');
@@ -16,6 +17,8 @@ const USAGE = `usage: node src/cli.mjs hermes <command>
   run <assessmentId>                     run / resume one queued assessment
   tick                                   one supervisor pass (cheap checks; runs queued jobs)
   state [<assessmentId>] [--project p]   show assessments
+  dry                                    list agents with an open credit mark
+  clear-dry <agent> [--note <text>]      clear an agent's credit mark after top-up
   failure <assessmentId> --summary <text> --stopped   report a confirmed worker failure
   decide <assessmentId> --decision accept|cancel|reassess|retry|reassign [--by claude]
   runtime [--hermes-home <dir>]          audit this account's Hermes runtime (no secrets printed)
@@ -37,6 +40,20 @@ if (sub === 'runtime') {
 try {
   const assessor = createAssessor();
 
+  if (sub === 'dry') {
+    const rows = assessor.dryAgents();
+    out(rows, rows.map(({ agent, at, signal }) => `${agent}  ${at}  ${signal || 'unknown signal'}`).join('\n') || 'no dry agents');
+    process.exit(0);
+  }
+  if (sub === 'clear-dry') {
+    const agent = argv[1];
+    if (!agent || agent.startsWith('--')) { console.error('hermes clear-dry: an agent is required'); process.exit(1); }
+    const cleared = assessor.dryAgents().some((row) => row.agent === agent)
+      && assessor.deps.store.clearDryAgent(agent, { note: valueOf('--note') || null });
+    if (!cleared) { console.error(`hermes clear-dry: ${agent} has no dry mark`); process.exit(1); }
+    out(cleared, `Cleared dry mark for ${agent}`);
+    process.exit(0);
+  }
   if (sub === 'submit') {
     const file = valueOf('--task');
     if (!file) { console.error(USAGE); process.exit(2); }
