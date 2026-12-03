@@ -49,7 +49,13 @@ function safeUrl(raw) {
   return url;
 }
 
-function endpointFor(endpoints, name) {
+function endpointFor(endpoints, reference) {
+  const name = typeof reference === 'string'
+    ? reference
+    : reference && typeof reference === 'object'
+      && typeof reference.endpoint === 'string'
+      ? reference.endpoint
+      : null;
   if (typeof name !== 'string' || !name) return null;
   if (!endpoints || typeof endpoints !== 'object' || !own(endpoints, name)) return null;
   const configured = endpoints[name];
@@ -60,7 +66,8 @@ function endpointFor(endpoints, name) {
     url,
     origin: url.origin,
     cardUrl: new URL(A2A_WIRE.agentCardPath, url.origin),
-    tokenRef: configured.tokenRef
+    tokenRef: configured.tokenRef,
+    tenant: typeof configured.tenant === 'string' ? configured.tenant : undefined
   };
 }
 
@@ -164,6 +171,11 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     if (!cardResult.ok) return cardResult;
 
     const card = cardResult.data;
+    const configuredTenant = typeof endpoint.tenant === 'string'
+      ? endpoint.tenant
+      : typeof lane?.a2a?.tenant === 'string'
+        ? lane.a2a.tenant
+        : undefined;
     const interfaces = Array.isArray(card && card.supportedInterfaces)
       ? card.supportedInterfaces
       : [];
@@ -175,9 +187,17 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
       const supported = binding === A2A_WIRE.bindings.jsonRpc
         || binding === A2A_WIRE.bindings.httpJson;
       const url = supported ? safeUrl(candidate.url) : null;
-      return url && url.origin === endpoint.origin;
+      return url && url.origin === endpoint.origin
+        && (configuredTenant === undefined || candidate.tenant === configuredTenant);
     });
     if (!service) {
+      if (configuredTenant !== undefined) {
+        return failure(
+          'a2a_endpoint_not_allowed',
+          'A2A Agent Card does not list the configured tenant',
+          auth.token
+        );
+      }
       return hasSupportedBinding
         ? failure('a2a_endpoint_not_allowed', 'A2A Agent Card service origin is not allowed', auth.token)
         : failure('a2a_protocol', 'A2A Agent Card declares an unsupported binding', auth.token);
