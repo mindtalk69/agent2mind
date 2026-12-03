@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { ASSESSMENT_DEFAULTS, createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { planRecovery } from '../src/delegation.mjs';
 import { createPlanStore } from '../src/plan.mjs';
 
@@ -133,7 +133,7 @@ test('high-impact failures still require the orchestrator within an unused budge
   assert.equal(failure.job.state, 'awaiting-orchestrator');
 });
 
-const creditFailure = '402 Grok Build usage balance exhausted';
+const creditFailure = 'API error (status 402 Payment Required): Grok Build usage balance exhausted';
 
 for (const [impact, log] of [['routine', creditFailure], ['high', creditFailure], ['high', '429 rate limit resets in 2 hours']]) {
   test(`${impact} ${log} forwards the first failure within a one-attempt budget`, async (t) => {
@@ -187,6 +187,10 @@ test('a manual replacement uses one budget slot even if reassessed', async (t) =
   assert.match(exhausted.job.summary, /recovery budget used \(2\/2\)/);
 });
 
+test('the assessor defaults to a six-hour credit cooldown', () => {
+  assert.equal(ASSESSMENT_DEFAULTS.creditCooldownHours, 6);
+});
+
 for (const cooldown of [6, 2]) {
   test(`credit exhaustion persists across restart until the ${cooldown}-hour cooldown ends`, async (t) => {
     const config = cooldown === 6 ? undefined : { creditCooldownHours: cooldown };
@@ -199,12 +203,13 @@ for (const cooldown of [6, 2]) {
     const restarted = s.restart();
     const reassessment = restarted.decide({ assessmentId: s.initial.id, decision: 'reassess', by: 'claude' });
     assert.equal(reassessment.job.run, 2);
+    s.advance(cooldown * 3600e3 - 1);
     const dry = await restarted.run(s.submit('dry', restarted).id);
     assert.equal(dry.job.steps.local.proposed.agent, 'pi');
     assert.ok(dry.job.steps.local.ineligible.find((row) => row.agent === 'codex')
       .reasons.includes(`capacity exhausted (credits failure ${failure.job.failure.at})`));
 
-    s.advance(cooldown * 3600e3);
+    s.advance(1);
     const after = await restarted.run(s.submit('after', restarted).id);
     assert.equal(after.job.steps.local.proposed.agent, 'codex');
   });
