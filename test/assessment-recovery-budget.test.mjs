@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { planRecovery } from '../src/delegation.mjs';
-import { createPlanStore } from '../src/plan.mjs';
+import { applyValidation, authorizePlan, createPlanStore, validatePlan } from '../src/plan.mjs';
 import { readProviderCredits } from '../src/provider-credit.mjs';
 
 function setup(t, maxAttempts = 2, taskRecovery = null, { recovery, impact } = {}) {
@@ -153,6 +153,82 @@ test('high-impact failures still require the orchestrator within an unused budge
 });
 
 const creditFailure = 'API error (status 402 Payment Required): Grok Build usage balance exhausted';
+
+test('credit forwarding preserves exclusions in the recommendation and replacement dispatch', async (t) => {
+  const s = setup(t, 1, null, { recovery: { excludeAgents: ['pi'] } });
+  const result = await s.fail(s.initial.id, creditFailure);
+  assert.equal(result.recovery?.agent, 'codebuddy');
+  const replacement = await s.assessor.run(result.recovery.assessmentId);
+  assert.deepEqual(replacement.job.task.recovery.excludeAgents, ['pi', 'codex']);
+  assert.equal(replacement.job.state, 'dispatched');
+  assert.equal(replacement.job.steps.dispatch.agent, 'codebuddy');
+});
+
+test('credit forwarding is held when the remaining lane is excluded', async (t) => {
+  const s = setup(t, 1, null, { recovery: { excludeAgents: ['pi'] } });
+  s.agents.pop(); // Only codex and pi are currently assigned.
+  const result = await s.fail(s.initial.id, creditFailure);
+  assert.equal(result.job?.state, 'awaiting-orchestrator');
+  assert.match(result.job.summary, /no eligible fallback/);
+  assert.equal(result.recommendation.agent, null);
+  assert.equal(s.store.list().length, 1, 'no replacement is queued');
+});
+
+test('the same-worker retry keeps exclusions and counts as a retry on the next failure', async (t) => {
+  const s = setup(t, 2, null, { recovery: { excludeAgents: ['pi'] } });
+  const first = await s.fail(s.initial.id);
+  assert.equal(first.recovery?.decision, 'retry');
+  const retry = await s.assessor.run(first.recovery.assessmentId);
+  assert.deepEqual(retry.job.task.recovery.excludeAgents, ['pi']);
+  assert.equal(retry.job.steps.dispatch.agent, 'codex');
+
+  const second = await s.fail(retry.job.id);
+  assert.equal(second.recovery?.decision, 'reassign');
+  assert.equal(second.recovery.agent, 'codebuddy');
+});
+
+test('a replacement on a different worker still gets its same-worker retry', async (t) => {
+  const s = setup(t, 2, null, { recovery: { excludeAgents: ['pi'] } });
+  const first = await s.fail(s.initial.id, 'unexpected exit');
+  assert.equal(first.recovery?.decision, 'reassign');
+  const replacement = await s.assessor.run(first.recovery.assessmentId);
+  assert.equal(replacement.job.steps.dispatch.agent, 'codebuddy');
+
+  const second = await s.fail(replacement.job.id);
+  assert.equal(second.recovery?.decision, 'retry');
+  assert.equal(second.recovery.agent, 'codebuddy');
+});
+
+test('manual reassignment records the ordered exclusion union on the assessment and plan', async (t) => {
+  const s = setup(t, 1);
+  s.assessor.decide({ assessmentId: s.initial.id, decision: 'cancel', by: 'claude' });
+  const { planStore } = s.assessor.deps;
+  const { project, projectRoot, objective, files, acceptance, verify } = s.initial.task;
+  const draft = planStore.draft({
+    id: 'parser-plan', project, projectRoot, objective, outcome: 'Parser is covered', scope: { authorizedBy: 'user' },
+    tasks: [{ id: 'parser', objective, taskType: 'core', capabilities: ['core'], files, acceptance, verify }]
+  });
+  const validation = validatePlan(draft, { workers: s.agents.map((agent) => ({ ...agent, capabilities: ['core'] })) });
+  assert.equal(validation.ok, true);
+  const authorized = authorizePlan(applyValidation(draft, validation), { by: 'claude' });
+  assert.equal(authorized.ok, true);
+  planStore.put(authorized.plan);
+  const submitted = s.assessor.submit({
+    ...s.initial.task, id: 'planned-parser', planId: draft.id, planRevision: 1, planTaskId: 'parser',
+    recovery: { excludeAgents: ['pi'] }
+  });
+  assert.equal(submitted.ok, true);
+  const initial = await s.assessor.run(submitted.job.id);
+  assert.equal(initial.job.state, 'dispatched');
+  assert.equal(initial.job.steps.dispatch.agent, 'codex');
+  const held = await s.fail(initial.job.id, 'tests failed');
+  const manual = s.assessor.decide({
+    assessmentId: held.job.id, decision: 'reassign', by: 'claude', excludeAgents: ['codebuddy', 'pi', 'codebuddy']
+  });
+  assert.equal(manual.ok, true);
+  assert.deepEqual(manual.job.task.recovery.excludeAgents, ['pi', 'codebuddy']);
+  assert.deepEqual(planStore.get(draft.id).tasks[0].recovery.excludeAgents, ['pi', 'codebuddy']);
+});
 
 for (const [impact, log] of [['routine', creditFailure], ['high', creditFailure], ['high', '429 rate limit resets in 2 hours']]) {
   test(`${impact} ${log} forwards the first failure within a one-attempt budget`, async (t) => {

@@ -1482,7 +1482,14 @@ export function createAssessor(overrides = {}) {
       const prior = new Set(jobs.filter((j) => j.taskId === job.taskId && j.project === job.project
         && j.task.projectRoot === job.task.projectRoot && (j.task.planId ?? null) === (job.task.planId ?? null) && j.task.recovery?.failedAttempt)
         .map((j) => j.task.recovery.failedAttempt)).size;
-      const retriedSame = !!(job.task.recovery?.failedAttempt && !(job.task.recovery.excludeAgents || []).length);
+      const inheritedExclusions = job.task.recovery?.excludeAgents || [];
+      const failedAttempt = job.task.recovery?.failedAttempt;
+      const previous = failedAttempt && jobs.find((row) => row.id === failedAttempt);
+      const previousAgent = previous?.failure?.agent || previous?.steps.dispatch?.agent;
+      // Only an exclusion added for the preceding worker marks a switch of lanes.
+      const retriedSame = !!failedAttempt && (previousAgent
+        ? !inheritedExclusions.includes(previousAgent) || !!previous.task.recovery?.excludeAgents?.includes(previousAgent)
+        : !inheritedExclusions.length);
       // Recovery authority: the task's own pre-authorization, else the project's fleet.json policy.
       const taskRecovery = job.task.authorization.recovery || {};
       let fleet;
@@ -1497,7 +1504,7 @@ export function createAssessor(overrides = {}) {
       if (statusError) route.why += `. Runtime status polling failed ${statusErrors} times: ${statusError}`;
       if (!stopped) route.why += '. Worker stop is unconfirmed';
       // 2. candidates: other lanes; a context failure needs a known larger context window
-      let excluded = [agent].filter(Boolean);
+      let excluded = [...new Set([...inheritedExclusions, ...(agent ? [agent] : [])])];
       const forward = failureClass.class === 'credits' || (failureClass.class === 'rate_limit' && route.route === 'other');
       const local = forward ? checkLocalEligibility({ ...job.task, recovery: { excludeAgents: excluded } }, deps.readCaps(), fleet, undefined, jobs) : null;
       const lanes = local?.shortlist ?? job.steps.local?.shortlist ?? [];
@@ -1573,7 +1580,8 @@ export function createAssessor(overrides = {}) {
       const exhausted = allowed > 0 && prior >= allowed ? `recovery budget used (${prior}/${allowed}); ` : '';
       const dryAgents = new Set(exhaustedLanes(local?.ineligible || []));
       if (failureClass.class === 'credits' && agent) dryAgents.add(agent);
-      const noFallback = local && !lanes.length && dryAgents.size ? `; no eligible fallback, capacity exhausted for ${[...dryAgents].join(', ')}` : '';
+      const noFallback = route.route === 'other' && !lanes.some((lane) => !excluded.includes(lane.agent))
+        ? `; no eligible fallback${dryAgents.size ? `, capacity exhausted for ${[...dryAgents].join(', ')}` : ''}` : '';
       return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why})${noFallback}; JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
@@ -1635,7 +1643,11 @@ export function createAssessor(overrides = {}) {
         const existing = store.list().find((row) => row.project === job.project && row.task.recovery?.failedAttempt === job.id);
         if (existing) return { ok: true, duplicate: true, job: existing };
         const failedAgent = job.failure?.agent || job.steps.dispatch?.agent;
-        const recovery = { authorizedBy: by, failedAttempt: job.id, excludeAgents: excludeAgents || (decision === 'reassign' && failedAgent ? [failedAgent] : []) };
+        const newExclusions = list(excludeAgents ?? (decision === 'reassign' ? failedAgent : null));
+        const recovery = {
+          authorizedBy: by, failedAttempt: job.id,
+          excludeAgents: [...new Set([...(job.task.recovery?.excludeAgents || []), ...newExclusions])]
+        };
         if (job.task.planId) {
           const authorized = updatePlan(job, (current) => {
             const taskId = job.task.planTaskId || job.task.id;
