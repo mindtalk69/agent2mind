@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
 import { createGateway } from '../src/a2a-gateway.mjs';
+import { recordCoordination } from '../src/coordination.mjs';
 
 const CARD = '/.well-known/agent-card.json';
 const AT = '2026-12-03T12:00:00.000Z';
@@ -42,7 +43,10 @@ async function setup(t, overrides = {}) {
       projects: req.headers['x-projects']?.split(',') || '*'
     }),
     assessments: jobs,
-    record: (event) => events.push(event),
+    record: (event) => {
+      events.push(event);
+      return { ok: true, event };
+    },
     now: () => new Date(AT),
     randomId: () => `00000000-0000-4000-8000-${String(++serial).padStart(12, '0')}`,
     ...overrides
@@ -159,6 +163,35 @@ test('the HTTP boundary authenticates requests and refuses Origin, unknown route
   assert.deepEqual(g.journal('proposals'), []);
 });
 
+test('card skills exclude configured coordinators and use the default when absent', async (t) => {
+  const g = await setup(t);
+  const lanes = [
+    { agent: 'claude', capabilities: ['review'] },
+    { agent: 'hermes', capabilities: ['tests'] },
+    { agent: 'jev', capabilities: ['research'] },
+    { agent: 'qwen', capabilities: ['ui'] },
+    { agent: 'worker', capabilities: ['core'] }
+  ];
+  for (const [policy, expected] of [
+    [{ coordinators: ['claude', 'hermes', 'jev', 'qwen'] }, ['alpha/core']],
+    [{}, ['alpha/core', 'alpha/ui']],
+    [{ coordinators: [] }, ['alpha/core', 'alpha/research', 'alpha/review', 'alpha/tests', 'alpha/ui']]
+  ]) {
+    g.writeFleet('alpha', { policy, lanes });
+    const { body } = await g.request({ headers: { 'x-projects': 'alpha' } });
+    assert.deepEqual(body.skills.map(({ id }) => id), expected);
+  }
+});
+
+test('the HTTP boundary denies malformed authenticated project grants', async (t) => {
+  let projects;
+  const g = await setup(t, { authenticate: () => ({ ok: true, caller: 'alice', projects }) });
+  for (projects of ['agent2mind', ['alpha', 42], null, Array(1)]) {
+    assert.equal((await g.request()).status, 401);
+    assert.equal((await g.request({ method: 'POST', path: '/rpc' })).status, 401);
+  }
+});
+
 test('default authentication uses the socket and exposes all loopback projects', async (t) => {
   const g = await setup(t, { authenticate: undefined });
   const { body } = await g.request({ headers: { 'x-forwarded-for': '203.0.113.1' } });
@@ -183,11 +216,11 @@ test('intake writes a private receipt before its proposal and deduplicates concu
     artifacts: []
   });
   assert.deepEqual(g.journal('receipts'), [{ schema: 1, caller: 'alice', messageId: 'intake', taskId: task.id, at: AT }]);
-  assert.deepEqual(g.journal('proposals'), [{
+  assert.deepEqual(g.proposals.get(task.id), {
     schema: 1, taskId: task.id, contextId: task.contextId, caller: 'alice', project: 'alpha', skill: 'alpha/core',
     request: REQUEST, notes: [], state: 'proposed', brief: null, assessmentId: null, reason: null,
-    summary: null, question: null, createdAt: AT, updatedAt: AT, channel: 'a2a'
-  }]);
+    summary: null, question: null, createdAt: AT, updatedAt: AT, channel: 'a2a', notified: true
+  });
   assert.equal(g.events.length, 1);
   assert.equal(g.events[0].type, 'objective.proposed');
   assert.deepEqual(g.events[0].data, { taskId: task.id, project: 'alpha', caller: 'alice' });
@@ -200,6 +233,55 @@ test('intake writes a private receipt before its proposal and deduplicates concu
   assert.notEqual(other.result.task.id, task.id);
   assert.equal(g.proposals.get(other.result.task.id).skill, null);
   assert.equal((await g.send(message('intake'), { tenant: 'beta' })).error.code, -32001);
+});
+
+test('intake writes a text-free proposal event through the real coordination recorder', async (t) => {
+  const g = await setup(t, {
+    record: (event) => recordCoordination(event, {
+      file: `${g.stateDir}/coordination.jsonl`, shared: `${g.stateDir}/shared.jsonl`
+    })
+  });
+  const { result: { task } } = await g.send(message('real-recorder'));
+  for (const filename of ['coordination.jsonl', 'shared.jsonl']) {
+    const raw = fs.readFileSync(`${g.stateDir}/${filename}`, 'utf8');
+    const event = JSON.parse(raw);
+    assert.equal(event.type, 'objective.proposed');
+    assert.deepEqual(event.data, { taskId: task.id, project: 'alpha', caller: 'alice' });
+    assert.equal(raw.includes(REQUEST), false);
+  }
+  assert.equal(g.proposals.get(task.id).notified, true);
+});
+
+test('intake stays submitted and records a safe diagnostic when coordination cannot write', async (t) => {
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  const g = await setup(t, { record: () => ({ ok: false, warnings: [`write failed\n${REQUEST}`] }) });
+  const { result: { task } } = await g.send(message('notify-failed'));
+  assert.equal(task.status.state, 'TASK_STATE_SUBMITTED');
+  const proposal = g.proposals.get(task.id);
+  assert.equal(proposal.request, REQUEST);
+  assert.equal(proposal.notified, false);
+  assert.equal(proposal.notifyError, 'coordination event write failed');
+  assert.equal(stderr.mock.callCount(), 1);
+  const [line] = stderr.mock.calls[0].arguments;
+  assert.match(line, /^[^\r\n]+\n$/);
+  assert.ok(line.includes(task.id));
+  assert.equal(line.includes(REQUEST), false);
+});
+
+test('disabled coordination leaves the proposal submitted with its notification failure recorded', async (t) => {
+  const previous = process.env.AGENT2MIND_COORDINATION;
+  process.env.AGENT2MIND_COORDINATION = 'off';
+  t.after(() => {
+    if (previous === undefined) delete process.env.AGENT2MIND_COORDINATION;
+    else process.env.AGENT2MIND_COORDINATION = previous;
+  });
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  const g = await setup(t, { record: (event) => recordCoordination(event, { file: null, shared: null }) });
+  const { result: { task } } = await g.send(message('notify-disabled'));
+  assert.equal(task.status.state, 'TASK_STATE_SUBMITTED');
+  const { notified, notifyError } = g.proposals.get(task.id);
+  assert.deepEqual({ notified, notifyError }, { notified: false, notifyError: 'coordination recording is disabled' });
+  assert.equal(stderr.mock.callCount(), 1);
 });
 
 test('a failed proposal write leaves a receipt and a retry cannot reopen intake', async (t) => {

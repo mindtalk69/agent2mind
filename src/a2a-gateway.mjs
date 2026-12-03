@@ -64,12 +64,11 @@ function projectFleets(roots, auth, tenant) {
 }
 
 function skillIds(project, fleet) {
-  const coordinators = new Set([
-    'hermes', 'jev', ...(Array.isArray(fleet?.policy?.coordinators) ? fleet.policy.coordinators : ['claude'])
-  ]);
+  const { coordinators = ['claude', 'hermes', 'jev'] } = fleet?.policy ?? {};
+  const excluded = new Set(values(coordinators));
   const capabilities = new Set();
   for (const lane of values(fleet?.lanes)) {
-    if (!isObject(lane) || coordinators.has(lane.agent)) continue;
+    if (!isObject(lane) || excluded.has(lane.agent)) continue;
     if (lane.generalist === true) capabilities.add('core');
     for (const capability of values(lane.capabilities)) {
       if (nonempty(capability)) capabilities.add(capability);
@@ -341,9 +340,16 @@ export function createGateway({
     return proposal;
   }
 
-  function emit(type, { taskId, project, caller, updatedAt }) {
-    record({ type, at: updatedAt, taskId, project, correlationId: taskId, actor: 'a2a',
+  function emit(type, proposal) {
+    const { taskId, project, caller, updatedAt } = proposal;
+    const result = record({ type, at: updatedAt, taskId, project, correlationId: taskId, actor: 'a2a',
       data: { taskId, project, caller } });
+    let notifyError;
+    if (!result.ok) {
+      notifyError = result.disabled ? 'coordination recording is disabled' : 'coordination event write failed';
+      process.stderr.write(`[a2a] ${type} for ${taskId}: ${notifyError}\n`);
+    }
+    return store.save({ ...proposal, notified: result.ok, notifyError });
   }
 
   function send({ tenant, message, metadata }, caller, fleet) {
@@ -375,8 +381,7 @@ export function createGateway({
         notes: [], state: 'proposed', brief: null, assessmentId: null, reason: null, summary: null,
         question: null, createdAt: at, updatedAt: at, channel: 'a2a'
       });
-      emit('objective.proposed', proposal);
-      return view(proposal);
+      return view(emit('objective.proposed', proposal));
     });
   }
 
@@ -389,8 +394,7 @@ export function createGateway({
       if (proposal.state === 'proposed') return view(store.save({ ...proposal, state: 'canceled', updatedAt: at }));
       if (!proposal.cancelRequested) {
         const updated = store.save({ ...proposal, cancelRequested: at, updatedAt: at });
-        emit('objective.cancel.requested', updated);
-        return view(updated);
+        return view(emit('objective.cancel.requested', updated));
       }
       return task;
     });
@@ -424,7 +428,11 @@ export function createGateway({
     try {
       const auth = await authenticate(req);
       if (Object.hasOwn(req.headers, 'origin')) return emptyResponse(req, res, 403);
-      if (!auth.ok) return emptyResponse(req, res, auth.status);
+      if (!auth?.ok) return emptyResponse(req, res, auth?.status ?? 401);
+      const { projects } = auth;
+      if (projects !== '*' && !(Array.isArray(projects) && [...projects].every((project) => typeof project === 'string'))) {
+        return emptyResponse(req, res, 401);
+      }
       const path = req.url.split('?', 1)[0];
       if (req.method === 'GET' && path === CARD_PATH) {
         const payload = JSON.stringify(card(auth));
