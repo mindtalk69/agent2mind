@@ -7,7 +7,7 @@ import {
   DELEGATION_DEFAULTS, delegationPolicy, evaluateAssignment, validateException,
   planRecovery, planOwnershipTransfer, evaluateIntegration, assignmentRecord,
   completeException, integrationRecord, appendAssignmentRecord, readAssignmentRecords,
-  classifyFailure
+  classifyFailure, recoveryForFailure
 } from '../src/delegation.mjs';
 
 const worker = (over = {}) => ({
@@ -426,5 +426,30 @@ test('classifier: non-provider rules still read quoted lines', () => {
     ['```\n# fail 1\n```', 'task']
   ]) {
     assert.equal(classifyFailure({ log }).class, expected, log);
+  }
+});
+
+test('classifier: provider model failures recommend repinning on another lane', () => {
+  for (const log of [
+    '400 model [hy3] service info not found',
+    'HTTP 400: Function tools with reasoning_effort are not supported',
+    'Error: model gpt-example not found',
+    'The model "gpt-example" does not exist',
+    'API error: model gpt-example is not supported',
+    'Unknown model: gpt-example',
+    'invalid model: gpt-example'
+  ]) {
+    const failure = classifyFailure({ log });
+    assert.equal(failure.class, 'model', log);
+    assert.deepEqual(recoveryForFailure(failure), {
+      route: 'other', markUnavailable: true, notifyUser: true,
+      why: 'the configured model is not served for this agent; repin it'
+    });
+    assert.equal(classifyFailure({ log: `+    '${log}'` }).class, 'unknown');
+    assert.equal(classifyFailure({ log: `AssertionError: expected ${log}\n# fail 1` }).class, 'task');
+    assert.equal(classifyFailure({ log: `test/provider.test.mjs | ${log}` }).class, 'unknown');
+    assert.equal(classifyFailure({ log: `# Subtest: ${log}\nok 1 - ${log}` }).class, 'unknown');
+    assert.equal(classifyFailure({ log: `  const example = '${log}';` }).class, 'unknown');
+    assert.equal(classifyFailure({ log: `  assert.match(stderr, '${log}');` }).class, 'unknown');
   }
 });

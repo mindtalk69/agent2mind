@@ -651,12 +651,14 @@ const FAILURE_RULES = [
   // Count it only next to a status/error marker (HTTP 401 Unauthorized, {"error":"Unauthorized"}).
   ['auth', /\b401\b|unauthenticated|(?:\b40[13]\b|status|http|error|code)\W{0,20}unauthori[sz]ed|\bunauthori[sz]ed\W{0,10}(?:error|request|status)|invalid api key|please (re-?)?log ?in|login required|authentication failed/i],
   ['credits', /(?<=\b(?:(?:http[_ -]?)?status(?:[_ -]?code)?|(?:http(?:\/\d(?:\.\d)?)?|error|code|errcode|openrouter)(?:[_ -]code)?)["':= \t]{1,12})402\b|(?<=\bhttperror\()402\b|\b402(?= payment required\b)|insufficient[ _](credits|funds|balance|quota)|payment required|out of credits|\b(?:billing (?:hard limit|details)|check your billing|billing_not_active)\b|exceeded your current quota|credit balance|quota_balance_exhausted|usage balance exhausted|month allocated quota exceeded|(?:code|error|errcode|status)\W{0,12}20097\b/i],
+  ['model', /\bmodel[ \t]+[^\r\n]{0,100}?\b(?:not found|does not exist|is not supported)\b|\b(?:unknown|invalid) model\b|\bfunction tools with reasoning_effort are not supported\b/i],
   ['context', /context (length|window)( exceeded| is too| too)|maximum context|prompt is too long|too many tokens|max_tokens .{0,40}(exceed|too large)|input too long/i],
   ['rate_limit', /\b429\b|rate.?limit|too many requests|usage limit|at capacity|overloaded|limit resets|frequency limit|quota_token_limit/i],
   ['network', /dns error|failed to lookup address|name resolution|econnreset|econnrefused|etimedout|enotfound|socket hang up|fetch failed|reconnecting\.\.\.|network error|\b50[234]\b|bad gateway|service unavailable|gateway time-?out|error connecting to/i]
 ];
 const TASK_RULE = /rejected due to unacceptable risk|permission (request )?(was )?(rejected|denied)|err_pnpm_recursive_(run|exec)_first_fail|tests? failed|failing tests?|assertionerror|npm err! test|# fail [1-9]|exit code [1-9].{0,20}test|type ?error.{0,20}(ts|tsc)|tsc .{0,30}error|lint(ing)? (failed|errors?)/i;
-const TEST_OUTPUT_RULE = /\b(?:not ok|assertionerror|expected|actual)\b|\b(?:tests?|__tests__)[/\\]|\.(?:test|spec)\.[cm]?[jt]sx?\b/i;
+const TEST_OUTPUT_RULE = /^(?:\s*#\s*Subtest:|\s*ok\s+\d+\b)|\b(?:not ok|assertionerror|expected|actual)\b|\b(?:tests?|__tests__)[/\\]|\.(?:test|spec)\.[cm]?[jt]sx?\b/i;
+const TEST_SOURCE_RULE = /^\s*(?:(?:const|let|var)\s+\w+\s*=|(?:assert|expect|test|it)\s*[.(])/;
 const QUOTED_PROVIDER_LINE = /^\s*(?:[+-][^+-]|@@.*@@|diff --git(?:\s|$)|\+\+\+ |--- )|\(\?<=|\(\?:|\/i\]/;
 
 function providerLogBlocks(text) {
@@ -690,7 +692,10 @@ export function classifyFailure({ log = '', exitCode = null, commits = null } = 
   const task = at(TASK_RULE);
   const providerBlocks = providerLogBlocks(text);
   for (const [cls, re] of FAILURE_RULES) {
-    const source = cls === 'auth' || cls === 'credits'
+    const source = cls === 'model'
+      ? providerBlocks.flatMap((block) => block.split('\n'))
+        .find((line) => !TEST_OUTPUT_RULE.test(line) && !TEST_SOURCE_RULE.test(line) && re.test(line)) ?? ''
+      : cls === 'auth' || cls === 'credits'
       ? providerBlocks.find((block) => re.test(block)) ?? ''
       : text;
     let signal = at(re, source);
@@ -733,6 +738,7 @@ export function recoveryForFailure(failure, { retriedSame = false, maxShortWaitM
     case 'credits': return { route: 'other', why: 'out of credits or quota; the same worker will fail the same way' };
     case 'context': return { route: 'other', needs: 'larger-context', why: 'the task does not fit this model\'s context; needs a larger context window' };
     case 'auth': return { route: 'other', markUnavailable: true, notifyUser: true, why: 'authentication failed; a retry cannot fix a login' };
+    case 'model': return { route: 'other', markUnavailable: true, notifyUser: true, why: 'the configured model is not served for this agent; repin it' };
     case 'timeout': return commits > 0
       ? { route: 'same', continueFromBranch: true, why: `timed out with ${commits} commit(s); continue from the worker's branch` }
       : { route: 'other', why: 'timed out with no commits; try a different lane' };
