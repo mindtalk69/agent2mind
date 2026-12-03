@@ -27,6 +27,7 @@ const USAGE = `usage: node src/cli.mjs hermes <command>
   decide <assessmentId> --decision accept|cancel|reassess|retry|reassign [--by claude]
   proposals [--project p]                list A2A proposals with untrusted request previews
   approve <taskId> --brief <path> [--note <text>]
+    Resolve relative --brief paths against the proposal's project root.
   reject <taskId> --note <text>
   proposal <taskId> --question <text> | --summary <text> --merged <sha> | --close-failed <text>
   runtime [--hermes-home <dir>]          audit this account's Hermes runtime (no secrets printed)

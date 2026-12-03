@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import test from 'node:test';
+import { approveProposal } from '../src/a2a-approval.mjs';
 import { createGateway } from '../src/a2a-gateway.mjs';
 import { recordCoordination } from '../src/coordination.mjs';
 
@@ -238,10 +240,14 @@ test('intake writes a private receipt before its proposal and deduplicates concu
 });
 
 test('intake writes a text-free proposal event through the real coordination recorder', async (t) => {
+  let savedAtEmit;
   const g = await setup(t, {
-    record: (event) => recordCoordination(event, {
-      file: `${g.stateDir}/coordination.jsonl`, shared: `${g.stateDir}/shared.jsonl`
-    })
+    record: (event) => {
+      savedAtEmit = g.proposals.get(event.taskId);
+      return recordCoordination(event, {
+        file: `${g.stateDir}/coordination.jsonl`, shared: `${g.stateDir}/shared.jsonl`
+      });
+    }
   });
   const { result: { task } } = await g.send(message('real-recorder'));
   for (const filename of ['coordination.jsonl', 'shared.jsonl']) {
@@ -251,8 +257,10 @@ test('intake writes a text-free proposal event through the real coordination rec
     assert.deepEqual(event.data, { taskId: task.id, project: 'alpha', caller: 'alice' });
     assert.equal(raw.includes(REQUEST), false);
   }
-  assert.equal(g.proposals.get(task.id).notified, true);
-  assert.deepEqual(g.journal('proposals'), [g.proposals.get(task.id)]);
+  const proposal = g.proposals.get(task.id);
+  assert.equal(proposal.notified, true);
+  assert.deepEqual(proposal, { ...savedAtEmit, notified: true });
+  assert.deepEqual(g.journal('proposals'), [savedAtEmit, proposal]);
 });
 
 test('intake stays submitted and records a safe diagnostic when coordination cannot write', async (t) => {
@@ -331,6 +339,34 @@ test('a failed proposal write leaves a receipt and a retry cannot reopen intake'
   assert.equal(g.journal('receipts').length, 1);
   assert.deepEqual(g.journal('proposals'), []);
   assert.deepEqual(g.events, []);
+});
+
+test('a failed proposal append emits no event', async (t) => {
+  const g = await setup(t);
+  const append = fs.appendFileSync;
+  t.mock.method(fs, 'appendFileSync', (fd, data) => {
+    if (data.includes('"state":"proposed"')) throw new Error('failed proposal append');
+    return append(fd, data);
+  });
+  assert.equal((await g.send(message('append-failed'))).error.code, -32603);
+  assert.equal(g.journal('receipts').length, 1);
+  assert.equal(g.proposals.list().length, 0);
+  assert.deepEqual(g.events, []);
+});
+
+test('a failed notification outcome append leaves the saved proposal readable', async (t) => {
+  t.mock.method(process.stderr, 'write', () => true);
+  const g = await setup(t);
+  const append = fs.appendFileSync;
+  t.mock.method(fs, 'appendFileSync', (fd, data) => {
+    if (data.includes('"notified":true')) throw new Error('failed outcome append');
+    return append(fd, data);
+  });
+  const { result: { task } } = await g.send(message('outcome-append-failed'));
+  assert.equal(task.status.state, 'TASK_STATE_SUBMITTED');
+  assert.deepEqual(await g.get(task.id), task);
+  assert.equal(g.proposals.get(task.id).notified, undefined);
+  assert.equal(g.events.length, 1);
 });
 
 test('SendMessage validates tenant, role, message id and text parts before recording', async (t) => {
@@ -426,12 +462,14 @@ test('cancellation closes a proposal or records a request against approved work'
   assert.deepEqual(events[0].data, { taskId: approved, project: 'alpha', caller: 'alice' });
 });
 
-test('cancel requests save one record and preserve the proposed event outcome', async (t) => {
+test('cancel requests are saved before emitting and preserve the proposed event outcome', async (t) => {
   t.mock.method(process.stderr, 'write', () => true);
   for (const proposedNotified of [false, true]) {
     await t.test(`proposal notified ${proposedNotified}`, async (scenario) => {
-      const g = await setup(scenario, { record: ({ type }) => {
+      let savedAtEmit;
+      const g = await setup(scenario, { record: ({ type, taskId }) => {
         if (type === 'objective.proposed') return { ok: proposedNotified };
+        savedAtEmit = g.proposals.get(taskId);
         if (proposedNotified) throw new Error(REQUEST);
         return { ok: true };
       } });
@@ -442,7 +480,9 @@ test('cancel requests save one record and preserve the proposed event outcome', 
       assert.equal(response.error, undefined);
       assert.equal(response.result.task.status.state, 'TASK_STATE_SUBMITTED');
       const proposal = g.proposals.get(id);
-      assert.deepEqual(g.journal('proposals'), [...before, proposal]);
+      assert.equal(savedAtEmit.cancelRequested, AT);
+      assert.equal(savedAtEmit.cancelNotified, undefined);
+      assert.deepEqual(g.journal('proposals'), [...before, savedAtEmit, proposal]);
       assert.equal(proposal.cancelRequested, AT);
       assert.equal(proposal.notified, proposedNotified);
       assert.equal(proposal.notifyError, proposedNotified ? undefined : 'coordination event write failed');
@@ -450,6 +490,55 @@ test('cancel requests save one record and preserve the proposed event outcome', 
       assert.equal(proposal.cancelNotifyError, proposedNotified ? 'coordination event write failed' : undefined);
     });
   }
+});
+
+test('CancelTask requests cancellation while approval holds the decision lock', async (t) => {
+  const g = await setup(t);
+  const { id } = (await g.send(message('cancel-during-approval'))).result.task;
+  const lock = `${g.stateDir}/a2a/proposal-decision.lock`;
+  const fd = fs.openSync(lock, 'wx', 0o600);
+  try {
+    const response = await g.rpc('CancelTask', { tenant: 'alpha', id });
+    assert.equal(response.result.task.status.state, 'TASK_STATE_SUBMITTED');
+    assert.equal(g.proposals.get(id).state, 'proposed');
+    assert.equal(g.proposals.get(id).cancelRequested, AT);
+    assert.equal(g.proposals.get(id).cancelNotified, true);
+    await g.rpc('CancelTask', { tenant: 'alpha', id });
+    assert.equal(g.events.filter(({ type }) => type === 'objective.cancel.requested').length, 1);
+  } finally {
+    fs.closeSync(fd);
+    fs.unlinkSync(lock);
+  }
+  fs.writeFileSync(`${g.projectRoots[0]}/alpha/brief.md`, [
+    '# Task: Add coverage', 'Files:', '- test/widget.test.mjs', '## Acceptance criteria',
+    '- [ ] Cover empty inputs', '## How to verify', '```sh', 'node --test test/widget.test.mjs', '```'
+  ].join('\n'));
+  const result = approveProposal({
+    taskId: id, brief: 'brief.md', projectRoots: g.projectRoots, stateDir: g.stateDir,
+    assessor: { submit: () => ({ ok: true, job: { id: 'asm-one' } }) },
+    record: () => ({ ok: true })
+  });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(g.proposals.get(id).state, 'approved');
+  assert.equal(g.proposals.get(id).cancelRequested, AT);
+});
+
+test('CLI close-failed makes a failed assessment terminal in GetTask', async (t) => {
+  const g = await setup(t);
+  const { id } = (await g.send(message('close-failed'))).result.task;
+  g.proposals.update(id, { state: 'approved', assessmentId: 'asm-one' });
+  g.jobs.set('asm-one', { state: 'failed', summary: 'internal diagnostics' });
+  assert.equal((await g.get(id)).status.state, 'TASK_STATE_WORKING');
+  const reason = 'Verification could not pass';
+  const result = spawnSync(process.execPath, [
+    'src/cli.mjs', 'hermes', 'proposal', id, '--close-failed', reason
+  ], { env: { ...process.env, AGENT2MIND_STATE: g.stateDir }, stdio: 'ignore', timeout: 10000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0);
+  assert.equal(g.proposals.get(id).closed, 'failed');
+  const { status } = await g.get(id);
+  assert.equal(status.state, 'TASK_STATE_FAILED');
+  assert.deepEqual(status.message.parts, [{ text: reason }]);
 });
 
 test('Task state projects every assessment phase and only publishes approved status text', async (t) => {
@@ -471,15 +560,21 @@ test('Task state projects every assessment phase and only publishes approved sta
     [{ summary: 'Merged', mergeCommit: 'abcdef123' }, 'accepted', 'COMPLETED', 'Merged'],
     [{}, 'failed', 'WORKING', 'in progress'],
     [{}, 'blocked', 'WORKING', 'in progress'],
-    [{ reason: 'Closed by Claude' }, 'failed', 'FAILED', 'Closed by Claude'],
-    [{ reason: 'Closed by Claude' }, 'blocked', 'FAILED', 'Closed by Claude'],
+    [{ reason: 'Unclosed reason' }, 'failed', 'WORKING', 'in progress'],
+    [{ closed: 'failed', reason: '  ' }, 'blocked', 'WORKING', 'in progress'],
+    [{ closed: 'failed', reason: 'Closed by Claude' }, 'failed', 'FAILED', 'Closed by Claude'],
+    [{ closed: 'failed', reason: 'Closed by Claude' }, 'blocked', 'FAILED', 'Closed by Claude'],
+    [{ closed: 'failed', reason: 'Closed by Claude' }, 'queued', 'FAILED', 'Closed by Claude'],
+    [{ closed: 'failed', reason: 'Closed by Claude' }, 'verifying', 'FAILED', 'Closed by Claude'],
+    [{ closed: 'failed', reason: 'Closed by Claude', question: 'Which file?' }, 'needs-clarification', 'FAILED', 'Closed by Claude'],
     [{ state: 'rejected', reason: 'Declined' }, 'accepted', 'REJECTED', 'Declined'],
     [{ state: 'canceled', reason: 'No longer needed' }, 'accepted', 'CANCELED', 'No longer needed'],
     [{}, 'cancelled', 'CANCELED', 'canceled'],
-    [{}, 'superseded', 'CANCELED', 'canceled']
+    [{ closed: 'failed', reason: 'Closed by Claude' }, 'superseded', 'CANCELED', 'Closed by Claude'],
+    [{ closed: 'failed', reason: 'Closed by Claude', summary: 'Merged', mergeCommit: 'abcdef123' }, 'accepted', 'COMPLETED', 'Merged']
   ]) {
     g.proposals.update(id, { state: 'approved', assessmentId: 'asm-one', question: null, summary: null,
-      mergeCommit: null, reason: null, ...proposal });
+      mergeCommit: null, reason: null, closed: null, ...proposal });
     g.jobs.set('asm-one', { state: assessment, summary: 'internal-worker broke /home/private/log' });
     const task = await g.get(id);
     assert.equal(task.status.state, `TASK_STATE_${expected}`);
@@ -487,7 +582,7 @@ test('Task state projects every assessment phase and only publishes approved sta
     assert.doesNotMatch(JSON.stringify(task), /internal-worker|\/home\/private|Caller supplied/);
     if (expected !== 'COMPLETED') assert.deepEqual(task.artifacts, []);
   }
-  g.proposals.update(id, { state: 'approved' });
+  g.proposals.update(id, { state: 'approved', closed: null });
   g.jobs.set('asm-one', { state: 'superseded', supersededBy: 'asm-two' });
   g.jobs.set('asm-two', { state: 'dispatched' });
   assert.equal((await g.get(id)).status.state, 'TASK_STATE_WORKING');
