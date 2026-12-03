@@ -306,7 +306,8 @@ test('a cancel after dispatch acknowledgment reports the orphan once without ing
 test('reassessing a cancelled in-flight dispatch leaves the new run untouched', async (t) => {
   for (const state of ['queued', 'cancelled']) {
     await t.test(`the replacement run is ${state} when the old dispatch returns`, async (t) => {
-      const oldDispatch = pauseCall({ ok: true, branch: 'agent/codex/old-run' });
+      const branch = 'agent/codex/old-run';
+      const oldDispatch = pauseCall({ ok: true, branch });
       const newDispatch = pauseCall({ ok: true, branch: 'agent/codex/new-run' });
       const s = setupRun(t, { dispatch: ({ job }) => job.run === 1 ? oldDispatch.call() : newDispatch.call() });
       await withPausedRun(s, oldDispatch, async (run) => {
@@ -329,8 +330,19 @@ test('reassessing a cancelled in-flight dispatch leaves the new run untouched', 
           assert.deepEqual(stopped.job, replacement);
           assert.deepEqual(s.store.get(s.job.id), replacement);
           assert.equal(fs.statSync(s.store.file).size, bytes);
-          assert.equal(s.events.length, eventCount);
-          assert.deepEqual(s.inbox, []);
+          const reports = s.events.slice(eventCount);
+          assert.equal(reports.length, 1);
+          const [report] = reports;
+          assert.equal(report.type, 'supervision.report');
+          assert.equal(report.to, 'claude');
+          assert.deepEqual(report.requires, ['orchestrator-decision']);
+          assert.equal(report.data.branch, branch);
+          assert.equal(report.data.run, s.job.run);
+          assert.equal(report.data.currentRun, replacement.run);
+          assert.ok(report.detail.includes(branch));
+          assert.ok(report.detail.includes(`for run ${s.job.run} `));
+          assert.ok(report.detail.includes(`now run ${replacement.run}`));
+          assert.deepEqual(s.inbox, reports);
         };
 
         if (state === 'queued') {
@@ -345,4 +357,34 @@ test('reassessing a cancelled in-flight dispatch leaves the new run untouched', 
       });
     });
   }
+});
+
+test('completion polling ignores the orphaned branch after the new run dispatches', async (t) => {
+  const oldDispatch = pauseCall({});
+  const branches = [];
+  const polled = [];
+  const s = setupRun(t, {
+    dispatch: undefined,
+    execDispatch: async (_node, args) => {
+      branches.push(args[args.indexOf('--branch') + 1]);
+      return branches.length === 1 ? oldDispatch.call() : {};
+    },
+    readRunStatus: async (_root, branch) => {
+      polled.push(branch);
+      return branch === branches[0] ? { state: 'done', exit: 0, commits: 1 } : null;
+    }
+  });
+  await withPausedRun(s, oldDispatch, async (run) => {
+    assert.equal(s.decide('cancel').ok, true);
+    assert.equal(s.decide('reassess').ok, true);
+    assert.equal((await s.assessor.run(s.job.id)).job.state, 'dispatched');
+    const replacement = s.store.get(s.job.id);
+
+    oldDispatch.resume();
+    await run;
+    await s.assessor.tick();
+
+    assert.deepEqual(polled, [replacement.steps.dispatch.branch]);
+    assert.deepEqual(s.store.get(s.job.id), replacement);
+  });
 });
