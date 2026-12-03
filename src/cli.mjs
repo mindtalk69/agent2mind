@@ -326,7 +326,7 @@ if (cmd === 'coordination') {
   process.exit(0);
 }
 async function runJevReplay(args) {
-  const usage = 'usage: node src/cli.mjs jev replay [--limit N] [--task <id>] [--dry]';
+  const usage = 'usage: node src/cli.mjs jev replay [--limit N] [--task <id>] [--dry] (--limit max 20)';
   let values, limit;
   try {
     if (args[0] !== 'replay') throw new Error();
@@ -340,8 +340,29 @@ async function runJevReplay(args) {
     return 2;
   }
   const { replayDecisions } = await import('./jev.mjs');
+  const score = (r) => [r.verdict, r.level, r.probability, r.confidence, r.inScope].map((value) => value ?? '—').join('/');
+  const delta = (old, next) => Number.isFinite(old) && Number.isFinite(next) ? next - old : null;
+  const signed = (value) => value === null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(2)}`;
+  let confidenceDeltas = 0, absoluteConfidenceDelta = 0, verdictFlips = 0, levelFlips = 0, failures = 0;
+  const onRow = ({ taskId, agent, result, replayed }) => {
+    const prefix = `${taskId ?? '—'} ${agent ?? '—'} | old ${score(result)}`;
+    if (!replayed.ok) {
+      console.log(`${prefix} | new ${replayed.error} | Δconf — ΔinScope —`);
+      failures++;
+      return;
+    }
+    const confidence = delta(result.confidence, replayed.confidence);
+    const inScope = delta(result.inScope, replayed.inScope);
+    if (confidence !== null) {
+      absoluteConfidenceDelta += Math.abs(confidence);
+      confidenceDeltas++;
+    }
+    if (result.verdict !== replayed.verdict) verdictFlips++;
+    if (result.level !== replayed.level) levelFlips++;
+    console.log(`${prefix} | new ${score(replayed)} | Δconf ${signed(confidence)} ΔinScope ${signed(inScope)}`);
+  };
   let rows;
-  try { rows = await replayDecisions({ limit, taskId: values.task, dry: values.dry }); }
+  try { rows = await replayDecisions({ limit, taskId: values.task, dry: values.dry, onRow }); }
   catch (error) {
     console.error(error.code ? `Cannot read JEV payload log (${error.code})` : error.message);
     return 1;
@@ -351,27 +372,6 @@ async function runJevReplay(args) {
   } else if (values.dry) {
     for (const { sha256, sizes } of rows) console.log(`sha256=${sha256} sizes=${JSON.stringify(sizes)}`);
   } else {
-    const score = (r) => [r.verdict, r.level, r.probability, r.confidence, r.inScope].map((value) => value ?? '—').join('/');
-    const delta = (old, next) => Number.isFinite(old) && Number.isFinite(next) ? next - old : null;
-    const signed = (value) => value === null ? '—' : `${value >= 0 ? '+' : ''}${value.toFixed(2)}`;
-    let confidenceDeltas = 0, absoluteConfidenceDelta = 0, verdictFlips = 0, levelFlips = 0, failures = 0;
-    for (const { taskId, agent, result, replayed } of rows) {
-      const prefix = `${taskId ?? '—'} ${agent ?? '—'} | old ${score(result)}`;
-      if (!replayed.ok) {
-        console.log(`${prefix} | new ${replayed.error} | Δconf — ΔinScope —`);
-        failures++;
-        continue;
-      }
-      const confidence = delta(result.confidence, replayed.confidence);
-      const inScope = delta(result.inScope, replayed.inScope);
-      if (confidence !== null) {
-        absoluteConfidenceDelta += Math.abs(confidence);
-        confidenceDeltas++;
-      }
-      if (result.verdict !== replayed.verdict) verdictFlips++;
-      if (result.level !== replayed.level) levelFlips++;
-      console.log(`${prefix} | new ${score(replayed)} | Δconf ${signed(confidence)} ΔinScope ${signed(inScope)}`);
-    }
     const mean = confidenceDeltas ? (absoluteConfidenceDelta / confidenceDeltas).toFixed(2) : '—';
     console.log(`mean |Δconf| ${mean} | verdict flips ${verdictFlips} | level flips ${levelFlips}${failures ? ` | failed ${failures}` : ''}`);
     return failures ? 1 : 0;

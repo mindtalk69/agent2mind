@@ -3,8 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseRoutingLog } from './health.mjs';
 import { canonicalTypes } from './ladder.mjs';
-import { recordCoordination } from './coordination.mjs';
-import { STATE_DIR } from './paths.mjs';
+import { defaultCoordinationLog, recordCoordination } from './coordination.mjs';
 import { withFileLock } from './file-lock.mjs';
 
 function keyPath() {
@@ -18,9 +17,11 @@ function readKey() {
   catch (e) { return { key: null, source: 'file', path: file, readError: (e && e.code) || 'read_error' }; }
 }
 
-function payloadLogPath() {
+function payloadLogPath(coordinationFile) {
   const override = process.env.AGENT2MIND_JEV_PAYLOADS;
-  return override === 'off' ? null : override || path.join(STATE_DIR, 'jev-payloads.jsonl');
+  if (override) return override === 'off' ? null : override;
+  if (process.env.AGENT2MIND_COORDINATION === 'off') return null;
+  return path.join(path.dirname(coordinationFile || defaultCoordinationLog()), 'jev-payloads.jsonl');
 }
 
 function readPayloadLog(file) {
@@ -29,8 +30,7 @@ function readPayloadLog(file) {
   catch (error) { if (error.code !== 'ENOENT') throw error; return ''; }
 }
 
-function keepPayload(entry, key) {
-  const file = payloadLogPath();
+function keepPayload(file, entry, key) {
   if (!file) return;
   try {
     const line = JSON.stringify(entry) + '\n';
@@ -155,6 +155,7 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     }
   };
   const wire = JSON.stringify(payload);
+  const payloadFile = payloadLogPath(context.recordOptions?.file);
   const { result, failure } = await sendDecision(wire, key);
   if (failure) {
     const failed = record({
@@ -170,7 +171,7 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     .map(([field, value]) => [field, Buffer.byteLength(JSON.stringify(value))]));
   sizes.total = Buffer.byteLength(wire);
   const { verdict, level, probability, confidence, inScope, reasons, usage } = result;
-  keepPayload({
+  keepPayload(payloadFile, {
     ts: new Date().toISOString(), taskId: base.taskId, agent: base.agent, correlationId,
     sha256, sizes, payload: wire, result: { verdict, level, probability, confidence, inScope }
   }, key);
@@ -236,7 +237,7 @@ async function sendDecision(payload, key) {
   }, key) };
 }
 
-export async function replayDecisions({ limit = 5, taskId, dry = false } = {}) {
+export async function replayDecisions({ limit = 5, taskId, dry = false, onRow } = {}) {
   const rows = [];
   for (const line of readPayloadLog(payloadLogPath()).split('\n').reverse()) {
     if (!line) continue;
@@ -253,6 +254,7 @@ export async function replayDecisions({ limit = 5, taskId, dry = false } = {}) {
   for (const row of rows) {
     const { result } = await sendDecision(row.payload, key);
     row.replayed = result;
+    onRow?.(row);
   }
   return rows;
 }
