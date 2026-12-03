@@ -342,3 +342,36 @@ test('classifier: pre-existing samples keep their class', () => {
   assert.equal(c('OpenRouter 402: requested max_tokens exceeds what this key affords'), 'credits');
   assert.equal(c('error (Connect): dns error: failed to lookup address information'), 'network');
 });
+
+test('classifier: incidental billing and 402 mentions are not credit failures', () => {
+  const c = (log) => classifyFailure({ log }).class;
+  assert.equal(c('not ok 12 - billing totals\nAssertionError: expected 402\n# fail 1'), 'task');
+  assert.equal(c('Rebuilt billing totals for invoice 402'), 'unknown');
+  assert.equal(c('402'), 'unknown');
+});
+
+test('classifier: credits signals in test output need a separate provider line', () => {
+  const output = [
+    'not ok 12 - handles HTTP 402',
+    'AssertionError: expected Payment Required',
+    '    actual: insufficient credits',
+    '    actual: HTTP 429 quota_balance_exhausted',
+    '    at test/billing.test.mjs:12:5 (billing hard limit)',
+    '# fail 1'
+  ].join('\n');
+  assert.equal(classifyFailure({ log: output }).class, 'task');
+  const failure = classifyFailure({ log: `${output}\nAPI error: usage balance exhausted` });
+  assert.equal(failure.class, 'credits');
+  assert.equal(failure.signal, 'usage balance exhausted');
+});
+
+test('classifier: provider status codes and credits phrases map to credits', () => {
+  for (const log of [
+    'status 402', 'HTTP 402', 'HTTP/1.1 402', '(status 402', '{"http_status": 402}', '{"http_status_code":402}',
+    'error code 402', '402 Payment Required', 'billing hard limit', 'billing details',
+    'check your billing', 'billing_not_active', 'insufficient_quota', 'usage balance exhausted',
+    'API error (status 402 Payment Required): Grok Build usage balance exhausted'
+  ]) {
+    assert.equal(classifyFailure({ log }).class, 'credits', log);
+  }
+});

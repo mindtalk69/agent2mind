@@ -51,6 +51,7 @@ const UNSURE_POLICY_DEFAULTS = Object.freeze({ low: 'proceed', moderateMaxConfid
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
   assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
+  creditCooldownHours: 6,
   policyTtlMs: 24 * 60 * 60 * 1000,     // JEV-reviewed routine policy lifetime
   leaseMs: 5 * 60 * 1000,               // a running job is resumable after this
   maxCandidates: 3,                     // external lookups are made for this many lanes
