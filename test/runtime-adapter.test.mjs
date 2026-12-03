@@ -1,0 +1,99 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getAdapter, listAdapters, registerAdapter } from '../src/runtime-adapter.mjs';
+import { createAssessor, defaultDispatch } from '../src/assessment.mjs';
+
+test('agent-dispatch is the built-in default runtime', () => {
+  const adapter = getAdapter({});
+  assert.equal(adapter.id, 'agent-dispatch');
+  assert.equal(getAdapter(), adapter);
+  assert.equal(getAdapter({ runtime: 'agent-dispatch' }), adapter);
+  assert.equal(adapter.dispatch, defaultDispatch);
+  assert.ok(listAdapters().includes('agent-dispatch'));
+});
+
+test('registerAdapter rejects a missing id or method and duplicate ids', () => {
+  const adapter = { id: 'invalid', dispatch() {}, async status() {}, async cancel() {} };
+  for (const key of Object.keys(adapter)) {
+    const incomplete = { ...adapter };
+    delete incomplete[key];
+    assert.throws(() => registerAdapter(incomplete), key);
+  }
+  const builtIn = getAdapter();
+  assert.throws(() => registerAdapter({ ...builtIn }));
+  assert.equal(getAdapter(), builtIn);
+});
+
+test('assessment dispatch invokes the registered runtime with the supplied executor', async () => {
+  const execDispatch = async () => ({ stdout: 'accepted' });
+  const adapter = {
+    id: 'test-runtime',
+    async dispatch({ task, lane, job, exec }) {
+      assert.equal(task.id, 'test-task');
+      assert.equal(lane.runtime, 'test-runtime');
+      assert.equal(job.id, 'asm-test');
+      assert.equal(exec, execDispatch);
+      return { ok: true, ref: 'test-ref' };
+    },
+    async status() { return null; },
+    async cancel() { return { ok: true }; }
+  };
+  registerAdapter(adapter);
+  assert.equal(getAdapter({ runtime: adapter.id }), adapter);
+  assert.ok(listAdapters().includes(adapter.id));
+  const assessor = createAssessor({ execDispatch });
+  const result = await assessor.deps.dispatch({
+    task: { id: 'test-task' }, lane: { runtime: adapter.id }, job: { id: 'asm-test' }
+  });
+  assert.deepEqual(result, { ok: true, ref: 'test-ref' });
+});
+
+test('assessment dispatch reports an unknown runtime without spawning', async () => {
+  const lane = { agent: 'codex', runtime: 'nope' };
+  assert.throws(() => getAdapter(lane), { message: 'unknown_runtime:nope' });
+  const assessor = createAssessor({ execDispatch: async () => assert.fail('dispatcher must not spawn') });
+  const result = await assessor.deps.dispatch({ task: { id: 'test-task' }, lane, job: { id: 'asm-test' } });
+  assert.deepEqual(result, { ok: false, error: 'unknown_runtime', detail: 'unknown_runtime:nope' });
+});
+
+test('agent-dispatch preserves the launcher argv and assessment environment', async () => {
+  const task = {
+    id: 'Parser Update', projectRoot: '/tmp/project', brief: '/tmp/project/tasks/parser.md',
+    base: 'main', timeout: '45m'
+  };
+  const lane = { agent: 'codex' };
+  const job = { id: 'asm-test', run: 2 };
+  const branch = 'agent/codex/parser-update-run-2';
+  const bin = fileURLToPath(new URL('../bin/agent-project', import.meta.url));
+  const result = await getAdapter(lane).dispatch({ task, lane, job, exec: async (command, args, options) => {
+    assert.equal(command, process.execPath);
+    assert.deepEqual(args, [bin, '--project', task.projectRoot, '--agent', 'codex', '--brief', task.brief,
+      '--branch', branch, '--bg', '--base', 'main', '--timeout', '45m']);
+    assert.deepEqual(options, { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: 'asm-test' } });
+    return { stdout: 'accepted\n' };
+  } });
+  assert.deepEqual(result, { ok: true, branch, detail: 'accepted' });
+});
+
+test('agent-dispatch status reads the existing run status for the branch', async (t) => {
+  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-runtime-status-'));
+  t.after(() => fs.rmSync(projectRoot, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(projectRoot, '.agent-status'), 'state=running');
+  const branch = 'agent/codex/test-task';
+  const result = await getAdapter().status({ task: { projectRoot }, branch, exec: async (command, args) => {
+    assert.equal(command, 'git');
+    assert.deepEqual(args, ['-C', projectRoot, 'worktree', 'list', '--porcelain', '-z']);
+    return { stdout: `worktree ${projectRoot}\0branch refs/heads/${branch}\0\0` };
+  } });
+  assert.deepEqual(result, { state: 'running', exit: null, commits: null, finished: null, logTail: '' });
+});
+
+test('agent-dispatch cancel reports that cancellation is unsupported', async () => {
+  assert.deepEqual(await getAdapter().cancel({}), {
+    ok: false, error: 'not_supported', detail: 'agent-dispatch has no cancel; use agent-dispatch clean'
+  });
+});

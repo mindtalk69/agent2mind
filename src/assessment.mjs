@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { spawnSync, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
@@ -10,6 +10,8 @@ import { findModelAvailabilityRow, recommendFromCapabilities } from './capabilit
 import { creditFailureCapacity, laneModelAvailability } from './capacity.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
 import { readRunStatus } from './completion.mjs';
+import { getAdapter } from './runtime-adapter.mjs';
+import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
 import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
 import { isCleanAccept } from './review-verdict.mjs';
@@ -24,6 +26,8 @@ import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
   requestedIdentity, reasoningFromFlags
 } from './model-evidence.mjs';
+
+export { defaultDispatch } from './runtimes/agent-dispatch.mjs';
 
 // Hermes assessment pipeline — one authorized task handoff in, one assessed
 // outcome out:
@@ -807,40 +811,7 @@ export function policyKey(task, local) {
 
 /* ---------- default effects ----------------------------------------------------------------- */
 
-function dispatchBranch(task, agent, run) {
-  // The failed assessment identifies the recovery attempt across restarts,
-  // without changing the original branch or relying on mutable job counts.
-  const recoverySuffix = task.recovery?.failedAttempt ? `-r${sha(task.recovery.failedAttempt)}` : '';
-  // Completion polling uses branch names to distinguish overlapping runs.
-  const runSuffix = run > 1 ? `-run-${run}` : '';
-  return `agent/${agent}/${slug(task.id)}${recoverySuffix}${runSuffix}`;
-}
-
 const execAsync = promisify(execFile);
-
-// Preserve the synchronous CLI helper; the supervisor injects the asynchronous
-// runner below, including for newly generated review jobs.
-export function defaultDispatch({ task, lane, job, exec = null }) {
-  const bin = path.join(P.ROOT, 'bin', 'agent-project');
-  const branch = dispatchBranch(task, lane.agent, job.run);
-  // Defense in depth: never hand an option-looking base or timeout to agent-project argv.
-  const argErrors = dispatchArgErrors({ base: task.base, timeout: task.timeout });
-  if (argErrors.length) return { ok: false, error: 'invalid_dispatch_args', detail: argErrors.join('; '), branch };
-  const args = [bin, '--project', task.projectRoot, '--agent', lane.agent, '--brief', task.brief, '--branch', branch, '--bg'];
-  if (task.base) args.push('--base', task.base);
-  if (task.timeout) args.push('--timeout', task.timeout);
-  const options = { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: job.id } };
-  const result = (run) => {
-    const tail = `${run.stdout || ''}\n${run.stderr || ''}`.trim().split('\n').slice(-4).join(' ').slice(0, 400);
-    if (run.error) return { ok: false, error: run.error.code || 'spawn_error', detail: String(run.error.message).slice(0, 300), branch };
-    return run.status === 0 ? { ok: true, branch, detail: tail } : { ok: false, error: `exit_${run.status}`, detail: tail, branch };
-  };
-  if (exec) return exec(process.execPath, args, options).then(
-    (run) => result({ ...run, status: 0 }),
-    (error) => result({ ...error, error: typeof error.code === 'number' ? null : error, status: error.code })
-  );
-  return result(spawnSync(process.execPath, args, options));
-}
 
 function writeInbox(event) {
   try {
@@ -883,7 +854,15 @@ export function createAssessor(overrides = {}) {
     ranking: overrides.ranking || modelgrepRanking,
     exec: overrides.exec,
     jev: (input) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
-    dispatch: overrides.dispatch || ((input) => defaultDispatch({ ...input, exec: overrides.execDispatch || execAsync })),
+    dispatch: overrides.dispatch || ((input) => {
+      let adapter;
+      try { adapter = getAdapter(input.lane); }
+      catch (e) {
+        if (e.message.startsWith('unknown_runtime:')) return { ok: false, error: 'unknown_runtime', detail: e.message };
+        throw e;
+      }
+      return adapter.dispatch({ ...input, exec: overrides.execDispatch || execAsync });
+    }),
     readRoles: overrides.readRoles || loadRoles,
     readVerdicts: overrides.readVerdicts || ((jobs) => readVerdicts(jobs, { exec: overrides.exec })),
     readRunStatus: overrides.readRunStatus || ((root, branch) => readRunStatus(root, branch, { exec: overrides.exec })),
