@@ -17,20 +17,21 @@ Files:
 - Base: main.
 
 ## Scope
-- Replace every `assert.throws(fn, '<string>')` with a matcher that checks the error message:
+- Every `assert.throws` must check the error: today line 24 passes a string variable (`key`) as the
+  message argument and line 27 passes no matcher at all. Replace both with a matcher that checks the message:
   a RegExp (e.g. `/^unknown_runtime:nope$/`) or `{ message: '...' }`, using the exact messages thrown by
   `src/runtime-adapter.mjs` (`runtime adapter requires an id`, `runtime adapter <id> requires <method>()`,
   `duplicate_runtime:<id>`, `unknown_runtime:<id>`).
 - Do not change `src/` or any other test file. Do not add or remove test cases.
 
 ## Acceptance criteria
-- [ ] No `assert.throws(..., '<string>')` left in the file.
+- [ ] Every `assert.throws` in the file has a RegExp or `{ message }` matcher (lines 24 and 27 fixed; line 57 already correct).
 - [ ] Changing a thrown message in `src/runtime-adapter.mjs` would now fail the matching test (check by reasoning, do not commit such a change).
 - [ ] `npm test` green.
 
 ## How to verify
 ```bash
-! grep -nE "assert\.throws\([^)]*,\s*['\"]" test/runtime-adapter.test.mjs
+grep -n "assert.throws" test/runtime-adapter.test.mjs   # each line shows a /regex/ or { message }
 node --test test/runtime-adapter.test.mjs
 npm test
 ```
