@@ -1,0 +1,51 @@
+{
+  "verdict": "accept",
+  "reviewer": "dsh/deepseek-flash",
+  "task": "credit-classifier-precise",
+  "base": "926cd3e",
+  "head": "39bc5d2",
+  "findings": [
+    {
+      "id": "SF1",
+      "severity": "should-fix",
+      "file": "src/delegation.mjs",
+      "line": 653,
+      "summary": "The tightened credits rule does not recognise camelCase status-code shapes: {\"statusCode\":402}, HTTPError(402) and bare (402) classify unknown on head (base classified credits). statusCode is a provider-shaped HTTP status, but the lookbehind only accepts status/http/http_status/status_code/error/code/errcode/openrouter, and the \\b before code fails inside 'statusCode'. Impact is small because such dumps normally also include 'Insufficient credits'/'Payment Required' (still matched) and the failure direction is conservative (no dry mark). Follow-up: accept status[_ ]?code / http[_ ]?status[_ ]?code case-insensitively."
+    },
+    {
+      "id": "SF2",
+      "severity": "should-fix",
+      "file": "src/delegation.mjs",
+      "line": 670,
+      "summary": "The test-output guard only skips lines that look like test output and only runs when TASK_RULE matches; code/diff/review prose that quotes provider-shaped phrases is treated as provider evidence. Verified: a review log containing the credits rule's own source line (which contains literal 'payment required', 'credit balance', '402') plus an HTTP 429 failure classifies credits (signal 'payment required') because credits is checked before rate_limit, so the reviewer lane would be marked dry for 6 h - the same failure class as the 2026-12-03 incident, though the exact bare 'billing' trigger is fixed. The brief mandates keeping those phrases, so this is a residual risk for a follow-up (recognise diff/code lines or require provider/transport context); it does not block this branch."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/delegation.mjs",
+      "line": 659,
+      "summary": "TEST_OUTPUT_RULE treats any line containing 'expected', 'actual', a test/ path or a *.test/*.spec filename as test output, so one such marker on a real provider credits line can hide it when failing tests are also present. Verified: '# fail 1' + 'OpenAI API error: insufficient_quota (expected while rebilling)' -> task, and '# fail 1' + 'POST https://provider.example.com/test/chat -> HTTP 402 Payment Required' -> task. The clean provider line ('API error (status 402 Payment Required): usage balance exhausted') alongside '# fail 1' correctly stays credits. This is the brief's own 'simplest acceptable rule' and the trigger words are uncommon on real provider quota lines; recorded as a heuristic limitation, not a defect."
+    }
+  ],
+  "checks": [
+    "Read tasks/credit-classifier-precise.md, tasks/credit-classifier-precise-fix.md and git diff 926cd3e 39bc5d2 in full: 5 files, +54/-8 (src/delegation.mjs, src/assessment.mjs, test/delegation.test.mjs, test/assessment-recovery-budget.test.mjs, test/assessment.test.mjs); all inside the two briefs' Files allowlists; 39bc5d2 is the one-line fixture change only; no unrelated change.",
+    "git diff 926cd3e 39bc5d2 --check clean; node --check src/delegation.mjs and src/assessment.mjs pass; no package.json/lockfile or dependency change; no secret.",
+    "On a git archive 39bc5d2 tree: node --test test/delegation.test.mjs test/assessment-recovery-budget.test.mjs => 53/53 pass, 0 fail (brief's exact verify); node --test test/delegation.test.mjs test/assessment.test.mjs => 82/82 pass (matches the lead's 82 count); test/assessment-recovery-budget.test.mjs alone => 24/24.",
+    "On the same head tree: npm test => # tests 1712, # pass 1712, # fail 0, # cancelled 0, # skipped 0 (the TAP plan line is 1..1707; the 1712 total includes subtests).",
+    "Regression proof: head test files run against a git archive 926cd3e tree fail 4 tests - delegation not ok 27 (incidental billing/402), 28 (credits in test output need a provider line), 29 (provider status codes/phrases) and recovery-budget not ok 15 (ASSESSMENT_DEFAULTS.creditCooldownHours === 6). The fix-round fixture in test/assessment.test.mjs:1042 also passes on base, so it is a fixture adaptation, not the regression test.",
+    "Provider messages probed on head: grok 'API error (status 402 Payment Required): Grok Build usage balance exhausted' -> credits; OpenAI insufficient_quota JSON -> credits; OpenRouter 'OpenRouter 402: requested max_tokens...' and {\"code\":402,\"message\":\"Insufficient credits\"} -> credits; DeepSeek 'Error: Insufficient Balance' -> credits; Tencent {\"code\":20097,...} and quota_balance_exhausted/http_status_code 429 -> credits; Anthropic 'Your credit balance is too low...' -> credits.",
+    "Incidental text probed on head vs base: kimi incident text '...billing totals module is wrong' -> unknown (base credits signal 'billing'); bare '402' -> unknown; 'Rebuilt billing totals for invoice 402' -> unknown; 'not ok 12 - billing totals / AssertionError: expected 402 / # fail 1' -> task (base credits); clean provider line after '# fail 1' -> credits.",
+    "Edge probes: {\"statusCode\":402} and HTTPError(402) __without__ a message -> unknown (SF1); 'if (res.status === 402)' -> credits; prose 'Review: treat HTTP 402 as a credit failure' -> credits; review log quoting the credits rule source line + HTTP 429 -> credits signal 'payment required' (SF2).",
+    "Guard probes: '# fail 1' + clean provider 402 line -> credits; '# fail 1' + 'insufficient_quota (expected ...)' -> task; '# fail 1' + 'actual: API error (status 402...)' -> task; '# fail 1' + provider URL containing /test/ -> task (N1).",
+    "Lookbehind regex accepted by Node v22.23.3 (runtime and node --check); four adversarial 200 KB logs (one long line, 30k 'status ' tokens, 8k expected/actual/not ok lines, 50k '402 ' tokens) completed with a ~10 ms maximum; no catastrophic backtracking observed; lookbehind width is bounded.",
+    "Cooldown: ASSESSMENT_DEFAULTS.creditCooldownHours is 6; createAssessor merges ASSESSMENT_DEFAULTS with overrides.config; localEligibility (src/assessment.mjs:657, called with config: deps.config at :929-931) and the pre-dispatch recheck (:1237) pass the merged value; creditFailureCapacity keeps its own 6 h parameter default; the override-2 test proves 2 h with the exact '< cooldown' boundary (advance 2h-1 still dry, +1 eligible).",
+    "Scope/process: only the two report files written; no implementation or test file edited; no server started; no external network; no ~/.config/agent2mind read; temporary head/base archive trees removed."
+  ],
+  "unverified": [
+    "The exact 2026-12-03 kimi review log and live credit-outcome state were not available in this checkout; equivalent text was probed. A log whose quoted prose also contains 'payment required'/'credit balance'/'HTTP 402' would still classify credits on head (SF2), while a plain 'billing'-only log does not.",
+    "No live provider traffic or real 200 KB production log tail was exercised; provider probes are local fixtures and the performance numbers are synthetic.",
+    "gate-push/JEV were not run (not required by the review brief and no server/network was used); the verdict rests on the diff, code inspection, tests and local probes.",
+    "Dashboard/notice rendering of the new signal string was not exercised; consumers only read class/signal and no consumer changed.",
+    "The lead's '82/82 focused' set is inferred to be test/delegation.test.mjs + test/assessment.test.mjs (observed 82); the brief's own focused command is 53/53 and the full suite is 1712/1712 regardless."
+  ]
+}
