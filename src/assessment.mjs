@@ -1093,19 +1093,19 @@ export function createAssessor(overrides = {}) {
     const saveRun = (job, patch) => save(job, patch, { duringRun: true });
     const { stage, report, block } = jobWriters(saveRun, { duringRun: true });
     const t = job.task;
-    // Availability-only reassessment of an Orchestrator override. Applied only when this run
-    // still proposes the agent and model the override named; a changed proposal asks JEV.
-    const carriedVerification = (proposed, key) => {
-      const pending = job.pendingOverride;
-      if (!pending || pending.via !== 'orchestrator-override') return null;
-      if (pending.namedAgent !== proposed?.agent || pending.namedModel !== proposed?.model) return null;
+    // Carry a recorded override after a key change or an availability-only reassessment,
+    // provided the new proposal still names the same agent and model.
+    const carriedVerification = (proposed, key, override = job.pendingOverride) => {
+      if (override?.via !== 'orchestrator-override') return null;
+      if (override.namedAgent !== proposed?.agent || override.namedModel !== proposed?.model) return null;
       return {
-        key, outcome: 'accept', via: 'orchestrator-override', jevOutcome: pending.jevOutcome,
-        overriddenBy: pending.overriddenBy, note: pending.note, carriedFromRun: pending.fromRun,
-        namedAgent: pending.namedAgent, namedModel: pending.namedModel,
-        probability: pending.probability ?? null, confidence: pending.confidence ?? null,
-        provider: pending.provider ?? null, model: pending.model ?? null,
-        fetchedAt: pending.fetchedAt ?? null, error: pending.error ?? null
+        key, outcome: 'accept', via: 'orchestrator-override', jevOutcome: override.jevOutcome,
+        overriddenBy: override.overriddenBy, note: override.note,
+        carriedFromRun: override.fromRun ?? override.carriedFromRun, carriedFromKey: override.key,
+        namedAgent: override.namedAgent, namedModel: override.namedModel,
+        probability: override.probability ?? null, confidence: override.confidence ?? null,
+        provider: override.provider ?? null, model: override.model ?? null,
+        fetchedAt: override.fetchedAt ?? null, error: override.error ?? null
       };
     };
     let plan = null;
@@ -1214,9 +1214,11 @@ export function createAssessor(overrides = {}) {
       const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now()
         && (policy.registryVersion || null) === (local.registryVersion || null));
       const externalMissing = !evidence.records.some((r) => r.requested.agent === local.proposed.agent && r.status !== 'unavailable');
-      let verification = job.steps.jev && job.steps.jev.key === key ? job.steps.jev : null;
+      const priorVerification = job.steps.jev;
+      let verification = priorVerification?.key === key ? priorVerification : null;
       if (!verification) {
-        const carried = carriedVerification(local.proposed, key);
+        const override = priorVerification?.via === 'orchestrator-override' ? priorVerification : job.pendingOverride;
+        const carried = carriedVerification(local.proposed, key, override);
         if (carried) {
           verification = carried;
           job = stage(job, 'jev', verification);
