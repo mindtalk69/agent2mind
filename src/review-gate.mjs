@@ -110,8 +110,10 @@ export function consistent(reportMd, verdict) {
     const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.),;!'—–-]|$)/i.exec(clean)?.[1];
     // The declaration may be the whole line, or the first sentence of a prose line.
     // It counts only when the trailing prose does not hide a finding.
-    const declared = /^(?:(?:there (?:are|were) )?no (?:(?:blocking|should[- ]fix|note) )?findings|none)(?:([.!])([\s\S]*))?$/i.exec(clean);
-    const noFindings = !!declared && !hidesFinding(declared[2] || '');
+    const declared = /^(?:(?:there (?:are|were) )?no (?:(blocking|should[- ]fix|note) )?findings|none)(?:[.!]([\s\S]*))?$/i.exec(clean);
+    const absenceDeclared = !!declared && !hidesFinding(declared[2] || '');
+    const absentSeverity = absenceDeclared ? declared[1]?.toLowerCase().replace(' ', '-') : undefined;
+    if (!heading && absentSeverity && verdict.findings.some((finding) => finding.severity === absentSeverity)) return false;
     if (section && !heading) {
       // Reject Markdown block syntax, including ordered list markers that
       // the entry parser does not handle.
@@ -119,14 +121,14 @@ export function consistent(reportMd, verdict) {
           && /^\s*(?:[|>]|(?:[-*+]|\d+[.)])(?:\s|$)|(?:-{2,}|={2,}|\*{3,}|_{3,})\s*$)/.test(line)) return false;
       // Later lines are judged whole: a severity word or letter-and-digit token still contradicts the declaration.
       if (declaredNoFindings && hidesFinding(clean)) return false;
-      if (noFindings) declaredNoFindings = true;
+      if (absenceDeclared && !absentSeverity) declaredNoFindings = true;
     }
     if (!entry) {
       // An ID at the start of prose or a table row is another finding,
       // not detail belonging to the previous entry. Unsupported forms fail closed.
       if (section && id) return false;
-      // Prose may explain a declared finding or summarize a clean review.
-      if (section && !inFinding && !declaredNoFindings && line.trim()) return false;
+      // Prose may explain a declared finding, summarize a clean review, or declare a severity absent.
+      if (section && !inFinding && !declaredNoFindings && !absentSeverity && line.trim()) return false;
       continue;
     }
     const group = heading && /^(blocking|should[- ]fix|notes?)(?:\s+(?:findings|issues))?(?:\s*\([^)]*\))?\s*:?$/i.exec(clean)?.[1];
@@ -145,7 +147,7 @@ export function consistent(reportMd, verdict) {
         sectionLevel = heading[1].length;
         inFinding = false;
         declaredNoFindings = false;
-      } else if (!inFinding && !noFindings) {
+      } else if (!inFinding && !absenceDeclared) {
         return false;
       }
       continue;
