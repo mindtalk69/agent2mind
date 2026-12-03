@@ -650,24 +650,55 @@ const FAILURE_RULES = [
   // "unauthorized" alone is ambiguous: a reviewer's "unauthorized disclosure" is not a login failure.
   // Count it only next to a status/error marker (HTTP 401 Unauthorized, {"error":"Unauthorized"}).
   ['auth', /\b401\b|unauthenticated|(?:\b40[13]\b|status|http|error|code)\W{0,20}unauthori[sz]ed|\bunauthori[sz]ed\W{0,10}(?:error|request|status)|invalid api key|please (re-?)?log ?in|login required|authentication failed/i],
-  ['credits', /(?<=\b(?:http(?:\/\d(?:\.\d)?|[_ -]status)?|status|error|code|errcode|openrouter)(?:[_ -]code)?["':= \t]{1,12})402\b|\b402(?= payment required\b)|insufficient[ _](credits|funds|balance|quota)|payment required|out of credits|\b(?:billing (?:hard limit|details)|check your billing|billing_not_active)\b|exceeded your current quota|credit balance|quota_balance_exhausted|usage balance exhausted|month allocated quota exceeded|(?:code|error|errcode|status)\W{0,12}20097\b/i],
+  ['credits', /(?<=\b(?:(?:http[_ -]?)?status(?:[_ -]?code)?|(?:http(?:\/\d(?:\.\d)?)?|error|code|errcode|openrouter)(?:[_ -]code)?)["':= \t]{1,12})402\b|(?<=\bhttperror\()402\b|\b402(?= payment required\b)|insufficient[ _](credits|funds|balance|quota)|payment required|out of credits|\b(?:billing (?:hard limit|details)|check your billing|billing_not_active)\b|exceeded your current quota|credit balance|quota_balance_exhausted|usage balance exhausted|month allocated quota exceeded|(?:code|error|errcode|status)\W{0,12}20097\b/i],
   ['context', /context (length|window)( exceeded| is too| too)|maximum context|prompt is too long|too many tokens|max_tokens .{0,40}(exceed|too large)|input too long/i],
   ['rate_limit', /\b429\b|rate.?limit|too many requests|usage limit|at capacity|overloaded|limit resets|frequency limit|quota_token_limit/i],
   ['network', /dns error|failed to lookup address|name resolution|econnreset|econnrefused|etimedout|enotfound|socket hang up|fetch failed|reconnecting\.\.\.|network error|\b50[234]\b|bad gateway|service unavailable|gateway time-?out|error connecting to/i]
 ];
 const TASK_RULE = /rejected due to unacceptable risk|permission (request )?(was )?(rejected|denied)|err_pnpm_recursive_(run|exec)_first_fail|tests? failed|failing tests?|assertionerror|npm err! test|# fail [1-9]|exit code [1-9].{0,20}test|type ?error.{0,20}(ts|tsc)|tsc .{0,30}error|lint(ing)? (failed|errors?)/i;
 const TEST_OUTPUT_RULE = /\b(?:not ok|assertionerror|expected|actual)\b|\b(?:tests?|__tests__)[/\\]|\.(?:test|spec)\.[cm]?[jt]sx?\b/i;
+const QUOTED_PROVIDER_LINE = /^\s*(?:[+-][^+-]|@@.*@@|diff --git(?:\s|$)|\+\+\+ |--- )|\(\?<=|\(\?:|\/i\]/;
+
+function providerLogBlocks(text) {
+  const blocks = [];
+  let lines = [];
+  let fence = '';
+  for (const line of text.split('\n')) {
+    const marker = /^(`{3,}|~{3,})(.*)$/.exec(line.trim());
+    if (!fence && !marker && !QUOTED_PROVIDER_LINE.test(line)) {
+      lines.push(line);
+      continue;
+    }
+    // Preserve multiline runtime matches without joining across quoted lines.
+    if (lines.length) {
+      blocks.push(lines.join('\n'));
+      lines = [];
+    }
+    if (fence) {
+      if (marker?.[1].startsWith(fence) && !marker[2]) fence = '';
+    } else if (marker) {
+      fence = marker[1];
+    }
+  }
+  if (lines.length) blocks.push(lines.join('\n'));
+  return blocks;
+}
 
 export function classifyFailure({ log = '', exitCode = null, commits = null } = {}) {
   const text = String(log || '').slice(-200000);
   const at = (re, source = text) => { const m = source.match(re); return m ? m[0].slice(0, 160) : null; };
   const task = at(TASK_RULE);
+  const providerBlocks = providerLogBlocks(text);
   for (const [cls, re] of FAILURE_RULES) {
-    let signal = at(re);
+    const source = cls === 'auth' || cls === 'credits'
+      ? providerBlocks.find((block) => re.test(block)) ?? ''
+      : text;
+    let signal = at(re, source);
     if (!signal) continue;
     if (cls === 'credits' && task) {
       // A failed test can print provider errors as fixtures or assertion values.
-      const line = text.split('\n').find((line) => !TEST_OUTPUT_RULE.test(line) && re.test(line));
+      const line = providerBlocks.flatMap((block) => block.split('\n'))
+        .find((line) => !TEST_OUTPUT_RULE.test(line) && re.test(line));
       if (!line) return { class: 'task', signal: task, exitCode, commits };
       signal = at(re, line);
     }

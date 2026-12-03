@@ -375,3 +375,56 @@ test('classifier: provider status codes and credits phrases map to credits', () 
     assert.equal(classifyFailure({ log }).class, 'credits', log);
   }
 });
+
+test('classifier: joined status markers and HTTPError identify a provider 402', () => {
+  for (const log of [
+    '{"statusCode":402}', '{"httpStatusCode": 402}', '{"status_code":402}',
+    '{"httpStatus":402}', '{"HTTPSTATUSCODE":402}', 'HTTPError(402)'
+  ]) {
+    assert.equal(classifyFailure({ log }).class, 'credits', log);
+  }
+  assert.equal(classifyFailure({ log: '(402)' }).class, 'unknown');
+});
+
+test('classifier: quoted credits rule does not override a runtime rate limit', () => {
+  const rule = "  ['credits', /(?<=status )402|(?:payment required|credit balance)/i],";
+  const failure = classifyFailure({ log: `${rule}\nHTTP 429 Too Many Requests` });
+  assert.equal(failure.class, 'rate_limit');
+  assert.equal(failure.signal, '429');
+});
+
+test('classifier: provider rules skip fences, diff lines, and regex source', () => {
+  for (const log of [
+    "+  'payment required'",
+    '-Insufficient credits',
+    '```js\nInsufficient credits\n```',
+    '  ~~~~text\r\nHTTP 401 Unauthorized\r\n~~~\r\nInsufficient credits\r\n  ~~~~',
+    '@@ -10,2 +10,3 @@ 402 Payment Required',
+    'diff --git a/insufficient credits b/insufficient credits',
+    '+++ b/payment required',
+    '--- a/payment required',
+    '/(?<=status )402|payment required/',
+    '/(?:payment required)/',
+    '[/payment required/i]',
+    'Error:\n+ quote\n20097',
+    'Error:\n```\nquote\n```\nUnauthorized'
+  ]) {
+    assert.equal(classifyFailure({ log }).class, 'unknown', log);
+  }
+  const log = '```\nInsufficient credits\n```\nError: 402 Payment Required';
+  assert.equal(classifyFailure({ log }).class, 'credits');
+  assert.equal(classifyFailure({ log: '~~~\nInvalid API key\n~~~\nHTTP 401 Unauthorized' }).signal, '401');
+  assert.equal(classifyFailure({ log: 'Error:\nUnauthorized' }).class, 'auth');
+  assert.equal(classifyFailure({ log: 'Error:\n20097' }).class, 'credits');
+});
+
+test('classifier: non-provider rules still read quoted lines', () => {
+  for (const [log, expected] of [
+    ['+HTTP 429 Too Many Requests', 'rate_limit'],
+    ['~~~\nDNS error\n~~~', 'network'],
+    ['-context window exceeded', 'context'],
+    ['```\n# fail 1\n```', 'task']
+  ]) {
+    assert.equal(classifyFailure({ log }).class, expected, log);
+  }
+});
