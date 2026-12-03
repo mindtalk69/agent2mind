@@ -3,7 +3,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createAssessor } from './assessment.mjs';
+import { approveProposal, rejectProposal, setProposalText } from './a2a-approval.mjs';
+import { createGateway } from './a2a-gateway.mjs';
 import { runtimeAudit, runtimeAuditText } from './hermes-runtime.mjs';
+import { STATE_DIR } from './paths.mjs';
+import { redactSecrets } from './strategy.mjs';
 
 const argv = process.argv.slice(2);
 if (argv[0] === 'hermes') argv.shift();
@@ -21,6 +25,10 @@ const USAGE = `usage: node src/cli.mjs hermes <command>
   clear-dry <agent> [--note <text>]      clear an agent's credit mark after top-up
   failure <assessmentId> --summary <text> --stopped   report a confirmed worker failure
   decide <assessmentId> --decision accept|cancel|reassess|retry|reassign [--by claude]
+  proposals [--project p]                list A2A proposals with untrusted request previews
+  approve <taskId> --brief <path> [--note <text>]
+  reject <taskId> --note <text>
+  proposal <taskId> --question <text> | --summary <text> --merged <sha> | --close-failed <text>
   runtime [--hermes-home <dir>]          audit this account's Hermes runtime (no secrets printed)
   add --json for machine output`;
 
@@ -38,6 +46,44 @@ if (sub === 'runtime') {
 }
 
 try {
+  if (sub === 'proposals') {
+    const { proposals } = createGateway({ stateDir: STATE_DIR, baseUrl: 'http://127.0.0.1' });
+    const rows = proposals.list({ project: valueOf('--project') || undefined })
+      .map(({ taskId, project, caller, state, createdAt, request }) => ({
+        taskId, project, caller, state, createdAt, untrusted: redactSecrets(request || '').slice(0, 120)
+      }));
+    const text = json ? JSON.stringify(rows, null, 2) : rows.map((row) =>
+      `${row.taskId}  ${row.project}  ${row.caller}  ${row.state}  ${row.createdAt}  untrusted: ${JSON.stringify(row.untrusted)}`
+    ).join('\n') || 'no A2A proposals';
+    // Wait for stdout to drain when a large list is being piped.
+    await new Promise((resolve) => process.stdout.write(text + '\n', resolve));
+    process.exit(0);
+  }
+  if (['approve', 'reject', 'proposal'].includes(sub)) {
+    const taskId = argv[1];
+    if (!taskId || taskId.startsWith('--')) { console.error(`hermes ${sub}: a taskId is required`); process.exit(1); }
+    const arg = (flag) => {
+      if (!argv.includes(flag)) return undefined;
+      const value = valueOf(flag);
+      return value.startsWith('--') ? '' : value;
+    };
+    let result;
+    if (sub === 'approve') {
+      result = approveProposal({ taskId, brief: arg('--brief'), note: arg('--note'), assessor: createAssessor() });
+    } else if (sub === 'reject') {
+      result = rejectProposal({ taskId, note: arg('--note') });
+    } else {
+      result = setProposalText({
+        taskId, question: arg('--question'), summary: arg('--summary'),
+        mergeCommit: arg('--merged'), closeFailed: arg('--close-failed')
+      });
+    }
+    if (!result.ok) { out(result, result.error); process.exit(1); }
+    const { state, assessmentId } = result.proposal;
+    out({ ok: true, taskId, state, assessmentId }, `${taskId}  ${state}${assessmentId ? '  ' + assessmentId : ''}`);
+    process.exit(0);
+  }
+
   const assessor = createAssessor();
 
   if (sub === 'dry') {
