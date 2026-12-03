@@ -508,6 +508,19 @@ test('unqualified no-findings declarations still contradict a finding heading', 
   }
 });
 
+test('a qualified no-findings statement permits clean prose before the next heading', () => {
+  const statement = '## Findings\nThere are no blocking findings.';
+  assert.equal(consistent(`${statement}\nAll checks passed.`, verdict()), true);
+  for (const line of [
+    'One should-fix in auth.',
+    'See S1 for details.',
+    '> All checks passed.',
+    '### S1 — Wrong result (should-fix)'
+  ]) {
+    assert.equal(consistent(`${statement}\n${line}`, verdict()), false, line);
+  }
+});
+
 test('a no-findings declaration permits only prose until the section ends', () => {
   const clean = '## Findings\nNo findings.\nThe implementation meets the criteria.';
   assert.equal(consistent(clean + '\n## Checks\n- B1 regression covered', verdict()), true);
