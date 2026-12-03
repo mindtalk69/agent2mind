@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -38,6 +39,52 @@ async function writableTarget(root, file) {
   return !stat || stat.isFile();
 }
 
+function artifactDigest(commit, files) {
+  const manifest = [...files.keys()].sort().map((file) => [file, createHash('sha256').update(files.get(file)).digest('hex')]);
+  return createHash('sha256').update(JSON.stringify([commit, manifest])).digest('hex');
+}
+
+async function canReuseCommit(git, worktree, ref, base, author, subject, files) {
+  try {
+    if (!(await statIfPresent(worktree))?.isDirectory()) return false;
+    const root = await fs.realpath(worktree);
+    const { stdout: worktrees } = await git('worktree', 'list', '--porcelain', '-z');
+    const entry = worktrees.split('\0\0').map((record) => record.split('\0'))
+      .find((fields) => fields[0] === `worktree ${root}` && fields.includes(`branch ${ref}`));
+    if (!entry || entry.some((field) => field === 'prunable' || field.startsWith('prunable '))) return false;
+
+    const marker = path.join(root, '.agent-status');
+    if (!(await statIfPresent(marker))?.isFile()) return false;
+    const status = Object.fromEntries((await fs.readFile(marker, 'utf8')).trim().split(/\s+/).map((field) => field.split('=')));
+    if (status.state !== 'done' || status.agent !== author || status.base !== base
+      || status.exit !== '0' || status.commits !== '1') return false;
+
+    const { stdout } = await git('show', '-s', '--format=%H%x00%P%x00%an <%ae>%x00%s', ref);
+    const [commit, parent, identity, message] = stdout.trimEnd().split('\0');
+    if (!entry.includes(`HEAD ${commit}`) || !parent || parent.includes(' ')
+      || identity !== `${author} <${author}@agent2mind.local>` || message !== subject) return false;
+    // The bridge records the input hashes with the commit ID, which binds every path in the tree.
+    if (Object.hasOwn(status, 'artifacts')) return status.artifacts === artifactDigest(commit, files);
+
+    // Older markers have no digest. Prove the complete change set and match the committed blobs.
+    const { stdout: delta } = await git('diff-tree', '--no-commit-id', '--name-only', '--no-renames', '-r', '-z', parent, commit);
+    const paths = delta.split('\0').slice(0, -1);
+    if (paths.length !== files.size || new Set(paths).size !== files.size || paths.some((file) => !files.has(file))) return false;
+    const { stdout: tree } = await git('ls-tree', '-rz', '--full-tree', commit, '--', ...files.keys());
+    const entries = tree.split('\0').slice(0, -1);
+    return entries.length === files.size && entries.every((row) => {
+      const tab = row.indexOf('\t');
+      const [mode, kind, oid] = row.slice(0, tab).split(' ');
+      const text = files.get(row.slice(tab + 1));
+      if (kind !== 'blob' || !['100644', '100755'].includes(mode) || text === undefined) return false;
+      const blob = createHash(oid.length === 64 ? 'sha256' : 'sha1');
+      return oid === blob.update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function materializeArtifacts({ projectRoot, base = 'HEAD', branch, allowedFiles, artifacts, author, exec = execGit }) {
   if (!Array.isArray(artifacts) || !artifacts.length) return fail('artifact_not_text', 'expected a nonempty array of text files');
   if (artifacts.length > 32) return fail('artifact_too_large', 'more than 32 files');
@@ -68,25 +115,30 @@ export async function materializeArtifacts({ projectRoot, base = 'HEAD', branch,
     encoding: 'utf8', timeout: 30_000
   });
   const worktree = path.join(worktreeBase(projectRoot), branch.replace(/[^A-Za-z0-9._-]/g, '-'));
+  const ref = `refs/heads/${branch}`;
+  const subject = `agent(${author}): ${branch}`;
+  const existingResult = async () => await canReuseCommit(git.bind(null, projectRoot), worktree, ref, base, author, subject, files)
+    ? { ok: true, commits: 1, reused: true }
+    : fail('artifact_branch_exists', branch);
   let created = false;
   let result;
   try {
-    await git(projectRoot, 'check-ref-format', `refs/heads/${branch}`);
+    await git(projectRoot, 'check-ref-format', ref);
     const exists = async () => {
       try {
-        await git(projectRoot, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`);
+        await git(projectRoot, 'show-ref', '--verify', '--quiet', ref);
         return true;
       } catch (error) {
         if (error.code !== 1) throw error;
         return false;
       }
     };
-    if (await exists()) return fail('artifact_branch_exists', branch);
+    if (await exists()) return existingResult();
     if (await statIfPresent(worktree)) return fail('artifact_worktree_exists', worktree);
     try {
       await git(projectRoot, 'worktree', 'add', '-b', branch, '--', worktree, base);
     } catch (error) {
-      if (await exists()) return fail('artifact_branch_exists', branch);
+      if (await exists()) return existingResult();
       throw error;
     }
     created = true;
@@ -107,8 +159,10 @@ export async function materializeArtifacts({ projectRoot, base = 'HEAD', branch,
         await fs.writeFile(target, text, { flag: constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW });
       }
       await git(root, 'add', '-f', '--', ...paths);
-      await git(root, 'commit', '--no-gpg-sign', '--author', `${author} <${author}@agent2mind.local>`, '-m', `agent(${author}): ${branch}`);
-      await fs.writeFile(statusFile, `state=done agent=${author} base=${base} finished=${new Date().toISOString()} exit=0 commits=1\n`, { flag: 'wx' });
+      await git(root, 'commit', '--no-gpg-sign', '--author', `${author} <${author}@agent2mind.local>`, '-m', subject);
+      const { stdout: commit } = await git(root, 'rev-parse', '--verify', 'HEAD');
+      const digest = artifactDigest(commit.trim(), files);
+      await fs.writeFile(statusFile, `state=done agent=${author} base=${base} finished=${new Date().toISOString()} exit=0 commits=1 artifacts=${digest}\n`, { flag: 'wx' });
       return { ok: true, worktree, commits: 1, files: paths };
     }
   } catch (error) {

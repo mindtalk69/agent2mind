@@ -20,7 +20,9 @@ registerAdapter({
   async status({ task, ref, branch }) {
     assert.equal(ref, task.projectRoot);
     assert.equal(branch, 'agent/codex/remote-task');
-    return runs.get(ref);
+    const status = runs.get(ref);
+    if (status instanceof Error) throw status;
+    return status;
   },
   async cancel() { return { ok: true }; }
 });
@@ -121,16 +123,84 @@ test('a persisted artifact completion resumes after its claim expires without re
   assert.equal(f.git('rev-list', '--count', 'main..agent/codex/remote-task'), '1');
 });
 
-for (const state of ['failed', 'cancelled']) {
+test('reclaims a committed artifact result when the completion store write was lost', async (t) => {
+  const f = await fixture(t);
+  const branch = 'agent/codex/remote-task';
+  const update = f.store.updateClaimedCompletion;
+  f.store.updateClaimedCompletion = () => null;
+  f.status({ state: 'done', artifacts: [{ path: 'src/result.txt', text: 'output\n' }] });
+  await f.assessor.tick();
+  assert.equal(f.current().state, 'dispatched');
+  assert.equal(f.current().steps.completion.artifactsIngested, undefined);
+  const head = f.git('rev-parse', branch);
+  const worktrees = f.git('worktree', 'list', '--porcelain');
+  assert.equal(worktrees.match(/^worktree /gm)?.length, 2);
+
+  f.store.updateClaimedCompletion = update;
+  const expires = Date.parse(f.current().steps.completion.claim.until);
+  f.assessor.deps.now = () => expires + 1;
+  await Promise.all([f.assessor.tick(), f.assessor.tick()]);
+  assert.equal(f.current().state, 'verifying');
+  assert.equal(f.current().steps.completion.commits, 1);
+  assert.equal(f.events.filter((event) => event.type === 'worker.done').length, 1);
+  assert.equal(f.git('rev-parse', branch), head);
+  assert.equal(f.git('worktree', 'list', '--porcelain'), worktrees);
+});
+
+for (const [state, evidenceState, failureClass] of [
+  ['failed', 'failed', 'task'], ['cancelled', 'failed', 'task'],
+  ['setup-failed', 'setup-failed', 'task'], ['timeout', 'timeout', 'timeout']
+]) {
   test(`remote ${state} is handled as a worker failure`, async (t) => {
     const f = await fixture(t);
-    f.status({ state, detail: 'tests failed' });
+    f.status({ state, detail: state === 'timeout' ? 'deadline elapsed' : 'tests failed' });
     await f.assessor.tick();
     assert.equal(f.current().state, 'awaiting-orchestrator');
-    assert.equal(f.current().failure.evidence.state, 'failed');
-    assert.equal(f.current().failure.recommendation.failureClass, 'task');
+    assert.equal(f.current().failure.evidence.state, evidenceState);
+    assert.equal(f.current().failure.recommendation.failureClass, failureClass);
   });
 }
+
+test('a successful remote status poll resets the consecutive adapter error count', async (t) => {
+  const f = await fixture(t);
+  f.inbox.length = 0;
+  f.status({ ok: false, error: 'a2a_connection' });
+  for (let count = 1; count <= 4; count++) {
+    await f.assessor.tick();
+    assert.equal(f.current().steps.completion?.statusErrors, count);
+  }
+  f.status({ state: 'running' });
+  await f.assessor.tick();
+  assert.equal(f.current().steps.completion.statusErrors, 0);
+  f.status(Object.assign(new Error('poll failed'), { code: 'ECONNRESET' }));
+  await f.assessor.tick();
+  assert.equal(f.current().steps.completion.statusErrors, 1);
+  assert.equal(f.current().state, 'dispatched');
+  assert.equal(f.inbox.length, 0);
+});
+
+test('five consecutive remote status errors record network failure and one coordinator notice', async (t) => {
+  const f = await fixture(t);
+  f.inbox.length = 0;
+  f.status(Object.assign(new Error('poll failed'), { code: 'ECONNRESET' }));
+  for (let count = 1; count <= 4; count++) {
+    await f.assessor.tick();
+    assert.equal(f.current().steps.completion?.statusErrors, count);
+    assert.equal(f.current().state, 'dispatched');
+    assert.equal(f.inbox.length, 0);
+  }
+  f.status({ ok: false, error: 'a2a_auth' });
+  await Promise.all([f.assessor.tick(), f.assessor.tick()]);
+  await f.assessor.tick();
+  assert.equal(f.current().state, 'awaiting-orchestrator');
+  assert.equal(f.current().steps.completion.statusErrors, 5);
+  assert.equal(f.current().failure.recommendation.failureClass, 'network');
+  assert.equal(f.current().failure.evidence.detail, 'a2a_auth');
+  assert.equal(f.current().failure.scheduled, undefined);
+  assert.equal(f.inbox.length, 1);
+  assert.equal(f.inbox[0].to, 'claude');
+  assert.match(f.inbox[0].detail, /a2a_auth/);
+});
 
 for (const [artifacts, error] of [[undefined, 'artifact_not_text'], [[{ path: 'unlisted.txt', text: 'bad' }], 'artifact_path_not_allowed']]) {
   test(`remote done with ${error} returns a task failure`, async (t) => {

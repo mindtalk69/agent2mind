@@ -54,7 +54,7 @@ test('commits only the supplied literal paths in the project worktree and skips 
   assert.equal(f.git('show', `${branch}:src/result.txt`), 'hello');
   assert.equal(fs.readFileSync(path.join(result.worktree, 'src/result.txt'), 'utf8'), 'hello\n');
   assert.match(fs.readFileSync(path.join(result.worktree, '.agent-status'), 'utf8'),
-    /^state=done agent=codex base=main finished=\S+ exit=0 commits=1\s*$/);
+    /^state=done agent=codex base=main finished=\S+ exit=0 commits=1 artifacts=[a-f0-9]{64}\s*$/);
   assert.equal(fs.existsSync(path.join(result.worktree, 'hook-ran')), false);
   assert.equal(fs.existsSync(path.join(f.projectRoot, 'src')), false);
 });
@@ -98,6 +98,63 @@ test('refuses an existing branch and preserves its head', async (t) => {
   assert.equal(f.git('rev-parse', branch), head);
   assert.equal(f.git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 1);
 });
+
+test('reuses exactly the recorded artifacts, including a file already present on the base', async (t) => {
+  const f = fixture(t);
+  const artifacts = [{ path: 'src/result.txt', text: 'héllo\n' }, { path: 'keep.txt', text: 'unchanged\n' }];
+  const allowed = ['src/result.txt', 'keep.txt', 'other.txt'];
+  const first = await f.write(artifacts, allowed);
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const head = f.git('rev-parse', branch);
+  assert.deepEqual(await f.write(artifacts.toReversed(), allowed), { ok: true, commits: 1, reused: true });
+  for (const mismatch of [
+    [{ path: 'src/result.txt', text: 'changed\n' }, artifacts[1]],
+    [{ path: 'other.txt', text: artifacts[0].text }, artifacts[1]],
+    [artifacts[0]]
+  ]) {
+    assert.equal((await f.write(mismatch, allowed)).error, 'artifact_branch_exists');
+  }
+  assert.equal(f.git('rev-parse', branch), head);
+  assert.equal(f.git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 2);
+});
+
+test('reuses a commit with a legacy marker only after checking its changed paths and blobs', async (t) => {
+  const f = fixture(t);
+  const file = 'literal[AB].txt';
+  const artifacts = [{ path: file, text: 'héllo\n' }];
+  const first = await f.write(artifacts, [file]);
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const marker = path.join(first.worktree, '.agent-status');
+  fs.writeFileSync(marker, fs.readFileSync(marker, 'utf8').replace(/ artifacts=[a-f0-9]{64}/, ''));
+  assert.deepEqual(await f.write(artifacts, [file]), { ok: true, commits: 1, reused: true });
+  assert.equal((await f.write([{ path: file, text: 'héllo' }], [file])).error, 'artifact_branch_exists');
+  assert.equal((await f.write([...artifacts, { path: 'keep.txt', text: 'unchanged\n' }], [file, 'keep.txt'])).error,
+    'artifact_branch_exists');
+});
+
+for (const mismatch of ['status', 'author', 'content', 'extra path']) {
+  test(`refuses reuse when the existing worktree has mismatched ${mismatch}`, async (t) => {
+    const f = fixture(t);
+    const artifacts = [{ path: 'src/result.txt', text: 'hello\n' }];
+    const first = await f.write(artifacts);
+    assert.equal(first.ok, true, JSON.stringify(first));
+    const git = (...args) => f.git('-C', first.worktree, ...args);
+    if (mismatch === 'status') {
+      const marker = path.join(first.worktree, '.agent-status');
+      fs.writeFileSync(marker, fs.readFileSync(marker, 'utf8').replace('state=done', 'state=running'));
+    } else if (mismatch === 'author') {
+      git('commit', '--amend', '--no-edit', '--author', 'codex <other@example.com>');
+    } else {
+      const file = mismatch === 'content' ? 'src/result.txt' : 'extra.txt';
+      fs.writeFileSync(path.join(first.worktree, file), 'different\n');
+      git('add', '--', file);
+      git('commit', '--amend', '--no-edit');
+    }
+    const head = f.git('rev-parse', branch);
+    assert.equal((await f.write(artifacts)).error, 'artifact_branch_exists');
+    assert.equal(f.git('rev-parse', branch), head);
+  });
+}
 
 test('refuses symlink parents and leaves and removes the rejected worktree and branch', async (t) => {
   const f = fixture(t, (root, dir) => {
