@@ -1039,7 +1039,7 @@ test('credits wait without pre-authorization and reassign with it at high impact
   const s2 = setup();
   const id2 = s2.assessor.submit(s2.pkg(highImpact)).job.id;
   await s2.assessor.run(id2);
-  const f2 = await s2.assessor.failure({ assessmentId: id2, summary: 'x', log: '402', stopped: true });
+  const f2 = await s2.assessor.failure({ assessmentId: id2, summary: 'x', log: 'API error (status 402 Payment Required): usage balance exhausted', stopped: true });
   assert.equal(f2.recommendation.auto, true);
   assert.equal(f2.recovery.decision, 'reassign');
   assert.equal((await s2.assessor.run(f2.recovery.assessmentId)).job.state, 'dispatched');
