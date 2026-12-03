@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { isDeepStrictEqual, promisify } from 'node:util';
+import { withFileLock } from './file-lock.mjs';
 import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
@@ -281,46 +282,6 @@ function latestCreditOutcomes(records) {
   return latest;
 }
 
-function withLock(file, method, fn) {
-  const lock = `${file}.lock`;
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const configuredWaitMs = Number(process.env.A2M_STORE_LOCK_WAIT_MS?.trim() || 15_000);
-  const waitMs = Number.isFinite(configuredWaitMs) && configuredWaitMs >= 0 ? configuredWaitMs : 15_000;
-  const started = performance.now();
-  const sleeper = new Int32Array(new SharedArrayBuffer(4));
-  const readHolder = () => {
-    try { return fs.readFileSync(lock, 'utf8').trim() || 'unknown'; } catch { return 'unknown'; }
-  };
-  const isStale = () => Date.now() - fs.statSync(lock).mtimeMs > 30_000;
-  for (let delay = 20; ; delay = Math.min(delay * 2, 250)) {
-    let fd;
-    try { fd = fs.openSync(lock, 'wx', 0o600); }
-    catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      try {
-        if (isStale()) {
-          const holder = readHolder();
-          // Another writer may have replaced the stale lock while we read it.
-          if (isStale()) {
-            fs.unlinkSync(lock);
-            process.stderr.write(`removed stale assessment store lock: ${lock} (holder: ${holder})\n`);
-          }
-        }
-      } catch {}
-      const elapsed = performance.now() - started;
-      if (elapsed >= waitMs) {
-        throw new Error(`assessment store is locked: ${lock} after ${Math.round(elapsed)} ms (holder: ${readHolder()})`);
-      }
-      Atomics.wait(sleeper, 0, 0, Math.min(delay, waitMs - elapsed));
-      continue;
-    }
-    try {
-      fs.writeFileSync(fd, `${process.pid} ${iso(Date.now())} ${method}\n`);
-      return fn();
-    } finally { try { fs.closeSync(fd); } catch {} try { fs.unlinkSync(lock); } catch {} }
-  }
-}
-
 export function createAssessmentStore({ file = defaultAssessmentStore(), policyFile = null } = {}) {
   const policies = policyFile || path.join(path.dirname(file), 'assessment-policies.json');
   const deliveriesFile = path.join(path.dirname(file), 'assessment-deliveries.jsonl');
@@ -473,7 +434,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
   const withStoreLock = (method, fn) => {
     // Warm the cache before acquiring the lock. The callback checks for concurrent writes under lock.
     readAll();
-    return withLock(file, method, fn);
+    return withFileLock(file, { method, label: 'assessment store' }, fn);
   };
   const append = (...records) => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });

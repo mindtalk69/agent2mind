@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -74,10 +74,13 @@ test('a 200 ms wait budget reports the child holding the lock', async (t) => {
 
 test('a stale lock is removed and its holder is reported once', (t) => {
   const { lock, store } = fixture(t);
-  const old = new Date(Date.now() - 31_000);
-  const holder = `12345 ${old.toISOString()} submit`;
-  fs.writeFileSync(lock, holder);
-  fs.utimesSync(lock, old, old);
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import fs from 'node:fs';
+    fs.writeFileSync(process.argv[1], process.pid + ' ' + new Date().toISOString() + ' submit');
+  `, lock], { encoding: 'utf8', timeout: 5000 });
+  assert.equal(child.status, 0, child.stderr || String(child.error));
+  const holder = fs.readFileSync(lock, 'utf8');
+  assert.match(holder, new RegExp(`^${child.pid} \\S+ submit$`));
   const stderr = t.mock.method(process.stderr, 'write', () => true);
 
   try {

@@ -25,6 +25,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { withFileLock } from './file-lock.mjs';
 import * as P from './paths.mjs';
 import { laneFreshness } from './capacity.mjs';
 import { lintTaskTypes } from './task-type-lint.mjs';
@@ -1295,23 +1296,6 @@ export function defaultPlanStore() {
   return process.env.AGENT2MIND_PLANS || path.join(P.STATE_DIR, 'plans.jsonl');
 }
 
-function withLock(file, fn) {
-  const lock = `${file}.lock`;
-  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  for (let i = 0; i < 100; i += 1) {
-    let fd;
-    try { fd = fs.openSync(lock, 'wx', 0o600); }
-    catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 30000) fs.unlinkSync(lock); } catch {}
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-      continue;
-    }
-    try { return fn(); } finally { try { fs.closeSync(fd); } catch {} try { fs.unlinkSync(lock); } catch {} }
-  }
-  throw new Error(`plan store is locked: ${lock}`);
-}
-
 export function createPlanStore({ file = defaultPlanStore() } = {}) {
   const readAll = () => {
     let raw = '';
@@ -1340,11 +1324,11 @@ export function createPlanStore({ file = defaultPlanStore() } = {}) {
     get(id) { return readAll().get(text(id, 160)) || null; },
     put(plan) {
       const normalized = normalizePlan(plan);
-      return withLock(file, () => append(normalized));
+      return withFileLock(file, { label: 'plan store' }, () => append(normalized));
     },
     draft(input = {}, options = {}) {
       const plan = draftPlan(input, options);
-      return withLock(file, () => {
+      return withFileLock(file, { label: 'plan store' }, () => {
         const existing = readAll().get(plan.id);
         // Re-saving a plan is a new draft revision, never an edit under the
         // revision that was already validated or authorized.
@@ -1358,7 +1342,7 @@ export function createPlanStore({ file = defaultPlanStore() } = {}) {
       });
     },
     update(id, fn) {
-      return withLock(file, () => {
+      return withFileLock(file, { label: 'plan store' }, () => {
         const current = readAll().get(text(id, 160));
         if (!current) return null;
         const result = fn(clone(current));
