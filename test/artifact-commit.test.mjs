@@ -132,6 +132,51 @@ test('reuses a commit with a legacy marker only after checking its changed paths
     'artifact_branch_exists');
 });
 
+test('reuses a committed artifact and restores its missing status marker', async (t) => {
+  const f = fixture(t);
+  const artifacts = [{ path: 'src/result.txt', text: 'héllo\n' }];
+  const first = await f.write(artifacts);
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const marker = path.join(first.worktree, '.agent-status');
+  const original = fs.readFileSync(marker, 'utf8');
+  fs.unlinkSync(marker);
+  const head = f.git('rev-parse', branch);
+  const worktrees = f.git('worktree', 'list', '--porcelain');
+
+  assert.deepEqual(await f.write(artifacts), { ok: true, commits: 1, reused: true });
+  const restored = fs.readFileSync(marker, 'utf8');
+  assert.match(restored, /^state=done agent=codex base=main finished=\S+ exit=0 commits=1 artifacts=[a-f0-9]{64}\n$/);
+  assert.equal(restored.replace(/finished=\S+/, ''), original.replace(/finished=\S+/, ''));
+  assert.equal(f.git('rev-list', '--count', `main..${branch}`), '1');
+  assert.equal(f.git('rev-parse', branch), head);
+  assert.equal(worktrees.match(/^worktree /gm)?.length, 2);
+  assert.equal(f.git('worktree', 'list', '--porcelain'), worktrees);
+});
+
+test('refuses markerless reuse with different text, paths, or author', async (t) => {
+  const f = fixture(t);
+  const artifacts = [{ path: 'src/result.txt', text: 'hello\n' }, { path: 'extra.txt', text: 'extra\n' }];
+  const allowed = ['src/result.txt', 'extra.txt', 'other.txt'];
+  const first = await f.write(artifacts, allowed);
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const marker = path.join(first.worktree, '.agent-status');
+  fs.unlinkSync(marker);
+
+  for (const mismatch of [
+    [{ ...artifacts[0], text: 'changed\n' }, artifacts[1]],
+    [{ ...artifacts[0], path: 'other.txt' }, artifacts[1]],
+    [...artifacts, { path: 'other.txt', text: 'extra\n' }],
+    [artifacts[0]]
+  ]) {
+    assert.equal((await f.write(mismatch, allowed)).error, 'artifact_branch_exists');
+    assert.equal(fs.existsSync(marker), false);
+  }
+
+  f.git('-C', first.worktree, 'commit', '--amend', '--no-edit', '--author', 'codex <other@example.com>');
+  assert.equal((await f.write(artifacts, allowed)).error, 'artifact_branch_exists');
+  assert.equal(fs.existsSync(marker), false);
+});
+
 for (const mismatch of ['status', 'author', 'content', 'extra path']) {
   test(`refuses reuse when the existing worktree has mismatched ${mismatch}`, async (t) => {
     const f = fixture(t);
