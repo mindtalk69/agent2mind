@@ -21,10 +21,12 @@ test('registerAdapter rejects a missing id or method and duplicate ids', () => {
   for (const key of Object.keys(adapter)) {
     const incomplete = { ...adapter };
     delete incomplete[key];
-    assert.throws(() => registerAdapter(incomplete), key);
+    assert.throws(() => registerAdapter(incomplete), { message: key === 'id'
+      ? 'runtime adapter requires an id'
+      : `runtime adapter invalid requires ${key}()` });
   }
   const builtIn = getAdapter();
-  assert.throws(() => registerAdapter({ ...builtIn }));
+  assert.throws(() => registerAdapter({ ...builtIn }), { message: 'duplicate_runtime:agent-dispatch' });
   assert.equal(getAdapter(), builtIn);
 });
 
