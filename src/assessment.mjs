@@ -806,11 +806,13 @@ export function policyKey(task, local) {
 
 /* ---------- default effects ----------------------------------------------------------------- */
 
-function dispatchBranch(task, agent) {
+function dispatchBranch(task, agent, run) {
   // The failed assessment identifies the recovery attempt across restarts,
   // without changing the original branch or relying on mutable job counts.
-  const suffix = task.recovery?.failedAttempt ? `-r${sha(task.recovery.failedAttempt)}` : '';
-  return `agent/${agent}/${slug(task.id)}${suffix}`;
+  const recoverySuffix = task.recovery?.failedAttempt ? `-r${sha(task.recovery.failedAttempt)}` : '';
+  // Completion polling uses branch names to distinguish overlapping runs.
+  const runSuffix = run > 1 ? `-run-${run}` : '';
+  return `agent/${agent}/${slug(task.id)}${recoverySuffix}${runSuffix}`;
 }
 
 const execAsync = promisify(execFile);
@@ -819,7 +821,7 @@ const execAsync = promisify(execFile);
 // runner below, including for newly generated review jobs.
 export function defaultDispatch({ task, lane, job, exec = null }) {
   const bin = path.join(P.ROOT, 'bin', 'agent-project');
-  const branch = dispatchBranch(task, lane.agent);
+  const branch = dispatchBranch(task, lane.agent, job.run);
   // Defense in depth: never hand an option-looking base or timeout to agent-project argv.
   const argErrors = dispatchArgErrors({ base: task.base, timeout: task.timeout });
   if (argErrors.length) return { ok: false, error: 'invalid_dispatch_args', detail: argErrors.join('; '), branch };
@@ -1261,7 +1263,7 @@ export function createAssessor(overrides = {}) {
         });
       }
       emit(job, 'assignment.authorized', { to: local.proposed.agent, agent: local.proposed.agent, status: 'authorized', detail: `Orchestrator authorized (${t.authorization.by}); Hermes verified ${local.proposed.agent}/${local.proposed.model}`, data: { authority: t.authorization.by, label: 'Orchestrator authorized' } });
-      const branch = dispatchBranch(t, local.proposed.agent);
+      const branch = dispatchBranch(t, local.proposed.agent, job.run);
       emit(job, 'dispatch.requested', { to: local.proposed.agent, agent: local.proposed.agent, status: 'requested', detail: `agent-project → ${branch}` });
       job = stage(job, 'dispatch', { status: 'requested', agent: local.proposed.agent, model: local.proposed.model, branch });
       let result;
@@ -1276,7 +1278,16 @@ export function createAssessor(overrides = {}) {
         } catch (e) {
           if (!(e instanceof AssessmentRunStopped)) throw e;
           const terminal = store.acknowledgeDispatchAfterCancel(id, { run: job.run, branch: launchedBranch, now: deps.now() });
-          if (!terminal) throw e;
+          if (!terminal) {
+            const current = store.get(id);
+            if (current?.run > job.run) {
+              try {
+                emitReport(job, 'blocked', `Dispatcher launched ${launchedBranch} for run ${job.run} after assessment ${id} was reassessed (now run ${current.run}). Orchestrator decision needed for cleanup.`,
+                  ['orchestrator-decision'], { branch: launchedBranch, currentRun: current.run });
+              } catch { /* A notification failure must leave the replacement run in control. */ }
+            }
+            throw e;
+          }
           emitReport(terminal, 'blocked', `Dispatcher launched ${launchedBranch} while assessment ${id} was ${terminal.state}. Orchestrator decision needed for cleanup.`,
             ['orchestrator-decision'], { state: terminal.state, branch: launchedBranch });
           return { ok: true, job: terminal };
