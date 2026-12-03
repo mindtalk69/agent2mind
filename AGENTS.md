@@ -76,6 +76,12 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
     `tasks/` records and the routing log, reviews, and merges; it changes code or config itself only
     with a recorded exception (orchestrator contract §5) after delegated attempts failed or when no
     lane has the capability, and tells the operator first.
+14. **Standing approval: JEV "unsure" on high-impact core (operator, 2026-12-03).** When JEV's class is
+    `unsure` (not `objects`) for a high-impact `core` task proposed for **codex** or **goose**, the
+    orchestrator may overrule it with `decide authorize`, citing this rule in the note. A JEV `objects`,
+    an error/no-answer, or any other agent still goes to the operator. goose is allowed only while its
+    lane passes a live run on its configured model (on 2026-12-03 gpt-6.1-sol failed with HTTP 400,
+    reasoning_effort with tools); until then route its tasks elsewhere.
 
 `docs/agents/fleet.json` is the assignment source (PRD T12, 2026-11-29): Apply keeps every lane it
 already has and drops a lane only after an explicit Remove in the Projects tab
