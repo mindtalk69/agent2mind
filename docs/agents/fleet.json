@@ -233,7 +233,7 @@
     {
       "agent": "codebuddy",
       "lane": "review & second opinion",
-      "model": "hy3",
+      "model": "hy4-preview",
       "ready": true,
       "dispatchable": true,
       "enabled": true,
@@ -243,9 +243,9 @@
       ],
       "verified": "2026-11-25",
       "log_lines": 0,
-      "flags": "--dangerously-skip-permissions --model hy3",
+      "flags": "--dangerously-skip-permissions --model hy4-preview",
       "note": "Assigned by the user on 2026-11-25 for the roles-provider-selection independent review after dsh ran out of credits.",
-      "verifiedAt": "2026-11-28T15:27:37.557Z"
+      "verifiedAt": "2026-12-03T13:27:43.482Z"
     },
     {
       "agent": "copilot",

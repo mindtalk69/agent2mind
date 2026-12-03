@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-03T07:54:13.664Z",
+  "updated": "2026-12-03T13:26:11.446Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -125,7 +125,7 @@
       "id": "codebuddy",
       "enabled": true,
       "lane": "review & second opinion",
-      "model": "hy3",
+      "model": "hy4-preview",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--dangerously-skip-permissions",
