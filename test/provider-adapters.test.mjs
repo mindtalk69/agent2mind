@@ -40,6 +40,22 @@ test('unmanaged and native renderers return no changes with a reason', () => {
   assert.throws(() => adapterFor('codex').render({ provider }), /target home/);
 });
 
+test('Azure OpenAI env exports the resource root', () => {
+  const root = 'https://res.services.ai.azure.com';
+  for (const suffix of ['/openai/v1', '/openai', '/openai/v1/', '']) {
+    const endpoint = root + suffix;
+    const out = providerEnv({ kind: 'azure-openai', endpoint });
+    assert.equal(out.AZURE_OPENAI_ENDPOINT, root, endpoint);
+  }
+});
+
+test('Azure OpenAI env decides whether to export an API version from the configured endpoint', () => {
+  const endpoint = 'https://res.services.ai.azure.com';
+  const provider = { kind: 'azure-openai', apiVersion: '2025-04-01-preview' };
+  assert.equal('AZURE_OPENAI_API_VERSION' in providerEnv({ ...provider, endpoint: endpoint + '/openai/v1' }), false);
+  assert.equal(providerEnv({ ...provider, endpoint }).AZURE_OPENAI_API_VERSION, provider.apiVersion);
+});
+
 test('dsh is an env-only adapter that binds native and DeepSeek only', () => {
   const adapter = ADAPTERS.dsh;
   assert.ok(adapter, 'dsh has an adapter');

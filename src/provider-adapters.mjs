@@ -432,6 +432,10 @@ export function kindDefaultEndpoint(kind) {
   return canonicalEndpoint(kind, meta.endpointDefault || meta.baseUrl || '');
 }
 
+export function azureOpenAIResourceRoot(endpoint) {
+  return String(endpoint || '').replace(/\/+$/, '').replace(/\/openai(\/v1)?$/, '');
+}
+
 export function providerEnv(provider, { keyFile = '', keyValue = '', model = '', agentId = '' } = {}) {
   const out = {};
   const meta = kindMeta(provider.kind);
@@ -462,9 +466,10 @@ export function providerEnv(provider, { keyFile = '', keyValue = '', model = '',
     else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;
     return out;
   }
-  const endpoint = provider.kind === 'azure-foundry'
+  let endpoint = provider.kind === 'azure-foundry'
     ? foundryGooseEndpoint(provider.endpoint || provider.baseUrl)
     : canonicalEndpoint(provider.kind, provider.endpoint || provider.baseUrl || meta.baseUrl);
+  if (provider.kind === 'azure-openai') endpoint = azureOpenAIResourceRoot(endpoint);
   if (endpoint) out[providerEndpointKey(provider)] = endpoint;
   if (keyValue) out[providerEnvKey(provider)] = keyValue;
   else if (keyFile) out[providerEnvKey(provider)] = `$(cat "${keyFile}" 2>/dev/null)`;
