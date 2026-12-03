@@ -267,6 +267,16 @@ test('the open-proposal cap applies across projects per caller and leaves no rec
   assert.equal((await g.send(next)).result.task.status.state, 'TASK_STATE_SUBMITTED');
 });
 
+test('twenty legacy closed proposals leave room for a new submission', async (t) => {
+  const g = await setup(t);
+  for (let i = 0; i < 20; i += 1) {
+    const { id } = (await g.send(message(`legacy-${i}`))).result.task;
+    g.proposals.update(id, { closed: 'failed', reason: 'Previously closed' });
+  }
+
+  assert.equal((await g.send(message('new'))).result.task.status.state, 'TASK_STATE_SUBMITTED');
+});
+
 test('intake writes a text-free proposal event through the real coordination recorder', async (t) => {
   let savedAtEmit;
   const g = await setup(t, {
@@ -551,7 +561,7 @@ test('CancelTask requests cancellation while approval holds the decision lock', 
   assert.equal(g.proposals.get(id).cancelRequested, AT);
 });
 
-test('CLI close-failed makes a failed assessment terminal in GetTask', async (t) => {
+test('CLI close-failed makes an approved proposal terminal in GetTask regardless of assessment state', async (t) => {
   const g = await setup(t);
   const { id } = (await g.send(message('close-failed'))).result.task;
   g.proposals.update(id, { state: 'approved', assessmentId: 'asm-one' });
@@ -564,9 +574,12 @@ test('CLI close-failed makes a failed assessment terminal in GetTask', async (t)
   assert.ifError(result.error);
   assert.equal(result.status, 0);
   assert.equal(g.proposals.get(id).closed, 'failed');
-  const { status } = await g.get(id);
-  assert.equal(status.state, 'TASK_STATE_FAILED');
-  assert.deepEqual(status.message.parts, [{ text: reason }]);
+  for (const state of ['failed', 'queued', 'cancelled', 'superseded', 'accepted']) {
+    g.jobs.set('asm-one', { state });
+    const { status } = await g.get(id);
+    assert.equal(status.state, 'TASK_STATE_FAILED', state);
+    assert.deepEqual(status.message.parts, [{ text: reason }]);
+  }
 });
 
 test('Task state projects every assessment phase and only publishes approved status text', async (t) => {
@@ -574,6 +587,7 @@ test('Task state projects every assessment phase and only publishes approved sta
   const { id } = (await g.send(message('states'))).result.task;
   for (const [proposal, assessment, expected, statusText] of [
     [{ state: 'proposed' }, 'dispatched', 'SUBMITTED', 'awaiting orchestrator approval'],
+    [{ state: 'proposed', closed: 'failed', reason: 'Previously closed' }, undefined, 'FAILED', 'Previously closed'],
     [{}, 'queued', 'SUBMITTED', 'approved; waiting for a worker'],
     [{}, 'assessing', 'SUBMITTED', 'approved; waiting for a worker'],
     [{}, 'running', 'SUBMITTED', 'approved; waiting for a worker'],
@@ -598,8 +612,7 @@ test('Task state projects every assessment phase and only publishes approved sta
     [{ state: 'rejected', reason: 'Declined' }, 'accepted', 'REJECTED', 'Declined'],
     [{ state: 'canceled', reason: 'No longer needed' }, 'accepted', 'CANCELED', 'No longer needed'],
     [{}, 'cancelled', 'CANCELED', 'canceled'],
-    [{ closed: 'failed', reason: 'Closed by Claude' }, 'superseded', 'CANCELED', 'Closed by Claude'],
-    [{ closed: 'failed', reason: 'Closed by Claude', summary: 'Merged', mergeCommit: 'abcdef123' }, 'accepted', 'COMPLETED', 'Merged']
+    [{ closed: 'failed', reason: 'Closed by Claude', summary: 'Merged', mergeCommit: 'abcdef123' }, 'accepted', 'FAILED', 'Closed by Claude']
   ]) {
     g.proposals.update(id, { state: 'approved', assessmentId: 'asm-one', question: null, summary: null,
       mergeCommit: null, reason: null, closed: null, ...proposal });
