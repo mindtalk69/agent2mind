@@ -8,12 +8,15 @@ import { createEvidenceCache } from '../src/model-evidence.mjs';
 
 const now = Date.parse('2026-12-03T10:00:00Z');
 const modelError = '400 model [hy3] service info not found';
+const escalation = (level) => ({ ok: true, outcome: 'escalate', provider: 'jev', level, confidence: 0.8 });
 
-function setup(t, { fallback = true, extra = false } = {}) {
+function setup(t, { fallback = true, extra = false, holds = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-review-replacement-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(root, 'jobs.jsonl') });
   const worktrees = new Map();
+  const assessments = [];
+  const inbox = [];
   const worktreeList = (_bin, args) => {
     assert.deepEqual(args.slice(2), ['worktree', 'list', '--porcelain', '-z']);
     return [...worktrees].map(([branch, dir]) =>
@@ -37,8 +40,11 @@ function setup(t, { fallback = true, extra = false } = {}) {
     readRoles: () => ({ reviewer: { provider: 'tencent', model: 'hy3', reviewerPolicy: 'mandatory' } }),
     readRegistrySnapshot: () => null, readProviderCredits: () => null, readEvents: () => [],
     aa: async () => ({ ok: false }), modelgrep: async () => ({ ok: false }), ranking: async () => ({ ok: false }),
-    assess: async () => ({ ok: true, outcome: 'accept' }),
-    record: () => {}, inbox: () => {}, routingLog: () => {},
+    assess: async ({ coordination: { agent } }) => {
+      assessments.push(agent);
+      return holds[agent] ? escalation(holds[agent]) : { ok: true, outcome: 'accept' };
+    },
+    record: (event) => ({ event }), inbox: (event) => inbox.push(event), routingLog: () => {},
     exec: async (_bin, args) => {
       if (args[2] === 'rev-parse') return { stdout: 'bbbbbbb\n' };
       if (args[2] === 'merge-base') return { stdout: 'aaaaaaa\n' };
@@ -83,8 +89,169 @@ function setup(t, { fallback = true, extra = false } = {}) {
     writeVerdict(review, outcome);
     writeStatus(review, 'state=done exit=0 commits=1');
   };
-  return { assessor, options, store, parent, active, writeStatus, writeVerdict, finish, worktrees, lanes };
+  return { assessor, options, store, parent, active, writeStatus, writeVerdict, finish, worktrees, lanes, assessments, inbox };
 }
+
+for (const decision of ['reassign', 'retry']) {
+  test(`manual ${decision} replaces a pending gate review without holding its parent`, async (t) => {
+    const holds = { codebuddy: 'plausible' };
+    const s = setup(t, { extra: true, holds });
+    await s.assessor.tick();
+    const [held, peer] = s.active();
+    assert.equal(held.steps.jev.jevClass, 'unsure');
+    assert.equal(held.state, 'awaiting-orchestrator');
+    assert.equal(held.steps.dispatch, undefined);
+    // Retry must assess the same reviewer again and can get a different JEV result.
+    delete holds.codebuddy;
+    const result = s.assessor.decide({ assessmentId: held.id, decision, by: 'claude', excludeAgents: ['dsh'] });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(s.parent().state, 'verifying');
+    assert.deepEqual(s.active().map(({ id }) => id), [result.job.id, peer.id]);
+    assert.equal(s.store.get(held.id).state, 'superseded');
+    assert.equal(s.parent().steps.reviewGate.replaced[0].class, 'pre-dispatch-hold');
+    assert.equal(result.job.task.reviewOf.head, held.task.reviewOf.head);
+    assert.deepEqual(result.job.task.recovery.excludeAgents.sort(),
+      (decision === 'retry' ? ['codex', 'dsh', 'opencode'] : ['codebuddy', 'codex', 'dsh', 'opencode']).sort());
+    const expected = decision === 'retry' ? 'codebuddy' : 'muse';
+    await s.assessor.tick();
+    const [replacement] = s.active();
+    assert.equal(replacement.state, 'dispatched', replacement.summary);
+    assert.equal(replacement.steps.dispatch.agent, expected);
+    assert.equal(s.assessments.filter((agent) => agent === expected).length, decision === 'retry' ? 2 : 1);
+    assert.equal(s.parent().state, 'verifying');
+  });
+}
+
+test('JEV objects triggers a gate replacement and notifies the orchestrator on the next tick', async (t) => {
+  const s = setup(t, { holds: { codebuddy: 'wrong' } });
+  await s.assessor.tick();
+  const [held, peer] = s.active();
+  assert.equal(held.steps.jev.jevClass, 'objects');
+  assert.equal(held.state, 'awaiting-orchestrator');
+  await s.assessor.tick();
+  const [replacement, stillPeer] = s.active();
+  assert.equal(s.parent().state, 'verifying', s.parent().summary);
+  assert.equal(stillPeer.id, peer.id);
+  assert.equal(s.store.get(held.id).state, 'superseded');
+  assert.equal(replacement.state, 'dispatched', replacement.summary);
+  assert.equal(replacement.steps.dispatch.agent, 'dsh');
+  assert.equal(s.parent().steps.reviewGate.replaced[0].class, 'pre-dispatch-objects');
+  assert.equal(replacement.task.recovery.authorizedBy, 'hermes (review gate)');
+  const notices = s.inbox.filter(({ status }) => status === 'auto-recovered');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].data.autoRecovery.failureClass, 'pre-dispatch-objects');
+  assert.equal(notices[0].data.autoRecovery.nextAssessment, replacement.id);
+  s.finish(replacement);
+  s.finish(peer);
+  await s.assessor.tick();
+  assert.equal(s.parent().state, 'accepted');
+  assert.equal(s.parent().reviewRef, `review:${replacement.id}`);
+});
+
+test('JEV unsure keeps the review pending and the implementation verifying', async (t) => {
+  const s = setup(t, { holds: { codebuddy: 'plausible' } });
+  await s.assessor.tick();
+  const [held, peer] = s.active();
+  s.finish(peer);
+  await s.assessor.tick();
+  assert.equal(s.parent().state, 'verifying');
+  assert.equal(s.active()[0].id, held.id);
+  assert.equal(s.active()[0].steps.jev.jevClass, 'unsure');
+  assert.equal(s.active()[0].state, 'awaiting-orchestrator');
+  assert.equal(s.parent().steps.reviewGate.replaced, undefined);
+});
+
+for (const automatic of [false, true]) {
+  test(`a third held review exhausts the slot's replacement budget (automatic = ${automatic})`, async (t) => {
+    const s = setup(t, { extra: true, holds: { codebuddy: 'wrong', dsh: 'wrong', muse: automatic ? 'wrong' : 'plausible' } });
+    s.lanes.push({ ...s.lanes.find(({ agent }) => agent === 'muse'), agent: 'grok' });
+    await s.assessor.tick();
+    const [first, peer] = s.active();
+    await s.assessor.tick();
+    assert.equal(s.parent().state, 'verifying');
+    const [second] = s.active();
+    await s.assessor.tick();
+    assert.equal(s.parent().state, 'verifying');
+    const [third] = s.active();
+    assert.equal(third.steps.jev.jevClass, automatic ? 'objects' : 'unsure');
+    if (automatic) await s.assessor.tick();
+    else {
+      const result = s.assessor.decide({ assessmentId: third.id, decision: 'reassign', by: 'claude' });
+      assert.match(result.error, /replacement limit/);
+    }
+    const parent = s.parent();
+    assert.equal(parent.state, 'awaiting-orchestrator');
+    assert.deepEqual(parent.steps.reviewGate.jobs, [third.id, peer.id]);
+    assert.deepEqual(parent.steps.reviewGate.replaced.map(({ failed, replacement }) => [failed, replacement]),
+      [[first.id, second.id], [second.id, third.id]]);
+    assert.match(parent.summary, /replacement limit/);
+    assert.ok(parent.summary.includes(third.id));
+    assert.ok(!s.assessments.includes('grok'));
+  });
+}
+
+for (const heldFirst of [false, true]) {
+  test(`worker failures and assignment holds share the slot limit (held first = ${heldFirst})`, async (t) => {
+    const s = setup(t, { extra: true, holds: { [heldFirst ? 'codebuddy' : 'dsh']: 'wrong' } });
+    await s.assessor.tick();
+    if (!heldFirst) s.writeStatus(s.active()[0], 'state=done exit=0 commits=0', modelError);
+    await s.assessor.tick();
+    const [replacement] = s.active();
+    assert.equal(replacement.task.reviewOf.agent, 'dsh');
+    if (heldFirst) s.writeStatus(replacement, 'state=done exit=0 commits=0', modelError);
+    await s.assessor.tick();
+    const parent = s.parent();
+    if (heldFirst) {
+      assert.equal(parent.state, 'verifying');
+      assert.equal(s.active()[0].steps.dispatch.agent, 'muse');
+      assert.deepEqual(parent.steps.reviewGate.replaced.map((row) => row.class), ['pre-dispatch-objects', 'model']);
+    } else {
+      assert.equal(parent.state, 'awaiting-orchestrator');
+      assert.match(parent.summary, /replacement limit/);
+      assert.ok(parent.summary.includes(replacement.id));
+      assert.deepEqual(parent.steps.reviewGate.replaced.map((row) => row.class), ['model']);
+    }
+  });
+}
+
+test('a peer rejection holds the gate when JEV objects to the other reviewer', async (t) => {
+  const s = setup(t, { holds: { codebuddy: 'wrong' } });
+  await s.assessor.tick();
+  const [, peer] = s.active();
+  s.finish(peer, 'reject');
+  await s.assessor.tick();
+  assert.equal(s.parent().state, 'awaiting-orchestrator');
+  assert.match(s.parent().summary, /B1.*Wrong result/);
+  assert.equal(s.parent().steps.reviewGate.replaced, undefined);
+});
+
+for (const automatic of [false, true]) {
+  test(`a pending gate review with no eligible replacement holds the implementation (automatic = ${automatic})`, async (t) => {
+    const s = setup(t, { fallback: false, holds: { codebuddy: automatic ? 'wrong' : 'plausible' } });
+    await s.assessor.tick();
+    const [held] = s.active();
+    if (automatic) await s.assessor.tick();
+    else {
+      const result = s.assessor.decide({ assessmentId: held.id, decision: 'reassign', by: 'claude' });
+      assert.equal(result.error, 'no eligible replacement reviewer');
+    }
+    assert.equal(s.parent().state, 'awaiting-orchestrator');
+    assert.match(s.parent().summary, /no eligible replacement reviewer/);
+    assert.ok(s.parent().summary.includes(held.id));
+    assert.equal(s.active()[0].id, held.id);
+  });
+}
+
+test('cancelling a pending review still holds the gate', async (t) => {
+  const s = setup(t, { holds: { codebuddy: 'wrong' } });
+  await s.assessor.tick();
+  const [held] = s.active();
+  assert.equal(s.assessor.decide({ assessmentId: held.id, decision: 'cancel', by: 'claude' }).ok, true);
+  await s.assessor.tick();
+  assert.equal(s.parent().state, 'awaiting-orchestrator');
+  assert.equal(s.active()[0].state, 'cancelled');
+  assert.equal(s.parent().steps.reviewGate.replaced, undefined);
+});
 
 test('a zero-exit model failure replaces one reviewer and the gate accepts on its verdict', async (t) => {
   const s = setup(t);
