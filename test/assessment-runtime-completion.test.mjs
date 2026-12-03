@@ -51,11 +51,12 @@ async function fixture(t, { runtime: laneRuntime = runtime, readRunStatus: local
   fs.writeFileSync(brief, '# Write a result\n');
   git('add', '-A');
   git('commit', '-qm', 'base');
-  const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
+  const openStore = () => createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
+  const store = openStore();
   const inbox = [];
   const events = [];
-  const assessor = createAssessor({
-    store, cache: createEvidenceCache({ file: null }),
+  const assessorOptions = {
+    cache: createEvidenceCache({ file: null }),
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [worker] }),
     readEvents: () => [], readRegistrySnapshot: () => null,
     readRoles: () => ({ roles: { reviewer: { reviewerPolicy: 'advisory' } } }),
@@ -67,7 +68,8 @@ async function fixture(t, { runtime: laneRuntime = runtime, readRunStatus: local
     ranking: async () => ({ ok: false, error: 'test' }),
     assess: async () => ({ ok: true, outcome: 'accept' }),
     ...(localStatus ? { dispatch: () => ({ ok: true, branch: 'agent/codex/local-result' }) } : {})
-  });
+  };
+  const assessor = createAssessor({ ...assessorOptions, store });
   const { job } = assessor.submit({
     id: 'remote-task', projectRoot, brief, objective: 'Write a result', deliverable: 'result',
     acceptance: ['the result exists'], files: ['src/result.txt'], verify: 'test -f src/result.txt',
@@ -76,6 +78,7 @@ async function fixture(t, { runtime: laneRuntime = runtime, readRunStatus: local
   await assessor.run(job.id);
   return {
     projectRoot, git, assessor, store, inbox, events, id: job.id, current: () => store.get(job.id),
+    restart: () => createAssessor({ ...assessorOptions, store: openStore() }),
     status: (value) => runs.set(projectRoot, value)
   };
 }
@@ -200,6 +203,36 @@ test('five consecutive remote status errors record network failure and one coord
   assert.equal(f.inbox.length, 1);
   assert.equal(f.inbox[0].to, 'claude');
   assert.match(f.inbox[0].detail, /a2a_auth/);
+});
+
+test('after restart the fifth status error fails once and preserves an uncoded error message', async (t) => {
+  const f = await fixture(t);
+  f.inbox.length = 0;
+  f.status({ ok: false, error: 'a2a_connection' });
+  for (let count = 1; count <= 3; count++) await f.assessor.tick();
+  assert.equal(f.current().steps.completion.statusErrors, 3);
+  assert.equal(f.inbox.length, 0);
+
+  const restarted = f.restart();
+  await restarted.tick();
+  assert.equal(f.current().steps.completion.statusErrors, 4);
+  assert.equal(f.current().state, 'dispatched');
+  assert.equal(f.inbox.length, 0);
+
+  const message = 'status response could not be decoded';
+  f.status(new Error(message));
+  await restarted.tick();
+  const job = f.current();
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.equal(job.steps.completion.statusErrors, 5);
+  assert.equal(job.steps.completion.statusError, message);
+  assert.equal(job.failure.recommendation.failureClass, 'network');
+  assert.equal(job.failure.evidence.detail, message);
+  assert.equal(f.inbox.length, 1);
+  assert.equal(f.inbox[0].to, 'claude');
+  assert.match(f.inbox[0].detail, /status response could not be decoded/);
+  await restarted.tick();
+  assert.equal(f.inbox.length, 1);
 });
 
 for (const [artifacts, error] of [[undefined, 'artifact_not_text'], [[{ path: 'unlisted.txt', text: 'bad' }], 'artifact_path_not_allowed']]) {

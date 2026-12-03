@@ -1667,7 +1667,7 @@ export function createAssessor(overrides = {}) {
             status = await deps.readStatus(pending);
             if (status?.ok === false) statusError = String(status.error || 'adapter_status_error').slice(0, 300);
           } catch (error) {
-            statusError = String(error?.code || error?.cause?.code || 'adapter_status_error').slice(0, 300);
+            statusError = String(error?.code || error?.cause?.code || error?.message || 'adapter_status_error').slice(0, 300);
           }
           if (statusError) status = null;
         } else {
