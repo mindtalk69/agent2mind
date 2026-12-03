@@ -1,6 +1,6 @@
 # Plan: A2A gateway — every fleet project reachable over A2A v1.0
 
-Status: draft rev 2 (2026-12-03), awaiting operator review. Owner: Claude (Orchestrator).
+Status: rev 2, authorized by the operator 2026-12-03. Contract: docs/a2a-gateway.md (GW0). Owner: Claude (Orchestrator).
 Rev 1 → rev 2: operator chose one card per project (review B1-B4, S1-S7; see "Changes from rev 1").
 
 ## Decisions (operator, 2026-12-03)
@@ -75,7 +75,8 @@ Claude: approve ─► writes tasks/<id>.md ─► hermes approve <proposal> --b
 | GW2 | Caller auth: per-caller bearer tokens in the 600 vault (hash at rest), per-caller project allowlist, loopback default, refuse browser `Origin`, rate limit per caller, one audit line per call without secrets. States plainly that same-user local processes are not isolated (`src/mcp-guard.mjs`) | core, security | **Claude, §5 exception** (auth is not delegated) + security review by a different model family (agy or dsh) | src/a2a-auth.mjs, test/a2a-auth.test.mjs | GW0 |
 | GW3 | Approval: `hermes proposals`, `hermes approve <id> --brief <path>` (brief must exist in the tenant project; package built from it), `hermes reject <id> --note`; MCP tools alongside `assessment_decide` | core | delegate | src/hermes-cli.mjs, mcp/capabilities.mjs, src/coordination.mjs, test/a2a-proposals.test.mjs | GW1 |
 | GW4 | Service: separate user unit `agent2mind-a2a` (own process, 127.0.0.1:7318) behind `A2M_A2A_GATEWAY=on`, so a gateway restart never kills workers in the dashboard's cgroup; README/GUIDE/HANDOFF | core, docs | delegate | bin/a2a-gateway.mjs, README.md, docs/GUIDE.md, docs/HANDOFF.md | GW1, GW2, GW3 |
-| GW5 | End-to-end: the A3 client (`src/runtimes/a2a.mjs`) against our gateway on loopback: discovery, tenant, send, retry dedupe, approve-with-brief, clarification reply, complete, reject, cancel, scoped reads; a lane added to a temp project's fleet.json appears as a skill without restart | tests | delegate (tests lane) | test/a2a-gateway-e2e.test.mjs | GW4 |
+| GW6 | A3 client picks the card interface whose `tenant` matches the lane's `a2a.tenant` (today it takes the first match); unconfigured tenant keeps current behavior | core | delegate | src/runtimes/a2a.mjs, test/a2a-adapter.test.mjs | GW0 |
+| GW5 | End-to-end: the A3 client (`src/runtimes/a2a.mjs`) against our gateway on loopback: discovery, tenant, send, retry dedupe, approve-with-brief, clarification reply, complete, reject, cancel, scoped reads; a lane added to a temp project's fleet.json appears as a skill without restart | tests | delegate (tests lane) | test/a2a-gateway-e2e.test.mjs | GW4, GW6 |
 
 Reviews: every task gets an independent reviewer through Hermes; GW1/GW2/GW5 also get agy (A2A
 precision). Excluded reviewers per current operator rules (kimi, grok).
