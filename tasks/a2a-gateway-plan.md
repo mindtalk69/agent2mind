@@ -1,6 +1,6 @@
 # Plan: A2A gateway — every fleet project reachable over A2A v1.0
 
-Status: rev 2, authorized by the operator 2026-12-03. Contract: docs/a2a-gateway.md (GW0). Owner: Claude (Orchestrator).
+Status: rev 2, authorized by the operator 2026-12-03; COMPLETE 2026-12-03 (GW0-GW6 + GW1b, GW3b, GW4b merged; service unit not installed). Contract: docs/a2a-gateway.md (GW0). Owner: Claude (Orchestrator).
 Rev 1 → rev 2: operator chose one card per project (review B1-B4, S1-S7; see "Changes from rev 1").
 
 ## Decisions (operator, 2026-12-03)
