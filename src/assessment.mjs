@@ -230,22 +230,44 @@ function latestCreditOutcomes(records) {
   return latest;
 }
 
-function withLock(file, fn) {
+function withLock(file, method, fn) {
   const lock = `${file}.lock`;
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  for (let i = 0; i < 100; i += 1) {
+  const configuredWaitMs = Number(process.env.A2M_STORE_LOCK_WAIT_MS?.trim() || 15_000);
+  const waitMs = Number.isFinite(configuredWaitMs) && configuredWaitMs >= 0 ? configuredWaitMs : 15_000;
+  const started = performance.now();
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const readHolder = () => {
+    try { return fs.readFileSync(lock, 'utf8').trim() || 'unknown'; } catch { return 'unknown'; }
+  };
+  const isStale = () => Date.now() - fs.statSync(lock).mtimeMs > 30_000;
+  for (let delay = 20; ; delay = Math.min(delay * 2, 250)) {
     let fd;
     try { fd = fs.openSync(lock, 'wx', 0o600); }
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      // A lock older than 30s belongs to a dead writer.
-      try { if (Date.now() - fs.statSync(lock).mtimeMs > 30000) fs.unlinkSync(lock); } catch {}
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      try {
+        if (isStale()) {
+          const holder = readHolder();
+          // Another writer may have replaced the stale lock while we read it.
+          if (isStale()) {
+            fs.unlinkSync(lock);
+            process.stderr.write(`removed stale assessment store lock: ${lock} (holder: ${holder})\n`);
+          }
+        }
+      } catch {}
+      const elapsed = performance.now() - started;
+      if (elapsed >= waitMs) {
+        throw new Error(`assessment store is locked: ${lock} after ${Math.round(elapsed)} ms (holder: ${readHolder()})`);
+      }
+      Atomics.wait(sleeper, 0, 0, Math.min(delay, waitMs - elapsed));
       continue;
     }
-    try { return fn(); } finally { try { fs.closeSync(fd); } catch {} try { fs.unlinkSync(lock); } catch {} }
+    try {
+      fs.writeFileSync(fd, `${process.pid} ${iso(Date.now())} ${method}\n`);
+      return fn();
+    } finally { try { fs.closeSync(fd); } catch {} try { fs.unlinkSync(lock); } catch {} }
   }
-  throw new Error(`assessment store is locked: ${lock}`);
 }
 
 export function createAssessmentStore({ file = defaultAssessmentStore(), policyFile = null } = {}) {
@@ -397,6 +419,11 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       if (fd !== undefined) fs.closeSync(fd);
     }
   };
+  const withStoreLock = (method, fn) => {
+    // Warm the cache before acquiring the lock. The callback checks for concurrent writes under lock.
+    readAll();
+    return withLock(file, method, fn);
+  };
   const write = (job) => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const record = Buffer.from(JSON.stringify(job) + '\n');
@@ -424,7 +451,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         .filter(([, outcome]) => outcome.exhausted)));
     },
     put(job, { duringRun = false } = {}) {
-      return withLock(file, () => {
+      return withStoreLock('put', () => {
         // Serialize the run and terminal-state checks with decisions from other store writers.
         const current = duringRun ? readAll().get(job.id) : null;
         if (current && (current.run !== job.run || stoppedDuringRun(current))) throw new AssessmentRunStopped(current);
@@ -432,7 +459,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     acknowledgeDispatchAfterCancel(id, { run, branch, runtime, ref, now }) {
-      return withLock(file, () => {
+      return withStoreLock('acknowledgeDispatchAfterCancel', () => {
         const current = readAll().get(id);
         const dispatch = current?.steps.dispatch;
         if (!stoppedDuringRun(current) || current.run !== run || !['requested', 'acknowledged'].includes(dispatch?.status)) return null;
@@ -444,7 +471,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     },
     backfillDeliveries(events, now) {
       if (fs.existsSync(deliveriesFile)) return;
-      withLock(file, () => {
+      withStoreLock('backfillDeliveries', () => {
         if (fs.existsSync(deliveriesFile)) return;
         const existing = [...readAll({ fresh: true }).values()];
         const lines = [];
@@ -466,7 +493,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     },
     // Atomic submit: an identical task revision is never queued twice.
     submit(task, { now = Date.now(), reassess = false, carry = null, sourceEventId = null } = {}) {
-      return withLock(file, () => {
+      return withStoreLock('submit', () => {
         const deliveryError = sourceEventId && readDeliveries();
         const received = sourceEventId && (deliveries.get(sourceEventId) ||
           (trailingDelivery?.eventId === sourceEventId && trailingDelivery.jobId ? trailingDelivery : null));
@@ -518,7 +545,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     claim(id, owner, { now = Date.now(), leaseMs = ASSESSMENT_DEFAULTS.leaseMs } = {}) {
-      return withLock(file, () => {
+      return withStoreLock('claim', () => {
         const job = readAll().get(id);
         if (!job) return null;
         if (!(job.state === 'queued' || job.state === 'running')) return null;
@@ -529,7 +556,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     },
     dropStaleGateReview(id, now) {
       // Check under the same lock as claim() so a dispatch cannot be overwritten.
-      return withLock(file, () => {
+      return withStoreLock('dropStaleGateReview', () => {
         const all = readAll();
         const job = all.get(id);
         const reviewOf = pendingGateReviewOf(job);
@@ -543,7 +570,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     },
     recordRuntimeQuestion(id, { run, detail, now }) {
       const digest = sha(detail);
-      return withLock(file, () => {
+      return withStoreLock('recordRuntimeQuestion', () => {
         const job = readAll().get(id);
         if (job?.state !== 'dispatched' || job.run !== run || job.steps.runtimeQuestion?.digest === digest
           || Date.parse(job.steps.completion?.claim?.until) > now) return null;
@@ -554,7 +581,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     // an unfinished outcome after expiry, including old markers without leases.
     // Count remote polling errors under the same lock so only one caller claims the fifth.
     claimCompletion(id, completion, { run, now = Date.now(), leaseMs = ASSESSMENT_DEFAULTS.leaseMs, statusError } = {}) {
-      return withLock(file, () => {
+      return withStoreLock('claimCompletion', () => {
         const job = readAll().get(id);
         const previous = job?.steps.completion;
         if (!job || job.state !== 'dispatched' || Date.parse(previous?.claim?.until) > now || job.run !== run
@@ -582,7 +609,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     updateClaimedCompletion(job, completion, now) {
-      return withLock(file, () => {
+      return withStoreLock('updateClaimedCompletion', () => {
         const current = readAll().get(job.id);
         const claim = current?.steps.completion?.claim;
         if (current?.state !== 'dispatched' || current.run !== job.run || claim?.id !== job.steps.completion.claim.id) return null;
@@ -590,7 +617,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     recordCreditFailure(job, at, signal, restoredAt) {
-      return withLock(file, () => {
+      return withStoreLock('recordCreditFailure', () => {
         const all = readAll({ fresh: true });
         const current = all.get(job.id);
         if (!current || current.run !== job.run || current.steps.completion?.claim?.id !== job.steps.completion?.claim?.id) return null;
@@ -609,7 +636,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     clearDryAgent(agent, { at = iso(Date.now()), clearedBy = 'operator', note = null } = {}) {
-      return withLock(file, () => {
+      return withStoreLock('clearDryAgent', () => {
         const previous = latestCreditOutcomes(readAll({ fresh: true }).values()).get(agent);
         if (!previous?.exhausted) return null;
         const clear = { agent, at, exhausted: false, clearedBy, note };
