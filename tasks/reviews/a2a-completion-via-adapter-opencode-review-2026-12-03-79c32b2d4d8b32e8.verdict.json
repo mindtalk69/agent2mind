@@ -1,0 +1,58 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "a2a-completion-via-adapter",
+  "base": "affc42923c545056bb6e5781cc43d34b95c1f007",
+  "head": "186a876e38a9984985f262de8a97f42117b4ffdf",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/artifact-commit.mjs",
+      "line": 110,
+      "summary": "A crash or completion-lease expiry between the artifact commit and the store record leaves no artifactsIngested marker, so the reclaim re-runs materializeArtifacts and misreports the already-succeeded ingest as artifact_branch_exists."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 713,
+      "summary": "localEligibility shortlists a lane's declared runtime without checking it is a registered adapter; a typoed runtime only surfaces later as a clean unknown_runtime dispatch failure."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 900,
+      "summary": "The default readStatus swallows every adapter error as not-terminal-yet, so a persistently failing remote runtime leaves the job dispatched indefinitely with no evidence or notice."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/artifact-commit.mjs",
+      "line": 98,
+      "summary": "Symlinked-parent and escape checks necessarily run after worktree creation; the rollback path removes the created worktree and branch and the tests assert nothing outside is written."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "README.md",
+      "line": null,
+      "summary": "The new per-lane runtime field read by readProjectFleet is not documented in README/GUIDE/HANDOFF; the brief's Files allowlist excluded docs, so this is deferred to a documentation pass."
+    }
+  ],
+  "checks": [
+    "git diff affc429..186a876 reviewed in full; only the 4 allowed files touched, package.json unchanged (no new dependency), src/runtimes/agent-dispatch.mjs untouched",
+    "node --check src/assessment.mjs && node --check src/artifact-commit.mjs -> passed",
+    "node --test test/artifact-commit.test.mjs test/assessment-runtime-completion.test.mjs -> 14/14 pass",
+    "npm test -> 1734 pass, 0 fail, 0 skipped",
+    "legacy agent-dispatch polling path verified unchanged (readStatus delegates to readRunStatus(projectRoot, branch); legacy test asserts the exact call)",
+    "security line-by-line review of path validation, writableTarget symlinks/escape, git arg hardening, hook suppression, O_NOFOLLOW writes, wx status file, rollback cleanup"
+  ],
+  "unverified": [
+    "Real A2A runtimes: only the in-process fake adapter (fake-a2a) is exercised; no live runtime adapter is wired in this diff",
+    "Concurrent multi-assessor race behind S1 was reasoned from code, not reproduced",
+    "bin/agent-project runtime.dispatcher surface (AGENT2MIND_DISPATCH_ALLOW) is adjacent but outside this diff",
+    "Long-running remote jobs and adapter-level timeout behavior beyond the bridge's 30s git timeouts"
+  ]
+}

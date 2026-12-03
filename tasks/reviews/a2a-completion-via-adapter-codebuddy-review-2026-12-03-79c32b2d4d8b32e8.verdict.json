@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/hy3",
+  "task": "a2a-completion-via-adapter",
+  "base": "affc42923c545056bb6e5781cc43d34b95c1f007",
+  "head": "186a876e38a9984985f262de8a97f42117b4ffdf",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1589,
+      "summary": "A lost completion write after materialization makes the reclaim path re-materialize into its own existing branch, reporting artifact_branch_exists as a task failure and orphaning the worktree."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 900,
+      "summary": "Remote adapter errors and setup-failed/timeout statuses are swallowed or treated as non-terminal, so such jobs stay dispatched indefinitely with no escalation."
+    }
+  ],
+  "checks": [
+    "git diff <base> <head> (stat + full) reviewed exactly 4 files, +505/-17, no out-of-scope changes",
+    "git rev-parse HEAD equals reviewed head 186a876e38a9984985f262de8a97f42117b4ffdf; tree clean on entry",
+    "node --check src/assessment.mjs && node --check src/artifact-commit.mjs -> OK",
+    "node --test test/artifact-commit.test.mjs test/assessment-runtime-completion.test.mjs -> 14 pass, 0 fail",
+    "npm test -> 1734 pass, 0 fail, 0 skipped",
+    "git diff --exit-code <base> <head> -- package.json -> clean, no new dependency",
+    "Static trace of agent-dispatch parity through readStatus, claimCompletion and success/failure branches",
+    "Read-only runtime probe of the lost-write crash window in S1 (state awaiting-orchestrator, artifactError artifact_branch_exists, branch and worktree left behind)"
+  ],
+  "unverified": [
+    "No real A2A adapter or agent in this checkout; compatibility with actual A2A status and artifact payloads not observed",
+    "End-to-end review gate, readVerdicts, gate-push and merge after a bridged commit not exercised (tests stop at verifying)",
+    "TOCTOU window between writableTarget validation and fs.mkdir/fs.writeFile not exercised under a concurrent actor",
+    "artifact_cleanup_failed and a status() failure that later recovers were not exercised",
+    "No other reviewer verdict consulted; independent assessment"
+  ]
+}
