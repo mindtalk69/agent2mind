@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCapacity, creditFailureCapacity, readCodexProvider } from '../src/capacity.mjs';
+import childProcess from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { buildCapacity, creditFailureCapacity, readCodexProvider, withProcessSnapshotAsync } from '../src/capacity.mjs';
 import { buildCapabilities, recommendFromCapabilities } from '../src/capabilities.mjs';
 
 const agents = [
@@ -64,6 +69,104 @@ test('capacity marks active agents busy and leaves others idle', () => {
   assert.equal(caps.opencode.status, 'idle');
   assert.equal(caps.opencode.provider, 'openrouter');
   assert.equal(caps.opencode.tokenHeadroom, 'ok');
+});
+
+const started = '2026-12-04T10:00:00+07:00';
+const dispatcherLine = 'bash /usr/local/bin/agent-dispatch run codex agent/codex/x tasks/x.md --base main --timeout 300';
+
+function worktreeCapacityOptions(t, status) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capacity-worktrees-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const project = { name: 'sample', dir: path.join(root, 'sample') };
+  const worktree = path.join(root, '.worktrees', project.name, 'agent-codex-x');
+  fs.mkdirSync(project.dir);
+  fs.mkdirSync(worktree, { recursive: true });
+  fs.writeFileSync(path.join(worktree, '.agent-status'), `${status}\n`);
+  return { agents, projects: [project], codex: null, codexRate: null, goose: null, overrides: {} };
+}
+
+test('capacity counts a running worktree with a matching dispatcher', (t) => {
+  const options = worktreeCapacityOptions(t, `state=running agent=codex base=main started=${started}`);
+  const { codex } = buildCapacity({ ...options, processLines: [dispatcherLine] });
+  assert.equal(codex.status, 'busy');
+  assert.equal(codex.activeRuns, 2); // Dispatcher and worktree each contribute one run.
+  assert.equal(codex.orphanedRuns, undefined);
+});
+
+test('capacity reports a running worktree as orphaned when the process list is empty', (t) => {
+  const options = worktreeCapacityOptions(t, `state=running agent=codex base=main started=${started}`);
+  const { codex, opencode } = buildCapacity({ ...options, processLines: [] });
+  assert.equal(codex.status, 'idle');
+  assert.equal(codex.activeRuns, 0);
+  assert.deepEqual(codex.orphanedRuns, [{ project: 'sample', worktree: 'agent-codex-x', started }]);
+  assert.deepEqual(codex.reasons, ['1 orphaned run(s): dispatcher not running (agent-dispatch clean <branch-dir>)']);
+  assert.equal(opencode.orphanedRuns, undefined);
+});
+
+test('a dispatcher for another branch does not keep a worktree alive', (t) => {
+  const options = worktreeCapacityOptions(t, 'state=running agent=codex');
+  const { codex } = buildCapacity({ ...options, processLines: [dispatcherLine.replace('agent/codex/x ', 'agent/codex/xy ')] });
+  assert.equal(codex.activeRuns, 1);
+  assert.deepEqual(codex.orphanedRuns, [{ project: 'sample', worktree: 'agent-codex-x', started: null }]);
+});
+
+test('a dispatcher for another agent does not keep a worktree alive', (t) => {
+  const options = worktreeCapacityOptions(t, 'state=running agent=codex');
+  const { codex, opencode } = buildCapacity({ ...options, processLines: [dispatcherLine.replace('run codex ', 'run opencode ')] });
+  assert.equal(codex.status, 'idle');
+  assert.equal(codex.activeRuns, 0);
+  assert.equal(codex.orphanedRuns?.length, 1);
+  assert.equal(opencode.activeRuns, 1);
+});
+
+test('capacity uses the process snapshot to match a running worktree', async (t) => {
+  const options = worktreeCapacityOptions(t, 'state=running agent=codex');
+  const { codex } = await withProcessSnapshotAsync(() => buildCapacity(options), { run: async () => dispatcherLine });
+  assert.equal(codex.activeRuns, 2);
+  assert.equal(codex.orphanedRuns, undefined);
+});
+
+test('capacity counts running worktrees when the process snapshot fails', async (t) => {
+  const options = worktreeCapacityOptions(t, 'state=running agent=codex');
+  const { codex } = await withProcessSnapshotAsync(() => buildCapacity(options), {
+    run: async () => { throw new Error('ps timed out'); }
+  });
+  assert.equal(codex.status, 'busy');
+  assert.equal(codex.activeRuns, 1);
+  assert.equal(codex.orphanedRuns, undefined);
+  assert.deepEqual(codex.reasons, []);
+});
+
+test('capacity shares one live ps sample and disregards partial output on failure', (t) => {
+  const options = worktreeCapacityOptions(t, 'state=running agent=codex');
+  let result = { status: 0, stdout: dispatcherLine };
+  const sample = t.mock.method(childProcess, 'spawnSync', (command) => {
+    assert.equal(command, 'ps');
+    return result;
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(buildCapacity(options).codex.activeRuns, 2);
+    assert.equal(sample.mock.callCount(), 1);
+
+    result = { status: 1, stdout: dispatcherLine };
+    const { codex } = buildCapacity(options);
+    assert.equal(codex.status, 'busy');
+    assert.equal(codex.activeRuns, 1);
+    assert.equal(codex.orphanedRuns, undefined);
+    assert.equal(sample.mock.callCount(), 2);
+  } finally {
+    sample.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test('capacity ignores completed worktrees', (t) => {
+  const options = worktreeCapacityOptions(t, `state=done agent=codex base=main started=${started}`);
+  const { codex } = buildCapacity({ ...options, processLines: [] });
+  assert.equal(codex.status, 'idle');
+  assert.equal(codex.activeRuns, 0);
+  assert.equal(codex.orphanedRuns, undefined);
 });
 
 test('an idle agent ranks above a busy agent with equal capability', () => {
