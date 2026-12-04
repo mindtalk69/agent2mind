@@ -501,6 +501,100 @@ test('qualified no-findings statements reject only findings of the named severit
   }
 });
 
+test('accepts the Findings section from a2a-brief-text-fix-opencode-review-2026-12-04-18cb9183e3319cb6', () => {
+  const markdown = `## Findings
+
+No blocking or should-fix findings.
+
+### N1 — Acceptance id range "tests 38-43" not resolvable to file-local ids (note)
+
+test/a2a-gateway-e2e.test.mjs — the file has 8 top-level tests (5 modified by this diff); the stated 38-43 range appears to be the parent plan's suite numbering. Verified the substantive criterion instead (all tests pass, no assertions or tests deleted).
+
+`;
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('accepts the Findings section from provider-env-skipped-bindings-fix2-codebuddy-review-2026-12-02-0cb21821aa12077f', () => {
+  const markdown = `## Findings
+
+No blocking or should-fix findings. One note:
+
+### N1 — Plan-level assertions exercise unknown-kind, not probe-failed (note)
+
+\`test/provider-apply.test.mjs:573-582\` builds the plan by spelling the secret as the provider *kind*,
+so the plan-level guard exercises the \`unknown-kind\` category with the real probe. The enclosing
+test is titled "a probe credential failure reports probe-failed …" and its injected \`probeEnv\`
+portion (\`:555-563\`) does exercise \`probe-failed\`, but it never asserts a plan-level warning for that
+category. No test asserts a \`buildPlan\` warning for a genuine \`probe-failed\` skip; that category's
+warning is only covered as a synthetic string in \`test/provider-apply.test.mjs:617-623\`. This does
+not weaken the requested secret-leak guard — the pre-fix regression was specifically the
+\`unknown-kind\` message leak, and it is caught — but the title overstates the plan-level coverage.
+
+`;
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('accepts the Findings section from a2a-brief-text-review-a-2026-12-04', () => {
+  const markdown = `## Findings
+
+No \`blocking\` or \`should-fix\` findings. Minor observations:
+
+### N1 — \`cleanText\` runs \`redactSecrets\` before \`redactToken\` (note)
+
+In \`src/runtimes/a2a.mjs\` (line 108, pre-existing from R2 and now called by \`reviewArtifacts\` at line 211), \`cleanText\` executes \`redactToken(redactSecrets(String(value ?? '')), token)\`. If the bearer \`token\` itself matches a \`redactSecrets\` pattern (such as \`sk-...\` or \`TOKEN=...\`), \`redactSecrets\` rewrites it first (preserving its last 4 characters), so \`redactToken\` no longer matches the full token string. Running \`redactToken\` before \`redactSecrets\` would replace the entire bearer token with \`…redacted…\`.
+
+### N2 — \`briefLimit\` checks \`brief.text\` prior to prepending the \`# Task\` heading (note)
+
+In \`src/runtimes/a2a.mjs\` (lines 168 and 352), \`loadBrief\` checks \`Buffer.byteLength(text) > 256 * 1024\` before \`dispatch\` prepends \`# Task \${task.id ?? ''}: \${task.objective ?? ''}\\n\\n\`. A brief right at 256 KiB will send slightly over 256 KiB on the wire once the heading is added, and omitting \`task.objective\` produces a trailing \`: \` on the heading line (as seen in \`test/a2a-gateway-e2e.test.mjs:130\`).
+
+### N3 — Missing \`task.projectRoot\` on review tasks falls through to \`a2a_diff_failed\` (note)
+
+In \`src/runtimes/a2a.mjs\` (lines 347 and 180-185), the upfront \`a2a_review_incomplete\` guard validates \`reviewOf.base\`, \`reviewOf.head\`, and \`reviewOf.reportPath\` (matching the R2b brief), while \`task.projectRoot\` is not checked until \`reviewMessage\` invokes \`exec('git', ['-C', task.projectRoot, ...])\`, which catches the resulting error and returns \`a2a_diff_failed\` (still before any network request). Additionally, \`loadBrief\` (\`!text\` at line 167) treats \`""\` as empty while allowing whitespace-only strings.
+
+`;
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1'), finding('note', 'N2'), finding('note', 'N3')] })), true);
+});
+
+test('accepts the Findings section from t25b-run-templates-fix-kimi-review-2026-11-29', () => {
+  const markdown = `## Findings
+
+No blocking, should-fix, or note findings. The changes stay within the two briefs' file scopes, are surgical, and include focused regression coverage consistent with AGENTS.md rule 10.
+
+`;
+  assert.equal(consistent(markdown, verdict()), true);
+});
+
+test('a severity list contradicts a structured finding of a listed severity', () => {
+  const markdown = '## Findings\nNo blocking or should-fix findings.\n### S1 — x (should-fix)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('should-fix', 'S1')] })), false);
+});
+
+test('a severity list contradicts a JSON finding even with no report entry', () => {
+  const markdown = '## Findings\nNo blocking or should-fix findings.';
+  assert.equal(consistent(markdown, verdict({ findings: [finding()] })), false);
+});
+
+test('a severity list naming all three severities contradicts a note entry', () => {
+  const markdown = '## Findings\nNo blocking, should-fix, or note findings.\n### N1 — x (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), false);
+});
+
+test('joined absence declarations allow a finding of an unlisted severity', () => {
+  const markdown = '## Findings\nNo blocking findings and no should-fix findings.\n### N1 — x (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('a bold severity list allows an unlisted should-fix finding', () => {
+  const markdown = '## Findings\nNo **blocking** and **note** findings.\n### S1 — x (should-fix)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('should-fix', 'S1')] })), true);
+});
+
+test('trailing prose after a severity list still rejects a listed note or a finding ID', () => {
+  assert.equal(consistent('## Findings\nNo blocking or note findings. One note:', verdict()), false);
+  assert.equal(consistent('## Findings\nNo blocking or should-fix findings. See N1.', verdict()), false);
+  assert.equal(consistent('## Findings\nNo blocking or should-fix findings. Blocking issue:', verdict()), false);
+});
+
 test('unqualified no-findings declarations still contradict a finding heading', () => {
   const data = verdict({ findings: [finding('note', 'N1')] });
   for (const statement of ['No findings.', 'There are no findings.', 'None.']) {
