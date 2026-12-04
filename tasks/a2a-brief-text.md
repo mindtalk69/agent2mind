@@ -7,33 +7,49 @@ Live probe on 2026-12-04 against a loopback ADK 2.16.0 agent (`to_a2a`, a2a-sdk 
 `GetTask` and `TASK_STATE_COMPLETED` → `done` all work with our client. But `dispatch` in `src/runtimes/a2a.mjs`
 (~264) sends `parts: [{ text: String(task.brief) }]`, and `task.brief` is a **file path on this machine**
 (src/assessment.mjs:202; gate review briefs are written to a file at ~1262). A remote A2A worker has no checkout, so
-it receives a path and nothing else. R2 assumed the brief text was "already sent".
+it receives a path and nothing else.
+
+Update after R2 (rev 2 of this brief): R2's `reviewMessage` already reads an absolute brief path for **review**
+tasks (error `a2a_brief_unreadable`). Non-review tasks still send `String(task.brief)`. R2 also registers the adapter
+at module load: `loadA2AConfig()` rethrows a JSON parse error, so a malformed `data/runtimes.json` crashes every
+process that imports `src/runtime-adapter.mjs`, including both dashboards.
 
 Files:
 - src/runtimes/a2a.mjs
+- src/runtime-adapter.mjs
 - test/a2a-adapter.test.mjs
+- test/runtime-adapter.test.mjs
 
 ## Classification and review
 - Incorrect-result impact: moderate (no live lane until R3). One independent reviewer.
 - Base: `agent/codex/a2a-review-packaging` (R2).
 
 ## Scope
-1. `dispatch` builds the message text from the brief's content. Use `task.briefText` when it is a non-empty string.
+1. One brief loader for every task type. Move R2's brief reading out of `reviewMessage` into a shared helper that
+   `dispatch` uses for all tasks; review tasks then append the diff and reply format as today. `dispatch` builds the message text from the brief's content. Use `task.briefText` when it is a non-empty string.
    Otherwise read `task.brief` as a file (inject the reader through the adapter deps, the same way R2 injects
    `exec`). Then append R2's diff and reply-format sections as R2 does.
 2. Cap the brief at 256 KiB. Over the cap, return `{ ok: false, error: 'a2a_brief_too_large' }` and send no request.
-   If the file is unreadable or empty, return `{ ok: false, error: 'a2a_brief_missing' }` and send no request.
+   If the file is unreadable or empty, return `{ ok: false, error: 'a2a_brief_unreadable' }` (R2's code; keep one
+   code) and send no request.
    Never send the path alone.
 3. The first line of the text is `# Task <task.id>: <task.objective>`, so a worker without the file still sees what
    the task is.
-4. Token rules unchanged: the brief text goes through the existing redaction before it is returned in any detail
+4. **Config must not crash startup.** In `src/runtime-adapter.mjs`, a `loadA2AConfig` error other than a missing file
+   leaves the `a2a` adapter unregistered and logs exactly one line to stderr:
+   `a2a runtime disabled: data/runtimes.json is invalid (<error message>)`. It never prints file contents or a
+   token. A file without an `endpoints` object counts as invalid too. Missing file: unchanged (silent, not
+   registered).
+5. Token rules unchanged: the brief text goes through the existing redaction before it is returned in any detail
    or error.
 
 ## Acceptance criteria (each a test, using the in-process fake A2A server)
 - [ ] Brief file with known content → the sent message contains that content and not the path.
 - [ ] `task.briefText` set → used without reading the file.
-- [ ] Missing file → `a2a_brief_missing`, no request sent.
+- [ ] Non-review task with a brief file → content sent, not the path (today it sends the path).
+- [ ] Missing brief file → `a2a_brief_unreadable`, no request sent.
 - [ ] Brief over 256 KiB → `a2a_brief_too_large`, no request sent.
+- [ ] Malformed runtimes.json → importing/registering does not throw, no `a2a` adapter, one stderr line without file contents; missing `endpoints` → same.
 - [ ] Review task: brief, then diff, then reply format, in that order (R2's test still passes).
 - [ ] `npm test` green.
 
