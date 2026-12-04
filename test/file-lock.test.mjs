@@ -20,6 +20,20 @@ function ageLock(lock) {
   fs.utimesSync(lock, old, old);
 }
 
+function replaceLockBeforeWrite(t, lock) {
+  const holder = `${process.ppid} ${new Date().toISOString()} foreignWriter`;
+  const writeFile = fs.writeFileSync;
+  const write = t.mock.method(fs, 'writeFileSync', (target, ...args) => {
+    if (typeof target === 'number') {
+      write.mock.restore();
+      fs.unlinkSync(lock);
+      writeFile(lock, `${holder}\n`, { flag: 'wx' });
+    }
+    return writeFile(target, ...args);
+  });
+  return holder;
+}
+
 function leaveDeadLock(file, method = 'oldWriter') {
   const moduleUrl = new URL('../src/file-lock.mjs', import.meta.url).href;
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
@@ -219,6 +233,69 @@ test('release preserves a lock that replaced the holder during its callback', (t
   assert.deepEqual(stderr.mock.calls.map(({ arguments: args }) => args[0]), [
     'lost test store lock during write\n'
   ]);
+});
+
+test('lock replaced before the holder write times out naming the foreign holder', (t) => {
+  const { file, lock } = fixture(t);
+  const holder = replaceLockBeforeWrite(t, lock);
+  const fn = t.mock.fn();
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+
+  try {
+    assert.throws(() => withFileLock(file, { label: 'test store', method: 'write', waitMs: 5 }, fn), (error) => {
+      assert.match(error.message, /^test store is locked: .* after \d+ ms /);
+      assert.ok(error.message.endsWith(`(holder: ${holder})`));
+      return true;
+    });
+  } finally {
+    stderr.mock.restore();
+  }
+  assert.equal(fn.mock.callCount(), 0);
+  assert.equal(fs.readFileSync(lock, 'utf8'), `${holder}\n`);
+  assert.deepEqual(stderr.mock.calls.map(({ arguments: args }) => args[0]), [
+    'lost test store lock before write started; retrying\n'
+  ]);
+});
+
+test('lock replaced before the holder write is reacquired after the foreign holder releases it', (t) => {
+  const { file, lock } = fixture(t);
+  const holder = replaceLockBeforeWrite(t, lock);
+  const wait = t.mock.method(Atomics, 'wait', () => {
+    assert.equal(fs.readFileSync(lock, 'utf8'), `${holder}\n`);
+    fs.unlinkSync(lock);
+  });
+  const fn = t.mock.fn(() => {
+    assert.match(fs.readFileSync(lock, 'utf8'), new RegExp(`^${process.pid} \\S+ write\\n$`));
+    return 'written';
+  });
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+
+  try {
+    assert.equal(withFileLock(file, { label: 'test store', method: 'write', waitMs: 5000 }, fn), 'written');
+  } finally {
+    stderr.mock.restore();
+  }
+  assert.equal(wait.mock.callCount(), 1);
+  assert.equal(fn.mock.callCount(), 1);
+  assert.equal(fs.existsSync(lock), false);
+  assert.deepEqual(stderr.mock.calls.map(({ arguments: args }) => args[0]), [
+    'lost test store lock before write started; retrying\n'
+  ]);
+});
+
+test('uncontended lock runs the callback once and releases quietly', (t) => {
+  const { file, lock } = fixture(t);
+  const fn = t.mock.fn(() => 'written');
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+
+  try {
+    assert.equal(withFileLock(file, {}, fn), 'written');
+  } finally {
+    stderr.mock.restore();
+  }
+  assert.equal(fn.mock.callCount(), 1);
+  assert.equal(fs.existsSync(lock), false);
+  assert.equal(stderr.mock.callCount(), 0);
 });
 
 for (const value of ['', ' \t ', 'not a number', '-1']) {
