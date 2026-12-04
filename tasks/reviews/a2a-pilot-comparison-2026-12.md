@@ -61,3 +61,20 @@ A third, unnamed artifact (the agent's final sentence) is correctly ignored.
 
 Findings 1 (context) and 3 (card caching) are resolved. Still open before a routine A2A review lane: a pro-class model
 for gate use (2), auth in front of the remote agent (4), and a repeat on 3 reviews next to the CLI gate.
+
+## Round 2 (partial), 2026-12-05 03:00–03:20, harness `scripts/a2a-pilot-compare.mjs` (AP2)
+Same loopback ADK server (no auth, stopped after each run). Reviews: BP1, RC5, HC1 (each accepted in the CLI gate by
+opencode with notes only).
+
+| Model | BP1 | RC5 | HC1 |
+|---|---|---|---|
+| gemini-4-hydrogen, run 1 | 503 | 503 | 503 |
+| gemini-4-hydrogen, run 2 (+3 min) | **accept, no findings, 45 s** (matches CLI gate) | 503 | 503 |
+| gemini-2.5-pro | 404: no longer available to new users | same | same |
+
+- Every failure was the provider (`503 UNAVAILABLE: high demand` / `404 NOT_FOUND`), not the A2A path or the harness.
+- `gemini-4-hydrogen` is the only pro-class model this key can use. One more hydrogen run for RC5 and HC1 is needed
+  for the 3-review comparison.
+- Harness gap: a failed row shows `failed` without the provider error; the reason was read from the server log.
+- Still open before a routine lane: auth in front of the remote agent (security; Orchestrator/operator), and a
+  provider retry/backoff decision for 503s.
