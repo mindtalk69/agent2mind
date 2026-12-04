@@ -46,6 +46,7 @@ const A2A_WIRE = Object.freeze({
 
 const loopbackHosts = new Set(['127.0.0.1', '::1', 'localhost']);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const hasControlChar = (path) => /[\u0000-\u001f\u007f]/.test(path);
 const execFileAsync = promisify(execFile);
 const briefLimit = 256 * 1024;
 const reviewDiffLimit = 400 * 1024;
@@ -224,7 +225,7 @@ async function reviewMessage(task, text, exec) {
       '-C', task.projectRoot, 'diff', '--name-only', '--diff-filter=AMR', '-z', base, head
     ], { encoding: 'utf8', maxBuffer: reviewNamesBufferLimit, timeout: 5000 });
     for (const path of names.split('\0').slice(0, -1)) {
-      if (/[\u0000-\u001f\u007f]/.test(path)) {
+      if (hasControlChar(path)) {
         omitted.push(`- ${JSON.stringify(path)}: unsafe path`);
         continue;
       }
@@ -256,7 +257,9 @@ async function reviewMessage(task, text, exec) {
       '-C', task.projectRoot, 'diff', '--name-only', '--diff-filter=T', '-z', base, head
     ], { encoding: 'utf8', maxBuffer: reviewNamesBufferLimit, timeout: 5000 });
     for (const path of typeChanged.split('\0').slice(0, -1)) {
-      omitted.push(`- ${path}: type changed`);
+      omitted.push(hasControlChar(path)
+        ? `- ${JSON.stringify(path)}: unsafe path`
+        : `- ${path}: type changed`);
     }
   } catch {
     return { ok: false, error: 'a2a_context_failed' };

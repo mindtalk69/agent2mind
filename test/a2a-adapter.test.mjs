@@ -286,7 +286,7 @@ test('review context lists type-changed files without reading them', async () =>
   const shown = [];
   const adapter = captureReviewMessage((text) => { message = text; });
   const exec = async (_command, args) => {
-    if (args.includes('--diff-filter=T')) return { stdout: 'old-link\0new-dir/file\0' };
+    if (args.includes('--diff-filter=T')) return { stdout: 'old-link\0new-dir/file\0t\nx.md\0' };
     if (args.includes('--name-only')) return { stdout: 'kept.txt\0' };
     if (args[2] === 'show') {
       shown.push(args[3].slice('b123456:'.length));
@@ -295,7 +295,9 @@ test('review context lists type-changed files without reading them', async () =>
     return { stdout: 'diff' };
   };
   assert.equal((await adapter.dispatch({ task: reviewTask, lane, job, exec })).ok, true);
-  assert.ok(message.includes('## Files not included\n- old-link: type changed\n- new-dir/file: type changed'));
+  assert.ok(message.includes('## Files not included\n- old-link: type changed\n- new-dir/file: type changed\n- "t\\nx.md": unsafe path'));
+  assert.ok(!message.includes('t\nx.md: type changed'));
+  assert.ok(!message.includes('t\nx.md'));
   assert.deepEqual(shown, ['kept.txt']);
   assert.ok(!message.includes('### old-link'));
 });
