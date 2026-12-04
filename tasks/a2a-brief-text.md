@@ -22,7 +22,7 @@ Files:
 
 ## Classification and review
 - Incorrect-result impact: moderate (no live lane until R3). One independent reviewer.
-- Base: `agent/codex/a2a-review-packaging` (R2).
+- Base: main (R2 merged 0a238f9). Rev 3 adds the R2 gate findings.
 
 ## Scope
 1. One brief loader for every task type. Move R2's brief reading out of `reviewMessage` into a shared helper that
@@ -40,7 +40,16 @@ Files:
    `a2a runtime disabled: data/runtimes.json is invalid (<error message>)`. It never prints file contents or a
    token. A file without an `endpoints` object counts as invalid too. Missing file: unchanged (silent, not
    registered).
-5. Token rules unchanged: the brief text goes through the existing redaction before it is returned in any detail
+5. **R2 gate findings (rev 3).**
+   - muse S1: `reviewArtifacts` applies only the bearer-token redaction. Apply the same `redactSecrets` +
+     token redaction used everywhere else (`cleanText`) to artifact names and texts.
+   - opencode N1: a review task missing `reviewOf.base`, `head` or `reportPath` → `{ ok: false, error:
+     'a2a_review_incomplete' }`, no request (today it falls back to a brief-only message, or `verdictPathFor` throws).
+   - opencode N3: every successful `dispatch` returns the object ref `{ id, endpoint, tenant? }`, not only review
+     tasks, so assessment can poll any A2A task without the original lane. Add `review: true` to the ref for review
+     tasks, and make `status` decide "review" from `task.taskType` or `ref.review === true`, never from the
+     presence of `ref.endpoint`. A legacy string ref still works when a lane is passed.
+6. Token rules unchanged: the brief text goes through the existing redaction before it is returned in any detail
    or error.
 
 ## Acceptance criteria (each a test, using the in-process fake A2A server)
@@ -50,6 +59,9 @@ Files:
 - [ ] Missing brief file → `a2a_brief_unreadable`, no request sent.
 - [ ] Brief over 256 KiB → `a2a_brief_too_large`, no request sent.
 - [ ] Malformed runtimes.json → importing/registering does not throw, no `a2a` adapter, one stderr line without file contents; missing `endpoints` → same.
+- [ ] reviewArtifacts output passes through redactSecrets (fixture with a secret-shaped string in an artifact text).
+- [ ] Review task missing reportPath → `a2a_review_incomplete`, no request.
+- [ ] Non-review dispatch returns an object ref without `review`; `status({ ref })` with no lane polls it and does not treat it as a review.
 - [ ] Review task: brief, then diff, then reply format, in that order (R2's test still passes).
 - [ ] `npm test` green.
 
