@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import * as P from './paths.mjs';
 import { envVar } from './agents.mjs';
-import { scanAgents } from './scan.mjs';
+import { dispatcherBranches, scanAgents } from './scan.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'lane';
@@ -171,7 +171,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
   const found = suppliedFleet ? { file: fleetPath(projectRoot), fleet: suppliedFleet, error: null } : readFleet(projectRoot);
   const errors = [];
   const warnings = [];
-  const checks = { fleet: !!found.fleet, lane: false, registered: false, ready: false, dispatchable: false, dispatcher: null, model: false, modelAdvertised: false, flagVerified: false };
+  const checks = { fleet: !!found.fleet, lane: false, registered: false, ready: false, dispatchable: false, dispatcher: false, model: false, modelAdvertised: false, flagVerified: false };
   const base = { ok: false, projectRoot: path.resolve(projectRoot), fleetPath: found.file, fleet: found.fleet, coverage: laneCoverage(found.fleet), lane: null, agent: null, model: null, flags: '', envVar: null, errors, warnings, checks };
   if (found.error) { errors.push(found.error); return base; }
   const picked = selectLane(found.fleet, { lane, agent });
@@ -208,15 +208,17 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
       flagVerified: !!(match && match.flagVerified)
     }
   };
-  const branch = dispatcher ? dispatcherHasAgent(dispatcher, row.agent) : null;
-  out.checks.dispatcher = branch;
+  if (dispatcher) {
+    if (dispatcherHasAgent(dispatcher, row.agent)) out.checks.dispatcher = 'branch';
+    else if (match?.dispatchVia === 'template' && dispatcherBranches(read(dispatcher)).generic) out.checks.dispatcher = 'template';
+  }
   if (!match) errors.push(`agent "${row.agent}" is not registered in data/agents.json (project-only reference)`);
   else {
     if (!match.ready) errors.push(`${match.id} is not ready: ${match.bin} is not on PATH`);
-    if (dispatcher && !branch) errors.push(`dispatcher ${dispatcher} has no branch for ${match.id}`);
+    if (dispatcher && !out.checks.dispatcher) errors.push(`dispatcher ${dispatcher} has no branch for ${match.id} and no A2M_RUN_ template`);
     else if (!dispatcher && match.dispatchable === false) errors.push(`${match.id} has no agent-dispatch branch`);
     if (!model) {
-      if (match.headless && dispatcher && branch) warnings.push(`${match.id} has no lane model; its headless config owns provider/model`);
+      if (match.headless && out.checks.dispatcher === 'branch') warnings.push(`${match.id} has no lane model; its headless config owns provider/model`);
       else errors.push(`lane "${row.lane || row.agent}" has no model`);
     } else if ((match.advertised || []).length && !(match.advertised || []).includes(model) && runEvidence?.used !== model) {
       const available = (match.advertised || []).slice(0, 8);
@@ -228,7 +230,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
   }
   if (!finalFlags) warnings.push('lane has no flags; the dispatcher will use its default flags');
   if (!out.lane.capabilities.length && !out.lane.generalist) warnings.push('lane has no declared capabilities or generalist opt-in; ineligible for typed tasks');
-  out.checks.dispatchable = dispatcher ? !!branch : !!(match && match.dispatchable !== false);
+  out.checks.dispatchable = dispatcher ? !!out.checks.dispatcher : !!(match && match.dispatchable !== false);
   out.ok = errors.length === 0;
   return out;
 }
