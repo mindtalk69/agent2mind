@@ -53,8 +53,10 @@ export { defaultDispatch } from './runtimes/agent-dispatch.mjs';
 //   - worker failures are reported to the Orchestrator, and automatic recovery
 //     uses the task or project's pre-authorized recovery policy.
 
-const UNSURE_POLICY_REF = 'jev-unsure-policy/2026-12-01';
-const UNSURE_POLICY_DEFAULTS = Object.freeze({ low: 'proceed', moderateMaxConfidence: 0.4, high: 'hold' });
+const UNSURE_POLICY_REF = 'jev-unsure-policy/2026-12-04';
+const UNSURE_POLICY_DEFAULTS = Object.freeze({
+  low: 'proceed', moderateMaxConfidence: 0.4, moderateMinInScopeWhenAgrees: 0.5, high: 'hold'
+});
 const STATUS_ERROR_LIMIT = 5;
 const ORPHAN_GRACE_MS = 2 * 60 * 1000;
 const ORPHAN_CONFIRM_MS = 60 * 1000;
@@ -1467,7 +1469,8 @@ export function createAssessor(overrides = {}) {
 
           const { unsurePolicy } = deps.config.assessor;
           const canProceed = impactLevel !== 'high' && (impactLevel === 'moderate'
-            ? confidence != null && confidence < unsurePolicy.moderateMaxConfidence
+            ? (confidence != null && confidence < unsurePolicy.moderateMaxConfidence)
+              || (agrees && inScope != null && inScope >= unsurePolicy.moderateMinInScopeWhenAgrees)
             : unsurePolicy[impactLevel] === 'proceed');
           if (jevClass === 'unsure' && canProceed) {
             verification = { ...verification, outcome: 'accept', via: 'policy-unsure', jevOutcome: 'escalate', policyRef: UNSURE_POLICY_REF };
