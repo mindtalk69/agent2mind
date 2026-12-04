@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,7 +59,10 @@ test('A2A registration is opt-in and uses only the provider vault for its token'
     const { getAdapter, listAdapters } = await import(${runtimeUrl});
     assert.deepEqual(loadA2AConfig({ file: ${JSON.stringify(file)} }), { endpoints: ${JSON.stringify(endpoints)} });
     assert.ok(listAdapters().includes('a2a'));
-    const { ok, ref } = await getAdapter({ runtime: 'a2a' }).dispatch({ lane: { a2a: 'review' } });
+    const { ok, ref } = await getAdapter({ runtime: 'a2a' }).dispatch({
+      task: { id: 'local-review', objective: 'Review the change', briefText: 'Check the diff.' },
+      lane: { a2a: 'review' }
+    });
   `;
   assert.equal(run(`${dispatch}
     assert.equal(ok, false);
@@ -68,9 +71,49 @@ test('A2A registration is opt-in and uses only the provider vault for its token'
   saveProviderKey(tokenRef, token, { stateDir });
   assert.equal(run(`${dispatch}
     assert.equal(ok, true);
-    assert.equal(ref, 'remote-review');
+    assert.deepEqual(ref, { id: 'remote-review', endpoint: 'review' });
     assert.deepEqual(auth, [${JSON.stringify(`Bearer ${token}`)}, ${JSON.stringify(`Bearer ${token}`)}]);
   `), '');
+});
+
+test('invalid A2A configuration is reported once without preventing registry startup', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-runtime-invalid-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, 'runtimes.json');
+  const runtimeUrl = JSON.stringify(new URL('../src/runtime-adapter.mjs', import.meta.url).href);
+  const a2aUrl = JSON.stringify(new URL('../src/runtimes/a2a.mjs', import.meta.url).href);
+  const run = (source) => spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    ${source}
+  `], { env: { ...process.env, AGENT2MIND_DATA: root }, encoding: 'utf8' });
+
+  for (const [contents, code, message] of [
+    ['{"token": CONFIG_CONTENT_MUST_STAY_PRIVATE}', 'invalid', 'invalid JSON'],
+    ['{}', 'invalid', 'endpoints must be an object'],
+    ['{"endpoints":[]}', 'invalid', 'endpoints must be an object'],
+    [null, 'EISDIR', 'EISDIR']
+  ]) {
+    if (contents === null) {
+      fs.unlinkSync(file);
+      fs.mkdirSync(file);
+    } else {
+      fs.writeFileSync(file, contents);
+    }
+
+    const load = run(`
+      import { loadA2AConfig } from ${a2aUrl};
+      assert.equal(loadA2AConfig(), null);
+    `);
+    assert.equal(load.status, 0, load.stderr);
+    assert.equal(load.stderr, `a2a: data/runtimes.json ignored (${code})\n`);
+
+    const registry = run(`
+      import { listAdapters } from ${runtimeUrl};
+      assert.deepEqual(listAdapters(), ['agent-dispatch']);
+    `);
+    assert.equal(registry.status, 0, registry.stderr);
+    assert.equal(registry.stderr, `a2a runtime disabled: data/runtimes.json is invalid (${message})\n`);
+  }
 });
 
 test('registerAdapter rejects a missing id or method and duplicate ids', () => {

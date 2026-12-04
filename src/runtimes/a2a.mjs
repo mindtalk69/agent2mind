@@ -3,7 +3,6 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
 import * as P from '../paths.mjs';
 import { verdictPathFor } from '../review-verdict.mjs';
@@ -47,16 +46,25 @@ const A2A_WIRE = Object.freeze({
 const loopbackHosts = new Set(['127.0.0.1', '::1', 'localhost']);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const execGit = promisify(execFile);
+const briefLimit = 256 * 1024;
 const reviewDiffLimit = 400 * 1024;
 
-export function loadA2AConfig({ file = P.dataFile('runtimes.json') } = {}) {
+export function loadA2AConfig({
+  file = P.dataFile('runtimes.json'),
+  onInvalid = (code) => console.error(`a2a: data/runtimes.json ignored (${code})`)
+} = {}) {
+  let config;
   try {
-    const { endpoints } = JSON.parse(readFileSync(file, 'utf8'));
-    return { endpoints };
+    config = JSON.parse(readFileSync(file, 'utf8'));
   } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
+    // JSON parse errors can quote file contents, and read errors can include the path.
+    if (error.code !== 'ENOENT') onInvalid(error.code || 'invalid', error.code || 'invalid JSON');
+    return null;
   }
+  const endpoints = config?.endpoints;
+  if (endpoints && typeof endpoints === 'object' && !Array.isArray(endpoints)) return { endpoints };
+  onInvalid('invalid', 'endpoints must be an object');
+  return null;
 }
 
 function safeUrl(raw) {
@@ -149,9 +157,21 @@ function rpcResult(data, token) {
   return { ok: true, data: data && Object.hasOwn(data, 'result') ? data.result : data };
 }
 
-async function reviewMessage(task, exec) {
+async function loadBrief(task, read) {
+  let text = task?.briefText;
+  if (typeof text !== 'string' || !text) {
+    if (typeof task?.brief !== 'string' || !task.brief) return { ok: false, error: 'a2a_brief_unreadable' };
+    try { text = await read(task.brief, 'utf8'); }
+    catch { return { ok: false, error: 'a2a_brief_unreadable' }; }
+  }
+  if (!text) return { ok: false, error: 'a2a_brief_unreadable' };
+  if (Buffer.byteLength(text) > briefLimit) return { ok: false, error: 'a2a_brief_too_large' };
+  return { ok: true, text };
+}
+
+async function reviewMessage(task, text, exec) {
   const { base, head, reportPath } = task.reviewOf;
-  if ([base, head].some((ref) => typeof ref !== 'string' || ref.startsWith('-'))) {
+  if (base.startsWith('-') || head.startsWith('-')) {
     return { ok: false, error: 'a2a_diff_failed' };
   }
 
@@ -166,16 +186,10 @@ async function reviewMessage(task, exec) {
   }
   if (Buffer.byteLength(diff) > reviewDiffLimit) return { ok: false, error: 'a2a_diff_too_large' };
 
-  let brief = String(task.briefText ?? task.brief ?? '');
-  if (task.briefText == null && isAbsolute(brief)) {
-    try { brief = await readFile(brief, 'utf8'); }
-    catch { return { ok: false, error: 'a2a_brief_unreadable' }; }
-  }
-
   return {
     ok: true,
     text: [
-      brief,
+      text,
       `## Diff (git diff ${base} ${head})\n${diff}`,
       '## Reply format\nReturn exactly two artifacts. Set the A2A Artifact `name` field to the exact path below and put the contents in text parts.',
       `- ${reportPath} (Markdown)\n- ${verdictPathFor(reportPath)} (JSON)`,
@@ -194,7 +208,7 @@ function reviewArtifacts(artifacts, token) {
       else nonTextParts++;
     }
     if (typeof artifact?.name === 'string') {
-      files.push({ path: redactToken(artifact.name, token), text: redactToken(text, token) });
+      files.push({ path: cleanText(artifact.name, token), text: cleanText(text, token) });
     }
   }
   return { files, nonTextParts };
@@ -327,11 +341,17 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     return payload && payload.task ? payload.task : payload;
   }
 
-  async function dispatch({ task, lane, job, exec = execGit } = {}) {
+  async function dispatch({ task, lane, job, exec = execGit, read = readFile } = {}) {
     const isReview = task?.taskType === 'review';
-    let text = String(task?.brief || '');
-    if (isReview && task.reviewOf?.base && task.reviewOf?.head) {
-      const message = await reviewMessage(task, exec);
+    const reviewOf = task?.reviewOf;
+    if (isReview && ['base', 'head', 'reportPath'].some((key) => typeof reviewOf?.[key] !== 'string' || !reviewOf[key])) {
+      return { ok: false, error: 'a2a_review_incomplete' };
+    }
+    const brief = await loadBrief(task, read);
+    if (!brief.ok) return brief;
+    let text = `# Task ${task.id ?? ''}: ${task.objective ?? ''}\n\n${brief.text}`;
+    if (isReview) {
+      const message = await reviewMessage(task, text, exec);
       if (!message.ok) return message;
       text = message.text;
     }
@@ -354,20 +374,17 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     if (!a2aTask || typeof a2aTask.id !== 'string' || !a2aTask.id) {
       return failure('a2a_protocol', 'A2A SendMessage did not return a task', conn.token);
     }
-    const dispatched = cleanValue({
+    return {
       ok: true,
-      ref: a2aTask.id,
-      detail: messageText(a2aTask.status && a2aTask.status.message) || 'A2A task submitted'
-    }, conn.token);
-    if (isReview) {
       // Assessment persists the ref and polls without the original lane.
-      dispatched.ref = {
+      ref: {
         id: redactToken(a2aTask.id, conn.token),
         endpoint: redactToken(conn.endpoint.name, conn.token),
-        ...(conn.tenant !== undefined && { tenant: redactToken(conn.tenant, conn.token) })
-      };
-    }
-    return dispatched;
+        ...(conn.tenant !== undefined && { tenant: redactToken(conn.tenant, conn.token) }),
+        ...(isReview && { review: true })
+      },
+      detail: cleanText(messageText(a2aTask.status?.message) || 'A2A task submitted', conn.token)
+    };
   }
 
   async function taskConnection(lane, ref) {
@@ -400,7 +417,7 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     const statusInfo = a2aTask && a2aTask.status;
     const state = own(states, rawState) ? states[rawState] : 'unknown';
     const artifacts = Array.isArray(a2aTask?.artifacts) ? a2aTask.artifacts : [];
-    const isReview = task ? task.taskType === 'review' : typeof ref?.endpoint === 'string';
+    const isReview = task?.taskType === 'review' || ref?.review === true;
     const review = state === 'done' && isReview ? reviewArtifacts(artifacts, conn.token) : null;
     let detail = messageText(statusInfo && statusInfo.message);
     if (review?.nonTextParts) {
