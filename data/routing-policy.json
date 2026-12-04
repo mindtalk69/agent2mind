@@ -5,7 +5,7 @@
   "rules": {
     "core": ["codex", "goose", "dsh", "opencode", "grok", "muse", "qwen", "cline", "agy"],
     "ui": ["agy", "opencode", "codex", "grok"],
-    "tests": ["pi", "dsh", "opencode", "goose", "codex"],
+    "tests": ["pi", "dsh", "opencode", "goose", "codex", "omp"],
     "docs": ["muse", "dsh", "agy", "kimi"],
     "perf": ["grok", "dsh", "goose", "codex"],
     "api": ["opencode", "dsh", "goose", "codex", "agy"],
