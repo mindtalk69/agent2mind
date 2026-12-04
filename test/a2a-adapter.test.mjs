@@ -1,9 +1,11 @@
 import http from 'node:http';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { promisify } from 'node:util';
 import { createA2AAdapter } from '../src/runtimes/a2a.mjs';
 
 const task = { id: 'task-local', objective: 'Update the parser', briefText: 'Implement the narrow change.' };
@@ -64,8 +66,9 @@ test('dispatch sends file and inline brief content with a task heading', async (
 
   const reads = [];
   const read = (...args) => { reads.push(args); return fs.readFile(...args); };
-  assert.equal((await adapter.dispatch({ task: { ...task, brief, briefText: '' }, lane, read })).ok, true);
-  assert.equal((await adapter.dispatch({ task: { ...task, brief }, lane, read })).ok, true);
+  const exec = async () => assert.fail('a non-review dispatch must not call Git');
+  assert.equal((await adapter.dispatch({ task: { ...task, brief, briefText: '' }, lane, read, exec })).ok, true);
+  assert.equal((await adapter.dispatch({ task: { ...task, brief }, lane, read, exec })).ok, true);
   assert.deepEqual(reads, [[brief, 'utf8']]);
   assert.deepEqual(messages, [
     '# Task task-local: Update the parser\n\nRead the parser fixtures.',
@@ -138,16 +141,35 @@ test('review dispatch sends the brief, exact diff and artifact paths and can be 
     }
   });
   const review = { ...reviewTask, brief, briefText: '' };
+  const git = [
+    [['diff', 'a123456', 'b123456'], diff],
+    [['diff', '--name-only', '--diff-filter=AMR', '-z', 'a123456', 'b123456'], 'parser.mjs\0docs/with space.md\0'],
+    [['show', 'b123456:parser.mjs'], 'const fixed = true;\nrunParser();\n'],
+    [['show', 'b123456:docs/with space.md'], '```js\nrunParser();\n```\n']
+  ];
   const dispatched = await adapter.dispatch({ task: review, lane: { a2a: { endpoint: 'local', tenant: 'review' } }, job,
     exec: async (command, args) => {
+      const [expected, stdout] = git.shift();
       assert.equal(command, 'git');
-      assert.deepEqual(args, ['-C', review.projectRoot, 'diff', 'a123456', 'b123456']);
-      return { stdout: diff };
+      assert.deepEqual(args, ['-C', review.projectRoot, ...expected]);
+      return { stdout };
     }
   });
   assert.equal(dispatched.ok, true);
+  assert.equal(git.length, 0);
   const message = requests[0].params.message.parts[0].text;
-  assert.ok(message.startsWith(`# Task task-local: Update the parser\n\nReview the parser change.\n\n## Diff (git diff a123456 b123456)\n${diff}\n\n## Reply format\n`));
+  const start = '# Task task-local: Update the parser\n\nReview the parser change.';
+  assert.ok(message.startsWith([
+    start,
+    `## Diff (git diff a123456 b123456)\n${diff}`,
+    '## Changed files at b123456',
+    '### parser.mjs\n```\nconst fixed = true;\nrunParser();\n```',
+    '### docs/with space.md\n````\n```js\nrunParser();\n```\n````',
+    '## Reply format\n'
+  ].join('\n\n')));
+  assert.ok(message.split('## Reply format\n')[1].includes(
+    'Use the changed files at head to check a claim before you report code as missing; cite only lines you can see.'
+  ));
   assert.ok(!message.includes(brief));
   assert.match(message, /tasks\/reviews\/report\.md.*Markdown/i);
   assert.match(message, /tasks\/reviews\/report\.verdict\.json.*JSON/);
@@ -156,6 +178,119 @@ test('review dispatch sends the brief, exact diff and artifact paths and can be 
   assert.equal((await adapter.status({ task: review, ref })).state, 'running');
   assert.equal(requests[1].url, '/rpc');
   assert.deepEqual(requests[1].params, { id: 'a2a-remote-1', tenant: 'review' });
+});
+
+test('review context excludes deleted, binary and oversized files and lists the omissions', async () => {
+  const files = {
+    'binary.dat': Buffer.from([0x00, 0xff, 0xfe]),
+    'oversized.txt': 'é'.repeat(129 * 512),
+    'first.txt': 'a'.repeat(128 * 1024),
+    'second.txt': 'b'.repeat(128 * 1024),
+    'exact.txt': 'c'.repeat(44 * 1024),
+    'remaining.txt': 'd',
+    'last.txt': 'e'
+  };
+  const paths = [];
+  let message;
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      message = JSON.parse(init.body).params.message.parts[0].text;
+      return Response.json({ result: taskResult('submitted') });
+    }
+  });
+  const exec = async (command, args) => {
+    assert.equal(command, 'git');
+    if (args[2] === 'diff') {
+      if (!args.includes('--name-only')) return { stdout: 'diff --git a/deleted.txt b/deleted.txt\ndeleted file mode 100644' };
+      assert.deepEqual(args, ['-C', reviewTask.projectRoot, 'diff', '--name-only', '--diff-filter=AMR', '-z', 'a123456', 'b123456']);
+      return { stdout: `${Object.keys(files).join('\0')}\0` };
+    }
+    const file = args[3].slice('b123456:'.length);
+    assert.deepEqual(args, ['-C', reviewTask.projectRoot, 'show', `b123456:${file}`]);
+    assert.ok(Object.hasOwn(files, file));
+    paths.push(file);
+    return { stdout: files[file] };
+  };
+  assert.equal((await adapter.dispatch({ task: reviewTask, lane, job, exec })).ok, true);
+  assert.deepEqual(paths, Object.keys(files));
+  assert.deepEqual([...message.matchAll(/^### (.+)$/gm)].map((match) => match[1]), ['first.txt', 'second.txt', 'exact.txt']);
+  for (const file of ['first.txt', 'second.txt', 'exact.txt']) {
+    assert.ok(message.includes(`### ${file}\n\`\`\`\n${files[file]}\n\`\`\``));
+  }
+  assert.ok(message.includes([
+    '## Files not included',
+    '- binary.dat (3 bytes): binary',
+    '- oversized.txt (132096 bytes): over 128 KiB',
+    '- remaining.txt (1 byte): total limit',
+    '- last.txt (1 byte): total limit'
+  ].join('\n')));
+});
+
+test('real Git review context handles a blob larger than the default exec buffer', async (t) => {
+  const projectRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'a2m-a2a-context-'));
+  t.after(() => fs.rm(projectRoot, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', projectRoot, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  const commit = (message) => {
+    git('add', '-A');
+    git('-c', 'user.name=A2A Test', '-c', 'user.email=test@example.com',
+      '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  const largePath = path.join(projectRoot, 'large.txt');
+  const largeContent = 'unchanged line\n'.repeat(80000);
+  await fs.writeFile(largePath, largeContent);
+  const base = commit('base');
+  await fs.appendFile(largePath, 'new line\n');
+  const quotedPath = path.join(projectRoot, 'file "with quotes".txt');
+  await fs.writeFile(quotedPath, 'content at head\n');
+  const head = commit('head');
+  await fs.writeFile(quotedPath, 'uncommitted content\n');
+
+  let message;
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      message = JSON.parse(init.body).params.message.parts[0].text;
+      return Response.json({ result: taskResult('submitted') });
+    }
+  });
+  const review = { ...reviewTask, projectRoot, reviewOf: { ...reviewTask.reviewOf, base, head } };
+  for (const exec of [undefined, promisify(execFile)]) {
+    assert.equal((await adapter.dispatch({ task: review, lane, job, exec })).ok, true);
+    assert.ok(message.includes('### file "with quotes".txt\n```\ncontent at head\n```'));
+    assert.ok(message.includes('## Files not included\n- large.txt (1200009 bytes): over 128 KiB'));
+    assert.ok(!message.includes('uncommitted content'));
+  }
+});
+
+test('review dispatch reports Git context failures before making a request', async () => {
+  let requests = 0;
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async () => { requests++; return Response.json({}); }
+  });
+  for (const failing of ['name-only', 'show']) {
+    const exec = async (_command, args) => {
+      if (args.includes('--name-only')) {
+        if (failing === 'name-only') throw new Error('cannot list changed files');
+        return { stdout: 'parser.mjs\0' };
+      }
+      if (args[2] === 'show') throw new Error('cannot read parser.mjs');
+      return { stdout: 'diff' };
+    };
+    assert.deepEqual(await adapter.dispatch({ task: reviewTask, lane, job, exec }), {
+      ok: false, error: 'a2a_context_failed'
+    });
+  }
+  assert.equal(requests, 0);
 });
 
 test('review dispatch rejects diffs over 400 KiB before any request', async () => {
@@ -196,7 +331,8 @@ test('completed review maps named artifacts and counts omitted non-text parts', 
       }) });
     }
   });
-  const dispatched = await adapter.dispatch({ task: reviewTask, lane, exec: async () => ({ stdout: 'é'.repeat(200 * 1024) }) });
+  const exec = async (_command, args) => ({ stdout: args.includes('--name-only') ? '' : 'é'.repeat(200 * 1024) });
+  const dispatched = await adapter.dispatch({ task: reviewTask, lane, exec });
   assert.equal(dispatched.ok, true, 'a diff of exactly 400 KiB is allowed');
   const status = await adapter.status({ ref: dispatched.ref });
   assert.deepEqual(status, {
@@ -493,6 +629,111 @@ test('uses the first matching interface when no tenant is configured', async (t)
   const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
   assert.deepEqual((await adapter.dispatch({ task, lane, job })).ref, { id: 'a2a-remote-1', endpoint: 'local', tenant: 'a' });
   assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-a']);
+});
+
+test('reuses the resolved Agent Card for five minutes while resolving each token afresh', async () => {
+  let time = 0;
+  let token = 0;
+  let cards = 0;
+  const serviceCalls = [];
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://agent.example', tokenRef: 'ref' } },
+    now: () => time,
+    resolveToken: () => `rotating-token-${++token}`,
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        cards++;
+        return Response.json({ supportedInterfaces: [
+          { url: `https://agent.example/rpc-${cards}`, protocolBinding: 'JSONRPC', tenant: 'team' }
+        ] });
+      }
+      const { method, params } = JSON.parse(init.body);
+      assert.equal(params.tenant, 'team');
+      serviceCalls.push([method, url.pathname, init.headers.authorization]);
+      return Response.json({ result: taskResult('working') });
+    }
+  });
+  const dispatched = await adapter.dispatch({ task, lane, job });
+  assert.equal(dispatched.ok, true);
+  for (const pollTime of [2000, 4000, 299999]) {
+    time = pollTime;
+    assert.equal((await adapter.status({ ref: dispatched.ref })).state, 'running');
+  }
+  assert.equal(cards, 1);
+  assert.equal((await adapter.cancel({ ref: dispatched.ref })).ok, true);
+  assert.equal(cards, 1);
+  time = 300000;
+  assert.equal((await adapter.status({ ref: dispatched.ref })).state, 'running');
+  assert.equal(cards, 2);
+  assert.deepEqual(serviceCalls, [
+    ['SendMessage', '/rpc-1', 'Bearer rotating-token-1'],
+    ['GetTask', '/rpc-1', 'Bearer rotating-token-2'],
+    ['GetTask', '/rpc-1', 'Bearer rotating-token-3'],
+    ['GetTask', '/rpc-1', 'Bearer rotating-token-4'],
+    ['CancelTask', '/rpc-1', 'Bearer rotating-token-5'],
+    ['GetTask', '/rpc-2', 'Bearer rotating-token-6']
+  ]);
+});
+
+test('Agent Card cache isolates endpoint names, configured tenants, and adapter instances', async () => {
+  const calls = [];
+  const options = {
+    endpoints: {
+      local: { url: 'https://agent.example' },
+      other: { url: 'https://agent.example' }
+    },
+    fetchImpl: async (url) => {
+      calls.push(url.pathname);
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [
+          { url: 'https://agent.example/rpc-a', protocolBinding: 'JSONRPC', tenant: 'a' },
+          { url: 'https://agent.example/rpc-b', protocolBinding: 'JSONRPC', tenant: 'b' }
+        ] });
+      }
+      return Response.json({ result: taskResult('working') });
+    }
+  };
+  const adapter = createA2AAdapter(options);
+  for (const [client, endpoint, tenant] of [
+    [adapter, 'local', 'a'], [adapter, 'local', 'b'], [adapter, 'local', 'a'],
+    [adapter, 'other', 'a'], [createA2AAdapter(options), 'local', 'a']
+  ]) {
+    assert.equal((await client.status({ ref: { id: 'remote', endpoint, tenant } })).state, 'running');
+  }
+  const card = '/.well-known/agent-card.json';
+  assert.deepEqual(calls, [card, '/rpc-a', card, '/rpc-b', '/rpc-a', card, '/rpc-a', card, '/rpc-a']);
+});
+
+test('network and protocol failures from a cached service force the next status to rediscover it', async () => {
+  for (const error of ['a2a_network', 'a2a_protocol']) {
+    const calls = [];
+    let cards = 0;
+    let shouldFail = false;
+    const adapter = createA2AAdapter({
+      endpoints: { local: { url: 'https://agent.example' } },
+      fetchImpl: async (url) => {
+        calls.push(url.pathname);
+        if (url.pathname === '/.well-known/agent-card.json') {
+          cards++;
+          return Response.json({ supportedInterfaces: [
+            { url: `https://agent.example/rpc-${cards}`, protocolBinding: 'JSONRPC', tenant: 'team' }
+          ] });
+        }
+        if (shouldFail) {
+          if (error === 'a2a_network') throw new Error('connection lost');
+          return Response.json({ error: { code: -32001, message: 'stale service' } });
+        }
+        return Response.json({ result: taskResult('working') });
+      }
+    });
+    const { ref } = await adapter.dispatch({ task, lane, job });
+    assert.ok(ref);
+    shouldFail = true;
+    assert.equal((await adapter.status({ ref })).error, error);
+    shouldFail = false;
+    assert.equal((await adapter.status({ lane, ref })).state, 'running');
+    assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-1', '/rpc-1', '/.well-known/agent-card.json', '/rpc-2']);
+  }
 });
 
 test('maps the v1 and lowercase task states and preserves unknown states', async (t) => {

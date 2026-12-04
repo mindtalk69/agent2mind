@@ -1,5 +1,5 @@
 // A2A Protocol 1.0.0: https://a2a-protocol.org/v1.0.0/specification/
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -40,14 +40,43 @@ const A2A_WIRE = Object.freeze({
     canceled: 'canceled'
   }),
   role: 'ROLE_USER',
-  timeoutMs: 30000
+  timeoutMs: 30000,
+  cardTtlMs: 5 * 60 * 1000
 });
 
 const loopbackHosts = new Set(['127.0.0.1', '::1', 'localhost']);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
-const execGit = promisify(execFile);
+const execFileAsync = promisify(execFile);
 const briefLimit = 256 * 1024;
 const reviewDiffLimit = 400 * 1024;
+const reviewFileLimit = 128 * 1024;
+const reviewFilesLimit = 300 * 1024;
+
+function execGit(command, args, options) {
+  if (args[2] !== 'show') return execFileAsync(command, args, options);
+
+  // Count the full blob and look for NULs while retaining only includable content.
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'ignore'], signal: AbortSignal.timeout(options.timeout)
+    });
+    const chunks = [];
+    let bytes = 0;
+    let binary = false;
+    child.stdout.on('data', (chunk) => {
+      bytes += chunk.length;
+      binary ||= chunk.includes(0);
+      if (binary || bytes > reviewFileLimit) chunks.length = 0;
+      else chunks.push(chunk);
+    });
+    child.stdout.once('error', reject);
+    child.once('error', reject);
+    child.once('close', (code) => {
+      if (code === 0) resolve({ stdout: Buffer.concat(chunks), bytes, binary });
+      else reject(new Error('git show failed'));
+    });
+  });
+}
 
 export function loadA2AConfig({
   file = P.dataFile('runtimes.json'),
@@ -186,14 +215,53 @@ async function reviewMessage(task, text, exec) {
   }
   if (Buffer.byteLength(diff) > reviewDiffLimit) return { ok: false, error: 'a2a_diff_too_large' };
 
+  const changedFiles = [`## Changed files at ${head}`];
+  const omitted = [];
+  let totalBytes = 0;
+  try {
+    const { stdout: names } = await exec('git', [
+      '-C', task.projectRoot, 'diff', '--name-only', '--diff-filter=AMR', '-z', base, head
+    ], { encoding: 'utf8', timeout: 5000 });
+    for (const path of names.split('\0').slice(0, -1)) {
+      const blob = await exec('git', ['-C', task.projectRoot, 'show', `${head}:${path}`], {
+        encoding: 'buffer', maxBuffer: Infinity, timeout: 5000
+      });
+      const content = Buffer.isBuffer(blob.stdout) ? blob.stdout : Buffer.from(blob.stdout);
+      const bytes = blob.bytes ?? content.length;
+      let reason;
+      if (blob.binary ?? content.includes(0)) reason = 'binary';
+      else if (bytes > reviewFileLimit) reason = 'over 128 KiB';
+      else if (totalBytes + bytes > reviewFilesLimit) reason = 'total limit';
+      if (reason) {
+        omitted.push(`- ${path} (${bytes} ${bytes === 1 ? 'byte' : 'bytes'}): ${reason}`);
+        continue;
+      }
+
+      totalBytes += bytes;
+      const fileText = content.toString('utf8');
+      let fenceLength = 3;
+      for (const [backticks] of fileText.matchAll(/`{3,}/g)) {
+        fenceLength = Math.max(fenceLength, backticks.length + 1);
+      }
+      const fence = '`'.repeat(fenceLength);
+      const newline = fileText && !fileText.endsWith('\n') ? '\n' : '';
+      changedFiles.push(`### ${path}\n${fence}\n${fileText}${newline}${fence}`);
+    }
+  } catch {
+    return { ok: false, error: 'a2a_context_failed' };
+  }
+  if (omitted.length) changedFiles.push(`## Files not included\n${omitted.join('\n')}`);
+
   return {
     ok: true,
     text: [
       text,
       `## Diff (git diff ${base} ${head})\n${diff}`,
+      ...changedFiles,
       '## Reply format\nReturn exactly two artifacts. Set the A2A Artifact `name` field to the exact path below and put the contents in text parts.',
       `- ${reportPath} (Markdown)\n- ${verdictPathFor(reportPath)} (JSON)`,
-      'Include verdict, reviewer, task, base, head, findings, checks, and unverified in the JSON. Each finding has id, severity, file, line, and summary.'
+      'Include verdict, reviewer, task, base, head, findings, checks, and unverified in the JSON. Each finding has id, severity, file, line, and summary.',
+      'Use the changed files at head to check a claim before you report code as missing; cite only lines you can see.'
     ].join('\n\n')
   };
 }
@@ -214,7 +282,16 @@ function reviewArtifacts(artifacts, token) {
   return { files, nonTextParts };
 }
 
-export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } = {}) {
+export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch, now = Date.now } = {}) {
+  const serviceCache = new Map();
+  const serviceKey = (name, tenant) => JSON.stringify([name, tenant]);
+
+  function forgetService(service) {
+    for (const [key, cached] of serviceCache) {
+      if (cached === service) serviceCache.delete(key);
+    }
+  }
+
   async function authorize(endpoint) {
     if (!endpoint.tokenRef) return { ok: true, token: null };
     try {
@@ -251,6 +328,18 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     const auth = await authorize(endpoint);
     if (!auth.ok) return auth;
 
+    const configuredTenant = typeof endpoint.tenant === 'string'
+      ? endpoint.tenant
+      : typeof lane?.a2a?.tenant === 'string'
+        ? lane.a2a.tenant
+        : undefined;
+    const key = serviceKey(endpoint.name, configuredTenant);
+    const cached = serviceCache.get(key);
+    if (cached && cached.serviceUrl.origin === endpoint.origin && now() < cached.expiresAt) {
+      return { ok: true, endpoint, token: auth.token, service: cached };
+    }
+    serviceCache.delete(key);
+
     const cardResult = await request(endpoint.cardUrl, auth.token, {
       method: 'GET',
       headers: headers(auth.token)
@@ -258,11 +347,6 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     if (!cardResult.ok) return cardResult;
 
     const card = cardResult.data;
-    const configuredTenant = typeof endpoint.tenant === 'string'
-      ? endpoint.tenant
-      : typeof lane?.a2a?.tenant === 'string'
-        ? lane.a2a.tenant
-        : undefined;
     const interfaces = Array.isArray(card && card.supportedInterfaces)
       ? card.supportedInterfaces
       : [];
@@ -289,18 +373,28 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
         ? failure('a2a_endpoint_not_allowed', 'A2A Agent Card service origin is not allowed', auth.token)
         : failure('a2a_protocol', 'A2A Agent Card declares an unsupported binding', auth.token);
     }
-    return {
-      ok: true,
-      endpoint,
-      token: auth.token,
+    const resolved = {
       serviceUrl: safeUrl(service.url),
       binding: service.protocolBinding,
-      tenant: typeof service.tenant === 'string' ? service.tenant : undefined
+      tenant: typeof service.tenant === 'string' ? service.tenant : undefined,
+      expiresAt: now() + A2A_WIRE.cardTtlMs
     };
+    serviceCache.set(key, resolved);
+    // Task references store the selected tenant even when dispatch used the card's default.
+    if (configuredTenant === undefined && resolved.tenant !== undefined) {
+      serviceCache.set(serviceKey(endpoint.name, resolved.tenant), resolved);
+    }
+    return { ok: true, endpoint, token: auth.token, service: resolved };
   }
 
   async function call(conn, operation, value) {
-    const { serviceUrl, binding, token, tenant } = conn;
+    const result = await callService(conn, operation, value);
+    if (result.error === 'a2a_network' || result.error === 'a2a_protocol') forgetService(conn.service);
+    return result;
+  }
+
+  async function callService({ service, token }, operation, value) {
+    const { serviceUrl, binding, tenant } = service;
     const requestValue = tenant ? { ...value, tenant } : value;
     if (binding === A2A_WIRE.bindings.jsonRpc) {
       const response = await request(serviceUrl, token, {
@@ -372,15 +466,17 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     if (!result.ok) return result;
     const a2aTask = taskOf(result.data);
     if (!a2aTask || typeof a2aTask.id !== 'string' || !a2aTask.id) {
+      forgetService(conn.service);
       return failure('a2a_protocol', 'A2A SendMessage did not return a task', conn.token);
     }
+    const { tenant } = conn.service;
     return {
       ok: true,
       // Assessment persists the ref and polls without the original lane.
       ref: {
         id: redactToken(a2aTask.id, conn.token),
         endpoint: redactToken(conn.endpoint.name, conn.token),
-        ...(conn.tenant !== undefined && { tenant: redactToken(conn.tenant, conn.token) }),
+        ...(tenant !== undefined && { tenant: redactToken(tenant, conn.token) }),
         ...(isReview && { review: true })
       },
       detail: cleanText(messageText(a2aTask.status?.message) || 'A2A task submitted', conn.token)
