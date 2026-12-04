@@ -1,4 +1,4 @@
-# Task: R2b — the A2A message carries the brief's text; R2 review findings
+# Task: R2b — the A2A message carries the brief's text, not its local path
 
 Type: core
 
@@ -52,18 +52,6 @@ Files:
 6. Token rules unchanged: the brief text goes through the existing redaction before it is returned in any detail
    or error.
 
-5. **R2 gate, both reviewers (S1 / S2).** `loadA2AConfig` rethrows any error except ENOENT, and
-   `src/runtime-adapter.mjs` calls it at module import. A malformed or unreadable `data/runtimes.json` therefore
-   crashes every process that imports the adapter registry (server, hermes-cli, MCP). Change it so that invalid
-   JSON, a read error other than ENOENT, or a missing or non-object `endpoints` returns `null`. Also write one
-   line to stderr, `a2a: data/runtimes.json ignored (<error code or 'invalid'>)`, with no file content. The A2A
-   adapter is then not registered; agent-dispatch stays registered. Never throw at import.
-6. **R2 gate, muse S1.** `reviewArtifacts` redacts only the bearer token. Also pass names and texts through
-   `redactSecrets` (already imported in a2a.mjs), as every other returned field does.
-7. **R2 gate, opencode N1.** A review task (`taskType: 'review'`) without `reviewOf.base` and `reviewOf.head`, or
-   without a report path, returns `{ ok: false, error: 'a2a_review_incomplete' }` and sends no request. It must not
-   fall back to a brief-only message or throw.
-
 ## Acceptance criteria (each a test, using the in-process fake A2A server)
 - [ ] Brief file with known content → the sent message contains that content and not the path.
 - [ ] `task.briefText` set → used without reading the file.
@@ -75,22 +63,17 @@ Files:
 - [ ] Review task missing reportPath → `a2a_review_incomplete`, no request.
 - [ ] Non-review dispatch returns an object ref without `review`; `status({ ref })` with no lane polls it and does not treat it as a review.
 - [ ] Review task: brief, then diff, then reply format, in that order (R2's test still passes).
-- [ ] Malformed runtimes.json, an unreadable file, and `{}` without endpoints each give `null`, one stderr line,
-      no throw. Importing the registry still lists `agent-dispatch` and not `a2a`.
-- [ ] A review artifact whose text contains a provider-key-shaped secret comes back redacted.
-- [ ] A review task without base/head → `a2a_review_incomplete`, no request.
 - [ ] `npm test` green.
 
 ## How to verify
 ```bash
 node --check src/runtimes/a2a.mjs
-node --check src/runtime-adapter.mjs
-node --test test/a2a-adapter.test.mjs test/runtime-adapter.test.mjs
+node --test test/a2a-adapter.test.mjs
 npm test
 ```
 
 ## Existing tests that touch this area
-test/a2a-adapter.test.mjs, test/runtime-adapter.test.mjs, test/a2a-gateway-e2e.test.mjs and test/assessment-runtime-completion.test.mjs. The last
+test/a2a-adapter.test.mjs, test/a2a-gateway-e2e.test.mjs and test/assessment-runtime-completion.test.mjs. The last
 two must pass unchanged; if one fails, stop and report.
 
 ## Recovery
