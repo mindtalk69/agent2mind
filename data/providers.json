@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-03T07:53:44.223Z",
+  "updated": "2026-12-04T17:23:50.881Z",
   "providers": [
     {
       "id": "azure-openai",
@@ -51,12 +51,16 @@
           "id": "gpt-6-astra"
         },
         {
-          "id": "Decision-1.1"
+          "id": "Decision-1.1",
+          "label": "Microsoft-Decision-1.1"
+        },
+        {
+          "id": "grok-4.7"
         }
       ],
       "source": "manual",
       "createdAt": "2026-11-21T11:01:44.801Z",
-      "updatedAt": "2026-12-03T07:53:44.223Z"
+      "updatedAt": "2026-12-04T17:17:35.769Z"
     },
     {
       "id": "openrouter",
@@ -2839,6 +2843,32 @@
       "source": "manual",
       "createdAt": "2026-11-26T19:00:34.212Z",
       "updatedAt": "2026-11-26T19:01:04.363Z"
+    },
+    {
+      "id": "azure-foundry",
+      "label": "Azure AI Foundry",
+      "kind": "azure-foundry",
+      "endpoint": "https://fender-2765-resource.services.ai.azure.com/openai/v1",
+      "auth": {
+        "mode": "api-key",
+        "envKey": "AZURE_FOUNDRY_API_KEY"
+      },
+      "registrationMethod": "api-key",
+      "validation": {
+        "ok": true,
+        "status": "accepted",
+        "method": "api-key",
+        "validatedAt": "2026-12-04T17:23:50.880Z",
+        "detail": "Credential and endpoint validated"
+      },
+      "models": [
+        {
+          "id": "grok-4.7"
+        }
+      ],
+      "source": "manual",
+      "createdAt": "2026-12-04T17:23:33.646Z",
+      "updatedAt": "2026-12-04T17:23:50.881Z"
     }
   ],
   "models": [],

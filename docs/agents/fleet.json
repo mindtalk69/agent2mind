@@ -2,8 +2,8 @@
   "schema": 1,
   "source": "agent2mind",
   "project": "agent2mind",
-  "updated": "2026-12-03T07:54:13.664Z",
-  "reviewed": "2026-12-03",
+  "updated": "2026-12-04T17:24:25.983Z",
+  "reviewed": "2026-12-04",
   "policy": {
     "maxConcurrent": 12,
     "onlyCoordinatorDispatches": true,

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-03T14:46:55.217Z",
+  "updated": "2026-12-04T17:24:25.983Z",
   "source": "agent2mind",
   "policy": {
     "maxConcurrent": null,
@@ -76,12 +76,20 @@
       "id": "pi",
       "enabled": true,
       "lane": "tests & CI",
-      "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "model": "grok-4.7",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
       "extraFlags": "",
-      "note": ""
+      "note": "",
+      "provider": "azure-foundry",
+      "providerFallback": [
+        "openrouter"
+      ],
+      "providerModels": {
+        "azure-foundry": "grok-4.7",
+        "openrouter": "upstage/solar-mini-4-5"
+      }
     },
     {
       "id": "grok",
