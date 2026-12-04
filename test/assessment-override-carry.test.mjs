@@ -117,20 +117,21 @@ test('a key change prompts a fresh JEV check for an override recorded without a 
   assert.deepEqual(s.dispatched, []);
 });
 
-for (const [field, changes, candidate] of [
-  ['agent', { id: 'goose' }, 'goose/test-model'],
-  ['model', { currentModel: 'other-model', models: [{ id: 'other-model', available: true }] }, 'codex/other-model']
+for (const [name, changes, reason] of [
+  ['the authorized agent becomes ineligible', { id: 'goose' }, 'not in the machine scan'],
+  ['the authorized agent changes model',
+    { currentModel: 'other-model', models: [{ id: 'other-model', available: true }] },
+    'model changed from test-model to other-model']
 ]) {
-  test(`a key change prompts a fresh JEV check when the proposed ${field} changes`, async (t) => {
+  test(`a named override is held when ${name}`, async (t) => {
     const s = await authorize(t);
     Object.assign(s.agent, changes);
 
     const { job } = await s.assessor.run(s.authorized.id);
-    assert.notEqual(job.steps.jev.key, s.authorized.steps.jev.key);
     assert.equal(job.state, 'awaiting-orchestrator');
-    assert.equal(job.steps.jev.via, 'jev');
-    assert.equal(s.assess.mock.callCount(), 2);
-    assert.deepEqual(s.assess.mock.calls[1].arguments[0].candidates, [candidate]);
+    assert.deepEqual(job.steps.local.reasons, [`authorized agent codex is no longer eligible: ${reason}`]);
+    assert.deepEqual(job.steps.jev, s.authorized.steps.jev);
+    assert.equal(s.assess.mock.callCount(), 1);
     assert.deepEqual(s.dispatched, []);
   });
 }

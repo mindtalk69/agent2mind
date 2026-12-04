@@ -802,6 +802,43 @@ function laneBusy(agent, projectActive, taskId) {
   return agent.capacity?.status === 'busy' || projectActive.some((work) => work.taskId !== taskId && work.agent === agent.id);
 }
 
+function orchestratorOverride(job) {
+  if (job.steps.jev?.via === 'orchestrator-override') return job.steps.jev;
+  if (job.pendingOverride?.via === 'orchestrator-override') return job.pendingOverride;
+  return null;
+}
+
+function pinAuthorizedLane(local, override) {
+  if (!override?.namedAgent) return null;
+  const { namedAgent, namedModel } = override;
+  const sameAgent = (lane) => lane.agent === namedAgent;
+  const index = local.shortlist.findIndex((lane) => sameAgent(lane) && lane.model === namedModel);
+  if (index < 0) {
+    const ineligible = local.ineligible.find((lane) => sameAgent(lane) && lane.model === namedModel)
+      || local.ineligible.find(sameAgent);
+    const replacement = local.shortlist.find(sameAgent);
+    const excluded = local.excluded.find(sameAgent);
+    if (local.status === 'blocked' && !ineligible && !replacement && !excluded) return null;
+    const reason = ineligible?.reasons.join('; ')
+      || (replacement && `model changed from ${namedModel} to ${replacement.model}`)
+      || excluded?.reason || local.reasons.join('; ') || 'not assigned in this project';
+    const hold = `authorized agent ${namedAgent} is no longer eligible: ${reason}`;
+    local.proposed = null;
+    local.status = 'blocked';
+    local.reasons = [hold];
+    return hold;
+  }
+
+  const [lane] = local.shortlist.splice(index, 1);
+  local.shortlist.unshift(lane);
+  local.proposed = lane;
+  if (lane.busy) {
+    local.status = 'queue';
+    local.queued.push(`authorized agent ${namedAgent} is busy`);
+  }
+  return null;
+}
+
 const exhaustedLanes = (ineligible) => ineligible
   .filter(({ reasons }) => reasons.some((reason) => reason.startsWith('capacity exhausted (')))
   .map(({ agent }) => agent);
@@ -1261,6 +1298,7 @@ export function createAssessor(overrides = {}) {
     const saveRun = (job, patch) => save(job, patch, { duringRun: true });
     const { stage, report, block } = jobWriters(saveRun, { duringRun: true });
     const t = job.task;
+    const override = orchestratorOverride(job);
     // Carry a recorded override only for the same fleet assignment, agent, and model.
     const carriedVerification = ({ proposed, fleetHash }, key, override = job.pendingOverride) => {
       if (override?.via !== 'orchestrator-override') return null;
@@ -1303,6 +1341,7 @@ export function createAssessor(overrides = {}) {
       const linkedTask = linkedPlan?.tasks.find((row) => row.id === planTaskId);
       const impactLevel = t.impact === 'high' || linkedTask?.impact === 'high' ? 'high' : t.impactLevel ?? 'moderate';
       const local = checkLocalEligibility(t, caps, fleet, linkedPlan);
+      const authorizationHold = pinAuthorizedLane(local, override);
       local.registryVersion = deps.readRegistryVersion();
       emit(job, 'assessment.local.checked', {
         capabilitySnapshot: local.registryVersion,
@@ -1317,7 +1356,8 @@ export function createAssessor(overrides = {}) {
       });
       job = stage(job, 'local', local);
       if (local.status === 'blocked') {
-        return { ok: true, job: block(job, local.reasons.join('; '), ['orchestrator-decision'], 'blocked', { ineligible: local.ineligible, excluded: local.excluded }) };
+        return { ok: true, job: block(job, local.reasons.join('; '), ['orchestrator-decision'],
+          authorizationHold ? 'awaiting-orchestrator' : 'blocked', { ineligible: local.ineligible, excluded: local.excluded }) };
       }
       // A review may depend on its exact verifying implementation attempt.
       // Ordinary dependencies still require acceptance.
@@ -1371,6 +1411,7 @@ export function createAssessor(overrides = {}) {
 
       local.shortlist = orderEvidenceShortlist(local.shortlist, evidence.rankings);
       local.proposed = local.shortlist[0];
+      pinAuthorizedLane(local, override);
       job = stage(job, 'local', local);
 
       // interpretation + JEV ------------------------------------------------------------------
@@ -1385,7 +1426,6 @@ export function createAssessor(overrides = {}) {
       const priorVerification = job.steps.jev;
       let verification = priorVerification?.key === key ? priorVerification : null;
       if (!verification) {
-        const override = priorVerification?.via === 'orchestrator-override' ? priorVerification : job.pendingOverride;
         const carried = carriedVerification(local, key, override);
         if (carried) {
           verification = carried;
@@ -2195,12 +2235,16 @@ export function createAssessor(overrides = {}) {
         if (job.state !== 'qualified') continue;
         const local = job.steps.local || {};
         const fleet = deps.readFleet(job.task.projectRoot);
+        const override = orchestratorOverride(job);
         let reason = null;
         if (fleet.ok && local.fleetHash && fleet.hash !== local.fleetHash) reason = 'fleet assignment changed';
         else if (capsHash && local.capsHash && capsHash !== local.capsHash) reason = 'model availability or capabilities changed';
         else if (registryVersion && local.registryVersion && registryVersion !== local.registryVersion) reason = `capability evidence changed (snapshot ${local.registryVersion} -> ${registryVersion})`;
         else if (job.reportedAt && now - Date.parse(job.reportedAt) > deps.config.assessmentTtlMs) reason = 'assessment expired';
-        else if ((job.requires || []).includes('capacity') && checkLocalEligibility(job.task, caps, fleet).status === 'eligible') reason = 'capacity freed';
+        else if ((job.requires || []).includes('capacity')) {
+          const current = checkLocalEligibility(job.task, caps, fleet);
+          reason = pinAuthorizedLane(current, override) || (current.status === 'eligible' ? 'capacity freed' : null);
+        }
         if (reason) {
           // Same rule as api.submit for untrusted channels (T17b round-3 N2, T17d): re-check the stored
           // paths before a reassessment resubmits them; a job whose paths no longer pass is held.
@@ -2212,13 +2256,13 @@ export function createAssessor(overrides = {}) {
               continue;
             }
           }
-          const override = job.steps.jev;
           const availability = reason === 'capacity freed'
             || reason === 'model availability or capabilities changed'
             || reason === 'assessment expired'
             || String(reason).startsWith('capability evidence changed');
-          // Fleet assignment is not availability: that reassessment asks JEV again.
-          const carry = availability && override?.via === 'orchestrator-override' ? {
+          // A named override still pins the proposal after a fleet change. Its verdict
+          // is reusable only if carriedVerification accepts the original fleet hash.
+          const carry = override && (availability || override.namedAgent) ? {
             key: override.key, fleetHash: override.fleetHash,
             via: override.via, overriddenBy: override.overriddenBy, note: override.note,
             jevOutcome: override.jevOutcome, probability: override.probability ?? null,

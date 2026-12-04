@@ -18,7 +18,6 @@ export async function withProcessSnapshotAsync(build, { run = async (bin, args, 
 }
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
-const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Codex exposes a provider choice in its config. Keep the parse deliberately
 // narrow: we only need to label the active provider, never to guess a token
@@ -88,12 +87,14 @@ export function readGooseProvider(file = path.join(P.HOME, '.config', 'goose', '
 function processCounts(agents, lines) {
   const counts = Object.fromEntries(agents.map((a) => [a.id, 0]));
   for (const line of lines || []) {
+    // Resident app-server processes are up regardless of active turns.
+    if (/(?:^|\s)app-server(?:\s|$)/.test(line)) continue;
+    const [command] = line.trimStart().split(/\s+/, 1);
+    const executable = path.basename(command);
+    const dispatchedAgent = line.match(/^\s*(?:\S*\/)?(?:bash|sh)\s+-c\s+run_agent "\$@"\s+_\s+(\S+)/)?.[1]
+      ?? line.match(/^\s*(?:(?:\S*\/)?(?:bash|sh)\s+)?(?:\S*\/)?agent-dispatch\s+run\s+(\S+)/)?.[1];
     for (const a of agents) {
-      if (!a.bin) continue;
-      const re = new RegExp(`(?:^|[\\s/])${escapeRe(a.bin)}(?:[\\s]|$)`);
-      // An `app-server` process (codex daemon, proxy, or our own rate-limit read) is a resident
-      // service, not a run: it is up whether or not a turn is active.
-      if (re.test(line) && !/agent2mind|grep\s|(?:^|\s)app-server(?:\s|$)/.test(line)) counts[a.id]++;
+      if (a.bin && (executable === a.bin || dispatchedAgent === a.id)) counts[a.id]++;
     }
   }
   return counts;

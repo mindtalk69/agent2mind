@@ -9,6 +9,28 @@ const agents = [
 ];
 const strategy = { agents: [{ id: 'codex', enabled: true, model: 'gpt-5' }, { id: 'opencode', enabled: true, model: 'openrouter/m' }] };
 
+for (const [line, activeRuns] of [
+  ['node src/cli.mjs hermes decide x --decision authorize --agent codex --note codex', 0],
+  ["bash -c 'echo codex'", 0],
+  ['bash -c echo codex', 0],
+  ['vim notes-about-codex codex', 0],
+  ['/home/u/.nvm/versions/node/v22/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/bin/codex exec --x', 1],
+  ['codex exec task.md', 1],
+  ['bash -c run_agent "$@" _ codex You are…', 1],
+  ['agent-dispatch run codex task.md', 1],
+  ['bash /usr/local/bin/agent-dispatch run codex task.md', 1],
+  ['codex app-server proxy', 0],
+  ['agent-dispatch run opencode codex', 0]
+]) {
+  test(`capacity counts ${activeRuns} Codex runs for ${line}`, () => {
+    const caps = buildCapacity({
+      agents, strategy: strategy.agents, projects: [], processLines: [line], codex: null, goose: null
+    });
+    assert.equal(caps.codex.activeRuns, activeRuns);
+    assert.equal(caps.codex.status, activeRuns ? 'busy' : 'idle');
+  });
+}
+
 test('capacity does not count resident app-server daemons as runs', () => {
   const caps = buildCapacity({
     agents, strategy: strategy.agents, projects: [],

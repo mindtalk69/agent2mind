@@ -289,16 +289,28 @@ test('an orchestrator override survives a capacity reassessment of the same prop
   assert.equal(jev.calls, 1);
 });
 
-test('an orchestrator override is not carried when the freed lane is a different agent', async (t) => {
-  const { s, job, jev, named } = await qualifiedOverride(t);
+test('an orchestrator override waits for the authorized agent when a different lane frees first', async (t) => {
+  const { s, job, jev, named, qualified } = await qualifiedOverride(t);
   const other = s.agents.find((agent) => agent.id !== named.agent);
-  for (const agent of s.agents) agent.capacity.status = agent.id === other.id ? 'idle' : 'busy';
-  await s.assessor.tick();
+  other.capacity.status = 'idle';
+
+  assert.deepEqual((await s.assessor.tick()).triggered, []);
+  const waiting = s.store.get(job.id);
+  assert.equal(waiting.state, 'qualified');
+  assert.deepEqual(waiting.requires, ['capacity']);
+  assert.equal(waiting.steps.local.proposed.agent, named.agent);
+  assert.deepEqual(waiting.steps.jev, qualified.steps.jev);
+  assert.equal(jev.calls, 1);
+  assert.deepEqual(s.dispatched, []);
+
+  s.agents.find((agent) => agent.id === named.agent).capacity.status = 'idle';
+  assert.deepEqual((await s.assessor.tick()).triggered, [{ id: job.id, reason: 'capacity freed' }]);
   const next = s.store.get(job.id);
-  assert.equal(jev.calls, 2);
-  assert.equal(next.state, 'awaiting-orchestrator');
-  assert.notEqual(next.steps.jev.via, 'orchestrator-override');
-  assert.equal(next.steps.jev.carriedFromRun, undefined);
+  assert.equal(next.state, 'dispatched');
+  assert.deepEqual(s.dispatched, [{ id: job.id, agent: named.agent }]);
+  assert.equal(next.steps.jev.via, 'orchestrator-override');
+  assert.equal(next.steps.jev.carriedFromRun, qualified.run);
+  assert.equal(jev.calls, 1);
 });
 
 test('an orchestrator override is not carried when the fleet assignment changed', async (t) => {
