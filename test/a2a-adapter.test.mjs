@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createA2AAdapter } from '../src/runtimes/a2a.mjs';
 
-const task = { id: 'task-local', brief: 'Implement the narrow change.' };
+const task = { id: 'task-local', objective: 'Update the parser', briefText: 'Implement the narrow change.' };
 const job = { id: 'job-local' };
 const lane = { a2a: 'local' };
 const reviewTask = {
@@ -45,6 +45,77 @@ function taskResult(state, extra = {}) {
   };
 }
 
+test('dispatch sends file and inline brief content with a task heading', async (t) => {
+  const briefDir = await fs.mkdtemp(path.join(os.tmpdir(), 'a2m-a2a-brief-'));
+  t.after(() => fs.rm(briefDir, { recursive: true, force: true }));
+  const brief = path.join(briefDir, 'task.md');
+  await fs.writeFile(brief, 'Read the parser fixtures.');
+  const messages = [];
+  const server = await startServer(async (request, response) => {
+    if (request.url === '/.well-known/agent-card.json') {
+      return reply(response, { supportedInterfaces: [{ url: `${server.url}/rpc`, protocolBinding: 'JSONRPC' }] });
+    }
+    const { params } = await body(request);
+    messages.push(params.message.parts[0].text);
+    return reply(response, { result: taskResult('submitted') });
+  });
+  t.after(server.close);
+  const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
+
+  const reads = [];
+  const read = (...args) => { reads.push(args); return fs.readFile(...args); };
+  assert.equal((await adapter.dispatch({ task: { ...task, brief, briefText: '' }, lane, read })).ok, true);
+  assert.equal((await adapter.dispatch({ task: { ...task, brief }, lane, read })).ok, true);
+  assert.deepEqual(reads, [[brief, 'utf8']]);
+  assert.deepEqual(messages, [
+    '# Task task-local: Update the parser\n\nRead the parser fixtures.',
+    '# Task task-local: Update the parser\n\nImplement the narrow change.'
+  ]);
+});
+
+test('dispatch rejects missing, empty and oversized briefs before any request', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'a2m-a2a-brief-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const empty = path.join(dir, 'empty.md');
+  const large = path.join(dir, 'large.md');
+  await fs.writeFile(empty, '');
+  const oversized = 'é'.repeat(128 * 1024) + 'x';
+  await fs.writeFile(large, oversized);
+  const requests = [];
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://agent.example' } },
+    fetchImpl: async (url) => { requests.push(url); return Response.json({}, { status: 500 }); }
+  });
+  for (const [brief, briefText, error] of [
+    [path.join(dir, 'missing.md'), '', 'a2a_brief_unreadable'],
+    [empty, '', 'a2a_brief_unreadable'],
+    [large, '', 'a2a_brief_too_large'],
+    [undefined, oversized, 'a2a_brief_too_large']
+  ]) {
+    assert.deepEqual(await adapter.dispatch({ task: { ...task, brief, briefText }, lane }), { ok: false, error });
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('dispatch rejects incomplete reviews before any request or diff', async () => {
+  let requests = 0;
+  let diffs = 0;
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async () => { requests++; return Response.json({}, { status: 500 }); }
+  });
+  const exec = async () => { diffs++; return { stdout: '' }; };
+  for (const missing of ['base', 'head', 'reportPath']) {
+    const reviewOf = { ...reviewTask.reviewOf };
+    delete reviewOf[missing];
+    assert.deepEqual(await adapter.dispatch({ task: { ...reviewTask, reviewOf }, lane, exec }), {
+      ok: false, error: 'a2a_review_incomplete'
+    });
+  }
+  assert.equal(requests, 0);
+  assert.equal(diffs, 0);
+});
+
 test('review dispatch sends the brief, exact diff and artifact paths and can be polled by reference', async (t) => {
   const briefDir = await fs.mkdtemp(path.join(os.tmpdir(), 'a2m-a2a-brief-'));
   t.after(() => fs.rm(briefDir, { recursive: true, force: true }));
@@ -66,7 +137,7 @@ test('review dispatch sends the brief, exact diff and artifact paths and can be 
       return Response.json({ result: taskResult('TASK_STATE_WORKING') });
     }
   });
-  const review = { ...reviewTask, brief };
+  const review = { ...reviewTask, brief, briefText: '' };
   const dispatched = await adapter.dispatch({ task: review, lane: { a2a: { endpoint: 'local', tenant: 'review' } }, job,
     exec: async (command, args) => {
       assert.equal(command, 'git');
@@ -76,11 +147,12 @@ test('review dispatch sends the brief, exact diff and artifact paths and can be 
   });
   assert.equal(dispatched.ok, true);
   const message = requests[0].params.message.parts[0].text;
-  assert.ok(message.startsWith(`Review the parser change.\n\n## Diff (git diff a123456 b123456)\n${diff}`));
-  assert.match(message, /## Reply format\n.*exactly two artifacts/i);
+  assert.ok(message.startsWith(`# Task task-local: Update the parser\n\nReview the parser change.\n\n## Diff (git diff a123456 b123456)\n${diff}\n\n## Reply format\n`));
+  assert.ok(!message.includes(brief));
   assert.match(message, /tasks\/reviews\/report\.md.*Markdown/i);
   assert.match(message, /tasks\/reviews\/report\.verdict\.json.*JSON/);
   const ref = JSON.parse(JSON.stringify(dispatched.ref));
+  assert.deepEqual(ref, { id: 'a2a-remote-1', endpoint: 'local', tenant: 'review', review: true });
   assert.equal((await adapter.status({ task: review, ref })).state, 'running');
   assert.equal(requests[1].url, '/rpc');
   assert.deepEqual(requests[1].params, { id: 'a2a-remote-1', tenant: 'review' });
@@ -118,7 +190,7 @@ test('completed review maps named artifacts and counts omitted non-text parts', 
           { name: 'tasks/reviews/report.md', parts: [{ text: '# Findings\n' }, { text: 'No findings.\n' },
             { url: 'https://review.example/report.pdf' }] },
           { name: 'tasks/reviews/report.verdict.json', parts: [{ text: '{"verdict":' }, { text: '"accept"}' }] },
-          { name: '../sk-unvalidated-path.md', parts: [{ text: 'private-review-' }, { text: 'token' }] },
+          { name: '../sk-unvalidated-path.md', parts: [{ text: 'sk-fixture1234 private-review-' }, { text: 'token' }] },
           { artifactId: 'unnamed', parts: [{ text: 'no path' }] }
         ] }
       }) });
@@ -134,7 +206,7 @@ test('completed review maps named artifacts and counts omitted non-text parts', 
     artifacts: [
       { path: 'tasks/reviews/report.md', text: '# Findings\nNo findings.\n' },
       { path: 'tasks/reviews/report.verdict.json', text: '{"verdict":"accept"}' },
-      { path: '../sk-unvalidated-path.md', text: '…redacted…' }
+      { path: '../sk-…path.md', text: 'sk-…1234 …redacted…' }
     ],
     worktree: false
   });
@@ -163,7 +235,7 @@ test('dispatch, poll working and completed, and cancel through A2A JSON-RPC', as
     const payload = await body(request);
     assert.equal(payload.params.tenant, 'local-tenant');
     if (payload.method === 'SendMessage') {
-      assert.equal(payload.params.message.parts[0].text, task.brief);
+      assert.equal(payload.params.message.parts[0].text, '# Task task-local: Update the parser\n\nImplement the narrow change.');
       assert.equal(payload.params.message.metadata.taskId, task.id);
       assert.equal(payload.params.message.metadata.jobId, job.id);
       assert.equal(payload.params.configuration.returnImmediately, true);
@@ -196,9 +268,10 @@ test('dispatch, poll working and completed, and cancel through A2A JSON-RPC', as
     resolveToken: () => 'secret-token'
   });
   assert.equal(adapter.id, 'a2a');
-  assert.deepEqual(await adapter.dispatch({ task, lane, job }), {
+  const dispatched = await adapter.dispatch({ task, lane, job });
+  assert.deepEqual(dispatched, {
     ok: true,
-    ref: 'a2a-remote-1',
+    ref: { id: 'a2a-remote-1', endpoint: 'local', tenant: 'local-tenant' },
     detail: 'A2A task submitted'
   });
   assert.deepEqual(await adapter.status({ task, lane, ref: 'a2a-remote-1' }), {
@@ -208,7 +281,7 @@ test('dispatch, poll working and completed, and cancel through A2A JSON-RPC', as
     artifacts: [],
     worktree: false
   });
-  assert.deepEqual(await adapter.status({ task, lane, ref: 'a2a-remote-1' }), {
+  assert.deepEqual(await adapter.status({ ref: dispatched.ref }), {
     state: 'done',
     at: '2026-12-03T05:00:00Z',
     detail: '',
@@ -249,7 +322,7 @@ test('dispatches, gets status, and cancels through A2A HTTP+JSON', async (t) => 
     if (request.url === '/a2a/team%20one/message:send') {
       assert.equal(request.method, 'POST');
       assert.equal(payload.tenant, 'team one');
-      assert.equal(payload.message.parts[0].text, task.brief);
+      assert.equal(payload.message.parts[0].text, '# Task task-local: Update the parser\n\nImplement the narrow change.');
       return reply(response, { task: taskResult('TASK_STATE_SUBMITTED') });
     }
     if (request.url === '/a2a/team%20one/tasks/a2a-remote-1') {
@@ -269,7 +342,9 @@ test('dispatches, gets status, and cancels through A2A HTTP+JSON', async (t) => 
   t.after(server.close);
 
   const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
-  assert.equal((await adapter.dispatch({ task, lane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual((await adapter.dispatch({ task, lane, job })).ref, {
+    id: 'a2a-remote-1', endpoint: 'local', tenant: 'team one'
+  });
   assert.equal((await adapter.status({ lane, ref: 'a2a-remote-1' })).state, 'running');
   assert.equal((await adapter.status({ lane, ref: 'a2a-remote-1' })).state, 'done');
   assert.deepEqual(await adapter.cancel({ lane, ref: 'a2a-remote-1' }), {
@@ -305,7 +380,7 @@ test('uses the first supported and allowed Agent Card interface', async (t) => {
   t.after(server.close);
 
   const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
-  assert.equal((await adapter.dispatch({ task, lane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual((await adapter.dispatch({ task, lane, job })).ref, { id: 'a2a-remote-1', endpoint: 'local' });
   assert.deepEqual(paths, ['/.well-known/agent-card.json', '/rpc']);
 });
 
@@ -335,7 +410,7 @@ test('selects the configured tenant from an Agent Card', async (t) => {
   const adapter = createA2AAdapter({
     endpoints: { local: { url: server.url, tenant: 'b' } }
   });
-  assert.equal((await adapter.dispatch({ task, lane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual((await adapter.dispatch({ task, lane, job })).ref, { id: 'a2a-remote-1', endpoint: 'local', tenant: 'b' });
   assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-b']);
 });
 
@@ -363,7 +438,9 @@ test('falls back to a tenant on the lane A2A endpoint config', async (t) => {
 
   const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
   const configuredLane = { a2a: { endpoint: 'local', tenant: 'b' } };
-  assert.equal((await adapter.dispatch({ task, lane: configuredLane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual((await adapter.dispatch({ task, lane: configuredLane, job })).ref, {
+    id: 'a2a-remote-1', endpoint: 'local', tenant: 'b'
+  });
   assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-b']);
 });
 
@@ -414,7 +491,7 @@ test('uses the first matching interface when no tenant is configured', async (t)
   t.after(server.close);
 
   const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
-  assert.equal((await adapter.dispatch({ task, lane, job })).ref, 'a2a-remote-1');
+  assert.deepEqual((await adapter.dispatch({ task, lane, job })).ref, { id: 'a2a-remote-1', endpoint: 'local', tenant: 'a' });
   assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-a']);
 });
 
@@ -599,7 +676,7 @@ test('accepts an HTTPS endpoint and preserves its origin', async () => {
     }
   });
   const result = await adapter.dispatch({ task, lane, job });
-  assert.equal(result.ref, 'a2a-remote-1');
+  assert.deepEqual(result.ref, { id: 'a2a-remote-1', endpoint: 'local' });
   assert.deepEqual(calls, [
     'https://agent.example/.well-known/agent-card.json',
     'https://agent.example/rpc'

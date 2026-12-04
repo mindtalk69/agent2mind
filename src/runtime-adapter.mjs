@@ -27,7 +27,9 @@ export function listAdapters() {
 }
 
 registerAgentDispatch(registerAdapter);
-const a2aConfig = loadA2AConfig();
+const a2aConfig = loadA2AConfig({
+  onInvalid: (_code, message) => console.error(`a2a runtime disabled: data/runtimes.json is invalid (${message})`)
+});
 if (a2aConfig !== null) {
   registerAdapter(createA2AAdapter({ endpoints: a2aConfig.endpoints, resolveToken: readProviderKey }));
 }
