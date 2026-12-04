@@ -765,7 +765,7 @@ export function readProjectFleet(root) {
     ok: true, root: dir, fleetPath, assignmentSource: 'local', hash: sha(raw),
     name: fleet.project || path.basename(dir), updated: fleet.updated || null,
     lanes: (Array.isArray(fleet.lanes) ? fleet.lanes : []).filter((l) => l && l.agent).map((l) => ({
-      agent: String(l.agent), lane: l.lane || '', model: l.model ?? null, flags: l.flags || '',
+      agent: String(l.agent), lane: l.lane || '', model: l.model ?? null, flags: l.flags || '', effort: l.effort ?? null,
       ...(l.runtime ? { runtime: l.runtime } : {}),
       ...(l.a2a ? { a2a: l.a2a } : {}),
       verifiedAt: l.verifiedAt ?? null,
@@ -872,7 +872,7 @@ export function localEligibility({ task, caps, fleet, active = [], creditOutcome
     if (agent.flagVerified === false && (agent.flag || !model)) out.uncertainties.push(`${lane.agent}: model flag is not verified`);
     if (agent.capacity && agent.capacity.tokenHeadroom == null) out.uncertainties.push(`${lane.agent}: token headroom unknown`);
     out.shortlist.push({
-      agent: lane.agent, lane: lane.lane, model, flags: lane.flags, reasoning: reasoningFromFlags(lane.flags),
+      agent: lane.agent, lane: lane.lane, model, flags: lane.flags, reasoning: lane.effort || reasoningFromFlags(lane.flags) || null,
       ...(lane.runtime ? { runtime: lane.runtime } : {}),
       ...(lane.a2a ? { a2a: lane.a2a } : {}),
       mode: lane.runtime && lane.runtime !== 'agent-dispatch' ? lane.runtime : 'agent-dispatch (background, own worktree)', busy,
@@ -1417,7 +1417,7 @@ export function createAssessor(overrides = {}) {
           const { confidence } = verification;
           const { inScope = null, level = null } = res;
           const agrees = level === 'best' || level === 'plausible';
-          const objects = !agrees && (confidence >= 0.4 || (inScope != null && inScope < 0.5));
+          const objects = !agrees && (confidence >= 0.4 || (inScope != null && inScope < 0.4));
           const jevClass = objects ? 'objects' : 'unsure';
           verification = { ...verification, jevClass, impactLevel, inScope, level };
 
