@@ -56,6 +56,9 @@ for (const [name, impact, verdict, impactLevel, jevClass, proceed] of [
   ['high even with zero confidence', 'high', escalation(0, 'best'), 'high', 'unsure', false],
   ['low with a confident objection', 'low', escalation(0.7, 'wrong'), 'low', 'objects', false],
   ['low with a scope objection', 'low', escalation(0.2, 'risky', 0.3), 'low', 'objects', false],
+  ['moderate with low confidence and inScope above the scope cutoff', 'moderate', escalation(0.05, 'risky', 0.45), 'moderate', 'unsure', true],
+  ['moderate with low confidence and inScope below the scope cutoff', 'moderate', escalation(0.05, 'risky', 0.35), 'moderate', 'objects', false],
+  ['moderate with a confident objection despite high inScope', 'moderate', escalation(0.45, 'risky', 0.8), 'moderate', 'objects', false],
   ['low with best and low scope', 'low', escalation(0.2, 'best', 0.3), 'low', 'unsure', true],
   ['moderate with plausible and low scope', 'moderate', escalation(0.3, 'plausible', 0.2), 'moderate', 'unsure', true],
   ['low with best and high confidence', 'low', escalation(0.8, 'best', 0.3), 'low', 'unsure', true],
@@ -68,6 +71,7 @@ for (const [name, impact, verdict, impactLevel, jevClass, proceed] of [
     const s = setup(t, verdict);
     const submitted = s.submit(impact);
     const { job } = await s.assessor.run(submitted.id);
+    assert.equal(job.steps.jev.jevClass ?? null, jevClass);
     assert.equal(job.state, proceed ? 'dispatched' : 'awaiting-orchestrator');
     assert.equal(job.task.impactLevel, impactLevel);
     assert.equal(job.task.impact, impact === 'high' ? 'high' : 'routine');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createAssessor, createAssessmentStore, localEligibility, readProjectFleet, taskRevision, normalizeTaskPackage } from '../src/assessment.mjs';
+import { createAssessor, createAssessmentStore, gatherEvidence, interpretTask, localEligibility, readProjectFleet, taskRevision, normalizeTaskPackage } from '../src/assessment.mjs';
 import { createEvidenceCache, aaCatalog, matchIdentity, requestedIdentity, modelgrepLookup, sameModelId } from '../src/model-evidence.mjs';
 import { deriveCoordination } from '../src/coordination.mjs';
 import { createPlanStore, draftPlan, validatePlan, applyValidation, authorizePlan, amendPlan } from '../src/plan.mjs';
@@ -716,6 +716,34 @@ test('localEligibility blocks a stale snapshot and a non-local assignment source
   assert.equal(localEligibility({ task, caps: caps(), fleet: { ...fleet, assignmentSource: 'snapshot' }, now: NOW }).status, 'blocked');
   assert.ok(taskRevision(task));
 });
+
+for (const [name, laneConfig] of [
+  ['declared effort', { effort: 'high', flags: '' }],
+  ['reasoning flags without declared effort', { flags: '-c model_reasoning_effort=high' }],
+  ['declared effort over conflicting flags', { effort: 'high', flags: '-c model_reasoning_effort=medium' }]
+]) {
+  test(`shortlist matches the high-reasoning AA entry using ${name}`, async (t) => {
+    const model = 'gpt-6.2-sol';
+    const f = fixture({ lanes: [{ agent: 'codex', lane: 'core', model, ...laneConfig }] });
+    t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+    const fleet = readProjectFleet(f.root);
+    const { task } = normalizeTaskPackage({ projectRoot: f.root, objective: 'x', taskType: 'core', authorization: { by: 'claude' } });
+    const local = localEligibility({ task, caps: caps([agent('codex', model)]), fleet, now: NOW });
+    const { records } = await gatherEvidence(local.shortlist, {
+      now: NOW,
+      aa: async () => ({ ok: true, fetchedAt: new Date(NOW).toISOString(), entries: [
+        { slug: 'gpt-6-2-sol', name: 'GPT-6.2 Sol (Medium)' },
+        { slug: 'gpt-6-2-sol-high', name: 'GPT-6.2 Sol (High)' }
+      ] }),
+      modelgrep: mgOk
+    });
+    const aa = records.find((entry) => entry.source === 'artificial-analysis');
+    assert.equal(aa.status, 'matched');
+    assert.equal(aa.matched.slug, 'gpt-6-2-sol-high');
+    assert.equal(local.shortlist[0].reasoning, 'high');
+    assert.ok(!interpretTask(task, local, records).uncertainties.some((u) => /reasoning configuration is not declared/.test(u)));
+  });
+}
 
 test('localEligibility excludes an exhausted lane and proposes the low-credit lane', (t) => {
   const f = fixture();
