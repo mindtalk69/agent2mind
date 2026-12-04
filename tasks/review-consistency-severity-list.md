@@ -69,6 +69,12 @@ npm test
 test/review-gate.test.mjs (55 `consistent(` calls across tests) and test/review-gate-replacement.test.mjs. Both must
 pass unchanged; if one fails, stop and report.
 
+**Known environment failure (rev 2, 2026-12-04).** Attempt 1 stopped before any change, because
+`asynchronous dispatch maps nonzero exits to exit codes and output tails` (test/review-gate.test.mjs:952) got an empty
+child-process output tail inside the codex sandbox. The same test passes on main outside the sandbox (77/77,
+checked by the Orchestrator). Treat that one test as an environment failure: do **not** stop for it. Name it in your
+report and in the commit message. Any other failing test still means stop and report.
+
 ## Recovery
 - Budget: maxAttempts 1.
 
