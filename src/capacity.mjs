@@ -8,11 +8,12 @@ import { billingProvider } from './provider-credit.mjs';
 
 const exec = promisify(execFile);
 const processSnapshot = new AsyncLocalStorage();
+const DISPATCH_RUN = /^\s*(?:(?:\S*\/)?(?:bash|sh)\s+)?(?:\S*\/)?agent-dispatch\s+run\s+(\S+)(?:\s+(\S+))?/;
 
 // Scope the async ps sample to this build, including nested buildCapabilities
 // calls. Sync CLI callers still take their own fresh sample as before.
 export async function withProcessSnapshotAsync(build, { run = async (bin, args, options) => (await exec(bin, args, options)).stdout } = {}) {
-  let lines = [];
+  let lines = null;
   try { lines = String(await run('ps', ['-eo', 'args='], { encoding: 'utf8', timeout: 3000 })).split('\n'); } catch {}
   return processSnapshot.run(lines, build);
 }
@@ -92,7 +93,7 @@ function processCounts(agents, lines) {
     const [command] = line.trimStart().split(/\s+/, 1);
     const executable = path.basename(command);
     const dispatchedAgent = line.match(/^\s*(?:\S*\/)?(?:bash|sh)\s+-c\s+run_agent "\$@"\s+_\s+(\S+)/)?.[1]
-      ?? line.match(/^\s*(?:(?:\S*\/)?(?:bash|sh)\s+)?(?:\S*\/)?agent-dispatch\s+run\s+(\S+)/)?.[1];
+      ?? line.match(DISPATCH_RUN)?.[1];
     for (const a of agents) {
       if (a.bin && (executable === a.bin || dispatchedAgent === a.id)) counts[a.id]++;
     }
@@ -100,30 +101,63 @@ function processCounts(agents, lines) {
   return counts;
 }
 
-function liveProcessCounts(agents) {
+function readProcessLines() {
   const snapshot = processSnapshot.getStore();
-  if (snapshot) return processCounts(agents, snapshot);
+  if (snapshot !== undefined) return snapshot;
   try {
     const r = spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8', timeout: 3000 });
-    return processCounts(agents, String(r.stdout || '').split('\n'));
-  } catch { return {}; }
+    return r.error || r.status !== 0 ? null : r.stdout.split('\n');
+  } catch { return null; }
 }
 
-function worktreeCounts(agents, projects) {
-  const counts = Object.fromEntries(agents.map((a) => [a.id, 0]));
+function readWorktreeBranch(dir) {
+  const gitdir = read(path.join(dir, '.git')).match(/^gitdir: ([^\0\r\n]+)\r?\n?$/)?.[1];
+  if (!gitdir) return null;
+  const head = read(path.resolve(dir, gitdir, 'HEAD'));
+  return head.match(/^ref: refs\/heads\/([^\s\0]+)\r?\n?$/)?.[1] ?? null;
+}
+
+function worktreeCounts(agents, projects, lines) {
+  const runs = new Map(agents.map((a) => [a.id, { activeRuns: 0, orphanedRuns: [] }]));
+  const dispatcherBranches = new Set();
+  const dispatcherDirs = new Set();
+  for (const line of lines || []) {
+    const match = line.match(DISPATCH_RUN);
+    if (!match?.[2]) continue;
+    const [, id, branch] = match;
+    dispatcherBranches.add(`${id} ${branch}`);
+    dispatcherDirs.add(`${id} ${branch.replaceAll('/', '-')}`);
+  }
   for (const p of projects || []) {
     if (!p || !p.dir) continue;
-    const base = path.join(path.dirname(p.dir), '.worktrees', path.basename(p.dir));
+    const projectDir = path.basename(p.dir);
+    const base = path.join(path.dirname(p.dir), '.worktrees', projectDir);
     let branches = [];
     try { branches = fs.readdirSync(base); } catch { continue; }
-    for (const branch of branches) {
-      const status = read(path.join(base, branch, '.agent-status'));
-      if (!/state=running/.test(status)) continue;
-      const id = (status.match(/agent=([a-z0-9_-]+)/) || [])[1];
-      if (id && counts[id] != null) counts[id]++;
+    for (const worktree of branches) {
+      const dir = path.join(base, worktree);
+      const status = read(path.join(dir, '.agent-status'));
+      if (!/(?:^|\s)state=running(?:\s|$)/.test(status)) continue;
+      const id = status.match(/(?:^|\s)agent=(\S+)/)?.[1];
+      const agentRuns = runs.get(id);
+      if (!agentRuns) continue;
+      if (lines === null) {
+        agentRuns.activeRuns++;
+        continue;
+      }
+      const branch = readWorktreeBranch(dir);
+      const hasDispatcher = branch === null
+        ? dispatcherDirs.has(`${id} ${worktree}`)
+        : dispatcherBranches.has(`${id} ${branch}`);
+      if (hasDispatcher) {
+        agentRuns.activeRuns++;
+      } else {
+        const started = status.match(/(?:^|\s)started=(\S+)/)?.[1] ?? null;
+        agentRuns.orphanedRuns.push({ project: p.name ?? projectDir, worktree, started, branch });
+      }
     }
   }
-  return counts;
+  return runs;
 }
 
 function providerFor(a, s, codex, goose) {
@@ -249,12 +283,12 @@ export function creditFailureCapacity(capacity, at) {
 // Unknowns stay explicit: token headroom and reset time are not invented.
 export function buildCapacity({
   agents = [], strategy = [], health = {}, openrouter = {}, projects = [],
-  processLines = null, codex = undefined, codexRate = undefined, overrides = null, goose = undefined,
+  processLines = readProcessLines(), codex = undefined, codexRate = undefined, overrides = null, goose = undefined,
   providerCredits = null
 } = {}) {
   const strat = new Map((strategy || []).map((s) => [s.id, s]));
-  const ps = processLines ? processCounts(agents, processLines) : liveProcessCounts(agents);
-  const wt = worktreeCounts(agents, projects);
+  const ps = processCounts(agents, processLines);
+  const wt = worktreeCounts(agents, projects, processLines);
   const codexCfg = codex === undefined ? readCodexProvider() : codex;
   const gooseCfg = goose === undefined ? readGooseProvider() : goose;
   const credits = openrouter && openrouter.credits && openrouter.credits.ok ? openrouter.credits : null;
@@ -264,9 +298,15 @@ export function buildCapacity({
   const out = {};
   for (const a of agents) {
     const s = strat.get(a.id) || {};
-    const activeRuns = (ps[a.id] || 0) + (wt[a.id] || 0);
+    const { activeRuns: worktreeRuns, orphanedRuns } = wt.get(a.id);
+    const activeRuns = (ps[a.id] || 0) + worktreeRuns;
     const prov = providerFor(a, s, codexCfg, gooseCfg);
     const reasons = [];
+    for (const { branch, worktree } of orphanedRuns) {
+      reasons.push(branch === null
+        ? `orphaned run in ${worktree}: dispatcher not running (branch unknown; see agent-dispatch list)`
+        : `orphaned run: dispatcher not running (agent-dispatch clean ${branch})`);
+    }
     let tokenHeadroom = 'unknown';
     let tokenSource = 'provider does not publish a local headroom';
     if (credits) {
@@ -316,6 +356,7 @@ export function buildCapacity({
       liveModel: a.model?.value || null,
       status: activeRuns ? 'busy' : 'idle',
       activeRuns,
+      ...(orphanedRuns.length ? { orphanedRuns } : {}),
       provider: prov.provider,
       providerSource: prov.source,
       tokenHeadroom,
