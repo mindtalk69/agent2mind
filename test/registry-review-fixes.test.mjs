@@ -62,11 +62,11 @@ test('M4: a source that reports null does not create a conflict with one that re
   assert.equal(m.fields.artificial_analysis_coding_index.value, 61);
 });
 
-test('M5: when the observed model differs, the configured model\'s benchmark earns no points', () => {
+test('M5: a different observed model does not cancel the configured model benchmark', () => {
   const s = snap([lane('a')], [agent('a', { observedModel: 'other' })], { m: [ev('openrouter', [{ metric: 'artificial_analysis_coding_index', value: 60 }])] });
   const r = adviseWorkers(s, 'p', { taskType: 'core' });
-  assert.ok(!r.selected.points.some((p) => /coding_index/.test(p.factor) && p.points > 0));
-  assert.ok(r.selected.uncertainties.some((u) => /benchmark .*not.* running|differs/i.test(u)));
+  assert.ok(r.selected.points.some((p) => /coding_index/.test(p.factor) && p.points > 0));
+  assert.ok(!r.selected.uncertainties.some((u) => /benchmark .*not.* running|differs/i.test(u)));
 });
 
 test('M6: a worker with no configured model is excluded', () => {
