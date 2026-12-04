@@ -7,7 +7,7 @@ import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 
-async function hold(t) {
+async function hold(t, { ranking } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-override-agent-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
@@ -15,19 +15,24 @@ async function hold(t) {
     id: 'codex', enabled: true, ready: true, dispatchable: true,
     currentModel: 'test-model', models: [{ id: 'test-model', available: true }]
   };
+  const qwen = {
+    id: 'qwen', enabled: false, ready: true, dispatchable: true,
+    currentModel: 'qwen-model', models: [{ id: 'qwen-model', available: true }], health: { score: 90 }
+  };
+  const fleet = {
+    ok: true, assignmentSource: 'local', hash: 'fleet', policy: { exclude: [] },
+    lanes: [{ agent: 'codex', lane: 'core', permissions: [] }, { agent: 'qwen', lane: 'core', permissions: [] }]
+  };
   const offline = async () => ({ ok: false, error: 'offline fixture' });
+  const assess = t.mock.fn(async () => ({ ok: true, outcome: 'escalate', via: 'jev' }));
   const dispatched = [];
   const record = t.mock.fn();
   const assessor = createAssessor({
     store, cache: createEvidenceCache({ file: null }),
-    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
-    readFleet: () => ({
-      ok: true, assignmentSource: 'local', hash: 'fleet', policy: { exclude: [] },
-      lanes: [{ agent: 'codex', lane: 'core', permissions: [] }]
-    }),
+    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent, qwen] }),
+    readFleet: () => fleet,
     readRegistrySnapshot: () => null, readEvents: () => [], readProviderCredits: () => ({}),
-    record, inbox: () => {}, aa: offline, modelgrep: offline, ranking: offline,
-    assess: async () => ({ ok: true, outcome: 'escalate', via: 'jev' }),
+    record, inbox: () => {}, aa: offline, modelgrep: offline, ranking: ranking || offline, assess,
     dispatch: async ({ lane }) => { dispatched.push(lane.agent + '/' + lane.model); return { ok: true }; }
   });
   const { job: submitted } = assessor.submit({
@@ -44,7 +49,7 @@ async function hold(t) {
   const run = (args, input) => spawnSync(process.execPath, args, {
     cwd: new URL('..', import.meta.url), env, input, encoding: 'utf8', timeout: 10000
   });
-  return { assessor, store, job, decision, dispatched, record, run };
+  return { assessor, store, job, decision, dispatched, record, run, agent, qwen, fleet, assess };
 }
 
 test('a matching named override is recorded and dispatches the named worker', async (t) => {
@@ -66,6 +71,114 @@ test('an agent-only override binds the held model', async (t) => {
   const result = s.assessor.decide({ ...s.decision, agent: 'codex' });
   assert.equal(result.ok, true);
   assert.equal(result.job.steps.jev.namedModel, 'test-model');
+});
+
+test('the authorized lane stays first when local ranking favors idle Qwen', async (t) => {
+  const s = await hold(t);
+  assert.equal(s.assessor.decide({ ...s.decision, agent: 'codex' }).ok, true);
+  s.qwen.enabled = true;
+
+  const { job } = await s.assessor.run(s.job.id);
+  assert.equal(job.steps.local.proposed.agent, 'codex');
+  assert.deepEqual(job.steps.local.shortlist.map(({ agent, rank }) => [agent, rank]), [['codex', 2], ['qwen', 1]]);
+  assert.equal(job.state, 'dispatched');
+  assert.equal(job.steps.jev.via, 'orchestrator-override');
+  assert.equal(s.assess.mock.callCount(), 1);
+  assert.deepEqual(s.dispatched, ['codex/test-model']);
+});
+
+test('the authorized lane stays first when external evidence favors idle Qwen', async (t) => {
+  const ranking = async () => ({ ok: true, count: 2, data: [{ id: 'qwen-model' }, { id: 'test-model' }] });
+  const s = await hold(t, { ranking });
+  assert.equal(s.assessor.decide({ ...s.decision, agent: 'codex' }).ok, true);
+  s.qwen.enabled = true;
+  s.qwen.health.score = 0;
+
+  const { job } = await s.assessor.run(s.job.id);
+  assert.deepEqual(job.steps.local.shortlist.map(({ agent, rank }) => [agent, rank]), [['codex', 1], ['qwen', 2]]);
+  assert.equal(job.steps.local.proposed.agent, 'codex');
+  assert.equal(job.state, 'dispatched');
+  assert.equal(job.steps.jev.via, 'orchestrator-override');
+  assert.equal(s.assess.mock.callCount(), 1);
+  assert.deepEqual(s.dispatched, ['codex/test-model']);
+});
+
+test('a busy authorized lane stays queued until that lane frees up', async (t) => {
+  const s = await hold(t);
+  assert.equal(s.assessor.decide({ ...s.decision, agent: 'codex' }).ok, true);
+  s.agent.capacity = { status: 'busy', activeRuns: 1 };
+  s.qwen.enabled = true;
+
+  const { job: queued } = await s.assessor.run(s.job.id);
+  assert.equal(queued.state, 'qualified');
+  assert.deepEqual(queued.requires, ['capacity']);
+  assert.match(queued.summary, /authorized agent codex is busy/);
+  assert.equal(queued.steps.local.proposed.agent, 'codex');
+  assert.equal(queued.steps.local.shortlist[0].agent, 'codex');
+  assert.equal(queued.steps.jev.via, 'orchestrator-override');
+  assert.equal(s.assess.mock.callCount(), 1);
+  assert.deepEqual(s.dispatched, []);
+  assert.deepEqual((await s.assessor.tick()).triggered, []);
+
+  s.agent.capacity = { status: 'idle', activeRuns: 0 };
+  assert.deepEqual((await s.assessor.tick()).triggered, [{ id: s.job.id, reason: 'capacity freed' }]);
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'dispatched');
+  assert.equal(job.steps.jev.via, 'orchestrator-override');
+  assert.equal(s.assess.mock.callCount(), 1);
+  assert.deepEqual(s.dispatched, ['codex/test-model']);
+});
+
+test('an excluded authorized lane is held without proposing an alternative', async (t) => {
+  const s = await hold(t);
+  assert.equal(s.assessor.decide({ ...s.decision, agent: 'codex' }).ok, true);
+  s.qwen.enabled = true;
+  s.fleet.policy.exclude = ['codex'];
+  s.fleet.hash = 'fleet-changed';
+
+  const { job } = await s.assessor.run(s.job.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.match(job.summary, /authorized agent codex is no longer eligible: excluded by project policy/);
+  assert.equal(job.steps.local.proposed, null);
+  assert.equal(s.assess.mock.callCount(), 1);
+  assert.deepEqual(s.dispatched, []);
+});
+
+test('a queued authorized lane that becomes unready is held even when no lane is eligible', async (t) => {
+  const s = await hold(t);
+  assert.equal(s.assessor.decide({ ...s.decision, agent: 'codex' }).ok, true);
+  s.agent.capacity = { status: 'busy', activeRuns: 1 };
+  assert.equal((await s.assessor.run(s.job.id)).job.state, 'qualified');
+
+  s.agent.ready = false;
+  await s.assessor.tick();
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.match(job.summary, /authorized agent codex is no longer eligible: not ready/);
+  assert.equal(job.steps.local.proposed, null);
+  assert.equal(s.assess.mock.callCount(), 1);
+  assert.deepEqual(s.dispatched, []);
+});
+
+test('removing a queued authorized lane holds the job through fleet reassessment', async (t) => {
+  const s = await hold(t);
+  assert.equal(s.assessor.decide({ ...s.decision, agent: 'codex' }).ok, true);
+  s.agent.capacity = { status: 'busy', activeRuns: 1 };
+  s.qwen.enabled = true;
+  assert.equal((await s.assessor.run(s.job.id)).job.state, 'qualified');
+
+  s.fleet.lanes = s.fleet.lanes.filter(({ agent }) => agent !== 'codex');
+  s.fleet.hash = 'fleet-changed';
+  assert.deepEqual((await s.assessor.tick()).triggered, [{ id: s.job.id, reason: 'fleet assignment changed' }]);
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.match(job.summary, /authorized agent codex is no longer eligible: not assigned in this project/);
+  assert.equal(job.steps.local.proposed, null);
+  assert.equal(s.assess.mock.callCount(), 1);
+  assert.deepEqual(s.dispatched, []);
 });
 
 function changeProposal(s) {
