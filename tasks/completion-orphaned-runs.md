@@ -19,8 +19,10 @@ That is the usual way this happens.
 Files:
 - src/assessment.mjs
 - src/capacity.mjs
+- src/completion.mjs
 - src/delegation.mjs
 - test/assessment-orphaned-run.test.mjs (new)
+- test/completion.test.mjs
 - test/capacity.test.mjs
 - test/delegation.test.mjs
 
@@ -46,13 +48,15 @@ Files:
    - A missing status (`readRunStatus` returned `null`) is out of scope; leave it as today.
 3. **Report.** For a confirmed orphan, take the completion through the existing path, so the store lease, plan
    and review-gate handling stay the same: `claimCompletion` with
-   `{ state: 'failed', exit: null, commits: <git rev-list --count base..branch if cheap, else null>, branch,
+   `{ state: 'failed', exit: null, commits: null, branch,
    completedAt: now, orphaned: true }`, then `api.failure` with
    `summary: "worker dispatcher not running on <branch>: run ended without a final status (killed or host restart)"`,
-   `stopped: true`, `log: <logTail of .agent.log>`, `evidence` including `orphaned: true`. Read the log tail with
-   the existing `logTail` logic; export it from completion.mjs only if you must, and say so in the commit. If
-   `completion.mjs` would need edits, stop and report instead: it is not in Files.
-   - commits: when unsure, pass `null`. Do not run a new git command in the tick loop for it.
+   `stopped: true`, `log: <tail of .agent.log>`, `evidence` including `orphaned: true`.
+   - **Log tail (revision 2, after codex asked):** in `src/completion.mjs`, `readRunStatus` also returns
+     `worktree` (the resolved path) in its result for every state. Export a function
+     `readLogTail(worktree)` that reuses the existing bounded `logTail` on `<worktree>/.agent.log`. The `running`
+     result keeps `logTail: ''`; read the tail only for a confirmed orphan. Add a test for the `worktree` field
+     and the export in test/completion.test.mjs.
 4. **Classify.** `classifyFailure({ log, exitCode, commits })` (src/delegation.mjs ~689) gains an `orphaned`
    option. With `orphaned: true` it returns `{ class: 'killed', signal: 'dispatcher not running (orphaned run)',
    exitCode, commits }` before any log or exit-code rule. Its caller in src/assessment.mjs (~1680) passes
@@ -80,7 +84,7 @@ Inject time, process lines and `readRunStatus` through the existing `createAsses
 
 ## How to verify
 ```bash
-node --check src/assessment.mjs && node --check src/capacity.mjs && node --check src/delegation.mjs
+node --check src/assessment.mjs && node --check src/capacity.mjs && node --check src/delegation.mjs && node --check src/completion.mjs
 node --test test/assessment-orphaned-run.test.mjs test/capacity.test.mjs test/delegation.test.mjs
 npm test
 ```
