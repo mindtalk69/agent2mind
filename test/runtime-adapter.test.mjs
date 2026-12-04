@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAdapter, listAdapters, registerAdapter } from '../src/runtime-adapter.mjs';
 import { createAssessor, defaultDispatch } from '../src/assessment.mjs';
+import { saveProviderKey } from '../src/provider-vault.mjs';
 
 test('agent-dispatch is the built-in default runtime', () => {
   const adapter = getAdapter({});
@@ -14,6 +16,61 @@ test('agent-dispatch is the built-in default runtime', () => {
   assert.equal(getAdapter({ runtime: 'agent-dispatch' }), adapter);
   assert.equal(adapter.dispatch, defaultDispatch);
   assert.ok(listAdapters().includes('agent-dispatch'));
+});
+
+test('A2A registration is opt-in and uses only the provider vault for its token', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-runtime-config-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const stateDir = path.join(root, 'state');
+  const file = path.join(root, 'runtimes.json');
+  const tokenRef = 'review-token';
+  const token = 'vault-test-token';
+  const run = (code) => execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+    env: {
+      ...process.env,
+      AGENT2MIND_DATA: root,
+      AGENT2MIND_STATE: stateDir,
+      [tokenRef]: 'wrong-env-token',
+      A2A_TEST_TOKEN: 'wrong-env-token'
+    },
+    encoding: 'utf8'
+  });
+  const runtimeUrl = JSON.stringify(new URL('../src/runtime-adapter.mjs', import.meta.url).href);
+  const imports = `
+    import assert from 'node:assert/strict';
+    import { loadA2AConfig } from ${JSON.stringify(new URL('../src/runtimes/a2a.mjs', import.meta.url).href)};
+  `;
+  assert.equal(run(`${imports}
+    const { listAdapters } = await import(${runtimeUrl});
+    assert.equal(loadA2AConfig(), null);
+    assert.ok(!listAdapters().includes('a2a'));
+  `), '');
+
+  const endpoints = { review: { url: 'https://review.example', tokenRef, envKey: 'A2A_TEST_TOKEN' } };
+  fs.writeFileSync(file, JSON.stringify({ endpoints }));
+  const dispatch = `${imports}
+    const auth = [];
+    globalThis.fetch = async (url, init) => {
+      auth.push(init.headers.authorization);
+      return Response.json(url.pathname === '/.well-known/agent-card.json'
+        ? { supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] }
+        : { result: { id: 'remote-review' } });
+    };
+    const { getAdapter, listAdapters } = await import(${runtimeUrl});
+    assert.deepEqual(loadA2AConfig({ file: ${JSON.stringify(file)} }), { endpoints: ${JSON.stringify(endpoints)} });
+    assert.ok(listAdapters().includes('a2a'));
+    const { ok, ref } = await getAdapter({ runtime: 'a2a' }).dispatch({ lane: { a2a: 'review' } });
+  `;
+  assert.equal(run(`${dispatch}
+    assert.equal(ok, false);
+    assert.deepEqual(auth, []);
+  `), '');
+  saveProviderKey(tokenRef, token, { stateDir });
+  assert.equal(run(`${dispatch}
+    assert.equal(ok, true);
+    assert.equal(ref, 'remote-review');
+    assert.deepEqual(auth, [${JSON.stringify(`Bearer ${token}`)}, ${JSON.stringify(`Bearer ${token}`)}]);
+  `), '');
 });
 
 test('registerAdapter rejects a missing id or method and duplicate ids', () => {

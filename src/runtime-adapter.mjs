@@ -1,4 +1,6 @@
 import { registerAgentDispatch } from './runtimes/agent-dispatch.mjs';
+import { createA2AAdapter, loadA2AConfig } from './runtimes/a2a.mjs';
+import { readProviderKey } from './provider-vault.mjs';
 
 const adapters = new Map();
 
@@ -25,3 +27,7 @@ export function listAdapters() {
 }
 
 registerAgentDispatch(registerAdapter);
+const a2aConfig = loadA2AConfig();
+if (a2aConfig !== null) {
+  registerAdapter(createA2AAdapter({ endpoints: a2aConfig.endpoints, resolveToken: readProviderKey }));
+}
