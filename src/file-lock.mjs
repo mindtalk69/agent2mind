@@ -92,30 +92,37 @@ export function withFileLock(file, { method = 'unknown', label = 'store', waitMs
           continue;
         }
       }
-      const elapsed = performance.now() - started;
-      if (finalAttempt || elapsed >= waitMs) {
-        throw new Error(`${label} is locked: ${lock} after ${Math.round(elapsed)} ms (holder: ${readHolder(lock) || 'unknown'})`);
-      }
-      Atomics.wait(sleeper, 0, 0, Math.min(delay, waitMs - elapsed));
-      continue;
     }
 
-    let owner;
-    try {
-      owner = fs.fstatSync(fd);
-      fs.writeFileSync(fd, `${process.pid} ${new Date().toISOString()} ${method}\n`);
-      return fn();
-    } finally {
-      let released = false;
+    if (fd !== undefined) {
+      let owner;
+      let lostBeforeStart = false;
       try {
-        if (owner && sameInode(owner, fs.statSync(lock))) {
-          fs.unlinkSync(lock);
-          released = true;
-        }
-      } catch {}
-      // Keep the descriptor open until after checking ownership to prevent inode reuse.
-      try { fs.closeSync(fd); } catch {}
-      if (!released) process.stderr.write(`lost ${label} lock during ${method}\n`);
+        owner = fs.fstatSync(fd);
+        fs.writeFileSync(fd, `${process.pid} ${new Date().toISOString()} ${method}\n`);
+        try { lostBeforeStart = !sameInode(owner, fs.statSync(lock)); }
+        catch { lostBeforeStart = true; }
+        // The verified lock holds a live pid, which prevents a new stale takeover.
+        if (!lostBeforeStart) return fn();
+      } finally {
+        let released = false;
+        try {
+          if (!lostBeforeStart && owner && sameInode(owner, fs.statSync(lock))) {
+            fs.unlinkSync(lock);
+            released = true;
+          }
+        } catch {}
+        // Keep the descriptor open until after checking ownership to prevent inode reuse.
+        try { fs.closeSync(fd); } catch {}
+        if (lostBeforeStart) process.stderr.write(`lost ${label} lock before ${method} started; retrying\n`);
+        else if (!released) process.stderr.write(`lost ${label} lock during ${method}\n`);
+      }
     }
+
+    const elapsed = performance.now() - started;
+    if (finalAttempt || elapsed >= waitMs) {
+      throw new Error(`${label} is locked: ${lock} after ${Math.round(elapsed)} ms (holder: ${readHolder(lock) || 'unknown'})`);
+    }
+    Atomics.wait(sleeper, 0, 0, Math.min(delay, waitMs - elapsed));
   }
 }
