@@ -49,3 +49,15 @@ A third, unnamed artifact (the agent's final sentence) is correctly ignored.
 - **Go** for the plumbing: our A2A client interoperates with a third-party A2A 1.0 server (ADK) for review tasks.
 - **No-go** for a routine A2A review lane yet: first (1) file context in the message, (2) a pro-class model,
   (3) auth on the server, (4) card caching. Then repeat the pilot on 3 reviews next to the CLI gate.
+
+## Re-run after R4 (merged 5336bdd), 2026-12-04 22:26
+
+| | gemini-3.8-flash before R4 | gemini-3.8-flash after R4 |
+|---|---|---|
+| Message | brief + diff | brief + diff + changed files at head |
+| Time | ~5 min | 144 s |
+| Verdict | reject (false B1) | **accept, no findings**, the same as the CLI gate and gemini-4-hydrogen |
+| Agent-card GETs during the review | ~150 (one per poll) | 2 (one was the readiness probe) |
+
+Findings 1 (context) and 3 (card caching) are resolved. Still open before a routine A2A review lane: a pro-class model
+for gate use (2), auth in front of the remote agent (4), and a repeat on 3 reviews next to the CLI gate.
