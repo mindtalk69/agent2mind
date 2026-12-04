@@ -162,6 +162,25 @@ test('a queued authorized lane that becomes unready is held even when no lane is
   assert.deepEqual(s.dispatched, []);
 });
 
+test('an empty project fleet still blocks a job with a named override', async (t) => {
+  const s = await hold(t);
+  const { ok, job: authorized } = s.assessor.decide({ ...s.decision, agent: 'codex' });
+  assert.equal(ok, true);
+  s.fleet.lanes = [];
+
+  const { job } = await s.assessor.run(s.job.id);
+  const reason = 'no lane is assigned in this project (fleet.json lanes is empty)';
+  assert.equal(job.state, 'blocked');
+  assert.equal(job.steps.local.status, 'blocked');
+  assert.deepEqual(job.steps.local.reasons, [reason]);
+  assert.equal(job.steps.local.proposed, undefined);
+  assert.ok(job.summary.includes(reason));
+  assert.doesNotMatch(job.summary, /authorized agent/);
+  assert.deepEqual(job.steps.jev, authorized.steps.jev);
+  assert.equal(s.assess.mock.callCount(), 1);
+  assert.deepEqual(s.dispatched, []);
+});
+
 test('removing a queued authorized lane holds the job through fleet reassessment', async (t) => {
   const s = await hold(t);
   assert.equal(s.assessor.decide({ ...s.decision, agent: 'codex' }).ok, true);

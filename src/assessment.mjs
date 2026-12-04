@@ -817,9 +817,11 @@ function pinAuthorizedLane(local, override) {
     const ineligible = local.ineligible.find((lane) => sameAgent(lane) && lane.model === namedModel)
       || local.ineligible.find(sameAgent);
     const replacement = local.shortlist.find(sameAgent);
+    const excluded = local.excluded.find(sameAgent);
+    if (local.status === 'blocked' && !ineligible && !replacement && !excluded) return null;
     const reason = ineligible?.reasons.join('; ')
       || (replacement && `model changed from ${namedModel} to ${replacement.model}`)
-      || local.excluded.find(sameAgent)?.reason || local.reasons.join('; ') || 'not assigned in this project';
+      || excluded?.reason || local.reasons.join('; ') || 'not assigned in this project';
     const hold = `authorized agent ${namedAgent} is no longer eligible: ${reason}`;
     local.proposed = null;
     local.status = 'blocked';
