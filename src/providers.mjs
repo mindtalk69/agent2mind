@@ -2,14 +2,24 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 import { discoverAgyModels } from './agy.mjs';
+import { CODEX_AUXILIARY_MODELS } from './fleet-audit.mjs';
 
 const readJson = (p) => { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } };
 const uniq = (xs) => [...new Set(xs.filter(Boolean))];
+const CODEX_MODELS_CACHE = path.join(P.HOME, '.codex', 'models_cache.json');
 
 export function parseCodexModels(j) {
   const rows = Array.isArray(j?.models) ? j.models : [];
   const ids = rows.filter((m) => m && m.visibility !== 'hide' && m.slug).map((m) => m.slug);
   return uniq(ids.length ? ids : ['gpt-6.1-sol']);
+}
+
+export function parseCodexRunnableModels(j) {
+  const rows = Array.isArray(j?.models) ? j.models : [];
+  return rows
+    .filter((m) => m?.visibility === 'hide' && m.supported_in_api !== false &&
+      m.slug && !CODEX_AUXILIARY_MODELS.includes(m.slug))
+    .map((m) => m.slug);
 }
 
 export function parseGrokModels(j) {
@@ -19,7 +29,11 @@ export function parseGrokModels(j) {
 }
 
 export function codexModels() {
-  return parseCodexModels(readJson(path.join(P.HOME, '.codex', 'models_cache.json')));
+  return parseCodexModels(readJson(CODEX_MODELS_CACHE));
+}
+
+export function codexRunnableModels() {
+  return parseCodexRunnableModels(readJson(CODEX_MODELS_CACHE));
 }
 
 export function grokModels() {

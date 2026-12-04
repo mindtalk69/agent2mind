@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as capacity from '../src/capacity.mjs';
-import { buildCapabilities, recommendFromCapabilities } from '../src/capabilities.mjs';
+import { buildCapabilities, findModelAvailabilityRow, recommendFromCapabilities } from '../src/capabilities.mjs';
 import { buildSnapshot, buildWorkerProfile, jevEvidence } from '../src/capability-registry.mjs';
 import { capabilitiesHash, localEligibility, readProjectFleet } from '../src/assessment.mjs';
 
@@ -13,6 +13,12 @@ const daysAgo = (days) => new Date(NOW - days * 86400000).toISOString();
 const model = 'mai-code-2';
 const freshLane = { agent: 'copilot', lane: 'core', model, verifiedAt: daysAgo(1), permissions: [] };
 const scanAgent = { id: 'copilot', ready: true, dispatchable: true, advertised: [], models: [model], model: { value: model } };
+const hiddenModel = 'gpt-5.6-sol';
+const codexAgent = {
+  id: 'codex', ready: true, dispatchable: true,
+  models: [{ id: 'gpt-6.1-sol', available: true, verified: true }],
+  runnable: [hiddenModel]
+};
 
 function snapshot(lane = freshLane, agent = scanAgent, policy = {}) {
   return buildCapabilities({
@@ -27,6 +33,32 @@ function eligibility(caps, lane) {
     caps, fleet: { ok: true, assignmentSource: 'local', lanes: [lane], policy: {} }, now: NOW
   });
 }
+
+test('a hidden Codex model supported by the API is available for its pin', () => {
+  assert.deepEqual(findModelAvailabilityRow(codexAgent, hiddenModel), {
+    id: hiddenModel, available: true, verified: false, hidden: true,
+    reason: 'hidden in the agent picker; supported by its API'
+  });
+});
+
+test('an unknown Codex model stays unavailable', () => {
+  assert.deepEqual(findModelAvailabilityRow(codexAgent, 'gpt-9-unknown'), {
+    available: false, reason: 'not advertised by this agent'
+  });
+});
+
+test('a hidden Codex model requires agent readiness and dispatchability', () => {
+  for (const blocked of [{ ready: false }, { dispatchable: false }]) {
+    assert.deepEqual(findModelAvailabilityRow({ ...codexAgent, ...blocked }, hiddenModel), {
+      available: false, reason: 'agent is not ready or not dispatchable'
+    });
+  }
+});
+
+test('an existing model availability row takes precedence over runnable IDs', () => {
+  const row = { id: hiddenModel, available: false, verified: false };
+  assert.equal(findModelAvailabilityRow({ ...codexAgent, models: [row] }, hiddenModel), row);
+});
 
 test('the availability helper honors explicit model rows before lane verification', () => {
   for (const [modelRow, source] of [
