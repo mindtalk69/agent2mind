@@ -686,7 +686,8 @@ function providerLogBlocks(text) {
   return blocks;
 }
 
-export function classifyFailure({ log = '', exitCode = null, commits = null } = {}) {
+export function classifyFailure({ log = '', exitCode = null, commits = null, orphaned = false } = {}) {
+  if (orphaned === true) return { class: 'killed', signal: 'dispatcher not running (orphaned run)', exitCode, commits };
   const text = String(log || '').slice(-200000);
   const at = (re, source = text) => { const m = source.match(re); return m ? m[0].slice(0, 160) : null; };
   const task = at(TASK_RULE);

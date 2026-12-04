@@ -8,10 +8,10 @@ import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
 import { recordCoordination, readCoordination, coordinationInboxPath } from './coordination.mjs';
 import { findModelAvailabilityRow, recommendFromCapabilities } from './capabilities.mjs';
-import { creditFailureCapacity, laneModelAvailability } from './capacity.mjs';
+import { creditFailureCapacity, dispatcherRunning, laneModelAvailability, readProcessLines } from './capacity.mjs';
 import { billingProvider, readProviderCredits } from './provider-credit.mjs';
 import { planRecovery, classifyFailure, recoveryForFailure, recoveryPolicy } from './delegation.mjs';
-import { readRunStatus } from './completion.mjs';
+import { readLogTail, readRunStatus } from './completion.mjs';
 import { materializeArtifacts } from './artifact-commit.mjs';
 import { getAdapter } from './runtime-adapter.mjs';
 import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
@@ -56,6 +56,8 @@ export { defaultDispatch } from './runtimes/agent-dispatch.mjs';
 const UNSURE_POLICY_REF = 'jev-unsure-policy/2026-12-01';
 const UNSURE_POLICY_DEFAULTS = Object.freeze({ low: 'proceed', moderateMaxConfidence: 0.4, high: 'hold' });
 const STATUS_ERROR_LIMIT = 5;
+const ORPHAN_GRACE_MS = 2 * 60 * 1000;
+const ORPHAN_CONFIRM_MS = 60 * 1000;
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
   assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
@@ -1088,6 +1090,7 @@ export function createAssessor(overrides = {}) {
     }),
     readRoles: overrides.readRoles || loadRoles,
     readVerdicts: overrides.readVerdicts || ((jobs) => readVerdicts(jobs, { exec: overrides.exec })),
+    readProcessLines: overrides.readProcessLines || readProcessLines,
     readRunStatus: overrides.readRunStatus || ((root, branch) => readRunStatus(root, branch, { exec: overrides.exec })),
     readStatus: overrides.readStatus || (async ({ task, steps }) => {
       const { runtime, ref, branch } = steps.dispatch || {};
@@ -1116,6 +1119,7 @@ export function createAssessor(overrides = {}) {
     crashAfter: overrides.crashAfter || null
   };
   const { store } = deps;
+  const orphanSuspects = new Map();
   let previousPlanIntakeError;
 
   if (!deps.readRegistryVersion) deps.readRegistryVersion = () => { const s = deps.readRegistrySnapshot(); return s ? s.version : null; };
@@ -1677,7 +1681,8 @@ export function createAssessor(overrides = {}) {
       const failedAt = completedAt || iso(deps.now());
       const failureClass = statusError || artifactError
         ? { class: statusError ? 'network' : 'task', signal: statusError || artifactError, exitCode, commits }
-        : classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null, commits: commits ?? evidence.commits ?? null });
+        : classifyFailure({ log: log || summary, exitCode: exitCode ?? evidence.exitCode ?? null,
+          commits: commits ?? evidence.commits ?? null, orphaned: evidence.orphaned === true });
       // A stopped worker's 402 is capacity evidence even if the task's plan
       // became stale or the recovery advice is still pending.
       if (failureClass.class === 'credits' && agent) {
@@ -1954,12 +1959,27 @@ export function createAssessor(overrides = {}) {
       const registryVersion = deps.readRegistryVersion();
       const triggered = [];
       // Consume runtime completions before checking freed capacity.
+      const pendingCompletions = [];
+      const localStatuses = new Map();
+      // Poll local statuses first so the process sample is shared and only taken for running jobs.
       for (const pending of store.list()) {
         if (pending.state !== 'dispatched') continue;
         const { claim, ...recorded } = pending.steps.completion || {};
         if (Date.parse(claim?.until) > now) continue;
-        const { branch, runtime, agent } = pending.steps.dispatch || {};
+        const runtime = pending.steps.dispatch?.runtime;
         const remote = runtime && runtime !== 'agent-dispatch';
+        const key = `${pending.id}:${pending.run}`;
+        pendingCompletions.push({ pending, recorded, remote, key });
+        if (!remote) localStatuses.set(key, await deps.readStatus(pending));
+      }
+      for (const key of orphanSuspects.keys()) {
+        if (localStatuses.get(key)?.state !== 'running') orphanSuspects.delete(key);
+      }
+      const processLines = [...localStatuses.values()].some((status) => status?.state === 'running')
+        ? deps.readProcessLines() : null;
+      const sampledAt = deps.now();
+      for (const { pending, recorded, remote, key } of pendingCompletions) {
+        const { branch, agent, at } = pending.steps.dispatch || {};
         // An ingested bridge result or exhausted poll sequence can be finalized after a restart.
         const resume = remote && (recorded.artifactsIngested || recorded.statusError);
         let status;
@@ -1974,12 +1994,29 @@ export function createAssessor(overrides = {}) {
           }
           if (statusError) status = null;
         } else {
-          status = await deps.readStatus(pending);
+          status = localStatuses.get(key);
+        }
+        let orphaned = false;
+        if (!remote && status?.state === 'running' && processLines !== null) {
+          if (!agent || !branch || !(sampledAt - Date.parse(at) > ORPHAN_GRACE_MS)
+            || dispatcherRunning(processLines, agent, branch)) {
+            orphanSuspects.delete(key);
+          } else {
+            const firstSeen = orphanSuspects.get(key);
+            if (firstSeen === undefined) orphanSuspects.set(key, sampledAt);
+            else if (sampledAt - firstSeen >= ORPHAN_CONFIRM_MS) {
+              // The dispatcher may have written a final status just before exiting.
+              status = await deps.readStatus(pending);
+              orphaned = status?.state === 'running';
+              if (orphaned) status = { state: 'failed', exit: null, commits: null, finished: iso(sampledAt), worktree: status.worktree };
+              else orphanSuspects.delete(key);
+            }
+          }
         }
         const terminal = ['done', 'failed', 'setup-failed', 'timeout'].includes(status?.state);
         if (!remote && !terminal) continue;
         const observation = terminal ? { completedAt: status.finished || (remote && status.at) || iso(now), commits: status.commits,
-          branch, state: status.state, exit: status.exit } : { branch };
+          branch, state: status.state, exit: status.exit, ...(orphaned && { orphaned: true }) } : { branch };
         let job = store.claimCompletion(pending.id, observation, { run: pending.run, now: deps.now(), leaseMs: deps.config.leaseMs, statusError });
         if (!job) {
           if (remote && status?.state === 'question') {
@@ -1989,6 +2026,7 @@ export function createAssessor(overrides = {}) {
           }
           continue;
         }
+        if (orphaned) orphanSuspects.delete(key);
         let { claim: _claim, ...completion } = job.steps.completion;
         if (completion.artifactsIngested || completion.statusError) status = completion;
         try {
@@ -2026,8 +2064,10 @@ export function createAssessor(overrides = {}) {
           } else {
             const error = status.artifactError || completion.statusError;
             const result = await api.failure({ assessmentId: job.id, stopped: !completion.statusError,
-              summary: `worker ${status.state} on ${branch}: ${error ? `${error}, ` : ''}exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`,
-              log: status.logTail, exitCode: status.exit, commits: status.commits,
+              summary: orphaned
+                ? `worker dispatcher not running on ${branch}: run ended without a final status (killed or host restart)`
+                : `worker ${status.state} on ${branch}: ${error ? `${error}, ` : ''}exit ${status.exit ?? 'unknown'}, commits ${status.commits ?? 'unknown'}`,
+              log: orphaned ? await readLogTail(status.worktree) : status.logTail, exitCode: status.exit, commits: status.commits,
               evidence: completion });
             if (!result.ok) {
               const current = store.get(job.id);
