@@ -101,6 +101,23 @@ export function consistent(reportMd, verdict) {
       || (!allowNote && /\bnotes?\b/i.test(stripped))
       || /\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+\b/.test(plain);
   };
+  // Parse one or more leading absence sentences on a line and collect every
+  // declared severity; any unqualified sentence ("No findings.", "None.") covers all.
+  const parseAbsence = (text) => {
+    let rest = text;
+    let matched = false;
+    let all = false;
+    const severities = new Set();
+    while (rest) {
+      const match = absence.exec(rest);
+      if (!match) break;
+      matched = true;
+      if (!match[1]) all = true;
+      else for (const word of match[1].toLowerCase().match(severityWords)) severities.add(word.replace(' ', '-'));
+      rest = (match[2] || '').trim();
+    }
+    return matched ? { severities: all ? null : severities, trailing: rest } : null;
+  };
   for (const line of reportMd.split(/\r?\n/)) {
     if (/^\s*(```|~~~)/.test(line)) {
       if (section && !inFinding) return false;
@@ -113,14 +130,12 @@ export function consistent(reportMd, verdict) {
     const entry = heading?.[2] || (section && /^\s*[-*+]\s+(.+)$/.exec(line)?.[1]);
     const clean = (entry || line.replace(/^\s*\|\s*/, '')).replace(/[*`]/g, '').trim();
     const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.),;!'—–-]|$)/i.exec(clean)?.[1];
-    // The declaration may be the whole line, or the first sentence of a prose line.
-    // It counts only when the trailing prose does not hide a finding.
-    const declared = absence.exec(clean);
-    const absentSeverities = declared?.[1]
-      ? new Set(declared[1].toLowerCase().match(severityWords).map((term) => term.replace(' ', '-')))
-      : null;
+    // The declaration may be leading absence sentences of a prose line.
+    // Lines inside a finding body are detail and never declare absence.
+    const declared = !heading && !inFinding ? parseAbsence(clean) : null;
+    const absentSeverities = declared?.severities ?? null;
     const allowTrailingNote = absentSeverities?.size === 2 && !absentSeverities.has('note');
-    const absenceDeclared = !!declared && !hidesFinding(declared[2] || '', allowTrailingNote);
+    const absenceDeclared = !!declared && !hidesFinding(declared.trailing, allowTrailingNote);
     if (!heading && absenceDeclared && absentSeverities
         && verdict.findings.some((finding) => absentSeverities.has(finding.severity))) return false;
     if (section && !heading) {
