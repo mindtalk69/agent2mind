@@ -1060,3 +1060,113 @@ test('redacts a bearer token echoed by successful A2A task data', async (t) => {
   assert.doesNotMatch(JSON.stringify(dispatched), new RegExp(token));
   assert.doesNotMatch(JSON.stringify(status), new RegExp(token));
 });
+
+test('redacts the exact token before secret patterns in errors, status and artifacts', async () => {
+  const token = 'sk-live0123456789abcd';
+  const other = 'sk-other0123456789';
+  let mode = 'error';
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example', tokenRef: 'ref' } },
+    resolveToken: () => token,
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      const { method } = JSON.parse(init.body);
+      if (method === 'SendMessage') {
+        if (mode === 'error') {
+          return Response.json({ error: { code: -32000, message: `auth failed for ${token} and TOKEN=${token}` } });
+        }
+        return Response.json({ result: taskResult('submitted') });
+      }
+      return Response.json({ result: taskResult('completed', {
+        status: { message: { parts: [{ text: `echo ${token} TOKEN=${token} ${other}` }] } },
+        task: { artifacts: [{ artifactId: 'log', parts: [{ text: `log ${token} TOKEN=${token} ${other}` }] }] }
+      }) });
+    }
+  });
+  const failed = await adapter.dispatch({ task, lane, job });
+  assert.deepEqual(failed, {
+    ok: false,
+    error: 'a2a_protocol',
+    detail: 'auth failed for …redacted… and TOKEN=…redacted…'
+  });
+  mode = 'ok';
+  const dispatched = await adapter.dispatch({ task, lane, job });
+  assert.equal(dispatched.ok, true);
+  const status = await adapter.status({ lane, ref: dispatched.ref });
+  assert.equal(status.detail, 'echo …redacted… TOKEN=…redacted… sk-…6789');
+  assert.equal(status.artifacts[0].parts[0].text, 'log …redacted… TOKEN=…redacted… sk-…6789');
+  for (const value of [failed, dispatched, status]) {
+    const serialized = JSON.stringify(value);
+    assert.ok(!serialized.includes(token));
+    assert.ok(!serialized.includes('sk-…abcd'));
+    assert.ok(!serialized.includes(other));
+  }
+});
+
+test('review artifacts keep the exact expected report and verdict paths', async () => {
+  const reportPath = 'tasks/reviews/sk-abcdef12-review.md';
+  const verdictPath = 'tasks/reviews/sk-abcdef12-review.verdict.json';
+  const review = { ...reviewTask, reviewOf: { ...reviewTask.reviewOf, reportPath } };
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      const { method } = JSON.parse(init.body);
+      if (method === 'SendMessage') return Response.json({ result: taskResult('submitted') });
+      return Response.json({ result: taskResult('completed', { task: { artifacts: [
+        { name: reportPath, parts: [{ text: '# Findings\n' }] },
+        { name: verdictPath, parts: [{ text: '{"verdict":"accept"}' }] },
+        { name: 'notes sk-zzzzzzzzzzzz.md', parts: [{ text: 'notes\n' }] }
+      ] } }) });
+    }
+  });
+  const exec = async (_command, args) => ({ stdout: args.includes('--name-only') ? '' : 'diff' });
+  const dispatched = await adapter.dispatch({ task: review, lane, job, exec });
+  assert.equal(dispatched.ok, true);
+  const status = await adapter.status({ task: review, lane, ref: dispatched.ref });
+  assert.deepEqual(status.artifacts, [
+    { path: reportPath, text: '# Findings\n' },
+    { path: verdictPath, text: '{"verdict":"accept"}' },
+    { path: 'notes sk-…zzzz.md', text: 'notes\n' }
+  ]);
+});
+
+test('dispatch rejects an oversized brief from stat without reading it', async () => {
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://agent.example' } },
+    fetchImpl: async () => assert.fail('an oversized brief must not call A2A')
+  });
+  const read = async () => assert.fail('an oversized brief must not be read');
+  const stat = async () => ({ size: 256 * 1024 + 1 });
+  assert.deepEqual(
+    await adapter.dispatch({ task: { ...task, brief: '/briefs/large.md', briefText: '' }, lane, read, stat }),
+    { ok: false, error: 'a2a_brief_too_large' }
+  );
+  assert.deepEqual(
+    await adapter.dispatch({
+      task: { ...task, brief: '/briefs/grew.md', briefText: '' },
+      lane,
+      read: async () => 'x'.repeat(256 * 1024 + 1),
+      stat: async () => ({ size: 1 })
+    }),
+    { ok: false, error: 'a2a_brief_too_large' }
+  );
+});
+
+test('review context escapes DEL in unsafe path listings', async () => {
+  let message;
+  const adapter = captureReviewMessage((text) => { message = text; });
+  const exec = async (_command, args) => {
+    if (args.includes('--diff-filter=T')) return { stdout: 'del\u007ftype.md\0' };
+    if (args.includes('--name-only')) return { stdout: 'del\u007fname.md\0' };
+    return { stdout: 'diff' };
+  };
+  assert.equal((await adapter.dispatch({ task: reviewTask, lane, job, exec })).ok, true);
+  assert.ok(message.includes('- "del\\u007fname.md": unsafe path'));
+  assert.ok(message.includes('- "del\\u007ftype.md": unsafe path'));
+  assert.ok(!message.includes('\u007f'));
+});

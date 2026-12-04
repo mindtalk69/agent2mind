@@ -2,7 +2,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat as statFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import * as P from '../paths.mjs';
 import { verdictPathFor } from '../review-verdict.mjs';
@@ -136,7 +136,9 @@ function cleanString(value, token) {
 }
 
 function cleanText(value, token) {
-  return redactToken(redactSecrets(String(value ?? '')), token);
+  // The exact token must go first: redactSecrets would otherwise shorten a
+  // secret-shaped token so redactToken can no longer match it, leaving its tail.
+  return redactSecrets(redactToken(String(value ?? ''), token));
 }
 
 function redactToken(text, token) {
@@ -188,12 +190,14 @@ function rpcResult(data, token) {
   return { ok: true, data: data && Object.hasOwn(data, 'result') ? data.result : data };
 }
 
-async function loadBrief(task, read) {
+async function loadBrief(task, read, stat) {
   let text = task?.briefText;
   if (typeof text !== 'string' || !text) {
     if (typeof task?.brief !== 'string' || !task.brief) return { ok: false, error: 'a2a_brief_unreadable' };
-    try { text = await read(task.brief, 'utf8'); }
-    catch { return { ok: false, error: 'a2a_brief_unreadable' }; }
+    try {
+      if ((await stat(task.brief)).size > briefLimit) return { ok: false, error: 'a2a_brief_too_large' };
+      text = await read(task.brief, 'utf8');
+    } catch { return { ok: false, error: 'a2a_brief_unreadable' }; }
   }
   if (!text) return { ok: false, error: 'a2a_brief_unreadable' };
   if (Buffer.byteLength(text) > briefLimit) return { ok: false, error: 'a2a_brief_too_large' };
@@ -226,7 +230,7 @@ async function reviewMessage(task, text, exec) {
     ], { encoding: 'utf8', maxBuffer: reviewNamesBufferLimit, timeout: 5000 });
     for (const path of names.split('\0').slice(0, -1)) {
       if (hasControlChar(path)) {
-        omitted.push(`- ${JSON.stringify(path)}: unsafe path`);
+        omitted.push(`- ${JSON.stringify(path).replaceAll('\u007f', '\\u007f')}: unsafe path`);
         continue;
       }
       const blob = await exec('git', ['-C', task.projectRoot, 'show', `${head}:${path}`], {
@@ -258,7 +262,7 @@ async function reviewMessage(task, text, exec) {
     ], { encoding: 'utf8', maxBuffer: reviewNamesBufferLimit, timeout: 5000 });
     for (const path of typeChanged.split('\0').slice(0, -1)) {
       omitted.push(hasControlChar(path)
-        ? `- ${JSON.stringify(path)}: unsafe path`
+        ? `- ${JSON.stringify(path).replaceAll('\u007f', '\\u007f')}: unsafe path`
         : `- ${path}: type changed`);
     }
   } catch {
@@ -280,7 +284,10 @@ async function reviewMessage(task, text, exec) {
   };
 }
 
-function reviewArtifacts(artifacts, token) {
+function reviewArtifacts(artifacts, token, reportPath) {
+  const expected = typeof reportPath === 'string' && reportPath
+    ? [reportPath, verdictPathFor(reportPath)]
+    : [];
   const files = [];
   let nonTextParts = 0;
   for (const artifact of artifacts) {
@@ -290,7 +297,8 @@ function reviewArtifacts(artifacts, token) {
       else nonTextParts++;
     }
     if (typeof artifact?.name === 'string') {
-      files.push({ path: cleanText(artifact.name, token), text: cleanText(text, token) });
+      const path = expected.includes(artifact.name) ? artifact.name : cleanText(artifact.name, token);
+      files.push({ path, text: cleanText(text, token) });
     }
   }
   return { files, nonTextParts };
@@ -450,13 +458,13 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch, n
     return payload && payload.task ? payload.task : payload;
   }
 
-  async function dispatch({ task, lane, job, exec = execGit, read = readFile } = {}) {
+  async function dispatch({ task, lane, job, exec = execGit, read = readFile, stat = statFile } = {}) {
     const isReview = task?.taskType === 'review';
     const reviewOf = task?.reviewOf;
     if (isReview && ['base', 'head', 'reportPath'].some((key) => typeof reviewOf?.[key] !== 'string' || !reviewOf[key])) {
       return { ok: false, error: 'a2a_review_incomplete' };
     }
-    const brief = await loadBrief(task, read);
+    const brief = await loadBrief(task, read, stat);
     if (!brief.ok) return brief;
     let text = `# Task ${task.id ?? ''}: ${task.objective ?? ''}\n\n${brief.text}`;
     if (isReview) {
@@ -529,7 +537,9 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch, n
     const state = own(states, rawState) ? states[rawState] : 'unknown';
     const artifacts = Array.isArray(a2aTask?.artifacts) ? a2aTask.artifacts : [];
     const isReview = task?.taskType === 'review' || ref?.review === true;
-    const review = state === 'done' && isReview ? reviewArtifacts(artifacts, conn.token) : null;
+    const review = state === 'done' && isReview
+      ? reviewArtifacts(artifacts, conn.token, task?.reviewOf?.reportPath)
+      : null;
     let detail = messageText(statusInfo && statusInfo.message);
     if (review?.nonTextParts) {
       detail = [detail, `nonTextParts: ${review.nonTextParts}`].filter(Boolean).join('\n');
