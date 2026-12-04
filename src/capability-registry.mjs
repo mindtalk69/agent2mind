@@ -96,7 +96,7 @@ export function buildModelProfile(identity, records, { now = Date.now(), config 
 // means "this source did not report it", so it is not a value and cannot create a conflict.
 function resolveField(f, now) {
   // A source that says it republishes another (modelgrep -> openrouter) is not a second
-  // origin when that source reported the same field. Conflicts still count every value.
+  // origin when that source reported the same field.
   const reported = f.observations.filter((o) => o.value != null);
   const present = new Set(reported.map((o) => o.origin));
   for (const o of reported) {
@@ -104,11 +104,22 @@ function resolveField(f, now) {
     if (up && o.origin === o.source) o.origin = up;
   }
   const byOrigin = new Map();
-  for (const o of reported) if (!byOrigin.has(o.origin)) byOrigin.set(o.origin, o);
+  for (const o of reported) {
+    const current = byOrigin.get(o.origin);
+    if (!current || (current.source !== o.origin && o.source === o.origin)) byOrigin.set(o.origin, o);
+  }
   const distinct = [...byOrigin.values()];
   f.independentOrigins = distinct.map((o) => o.origin);
   f.republished = reported.filter((o) => o.source !== o.origin).map((o) => o.source);
-  const values = new Set(reported.map((o) => o.value));
+  const values = new Set();
+  const republishedDiffers = [];
+  for (const { source, origin, value } of reported) {
+    const representative = byOrigin.get(origin);
+    // A copy only contributes a value when the origin did not report one itself.
+    if (source === origin || representative.source !== origin) values.add(value);
+    else if (value !== representative.value) republishedDiffers.push({ source, value });
+  }
+  if (republishedDiffers.length) f.republishedDiffers = republishedDiffers;
   f.conflict = values.size > 1;
   const pick = distinct[0];
   f.value = f.conflict || !pick ? null : pick.value;

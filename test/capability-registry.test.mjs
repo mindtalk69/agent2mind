@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { requestedIdentity } from '../src/model-evidence.mjs';
-import { buildModelProfile, buildSnapshot, createRegistryStore, refreshRegistry, describeWorker, originOf, createRegistryScheduler } from '../src/capability-registry.mjs';
+import { buildModelProfile, buildSnapshot, catalogChecks, createRegistryStore, refreshRegistry, describeWorker, originOf, createRegistryScheduler } from '../src/capability-registry.mjs';
 import { buildCapabilities } from '../src/capabilities.mjs';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
@@ -30,9 +30,41 @@ test('republished benchmark is one origin, not two confirmations', () => {
   assert.equal(originOf('modelgrep', 'artificial_analysis_x'), 'artificial-analysis');
 });
 
+test('the original benchmark determines the field even when a republished score differs', () => {
+  const metric = 'artificial_analysis_intelligence_index';
+  const official = ev('artificial-analysis', [{ metric, value: 55, version: 'v5' }]);
+  const copy = ev('openrouter', [{ metric, value: 57 }]);
+  const config = { expiryBySource: { 'artificial-analysis': 2 * H } };
+  for (const records of [[copy, official], [official, copy]]) {
+    const snapshot = buildSnapshot({
+      caps: caps([['p', [lane('codex', 'gpt-6.2-sol', { effort: 'high' })]]]),
+      evidenceByModel: { 'gpt-6-2-sol-high': records }, now: NOW, config
+    });
+    const f = snapshot.models['gpt-6-2-sol-high'].fields[metric];
+    assert.equal(f.conflict, false);
+    assert.equal(f.value, 55);
+    assert.equal(f.benchmarkVersion, 'v5');
+    assert.equal(f.expiresAt, new Date(NOW + H).toISOString());
+    assert.deepEqual(f.republishedDiffers, [{ source: 'openrouter', value: 57 }]);
+    assert.equal(f.observations.length, 2);
+    assert.equal(catalogChecks(snapshot, 'p/codex').checks.find((c) => c.id === 'contradictions').status, 'pass');
+  }
+});
+
+test('conflicting republishers of an absent origin pick no winner', () => {
+  const metric = 'artificial_analysis_intelligence_index';
+  const m = buildModelProfile(id, [ev('openrouter', [{ metric, value: 55 }]), ev('modelgrep', [{ metric, value: 57 }])], { now: NOW });
+  const f = m.fields[metric];
+  assert.deepEqual(f.independentOrigins, ['artificial-analysis']);
+  assert.equal(f.conflict, true);
+  assert.equal(f.value, null);
+  assert.deepEqual(f.republishedDiffers ?? [], []);
+});
+
 test('conflicting origins keep every observation and pick no winner', () => {
-  const m = buildModelProfile(id, [ev('artificial-analysis', [{ metric: 'context_length_tokens', value: 200000 }]), ev('modelgrep', [{ metric: 'context_length_tokens', value: 128000 }])], { now: NOW });
-  const f = m.fields.context_length_tokens;
+  const metric = 'modelgrep_coding_composite';
+  const m = buildModelProfile(id, [ev('modelgrep-ranking', [{ metric, value: 55 }]), ev('other', [{ metric, value: 57 }])], { now: NOW });
+  const f = m.fields[metric];
   assert.equal(f.conflict, true);
   assert.equal(f.value, null);
   assert.equal(f.observations.length, 2);
@@ -258,7 +290,10 @@ test('openrouter: exact id only, per-token prices become per-million, modelgrep 
   assert.deepEqual(prof.fields['pricing.input'].independentOrigins, ['openrouter']);
   assert.deepEqual(prof.fields['pricing.input'].republished, ['modelgrep']);
   const mg2 = modelgrepEvidence(idm, { ok: true, fetchedAt: or.fetchedAt, model: { id: 'deepseek/deepseek-v4-pro-0813', pricing: { input: 0.2 } } });
-  assert.equal(buildModelProfile(idm, [or, mg2], { now: NOW }).fields['pricing.input'].conflict, true);
+  const price = buildModelProfile(idm, [mg2, or], { now: NOW }).fields['pricing.input'];
+  assert.equal(price.conflict, false);
+  assert.equal(price.value, 0.111);
+  assert.deepEqual(price.republishedDiffers, [{ source: 'modelgrep', value: 0.2 }]);
 });
 
 test('coordination events carry a valid snapshot version only; never invented', async () => {
