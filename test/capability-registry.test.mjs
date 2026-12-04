@@ -306,9 +306,16 @@ test('coordination events carry a valid snapshot version only; never invented', 
 
 test('catalog checks: scoped, never executed, unknown is not pass, untested listed', async () => {
   const { catalogChecks } = await import('../src/capability-registry.mjs');
-  const agents = [{ id: 'pi', ready: true, dispatchable: true, observedModel: 'glm', currentModel: 'm1' }];
-  const snap = buildSnapshot({ caps: caps([['p', [lane('pi', 'm1', { shell: true })]]], agents), now: NOW,
-    evidenceByModel: { m1: [ev('openrouter', [{ metric: 'capability.tools', value: true, kind: 'advertised' }, { metric: 'context_length_tokens', value: 1 }]), ev('modelgrep', [{ metric: 'context_length_tokens', value: 2 }])] } });
+  const configured = 'gpt-6.1-sol';
+  const observedModel = 'gpt-6.2-sol';
+  const snapshot = (available) => buildSnapshot({
+    caps: caps([['p', [lane('pi', configured, { shell: true })]]], [
+      { id: 'pi', ready: true, dispatchable: true, observedModel, models: [{ id: configured, available }] }
+    ]),
+    now: NOW,
+    evidenceByModel: { 'gpt-6-1-sol': [ev('openrouter', [{ metric: 'capability.tools', value: true, kind: 'advertised' }, { metric: 'context_length_tokens', value: 1 }]), ev('modelgrep', [{ metric: 'context_length_tokens', value: 2 }])] }
+  });
+  const snap = snapshot(true);
   snap.version = 'abcabcabcabc';
   const r = catalogChecks(snap, 'p/pi', { requiredTools: ['shell', 'browser'] });
   const st = Object.fromEntries(r.checks.map((c) => [c.id, c.status]));
@@ -316,7 +323,14 @@ test('catalog checks: scoped, never executed, unknown is not pass, untested list
   assert.equal(r.executed, false);
   assert.equal(r.snapshot, 'abcabcabcabc');
   assert.equal(st.identity, 'pass');
-  assert.equal(st.configuration, 'fail', 'configured m1, observed glm');
+  assert.equal(st.configuration, 'pass');
+  assert.equal(r.checks.find((c) => c.id === 'configuration').detail,
+    'configured gpt-6.1-sol; last run used gpt-6.2-sol (any model that runs is acceptable)');
+  for (const [available, expected] of [[false, 'fail'], [null, 'unknown']]) {
+    const checks = catalogChecks(snapshot(available), 'p/pi').checks;
+    assert.equal(checks.find((c) => c.id === 'configuration').status, expected);
+    assert.equal(checks.find((c) => c.id === 'model-available').status, expected);
+  }
   assert.equal(st.contradictions, 'fail');
   assert.equal(st['tool:shell'], 'pass');
   assert.equal(st['tool:browser'], 'unknown');
@@ -334,13 +348,15 @@ test('advice: hard requirements exclude only on known failing values; unknown is
     { id: 'pi', ready: true, dispatchable: true, currentModel: 'small', observedModel: 'glm', health: { score: 60, dispatches: 4 } },
     { id: 'off', ready: false, dispatchable: true, currentModel: 'big' }
   ];
-  const snap = buildSnapshot({ caps: caps([
+  const projects = [
     ['p', [lane('codex', 'big', { lane: 'core implementation', shell: true }), lane('pi', 'small', { lane: 'tests & CI' }), lane('off', 'big', { shell: true })]],
     ['q', [lane('codex', 'small', { lane: 'core implementation', shell: false })]]
-  ], agents), now: NOW, evidenceByModel: {
+  ];
+  const evidenceByModel = {
     big: [ev('openrouter', [{ metric: 'context_length_tokens', value: 400000 }, { metric: 'artificial_analysis_coding_index', value: 60 }])],
-    small: [ev('openrouter', [{ metric: 'context_length_tokens', value: 32000 }])]
-  } });
+    small: [ev('openrouter', [{ metric: 'context_length_tokens', value: 32000 }, { metric: 'artificial_analysis_coding_index', value: 40 }])]
+  };
+  const snap = buildSnapshot({ caps: caps(projects, agents), now: NOW, evidenceByModel });
   snap.version = 'feedfeedfeed';
   const a = adviseWorkers(snap, 'p', { taskType: 'core', tools: ['shell'], minContext: 100000 });
   assert.equal(a.snapshot, 'feedfeedfeed');
@@ -351,11 +367,18 @@ test('advice: hard requirements exclude only on known failing values; unknown is
   assert.match(ex.pi, /context 32000 < 100000/);
   assert.match(ex.off, /not ready/);
   assert.ok(!('pi' in Object.fromEntries(a.alternatives.map((x) => [x.worker, 1]))));
-  // unknown tool stays eligible with an uncertainty; drift costs points
-  const b = adviseWorkers(snap, 'p', { taskType: 'tests', tools: ['shell'] });
-  const pi = [b.selected, ...b.alternatives].find((x) => x.worker === 'pi');
-  assert.ok(pi.uncertainties.includes('tool "shell" not declared'));
-  assert.ok(pi.points.some((p) => p.points === -10));
+  const piAdvice = (snapshot) => {
+    const b = adviseWorkers(snapshot, 'p', { taskType: 'tests', tools: ['shell'] });
+    return [b.selected, ...b.alternatives].find((x) => x.worker === 'pi');
+  };
+  const pi = piAdvice(snap);
+  assert.deepEqual(pi.uncertainties, ['model availability for this agent unknown', 'tool "shell" not declared']);
+  assert.ok(pi.points.some((p) => p.factor.endsWith('coding_index 40') && p.points === 8));
+  for (const observedModel of ['small', undefined]) {
+    const peers = agents.map((agent) => agent.id === 'pi' ? { ...agent, observedModel } : agent);
+    const other = buildSnapshot({ caps: caps(projects, peers), now: NOW, evidenceByModel });
+    assert.deepEqual(piAdvice(other), pi);
+  }
   // project isolation: in q, codex has shell false and is excluded
   const c = adviseWorkers(snap, 'q', { tools: ['shell'] });
   assert.equal(c.none, true);
@@ -424,8 +447,11 @@ test('jevEvidence: real values per candidate, null for unknown, conflicts named'
   assert.equal(pi.facts.tools, true);
   assert.equal(pi.facts.priceInputUsdPerM, null);
   assert.equal(pi.loggedOutcomes.dispatches, 44);
-  assert.ok(pi.catalogChecks.includes('configuration:fail'));
-  assert.deepEqual(e.candidates[1], { worker: 'ghost', registered: false });
+  assert.ok(pi.catalogChecks.includes('configuration:pass'));
+  assert.equal(pi.modelMatch, 'not-required');
+  assert.equal(pi.observedModel, null);
+  assert.equal(pi.observedModelNote, 'last run used glm; any model that runs and completes the task is acceptable');
+  assert.deepEqual(e.candidates[1], { worker: 'ghost', registered: false, modelMatch: 'not-required', observedModel: null });
   assert.equal(jevEvidence(null, 'p', ['pi']).capabilitySnapshot, null);
 });
 

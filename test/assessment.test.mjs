@@ -907,8 +907,9 @@ test('JEV receives the real values from the snapshot, and the request names it',
   assert.equal(candidate.lane, 'core');
   assert.equal(candidate.configuredModel, 'gpt-5.6-sol');
   assert.equal(candidate.reasoning, 'high');
-  assert.equal(candidate.observedModel, 'gpt-5.6-sol');
-  assert.equal(candidate.modelMatch, 'same');
+  assert.equal(candidate.observedModel, null);
+  assert.equal(candidate.modelMatch, 'not-required');
+  assert.equal(candidate.observedModelNote, 'last run used the configured model');
   assert.equal(candidate.canRunConfiguredModel, true);
   assert.equal(candidate.ready, true);
   assert.equal(candidate.dispatchable, true);
