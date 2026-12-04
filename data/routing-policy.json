@@ -3,7 +3,7 @@
   "maxAgents": 3,
   "coordinators": ["claude", "hermes", "jev"],
   "rules": {
-    "core": ["codex", "goose", "dsh", "opencode", "grok", "muse", "qwen", "cline"],
+    "core": ["codex", "goose", "dsh", "opencode", "grok", "muse", "qwen", "cline", "agy"],
     "ui": ["agy", "opencode", "codex", "grok"],
     "tests": ["pi", "dsh", "opencode", "goose", "codex"],
     "docs": ["muse", "dsh", "agy", "kimi"],
