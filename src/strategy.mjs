@@ -8,7 +8,7 @@ import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolic
 import { defaultTarget, providerById, providerEnvExports, providerEnvExportInfo, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
 import { azureOpenAIResourceRoot, sameEndpoint } from './provider-adapters.mjs';
 import { plan as planProviders, apply as applyProviders } from './provider-apply.mjs';
-import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig, dispatcherBranches } from './scan.mjs';
+import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig, dispatcherBranches, readPiSettings, qualifyPiModel } from './scan.mjs';
 import { foundryGooseEndpoint } from './provider-kinds.mjs';
 import { backupFile } from './backup.mjs';
 
@@ -224,7 +224,14 @@ export function compose(agent, opts = {}) {
   // A custom provider (Azure, a gateway) takes the model name from the agent's own config
   // (~/.codex/config.toml, ~/.config/goose/config.yaml); passing --model would point the
   // endpoint at a deployment it does not serve. Keep the flag out so the config keeps working.
-  if (agent.modelFlag && agent.model && !modelOwnedByConfig(agent.id, opts)) parts.push(`${agent.modelFlag} ${agent.model}`);
+  if (agent.modelFlag && agent.model && !modelOwnedByConfig(agent.id, opts)) {
+    let model = agent.model;
+    if (agent.id === 'pi') {
+      const { piSettings = readPiSettings() } = opts;
+      model = qualifyPiModel(model, piSettings?.provider);
+    }
+    parts.push(`${agent.modelFlag} ${model}`);
+  }
   const def = byId(agent.id);
   if (def && def.effort && agent.effort) parts.push(`${def.effort} ${agent.effort}`);
   if (agent.extraFlags) parts.push(agent.extraFlags);
