@@ -145,7 +145,8 @@
       "permissions": [],
       "capabilities": [
         "ui",
-        "review"
+        "review",
+        "core"
       ],
       "verified": "2026-11-20",
       "verifiedAt": "2026-11-27T02:31:46.175Z",
