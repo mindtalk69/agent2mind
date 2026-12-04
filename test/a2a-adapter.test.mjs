@@ -1,4 +1,7 @@
 import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createA2AAdapter } from '../src/runtimes/a2a.mjs';
@@ -6,6 +9,12 @@ import { createA2AAdapter } from '../src/runtimes/a2a.mjs';
 const task = { id: 'task-local', brief: 'Implement the narrow change.' };
 const job = { id: 'job-local' };
 const lane = { a2a: 'local' };
+const reviewTask = {
+  ...task,
+  taskType: 'review',
+  projectRoot: '/tmp/project',
+  reviewOf: { base: 'a123456', head: 'b123456', reportPath: 'tasks/reviews/report.md' }
+};
 
 async function startServer(handler) {
   const server = http.createServer(handler);
@@ -35,6 +44,101 @@ function taskResult(state, extra = {}) {
     ...extra.task
   };
 }
+
+test('review dispatch sends the brief, exact diff and artifact paths and can be polled by reference', async (t) => {
+  const briefDir = await fs.mkdtemp(path.join(os.tmpdir(), 'a2m-a2a-brief-'));
+  t.after(() => fs.rm(briefDir, { recursive: true, force: true }));
+  const brief = path.join(briefDir, 'review.md');
+  await fs.writeFile(brief, 'Review the parser change.');
+  const diff = 'diff --git a/parser.mjs b/parser.mjs\n+const fixed = true;\n';
+  const requests = [];
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [
+          { url: 'https://review.example/other', protocolBinding: 'JSONRPC', tenant: 'other' },
+          { url: 'https://review.example/rpc', protocolBinding: 'JSONRPC', tenant: 'review' }
+        ] });
+      }
+      const packet = JSON.parse(init.body);
+      requests.push({ url: url.pathname, ...packet });
+      return Response.json({ result: taskResult('TASK_STATE_WORKING') });
+    }
+  });
+  const review = { ...reviewTask, brief };
+  const dispatched = await adapter.dispatch({ task: review, lane: { a2a: { endpoint: 'local', tenant: 'review' } }, job,
+    exec: async (command, args) => {
+      assert.equal(command, 'git');
+      assert.deepEqual(args, ['-C', review.projectRoot, 'diff', 'a123456', 'b123456']);
+      return { stdout: diff };
+    }
+  });
+  assert.equal(dispatched.ok, true);
+  const message = requests[0].params.message.parts[0].text;
+  assert.ok(message.startsWith(`Review the parser change.\n\n## Diff (git diff a123456 b123456)\n${diff}`));
+  assert.match(message, /## Reply format\n.*exactly two artifacts/i);
+  assert.match(message, /tasks\/reviews\/report\.md.*Markdown/i);
+  assert.match(message, /tasks\/reviews\/report\.verdict\.json.*JSON/);
+  const ref = JSON.parse(JSON.stringify(dispatched.ref));
+  assert.equal((await adapter.status({ task: review, ref })).state, 'running');
+  assert.equal(requests[1].url, '/rpc');
+  assert.deepEqual(requests[1].params, { id: 'a2a-remote-1', tenant: 'review' });
+});
+
+test('review dispatch rejects diffs over 400 KiB before any request', async () => {
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async () => assert.fail('oversized diff must not call A2A')
+  });
+  for (const exec of [
+    async () => ({ stdout: 'é'.repeat(200 * 1024) + 'x' }),
+    async () => { throw Object.assign(new Error('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }); }
+  ]) {
+    assert.deepEqual(await adapter.dispatch({ task: reviewTask, lane, job, exec }), {
+      ok: false, error: 'a2a_diff_too_large'
+    });
+  }
+});
+
+test('completed review maps named artifacts and counts omitted non-text parts', async () => {
+  const token = 'private-review-token';
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example', tokenRef: 'review-token' } },
+    resolveToken: () => token,
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      const { method } = JSON.parse(init.body);
+      if (method === 'SendMessage') return Response.json({ result: taskResult('TASK_STATE_SUBMITTED') });
+      return Response.json({ result: taskResult('TASK_STATE_COMPLETED', {
+        status: { message: { parts: [{ text: 'Review complete' }] } },
+        task: { artifacts: [
+          { name: 'tasks/reviews/report.md', parts: [{ text: '# Findings\n' }, { text: 'No findings.\n' },
+            { url: 'https://review.example/report.pdf' }] },
+          { name: 'tasks/reviews/report.verdict.json', parts: [{ text: '{"verdict":' }, { text: '"accept"}' }] },
+          { name: '../sk-unvalidated-path.md', parts: [{ text: 'private-review-' }, { text: 'token' }] },
+          { artifactId: 'unnamed', parts: [{ text: 'no path' }] }
+        ] }
+      }) });
+    }
+  });
+  const dispatched = await adapter.dispatch({ task: reviewTask, lane, exec: async () => ({ stdout: 'é'.repeat(200 * 1024) }) });
+  assert.equal(dispatched.ok, true, 'a diff of exactly 400 KiB is allowed');
+  const status = await adapter.status({ ref: dispatched.ref });
+  assert.deepEqual(status, {
+    state: 'done',
+    at: '2026-12-03T05:00:00Z',
+    detail: 'Review complete\nnonTextParts: 1',
+    artifacts: [
+      { path: 'tasks/reviews/report.md', text: '# Findings\nNo findings.\n' },
+      { path: 'tasks/reviews/report.verdict.json', text: '{"verdict":"accept"}' },
+      { path: '../sk-unvalidated-path.md', text: '…redacted…' }
+    ],
+    worktree: false
+  });
+});
 
 test('dispatch, poll working and completed, and cancel through A2A JSON-RPC', async (t) => {
   const calls = [];
@@ -314,15 +418,25 @@ test('uses the first matching interface when no tenant is configured', async (t)
   assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-a']);
 });
 
-test('maps input-required, failure, rejection, cancellation and unknown states', async (t) => {
-  const states = ['input-required', 'auth-required', 'failed', 'rejected', 'canceled', 'future-state'];
+test('maps the v1 and lowercase task states and preserves unknown states', async (t) => {
+  const states = [
+    ['submitted', 'running'], ['TASK_STATE_SUBMITTED', 'running'],
+    ['working', 'running'], ['TASK_STATE_WORKING', 'running'],
+    ['completed', 'done'], ['TASK_STATE_COMPLETED', 'done'],
+    ['failed', 'failed'], ['TASK_STATE_FAILED', 'failed'],
+    ['canceled', 'cancelled'], ['TASK_STATE_CANCELED', 'cancelled'],
+    ['rejected', 'failed'], ['TASK_STATE_REJECTED', 'failed'],
+    ['input-required', 'question'], ['TASK_STATE_INPUT_REQUIRED', 'question'],
+    ['auth-required', 'question'], ['TASK_STATE_AUTH_REQUIRED', 'question'],
+    ['future-state', 'unknown'], ['TASK_STATE_RUNNING', 'unknown'], ['constructor', 'unknown']
+  ];
   let index = 0;
   const server = await startServer(async (request, response) => {
     if (request.url === '/.well-known/agent-card.json') {
       return reply(response, { supportedInterfaces: [{ url: `${server.url}/rpc`, protocolBinding: 'JSONRPC' }] });
     }
     const payload = await body(request);
-    const state = states[index++];
+    const [state] = states[index++];
     return reply(response, {
       jsonrpc: '2.0',
       id: payload.id,
@@ -335,11 +449,10 @@ test('maps input-required, failure, rejection, cancellation and unknown states',
   });
   t.after(server.close);
   const adapter = createA2AAdapter({ endpoints: { local: { url: server.url } } });
-  const expected = ['question', 'question', 'failed', 'failed', 'cancelled', 'unknown'];
-  for (const [index, state] of expected.entries()) {
+  for (const [raw, expected] of states) {
     const result = await adapter.status({ lane, ref: 'a2a-remote-1' });
-    assert.equal(result.state, state);
-    if (index === 0) assert.equal(result.detail, 'Which file should I change?');
+    assert.equal(result.state, expected, raw);
+    if (raw === 'input-required') assert.equal(result.detail, 'Which file should I change?');
   }
 });
 

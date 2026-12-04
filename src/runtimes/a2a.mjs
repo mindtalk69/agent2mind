@@ -1,5 +1,12 @@
 // A2A Protocol 1.0.0: https://a2a-protocol.org/v1.0.0/specification/
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
+import { promisify } from 'node:util';
+import * as P from '../paths.mjs';
+import { verdictPathFor } from '../review-verdict.mjs';
 import { redactSecrets } from '../strategy.mjs';
 
 const A2A_WIRE = Object.freeze({
@@ -39,6 +46,18 @@ const A2A_WIRE = Object.freeze({
 
 const loopbackHosts = new Set(['127.0.0.1', '::1', 'localhost']);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const execGit = promisify(execFile);
+const reviewDiffLimit = 400 * 1024;
+
+export function loadA2AConfig({ file = P.dataFile('runtimes.json') } = {}) {
+  try {
+    const { endpoints } = JSON.parse(readFileSync(file, 'utf8'));
+    return { endpoints };
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
 
 function safeUrl(raw) {
   let url;
@@ -63,6 +82,7 @@ function endpointFor(endpoints, reference) {
   const url = safeUrl(configured.url);
   if (!url) return null;
   return {
+    name,
     url,
     origin: url.origin,
     cardUrl: new URL(A2A_WIRE.agentCardPath, url.origin),
@@ -77,9 +97,11 @@ function cleanString(value, token) {
 }
 
 function cleanText(value, token) {
-  let text = redactSecrets(String(value ?? ''));
-  if (token) text = text.split(String(token)).join('…redacted…');
-  return text;
+  return redactToken(redactSecrets(String(value ?? '')), token);
+}
+
+function redactToken(text, token) {
+  return token ? text.split(token).join('…redacted…') : text;
 }
 
 function cleanValue(value, token) {
@@ -125,6 +147,57 @@ function rpcResult(data, token) {
     return failure('a2a_protocol', data.error.message || `A2A error ${data.error.code || ''}`.trim(), token);
   }
   return { ok: true, data: data && Object.hasOwn(data, 'result') ? data.result : data };
+}
+
+async function reviewMessage(task, exec) {
+  const { base, head, reportPath } = task.reviewOf;
+  if ([base, head].some((ref) => typeof ref !== 'string' || ref.startsWith('-'))) {
+    return { ok: false, error: 'a2a_diff_failed' };
+  }
+
+  let diff;
+  try {
+    ({ stdout: diff } = await exec('git', ['-C', task.projectRoot, 'diff', base, head], {
+      encoding: 'utf8', maxBuffer: reviewDiffLimit, timeout: 5000
+    }));
+  } catch (error) {
+    const tooLarge = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+    return { ok: false, error: tooLarge ? 'a2a_diff_too_large' : 'a2a_diff_failed' };
+  }
+  if (Buffer.byteLength(diff) > reviewDiffLimit) return { ok: false, error: 'a2a_diff_too_large' };
+
+  let brief = String(task.briefText ?? task.brief ?? '');
+  if (task.briefText == null && isAbsolute(brief)) {
+    try { brief = await readFile(brief, 'utf8'); }
+    catch { return { ok: false, error: 'a2a_brief_unreadable' }; }
+  }
+
+  return {
+    ok: true,
+    text: [
+      brief,
+      `## Diff (git diff ${base} ${head})\n${diff}`,
+      '## Reply format\nReturn exactly two artifacts. Set the A2A Artifact `name` field to the exact path below and put the contents in text parts.',
+      `- ${reportPath} (Markdown)\n- ${verdictPathFor(reportPath)} (JSON)`,
+      'Include verdict, reviewer, task, base, head, findings, checks, and unverified in the JSON. Each finding has id, severity, file, line, and summary.'
+    ].join('\n\n')
+  };
+}
+
+function reviewArtifacts(artifacts, token) {
+  const files = [];
+  let nonTextParts = 0;
+  for (const artifact of artifacts) {
+    let text = '';
+    for (const part of Array.isArray(artifact?.parts) ? artifact.parts : []) {
+      if (typeof part?.text === 'string') text += part.text;
+      else nonTextParts++;
+    }
+    if (typeof artifact?.name === 'string') {
+      files.push({ path: redactToken(artifact.name, token), text: redactToken(text, token) });
+    }
+  }
+  return { files, nonTextParts };
 }
 
 export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } = {}) {
@@ -208,7 +281,7 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
       token: auth.token,
       serviceUrl: safeUrl(service.url),
       binding: service.protocolBinding,
-      tenant: typeof service.tenant === 'string' ? service.tenant : ''
+      tenant: typeof service.tenant === 'string' ? service.tenant : undefined
     };
   }
 
@@ -254,14 +327,21 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     return payload && payload.task ? payload.task : payload;
   }
 
-  async function dispatch({ task, lane, job } = {}) {
+  async function dispatch({ task, lane, job, exec = execGit } = {}) {
+    const isReview = task?.taskType === 'review';
+    let text = String(task?.brief || '');
+    if (isReview && task.reviewOf?.base && task.reviewOf?.head) {
+      const message = await reviewMessage(task, exec);
+      if (!message.ok) return message;
+      text = message.text;
+    }
     const conn = await connection(lane);
     if (!conn.ok) return conn;
     const result = await call(conn, 'send', {
       message: {
         messageId: randomUUID(),
         role: A2A_WIRE.role,
-        parts: [{ text: String(task && task.brief || '') }],
+        parts: [{ text }],
         metadata: {
           taskId: String(task && task.id || ''),
           jobId: String(job && job.id || '')
@@ -274,17 +354,32 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
     if (!a2aTask || typeof a2aTask.id !== 'string' || !a2aTask.id) {
       return failure('a2a_protocol', 'A2A SendMessage did not return a task', conn.token);
     }
-    return cleanValue({
+    const dispatched = cleanValue({
       ok: true,
       ref: a2aTask.id,
       detail: messageText(a2aTask.status && a2aTask.status.message) || 'A2A task submitted'
     }, conn.token);
+    if (isReview) {
+      // Assessment persists the ref and polls without the original lane.
+      dispatched.ref = {
+        id: redactToken(a2aTask.id, conn.token),
+        endpoint: redactToken(conn.endpoint.name, conn.token),
+        ...(conn.tenant !== undefined && { tenant: redactToken(conn.tenant, conn.token) })
+      };
+    }
+    return dispatched;
   }
 
-  async function status({ lane, ref } = {}) {
-    const conn = await connection(lane);
+  async function taskConnection(lane, ref) {
+    const target = ref && typeof ref === 'object' ? ref : { id: ref };
+    const conn = await connection(lane ?? { a2a: target });
+    return conn.ok ? { ...conn, taskId: String(target.id || '') } : conn;
+  }
+
+  async function status({ task, lane, ref } = {}) {
+    const conn = await taskConnection(lane, ref);
     if (!conn.ok) return conn;
-    const result = await call(conn, 'get', { id: String(ref || '') });
+    const result = await call(conn, 'get', { id: conn.taskId });
     if (!result.ok) return result;
     const a2aTask = taskOf(result.data);
     const rawState = String(a2aTask && a2aTask.status && a2aTask.status.state || '')
@@ -303,19 +398,29 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch } 
       cancelled: 'cancelled'
     };
     const statusInfo = a2aTask && a2aTask.status;
-    return cleanValue({
-      state: states[rawState] || 'unknown',
-      at: statusInfo && statusInfo.timestamp || null,
-      detail: messageText(statusInfo && statusInfo.message),
-      artifacts: Array.isArray(a2aTask && a2aTask.artifacts) ? a2aTask.artifacts : [],
-      worktree: false
-    }, conn.token);
+    const state = own(states, rawState) ? states[rawState] : 'unknown';
+    const artifacts = Array.isArray(a2aTask?.artifacts) ? a2aTask.artifacts : [];
+    const isReview = task ? task.taskType === 'review' : typeof ref?.endpoint === 'string';
+    const review = state === 'done' && isReview ? reviewArtifacts(artifacts, conn.token) : null;
+    let detail = messageText(statusInfo && statusInfo.message);
+    if (review?.nonTextParts) {
+      detail = [detail, `nonTextParts: ${review.nonTextParts}`].filter(Boolean).join('\n');
+    }
+    return {
+      ...cleanValue({
+        state,
+        at: statusInfo && statusInfo.timestamp || null,
+        detail,
+        worktree: false
+      }, conn.token),
+      artifacts: review ? review.files : cleanValue(artifacts, conn.token)
+    };
   }
 
   async function cancel({ lane, ref } = {}) {
-    const conn = await connection(lane);
+    const conn = await taskConnection(lane, ref);
     if (!conn.ok) return conn;
-    const result = await call(conn, 'cancel', { id: String(ref || '') });
+    const result = await call(conn, 'cancel', { id: conn.taskId });
     if (!result.ok) return result;
     const a2aTask = taskOf(result.data);
     return cleanValue({
