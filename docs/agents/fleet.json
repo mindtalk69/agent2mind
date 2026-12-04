@@ -219,7 +219,7 @@
     {
       "agent": "qwen",
       "lane": "core implementation",
-      "model": "Qwen3.8-Flash",
+      "model": "Qwen4-Max",
       "ready": true,
       "dispatchable": true,
       "enabled": true,
@@ -228,9 +228,9 @@
         "core",
         "docs"
       ],
-      "flags": "--model Qwen3.8-Flash",
+      "flags": "--model Qwen4-Max",
       "note": "User requested Qwen for provider-catalog-five on 2026-11-25. CLI 1.0.0-preview.2; current configured model returned READY with tools disabled. Shared dispatcher uses supported --permission-mode bypass_permissions. No prior project outcome claimed.",
-      "verifiedAt": "2026-11-27T02:32:49.653Z"
+      "verifiedAt": "2026-12-04T19:51:17.455Z"
     },
     {
       "agent": "codebuddy",
