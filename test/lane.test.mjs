@@ -90,21 +90,51 @@ test('a private dispatcher branch can enable an otherwise non-dispatchable agent
   const withPrivate = validateLane({ fleet: gooseFleet, lane: 'core implementation', scan: gooseScan, dispatcher: file });
   assert.equal(withPrivate.ok, true);
   assert.equal(withPrivate.checks.dispatchable, true);
-  assert.equal(withPrivate.checks.dispatcher, true);
+  assert.equal(withPrivate.checks.dispatcher, 'branch');
   const shared = validateLane({ fleet: gooseFleet, lane: 'core implementation', scan: gooseScan });
   assert.equal(shared.ok, false);
   assert.match(shared.errors.join(' '), /no agent-dispatch branch/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a dispatcher without the selected branch is refused', () => {
+const ompModel = 'openrouter/tencent/hy4-flash';
+const ompFleet = { lanes: [{ agent: 'omp', lane: 'core implementation', model: ompModel }] };
+const ompScan = [{
+  id: 'omp', bin: 'omp', binPath: '/usr/bin/omp', ready: true,
+  dispatchable: true, dispatchVia: 'template', flag: '--model', flagVerified: true,
+  flagsVar: 'OMP_FLAGS', model: { value: ompModel }, advertised: [ompModel]
+}];
+
+function dispatcherFixture(t, source) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-dispatch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'agent-dispatch');
-  fs.writeFileSync(file, 'case $agent in\n  goose) need goose ;;\nesac\n');
+  fs.writeFileSync(file, source);
+  return file;
+}
+
+test('a scanned template agent is accepted by a dispatcher with template support', (t) => {
+  const file = dispatcherFixture(t, 'run_template() { :; }\n');
+  const r = validateLane({ fleet: ompFleet, scan: ompScan, dispatcher: file });
+  assert.equal(r.ok, true);
+  assert.equal(r.checks.dispatcher, 'template');
+  assert.equal(r.checks.dispatchable, true);
+});
+
+test('a scanned template agent is refused by a private dispatcher without template support', (t) => {
+  const file = dispatcherFixture(t, 'case $agent in\n  goose) need goose ;;\nesac\n');
+  const r = validateLane({ fleet: ompFleet, scan: ompScan, dispatcher: file });
+  assert.equal(r.ok, false);
+  assert.equal(r.checks.dispatcher, false);
+  assert.ok(r.errors.includes(`dispatcher ${file} has no branch for omp and no A2M_RUN_ template`));
+});
+
+test('generic dispatcher support alone cannot replace a missing branch', (t) => {
+  const file = dispatcherFixture(t, 'run_template() { :; }\n');
   const r = validateLane({ fleet, lane: 'core implementation', scan, dispatcher: file });
   assert.equal(r.ok, false);
-  assert.match(r.errors.join(' '), /has no branch for codex/);
-  fs.rmSync(dir, { recursive: true, force: true });
+  assert.equal(r.checks.dispatcher, false);
+  assert.match(r.errors.join(' '), /has no branch for codex and no A2M_RUN_ template/);
 });
 
 
