@@ -660,13 +660,16 @@ const TASK_RULE = /rejected due to unacceptable risk|permission (request )?(was 
 const TEST_OUTPUT_RULE = /^(?:\s*#\s*Subtest:|\s*ok\s+\d+\b)|\b(?:not ok|assertionerror|expected|actual)\b|\b(?:tests?|__tests__)[/\\]|\.(?:test|spec)\.[cm]?[jt]sx?\b/i;
 const TEST_SOURCE_RULE = /^\s*(?:(?:const|let|var)\s+\w+\s*=|(?:assert|expect|test|it)\s*[.(])/;
 const QUOTED_PROVIDER_LINE = /^\s*(?:[+-][^+-]|@@.*@@|diff --git(?:\s|$)|\+\+\+ |--- )|\(\?<=|\(\?:|\/i\]/;
+const FENCE_MARKER = /^(`{3,}|~{3,})(.*)$/;
+const QUESTION_LOG_NOISE = /^(?:$|hook:|tokens used$|[-+]?\d+(?:,\d{3})*(?:\.\d+)?$)/i;
+const STOP_PHRASE = /\b(?:may i|should i|do you want me to|please confirm|i stopped|stopped as instructed|blocked by the file allowlist|outside (?:the )?(?:allowed )?files|awaiting (?:your )?(?:answer|decision|confirmation))\b/i;
 
 function providerLogBlocks(text) {
   const blocks = [];
   let lines = [];
   let fence = '';
   for (const line of text.split('\n')) {
-    const marker = /^(`{3,}|~{3,})(.*)$/.exec(line.trim());
+    const marker = FENCE_MARKER.exec(line.trim());
     if (!fence && !marker && !QUOTED_PROVIDER_LINE.test(line)) {
       lines.push(line);
       continue;
@@ -686,9 +689,36 @@ function providerLogBlocks(text) {
   return blocks;
 }
 
+function questionFromLog(log) {
+  const lines = log.split('\n').map((line) => line.trim()).filter((line) => !QUESTION_LOG_NOISE.test(line));
+  const start = Math.max(0, lines.length - 40);
+  let fence = '';
+  let lastQuestion;
+  let firstStop;
+  for (const [index, line] of lines.entries()) {
+    // A fence may open before the final 40 lines.
+    const marker = FENCE_MARKER.exec(line);
+    if (index >= start) {
+      if (!firstStop && STOP_PHRASE.test(line)) firstStop = line;
+      if (!fence && !marker && !line.startsWith('>') && line.endsWith('?')) lastQuestion = line;
+    }
+    if (fence) {
+      if (marker?.[1].startsWith(fence) && !marker[2]) fence = '';
+    } else if (marker) {
+      fence = marker[1];
+    }
+  }
+  return (lastQuestion ?? firstStop)?.slice(0, 400);
+}
+
 export function classifyFailure({ log = '', exitCode = null, commits = null, orphaned = false } = {}) {
   if (orphaned === true) return { class: 'killed', signal: 'dispatcher not running (orphaned run)', exitCode, commits };
-  const text = String(log || '').slice(-200000);
+  const output = String(log || '');
+  if (exitCode === 0 && commits === 0) {
+    const question = questionFromLog(output);
+    if (question) return { class: 'question', signal: question, question, exitCode, commits };
+  }
+  const text = output.slice(-200000);
   const at = (re, source = text) => { const m = source.match(re); return m ? m[0].slice(0, 160) : null; };
   const task = at(TASK_RULE);
   const providerBlocks = providerLogBlocks(text);
@@ -744,6 +774,7 @@ export function recoveryForFailure(failure, { retriedSame = false, maxShortWaitM
       ? { route: 'same', continueFromBranch: true, why: `timed out with ${commits} commit(s); continue from the worker's branch` }
       : { route: 'other', why: 'timed out with no commits; try a different lane' };
     case 'task': return { route: 'orchestrator', why: 'the task itself failed (tests, types, scope); needs a fix spec, not another agent' };
+    case 'question': return { route: 'orchestrator', why: `the worker stopped to ask: "${failure.question}"; answer it in a revised brief for the same worker` };
     case 'killed': return { route: 'orchestrator', why: 'the run was killed by a signal; the cause is outside the worker' };
     default: return unknown === 'reassign' && commits === 0
       ? { route: 'other', why: 'failure cause is unknown and the worker left no commits; try another idle lane' }

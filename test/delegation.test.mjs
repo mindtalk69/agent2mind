@@ -326,6 +326,122 @@ test('classifier: orphaned runs are killed even without exit or log evidence', (
   });
 });
 
+const cp2LogTail = `src/runs.mjs:96:      const tail = tailOf(logFile, tailBytes);
+## agent/codex/completion-orphaned-runs
+
+
+hook: PostToolUse
+hook: PostToolUse
+hook: PostToolUse
+hook: PostToolUse Completed
+hook: PostToolUse Completed
+hook: PostToolUse Failed
+codex
+CP2 is blocked by the file allowlist. \`readRunStatus()\` returns an empty log tail for \`running\` jobs and keeps the resolved worktree path private. Reusing its bounded log reader for confirmed orphans requires a change to [src/completion.mjs](/home/orca/projects/.worktrees/agent2mind/agent-codex-completion-orphaned-runs/src/completion.mjs:19).
+
+I stopped as instructed. The worktree is unchanged, and I did not run tests. May I add \`src/completion.mjs\` to the allowlist so the orphan path can reuse the existing log reader?
+hook: Stop
+hook: Stop
+hook: Stop
+hook: Stop Completed
+hook: Stop Completed
+hook: Stop Failed
+tokens used
+99,257
+CP2 is blocked by the file allowlist. \`readRunStatus()\` returns an empty log tail for \`running\` jobs and keeps the resolved worktree path private. Reusing its bounded log reader for confirmed orphans requires a change to [src/completion.mjs](/home/orca/projects/.worktrees/agent2mind/agent-codex-completion-orphaned-runs/src/completion.mjs:19).
+
+I stopped as instructed. The worktree is unchanged, and I did not run tests. May I add \`src/completion.mjs\` to the allowlist so the orphan path can reuse the existing log reader?
+`;
+
+test('classifier: CP2 cleanly stopped to ask for a scope change', () => {
+  const failure = classifyFailure({ log: cp2LogTail, exitCode: 0, commits: 0 });
+  assert.equal(failure.class, 'question');
+  assert.match(failure.question, /May I add/);
+  assert.equal(failure.signal, failure.question);
+  assert.equal(failure.exitCode, 0);
+  assert.equal(failure.commits, 0);
+
+  const recovery = recoveryForFailure(failure, { unknown: 'reassign' });
+  assert.equal(recovery.route, 'orchestrator');
+  assert.ok(`returned to the orchestrator (${recovery.why})`.includes(failure.question));
+});
+
+test('classifier: CP2 needs an exact zero exit and zero commits to count as a question', () => {
+  for (const [exitCode, commits] of [[1, 0], [0, 2], [null, 0], [0, null], ['0', 0], [0, '0']]) {
+    assert.equal(classifyFailure({ log: cp2LogTail, exitCode, commits }).class, 'unknown');
+  }
+});
+
+test('classifier: a clean stop without a question or stop phrase stays unknown', () => {
+  const log = 'There are files outside the allowed filesystem. No changes made.';
+  assert.equal(classifyFailure({ log, exitCode: 0, commits: 0 }).class, 'unknown');
+});
+
+test('classifier: punctuation in fenced code or quoted text does not count as a question', () => {
+  const code = Array(40).fill('value = count ?? fallback');
+  for (const log of [
+    '```sh\nread -p Continue?\n```',
+    ['~~~~sh', ...code, '~~~', 'read -p Continue?', '~~~~'].join('\n'),
+    '  > Is this the right file?  '
+  ]) {
+    assert.equal(classifyFailure({ log, exitCode: 0, commits: 0 }).class, 'unknown');
+  }
+});
+
+test('classifier: the question must be in the last 40 meaningful lines', () => {
+  const question = 'Can we proceed?';
+  const filler = Array(39).fill('Working on the task.');
+  for (const line of ['', 'hook: Stop Completed?', 'tokens used', '99,257']) {
+    const log = [question, ...filler, ...Array(40).fill(line)].join('\n');
+    assert.equal(classifyFailure({ log, exitCode: 0, commits: 0 }).question, question);
+  }
+  const log = [question, ...filler, 'Finished the review.'].join('\n');
+  assert.equal(classifyFailure({ log, exitCode: 0, commits: 0 }).class, 'unknown');
+});
+
+test('classifier: the last eligible question takes precedence over stop phrases and existing rules', () => {
+  const question = 'Can we use the existing reader?';
+  const log = [
+    'HTTP 429 Too Many Requests', 'I stopped as instructed.', 'Can we proceed?',
+    '```sh', 'read -p Retry?', '```', `  ${question}  `, '> Did the quoted command run?'
+  ].join('\n');
+  assert.equal(classifyFailure({ log, exitCode: 0, commits: 0 }).question, question);
+  assert.equal(classifyFailure({ log, exitCode: 1, commits: 0 }).class, 'rate_limit');
+});
+
+test('classifier: the first stop phrase is used when no question ends in punctuation', () => {
+  for (const phrase of [
+    'MAY I', 'Should I', 'Do you want me to', 'Please confirm', 'I stopped',
+    'Stopped as instructed', 'Blocked by the file allowlist', 'Outside files',
+    'Outside the files', 'Outside allowed files', 'Outside the allowed files',
+    'Awaiting answer', 'Awaiting your decision', 'Awaiting confirmation'
+  ]) {
+    const line = `${phrase} — see the brief.`;
+    const log = `  ${line}  \nI stopped at the boundary.`;
+    assert.deepEqual(classifyFailure({ log, exitCode: 0, commits: 0 }), {
+      class: 'question', signal: line, question: line, exitCode: 0, commits: 0
+    });
+  }
+});
+
+test('classifier: the reported question is limited to 400 characters', () => {
+  const question = 'x'.repeat(400);
+  const log = `  ${question} extra text?  `;
+  assert.deepEqual(classifyFailure({ log, exitCode: 0, commits: 0 }), {
+    class: 'question', signal: question, question, exitCode: 0, commits: 0
+  });
+});
+
+test('recovery: a question always waits for the orchestrator', () => {
+  const failure = { class: 'question', question: 'x?' };
+  for (const unknown of ['reassign', 'orchestrator']) {
+    assert.deepEqual(recoveryForFailure(failure, { unknown }), {
+      route: 'orchestrator',
+      why: 'the worker stopped to ask: "x?"; answer it in a revised brief for the same worker'
+    });
+  }
+});
+
 /* ---------- codebuddy (Tencent) quota wording ---------------------------------------------- */
 
 test('classifier: codebuddy quota logs map to credits or rate_limit', () => {
