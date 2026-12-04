@@ -87,7 +87,7 @@ export function consistent(reportMd, verdict) {
   let fenced = false;
   const severityTerm = '(?:blocking|should[- ]fix|note)';
   const severityList = `${severityTerm}(?:(?:, ${severityTerm})*,? (?:or|and) ${severityTerm}|(?: findings and no ${severityTerm})+)?`;
-  const absence = new RegExp(`^(?:(?:there (?:are|were) )?no (?:(${severityList}) )?findings|none)(?:[.!](.*))?$`, 'is');
+  const absence = new RegExp(`^(?:(?:there (?:are|were) )?no (?:(${severityList}) )?findings|none)(?:[.!;](.*))?$`, 'is');
   const severityWords = new RegExp(severityTerm, 'gi');
   const term = `\\b${severityTerm}\\b`;
   const sep = '\\s*(?:,\\s*(?:(?:or|and)\\s+)?|(?:or|and)\\s+)';

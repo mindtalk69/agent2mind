@@ -644,6 +644,21 @@ test('two-sentence absence lines on one line record every severity', () => {
     verdict({ findings: [finding('note', 'N1')] })), false);
 });
 
+test('a semicolon ends a qualified absence sentence', () => {
+  const markdown = '## Findings\n\nNo blocking findings. No should-fix findings;\n\n### S1 — Wrong result (should-fix)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('should-fix', 'S1')] })), false);
+});
+
+test('a semicolon-separated absence pair permits a note finding', () => {
+  const markdown = '## Findings\n\nNo blocking findings; no should-fix findings.\n\n### N1 — A note (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('a semicolon-terminated no-findings declaration matches an empty verdict', () => {
+  assert.equal(consistent('No findings;', verdict()), true);
+  assert.equal(consistent('## Findings\n\nNo findings;', verdict()), true);
+});
+
 test('unqualified no-findings declarations still contradict a finding heading', () => {
   const data = verdict({ findings: [finding('note', 'N1')] });
   for (const statement of ['No findings.', 'There are no findings.', 'None.']) {
