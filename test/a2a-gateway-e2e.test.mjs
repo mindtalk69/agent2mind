@@ -125,19 +125,19 @@ async function harness(t) {
     const lane = { a2a: 'gateway' };
     return {
       adapter, lane, sent,
-      async dispatch(brief = REQUEST) {
+      async dispatch(briefText = REQUEST) {
         const result = await adapter.dispatch({
-          task: { id: 'local-task-1', brief }, lane, job: { id: 'local-job-1' }
+          task: { id: 'local-task-1', briefText }, lane, job: { id: 'local-job-1' }
         });
         assert.equal(result.ok, true, JSON.stringify(result));
         return result;
       }
     };
   }
-  async function send(token = tokenA, brief = REQUEST) {
+  async function send(token = tokenA, briefText = REQUEST) {
     const c = client(token);
-    const dispatched = await c.dispatch(brief);
-    return { id: dispatched.ref, detail: dispatched.detail, client: c };
+    const { ref, detail } = await c.dispatch(briefText);
+    return { id: ref.id, ref, detail, client: c };
   }
   function approve(taskId) {
     const result = approveProposal({
@@ -174,17 +174,17 @@ test('client send through the adapter submits a proposal, and the same messageId
   const g = await harness(t);
   const c = g.client(g.tokenA);
   const dispatched = await c.dispatch();
-  assert.match(dispatched.ref, /^a2a-/);
+  assert.match(dispatched.ref.id, /^a2a-/);
   assert.equal(dispatched.detail, 'awaiting orchestrator approval');
-  const task = await g.getTask(dispatched.ref);
-  assert.equal(task.id, dispatched.ref);
+  const task = await g.getTask(dispatched.ref.id);
+  assert.equal(task.id, dispatched.ref.id);
   assert.equal(task.status.state, 'TASK_STATE_SUBMITTED');
 
   // One intake writes the proposal plus its notification outcome, for a single taskId.
   const afterFirst = g.journal('proposals');
   assert.equal(new Set(afterFirst.map((record) => record.taskId)).size, 1);
   assert.equal(afterFirst.filter((record) => !Object.hasOwn(record, 'notified')).length, 1);
-  assert.deepEqual(g.journal('receipts').map((r) => r.taskId), [dispatched.ref]);
+  assert.deepEqual(g.journal('receipts').map((r) => r.taskId), [dispatched.ref.id]);
   const rawBefore = g.journalRaw('proposals');
 
   // Replay the exact SendMessage the adapter sent — same caller, same messageId.
@@ -204,7 +204,7 @@ test('client send through the adapter submits a proposal, and the same messageId
 
 test('approval: the assessor gets one brief-only package; SUBMITTED then follows the assessment to WORKING', async (t) => {
   const g = await harness(t);
-  const { id, client: c } = await g.send();
+  const { id, ref, client: c } = await g.send();
   const result = g.approve(id);
   assert.equal(result.assessmentId, 'asm-e2e-1');
 
@@ -222,7 +222,7 @@ test('approval: the assessor gets one brief-only package; SUBMITTED then follows
   const queued = await g.getTask(id);
   assert.equal(queued.status.state, 'TASK_STATE_SUBMITTED');
   assert.equal(queued.status.message.parts[0].text, 'approved; waiting for a worker');
-  assert.equal((await c.adapter.status({ lane: c.lane, ref: id })).state, 'running');
+  assert.equal((await c.adapter.status({ ref })).state, 'running');
 
   g.assessments.set('asm-e2e-1', { state: 'dispatched' });
   const working = await g.getTask(id);
@@ -232,7 +232,7 @@ test('approval: the assessor gets one brief-only package; SUBMITTED then follows
 
 test('clarification: awaiting-orchestrator with a question is INPUT_REQUIRED; the reply is a note, never a package', async (t) => {
   const g = await harness(t);
-  const { id, client: c } = await g.send();
+  const { id, ref, client: c } = await g.send();
   g.approve(id);
   g.assessments.set('asm-e2e-1', { state: 'awaiting-orchestrator' });
   const question = 'Which parser entry point should the change touch?';
@@ -241,7 +241,7 @@ test('clarification: awaiting-orchestrator with a question is INPUT_REQUIRED; th
   const task = await g.getTask(id);
   assert.equal(task.status.state, 'TASK_STATE_INPUT_REQUIRED');
   assert.equal(task.status.message.parts[0].text, question);
-  const status = await c.adapter.status({ lane: c.lane, ref: id });
+  const status = await c.adapter.status({ ref });
   assert.equal(status.state, 'question');
   assert.equal(status.detail, question);
 
@@ -258,7 +258,7 @@ test('clarification: awaiting-orchestrator with a question is INPUT_REQUIRED; th
 
 test('completion: accepted with summary and merge commit is COMPLETED with a redacted result artifact', async (t) => {
   const g = await harness(t);
-  const { id, client: c } = await g.send();
+  const { id, ref, client: c } = await g.send();
   g.approve(id);
   g.assessments.set('asm-e2e-1', { state: 'accepted' });
   const review = await g.getTask(id);
@@ -277,14 +277,14 @@ test('completion: accepted with summary and merge commit is COMPLETED with a red
   assert.equal(data.mergeCommit, MERGE_COMMIT);
   assert.ok(!JSON.stringify(data).includes('/home/'));
 
-  const done = await c.adapter.status({ lane: c.lane, ref: id });
+  const done = await c.adapter.status({ ref });
   assert.equal(done.state, 'done');
   assert.deepEqual(done.artifacts, task.artifacts);
 });
 
 test('reject answers REJECTED with the reason; cancel closes a proposed task, a terminal cancel is -32002', async (t) => {
   const g = await harness(t);
-  const { id: rejected } = await g.send();
+  const { id: rejected, ref, client: c } = await g.send();
   const note = 'Out of scope for this fleet';
   assert.equal(rejectProposal({
     taskId: rejected, note, stateDir: g.stateDir, record: () => ({ ok: true })
@@ -293,6 +293,7 @@ test('reject answers REJECTED with the reason; cancel closes a proposed task, a 
   assert.equal(task.status.state, 'TASK_STATE_REJECTED');
   assert.equal(task.status.message.parts[0].text, note);
   assert.equal((await g.rpc('CancelTask', { tenant: 'alpha', id: rejected }, g.tokenA)).body.error.code, -32002);
+  assert.equal((await c.adapter.cancel({ ref })).detail, 'Task not cancelable');
 
   const { id: open } = await g.send();
   const cancelled = await g.rpc('CancelTask', { tenant: 'alpha', id: open }, g.tokenA);
