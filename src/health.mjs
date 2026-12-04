@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 import { AGENTS } from './agents.mjs';
+import { CODEX_AUXILIARY_MODELS } from './fleet-audit.mjs';
 
 // Failure taxonomy. Each class is something the owner can act on:
 // pay, re-login, change model, fix the brief, or fix the dispatcher.
@@ -151,6 +152,7 @@ export function spendFromSessions({ maxFiles = 250 } = {}) {
         const model = modelFromEvent(o);
         if (model) {
           acc.models[model] = (acc.models[model] || 0) + 1;
+          if (agent === 'codex' && CODEX_AUXILIARY_MODELS.includes(model)) continue;
           const at = o.timestamp || o.time || o.ts || o.createdAt || (o.message && o.message.timestamp) || null;
           if (at) {
             if (!acc.lastAt || String(at) > String(acc.lastAt)) { acc.lastModel = model; acc.lastAt = at; }
