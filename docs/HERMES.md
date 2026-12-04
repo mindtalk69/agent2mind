@@ -22,6 +22,10 @@ hermes submit --task <task.json>`, or an `objective.submitted` coordination reco
 | dispatch | only when `authorization.dispatch` is true, the plan gate passed (when a plan is used), and nothing is queued: `bin/agent-project … --bg`; "assigned" only after the dispatcher returns 0 | `assignment.authorized`, `dispatch.requested`, `dispatch.acknowledged` / `dispatch.failed` |
 | report | one line to the Orchestrator: selected agent/model, why, evidence freshness, JEV outcome, dispatch status | `supervision.report` (+ inbox) |
 
+On submit, Hermes checks whether tracked tests directly import a source file listed in `Files:` and
+flags any that the package and brief both omit. This advisory leaves eligibility and the task revision
+unchanged. Use `hermes submit --no-run --task <task.json>` to see it before running the assessment.
+
 ### Plan-first dispatch gate (2026-11-14)
 
 The Orchestrator now prepares a versioned plan and hands it to Hermes for executability validation.

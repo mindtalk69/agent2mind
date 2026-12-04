@@ -113,7 +113,14 @@ try {
     if (!s.ok) { out(s, `hermes submit: ${s.error} — ${s.detail}`); process.exit(2); }
     let job = s.job;
     if (!s.duplicate && !argv.includes('--no-run')) job = (await assessor.run(job.id)).job || assessor.deps.store.get(job.id);
-    out({ duplicate: s.duplicate, job }, `${s.duplicate ? 'duplicate of ' : ''}${line(job)}\n${job.summary || '(queued)'}`);
+    const outside = s.precheck?.outside;
+    const advisory = outside?.length
+      ? `\npre-check: ${outside.length} existing test(s) import changed files but are not in Files: or the brief: ${outside.join(', ')}`
+      : '';
+    const output = json
+      ? JSON.stringify({ duplicate: s.duplicate, job, precheck: s.precheck }, null, 2)
+      : `${s.duplicate ? 'duplicate of ' : ''}${line(job)}${advisory}\n${job.summary || '(queued)'}`;
+    await new Promise((resolve) => process.stdout.write(output + '\n', resolve));
     process.exit(0);
   }
   if (sub === 'run') {

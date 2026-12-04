@@ -24,6 +24,7 @@ import {
 } from './plan.mjs';
 import { assess } from './assessor.mjs';
 import { checkTaskPaths, isUntrusted, dispatchArgErrors } from './mcp-guard.mjs';
+import { relatedTests } from './brief-precheck.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
@@ -1657,12 +1658,19 @@ export function createAssessor(overrides = {}) {
         task.projectRoot = paths.projectRoot;
         if (paths.brief) task.brief = paths.brief;
       }
+      const precheck = !task.reviewOf && !reassess ? relatedTests(task) : null;
       const { job, duplicate, error } = store.submit(task, { now: deps.now(), reassess, sourceEventId, gateReplacement });
       if (error) return { ok: false, error };
       if (!duplicate && !input.fromCoordination) {
-        emit(job, 'objective.submitted', { from: task.authorization.by, to: 'hermes', actor: task.authorization.by, status: 'sent', detail: `task ${task.id} submitted for assessment`, data: { taskRef: { id: task.id, taskType: task.taskType, files: task.files, dispatch: task.authorization.dispatch } } });
+        emit(job, 'objective.submitted', {
+          from: task.authorization.by, to: 'hermes', actor: task.authorization.by, status: 'sent',
+          detail: `task ${task.id} submitted for assessment`, data: {
+            taskRef: { id: task.id, taskType: task.taskType, files: task.files, dispatch: task.authorization.dispatch },
+            ...(precheck?.ok ? { precheck: { outside: precheck.outside } } : {})
+          }
+        });
       }
-      return { ok: true, duplicate, job };
+      return { ok: true, duplicate, job, ...(precheck ? { precheck } : {}) };
     },
     async run(id) {
       try { return await runJob(id); }
