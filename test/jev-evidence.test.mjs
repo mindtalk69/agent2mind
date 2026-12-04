@@ -14,7 +14,7 @@ function productionEvidence() {
     { agent: 'qwen', lane: 'core implementation', model: 'docs-pin', capabilities: ['core', 'docs'] }
   ];
   const agents = lanes.map((lane, i) => ({
-    id: lane.agent, currentModel: lane.model, observedModel: i === 0 ? 'different-live-model' : lane.model,
+    id: lane.agent, currentModel: lane.model, observedModel: ['different-live-model', lane.model, undefined][i],
     ready: i !== 1, dispatchable: true, models: [{ id: lane.model, available: i === 2 ? null : true }],
     capacity: { status: 'idle', activeRuns: 0, tokenHeadroom: null }
   }));
@@ -62,11 +62,22 @@ test('production-shaped registry and lane evidence both reach JEV intact', async
   const shown = payload.state.evidence;
   assert.equal(shown.capabilitySnapshot, 'abcabcabcabc');
   assert.deepEqual(shown.candidates, evidence.candidates);
+  for (const candidate of shown.candidates) {
+    assert.equal(candidate.modelMatch, 'not-required');
+    assert.equal(candidate.observedModel, null);
+  }
+  assert.equal(shown.candidates[0].observedModelNote,
+    'last run used different-live-model; any model that runs and completes the task is acceptable');
+  assert.equal(shown.candidates[1].observedModelNote, 'last run used the configured model');
+  assert.equal(Object.hasOwn(shown.candidates[2], 'observedModelNote'), false);
   assert.equal(shown.taskType, 'core');
   assert.deepEqual(shown.capabilities, ['core']);
   assert.equal(shown.lanes.length, 3);
   assert.deepEqual(evidence, original, 'projection must not mutate caller evidence');
-  assert.match(payload.questions.best.instructions, /canRunConfiguredModel, ready, modelMatch/);
+  const instructions = payload.questions.best.instructions;
+  assert.doesNotMatch(instructions, /modelMatch/);
+  assert.match(instructions, /does not matter as long as it can run and is ready; prefer candidates whose logged outcomes show completed work/);
+  assert.match(instructions, /cannot run its configured model or is not ready is wrong/);
   assert.equal(requested.data.evidence.sha256, createHash('sha256').update(JSON.stringify(shown)).digest('hex'));
 });
 

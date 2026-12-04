@@ -144,7 +144,7 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
       best: {
         type: 'score',
         instructions: hasSnapshotEvidence
-          ? 'Which candidate agent/model is the best fit for this task? Judge from state.evidence, the measured facts per candidate (canRunConfiguredModel, ready, modelMatch, facts, conflictingFacts, catalogChecks, loggedOutcomes). null means unknown, not false; a candidate that cannot run its configured model or is not ready is wrong.'
+          ? 'Which candidate agent/model is the best fit for this task? Judge from state.evidence, the measured facts per candidate (canRunConfiguredModel, ready, facts, conflictingFacts, catalogChecks, loggedOutcomes). null means unknown, not false; a candidate that cannot run its configured model or is not ready is wrong. Which model a candidate runs does not matter as long as it can run and is ready; prefer candidates whose logged outcomes show completed work.'
           : 'Which candidate agent/model is the best fit for this task, given capability, readiness, health, context and cost?',
         criteria: ['wrong', 'risky', 'plausible', 'best']
       },
