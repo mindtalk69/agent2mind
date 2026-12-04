@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { buildCapacity, creditFailureCapacity, readCodexProvider, withProcessSnapshotAsync } from '../src/capacity.mjs';
+import { buildCapacity, creditFailureCapacity, dispatcherRunning, readCodexProvider, withProcessSnapshotAsync } from '../src/capacity.mjs';
 import { buildCapabilities, recommendFromCapabilities } from '../src/capabilities.mjs';
 
 const agents = [
@@ -73,6 +73,15 @@ test('capacity marks active agents busy and leaves others idle', () => {
 
 const started = '2026-12-04T10:00:00+07:00';
 const dispatcherLine = 'bash /usr/local/bin/agent-dispatch run codex agent/codex/x tasks/x.md --base main --timeout 300';
+
+test('dispatcherRunning matches an exact agent and branch in a dispatcher run command', () => {
+  assert.equal(dispatcherRunning(['codex exec', dispatcherLine], 'codex', 'agent/codex/x'), true);
+  assert.equal(dispatcherRunning([dispatcherLine], 'codex', 'agent/codex/xy'), false);
+  assert.equal(dispatcherRunning([dispatcherLine], 'opencode', 'agent/codex/x'), false);
+  assert.equal(dispatcherRunning(['agent-dispatch run codex'], 'codex', 'agent/codex/x'), false);
+  assert.equal(dispatcherRunning([`echo ${dispatcherLine}`], 'codex', 'agent/codex/x'), false);
+  assert.equal(dispatcherRunning(null, 'codex', 'agent/codex/x'), false);
+});
 
 function worktreeCapacityOptions(t, status, branch = null) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capacity-worktrees-'));

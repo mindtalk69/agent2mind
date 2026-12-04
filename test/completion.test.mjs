@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { readRunStatus } from '../src/completion.mjs';
+import { readLogTail, readRunStatus } from '../src/completion.mjs';
 import { createAssessor, createAssessmentStore, defaultDispatch } from '../src/assessment.mjs';
 import { createPlanStore, cancelPlan } from '../src/plan.mjs';
 import { recordCoordination, readCoordination, deriveCoordination } from '../src/coordination.mjs';
@@ -74,6 +74,7 @@ test('readRunStatus matches an exact branch and parses status and a bounded log 
   fs.writeFileSync(path.join(f.worktree, '.agent.log'), Array.from({ length: 300 }, (_, i) => `line ${i}`).join('\n') + '\n');
   const result = await readRunStatus(f.root, BRANCH, { exec: f.exec });
   assert.deepEqual({ ...result, logTail: null }, { state: 'done', exit: 0, commits: 2, finished: FINISHED, logTail: null });
+  assert.equal(result.worktree, f.worktree);
   assert.match(result.logTail, /line 299/);
   assert.doesNotMatch(result.logTail, /line 0\n/);
   assert.ok(Buffer.byteLength(result.logTail) <= 16384);
@@ -83,13 +84,23 @@ test('readRunStatus matches an exact branch and parses status and a bounded log 
 test('running and setup-failed statuses preserve absent numbers as unknown', async (t) => {
   const f = fixture(t, 'state=running agent=codex started=earlier');
   fs.writeFileSync(path.join(f.worktree, '.agent.log'), 'unfinished output\n');
-  assert.deepEqual(await readRunStatus(f.root, BRANCH, { exec: f.exec }), {
+  const running = await readRunStatus(f.root, BRANCH, { exec: f.exec });
+  assert.equal(running.worktree, f.worktree);
+  assert.deepEqual(running, {
     state: 'running', exit: null, commits: null, finished: null, logTail: ''
   });
   f.writeStatus('state=setup-failed agent=codex started=earlier');
-  assert.deepEqual(await readRunStatus(f.root, BRANCH, { exec: f.exec }), {
+  const failed = await readRunStatus(f.root, BRANCH, { exec: f.exec });
+  assert.equal(failed.worktree, f.worktree);
+  assert.deepEqual(failed, {
     state: 'setup-failed', exit: null, commits: null, finished: null, logTail: 'unfinished output'
   });
+});
+
+test('readLogTail retrieves the bounded log for a running worktree on demand', async (t) => {
+  const f = fixture(t, 'state=running');
+  fs.writeFileSync(path.join(f.worktree, '.agent.log'), Array.from({ length: 300 }, (_, i) => `line ${i}\n`).join(''));
+  assert.equal(await readLogTail(f.worktree), Array.from({ length: 100 }, (_, i) => `line ${200 + i}`).join('\n'));
 });
 
 test('missing, malformed or unreadable run status is unknown', async (t) => {

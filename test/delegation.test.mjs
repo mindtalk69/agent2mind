@@ -316,6 +316,16 @@ test('assign CLI allows an exception or a preparation task when fleet.json has e
   assert.match(cli, /if \(fleet\.error \|\| \(!lanes\.length && !exception && !isPreparationTask\(task\)\)\)/);
 });
 
+test('classifier: orphaned runs are killed even without exit or log evidence', () => {
+  const signal = 'dispatcher not running (orphaned run)';
+  assert.deepEqual(classifyFailure({ orphaned: true, log: '', exitCode: null, commits: null }), {
+    class: 'killed', signal, exitCode: null, commits: null
+  });
+  assert.deepEqual(classifyFailure({ orphaned: true, log: 'HTTP 429 Too Many Requests', exitCode: 124, commits: 2 }), {
+    class: 'killed', signal, exitCode: 124, commits: 2
+  });
+});
+
 /* ---------- codebuddy (Tencent) quota wording ---------------------------------------------- */
 
 test('classifier: codebuddy quota logs map to credits or rate_limit', () => {

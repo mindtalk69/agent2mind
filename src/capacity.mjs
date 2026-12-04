@@ -101,13 +101,20 @@ function processCounts(agents, lines) {
   return counts;
 }
 
-function readProcessLines() {
+export function readProcessLines() {
   const snapshot = processSnapshot.getStore();
   if (snapshot !== undefined) return snapshot;
   try {
     const r = spawnSync('ps', ['-eo', 'args='], { encoding: 'utf8', timeout: 3000 });
     return r.error || r.status !== 0 ? null : r.stdout.split('\n');
   } catch { return null; }
+}
+
+export function dispatcherRunning(lines, agent, branch) {
+  return !!branch && (lines || []).some((line) => {
+    const match = line.match(DISPATCH_RUN);
+    return match?.[1] === agent && match?.[2] === branch;
+  });
 }
 
 function readWorktreeBranch(dir) {
@@ -119,13 +126,11 @@ function readWorktreeBranch(dir) {
 
 function worktreeCounts(agents, projects, lines) {
   const runs = new Map(agents.map((a) => [a.id, { activeRuns: 0, orphanedRuns: [] }]));
-  const dispatcherBranches = new Set();
   const dispatcherDirs = new Set();
   for (const line of lines || []) {
     const match = line.match(DISPATCH_RUN);
     if (!match?.[2]) continue;
     const [, id, branch] = match;
-    dispatcherBranches.add(`${id} ${branch}`);
     dispatcherDirs.add(`${id} ${branch.replaceAll('/', '-')}`);
   }
   for (const p of projects || []) {
@@ -148,7 +153,7 @@ function worktreeCounts(agents, projects, lines) {
       const branch = readWorktreeBranch(dir);
       const hasDispatcher = branch === null
         ? dispatcherDirs.has(`${id} ${worktree}`)
-        : dispatcherBranches.has(`${id} ${branch}`);
+        : dispatcherRunning(lines, id, branch);
       if (hasDispatcher) {
         agentRuns.activeRuns++;
       } else {

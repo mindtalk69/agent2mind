@@ -28,6 +28,10 @@ async function logTail(file) {
   finally { await handle?.close(); }
 }
 
+export async function readLogTail(worktree) {
+  return worktree ? logTail(path.join(worktree, '.agent.log')) : '';
+}
+
 // agent-dispatch owns these files. Locate the exact branch via Git rather
 // than guessing the dispatcher's worktree path. No shell or synchronous exec.
 export async function readRunStatus(projectRoot, branch, { exec = execGit } = {}) {
@@ -41,6 +45,9 @@ export async function readRunStatus(projectRoot, branch, { exec = execGit } = {}
     const worktree = record?.find((field) => field.startsWith('worktree '))?.slice(9);
     if (!worktree) return null;
     const status = parseStatus(await fs.readFile(path.join(worktree, '.agent-status'), 'utf8'));
-    return status ? { ...status, logTail: status.state === 'running' ? '' : await logTail(path.join(worktree, '.agent.log')) } : null;
+    if (!status) return null;
+    const result = { ...status, logTail: status.state === 'running' ? '' : await readLogTail(worktree) };
+    // The runtime adapter forwards this result. Keep the local path out of its status payload.
+    return Object.defineProperty(result, 'worktree', { value: worktree });
   } catch { return null; }
 }
