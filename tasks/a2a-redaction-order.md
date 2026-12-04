@@ -3,7 +3,7 @@
 Type: core
 
 ## Goal
-Three notes from the R2b/R2c review (agy N1, dsh N1–N3) on `src/runtimes/a2a.mjs`:
+Three notes from the R2b/R2c review (agy N1, dsh N1–N3) and one from the AF1 gate (N1) on `src/runtimes/a2a.mjs`:
 
 1. **Order (agy N1, dsh N2).** `cleanText` (~line 136) runs `redactSecrets` before `redactToken`. When the bearer
    token itself looks like a secret (`sk-…`, or follows `TOKEN=`), `redactSecrets` rewrites it to `sk-…abcd`
@@ -18,6 +18,11 @@ Three notes from the R2b/R2c review (agy N1, dsh N1–N3) on `src/runtimes/a2a.m
    reading. Keep the existing post-read check (the file can change between stat and read). Make `stat` injectable
    next to `read` in `dispatch` (default `stat` from `node:fs/promises`).
 
+4. **DEL in unsafe paths (AF1 gate N1).** AF1 lists a path with a control character as
+   `- <JSON.stringify(path)>: unsafe path`. `JSON.stringify` does not escape U+007F, so a DEL still reaches the
+   message raw. Escape it too (e.g. replace `\u007f` with the literal text `\u007f` after `JSON.stringify`), in
+   both the AMR and the type-changed branch.
+
 Files:
 - src/runtimes/a2a.mjs
 - test/a2a-adapter.test.mjs
@@ -25,7 +30,7 @@ Files:
 ## Classification and review
 - Incorrect-result impact: high. Secret handling: a wrong change can leak a token into logs, the store or the
   dashboard. Two reviewers; the Orchestrator also reviews line by line.
-- Base: main (after AF1 merges; same files).
+- Base: main (AF1 merged).
 
 ## Scope
 - Only `cleanText`, `reviewArtifacts` (and passing the expected paths to it), `loadBrief` and the `dispatch`
@@ -40,6 +45,8 @@ Files:
       verdict path are returned with those exact paths; an artifact named `notes sk-zzzzzzzzzzzz.md` is returned
       cleaned.
 - [ ] Brief file whose `stat` size is over 256 KiB → `a2a_brief_too_large` and `read` is never called.
+- [ ] A changed path containing U+007F is listed with the literal text `\u007f` and no raw DEL appears in the
+      message (AMR and type-changed).
 - [ ] Existing tests keep their assertions.
 - [ ] `npm test` green.
 
