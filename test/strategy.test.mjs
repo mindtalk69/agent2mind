@@ -23,6 +23,32 @@ const KEY = 'sk-test-0123456789abcdef';
 
 after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 
+test('compose qualifies a bare Pi model with the configured provider', () => {
+  const agent = { id: 'pi', modelFlag: '--model', model: 'grok-4.7' };
+  const piSettings = { provider: 'azure', model: 'grok-4.7' };
+  assert.equal(S.compose(agent, { piSettings }), '--model azure/grok-4.7');
+});
+
+test('compose preserves a Pi model that already contains a slash', () => {
+  const agent = { id: 'pi', modelFlag: '--model', model: 'azure/grok-4.7' };
+  const piSettings = { provider: 'azure', model: 'grok-4.7' };
+  assert.equal(S.compose(agent, { piSettings }), '--model azure/grok-4.7');
+});
+
+test('compose keeps a bare Pi model when settings are absent', () => {
+  const agent = { id: 'pi', modelFlag: '--model', model: 'grok-4.7' };
+  assert.equal(S.compose(agent), '--model grok-4.7');
+});
+
+test('env.sh uses the Pi provider from settings in its default flags', (t) => {
+  const settings = path.join(HOME, '.pi', 'agent', 'settings.json');
+  fs.mkdirSync(path.dirname(settings), { recursive: true });
+  t.after(() => fs.rmSync(settings, { force: true }));
+  fs.writeFileSync(settings, JSON.stringify({ defaultProvider: 'azure', defaultModel: 'grok-4.7' }));
+  const agent = { id: 'pi', enabled: true, modelFlag: '--model', model: 'grok-4.7' };
+  assert.ok(S.envFileContent({ agents: [agent] }).split('\n').includes('export PI_FLAGS="${PI_FLAGS---model azure/grok-4.7}"'));
+});
+
 test('trimClaudePolicy replaces the appended full policy with a pointer', () => {
   const dir = path.join(TMP, 'trim');
   fs.mkdirSync(dir, { recursive: true });

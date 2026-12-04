@@ -258,6 +258,13 @@ export function readPiSettings() {
   try { const j = JSON.parse(raw); return { file: f, provider: j.defaultProvider, model: j.defaultModel }; } catch { return null; }
 }
 
+export function qualifyPiModel(model, provider) {
+  if (typeof provider === 'string' && provider && typeof model === 'string' && model && !model.includes('/')) {
+    return `${provider}/${model}`;
+  }
+  return model;
+}
+
 // Codex keeps its effective model and provider in ~/.codex/config.toml, not in a
 // `_FLAGS` variable. With a custom provider (Azure, an internal gateway, …) that
 // `model` is the deployment name the endpoint serves, so a `--model` exported from
@@ -495,6 +502,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
   const { ids: branches, generic } = dispatcherBranches(dispatcher);
   const env = readEnvFlags();
   const pi = readPiSettings();
+  const piModel = qualifyPiModel(pi?.model, pi?.provider);
   const codex = readCodexConfig();
   const codexManaged = codexModelInConfig(codex);
   const goose = readGooseConfig();
@@ -513,8 +521,8 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     const catModels = cat.models || [];
     const provider = providerModelsFor(def.id);
     const catalogAgeDays = cat.at ? Math.floor((Date.now() - cat.at) / 86400000) : null;
-    const model = def.id === 'pi' && pi?.model
-      ? { value: pi.model, source: '~/.pi/agent/settings.json' }
+    const model = def.id === 'pi' && piModel
+      ? { value: piModel, source: '~/.pi/agent/settings.json' }
       : def.id === 'codex' && codexManaged
         ? { value: codex.model, source: '~/.codex/config.toml' }
         : def.id === 'goose' && gooseManaged
@@ -534,7 +542,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
     const advertised = [...new Set([...provider, ...catModels.map((m) => m.id), ...modelsFor(binPath ? { ...def, bin: binPath } : def)])];
-    if (def.catalog === 'pi' && pi?.model && !advertised.includes(pi.model)) advertised.unshift(pi.model);
+    if (def.catalog === 'pi' && piModel && !advertised.includes(piModel)) advertised.unshift(piModel);
     // A deployment name configured for a custom provider is the model the agent will use,
     // even when the vendor catalog advertises different ids.
     if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
