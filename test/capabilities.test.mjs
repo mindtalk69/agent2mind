@@ -7,7 +7,7 @@ import { buildCapabilities, recommendFromCapabilities, writeCapabilitiesSnapshot
 
 const scan = {
   agents: [
-    { id: 'codex', lane: 'core implementation', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['gpt-5'], model: { value: 'gpt-5' } },
+    { id: 'codex', lane: 'core implementation', ready: true, dispatchable: true, flag: '--model', flagVerified: true, models: ['gpt-5'], model: { value: 'gpt-5' }, runnable: ['gpt-5.6-sol'] },
     { id: 'dsh', lane: 'long-tail fixes', ready: true, dispatchable: true, flag: '--model', flagVerified: false, models: ['deepseek-v4-pro'], model: { value: 'deepseek-v4-pro' } },
     { id: 'codebuddy', lane: 'review', ready: true, dispatchable: true, flag: '--model', flagVerified: false, models: [], model: { value: null } }
   ],
@@ -41,6 +41,12 @@ test('capability matrix includes each agent and model with live availability', (
   const managed = caps.agents.find((a) => a.id === 'codebuddy');
   assert.equal(managed.managed, true);
   assert.equal(managed.models[0].id, null);
+});
+
+test('capability matrix carries runnable IDs separately from model rows', () => {
+  const codex = caps.agents.find((a) => a.id === 'codex');
+  assert.deepEqual(codex.runnable, ['gpt-5.6-sol']);
+  assert.deepEqual(codex.models.map((m) => m.id), ['gpt-5']);
 });
 
 test('project lanes distinguish assignment history from machine dispatchability', () => {

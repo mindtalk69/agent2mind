@@ -25,6 +25,9 @@ export function findModelAvailabilityRow(agent, model) {
   const row = rows.find((m) => m?.id === model);
   if (row) return row;
   if (agent?.ready === false || agent?.dispatchable === false) return notReady;
+  if (agent?.ready && agent.dispatchable && agent.runnable?.includes(model)) {
+    return { id: model, available: true, verified: false, hidden: true, reason: 'hidden in the agent picker; supported by its API' };
+  }
   // A pin can be absent from the snapshot when it differs from the current model.
   if (rows.some((m) => m?.verified === true || m?.available === true)) return notAdvertised;
   return null;
@@ -264,6 +267,7 @@ export function buildCapabilities({
       },
       tasks: taskList(rules, a.id),
       capacity: capacities[a.id] || null,
+      runnable: a.runnable || [],
       models
     };
   });

@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar, runTemplate } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
-import { providerModels } from './providers.mjs';
+import { codexRunnableModels, providerModels } from './providers.mjs';
 import { FALLBACK as AGY_FALLBACK_MODELS, parseAgyModelsOutput } from './agy.mjs';
 import { detectStack } from './stack.mjs';
 import { projectIcon } from './project-icon.mjs';
@@ -558,6 +558,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
       id: def.id, lane: def.lane, bin: def.bin, binPath, ready: !!binPath,
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models, advertised,
+      runnable: def.id === 'codex' ? codexRunnableModels() : [],
       flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote, headless: def.headless || null, research: def.research || null,
       source: def.source || 'manual', addedAt: def.addedAt || null,
       dispatchable: dispatchSupported && dispatchVia !== null, runTemplate: template, dispatchVia,
