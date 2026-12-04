@@ -48,12 +48,22 @@ const escalation = (confidence, level, inScope) => ({
   ok: true, verdict: 'escalate', probability: 0.55, confidence, level, inScope
 });
 
-for (const [name, impact, verdict, impactLevel, jevClass, proceed] of [
+for (const [name, impact, verdict, impactLevel, jevClass, proceed, unsurePolicy] of [
   ['low uncertainty', 'low', escalation(0.2), 'low', 'unsure', true],
-  ['moderate with confidence below the cutoff', 'moderate', escalation(0.3), 'moderate', 'unsure', true],
-  ['moderate with confidence above the cutoff', 'moderate', escalation(0.5, 'plausible'), 'moderate', 'unsure', false],
+  ['moderate with confidence below the cutoff', 'moderate', escalation(0.2), 'moderate', 'unsure', true],
+  ['moderate ranked best with sufficient scope', 'moderate', escalation(0.48, 'best', 0.52), 'moderate', 'unsure', true],
+  ['moderate ranked plausible at the scope cutoff', 'moderate', escalation(0.48, 'plausible', 0.5), 'moderate', 'unsure', true],
+  ['moderate ranked best with insufficient scope', 'moderate', escalation(0.48, 'best', 0.45), 'moderate', 'unsure', false],
+  ['moderate ranked best with null scope', 'moderate', escalation(0.48, 'best', null), 'moderate', 'unsure', false],
+  ['moderate ranked best below a raised scope cutoff', 'moderate', escalation(0.48, 'best', 0.52),
+    'moderate', 'unsure', false, { moderateMinInScopeWhenAgrees: 0.6 }],
+  ['moderate ranked best with null scope and a zero scope cutoff', 'moderate', escalation(0.48, 'best', null),
+    'moderate', 'unsure', false, { moderateMinInScopeWhenAgrees: 0 }],
+  ['moderate without agreement and above a lowered confidence cutoff', 'moderate', escalation(0.35, 'risky', 0.8),
+    'moderate', 'unsure', false, { moderateMaxConfidence: 0.3 }],
   ['moderate at the cutoff', 'moderate', escalation(0.4, 'best'), 'moderate', 'unsure', false],
   ['high even with zero confidence', 'high', escalation(0, 'best'), 'high', 'unsure', false],
+  ['high ranked best with sufficient scope', 'high', escalation(0.9, 'best', 0.69), 'high', 'unsure', false],
   ['low with a confident objection', 'low', escalation(0.7, 'wrong'), 'low', 'objects', false],
   ['low with a scope objection', 'low', escalation(0.2, 'risky', 0.3), 'low', 'objects', false],
   ['moderate with low confidence and inScope above the scope cutoff', 'moderate', escalation(0.05, 'risky', 0.45), 'moderate', 'unsure', true],
@@ -68,7 +78,7 @@ for (const [name, impact, verdict, impactLevel, jevClass, proceed] of [
   ['moderate with missing confidence', 'moderate', escalation(null, 'best'), 'moderate', 'unsure', false]
 ]) {
   test(`JEV unsure policy: ${name}`, async (t) => {
-    const s = setup(t, verdict);
+    const s = setup(t, verdict, { unsurePolicy });
     const submitted = s.submit(impact);
     const { job } = await s.assessor.run(submitted.id);
     assert.equal(job.steps.jev.jevClass ?? null, jevClass);
@@ -83,10 +93,10 @@ for (const [name, impact, verdict, impactLevel, jevClass, proceed] of [
       assert.deepEqual({ outcome, via, jevOutcome, jevClass, recordedImpact, probability, confidence, inScope, level, policyRef }, {
         outcome: 'accept', via: 'policy-unsure', jevOutcome: 'escalate', jevClass: 'unsure',
         recordedImpact: impactLevel, probability: 0.55, confidence: verdict.confidence, inScope: verdict.inScope ?? null,
-        level: verdict.level ?? null, policyRef: 'jev-unsure-policy/2026-12-01'
+        level: verdict.level ?? null, policyRef: 'jev-unsure-policy/2026-12-04'
       });
       const verified = s.events.find((event) => event.type === 'assignment.verified');
-      assert.match(verified.detail, /jev-unsure-policy\/2026-12-01/);
+      assert.match(verified.detail, /jev-unsure-policy\/2026-12-04/);
       assert.match(verified.detail, /p=0\.55 conf=/);
       assert.ok(job.summary.includes(`JEV escalate (unsure) p=0.55 conf=${confidence}, proceeded under jev-unsure-policy (impact ${impactLevel})`));
     } else {
