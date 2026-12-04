@@ -51,6 +51,7 @@ const briefLimit = 256 * 1024;
 const reviewDiffLimit = 400 * 1024;
 const reviewFileLimit = 128 * 1024;
 const reviewFilesLimit = 300 * 1024;
+const reviewNamesBufferLimit = 16 * 1024 * 1024;
 
 function execGit(command, args, options) {
   if (args[2] !== 'show') return execFileAsync(command, args, options);
@@ -221,8 +222,12 @@ async function reviewMessage(task, text, exec) {
   try {
     const { stdout: names } = await exec('git', [
       '-C', task.projectRoot, 'diff', '--name-only', '--diff-filter=AMR', '-z', base, head
-    ], { encoding: 'utf8', timeout: 5000 });
+    ], { encoding: 'utf8', maxBuffer: reviewNamesBufferLimit, timeout: 5000 });
     for (const path of names.split('\0').slice(0, -1)) {
+      if (/[\u0000-\u001f\u007f]/.test(path)) {
+        omitted.push(`- ${JSON.stringify(path)}: unsafe path`);
+        continue;
+      }
       const blob = await exec('git', ['-C', task.projectRoot, 'show', `${head}:${path}`], {
         encoding: 'buffer', maxBuffer: Infinity, timeout: 5000
       });
@@ -246,6 +251,12 @@ async function reviewMessage(task, text, exec) {
       const fence = '`'.repeat(fenceLength);
       const newline = fileText && !fileText.endsWith('\n') ? '\n' : '';
       changedFiles.push(`### ${path}\n${fence}\n${fileText}${newline}${fence}`);
+    }
+    const { stdout: typeChanged } = await exec('git', [
+      '-C', task.projectRoot, 'diff', '--name-only', '--diff-filter=T', '-z', base, head
+    ], { encoding: 'utf8', maxBuffer: reviewNamesBufferLimit, timeout: 5000 });
+    for (const path of typeChanged.split('\0').slice(0, -1)) {
+      omitted.push(`- ${path}: type changed`);
     }
   } catch {
     return { ok: false, error: 'a2a_context_failed' };
@@ -389,7 +400,8 @@ export function createA2AAdapter({ endpoints, resolveToken, fetchImpl = fetch, n
 
   async function call(conn, operation, value) {
     const result = await callService(conn, operation, value);
-    if (result.error === 'a2a_network' || result.error === 'a2a_protocol') forgetService(conn.service);
+    if (result.error === 'a2a_network' || result.error === 'a2a_protocol'
+      || result.error === 'a2a_http_404' || result.error === 'a2a_http_410') forgetService(conn.service);
     return result;
   }
 

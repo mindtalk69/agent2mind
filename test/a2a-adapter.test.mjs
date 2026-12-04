@@ -47,6 +47,19 @@ function taskResult(state, extra = {}) {
   };
 }
 
+function captureReviewMessage(onMessage) {
+  return createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      onMessage(JSON.parse(init.body).params.message.parts[0].text);
+      return Response.json({ result: taskResult('submitted') });
+    }
+  });
+}
+
 test('dispatch sends file and inline brief content with a task heading', async (t) => {
   const briefDir = await fs.mkdtemp(path.join(os.tmpdir(), 'a2m-a2a-brief-'));
   t.after(() => fs.rm(briefDir, { recursive: true, force: true }));
@@ -145,7 +158,8 @@ test('review dispatch sends the brief, exact diff and artifact paths and can be 
     [['diff', 'a123456', 'b123456'], diff],
     [['diff', '--name-only', '--diff-filter=AMR', '-z', 'a123456', 'b123456'], 'parser.mjs\0docs/with space.md\0'],
     [['show', 'b123456:parser.mjs'], 'const fixed = true;\nrunParser();\n'],
-    [['show', 'b123456:docs/with space.md'], '```js\nrunParser();\n```\n']
+    [['show', 'b123456:docs/with space.md'], '```js\nrunParser();\n```\n'],
+    [['diff', '--name-only', '--diff-filter=T', '-z', 'a123456', 'b123456'], ''],
   ];
   const dispatched = await adapter.dispatch({ task: review, lane: { a2a: { endpoint: 'local', tenant: 'review' } }, job,
     exec: async (command, args) => {
@@ -206,6 +220,7 @@ test('review context excludes deleted, binary and oversized files and lists the 
     assert.equal(command, 'git');
     if (args[2] === 'diff') {
       if (!args.includes('--name-only')) return { stdout: 'diff --git a/deleted.txt b/deleted.txt\ndeleted file mode 100644' };
+      if (args.includes('--diff-filter=T')) return { stdout: '' };
       assert.deepEqual(args, ['-C', reviewTask.projectRoot, 'diff', '--name-only', '--diff-filter=AMR', '-z', 'a123456', 'b123456']);
       return { stdout: `${Object.keys(files).join('\0')}\0` };
     }
@@ -228,6 +243,61 @@ test('review context excludes deleted, binary and oversized files and lists the 
     '- remaining.txt (1 byte): total limit',
     '- last.txt (1 byte): total limit'
   ].join('\n')));
+});
+
+test('review name listing uses a 16 MiB exec buffer', async () => {
+  const calls = [];
+  const adapter = captureReviewMessage(() => {});
+  const exec = async (_command, args, options) => {
+    calls.push({ args, options });
+    if (args.includes('--diff-filter=T')) return { stdout: '' };
+    if (args.includes('--name-only')) return { stdout: 'parser.mjs\0' };
+    if (args[2] === 'show') return { stdout: 'const fixed = true;\n' };
+    return { stdout: 'diff' };
+  };
+  assert.equal((await adapter.dispatch({ task: reviewTask, lane, job, exec })).ok, true);
+  assert.deepEqual(calls.find(({ args }) => args.includes('--diff-filter=AMR')).options, {
+    encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: 5000
+  });
+});
+
+test('review context lists unsafe changed paths without reading them', async () => {
+  let message;
+  const shown = [];
+  const adapter = captureReviewMessage((text) => { message = text; });
+  const exec = async (_command, args) => {
+    if (args.includes('--diff-filter=T')) return { stdout: '' };
+    if (args.includes('--name-only')) return { stdout: 'a\nb.md\0safe.md\0' };
+    if (args[2] === 'show') {
+      shown.push(args[3].slice('b123456:'.length));
+      return { stdout: 'safe content\n' };
+    }
+    return { stdout: 'diff' };
+  };
+  assert.equal((await adapter.dispatch({ task: reviewTask, lane, job, exec })).ok, true);
+  assert.ok(message.includes('- "a\\nb.md": unsafe path'));
+  assert.ok(!message.includes('### a'));
+  assert.deepEqual(shown, ['safe.md']);
+  assert.ok(message.includes('### safe.md\n```\nsafe content\n```'));
+});
+
+test('review context lists type-changed files without reading them', async () => {
+  let message;
+  const shown = [];
+  const adapter = captureReviewMessage((text) => { message = text; });
+  const exec = async (_command, args) => {
+    if (args.includes('--diff-filter=T')) return { stdout: 'old-link\0new-dir/file\0' };
+    if (args.includes('--name-only')) return { stdout: 'kept.txt\0' };
+    if (args[2] === 'show') {
+      shown.push(args[3].slice('b123456:'.length));
+      return { stdout: 'kept content\n' };
+    }
+    return { stdout: 'diff' };
+  };
+  assert.equal((await adapter.dispatch({ task: reviewTask, lane, job, exec })).ok, true);
+  assert.ok(message.includes('## Files not included\n- old-link: type changed\n- new-dir/file: type changed'));
+  assert.deepEqual(shown, ['kept.txt']);
+  assert.ok(!message.includes('### old-link'));
 });
 
 test('real Git review context handles a blob larger than the default exec buffer', async (t) => {
@@ -277,8 +347,12 @@ test('review dispatch reports Git context failures before making a request', asy
     endpoints: { local: { url: 'https://review.example' } },
     fetchImpl: async () => { requests++; return Response.json({}); }
   });
-  for (const failing of ['name-only', 'show']) {
+  for (const failing of ['name-only', 'show', 'type-changed']) {
     const exec = async (_command, args) => {
+      if (args.includes('--diff-filter=T')) {
+        if (failing === 'type-changed') throw new Error('cannot list type changes');
+        return { stdout: '' };
+      }
       if (args.includes('--name-only')) {
         if (failing === 'name-only') throw new Error('cannot list changed files');
         return { stdout: 'parser.mjs\0' };
@@ -733,6 +807,38 @@ test('network and protocol failures from a cached service force the next status 
     shouldFail = false;
     assert.equal((await adapter.status({ lane, ref })).state, 'running');
     assert.deepEqual(calls, ['/.well-known/agent-card.json', '/rpc-1', '/rpc-1', '/.well-known/agent-card.json', '/rpc-2']);
+  }
+});
+
+test('HTTP 404 and 410 from a cached service force rediscovery while 500 keeps the cache', async () => {
+  for (const [status, rediscover] of [[404, true], [410, true], [500, false]]) {
+    const calls = [];
+    let cards = 0;
+    let shouldFail = false;
+    const adapter = createA2AAdapter({
+      endpoints: { local: { url: 'https://agent.example' } },
+      fetchImpl: async (url) => {
+        calls.push(url.pathname);
+        if (url.pathname === '/.well-known/agent-card.json') {
+          cards++;
+          return Response.json({ supportedInterfaces: [
+            { url: `https://agent.example/rpc-${cards}`, protocolBinding: 'JSONRPC' }
+          ] });
+        }
+        if (shouldFail) return Response.json({ message: 'stale service' }, { status });
+        return Response.json({ result: taskResult('working') });
+      }
+    });
+    const { ref } = await adapter.dispatch({ task, lane, job });
+    assert.ok(ref);
+    shouldFail = true;
+    assert.equal((await adapter.status({ ref })).error, `a2a_http_${status}`);
+    shouldFail = false;
+    assert.equal((await adapter.status({ lane, ref })).state, 'running');
+    assert.deepEqual(calls, [
+      '/.well-known/agent-card.json', '/rpc-1', '/rpc-1',
+      ...(rediscover ? ['/.well-known/agent-card.json', '/rpc-2'] : ['/rpc-1'])
+    ]);
   }
 });
 
