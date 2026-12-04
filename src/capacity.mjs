@@ -110,12 +110,23 @@ function readProcessLines() {
   } catch { return null; }
 }
 
+function readWorktreeBranch(dir) {
+  const gitdir = read(path.join(dir, '.git')).match(/^gitdir: ([^\0\r\n]+)\r?\n?$/)?.[1];
+  if (!gitdir) return null;
+  const head = read(path.resolve(dir, gitdir, 'HEAD'));
+  return head.match(/^ref: refs\/heads\/([^\s\0]+)\r?\n?$/)?.[1] ?? null;
+}
+
 function worktreeCounts(agents, projects, lines) {
   const runs = new Map(agents.map((a) => [a.id, { activeRuns: 0, orphanedRuns: [] }]));
-  const dispatchers = new Set();
+  const dispatcherBranches = new Set();
+  const dispatcherDirs = new Set();
   for (const line of lines || []) {
     const match = line.match(DISPATCH_RUN);
-    if (match?.[2]) dispatchers.add(`${match[1]} ${match[2].replaceAll('/', '-')}`);
+    if (!match?.[2]) continue;
+    const [, id, branch] = match;
+    dispatcherBranches.add(`${id} ${branch}`);
+    dispatcherDirs.add(`${id} ${branch.replaceAll('/', '-')}`);
   }
   for (const p of projects || []) {
     if (!p || !p.dir) continue;
@@ -124,16 +135,25 @@ function worktreeCounts(agents, projects, lines) {
     let branches = [];
     try { branches = fs.readdirSync(base); } catch { continue; }
     for (const worktree of branches) {
-      const status = read(path.join(base, worktree, '.agent-status'));
+      const dir = path.join(base, worktree);
+      const status = read(path.join(dir, '.agent-status'));
       if (!/(?:^|\s)state=running(?:\s|$)/.test(status)) continue;
       const id = status.match(/(?:^|\s)agent=(\S+)/)?.[1];
       const agentRuns = runs.get(id);
       if (!agentRuns) continue;
-      if (lines === null || dispatchers.has(`${id} ${worktree}`)) {
+      if (lines === null) {
+        agentRuns.activeRuns++;
+        continue;
+      }
+      const branch = readWorktreeBranch(dir);
+      const hasDispatcher = branch === null
+        ? dispatcherDirs.has(`${id} ${worktree}`)
+        : dispatcherBranches.has(`${id} ${branch}`);
+      if (hasDispatcher) {
         agentRuns.activeRuns++;
       } else {
         const started = status.match(/(?:^|\s)started=(\S+)/)?.[1] ?? null;
-        agentRuns.orphanedRuns.push({ project: p.name ?? projectDir, worktree, started });
+        agentRuns.orphanedRuns.push({ project: p.name ?? projectDir, worktree, started, branch });
       }
     }
   }
@@ -282,7 +302,11 @@ export function buildCapacity({
     const activeRuns = (ps[a.id] || 0) + worktreeRuns;
     const prov = providerFor(a, s, codexCfg, gooseCfg);
     const reasons = [];
-    if (orphanedRuns.length) reasons.push(`${orphanedRuns.length} orphaned run(s): dispatcher not running (agent-dispatch clean <branch-dir>)`);
+    for (const { branch, worktree } of orphanedRuns) {
+      reasons.push(branch === null
+        ? `orphaned run in ${worktree}: dispatcher not running (branch unknown; see agent-dispatch list)`
+        : `orphaned run: dispatcher not running (agent-dispatch clean ${branch})`);
+    }
     let tokenHeadroom = 'unknown';
     let tokenSource = 'provider does not publish a local headroom';
     if (credits) {

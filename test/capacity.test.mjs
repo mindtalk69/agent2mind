@@ -74,7 +74,7 @@ test('capacity marks active agents busy and leaves others idle', () => {
 const started = '2026-12-04T10:00:00+07:00';
 const dispatcherLine = 'bash /usr/local/bin/agent-dispatch run codex agent/codex/x tasks/x.md --base main --timeout 300';
 
-function worktreeCapacityOptions(t, status) {
+function worktreeCapacityOptions(t, status, branch = null) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capacity-worktrees-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const project = { name: 'sample', dir: path.join(root, 'sample') };
@@ -82,11 +82,17 @@ function worktreeCapacityOptions(t, status) {
   fs.mkdirSync(project.dir);
   fs.mkdirSync(worktree, { recursive: true });
   fs.writeFileSync(path.join(worktree, '.agent-status'), `${status}\n`);
+  if (branch !== null) {
+    const gitdir = path.join(project.dir, '.git', 'worktrees', 'agent-codex-x');
+    fs.mkdirSync(gitdir, { recursive: true });
+    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.relative(worktree, gitdir)}\n`);
+    fs.writeFileSync(path.join(gitdir, 'HEAD'), `ref: refs/heads/${branch}\n`);
+  }
   return { agents, projects: [project], codex: null, codexRate: null, goose: null, overrides: {} };
 }
 
-test('capacity counts a running worktree with a matching dispatcher', (t) => {
-  const options = worktreeCapacityOptions(t, `state=running agent=codex base=main started=${started}`);
+test('capacity counts a running worktree with a dispatcher for its branch', (t) => {
+  const options = worktreeCapacityOptions(t, `state=running agent=codex base=main started=${started}`, 'agent/codex/x');
   const { codex } = buildCapacity({ ...options, processLines: [dispatcherLine] });
   assert.equal(codex.status, 'busy');
   assert.equal(codex.activeRuns, 2); // Dispatcher and worktree each contribute one run.
@@ -94,20 +100,35 @@ test('capacity counts a running worktree with a matching dispatcher', (t) => {
 });
 
 test('capacity reports a running worktree as orphaned when the process list is empty', (t) => {
-  const options = worktreeCapacityOptions(t, `state=running agent=codex base=main started=${started}`);
+  const options = worktreeCapacityOptions(t, `state=running agent=codex base=main started=${started}`, 'agent/codex/x');
   const { codex, opencode } = buildCapacity({ ...options, processLines: [] });
   assert.equal(codex.status, 'idle');
   assert.equal(codex.activeRuns, 0);
-  assert.deepEqual(codex.orphanedRuns, [{ project: 'sample', worktree: 'agent-codex-x', started }]);
-  assert.deepEqual(codex.reasons, ['1 orphaned run(s): dispatcher not running (agent-dispatch clean <branch-dir>)']);
+  assert.deepEqual(codex.orphanedRuns, [{ project: 'sample', worktree: 'agent-codex-x', started, branch: 'agent/codex/x' }]);
+  assert.deepEqual(codex.reasons, ['orphaned run: dispatcher not running (agent-dispatch clean agent/codex/x)']);
   assert.equal(opencode.orphanedRuns, undefined);
+});
+
+test('a dispatcher for a colliding branch does not keep a worktree alive', (t) => {
+  const options = worktreeCapacityOptions(t, 'state=running agent=codex', 'agent-codex/x');
+  const { codex } = buildCapacity({ ...options, processLines: [dispatcherLine] });
+  assert.equal(codex.activeRuns, 1);
+  assert.deepEqual(codex.orphanedRuns, [{ project: 'sample', worktree: 'agent-codex-x', started: null, branch: 'agent-codex/x' }]);
+});
+
+test('capacity matches the directory name when the branch is unknown', (t) => {
+  const options = worktreeCapacityOptions(t, 'state=running agent=codex');
+  const { codex } = buildCapacity({ ...options, processLines: [dispatcherLine] });
+  assert.equal(codex.activeRuns, 2);
+  assert.equal(codex.orphanedRuns, undefined);
 });
 
 test('a dispatcher for another branch does not keep a worktree alive', (t) => {
   const options = worktreeCapacityOptions(t, 'state=running agent=codex');
   const { codex } = buildCapacity({ ...options, processLines: [dispatcherLine.replace('agent/codex/x ', 'agent/codex/xy ')] });
   assert.equal(codex.activeRuns, 1);
-  assert.deepEqual(codex.orphanedRuns, [{ project: 'sample', worktree: 'agent-codex-x', started: null }]);
+  assert.deepEqual(codex.orphanedRuns, [{ project: 'sample', worktree: 'agent-codex-x', started: null, branch: null }]);
+  assert.deepEqual(codex.reasons, ['orphaned run in agent-codex-x: dispatcher not running (branch unknown; see agent-dispatch list)']);
 });
 
 test('a dispatcher for another agent does not keep a worktree alive', (t) => {
