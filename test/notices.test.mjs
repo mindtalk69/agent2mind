@@ -42,6 +42,7 @@ test('failure notices use exact plain-language wording without log signals', () 
     ['timeout', 'failure', 'medium', 'Codex ran out of time on the review'],
     ['killed', 'failure', 'medium', 'Codex was stopped before finishing the review'],
     ['task', 'failure', 'medium', 'Codex could not finish the review'],
+    ['question', 'failure', 'medium', 'Codex has a question about the review'],
     ['unknown', 'failure', 'medium', 'Codex failed on the review - cause unknown']
   ];
   for (const [failureClass, kind, severity, title, resetMinutes] of cases) {
@@ -115,7 +116,7 @@ test('a symlinked agent log leaves only the dispatch log for classification', (t
   assert.deepEqual(runFailures({ roots: [root], now: new Date(at) }).map(run => run.failure.class), ['credits']);
 });
 
-test('done runs without commits surface only provider refusals', (t) => {
+test('done runs without commits surface provider refusals and worker questions', (t) => {
   const root = fixture(t);
   const done = { state: 'done', exit: 0, commits: 0, agent: 'codebuddy' };
   const rateLimit = '429 usage exceeds frequency limit, reset at 2026-11-29 14:02:12 UTC+8';
@@ -127,13 +128,15 @@ test('done runs without commits surface only provider refusals', (t) => {
   writeRun(root, 'auth', { ...done, agentLog: 'HTTP 401 Unauthorized' });
   writeRun(root, 'normal', { ...done, agentLog: 'Review completed successfully' });
   writeRun(root, 'network', { ...done, agentLog: 'DNS error: failed to lookup address' });
+  writeRun(root, 'scope', { ...done, agent: 'codex', agentLog: 'May I change the scope?' });
   writeRun(root, 'committed', { ...done, commits: 1, agentLog: rateLimit });
 
   const { notices } = collectNotices({ runs: runFailures({ roots: [root], now: new Date(at) }) });
   assert.deepEqual(notices.map(({ branch, kind, title }) => [branch, kind, title]).sort(), [
     ['auth', 'sign-in', 'Codebuddy (Tencent) needs to sign in again'],
     ['credits', 'top-up', 'Codebuddy (Tencent) needs a top-up'],
-    ['policy-audit', 'plan-limit', 'Codebuddy (Tencent) hit its plan limit - resets 2026-11-29 14:02 UTC+8']
+    ['policy-audit', 'plan-limit', 'Codebuddy (Tencent) hit its plan limit - resets 2026-11-29 14:02 UTC+8'],
+    ['scope', 'failure', 'Codex has a question about scope']
   ]);
 });
 
