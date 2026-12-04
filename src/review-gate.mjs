@@ -85,15 +85,20 @@ export function consistent(reportMd, verdict) {
   let inFinding = false;
   let declaredAbsence = null;
   let fenced = false;
-  // A severity word outside a negated list ("no blocking, should-fix, or note items"),
-  // or any token with both a letter and a digit, hides a finding. Following punctuation does not.
-  const hidesFinding = (text) => {
+  const severityTerm = '(?:blocking|should[- ]fix|note)';
+  const severityList = `${severityTerm}(?:(?:, ${severityTerm})*,? (?:or|and) ${severityTerm}|(?: findings and no ${severityTerm})+)?`;
+  const absence = new RegExp(`^(?:(?:there (?:are|were) )?no (?:(${severityList}) )?findings|none)(?:[.!](.*))?$`, 'is');
+  const severityWords = new RegExp(severityTerm, 'gi');
+  const term = `\\b${severityTerm}\\b`;
+  const sep = '\\s*(?:,\\s*(?:(?:or|and)\\s+)?|(?:or|and)\\s+)';
+  const negated = new RegExp(`\\bno\\s+${term}(?:${sep}${term})*\\s+(?:findings|issues|items)\\b`, 'gi');
+  // A severity word outside a negated list or a token with both a letter and a
+  // digit hides a finding. A severity list can introduce permitted notes.
+  const hidesFinding = (text, allowNote = false) => {
     const plain = text.replace(/[*`]/g, '');
-    const term = '\\b(?:blocking|should[- ]fix|note)\\b';
-    const sep = '\\s*(?:,\\s*(?:(?:or|and)\\s+)?|(?:or|and)\\s+)';
-    const negated = new RegExp(`\\bno\\s+${term}(?:${sep}${term})*\\s+(?:findings|issues|items)\\b`, 'gi');
     const stripped = plain.replace(negated, '');
-    return /\b(?:blocking|should[- ]fix|notes?)\b/i.test(stripped)
+    return /\b(?:blocking|should[- ]fix)\b/i.test(stripped)
+      || (!allowNote && /\bnotes?\b/i.test(stripped))
       || /\b(?=[\w-]*[A-Za-z])(?=[\w-]*\d)[\w-]+\b/.test(plain);
   };
   for (const line of reportMd.split(/\r?\n/)) {
@@ -110,18 +115,25 @@ export function consistent(reportMd, verdict) {
     const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.),;!'—–-]|$)/i.exec(clean)?.[1];
     // The declaration may be the whole line, or the first sentence of a prose line.
     // It counts only when the trailing prose does not hide a finding.
-    const declared = /^(?:(?:there (?:are|were) )?no (?:(blocking|should[- ]fix|note) )?findings|none)(?:[.!]([\s\S]*))?$/i.exec(clean);
-    const absenceDeclared = !!declared && !hidesFinding(declared[2] || '');
-    const absentSeverity = absenceDeclared ? declared[1]?.toLowerCase().replace(' ', '-') : undefined;
-    if (!heading && absentSeverity && verdict.findings.some((finding) => finding.severity === absentSeverity)) return false;
+    const declared = absence.exec(clean);
+    const absentSeverities = declared?.[1]
+      ? new Set(declared[1].toLowerCase().match(severityWords).map((term) => term.replace(' ', '-')))
+      : null;
+    const allowTrailingNote = absentSeverities?.size === 2 && !absentSeverities.has('note');
+    const absenceDeclared = !!declared && !hidesFinding(declared[2] || '', allowTrailingNote);
+    if (!heading && absenceDeclared && absentSeverities
+        && verdict.findings.some((finding) => absentSeverities.has(finding.severity))) return false;
     if (section && !heading) {
       // A qualified declaration still allows structured entries for other severities.
-      if (declaredAbsence === 'all' || (declaredAbsence === 'qualified' && !entry)) {
+      if (declaredAbsence === 'all' || (declaredAbsence && !entry)) {
         // Reject Markdown block syntax and check the whole line for hidden findings.
+        const allowNote = absenceDeclared && allowTrailingNote && declaredAbsence !== 'all' && !declaredAbsence.has('note');
         if (/^\s*(?:[|>]|(?:[-*+]|\d+[.)])(?:\s|$)|(?:-{2,}|={2,}|\*{3,}|_{3,})\s*$)/.test(line)
-            || hidesFinding(clean)) return false;
+            || hidesFinding(clean, allowNote)) return false;
       }
-      if (absenceDeclared && declaredAbsence !== 'all') declaredAbsence = absentSeverity ? 'qualified' : 'all';
+      if (absenceDeclared && declaredAbsence !== 'all') {
+        declaredAbsence = !absentSeverities || absentSeverities.size === 3 ? 'all' : absentSeverities;
+      }
     }
     if (!entry) {
       // An ID at the start of prose or a table row is another finding,
@@ -153,7 +165,7 @@ export function consistent(reportMd, verdict) {
       continue;
     }
     const severity = explicit || (section !== 'findings' && section) || (/^B\d+$/i.test(id) ? 'blocking' : /^S\d+$/i.test(id) ? 'should-fix' : /^N\d+$/i.test(id) ? 'note' : null);
-    if (declaredAbsence === 'all' || !severity || findings.has(id)) return false;
+    if (declaredAbsence === 'all' || declaredAbsence?.has(severity) || !severity || findings.has(id)) return false;
     findings.set(id, severity);
     inFinding = true;
     declaredAbsence = null;
