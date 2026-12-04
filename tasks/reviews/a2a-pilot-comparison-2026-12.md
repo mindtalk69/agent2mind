@@ -1,0 +1,51 @@
+# A2A pilot (R3, revised): agent2mind client → Google ADK reviewer — 2026-12-04
+
+Operator approved the ADK-based pilot on 2026-12-04 and chose the reviewer model through Claude's recommendation:
+Gemini via the vault's AI Studio key.
+
+## Setup (machine only; nothing in the repo or live routing)
+- `~/.venvs/adk-pilot`: google-adk 2.16.0, a2a-sdk 1.4.0.
+- `~/adk-pilot/review_agent.py`: ADK `LlmAgent` (model from `ADK_MODEL`), one tool `save_review_file(path, content)`
+  → `tool_context.save_artifact(path, …)` (only `tasks/reviews/*.md|*.verdict.json`, JSON checked). Served with
+  `to_a2a(…, agent_executor_factory=…)` plus `include_artifacts_in_a2a_event_interceptor`, so saved files become
+  named A2A artifacts. Loopback 127.0.0.1:8702, no auth. **Stopped after the pilot.**
+- `~/adk-pilot/run-review-agent.sh`: reads the Gemini key from the agent2mind vault into the process environment and
+  never prints it.
+- Client: merged agent2mind code (R2 + R2b/R2c, main a405f4b), `createA2AAdapter` with endpoint `adk`, no
+  `data/runtimes.json`.
+
+## Task
+Review of JE5 (`d045a4b…5d0badb`, brief `tasks/codex-hidden-models-runnable.md`), already reviewed in the CLI gate by
+opencode and muse (both accept, notes only).
+
+## Results
+
+| | gemini-3.8-flash | gemini-4-hydrogen | CLI gate (opencode, muse) |
+|---|---|---|---|
+| Dispatch → done | ~5 min | 39 s | — |
+| Two artifacts named by exact path | yes | yes | n/a |
+| Verdict JSON passes `parseVerdict` + `validateVerdict` | yes | yes | yes |
+| Verdict | **reject** (B1 blocking, S1) | accept, no findings | accept, notes only |
+| B1 correct? | **no**: `src/scan.mjs:652` (async) uses the same `agentEntries` generator, so `runnable` is set there too | — | — |
+
+Protocol path proven end to end: agent card (A2A 1.0, JSON-RPC) → `SendMessage` with the brief text + diff + reply format
+→ `TASK_STATE_WORKING` → `TASK_STATE_COMPLETED` → path-named artifacts → `status()` returns `{ path, text }` files.
+A third, unnamed artifact (the agent's final sentence) is correctly ignored.
+
+## Findings
+1. **Context, not protocol, limits remote review.** A remote reviewer sees only the brief and the diff. Flash took the
+   brief's "sync and async paths" literally and could not open `src/scan.mjs` to see the shared generator, so it
+   reported a false blocker. Options: send the full post-change text of each changed file (capped) next to the diff,
+   or give the agent a read-only file tool scoped to the head commit.
+2. **Model choice matters.** gemini-4-hydrogen matched the CLI reviewers; flash did not. A flash-class remote
+   reviewer must not be a gate reviewer on its own.
+3. **Client polls fetch the agent card every time** (`GET /.well-known/agent-card.json` before each `GetTask`). Cache
+   the card per endpoint for the life of a task.
+4. **ADK serves without auth by default.** Any local process could spend the provider quota while it runs. A permanent
+   lane needs the bearer token path (`tokenRef`, already supported by our client) and an auth check in front of
+   ADK.
+
+## Go / no-go
+- **Go** for the plumbing: our A2A client interoperates with a third-party A2A 1.0 server (ADK) for review tasks.
+- **No-go** for a routine A2A review lane yet: first (1) file context in the message, (2) a pro-class model,
+  (3) auth on the server, (4) card caching. Then repeat the pilot on 3 reviews next to the CLI gate.
