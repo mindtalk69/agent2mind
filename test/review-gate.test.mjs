@@ -595,6 +595,55 @@ test('trailing prose after a severity list still rejects a listed note or a find
   assert.equal(consistent('## Findings\nNo blocking or should-fix findings. Blocking issue:', verdict()), false);
 });
 
+test('accepts the Findings section from review-consistency-severity-list-r2-opencode-review-2026-12-04-8b45f65e9d02a0cd', () => {
+  const markdown = `## Findings
+
+### N1 — Split-line "One note:" after a qualified declaration is rejected while the same sentence on the declaration line is accepted (note)
+
+\`No blocking or should-fix findings. One note:\` on one line passes, but the identical content split across two
+lines ("No blocking or should-fix findings." / "One note:") returns false, because \`allowNote\` in the
+section-body check (src/review-gate.mjs:130) is gated on the *current line's* \`absenceDeclared\`, which is false
+for a following prose line. This is a fail-closed asymmetry, not a false accept — verified
+\`consistent('## Findings\\nNo blocking or should-fix findings.\\nOne note:\\n### N1 — x (note)')\` is false while the
+single-line form is true. Conservative in the safe direction; worth unifying if a future corpus report uses the
+split form.
+
+### N2 — Severity-list grammar stays narrow: chained and alternate-noun declarations fail closed (note)
+
+\`No blocking or should-fix issues.\`, \`No blocking, should-fix findings.\` (no final or/and),
+\`No blocking findings, no should-fix findings, and no note findings.\`, and
+\`No blocking or should-fix findings and no note findings.\` all return false (probed). All of these also failed
+under the base grammar, so this is unchanged strictness rather than a regression, and every miss rejects rather
+than accepts. The corpus shows no report currently uses these forms.
+
+`;
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1'), finding('note', 'N2')] })), true);
+});
+
+test('an absence phrase inside a finding body does not declare absence or constrain later detail', () => {
+  const quoted = '## Findings\n### N1 — x (note)\n`No blocking or should-fix findings. One note:`\nAnother note about S1.';
+  assert.equal(consistent(quoted, verdict({ findings: [finding('note', 'N1')] })), true);
+  assert.equal(consistent('## Findings\n### B1 — x (blocking)\nNo blocking findings.',
+    verdict({ findings: [finding('blocking', 'B1')] })), true);
+  assert.equal(consistent('## Findings\n### N1 — x (note)\nNo findings.\n### N2 — y (note)',
+    verdict({ findings: [finding('note', 'N1'), finding('note', 'N2')] })), true);
+});
+
+test('two-sentence absence lines on one line record every severity', () => {
+  assert.equal(consistent('## Findings\nNo blocking findings. No should-fix findings.\n### S1 — x (should-fix)',
+    verdict({ findings: [finding('should-fix', 'S1')] })), false);
+  assert.equal(consistent('## Findings\nNo blocking findings. No should-fix findings.',
+    verdict({ findings: [finding('should-fix', 'S1')] })), false);
+  assert.equal(consistent('## Findings\nNo blocking findings. No should-fix findings.\n### N1 — x (note)',
+    verdict({ findings: [finding('note', 'N1')] })), true);
+  assert.equal(consistent('## Findings\nNo blocking findings. No should-fix findings. One note:\n### N1 — x (note)',
+    verdict({ findings: [finding('note', 'N1')] })), true);
+  assert.equal(consistent('## Findings\nNo blocking findings. No should-fix findings. No note findings.\n### N1 — x (note)',
+    verdict({ findings: [finding('note', 'N1')] })), false);
+  assert.equal(consistent('## Findings\nNo blocking findings. No findings.\n### N1 — x (note)',
+    verdict({ findings: [finding('note', 'N1')] })), false);
+});
+
 test('unqualified no-findings declarations still contradict a finding heading', () => {
   const data = verdict({ findings: [finding('note', 'N1')] });
   for (const statement of ['No findings.', 'There are no findings.', 'None.']) {
