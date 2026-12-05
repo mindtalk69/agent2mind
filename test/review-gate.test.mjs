@@ -634,6 +634,32 @@ test('accepts a digit count of should-fix findings', () => {
   assert.equal(consistent(`## Findings\nTHREE SHOULD FIX, no blocking findings${entries}`, data), true);
 });
 
+for (const statement of ['No note findings.', 'No findings.', 'None.', 'There are no findings.']) {
+  test(`a count summary rejects ${statement} after declaring one note`, () => {
+    const markdown = `## Findings\nOne note, no blocking findings. ${statement}\n### N1 — x (note)`;
+    assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), false);
+  });
+}
+
+test('a trailing absence sentence contradicts an uncounted finding in the verdict', () => {
+  const markdown = '## Findings\nOne note, no blocking findings. No should-fix findings.\n### S1 — x (should-fix)\n### N1 — y (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('should-fix', 'S1'), finding('note', 'N1')] })), false);
+});
+
+test('a trailing absence sentence allows a finding of the counted severity', () => {
+  const markdown = '## Findings\nOne note, no blocking findings. No should-fix findings.\n### N1 — x (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('an unqualified trailing absence contradicts even a count of zero', () => {
+  assert.equal(consistent('## Findings\n0 notes, no blocking findings. None.', verdict()), false);
+});
+
+test('a count summary still rejects a finding ID after a trailing absence sentence', () => {
+  const markdown = '## Findings\nOne note, no blocking findings. No should-fix findings. See S1.\n### N1 — x (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), false);
+});
+
 test('accepts the Findings section from review-consistency-severity-list-r2-opencode-review-2026-12-04-8b45f65e9d02a0cd', () => {
   const markdown = `## Findings
 

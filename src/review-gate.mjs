@@ -135,16 +135,17 @@ export function consistent(reportMd, verdict) {
     // The declaration may be leading absence sentences of a prose line.
     // Lines inside a finding body are detail and never declare absence.
     const summary = section && !heading && !inFinding && !/^\s*\|/.test(line) ? countSummary.exec(clean) : null;
-    const declared = !heading && !inFinding ? parseAbsence(summary?.[3] ?? clean) : null;
+    const absenceText = summary ? `${summary[3]}. ${summary[4] ?? ''}` : clean;
+    const declared = !heading && !inFinding ? parseAbsence(absenceText) : null;
     const absentSeverities = declared?.severities ?? null;
     const allowTrailingNote = absentSeverities?.size === 2 && !absentSeverities.has('note');
-    const trailing = summary ? summary[4] ?? '' : declared?.trailing;
+    const trailing = declared?.trailing;
     const absenceDeclared = !!declared && !hidesFinding(trailing, allowTrailingNote);
     if (summary) {
       const [, rawCount, rawSeverity] = summary;
       const count = /^\d/.test(rawCount) ? Number(rawCount) : countWords.indexOf(rawCount.toLowerCase()) + 1;
       const severity = rawSeverity.toLowerCase().replace(' ', '-');
-      if (!absenceDeclared || absentSeverities.has(severity)
+      if (!absenceDeclared || !absentSeverities || absentSeverities.has(severity)
           || verdict.findings.filter((finding) => finding.severity === severity).length !== count) return false;
     }
     if (!heading && absenceDeclared && absentSeverities
