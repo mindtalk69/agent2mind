@@ -208,6 +208,80 @@ test('uses the successful verdict after a provider overload', async (t) => {
   assert.equal(result.rows[0].verdict, 'accept');
 });
 
+test('uses the successful verdict after two HTTP 503 dispatch failures', async (t) => {
+  const w = await setup(t, 1);
+  const names = reportNames(w.jobs[0]);
+  let dispatches = 0;
+  const adapter = {
+    async dispatch() {
+      if (++dispatches <= 2) return { ok: false, error: 'a2a_http_503', detail: 'Service Unavailable' };
+      return { ok: true, ref: 'remote-1' };
+    },
+    async status() {
+      return {
+        state: 'done',
+        artifacts: [{ path: names.verdict, text: JSON.stringify(verdict('task-1')) }]
+      };
+    }
+  };
+  const { rows: [row] } = await compare({
+    jobs: w.jobs, adapter, lane: { a2a: 'pilot' }, outDir: w.outDir, label: 'round-2', sleep: async () => {}
+  });
+
+  assert.equal(dispatches, 3);
+  assert.equal(row.attempts, 3);
+  assert.equal(row.state, 'done');
+  assert.equal(row.error, null);
+  assert.equal(row.valid, true);
+  assert.equal(row.verdict, 'accept');
+});
+
+for (const { name, outcome, attempts, error } of [
+  {
+    name: 'retries an HTTP 503 status call failure',
+    outcome: { status: { ok: false, error: 'a2a_http_503' } },
+    attempts: 2, error: 'a2a_http_503'
+  },
+  {
+    name: 'retries overload reported in dispatch failure detail',
+    outcome: { dispatch: { ok: false, error: 'rpc_error', detail: 'Service Unavailable' } },
+    attempts: 2, error: 'rpc_error: Service Unavailable'
+  },
+  {
+    name: 'retries overload reported in status call failure detail',
+    outcome: { status: { ok: false, error: 'rpc_error', detail: 'provider503Error' } },
+    attempts: 2, error: 'rpc_error: provider503Error'
+  },
+  {
+    name: 'retries overload reported in failed state detail',
+    outcome: { status: { state: 'failed', error: 'rpc_error', detail: 'provider overloaded' } },
+    attempts: 2, error: 'rpc_error: provider overloaded'
+  },
+  {
+    name: 'reports the code and detail without retrying an HTTP 400 dispatch failure',
+    outcome: { dispatch: { ok: false, error: 'a2a_http_400', detail: 'bad request' } },
+    attempts: 1, error: 'a2a_http_400: bad request'
+  },
+  {
+    name: 'does not retry when 503 is embedded in a request ID',
+    outcome: { status: { state: 'failed', detail: 'request id 15030' } },
+    attempts: 1, error: 'request id 15030'
+  }
+]) {
+  test(name, async (t) => {
+    const w = await setup(t, 1);
+    const fake = completedAdapter(t, { 'assessment-1': outcome });
+    const { rows: [row] } = await compare({
+      jobs: w.jobs, adapter: fake.adapter, lane: { a2a: 'pilot' }, outDir: w.outDir, label: 'round-2',
+      retries: 1, sleep: async () => {}
+    });
+
+    assert.equal(fake.dispatches.length, attempts);
+    assert.equal(row.attempts, attempts);
+    assert.equal(row.error, error);
+  });
+}
+
 for (const { name, detail, retries = 2, error = detail } of [
   { name: 'does not retry a bad request', detail: 'bad request' },
   { name: 'does not retry overload with zero retries', detail: '503 UNAVAILABLE', retries: 0 },

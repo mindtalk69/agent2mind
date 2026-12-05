@@ -9,7 +9,7 @@ import { parseVerdict, validateVerdict } from '../src/review-verdict.mjs';
 import { createA2AAdapter } from '../src/runtimes/a2a.mjs';
 
 const SEVERITIES = ['blocking', 'should-fix', 'note'];
-const PROVIDER_OVERLOAD = /\b503\b|UNAVAILABLE|high demand|overloaded/i;
+const PROVIDER_OVERLOAD = /(?:^|[^0-9])503(?:[^0-9]|$)|UNAVAILABLE|high demand|overloaded/i;
 
 function countsFor(verdict) {
   const counts = Object.fromEntries(SEVERITIES.map((severity) => [severity, 0]));
@@ -63,9 +63,14 @@ async function readBrief(job) {
   return fs.readFile(briefFile, 'utf8');
 }
 
+function callFailure(result, fallback) {
+  const { error, detail } = result ?? {};
+  return { state: 'failed', error: error || (detail ? undefined : fallback), detail };
+}
+
 function terminalStatus(status) {
   if (status && status.ok === false) {
-    return { state: 'failed', error: status.error || status.detail || 'status_failed', artifacts: status.artifacts || [] };
+    return { ...callFailure(status, 'status_failed'), artifacts: status.artifacts || [] };
   }
   if (!status || typeof status !== 'object') {
     return { state: 'failed', error: 'status_invalid', artifacts: [] };
@@ -122,13 +127,12 @@ async function runOne({ job, adapter, lane, outDir, label, now, sleep, pollMs, m
       row.attempts++;
       const dispatched = await adapter.dispatch({ task, lane, job });
       status = !dispatched || dispatched.ok === false
-        ? { state: 'failed', error: dispatched?.error || 'dispatch_failed' }
+        ? callFailure(dispatched, 'dispatch_failed')
         : await poll(adapter, dispatched.ref, { sleep, pollMs, maxPolls });
       row.state = status.state || 'unknown';
-      const reason = row.state === 'done' ? null : status.error || status.detail || null;
-      const message = reason ? errorText(reason) : null;
-      row.error = message?.slice(0, 300) || null;
-      const retry = row.state === 'failed' && attempt < retries && PROVIDER_OVERLOAD.test(message ?? '');
+      const message = row.state === 'done' ? '' : [status.error, status.detail].filter(Boolean).map(errorText).join(': ');
+      row.error = message.slice(0, 300) || null;
+      const retry = row.state === 'failed' && attempt < retries && PROVIDER_OVERLOAD.test(message);
       if (!retry) break;
       await sleep(retryDelayMs * 2 ** attempt);
     }
