@@ -290,6 +290,31 @@
       ],
       "verifiedAt": "2026-11-30T08:15:37.482Z",
       "verifiedBy": "live verify POST /api/agents/omp/verify 2026-11-30"
+    },
+    {
+      "agent": "adk-pilot",
+      "lane": "review (advisory)",
+      "model": "gemini-4-hydrogen",
+      "flags": "",
+      "runtime": "a2a",
+      "a2a": "adk-pilot",
+      "advisory": true,
+      "worktree": "per-task",
+      "ready": true,
+      "enabled": true,
+      "effort": null,
+      "fallbackModels": [],
+      "permissions": [],
+      "capabilities": [
+        "review"
+      ],
+      "caveats": [
+        "A2A reviewer: Google ADK on gemini-4-hydrogen, loopback 127.0.0.1:8702, bearer token from vault id adk-pilot (systemd user unit adk-pilot-reviewer). Advisory (AR1): its verdict is recorded on every gate but never blocks, delays, holds or gets replaced. Hydrogen returns 503 under load."
+      ],
+      "dispatchable": true,
+      "usedHere": false,
+      "verified": "2026-12-05",
+      "verifiedAt": "2026-12-05T08:06:30.427Z"
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits).",

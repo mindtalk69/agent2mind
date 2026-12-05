@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-30T08:15:06.615Z",
+  "updated": "2026-12-05T08:04:57.199Z",
   "agents": [
     {
       "id": "codex",
@@ -307,6 +307,25 @@
           "output": "OK\n"
         }
       }
+    },
+    {
+      "id": "adk-pilot",
+      "runtime": "a2a",
+      "a2a": "adk-pilot",
+      "models": [
+        "gemini-4-hydrogen"
+      ],
+      "lane": "review (advisory)",
+      "catalog": null,
+      "flag": "--model",
+      "flagVerified": false,
+      "flagNote": "added from the dashboard",
+      "openrouter": "vendor",
+      "orPrefix": "",
+      "orNote": "",
+      "source": "manual",
+      "addedAt": null,
+      "dispatchable": true
     }
   ]
 }
