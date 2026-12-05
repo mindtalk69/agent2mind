@@ -208,13 +208,19 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
       flagVerified: !!(match && match.flagVerified)
     }
   };
+  // A2A dispatch never touches the shared dispatcher file, so it is checked
+  // independently of a --dispatcher argument.
+  if (match?.dispatchVia === 'a2a') out.checks.dispatcher = 'a2a';
   if (dispatcher) {
     if (dispatcherHasAgent(dispatcher, row.agent)) out.checks.dispatcher = 'branch';
     else if (match?.dispatchVia === 'template' && dispatcherBranches(read(dispatcher)).generic) out.checks.dispatcher = 'template';
   }
   if (!match) errors.push(`agent "${row.agent}" is not registered in data/agents.json (project-only reference)`);
   else {
-    if (!match.ready) errors.push(`${match.id} is not ready: ${match.bin} is not on PATH`);
+    const isA2a = match.runtime === 'a2a';
+    if (!match.ready) errors.push(isA2a
+      ? `${match.id} is not ready: ${match.note || 'A2A endpoint not configured'}`
+      : `${match.id} is not ready: ${match.bin} is not on PATH`);
     if (dispatcher && !out.checks.dispatcher) errors.push(`dispatcher ${dispatcher} has no branch for ${match.id} and no A2M_RUN_ template`);
     else if (!dispatcher && match.dispatchable === false) errors.push(`${match.id} has no agent-dispatch branch`);
     if (!model) {
@@ -224,7 +230,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
       const available = (match.advertised || []).slice(0, 8);
       errors.push(`${match.id} does not advertise model "${model}"${available.length ? ` (available: ${available.join(', ')})` : ''}`);
     }
-    if (match.flag && !match.flagVerified) warnings.push(`${match.id} model flag "${match.flag}" is unverified`);
+    if (!isA2a && match.flag && !match.flagVerified) warnings.push(`${match.id} model flag "${match.flag}" is unverified`);
     if (match.flag && model && !hasFlag(finalFlags, match.flag)) warnings.push(`model "${model}" is not present in the lane flags`);
     if (!match.flag && model) warnings.push(`${match.id} has no model flag; model "${model}" is informational`);
   }
