@@ -1253,8 +1253,11 @@ export function createAssessor(overrides = {}) {
   const advisorySummary = (job) => {
     const verdicts = job.steps.reviewGate?.advisoryVerdicts;
     if (!verdicts?.length) return '';
-    const labels = verdicts.map(({ jobId, ok, verdict }) =>
-      `${store.get(jobId)?.task.reviewOf.agent ?? jobId} ${ok ? verdict.verdict : 'invalid'}`);
+    const labels = verdicts.map(({ jobId, ok, verdict, unavailable, failureClass }) => {
+      const agent = store.get(jobId)?.task.reviewOf.agent ?? jobId;
+      if (unavailable) return `${agent} unavailable (${failureClass})`;
+      return `${agent} ${ok ? verdict.verdict : 'invalid'}`;
+    });
     return `; advisory: ${labels.join(', ')}`;
   };
   const cancelAdvisory = (id) => {
@@ -1746,6 +1749,15 @@ export function createAssessor(overrides = {}) {
         if (!job) return { ok: true, duplicate: true, job: store.get(assessmentId) };
       }
       if (stoppedDuringRun(job)) return { ok: true, duplicate: true, job };
+      if (advisoryReview(job) && stopped) {
+        const { class: classification, signal } = failureClass;
+        const detail = `advisory review unavailable (${classification}): ${agent}${signal ? `: ${signal}` : ''}`.slice(0, 300);
+        const cancelled = save(job, {
+          state: 'cancelled', summary: detail, requires: [], lease: null,
+          failure: { at: failedAt, agent, summary, evidence, failureClass: classification, signal, advisoryUnavailable: true }
+        }, { ifCurrent: (current) => isDeepStrictEqual(current, job) });
+        return cancelled ? { ok: true, job: cancelled } : { ok: true, duplicate: true, job: store.get(assessmentId) };
+      }
       if (job.task.reviewOf && stopped) {
         const reviewOutput = !!job.steps.dispatch?.branch
           && (failureClass.commits > 0 || await hasReviewOutput(job, overrides.exec));
@@ -2246,9 +2258,15 @@ export function createAssessor(overrides = {}) {
           }
           const priorAdvisoryVerdicts = gate.advisoryVerdicts || [];
           const readyAdvisories = (gate.advisoryJobs || []).map((id) => store.get(id))
-            .filter((review) => review?.state === 'verifying' && !priorAdvisoryVerdicts.some(({ jobId }) => jobId === review.id));
+            .filter((review) => (review?.state === 'verifying'
+              || (review?.state === 'cancelled' && review.failure?.advisoryUnavailable === true))
+              && !priorAdvisoryVerdicts.some(({ jobId }) => jobId === review.id));
           if (readyAdvisories.length) {
             const results = await Promise.all(readyAdvisories.map(async (review) => {
+              if (review.state === 'cancelled') {
+                return { jobId: review.id, ok: false, verdict: null, unavailable: true,
+                  failureClass: review.failure.failureClass, errors: [review.summary] };
+              }
               try {
                 const [result] = await deps.readVerdicts([review]);
                 if (result) return result;

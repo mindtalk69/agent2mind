@@ -35,6 +35,7 @@ function setup(t, { advisory = true, readStatus, assess, dispatch, beforeVerdict
     record: (event) => { events.push(event); return { event }; }, inbox: () => {}, routingLog: () => {},
     exec: async (_bin, args) => {
       if (args[2] === 'rev-parse') return { stdout: 'bbbbbbb\n' };
+      if (args[2] === 'worktree') return { stdout: '' };
       assert.equal(args[2], 'merge-base');
       return { stdout: 'aaaaaaa\n' };
     },
@@ -59,6 +60,14 @@ function setup(t, { advisory = true, readStatus, assess, dispatch, beforeVerdict
   const parent = () => store.get(job.id);
   const gate = () => parent().steps.reviewGate;
   const setState = (id, state, patch) => store.put({ ...store.get(id), state, ...patch });
+  const fail = async (id, log = '503 UNAVAILABLE: provider is experiencing high demand') => {
+    const { agent } = store.get(id).task.reviewOf;
+    setState(id, 'dispatched', { steps: { dispatch: { agent, branch: `agent/${agent}/review` } } });
+    const result = await assessor.failure({ assessmentId: id, stopped: true, summary: 'worker failed',
+      log, exitCode: 1, commits: 0, evidence: { state: 'failed' } });
+    assert.equal(result.ok, true);
+    return store.get(id);
+  };
   const finish = (id, outcome = 'accept') => {
     setState(id, 'verifying');
     const findings = outcome === 'reject'
@@ -74,7 +83,7 @@ function setup(t, { advisory = true, readStatus, assess, dispatch, beforeVerdict
     return [gate().jobs[0], gate().advisoryJobs?.[0]];
   };
   const tick = () => assessor.tick({ maxRuns: 0 });
-  return { assessor, store, parent, gate, setState, finish, start, tick, events };
+  return { assessor, store, parent, gate, setState, fail, finish, start, tick, events };
 }
 
 test('blocking and advisory jobs are distinct and keep the existing task id and paths', async (t) => {
@@ -167,11 +176,23 @@ for (const state of ['queued', 'awaiting-orchestrator', 'blocked', 'needs-clarif
     assert.equal(s.parent().state, 'accepted');
     assert.equal(s.store.get(pilot).state, 'cancelled');
     assert.equal(s.gate().replaced, undefined);
+    await s.tick();
+    assert.equal(s.gate().advisoryVerdicts, undefined);
     const cancelled = s.events.find(({ type, status }) => type === 'orchestrator.decision' && status === 'cancel');
     assert.equal(cancelled.actor, 'hermes (review gate)');
     assert.equal(cancelled.detail, 'cancel: advisory review not needed after gate decision');
   });
 }
+
+test('a cancelled advisory without failure evidence is ignored by an open gate', async (t) => {
+  const s = setup(t);
+  const [peer, pilot] = await s.start();
+  assert.equal(s.assessor.decide({ assessmentId: pilot, decision: 'cancel', by: 'claude' }).ok, true);
+  s.finish(peer);
+  await s.tick();
+  assert.equal(s.parent().state, 'accepted');
+  assert.equal(s.gate().advisoryVerdicts, undefined);
+});
 
 test('an advisory dispatch failure stays on the advisory job', async (t) => {
   const s = setup(t, { dispatch: async () => ({ ok: false, error: 'provider 503' }) });
@@ -184,6 +205,74 @@ test('an advisory dispatch failure stays on the advisory job', async (t) => {
   assert.equal(s.parent().state, 'accepted');
   assert.equal(s.store.get(pilot).state, 'cancelled');
   assert.deepEqual(s.gate().reasons, []);
+});
+
+test('a stopped advisory review with a 503 is cancelled without an Orchestrator report', async (t) => {
+  const s = setup(t);
+  const [, pilot] = await s.start();
+  const job = await s.fail(pilot);
+  assert.equal(job.state, 'cancelled');
+  assert.deepEqual(job.requires, []);
+  assert.match(job.summary, /^advisory review unavailable \(network\).*adk-pilot.*503/);
+  assert.ok(job.summary.length <= 300);
+  assert.deepEqual(job.failure, {
+    at: new Date(now).toISOString(), agent: 'adk-pilot', summary: 'worker failed',
+    evidence: { state: 'failed' }, failureClass: 'network', signal: '503', advisoryUnavailable: true
+  });
+  assert.ok(!s.events.some(({ type, requires, data }) => data.assessmentId === pilot
+    && (type === 'supervision.report' || requires?.includes('orchestrator-decision'))));
+});
+
+test('the gate records an unavailable advisory once without reading its verdict files', async (t) => {
+  const reads = [];
+  const s = setup(t, { beforeVerdicts: (reviews) => reads.push(...reviews.map(({ id }) => id)) });
+  const [peer, pilot] = await s.start();
+  const { summary } = await s.fail(pilot);
+  await s.tick();
+  await s.tick();
+  assert.deepEqual(s.gate().advisoryVerdicts, [
+    { jobId: pilot, ok: false, verdict: null, unavailable: true, failureClass: 'network', errors: [summary] }
+  ]);
+  s.finish(peer);
+  await s.tick();
+  assert.deepEqual(reads, [peer]);
+  const accepted = s.events.find(({ type, status }) => type === 'orchestrator.decision' && status === 'accept');
+  assert.match(accepted?.detail ?? '', /adk-pilot unavailable \(network\)/);
+});
+
+test('the gate accepts the blocking verdict on the first tick after an advisory fails', async (t) => {
+  const s = setup(t);
+  const [peer, pilot] = await s.start();
+  await s.fail(pilot);
+  s.finish(peer);
+  await s.tick();
+  assert.equal(s.parent().state, 'accepted');
+  assert.equal(s.parent().reviewRef, `review:${peer}`);
+  assert.deepEqual(s.gate().reasons, []);
+  assert.equal(s.gate().replaced, undefined);
+});
+
+test('a stopped blocking review still requires an Orchestrator decision', async (t) => {
+  const s = setup(t);
+  const [peer] = await s.start();
+  const job = await s.fail(peer);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.equal(job.failure.recommendation.failureClass, 'network');
+  const report = s.events.find(({ type, data }) => type === 'supervision.report' && data.assessmentId === peer);
+  assert.equal(report?.status, 'awaiting-orchestrator');
+  assert.deepEqual(report.requires, ['orchestrator-decision']);
+});
+
+test('a stopped advisory review with a 402 still records exhausted credit for its agent', async (t) => {
+  const s = setup(t);
+  const [, pilot] = await s.start();
+  const job = await s.fail(pilot, 'HTTP 402 Payment Required');
+  assert.equal(job.state, 'cancelled');
+  assert.equal(job.failure.failureClass, 'credits');
+  assert.deepEqual(s.store.creditOutcome('adk-pilot'), {
+    agent: 'adk-pilot', at: new Date(now).toISOString(), exhausted: true, signal: '402'
+  });
 });
 
 for (const unreadable of [false, true]) {
@@ -199,6 +288,8 @@ for (const unreadable of [false, true]) {
     assert.deepEqual(s.gate().reasons, []);
     assert.equal(s.gate().advisoryVerdicts[0].ok, false);
     assert.match(s.gate().advisoryVerdicts[0].errors[0], unreadable ? /cannot read file/ : /invalid JSON/);
+    const accepted = s.events.find(({ type, status }) => type === 'orchestrator.decision' && status === 'accept');
+    assert.match(accepted.detail, /advisory: adk-pilot invalid/);
   });
 }
 
