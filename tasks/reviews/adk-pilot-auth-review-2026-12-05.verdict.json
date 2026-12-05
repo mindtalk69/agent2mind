@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "adk-pilot-auth-review",
+  "base": "3946c350e7726cbff1fd21237a6308bf7525dfee",
+  "head": "3946c350e7726cbff1fd21237a6308bf7525dfee",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "adk-pilot/review_agent.py",
+      "line": 86,
+      "summary": "BearerAuth checks header names directly against lowercase bytes without .lower(); safe under uvicorn h11_impl and ASGI spec, but normalizing defends against non-conforming ASGI callers."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "adk-pilot/review_agent.py",
+      "line": 83,
+      "summary": "Pre-accept websocket.close rejects the upgrade with HTTP 403 in uvicorn rather than sending a 1008 close frame, and _deny also sends www-authenticate: Bearer on 403 Origin rejections."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "adk-pilot/review_agent.py",
+      "line": 89,
+      "summary": "hmac.compare_digest over raw Bearer bytes leaks only token length on mismatch and __init__ checks len(token) < 32 without stripping whitespace (mitigated by readProviderKey trimming)."
+    }
+  ],
+  "checks": [
+    "Static audit of /home/orca/adk-pilot/review_agent.py (lines 1-103) and /home/orca/adk-pilot/run-review-agent.sh (lines 1-10) -> confirmed",
+    "Inspection of src/runtimes/a2a.mjs, src/a2a-auth.mjs, src/provider-vault.mjs, src/runtime-adapter.mjs -> confirmed",
+    "Inspection of installed ADK to_a2a, a2a-sdk routes, and uvicorn 0.55.0 h11/websockets ASGI handling -> confirmed",
+    "Verdict JSON parse and validateVerdict schema check -> passed"
+  ],
+  "unverified": [
+    "Live HTTP and WebSocket probing against a running uvicorn instance on 127.0.0.1:8702 (server intentionally not started)",
+    "Inspection of vault .key files and uvicorn log files (excluded by review constraints)"
+  ]
+}
