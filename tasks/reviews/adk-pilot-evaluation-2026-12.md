@@ -41,3 +41,10 @@ Retire after gate 10. After 9 gates: answered 9/9 (~25 s), 0 unique findings, 3 
 T21 S1, T21 S2), 1 shared (T9 S1); keep/promote needs at least 2 unique findings, which gate 10 cannot reach.
 Retire = stop and disable `adk-pilot-reviewer.service`, disable the `review (advisory)` lane in
 `docs/agents/fleet.json` (keep the A2A code and the lane entry for a future external A2A agent).
+
+## Closed 2026-12-05 — retired at 9 gates (operator)
+Gate 10 could not change the outcome, so the evaluation closed at 9 gates. `adk-pilot-reviewer.service` stopped and
+disabled (`systemctl --user`); fleet lane `review (advisory)` set `enabled: false`; gates now pick no advisory
+reviewer. Kept: the A2A runtime adapter and gateway code, the roster entry, the lane entry (for a future external
+A2A agent), `~/adk-pilot/` and its vault binding. To revive: `systemctl --user enable --now adk-pilot-reviewer.service`
+and set the lane `enabled: true`.

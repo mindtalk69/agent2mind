@@ -319,7 +319,7 @@
       "advisory": true,
       "worktree": "per-task",
       "ready": true,
-      "enabled": true,
+      "enabled": false,
       "effort": null,
       "fallbackModels": [],
       "permissions": [],
@@ -333,7 +333,7 @@
       "usedHere": false,
       "verified": "2026-12-05",
       "verifiedAt": "2026-12-05T12:44:28.185Z",
-      "note": "ADK pilot reviewer (local, bearer auth). Since 2026-12-05 on Azure OpenAI (fender-2765, Responses API): gpt-6.1-sol, fallback gpt-6-astra; verdict reviewer field names the model that answered."
+      "note": "ADK pilot reviewer (local, bearer auth). Since 2026-12-05 on Azure OpenAI (fender-2765, Responses API): gpt-6.1-sol, fallback gpt-6-astra; verdict reviewer field names the model that answered. Retired 2026-12-05 (operator) after the evaluation: 9 gates, 0 unique findings, 3 real issues missed (tasks/reviews/adk-pilot-evaluation-2026-12.md). Service stopped and disabled; lane kept for a future external A2A agent."
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits).",
