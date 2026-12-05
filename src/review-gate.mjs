@@ -24,18 +24,24 @@ export async function reviewedRefsFor(job, { exec = execGit } = {}) {
   return { base, head };
 }
 
-export function reviewersFor(job, { lanes = [], roles = {} } = {}) {
+export function preferredReviewerLane(lanes, roles, implementer) {
   const role = roleConfig(roles.roles || roles, 'reviewer');
-  const implementer = job.steps?.dispatch?.agent;
   // Walk the role's primary model first, then its fallback list in order:
   // the first candidate with a usable lane decides which reviewer goes first.
-  const candidates = [{ provider: role.provider, model: role.model }, ...(role.fallback || [])];
-  const preferred = candidates
-    .map((candidate) => lanes.find((lane) => lane.model === candidate.model
+  const candidates = [role, ...role.fallback];
+  for (const candidate of candidates) {
+    const match = lanes.find((lane) => lane.model === candidate.model
       && (!lane.provider || lane.provider === candidate.provider)
       && lane.advisory !== true
-      && lane.agent !== implementer))
-    .find((lane) => lane);
+      && lane.agent !== implementer);
+    if (match) return match;
+  }
+  return null;
+}
+
+export function reviewersFor(job, { lanes = [], roles = {} } = {}) {
+  const implementer = job.steps?.dispatch?.agent;
+  const preferred = preferredReviewerLane(lanes, roles, implementer);
   const selection = pickReviewers({ task: job.task, lanes, implementer, reviewerRole: preferred?.agent });
   // Review IDs are per agent and attempt. A selected blocking lane takes priority.
   const advisory = advisoryReviewers(lanes, implementer)

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { dispatchRuns, auditFleet, auditMarkdown, CODEX_AUXILIARY_MODELS } from '../src/fleet-audit.mjs';
 import { laneFreshness } from '../src/capacity.mjs';
+import { runFleetAudit } from '../src/audit-schedule.mjs';
 
 const NOW = Date.now();
 const RECENT = new Date(NOW - 60_000).toISOString();
@@ -518,4 +519,79 @@ test('T10b: provider credit drives no-credit / low-credit / credit-unknown', () 
   const md = auditMarkdown(auditFleet({ ...base, credits: credits('low', 0.74) }));
   assert.match(md, /\| Credit \|/);
   assert.match(md, /low \(0\.74 USD\)/);
+});
+
+test('audit reports reviewer pools in fleet order and explains an unmatched role', () => {
+  const report = auditFleet({
+    fleet: { lanes: [
+      lane({ agent: 'dsh', model: 'deepseek-v4-pro', capabilities: ['review'], verifiedAt: null }),
+      lane({ agent: 'kimi', model: 'k3', capabilities: ['review'], advisory: true }),
+      lane({ capabilities: ['review'] }),
+      lane({ agent: 'codex', model: 'gpt-6.2-sol' })
+    ] },
+    agents: [
+      { id: 'dsh', currentModel: 'deepseek-v4-pro' }, { id: 'kimi', currentModel: 'k3' },
+      { id: 'copilot', currentModel: 'mai-code-2' }, { id: 'codex', currentModel: 'gpt-6.2-sol' }
+    ],
+    roles: { roles: { reviewer: { model: 'hy3', fallback: ['k3', 'hy2'] } } },
+    now: NOW
+  });
+  const detail = 'reviewer role hy3 (fallback k3, hy2) matches no routable review lane; reviewers follow fleet.json lane order';
+  assert.deepEqual(report.review, {
+    pool: ['dsh', 'copilot'], advisory: ['kimi'], role: { model: 'hy3', fallback: ['k3', 'hy2'] },
+    matched: null, findings: [{ code: 'reviewer-role-unmatched', severity: 'warn', detail }]
+  });
+  const markdown = auditMarkdown(report);
+  assert.match(markdown, /^## Reviewers$/m);
+  assert.ok(markdown.includes(detail));
+});
+
+test('audit matches the reviewer role against routable review lanes and warns on shortfall', () => {
+  const options = {
+    fleet: { lanes: [lane({ agent: 'dsh', model: 'deepseek-v4-pro', capabilities: ['review'] }), lane({ capabilities: ['review'] })] },
+    agents: [{ id: 'dsh', currentModel: 'deepseek-v4-pro' }, { id: 'copilot', currentModel: 'mai-code-2' }],
+    credits: { providers: { deepseek: { status: 'empty' } } },
+    now: NOW
+  };
+  const report = auditFleet({ ...options, roles: { reviewer: { model: 'mai-code-2' } } });
+  const shortfall = { code: 'reviewer-shortfall', severity: 'warn', detail: '1 routable review lane(s); high-impact tasks need 2' };
+  assert.equal(report.lanes[0].verdict, 'not-routable');
+  assert.deepEqual(report.review, {
+    pool: ['copilot'], advisory: [], role: { model: 'mai-code-2', fallback: [] }, matched: 'copilot', findings: [shortfall]
+  });
+  const fallback = auditFleet({ ...options, roles: { reviewer: { model: 'deepseek-v4-pro', fallback: ['mai-code-2'] } } });
+  assert.equal(fallback.review.matched, 'copilot');
+  assert.deepEqual(fallback.review.findings, [shortfall]);
+  assert.deepEqual(auditFleet(options).review, {
+    pool: ['copilot'], advisory: [], role: null, matched: null, findings: [shortfall]
+  });
+});
+
+test('audit runner uses the configured role and reports the pool if the roles file cannot be read', async (t) => {
+  const projectRoot = await tempHome(t);
+  const rolesFile = path.join(projectRoot, 'roles.json');
+  const original = process.env.AGENT2MIND_ROLES;
+  process.env.AGENT2MIND_ROLES = rolesFile;
+  t.after(() => {
+    if (original === undefined) delete process.env.AGENT2MIND_ROLES;
+    else process.env.AGENT2MIND_ROLES = original;
+  });
+  const options = { projectRoot, deps: {
+    readFleet: () => ({ fleet: { lanes: [lane({ capabilities: ['review'] })] } }),
+    readCapabilities: () => ({ agents: [{ id: 'copilot', currentModel: 'mai-code-2' }] }),
+    registrySnapshot: () => null,
+    dispatchRuns: async () => [],
+    readProviderCredits: () => null,
+    now: () => NOW
+  } };
+  await fs.writeFile(rolesFile, JSON.stringify({ roles: { reviewer: { model: 'mai-code-2' } } }));
+  const configured = await runFleetAudit(options);
+  assert.equal(configured.ok, true, configured.error);
+  assert.equal(configured.report.review.matched, 'copilot');
+
+  await fs.rm(rolesFile);
+  const unavailable = await runFleetAudit(options);
+  assert.equal(unavailable.ok, true, unavailable.error);
+  assert.equal(unavailable.report.review.role, null);
+  assert.deepEqual(unavailable.report.review.pool, ['copilot']);
 });
