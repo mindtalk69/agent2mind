@@ -1541,7 +1541,8 @@ to load the route.
   fallbacks `azure/grok-4.7` (pi lane) then `kimi-k3.1-pro` (codebuddy lane). The gate's first
   reviewer and replacements follow it, matched on lane model and provider; the fleet audit reports
   the pool, role and match in its `## Reviewers` section.
-- `pi` has a review lane (`azure/grok-4.7`) and covers gate reviews when `muse` is JEV-held; `muse`
+- `pi` (`azure/grok-4.7`) is the reviewer role's first fallback after the primary
+  `opencode-go/glm-5.3-flash`, before `kimi-k3.1-pro`; `muse`
   has no review capability (removed after 5 JEV holds as gate reviewer, operator 2026-12-05).
 - `codebuddy` is pinned to `kimi-k3.1-pro` (Tencent hy models return 400), verified.
 - `copilot` runs the router pin `fusion` (`routerModels: ["fusion","auto"]` in `data/agents.json`):
@@ -1549,8 +1550,10 @@ to load the route.
   reports `router-pin` info instead of `pin-used-drift`.
 - Advisory reviewer `adk-pilot` runs on Azure OpenAI `gpt-6.1-sol` (fallback `gpt-6-astra`), under
   evaluation until 2026-12-19 or 10 gates (`tasks/reviews/adk-pilot-evaluation-2026-12.md`).
-  Advisory reviews never block or hold a gate: failures and JEV non-`objects` outcomes are recorded
-  `unavailable`, and only gate-created local reviews count as advisory.
+  Advisory reviews never block or hold a gate: JEV `unsure` or `unavailable` → the advisory
+  review proceeds; JEV `objects` or a dispatch failure → recorded `unavailable`; an advisory review
+  that fails after it ran (AR4) → recorded `unavailable`, and only gate-created local reviews count
+  as advisory.
 
 ## Landmines already hit (cheap to avoid now)
 

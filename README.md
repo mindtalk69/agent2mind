@@ -1031,14 +1031,14 @@ orchestrator contract on every Apply for a ticked project:
 <!-- agent2mind:orchestrator:end -->
 ```
 
-The source is `src/orchestrator.mjs`. It tells Claude to:
+The source is `src/orchestrator.mjs`. It tells the orchestrator (the `orchestrator` role in `data/roles.json`; default Claude Opus) to:
 
 - treat `docs/agents/fleet.json` as the project-assignment source of truth for lanes, models, flags
   and policy — `dispatchable` in the live matrix is machine support, not a lane;
 - prepare first: inspect, clarify, investigate, write the plan, define interfaces and acceptance
   criteria, and prepare worker briefs; preparation needs no direct-implementation exception;
-- use **Opus** for difficult/ambiguous/high-risk planning and review, **Sonnet** for moderate,
-  well-scoped work;
+- use the **high** quality class (default Claude Opus) for difficult/ambiguous/high-risk
+  planning and review, the **standard** class (default Claude Sonnet) for moderate, well-scoped work;
 - give JEV the independent suitability/probability check and treat `escalate`/`no_api_key`/error as
   unverified, never approval;
 - give Hermes assignment verification, dispatch and reliable delivery; it does not decide scope or

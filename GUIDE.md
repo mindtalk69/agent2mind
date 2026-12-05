@@ -488,9 +488,10 @@ decision, 2026-11-29). Human approval is required for plans marked `humanApprova
 merging or pushing `main`.
 
 The Reviewer role also picks the gate's first reviewer and any replacement: the
-primary model first, then each fallback in order, matched on lane model (and
-provider when the role sets one); advisory lanes and the implementer's lane are
-skipped. The fleet audit report carries a `## Reviewers` section with the
+primary model first, then each fallback in order, matched on lane model — a lane
+that declares a `provider` must equal the role entry's provider, while a lane
+without a `provider` matches on model alone; advisory lanes and the implementer's
+lane are skipped. The fleet audit report carries a `## Reviewers` section with the
 routable review pool in fleet order, the reviewer role and its match, and the
 review findings: `reviewer-role-unmatched` (warn) when the role matches no routable
 review lane — reviewers then follow fleet lane order; `reviewer-shortfall`
