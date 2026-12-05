@@ -4,7 +4,7 @@ import { hostname, userInfo } from 'node:os';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar, runTemplate } from './agents.mjs';
+import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar, runTemplate, a2aModelsError } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
 import { codexRunnableModels, providerModels } from './providers.mjs';
@@ -516,7 +516,17 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
   for (const def of AGENTS) {
     const isA2A = def.runtime === 'a2a';
     const binPath = isA2A ? null : which(def.bin);
-    const ready = isA2A ? Object.hasOwn(a2aEndpoints, def.a2a) : !!binPath;
+    const a2aModels = isA2A && !a2aModelsError(def.models) ? def.models : [];
+    let note;
+    if (isA2A) {
+      if (!a2aModels.length) note = 'a2a entry has no models';
+      else if (!Object.hasOwn(a2aEndpoints, def.a2a)) note = `A2A endpoint '${def.a2a}' is not configured`;
+      else {
+        const url = a2aEndpoints[def.a2a]?.url;
+        if (typeof url !== 'string' || !url.trim()) note = `A2A endpoint '${def.a2a}' has no usable URL`;
+      }
+    }
+    const ready = isA2A ? !note : !!binPath;
     const d = dispatch[def.id] || {};
     const flagsVar = d.var || envVar(def.id);
     const observedFlags = env[flagsVar] ? env[flagsVar].value : (d.base || '');
@@ -527,7 +537,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     const provider = isA2A ? [] : providerModelsFor(def.id);
     const catalogAgeDays = cat.at ? Math.floor((Date.now() - cat.at) / 86400000) : null;
     const model = isA2A
-      ? { value: def.models[0], source: 'agent roster' }
+      ? { value: a2aModels[0] ?? null, source: 'agent roster' }
       : def.id === 'pi' && piModel
         ? { value: piModel, source: '~/.pi/agent/settings.json' }
         : def.id === 'codex' && codexManaged
@@ -548,7 +558,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
-    const advertised = isA2A ? [...def.models]
+    const advertised = isA2A ? [...a2aModels]
       : [...new Set([...provider, ...catModels.map((m) => m.id), ...modelsFor(binPath ? { ...def, bin: binPath } : def)])];
     if (!isA2A) {
       if (def.catalog === 'pi' && piModel && !advertised.includes(piModel)) advertised.unshift(piModel);
@@ -565,18 +575,18 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     const models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
     const template = isA2A ? null : runTemplate(def);
-    const dispatchSupported = isA2A || def.dispatchable !== false;
+    const dispatchSupported = def.dispatchable !== false;
     let dispatchVia = null;
-    if (isA2A) dispatchVia = 'a2a';
+    if (isA2A) dispatchVia = dispatchSupported ? 'a2a' : null;
     else if (!dispatcher) dispatchVia = 'unknown';
     else if (dispatchSupported) {
       if (branches.has(def.id)) dispatchVia = 'branch';
       else if (generic && template && def.headless?.test?.ok === true) dispatchVia = 'template';
     }
     yield {
-      id: def.id, lane: def.lane, bin: def.bin, binPath, ready,
+      id: def.id, lane: def.lane, bin: isA2A ? null : def.bin, binPath, ready,
       ...(isA2A ? { runtime: 'a2a', a2a: def.a2a } : {}),
-      ...(isA2A && !ready ? { note: `A2A endpoint '${def.a2a}' is not configured` } : {}),
+      ...(note ? { note } : {}),
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models, advertised,
       runnable: def.id === 'codex' ? codexRunnableModels() : [],
