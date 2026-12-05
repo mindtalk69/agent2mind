@@ -105,8 +105,9 @@ export function laneRunModel(lane, agent) {
   return (agent && agent.model && (agent.model.value || null)) || null;
 }
 
-export function pinRunEvidence(lane, runs, { flagsChangedAt = null } = {}) {
+export function pinRunEvidence(lane, runs, { flagsChangedAt = null, routerModels = [] } = {}) {
   if (!lane?.model) return null;
+  const router = Array.isArray(routerModels) && routerModels.includes(lane.model);
   let newest = flagsChangedAt == null ? -Infinity
     : typeof flagsChangedAt === 'number' ? flagsChangedAt : Date.parse(flagsChangedAt);
   let evidence = null;
@@ -119,9 +120,10 @@ export function pinRunEvidence(lane, runs, { flagsChangedAt = null } = {}) {
       ? Object.entries(run.modelsUsed || {}).filter(([, count]) => Number.isFinite(count) && count > 0)
         .sort(([a, aCount], [b, bCount]) => bCount - aCount || a.localeCompare(b))[0]?.[0]
       : run.used;
-    if (used !== lane.model) continue;
+    if (!router && used !== lane.model) continue;
     newest = at;
-    evidence = { branch: run.branch, at: run.at, used };
+    evidence = { branch: run.branch, at: run.at, used: used ?? null };
+    if (router) evidence.via = lane.model;
   }
   return evidence;
 }
@@ -180,6 +182,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
   const scanned = scan || scanAgents();
   const match = (scanned || []).find((a) => a.id === row.agent);
   const model = row.model || (match && match.model && match.model.value) || null;
+  const evidencedModel = runEvidence?.via ?? runEvidence?.used;
   const flags = String(row.flags || (match && match.baseFlags) || '').trim();
   const effectiveFlags = flags || modelFlag(match || {}, model);
   const finalFlags = match && match.flag && model && !hasFlag(effectiveFlags, match.flag)
@@ -226,7 +229,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
     if (!model) {
       if (match.headless && out.checks.dispatcher === 'branch') warnings.push(`${match.id} has no lane model; its headless config owns provider/model`);
       else errors.push(`lane "${row.lane || row.agent}" has no model`);
-    } else if ((match.advertised || []).length && !(match.advertised || []).includes(model) && runEvidence?.used !== model) {
+    } else if ((match.advertised || []).length && !(match.advertised || []).includes(model) && evidencedModel !== model) {
       const available = (match.advertised || []).slice(0, 8);
       errors.push(`${match.id} does not advertise model "${model}"${available.length ? ` (available: ${available.join(', ')})` : ''}`);
     }

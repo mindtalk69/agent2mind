@@ -35,7 +35,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import * as P from './paths.mjs';
 
-async function readLaneRunEvidence(projectRoot, scan, found, lane) {
+async function readLaneRunEvidence(projectRoot, scan, found, lane, routerModels) {
   let runs = [];
   // Reuse the audit's history location and flag cutoff while loading only this agent's runs.
   const { report, error } = await runFleetAudit({ projectRoot, scan, deps: {
@@ -47,7 +47,7 @@ async function readLaneRunEvidence(projectRoot, scan, found, lane) {
   } });
   if (error) return { error };
   const { flagsChangedAt } = report.summary;
-  return { flagsChangedAt, evidence: pinRunEvidence(lane, runs, { flagsChangedAt }) };
+  return { flagsChangedAt, evidence: pinRunEvidence(lane, runs, { flagsChangedAt, routerModels }) };
 }
 
 const cmd = process.argv[2] || 'scan';
@@ -181,7 +181,7 @@ if (cmd === 'lane') {
     const { model: pin, flags } = picked.lane;
     const modelFlags = String(flags || '').matchAll(/(?:^|\s)(?:--model|-m)\s+(?:"([^"]*)"|'([^']*)'|([^\s'"]+))(?=\s|$)/g);
     if (pin && !observed.advertised?.includes(pin) && [...modelFlags].some(([, double, single, bare]) => (double ?? single ?? bare) === pin)) {
-      const { flagsChangedAt, evidence, error } = await readLaneRunEvidence(project, scan, found, picked.lane);
+      const { flagsChangedAt, evidence, error } = await readLaneRunEvidence(project, scan, found, picked.lane, observed.routerModels);
       if (!evidence) {
         console.error('lane: cannot reverify: ' + (error || `${observed.id} does not list ${pin} and no run since ${flagsChangedAt ?? 'ever'} used it`));
         process.exit(2);

@@ -119,7 +119,7 @@ test('copilot Auto run is evidence the pin did not run', async (t) => {
   assert.deepEqual(runs[0].modelsUsed, { 'gpt-6.1-terra': 3 });
   const report = auditFleet({
     fleet: { project: 'proj', lanes: [lane({ verifiedAt: RECENT })] },
-    agents: [{ id: 'copilot', currentModel: 'mai-code-2' }],
+    agents: [{ id: 'copilot', currentModel: 'mai-code-2', routerModels: ['fusion', 'auto'] }],
     snapshot: matchedSnapshot(), runs, project: 'proj', now: NOW
   });
   const finding = report.lanes[0].findings.find((item) => item.code === 'pin-used-drift');
@@ -128,6 +128,21 @@ test('copilot Auto run is evidence the pin did not run', async (t) => {
   assert.match(finding.detail, /agent-copilot-auto/);
   assert.match(finding.detail, /gpt-6\.1-terra/);
   assert.equal(report.lanes[0].verdict, 'stale');
+});
+
+test('a router pin reports the last run without model drift', () => {
+  const router = lane({ model: 'fusion', flags: '--model fusion' });
+  const report = auditFleet({
+    fleet: { project: 'proj', lanes: [router] },
+    agents: [{ id: 'copilot', currentModel: 'fusion', routerModels: ['fusion'] }],
+    runs: [run('copilot', 'agent-fusion', RECENT, 'gpt-6-luna', 17)],
+    now: NOW
+  });
+  const [result] = report.lanes;
+  assert.deepEqual(result.findings.filter(({ code }) => code === 'router-pin' || code === 'pin-used-drift'), [{
+    code: 'router-pin', severity: 'info', detail: 'pinned router fusion; last run used gpt-6-luna'
+  }]);
+  assert.equal(result.verdict, 'ok');
 });
 
 test('a run before the last flag change is informational drift, not current drift', () => {
