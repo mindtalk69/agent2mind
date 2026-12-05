@@ -268,8 +268,8 @@
       "caveats": [
         "fusion: Copilot-managed model routing (Free plan: Fusion Standard). Smoke 2026-12-05: copilot --model fusion -p answered, 0.17 AI credits. Keep to bounded tasks until ladder evidence exists."
       ],
-      "verifiedAt": "2026-11-28T17:17:44.272Z",
-      "verifiedBy": "run agent-copilot-store-cache-fix 2026-11-28T10:38:51.677Z"
+      "verifiedAt": "2026-12-05T11:44:56.302Z",
+      "verifiedBy": "run agent-copilot-a2a-check-notes 2026-12-05T11:05:46.226Z"
     },
     {
       "agent": "omp",
