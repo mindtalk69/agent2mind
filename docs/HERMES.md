@@ -58,9 +58,11 @@ context, actual test results and limitations. Findings return as bounded correct
 changed code needs re-review. Reviewer selection, rationale, outcome, confirmed defects, false
 positives and rework are recorded without treating JEV routing acceptance as code review.
 
-The current assessment pipeline does not automatically create reviewer sessions or calculate review
-quality metrics. The plan/task dependencies and Hermes runtime rules must represent and deliver that
-review; a prompt line alone is not proof that it happened.
+The assessment pipeline creates independent review jobs for the review gate. A fleet lane with
+`"advisory": true` and the `review` capability can review alongside the required reviewers. The gate
+records advisory verdicts and any verdict errors that are available at decision time. Advisory
+reviews never count toward the required reviewer total, block or delay a decision, or get replaced.
+When the gate decides first, Hermes cancels queued or held advisory jobs and lets running jobs finish.
 
 Holds: JEV escalate / `no_api_key` / error → `awaiting-orchestrator`; no eligible lane → `blocked`;
 missing package fields → `needs-clarification` with the missing list; restart between dispatch request

@@ -79,6 +79,9 @@ export const JOB_STATES = Object.freeze([
 const ACTIVE_STATES = new Set(['queued', 'running']);
 const OPEN_STATES = new Set(['queued', 'running', 'qualified', 'blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown']);
 const PENDING_GATE_REVIEW_STATES = new Set(['queued', 'qualified', 'awaiting-orchestrator', 'blocked', 'needs-clarification']);
+const advisoryReview = (job) => job?.task?.reviewOf?.advisory === true;
+const advisoryReviewPending = (job) => advisoryReview(job)
+  && ['queued', 'awaiting-orchestrator', 'blocked', 'needs-clarification'].includes(job.state);
 
 const sha = (value, n = 16) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex').slice(0, n);
 const list = (v) => (Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : v == null || v === '' ? [] : [String(v)]);
@@ -224,7 +227,8 @@ export function normalizeTaskPackage(input = {}) {
       assessmentId: String(t.reviewOf.assessmentId || ''), run: t.reviewOf.run,
       agent: String(t.reviewOf.agent || ''), model: t.reviewOf.model || null,
       taskId: String(t.reviewOf.taskId || ''), reportPath: String(t.reviewOf.reportPath || ''),
-      base: t.reviewOf.base || null, head: t.reviewOf.head || null
+      base: t.reviewOf.base || null, head: t.reviewOf.head || null,
+      ...(t.reviewOf.advisory === true && { advisory: true })
     } : null,
     recovery: t.recovery && typeof t.recovery === 'object' ? {
       authorizedBy: t.recovery.authorizedBy ? String(t.recovery.authorizedBy) : null,
@@ -773,6 +777,7 @@ export function readProjectFleet(root) {
       agent: String(l.agent), lane: l.lane || '', model: l.model ?? null, flags: l.flags || '', effort: l.effort ?? null,
       ...(l.runtime ? { runtime: l.runtime } : {}),
       ...(l.a2a ? { a2a: l.a2a } : {}),
+      ...(l.advisory === true && { advisory: true }),
       verifiedAt: l.verifiedAt ?? null,
       provider: l.provider || null, family: l.family || null, capabilities: list(l.capabilities),
       ready: l.ready == null ? null : !!l.ready, dispatchable: l.dispatchable == null ? null : !!l.dispatchable,
@@ -909,7 +914,7 @@ export function localEligibility({ task, caps, fleet, active = [], creditOutcome
     // onto the implementer or the other reviewer's lane. Capacity still uses
     // all ready lanes in this project.
     if (task.reviewOf && (lane.agent !== task.reviewOf.agent || model !== task.reviewOf.model
-      || !lane.capabilities?.includes('review'))) continue;
+      || !lane.capabilities?.includes('review') || (lane.advisory === true) !== (task.reviewOf.advisory === true))) continue;
     const busy = laneBusy(agent, projectActive, task.id);
     if (agent.flagVerified === false && (agent.flag || !model)) out.uncertainties.push(`${lane.agent}: model flag is not verified`);
     if (agent.capacity && agent.capacity.tokenHeadroom == null) out.uncertainties.push(`${lane.agent}: token headroom unknown`);
@@ -1123,7 +1128,17 @@ export function createAssessor(overrides = {}) {
   };
   const { store } = deps;
   const orphanSuspects = new Map();
+  const advisoryWork = new Set();
+  const advisoryQueue = Symbol('advisory assessment queue');
   let previousPlanIntakeError;
+
+  const runAdvisory = (id, run) => {
+    if (advisoryWork.has(id)) return;
+    advisoryWork.add(id);
+    // An optional remote poll or assessment must not keep the supervisor tick open.
+    void run().catch(() => { /* Unrecorded work can be picked up by a later tick. */ })
+      .finally(() => advisoryWork.delete(id));
+  };
 
   if (!deps.readRegistryVersion) deps.readRegistryVersion = () => { const s = deps.readRegistrySnapshot(); return s ? s.version : null; };
   const emit = (job, type, fields = {}) => deps.record({
@@ -1235,12 +1250,30 @@ export function createAssessor(overrides = {}) {
   };
   const { stage, report, block } = jobWriters(save);
   const { report: reportGate } = jobWriters(saveGate, { duringRun: true });
-  const holdReviewGate = (job, detail, { failureHold = null, pending = [] } = {}) =>
-    reportGate(job, 'awaiting-orchestrator', `Hermes held ${job.taskId}: ${detail}`, {
-      requires: ['orchestrator-decision'], blockedDetail: detail,
+  const advisorySummary = (job) => {
+    const verdicts = job.steps.reviewGate?.advisoryVerdicts;
+    if (!verdicts?.length) return '';
+    const labels = verdicts.map(({ jobId, ok, verdict }) =>
+      `${store.get(jobId)?.task.reviewOf.agent ?? jobId} ${ok ? verdict.verdict : 'invalid'}`);
+    return `; advisory: ${labels.join(', ')}`;
+  };
+  const cancelAdvisory = (id) => {
+    if (!advisoryReviewPending(store.get(id))) return;
+    api.decide({ assessmentId: id, decision: 'cancel', by: 'hermes (review gate)',
+      note: 'advisory review not needed after gate decision' }, { ifCurrent: advisoryReviewPending });
+  };
+  const cancelGateAdvisories = (job) => {
+    for (const id of job.steps.reviewGate?.advisoryJobs || []) cancelAdvisory(id);
+  };
+  const holdReviewGate = (job, detail, { failureHold = null, pending = [] } = {}) => {
+    const held = reportGate(job, 'awaiting-orchestrator', `Hermes held ${job.taskId}: ${detail}`, {
+      requires: ['orchestrator-decision'], blockedDetail: detail + advisorySummary(job),
       patch: { steps: { reviewGate: { ...job.steps.reviewGate, failureHold } } },
       ifCurrent: () => pending.every((review) => isDeepStrictEqual(store.get(review.id), review))
     });
+    if (held) cancelGateAdvisories(held);
+    return held;
+  };
   const supersedeStaleReview = (job) => report(job, 'superseded',
     `Hermes superseded ${job.taskId}: the plan task was dispatched again; this attempt is stale`);
 
@@ -1266,6 +1299,17 @@ export function createAssessor(overrides = {}) {
     return api.submit(task, { channel: 'local', gateReplacement });
   };
 
+  const ensureGateReview = (parent, reviewer, triggered, { advisory } = {}) => {
+    const task = reviewTaskFor(parent, reviewer, { advisory });
+    const existing = store.list().find((review) => review.taskId === task.id && review.task.projectRoot === task.projectRoot
+      && advisoryReview(review) === (advisory === true));
+    if (existing) return existing.id;
+    const submitted = submitGateReview(task);
+    if (!submitted.ok) throw new Error(submitted.detail || submitted.error);
+    if (!submitted.duplicate) triggered.push({ id: submitted.job.id, reason: 'review gate' });
+    return submitted.job.id;
+  };
+
   const replaceGateReview = (parent, failed, { by, resume = false, legacy = false, retry = false, excludeAgents = [], roles,
     preDispatchClass = null }) => {
     const gate = parent.steps.reviewGate;
@@ -1277,6 +1321,7 @@ export function createAssessor(overrides = {}) {
     const agent = failed.task.reviewOf.agent;
     const excluded = [...new Set([...excludeAgents, ...(failed.task.recovery?.excludeAgents || []),
       parent.steps.dispatch.agent, ...gate.reviewers.filter((reviewer, index) => gate.jobs[index] !== failed.id).map((reviewer) => reviewer.agent),
+      ...(gate.advisory || []).map((reviewer) => reviewer.agent),
       ...(!retry ? [agent] : [])])];
     let fleet;
     try { fleet = deps.readFleet(parent.task.projectRoot); }
@@ -1833,13 +1878,19 @@ export function createAssessor(overrides = {}) {
       return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why})${noFallback}; JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
     // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
-    decide({ assessmentId, decision, by = null, note = '', excludeAgents = null, agent, model } = {}, { expectedGate = null } = {}) {
+    decide({ assessmentId, decision, by = null, note = '', excludeAgents = null, agent, model } = {}, { expectedGate = null, ifCurrent } = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
       const explicitAuthority = typeof by === 'string' && by.trim() && !/^hermes/i.test(by.trim());
       by = by || 'claude';
       const decided = (result) => {
-        if (result.ok && result.job) emit(result.job, 'orchestrator.decision', { from: by, to: 'hermes', actor: by, status: decision, detail: `${decision}${note ? ': ' + note : ''}`, data: { decision } });
+        if (result.ok && result.job) {
+          const leavesGate = decision === 'accept' || decision === 'cancel';
+          const summary = leavesGate ? advisorySummary(result.job) : '';
+          emit(result.job, 'orchestrator.decision', { from: by, to: 'hermes', actor: by, status: decision,
+            detail: `${decision}${note ? ': ' + note : ''}${summary}`, data: { decision } });
+          if (leavesGate) cancelGateAdvisories(result.job);
+        }
         return result;
       };
       if (decision === 'accept') {
@@ -1847,7 +1898,7 @@ export function createAssessor(overrides = {}) {
         const refs = String(note).matchAll(/\b(review:(\S+))\s+accept\b/gi);
         let review;
         if (['verifying', 'dispatched'].includes(job.state)) {
-          review = refs.next().value;
+          review = [...refs].find(([, , id]) => !advisoryReview(store.get(id)));
         } else {
           const gateJobs = job.steps?.reviewGate?.jobs;
           if (job.state === 'awaiting-orchestrator' && explicitAuthority && Array.isArray(gateJobs)) {
@@ -1903,10 +1954,16 @@ export function createAssessor(overrides = {}) {
         if (!authorized) return proposalError(currentJob?.steps.local?.proposed) || { ok: false, error: 'assessment_changed' };
         return decided({ ok: true, job: authorized });
       }
-      if (decision === 'cancel') return decided({ ok: true, job: save(job, { state: 'cancelled', lease: null }) });
+      if (decision === 'cancel') {
+        const cancelled = save(job, { state: 'cancelled', lease: null }, ifCurrent ? {
+          ifCurrent: (current) => isDeepStrictEqual(current, job) && ifCurrent(current)
+        } : undefined);
+        return cancelled ? decided({ ok: true, job: cancelled }) : { ok: false, error: 'assessment_changed' };
+      }
       if (decision === 'reassess') return decided(api.submit({ ...job.task, correlationId: job.correlationId }, { reassess: `Orchestrator ${by} requested reassessment`, channel: job.task.channel || 'legacy' }));
       if (decision === 'retry' || decision === 'reassign') {
         if (job.state === 'cancelled') return { ok: false, error: 'assessment_cancelled', job };
+        if (advisoryReview(job)) return { ok: false, error: 'advisory reviews are never replaced' };
         const failedAgent = job.failure?.agent || job.steps.dispatch?.agent;
         const newExclusions = list(excludeAgents ?? (decision === 'reassign' ? failedAgent : null));
         const reviewOf = job.task.reviewOf;
@@ -1989,7 +2046,7 @@ export function createAssessor(overrides = {}) {
       const processLines = [...localStatuses.values()].some((status) => status?.state === 'running')
         ? deps.readProcessLines() : null;
       const sampledAt = deps.now();
-      for (const { pending, recorded, remote, key } of pendingCompletions) {
+      const ingestCompletion = async ({ pending, recorded, remote, key }) => {
         const { branch, agent, at } = pending.steps.dispatch || {};
         // An ingested bridge result or exhausted poll sequence can be finalized after a restart.
         const resume = remote && (recorded.artifactsIngested || recorded.statusError);
@@ -2025,7 +2082,7 @@ export function createAssessor(overrides = {}) {
           }
         }
         const terminal = ['done', 'failed', 'setup-failed', 'timeout'].includes(status?.state);
-        if (!remote && !terminal) continue;
+        if (!remote && !terminal) return;
         const observation = terminal ? { completedAt: status.finished || (remote && status.at) || iso(now), commits: status.commits,
           branch, state: status.state, exit: status.exit, ...(orphaned && { orphaned: true }) } : { branch };
         let job = store.claimCompletion(pending.id, observation, { run: pending.run, now: deps.now(), leaseMs: deps.config.leaseMs, statusError });
@@ -2035,7 +2092,7 @@ export function createAssessor(overrides = {}) {
             const questioned = store.recordRuntimeQuestion(pending.id, { run: pending.run, detail, now: deps.now() });
             if (questioned) emitReport(questioned, 'needs-clarification', detail, ['orchestrator-clarification']);
           }
-          continue;
+          return;
         }
         if (orphaned) orphanSuspects.delete(key);
         let { claim: _claim, ...completion } = job.steps.completion;
@@ -2050,7 +2107,7 @@ export function createAssessor(overrides = {}) {
               : { state: 'failed', exit: 1, commits: 0, artifactError: result.error };
             completion = { ...completion, ...status, artifactsIngested: true, ...(!result.ok && { detail: result.error }) };
             job = store.updateClaimedCompletion(job, completion, deps.now());
-            if (!job) continue;
+            if (!job) return;
           }
           if (status.state === 'done' && status.exit === 0 && status.commits > 0) {
             if (job.task.planId) {
@@ -2066,7 +2123,7 @@ export function createAssessor(overrides = {}) {
               if (!marked.ok) {
                 if (marked.error === 'stale-attempt' && job.task.taskType === 'review') supersedeStaleReview(job);
                 else block(job, `worker completed but plan could not enter verification: ${marked.error}`, ['orchestrator-decision'], 'awaiting-orchestrator');
-                continue;
+                return;
               }
             }
             job = report(job, 'verifying', `Worker ${job.steps.dispatch.agent} completed ${branch} with ${status.commits} commit(s); awaiting verification.`);
@@ -2091,6 +2148,13 @@ export function createAssessor(overrides = {}) {
           if (current?.state === 'dispatched' && current.run === job.run) {
             block(current, `completion ingestion failed: ${String(e.message || e).slice(0, 300)}`, ['orchestrator-decision'], 'awaiting-orchestrator');
           }
+        }
+      };
+      for (const completion of pendingCompletions) {
+        if (completion.remote && advisoryReview(completion.pending)) {
+          runAdvisory(completion.pending.id, () => ingestCompletion(completion));
+        } else {
+          await ingestCompletion(completion);
         }
       }
       const planIntake = { skipped: [] };
@@ -2146,28 +2210,20 @@ export function createAssessor(overrides = {}) {
             // Busy eligible reviewers stay in the pool and queue normally.
             const pool = gateReviewerPool(job, fleet);
             const selection = reviewersFor(job, { roles, lanes: pool.lanes });
-            const refs = selection.reviewers.length ? await reviewedRefsFor(job, { exec: overrides.exec }) : {};
+            const refs = selection.reviewers.length || selection.advisory.length ? await reviewedRefsFor(job, { exec: overrides.exec }) : {};
             job = store.get(job.id);
             if (job?.state !== 'verifying') continue;
             gate = job.steps.reviewGate;
             if (!gate) {
-              gate = { ...selection, ...refs, reasons: [...selection.reasons, ...pool.reasons], policy: reviewerPolicy, at: iso(now), jobs: [] };
+              gate = { ...selection, ...refs, reasons: [...selection.reasons, ...pool.reasons],
+                policy: reviewerPolicy, at: iso(now), jobs: [], advisoryJobs: [] };
               job = stage(job, 'reviewGate', gate);
             }
           }
           // Save the selected pool before submission; deterministic packages
           // resume safely if a process stops midway through these submissions.
           if (gate.jobs.length !== gate.reviewers.length) {
-            const ids = [];
-            for (const reviewer of gate.reviewers) {
-              const task = reviewTaskFor(job, reviewer);
-              const existing = store.list().find((review) => review.taskId === task.id && review.task.projectRoot === task.projectRoot);
-              if (existing) { ids.push(existing.id); continue; }
-              const submitted = submitGateReview(task);
-              if (!submitted.ok) throw new Error(submitted.detail || submitted.error);
-              ids.push(submitted.job.id);
-              if (!submitted.duplicate) triggered.push({ id: submitted.job.id, reason: 'review gate' });
-            }
+            const ids = gate.reviewers.map((reviewer) => ensureGateReview(job, reviewer, triggered));
             job = store.get(job.id);
             if (job?.state !== 'verifying') continue;
             gate = job.steps.reviewGate;
@@ -2175,6 +2231,38 @@ export function createAssessor(overrides = {}) {
               gate = { ...gate, jobs: ids };
               job = save(job, { steps: { reviewGate: gate } });
             }
+          }
+          if ((gate.advisoryJobs || []).length < (gate.advisory || []).length) {
+            const ids = [];
+            for (const reviewer of gate.advisory) {
+              try { ids.push(ensureGateReview(job, reviewer, triggered, { advisory: true })); }
+              catch { /* An advisory submission can be retried while the blocking reviews are pending. */ }
+            }
+            if (ids.length !== gate.advisoryJobs.length) {
+              gate = { ...gate, advisoryJobs: ids };
+              job = saveGate(job, { steps: { reviewGate: gate } });
+              if (!job) continue;
+            }
+          }
+          const priorAdvisoryVerdicts = gate.advisoryVerdicts || [];
+          const readyAdvisories = (gate.advisoryJobs || []).map((id) => store.get(id))
+            .filter((review) => review?.state === 'verifying' && !priorAdvisoryVerdicts.some(({ jobId }) => jobId === review.id));
+          if (readyAdvisories.length) {
+            const results = await Promise.all(readyAdvisories.map(async (review) => {
+              try {
+                const [result] = await deps.readVerdicts([review]);
+                if (result) return result;
+                throw new Error('no verdict result');
+              } catch (error) {
+                return { jobId: review.id, ok: false, verdict: null,
+                  errors: [`cannot read review files: ${error?.message ?? error}`] };
+              }
+            }));
+            const current = store.get(job.id);
+            if (!sameGate(current, job)) continue;
+            gate = { ...current.steps.reviewGate, advisoryVerdicts: [...priorAdvisoryVerdicts, ...results] };
+            job = saveGate(current, { steps: { reviewGate: gate } });
+            if (!job) continue;
           }
           const reviewJobs = gate.jobs.map((id) => store.get(id));
           if (reviewJobs.some((review) => !review)) throw new Error('registered review assessment is missing');
@@ -2277,6 +2365,13 @@ export function createAssessor(overrides = {}) {
       } catch { /* the log may be unreadable for this account */ }
       // 2. Drop stale gate reviews before reconsidering qualified jobs.
       for (const job of store.list()) {
+        if (advisoryReviewPending(job)) {
+          const parent = store.get(job.task.reviewOf.assessmentId);
+          if (parent?.run === job.task.reviewOf.run && ['accepted', 'awaiting-orchestrator', 'cancelled'].includes(parent.state)) {
+            cancelAdvisory(job.id);
+            continue;
+          }
+        }
         const reviewOf = pendingGateReviewOf(job);
         if (reviewOf && !verifyingReviewAttempt(store.get(reviewOf.assessmentId), reviewOf, job)) {
           const dropped = store.dropStaleGateReview(job.id, now);
@@ -2332,10 +2427,20 @@ export function createAssessor(overrides = {}) {
       const ran = [];
       // Assess sequentially: each local eligibility check sees the preceding
       // dispatch, so draining the queue cannot overbook a lane or project.
-      for (const job of store.list().filter(runnable).slice(0, maxRuns)) {
+      const runnableJobs = store.list().filter(runnable);
+      const blockingJobs = runnableJobs.filter((job) => !advisoryReview(job));
+      for (const job of blockingJobs.slice(0, maxRuns)) {
         if (!runnable(store.get(job.id))) continue; // another runner may have claimed it while we awaited
         const r = await api.run(job.id);
         ran.push({ id: job.id, state: r.job && r.job.state, ok: r.ok });
+      }
+      const advisoryJobs = runnableJobs.filter(advisoryReview).slice(0, Math.max(0, maxRuns - ran.length));
+      if (advisoryJobs.length) {
+        runAdvisory(advisoryQueue, async () => {
+          for (const job of advisoryJobs) {
+            if (runnable(store.get(job.id))) await api.run(job.id);
+          }
+        });
       }
       return { checkedAt: iso(now), triggered, ran, planIntake };
     }

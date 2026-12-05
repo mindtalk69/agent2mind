@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickReviewers } from '../src/review-policy.mjs';
+import { advisoryReviewers, pickReviewers } from '../src/review-policy.mjs';
 
 const lane = (agent, extra = {}) => ({
   agent,
@@ -155,4 +155,27 @@ test('malformed input never throws and still returns the result shape', () => {
     assert.equal(result.shortfall, 1);
     assert.equal(result.reasons.length, 1);
   }
+});
+
+test('advisory lanes never fill a blocking reviewer slot', () => {
+  const pilot = lane('pilot', { advisory: true });
+  const result = pickReviewers({ task: { impact: 'high' }, lanes: [pilot, lane('peer')], reviewerRole: 'pilot' });
+  assert.deepEqual(result.reviewers.map(({ agent }) => agent), ['peer']);
+  assert.equal(result.shortfall, 1);
+
+  const advisoryOnly = pickReviewers({ lanes: [pilot] });
+  assert.deepEqual(advisoryOnly.reviewers, []);
+  assert.equal(advisoryOnly.shortfall, 1);
+  assert.match(advisoryOnly.reasons[0], /0 eligible review lane/);
+});
+
+test('advisory selection deduplicates eligible reviewers and excludes the implementer', () => {
+  const advisory = { advisory: true };
+  const result = advisoryReviewers([
+    lane('peer'), lane('pilot', advisory), lane('pilot', { ...advisory, model: 'duplicate' }),
+    lane('implementer', advisory), lane('disabled', { ...advisory, enabled: false }),
+    lane('unready', { ...advisory, ready: false }), lane('core', { ...advisory, capabilities: ['core'] }),
+    lane('string-flag', { advisory: 'true' })
+  ], { agent: 'implementer' });
+  assert.deepEqual(result, [{ agent: 'pilot', model: 'pilot-model', why: 'advisory' }]);
 });

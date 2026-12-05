@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { pickReviewers } from './review-policy.mjs';
+import { advisoryReviewers, pickReviewers } from './review-policy.mjs';
 import { parseVerdict, verdictPathFor } from './review-verdict.mjs';
 import { roleConfig } from './role-config.mjs';
 
@@ -33,12 +33,17 @@ export function reviewersFor(job, { lanes = [], roles = {} } = {}) {
   const preferred = candidates
     .map((candidate) => lanes.find((lane) => lane.model === candidate.model
       && (!lane.provider || lane.provider === candidate.provider)
+      && lane.advisory !== true
       && lane.agent !== implementer))
     .find((lane) => lane);
-  return pickReviewers({ task: job.task, lanes, implementer, reviewerRole: preferred?.agent });
+  const selection = pickReviewers({ task: job.task, lanes, implementer, reviewerRole: preferred?.agent });
+  // Review IDs are per agent and attempt. A selected blocking lane takes priority.
+  const advisory = advisoryReviewers(lanes, implementer)
+    .filter(({ agent }) => !selection.reviewers.some((reviewer) => reviewer.agent === agent));
+  return { ...selection, advisory };
 }
 
-export function reviewTaskFor(job, reviewer) {
+export function reviewTaskFor(job, reviewer, { advisory } = {}) {
   const task = job.task;
   const date = (job.steps?.completion?.completedAt || job.createdAt).slice(0, 10);
   // Include the implementation attempt, so recovery never reuses an old review.
@@ -47,7 +52,8 @@ export function reviewTaskFor(job, reviewer) {
   const id = `review-${attempt}-${safeName(reviewer.agent)}`;
   const files = [reportPath, verdictPathFor(reportPath)];
   const reviewOf = { assessmentId: job.id, run: job.run, agent: reviewer.agent, model: reviewer.model,
-    taskId: task.id, reportPath, base: job.steps.reviewGate?.base, head: job.steps.reviewGate?.head };
+    taskId: task.id, reportPath, base: job.steps.reviewGate?.base, head: job.steps.reviewGate?.head,
+    ...(advisory === true && { advisory: true }) };
   const instructions = [
     `# Independently review ${task.id}: ${task.objective}`,
     `Implementation branch: ${job.steps.dispatch.branch}`,
