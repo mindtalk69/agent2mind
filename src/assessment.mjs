@@ -79,7 +79,9 @@ export const JOB_STATES = Object.freeze([
 const ACTIVE_STATES = new Set(['queued', 'running']);
 const OPEN_STATES = new Set(['queued', 'running', 'qualified', 'blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown']);
 const PENDING_GATE_REVIEW_STATES = new Set(['queued', 'qualified', 'awaiting-orchestrator', 'blocked', 'needs-clarification']);
-const advisoryReview = (job) => job?.task?.reviewOf?.advisory === true;
+// Gate-generated advisory reviews are local, standalone review tasks.
+const advisoryReview = (job) => job?.task?.reviewOf?.advisory === true
+  && job.task.channel === 'local' && job.task.taskType === 'review' && !job.task.planId;
 const advisoryReviewPending = (job) => advisoryReview(job)
   && ['queued', 'awaiting-orchestrator', 'blocked', 'needs-clarification'].includes(job.state);
 function advisoryUnavailablePatch(failure) {
@@ -1361,8 +1363,7 @@ export function createAssessor(overrides = {}) {
     const saveRun = (job, patch) => save(job, patch, { duringRun: true });
     const { stage, report, block } = jobWriters(saveRun, { duringRun: true });
     const t = job.task;
-    // Gate-generated advisory reviews are local, standalone review tasks.
-    const isAdvisory = advisoryReview(job) && t.channel === 'local' && t.taskType === 'review' && !t.planId;
+    const isAdvisory = advisoryReview(job);
     const override = orchestratorOverride(job);
     // Carry a recorded override only for the same fleet assignment, agent, and model.
     const carriedVerification = ({ proposed, fleetHash }, key, override = job.pendingOverride) => {

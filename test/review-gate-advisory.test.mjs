@@ -244,6 +244,37 @@ test('an MCP review with the advisory flag is held after a dispatch failure', as
   assert.deepEqual(job.requires, ['orchestrator-decision']);
 });
 
+for (const decision of ['retry', 'reassign']) {
+  test(`a stopped MCP review with the advisory flag stays held after gate acceptance and supports ${decision}`, async (t) => {
+    const s = setup(t);
+    const [peer] = await s.start();
+    const submitted = s.assessor.submit(externalReview(s.parent()), { channel: 'mcp' });
+    assert.equal(submitted.ok, true, submitted.detail);
+    const { id } = submitted.job;
+    const { job: dispatched } = await s.assessor.run(id);
+    assert.equal(dispatched.steps.jev.outcome, 'accept');
+    assert.equal(dispatched.state, 'dispatched');
+
+    const { ok, job } = await s.assessor.failure({ assessmentId: id, stopped: true,
+      summary: 'worker failed', log: '503 UNAVAILABLE', exitCode: 1, commits: 0, evidence: { state: 'failed' } });
+    assert.equal(ok, true);
+    assert.equal(job.state, 'awaiting-orchestrator');
+    assert.deepEqual(job.requires, ['orchestrator-decision']);
+    assert.equal(job.failure.advisoryUnavailable, undefined);
+
+    s.finish(peer);
+    await s.tick();
+    assert.equal(s.parent().state, 'accepted');
+    assert.equal(s.store.get(id).state, 'awaiting-orchestrator');
+
+    const replacement = s.assessor.decide({ assessmentId: id, decision, by: 'claude' });
+    assert.equal(replacement.ok, true, replacement.error);
+    assert.equal(replacement.job.state, 'queued');
+    assert.equal(replacement.job.task.channel, 'mcp');
+    assert.equal(replacement.job.task.recovery.failedAttempt, id);
+  });
+}
+
 for (const [jevOutcome, jevClass, assess] of [
   ['escalate', 'unsure', async () => unsure],
   ['unavailable', undefined, async () => { throw new Error('JEV offline'); }]
