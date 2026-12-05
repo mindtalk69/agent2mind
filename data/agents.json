@@ -235,7 +235,10 @@
       "bin": "copilot",
       "lane": "core implementation",
       "catalog": null,
-      "routerModels": ["fusion", "auto"],
+      "routerModels": [
+        "fusion",
+        "auto"
+      ],
       "flag": "--model",
       "flagVerified": true,
       "flagNote": "discovered --model; verify the default model",
@@ -314,7 +317,8 @@
       "runtime": "a2a",
       "a2a": "adk-pilot",
       "models": [
-        "gemini-4-hydrogen"
+        "gpt-6.1-sol",
+        "gpt-6-astra"
       ],
       "lane": "review (advisory)",
       "catalog": null,
