@@ -592,7 +592,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
       ...(note ? { note } : {}),
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models, advertised,
-      routerModels: Array.isArray(def.routerModels) ? def.routerModels.filter((id) => typeof id === 'string' && id.trim()) : [],
+      routerModels: Array.isArray(def.routerModels) ? def.routerModels.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()) : [],
       runnable: def.id === 'codex' ? codexRunnableModels() : [],
       flag: def.flag, effort: def.effort || null, flagVerified: def.flagVerified, flagNote: def.flagNote, headless: def.headless || null, research: def.research || null,
       source: def.source || 'manual', addedAt: def.addedAt || null,

@@ -145,6 +145,31 @@ test('a router pin reports the last run without model drift', () => {
   assert.equal(result.verdict, 'ok');
 });
 
+test('a router pin reports unknown for a run without model metrics', () => {
+  const router = lane({ model: 'fusion', flags: '--model fusion' });
+  const report = auditFleet({
+    fleet: { project: 'proj', lanes: [router] },
+    agents: [{ id: 'copilot', currentModel: 'fusion', routerModels: ['fusion'] }],
+    runs: [{ agent: 'copilot', branch: 'agent-fusion', cwd: '/tmp/agent-fusion', at: RECENT, modelsUsed: {} }],
+    now: NOW
+  });
+  const finding = report.lanes[0].findings.find(({ code }) => code === 'router-pin');
+  assert.equal(finding?.detail, 'pinned router fusion; last run used unknown');
+});
+
+test('an empty scan router list falls back to the roster list', () => {
+  const router = lane({ model: 'fusion', flags: '--model fusion' });
+  const report = auditFleet({
+    fleet: { project: 'proj', lanes: [router] },
+    agents: [{ id: 'copilot', currentModel: 'fusion', routerModels: [] }],
+    runs: [run('copilot', 'agent-fusion', RECENT, 'gpt-6-luna', 17)],
+    now: NOW
+  });
+  const codes = report.lanes[0].findings.map(({ code }) => code);
+  assert.ok(codes.includes('router-pin'));
+  assert.ok(!codes.includes('pin-used-drift'));
+});
+
 test('a run before the last flag change is informational drift, not current drift', () => {
   const runAt = '2026-11-28T09:40:43.000Z';
   const flagsAt = '2026-11-28T10:37:13.000Z';

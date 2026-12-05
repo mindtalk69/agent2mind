@@ -200,7 +200,10 @@ if (cmd === 'lane') {
     delete picked.lane.staleReason;
     fs.writeFileSync(found.file, JSON.stringify(found.fleet, null, 2) + '\n');
     if (runEvidence) {
-      const message = `verified from run evidence: ${runEvidence.branch} ${runEvidence.at} used ${runEvidence.used}`;
+      const used = runEvidence.used ?? 'unknown';
+      const message = `verified from run evidence: ${runEvidence.branch} ${runEvidence.at}${runEvidence.via
+        ? ` via ${runEvidence.via} (used ${used})`
+        : ` used ${used}`}`;
       if (process.argv.includes('--json')) console.error(message);
       else console.log(message);
     }
