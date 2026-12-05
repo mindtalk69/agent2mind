@@ -23,6 +23,11 @@ function capabilitiesSnapshot({ readCapabilities = () => JSON.parse(fs.readFileS
   return { agents: [], generatedAt: null };
 }
 
+function readAssessmentMarks(readDryAgents = () => createAssessmentStore().dryAgents()) {
+  try { return readDryAgents(); }
+  catch { return undefined; }
+}
+
 export async function runFleetAudit({ projectRoot, scan, since, refreshCredits = false, deps = {} }) {
   const {
     readFleet: loadFleet = readFleet,
@@ -30,7 +35,7 @@ export async function runFleetAudit({ projectRoot, scan, since, refreshCredits =
     dispatchRuns: loadRuns = dispatchRuns,
     refreshProviderCredits: refresh = refreshProviderCredits,
     readProviderCredits: readCredits = readProviderCredits,
-    readDryAgents = () => createAssessmentStore().dryAgents(),
+    readDryAgents,
     now
   } = deps;
   try {
@@ -61,8 +66,7 @@ export async function runFleetAudit({ projectRoot, scan, since, refreshCredits =
     } catch {
       return { ok: false, report: null, error: 'provider credit check failed' };
     }
-    let dryAgents;
-    try { dryAgents = readDryAgents(); } catch { /* assessment credit marks are unavailable */ }
+    const dryAgents = readAssessmentMarks(readDryAgents);
     let roles;
     // loadRoles() supplies defaults even when the file cannot be read.
     try { roles = normalizeRoles(JSON.parse(fs.readFileSync(rolesFile(), 'utf8'))); }
@@ -222,10 +226,12 @@ async function runScheduledTick({ stateFile, date, stamp, at, deps }) {
       audits.push({ ok: false, error: error.message || String(error) });
       return { credits, audits, posted };
     }
-    for (const project of scan.projects) {
-      if (!project.fleet?.lanes?.length) continue;
+    const projects = scan.projects.filter((project) => project.fleet?.lanes?.length);
+    const marks = projects.length ? readAssessmentMarks(deps.readDryAgents) : undefined;
+    const auditDeps = { ...deps, readDryAgents: () => marks, now: () => stamp };
+    for (const project of projects) {
       try {
-        const result = await runFleetAudit({ projectRoot: project.dir, scan, deps: { ...deps, now: () => stamp } });
+        const result = await runFleetAudit({ projectRoot: project.dir, scan, deps: auditDeps });
         if (!result.ok) {
           audits.push({ project: project.name, ok: false, error: result.error });
           continue;

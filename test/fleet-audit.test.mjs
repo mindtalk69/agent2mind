@@ -574,7 +574,7 @@ test('audit pairs reviewers with their source lanes and explains an unmatched ro
   });
   const markdown = auditMarkdown(report);
   assert.match(markdown, /^## Reviewers$/m);
-  assert.ok(markdown.includes(`- **Role:** ${roleText}\n`));
+  assert.ok(markdown.includes(`- **Role** ${roleText}\n`));
   assert.ok(markdown.includes(detail));
 });
 
@@ -599,7 +599,7 @@ test('audit matches the reviewer role against routable review lanes and warns on
     assert.deepEqual(report.review, {
       pool: ['copilot'], advisory: [], role: null, matched: null, findings: [shortfall]
     });
-    assert.ok(auditMarkdown(report).includes('- **Role:** not set (reviewers follow fleet.json lane order)\n'));
+    assert.ok(auditMarkdown(report).includes('- **Role** not set (reviewers follow fleet.json lane order)\n'));
   }
 });
 

@@ -465,7 +465,7 @@ export function auditMarkdown(report) {
     out.push('## Reviewers', '');
     out.push(`- **Pool** ${pool.join(', ') || 'none'}`);
     out.push(`- **Advisory** ${advisory.join(', ') || 'none'}`);
-    out.push(`- **Role:** ${role ? reviewerRoleText(role) : 'not set (reviewers follow fleet.json lane order)'}`);
+    out.push(`- **Role** ${role ? reviewerRoleText(role) : 'not set (reviewers follow fleet.json lane order)'}`);
     out.push(`- **Match** ${matched ?? 'none'}`);
     for (const finding of findings) out.push(`- **${finding.code}** (${finding.severity}): ${finding.detail}`);
     out.push('');
