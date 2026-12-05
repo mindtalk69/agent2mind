@@ -88,6 +88,8 @@ export function consistent(reportMd, verdict) {
   const severityTerm = '(?:blocking|should[- ]fix|note)';
   const severityList = `${severityTerm}(?:(?:, ${severityTerm})*,? (?:or|and) ${severityTerm}|(?: findings and no ${severityTerm})+)?`;
   const absence = new RegExp(`^(?:(?:there (?:are|were) )?no (?:(${severityList}) )?findings|none)(?:[.!;](.*))?$`, 'is');
+  const countWords = 'one two three four five six seven eight nine ten'.split(' ');
+  const countSummary = new RegExp(`^(\\d+|${countWords.join('|')}) (${severityTerm})s?, (no ${severityList} findings)(?:[.:](.*))?$`, 'is');
   const severityWords = new RegExp(severityTerm, 'gi');
   const term = `\\b${severityTerm}\\b`;
   const sep = '\\s*(?:,\\s*(?:(?:or|and)\\s+)?|(?:or|and)\\s+)';
@@ -132,19 +134,29 @@ export function consistent(reportMd, verdict) {
     const id = /^\[?([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-?\d+)\]?(?=\s|[|:.),;!'—–-]|$)/i.exec(clean)?.[1];
     // The declaration may be leading absence sentences of a prose line.
     // Lines inside a finding body are detail and never declare absence.
-    const declared = !heading && !inFinding ? parseAbsence(clean) : null;
+    const summary = section && !heading && !inFinding && !/^\s*\|/.test(line) ? countSummary.exec(clean) : null;
+    const absenceText = summary ? `${summary[3]}. ${summary[4] ?? ''}` : clean;
+    const declared = !heading && !inFinding ? parseAbsence(absenceText) : null;
     const absentSeverities = declared?.severities ?? null;
     const allowTrailingNote = absentSeverities?.size === 2 && !absentSeverities.has('note');
-    const absenceDeclared = !!declared && !hidesFinding(declared.trailing, allowTrailingNote);
+    const trailing = declared?.trailing;
+    const absenceDeclared = !!declared && !hidesFinding(trailing, allowTrailingNote);
+    if (summary) {
+      const [, rawCount, rawSeverity] = summary;
+      const count = /^\d/.test(rawCount) ? Number(rawCount) : countWords.indexOf(rawCount.toLowerCase()) + 1;
+      const severity = rawSeverity.toLowerCase().replace(' ', '-');
+      if (!absenceDeclared || !absentSeverities || absentSeverities.has(severity)
+          || verdict.findings.filter((finding) => finding.severity === severity).length !== count) return false;
+    }
     if (!heading && absenceDeclared && absentSeverities
         && verdict.findings.some((finding) => absentSeverities.has(finding.severity))) return false;
     if (section && !heading) {
       // A qualified declaration still allows structured entries for other severities.
       if (declaredAbsence === 'all' || (declaredAbsence && !entry)) {
-        // Reject Markdown block syntax and check the whole line for hidden findings.
+        // Reject Markdown block syntax and check for findings outside a count summary.
         const allowNote = absenceDeclared && allowTrailingNote && declaredAbsence !== 'all' && !declaredAbsence.has('note');
         if (/^\s*(?:[|>]|(?:[-*+]|\d+[.)])(?:\s|$)|(?:-{2,}|={2,}|\*{3,}|_{3,})\s*$)/.test(line)
-            || hidesFinding(clean, allowNote)) return false;
+            || hidesFinding(summary ? trailing : clean, allowNote)) return false;
       }
       if (absenceDeclared && declaredAbsence !== 'all') {
         declaredAbsence = !absentSeverities || absentSeverities.size === 3 ? 'all' : absentSeverities;
