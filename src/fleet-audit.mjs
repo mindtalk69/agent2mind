@@ -6,6 +6,8 @@ import readline from 'node:readline';
 import { byId } from './agents.mjs';
 import { laneFreshness } from './capacity.mjs';
 import { billingProvider } from './provider-credit.mjs';
+import { preferredReviewerLane } from './review-gate.mjs';
+import { roleConfig } from './role-config.mjs';
 
 // Auxiliary codex models are spawned for chores (review/formatting) and are not the model
 // the lane selected. Keep the list in one place so a new auxiliary model is a one-line change.
@@ -350,7 +352,32 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
   return { agent, lane: lane.lane || '', pin, live, lastRuns: agentRuns, external, credit, capabilities, ready, enabled, findings, verdict };
 }
 
-export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.now(), freshnessDays, agentsGeneratedAt, flagsChangedAt, credits = null } = {}) {
+function buildReview(rows, lanes, roles) {
+  const reviewLanes = rows.filter((_, index) => lanes[index].capabilities.includes('review')
+    && lanes[index].verdict !== 'not-routable');
+  const poolLanes = reviewLanes.filter((lane) => lane.advisory !== true);
+  const pool = poolLanes.map((lane) => lane.agent);
+  const advisory = reviewLanes.filter((lane) => lane.advisory === true).map((lane) => lane.agent);
+  const config = roles ? roleConfig(roles.roles || roles, 'reviewer') : null;
+  const role = config ? { model: config.model, fallback: config.fallback.map(({ model }) => model) } : null;
+  const matched = roles ? preferredReviewerLane(poolLanes, roles, null)?.agent ?? null : null;
+  const findings = [];
+  if (role?.model && matched === null) {
+    findings.push({
+      code: 'reviewer-role-unmatched', severity: 'warn',
+      detail: `reviewer role ${role.model} (fallback ${role.fallback.join(', ') || 'none'}) matches no routable review lane; reviewers follow fleet.json lane order`
+    });
+  }
+  if (pool.length < 2) {
+    findings.push({
+      code: 'reviewer-shortfall', severity: 'warn',
+      detail: `${pool.length} routable review lane(s); high-impact tasks need 2`
+    });
+  }
+  return { pool, advisory, role, matched, findings };
+}
+
+export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.now(), freshnessDays, agentsGeneratedAt, flagsChangedAt, credits = null, roles } = {}) {
   const current = typeof now === 'number' ? now : Date.parse(now);
   const stamp = Number.isFinite(current) ? current : Date.now();
   const flagsAt = timestampOrNull(flagsChangedAt);
@@ -373,7 +400,8 @@ export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.
     agentsGeneratedAt: generated,
     creditsAt: (credits && credits.at) || null
   };
-  return { project: name, generatedAt: new Date(stamp).toISOString(), lanes, summary };
+  const review = buildReview(rows, lanes, roles);
+  return { project: name, generatedAt: new Date(stamp).toISOString(), lanes, summary, review };
 }
 
 /* ---------- markdown ------------------------------------------------------------------------ */
@@ -412,6 +440,16 @@ export function auditMarkdown(report) {
     out.push(`| ${cell(label)} | ${cell(lane.pin)} | ${cell(lane.live)} | ${cell(used)} | ${cell(external)} | ${cell(credit)} | ${cell(lane.verdict)} |`);
   }
   out.push('');
+  if (report?.review) {
+    const { pool, advisory, role, matched, findings } = report.review;
+    out.push('## Reviewers', '');
+    out.push(`- **Pool** ${pool.join(', ') || 'none'}`);
+    out.push(`- **Advisory** ${advisory.join(', ') || 'none'}`);
+    out.push(`- **Role** ${role ? `${role.model} (fallback ${role.fallback.join(', ') || 'none'})` : 'unavailable'}`);
+    out.push(`- **Match** ${matched ?? 'none'}`);
+    for (const finding of findings) out.push(`- **${finding.code}** (${finding.severity}): ${finding.detail}`);
+    out.push('');
+  }
   for (const lane of lanes) {
     const label = lane.lane ? `${lane.agent} / ${lane.lane}` : lane.agent;
     out.push(`## ${label} — ${lane.verdict}`);

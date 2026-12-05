@@ -8,6 +8,7 @@ import { createRegistryStore } from './capability-registry.mjs';
 import { auditFleet, auditMarkdown, auditSummaryLine, dispatchRuns } from './fleet-audit.mjs';
 import { AGENT_BILLING, billingProvider, readProviderCredits, refreshProviderCredits } from './provider-credit.mjs';
 import { appendCoordinationInbox, normalizeCoordinationEvent, recordCoordination } from './coordination.mjs';
+import { normalizeRoles, rolesFile } from './role-config.mjs';
 
 export const AUDIT_INTERVAL_MS = 7 * 24 * 3600e3;
 export const CREDIT_INTERVAL_MS = 6 * 3600e3;
@@ -58,8 +59,12 @@ export async function runFleetAudit({ projectRoot, scan, since, refreshCredits =
     } catch {
       return { ok: false, report: null, error: 'provider credit check failed' };
     }
+    let roles;
+    // loadRoles() supplies defaults even when the file cannot be read.
+    try { roles = normalizeRoles(JSON.parse(fs.readFileSync(rolesFile(), 'utf8'))); }
+    catch { /* audit role evidence is unavailable */ }
     const report = auditFleet({
-      fleet: found.fleet, agents: caps.agents, agentsGeneratedAt: caps.generatedAt, snapshot, runs,
+      fleet: found.fleet, agents: caps.agents, agentsGeneratedAt: caps.generatedAt, snapshot, runs, roles,
       project, freshnessDays: found.fleet.policy?.freshnessDays, flagsChangedAt, credits, now: stamp
     });
     return { ok: true, report, error: null };

@@ -6,7 +6,7 @@ import path from 'node:path';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
-import { reviewersFor, reviewTaskFor, consistent, readVerdicts } from '../src/review-gate.mjs';
+import { preferredReviewerLane, reviewersFor, reviewTaskFor, consistent, readVerdicts } from '../src/review-gate.mjs';
 import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskPackage, defaultDispatch } from '../src/assessment.mjs';
 import { authorizePlan, authorizeRecovery, createPlanStore, markDispatched, markVerifying, recordFailure } from '../src/plan.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
@@ -92,6 +92,21 @@ function setup(t, { policy = 'mandatory', impact = 'routine', capabilities = ['c
   };
   return { root, dir, job, store, options, assessor, events, dispatches, reviews, finish, worktrees, implementation };
 }
+
+test('preferredReviewerLane follows role order and skips ineligible matches', () => {
+  const primary = { provider: 'deepseek', model: 'review-two', fallback: [
+    { provider: 'other', model: 'review-one' },
+    { provider: 'meta', model: 'review-one' },
+    { provider: 'openai', model: 'implementation' }
+  ] };
+  const config = { roles: { reviewer: primary } };
+  const advisory = { ...lanes[2], agent: 'advisory', advisory: true };
+  const pool = [advisory, ...lanes];
+
+  assert.equal(preferredReviewerLane(pool, config, null), lanes[2]);
+  assert.equal(preferredReviewerLane(pool, config, 'dsh'), lanes[1]);
+  assert.equal(preferredReviewerLane([advisory, lanes[0]], config, 'codex'), null);
+});
 
 test('role provider/model resolves to a lane; implementer excluded and high/security get two', () => {
   const job = { task: { impact: 'high' }, steps: { dispatch: { agent: 'codex' } } };
