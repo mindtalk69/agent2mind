@@ -1105,6 +1105,66 @@ test('redacts the exact token before secret patterns in errors, status and artif
   }
 });
 
+test('redacts a longer secret that starts with the token, including regex metacharacters', async () => {
+  const token = 'tok.en+1234/abcd';
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example', tokenRef: 'ref' } },
+    resolveToken: () => token,
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      const { method } = JSON.parse(init.body);
+      assert.equal(method, 'SendMessage');
+      return Response.json({ error: { code: -32000, message: `auth failed for ${token}XYZW9876` } });
+    }
+  });
+  const failed = await adapter.dispatch({ task, lane, job });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, 'a2a_protocol');
+  assert.ok(failed.detail.includes('…redacted…'));
+  assert.ok(!failed.detail.includes(token));
+  assert.ok(!failed.detail.includes('XYZW9876'));
+  assert.ok(!JSON.stringify(failed).includes(token));
+});
+
+test('token redaction stops at non-secret characters and redacts every occurrence', async () => {
+  const token = 'boundary-token-value';
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example', tokenRef: 'ref' } },
+    resolveToken: () => token,
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      const { method } = JSON.parse(init.body);
+      assert.equal(method, 'SendMessage');
+      return Response.json({ error: { code: -32000, message: `echo ${token} word "${token}" ${token},${token}` } });
+    }
+  });
+  const failed = await adapter.dispatch({ task, lane, job });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.detail, 'echo …redacted… word "…redacted…" …redacted…,…redacted…');
+  assert.ok(!JSON.stringify(failed).includes(token));
+});
+
+test('a missing token leaves error detail unchanged', async () => {
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      const { method } = JSON.parse(init.body);
+      assert.equal(method, 'SendMessage');
+      return Response.json({ error: { code: -32000, message: 'plain failure detail' } });
+    }
+  });
+  const failed = await adapter.dispatch({ task, lane, job });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.detail, 'plain failure detail');
+});
+
 test('review artifacts keep the exact expected report and verdict paths', async () => {
   const reportPath = 'tasks/reviews/sk-abcdef12-review.md';
   const verdictPath = 'tasks/reviews/sk-abcdef12-review.verdict.json';
