@@ -12,12 +12,13 @@ function agentOf(value) {
   return text(value) || (isObject(value) ? text(value.agent) : null);
 }
 
-function eligibleReviewers(lanes, implementer) {
+function eligibleReviewers(lanes, implementer, { advisory = false } = {}) {
   const excluded = agentOf(implementer);
   const seen = new Set();
   const pool = [];
   for (const lane of Array.isArray(lanes) ? lanes : []) {
     if (!isObject(lane)) continue;
+    if ((lane.advisory === true) !== advisory) continue;
     if (lane.enabled === false || lane.ready === false) continue;
     if (!Array.isArray(lane.capabilities) || !lane.capabilities.includes('review')) continue;
     const agent = text(lane.agent);
@@ -26,6 +27,12 @@ function eligibleReviewers(lanes, implementer) {
     pool.push(lane);
   }
   return pool;
+}
+
+export function advisoryReviewers(lanes, implementer) {
+  return eligibleReviewers(lanes, implementer, { advisory: true }).map((lane) => ({
+    agent: text(lane.agent), model: text(lane.model), why: 'advisory'
+  }));
 }
 
 function providerOf(lane) {
