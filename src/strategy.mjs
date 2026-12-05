@@ -411,6 +411,13 @@ function replaceOrAppend(raw, varName, value) {
   return raw + (raw.endsWith('\n') ? '' : '\n') + block;
 }
 
+function removeDefaultEndpointBlock(raw, name, defaultValue) {
+  // Match complete lines and at most the one blank line replaceOrAppend adds.
+  const block = new RegExp(`(?<=^|\\n)(?:\\r?\\n)?# >>> agent2mind ${name} >>>\\r?\\n`
+    + `export ${name}="([^"\\r\\n]*)"\\r?\\n# <<< agent2mind ${name} <<<(?:\\r?\\n|$)`, 'g');
+  return raw.replace(block, (match, value) => sameEndpoint(value, defaultValue) ? '' : match);
+}
+
 export function fleetJson(s, projectName, scan) {
   const cfg = s.projects[projectName] || {};
   // Three layers stay separate: the fleet/roster supplies registered agents and
@@ -631,10 +638,10 @@ export function redactPlan(plan) {
 
 export function buildPlan(s, scan, opts = {}) {
   const changes = [], privileged = [];
-  // Several agents can add exports to the same login file. Compose them into
-  // one change per file; otherwise later entries overwrite earlier ones.
+  // Compose login-file edits into one change per file so they share a backup.
+  const loginFiles = [P.PROFILE, P.BASHRC];
   const dotWrites = new Map();
-  const queueDot = (file, name, value, target) => {
+  const editDot = (file, edit, target) => {
     let entry = dotWrites.get(file);
     if (!entry) {
       const before = read(file);
@@ -642,9 +649,10 @@ export function buildPlan(s, scan, opts = {}) {
       entry = { before, after: before, targets: new Set() };
       dotWrites.set(file, entry);
     }
-    entry.after = replaceOrAppend(entry.after, name, value);
-    entry.targets.add(target);
+    entry.after = edit(entry.after);
+    if (target) entry.targets.add(target);
   };
+  const queueDot = (file, name, value, target) => editDot(file, (raw) => replaceOrAppend(raw, name, value), target);
 
   const envBefore = read(P.ENV_FILE) || '';
   // One render feeds both env.sh and the skip warnings: the warnings must
@@ -687,7 +695,7 @@ export function buildPlan(s, scan, opts = {}) {
     if (a.id === 'muse') {
       // Login files are sourced too: an unsafe value never reaches them (validateStrategy rejects it on save).
       const flags = compose(a);
-      if (!shellUnsafe(flags)) for (const f of [P.PROFILE, P.BASHRC]) queueDot(f, 'MUSE_FLAGS', flags, `agent:${a.id}`);
+      if (!shellUnsafe(flags)) for (const f of loginFiles) queueDot(f, 'MUSE_FLAGS', flags, `agent:${a.id}`);
     }
     // codex with a custom provider keeps its model in config.toml. Edit only that
     // assignment; provider blocks, hooks and trust state stay byte-identical.
@@ -724,6 +732,7 @@ export function buildPlan(s, scan, opts = {}) {
   // Provider env is referenced from the 600 vault. Write the same references
   // into the service account's login files so Orca-launched agents (which do not
   // go through bin/agent-project) inherit them too.
+  const loginExports = new Set();
   for (const a of s.agents) {
     if (!a.enabled || (!a.provider && !(a.providerFallback || []).length)) continue;
     let lines = [];
@@ -731,8 +740,13 @@ export function buildPlan(s, scan, opts = {}) {
     for (const line of lines) {
       const m = line.match(/^export ([A-Z][A-Z0-9_]*)="(.*)"$/);
       if (!m) continue;
-      for (const f of [P.PROFILE, P.BASHRC]) queueDot(f, m[1], m[2], `agent:${a.id}`);
+      loginExports.add(m[1]);
+      for (const f of loginFiles) queueDot(f, m[1], m[2], `agent:${a.id}`);
     }
+  }
+  for (const [name, defaultValue] of providerInfo?.defaultOnly || []) {
+    if (loginExports.has(name)) continue;
+    for (const file of loginFiles) editDot(file, (raw) => removeDefaultEndpointBlock(raw, name, defaultValue));
   }
   for (const [file, entry] of dotWrites) {
     if (entry.after === entry.before) continue;

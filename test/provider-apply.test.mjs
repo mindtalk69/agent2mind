@@ -346,6 +346,53 @@ test('a preserved DEEPSEEK_BASE_URL line is dropped only when its value is the k
   assert.ok(!out.includes('sentinel-deepseek-key-value'), 'the key value never appears in the rendered text');
 });
 
+const deepseekDefault = 'https://api.deepseek.com';
+const deepseekOverride = 'https://proxy.example/deepseek';
+const endpointExport = (value) => `export DEEPSEEK_BASE_URL="${value}"\n`;
+const endpointBlock = (value) => `\n# >>> agent2mind DEEPSEEK_BASE_URL >>>\n${endpointExport(value)}# <<< agent2mind DEEPSEEK_BASE_URL <<<\n`;
+
+for (const { name, before, after = before, override = false, updateKey = false } of [
+  { name: 'removes the stale default endpoint block', before: endpointBlock(deepseekDefault), after: '' },
+  { name: 'removes an equivalent default endpoint block', before: endpointBlock('https://API.DEEPSEEK.COM:443/'), after: '' },
+  { name: 'keeps a marked block with a non-default endpoint', before: endpointBlock(deepseekOverride) },
+  { name: 'keeps a bare export of the default endpoint', before: endpointExport(deepseekDefault) },
+  { name: 'updates the block when a binding exports an override', before: endpointBlock(deepseekDefault) + endpointBlock(deepseekDefault),
+    after: endpointBlock(deepseekOverride) + endpointBlock(deepseekDefault), override: true },
+  { name: 'plans no change when the endpoint block is absent', before: '' },
+  { name: 'keeps a marked block containing an operator comment', before: endpointBlock(deepseekDefault).replace('export ', '# keep this setting\nexport ') },
+  { name: 'composes removal with a credential export update', before: endpointBlock(deepseekDefault), after: '', updateKey: true }
+]) {
+  test(`buildPlan ${name} in login files`, (t) => {
+    const file = path.join(STATE, 'login-providers.json');
+    process.env.AGENT2MIND_PROVIDERS = file;
+    t.after(() => { delete process.env.AGENT2MIND_PROVIDERS; });
+    const provider = { id: 'deepseek-main', kind: 'deepseek', endpoint: deepseekDefault,
+      models: [{ id: 'deepseek-v4-pro' }], auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } };
+    const providers = [provider];
+    // The default binding still reports defaultOnly when another binding exports this name.
+    if (override) providers.push({ ...provider, id: 'deepseek-proxy', endpoint: deepseekOverride });
+    fs.writeFileSync(file, JSON.stringify({ providers }));
+    const strategy = { agents: [{ id: 'dsh', enabled: true, model: 'deepseek-v4-pro', provider: provider.id,
+      providerFallback: override ? ['deepseek-proxy'] : [], providerModels: {} }], projects: {} };
+    const keyProvider = override ? 'deepseek-proxy' : provider.id;
+    const key = `export DEEPSEEK_API_KEY="$(cat "$HOME/.config/agent2mind/providers/${keyProvider}.key" 2>/dev/null)"\n`;
+    const header = '# Login settings\r\n# Provider credentials\n';
+    const footer = '\n# Operator settings  \nexport FOO="bar"';
+    const raw = header + (updateKey ? 'export DEEPSEEK_API_KEY="old-reference"\n' : key) + before + footer;
+    const expected = header + key + after + footer;
+    const files = ['.profile', '.bashrc'].map((name) => path.join(HOME, name));
+    for (const file of files) fs.writeFileSync(file, raw);
+
+    const plan = buildPlan(strategy, { agents: [], projects: [] });
+    for (const file of files) {
+      const changes = plan.changes.filter((change) => change.file === file);
+      assert.deepEqual(changes.map(({ kind, before, after }) => ({ kind, before, after })),
+        expected === raw ? [] : [{ kind: 'dotfile', before: raw, after: expected }]);
+      assert.equal(fs.readFileSync(file, 'utf8'), raw, 'planning is read-only');
+    }
+  });
+}
+
 // DSH1b-fix3 / kimi B1: a name is owned only when this render wrote a line
 // for it. A CR/LF providerModels value is rejected by `envLine` (injection
 // safety), so it owns nothing and the operator's AZURE_FOUNDRY_MODEL line
