@@ -350,6 +350,20 @@ test('an advisory dispatch failure stays on the advisory job', async (t) => {
   ]);
 });
 
+test('an advisory dispatch failure carries the dispatcher detail into the summary', async (t) => {
+  const s = setup(t, { dispatch: async () => ({ ok: false, error: 'spawn_failed', detail: 'binary missing' }) });
+  const [peer, pilot] = await s.start();
+  const result = await s.assessor.run(pilot);
+  assert.equal(result.job.state, 'cancelled');
+  assert.ok(result.job.summary.includes('spawn_failed: binary missing'), result.job.summary);
+  assert.equal(result.job.steps.dispatch.error, 'spawn_failed');
+  assert.equal(result.job.failure.signal, 'spawn_failed: binary missing');
+  s.finish(peer);
+  await s.tick();
+  assert.equal(s.parent().state, 'accepted');
+  assert.ok(s.gate().advisoryVerdicts[0].errors[0].includes('spawn_failed: binary missing'));
+});
+
 test('a high-impact blocking review is still held when JEV is unsure', async (t) => {
   const s = setup(t, { assess: async () => unsure });
   const [peer] = await s.start();

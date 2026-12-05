@@ -62,7 +62,9 @@ The assessment pipeline creates independent review jobs for the review gate. A f
 `"advisory": true` and the `review` capability can review alongside the required reviewers. The gate
 records advisory verdicts and any verdict errors that are available at decision time. Advisory
 reviews never count toward the required reviewer total, block or delay a decision, or get replaced.
-Advisory reviews proceed when JEV is unsure or unavailable. The gate records JEV objections,
+Advisory reviews proceed when JEV is unsure or unavailable. Only a JEV `objects` verdict stops an
+advisory review; a non-JEV decision fallback (for example MS Decision) has no `objects` class, so
+the advisory review proceeds under it. The gate records JEV objections,
 dispatch failures, and failed advisory runs as unavailable without requesting an Orchestrator decision.
 When the gate decides first, Hermes cancels queued or held advisory jobs and lets running jobs finish.
 

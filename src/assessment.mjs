@@ -1710,8 +1710,11 @@ export function createAssessor(overrides = {}) {
       }
       job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: dispatchError });
       if (isAdvisory) {
+        // The gate's advisoryVerdicts entry explains the failure from the signal;
+        // the error code alone is not enough, so carry the dispatcher's detail.
+        const signal = `${dispatchError}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 200);
         return { ok: true, job: saveRun(job, advisoryUnavailablePatch({
-          at: iso(deps.now()), agent: local.proposed.agent, failureClass: 'dispatch', signal: dispatchError
+          at: iso(deps.now()), agent: local.proposed.agent, failureClass: 'dispatch', signal
         })) };
       }
       return { ok: true, job: report(job, 'awaiting-orchestrator', `${summaryBase} Dispatch status: failed (${(result && result.error) || 'unknown'}); awaiting Orchestrator decision.`, { requires: ['orchestrator-decision'] }) };
