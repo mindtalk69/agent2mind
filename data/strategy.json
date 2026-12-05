@@ -133,7 +133,7 @@
       "id": "codebuddy",
       "enabled": true,
       "lane": "review & second opinion",
-      "model": "hy4",
+      "model": "kimi-k3.1-pro",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "--dangerously-skip-permissions",
