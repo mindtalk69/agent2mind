@@ -129,7 +129,8 @@ test('saves both A2A artifacts and compares two valid reviews with the CLI gate'
   });
 
   const report = await fs.readFile(result.reportFile, 'utf8');
-  assert.match(report, /task-1 \| 1\.000 \| accept/);
+  assert.match(report, /\| Task \| A2A duration \(s\) \| Attempts \| A2A verdict \|/);
+  assert.match(report, /task-1 \| 1\.000 \| 1 \| accept/);
   assert.match(report, /cli-1\/model-1: accept \(blocking 0; should-fix 0; note 0\)/);
   assert.match(report, /cli-2\/model-2: accept \(blocking 0; should-fix 0; note 1\)/);
 });
@@ -155,6 +156,76 @@ test('records a failed A2A job and still runs the next review', async (t) => {
   assert.equal(fake.dispatches.length, 2);
   assert.match(await fs.readFile(result.reportFile, 'utf8'), /failed: a2a_http_500/);
 });
+
+test('retries provider overload twice with exponential backoff', async (t) => {
+  const w = await setup(t, 1);
+  const fake = completedAdapter(t, {
+    'assessment-1': { status: { state: 'failed', detail: '503 UNAVAILABLE high demand' } }
+  });
+  const delays = [];
+  const result = await compare({
+    jobs: w.jobs, adapter: fake.adapter, lane: { a2a: 'pilot' }, outDir: w.outDir, label: 'round-2',
+    retries: 2, retryDelayMs: 25, sleep: async (ms) => { delays.push(ms); }
+  });
+
+  assert.equal(fake.dispatches.length, 3);
+  assert.deepEqual(fake.dispatches[1], fake.dispatches[0]);
+  assert.deepEqual(fake.dispatches[2], fake.dispatches[0]);
+  assert.deepEqual(delays, [25, 50]);
+  assert.equal(result.rows[0].state, 'failed');
+  assert.equal(result.rows[0].attempts, 3);
+  assert.equal(result.rows[0].error, '503 UNAVAILABLE high demand');
+  assert.match(await fs.readFile(result.reportFile, 'utf8'), /\| 3 \| failed: 503 UNAVAILABLE high demand \|/);
+});
+
+test('uses the successful verdict after a provider overload', async (t) => {
+  const w = await setup(t, 1);
+  const names = reportNames(w.jobs[0]);
+  const delays = [];
+  let dispatches = 0;
+  const adapter = {
+    async dispatch() { return { ok: true, ref: ++dispatches }; },
+    async status({ ref }) {
+      if (ref === 1) return { state: 'failed', detail: '503 UNAVAILABLE' };
+      return {
+        state: 'done',
+        detail: 'Review complete',
+        artifacts: [{ path: names.verdict, text: JSON.stringify(verdict('task-1')) }]
+      };
+    }
+  };
+  const result = await compare({
+    jobs: w.jobs, adapter, lane: { a2a: 'pilot' }, outDir: w.outDir, label: 'round-2',
+    sleep: async (ms) => { delays.push(ms); }
+  });
+
+  assert.equal(dispatches, 2);
+  assert.deepEqual(delays, [60000]);
+  assert.equal(result.rows[0].state, 'done');
+  assert.equal(result.rows[0].attempts, 2);
+  assert.equal(result.rows[0].error, null);
+  assert.equal(result.rows[0].valid, true);
+  assert.equal(result.rows[0].verdict, 'accept');
+});
+
+for (const { name, detail, retries = 2, error = detail } of [
+  { name: 'does not retry a bad request', detail: 'bad request' },
+  { name: 'does not retry overload with zero retries', detail: '503 UNAVAILABLE', retries: 0 },
+  { name: 'truncates remote error text to 300 characters', detail: 'x'.repeat(400), error: 'x'.repeat(300) }
+]) {
+  test(name, async (t) => {
+    const w = await setup(t, 1);
+    const fake = completedAdapter(t, { 'assessment-1': { status: { state: 'failed', detail } } });
+    const result = await compare({
+      jobs: w.jobs, adapter: fake.adapter, lane: { a2a: 'pilot' }, outDir: w.outDir, label: 'round-2',
+      retries, sleep: async () => assert.fail('this failure must not sleep')
+    });
+
+    assert.equal(fake.dispatches.length, 1);
+    assert.equal(result.rows[0].attempts, 1);
+    assert.equal(result.rows[0].error, error);
+  });
+}
 
 test('a review that remains running becomes timeout after maxPolls', async (t) => {
   const w = await setup(t, 1);
