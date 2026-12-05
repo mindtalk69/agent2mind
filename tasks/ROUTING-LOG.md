@@ -328,3 +328,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-05 | codex | core | src/review-policy.mjs, src/review-gate.mjs (+tests) | merged | RG1: 2 reviewers when impactLevel high; verdict SHA >=7-hex prefix accepted. First impact:high package; gate opencode accept (N1 note) + agy accept (muse reassigned after JEV escalation)
 2026-12-05 | codex | core | scripts/a2a-pilot-compare.mjs (+test) | merged | PH1: row error from status detail, overload retry with backoff, attempts column. opencode S1 (a2a_http_503 / dispatch failures not retried) -> PH1-fix
 2026-12-05 | codex | core | scripts/a2a-pilot-compare.mjs (+test) | fixed | PH1-fix: S1 resolved (a2a_http_503 + dispatch/status ok:false retried, code: detail shown); opencode accept
+2026-12-05 | qwen | core | src/runtimes/a2a.mjs (+test) | merged | RD2: token-prefix redaction tail; opencode + muse accept; held on muse report format ('One note, no blocking or should-fix findings:'), operator accepted
