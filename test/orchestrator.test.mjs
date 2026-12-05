@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { orchestratorBlock, upsertOrchestrator, ORCHESTRATOR_START, ORCHESTRATOR_END } from '../src/orchestrator.mjs';
 
-test('orchestrator contract names Claude, Opus/Sonnet, JEV, Hermes and fleet.json', () => {
+test('orchestrator contract names the lead role, model classes, JEV, Hermes and fleet.json', () => {
   const block = orchestratorBlock();
-  for (const needle of [ORCHESTRATOR_START, ORCHESTRATOR_END, 'Claude, the lead', '**Opus**', '**Sonnet**', 'JEV', 'Hermes', 'docs/agents/fleet.json', 'maxConcurrent', 'mcp__agent2mind__', 'model_feedback', 'gate-push', 'JEV: unavailable', 'dispatchable', 'assigned', 'onlyCoordinatorDispatches', 'projectRoot', 'assignmentSource', 'Artificial Analysis', 'docs/orchestration-policy.md', 'Where the lasting rules live', 'Backend scheduler', 'Individual task brief', 'Delegate first', 'Orchestrator implementing — exception', 'policy.delegation.maxDelegatedRecoveryAttempts', 'delegation.decision', 'Integration is a first-class task', 'node src/cli.mjs assign', 'delegation:  <prepare | delegate', 'Every assignment needs a JEV assessment', 'A failure returns to you, not to Hermes', 'You choose recovery', 'Awaiting Orchestrator', 'assessment:', 'recovery:', 'Plan-first preparation and dispatch', 'Production code changes remain delegation-first', 'Do not dispatch a draft or obsolete revision', 'src/plan.mjs', 'skills:']) {
+  for (const needle of [ORCHESTRATOR_START, ORCHESTRATOR_END, 'the orchestrator, the lead', '**high**', '**standard**', 'model:       high | standard', 'JEV', 'Hermes', 'docs/agents/fleet.json', 'maxConcurrent', 'mcp__agent2mind__', 'model_feedback', 'gate-push', 'JEV: unavailable', 'dispatchable', 'assigned', 'onlyCoordinatorDispatches', 'projectRoot', 'assignmentSource', 'Artificial Analysis', 'docs/orchestration-policy.md', 'Where the lasting rules live', 'Backend scheduler', 'Individual task brief', 'Delegate first', 'Orchestrator implementing — exception', 'policy.delegation.maxDelegatedRecoveryAttempts', 'delegation.decision', 'Integration is a first-class task', 'node src/cli.mjs assign', 'delegation:  <prepare | delegate', 'Every assignment needs a JEV assessment', 'A failure returns to you, not to Hermes', 'You choose recovery', 'Awaiting Orchestrator', 'assessment:', 'recovery:', 'Plan-first preparation and dispatch', 'Production code changes remain delegation-first', 'Do not dispatch a draft or obsolete revision', 'src/plan.mjs', 'skills:']) {
     assert.ok(block.includes(needle), `missing ${needle}`);
+  }
+  for (const needle of ['Claude, the lead', '**Opus**', '**Sonnet**']) {
+    assert.ok(!block.includes(needle), `unexpected ${needle}`);
   }
   assert.equal(block.includes('Ask Hermes for the recovery decision'), false);
 });
