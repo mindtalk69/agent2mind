@@ -9,6 +9,7 @@ import { auditFleet, auditMarkdown, auditSummaryLine, dispatchRuns } from './fle
 import { AGENT_BILLING, billingProvider, readProviderCredits, refreshProviderCredits } from './provider-credit.mjs';
 import { appendCoordinationInbox, normalizeCoordinationEvent, recordCoordination } from './coordination.mjs';
 import { normalizeRoles, rolesFile } from './role-config.mjs';
+import { createAssessmentStore } from './assessment.mjs';
 
 export const AUDIT_INTERVAL_MS = 7 * 24 * 3600e3;
 export const CREDIT_INTERVAL_MS = 6 * 3600e3;
@@ -22,6 +23,11 @@ function capabilitiesSnapshot({ readCapabilities = () => JSON.parse(fs.readFileS
   return { agents: [], generatedAt: null };
 }
 
+function readAssessmentMarks(readDryAgents = () => createAssessmentStore().dryAgents()) {
+  try { return readDryAgents(); }
+  catch { return undefined; }
+}
+
 export async function runFleetAudit({ projectRoot, scan, since, refreshCredits = false, deps = {} }) {
   const {
     readFleet: loadFleet = readFleet,
@@ -29,6 +35,7 @@ export async function runFleetAudit({ projectRoot, scan, since, refreshCredits =
     dispatchRuns: loadRuns = dispatchRuns,
     refreshProviderCredits: refresh = refreshProviderCredits,
     readProviderCredits: readCredits = readProviderCredits,
+    readDryAgents,
     now
   } = deps;
   try {
@@ -59,13 +66,14 @@ export async function runFleetAudit({ projectRoot, scan, since, refreshCredits =
     } catch {
       return { ok: false, report: null, error: 'provider credit check failed' };
     }
+    const dryAgents = readAssessmentMarks(readDryAgents);
     let roles;
     // loadRoles() supplies defaults even when the file cannot be read.
     try { roles = normalizeRoles(JSON.parse(fs.readFileSync(rolesFile(), 'utf8'))); }
     catch { /* audit role evidence is unavailable */ }
     const report = auditFleet({
       fleet: found.fleet, agents: caps.agents, agentsGeneratedAt: caps.generatedAt, snapshot, runs, roles,
-      project, freshnessDays: found.fleet.policy?.freshnessDays, flagsChangedAt, credits, now: stamp
+      project, freshnessDays: found.fleet.policy?.freshnessDays, flagsChangedAt, credits, dryAgents, now: stamp
     });
     return { ok: true, report, error: null };
   } catch (error) {
@@ -218,10 +226,12 @@ async function runScheduledTick({ stateFile, date, stamp, at, deps }) {
       audits.push({ ok: false, error: error.message || String(error) });
       return { credits, audits, posted };
     }
-    for (const project of scan.projects) {
-      if (!project.fleet?.lanes?.length) continue;
+    const projects = scan.projects.filter((project) => project.fleet?.lanes?.length);
+    const marks = projects.length ? readAssessmentMarks(deps.readDryAgents) : undefined;
+    const auditDeps = { ...deps, readDryAgents: () => marks, now: () => stamp };
+    for (const project of projects) {
       try {
-        const result = await runFleetAudit({ projectRoot: project.dir, scan, deps: { ...deps, now: () => stamp } });
+        const result = await runFleetAudit({ projectRoot: project.dir, scan, deps: auditDeps });
         if (!result.ok) {
           audits.push({ project: project.name, ok: false, error: result.error });
           continue;

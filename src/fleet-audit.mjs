@@ -256,7 +256,7 @@ function creditOf(credits, agentInfo, agent) {
 
 const balanceText = (credit) => credit.balances.map((b) => `${b.total} ${b.currency}`.trim()).join(', ');
 
-function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, flagsChangedAt, credits }) {
+function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, flagsChangedAt, credits, dryAgents }) {
   const agent = lane.agent;
   const pin = lane.model || null;
   const agentInfo = agents.get(agent) || null;
@@ -340,32 +340,47 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
   } else if (credit.provider && credit.status === 'unknown') {
     findings.push({ code: 'credit-unknown', severity: 'info', detail: `${credit.provider} balance is unknown (${credit.error || 'no balance reported'}); run audit --credits` });
   }
+  const creditMark = dryAgents?.get(agent);
+  if (creditMark) {
+    findings.push({
+      code: 'credit-mark', severity: 'block',
+      detail: `Hermes credit mark since ${creditMark.at} (${creditMark.signal || 'unknown'}); top up, then: node src/hermes-cli.mjs clear-dry ${agent}`
+    });
+  }
   if (!ready) findings.push({ code: 'not-ready', severity: 'block', detail: 'lane is not ready' });
   if (!enabled) findings.push({ code: 'disabled', severity: 'block', detail: 'lane is disabled' });
 
   const hasBlock = findings.some((finding) => finding.severity === 'block');
   const hasVerification = findings.some((finding) => finding.code === 'verification-old' || finding.code === 'verification-missing' || finding.code === 'verification-invalid');
   let verdict = 'ok';
-  if (!ready || !enabled || !live || credit.status === 'empty') verdict = 'not-routable';
+  if (!ready || !enabled || !live || credit.status === 'empty' || creditMark) verdict = 'not-routable';
   else if (hasBlock || hasVerification) verdict = 'stale';
 
   return { agent, lane: lane.lane || '', pin, live, lastRuns: agentRuns, external, credit, capabilities, ready, enabled, findings, verdict };
 }
 
-function buildReview(rows, lanes, roles) {
-  const reviewLanes = rows.filter((_, index) => lanes[index].capabilities.includes('review')
-    && lanes[index].verdict !== 'not-routable');
+function reviewerRoleText(role) {
+  const label = ({ provider, model }) => provider ? `${model} (${provider})` : model;
+  return `${label(role)} (fallback ${role.fallback.map(label).join(', ') || 'none'})`;
+}
+
+function buildReview(laneAudits, roles) {
+  const reviewLanes = laneAudits
+    .filter(({ built }) => built.capabilities.includes('review') && built.verdict !== 'not-routable')
+    .map(({ row }) => row);
   const poolLanes = reviewLanes.filter((lane) => lane.advisory !== true);
   const pool = poolLanes.map((lane) => lane.agent);
   const advisory = reviewLanes.filter((lane) => lane.advisory === true).map((lane) => lane.agent);
-  const config = roles ? roleConfig(roles.roles || roles, 'reviewer') : null;
-  const role = config ? { model: config.model, fallback: config.fallback.map(({ model }) => model) } : null;
-  const matched = roles ? preferredReviewerLane(poolLanes, roles, null)?.agent ?? null : null;
+  const storedRoles = roles?.roles || roles;
+  const storedModel = storedRoles?.reviewer?.model;
+  const config = typeof storedModel === 'string' && storedModel.trim() ? roleConfig(storedRoles, 'reviewer') : null;
+  const role = config ? { provider: config.provider, model: config.model, fallback: config.fallback } : null;
+  const matched = role ? preferredReviewerLane(poolLanes, roles, null)?.agent ?? null : null;
   const findings = [];
-  if (role?.model && matched === null) {
+  if (role && matched === null) {
     findings.push({
       code: 'reviewer-role-unmatched', severity: 'warn',
-      detail: `reviewer role ${role.model} (fallback ${role.fallback.join(', ') || 'none'}) matches no routable review lane; reviewers follow fleet.json lane order`
+      detail: `reviewer role ${reviewerRoleText(role)} matches no routable review lane; reviewers follow fleet.json lane order`
     });
   }
   if (pool.length < 2) {
@@ -377,7 +392,7 @@ function buildReview(rows, lanes, roles) {
   return { pool, advisory, role, matched, findings };
 }
 
-export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.now(), freshnessDays, agentsGeneratedAt, flagsChangedAt, credits = null, roles } = {}) {
+export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.now(), freshnessDays, agentsGeneratedAt, flagsChangedAt, credits = null, dryAgents, roles } = {}) {
   const current = typeof now === 'number' ? now : Date.parse(now);
   const stamp = Number.isFinite(current) ? current : Date.now();
   const flagsAt = timestampOrNull(flagsChangedAt);
@@ -387,9 +402,14 @@ export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.
     || (agents && !Array.isArray(agents) && agents.generatedAt)
     || null;
   const rows = Array.isArray(fleet && fleet.lanes) ? fleet.lanes.filter((lane) => lane && lane.agent) : [];
-  const lanes = rows.map((lane) => buildLane({
-    lane, project: name, agents: index, snapshot, runs: Array.isArray(runs) ? runs : [], now: stamp, freshnessDays, flagsChangedAt: flagsAt, credits
+  const laneAudits = rows.map((row) => ({
+    row,
+    built: buildLane({
+      lane: row, project: name, agents: index, snapshot, runs: Array.isArray(runs) ? runs : [],
+      now: stamp, freshnessDays, flagsChangedAt: flagsAt, credits, dryAgents
+    })
   }));
+  const lanes = laneAudits.map(({ built }) => built);
   const summary = {
     project: name,
     lanes: lanes.length,
@@ -400,7 +420,7 @@ export function auditFleet({ fleet, agents, snapshot, runs, project, now = Date.
     agentsGeneratedAt: generated,
     creditsAt: (credits && credits.at) || null
   };
-  const review = buildReview(rows, lanes, roles);
+  const review = buildReview(laneAudits, roles);
   return { project: name, generatedAt: new Date(stamp).toISOString(), lanes, summary, review };
 }
 
@@ -445,7 +465,7 @@ export function auditMarkdown(report) {
     out.push('## Reviewers', '');
     out.push(`- **Pool** ${pool.join(', ') || 'none'}`);
     out.push(`- **Advisory** ${advisory.join(', ') || 'none'}`);
-    out.push(`- **Role** ${role ? `${role.model} (fallback ${role.fallback.join(', ') || 'none'})` : 'unavailable'}`);
+    out.push(`- **Role** ${role ? reviewerRoleText(role) : 'not set (reviewers follow fleet.json lane order)'}`);
     out.push(`- **Match** ${matched ?? 'none'}`);
     for (const finding of findings) out.push(`- **${finding.code}** (${finding.severity}): ${finding.detail}`);
     out.push('');

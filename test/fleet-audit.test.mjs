@@ -6,6 +6,7 @@ import path from 'node:path';
 import { dispatchRuns, auditFleet, auditMarkdown, CODEX_AUXILIARY_MODELS } from '../src/fleet-audit.mjs';
 import { laneFreshness } from '../src/capacity.mjs';
 import { runFleetAudit } from '../src/audit-schedule.mjs';
+import { createAssessmentStore } from '../src/assessment.mjs';
 
 const NOW = Date.now();
 const RECENT = new Date(NOW - 60_000).toISOString();
@@ -521,10 +522,32 @@ test('T10b: provider credit drives no-credit / low-credit / credit-unknown', () 
   assert.match(md, /low \(0\.74 USD\)/);
 });
 
-test('audit reports reviewer pools in fleet order and explains an unmatched role', () => {
+test('an open Hermes credit mark excludes a reviewer even with a positive provider balance', () => {
+  const options = {
+    fleet: { lanes: [lane({ agent: 'dsh', model: 'deepseek-v4-pro', capabilities: ['review'] }), lane({ capabilities: ['review'] })] },
+    agents: [{ id: 'dsh', currentModel: 'deepseek-v4-pro' }, { id: 'copilot', currentModel: 'mai-code-2' }],
+    credits: { providers: { deepseek: { status: 'ok', at: new Date(NOW).toISOString(), balances: [{ currency: 'USD', total: 1 }] } } },
+    now: NOW
+  };
+  const before = auditFleet(options);
+  assert.deepEqual(before.review.pool, ['dsh', 'copilot']);
+  assert.ok(!before.lanes[0].findings.some((finding) => finding.code === 'credit-mark'));
+
+  const dryAgents = new Map([['dsh', { at: RECENT, signal: 'http-402' }]]);
+  const report = auditFleet({ ...options, dryAgents });
+  assert.equal(report.lanes[0].verdict, 'not-routable');
+  assert.deepEqual(report.lanes[0].findings.find((finding) => finding.code === 'credit-mark'), {
+    code: 'credit-mark', severity: 'block',
+    detail: `Hermes credit mark since ${RECENT} (http-402); top up, then: node src/hermes-cli.mjs clear-dry dsh`
+  });
+  assert.deepEqual(report.review.pool, ['copilot']);
+});
+
+test('audit pairs reviewers with their source lanes and explains an unmatched role with providers', () => {
   const report = auditFleet({
     fleet: { lanes: [
       lane({ agent: 'dsh', model: 'deepseek-v4-pro', capabilities: ['review'], verifiedAt: null }),
+      lane({ agent: undefined, capabilities: ['core'] }),
       lane({ agent: 'kimi', model: 'k3', capabilities: ['review'], advisory: true }),
       lane({ capabilities: ['review'] }),
       lane({ agent: 'codex', model: 'gpt-6.2-sol' })
@@ -533,16 +556,25 @@ test('audit reports reviewer pools in fleet order and explains an unmatched role
       { id: 'dsh', currentModel: 'deepseek-v4-pro' }, { id: 'kimi', currentModel: 'k3' },
       { id: 'copilot', currentModel: 'mai-code-2' }, { id: 'codex', currentModel: 'gpt-6.2-sol' }
     ],
-    roles: { roles: { reviewer: { model: 'hy3', fallback: ['k3', 'hy2'] } } },
+    roles: { roles: { reviewer: {
+      provider: 'opencode-go', model: 'opencode-go/glm-5.3-flash',
+      fallback: [{ provider: 'kimi', model: 'k3' }, 'hy2']
+    } } },
     now: NOW
   });
-  const detail = 'reviewer role hy3 (fallback k3, hy2) matches no routable review lane; reviewers follow fleet.json lane order';
+  const roleText = 'opencode-go/glm-5.3-flash (opencode-go) (fallback k3 (kimi), hy2 (opencode-go))';
+  const detail = `reviewer role ${roleText} matches no routable review lane; reviewers follow fleet.json lane order`;
+  assert.deepEqual(report.lanes.map(({ agent }) => agent), ['dsh', 'kimi', 'copilot', 'codex']);
   assert.deepEqual(report.review, {
-    pool: ['dsh', 'copilot'], advisory: ['kimi'], role: { model: 'hy3', fallback: ['k3', 'hy2'] },
+    pool: ['dsh', 'copilot'], advisory: ['kimi'], role: {
+      provider: 'opencode-go', model: 'opencode-go/glm-5.3-flash',
+      fallback: [{ provider: 'kimi', model: 'k3' }, { provider: 'opencode-go', model: 'hy2' }]
+    },
     matched: null, findings: [{ code: 'reviewer-role-unmatched', severity: 'warn', detail }]
   });
   const markdown = auditMarkdown(report);
   assert.match(markdown, /^## Reviewers$/m);
+  assert.ok(markdown.includes(`- **Role** ${roleText}\n`));
   assert.ok(markdown.includes(detail));
 });
 
@@ -557,17 +589,32 @@ test('audit matches the reviewer role against routable review lanes and warns on
   const shortfall = { code: 'reviewer-shortfall', severity: 'warn', detail: '1 routable review lane(s); high-impact tasks need 2' };
   assert.equal(report.lanes[0].verdict, 'not-routable');
   assert.deepEqual(report.review, {
-    pool: ['copilot'], advisory: [], role: { model: 'mai-code-2', fallback: [] }, matched: 'copilot', findings: [shortfall]
+    pool: ['copilot'], advisory: [], role: { provider: 'kimi', model: 'mai-code-2', fallback: [] }, matched: 'copilot', findings: [shortfall]
   });
   const fallback = auditFleet({ ...options, roles: { reviewer: { model: 'deepseek-v4-pro', fallback: ['mai-code-2'] } } });
   assert.equal(fallback.review.matched, 'copilot');
   assert.deepEqual(fallback.review.findings, [shortfall]);
-  assert.deepEqual(auditFleet(options).review, {
-    pool: ['copilot'], advisory: [], role: null, matched: null, findings: [shortfall]
-  });
+  for (const roles of [{}, { roles: { reviewer: { provider: 'copilot', model: '' } } }, undefined]) {
+    const report = auditFleet({ ...options, roles });
+    assert.deepEqual(report.review, {
+      pool: ['copilot'], advisory: [], role: null, matched: null, findings: [shortfall]
+    });
+    assert.ok(auditMarkdown(report).includes('- **Role** not set (reviewers follow fleet.json lane order)\n'));
+  }
 });
 
-test('audit runner uses the configured role and reports the pool if the roles file cannot be read', async (t) => {
+test('audit does not match a lane against an implicit reviewer model', () => {
+  const report = auditFleet({
+    fleet: { lanes: [lane({ agent: 'kimi', model: 'kimi-code/k3.1-pro', capabilities: ['review'] })] },
+    agents: [{ id: 'kimi', currentModel: 'kimi-code/k3.1-pro' }],
+    roles: { roles: { reviewer: { provider: 'kimi' } } },
+    now: NOW
+  });
+  assert.deepEqual(report.review.pool, ['kimi']);
+  assert.equal(report.review.matched, null);
+});
+
+async function auditRunnerFixture(t) {
   const projectRoot = await tempHome(t);
   const rolesFile = path.join(projectRoot, 'roles.json');
   const original = process.env.AGENT2MIND_ROLES;
@@ -582,8 +629,14 @@ test('audit runner uses the configured role and reports the pool if the roles fi
     registrySnapshot: () => null,
     dispatchRuns: async () => [],
     readProviderCredits: () => null,
+    readDryAgents: () => new Map(),
     now: () => NOW
   } };
+  return { options, rolesFile };
+}
+
+test('audit runner uses the configured role and reports the pool if the roles file cannot be read', async (t) => {
+  const { options, rolesFile } = await auditRunnerFixture(t);
   await fs.writeFile(rolesFile, JSON.stringify({ roles: { reviewer: { model: 'mai-code-2' } } }));
   const configured = await runFleetAudit(options);
   assert.equal(configured.ok, true, configured.error);
@@ -593,5 +646,25 @@ test('audit runner uses the configured role and reports the pool if the roles fi
   const unavailable = await runFleetAudit(options);
   assert.equal(unavailable.ok, true, unavailable.error);
   assert.equal(unavailable.report.review.role, null);
+  assert.deepEqual(unavailable.report.review.pool, ['copilot']);
+});
+
+test('audit runner reports marks from the assessment store and tolerates a read failure', async (t) => {
+  const { options } = await auditRunnerFixture(t);
+  const file = path.join(options.projectRoot, 'assessments.jsonl');
+  const store = createAssessmentStore({ file });
+  store.put({ id: 'credit-failure', creditFailure: { agent: 'copilot', at: RECENT, exhausted: true } });
+  const before = await fs.readFile(file, 'utf8');
+
+  const marked = await runFleetAudit({ ...options, deps: { ...options.deps, readDryAgents: () => store.dryAgents() } });
+  assert.equal(marked.ok, true, marked.error);
+  assert.deepEqual(marked.report.review.pool, []);
+  assert.match(auditMarkdown(marked.report), /Hermes credit mark since .* \(unknown\)/);
+  assert.equal(await fs.readFile(file, 'utf8'), before);
+
+  const unavailable = await runFleetAudit({ ...options, deps: { ...options.deps, readDryAgents: () => {
+    throw new Error('assessment store cannot be read');
+  } } });
+  assert.equal(unavailable.ok, true, unavailable.error);
   assert.deepEqual(unavailable.report.review.pool, ['copilot']);
 });

@@ -47,7 +47,8 @@ async function fixture(t, projects) {
     registrySnapshot: () => null,
     dispatchRuns: async () => [],
     refreshProviderCredits: async () => ({ providers: {} }),
-    readProviderCredits: () => null
+    readProviderCredits: () => null,
+    readDryAgents: () => new Map()
   };
   return { deps, scan, inbox: () => readCoordinationInbox({ file: inboxFile }).events,
     log: () => readCoordination({ file: logFile, shared: null }).events };
@@ -150,6 +151,22 @@ test('manual audit forwards the scan home and since window and refreshes only wh
   const missing = await runFleetAudit({ projectRoot: path.join(scan.home, 'missing'), scan, deps });
   assert.equal(missing.ok, false);
   assert.match(missing.error, /^no fleet\.json at /);
+});
+
+test('a scheduled tick shares one assessment mark read across two projects', async (t) => {
+  const { deps } = await fixture(t, { first: [lane()], second: [lane()] });
+  let reads = 0;
+  deps.readDryAgents = () => {
+    reads++;
+    return new Map([['copilot', { at: new Date(NOW).toISOString() }]]);
+  };
+
+  const { audits } = await scheduleTick({ now: NOW, deps });
+
+  assert.equal(reads, 1);
+  assert.deepEqual(audits.map(({ project, report }) => [project, report?.summary.notRoutable]), [
+    ['first', 1], ['second', 1]
+  ]);
 });
 
 test('overlapping ticks post each audit and credit notice only once', async (t) => {
