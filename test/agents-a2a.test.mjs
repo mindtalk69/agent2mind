@@ -124,6 +124,8 @@ test('hand-edited A2A entries with invalid models leave the rest of the scan int
   const missingNameEntries = [
     { id: 'no-name-field', runtime: 'a2a', models: pilot.models, lane: 'review' },
     { ...pilot, id: 'numeric-name', a2a: 123 },
+    { ...pilot, id: 'empty-name', a2a: '' },
+    { ...pilot, id: 'whitespace-name', a2a: '   ' },
   ];
   fs.writeFileSync(path.join(dataDir, 'agents.json'), JSON.stringify({
     agents: [...invalidEntries, ...missingNameEntries, { id: 'ar2-cli', bin: 'ar2-cli' }]

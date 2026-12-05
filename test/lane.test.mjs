@@ -199,6 +199,14 @@ test('an a2a lane needs no dispatcher branch or A2M_RUN_ template', (t) => {
   assert.ok(!r.errors.some((e) => e.includes('A2M_RUN_')));
 });
 
+test('an a2a lane keeps its runtime check when the dispatcher has a same-id branch', (t) => {
+  const file = dispatcherFixture(t, 'case $agent in\n  adk-pilot) need adk-pilot ;;\nesac\n');
+  const r = validateLane({ fleet: a2aFleet, scan: a2aScan, dispatcher: file });
+  assert.equal(r.ok, true);
+  assert.equal(r.checks.dispatcher, 'a2a');
+  assert.equal(r.checks.dispatchable, true);
+});
+
 test('a not-ready a2a lane explains the endpoint instead of a missing binary', () => {
   const r = validateLane({
     fleet: a2aFleet,

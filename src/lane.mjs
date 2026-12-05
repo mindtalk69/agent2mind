@@ -211,7 +211,7 @@ export function validateLane({ projectRoot = process.cwd(), lane = '', agent = '
   // A2A dispatch never touches the shared dispatcher file, so it is checked
   // independently of a --dispatcher argument.
   if (match?.dispatchVia === 'a2a') out.checks.dispatcher = 'a2a';
-  if (dispatcher) {
+  if (dispatcher && match?.dispatchVia !== 'a2a') {
     if (dispatcherHasAgent(dispatcher, row.agent)) out.checks.dispatcher = 'branch';
     else if (match?.dispatchVia === 'template' && dispatcherBranches(read(dispatcher)).generic) out.checks.dispatcher = 'template';
   }

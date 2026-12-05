@@ -522,7 +522,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     if (isA2A) {
       if (def.models == null) note = 'a2a entry has no models';
       else if (modelsError) note = modelsError;
-      else if (typeof def.a2a !== 'string') note = 'a2a entry has no endpoint name';
+      else if (typeof def.a2a !== 'string' || !def.a2a.trim()) note = 'a2a entry has no endpoint name';
       else if (!Object.hasOwn(a2aEndpoints, def.a2a)) note = `A2A endpoint '${def.a2a}' is not configured`;
       else {
         const url = a2aEndpoints[def.a2a]?.url;
