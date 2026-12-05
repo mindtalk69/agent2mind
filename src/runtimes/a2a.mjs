@@ -141,8 +141,16 @@ function cleanText(value, token) {
   return redactSecrets(redactToken(String(value ?? ''), token));
 }
 
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function redactToken(text, token) {
-  return token ? text.split(token).join('…redacted…') : text;
+  if (!token) return text;
+  // Consume secret-shaped characters right after the token too: a longer
+  // secret that starts with the token must not leave its tail visible.
+  const pattern = new RegExp(`${escapeRegExp(String(token))}[A-Za-z0-9._~+/=-]*`, 'g');
+  return text.replace(pattern, '…redacted…');
 }
 
 function cleanValue(value, token) {
