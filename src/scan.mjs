@@ -12,6 +12,7 @@ import { FALLBACK as AGY_FALLBACK_MODELS, parseAgyModelsOutput } from './agy.mjs
 import { detectStack } from './stack.mjs';
 import { projectIcon } from './project-icon.mjs';
 import { docPresence } from './docs.mjs';
+import { loadA2AConfig } from './runtimes/a2a.mjs';
 
 const exec = promisify(execFile);
 const execText = async (bin, args, options) => (await exec(bin, args, options)).stdout;
@@ -174,7 +175,7 @@ const AGY_MODELS_TTL = 10 * 60e3;
 const agyModelsCache = { at: 0, models: null };
 
 async function agyModelsAsync(run, now = Date.now()) {
-  if (!AGENTS.some((def) => def.id === 'agy')) return null;
+  if (!AGENTS.some((def) => def.id === 'agy' && def.runtime !== 'a2a')) return null;
   if (agyModelsCache.models && now - agyModelsCache.at < AGY_MODELS_TTL) return agyModelsCache.models;
   const bin = which('agy');
   if (!bin) return AGY_FALLBACK_MODELS;
@@ -496,6 +497,8 @@ export function scanAgents() {
 }
 
 function* agentEntries(modelsFor, providerModelsFor = providerModels) {
+  const a2aEndpoints = AGENTS.some((def) => def.runtime === 'a2a')
+    ? loadA2AConfig()?.endpoints ?? {} : {};
   const catalog = readCatalog();
   const dispatcher = read(P.DISPATCH);
   const dispatch = readDispatcherDefaults(dispatcher);
@@ -511,59 +514,69 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
   const codebuddy = readCodebuddySettings();
 
   for (const def of AGENTS) {
-    const binPath = which(def.bin);
+    const isA2A = def.runtime === 'a2a';
+    const binPath = isA2A ? null : which(def.bin);
+    const ready = isA2A ? Object.hasOwn(a2aEndpoints, def.a2a) : !!binPath;
     const d = dispatch[def.id] || {};
     const flagsVar = d.var || envVar(def.id);
     const observedFlags = env[flagsVar] ? env[flagsVar].value : (d.base || '');
     const baseFlags = stripModel(observedFlags || d.base || '');
     const modelFromFlags = pickModel(observedFlags);
-    const cat = (def.catalog && catalog[def.catalog]) || { models: [] };
+    const cat = (!isA2A && def.catalog && catalog[def.catalog]) || { models: [] };
     const catModels = cat.models || [];
-    const provider = providerModelsFor(def.id);
+    const provider = isA2A ? [] : providerModelsFor(def.id);
     const catalogAgeDays = cat.at ? Math.floor((Date.now() - cat.at) / 86400000) : null;
-    const model = def.id === 'pi' && piModel
-      ? { value: piModel, source: '~/.pi/agent/settings.json' }
-      : def.id === 'codex' && codexManaged
-        ? { value: codex.model, source: '~/.codex/config.toml' }
-        : def.id === 'goose' && gooseManaged
-          ? { value: goose.model, source: '~/.config/goose/config.yaml' }
-          : modelFromFlags
-            ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
-            : def.id === 'kimi' && kimi.model
-              ? { value: kimi.model, source: '~/.kimi-code/config.toml' }
-              : def.id === 'codebuddy' && codebuddy.model
-                ? { value: codebuddy.model, source: '~/.codebuddy/settings.json' }
-                : catModels.length
-                ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
-                : provider.length
-                  ? { value: provider[0], source: 'provider catalog' }
-                  : { value: null, source: 'unknown' };
+    const model = isA2A
+      ? { value: def.models[0], source: 'agent roster' }
+      : def.id === 'pi' && piModel
+        ? { value: piModel, source: '~/.pi/agent/settings.json' }
+        : def.id === 'codex' && codexManaged
+          ? { value: codex.model, source: '~/.codex/config.toml' }
+          : def.id === 'goose' && gooseManaged
+            ? { value: goose.model, source: '~/.config/goose/config.yaml' }
+            : modelFromFlags
+              ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
+              : def.id === 'kimi' && kimi.model
+                ? { value: kimi.model, source: '~/.kimi-code/config.toml' }
+                : def.id === 'codebuddy' && codebuddy.model
+                  ? { value: codebuddy.model, source: '~/.codebuddy/settings.json' }
+                  : catModels.length
+                    ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
+                    : provider.length
+                      ? { value: provider[0], source: 'provider catalog' }
+                      : { value: null, source: 'unknown' };
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
-    const advertised = [...new Set([...provider, ...catModels.map((m) => m.id), ...modelsFor(binPath ? { ...def, bin: binPath } : def)])];
-    if (def.catalog === 'pi' && piModel && !advertised.includes(piModel)) advertised.unshift(piModel);
-    // A deployment name configured for a custom provider is the model the agent will use,
-    // even when the vendor catalog advertises different ids.
-    if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
-    if (def.id === 'goose' && gooseManaged && !advertised.includes(goose.model)) advertised.unshift(goose.model);
-    if (def.id === 'kimi' && kimi.model && !advertised.includes(kimi.model)) advertised.unshift(kimi.model);
-    if (def.id === 'codebuddy' && codebuddy.model && !advertised.includes(codebuddy.model)) advertised.unshift(codebuddy.model);
-    // cline talks to an OpenAI-compatible endpoint (Azure): the deployment named in its flags is
-    // the model it runs; there is no vendor catalog to list it from.
-    if (def.id === 'cline' && modelFromFlags && !advertised.includes(modelFromFlags)) advertised.unshift(modelFromFlags);
-    let models = [...advertised];
+    const advertised = isA2A ? [...def.models]
+      : [...new Set([...provider, ...catModels.map((m) => m.id), ...modelsFor(binPath ? { ...def, bin: binPath } : def)])];
+    if (!isA2A) {
+      if (def.catalog === 'pi' && piModel && !advertised.includes(piModel)) advertised.unshift(piModel);
+      // A deployment name configured for a custom provider is the model the agent will use,
+      // even when the vendor catalog advertises different ids.
+      if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
+      if (def.id === 'goose' && gooseManaged && !advertised.includes(goose.model)) advertised.unshift(goose.model);
+      if (def.id === 'kimi' && kimi.model && !advertised.includes(kimi.model)) advertised.unshift(kimi.model);
+      if (def.id === 'codebuddy' && codebuddy.model && !advertised.includes(codebuddy.model)) advertised.unshift(codebuddy.model);
+      // cline talks to an OpenAI-compatible endpoint (Azure): the deployment named in its flags is
+      // the model it runs; there is no vendor catalog to list it from.
+      if (def.id === 'cline' && modelFromFlags && !advertised.includes(modelFromFlags)) advertised.unshift(modelFromFlags);
+    }
+    const models = [...advertised];
     if (model.value && !models.includes(model.value)) models.unshift(model.value);
-    const template = runTemplate(def);
-    const dispatchSupported = def.dispatchable !== false;
+    const template = isA2A ? null : runTemplate(def);
+    const dispatchSupported = isA2A || def.dispatchable !== false;
     let dispatchVia = null;
-    if (!dispatcher) dispatchVia = 'unknown';
+    if (isA2A) dispatchVia = 'a2a';
+    else if (!dispatcher) dispatchVia = 'unknown';
     else if (dispatchSupported) {
       if (branches.has(def.id)) dispatchVia = 'branch';
       else if (generic && template && def.headless?.test?.ok === true) dispatchVia = 'template';
     }
     yield {
-      id: def.id, lane: def.lane, bin: def.bin, binPath, ready: !!binPath,
+      id: def.id, lane: def.lane, bin: def.bin, binPath, ready,
+      ...(isA2A ? { runtime: 'a2a', a2a: def.a2a } : {}),
+      ...(isA2A && !ready ? { note: `A2A endpoint '${def.a2a}' is not configured` } : {}),
       flagsVar, baseFlags, dispatcherDefault: d.base ?? '', knownDefault: !!d.known,
       observedFlags, model, models, advertised,
       runnable: def.id === 'codex' ? codexRunnableModels() : [],
@@ -646,6 +659,7 @@ export async function scanAllAsync({ run = execText } = {}) {
     limited('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).then((out) => out.trim(), () => null),
     agyModelsAsync(limited),
     Promise.all(AGENTS.map(async (def) => {
+      if (def.runtime === 'a2a') return;
       const binPath = which(def.bin);
       models.set(def.id, await cliModelsAsync(binPath ? { ...def, bin: binPath } : def, { run: limited }));
     })),

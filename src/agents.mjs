@@ -75,12 +75,29 @@ export function addAgent(spec) {
   const id = String(spec.id || '').trim().toLowerCase();
   if (!/^[a-z][a-z0-9_-]{1,24}$/.test(id)) throw new Error('id must be 2-25 chars: a-z, 0-9, _ or -');
   if (byId(id)) throw new Error('agent already registered: ' + id);
-  const bin = String(spec.bin || id).trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/.test(bin)) {
-    throw new Error('bin must be a bare command name on PATH (letters, digits, . _ @ + -; no slashes)');
+  const isA2A = spec.runtime !== undefined;
+  let bin;
+  let models;
+  if (isA2A) {
+    if (spec.runtime !== 'a2a') throw new Error('runtime must be a2a when specified');
+    if (typeof spec.a2a !== 'string' || !/^[a-z0-9-]{2,32}$/.test(spec.a2a)) {
+      throw new Error('a2a endpoint name must be 2-32 chars: a-z, 0-9 or -');
+    }
+    if (!Array.isArray(spec.models) || spec.models.length < 1 || spec.models.length > 8) {
+      throw new Error('models must contain 1-8 model ids');
+    }
+    models = [...spec.models];
+    if (!models.every((model) => typeof model === 'string' && /^[A-Za-z0-9][\w.:\/-]{0,63}$/.test(model))) {
+      throw new Error('models must be valid model ids of 1-64 chars');
+    }
+  } else {
+    bin = String(spec.bin || id).trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/.test(bin)) {
+      throw new Error('bin must be a bare command name on PATH (letters, digits, . _ @ + -; no slashes)');
+    }
   }
   let headless;
-  if (spec.headless != null) {
+  if (!isA2A && spec.headless != null) {
     if (typeof spec.headless !== 'object' || Array.isArray(spec.headless)) throw new Error('headless must be an object');
     headless = { ...spec.headless };
     delete headless.test; // Test evidence is written by recordHeadlessTest.
@@ -94,7 +111,7 @@ export function addAgent(spec) {
     }
   }
   const agent = {
-    id, bin,
+    id, ...(isA2A ? { runtime: 'a2a', a2a: spec.a2a, models } : { bin }),
     lane: String(spec.lane || 'unassigned').trim(),
     catalog: spec.catalog ? String(spec.catalog) : null,
     flag: spec.flag != null ? String(spec.flag) : '--model',
@@ -107,7 +124,7 @@ export function addAgent(spec) {
     addedAt: spec.addedAt || null,
     dispatchable: spec.dispatchable !== false,
     // The listing command runs without a shell (execFileSync), so plain argv tokens only.
-    ...(Array.isArray(spec.modelsCmd) && spec.modelsCmd.length && spec.modelsCmd.length <= 4
+    ...(!isA2A && Array.isArray(spec.modelsCmd) && spec.modelsCmd.length && spec.modelsCmd.length <= 4
       && spec.modelsCmd.every((t) => typeof t === 'string' && /^[A-Za-z0-9-][\w.=-]*$/.test(t)) ? { modelsCmd: [...spec.modelsCmd] } : {}),
     ...(headless ? { headless } : {}),
     ...(spec.research ? { research: spec.research } : {})
