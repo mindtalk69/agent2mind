@@ -24,6 +24,7 @@ function setup(t, { advisory = true, readStatus, assess, dispatch, beforeVerdict
   fs.writeFileSync(path.join(root, 'docs/agents/fleet.json'), JSON.stringify({ lanes }));
   const assessor = createAssessor({
     store, planStore: createPlanStore({ file: path.join(root, 'plans.jsonl') }),
+    projectRoots: [path.dirname(root)],
     now: () => now, cache: createEvidenceCache({ file: null }),
     readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents: lanes.map(({ agent, model }) => ({
       id: agent, enabled: true, ready: true, dispatchable: true, currentModel: model,
@@ -199,6 +200,50 @@ test('a cancelled advisory without failure evidence is ignored by an open gate',
 const unsure = { ok: true, outcome: 'escalate', provider: 'jev', probability: 0.43,
   confidence: 0.5, level: 'plausible', inScope: 0.7 };
 
+function externalReview(parent) {
+  const task = reviewTaskFor(parent, { agent: 'adk-pilot', model: 'gemini-4-hydrogen' }, { advisory: true });
+  fs.mkdirSync(path.dirname(task.brief), { recursive: true });
+  fs.writeFileSync(task.brief, task.briefText);
+  return { ...task, id: 'external-review', impact: 'high' };
+}
+
+for (const channel of ['mcp', 'coordination']) {
+  test(`a review submitted over ${channel} is held when JEV is unsure even with the advisory flag`, async (t) => {
+    const s = setup(t, { assess: async () => unsure });
+    const task = externalReview(s.parent());
+    let submitted;
+    if (channel === 'mcp') {
+      const result = s.assessor.submit(task, { channel });
+      assert.equal(result.ok, true, result.detail);
+      submitted = result.job;
+    } else {
+      s.assessor.deps.readEvents = () => [{ type: 'objective.submitted', id: 'review-event',
+        correlationId: 'review-correlation', data: { taskPackage: task } }];
+      await s.tick();
+      submitted = s.store.list().find(({ taskId }) => taskId === task.id);
+    }
+    assert.equal(submitted?.task.channel, channel);
+    assert.equal(submitted.task.reviewOf.advisory, true);
+    const { job } = await s.assessor.run(submitted.id);
+    assert.equal(job.steps.jev.jevClass, 'unsure');
+    assert.equal(job.steps.jev.outcome, 'escalate');
+    assert.notEqual(job.steps.jev.via, 'advisory-review');
+    assert.equal(job.state, 'awaiting-orchestrator');
+    assert.deepEqual(job.requires, ['orchestrator-decision']);
+    assert.equal(job.steps.dispatch, undefined);
+  });
+}
+
+test('an MCP review with the advisory flag is held after a dispatch failure', async (t) => {
+  const s = setup(t, { dispatch: async () => ({ ok: false, error: 'provider 503' }) });
+  const submitted = s.assessor.submit(externalReview(s.parent()), { channel: 'mcp' });
+  assert.equal(submitted.ok, true, submitted.detail);
+  const { job } = await s.assessor.run(submitted.job.id);
+  assert.equal(job.steps.dispatch.status, 'failed');
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+});
+
 for (const [jevOutcome, jevClass, assess] of [
   ['escalate', 'unsure', async () => unsure],
   ['unavailable', undefined, async () => { throw new Error('JEV offline'); }]
@@ -207,6 +252,7 @@ for (const [jevOutcome, jevClass, assess] of [
     const s = setup(t, { assess });
     const [, pilot] = await s.start();
     const { task } = s.store.get(pilot);
+    assert.equal(task.channel, 'local');
     s.setState(pilot, 'queued', { task: { ...task, routine: true } });
     const { job } = await s.assessor.run(pilot);
     assert.equal(job.state, 'dispatched');

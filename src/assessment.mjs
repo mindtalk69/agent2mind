@@ -1361,8 +1361,8 @@ export function createAssessor(overrides = {}) {
     const saveRun = (job, patch) => save(job, patch, { duringRun: true });
     const { stage, report, block } = jobWriters(saveRun, { duringRun: true });
     const t = job.task;
-    // Gate-generated advisory reviews are standalone review tasks.
-    const isAdvisory = advisoryReview(job) && t.taskType === 'review' && !t.planId;
+    // Gate-generated advisory reviews are local, standalone review tasks.
+    const isAdvisory = advisoryReview(job) && t.channel === 'local' && t.taskType === 'review' && !t.planId;
     const override = orchestratorOverride(job);
     // Carry a recorded override only for the same fleet assignment, agent, and model.
     const carriedVerification = ({ proposed, fleetHash }, key, override = job.pendingOverride) => {
