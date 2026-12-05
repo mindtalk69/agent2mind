@@ -25,6 +25,7 @@ merged.
 | 3 | 2026-12-05 | RR1 (reviewer-role-audit) | gpt-6.1-sol | accept, no findings | opencode accept (N1-N3 notes) | 0 | 29 s |
 | 4 | 2026-12-05 | RR2 (reviewer-role-audit-notes) | gpt-6.1-sol | accept, no findings | opencode accept with S1 should-fix (tests read the real 50 MB journal) + N1-N2 | 0 (missed S1) | 28 s |
 | 5 | 2026-12-05 | RR2-fix (reviewer-role-audit-notes-fix) | gpt-6.1-sol | accept, no findings | opencode accept, no findings | 0 | 25 s |
+| 6 | 2026-12-05 | T21 (orchestrator-contract-neutral) | gpt-6.1-sol | accept, no findings | opencode accept with S1 (CLAUDE.md intro) + S2 (README Opus/Sonnet) | 0 (missed S1, S2) | 24 s |
 
 ## Decision criteria
 - **Keep / promote**: answers on most gates (unavailable ≤ 2 of 10) and finds real issues the CLI reviewers
