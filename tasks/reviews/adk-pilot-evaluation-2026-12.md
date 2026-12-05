@@ -35,3 +35,9 @@ merged.
   miss on at least 2 gates, with no false blockers.
 - **Retire**: mostly agrees with nothing new, or unavailable on more than 3 of 10.
 - A real external A2A agent can replace it on the same lane at any time.
+
+## Decision (operator, 2026-12-05)
+Retire after gate 10. After 9 gates: answered 9/9 (~25 s), 0 unique findings, 3 real issues missed (RR2 S1,
+T21 S1, T21 S2), 1 shared (T9 S1); keep/promote needs at least 2 unique findings, which gate 10 cannot reach.
+Retire = stop and disable `adk-pilot-reviewer.service`, disable the `review (advisory)` lane in
+`docs/agents/fleet.json` (keep the A2A code and the lane entry for a future external A2A agent).
