@@ -16,9 +16,11 @@ that choice still working?* It reads the machine (installed agents, their config
 `tasks/ROUTING-LOG.md`, token usage, the branch gate), shows you the evidence, and writes the
 configuration back to the files the dispatcher actually reads.
 
-It does **not** run the dispatch queue or retry failed work: `agent-dispatch` and the coordinator own
-that. The Architecture **Deploy** button is the one exception — it explicitly starts Orca onboarding
-workers from a confirmed plan. agent2mind is the control panel and the memory.
+It dispatches only Orchestrator-authorized work: the assessment supervisor sends authorized
+packages through Hermes and retries per the recovery policy, while ad-hoc runs stay with
+`agent-dispatch` and the coordinator. The Architecture **Deploy** button is the one exception — it
+explicitly starts Orca onboarding workers from a confirmed plan. agent2mind is the control panel and
+the memory.
 
 The project documents follow the [LLM Wiki pattern](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f);
 see [docs/LLM-WIKI.md](docs/LLM-WIKI.md) for the key map (`schema` / `index` / `log` / `glossary`) and
@@ -88,6 +90,13 @@ assignments while routine work can continue with an advisory, subject to other
 gates. Inspect first, then run
 `node src/cli.mjs lane <project> --lane <name> --reverify`.
 
+Router pins: an agent entry in `data/agents.json` may declare `routerModels`
+(copilot declares `fusion` and `auto`). A lane pinned to a router model is
+re-verified by any later run of that agent after the flag change, whatever model
+the router picked: the evidence line reads `via <pin> (used <model>)`, with
+`used unknown` when the run recorded no model. The fleet audit reports such a
+lane with an info finding instead of `pin-used-drift`.
+
 P3b adds an independent `review:<taskId>` task for high-impact work. Acceptance needs
 an accepting reviewer other than the implementer. Record the review with:
 
@@ -99,6 +108,15 @@ Use `--outcome reject` and `--finding` for blocking findings. Passing tests alon
 cannot satisfy independent review. P3c's `modelgrepRanking` orders the eligible
 shortlist by collection order (one-hour cache); missing evidence stays unavailable,
 and external rankings cannot make an unready/unassigned lane eligible.
+
+Advisory reviews (lanes with `advisory: true` and the `review` capability) are
+recorded on every gate but never block, delay, or hold it. A failed advisory run
+is recorded as `unavailable` on the gate and never comes to the Orchestrator, and
+advisory reviews are never held for JEV `unsure` or `unavailable` — they proceed.
+Only a JEV `objects` verdict or a dispatch failure stops one, recorded as
+`unavailable` with the failure detail. Only gate-created local reviews count as
+advisory, so an externally submitted package cannot mark itself advisory to skip
+JEV or the Orchestrator.
 
 P10a exposes the pluggable assessor in `src/assessor.mjs`; JEV remains primary.
 P10b's `src/mai-decision.mjs` adds MAI Decision 1.1 through Azure Foundry.
@@ -468,6 +486,18 @@ tasks require at least automatic review. Under `mandatory`, every implementation
 accepted independent review. A clean reviewer verdict lets the orchestrator accept the task (operator
 decision, 2026-11-29). Human approval is required for plans marked `humanApprovalRequired` and for
 merging or pushing `main`.
+
+The Reviewer role also picks the gate's first reviewer and any replacement: the
+primary model first, then each fallback in order, matched on lane model — a lane
+that declares a `provider` must equal the role entry's provider, while a lane
+without a `provider` matches on model alone; advisory lanes and the implementer's
+lane are skipped. The fleet audit report carries a `## Reviewers` section with the
+routable review pool in fleet order, the reviewer role and its match, and the
+review findings: `reviewer-role-unmatched` (warn) when the role matches no routable
+review lane — reviewers then follow fleet lane order; `reviewer-shortfall`
+(warn) when fewer than two routable review lanes exist; `credit-mark` (block,
+lane not routable) when Hermes holds an open credit mark on the agent, with the
+top-up and clear command in the detail.
 
 Every model use is logged to `<state>/model-usage.jsonl` (readable at `/api/roles/usage`) with the
 configured model, the actual model, and whether a fallback transition occurred.
@@ -848,8 +878,9 @@ agent2mind/
 
 - **Money is never invented.** Tokens are real; dollars only appear when a selected model has a listed price.
 - **`claude` is excluded** from model management by policy, though it stays the only dispatcher.
-- **It does not run the dispatch queue.** No retries, no scheduling — that is `agent-dispatch` + the
-  coordinator. The explicit **Deploy** action can start Orca onboarding workers.
+- **Dispatch stays with the coordinator.** The assessment supervisor dispatches Orchestrator-authorized
+  packages through Hermes and retries per the recovery policy; ad-hoc runs stay with `agent-dispatch` +
+  the coordinator. The explicit **Deploy** action can start Orca onboarding workers.
 - **Health is retrospective.** A lane with no history shows no score, and that is correct.
 - **`/usr/local/bin/agent-dispatch` is not writable** by this account: its defaults are proposed as
   sudo commands, never written. `env.sh` overrides them once the coordinator sources it.

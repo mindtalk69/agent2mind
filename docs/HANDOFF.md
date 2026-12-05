@@ -1493,6 +1493,11 @@ to load the route.
 | model lists/defaults come from paid vendor catalogs | codex/grok caches, live `agy models`, muse ids, dsh account catalog; paid plan models are preferred over free OpenRouter ids |
 | the key is referenced, never copied | `env.sh` does `$(cat ~/.config/agent2mind/openrouter.key || jq -r .openrouter.key ~/.pi/agent/auth.json)`; DeepSeek now follows the same pattern |
 | bootstrap never runs `git init/add/push` | it lands in working trees with uncommitted work; it creates what is missing, appends lane tables between markers, and replaces only the derived LADDER (with a 600 backup) |
+| reviewer role picks the gate's reviewers (primary + fallbacks, model/provider match); the audit reports pool, role and match in `## Reviewers` | the `hy3` role matched no lane and silently fell back to lane order with nothing reported |
+| `muse` loses review capability after 5 JEV holds; `pi` covers gate reviews | a JEV-held muse review was cancelled at decision, stalling gates |
+| `codebuddy` on `kimi-k3.1-pro` | Tencent hy models return 400 |
+| `copilot` on the router pin `fusion` (`routerModels` in `data/agents.json`) | the Copilot-managed router picks the real model per run, so pin-vs-used comparison failed every run |
+| advisory reviews are never held; failures recorded `unavailable`; only gate-created local reviews count | advisory reviews were cancelled at decision on JEV holds, and any package could mark itself advisory to skip JEV |
 | gate questions routed by diff type | asking `access` of a docs diff produced 0.02 → escalate, which made escalate meaningless |
 
 ## Machine facts
@@ -1532,6 +1537,23 @@ to load the route.
   patches, never edit.
 - Jev: the gate in use is `/usr/local/bin/gate-push` (logs to `/var/log/jev/gate.jsonl`); `jev-gate` is a
   newer variant nothing calls. A patched gate lives in `sim-koreksi/docs/agents/gate-push`.
+- Reviewer role, 2026-12-05 (operator, `data/roles.json`): primary `opencode-go/glm-5.3-flash`,
+  fallbacks `azure/grok-4.7` (pi lane) then `kimi-k3.1-pro` (codebuddy lane). The gate's first
+  reviewer and replacements follow it, matched on lane model and provider; the fleet audit reports
+  the pool, role and match in its `## Reviewers` section.
+- `pi` (`azure/grok-4.7`) is the reviewer role's first fallback after the primary
+  `opencode-go/glm-5.3-flash`, before `kimi-k3.1-pro`; `muse`
+  has no review capability (removed after 5 JEV holds as gate reviewer, operator 2026-12-05).
+- `codebuddy` is pinned to `kimi-k3.1-pro` (Tencent hy models return 400), verified.
+- `copilot` runs the router pin `fusion` (`routerModels: ["fusion","auto"]` in `data/agents.json`):
+  lane re-verify accepts any later copilot run whatever model the router picked, and the audit
+  reports `router-pin` info instead of `pin-used-drift`.
+- Advisory reviewer `adk-pilot` runs on Azure OpenAI `gpt-6.1-sol` (fallback `gpt-6-astra`), under
+  evaluation until 2026-12-19 or 10 gates (`tasks/reviews/adk-pilot-evaluation-2026-12.md`).
+  Advisory reviews never block or hold a gate: JEV `unsure` or `unavailable` → the advisory
+  review proceeds; JEV `objects` or a dispatch failure → recorded `unavailable`; an advisory review
+  that fails after it ran (AR4) → recorded `unavailable`, and only gate-created local reviews count
+  as advisory.
 
 ## Landmines already hit (cheap to avoid now)
 
