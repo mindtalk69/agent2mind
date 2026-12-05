@@ -79,9 +79,19 @@ export const JOB_STATES = Object.freeze([
 const ACTIVE_STATES = new Set(['queued', 'running']);
 const OPEN_STATES = new Set(['queued', 'running', 'qualified', 'blocked', 'needs-clarification', 'awaiting-orchestrator', 'dispatch-unknown']);
 const PENDING_GATE_REVIEW_STATES = new Set(['queued', 'qualified', 'awaiting-orchestrator', 'blocked', 'needs-clarification']);
-const advisoryReview = (job) => job?.task?.reviewOf?.advisory === true;
+// Gate-generated advisory reviews are local, standalone review tasks.
+const advisoryReview = (job) => job?.task?.reviewOf?.advisory === true
+  && job.task.channel === 'local' && job.task.taskType === 'review' && !job.task.planId;
 const advisoryReviewPending = (job) => advisoryReview(job)
   && ['queued', 'awaiting-orchestrator', 'blocked', 'needs-clarification'].includes(job.state);
+function advisoryUnavailablePatch(failure) {
+  const { agent, failureClass, signal } = failure;
+  const summary = `advisory review unavailable (${failureClass}): ${agent}${signal ? `: ${signal}` : ''}`.slice(0, 300);
+  return {
+    state: 'cancelled', summary, requires: [], lease: null,
+    failure: { ...failure, summary: failure.summary ?? summary, advisoryUnavailable: true }
+  };
+}
 
 const sha = (value, n = 16) => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex').slice(0, n);
 const list = (v) => (Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : v == null || v === '' ? [] : [String(v)]);
@@ -1353,6 +1363,7 @@ export function createAssessor(overrides = {}) {
     const saveRun = (job, patch) => save(job, patch, { duringRun: true });
     const { stage, report, block } = jobWriters(saveRun, { duringRun: true });
     const t = job.task;
+    const isAdvisory = advisoryReview(job);
     const override = orchestratorOverride(job);
     // Carry a recorded override only for the same fleet assignment, agent, and model.
     const carriedVerification = ({ proposed, fleetHash }, key, override = job.pendingOverride) => {
@@ -1521,7 +1532,7 @@ export function createAssessor(overrides = {}) {
             ? (confidence != null && confidence < unsurePolicy.moderateMaxConfidence)
               || (agrees && inScope != null && inScope >= unsurePolicy.moderateMinInScopeWhenAgrees)
             : unsurePolicy[impactLevel] === 'proceed');
-          if (jevClass === 'unsure' && canProceed) {
+          if (jevClass === 'unsure' && canProceed && !isAdvisory) {
             verification = { ...verification, outcome: 'accept', via: 'policy-unsure', jevOutcome: 'escalate', policyRef: UNSURE_POLICY_REF };
           }
         }
@@ -1537,6 +1548,22 @@ export function createAssessor(overrides = {}) {
             data: verification
           });
         }
+      }
+      if (verification.outcome !== 'accept' && isAdvisory) {
+        const { agent, model } = local.proposed;
+        if (verification.jevClass === 'objects') {
+          return { ok: true, job: saveRun(job, advisoryUnavailablePatch({
+            at: iso(deps.now()), agent, failureClass: 'jev-objects'
+          })) };
+        }
+        const { outcome, jevClass } = verification;
+        verification = { ...verification, outcome: 'accept', via: 'advisory-review', jevOutcome: outcome };
+        job = stage(job, 'jev', verification);
+        emit(job, 'assignment.verified', {
+          to: 'claude', status: 'verified', agent,
+          detail: `JEV ${outcome}${jevClass ? ` (${jevClass})` : ''} for ${agent}/${model}; advisory review: JEV does not hold advisory reviews`,
+          data: verification
+        });
       }
       if (verification.outcome !== 'accept') {
         const why = verification.outcome === 'escalate' ? 'JEV escalated the routing decision' : `JEV is unavailable (${verification.error || 'no answer'})`;
@@ -1661,7 +1688,8 @@ export function createAssessor(overrides = {}) {
           return { ok: true, job: terminal };
         }
       }
-      emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${(result && result.error) || 'dispatch failed'}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: ['orchestrator-decision'] });
+      const dispatchError = result?.error || 'dispatch failed';
+      emit(job, 'dispatch.failed', { agent: local.proposed.agent, status: 'failed', detail: `${dispatchError}${result && result.detail ? ': ' + result.detail : ''}`.slice(0, 600), requires: isAdvisory ? [] : ['orchestrator-decision'] });
       if (plan) {
         // A failed dispatch never started a worker, so it is stopped by
         // definition; preserve the evidence and return the decision to the
@@ -1680,7 +1708,12 @@ export function createAssessor(overrides = {}) {
           });
         }
       }
-      job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: (result && result.error) || 'dispatch failed' });
+      job = stage(job, 'dispatch', { status: 'failed', agent: local.proposed.agent, error: dispatchError });
+      if (isAdvisory) {
+        return { ok: true, job: saveRun(job, advisoryUnavailablePatch({
+          at: iso(deps.now()), agent: local.proposed.agent, failureClass: 'dispatch', signal: dispatchError
+        })) };
+      }
       return { ok: true, job: report(job, 'awaiting-orchestrator', `${summaryBase} Dispatch status: failed (${(result && result.error) || 'unknown'}); awaiting Orchestrator decision.`, { requires: ['orchestrator-decision'] }) };
     } catch (e) {
       if (e instanceof AssessmentRunStopped) throw e;
@@ -1751,11 +1784,9 @@ export function createAssessor(overrides = {}) {
       if (stoppedDuringRun(job)) return { ok: true, duplicate: true, job };
       if (advisoryReview(job) && stopped) {
         const { class: classification, signal } = failureClass;
-        const detail = `advisory review unavailable (${classification}): ${agent}${signal ? `: ${signal}` : ''}`.slice(0, 300);
-        const cancelled = save(job, {
-          state: 'cancelled', summary: detail, requires: [], lease: null,
-          failure: { at: failedAt, agent, summary, evidence, failureClass: classification, signal, advisoryUnavailable: true }
-        }, { ifCurrent: (current) => isDeepStrictEqual(current, job) });
+        const cancelled = save(job, advisoryUnavailablePatch({
+          at: failedAt, agent, summary, evidence, failureClass: classification, signal
+        }), { ifCurrent: (current) => isDeepStrictEqual(current, job) });
         return cancelled ? { ok: true, job: cancelled } : { ok: true, duplicate: true, job: store.get(assessmentId) };
       }
       if (job.task.reviewOf && stopped) {
@@ -2474,6 +2505,7 @@ export function assessmentSummary(job, local, evidence, verification, now = Date
   let jev = `JEV ${verification.outcome}${probability}`;
   if (verification.via === 'policy') jev = `Reused JEV-reviewed policy ${verification.policyRef}`;
   if (verification.via === 'orchestrator-override') jev = `JEV ${verification.jevOutcome}${probability}, overruled by ${verification.overriddenBy}: ${verification.note}`;
+  if (verification.via === 'advisory-review') jev = `JEV ${verification.jevOutcome}${probability}, proceeded as an advisory review`;
   if (verification.via === 'policy-unsure') {
     jev = `JEV escalate (unsure) p=${verification.probability ?? 'unknown'} conf=${verification.confidence ?? 'unknown'}, proceeded under jev-unsure-policy (impact ${verification.impactLevel})`;
   }
