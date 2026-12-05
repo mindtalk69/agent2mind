@@ -9,6 +9,7 @@ import { auditFleet, auditMarkdown, auditSummaryLine, dispatchRuns } from './fle
 import { AGENT_BILLING, billingProvider, readProviderCredits, refreshProviderCredits } from './provider-credit.mjs';
 import { appendCoordinationInbox, normalizeCoordinationEvent, recordCoordination } from './coordination.mjs';
 import { normalizeRoles, rolesFile } from './role-config.mjs';
+import { createAssessmentStore } from './assessment.mjs';
 
 export const AUDIT_INTERVAL_MS = 7 * 24 * 3600e3;
 export const CREDIT_INTERVAL_MS = 6 * 3600e3;
@@ -29,6 +30,7 @@ export async function runFleetAudit({ projectRoot, scan, since, refreshCredits =
     dispatchRuns: loadRuns = dispatchRuns,
     refreshProviderCredits: refresh = refreshProviderCredits,
     readProviderCredits: readCredits = readProviderCredits,
+    readDryAgents = () => createAssessmentStore().dryAgents(),
     now
   } = deps;
   try {
@@ -59,13 +61,15 @@ export async function runFleetAudit({ projectRoot, scan, since, refreshCredits =
     } catch {
       return { ok: false, report: null, error: 'provider credit check failed' };
     }
+    let dryAgents;
+    try { dryAgents = readDryAgents(); } catch { /* assessment credit marks are unavailable */ }
     let roles;
     // loadRoles() supplies defaults even when the file cannot be read.
     try { roles = normalizeRoles(JSON.parse(fs.readFileSync(rolesFile(), 'utf8'))); }
     catch { /* audit role evidence is unavailable */ }
     const report = auditFleet({
       fleet: found.fleet, agents: caps.agents, agentsGeneratedAt: caps.generatedAt, snapshot, runs, roles,
-      project, freshnessDays: found.fleet.policy?.freshnessDays, flagsChangedAt, credits, now: stamp
+      project, freshnessDays: found.fleet.policy?.freshnessDays, flagsChangedAt, credits, dryAgents, now: stamp
     });
     return { ok: true, report, error: null };
   } catch (error) {
