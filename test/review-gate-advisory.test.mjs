@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
+import { createPlanStore } from '../src/plan.mjs';
 import { reviewTaskFor } from '../src/review-gate.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 
@@ -16,13 +17,14 @@ function setup(t, { advisory = true, readStatus, assess, dispatch, beforeVerdict
   const events = [];
   const verdicts = new Map();
   const lanes = [
-    { agent: 'peer', model: 'peer-model', provider: 'peer' },
+    { agent: 'peer', model: 'peer-model', provider: 'peer', capabilities: ['review', 'core'] },
     ...(advisory ? [{ agent: 'adk-pilot', model: 'gemini-4-hydrogen', provider: 'google', advisory: true }] : [])
-  ].map((lane) => ({ ...lane, capabilities: ['review'], enabled: true, ready: true, dispatchable: true, permissions: [] }));
+  ].map((lane) => ({ capabilities: ['review'], enabled: true, ready: true, dispatchable: true, permissions: [], ...lane }));
   fs.mkdirSync(path.join(root, 'docs/agents'), { recursive: true });
   fs.writeFileSync(path.join(root, 'docs/agents/fleet.json'), JSON.stringify({ lanes }));
   const assessor = createAssessor({
-    store, now: () => now, cache: createEvidenceCache({ file: null }),
+    store, planStore: createPlanStore({ file: path.join(root, 'plans.jsonl') }),
+    now: () => now, cache: createEvidenceCache({ file: null }),
     readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents: lanes.map(({ agent, model }) => ({
       id: agent, enabled: true, ready: true, dispatchable: true, currentModel: model,
       models: [{ id: model, available: true }], capacity: { status: 'idle' }
@@ -194,17 +196,116 @@ test('a cancelled advisory without failure evidence is ignored by an open gate',
   assert.equal(s.gate().advisoryVerdicts, undefined);
 });
 
+const unsure = { ok: true, outcome: 'escalate', provider: 'jev', probability: 0.43,
+  confidence: 0.5, level: 'plausible', inScope: 0.7 };
+
+for (const [jevOutcome, jevClass, assess] of [
+  ['escalate', 'unsure', async () => unsure],
+  ['unavailable', undefined, async () => { throw new Error('JEV offline'); }]
+]) {
+  test(`an advisory review dispatches after JEV ${jevOutcome}${jevClass ? ` (${jevClass})` : ''}`, async (t) => {
+    const s = setup(t, { assess });
+    const [, pilot] = await s.start();
+    const { task } = s.store.get(pilot);
+    s.setState(pilot, 'queued', { task: { ...task, routine: true } });
+    const { job } = await s.assessor.run(pilot);
+    assert.equal(job.state, 'dispatched');
+    assert.equal(job.steps.dispatch.status, 'acknowledged');
+    assert.equal(job.steps.jev.outcome, 'accept');
+    assert.equal(job.steps.jev.via, 'advisory-review');
+    assert.equal(job.steps.jev.jevOutcome, jevOutcome);
+    assert.equal(job.steps.jev.jevClass, jevClass);
+    assert.equal(job.steps.jev.policyRef, undefined);
+    assert.deepEqual(job.requires, []);
+    assert.deepEqual(s.store.readPolicies().policies, {});
+    const events = s.events.filter(({ data }) => data.assessmentId === pilot);
+    const verified = events.find(({ type }) => type === 'assignment.verified');
+    assert.ok(verified?.detail.includes(`JEV ${jevOutcome}`));
+    assert.match(verified.detail, /advisory review: JEV does not hold advisory reviews/);
+    assert.ok(!events.some(({ requires }) => requires?.includes('orchestrator-decision')));
+  });
+}
+
+test('a JEV objection cancels the advisory review and the gate records it as unavailable', async (t) => {
+  const s = setup(t, { assess: async () => ({ ...unsure, level: 'wrong', inScope: 0.3 }) });
+  const [peer, pilot] = await s.start();
+  const { job } = await s.assessor.run(pilot);
+  assert.equal(job.state, 'cancelled');
+  assert.equal(job.steps.jev.jevClass, 'objects');
+  assert.equal(job.steps.dispatch, undefined);
+  assert.deepEqual(job.requires, []);
+  assert.equal(job.summary, 'advisory review unavailable (jev-objects): adk-pilot');
+  assert.deepEqual(job.failure, {
+    at: new Date(now).toISOString(), agent: 'adk-pilot', summary: job.summary,
+    failureClass: 'jev-objects', advisoryUnavailable: true
+  });
+  assert.ok(!s.events.some(({ type, requires, data }) => data.assessmentId === pilot
+    && (type === 'dispatch.requested' || requires?.includes('orchestrator-decision'))));
+  s.finish(peer);
+  await s.tick();
+  assert.equal(s.parent().state, 'accepted');
+  assert.deepEqual(s.gate().advisoryVerdicts, [
+    { jobId: pilot, ok: false, verdict: null, unavailable: true, failureClass: 'jev-objects', errors: [job.summary] }
+  ]);
+});
+
 test('an advisory dispatch failure stays on the advisory job', async (t) => {
   const s = setup(t, { dispatch: async () => ({ ok: false, error: 'provider 503' }) });
   const [peer, pilot] = await s.start();
   const result = await s.assessor.run(pilot);
-  assert.equal(result.job.state, 'awaiting-orchestrator');
+  assert.equal(result.job.state, 'cancelled');
   assert.match(result.job.summary, /provider 503/);
+  assert.deepEqual(result.job.requires, []);
+  assert.equal(result.job.steps.dispatch.status, 'failed');
+  assert.equal(result.job.steps.dispatch.error, 'provider 503');
+  assert.equal(result.job.failure.failureClass, 'dispatch');
+  assert.equal(result.job.failure.signal, 'provider 503');
+  assert.equal(result.job.failure.advisoryUnavailable, true);
+  assert.ok(!s.events.some(({ requires, data }) => data.assessmentId === pilot
+    && requires?.includes('orchestrator-decision')));
   s.finish(peer);
   await s.tick();
   assert.equal(s.parent().state, 'accepted');
   assert.equal(s.store.get(pilot).state, 'cancelled');
   assert.deepEqual(s.gate().reasons, []);
+  assert.deepEqual(s.gate().advisoryVerdicts, [
+    { jobId: pilot, ok: false, verdict: null, unavailable: true, failureClass: 'dispatch', errors: [result.job.summary] }
+  ]);
+});
+
+test('a high-impact blocking review is still held when JEV is unsure', async (t) => {
+  const s = setup(t, { assess: async () => unsure });
+  const [peer] = await s.start();
+  const { task } = s.store.get(peer);
+  s.setState(peer, 'queued', { task: { ...task, impact: 'high', impactLevel: 'high' } });
+  const { job } = await s.assessor.run(peer);
+  assert.equal(job.steps.jev.jevClass, 'unsure');
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.equal(job.steps.dispatch, undefined);
+});
+
+test('a high-impact worker task is still held when JEV is unsure', async (t) => {
+  const s = setup(t, { assess: async () => unsure });
+  const { task } = s.parent();
+  const submitted = s.assessor.submit({ ...task, id: 'high-impact-worker', impact: 'high',
+    brief: path.join(task.projectRoot, 'worker-brief.md') });
+  const { job } = await s.assessor.run(submitted.job.id);
+  assert.equal(job.steps.jev.jevClass, 'unsure');
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.equal(job.steps.dispatch, undefined);
+});
+
+test('a blocking review dispatch failure still requires an Orchestrator decision', async (t) => {
+  const s = setup(t, { dispatch: async () => ({ ok: false, error: 'provider 503' }) });
+  const [peer] = await s.start();
+  const { job } = await s.assessor.run(peer);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.equal(job.steps.dispatch.status, 'failed');
+  const failed = s.events.find(({ type, data }) => type === 'dispatch.failed' && data.assessmentId === peer);
+  assert.deepEqual(failed?.requires, ['orchestrator-decision']);
 });
 
 test('a stopped advisory review with a 503 is cancelled without an Orchestrator report', async (t) => {
