@@ -595,6 +595,45 @@ test('trailing prose after a severity list still rejects a listed note or a find
   assert.equal(consistent('## Findings\nNo blocking or should-fix findings. Blocking issue:', verdict()), false);
 });
 
+test('accepts the RD2 findings count summary before its note', () => {
+  const markdown = '## Findings\n\nOne note, no blocking or should-fix findings:\n\n'
+    + '### N1 — tail class also consumes hyphen/dot-joined non-secret text … (note)\n';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), true);
+});
+
+test('accepts a spelled-out count of two notes', () => {
+  const markdown = '## Findings\nTwo notes, no blocking or should-fix findings.\n### N1 — x (note)\n### N2 — y (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1'), finding('note', 'N2')] })), true);
+});
+
+test('rejects a count summary that disagrees with the verdict count', () => {
+  const markdown = '## Findings\nTwo notes, no blocking or should-fix findings.\n### N1 — x (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), false);
+});
+
+test('a count summary rejects findings of the severities it declares absent', () => {
+  const markdown = '## Findings\nOne note, no blocking or should-fix findings:\n### S1 — x (should-fix)\n### N1 — y (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('should-fix', 'S1'), finding('note', 'N1')] })), false);
+});
+
+test('rejects a count summary that also declares the counted severity absent', () => {
+  const markdown = '## Findings\nOne note, no note or blocking findings.\n### N1 — x (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), false);
+  assert.equal(consistent('## Findings\n0 notes, no note or blocking findings.', verdict()), false);
+});
+
+test('rejects a finding ID hidden after the count summary terminator', () => {
+  const markdown = '## Findings\nOne note, no blocking or should-fix findings: B1 is fine\n### N1 — x (note)';
+  assert.equal(consistent(markdown, verdict({ findings: [finding('note', 'N1')] })), false);
+});
+
+test('accepts a digit count of should-fix findings', () => {
+  const entries = '\n### S1 — x (should-fix)\n### S2 — y (should-fix)\n### S3 — z (should-fix)';
+  const data = verdict({ findings: [finding('should-fix', 'S1'), finding('should-fix', 'S2'), finding('should-fix', 'S3')] });
+  assert.equal(consistent(`## Findings\n3 should-fix, no blocking findings.${entries}`, data), true);
+  assert.equal(consistent(`## Findings\nTHREE SHOULD FIX, no blocking findings${entries}`, data), true);
+});
+
 test('accepts the Findings section from review-consistency-severity-list-r2-opencode-review-2026-12-04-8b45f65e9d02a0cd', () => {
   const markdown = `## Findings
 
