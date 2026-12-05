@@ -80,7 +80,7 @@ function fixture(t, { flags = `--model ${pin}`, at, advertised = 'fusion', model
     put(path.join(home, '.copilot', 'session-state', 'fixture', 'events.jsonl'), [
       { type: 'session.start', data: { selectedModel: model, startTime: at, context: { cwd: worktree } } },
       { type: 'session.shutdown', data: { accountingSnapshot: {
-        modelMetrics: { [used]: { requests: { count: 3 } } }
+        modelMetrics: used == null ? {} : { [used]: { requests: { count: 3 } } }
       } } }
     ].map((line) => JSON.stringify(line)).join('\n'));
   }
@@ -116,14 +116,17 @@ function fixture(t, { flags = `--model ${pin}`, at, advertised = 'fusion', model
 test('scan exposes declared router models and filters invalid entries', (t) => {
   const f = fixture(t, { roster: [
     copilot, { id: 'ordinary' }, { id: 'invalid', routerModels: 'fusion' },
-    { id: 'mixed', routerModels: ['', ' ', 'auto', null] }
+    { id: 'mixed', routerModels: ['', ' ', 'auto', null] },
+    { id: 'trimmed', routerModels: [' fusion ', '', 'auto'] }
   ] });
   const result = f.node('--input-type=module', '--eval', `
     import { scanAgents } from './src/scan.mjs';
     console.log(JSON.stringify(Object.fromEntries(scanAgents().map(({ id, routerModels }) => [id, routerModels]))));
   `);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { copilot: ['fusion', 'auto'], ordinary: [], invalid: [], mixed: ['auto'] });
+  assert.deepEqual(JSON.parse(result.stdout), {
+    copilot: ['fusion', 'auto'], ordinary: [], invalid: [], mixed: ['auto'], trimmed: ['fusion', 'auto']
+  });
 });
 
 test('reverify retains an unadvertised router pin and records the routed run', (t) => {
@@ -167,6 +170,18 @@ test('reverify keeps an unadvertised pin backed by a run after the flag change',
   assert.equal(saved.staleReason, undefined);
   assert.equal(f.backups().length, 1);
   assert.equal(fs.readFileSync(path.join(path.dirname(f.file), f.backups()[0]), 'utf8'), f.original);
+});
+
+test('router run evidence reports its route and unknown used model', (t) => {
+  const f = fixture(t, {
+    flags: '--model fusion', model: 'fusion', at: recent, used: null, advertised: pin, roster: [copilot]
+  });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const line = result.stdout.split('\n').find((entry) => entry.includes('verified from run evidence:'));
+  assert.ok(line);
+  assert.match(line, /via fusion \(used unknown\)/);
+  assert.doesNotMatch(line, /null/);
 });
 
 test('reverify refuses an unadvertised pin when the matching run predates the flag change', (t) => {

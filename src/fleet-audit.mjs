@@ -259,7 +259,9 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
   const pin = lane.model || null;
   const agentInfo = agents.get(agent) || null;
   // Saved capability snapshots do not carry router declarations.
-  const routerModels = agentInfo?.routerModels ?? byId(agent)?.routerModels;
+  const routerModels = Array.isArray(agentInfo?.routerModels) && agentInfo.routerModels.length
+    ? agentInfo.routerModels
+    : byId(agent)?.routerModels;
   const live = agentInfo ? (agentInfo.currentModel || (agentInfo.model && agentInfo.model.value) || null) : null;
   const ready = lane.ready !== false;
   const enabled = lane.enabled !== false;
@@ -287,7 +289,7 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
     });
   }
   if (last && pin && Array.isArray(routerModels) && routerModels.includes(pin)) {
-    findings.push({ code: 'router-pin', severity: 'info', detail: `pinned router ${pin}; last run used ${last.used}` });
+    findings.push({ code: 'router-pin', severity: 'info', detail: `pinned router ${pin}; last run used ${last.used ?? 'unknown'}` });
   } else if (last && last.used && pin && last.used !== pin) {
     const runAt = Date.parse(last.at);
     const predates = Number.isFinite(flagsChangedAt) && Number.isFinite(runAt) && runAt < flagsChangedAt;
