@@ -28,6 +28,7 @@ merged.
 | 6 | 2026-12-05 | T21 (orchestrator-contract-neutral) | gpt-6.1-sol | accept, no findings | opencode accept with S1 (CLAUDE.md intro) + S2 (README Opus/Sonnet) | 0 (missed S1, S2) | 24 s |
 | 7 | 2026-12-05 | T9-docs (docs-catchup-2026-12-05) | gpt-6.1-sol | accept with S1 (HANDOFF advisory rule inverted) | opencode accept with the same S1 + N1-N2 | 0 (S1 shared with opencode) | ~25 s |
 | 8 | 2026-12-05 | T21-fix (orchestrator-contract-neutral-fix) | gpt-6.1-sol | accept, no findings | opencode accept (N1 PRD row) | 0 | ~25 s |
+| 9 | 2026-12-05 | T9-docs-fix (docs-catchup-2026-12-05-fix) | gpt-6.1-sol | accept, no findings | opencode accept (N1-N2 notes) | 0 | ~25 s |
 
 ## Decision criteria
 - **Keep / promote**: answers on most gates (unavailable ≤ 2 of 10) and finds real issues the CLI reviewers
