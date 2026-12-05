@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { byId } from './agents.mjs';
 import { laneFreshness } from './capacity.mjs';
 import { billingProvider } from './provider-credit.mjs';
 
@@ -257,6 +258,8 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
   const agent = lane.agent;
   const pin = lane.model || null;
   const agentInfo = agents.get(agent) || null;
+  // Saved capability snapshots do not carry router declarations.
+  const routerModels = agentInfo?.routerModels ?? byId(agent)?.routerModels;
   const live = agentInfo ? (agentInfo.currentModel || (agentInfo.model && agentInfo.model.value) || null) : null;
   const ready = lane.ready !== false;
   const enabled = lane.enabled !== false;
@@ -283,7 +286,9 @@ function buildLane({ lane, project, agents, snapshot, runs, now, freshnessDays, 
         : '; lane flags do not pass a model flag, so dispatch runs the live model'}`
     });
   }
-  if (last && last.used && pin && last.used !== pin) {
+  if (last && pin && Array.isArray(routerModels) && routerModels.includes(pin)) {
+    findings.push({ code: 'router-pin', severity: 'info', detail: `pinned router ${pin}; last run used ${last.used}` });
+  } else if (last && last.used && pin && last.used !== pin) {
     const runAt = Date.parse(last.at);
     const predates = Number.isFinite(flagsChangedAt) && Number.isFinite(runAt) && runAt < flagsChangedAt;
     findings.push({

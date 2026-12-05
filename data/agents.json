@@ -235,6 +235,7 @@
       "bin": "copilot",
       "lane": "core implementation",
       "catalog": null,
+      "routerModels": ["fusion", "auto"],
       "flag": "--model",
       "flagVerified": true,
       "flagNote": "discovered --model; verify the default model",
