@@ -9,6 +9,7 @@ import { parseVerdict, validateVerdict } from '../src/review-verdict.mjs';
 import { createA2AAdapter } from '../src/runtimes/a2a.mjs';
 
 const SEVERITIES = ['blocking', 'should-fix', 'note'];
+const PROVIDER_OVERLOAD = /\b503\b|UNAVAILABLE|high demand|overloaded/i;
 
 function countsFor(verdict) {
   const counts = Object.fromEntries(SEVERITIES.map((severity) => [severity, 0]));
@@ -64,7 +65,7 @@ async function readBrief(job) {
 
 function terminalStatus(status) {
   if (status && status.ok === false) {
-    return { state: 'failed', error: status.error || 'status_failed', artifacts: status.artifacts || [] };
+    return { state: 'failed', error: status.error || status.detail || 'status_failed', artifacts: status.artifacts || [] };
   }
   if (!status || typeof status !== 'object') {
     return { state: 'failed', error: 'status_invalid', artifacts: [] };
@@ -83,7 +84,7 @@ async function poll(adapter, ref, { sleep, pollMs, maxPolls }) {
   return { state: 'timeout', artifacts: Array.isArray(status.artifacts) ? status.artifacts : [] };
 }
 
-async function runOne({ job, adapter, lane, outDir, label, now, sleep, pollMs, maxPolls }) {
+async function runOne({ job, adapter, lane, outDir, label, now, sleep, pollMs, maxPolls, retries, retryDelayMs }) {
   const taskId = job?.task?.id || job?.taskId || job?.id || 'unknown-task';
   const started = now();
   const cli = cliVerdicts(job);
@@ -91,6 +92,7 @@ async function runOne({ job, adapter, lane, outDir, label, now, sleep, pollMs, m
     assessmentId: job?.id || null,
     taskId,
     durationSeconds: 0,
+    attempts: 0,
     state: 'failed',
     error: null,
     verdict: null,
@@ -115,15 +117,21 @@ async function runOne({ job, adapter, lane, outDir, label, now, sleep, pollMs, m
       briefText: await readBrief(job),
       reviewOf: { base: gate.base, head: gate.head, reportPath }
     };
-    const dispatched = await adapter.dispatch({ task, lane, job });
-    if (!dispatched || dispatched.ok === false) {
-      row.error = dispatched?.error || 'dispatch_failed';
-      row.state = 'failed';
-      return row;
+    let status;
+    for (let attempt = 0; ; attempt++) {
+      row.attempts++;
+      const dispatched = await adapter.dispatch({ task, lane, job });
+      status = !dispatched || dispatched.ok === false
+        ? { state: 'failed', error: dispatched?.error || 'dispatch_failed' }
+        : await poll(adapter, dispatched.ref, { sleep, pollMs, maxPolls });
+      row.state = status.state || 'unknown';
+      const reason = row.state === 'done' ? null : status.error || status.detail || null;
+      const message = reason ? errorText(reason) : null;
+      row.error = message?.slice(0, 300) || null;
+      const retry = row.state === 'failed' && attempt < retries && PROVIDER_OVERLOAD.test(message ?? '');
+      if (!retry) break;
+      await sleep(retryDelayMs * 2 ** attempt);
     }
-    const status = await poll(adapter, dispatched.ref, { sleep, pollMs, maxPolls });
-    row.state = status.state || 'unknown';
-    row.error = status.error || null;
     for (const artifact of Array.isArray(status.artifacts) ? status.artifacts : []) {
       if (typeof artifact?.path !== 'string' || !artifact.path) continue;
       const basename = path.basename(artifact.path);
@@ -152,8 +160,8 @@ function reportMarkdown(rows, label) {
   const header = [
     `# A2A pilot comparison: ${markdownText(label)}`,
     '',
-    '| Task | A2A duration (s) | A2A verdict | A2A findings | Verdict valid | CLI gate verdicts and findings |',
-    '|---|---:|---|---|---|---|'
+    '| Task | A2A duration (s) | Attempts | A2A verdict | A2A findings | Verdict valid | CLI gate verdicts and findings |',
+    '|---|---:|---:|---|---|---|---|'
   ];
   const body = rows.map((row) => {
     const a2a = row.error
@@ -163,7 +171,7 @@ function reportMarkdown(rows, label) {
       ? row.cli.map((item) =>
         `${item.reviewer}: ${item.verdict} (${formatCounts(item.counts)})`).join('<br>')
       : 'none';
-    return `| ${markdownText(row.taskId)} | ${row.durationSeconds.toFixed(3)} | ${markdownText(a2a)} | ${markdownText(formatCounts(row.counts))} | ${row.valid ? 'yes' : 'no'} | ${markdownText(cli).replaceAll('&lt;br&gt;', '<br>')} |`;
+    return `| ${markdownText(row.taskId)} | ${row.durationSeconds.toFixed(3)} | ${row.attempts} | ${markdownText(a2a)} | ${markdownText(formatCounts(row.counts))} | ${row.valid ? 'yes' : 'no'} | ${markdownText(cli).replaceAll('&lt;br&gt;', '<br>')} |`;
   });
   const findings = [];
   for (const row of rows) {
@@ -184,7 +192,8 @@ function reportMarkdown(rows, label) {
 }
 
 export async function compare({
-  jobs, adapter, lane, outDir, label, now = Date.now, sleep = defaultSleep, pollMs = 2000, maxPolls = 300
+  jobs, adapter, lane, outDir, label, now = Date.now, sleep = defaultSleep, pollMs = 2000, maxPolls = 300,
+  retries = 2, retryDelayMs = 60000
 }) {
   const outputDirectory = path.resolve(outDir);
   const safe = safeLabel(label);
@@ -192,7 +201,7 @@ export async function compare({
   const rows = [];
   for (const job of jobs || []) {
     rows.push(await runOne({
-      job, adapter, lane, outDir: outputDirectory, label: safe, now, sleep, pollMs, maxPolls
+      job, adapter, lane, outDir: outputDirectory, label: safe, now, sleep, pollMs, maxPolls, retries, retryDelayMs
     }));
   }
   const reportFile = path.join(outputDirectory, `a2a-pilot-compare-${safe}.md`);
@@ -201,7 +210,7 @@ export async function compare({
 }
 
 function usage() {
-  return 'Usage: node scripts/a2a-pilot-compare.mjs --url <http://127.0.0.1:port> --endpoint <name> --label <text> --out <dir> <assessment-id>...';
+  return 'Usage: node scripts/a2a-pilot-compare.mjs --url <http://127.0.0.1:port> --endpoint <name> --label <text> --out <dir> [--retries <n>] <assessment-id>...';
 }
 
 async function main(argv) {
@@ -214,14 +223,20 @@ async function main(argv) {
         url: { type: 'string' },
         endpoint: { type: 'string' },
         label: { type: 'string' },
-        out: { type: 'string' }
+        out: { type: 'string' },
+        retries: { type: 'string' }
       }
     });
   } catch (error) {
     console.error(`${error.message}\n${usage()}`);
     return 1;
   }
-  const { url, endpoint, label, out } = parsed.values;
+  const { url, endpoint, label, out, retries: retryArg } = parsed.values;
+  const retries = retryArg === undefined ? undefined : Number(retryArg);
+  if (retryArg !== undefined && (!/^\d+$/.test(retryArg) || !Number.isSafeInteger(retries))) {
+    console.error(`--retries must be a non-negative integer\n${usage()}`);
+    return 1;
+  }
   if (!url || !endpoint || !label || !out || !parsed.positionals.length) {
     console.error(usage());
     return 1;
@@ -245,7 +260,7 @@ async function main(argv) {
   try {
     const adapter = createA2AAdapter({ endpoints: { [endpoint]: { url } } });
     const result = await compare({
-      jobs, adapter, lane: { runtime: 'a2a', a2a: endpoint }, outDir: out, label
+      jobs, adapter, lane: { runtime: 'a2a', a2a: endpoint }, outDir: out, label, retries
     });
     console.log(result.reportFile);
     return 0;
