@@ -178,7 +178,9 @@ verification evidence and records `staleReason`; repeated Apply does not restore
 Stale lanes block high-impact assignments; routine work can continue with an
 advisory, subject to other gates. Inspect the observed model, then run
 `node src/cli.mjs lane <project> --lane <name> [--agent <id>] --reverify` to back up fleet.json
-and record that ready agent's model and timestamp (including updating the pin).
+and record that ready agent's model and timestamp (including updating the pin). A lane pinned to a
+router model (`routerModels` in `data/agents.json`, e.g. copilot's `fusion`) is re-verified by any
+later run of that agent, whatever model the router picked.
 
 The 2026-11-21 read-only scan of `/home/orca/projects` found capability declarations
 still needed in `sim-koreksi`, `sapa-bnn`, `smartlib-basic`, `altrovis-website`,
@@ -195,7 +197,10 @@ current verification timestamp. Reverification can change the configured lane mo
 P3b creates `review:<taskId>` for high-impact dispatches and prevents task acceptance
 without an accepting independent reviewer. Record the result with
 `node src/cli.mjs workplan task-review <plan-id> --task <id> --agent <reviewer> --outcome accept|reject`.
-Tests and implementer self-review do not satisfy that gate.
+Tests and implementer self-review do not satisfy that gate. The gate's first reviewer and any
+replacement follow the `reviewer` role in `data/roles.json` (primary then fallbacks, matched on lane
+model and provider). Advisory reviews are recorded on the gate as `unavailable` when they fail and
+never block, delay, or hold it.
 
 P3c uses `modelgrepRanking` collections to order the eligible evidence shortlist,
 with a one-hour ranking cache. It follows collection order rather than substituting
