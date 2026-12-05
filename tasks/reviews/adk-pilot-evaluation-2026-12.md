@@ -1,0 +1,28 @@
+# adk-pilot advisory reviewer — evaluation window
+
+Operator decision 2026-12-05: evaluate the A2A advisory reviewer `adk-pilot` over the **next 10 gates or until
+2026-12-19, whichever comes first**, then decide: keep advisory, promote to a blocking reviewer, or retire
+(stop the service, disable the lane, keep the A2A code).
+
+Setup at start: Azure OpenAI (fender-2765, Responses API), gpt-6.1-sol with fallback gpt-6-astra, loopback
+with bearer auth. The window counts from the first gate after AR6 (advisory reviews no longer JEV-held) is
+merged.
+
+## Baseline (before the window, on Gemini)
+| Gate | Model | Result | vs CLI reviewers |
+|---|---|---|---|
+| AR2-fix | gemini-4-hydrogen | accept, no findings | agrees (opencode + muse accept) |
+| AR3 | gemini-4-hydrogen | accept, N1 empty a2a name, N2 dispatcher overwrite | agrees; found 2 real issues the CLI reviewers missed (fixed in AR5) |
+| AR5 | gemini-4-hydrogen | none: JEV-held, cancelled at decision | — |
+| AR4 | gemini-4-hydrogen | none: remote "Agent execution failed" | — |
+| RP1 | gemini-4-hydrogen | none: JEV-held, cancelled at decision | — |
+
+## Window
+| # | Date | Gate (task) | Model that answered | adk-pilot result | CLI reviewers | Unique real findings | Time |
+|---|---|---|---|---|---|---|---|
+
+## Decision criteria
+- **Keep / promote**: answers on most gates (unavailable ≤ 2 of 10) and finds real issues the CLI reviewers
+  miss on at least 2 gates, with no false blockers.
+- **Retire**: mostly agrees with nothing new, or unavailable on more than 3 of 10.
+- A real external A2A agent can replace it on the same lane at any time.
