@@ -58,6 +58,15 @@ test('high-impact tasks get two reviewers from different providers', () => {
   assert.equal(result.reviewers[1].why.includes('different provider'), true);
 });
 
+for (const [task, expected] of [
+  [{ impact: 'routine', impactLevel: 'high' }, 2],
+  [{ impact: 'routine', impactLevel: 'moderate' }, 1],
+  [{ impact: 'high' }, 2]
+]) test(`impact ${task.impact} with impactLevel ${task.impactLevel ?? 'unset'} picks ${expected} reviewer(s)`, () => {
+  const result = pickReviewers({ task, lanes: [lane('dsh'), lane('codebuddy'), lane('agy')] });
+  assert.equal(result.reviewers.length, expected);
+});
+
 test('security tasks get two reviewers even when impact is not high', () => {
   const result = pickReviewers({
     task: { impact: 'moderate', capabilities: ['core', 'security'] },

@@ -1031,6 +1031,30 @@ for (const field of ['base', 'head']) test(`verdict ${field} must match the reco
     'a legacy review without a snapshot fails closed');
 });
 
+const fullRefs = {
+  base: '1a2b3c4d5e6f78901a2b3c4d5e6f78901a2b3c4d',
+  head: 'f9e8d7c6b5a43210f9e8d7c6b5a43210f9e8d7c6'
+};
+for (const [name, refs, mismatch] of [
+  ['7-character prefixes', { base: '1a2b3c4', head: 'f9e8d7c' }],
+  ['uppercase prefixes', { base: '1A2B3C4', head: 'F9E8D7C' }],
+  ['6-character base prefix', { base: '1a2b3c' }, 'base'],
+  ['hex base substring after the first character', { base: 'a2b3c4d' }, 'base'],
+  ['non-hex base', { base: '1a2b3cg' }, 'base'],
+  ['41-character base', { base: `${fullRefs.base}a` }, 'base'],
+  ['wrong head prefix', { head: '1a2b3c4' }, 'head'],
+  ['full SHAs', fullRefs]
+]) test(`readVerdicts checks ${name} against the recorded commit SHAs`, async (t) => {
+  const s = setup(t);
+  Object.assign(s.implementation, fullRefs);
+  await s.assessor.tick();
+  const review = s.reviews()[0];
+  s.finish(review, verdict({ ...fullRefs, ...refs }));
+  const [row] = await readVerdicts([review], { exec: s.options.exec });
+  assert.deepEqual(row.errors, mismatch ? [`verdict ${mismatch} does not match reviewed implementation`] : []);
+  assert.equal(row.ok, !mismatch);
+});
+
 test('review selection applies dispatch eligibility before preferring a reviewer role', async (t) => {
   const s = setup(t, { impact: 'high' });
   const agy = { ...lanes[1], agent: 'agy', model: 'agy-review', provider: 'google', lane: 'UI & frontend' };

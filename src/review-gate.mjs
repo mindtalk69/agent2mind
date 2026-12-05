@@ -211,13 +211,20 @@ export async function readVerdicts(reviewJobs, { exec = execGit } = {}) {
       };
       const [reportMd, raw] = await Promise.all([read(reportPath), read(verdictPathFor(reportPath))]);
       const parsed = parseVerdict(raw);
-      const errors = [...parsed.errors];
+      const mismatch = (field) => `verdict ${field} does not match reviewed implementation`;
+      const errors = parsed.errors.map((error) => {
+        const shaError = /^(base|head) must be a 7-40 character git SHA$/.exec(error);
+        return shaError ? mismatch(shaError[1]) : error;
+      });
       if (parsed.ok) {
         const expected = job.task.reviewOf;
         if (parsed.verdict.task !== expected.taskId) errors.push('verdict task does not match implementation');
         if (parsed.verdict.reviewer !== `${expected.agent}/${expected.model}`) errors.push('verdict reviewer does not match assigned reviewer');
         for (const field of ['base', 'head']) {
-          if (!expected[field] || parsed.verdict[field] !== expected[field]) errors.push(`verdict ${field} does not match reviewed implementation`);
+          const sha = expected[field];
+          if (typeof sha !== 'string' || !sha.toLowerCase().startsWith(parsed.verdict[field].toLowerCase())) {
+            errors.push(mismatch(field));
+          }
         }
         if (!consistent(reportMd, parsed.verdict)) errors.push('report/verdict findings inconsistent');
       }

@@ -95,7 +95,7 @@ export function pickReviewers(input = {}) {
 
   const pool = eligibleReviewers(options.lanes, options.implementer);
   const security = Array.isArray(task.capabilities) && task.capabilities.includes('security');
-  const needed = task.impact === 'high' || security
+  const needed = task.impact === 'high' || task.impactLevel === 'high' || security
     ? countOf(options.highImpactReviewers, 2)
     : countOf(options.minReviewers, 1);
 
