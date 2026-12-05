@@ -316,6 +316,24 @@
       "verified": "2026-12-05",
       "verifiedAt": "2026-12-05T12:44:28.185Z",
       "note": "ADK pilot reviewer (local, bearer auth). Since 2026-12-05 on Azure OpenAI (fender-2765, Responses API): gpt-6.1-sol, fallback gpt-6-astra; verdict reviewer field names the model that answered."
+    },
+    {
+      "agent": "pi",
+      "lane": "review & second opinion",
+      "model": "azure/grok-4.7",
+      "flags": "--model azure/grok-4.7",
+      "ready": true,
+      "dispatchable": true,
+      "enabled": true,
+      "permissions": [],
+      "capabilities": [
+        "review",
+        "tests"
+      ],
+      "worktree": "per-task",
+      "usedHere": false,
+      "note": "Added 2026-12-05 (operator): gate reviewer, first choice when muse is JEV-held. pi on azure-foundry grok-4.7 (Azure billing, not the xAI credit of the grok lane).",
+      "verifiedAt": "2026-12-05T14:01:44.822Z"
     }
   ],
   "note": "Chosen by the user on 2026-11-17: agy for dashboard UI (public/). Claude coordinates and never takes a lane; dsh (deepseek-flash = V4.1 Flash) for review. Claude coordinates and never takes a lane; muse (muse-spark-1.3) for UI/UX, chosen by the user 2026-11-18. Qwen assigned on 2026-11-25 at the user's request for provider-catalog-five; current configured model passed a no-tools API smoke test. Codebuddy assigned 2026-11-25 for independent review (dsh out of credits).",
