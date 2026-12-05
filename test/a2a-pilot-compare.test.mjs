@@ -1,9 +1,14 @@
 import fs from 'node:fs/promises';
+import { execFile } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compare } from '../scripts/a2a-pilot-compare.mjs';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { buildAdapterOptions, compare } from '../scripts/a2a-pilot-compare.mjs';
+
+const execFileAsync = promisify(execFile);
 
 function verdict(task, overrides = {}) {
   return {
@@ -83,6 +88,40 @@ function clock(step = 1000) {
     return current;
   };
 }
+
+test('passes the token reference to the adapter and resolves it on demand', () => {
+  const url = 'http://127.0.0.1:7318';
+  const refs = [];
+  const fakeKey = 'test-only-key';
+  const options = buildAdapterOptions({ url, endpoint: 'pilot', tokenRef: 'adk-pilot' }, (ref) => {
+    refs.push(ref);
+    return fakeKey;
+  });
+
+  assert.deepEqual(options.endpoints, { pilot: { url, tokenRef: 'adk-pilot' } });
+  assert.deepEqual(refs, []);
+  assert.equal(options.resolveToken('adk-pilot'), fakeKey);
+  assert.deepEqual(refs, ['adk-pilot']);
+});
+
+test('omitting token-ref keeps the URL-only adapter options', () => {
+  const url = 'http://127.0.0.1:7318';
+  assert.deepEqual(buildAdapterOptions({ url, endpoint: 'pilot' }), { endpoints: { pilot: { url } } });
+});
+
+test('CLI rejects an invalid vault ID and lists the token-ref flag in usage', async (t) => {
+  const { dir, outDir } = await setup(t, 1);
+  const script = fileURLToPath(new URL('../scripts/a2a-pilot-compare.mjs', import.meta.url));
+  await assert.rejects(execFileAsync(process.execPath, [
+    script, '--url', 'http://127.0.0.1:7318', '--endpoint', 'pilot', '--label', 'test',
+    '--out', outDir, '--token-ref', 'BAD ID!', 'assessment-1'
+  ], { env: { ...process.env, AGENT2MIND_ASSESSMENTS: path.join(dir, 'assessments.jsonl') }, timeout: 5000 }), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /--token-ref: provider id must be/);
+    assert.match(error.stderr, /^Usage: .*\[--token-ref <vault id>\]/m);
+    return true;
+  });
+});
 
 test('saves both A2A artifacts and compares two valid reviews with the CLI gate', async (t) => {
   const w = await setup(t);
