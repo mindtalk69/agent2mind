@@ -108,3 +108,15 @@ Pilot setup changes (machine only, `~/adk-pilot`):
 Go / no-go update: items 1 (context), 3 (auth, pending SR1) and 4 (card caching) are resolved, and the 3-review
 repeat is done. Still open: a reliable pro-class model (hydrogen 503 rate) before any gate use. Recommended next
 step: an advisory third-reviewer lane that never blocks a merge (operator decision).
+
+## Auth result (2026-12-05 ~14:40)
+- SR1 security review (agy/gemini-4-hydrogen-high, after dsh failed on the stale `DEEPSEEK_BASE_URL`, fixed by DSH1c):
+  **accept**, notes N1–N3. N1 (header names are now lowercased) and N2 (no `WWW-Authenticate` on the Origin 403)
+  are applied in `~/adk-pilot/review_agent.py`. N3 (only the token length can leak on a mismatch; a fixed
+  43-character token) is accepted as is.
+- Live re-check: no or wrong token 401; uppercase `AUTHORIZATION` 200; Origin 403 without the challenge; the harness
+  without a token gets `a2a_http_401` and does not retry.
+- End to end with `--token-ref adk-pilot` (PH2): hydrogen accepted HC1 through the authenticated server in 24.7 s.
+  The token appears in no log or output file.
+- Go / no-go: auth (item 3) is resolved. The only open item before a lane is model reliability (hydrogen 503 rate).
+  Next: the operator's decision on an advisory third-reviewer lane.
