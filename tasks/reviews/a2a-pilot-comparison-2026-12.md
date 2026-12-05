@@ -78,3 +78,13 @@ opencode with notes only).
 - Harness gap: a failed row shows `failed` without the provider error; the reason was read from the server log.
 - Still open before a routine lane: auth in front of the remote agent (security; Orchestrator/operator), and a
   provider retry/backoff decision for 503s.
+
+## Round 3 (2026-12-05, gemini-4-hydrogen retry)
+
+| Task | A2A verdict | A2A duration (s) | CLI gate |
+|---|---|---:|---|
+| review-consistency-semicolon (RC5) | accept, no findings | 247.5 | opencode accept (2 notes) |
+| hermes-cli-flush (HC1) | failed: provider 503 "high demand" (third time) | 4.1 | opencode accept (3 notes) |
+
+Running total on hydrogen: 2 of 3 round-2 tasks reviewed, both agree with the CLI gate; HC1 has never got past a 503.
+The pilot server was stopped after the run.
