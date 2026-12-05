@@ -113,11 +113,20 @@ test('a binless A2A entry leaves CLI scan and discovery results intact', () => {
 
 test('hand-edited A2A entries with invalid models leave the rest of the scan intact', () => {
   const dataDir = fs.mkdtempSync(path.join(dir, 'invalid-models-'));
-  const invalidEntries = [undefined, null, 'gemini', [], ['bad model']].map((models, i) => ({
-    ...pilot, id: `invalid-models-${i}`, models
-  }));
+  const invalidEntries = [
+    { id: 'no-models-field', runtime: 'a2a', a2a: 'adk-pilot', lane: 'review', note: 'a2a entry has no models' },
+    { ...pilot, id: 'null-models', models: null, note: 'a2a entry has no models' },
+    { ...pilot, id: 'string-models', models: 'gemini', note: 'models must contain 1-8 model ids' },
+    { ...pilot, id: 'empty-models', models: [], note: 'models must contain 1-8 model ids' },
+    { ...pilot, id: 'bad-model-ids', models: ['bad model'], note: 'models must be valid model ids of 1-64 chars' },
+    { ...pilot, id: 'too-many-models', models: Array(9).fill('gemini-4-hydrogen'), note: 'models must contain 1-8 model ids' },
+  ];
+  const missingNameEntries = [
+    { id: 'no-name-field', runtime: 'a2a', models: pilot.models, lane: 'review' },
+    { ...pilot, id: 'numeric-name', a2a: 123 },
+  ];
   fs.writeFileSync(path.join(dataDir, 'agents.json'), JSON.stringify({
-    agents: [...invalidEntries, { id: 'ar2-cli', bin: 'ar2-cli' }]
+    agents: [...invalidEntries, ...missingNameEntries, { id: 'ar2-cli', bin: 'ar2-cli' }]
   }));
   fs.writeFileSync(path.join(dataDir, 'runtimes.json'), JSON.stringify({
     endpoints: { 'adk-pilot': { url: 'http://127.0.0.1:8702' } }
@@ -132,13 +141,20 @@ test('hand-edited A2A entries with invalid models leave the rest of the scan int
   });
   const rows = JSON.parse(fs.readFileSync(rowsFile, 'utf8'));
   assert.equal(rows.find(({ id }) => id === 'ar2-cli').ready, true);
-  for (const { id } of invalidEntries) {
-    const row = rows.find((agent) => agent.id === id);
-    assert.equal(row.ready, false, id);
-    assert.deepEqual(row.models, [], id);
-    assert.deepEqual(row.advertised, [], id);
-    assert.equal(row.model.value, null, id);
-    assert.equal(row.note, 'a2a entry has no models', id);
+  for (const entry of invalidEntries) {
+    const row = rows.find((agent) => agent.id === entry.id);
+    assert.equal(row.ready, false, entry.id);
+    assert.deepEqual(row.models, [], entry.id);
+    assert.deepEqual(row.advertised, [], entry.id);
+    assert.equal(row.model.value, null, entry.id);
+    assert.equal(row.note, entry.note, entry.id);
+    assert.doesNotMatch(row.note, /undefined/, entry.id);
+  }
+  for (const entry of missingNameEntries) {
+    const row = rows.find((agent) => agent.id === entry.id);
+    assert.equal(row.ready, false, entry.id);
+    assert.equal(row.note, 'a2a entry has no endpoint name', entry.id);
+    assert.doesNotMatch(row.note, /undefined/, entry.id);
   }
 });
 

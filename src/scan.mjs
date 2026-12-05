@@ -516,10 +516,13 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
   for (const def of AGENTS) {
     const isA2A = def.runtime === 'a2a';
     const binPath = isA2A ? null : which(def.bin);
-    const a2aModels = isA2A && !a2aModelsError(def.models) ? def.models : [];
+    const modelsError = isA2A ? a2aModelsError(def.models) : null;
+    const a2aModels = isA2A && !modelsError ? def.models : [];
     let note;
     if (isA2A) {
-      if (!a2aModels.length) note = 'a2a entry has no models';
+      if (def.models == null) note = 'a2a entry has no models';
+      else if (modelsError) note = modelsError;
+      else if (typeof def.a2a !== 'string') note = 'a2a entry has no endpoint name';
       else if (!Object.hasOwn(a2aEndpoints, def.a2a)) note = `A2A endpoint '${def.a2a}' is not configured`;
       else {
         const url = a2aEndpoints[def.a2a]?.url;

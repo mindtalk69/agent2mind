@@ -172,3 +172,40 @@ test('laneRunModel: an advertised per-project pin beats the global default', asy
   assert.equal(laneRunModel({ model: 'Qwen3.7-Plus' }, qwen), 'qwen3.8-flash', 'unadvertised pin falls back');
   assert.equal(laneRunModel({ model: 'Qwen4-Max' }, { ...qwen, flag: '' }), 'qwen3.8-flash', 'no model flag, no override');
 });
+
+const a2aModel = 'gemini-4-hydrogen';
+const a2aFleet = { lanes: [{ agent: 'adk-pilot', lane: 'review', capabilities: ['review'], model: a2aModel, flags: '' }] };
+const a2aScan = [{
+  id: 'adk-pilot', lane: 'review', runtime: 'a2a', a2a: 'adk-pilot', bin: null, binPath: null,
+  ready: true, dispatchable: true, dispatchVia: 'a2a', flag: '--model', flagVerified: false,
+  flagsVar: 'ADK_PILOT_FLAGS', baseFlags: '', model: { value: a2aModel }, models: [a2aModel], advertised: [a2aModel]
+}];
+
+test('a ready a2a lane dispatches through the A2A runtime with no CLI flag warnings', () => {
+  const r = validateLane({ fleet: a2aFleet, scan: a2aScan });
+  assert.equal(r.ok, true);
+  assert.equal(r.checks.ready, true);
+  assert.equal(r.checks.dispatcher, 'a2a');
+  assert.equal(r.checks.dispatchable, true);
+  assert.deepEqual(r.warnings, [], 'no unverified-flag warning for a binless a2a agent');
+});
+
+test('an a2a lane needs no dispatcher branch or A2M_RUN_ template', (t) => {
+  const file = dispatcherFixture(t, 'case $agent in\n  codex) need codex ;;\nesac\n');
+  const r = validateLane({ fleet: a2aFleet, scan: a2aScan, dispatcher: file });
+  assert.equal(r.ok, true);
+  assert.equal(r.checks.dispatcher, 'a2a');
+  assert.equal(r.checks.dispatchable, true);
+  assert.ok(!r.errors.some((e) => e.includes('A2M_RUN_')));
+});
+
+test('a not-ready a2a lane explains the endpoint instead of a missing binary', () => {
+  const r = validateLane({
+    fleet: a2aFleet,
+    scan: [{ ...a2aScan[0], ready: false, note: "A2A endpoint 'adk-pilot' is not configured" }]
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.checks.ready, false);
+  assert.ok(r.errors.includes("adk-pilot is not ready: A2A endpoint 'adk-pilot' is not configured"));
+  assert.ok(!r.errors.some((e) => e.includes('null')), 'a binless a2a agent never reports "null is not on PATH"');
+});

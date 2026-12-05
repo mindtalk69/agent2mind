@@ -48,7 +48,7 @@ function modelStep(a, selected, advertised) {
     why: `The selected model ${selected || '(none)'} is not in the agent's advertised catalog.`,
     commands: advertised.length
       ? [`# advertised models: ${advertised.join(' ')}`, `# Fleet -> ${a.id} -> model -> choose one -> Apply`]
-      : [`# no advertised catalog was found for ${a.id}`, `# check ${a.bin} --help / its provider config, then choose a model`]
+      : [`# no advertised catalog was found for ${a.id}`, `# check ${a.bin || a.id} --help / its provider config, then choose a model`]
   };
 }
 function dispatcherStep(a, run) {
@@ -149,41 +149,52 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
   const steps = [];
   const a = agent || {};
   const s = strategy || {};
+  const isA2a = a.runtime === 'a2a';
   const headless = { ...HEADLESS[a.id], ...a.headless };
-  const runProbe = a.ready ? (probe || probeBin(a.bin, { helpArgs: headless.helpArgs })) : { found: false };
+  const runProbe = isA2a || !a.ready ? { found: false } : (probe || probeBin(a.bin, { helpArgs: headless.helpArgs }));
   const selected = String(s.model || a.model?.value || '').trim();
   const advertised = Array.isArray(a.advertised) ? a.advertised : [];
 
-  if (a.ready && a.binPath) checks.push(pass('binary', 'binary', a.binPath));
-  else { checks.push(fail('binary', 'binary', `${a.bin || a.id} is not on the service PATH`)); steps.push(installStep(a)); }
-
-  if (!a.ready) checks.push(skip('cli', 'CLI startup', 'cannot run --help until the binary is installed'));
-  else if (runProbe && runProbe.found) {
-    checks.push(runProbe.version
-      ? pass('cli', 'CLI startup', `${runProbe.version} responds to --version`)
-      : warn('cli', 'CLI startup', '--version returned no value; --help may still work'));
-  } else {
-    checks.push(fail('cli', 'CLI startup', '--help / --version did not run'));
-    steps.push({ id: 'cli', title: `Run ${a.bin} --help manually`, why: 'The CLI did not return help/version output.', commands: [`${a.bin} --help`, `${a.bin} --version`] });
-  }
-
-  if (!a.flag) checks.push(skip('flag', 'model flag', 'vendor-managed; no model flag is expected'));
-  else if (!runProbe || !runProbe.modelFlag) { checks.push(fail('flag', 'model flag', `${a.flag} was not found in --help`)); steps.push(flagStep(a)); }
-  else checks.push(pass('flag', 'model flag', `${runProbe.modelFlag} found in --help`));
-
-  if (Array.isArray(headless.required) && typeof headless.command === 'string') {
-    const help = String(runProbe.help || '');
-    const missing = headless.required.filter((f) => !help.includes(f));
-    if (!runProbe.found) {
-      checks.push(skip('headless', 'headless command', 'cannot inspect the subcommand help until the binary is installed'));
-    } else if (missing.length) {
-      checks.push(fail('headless', 'headless command', `subcommand help is missing ${missing.join(', ')}`));
-      steps.push(headlessStep(a, headless, missing));
-    } else {
-      checks.push(pass('headless', 'headless command', headless.command));
+  if (isA2a) {
+    // An A2A agent has no CLI binary to probe; its readiness is its configured endpoint.
+    for (const [id, label] of [['binary', 'binary'], ['cli', 'CLI startup'], ['flag', 'model flag'], ['headless', 'headless command']]) {
+      checks.push(skip(id, label, 'A2A agent: no CLI binary'));
     }
+    checks.push(a.ready
+      ? pass('a2a-endpoint', 'A2A endpoint', 'the configured endpoint is ready')
+      : fail('a2a-endpoint', 'A2A endpoint', a.note || 'the A2A endpoint is not ready'));
   } else {
-    checks.push(skip('headless', 'headless command', 'no curated headless contract for this CLI'));
+    if (a.ready && a.binPath) checks.push(pass('binary', 'binary', a.binPath));
+    else { checks.push(fail('binary', 'binary', `${a.bin || a.id} is not on the service PATH`)); steps.push(installStep(a)); }
+
+    if (!a.ready) checks.push(skip('cli', 'CLI startup', 'cannot run --help until the binary is installed'));
+    else if (runProbe && runProbe.found) {
+      checks.push(runProbe.version
+        ? pass('cli', 'CLI startup', `${runProbe.version} responds to --version`)
+        : warn('cli', 'CLI startup', '--version returned no value; --help may still work'));
+    } else {
+      checks.push(fail('cli', 'CLI startup', '--help / --version did not run'));
+      steps.push({ id: 'cli', title: `Run ${a.bin} --help manually`, why: 'The CLI did not return help/version output.', commands: [`${a.bin} --help`, `${a.bin} --version`] });
+    }
+
+    if (!a.flag) checks.push(skip('flag', 'model flag', 'vendor-managed; no model flag is expected'));
+    else if (!runProbe || !runProbe.modelFlag) { checks.push(fail('flag', 'model flag', `${a.flag} was not found in --help`)); steps.push(flagStep(a)); }
+    else checks.push(pass('flag', 'model flag', `${runProbe.modelFlag} found in --help`));
+
+    if (Array.isArray(headless.required) && typeof headless.command === 'string') {
+      const help = String(runProbe.help || '');
+      const missing = headless.required.filter((f) => !help.includes(f));
+      if (!runProbe.found) {
+        checks.push(skip('headless', 'headless command', 'cannot inspect the subcommand help until the binary is installed'));
+      } else if (missing.length) {
+        checks.push(fail('headless', 'headless command', `subcommand help is missing ${missing.join(', ')}`));
+        steps.push(headlessStep(a, headless, missing));
+      } else {
+        checks.push(pass('headless', 'headless command', headless.command));
+      }
+    } else {
+      checks.push(skip('headless', 'headless command', 'no curated headless contract for this CLI'));
+    }
   }
 
   if (a.research && a.research.status !== 'fixed') {
@@ -208,8 +219,8 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
   if (!a.flag) checks.push(skip('model', 'model', 'vendor-managed; model lives in the vendor profile'));
   else if (!selected) { checks.push(fail('model', 'model', 'no model is selected')); steps.push(modelStep(a, selected, advertised)); }
   else if (!advertised.length) checks.push(warn('model', 'model', `${selected} selected; no advertised catalog to compare`));
-  else if (!advertised.includes(selected)) { checks.push(fail('model', 'model', `${selected} is not advertised by ${a.bin}`)); steps.push(modelStep(a, selected, advertised)); }
-  else checks.push(pass('model', 'model', `${selected} is advertised by ${a.bin}`));
+  else if (!advertised.includes(selected)) { checks.push(fail('model', 'model', `${selected} is not advertised by ${a.bin || a.id}`)); steps.push(modelStep(a, selected, advertised)); }
+  else checks.push(pass('model', 'model', `${selected} is advertised by ${a.bin || a.id}`));
 
   const dispatchRaw = dispatcher == null ? read(P.DISPATCH) : String(dispatcher);
   // Callers may supply just a branch fragment instead of a full dispatcher.
@@ -217,7 +228,12 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
     ? `run_agent() {\n${dispatchRaw}\n}` : dispatchRaw;
   const { ids: branches, generic } = dispatcherBranches(dispatchSource);
   const run = runTemplate(a);
-  if (dispatcher == null && !dispatchRaw) {
+  if (isA2a) {
+    // Dispatch goes through the runtime adapter's a2a runtime, not a CLI branch or run template.
+    checks.push(a.dispatchable !== false
+      ? pass('dispatcher', 'dispatcher', 'the runtime adapter dispatches this agent over A2A')
+      : fail('dispatcher', 'dispatcher', `${a.id} is marked dispatch unsupported in the roster`));
+  } else if (dispatcher == null && !dispatchRaw) {
     checks.push(warn('dispatcher', 'dispatcher', `no dispatcher text is available at ${P.DISPATCH}`));
   } else if (branches.has(a.id) && a.dispatchable !== false) {
     checks.push(pass('dispatcher', 'dispatcher', `agent-dispatch has a ${a.id}) branch`));
@@ -238,7 +254,7 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
     steps.push(dispatcherStep(a, run));
   }
 
-  if (live) checks.push(liveCheck(run, { ...s, id: a.id }, runLive));
+  if (live) checks.push(isA2a ? skip('live', 'live headless test', 'A2A dispatch does not use a CLI run template') : liveCheck(run, { ...s, id: a.id }, runLive));
 
   const supported = orcaId === null ? !!ORCA_AGENT[a.id] : !!orcaId;
   if (supported) checks.push(pass('orca', 'Orca deploy', `agent id ${ORCA_AGENT[a.id] || orcaId}`));

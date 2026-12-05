@@ -141,3 +141,51 @@ test('a grok build without --single is a blocking headless gap', () => {
   });
   assert.equal(out.checks.find((c) => c.id === 'headless').status, 'fail');
 });
+
+const a2aAgent = (over = {}) => ({
+  id: 'adk-pilot', runtime: 'a2a', a2a: 'adk-pilot', bin: null, binPath: null,
+  ready: true, dispatchable: true, dispatchVia: 'a2a', flag: '--model', flagVerified: false,
+  advertised: ['gemini-4-hydrogen'], models: ['gemini-4-hydrogen'], model: { value: 'gemini-4-hydrogen' },
+  ...over
+});
+
+test('an a2a agent is verified by its endpoint, not as a CLI binary', () => {
+  let probed = false;
+  const out = verifyAgent(a2aAgent(), {
+    strategy: strategy('gemini-4-hydrogen'), orcaId: 'adk-pilot',
+    probe: () => { probed = true; return probe; }
+  });
+  assert.equal(probed, false);
+  for (const id of ['binary', 'cli', 'flag', 'headless']) {
+    const check = out.checks.find((c) => c.id === id);
+    assert.equal(check.status, 'skip', id);
+    assert.equal(check.detail, 'A2A agent: no CLI binary', id);
+  }
+  assert.equal(out.checks.find((c) => c.id === 'a2a-endpoint').status, 'pass');
+  assert.equal(out.checks.find((c) => c.id === 'dispatcher').status, 'pass');
+  assert.equal(out.ok, true);
+  assert.equal(out.manual.length, 0);
+});
+
+test('an a2a agent whose endpoint is not ready fails with the scan note', () => {
+  const out = verifyAgent(a2aAgent({
+    ready: false, note: "A2A endpoint 'adk-pilot' is not configured"
+  }), { strategy: strategy('gemini-4-hydrogen'), orcaId: 'adk-pilot' });
+  const endpoint = out.checks.find((c) => c.id === 'a2a-endpoint');
+  assert.equal(endpoint.status, 'fail');
+  assert.equal(endpoint.detail, "A2A endpoint 'adk-pilot' is not configured");
+  assert.equal(out.ok, false);
+  assert.ok(!out.manual.some((m) => m.id === 'install'), 'no install step for a binless a2a agent');
+});
+
+test('a live verify of an a2a agent skips the CLI run-template live test', () => {
+  let ran = false;
+  const out = verifyAgent(a2aAgent(), {
+    strategy: strategy('gemini-4-hydrogen'), orcaId: 'adk-pilot', live: true,
+    runLive: () => { ran = true; return 'OK'; }
+  });
+  assert.equal(ran, false);
+  const live = out.checks.find((c) => c.id === 'live');
+  assert.equal(live.status, 'skip');
+  assert.equal(out.ok, true);
+});
