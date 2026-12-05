@@ -88,3 +88,23 @@ opencode with notes only).
 
 Running total on hydrogen: 2 of 3 round-2 tasks reviewed, both agree with the CLI gate; HC1 has never got past a 503.
 The pilot server was stopped after the run.
+
+## Round 4 (2026-12-05 ~14:00, gemini-4-hydrogen, harness with retries)
+
+| Task | A2A verdict | A2A duration (s) | Attempts | CLI gate |
+|---|---|---:|---:|---|
+| hermes-cli-flush (HC1) | accept, no findings | 20.5 | 1 | opencode accept (3 notes) |
+
+**Repeat on 3 reviews: done.** hydrogen agreed with the CLI gate on BP1, RC5 and HC1 (all accept), plus JE5 on
+2026-12-04. Overall, 5 of about 8 hydrogen calls today first failed with provider 503.
+
+Pilot setup changes (machine only, `~/adk-pilot`):
+- The verdict `reviewer` is now filled from `ADK_MODEL`. It had claimed `gemini-2.5-pro` while hydrogen ran.
+- **Bearer auth in front of ADK** (Orchestrator, auth exception). Every request needs `Authorization: Bearer <token>`.
+  The token is in the 600 vault as `adk-pilot`. A browser Origin gets 403, a missing token stops startup, and the
+  comparison runs in constant time. Live checks are in `tasks/adk-pilot-auth-review.md`. Independent security
+  review: SR1 (dsh). The harness gets `--token-ref` in PH2.
+
+Go / no-go update: items 1 (context), 3 (auth, pending SR1) and 4 (card caching) are resolved, and the 3-review
+repeat is done. Still open: a reliable pro-class model (hydrogen 503 rate) before any gate use. Recommended next
+step: an advisory third-reviewer lane that never blocks a merge (operator decision).
