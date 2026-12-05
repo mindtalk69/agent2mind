@@ -3,9 +3,10 @@ export const ORCHESTRATOR_END = '<!-- agent2mind:orchestrator:end -->';
 
 export function orchestratorBlock() {
   return `${ORCHESTRATOR_START}
-## Orchestrator contract — Claude, JEV, Hermes, workers
+## Orchestrator contract — JEV, Hermes, workers
 
-You are **Claude, the lead**. Before planning, read this project's \`docs/agents/fleet.json\`,
+You are **the orchestrator, the lead** (the \`orchestrator\` role in \`data/roles.json\`; default Claude Opus).
+Before planning, read this project's \`docs/agents/fleet.json\`,
 \`tasks/ROUTING-LOG.md\`, \`docs/agents/LADDER.md\` (if present), \`CONTEXT.md\`, and \`AGENTS.md\`.
 \`docs/agents/fleet.json\` is the source of truth for **project assignment**: which workers, lanes,
 models and flags this project has chosen. If it is missing, stop and report it. Resolve stale lane
@@ -156,7 +157,7 @@ results:
   \`tasks/ROUTING-LOG.md\`; report the source and any uncertainty.
 - **JEV routing check:** mark \`JEV: unavailable\`; use \`gate-push\` for the diff gate (it needs a
   brief plus base/head refs) but never present it as a probability. For high-impact decisions,
-  escalate to the human/Claude lead.
+  escalate to the human or the orchestrator.
 - **Context7:** use repository or web documentation; it does not prove model capability or
   availability.
 
@@ -164,14 +165,14 @@ Optional MCP absence is not a reason to skip tests, scope checks, or review.
 
 ### 1. Choose the right thinking model first
 
-| task shape | model |
+| task shape | model quality class |
 |---|---|
-| difficult: ambiguous, architecture, cross-cutting, security/data risk, unclear acceptance | **Opus** for decomposition, design, risk review and final review |
-| moderate: bounded feature, bug fix, or refactor with a clear Files/verify contract | **Sonnet** |
+| difficult: ambiguous, architecture, cross-cutting, security/data risk, unclear acceptance | **high** class for decomposition, design, risk review and final review (the orchestrator's model or another model of the same class; default Claude Opus) |
+| moderate: bounded feature, bug fix, or refactor with a clear Files/verify contract | **standard** class (default Claude Sonnet) |
 
-Do not silently downgrade a difficult task to Sonnet. If the required model is unavailable, stop
-and escalate. Workers use only the model and flags assigned to them in \`fleet.json\`; never pick a
-model the capability matrix marks unavailable.
+Do not silently downgrade a difficult task to the standard class. If no model of the required class
+is available, stop and escalate. Workers use only the model and flags assigned to them in
+\`fleet.json\`; never pick a model the capability matrix marks unavailable.
 
 ### 2. Give JEV its job
 
@@ -241,7 +242,7 @@ Use external evidence to challenge, not replace, the local capability matrix:
   missing, unauthenticated or errors, mark \`external: unavailable\`; do not substitute a remembered
   number.
 - **modelgrep** via \`mcp_agent2mind_model_feedback\` (Hermes) or
-  \`mcp__agent2mind__model_feedback\` (Claude/Orca) is a second source for benchmarks, pricing,
+  \`mcp__agent2mind__model_feedback\` (Claude Code/Orca) is a second source for benchmarks, pricing,
   context and capabilities, with source URL and fetchedAt.
 - **Context7** (\`mcp_context7_*\`) is for library/API documentation only. It is not evidence of
   model capability, availability, speed or cost.
@@ -259,7 +260,7 @@ proposed routing. If JEV returns \`escalate\`, \`no_api_key\`, an error, or no a
 **unverified** and do not present it as a recommendation or as acceptance. If Hermes reports an
 assigned agent with no model (\`assignedWithoutModel\`) or no available model
 (\`assignedWithoutAvailableModel\`), treat that lane as unable to handle the task and keep it with
-Claude or choose another assigned lane; never invent a model for it.
+the orchestrator or choose another assigned lane; never invent a model for it.
 
 ### 5. Delegate first — preparation is not an implementation exception
 
@@ -321,7 +322,8 @@ prepare the concrete, reviewable result and request approval — never bypass pr
    For plan-backed work, cite the plan id and current authorized revision. A task from a draft,
    cancelled or obsolete revision is not dispatchable.
 3. Choose one **enabled** worker whose lane matches the task in \`fleet.json\`. If no lane matches,
-   keep the task with Claude and say so; never promote an agent just because it is dispatchable.
+   keep the task with the orchestrator and say so; never promote an agent just because it is
+   dispatchable.
    Do not concentrate all dispatches on \`codex\`: route specialist tasks (\`ui\`, \`api\`, \`tests\`,
    \`perf\`, \`tail\`, \`docs\`, \`migration\`, \`research\`, \`review\`) to their matching specialist lanes,
    distribute independent tasks across ready assigned lanes in parallel up to \`maxConcurrent\`, and
@@ -332,14 +334,15 @@ prepare the concrete, reviewable result and request approval — never bypass pr
    An empty lane list means no worker is assigned here, so nothing in this project is dispatchable.
    Run independent tasks in parallel, but serialize shared files and dependent tasks. Once an
    objective is approved, Hermes verifies each ready assignment with JEV and the scheduler may
-   dispatch it; Claude retains approval of scope and final acceptance, not a manual click per task.
+   dispatch it; the orchestrator retains approval of scope and final acceptance, not a manual click
+   per task.
 4. Hermes verifies every assignment with JEV; routine work may rely on a valid JEV-reviewed matching
-   policy. Claude keeps ownership of scope approval, the recovery decision, and final acceptance,
-   not every routine dispatch.
+   policy. The orchestrator keeps ownership of scope approval, the recovery decision, and final
+   acceptance, not every routine dispatch.
 5. Record each task in \`tasks/<branch>.md\` using the project's brief template, and each dispatch in
    \`tasks/ROUTING-LOG.md\`.
-6. No task may leave the plan unassigned: either a worker owns it, or Claude retains it and states
-   why.
+6. No task may leave the plan unassigned: either a worker owns it, or the orchestrator retains it
+   and states why.
 7. Review every result against its brief, the \`Files:\` scope, the verify output, and the JEV/Hermes
    concerns before merge. Scale review depth to incorrect-result impact and ambiguity. A required
    independent reviewer works in a separate session and task, inspects the actual diff and surrounding
@@ -360,7 +363,7 @@ plan:        <plan id / compact brief>
 plan-rev:    <authorized revision or n/a>
 difficulty:  difficult | moderate
 impact:      <low | moderate | high + incorrect-result impact>
-model:       Opus | Sonnet
+model:       high | standard
 worker:      <id from fleet.json> / <model from fleet.json>
 reviewer:    <separate session agent/model | pending + reason>
 files:       <Files: allowlist>
