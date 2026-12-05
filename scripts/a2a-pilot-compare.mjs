@@ -5,6 +5,7 @@ import { setTimeout as defaultSleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createAssessmentStore } from '../src/assessment.mjs';
+import { providerKeyFile, readProviderKey } from '../src/provider-vault.mjs';
 import { parseVerdict, validateVerdict } from '../src/review-verdict.mjs';
 import { createA2AAdapter } from '../src/runtimes/a2a.mjs';
 
@@ -213,8 +214,14 @@ export async function compare({
   return { rows, reportFile };
 }
 
+export function buildAdapterOptions({ url, endpoint, tokenRef }, readKey = readProviderKey) {
+  if (tokenRef === undefined) return { endpoints: { [endpoint]: { url } } };
+  providerKeyFile(tokenRef);
+  return { endpoints: { [endpoint]: { url, tokenRef } }, resolveToken: (ref) => readKey(ref) };
+}
+
 function usage() {
-  return 'Usage: node scripts/a2a-pilot-compare.mjs --url <http://127.0.0.1:port> --endpoint <name> --label <text> --out <dir> [--retries <n>] <assessment-id>...';
+  return 'Usage: node scripts/a2a-pilot-compare.mjs --url <http://127.0.0.1:port> --endpoint <name> --label <text> --out <dir> [--retries <n>] [--token-ref <vault id>] <assessment-id>...';
 }
 
 async function main(argv) {
@@ -228,14 +235,15 @@ async function main(argv) {
         endpoint: { type: 'string' },
         label: { type: 'string' },
         out: { type: 'string' },
-        retries: { type: 'string' }
+        retries: { type: 'string' },
+        'token-ref': { type: 'string' }
       }
     });
   } catch (error) {
     console.error(`${error.message}\n${usage()}`);
     return 1;
   }
-  const { url, endpoint, label, out, retries: retryArg } = parsed.values;
+  const { url, endpoint, label, out, retries: retryArg, 'token-ref': tokenRef } = parsed.values;
   const retries = retryArg === undefined ? undefined : Number(retryArg);
   if (retryArg !== undefined && (!/^\d+$/.test(retryArg) || !Number.isSafeInteger(retries))) {
     console.error(`--retries must be a non-negative integer\n${usage()}`);
@@ -243,6 +251,13 @@ async function main(argv) {
   }
   if (!url || !endpoint || !label || !out || !parsed.positionals.length) {
     console.error(usage());
+    return 1;
+  }
+  let adapterOptions;
+  try {
+    adapterOptions = buildAdapterOptions({ url, endpoint, tokenRef });
+  } catch (error) {
+    console.error(`--token-ref: ${error.message}\n${usage()}`);
     return 1;
   }
 
@@ -262,7 +277,7 @@ async function main(argv) {
   }
 
   try {
-    const adapter = createA2AAdapter({ endpoints: { [endpoint]: { url } } });
+    const adapter = createA2AAdapter(adapterOptions);
     const result = await compare({
       jobs, adapter, lane: { runtime: 'a2a', a2a: endpoint }, outDir: out, label, retries
     });
