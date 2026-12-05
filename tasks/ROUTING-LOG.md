@@ -352,3 +352,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-05 | codex | core | CLAUDE.md | merged | T21-fix; reused JEV policy; opencode accept (N1 PRD row stale -> updated by orchestrator); advisory adk-pilot accept
 2026-12-05 | muse | docs | README.md, GUIDE.md, docs/HANDOFF.md | merged | T9-docs; opencode accept with S1 (HANDOFF advisory rule inverted, also found by adk-pilot) + N1-N2 -> fix
 2026-12-05 | muse | docs | docs/HANDOFF.md, GUIDE.md, README.md | merged | T9-docs-fix (+ T21 S2 README model-neutral); reused JEV policy; opencode accept (N1 moot after T21 merge, N2 HANDOFF provider wording imprecise, left); advisory adk-pilot accept
+2026-12-05 | adk-pilot | review (advisory) | docs/agents/fleet.json | retired | evaluation closed at 9 gates: 9/9 answered ~25 s, 0 unique findings, 3 real issues missed, 1 shared; service stopped+disabled, lane enabled:false (operator)
