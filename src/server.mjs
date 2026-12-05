@@ -64,6 +64,7 @@ import { createClaudeMonitor } from './claude-hooks.mjs';
 const PORT = Number(process.env.PORT || 7317);
 const HOST = process.env.HOST || '127.0.0.1';
 const TOKEN = process.env.A2M_TOKEN || '';
+const ALLOWED_HOSTS = new Set((process.env.A2M_ALLOWED_HOSTS || '').split(',').map(host => host.trim().toLowerCase()).filter(Boolean));
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost']);
 const isLoopbackPeer = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress || '');
 const cookie = (req) => ((req.headers.cookie || '').match(/(?:^|;\s*)a2m=([^;]+)/) || [])[1];
@@ -72,6 +73,15 @@ function authorized(req, url) {
   const h = req.headers.authorization || '';
   const q = url.searchParams.get('token');
   return h === 'Bearer ' + TOKEN || q === TOKEN || cookie(req) === TOKEN;
+}
+function crossSite(req, url) {
+  const { origin } = req.headers;
+  if (origin !== undefined) {
+    const ownOrigin = req.headers['x-forwarded-proto'] === 'https' ? `https://${url.host}` : url.origin;
+    return origin !== ownOrigin;
+  }
+  const site = req.headers['sec-fetch-site'];
+  return site === 'cross-site' || site === 'same-site';
 }
 function ensureProvider(id, candidate) {
   let provider = PR.providerById(id);
@@ -500,15 +510,28 @@ const ADMIN = createAdminActions();
 const BUILD = createBuildInfo();
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
+  const host = req.headers.host ?? 'localhost';
+  const base = 'http://' + (host || 'localhost');
   res.setHeader('cache-control', 'no-store');
   // Same-origin only: the Architecture tab embeds /characters/*-loop.html.
   res.setHeader('x-frame-options', 'SAMEORIGIN');
   res.setHeader('referrer-policy', 'no-referrer');
   try {
+    if (!TOKEN) {
+      const [, ipv6, name] = /^(?:\[([0-9a-f:.]+)\]|([a-z0-9._-]+))(?::\d+)?$/i.exec(host) || [];
+      const hostname = (ipv6 || name || '').toLowerCase();
+      if ((!LOOPBACK_HOSTS.has(hostname) && !ALLOWED_HOSTS.has(hostname)) || !URL.canParse(base)) {
+        res.writeHead(403, { 'content-type': 'text/plain' });
+        return res.end('host not allowed');
+      }
+    }
+    const url = new URL(req.url, base);
     if (!authorized(req, url)) {
       res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(LOGIN('wrong or missing token'));
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && crossSite(req, url)) {
+      return json(res, 403, { error: 'same origin required' });
     }
     if (url.searchParams.get('token') === TOKEN && TOKEN) {
       const next = new URL(url); next.searchParams.delete('token');
@@ -550,8 +573,6 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true, at, ...currentNotices({ now: at, dismissed: readDismissed() }) });
     }
     if (url.pathname === '/api/notices/dismiss' && req.method === 'POST') {
-      const origin = req.headers['x-forwarded-proto'] === 'https' ? `https://${url.host}` : url.origin;
-      if (req.headers.origin && req.headers.origin !== origin) return json(res, 403, { error: 'same origin required' });
       const input = await body(req);
       const fields = input && typeof input === 'object' && !Array.isArray(input) ? Object.keys(input) : [];
       const all = fields.length === 1 && fields[0] === 'all' && input.all === true;
