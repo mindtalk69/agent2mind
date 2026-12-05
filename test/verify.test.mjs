@@ -167,6 +167,17 @@ test('an a2a agent is verified by its endpoint, not as a CLI binary', () => {
   assert.equal(out.manual.length, 0);
 });
 
+test('an a2a agent does not get a CLI research step', () => {
+  const out = verifyAgent(a2aAgent({
+    research: { status: 'unverified', error: 'no headless command extracted' }
+  }), {
+    strategy: strategy('gemini-4-hydrogen'), orcaId: 'adk-pilot'
+  });
+  assert.equal(out.checks.some((check) => check.id === 'research'), false);
+  assert.equal(out.manual.some((step) => step.id === 'research'), false);
+  assert.equal(out.manual.some((step) => step.commands.some((command) => command.includes('null'))), false);
+});
+
 test('an a2a agent whose endpoint is not ready fails with the scan note', () => {
   const out = verifyAgent(a2aAgent({
     ready: false, note: "A2A endpoint 'adk-pilot' is not configured"

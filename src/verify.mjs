@@ -197,23 +197,25 @@ export function verifyAgent(agent, { strategy = {}, probe = null, dispatcher = n
     }
   }
 
-  if (a.research && a.research.status !== 'fixed') {
-    const why = a.research.error || 'headless documentation was not found';
-    checks.push(warn('research', 'headless research', why));
-    steps.push({
-      id: 'research',
-      title: `Find the headless command for ${a.id}`,
-      why,
-      commands: [
-        `${a.bin} --help`,
-        `# Context7 / web evidence: ${a.research.docs || 'no documentation URL recorded'}`,
-        `# then update the headless contract before verifying`
-      ]
-    });
-  } else {
-    checks.push(a.research && a.research.status === 'fixed'
-      ? pass('research', 'headless research', `${a.research.source || 'research'} found a documented command`)
-      : skip('research', 'headless research', 'not researched'));
+  if (!isA2a) {
+    if (a.research && a.research.status !== 'fixed') {
+      const why = a.research.error || 'headless documentation was not found';
+      checks.push(warn('research', 'headless research', why));
+      steps.push({
+        id: 'research',
+        title: `Find the headless command for ${a.id}`,
+        why,
+        commands: [
+          `${a.bin} --help`,
+          `# Context7 / web evidence: ${a.research.docs || 'no documentation URL recorded'}`,
+          `# then update the headless contract before verifying`
+        ]
+      });
+    } else {
+      checks.push(a.research && a.research.status === 'fixed'
+        ? pass('research', 'headless research', `${a.research.source || 'research'} found a documented command`)
+        : skip('research', 'headless research', 'not researched'));
+    }
   }
 
   if (!a.flag) checks.push(skip('model', 'model', 'vendor-managed; model lives in the vendor profile'));
