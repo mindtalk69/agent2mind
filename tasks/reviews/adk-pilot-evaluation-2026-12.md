@@ -20,6 +20,7 @@ merged.
 ## Window
 | # | Date | Gate (task) | Model that answered | adk-pilot result | CLI reviewers | Unique real findings | Time |
 |---|---|---|---|---|---|---|---|
+| 1 | 2026-12-05 | RP1-notes (router-pin-notes) | gpt-6.1-sol | accept, no findings | opencode accept (N1, N2 notes) | 0 | 24 s |
 
 ## Decision criteria
 - **Keep / promote**: answers on most gates (unavailable ≤ 2 of 10) and finds real issues the CLI reviewers
