@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-agents-a2a-'));
 test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -108,4 +109,66 @@ test('a binless A2A entry leaves CLI scan and discovery results intact', () => {
     assert.deepEqual(removeAgent(pilot.id), ['ar2-cli']);
   }
   assert.equal(scanAgents().some(({ id }) => id === pilot.id), false);
+});
+
+test('hand-edited A2A entries with invalid models leave the rest of the scan intact', () => {
+  const dataDir = fs.mkdtempSync(path.join(dir, 'invalid-models-'));
+  const invalidEntries = [undefined, null, 'gemini', [], ['bad model']].map((models, i) => ({
+    ...pilot, id: `invalid-models-${i}`, models
+  }));
+  fs.writeFileSync(path.join(dataDir, 'agents.json'), JSON.stringify({
+    agents: [...invalidEntries, { id: 'ar2-cli', bin: 'ar2-cli' }]
+  }));
+  fs.writeFileSync(path.join(dataDir, 'runtimes.json'), JSON.stringify({
+    endpoints: { 'adk-pilot': { url: 'http://127.0.0.1:8702' } }
+  }));
+  const rowsFile = path.join(dataDir, 'scan.json');
+  execFileSync(process.execPath, ['--input-type=module', '--eval', `
+    import { writeFileSync } from 'node:fs';
+    const { scanAgents } = await import(process.argv[1]);
+    writeFileSync(process.argv[2], JSON.stringify(scanAgents()));
+  `, new URL('../src/scan.mjs', import.meta.url).href, rowsFile], {
+    env: { ...process.env, AGENT2MIND_DATA: dataDir }, stdio: 'inherit'
+  });
+  const rows = JSON.parse(fs.readFileSync(rowsFile, 'utf8'));
+  assert.equal(rows.find(({ id }) => id === 'ar2-cli').ready, true);
+  for (const { id } of invalidEntries) {
+    const row = rows.find((agent) => agent.id === id);
+    assert.equal(row.ready, false, id);
+    assert.deepEqual(row.models, [], id);
+    assert.deepEqual(row.advertised, [], id);
+    assert.equal(row.model.value, null, id);
+    assert.equal(row.note, 'a2a entry has no models', id);
+  }
+});
+
+test('scan honors an explicit dispatch opt-out for a ready A2A entry', (t) => {
+  addAgent({ ...pilot, dispatchable: false });
+  t.after(() => removeAgent(pilot.id));
+  fs.writeFileSync(runtimesFile, JSON.stringify({
+    endpoints: { 'adk-pilot': { url: 'http://127.0.0.1:8702' } }
+  }));
+  t.after(() => fs.rmSync(runtimesFile));
+  const row = scanAgents().find(({ id }) => id === pilot.id);
+  assert.equal(row.ready, true);
+  assert.equal(row.dispatchable, false);
+  assert.equal(row.dispatchVia, null);
+});
+
+test('scan reports a null binary for an A2A entry', (t) => {
+  addAgent(pilot);
+  t.after(() => removeAgent(pilot.id));
+  assert.equal(scanAgents().find(({ id }) => id === pilot.id).bin, null);
+});
+
+test('scan explains when a configured A2A endpoint lacks a usable URL', (t) => {
+  addAgent(pilot);
+  t.after(() => removeAgent(pilot.id));
+  t.after(() => fs.rmSync(runtimesFile));
+  for (const endpoint of [null, {}, { url: null }, { url: 123 }, { url: '' }, { url: '  ' }]) {
+    fs.writeFileSync(runtimesFile, JSON.stringify({ endpoints: { 'adk-pilot': endpoint } }));
+    const row = scanAgents().find(({ id }) => id === pilot.id);
+    assert.equal(row.ready, false, JSON.stringify(endpoint));
+    assert.match(row.note, /endpoint.*adk-pilot.*url/i);
+  }
 });

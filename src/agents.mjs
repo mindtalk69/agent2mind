@@ -71,6 +71,18 @@ export const envVar = (id) => String(id || '')
 export const runEnvVar = (id) => `A2M_RUN_${envVar(id).slice(0, -'_FLAGS'.length)}`;
 export const runTemplate = (agent) => agent.headless?.run || HEADLESS[agent.id]?.run || null;
 
+export function a2aModelsError(models) {
+  if (!Array.isArray(models) || models.length < 1 || models.length > 8) {
+    return 'models must contain 1-8 model ids';
+  }
+  for (const model of models) {
+    if (typeof model !== 'string' || !/^[A-Za-z0-9][\w.:\/-]{0,63}$/.test(model)) {
+      return 'models must be valid model ids of 1-64 chars';
+    }
+  }
+  return null;
+}
+
 export function addAgent(spec) {
   const id = String(spec.id || '').trim().toLowerCase();
   if (!/^[a-z][a-z0-9_-]{1,24}$/.test(id)) throw new Error('id must be 2-25 chars: a-z, 0-9, _ or -');
@@ -83,13 +95,9 @@ export function addAgent(spec) {
     if (typeof spec.a2a !== 'string' || !/^[a-z0-9-]{2,32}$/.test(spec.a2a)) {
       throw new Error('a2a endpoint name must be 2-32 chars: a-z, 0-9 or -');
     }
-    if (!Array.isArray(spec.models) || spec.models.length < 1 || spec.models.length > 8) {
-      throw new Error('models must contain 1-8 model ids');
-    }
+    const modelsError = a2aModelsError(spec.models);
+    if (modelsError) throw new Error(modelsError);
     models = [...spec.models];
-    if (!models.every((model) => typeof model === 'string' && /^[A-Za-z0-9][\w.:\/-]{0,63}$/.test(model))) {
-      throw new Error('models must be valid model ids of 1-64 chars');
-    }
   } else {
     bin = String(spec.bin || id).trim();
     if (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}$/.test(bin)) {
