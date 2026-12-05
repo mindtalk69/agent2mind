@@ -252,7 +252,7 @@
     {
       "agent": "copilot",
       "lane": "core implementation",
-      "model": "mai-code-2",
+      "model": "fusion",
       "ready": true,
       "dispatchable": true,
       "enabled": true,
@@ -263,10 +263,10 @@
       ],
       "verified": "2026-11-26",
       "log_lines": 0,
-      "flags": "--model mai-code-2",
+      "flags": "--model fusion",
       "note": "Assigned by the user on 2026-11-26. Copilot Free plan: Fusion Standard only (Fusion High/Max not included per docs.github.com/en/copilot/concepts/models/copilot-fusion). Headless smoke READY (copilot --model fusion --yolo -sp). If the plan changes, re-pin the model here and in COPILOT_FLAGS; never invent the catalog.",
       "caveats": [
-        "mai-code-2 evidence is vendor-reported only (Microsoft, Ignite 2026-11-17); AA/modelgrep unlisted as of 2026-11-27. Keep to bounded tasks."
+        "fusion: Copilot-managed model routing (Free plan: Fusion Standard). Smoke 2026-12-05: copilot --model fusion -p answered, 0.17 AI credits. Keep to bounded tasks until ladder evidence exists."
       ],
       "verifiedAt": "2026-11-28T17:17:44.272Z",
       "verifiedBy": "run agent-copilot-store-cache-fix 2026-11-28T10:38:51.677Z"

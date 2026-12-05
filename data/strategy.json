@@ -227,7 +227,7 @@
       "id": "copilot",
       "enabled": true,
       "lane": "core implementation",
-      "model": "mai-code-2",
+      "model": "fusion",
       "effort": "",
       "modelFlag": "--model",
       "baseFlags": "",
