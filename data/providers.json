@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-12-04T17:23:50.881Z",
+  "updated": "2026-12-05T11:45:08.173Z",
   "providers": [
     {
       "id": "azure-openai",
@@ -76,14 +76,89 @@
         "ok": true,
         "status": "accepted",
         "method": "api-key",
-        "validatedAt": "2026-11-21T12:27:32.269Z",
+        "validatedAt": "2026-12-05T11:45:05.854Z",
         "detail": "Credential and endpoint validated"
       },
       "models": [
         {
+          "id": "stealth/tinsel-alpha",
+          "label": "Tinsel Alpha",
+          "deployment": "Tinsel Alpha"
+        },
+        {
+          "id": "qwen/qwen4-35b-a3b",
+          "label": "Qwen: Qwen4 35B A3B",
+          "deployment": "Qwen: Qwen4 35B A3B"
+        },
+        {
+          "id": "minimax/minimax-m4",
+          "label": "MiniMax: MiniMax M4",
+          "deployment": "MiniMax: MiniMax M4"
+        },
+        {
+          "id": "~recursive/flint-latest:free",
+          "label": "Recursive: Flint Latest (free)",
+          "deployment": "Recursive: Flint Latest (free)"
+        },
+        {
+          "id": "recursive/flint-v1.1:free",
+          "label": "Recursive: Flint 1.1 (free)",
+          "deployment": "Recursive: Flint 1.1 (free)"
+        },
+        {
+          "id": "z-ai/glm-5.4",
+          "label": "Z.ai: GLM 5.4",
+          "deployment": "Z.ai: GLM 5.4"
+        },
+        {
+          "id": "amazon/ergo-1.0",
+          "label": "Amazon Ergo",
+          "deployment": "Amazon Ergo"
+        },
+        {
+          "id": "scaledown/toolcall:free",
+          "label": "ScaleDown: Toolcall (free)",
+          "deployment": "ScaleDown: Toolcall (free)"
+        },
+        {
+          "id": "~google/gemini-hydrogen-latest",
+          "label": "Google: Gemini Hydrogen Latest",
+          "deployment": "Google: Gemini Hydrogen Latest"
+        },
+        {
+          "id": "~google/gemini-carbon-latest",
+          "label": "Google: Gemini Carbon Latest",
+          "deployment": "Google: Gemini Carbon Latest"
+        },
+        {
+          "id": "~google/gemini-neon-latest",
+          "label": "Google: Gemini Neon Latest",
+          "deployment": "Google: Gemini Neon Latest"
+        },
+        {
+          "id": "~moonshotai/kimi-pro-latest",
+          "label": "MoonshotAI: Kimi Pro Latest",
+          "deployment": "MoonshotAI: Kimi Pro Latest"
+        },
+        {
+          "id": "stepfun/step-5",
+          "label": "StepFun: Step 5",
+          "deployment": "StepFun: Step 5"
+        },
+        {
+          "id": "inclusionai/lingsante-3.1-air-vl",
+          "label": "inclusionAI: LingSante 3.1 Air VL",
+          "deployment": "inclusionAI: LingSante 3.1 Air VL"
+        },
+        {
+          "id": "inclusionai/ling-3.2-air",
+          "label": "inclusionAI: Ling 3.2 Air",
+          "deployment": "inclusionAI: Ling 3.2 Air"
+        },
+        {
           "id": "upstage/solar-mini-4-5",
-          "label": "Upstage: Solar Mini 4.5 (Preview)",
-          "deployment": "Upstage: Solar Mini 4.5 (Preview)"
+          "label": "Upstage: Solar Mini 4.5",
+          "deployment": "Upstage: Solar Mini 4.5"
         },
         {
           "id": "upstage/solar-pro-4-contributor",
@@ -171,11 +246,6 @@
           "deployment": "Qwen: Qwen4 Max"
         },
         {
-          "id": "inclusionai/ling-3.2-flash:free",
-          "label": "inclusionAI: Ling 3.2 Flash (free)",
-          "deployment": "inclusionAI: Ling 3.2 Flash (free)"
-        },
-        {
           "id": "google/gemini-4-hydrogen",
           "label": "Google: Gemini 4 Hydrogen",
           "deployment": "Google: Gemini 4 Hydrogen"
@@ -204,11 +274,6 @@
           "id": "google/gemini-4-carbon:batch",
           "label": "Google: Gemini 4 Carbon (batch)",
           "deployment": "Google: Gemini 4 Carbon (batch)"
-        },
-        {
-          "id": "nex-agi/nex-n2.6",
-          "label": "Nex AGI: Nex-N2.6",
-          "deployment": "Nex AGI: Nex-N2.6"
         },
         {
           "id": "thinkingmachines/inkling-2-small",
@@ -316,11 +381,6 @@
           "deployment": "MoonshotAI: Kimi K3.1 Pro (batch)"
         },
         {
-          "id": "recursive/flint-v1.0:free",
-          "label": "Recursive: Flint (free)",
-          "deployment": "Recursive: Flint (free)"
-        },
-        {
           "id": "minimax/minimax-m3.1-flash",
           "label": "MiniMax: MiniMax M3.1 Flash",
           "deployment": "MiniMax: MiniMax M3.1 Flash"
@@ -334,6 +394,11 @@
           "id": "deepseek/deepseek-v4.1-flash-1017:batch",
           "label": "DeepSeek: DeepSeek V4.1 Flash 1017 (batch)",
           "deployment": "DeepSeek: DeepSeek V4.1 Flash 1017 (batch)"
+        },
+        {
+          "id": "deepseek/deepseek-v4.1-flash-1017:tee",
+          "label": "DeepSeek: DeepSeek V4.1 Flash 1017 (TEE)",
+          "deployment": "DeepSeek: DeepSeek V4.1 Flash 1017 (TEE)"
         },
         {
           "id": "elorian/glimpse",
@@ -351,16 +416,6 @@
           "deployment": "PrismML: Ternary Bonsai 2 9B"
         },
         {
-          "id": "moondream/moondream3-preview",
-          "label": "Moondream: Moondream 3 Preview",
-          "deployment": "Moondream: Moondream 3 Preview"
-        },
-        {
-          "id": "moondream/moondream3.1-9b-a2b",
-          "label": "Moondream: Moondream 3.1",
-          "deployment": "Moondream: Moondream 3.1"
-        },
-        {
           "id": "meta/muse-spark-open",
           "label": "Meta: Muse Spark Open",
           "deployment": "Meta: Muse Spark Open"
@@ -374,21 +429,6 @@
           "id": "nvidia/nemotron-3.5-super-vl:free",
           "label": "NVIDIA: Nemotron 3.5 Super VL (free)",
           "deployment": "NVIDIA: Nemotron 3.5 Super VL (free)"
-        },
-        {
-          "id": "unbiased/pareto-26.10",
-          "label": "Pareto 26.10",
-          "deployment": "Pareto 26.10"
-        },
-        {
-          "id": "~unbiased/pareto-latest",
-          "label": "Pareto Latest",
-          "deployment": "Pareto Latest"
-        },
-        {
-          "id": "unbiased/pareto-26.9",
-          "label": "Pareto 26.9",
-          "deployment": "Pareto 26.9"
         },
         {
           "id": "liquid/lfm-2.5-24b-a2b",
@@ -421,11 +461,6 @@
           "deployment": "Meta: Muse Wonder"
         },
         {
-          "id": "stepfun/step-5-preview",
-          "label": "StepFun: Step 5 Preview",
-          "deployment": "StepFun: Step 5 Preview"
-        },
-        {
           "id": "anthropic/claude-haiku-5.5",
           "label": "Anthropic: Claude Haiku 5.5",
           "deployment": "Anthropic: Claude Haiku 5.5"
@@ -449,11 +484,6 @@
           "id": "inclusionai/ling-3.1-flash",
           "label": "inclusionAI: Ling 3.1 Flash",
           "deployment": "inclusionAI: Ling 3.1 Flash"
-        },
-        {
-          "id": "unbiased/pareto-26.10-preview",
-          "label": "Pareto 26.10 Preview",
-          "deployment": "Pareto 26.10 Preview"
         },
         {
           "id": "openai/gpt-6.1-sol-pro",
@@ -514,11 +544,6 @@
           "id": "aion-labs/aion-3.5",
           "label": "AionLabs: Aion 3.5",
           "deployment": "AionLabs: Aion 3.5"
-        },
-        {
-          "id": "upstage/solar-mini4",
-          "label": "Upstage: Solar Mini 4",
-          "deployment": "Upstage: Solar Mini 4"
         },
         {
           "id": "cohere/command-a-plus",
@@ -626,6 +651,11 @@
           "deployment": "DeepSeek: DeepSeek Flash Latest"
         },
         {
+          "id": "~deepseek/deepseek-flash-latest:tee",
+          "label": "DeepSeek: DeepSeek Flash Latest (TEE)",
+          "deployment": "DeepSeek: DeepSeek Flash Latest (TEE)"
+        },
+        {
           "id": "inference-net/schematron-v2-turbo",
           "label": "Inference.net: Schematron V2 Turbo",
           "deployment": "Inference.net: Schematron V2 Turbo"
@@ -679,16 +709,6 @@
           "id": "deepseek/deepseek-v4.1-flash:batch",
           "label": "DeepSeek: DeepSeek V4.1 Flash (batch)",
           "deployment": "DeepSeek: DeepSeek V4.1 Flash (batch)"
-        },
-        {
-          "id": "nex-agi/nex-n2.5-mini",
-          "label": "Nex AGI: Nex-N2.5-Mini",
-          "deployment": "Nex AGI: Nex-N2.5-Mini"
-        },
-        {
-          "id": "nex-agi/nex-n2.5-pro",
-          "label": "Nex AGI: Nex-N2.5-Pro",
-          "deployment": "Nex AGI: Nex-N2.5-Pro"
         },
         {
           "id": "openai/gpt-6-astra",
@@ -761,6 +781,11 @@
           "deployment": "Z.ai: GLM Flash Latest"
         },
         {
+          "id": "~z-ai/glm-flash-latest:tee",
+          "label": "Z.ai: GLM Flash Latest (TEE)",
+          "deployment": "Z.ai: GLM Flash Latest (TEE)"
+        },
+        {
           "id": "qwen/qwen3.8-flash",
           "label": "Qwen: Qwen3.8 Flash",
           "deployment": "Qwen: Qwen3.8 Flash"
@@ -774,6 +799,11 @@
           "id": "z-ai/glm-5.3-flash:batch",
           "label": "Z.ai: GLM 5.3 Flash (batch)",
           "deployment": "Z.ai: GLM 5.3 Flash (batch)"
+        },
+        {
+          "id": "z-ai/glm-5.3-flash:tee",
+          "label": "Z.ai: GLM 5.3 Flash (TEE)",
+          "deployment": "Z.ai: GLM 5.3 Flash (TEE)"
         },
         {
           "id": "deepseek/deepseek-v4-flash-vision-exp",
@@ -879,11 +909,6 @@
           "id": "meta/muse-glimmer-30b:batch",
           "label": "Meta: Muse Glimmer 30B (batch)",
           "deployment": "Meta: Muse Glimmer 30B (batch)"
-        },
-        {
-          "id": "inclusionai/ling-3.0-tiny",
-          "label": "inclusionAI: Ling 3.0 Tiny",
-          "deployment": "inclusionAI: Ling 3.0 Tiny"
         },
         {
           "id": "meta/muse-spark-1.2",
@@ -1091,11 +1116,6 @@
           "deployment": "Z.ai: GLM 5.2"
         },
         {
-          "id": "z-ai/glm-5.2:batch",
-          "label": "Z.ai: GLM 5.2 (batch)",
-          "deployment": "Z.ai: GLM 5.2 (batch)"
-        },
-        {
           "id": "moonshotai/kimi-k2.7-code",
           "label": "MoonshotAI: Kimi K2.7 Code",
           "deployment": "MoonshotAI: Kimi K2.7 Code"
@@ -1109,11 +1129,6 @@
           "id": "anthropic/claude-fable-5",
           "label": "Anthropic: Claude Fable 5",
           "deployment": "Anthropic: Claude Fable 5"
-        },
-        {
-          "id": "nvidia/nemotron-3.5-content-safety",
-          "label": "NVIDIA: Nemotron 3.5 Content Safety",
-          "deployment": "NVIDIA: Nemotron 3.5 Content Safety"
         },
         {
           "id": "nvidia/nemotron-3-ultra-550b-a55b",
@@ -1386,6 +1401,11 @@
           "deployment": "Mistral: Mistral Small 4"
         },
         {
+          "id": "mistralai/mistral-small-2603:batch",
+          "label": "Mistral: Mistral Small 4 (batch)",
+          "deployment": "Mistral: Mistral Small 4 (batch)"
+        },
+        {
           "id": "z-ai/glm-5-turbo",
           "label": "Z.ai: GLM 5 Turbo",
           "deployment": "Z.ai: GLM 5 Turbo"
@@ -1606,6 +1626,11 @@
           "deployment": "Mistral: Ministral 3 8B 2512"
         },
         {
+          "id": "mistralai/ministral-8b-2512:batch",
+          "label": "Mistral: Ministral 3 8B 2512 (batch)",
+          "deployment": "Mistral: Ministral 3 8B 2512 (batch)"
+        },
+        {
           "id": "mistralai/ministral-3b-2512",
           "label": "Mistral: Ministral 3 3B 2512",
           "deployment": "Mistral: Ministral 3 3B 2512"
@@ -1614,6 +1639,11 @@
           "id": "mistralai/mistral-large-2512",
           "label": "Mistral: Mistral Large 3 2512",
           "deployment": "Mistral: Mistral Large 3 2512"
+        },
+        {
+          "id": "mistralai/mistral-large-2512:batch",
+          "label": "Mistral: Mistral Large 3 2512 (batch)",
+          "deployment": "Mistral: Mistral Large 3 2512 (batch)"
         },
         {
           "id": "deepseek/deepseek-v3.2",
@@ -1664,11 +1694,6 @@
           "id": "openai/gpt-oss-safeguard-20b",
           "label": "OpenAI: gpt-oss-safeguard-20b",
           "deployment": "OpenAI: gpt-oss-safeguard-20b"
-        },
-        {
-          "id": "openai/gpt-5-image-mini",
-          "label": "OpenAI: GPT-5 Image Mini",
-          "deployment": "OpenAI: GPT-5 Image Mini"
         },
         {
           "id": "anthropic/claude-haiku-4.5",
@@ -1811,6 +1836,11 @@
           "deployment": "Mistral: Codestral 2508"
         },
         {
+          "id": "mistralai/codestral-2508:batch",
+          "label": "Mistral: Codestral 2508 (batch)",
+          "deployment": "Mistral: Codestral 2508 (batch)"
+        },
+        {
           "id": "qwen/qwen3-coder-30b-a3b-instruct",
           "label": "Qwen: Qwen3 Coder 30B A3B Instruct",
           "deployment": "Qwen: Qwen3 Coder 30B A3B Instruct"
@@ -1829,11 +1859,6 @@
           "id": "z-ai/glm-4.5-air",
           "label": "Z.ai: GLM 4.5 Air",
           "deployment": "Z.ai: GLM 4.5 Air"
-        },
-        {
-          "id": "qwen/qwen3-235b-a22b-thinking-2507",
-          "label": "Qwen: Qwen3 235B A22B Thinking 2507",
-          "deployment": "Qwen: Qwen3 235B A22B Thinking 2507"
         },
         {
           "id": "qwen/qwen3-coder",
@@ -1861,6 +1886,11 @@
           "deployment": "Venice: Uncensored"
         },
         {
+          "id": "tngtech/deepseek-r1t2-chimera",
+          "label": "TNG: DeepSeek R1T2 Chimera",
+          "deployment": "TNG: DeepSeek R1T2 Chimera"
+        },
+        {
           "id": "morph/morph-v3-large",
           "label": "Morph: Morph V3 Large",
           "deployment": "Morph: Morph V3 Large"
@@ -1884,16 +1914,6 @@
           "id": "mistralai/mistral-small-3.2-24b-instruct",
           "label": "Mistral: Mistral Small 3.2 24B",
           "deployment": "Mistral: Mistral Small 3.2 24B"
-        },
-        {
-          "id": "google/gemini-2.5-flash",
-          "label": "Google: Gemini 2.5 Flash",
-          "deployment": "Google: Gemini 2.5 Flash"
-        },
-        {
-          "id": "google/gemini-2.5-pro",
-          "label": "Google: Gemini 2.5 Pro",
-          "deployment": "Google: Gemini 2.5 Pro"
         },
         {
           "id": "openai/o3-pro",
@@ -2101,11 +2121,6 @@
           "deployment": "TheDrummer: UnslopNemo 12B"
         },
         {
-          "id": "anthracite-org/magnum-v4-72b",
-          "label": "Magnum v4 72B",
-          "deployment": "Magnum v4 72B"
-        },
-        {
           "id": "meta-llama/llama-3.2-3b-instruct",
           "label": "Meta: Llama 3.2 3B Instruct",
           "deployment": "Meta: Llama 3.2 3B Instruct"
@@ -2124,11 +2139,6 @@
           "id": "cohere/command-r-plus-08-2024",
           "label": "Cohere: Command R+ (08-2024)",
           "deployment": "Cohere: Command R+ (08-2024)"
-        },
-        {
-          "id": "sao10k/l3.1-euryale-70b",
-          "label": "Sao10K: Llama 3.1 Euryale 70B v2.2",
-          "deployment": "Sao10K: Llama 3.1 Euryale 70B v2.2"
         },
         {
           "id": "sao10k/l3-lunaris-8b",
@@ -2201,16 +2211,6 @@
           "deployment": "OpenAI: GPT-3.5 Turbo 16k"
         },
         {
-          "id": "mancer/weaver",
-          "label": "Mancer: Weaver (alpha)",
-          "deployment": "Mancer: Weaver (alpha)"
-        },
-        {
-          "id": "undi95/remm-slerp-l2-13b",
-          "label": "ReMM SLERP 13B",
-          "deployment": "ReMM SLERP 13B"
-        },
-        {
           "id": "gryphe/mythomax-l2-13b",
           "label": "MythoMax 13B",
           "deployment": "MythoMax 13B"
@@ -2259,16 +2259,11 @@
           "id": "openrouter/free",
           "label": "Free Models Router",
           "deployment": "Free Models Router"
-        },
-        {
-          "id": "openrouter/bodybuilder",
-          "label": "Body Builder (beta)",
-          "deployment": "Body Builder (beta)"
         }
       ],
       "source": "manual",
       "createdAt": "2026-11-21T12:27:21.760Z",
-      "updatedAt": "2026-11-25T14:14:03.822Z"
+      "updatedAt": "2026-12-05T11:45:08.173Z"
     },
     {
       "id": "openai",
