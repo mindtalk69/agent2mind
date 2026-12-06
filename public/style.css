@@ -2819,6 +2819,9 @@ html[data-theme="light"] .orbit-ring:after,html[data-theme="light"] .exec-pulse,
 
 .agent-source{display:block;color:var(--faint);font-size:var(--fs-2,10.5px);line-height:1.35}
 .agent-source.pending{color:var(--amber)}
+select[data-project-owner].pending{color:var(--amber)}
+.owner-badge{margin-left:6px}
+.owner-badge.pending{color:var(--amber)}
 
 #assign-validation{margin-top:10px}
 #projects-progress{margin-top:10px}
