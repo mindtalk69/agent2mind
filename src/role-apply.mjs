@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { backupFile } from './backup.mjs';
+import { shellQuote } from './sweeps.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const claudeSettingsPath = (home) => path.join(home, '.claude', 'settings.json');
@@ -30,11 +31,19 @@ export function writeClaudeModel(model, opts = {}) {
 // null/undefined leaves effortLevel alone: Claude Code's /effort also persists it. fallback is
 // owned by Settings: a list replaces fallbackModel, an empty list removes it, undefined keeps it.
 // Fallbacks must be Anthropic models (Claude Code runs Anthropic models only).
-export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup = true } = {}) {
-  const file = claudeSettingsPath(home);
-  const raw = read(file);
+function claudeRoleUpdate({ model, effort, fallback }, file, explicitFile) {
+  let raw = null;
+  if (explicitFile) {
+    try { raw = fs.readFileSync(file, 'utf8'); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
+  } else raw = read(file);
   let j = {};
-  if (raw) { try { j = JSON.parse(raw); } catch { return { ok: false, error: 'settings.json is not valid JSON', path: file }; } }
+  if (raw || (explicitFile && raw !== null)) {
+    try { j = JSON.parse(raw); } catch { return { ok: false, error: 'settings.json is not valid JSON', path: file }; }
+  }
+  if (explicitFile && (!j || typeof j !== 'object' || Array.isArray(j))) {
+    return { ok: false, error: 'settings.json must contain a JSON object', path: file };
+  }
   if (Array.isArray(fallback)) {
     const foreign = fallback.filter((f) => f && typeof f === 'object' && f.provider && f.provider !== 'anthropic');
     if (foreign.length) return { ok: false, error: `Claude Code runs Anthropic models only (fallback ${foreign.map((f) => `${f.provider}:${f.model}`).join(', ')})`, path: file };
@@ -46,13 +55,78 @@ export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup
     const ids = fallback.map((f) => (typeof f === 'string' ? f : f && f.model)).filter(Boolean).map(String);
     if (ids.length) j.fallbackModel = ids; else delete j.fallbackModel;
   }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(j, null, 2) + '\n', { mode: 0o600 });
-  if (backup && raw) backupFile(file);
-  fs.renameSync(tmp, file);
+  const next = JSON.stringify(j, null, 2) + '\n';
   return { ok: true, path: file, before, after: j.model ?? null, effort: j.effortLevel ?? null,
-    fallback: j.fallbackModel || [], backup: backup && raw ? true : null };
+    fallback: j.fallbackModel || [], raw, next };
+}
+
+export function writeClaudeRole(role = {}, { home, backup = true, file } = {}) {
+  const explicitFile = file !== undefined;
+  file ??= claudeSettingsPath(home);
+  const { raw, next, ...result } = claudeRoleUpdate(role, file, explicitFile);
+  if (!result.ok) return result;
+  let backedUp = null;
+  if (!explicitFile || next !== raw) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmp, next, { mode: 0o600 });
+    try {
+      if (backup && (explicitFile ? raw !== null : raw)) {
+        backupFile(file);
+        backedUp = true;
+      }
+      fs.renameSync(tmp, file);
+    } catch (e) {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* preserve the write error */ }
+      throw e;
+    }
+  }
+  return { ...result, backup: backedUp };
+}
+
+function checkProjectClaudeSettings(file) {
+  const dir = path.dirname(file);
+  if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`project settings directory is a symlink: ${dir}`);
+  }
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error(`project settings must be a regular file: ${file}`);
+}
+
+export function projectOwnerDrift(projectDir, profile) {
+  if (profile?.agent !== 'claude') return false;
+  try {
+    const file = claudeSettingsPath(projectDir);
+    checkProjectClaudeSettings(file);
+    const { model, reasoningEffort, fallback } = profile;
+    const { ok, raw, next } = claudeRoleUpdate({ model, effort: reasoningEffort, fallback }, file, true);
+    return !ok || next !== raw;
+  } catch {
+    // Keep a reconcile entry so Apply can report a settings read error.
+    return true;
+  }
+}
+
+export function applyProjectOwner(projectDir, owner, { backup = true } = {}) {
+  let file;
+  try {
+    const { agent, model, reasoningEffort, fallback } = owner;
+    if (agent !== 'claude') return { ok: true, skipped: 'launch-flag', agent };
+
+    file = claudeSettingsPath(projectDir);
+    checkProjectClaudeSettings(file);
+    return writeClaudeRole({ model, effort: reasoningEffort, fallback }, { file, backup });
+  } catch (e) {
+    return { ok: false, error: e.message, path: file };
+  }
+}
+
+export function orchestratorLaunchCommand({ agent, model }, dir) {
+  const flags = { claude: '', codex: '-m', agy: '--model' };
+  if (!Object.hasOwn(flags, agent)) throw new Error(`unsupported orchestrator agent "${agent}"`);
+  const flag = flags[agent];
+  if (flag && !model) throw new Error(`orchestrator agent "${agent}" requires a model`);
+  return `cd ${shellQuote(dir)} && A2M_ORCHESTRATOR_AGENT=${agent} ${agent}${flag ? ` ${flag} ${shellQuote(model)}` : ''}`;
 }
 
 // ---- hermes: ~/.hermes/config.yaml (line-based, owner-only) ------------------

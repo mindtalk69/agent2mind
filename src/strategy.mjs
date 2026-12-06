@@ -12,6 +12,9 @@ import { plan as planProviders, apply as applyProviders } from './provider-apply
 import { readCodexConfig, codexModelInConfig, readGooseConfig, parseGooseConfig, gooseModelInConfig, dispatcherBranches, readPiSettings, qualifyPiModel } from './scan.mjs';
 import { foundryGooseEndpoint } from './provider-kinds.mjs';
 import { backupFile } from './backup.mjs';
+import { orchestratorProfiles, resolveOwner } from './orchestrator-owner.mjs';
+import { loadRoles } from './role-config.mjs';
+import { applyProjectOwner, projectOwnerDrift } from './role-apply.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -434,6 +437,7 @@ export function fleetJson(s, projectName, scan) {
     ...(cfg.dispatcher ? { dispatcher: cfg.dispatcher } : {})
   };
   const ceiling = ceilingOf(s.policy);
+  const { orchestrator, allowOwnerLane } = cfg.policy || {};
   const policy = {
     ...(s.policy || {}),
     ...(Object.hasOwn(cfg.policy || {}, 'coordinators') ? { coordinators: cfg.policy.coordinators } : {}),
@@ -461,12 +465,17 @@ export function fleetJson(s, projectName, scan) {
       usedHere: (scan.projects.find((p) => p.name === projectName)?.agentsUsed || []).includes(id)
     };
   });
+  // The effective limit counts the project's assigned, registered lanes that can actually run.
+  policy.maxConcurrent = effectiveMaxConcurrent(ceiling, lanes);
+  policy.maxConcurrentCeiling = ceiling;
+  // An own undefined value tells mergeFleet to clear the old field and is omitted from JSON.
+  if (typeof orchestrator === 'string' && orchestrator.trim()) policy.orchestrator = orchestrator;
+  if (orchestrator === null) policy.orchestrator = undefined;
+  if (typeof allowOwnerLane === 'boolean') policy.allowOwnerLane = allowOwnerLane || undefined;
   return {
     schema: 1, source: 'agent2mind', updated: s.updated, reviewed: TS().slice(0, 10),
     ...(cfg.controller ? { controller: cfg.controller } : {}),
-    // The ceiling is an optional throttle; the effective number is what this
-    // project's assigned, registered lanes can actually run right now.
-    policy: { ...policy, maxConcurrent: effectiveMaxConcurrent(ceiling, lanes), maxConcurrentCeiling: ceiling },
+    policy,
     ...(Object.keys(runtime).length ? { runtime } : {}),
     lanes
   };
@@ -477,9 +486,20 @@ export function fleetJson(s, projectName, scan) {
 // (`strategy.projects[name].removed`) drops it. Before this, Apply rebuilt agent2mind's
 // 10-lane fleet.json from a strategy that listed one agent.
 export function mergeFleet(existingRaw, generated, { removed = [], scan = null } = {}) {
-  if (!existingRaw) return generated;
-  let old; try { old = JSON.parse(existingRaw); } catch { return generated; }
-  if (!old || !Array.isArray(old.lanes)) return generated;
+  let old;
+  if (existingRaw) { try { old = JSON.parse(existingRaw); } catch { /* no usable fleet to merge */ } }
+  const hasOld = Array.isArray(old?.lanes);
+  const oldPolicy = (hasOld && old.policy) || {};
+  const generatedPolicy = generated.policy || {};
+  const { orchestrator, allowOwnerLane, ...policy } = generatedPolicy;
+  if (!Object.hasOwn(policy, 'coordinators') && Object.hasOwn(oldPolicy, 'coordinators')) {
+    policy.coordinators = oldPolicy.coordinators;
+  }
+  for (const [key, value] of Object.entries({ orchestrator, allowOwnerLane })) {
+    if (value !== undefined) policy[key] = value;
+    else if (!Object.hasOwn(generatedPolicy, key) && Object.hasOwn(oldPolicy, key)) policy[key] = oldPolicy[key];
+  }
+  if (!hasOld) return { ...generated, policy };
   const byId = Object.fromEntries(old.lanes.map((l) => [l.agent, l]));
   // `dispatches` used to mean "this project has used the agent"; it read like
   // dispatcher support. Drop it on merge so a regenerated fleet cannot keep both.
@@ -528,15 +548,8 @@ export function mergeFleet(existingRaw, generated, { removed = [], scan = null }
     lanes.push(kept);
   }
   const runtime = { ...(old.runtime || {}), ...(generated.runtime || {}) };
-  const policy = { ...generated.policy };
   // The effective limit follows the lanes this file really has, kept ones included.
   if (Object.hasOwn(policy, 'maxConcurrent')) policy.maxConcurrent = effectiveMaxConcurrent(policy.maxConcurrentCeiling ?? null, lanes);
-  if (!Object.hasOwn(policy, 'coordinators') && Object.hasOwn(old.policy || {}, 'coordinators')) {
-    policy.coordinators = old.policy.coordinators;
-  }
-  if (!Object.hasOwn(policy, 'orchestrator') && Object.hasOwn(old.policy || {}, 'orchestrator')) {
-    policy.orchestrator = old.policy.orchestrator;
-  }
   if (Array.isArray(policy.coordinators)) policy.exclude = [...policy.coordinators];
   return { ...old, ...generated, policy, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
 }
@@ -757,6 +770,7 @@ export function buildPlan(s, scan, opts = {}) {
     changes.push({ target: [...entry.targets].join(',') || 'dotfile', kind: 'dotfile', file, before: entry.before, after: entry.after });
   }
 
+  let roles;
   for (const [name, cfg] of Object.entries(s.projects)) {
     if (!cfg.apply) continue;
     const proj = scan.projects.find((p) => p.name === name);
@@ -765,8 +779,16 @@ export function buildPlan(s, scan, opts = {}) {
     const before = read(file) || '';
     const fleet = mergeFleet(before, fleetJson(s, name, scan), { removed: cfg.removed, scan });
     const after = JSON.stringify(fleet, null, 2) + '\n';
+    const ownerProfile = fleet.policy.orchestrator;
+    const target = `project:${name}`;
     if (before !== after && (!before || withoutFleetStamp(before) !== withoutFleetStamp(after))) {
-      changes.push({ target: `project:${name}`, kind: 'fleet.json', file, before, after });
+      changes.push({ target, kind: 'fleet.json', file, before, after, ...(ownerProfile ? { ownerProfile, projectDir: proj.dir } : {}) });
+    } else if (ownerProfile) {
+      roles ??= loadRoles();
+      const owner = resolveOwner({ orchestrator: ownerProfile }, roles);
+      if (owner.ok && projectOwnerDrift(proj.dir, orchestratorProfiles(roles)[owner.profile])) {
+        changes.push({ target, kind: 'project owner', file, before, after: before, ownerProfile, projectDir: proj.dir });
+      }
     }
 
     // Keep the generated schema docs' lane tables in sync with the strategy. A doc with
@@ -884,12 +906,30 @@ export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
 
 export function applyPlan(plan, { confirm = false, force = false } = {}) {
   if (!confirm) return { applied: false, reason: 'preview only' };
-  const result = applyProviders({ targets: [{ target: defaultTarget(), changes: plan.changes }], pending: plan.pending }, { yes: true, force });
+  const changes = plan.changes.filter((c) => c.kind !== 'project owner');
+  const result = applyProviders({ targets: [{ target: defaultTarget(), changes }], pending: plan.pending }, { yes: true, force });
+  const written = new Set(result.written.map((w) => w.file));
+  const projectOwners = [];
+  let roles;
+  for (const c of plan.changes) {
+    if (!c.ownerProfile || (c.kind === 'fleet.json' && !written.has(c.file))) continue;
+    if (read(c.file) !== c.after) {
+      result.refused.push({ file: c.file, reason: 'fleet changed before applying project owner' });
+      continue;
+    }
+    roles ??= loadRoles();
+    const owner = resolveOwner({ orchestrator: c.ownerProfile }, roles);
+    // The resolver returns identity and model. The stored profile also has Claude's effort and fallbacks.
+    const applied = owner.ok ? applyProjectOwner(c.projectDir, orchestratorProfiles(roles)[owner.profile]) : owner;
+    projectOwners.push({ project: c.target.slice('project:'.length), profile: owner.profile, agent: owner.agent, ...applied });
+    if (!applied.ok) result.errors.push({ file: applied.path || c.file, error: applied.error });
+  }
   // A removal Apply carried out must not stay pending: report a failure to clear it instead of success.
-  try { pruneRemovedAfterApply(plan.changes, result.written); } catch (e) {
+  try { pruneRemovedAfterApply(changes, result.written); } catch (e) {
     result.errors.push({ file: P.DATA_FILE, error: 'could not clear the removal markers Apply carried out: ' + String((e && e.message) || e) });
   }
   return { applied: result.errors.length === 0 && result.refused.length === 0, written: result.written, at: TS(),
+    ...(projectOwners.length ? { projectOwners } : {}),
     ...(result.pending.length ? { pending: result.pending } : {}),
     ...(result.errors.length ? { errors: result.errors } : {}),
     ...(result.refused.length ? { refused: result.refused } : {}) };

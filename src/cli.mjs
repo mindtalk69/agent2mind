@@ -1,4 +1,4 @@
-import { scanAll } from './scan.mjs';
+import { scanAll, scanProjectInventory } from './scan.mjs';
 import { fleetHealth, parseRoutingLog, spendFromSessions, gateStats } from './health.mjs';
 import * as S from './strategy.mjs';
 import { scaffold, scaffoldStacks, bootstrapPlan, bootstrapApply } from './scaffold.mjs';
@@ -12,6 +12,8 @@ import { docsOwner, ORCHESTRATOR_START, upsertOrchestrator } from './orchestrato
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
 import { validateLane, readFleet, selectLane, laneRunModel, pinRunEvidence } from './lane.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
+import { resolveOwner } from './orchestrator-owner.mjs';
+import { orchestratorLaunchCommand } from './role-apply.mjs';
 import { auditMarkdown, dispatchRuns } from './fleet-audit.mjs';
 import { runFleetAudit } from './audit-schedule.mjs';
 import { evaluateAssignment, assignmentRecord, appendAssignmentRecord, defaultAssignmentLog, completeException, isPreparationTask } from './delegation.mjs';
@@ -109,6 +111,24 @@ if (cmd === 'apply') {
   const res = S.applyPlan(plan, { confirm: yes });
   console.log(JSON.stringify(res, null, 2));
   process.exit(res.applied ? 0 : 1);
+}
+if (cmd === 'orchestrator') {
+  const name = process.argv[3];
+  if (!name) { console.error('usage: node src/cli.mjs orchestrator <project>'); process.exit(2); }
+  const project = (await scanProjectInventory()).find((p) => p.name === name);
+  if (!project) { console.error(`unknown project: ${name}`); process.exit(2); }
+  if (!Array.isArray(project.fleet?.lanes)) {
+    console.error(`missing or invalid fleet.json at ${project.fleetPath}`);
+    process.exit(2);
+  }
+  const owner = resolveOwner(project.fleet.policy);
+  if (!owner.ok) { console.error(owner.error); process.exit(2); }
+  try {
+    const launch = orchestratorLaunchCommand(owner, path.resolve(project.dir));
+    console.log(`Profile: ${owner.profile}`);
+    console.log(launch);
+  } catch (e) { console.error(e.message); process.exit(2); }
+  process.exit(0);
 }
 if (cmd === 'key') {
   const sub = process.argv[3] || 'show';
@@ -1150,4 +1170,4 @@ if (cmd === 'export') {
   process.exit(0);
 }
 if (cmd === 'jev') process.exitCode = await runJevReplay(process.argv.slice(3));
-else console.log('usage: node src/cli.mjs scan|plan|apply|export|ladder|context|lane|assign|workplan|coordinate|coordination|jev|claude-hooks|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
+else console.log('usage: node src/cli.mjs scan|plan|apply|orchestrator|export|ladder|context|lane|assign|workplan|coordinate|coordination|jev|claude-hooks|sweeps|policy|bootstrap|tooling|key|provider|new|stacks [--yes] [--all] [--json] [--strict] [--claude-md]');
