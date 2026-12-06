@@ -6,6 +6,7 @@ import { buildCapacity, laneModelAvailability } from './capacity.mjs';
 import { readProviderCredits } from './provider-credit.mjs';
 import { delegationPolicy } from './delegation.mjs';
 import { canonicalTypes } from './ladder.mjs';
+import { defaultCoordinators } from './orchestrator-owner.mjs';
 
 const ORID = (id) => String(id || '').replace(/^openrouter\//, '');
 const cleanPrice = (v) => (Number.isFinite(v) && v >= 0 ? v : null);
@@ -277,7 +278,7 @@ export function buildCapabilities({
     generatedAt,
     policy: {
       maxAgents: policy?.maxAgents ?? null,
-      coordinators: policy?.coordinators || ['claude', 'hermes', 'jev'],
+      coordinators: policy?.coordinators || defaultCoordinators(policy),
       rules,
       delegation
     },

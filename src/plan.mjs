@@ -19,8 +19,8 @@
 //   - amendments that preserve completed work and isolate affected tasks;
 //   - failure return to the Orchestrator and explicit recovery authorization.
 //
-// Everything except createPlanStore/append is pure, so tests, the CLI, the
-// assessment pipeline and the scheduler share one implementation.
+// Tests, the CLI, the assessment pipeline and the scheduler share this
+// implementation of plan transitions and dispatch checks.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,6 +29,7 @@ import { withFileLock } from './file-lock.mjs';
 import * as P from './paths.mjs';
 import { laneFreshness } from './capacity.mjs';
 import { lintTaskTypes } from './task-type-lint.mjs';
+import { defaultCoordinators, NON_WORKER_COORDINATORS } from './orchestrator-owner.mjs';
 
 export const SCHEMA_VERSION = 1;
 
@@ -109,12 +110,12 @@ export const HERMES_PLAN_LABELS = Object.freeze({
   cancelled: 'Cancelled'
 });
 
-export const NON_WORKER_COORDINATORS = Object.freeze(['hermes', 'jev']);
+export { NON_WORKER_COORDINATORS };
 export const DEFAULT_COORDINATORS = Object.freeze(['claude', 'hermes', 'jev']);
 
-export function resolveCoordinators(policy) {
+export function resolveCoordinators(policy, roles) {
   const value = policy?.coordinators;
-  if (value == null) return { coordinators: new Set(DEFAULT_COORDINATORS), error: null };
+  if (value == null) return { coordinators: new Set(defaultCoordinators(policy, roles)), error: null };
   if (!Array.isArray(value) || !Array.from(value).every((id) => typeof id === 'string' && id.trim() !== '' && id === id.trim() && id === id.toLowerCase())) {
     return { coordinators: new Set(DEFAULT_COORDINATORS), error: 'policy.coordinators must be an array of non-empty lowercase strings' };
   }
@@ -568,7 +569,10 @@ export function validatePlan(plan, { workers = null, fleet = null, policy = {}, 
   }
   const blocking = [];
   const advisory = [];
-  const { coordinators, error: coordinatorError } = resolveCoordinators({ coordinators: policy?.coordinators ?? fleet?.policy?.coordinators });
+  const { coordinators, error: coordinatorError } = resolveCoordinators({
+    coordinators: policy?.coordinators ?? fleet?.policy?.coordinators,
+    orchestrator: policy?.orchestrator ?? fleet?.policy?.orchestrator
+  });
   if (coordinatorError) blocking.push(finding('invalid-coordinators', coordinatorError));
   if (nonWorkerLanes(fleet?.lanes) || nonWorkerLanes(workers)) blocking.push(finding('invalid-coordinators', 'hermes and jev are non-worker coordinators and cannot have worker lanes'));
   if (!p) {

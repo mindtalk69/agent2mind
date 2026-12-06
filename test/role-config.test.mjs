@@ -94,6 +94,29 @@ test('saveRoles / loadRoles round-trips and backs up; restore rolls back', () =>
   assert.equal(loadRoles({ file }).roles.reviewer.reviewerPolicy, 'advisory', 'restored previous version');
 });
 
+test('a load/save round-trip preserves optional orchestrator profile fields', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-roles-profiles-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'roles.json');
+  const profiles = {
+    orchestratorProfiles: { 'gpt-lead': { agent: 'codex', provider: 'openai', model: 'fixture-model', fallback: ['fixture-fallback'], reasoningEffort: 'high' } },
+    defaultOrchestratorProfile: 'gpt-lead'
+  };
+
+  for (const fields of [profiles, { orchestratorProfiles: profiles.orchestratorProfiles }, { defaultOrchestratorProfile: profiles.defaultOrchestratorProfile }, {}]) {
+    fs.writeFileSync(file, JSON.stringify({ roles: {}, ...fields }));
+    const loaded = loadRoles({ file });
+    const saved = saveRoles(loaded, { file, backup: false });
+    const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (const config of [loaded, saved, written]) {
+      for (const key of Object.keys(profiles)) {
+        assert.equal(Object.hasOwn(config, key), Object.hasOwn(fields, key), key);
+        assert.deepEqual(config[key], fields[key]);
+      }
+    }
+  }
+});
+
 test('rolesConfigured is false until every required role is explicitly set', () => {
   assert.equal(rolesConfigured({}), false, 'fresh is not configured');
   const { roles } = normalizeRoles({});

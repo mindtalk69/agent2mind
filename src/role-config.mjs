@@ -83,7 +83,10 @@ export function normalizeRoles(raw = {}) {
   const src = raw && typeof raw === 'object' && raw.roles && typeof raw.roles === 'object' ? raw.roles : (raw || {});
   const roles = {};
   for (const id of ROLES) roles[id] = normalizeRole(id, src[id]);
-  return { version: 1, roles };
+  const out = { version: 1, roles };
+  if (raw?.orchestratorProfiles !== undefined) out.orchestratorProfiles = raw.orchestratorProfiles;
+  if (raw?.defaultOrchestratorProfile !== undefined) out.defaultOrchestratorProfile = raw.defaultOrchestratorProfile;
+  return out;
 }
 
 export function loadRoles({ file = rolesFile() } = {}) {
@@ -96,14 +99,14 @@ export function loadRoles({ file = rolesFile() } = {}) {
 
 export function saveRoles(data, { file = rolesFile(), backup = true } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const roles = normalizeRoles(data).roles;
-  const next = JSON.stringify({ version: 1, updated: new Date().toISOString(), roles }, null, 2) + '\n';
+  const { version, ...config } = normalizeRoles(data);
+  const next = JSON.stringify({ version, updated: new Date().toISOString(), ...config }, null, 2) + '\n';
   const before = read(file);
   const saved = backup && before ? backupFile(file) : null;
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   fs.writeFileSync(tmp, next, { mode: 0o644 });
   fs.renameSync(tmp, file);
-  return { file, backup: saved, roles };
+  return { file, backup: saved, ...config };
 }
 
 // Runtime view: stored value, else DEFAULT_ROLES, else null. Never empty.
