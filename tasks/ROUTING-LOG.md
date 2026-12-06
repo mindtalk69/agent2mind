@@ -402,3 +402,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-06 | pi | research | docs/research/2026-12-06-laya-decision-provider.md | dispatched | role-profiles R0 Laya local/MCP vs JEV
 2026-12-06 | muse | ui | docs/design/2026-12-06-dashboard-refine.md | dispatched | role-profiles R4 dashboard design pass (operator prefers muse)
 2026-12-06 | ops | — | agent2mind.service | restarted | 7317 restarted 15:18Z with quality-ladder Q1+Q2 (no workers in its cgroup)
+2026-12-06 | dsh | research | docs/research/2026-12-06-laya-decision-provider.md | dispatched | role-profiles R0 (rp-r0-laya-research-h) after pi 429 and omp undispatchable; dsh + omp added to rules.research, omp lane gains research (operator)
+2026-12-06 | ops | — | fleet-geo-mcp docs/agents/fleet.json + bootstrap | configured | lanes goose/qwen core, muse research, codebuddy review (operator); scaffolding uncommitted
