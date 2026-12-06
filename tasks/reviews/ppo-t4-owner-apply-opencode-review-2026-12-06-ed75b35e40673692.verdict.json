@@ -1,0 +1,45 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t4-owner-apply",
+  "base": "9ffec16d7a03a2a36e9f0cd8873b4cc8b2a44204",
+  "head": "a35700a91427e63a89b4bb31269ce1c4e60033bd",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "README.md",
+      "line": 282,
+      "summary": "Apply's new <project>/.claude/settings.json write target and the new 'node src/cli.mjs orchestrator <project>' command are missing from README's 'What it writes' list and GUIDE.md, against the repo's keep-the-docs-honest rule."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 919,
+      "summary": "Clearing an owner (orchestrator: null) cleans only fleet.json; the project's .claude/settings.json keeps the last profile's model/effortLevel/fallbackModel, so Claude sessions in that project still run the stale pinned model (encoded as intended by the test)."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 787,
+      "summary": "A reconcile-only 'project owner' change with after === before shows in 'node src/cli.mjs plan' as an identical-content file change and counts toward 'would change', though fleet.json bytes never change."
+    }
+  ],
+  "checks": [
+    "node --check src/strategy.mjs src/role-apply.mjs src/cli.mjs -> all pass",
+    "node --test test/strategy.test.mjs test/role-apply.test.mjs test/orchestrator-launch.test.mjs -> 41 tests, 0 failures",
+    "npm test -> 2317 tests, 0 failures",
+    "Full diff read; mergeFleet clear-vs-preserve contract (own undefined for explicit null) traced against fleetJson, buildPlan, applyPlan and the scaffold/server callers",
+    "writeClaudeRole behavior-change audit: implicit home path keeps always-write semantics; explicit path adds ENOENT tolerance, object guard, byte-identical skip and tmp cleanup; existing role-apply tests unchanged and green",
+    "orchestratorLaunchCommand agent set {claude, codex, agy} cross-checked against ORCHESTRATOR_RUNTIMES in src/role-capabilities.mjs; dir/model pass through shellQuote",
+    "applyProjectOwner guards verified: .claude symlink and non-regular settings refused before write; global settings asserted untouched in tests",
+    "Downstream consumers checked: pruneRemovedAfterApply filters non-fleet kinds, redactPlan carries no secrets in the new fields, provider apply never sees reconcile changes"
+  ],
+  "unverified": [
+    "node src/cli.mjs orchestrator run against a real scanned project on this machine (only the spawned-process fixture test)",
+    "server /api plan/apply routes that call buildPlan/applyPlan with filtered change sets, reviewed by reading only",
+    "rename-based atomic write behavior on non-Linux platforms"
+  ]
+}
