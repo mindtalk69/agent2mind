@@ -53,7 +53,7 @@ npm test
 ```
 
 ## Reviewer findings
-- (filled by the orchestrator at submit time if the independent review reports blocking items)
+- None blocking (codebuddy and opencode accepted). opencode notes N1–N5 are nonblocking and stay out of scope; they are logged as follow-ups.
 
 ## Recovery
 - Budget: maxAttempts 1.
