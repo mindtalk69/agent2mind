@@ -43,6 +43,10 @@ for (const agent of ['claude', 'codex']) {
 }
 fs.mkdirSync(path.join(home, '.codebuddy'), { recursive: true });
 fs.writeFileSync(path.join(home, '.codebuddy', 'settings.json'), JSON.stringify({ model: 'hy3' }));
+// Keep agy absent from the scan, even on hosts where it is installed.
+fs.writeFileSync(path.join(dir, 'agents.json'), JSON.stringify({ agents: [
+  { id: 'codex', bin: 'codex' }, { id: 'codebuddy', bin: 'codebuddy' }
+] }));
 // listed: object model rows (one with a deployment); free: empty array; legacy: no models key.
 const listedModels = [{ id: 'listed-model-a', deployment: 'dep-a' }, { id: 'listed-model-b' }];
 fs.writeFileSync(registry, JSON.stringify({ version: 1, providers: [
@@ -267,6 +271,14 @@ test('roles save rejects invalid explicit profiles without writing', async () =>
   }
 });
 
+test('roles save rejects an invalid default profile without a profile map in the request', async () => {
+  const before = fs.readFileSync(rolesFile, 'utf8');
+  const res = await post('/api/roles/save', { roles: {}, defaultOrchestratorProfile: 'missing-profile' });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).errors.join('\n'), /unknown defaultOrchestratorProfile/);
+  assert.equal(fs.readFileSync(rolesFile, 'utf8'), before);
+});
+
 test('orchestrator profiles can be created, listed and deleted with backups', async () => {
   const create = await post(profilesRoute, { name: 'codex-lead', profile: codexProfile });
   assert.equal(create.status, 200);
@@ -326,7 +338,7 @@ test('project owner selection writes strategy only and prevents deleting the sel
   const cleared = await clear.json();
   assert.equal(cleared.profile, null);
   assert.equal(cleared.owner.profile, 'opus');
-  assert.equal(Object.hasOwn(projectStrategy().policy, 'orchestrator'), false);
+  assert.equal(projectStrategy().policy.orchestrator, null);
   assert.equal(fs.readFileSync(projectFile, 'utf8'), fleet);
 });
 
@@ -354,4 +366,17 @@ test('a project owner may only share a worker lane when fleet policy allows it',
   assert.equal(allow.status, 200);
   const saved = JSON.parse(fs.readFileSync(strategyFile, 'utf8'));
   assert.equal(saved.projects['allowed-owner-lane'].policy.orchestrator, 'codex-lead');
+});
+
+test('legacy roles save keeps a stored profile whose agent is absent from the scan', async () => {
+  const orchestratorProfiles = { gemini: { agent: 'agy', provider: 'native', model: 'gemini-4-hydrogen-high' } };
+  const defaultOrchestratorProfile = 'gemini';
+  fs.writeFileSync(rolesFile, JSON.stringify({ orchestratorProfiles, defaultOrchestratorProfile }));
+
+  const res = await post('/api/roles/save', { roles: { hermes: { provider: 'listed', model: 'listed-model-a' } } });
+  assert.equal(res.status, 200);
+  const saved = JSON.parse(fs.readFileSync(rolesFile, 'utf8'));
+  assert.deepEqual(saved.orchestratorProfiles, orchestratorProfiles);
+  assert.equal(saved.defaultOrchestratorProfile, defaultOrchestratorProfile);
+  assert.equal(saved.roles.hermes.model, 'listed-model-a');
 });

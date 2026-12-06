@@ -809,14 +809,9 @@ const server = http.createServer(async (req, res) => {
         return json(res, 400, { ok: false, errors: ['roles save requires an object'] });
       }
       const profileKeys = ['orchestratorProfiles', 'defaultOrchestratorProfile'];
-      let current = RC.loadRoles();
-      let scan;
-      if (profileKeys.some((key) => Object.hasOwn(b, key) || Object.hasOwn(current, key))) {
-        ({ scan } = await state());
-        // Read again after the scan so a concurrent profile edit survives a legacy save.
-        current = RC.loadRoles();
-      }
-      const merged = { ...current, roles: b.roles };
+      const scan = profileKeys.some((key) => Object.hasOwn(b, key)) ? (await state()).scan : null;
+      // Load after any scan so concurrent edits to omitted profile fields survive the merge.
+      const merged = { ...RC.loadRoles(), roles: b.roles };
       for (const key of profileKeys) {
         if (Object.hasOwn(b, key)) merged[key] = b[key];
       }
@@ -885,9 +880,7 @@ const server = http.createServer(async (req, res) => {
       if (!ok) return json(res, 400, { ok, errors });
       const strategy = S.loadStrategy(scan);
       const config = Object.hasOwn(strategy.projects, name) ? strategy.projects[name] : {};
-      const policy = { ...config?.policy };
-      if (profile === null) delete policy.orchestrator;
-      else policy.orchestrator = profile;
+      const policy = { ...config?.policy, orchestrator: profile };
       strategy.projects = { ...strategy.projects, [name]: { ...config, policy } };
       S.saveStrategy(strategy);
       cache = { at: 0, value: null };
