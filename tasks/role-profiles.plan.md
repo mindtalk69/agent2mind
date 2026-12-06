@@ -1,6 +1,6 @@
 # Plan: profiles for the decision and reviewer roles; a UI/UX refine
 
-Plan id: `role-profiles`; revision 1; state: draft (the operator confirmed the design on 2026-12-06;
+Plan id: `role-profiles`; revision 2; state: draft (the operator confirmed the design on 2026-12-06;
 the order of dispatch waits for a go).
 
 ## Operator decisions (2026-12-06)
@@ -11,6 +11,14 @@ the order of dispatch waits for a go).
   - **Laya service**: the hosted Laya Studio, reachable as MCP tools in Claude sessions;
   - **Laya local**: <https://github.com/NandhaKishorM/laya>, Apache-2.0, `pip install laya`;
     `laya-serve` serves `POST /v1/systemone` with a "Jev-compatible wire protocol".
+
+  **Laya can also be reached over MCP** (operator, 2026-12-06):
+  - the local package ships `laya-mcp-server` (stdio);
+  - the hosted service is an MCP server: in Claude sessions, `mcp__laya__decide`, `classify`,
+    `yes_no`, `score`, `guard_check`.
+
+  A Laya profile therefore names a transport: `http` (`/v1/systemone`) or `mcp` (a stdio command,
+  or a remote MCP URL).
 
   These become decision profiles with an order of fallbacks. One profile is the global default; a
   project may pick another.
@@ -33,9 +41,9 @@ the order of dispatch waits for a go).
 ## Tasks (through Hermes; codex excluded until 2026-12-10 via `recovery.excludeAgents`)
 | # | Task | Type | Impact | Lane | Depends on |
 |---|---|---|---|---|---|
-| R0 | Research: install laya locally in a scratch venv outside the repo. Measure CPU latency and memory. Run 20 past routing decisions from `assessments.jsonl` through laya-serve and JEV, and compare the outcomes. Check `/v1/systemone` field compatibility with `src/jev.mjs` parsing. Cost of the Laya service per check | research | low | pi or omp | none |
+| R0 | Research: install laya locally in a scratch venv outside the repo. Measure CPU latency and memory. Run 20 past routing decisions from `assessments.jsonl` through laya-serve and JEV, and compare the outcomes. Check `/v1/systemone` field compatibility with `src/jev.mjs` parsing. Compare the MCP transport (local `laya-mcp-server`, and the hosted Laya MCP) with HTTP: tool names, request and response shape, latency, auth. Cost of the Laya service per check | research | low | pi or omp | none |
 | R1 | Decision profiles: `decisionProfiles` and `defaultDecisionProfile` in roles.json, each `{ provider: jev\|ms-decision\|laya-service\|laya-local, endpoint?, model?, fallback: [profile...] }`; validation; project pick `policy.decision`; the assessor resolves the profile per project. JEV and MS Decision behave as today | core | high | goose or qwen | none |
-| R2 | Laya providers: `laya-local` as the JEV client with a configurable endpoint; `laya-service` adapter per R0's findings | core | high | goose or qwen | R0, R1 |
+| R2 | Laya providers: `laya-local` as the JEV client with a configurable endpoint (`http`), plus an `mcp` transport (an MCP client over stdio or remote, calling the decide tool); `laya-service` per R0's findings | core | high | goose or qwen | R0, R1 |
 | R3 | Reviewer profiles: `reviewerProfiles` (`{ mode: lanes }` or `{ mode: dedicated, agent, model }`); project pick `policy.reviewer`; `reviewersFor` honours it | core | high | goose or qwen | none (after quality-ladder Q3 if both touch `src/assessment.mjs`) |
 | R4 | UI/UX design pass on the web dashboard: Settings (role cards, profile sections, project owner/decision/reviewer pickers) and the overall layout. Deliver `docs/design/2026-12-06-dashboard-refine.md` with screenshots or mockups and a problem list; **no code** | ui (design) | low | muse | none |
 | R5 | Implement the approved R4 design, including a single profiles pattern shared by every role | ui | moderate | muse | R4 approved, R1, R3 |
