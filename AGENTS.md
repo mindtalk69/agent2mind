@@ -63,10 +63,16 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
     role check: (1) the role's runtime can run the model (Claude Code runs Anthropic models only; a
     GPT orchestrator runs in Codex), (2) live test, (3) the role's minimum class, (4) JEV confirms the
     candidate meets that class. A failed or escalated check blocks Apply unless the operator overrides
-    with a recorded reason. Planned: named role **profiles** (a full role set each, checked when
-    saved); a project picks a profile by name in its `fleet.json`, never raw provider/model/executable
-    values. Never edit `data/roles.json`, `~/.claude/settings.json` or `~/.hermes/config.yaml` model
-    fields by hand or from a worker task.
+    with a recorded reason. The orchestrator is per project: `data/roles.json` holds named
+    orchestrator **profiles** (agent, provider, model, fallback, reasoning effort), each checked on
+    save (runtime↔provider fit, top-tier minimum class, agent ready with the model listed); a project
+    picks one profile by name in its `fleet.json` `policy.orchestrator`, never raw
+    provider/model/executable values. One project has one owner; several projects can have different
+    owners. The coordinator list is derived from the owner at read time (`[owner agent, hermes, jev]`
+    in `src/orchestrator-owner.mjs`); nothing is rewritten. Start the owner session with
+    `node src/cli.mjs orchestrator <project>` so `A2M_ORCHESTRATOR_AGENT` is set. Never edit
+    `data/roles.json`, `~/.claude/settings.json` or `~/.hermes/config.yaml` model fields by hand or
+    from a worker task.
 
 13. **The orchestrator implements only as a last resort (operator, 2026-11-30).** Every executable task,
     including small fixes, CSS, config/data edits and review findings, goes to Hermes as a task package

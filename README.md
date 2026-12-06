@@ -289,6 +289,8 @@ menu that would fail.
    `*_DEPLOYMENT_NAME` scalar that already named the old model), only when goose uses a custom
    provider. Fallback provider blocks and extensions are untouched, and `GOOSE_FLAGS` stops
    carrying `--model`.
+8. `<project>/.claude/settings.json` — the project owner's model, only when the owner agent is
+   claude (codex and agy owners pass their model as a launch flag instead).
 
 **Export strategy** (header) saves the current strategy first, then downloads `STRATEGY.md` — a
 human-readable fleet report, not an importable config. The machine-readable state remains
@@ -415,6 +417,7 @@ node src/cli.mjs bootstrap sim-koreksi       # fill whatever is missing (dry run
 node src/cli.mjs policy sim-koreksi          # only the orchestration policy + root docs (dry run)
 node src/cli.mjs policy --all --yes          # place/refresh root pointers in every fleet project
 node src/cli.mjs policy --all --yes --refresh  # refresh managed policy bodies, preserve project-specific sections (600 backups)
+node src/cli.mjs orchestrator sim-koreksi  # print this project's owner launch command
 ```
 
 ## Project documents and the LLM-wiki pattern

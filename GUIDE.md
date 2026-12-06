@@ -502,6 +502,14 @@ top-up and clear command in the detail.
 Every model use is logged to `<state>/model-usage.jsonl` (readable at `/api/roles/usage`) with the
 configured model, the actual model, and whether a fallback transition occurred.
 
+### 4.12 Per-project orchestrator owners
+
+Each project has one orchestrator owner. Create a profile in **Settings** (agent claude, codex or
+agy, plus provider, model, fallback and effort — checked on save), pick it on the project row, then
+Apply. The owner dropdown shows "pending Apply" until Apply runs. A claude owner writes the project
+`.claude/settings.json`; codex and agy owners pass their model as a launch flag. Start the owner
+session with the printed command: `node src/cli.mjs orchestrator <project>`.
+
 ### Project sweeps on a schedule
 
 Hermes cron jobs can run a bounded sweep for any project. The planner does not hard-code `sapa-bnn`:
