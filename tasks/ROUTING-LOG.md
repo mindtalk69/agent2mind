@@ -395,3 +395,6 @@ this repository yet; the ladder stays absent until one does.
 2026-12-06 | opencode | tests | Q1 fix (-b) | dropped | opencode headless run had no edit/write/bash tools; diff left in .agent.log, 0 commits (lane config issue)
 2026-12-06 | pi | tests | Q1 fix (-c) | dispatched | operator: use pi/omp; JEV unsure p=0.43 best; 8 test files
 2026-12-06 | qwen | tests | Q1 fix (-d) | dispatched | pi Azure 429 (rate limit); moved to qwen (JEV accepted)
+2026-12-06 | pi->codebuddy | review | tasks/reviews/ql-q1-jev-advisory-routine-fix-d-pi-review-2026-12-06-bb438b5f200110cf.md tasks/reviews/ql-q1-jev-advisory-routine-fix-d-pi-review-2026-12-06-bb438b5f200110cf.verdict.json | auto-reassigned | rate_limit: gate reviewer failed before producing a verdict (hermes, hermes (review gate))
+2026-12-06 | opencode->pi | review | tasks/reviews/ql-q1-jev-advisory-routine-fix-d-opencode-review-2026-12-06-bb438b5f200110cf.md tasks/reviews/ql-q1-jev-advisory-routine-fix-d-opencode-review-2026-12-06-bb438b5f200110cf.verdict.json | auto-reassigned | network: gate reviewer failed before producing a verdict (hermes, hermes (review gate))
+2026-12-06 | codex+goose | core | src/review-gate.mjs src/assessment.mjs src/runtimes/a2a.mjs docs/review-verdict.md tests | merged | quality-ladder Q2 verdict-only review; codebuddy accept; 2338/0 merged; operator accept
