@@ -417,7 +417,7 @@ node src/cli.mjs bootstrap sim-koreksi       # fill whatever is missing (dry run
 node src/cli.mjs policy sim-koreksi          # only the orchestration policy + root docs (dry run)
 node src/cli.mjs policy --all --yes          # place/refresh root pointers in every fleet project
 node src/cli.mjs policy --all --yes --refresh  # refresh managed policy bodies, preserve project-specific sections (600 backups)
-node src/cli.mjs orchestrator sim-koreksi  # print this project's owner launch command
+node src/cli.mjs orchestrator sim-koreksi    # print this project's owner launch command
 ```
 
 ## Project documents and the LLM-wiki pattern

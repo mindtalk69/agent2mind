@@ -64,7 +64,8 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
     GPT orchestrator runs in Codex), (2) live test, (3) the role's minimum class, (4) JEV confirms the
     candidate meets that class. A failed or escalated check blocks Apply unless the operator overrides
     with a recorded reason. The orchestrator is per project: `data/roles.json` holds named
-    orchestrator **profiles** (agent, provider, model, fallback, reasoning effort), each checked on
+    orchestrator **profiles** (agent, provider, model, fallback, and reasoning effort — accepted for
+    claude profiles only; codex and agy profiles refuse it), each checked on
     save (runtime↔provider fit, top-tier minimum class, agent ready with the model listed); a project
     picks one profile by name in its `fleet.json` `policy.orchestrator`, never raw
     provider/model/executable values. One project has one owner; several projects can have different
