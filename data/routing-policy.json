@@ -11,7 +11,7 @@
     "api": ["opencode", "dsh", "goose", "codex", "agy"],
     "tail": ["dsh", "pi", "goose", "opencode", "grok", "kimi"],
     "migration": ["muse", "dsh", "opencode", "codex"],
-    "research": ["agy", "muse", "pi", "opencode", "kimi", "omp"],
+    "research": ["agy", "muse", "pi", "opencode", "kimi", "omp", "dsh"],
     "review": ["agy", "codebuddy", "muse", "dsh", "opencode"]
   },
   "autoDispatch": {
