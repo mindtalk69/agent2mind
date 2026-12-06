@@ -1,0 +1,33 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-fu-a-owner-routing",
+  "base": "efea3cd993ca2c69d9c4cda6ff2662b3dc89a052",
+  "head": "0c9476de97a09c1a246fadbdb2baa5a3bdb1dbdc",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 962,
+      "summary": "The per-lane hold list truncates at six ineligible lanes with no truncation indicator, so larger hold lists silently drop lanes."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1406,
+      "summary": "hermes.acknowledged, assignment.verified and the timeout blocked emissions still hardcode to 'claude' instead of the project owner, now inconsistent with the owner-routing principle this change establishes (out of this task's scope)."
+    }
+  ],
+  "checks": [
+    "git diff efea3cd 0c9476d read in full; surrounding projectOwner/emitReport/decide/localEligibility code traced",
+    "node --test test/orchestrator-routing.test.mjs test/assessment.test.mjs -> 73 tests, 73 pass, 0 fail",
+    "npm test -> 2325 tests, 2325 pass, 0 fail, 0 skipped",
+    "Consumers verified: inboxNotices report shapes (src/notices.mjs), display-only readers of local.reasons, autoRecovery data readers, resolveOwner fallback guarantees a string owner agent"
+  ],
+  "unverified": [
+    "Dashboard/CLI rendering of blocked reasons outside src/notices.mjs (public/) not inspected",
+    "Runtime behavior when readRoles throws mid-run reasoned from the try/catch + fallback chain, not exercised with a faulting stub"
+  ]
+}
