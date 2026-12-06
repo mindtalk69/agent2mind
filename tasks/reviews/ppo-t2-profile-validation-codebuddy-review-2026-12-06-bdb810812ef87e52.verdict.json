@@ -1,0 +1,21 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/kimi-k3.1-pro",
+  "task": "ppo-t2-profile-validation",
+  "base": "0669b007adaecce2b359258c5966472776256c1d",
+  "head": "81e8c43659e9d06c1d86e13e0e06f839386d641c",
+  "findings": [],
+  "checks": [
+    "Inspected the exact requested diff and surrounding owner/config context; required exports and rules match the brief, and existing role behavior and assertions are unchanged.",
+    "node --check src/role-validate.mjs && node --check src/role-capabilities.mjs -> passed",
+    "node --test test/role-validate.test.mjs test/role-capabilities.test.mjs test/role-config.test.mjs test/orchestrator-owner.test.mjs -> passed (41 tests, 0 failures)",
+    "npm test -> passed (2270 tests, 0 failures)",
+    "git diff --check 0669b007adaecce2b359258c5966472776256c1d 81e8c43659e9d06c1d86e13e0e06f839386d641c -> passed",
+    "Malformed-value smoke probes for documented profile and profile-collection fields -> structured validation errors without throwing"
+  ],
+  "unverified": [
+    "Live provider registries, installed-agent scans, and real runtime launches were not exercised.",
+    "Save/apply and HTTP API integration are outside this T2 diff and were not exercised.",
+    "Inputs outside the documented project contract of a lanes array were not treated as acceptance criteria."
+  ]
+}
