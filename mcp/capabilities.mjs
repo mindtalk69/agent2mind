@@ -294,7 +294,7 @@ function toolList() {
     },
     {
       name: 'coordination_inbox',
-      description: 'Read supervisor notifications: objectives awaiting Hermes acknowledgment, JEV checks without results, dispatch requests without acknowledgments, and failures awaiting an Orchestrator decision. Supervision runs in the backend even when no dashboard is open.',
+      description: 'Read supervisor notifications: objectives awaiting Hermes acknowledgment, JEV checks without results, dispatch requests without acknowledgments, and failures awaiting an Orchestrator decision. Supervision runs in the backend even when no dashboard is open. A2M_ORCHESTRATOR_AGENT can be set by an orchestrator session to see only its projects.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -401,7 +401,7 @@ async function callTool(name, args) {
     return textResult({ ...derived, warnings: read.warnings, context: baseContext(null) });
   }
   if (name === 'coordination_inbox') {
-    const inbox = readCoordinationInbox({ limit: args.limit || 50 });
+    const inbox = readCoordinationInbox({ limit: args.limit || 50, owner: process.env.A2M_ORCHESTRATOR_AGENT || undefined });
     return textResult({ ...inbox, context: baseContext(null) });
   }
   if (name === 'model_feedback') {
