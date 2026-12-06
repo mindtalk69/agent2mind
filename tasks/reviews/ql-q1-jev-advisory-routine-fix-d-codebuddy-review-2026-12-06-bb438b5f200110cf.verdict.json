@@ -1,0 +1,19 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/kimi-k3.1-pro",
+  "task": "ql-q1-jev-advisory-routine-fix-d",
+  "base": "d6178c1fd1e34994bc8f69b4182174a1019c35a3",
+  "head": "2f729bb8b84db35f02ebda06aa57807909a6b83a",
+  "findings": [],
+  "checks": [
+    "Confirmed worktree HEAD equals reviewed head 2f729bb8b84db35f02ebda06aa57807909a6b83a",
+    "Exact unified diff inspection -> 7 test files only; no src changes and no assertion lines changed",
+    "Surrounding-context inspection -> 35 affected hold-based tests pin advisoryRoutine false directly or through shared helpers",
+    "git diff --check d6178c1fd1e34994bc8f69b4182174a1019c35a3 2f729bb8b84db35f02ebda06aa57807909a6b83a -> passed",
+    "npm test -> 2342 tests, 2342 passed, 0 failed, 0 cancelled, 0 skipped, 0 todo (45.734s)"
+  ],
+  "unverified": [
+    "Live external JEV/provider integrations were not separately exercised; the relevant tests use mocked assessors",
+    "No lint script is defined in package.json, so no separate linter was run"
+  ]
+}
