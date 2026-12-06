@@ -24,10 +24,16 @@ This shape needs a **loopback-bound instance** (`./bin/serve.sh`). The systemd u
 tailnet IP instead; its Serve target must be that same address, not `127.0.0.1`.
 
 ```bash
-cd ~/projects/agent2mind && ./bin/serve.sh &        # loopback, no token
+cd ~/projects/agent2mind && A2M_ALLOWED_HOSTS=mlk-server.tailabef2d.ts.net ./bin/serve.sh &
 sudo tailscale serve --bg --https=8444 http://127.0.0.1:7317
 # open https://mlk-server.tailabef2d.ts.net:8444/
 ```
+
+For Tailscale Serve or another reverse proxy in front of a no-token instance, set
+`A2M_ALLOWED_HOSTS` at startup to the comma-separated hostnames the proxy forwards in `Host`.
+Use hostnames without ports. The comparison ignores case and surrounding whitespace in the list.
+For HTTPS requests, preserve the public `Host` including any non-default port, and forward
+`X-Forwarded-Proto: https` so the dashboard can match the browser's `Origin`.
 
 Port 8444 because 443 and 8443 are already used by the Caddy / ruang-koreksi stack.
 Undo with `sudo tailscale serve reset`. Check with `tailscale serve status`.
@@ -109,12 +115,18 @@ ssh -N -L 7317:100.91.241.104:7317 mlk@mlk-server
 
 | situation | result |
 |---|---|
-| `HOST=127.0.0.1`, no token | every request allowed (a tunnel or Serve is the boundary) |
+| `HOST=127.0.0.1`, no token | requires a loopback peer and checks `Host` against `127.0.0.1`, `localhost`, `[::1]`, and `A2M_ALLOWED_HOSTS` |
 | `HOST` not loopback, no token | **refuses to start**, exit 2 |
 | token set, peer not loopback | needs `?token=`, `Authorization: Bearer`, or the `a2m` cookie — else 401 |
 | token set, peer loopback | still needs the token — the token check runs before the peer check |
 
-Responses carry `cache-control: no-store`, `x-frame-options: DENY`, `referrer-policy: no-referrer`.
+When the HTTP parser accepts a request without `Host`, the dashboard defaults to `localhost`.
+
+In both modes, methods other than `GET`, `HEAD`, and `OPTIONS` require a matching `Origin` when
+that header is present. With no `Origin`, `Sec-Fetch-Site: cross-site` or `same-site` is refused.
+Clients such as curl and the CLI can send requests without either header.
+
+Responses carry `cache-control: no-store`, `x-frame-options: SAMEORIGIN`, `referrer-policy: no-referrer`.
 
 ## Notes
 
