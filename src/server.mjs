@@ -810,6 +810,10 @@ const server = http.createServer(async (req, res) => {
       }
       const profileKeys = ['orchestratorProfiles', 'defaultOrchestratorProfile'];
       const scan = profileKeys.some((key) => Object.hasOwn(b, key)) ? (await state()).scan : null;
+      if (b.orchestratorProfiles && typeof b.orchestratorProfiles === 'object'
+        && !Array.isArray(b.orchestratorProfiles) && Object.hasOwn(b.orchestratorProfiles, 'default')) {
+        return json(res, 400, { ok: false, errors: ['"default" is reserved for the built-in profile; edit the Orchestrator role instead'] });
+      }
       // Load after any scan so concurrent edits to omitted profile fields survive the merge.
       const merged = { ...RC.loadRoles(), roles: b.roles };
       for (const key of profileKeys) {
@@ -836,6 +840,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (profile === null && name === DEFAULT_PROFILE) {
         return json(res, 400, { ok: false, errors: ['the default profile cannot be deleted'] });
+      }
+      if (profile !== null && name === DEFAULT_PROFILE) {
+        return json(res, 400, { ok: false, errors: ['"default" is reserved for the built-in profile; edit the Orchestrator role instead'] });
       }
       const { scan } = await state();
       const roles = RC.loadRoles();
