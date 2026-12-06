@@ -1,0 +1,33 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t5b-report-owner",
+  "base": "98e7205510d7ca9df3e9e70abb6823b6c7f89d65",
+  "head": "f537a847d07897c4d290919e38978b4731236c2b",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1254,
+      "summary": "markCreditFailure (~:1254) and the auto-recovered report (~:1315) still emit supervision.report with to: 'claude' directly instead of through emitReport, so credit/recovery notices for a non-claude-owned project do not follow the owner; the brief scopes the change to emitReport only, so this is not a defect of this diff."
+    }
+  ],
+  "checks": [
+    "git diff 98e7205510d7ca9df3e9e70abb6823b6c7f89d65 f537a847d07897c4d290919e38978b4731236c2b inspected; only src/assessment.mjs and test/orchestrator-routing.test.mjs changed, no existing assertions touched",
+    "projectOwner/resolveOwner read: no-profile and unreadable-fleet cases resolve to claude/default, so behavior without profiles is unchanged",
+    "projectOwner computed once per emitReport and reused for both assessment.blocked and supervision.report emits (brief's compute-once rule)",
+    "all emitReport call sites enumerated (:1270, :1696, :1702, :2161, :2452); orchestrator-decision holds keep identical addressing, needs-clarification and drop paths now address the owner",
+    "ownerProfile consumers checked: only assessment.mjs and the routing tests use it; notices/coordination/dashboard key off type/status/to",
+    "inbox owner filter (src/coordination.mjs:813) matches the new owner-filter test expectations",
+    "node --check src/assessment.mjs and node --check test/orchestrator-routing.test.mjs -> clean",
+    "node --test test/orchestrator-routing.test.mjs test/coordination.test.mjs -> 24 pass, 0 fail",
+    "npm test -> 2281 pass, 0 fail",
+    "working tree clean at head f537a84; no merge or push performed"
+  ],
+  "unverified": [
+    "Dashboard (public/) rendering of supervision.report events addressed to a non-claude owner is not covered by the test suite and was not exercised in a browser",
+    "Multi-project production setups with several differently-owned projects sharing one coordination log: verified by unit tests and code reading only",
+    "Live provider-credit and auto-recovery notification delivery for non-claude-owned projects (note N1); existing hardcoded to: 'claude' behavior not exercised"
+  ]
+}
