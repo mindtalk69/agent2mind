@@ -1,11 +1,23 @@
+import { defaultCoordinators, resolveOwner } from './orchestrator-owner.mjs';
+
 export const ORCHESTRATOR_START = '<!-- agent2mind:orchestrator:start -->';
 export const ORCHESTRATOR_END = '<!-- agent2mind:orchestrator:end -->';
 
-export function orchestratorBlock() {
+export function projectOwnerInfo(policy) {
+  return { ...resolveOwner(policy), coordinators: defaultCoordinators(policy) };
+}
+
+export function orchestratorBlock(owner = null) {
+  const ownerLine = owner?.ok
+    ? `**Owner of this project:** profile \`${owner.profile}\` — \`${owner.agent}\` / \`${owner.model}\`. Escalations for this project go to this owner only.\n\n`
+    : '';
+  const coordinators = owner?.ok
+    ? `this project: \`[${owner.coordinators.join(', ')}]\``
+    : "default `['claude', 'hermes', 'jev']`";
   return `${ORCHESTRATOR_START}
 ## Orchestrator contract — JEV, Hermes, workers
 
-You are **the orchestrator, the lead** (the \`orchestrator\` role in \`data/roles.json\`; default Claude Opus).
+${ownerLine}You are **the orchestrator, the lead** (the \`orchestrator\` role in \`data/roles.json\`; default Claude Opus).
 Before planning, read this project's \`docs/agents/fleet.json\`,
 \`tasks/ROUTING-LOG.md\`, \`docs/agents/LADDER.md\` (if present), \`CONTEXT.md\`, and \`AGENTS.md\`.
 \`docs/agents/fleet.json\` is the source of truth for **project assignment**: which workers, lanes,
@@ -19,7 +31,7 @@ or an explicit \`generalist: true\` opt-in. Match every required task capability
 undeclared non-generalist lane is ineligible for typed tasks. A lane name or dispatch history
 is not a capability declaration.
 
-Coordinator exclusion lives in \`policy.coordinators\` (default \`['claude', 'hermes', 'jev']\`).
+Coordinator exclusion lives in \`policy.coordinators\` (${coordinators}).
 A project that removes \`claude\` from \`policy.coordinators\` may assign \`claude\` a worker lane,
 subject to the same capability, readiness and verification checks. \`hermes\` and \`jev\` are never eligible workers;
 they must remain in \`policy.coordinators\` and must not have worker lanes.
@@ -384,10 +396,10 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ${ORCHESTRATOR_END}`;
 }
 
-export function upsertOrchestrator(raw) {
+export function upsertOrchestrator(raw, owner = null) {
   const text = String(raw || '');
-  const block = orchestratorBlock();
+  const block = orchestratorBlock(owner);
   const re = new RegExp(`${ORCHESTRATOR_START}[\\s\\S]*?${ORCHESTRATOR_END}`);
-  if (re.test(text)) return text.replace(re, block);
+  if (re.test(text)) return text.replace(re, () => block);
   return `${text.replace(/\s+$/, '')}\n\n${block}\n`;
 }
