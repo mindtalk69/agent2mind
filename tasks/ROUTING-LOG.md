@@ -405,3 +405,6 @@ this repository yet; the ladder stays absent until one does.
 2026-12-06 | dsh | research | docs/research/2026-12-06-laya-decision-provider.md | dispatched | role-profiles R0 (rp-r0-laya-research-h) after pi 429 and omp undispatchable; dsh + omp added to rules.research, omp lane gains research (operator)
 2026-12-06 | ops | — | fleet-geo-mcp docs/agents/fleet.json + bootstrap | configured | lanes goose/qwen core, muse research, codebuddy review (operator); scaffolding uncommitted
 2026-12-07 | dsh | research | docs/research/2026-12-06-laya-decision-provider.md | retried | R0-h timed out (pip install laya stalled, 0 commits); R0-i resubmitted with CPU torch, persistent cache, incremental commits, 120m (orchestrator recovery)
+2026-12-07 | dsh | research | docs/research/2026-12-06-laya-decision-provider.md | merged | R0: Laya local as per-project fallback over HTTP, not default (CPU 1.7 s/question here); stray ROUTING-LOG edit dropped
+2026-12-07 | muse | research | docs/research/2026-12-06-a2a-dispatch.md | merged | Q7 A2A dispatch research; opencode accept, should-fix citations
+2026-12-07 | muse | ui | docs/design/2026-12-06-dashboard-refine.md + img | merged | R4 design proposal; opencode accept; awaiting operator approval for R5
