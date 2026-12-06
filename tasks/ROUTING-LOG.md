@@ -394,3 +394,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-06 | pi->codebuddy | review | tasks/reviews/ql-q2-verdict-only-review-fix-c-pi-review-2026-12-06-960ccd2211570573.md tasks/reviews/ql-q2-verdict-only-review-fix-c-pi-review-2026-12-06-960ccd2211570573.verdict.json | auto-reassigned | rate_limit: gate reviewer failed before producing a verdict (hermes, hermes (review gate))
 2026-12-06 | opencode | tests | Q1 fix (-b) | dropped | opencode headless run had no edit/write/bash tools; diff left in .agent.log, 0 commits (lane config issue)
 2026-12-06 | pi | tests | Q1 fix (-c) | dispatched | operator: use pi/omp; JEV unsure p=0.43 best; 8 test files
+2026-12-06 | qwen | tests | Q1 fix (-d) | dispatched | pi Azure 429 (rate limit); moved to qwen (JEV accepted)
