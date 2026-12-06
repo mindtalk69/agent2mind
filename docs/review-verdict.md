@@ -1,10 +1,11 @@
 # Review verdict files
 
-Each review report has a machine-readable verdict beside it. Replace the report's extension with
-`.verdict.json`; for example, `tasks/reviews/example.md` pairs with
-`tasks/reviews/example.verdict.json`.
+Write only the `.verdict.json` file named in the review task. The gate renders the Markdown report
+from the validated verdict. For example, `tasks/reviews/example.verdict.json` supplies the report
+for `tasks/reviews/example.md`. For older reviews that supplied both files, the gate still checks
+that the Markdown findings agree with the verdict.
 
-The verdict is a JSON object with all fields shown here:
+This example includes the optional `details` and `notes` fields. All other fields are required.
 
 ```json
 {
@@ -19,7 +20,8 @@ The verdict is a JSON object with all fields shown here:
       "severity": "blocking",
       "file": "src/assessment.mjs",
       "line": 42,
-      "summary": "The scheduler accepts the task before the required reviewer verdict is recorded."
+      "summary": "The scheduler accepts the task before the required reviewer verdict is recorded.",
+      "details": "A pending review leaves the task eligible for acceptance.\nRecheck review status before recording acceptance."
     },
     {
       "id": "S1",
@@ -30,7 +32,8 @@ The verdict is a JSON object with all fields shown here:
     }
   ],
   "checks": ["node --test test/review-verdict.test.mjs -> passed"],
-  "unverified": ["Integration with the autonomous review gate"]
+  "unverified": ["Integration with the autonomous review gate"],
+  "notes": "The review covered the recorded base and head."
 }
 ```
 
@@ -40,6 +43,10 @@ severity is `blocking`, `should-fix`, or `note`, and each finding has a reposito
 an integer `line` or `null`, and a one-line `summary`. `base` and `head` are 7-40 digit hexadecimal
 Git SHAs. `reviewer` is written as `agent/model`; `task` is the task ID. `checks` and `unverified`
 are arrays of non-empty strings.
+
+Use the optional `details` string for prose about a finding. Use the optional top-level `notes`
+string for prose about the review as a whole. Both strings may contain multiple lines. The report
+includes `details` below its finding and `notes` under Notes.
 
 Use `parseVerdict(text)` to parse and validate JSON; it returns `{ ok, verdict, errors }`. On malformed
 JSON, `verdict` is `null`; on parsed but invalid data, it contains the parsed value and `errors`

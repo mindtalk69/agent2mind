@@ -56,7 +56,7 @@ export function reviewTaskFor(job, reviewer, { advisory } = {}) {
   const attempt = createHash('sha256').update(`${job.id}:${job.run}`).digest('hex').slice(0, 16);
   const reportPath = `tasks/reviews/${safeName(task.id)}-${safeName(reviewer.agent)}-review-${date}-${attempt}.md`;
   const id = `review-${attempt}-${safeName(reviewer.agent)}`;
-  const files = [reportPath, verdictPathFor(reportPath)];
+  const verdictPath = verdictPathFor(reportPath);
   const reviewOf = { assessmentId: job.id, run: job.run, agent: reviewer.agent, model: reviewer.model,
     taskId: task.id, reportPath, base: job.steps.reviewGate?.base, head: job.steps.reviewGate?.head,
     ...(advisory === true && { advisory: true }) };
@@ -69,21 +69,39 @@ export function reviewTaskFor(job, reviewer, { advisory } = {}) {
     `Original acceptance criteria:\n${(task.acceptance || []).map((item) => `- ${item}`).join('\n')}`,
     `Original verification: ${task.verify}`,
     `Original constraints:\n${(task.constraints || []).join('\n')}`,
-    `Inspect the implementation diff and surrounding context. Write only these files:\n${files.map((file) => `- ${file}`).join('\n')}`,
-    `Write ${files[1]} using docs/review-verdict.md: task=${task.id}, reviewer=${reviewer.agent}/${reviewer.model}, base=${reviewOf.base}, head=${reviewOf.head}.`,
+    `Inspect the implementation diff and surrounding context. Write only ${verdictPath} using docs/review-verdict.md: task=${task.id}, reviewer=${reviewer.agent}/${reviewer.model}, base=${reviewOf.base}, head=${reviewOf.head}.`,
     'Write the verdict from your own findings; never copy another verdict file.',
-    'For every finding use a Markdown heading: ### <id> — <summary> (<severity>). Severity must be blocking, should-fix, or note. Include exactly the same finding ids and severities in the JSON. When there are no findings, write the line `No findings.` under the Findings heading.',
+    'Use the optional per-finding `details` field for a multi-line string and the optional top-level `notes` string for review-wide prose.',
     'Record checks performed and unverified areas. Follow .agents/skills/karpathy-guidelines/SKILL.md. Do not merge or push.'
   ].join('\n\n');
   return {
     id, project: task.project, projectRoot: task.projectRoot,
-    objective: `Independently review ${task.id}: ${task.objective}`, deliverable: files.join(' and '),
-    acceptance: [...task.acceptance], files, verify: `node -e 'JSON.parse(require("node:fs").readFileSync(${JSON.stringify(files[1])}, "utf8"))'`,
+    objective: `Independently review ${task.id}: ${task.objective}`, deliverable: verdictPath,
+    acceptance: [...task.acceptance], files: [verdictPath], verify: `node -e 'JSON.parse(require("node:fs").readFileSync(${JSON.stringify(verdictPath)}, "utf8"))'`,
     taskType: 'review', capabilities: ['review'], impact: 'routine', base: job.steps.dispatch.branch,
     dependsOn: [task.id], constraints: ['Independent review; never edit implementation files'],
     authorization: { by: 'hermes (review gate)', dispatch: true }, channel: 'local', reviewOf,
     brief: path.join(task.projectRoot, 'tasks', `${id}.md`), briefText: instructions
   };
+}
+
+export function renderReviewReport(verdict) {
+  const sections = [
+    `# Review of ${verdict.task}`,
+    `- Reviewer: ${verdict.reviewer}\n- Base: ${verdict.base}\n- Head: ${verdict.head}`,
+    `Verdict: ${verdict.verdict}`,
+    '## Findings'
+  ];
+  if (!verdict.findings.length) sections.push('No findings.');
+  for (const { id, severity, file, line, summary, details } of verdict.findings) {
+    sections.push(`### ${id} — ${summary} (${severity})`, line === null ? file : `${file}:${line}`);
+    if (typeof details === 'string' && details.trim()) sections.push(details);
+  }
+  for (const [heading, items] of [['Checks', verdict.checks], ['Unverified', verdict.unverified]]) {
+    sections.push(`## ${heading}`, items.map((item) => `- ${item}`).join('\n') || 'None.');
+  }
+  sections.push('## Notes', typeof verdict.notes === 'string' && verdict.notes.trim() ? verdict.notes : 'None.');
+  return sections.join('\n\n') + '\n';
 }
 
 // Match declared finding entries, including headings and bold list entries used
@@ -224,16 +242,26 @@ export async function readVerdicts(reviewJobs, { exec = execGit } = {}) {
       const worktree = record?.find((field) => field.startsWith('worktree '))?.slice(9);
       if (!worktree) throw new Error('review branch worktree missing');
       const reportPath = job.task.reviewOf.reportPath;
-      // Both artifacts must be regular files within this review's worktree,
+      // Review artifacts must be regular files within this review's worktree,
       // including after symlink resolution. Never trust a root-checkout copy.
       const root = await fs.realpath(worktree);
-      const read = async (relative) => {
+      const read = async (relative, { optional = false } = {}) => {
         if (path.isAbsolute(relative) || relative.split(/[\\/]/).includes('..')) throw new Error('invalid review path');
-        const file = await fs.realpath(path.join(root, relative));
+        const candidate = path.join(root, relative);
+        if (optional) {
+          // Only an absent entry is optional. A dangling symlink still fails the read.
+          try { await fs.lstat(candidate); }
+          catch (error) {
+            if (error.code === 'ENOENT') return undefined;
+            throw error;
+          }
+        }
+        const file = await fs.realpath(candidate);
         if (!file.startsWith(root + path.sep) || !(await fs.stat(file)).isFile()) throw new Error('review file outside worktree or not a regular file');
         return fs.readFile(file, 'utf8');
       };
-      const [reportMd, raw] = await Promise.all([read(reportPath), read(verdictPathFor(reportPath))]);
+      const [legacyReport, raw] = await Promise.all([read(reportPath, { optional: true }), read(verdictPathFor(reportPath))]);
+      let reportMd = legacyReport;
       const parsed = parseVerdict(raw);
       const mismatch = (field) => `verdict ${field} does not match reviewed implementation`;
       const errors = parsed.errors.map((error) => {
@@ -250,7 +278,8 @@ export async function readVerdicts(reviewJobs, { exec = execGit } = {}) {
             errors.push(mismatch(field));
           }
         }
-        if (!consistent(reportMd, parsed.verdict)) errors.push('report/verdict findings inconsistent');
+        if (legacyReport === undefined) reportMd = renderReviewReport(parsed.verdict);
+        else if (!consistent(legacyReport, parsed.verdict)) errors.push('report/verdict findings inconsistent');
       }
       return { jobId: job.id, ...parsed, ok: errors.length === 0, reportMd, errors };
     } catch (error) {
