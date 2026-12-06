@@ -1,0 +1,34 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-fu-f-policy-gemini-test",
+  "base": "efea3cd993ca2c69d9c4cda6ff2662b3dc89a052",
+  "head": "6fbc32e6b2ded08995ba79eb227ed3632dd53897",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/cli-policy-owner.test.mjs",
+      "line": 60,
+      "summary": "Owner-line assertions cover the CLI wiring (owner threaded into AGENTS.md, CLAUDE.md and GEMINI.md; GEMINI.md skipped without one) but compare against orchestratorBlock(), the same generator, so a wording regression inside the block itself would not be caught. Appropriate for a wiring test; out of scope."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/cli-policy-owner.test.mjs",
+      "line": 39,
+      "summary": "Fixture sets PATH to the temp root so no worker CLI is probed, which satisfies the no-real-config-read requirement; if the scan ever needed a PATH helper binary (git/sh), behavior could drift. Observed fine on this machine."
+    }
+  ],
+  "checks": [
+    "git diff efea3cd993ca2c69d9c4cda6ff2662b3dc89a052 6fbc32e6b2ded08995ba79eb227ed3632dd53897 -> exactly one new file, test/cli-policy-owner.test.mjs, within the brief's Files allowlist",
+    "node --test test/cli-policy-owner.test.mjs -> 2/2 pass",
+    "npm test -> 2321 tests, 2321 pass, 0 fail (33.8 s)",
+    "Isolation audit: spawnSync env fully replaced; AGENT2MIND_DATA/AGENT2MIND_STATE/AGENT2MIND_AGENT_HOME/HOME/AGENT2MIND_PROJECT_ROOTS/AGENT2MIND_DISPATCH route every config read (paths.mjs, role-config.mjs, agents.mjs) into the fixture or a missing file; no repo data/ or operator-home read reachable on the policy path; spawned writes stay in the fixture and are cleaned in t.after",
+    "Behavior trace: fixture profile gemini-lead resolves via resolveOwner, owner line present in all three contracts and GEMINI.md created (owner agent agy); empty policy yields default contract and no GEMINI.md"
+  ],
+  "unverified": [
+    "Cross-platform (Windows) path handling in the fixture; repo targets Linux and it was not run",
+    "Future scan behavior if a PATH helper binary becomes required during agent discovery"
+  ]
+}

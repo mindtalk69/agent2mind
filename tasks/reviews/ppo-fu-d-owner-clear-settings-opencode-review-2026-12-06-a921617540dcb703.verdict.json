@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-fu-d-owner-clear-settings",
+  "base": "efea3cd993ca2c69d9c4cda6ff2662b3dc89a052",
+  "head": "7f03f4fae67613053ff34b56878f27b866c6f005",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/role-apply.mjs",
+      "line": 171,
+      "summary": "clearProjectOwner returns { ok, removed: [] } for non-Claude agents without the skipped: 'launch-flag' marker applyProjectOwner emits, so the projectOwners record for a codex clear is indistinguishable from nothing matched."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/role-apply.mjs",
+      "line": 159,
+      "summary": "projectOwnerClearDrift swallows all read/parse errors and returns false, silently skipping the clear for an unreadable or invalid-JSON settings file, unlike projectOwnerDrift which surfaces such errors as drift for Apply to report."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/strategy.mjs",
+      "line": 797,
+      "summary": "Clear detection requires the old profile to still resolve in roles.json; deleting the profile in the same change as dropping the owner leaves the matching settings keys in place with no signal."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "docs/HANDOFF.md",
+      "line": 29,
+      "summary": "HANDOFF still lists this settings-cleanup gap as an open follow-up (T4 review N1); the brief's Files allowlist excluded docs, so the line needs a docs pass at merge or as a follow-up."
+    }
+  ],
+  "checks": [
+    "git diff efea3cd993ca2c69d9c4cda6ff2662b3dc89a052 7f03f4fae67613053ff34b56878f27b866c6f005 -> inspected full 4-file diff (+290/-25)",
+    "node --test test/strategy.test.mjs test/role-apply.test.mjs -> 44/44 + 17/17 pass",
+    "npm test -> 2323/2323 pass, 0 fail",
+    "Clear semantics verified against acceptance criteria: removes only exact-matching model/effortLevel/fallbackModel keys with 0600 backup (bytes asserted in tests), hand-edited values and other keys kept",
+    "Fleet-restore failure path verified: consumes the Apply backup, re-chmods to the written file's preserved mode, splices the written set, keeps removal markers pending, applied: false",
+    "Clear detection verified to fire only when the merged fleet genuinely drops policy.orchestrator (fleetJson own-undefined emission + mergeParsedFleet clearing)"
+  ],
+  "unverified": [
+    "Dashboard/server rendering of the new projectOwners clear record (cleared: true) — server and UI not exercised in this review",
+    "Concurrent external writer after the expected-content compare and before the rename in replaceClaudeSettings — microseconds-wide window, guarded by design but not load-tested",
+    "Interplay when a profile's fallback list shrinks between Apply runs — a stale fallbackModel from an earlier profile shape is kept rather than partially removed; conservative by design, no dedicated test"
+  ]
+}
