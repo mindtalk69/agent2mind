@@ -312,6 +312,28 @@ test('orchestrator profiles protect the implicit and configured defaults from de
   assert.equal(fs.readFileSync(rolesFile, 'utf8'), before);
 });
 
+test('the "default" profile name is reserved: POST and save both refuse it', async () => {
+  const before = fs.readFileSync(rolesFile, 'utf8');
+  const expected = '"default" is reserved for the built-in profile; edit the Orchestrator role instead';
+  const create = await post(profilesRoute, { name: 'default', profile: codexProfile });
+  assert.equal(create.status, 400);
+  assert.deepEqual(await create.json(), { ok: false, errors: [expected] });
+
+  const save = await post('/api/roles/save', { roles: {}, orchestratorProfiles: { default: opusProfile, opus: opusProfile } });
+  assert.equal(save.status, 400);
+  assert.deepEqual(await save.json(), { ok: false, errors: [expected] });
+
+  assert.equal(fs.readFileSync(rolesFile, 'utf8'), before, 'a refused save writes nothing');
+
+  // Other names are unaffected by the reservation.
+  const other = await post(profilesRoute, { name: 'default-lead', profile: codexProfile });
+  assert.equal(other.status, 200);
+  const savedOther = await post('/api/roles/save', { roles: {}, orchestratorProfiles: { opus: opusProfile, 'default-lead': codexProfile } });
+  assert.equal(savedOther.status, 200);
+  const cleanup = await post(profilesRoute, { name: 'default-lead', profile: null });
+  assert.equal(cleanup.status, 200);
+});
+
 const selectOwner = (name, profile) => post(`/api/projects/${name}/orchestrator`, { profile });
 
 test('project owner selection writes strategy only and prevents deleting the selected profile', async () => {
