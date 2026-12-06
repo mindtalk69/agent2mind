@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t2-profile-validation",
+  "base": "0669b007adaecce2b359258c5966472776256c1d",
+  "head": "81e8c43659e9d06c1d86e13e0e06f839386d641c",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/role-validate.mjs",
+      "line": 132,
+      "summary": "validateOrchestratorProfiles returns ok for a truthy non-object roles root (string/number/array) because destructuring yields no orchestratorProfiles; a plain-object guard on roles would make it fails-closed."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/role-validate.mjs",
+      "line": 93,
+      "summary": "Profile model registration rejects any model when the provider registry row lists no models, stricter than validateRoleAssignment which allows a well-formed model then; intentional (tested) but can block profiles until discovery populates the row."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/role-validate.mjs",
+      "line": 110,
+      "summary": "Fallback entries are checked only against the runtime table and class, not provider registration or the agent's model list, unlike the primary model and the existing single-role fallback check; matches the brief's narrower rule but is a usability hole if fallbacks are later expected to be proven usable."
+    }
+  ],
+  "checks": [
+    "node --check src/role-validate.mjs && node --check src/role-capabilities.mjs -> passed",
+    "node --test test/role-validate.test.mjs test/role-capabilities.test.mjs test/role-config.test.mjs test/orchestrator-owner.test.mjs -> 41/41 pass",
+    "npm test -> 2270/2270 pass",
+    "Diff inspected: only the four brief-listed files touched; existing test assertions appended, not modified",
+    "Brief rules compared line by line against the implementation (runtimes, min-class regexes, coordinator rejection, registration, agent readiness/listing, fallback, Claude-only effort, project owner-lane rule)",
+    "Ad-hoc read-only probes: malformed roles roots, empty provider model list, unregistered fallback provider, string fallback provider inheritance"
+  ],
+  "unverified": [
+    "Integration with server.mjs / role-apply.mjs / Settings tab (validators are not wired yet; later plan tasks)",
+    "No live network, registry or scan data; all evidence from unit tests and synthetic probes",
+    "The operator's top-tier model-class policy itself (regexes taken as given from the brief, not re-derived from external model evidence)"
+  ]
+}
