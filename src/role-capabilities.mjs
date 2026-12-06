@@ -8,6 +8,24 @@ export const CLAUDE_CODE_EFFORTS = Object.freeze(['low', 'medium', 'high', 'xhig
 // Hermes deepseek plugin: DEEPSEEK_V4_EFFORTS (low, medium, high, max) plus `none` = thinking off.
 export const HERMES_DEEPSEEK_EFFORTS = Object.freeze(['none', 'low', 'medium', 'high', 'max']);
 
+export const ORCHESTRATOR_RUNTIMES = Object.freeze({
+  claude: Object.freeze(['anthropic', 'native']),
+  codex: Object.freeze(['openai', 'azure-openai', 'native']),
+  agy: Object.freeze(['gemini', 'native'])
+});
+
+// Operator decision 2026-12-06: top tier only. JEV confirmation is advisory in v1.
+export const ORCHESTRATOR_MIN_CLASS = Object.freeze({
+  claude: /opus/i,
+  codex: /^gpt-[0-9.]+-sol\b/i,
+  agy: /(^|-)(pro|high)(-|$)/i
+});
+
+export function meetsOrchestratorClass(agent, model) {
+  return typeof agent === 'string' && Object.hasOwn(ORCHESTRATOR_MIN_CLASS, agent)
+    && typeof model === 'string' && ORCHESTRATOR_MIN_CLASS[agent].test(model);
+}
+
 // Mirrors hermes plugins/model-providers/deepseek: versioned v4+ (not v3) or the version-less
 // thinking-capable canonical `deepseek-flash`. Other DeepSeek models ignore effort.
 const hermesDeepseekThinks = (model) => {

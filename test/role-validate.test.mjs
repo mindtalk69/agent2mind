@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { validateRoleConfig, testRoleConnection, validateEffortAndFallback, validateRoleAssignment, nativeAgentFor } from '../src/role-validate.mjs';
+import { validateOrchestratorProfile, validateOrchestratorProfiles, validateProjectOrchestrator } from '../src/role-validate.mjs';
 
 const provider = { id: 'deepseek', kind: 'custom-openai', endpoint: 'https://api.deepseek.com/v1', auth: { mode: 'api-key', envKey: 'DEEPSEEK_API_KEY' } };
 const env = { DEEPSEEK_API_KEY: 'sk-test-123' };
@@ -146,4 +147,123 @@ test('testRoleConnection for reviewer native reads the scan and never the networ
   assert.match(bad.errors.join('\n'), /no ready agent runs "hy3" on its own login/);
   assert.equal(net, 0);
   assert.equal(keys, 0);
+});
+
+const opusProfile = { agent: 'claude', provider: 'anthropic', model: 'claude-opus-5-5' };
+const gptProfile = { agent: 'codex', provider: 'native', model: 'gpt-6.2-sol' };
+const geminiProfile = { agent: 'agy', provider: 'native', model: 'gemini-4-hydrogen-high' };
+const profileProviders = [{ id: 'anthropic', models: [{ id: opusProfile.model }, 'claude-sonnet-5-5'] }];
+const profileAgents = [
+  { id: 'claude', ready: true, models: [opusProfile.model, 'claude-sonnet-5-5', 'claude-opus-5-4'] },
+  { id: 'codex', ready: true, models: [{ id: gptProfile.model }] },
+  { id: 'agy', models: [geminiProfile.model, 'gemini-4-flash'] }
+];
+
+test('orchestrator profiles accept top-tier models on their own runtimes', () => {
+  const opus = { ...opusProfile, reasoningEffort: 'xhigh', fallback: [{ provider: 'native', model: 'claude-opus-5-4' }] };
+  for (const profile of [opus, gptProfile, geminiProfile]) {
+    assert.deepEqual(validateOrchestratorProfile('project-lead', profile, profileProviders, { agents: profileAgents }), { ok: true, errors: [] });
+  }
+  assert.equal(validateOrchestratorProfile('gpt', gptProfile, [], { agents: [{ id: 'codex', models: [] }] }).ok, true);
+});
+
+test('orchestrator profiles reject incompatible runtimes, coordinators, and models below class', () => {
+  for (const [profile, error] of [
+    [{ ...gptProfile, provider: 'anthropic' }, /provider "anthropic".*codex/],
+    [{ ...opusProfile, model: 'claude-sonnet-5-5' }, /model "claude-sonnet-5-5" is below the orchestrator minimum class for claude/],
+    [{ ...geminiProfile, model: 'gemini-4-flash' }, /model "gemini-4-flash" is below the orchestrator minimum class for agy/],
+    [{ ...opusProfile, agent: 'hermes' }, /hermes.*is a non-worker coordinator and cannot own a project/],
+    [{ ...opusProfile, agent: 'jev' }, /jev.*is a non-worker coordinator and cannot own a project/],
+    [{ ...opusProfile, agent: 'constructor' }, /unknown.*agent/]
+  ]) {
+    const result = validateOrchestratorProfile('lead', profile, profileProviders, { agents: profileAgents });
+    assert.equal(result.ok, false);
+    assert.match(result.errors.join('\n'), error);
+  }
+});
+
+test('orchestrator profiles check registration and the selected agent scan row', () => {
+  for (const agents of [[], [{ id: 'codex', ready: false, models: [gptProfile.model] }]]) {
+    const result = validateOrchestratorProfile('lead', gptProfile, [], { agents });
+    assert.equal(result.ok, false);
+    assert.match(result.errors.join('\n'), /codex.*ready/);
+  }
+  const unavailable = validateOrchestratorProfile('lead', { ...gptProfile, model: 'gpt-6.1-sol' }, [], { agents: profileAgents });
+  assert.equal(unavailable.ok, false);
+  assert.match(unavailable.errors.join('\n'), /model "gpt-6.1-sol".*codex/);
+
+  const opts = { agents: profileAgents };
+  const unknownProvider = validateOrchestratorProfile('lead', opusProfile, [], opts);
+  assert.equal(unknownProvider.ok, false);
+  assert.match(unknownProvider.errors.join('\n'), /provider "anthropic" is not registered/);
+  const unknownModel = validateOrchestratorProfile('lead', { ...opusProfile, model: 'claude-opus-5-4' }, profileProviders, opts);
+  assert.equal(unknownModel.ok, false);
+  assert.match(unknownModel.errors.join('\n'), /model "claude-opus-5-4" is not registered for provider "anthropic"/);
+  const emptyRegistry = validateOrchestratorProfile('lead', opusProfile, [{ id: 'anthropic', models: [] }], opts);
+  assert.equal(emptyRegistry.ok, false);
+  assert.match(emptyRegistry.errors.join('\n'), /model "claude-opus-5-5" is not registered for provider "anthropic"/);
+});
+
+test('orchestrator profiles validate fallback entries and Claude-only effort', () => {
+  const nativeOpus = { provider: 'native', model: 'claude-opus-5-4' };
+  for (const [profile, error] of [
+    [{ ...opusProfile, fallback: Array(4).fill(nativeOpus) }, /fallback allows at most 3 models/],
+    [{ ...opusProfile, fallback: nativeOpus }, /fallback must be a list/],
+    [{ ...opusProfile, fallback: [null] }, /fallback entry 1/],
+    [{ ...opusProfile, fallback: [{ ...nativeOpus, provider: 'openai' }] }, /fallback.*provider "openai".*claude/],
+    [{ ...opusProfile, fallback: [{ ...nativeOpus, model: 'claude-sonnet-5-5' }] }, /fallback.*minimum class for claude/],
+    [{ ...opusProfile, reasoningEffort: 'max' }, /effort "max" is not supported/],
+    [{ ...gptProfile, reasoningEffort: 'high' }, /effort is not supported for codex profiles yet/],
+    [{ ...geminiProfile, reasoningEffort: 'high' }, /effort is not supported for agy profiles yet/]
+  ]) {
+    const result = validateOrchestratorProfile('lead', profile, profileProviders, { agents: profileAgents });
+    assert.equal(result.ok, false);
+    assert.match(result.errors.join('\n'), error);
+  }
+});
+
+test('orchestrator profile collection validates shape, names, and the selected default', () => {
+  for (const orchestratorProfiles of [[], 'lead', null, new Date()]) {
+    const result = validateOrchestratorProfiles({ orchestratorProfiles });
+    assert.equal(result.ok, false);
+    assert.match(result.errors.join('\n'), /orchestratorProfiles must be a plain object/);
+  }
+  const invalid = validateOrchestratorProfiles({
+    orchestratorProfiles: { 'Bad name': gptProfile, invalid: [] }, defaultOrchestratorProfile: 'missing'
+  }, [], { agents: profileAgents });
+  assert.equal(invalid.ok, false);
+  assert.match(invalid.errors.join('\n'), /profile "Bad name": .*name/);
+  assert.match(invalid.errors.join('\n'), /profile "invalid": .*plain object/);
+  assert.match(invalid.errors.join('\n'), /profile "missing": .*defaultOrchestratorProfile/);
+
+  assert.deepEqual(validateOrchestratorProfiles({ defaultOrchestratorProfile: 'default' }), { ok: true, errors: [] });
+  assert.deepEqual(validateOrchestratorProfiles({
+    orchestratorProfiles: { lead: gptProfile }, defaultOrchestratorProfile: 'lead'
+  }, [], { agents: profileAgents }), { ok: true, errors: [] });
+});
+
+test('orchestrator profile validators return errors for malformed JSON field values', () => {
+  const malformed = { toString: null };
+  for (const field of ['agent', 'provider', 'model', 'reasoningEffort']) {
+    const result = validateOrchestratorProfile('lead', { ...opusProfile, [field]: malformed }, profileProviders, { agents: profileAgents });
+    assert.equal(result.ok, false, field);
+  }
+  assert.equal(validateOrchestratorProfiles({ defaultOrchestratorProfile: malformed }).ok, false);
+});
+
+test('project orchestrator selection requires a known profile and explicit permission for an owner lane', () => {
+  const roles = { orchestratorProfiles: { lead: gptProfile } };
+  const unknown = validateProjectOrchestrator({ policy: { orchestrator: 'missing' } }, roles);
+  assert.equal(unknown.ok, false);
+  assert.equal(unknown.owner.ok, false);
+  assert.deepEqual(unknown.errors, ['unknown orchestrator profile "missing"']);
+
+  const policy = { orchestrator: 'lead' };
+  const lanes = [{ agent: 'codex' }];
+  const conflict = validateProjectOrchestrator({ policy, lanes }, roles);
+  assert.equal(conflict.ok, false);
+  assert.equal(conflict.owner.agent, 'codex');
+  assert.deepEqual(conflict.errors, ['owner codex also has a worker lane; set policy.allowOwnerLane to allow it']);
+  assert.equal(validateProjectOrchestrator({ policy: { ...policy, allowOwnerLane: true }, lanes }, roles).ok, true);
+  assert.equal(validateProjectOrchestrator({ policy, lanes: [{ agent: 'codex', enabled: false }] }, roles).ok, true);
 });

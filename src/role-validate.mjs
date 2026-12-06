@@ -5,7 +5,8 @@ import { validateProvider } from './provider-registry.mjs';
 import { providerKeyInfo, readProviderKey } from './provider-vault.mjs';
 import { discoverProviderModels } from './provider-discovery.mjs';
 import { normalizeRole, ROLES, fallbackList, MAX_FALLBACK } from './role-config.mjs';
-import { roleCapabilities } from './role-capabilities.mjs';
+import { CLAUDE_CODE_EFFORTS, ORCHESTRATOR_RUNTIMES, meetsOrchestratorClass, roleCapabilities } from './role-capabilities.mjs';
+import { DEFAULT_PROFILE, NON_WORKER_COORDINATORS, resolveOwner } from './orchestrator-owner.mjs';
 
 const modelId = (m) => (m && (m.id || m.slug || m.name || m.model)) || '';
 const stripPrefix = (s) => String(s || '').replace(/^[^/]+\//, '');
@@ -45,6 +46,114 @@ export function providerModelRefs(provider) {
     }
   }
   return refs;
+}
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+export function validateOrchestratorProfile(name, profile, providers = [], { agents = [] } = {}) {
+  const errors = [];
+  if (typeof name !== 'string' || !/^[a-z0-9-]{1,32}$/.test(name)) {
+    errors.push('name must contain 1–32 lowercase letters, digits, or hyphens');
+  }
+  if (!isPlainObject(profile)) return { ok: false, errors: [...errors, 'profile must be a plain object'] };
+
+  const { agent, provider, fallback = [], reasoningEffort } = profile;
+  const model = typeof profile.model === 'string' ? profile.model : '';
+  if (typeof agent !== 'string') return { ok: false, errors: [...errors, 'agent must be a string'] };
+  if (NON_WORKER_COORDINATORS.includes(agent)) {
+    return { ok: false, errors: [...errors, `agent "${agent}" is a non-worker coordinator and cannot own a project`] };
+  }
+  if (!Object.hasOwn(ORCHESTRATOR_RUNTIMES, agent)) {
+    return { ok: false, errors: [...errors, `unknown orchestrator agent "${agent}"`] };
+  }
+
+  const allowedProviders = ORCHESTRATOR_RUNTIMES[agent];
+  function checkRuntime(providerId, modelId, prefix = '') {
+    if (typeof providerId !== 'string' || !providerId) errors.push(`${prefix}provider is required`);
+    else if (!allowedProviders.includes(providerId)) {
+      errors.push(`${prefix}provider "${providerId}" is not supported by ${agent} (supported: ${allowedProviders.join(', ')})`);
+    }
+    if (typeof modelId !== 'string' || !modelId || /\s/.test(modelId)) {
+      errors.push(`${prefix}model must be a non-empty id without spaces`);
+    } else if (!meetsOrchestratorClass(agent, modelId)) {
+      errors.push(`${prefix}model "${modelId}" is below the orchestrator minimum class for ${agent}`);
+    }
+  }
+
+  checkRuntime(provider, model);
+  if (allowedProviders.includes(provider) && provider !== NATIVE_PROVIDER) {
+    const row = providers.find((p) => p?.id === provider);
+    if (!row) errors.push(`provider "${provider}" is not registered`);
+    else if (model && !/\s/.test(model)) {
+      const refs = providerModelRefs(row);
+      if (!refs.includes(model)) {
+        const shown = refs.slice(0, 12).join(', ') || 'none';
+        errors.push(`model "${model}" is not registered for provider "${provider}" (registered: ${shown}${refs.length > 12 ? `, +${refs.length - 12} more` : ''})`);
+      }
+    }
+  }
+
+  const readyAgent = agents.find((row) => row?.id === agent && row.ready !== false);
+  if (!readyAgent) errors.push(`agent "${agent}" is not installed and ready`);
+  else if (model && Array.isArray(readyAgent.models) && readyAgent.models.length
+    && !readyAgent.models.some((entry) => (typeof entry === 'string' ? entry : entry?.id) === model)) {
+    errors.push(`model "${model}" is not listed by agent "${agent}"`);
+  }
+
+  if (!Array.isArray(fallback)) errors.push('fallback must be a list');
+  else if (fallback.length > MAX_FALLBACK) errors.push(`fallback allows at most ${MAX_FALLBACK} models (got ${fallback.length})`);
+  else {
+    for (const [index, entry] of fallback.entries()) {
+      const prefix = `fallback entry ${index + 1}: `;
+      if (typeof entry === 'string') checkRuntime(provider, entry, prefix);
+      else if (isPlainObject(entry)) {
+        const { provider: fallbackProvider = provider } = entry;
+        checkRuntime(fallbackProvider, entry.model, prefix);
+      }
+      else errors.push(`${prefix}must be a model id or a provider/model object`);
+    }
+  }
+
+  if (reasoningEffort != null && reasoningEffort !== '') {
+    if (agent !== 'claude') errors.push(`effort is not supported for ${agent} profiles yet`);
+    else if (typeof reasoningEffort !== 'string') errors.push('effort must be a string');
+    else if (!CLAUDE_CODE_EFFORTS.includes(reasoningEffort)) {
+      errors.push(`effort "${reasoningEffort}" is not supported (supported: ${CLAUDE_CODE_EFFORTS.join(', ')})`);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+export function validateOrchestratorProfiles(roles, providers = [], { agents = [] } = {}) {
+  const { orchestratorProfiles = {}, defaultOrchestratorProfile } = roles ?? {};
+  if (!isPlainObject(orchestratorProfiles)) return { ok: false, errors: ['orchestratorProfiles must be a plain object'] };
+
+  const errors = [];
+  for (const [name, profile] of Object.entries(orchestratorProfiles)) {
+    const result = validateOrchestratorProfile(name, profile, providers, { agents });
+    for (const error of result.errors) errors.push(`profile "${name}": ${error}`);
+  }
+  if (defaultOrchestratorProfile != null) {
+    if (typeof defaultOrchestratorProfile !== 'string') errors.push('defaultOrchestratorProfile must be a string');
+    else if (defaultOrchestratorProfile !== DEFAULT_PROFILE && !Object.hasOwn(orchestratorProfiles, defaultOrchestratorProfile)) {
+      errors.push(`profile "${defaultOrchestratorProfile}": unknown defaultOrchestratorProfile`);
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+export function validateProjectOrchestrator({ policy = {}, lanes = [] } = {}, roles) {
+  const owner = resolveOwner(policy, roles);
+  const errors = [];
+  if (!owner.ok) errors.push(owner.error);
+  else if (policy?.allowOwnerLane !== true && lanes.some((lane) => lane?.agent === owner.agent && lane.enabled !== false)) {
+    errors.push(`owner ${owner.agent} also has a worker lane; set policy.allowOwnerLane to allow it`);
+  }
+  return { ok: errors.length === 0, errors, owner };
 }
 
 // Server-side gate for POST /api/roles/apply: the role must be a known role, the
