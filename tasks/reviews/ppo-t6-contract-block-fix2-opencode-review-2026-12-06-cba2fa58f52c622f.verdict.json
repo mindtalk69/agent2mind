@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t6-contract-block-fix2",
+  "base": "8995ecedafc4c912968697385bff394eafe1acf3",
+  "head": "1dfdbe7ba70d582c1a0dcf27b26bcb4bf0f68b5e",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/cli.mjs",
+      "line": 976,
+      "summary": "GEMINI.md creation via the cli policy command and full rendered-doc byte-identity without config have no direct tests; both are verified only by inspection."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/orchestrator.mjs",
+      "line": 10,
+      "summary": "Explicit policy.coordinators is rendered verbatim without the lowercase/non-empty validation, dedup or hermes/jev union that plan.mjs resolveCoordinators applies to the same field."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/orchestrator.mjs",
+      "line": 15,
+      "summary": "docsOwner gates only on policy.orchestrator and roles.defaultOrchestratorProfile; the implicit default profile built from roles.roles.orchestrator still renders the legacy anonymous block, an undocumented deliberate gate."
+    }
+  ],
+  "checks": [
+    "git diff 8995ecedafc4c912968697385bff394eafe1acf3 1dfdbe7ba70d582c1a0dcf27b26bcb4bf0f68b5e read in full; worktree HEAD equals head SHA with a clean tree",
+    "node --test test/orchestrator.test.mjs test/strategy.test.mjs -> 36 pass, 0 fail",
+    "npm test -> 2272 tests, 0 fail, 0 skipped",
+    "byte-identity without config traced at all four docsOwner call sites; upsertPolicyPointer already delegates to owner-less upsertOrchestrator for block-bearing docs",
+    "coordinators semantics cross-checked against plan.mjs resolveCoordinators, a2a-gateway.mjs and capabilities.mjs",
+    "project.fleet availability confirmed in src/scan.mjs:461-469 for the cli policy command"
+  ],
+  "unverified": [
+    "Merge of the implementation branch to main (orchestrator action, out of review scope)",
+    "Live node src/cli.mjs policy --yes run against a real agy-owned fleet project (cli path inspection-verified only)",
+    "Docs churn from a real data/roles.json carrying defaultOrchestratorProfile across a full scan/Apply, inferred from code and not exercised live"
+  ]
+}
