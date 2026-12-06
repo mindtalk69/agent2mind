@@ -27,6 +27,7 @@ async function authorize(t) {
   const now = Date.now();
   const assessor = createAssessor({
     store, cache: createEvidenceCache({ file: null }), now: () => now,
+    config: { assessor: { advisoryRoutine: false } },
     readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents: [agent] }),
     readFleet: () => fleet,
     readRegistrySnapshot: () => null, readEvents: () => [], readProviderCredits: () => ({}),

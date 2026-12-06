@@ -29,6 +29,7 @@ async function hold(t, { ranking } = {}) {
   const record = t.mock.fn();
   const assessor = createAssessor({
     store, cache: createEvidenceCache({ file: null }),
+    config: { assessor: { advisoryRoutine: false } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent, qwen] }),
     readFleet: () => fleet,
     readRegistrySnapshot: () => null, readEvents: () => [], readProviderCredits: () => ({}),

@@ -222,7 +222,7 @@ test('a failed AA lookup backs off instead of refetching every assessment', asyn
 });
 
 test('JEV unavailable: assignment is unverified and held, never dispatched', async () => {
-  const s = setup({ jev: async () => ({ ok: false, error: 'no_api_key' }) });
+  const s = setup({ jev: async () => ({ ok: false, error: 'no_api_key' }), config: { assessor: { advisoryRoutine: false } } });
   const r = await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
   assert.equal(r.job.state, 'awaiting-orchestrator');
   assert.deepEqual(s.dispatched, []);
@@ -232,7 +232,7 @@ test('JEV unavailable: assignment is unverified and held, never dispatched', asy
 });
 
 test('JEV escalate is not acceptance and does not create a reusable policy', async () => {
-  const s = setup({ jev: async () => ({ ok: true, verdict: 'escalate', probability: 0.4 }) });
+  const s = setup({ jev: async () => ({ ok: true, verdict: 'escalate', probability: 0.4 }), config: { assessor: { advisoryRoutine: false } } });
   const r = await s.assessor.run(s.assessor.submit(s.pkg()).job.id);
   assert.equal(r.job.state, 'awaiting-orchestrator');
   assert.deepEqual(s.store.readPolicies().policies, {});
@@ -1150,7 +1150,7 @@ test('a short rate limit is retried on the same worker after the reset, by the t
 });
 
 test('orchestrator can overrule a JEV escalation for one task; recorded as an override, never cached', async () => {
-  const s = setup({ jev: async () => ({ ok: true, verdict: 'escalate', probability: 0.5 }) });
+  const s = setup({ jev: async () => ({ ok: true, verdict: 'escalate', probability: 0.5 }), config: { assessor: { advisoryRoutine: false } } });
   const id = s.assessor.submit(s.pkg()).job.id;
   const held = await s.assessor.run(id);
   assert.equal(held.job.state, 'awaiting-orchestrator');

@@ -36,11 +36,12 @@ const pkg = (projectRoot, brief, extra = {}) => ({
   files: ['x'], acceptance: ['x'], verify: 'true', brief, authorization: { by: 'orchestrator', dispatch: true }, ...extra
 });
 
-function assessor(w, events = [], { outcome = 'accept' } = {}) {
+function assessor(w, events = [], { outcome = 'accept', advisoryRoutine } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-asm-'));
   const dispatched = [];
   const a = createAssessor({
     projectRoots: [w.roots],
+    config: { assessor: { advisoryRoutine } },
     store: createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') }), planStore: createPlanStore({ file: path.join(dir, 'plans.jsonl') }),
     cache: createEvidenceCache({ file: path.join(dir, 'cache.json') }),
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: workers }), readFleet: readProjectFleet,
@@ -130,7 +131,7 @@ test('the MCP server rejects the round-1 scenario at the boundary', () => {
 // T17b round-2 review (muse) B1: jobs stored before channels existed had no channel and were treated as
 // local, so authorize + run dispatched an escaping brief. Missing channel now fails closed.
 async function legacyHeldJob(w) {
-  const h = assessor(w, [], { outcome: 'escalate' });
+  const h = assessor(w, [], { outcome: 'escalate', advisoryRoutine: false });
   const sub = h.a.submit(pkg(w.outside, path.join(w.outside, 'evil.md')), { channel: 'local' });
   assert.equal(sub.ok, true);
   const ran = await h.a.run(sub.job.id);
@@ -172,7 +173,7 @@ test('B1: a legacy queued job is refused at dispatch', async () => {
 test('S1: authorize refuses when the checked brief now resolves to a different file', async () => {
   const w = workspace();
   fs.writeFileSync(path.join(w.project, 'other.md'), '# Task: other\n');
-  const h = assessor(w, [], { outcome: 'escalate' });
+  const h = assessor(w, [], { outcome: 'escalate', advisoryRoutine: false });
   const sub = h.a.submit(pkg(w.project, 'brief.md'), { channel: 'mcp' });
   const ran = await h.a.run(sub.job.id);
   assert.equal(ran.job.state, 'awaiting-orchestrator');

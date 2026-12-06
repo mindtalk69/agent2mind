@@ -10,7 +10,7 @@ import {
   authorizeRecovery, recordRevalidation, cancelPlan, amendPlan
 } from '../src/plan.mjs';
 
-function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true } = {}) {
+function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true, advisoryRoutine } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-plan-recovery-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'docs', 'agents'), { recursive: true });
@@ -42,6 +42,7 @@ function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true } = {
   const events = [];
   const assessor = createAssessor({
     store, planStore, now: () => now, cache: createEvidenceCache({ file: path.join(dir, 'cache.json') }),
+    config: { assessor: { advisoryRoutine } },
     readCaps: () => ({ generatedAt: new Date(now).toISOString(), agents: workers }),
     readFleet: readProjectFleet, readRegistrySnapshot: () => null, readRegistryVersion: () => null,
     readEvents: () => [], record: (e) => { events.push(e); return {}; }, inbox: () => {}, routingLog: () => {},
@@ -185,7 +186,7 @@ for (const decision of ['retry', 'reassign']) {
 }
 
 test('replacement held by JEV keeps revalidation pending until a valid assessment is recorded', async (t) => {
-  const s = setup(t);
+  const s = setup(t, { advisoryRoutine: false });
   await s.assessor.run(s.initial.id);
   const failure = await s.fail(s.initial.id, 'unexpected exit');
   s.setOutcome('escalate');

@@ -10,7 +10,7 @@ const deferred = () => Promise.withResolvers();
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const recordCount = (store) => fs.readFileSync(store.file, 'utf8').trimEnd().split('\n').length;
 
-function setup(t, { ceiling = null, files = null } = {}) {
+function setup(t, { ceiling = null, files = null, advisoryRoutine } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-supervisor-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
@@ -21,6 +21,7 @@ function setup(t, { ceiling = null, files = null } = {}) {
   const dispatched = [];
   const assessor = createAssessor({
     store, cache: createEvidenceCache({ file: null }),
+    config: { assessor: { advisoryRoutine } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', hash: 'fleet',
       policy: { exclude: [], maxConcurrentCeiling: ceiling },
@@ -251,7 +252,7 @@ test('stop discards pending kicks and prevents future ticks', async (t) => {
 
 // Authorize a JEV escalation, then hold the job qualified until capacity changes.
 async function qualifiedOverride(t) {
-  const s = setup(t);
+  const s = setup(t, { advisoryRoutine: false });
   const jev = { calls: 0 };
   s.assessor.deps.jev = async () => {
     jev.calls += 1;
