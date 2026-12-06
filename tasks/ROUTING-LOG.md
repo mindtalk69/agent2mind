@@ -384,3 +384,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-06 | codex | core | src/role-apply.mjs src/strategy.mjs tests | merged | PPO follow-up D run-3 (owner clear removes matching settings keys); codebuddy+opencode accept
 2026-12-06 | codex | tests | test/cli-policy-owner.test.mjs | merged | PPO follow-up F run-3; opencode accept
 2026-12-06 | ops | env | ~/.config/agent2mind/env.sh | fixed | env.sh emptied 03:15–06:08Z by leaked worktree test writes; restored from 03:15:16Z backup; pi also lacked /usr/local/bin link (operator added)
+2026-12-06 | — | plan | tasks/quality-ladder.plan.md | submitted | quality-ladder wave 1: Q1 codex (JEV unsure, rule-14 authorize), Q2 codex, Q7 muse; Q3 waits on Q1 (shared assessment.mjs)
+2026-12-06 | agy | research | open-agent2mind docs/research/2026-12-06-gpuicn.md | submitted | gpuicn research (shadercn rejected: React/WebGPU, not GPUI); JEV routine hold authorized per advisory decision
