@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t4-owner-apply-fix",
+  "base": "a35700a91427e63a89b4bb31269ce1c4e60033bd",
+  "head": "af81de941095bf7310d07803373dac7416395d34",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/strategy.mjs",
+      "line": 789,
+      "summary": "In the stable-fleet branch an unresolvable owner profile now yields no plan entry and Apply reports success, where base surfaced 'unknown orchestrator profile' on every Apply."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/role-apply.mjs",
+      "line": 41,
+      "summary": "An existing empty settings.json is now reported as invalid JSON instead of being silently replaced on explicit-file writes; intentional and tested, but a behavior change worth recording."
+    }
+  ],
+  "checks": [
+    "git diff a35700a91427e63a89b4bb31269ce1c4e60033bd af81de941095bf7310d07803373dac7416395d34 reviewed in full; scope matches the deliverable",
+    "node --test test/strategy.test.mjs test/role-apply.test.mjs -> passed, 0 fail",
+    "npm test -> 2319 tests, 0 fail on branch head af81de9",
+    "caller audit: explicit-file writeClaudeRole used only by applyProjectOwner; home-path callers unaffected",
+    "grep consumers of the 'project owner' change kind: only buildPlan and applyPlan handle it",
+    "scenario script: roles file losing the referenced profile after a stamped apply -> buildPlan changes [] and Apply applied:true with no error (evidence for S1)",
+    "acceptance criteria traced to tests: codex/agy owner no entry, matching settings no entry, drift gives one entry and Apply writes the new model"
+  ],
+  "unverified": [
+    "acceptance item 'npm test 0 fail merged on main': merging to main is outside reviewer scope; only the branch head was tested",
+    "real-machine behavior with a live ~/.claude/settings.json (all tests use temp fixtures)",
+    "dashboard rendering of a plan with fewer project owner entries (public/ unchanged; consumers checked by grep only)"
+  ]
+}
