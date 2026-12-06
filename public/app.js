@@ -1901,7 +1901,80 @@ function fetchLaneAudit(refresh) {
   return laneAuditFlight;
 }
 
+// Per-project orchestrator owner (T7). Pure: safe to evaluate standalone in
+// tests. profiles is S.orchestratorProfiles ({ profiles, default }) or a plain
+// name->profile map; null/undefined renders nothing so the select hides when
+// the load fails. null/undefined/'' count as "no owner" everywhere.
+function projectOwnerCell(p, strategyCfg, profiles) {
+  const q = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = (v) => (v === null || v === undefined || v === '' ? '' : String(v));
+  if (!profiles) return '';
+  const map = (profiles.profiles && typeof profiles.profiles === 'object') ? profiles.profiles : profiles;
+  const names = Object.keys(map || {});
+  const strategyVal = norm(strategyCfg && strategyCfg.policy ? strategyCfg.policy.orchestrator : '');
+  const fleetVal = norm(p && p.fleet && p.fleet.policy ? p.fleet.policy.orchestrator : '');
+  const opts = [`<option value=""${strategyVal === '' ? ' selected' : ''}>default owner</option>`]
+    .concat(names.map((n) => `<option value="${q(n)}"${n === strategyVal ? ' selected' : ''}>${q(n)}</option>`)).join('');
+  const pending = strategyVal !== fleetVal;
+  const sel = `<select data-project-owner="${q(p && p.name)}" data-prev-value="${q(strategyVal)}"${pending ? ' class="pending"' : ''} title="${pending ? 'Owner differs from the saved fleet — pending Apply' : 'Project orchestrator owner'}" aria-label="Orchestrator owner for ${q(p && p.name)}">${opts}</select>`;
+  const badge = fleetVal
+    ? ` <span class="tag owner-badge${pending ? ' pending' : ''}"${pending ? ' title="Owner differs from the saved fleet — pending Apply"' : ''}>${q(fleetVal)}</span>`
+    : '';
+  return sel + badge;
+}
+
+let ownerProfilesFlight = null;
+let ownerProfilesAt = 0;
+function refreshOrchestratorProfiles(force) {
+  if (!S) return null;
+  if (ownerProfilesFlight) return ownerProfilesFlight;
+  if (!force && Date.now() - ownerProfilesAt < 30000) return null;
+  ownerProfilesAt = Date.now();
+  let before = null;
+  try { before = JSON.stringify(S.orchestratorProfiles ?? null); } catch { before = null; }
+  ownerProfilesFlight = (async () => {
+    try {
+      const r = await fetch('/api/roles/orchestrator-profiles');
+      const d = await r.json();
+      if (!r.ok || !d || d.ok !== true) throw new Error((d && (d.error || (Array.isArray(d.errors) ? d.errors.join('; ') : ''))) || ('HTTP ' + r.status));
+      S.orchestratorProfiles = { profiles: d.profiles || {}, default: d.default || 'default' };
+    } catch (err) {
+      // Hide the owner selects until a later reload succeeds.
+      S.orchestratorProfiles = null;
+    } finally {
+      ownerProfilesFlight = null;
+      let after = null;
+      try { after = JSON.stringify(S.orchestratorProfiles ?? null); } catch { after = null; }
+      if (after !== before) renderProjects();
+    }
+  })();
+  return ownerProfilesFlight;
+}
+
+document.addEventListener('change', async (e) => {
+  const sel = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-project-owner]') : null;
+  if (!sel) return;
+  const name = (sel.dataset && sel.dataset.projectOwner) || (sel.getAttribute && sel.getAttribute('data-project-owner')) || '';
+  const prev = (sel.dataset && sel.dataset.prevValue) ?? '';
+  const profile = sel.value || null;
+  try {
+    const r = await fetch('/api/projects/' + encodeURIComponent(name) + '/orchestrator', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profile }),
+    });
+    const d = await r.json();
+    if (!r.ok || !d || d.ok !== true) throw new Error((d && (Array.isArray(d.errors) ? d.errors[0] : (d.error || (d.errors || []).join('; ')))) || ('HTTP ' + r.status));
+    S.strategy.projects[name] = S.strategy.projects[name] || { apply: false };
+    S.strategy.projects[name].policy = S.strategy.projects[name].policy || {};
+    S.strategy.projects[name].policy.orchestrator = profile;
+    renderProjects();
+  } catch (err) {
+    toast(String((err && err.message) || err));
+    sel.value = prev;
+  }
+});
+
 function renderProjects() {
+  refreshOrchestratorProfiles(false);
   const DOC_KEYS = ['claude', 'agents', 'context', 'log', 'ladder', 'policy'];
   const allChecked = S.scan.projects.length > 0 && S.scan.projects.every((p) => S.strategy.projects[p.name]?.apply);
   const someChecked = S.scan.projects.some((p) => S.strategy.projects[p.name]?.apply);
@@ -1940,7 +2013,7 @@ function renderProjects() {
     const pending = agentSource.includes('pending Apply');
     const docsBtn = `<button class="btn ghost mini${have < DOC_KEYS.length ? ' thin' : ''}" data-docs="${esc(p.name)}" title="${have}/${DOC_KEYS.length} project documents present — click to scan">${have}/${DOC_KEYS.length}</button>`;
     return `<tr class="${cfg.apply ? 'project-on' : ''}">
-      <td><label class="chk project-name"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${projectIconHtml(p)}${esc(p.name)}</label></td>
+      <td><label class="chk project-name"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${projectIconHtml(p)}${esc(p.name)}</label>${projectOwnerCell(p, cfg, S.orchestratorProfiles)}</td>
       <td><span class="tag">${esc(p.stack)}</span></td>
       <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
       <td class="src">${esc(p.lastDispatch || '—')}</td>
@@ -10874,6 +10947,7 @@ function showTab(name, push, mode) {
   updateTabIndicator();
   TABS.forEach((t) => { const el = document.getElementById('tab-' + t); if (el) el.hidden = t !== name; });
   if (push) history.replaceState(null, '', '#' + name + (nextMode === 'sim' ? '/simulator' : ''));
+  if (name === 'projects') refreshOrchestratorProfiles(true);
   if (name === 'architecture') {
     archSetPaused(false);
     if (nextMode && EXEC.mode !== nextMode) setExecMode(nextMode, { hash: false });
