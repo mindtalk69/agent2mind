@@ -1,0 +1,59 @@
+{
+  "verdict": "reject",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t6-contract-block",
+  "base": "0669b007adaecce2b359258c5966472776256c1d",
+  "head": "968475495e65a138a694d4d5f785951727b2b8b4",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/orchestrator.mjs",
+      "line": 1,
+      "summary": "The new import chain orchestrator.mjs -> orchestrator-owner.mjs -> role-config.mjs -> paths.mjs binds the real machine HOME/STATE at import time wherever orchestrator.mjs is loaded first, breaking the sandbox of test/strategy.test.mjs (4 tests fail; npm test is 2263/2267, so the 'npm test green' acceptance criterion fails)."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/scaffold.mjs",
+      "line": 347,
+      "summary": "bootstrapPlan renders AGENTS.md/CLAUDE.md without the owner and never creates GEMINI.md, so bootstrapping a project whose fleet policy sets an orchestrator profile yields the legacy contract (and no mirror for an agy owner) until the next strategy Apply; the CLI bootstrap path in src/cli.mjs:960 has the same gap."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/orchestrator.mjs",
+      "line": 34,
+      "summary": "The owner block names derived coordinators (defaultCoordinators) even when the project's fleet.json sets an explicit policy.coordinators that differs, unlike every other resolver (policy?.coordinators || defaultCoordinators(policy)); harmless today because no writer sets policy.orchestrator yet."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/orchestrator.mjs",
+      "line": 8,
+      "summary": "The owner line prints owner.model raw while resolveOwner validates only the agent string, so a profile with a missing or empty model renders an empty or 'undefined' model in the generated contract."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/orchestrator.mjs",
+      "line": 405,
+      "summary": "upsertOrchestrator now replaces via a function instead of a string replacement — behavior-neutral today (the block contains no $ sequences, verified) but a correct hardening against future replacement-pattern corruption; not called out in the deliverable description."
+    }
+  ],
+  "checks": [
+    "git diff 0669b007..968475495e inspected in full (5 files, +126/-21), plus surrounding context (orchestrator-owner.mjs, role-config.mjs, paths.mjs, provider-apply.mjs, bootstrapPlan, all upsertOrchestrator/renderClaude/renderAgents callers)",
+    "node --test test/orchestrator.test.mjs test/context.test.mjs test/scaffold.test.mjs test/strategy.test.mjs at head -> 51 pass / 4 fail (all 4 in test/strategy.test.mjs)",
+    "same 4-file run at base in a throwaway detached worktree (since removed) -> 50 pass / 0 fail, so the 4 failures are regressions of this diff",
+    "npm test at head -> 2267 tests, 2263 pass, 4 fail (the same four); acceptance criterion 'npm test green' not met",
+    "independently hashed base commit's orchestratorBlock() -> e4e69589f2f4983aa30124eb4dc8b73f600374332ab8b5cf126960f35bc1e852, matching the new test's legacy snapshot constant (byte-identity claim verified)",
+    "import-order probe: importing src/orchestrator.mjs first resolves ENV_FILE to /home/orca/.config/agent2mind/env.sh; env-set-first resolves to the sandbox -> root cause of B1 proven",
+    "GEMINI.md new-file Apply path traced: before '' matches provider-apply ENOENT digest, so creation via Apply works; mergeFleet preserves policy.orchestrator symmetrically with policy.coordinators"
+  ],
+  "unverified": [
+    "No writer currently sets policy.orchestrator on a project fleet.json (Settings-tab flow is future work), so the owner path is exercised only through fixtures and tests",
+    "Runtime behavior of agy reading GEMINI.md",
+    "Public dashboard rendering of the new 'GEMINI.md orchestrator' plan-change kind",
+    "Latent sandbox sensitivity in other test files that statically import context.mjs/scaffold.mjs (they pass because they do not sandbox HOME/STATE)"
+  ]
+}
