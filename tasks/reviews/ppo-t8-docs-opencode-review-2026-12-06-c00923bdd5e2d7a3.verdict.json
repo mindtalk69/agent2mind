@@ -1,0 +1,52 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t8-docs",
+  "base": "dfd3283ec7c9e801c6b6a53d1780673400b84c2f",
+  "head": "c23335ce6bc50f5acbffdd7897effc776cff3007",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "README.md",
+      "line": 420,
+      "summary": "The new `orchestrator` CLI line's comment column is misaligned with the neighbouring command-list lines."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "docs/prd/2026-11-27-autonomous-loop.md",
+      "line": 125,
+      "summary": "T20 row's file-level claim \"src/role-validate.mjs has no JEV or minimum-class gate\" is now imprecise: T22's profile validation added a minimum-class and runtime-fit gate to that file (T20's live-test/JEV gap remains)."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "CLAUDE.md",
+      "line": 10,
+      "summary": "\"each project names a profile in fleet.json\" overstates: an unconfigured project runs the implicit default profile (HANDOFF documents this correctly)."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "GUIDE.md",
+      "line": 507,
+      "summary": "Profile field list implies effort applies to codex/agy too, but src/role-validate.mjs accepts effort for claude profiles only."
+    }
+  ],
+  "checks": [
+    "npm test -> passed (2319 pass, 0 fail)",
+    "git diff base..head reviewed in full; docs-only, 7 files",
+    "AGENTS.md rule 12 statements checked against src/orchestrator-owner.mjs, src/role-validate.mjs, src/cli.mjs orchestrator command, src/role-apply.mjs",
+    "HANDOFF implementation claims checked against src/assessment.mjs (emitReport owner, decide byMismatch, credit/auto-recovery still to claude), src/strategy.mjs (policy.orchestrator/allowOwnerLane carry, GEMINI.md), src/server.mjs (profiles API, project orchestrator endpoint, save preserves profiles)",
+    "All six HANDOFF follow-ups verified against code and ROUTING-LOG.md:370",
+    "PRD T22 Done claim checked against merge history (T0-T7 merges present)",
+    "No generated marker block changed (AGENTS.md/CLAUDE.md markers untouched between base and head)",
+    "GUIDE 4.12 numbering and content checked against public/app.js owner dropdown"
+  ],
+  "unverified": [
+    "The run-2 busy-lane follow-up cited from the routing log was not reproduced behaviourally; it is listed as an open item, not an implemented claim",
+    "Dashboard Settings UI reviewed in public/app.js source only, not driven in a browser",
+    "applyProjectOwner/writing a real project .claude/settings.json was verified from code and tests, not executed live"
+  ]
+}
