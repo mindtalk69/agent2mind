@@ -2,6 +2,34 @@
 
 GW4 adds the separate `agent2mind-a2a.service` Linux user unit, enabled via `agent2mind install-service --a2a` and bound to `127.0.0.1:7318` by default.
 
+## 2026-12-06 — Per-project orchestrator owners
+
+Each project now has one orchestrator owner. `data/roles.json` holds named orchestrator profiles
+(agent claude, codex or agy; provider, model, fallback, reasoning effort), checked on save
+(`src/role-validate.mjs`: runtime↔provider fit, top-tier minimum class, agent ready with the model
+listed). A project picks a profile by name in `fleet.json` `policy.orchestrator`; with nothing
+configured the implicit `default` profile (the orchestrator role, agent claude) applies, so the
+generated block and the coordinators are unchanged. `src/orchestrator-owner.mjs` derives owner and
+coordinators (`[owner agent, hermes, jev]`) at read time; no `fleet.json` is rewritten. Escalations
+and supervision reports go `to` the project's owner; `decide` without `by` defaults to the owner,
+and a non-owner `by` is recorded as `byMismatch`, never blocked. The generated contract block in
+CLAUDE.md, AGENTS.md and GEMINI.md names the owner (GEMINI.md is written for an agy owner). Apply
+carries `policy.orchestrator` and `allowOwnerLane` into `fleet.json`; a claude owner writes the
+project `.claude/settings.json` (with backup), codex and agy owners pass their model as a launch
+flag. API: `GET`/`POST /api/roles/orchestrator-profiles`, `POST /api/projects/<name>/orchestrator`
+(`null` clears), and `/api/roles/save` preserves profiles.
+
+Use it: create a profile in Settings → pick it on the project row → Apply → run
+`node src/cli.mjs orchestrator <project>`, which prints the launch command with
+`A2M_ORCHESTRATOR_AGENT` set. The owner dropdown shows "pending Apply" until Apply runs.
+
+Open follow-ups (from T4/T5 reviews and the code): Hermes run-2 treats a busy qualified lane as
+ineligible; `by: human` is flagged as by-mismatch; credit and auto-recovery notices still go to
+claude (`src/assessment.mjs`); no CSS rule styles the owner `.pending` badge; an explicit `default`
+profile shadows the implicit one; the CLI `policy` GEMINI.md creation has no test; clearing an owner
+cleans only `fleet.json` — the project's `.claude/settings.json` keeps the last profile's model
+(T4 review N1).
+
 ## 2026-11-30 — Three-state model availability (plan model-availability)
 
 copilot's CLI publishes no model list, so every model it ran was marked unavailable and JEV rated the
@@ -1817,8 +1845,8 @@ deployment fallback, `src/review-gate.mjs` reviewer fallback, Settings effort se
 `public/roles.js`. Reviews: codebuddy accept, dsh reject -> fixed -> accept (`tasks/reviews/role-effort-fallback-*`).
 Not live until merged, services restarted and Hermes Apply clicked (operator setup: openrouter
 google/gemini-3.1-flash-lite; fallbacks google/gemini-2.5-flash, deepseek deepseek-v4-pro, openrouter z-ai/glm-5.1).
-Follow-ups F1-F7 in the plan file (F1: compact JEV request, head-to-head 2026-11-30). Still open from T22: named
-profiles and per-project apply.
+Follow-ups F1-F7 in the plan file (F1: compact JEV request, head-to-head 2026-11-30). Done 2026-12-06 (PPO T0–T7):
+named profiles and per-project apply — see "2026-12-06 — Per-project orchestrator owners" above.
 
 **The gap as it was (2026-11-29, historical):**
 - Both fields already exist in the schema and can be typed as free text under "Advanced settings" in
@@ -1829,7 +1857,7 @@ profiles and per-project apply.
   the provider/model, never invented: e.g. Claude Code effort for the orchestrator, `reasoning_effort` for
   OpenAI-style APIs; none for a model without it) and a fallback **model picker** from the provider catalog (not
   free text), ordered, max a few entries; (2) apply them for real per runtime: orchestrator via
-  `~/.claude/settings.json` / project `.claude/settings.json` (T22 per-project apply), Hermes and JEV/MS Decision per
+  `~/.claude/settings.json` / project `.claude/settings.json` (done 2026-12-06, PPO T4), Hermes and JEV/MS Decision per
   call (find where `roleConfig(..., 'hermes' | 'jev-decision' | 'ms-decision')` is consumed - `src/assessment.mjs`,
   `src/jev.mjs`, decision callers) and try the fallback list on a provider failure, logging through
   `role-runtime.mjs`; reviewer: map to the dispatched reviewer agent's flags; (3) T20 role check validates the
