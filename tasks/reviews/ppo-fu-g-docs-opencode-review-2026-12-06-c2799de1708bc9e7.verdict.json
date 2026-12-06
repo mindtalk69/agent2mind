@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-fu-g-docs",
+  "base": "efea3cd993ca2c69d9c4cda6ff2662b3dc89a052",
+  "head": "60106ab6003df3df9b2b09768c7ec984fb5d15ba",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/HANDOFF.md",
+      "line": 27,
+      "summary": "The run-2 hold diagnosis (transient model-availability flip) is asserted as fact while the follow-up B research deliverable is not yet merged; wording traces to the routing log and the task brief, and the research could still revise the cause."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "GUIDE.md",
+      "line": 508,
+      "summary": "The dash-parenthetical between the profile field list and \"checked on save\" is hard to parse on first read; content is correct, readability only."
+    }
+  ],
+  "checks": [
+    "git diff --stat efea3cd..60106ab -> only the seven allowed doc files, no code or tests",
+    "grep for agent2mind marker lines in the diff -> none changed; edits verified outside marker ranges in AGENTS.md and CLAUDE.md",
+    "effort-claude-only claim vs src/role-validate.mjs:121-127 and ORCHESTRATOR_RUNTIMES in src/role-capabilities.mjs:11 -> matches",
+    "implicit-default claim vs src/orchestrator-owner.mjs resolveOwner -> matches",
+    "PRD T20 wording vs validateOrchestratorProfile (class + runtime fit) and validateRoleAssignment (Anthropic fit), no live test/JEV in /api/roles/apply, no caveat card in public/ -> matches",
+    "run-2 hold replacement vs tasks/ROUTING-LOG.md:370 and tasks/ppo-fu-b-availability-flip.md -> matches",
+    "carried-over HANDOFF items spot-checked in src/assessment.mjs, public/style.css, src/orchestrator-owner.mjs, test/orchestrator.test.mjs -> all hold",
+    "npm test -> 2319 pass, 0 fail"
+  ],
+  "unverified": [
+    "Root cause of the model-availability flip itself: follow-up B research report not merged; coordination records and service journal not independently inspected",
+    "Doc rendering after a future regeneration for other projects (out of scope)"
+  ]
+}
