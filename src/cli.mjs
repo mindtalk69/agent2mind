@@ -7,7 +7,8 @@ import { planMcpRegistration, applyMcpRegistration } from './mcp-register.mjs';
 import { thirdPartyText } from './third-party.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
-import { scanProject, lintDocs, renderAgents, renderClaude } from './context.mjs';
+import { scanProject, lintDocs, renderAgents, renderClaude, renderGemini } from './context.mjs';
+import { docsOwner, ORCHESTRATOR_START, upsertOrchestrator } from './orchestrator.mjs';
 import { renderPolicy, upsertPolicyPointer, upsertPolicyDoc, POLICY_REL } from './policy.mjs';
 import { validateLane, readFleet, selectLane, laneRunModel, pinRunEvidence } from './lane.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
@@ -933,6 +934,7 @@ if (cmd === 'policy') {
     if (!project) { console.log(`${name}: not in the scan; skipped`); continue; }
     const facts = scanProject(project.dir, { stack: project.stack });
     const block = S.projectLaneBlock(getStrategy(), name, project.dir);
+    const owner = docsOwner(project.fleet?.policy);
     const policyFile = path.join(project.dir, POLICY_REL);
     console.log(`${name}  (${project.stack})  ${project.dir}`);
     if (!fs.existsSync(policyFile)) {
@@ -957,12 +959,12 @@ if (cmd === 'policy') {
         planned += 1;
         console.log(`  create ${f}`);
         if (yes) {
-          const content = f === 'AGENTS.md' ? renderAgents(facts, { lanes: block }) : renderClaude(facts, { lanes: block });
+          const content = f === 'AGENTS.md' ? renderAgents(facts, { lanes: block, owner }) : renderClaude(facts, { lanes: block, owner });
           fs.writeFileSync(file, content);
         }
         continue;
       }
-      let next = upsertPolicyPointer(raw);
+      let next = raw.includes(ORCHESTRATOR_START) ? upsertOrchestrator(raw, owner) : upsertPolicyPointer(raw);
       next = /<!-- agent2mind:lanes:start -->[\s\S]*?<!-- agent2mind:lanes:end -->/.test(next)
         ? next.replace(/<!-- agent2mind:lanes:start -->[\s\S]*?<!-- agent2mind:lanes:end -->/, block)
         : `${next.replace(/\s+$/, '')}\n\n${block}\n`;
@@ -970,6 +972,12 @@ if (cmd === 'policy') {
       planned += 1;
       console.log(`  update ${f}    policy pointer + lane table`);
       if (yes) { backupFile(file); fs.writeFileSync(file, next); }
+    }
+    const gemini = path.join(project.dir, 'GEMINI.md');
+    if (owner?.agent === 'agy' && !fs.existsSync(gemini)) {
+      planned += 1;
+      console.log('  create GEMINI.md');
+      if (yes) fs.writeFileSync(gemini, renderGemini(facts, { owner }));
     }
   }
   console.log(`\n${planned ? (yes ? `updated ${planned} file(s)` : `${planned} file(s) would change; re-run with --yes`) : 'nothing to change'}`);

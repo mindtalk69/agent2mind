@@ -5,7 +5,7 @@ import * as P from './paths.mjs';
 import { compose, laneBlock, fleetJson, mergeFleet, projectLaneBlock } from './strategy.mjs';
 import { AGENTS } from './agents.mjs';
 import { scanProject, renderClaude, renderAgents, renderGemini, renderContext } from './context.mjs';
-import { projectOwnerInfo } from './orchestrator.mjs';
+import { docsOwner, ORCHESTRATOR_START, upsertOrchestrator } from './orchestrator.mjs';
 import { collectRows, buildLadder, renderMarkdown } from './ladder.mjs';
 import { loadRoutingPolicy } from './routing.mjs';
 import { backupFile, stamp } from './backup.mjs';
@@ -26,7 +26,7 @@ const STACKS = {
 const LANE_RE = /<!-- agent2mind:lanes:start -->[\s\S]*?<!-- agent2mind:lanes:end -->/;
 
 const DOCS_ONLY = new Set([
-  'AGENTS.md', 'CLAUDE.md', 'CONTEXT.md',
+  'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'CONTEXT.md',
   'tasks/ROUTING-LOG.md', 'docs/agents/LADDER.md', 'docs/agents/fleet.json',
   'docs/orchestration-policy.md'
 ]);
@@ -204,7 +204,7 @@ export function scaffold({ name, stack = 'node', root, git = true, lanes = [], s
   const facts = scanProject(dir, { stack: st });
   if (!facts.manifests.length) facts.commands = [];
   const block = laneBlock(strategy, laneList.map((l) => l.agent));
-  const owner = policy.orchestrator == null ? null : projectOwnerInfo(policy);
+  const owner = docsOwner(policy);
   put('AGENTS.md', renderAgents(facts, { lanes: block, owner }));
   put('CLAUDE.md', renderClaude(facts, { lanes: block, owner }));
   if (owner?.agent === 'agy') put('GEMINI.md', renderGemini(facts, { owner }));
@@ -256,7 +256,7 @@ function pythonHook(dir) {
 
 // Backfill an EXISTING project: create only what is missing, append the lane block,
 // never git init / add / push.
-export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
+export function bootstrapPlan({ project, strategy, scan, docsOnly = false, roles }) {
   const p = (scan.projects || []).find((x) => x.name === project);
   if (!p) throw new Error('unknown project: ' + project);
   const dir = p.dir;
@@ -320,6 +320,7 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
     entries.push({ file: policyRel, action: 'create', content: renderPolicy(facts), note: 'canonical coordination policy' });
   }
   const finalPolicy = (fleetFinal && fleetFinal.policy) || {};
+  const owner = docsOwner(finalPolicy, roles);
   const block = fleetFinal && Array.isArray(fleetFinal.lanes)
     ? laneBlock(strategy, cfgProject.agents || [], {
       lanes: fleetFinal.lanes,
@@ -335,7 +336,7 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
   for (const f of ['AGENTS.md', 'CLAUDE.md']) {
     const raw = exists(f) ? fs.readFileSync(rel(f), 'utf8') : null;
     if (raw) {
-      let next = upsertPolicyPointer(raw);
+      let next = raw.includes(ORCHESTRATOR_START) ? upsertOrchestrator(raw, owner) : upsertPolicyPointer(raw);
       next = LANE_RE.test(next)
         ? next.replace(LANE_RE, block)
         : `${next.replace(/\s+$/, '')}\n\n${block}\n`;
@@ -344,10 +345,13 @@ export function bootstrapPlan({ project, strategy, scan, docsOnly = false }) {
     } else {
       entries.push({
         file: f, action: 'create',
-        content: f === 'AGENTS.md' ? renderAgents(facts, { lanes: block }) : renderClaude(facts, { lanes: block }),
+        content: f === 'AGENTS.md' ? renderAgents(facts, { lanes: block, owner }) : renderClaude(facts, { lanes: block, owner }),
         note: 'missing; scanned from the repo (commands, layout, protocol)'
       });
     }
+  }
+  if (owner?.agent === 'agy' && !exists('GEMINI.md')) {
+    add('GEMINI.md', renderGemini(facts, { owner }), 'orchestrator contract for agy');
   }
 
   // CONTEXT.md is the glossary. Seed it only when there is something to anchor to,

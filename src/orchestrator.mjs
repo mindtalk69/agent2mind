@@ -1,15 +1,24 @@
 import { defaultCoordinators, resolveOwner } from './orchestrator-owner.mjs';
+import { loadRoles } from './role-config.mjs';
 
 export const ORCHESTRATOR_START = '<!-- agent2mind:orchestrator:start -->';
 export const ORCHESTRATOR_END = '<!-- agent2mind:orchestrator:end -->';
 
-export function projectOwnerInfo(policy) {
-  return { ...resolveOwner(policy), coordinators: defaultCoordinators(policy) };
+export function projectOwnerInfo(policy, roles = loadRoles()) {
+  return {
+    ...resolveOwner(policy, roles),
+    coordinators: Array.isArray(policy?.coordinators) ? policy.coordinators : defaultCoordinators(policy, roles)
+  };
+}
+
+export function docsOwner(policy, roles = loadRoles()) {
+  if (policy?.orchestrator == null && roles?.defaultOrchestratorProfile == null) return null;
+  return projectOwnerInfo(policy, roles);
 }
 
 export function orchestratorBlock(owner = null) {
   const ownerLine = owner?.ok
-    ? `**Owner of this project:** profile \`${owner.profile}\` — \`${owner.agent}\` / \`${owner.model}\`. Escalations for this project go to this owner only.\n\n`
+    ? `**Owner of this project:** profile \`${owner.profile}\` — \`${owner.agent}\` / \`${owner.model || '(model not set)'}\`. Escalations for this project go to this owner only.\n\n`
     : '';
   const coordinators = owner?.ok
     ? `this project: \`[${owner.coordinators.join(', ')}]\``

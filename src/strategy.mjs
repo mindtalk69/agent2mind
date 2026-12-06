@@ -3,7 +3,7 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { AGENTS, byId, envVar, runEnvVar, runTemplate } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
-import { projectOwnerInfo, upsertOrchestrator } from './orchestrator.mjs';
+import { docsOwner, upsertOrchestrator } from './orchestrator.mjs';
 import { renderGemini } from './context.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolicy } from './delegation.mjs';
 import { defaultTarget, providerById, providerEnvExports, providerEnvExportInfo, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
@@ -772,7 +772,7 @@ export function buildPlan(s, scan, opts = {}) {
     // Keep the generated schema docs' lane tables in sync with the strategy. A doc with
     // no table yet gets one appended (as `bootstrap` does), so a new project's lead reads
     // the strategy too. Only marker-delimited blocks are touched; hand-written text is never rewritten.
-    const owner = fleet.policy.orchestrator == null ? null : projectOwnerInfo(fleet.policy);
+    const owner = docsOwner(fleet.policy);
     const block = laneBlock(s, Array.isArray(cfg.agents) ? cfg.agents : [], {
       maxConcurrent: fleet.policy.maxConcurrent,
       ceiling: fleet.policy.maxConcurrentCeiling,
