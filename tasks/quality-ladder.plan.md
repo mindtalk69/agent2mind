@@ -1,6 +1,6 @@
 # Plan: quality ladder (gate on the code, not the routing)
 
-Plan id: `quality-ladder`; revision 1; state: draft (awaiting operator approval).
+Plan id: `quality-ladder`; revision 2; state: executing (wave 1 approved 2026-12-06).
 
 ## Why
 From 2026-11-22 to 2026-12-06, the coordination log shows 563 holds:
@@ -47,6 +47,9 @@ decides pass or fail; the reviewer's opinion is one input to rung 7.
 | Q5 | Identify the 2 intermittent agent2mind tests; add the flake guard (re-run once, record) | tests | moderate | Q3 |
 | Q6 | Gate report: acceptance criteria mapped to rung evidence; the dashboard shows the ladder per task | core + ui | moderate | Q2–Q4 |
 | Q7 | Research: A2A delivery versus `agent-dispatch`: what `src/a2a-gateway.mjs` already does, the Hermes A2A plugin (disabled), why adk-pilot was retired, and what dispatching a worker over A2A would take (worktree, brief, `worker_done`, cancel, budget) | research | low | none |
+| Q9 | A package's top-level `excludeAgents` is honoured, merged into `recovery.excludeAgents` (today it is silently dropped; found 2026-12-06) | core | high | none |
+| Q10 | `assessment_decide reassign` can name a target `agent`, so a returned fix goes to its implementer in one step | core | moderate | Q9 |
+| Q11 | Close finished review jobs: about 200 review assessments are left in `verifying` after their gate closed (2026-12-02 to 12-06) | core | moderate | none |
 | Q8 | Docs: AGENTS.md (JEV advisory for routine), HANDOFF, GUIDE ladder section | docs | moderate | Q1–Q6 |
 
 Independent review for every high-impact task. Each brief carries a `Files:` allowlist, a
@@ -59,3 +62,7 @@ Independent review for every high-impact task. Each brief carries a `Files:` all
    rung with no orchestrator action.
 3. No "report/verdict inconsistent" holds over a week of gates.
 4. `npm test` is green; the flaky tests are named and handled.
+
+## Routing notes (2026-12-06)
+- codex is out of usage until 2026-12-10 14:38. The operator says pi, omp (Azure grok), qwen and
+  goose are ready. Route there; exclude codex under `recovery.excludeAgents`.
