@@ -11,6 +11,8 @@ import { shellQuote } from './sweeps.mjs';
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 const claudeSettingsPath = (home) => path.join(home, '.claude', 'settings.json');
 const hermesConfigPath = (home) => path.join(home, '.hermes', 'config.yaml');
+const claudeFallbackIds = (fallback) =>
+  fallback.map((f) => (typeof f === 'string' ? f : f && f.model)).filter(Boolean).map(String);
 
 // ---- orchestrator: ~/.claude/settings.json (JSON, owner-only) ----------------
 export function readClaudeModel(home) {
@@ -52,12 +54,28 @@ function claudeRoleUpdate({ model, effort, fallback }, file, explicitFile) {
   if (model != null) j.model = String(model);
   if (effort != null && effort !== '') j.effortLevel = String(effort);
   if (Array.isArray(fallback)) {
-    const ids = fallback.map((f) => (typeof f === 'string' ? f : f && f.model)).filter(Boolean).map(String);
+    const ids = claudeFallbackIds(fallback);
     if (ids.length) j.fallbackModel = ids; else delete j.fallbackModel;
   }
   const next = JSON.stringify(j, null, 2) + '\n';
   return { ok: true, path: file, before, after: j.model ?? null, effort: j.effortLevel ?? null,
     fallback: j.fallbackModel || [], raw, next };
+}
+
+function replaceClaudeSettings(file, next, backup, expected) {
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, next, { mode: 0o600 });
+  try {
+    if (backup) backupFile(file);
+    if (expected !== undefined) {
+      checkProjectClaudeSettings(file);
+      if (fs.readFileSync(file, 'utf8') !== expected) throw new Error('project settings changed before clearing owner');
+    }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* preserve the write error */ }
+    throw e;
+  }
 }
 
 export function writeClaudeRole(role = {}, { home, backup = true, file } = {}) {
@@ -68,18 +86,9 @@ export function writeClaudeRole(role = {}, { home, backup = true, file } = {}) {
   let backedUp = null;
   if (!explicitFile || next !== raw) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-    fs.writeFileSync(tmp, next, { mode: 0o600 });
-    try {
-      if (backup && (explicitFile ? raw !== null : raw)) {
-        backupFile(file);
-        backedUp = true;
-      }
-      fs.renameSync(tmp, file);
-    } catch (e) {
-      try { fs.rmSync(tmp, { force: true }); } catch { /* preserve the write error */ }
-      throw e;
-    }
+    const backupExisting = backup && (explicitFile ? raw !== null : Boolean(raw));
+    replaceClaudeSettings(file, next, backupExisting);
+    if (backupExisting) backedUp = true;
   }
   return { ...result, backup: backedUp };
 }
@@ -118,6 +127,57 @@ export function applyProjectOwner(projectDir, owner, { backup = true } = {}) {
     return writeClaudeRole({ model, effort: reasoningEffort, fallback }, { file, backup });
   } catch (e) {
     return { ok: false, error: e.message, path: file };
+  }
+}
+
+function projectOwnerClearUpdate(file, { model, reasoningEffort, fallback }) {
+  checkProjectClaudeSettings(file);
+  let raw;
+  try { raw = fs.readFileSync(file, 'utf8'); }
+  catch (e) { if (e.code === 'ENOENT') return { removed: [] }; throw e; }
+
+  let settings;
+  try { settings = JSON.parse(raw); }
+  catch { throw new Error('settings.json is not valid JSON'); }
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    throw new Error('settings.json must contain a JSON object');
+  }
+
+  const removed = [];
+  if (model != null && settings.model === String(model)) removed.push('model');
+  if (reasoningEffort != null && reasoningEffort !== '' && settings.effortLevel === String(reasoningEffort)) {
+    removed.push('effortLevel');
+  }
+  const ids = Array.isArray(fallback) ? claudeFallbackIds(fallback) : [];
+  if (ids.length && Array.isArray(settings.fallbackModel) && settings.fallbackModel.length === ids.length &&
+      ids.every((id, index) => id === settings.fallbackModel[index])) {
+    removed.push('fallbackModel');
+  }
+  return { raw, settings, removed };
+}
+
+export function projectOwnerClearDrift(projectDir, profile) {
+  if (profile?.agent !== 'claude') return false;
+  try {
+    return projectOwnerClearUpdate(claudeSettingsPath(projectDir), profile).removed.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function clearProjectOwner(projectDir, profile, { backup = true } = {}) {
+  let file;
+  try {
+    if (profile?.agent !== 'claude') return { ok: true, removed: [] };
+    file = claudeSettingsPath(projectDir);
+    const { raw, settings, removed } = projectOwnerClearUpdate(file, profile);
+    if (removed.length) {
+      for (const key of removed) delete settings[key];
+      replaceClaudeSettings(file, JSON.stringify(settings, null, 2) + '\n', backup, raw);
+    }
+    return { ok: true, removed };
+  } catch (e) {
+    return { ok: false, removed: [], error: e.message, path: file };
   }
 }
 

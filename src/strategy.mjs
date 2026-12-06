@@ -14,7 +14,7 @@ import { foundryGooseEndpoint } from './provider-kinds.mjs';
 import { backupFile } from './backup.mjs';
 import { orchestratorProfiles, resolveOwner } from './orchestrator-owner.mjs';
 import { loadRoles } from './role-config.mjs';
-import { applyProjectOwner, projectOwnerDrift } from './role-apply.mjs';
+import { applyProjectOwner, clearProjectOwner, projectOwnerClearDrift, projectOwnerDrift } from './role-apply.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -485,9 +485,16 @@ export function fleetJson(s, projectName, scan) {
 // even when the strategy does not list the agent - only an explicit Projects-tab removal
 // (`strategy.projects[name].removed`) drops it. Before this, Apply rebuilt agent2mind's
 // 10-lane fleet.json from a strategy that listed one agent.
-export function mergeFleet(existingRaw, generated, { removed = [], scan = null } = {}) {
-  let old;
-  if (existingRaw) { try { old = JSON.parse(existingRaw); } catch { /* no usable fleet to merge */ } }
+export function mergeFleet(existingRaw, generated, options) {
+  return mergeParsedFleet(parseFleet(existingRaw), generated, options);
+}
+
+function parseFleet(raw) {
+  try { return raw ? JSON.parse(raw) : null; }
+  catch { return null; }
+}
+
+function mergeParsedFleet(old, generated, { removed = [], scan = null } = {}) {
   const hasOld = Array.isArray(old?.lanes);
   const oldPolicy = (hasOld && old.policy) || {};
   const generatedPolicy = generated.policy || {};
@@ -777,12 +784,21 @@ export function buildPlan(s, scan, opts = {}) {
     if (!proj) continue;
     const file = path.join(proj.dir, 'docs', 'agents', 'fleet.json');
     const before = read(file) || '';
-    const fleet = mergeFleet(before, fleetJson(s, name, scan), { removed: cfg.removed, scan });
+    const oldFleet = parseFleet(before);
+    const fleet = mergeParsedFleet(oldFleet, fleetJson(s, name, scan), { removed: cfg.removed, scan });
     const after = JSON.stringify(fleet, null, 2) + '\n';
     const ownerProfile = fleet.policy.orchestrator;
     const target = `project:${name}`;
     if (before !== after && (!before || withoutFleetStamp(before) !== withoutFleetStamp(after))) {
       changes.push({ target, kind: 'fleet.json', file, before, after, ...(ownerProfile ? { ownerProfile, projectDir: proj.dir } : {}) });
+      const oldProfile = oldFleet?.policy?.orchestrator;
+      if (!ownerProfile && oldProfile) {
+        roles ??= loadRoles();
+        const owner = resolveOwner({ orchestrator: oldProfile }, roles);
+        if (owner.ok && projectOwnerClearDrift(proj.dir, orchestratorProfiles(roles)[owner.profile])) {
+          changes.push({ target, kind: 'project owner clear', file, before, after, oldProfile, projectDir: proj.dir });
+        }
+      }
     } else if (ownerProfile) {
       roles ??= loadRoles();
       const owner = resolveOwner({ orchestrator: ownerProfile }, roles);
@@ -904,25 +920,52 @@ export function pruneRemovedAfterApply(changes, written, file = P.DATA_FILE) {
   return changed;
 }
 
+function restoreFleetAfterOwnerClear(change, backup) {
+  const stat = fs.lstatSync(change.file);
+  if (!stat.isFile() || read(change.file) !== change.after) throw new Error('fleet changed during owner cleanup');
+  if (!backup) throw new Error('fleet backup is unavailable');
+  // Apply already backed up the live fleet. Rename that backup to restore it even if
+  // the cleanup failed because the filesystem cannot allocate space for another write.
+  fs.renameSync(backup, change.file);
+  if ((stat.mode & 0o777) !== 0o600) fs.chmodSync(change.file, stat.mode & 0o777);
+}
+
 export function applyPlan(plan, { confirm = false, force = false } = {}) {
   if (!confirm) return { applied: false, reason: 'preview only' };
-  const changes = plan.changes.filter((c) => c.kind !== 'project owner');
+  const changes = plan.changes.filter((c) => c.kind !== 'project owner' && c.kind !== 'project owner clear');
   const result = applyProviders({ targets: [{ target: defaultTarget(), changes }], pending: plan.pending }, { yes: true, force });
   const written = new Set(result.written.map((w) => w.file));
   const projectOwners = [];
   let roles;
   for (const c of plan.changes) {
-    if (!c.ownerProfile || (c.kind === 'fleet.json' && !written.has(c.file))) continue;
+    const clearing = c.kind === 'project owner clear';
+    const profileName = clearing ? c.oldProfile : c.ownerProfile;
+    const requiresFleetWrite = clearing || c.kind === 'fleet.json';
+    if (!profileName || (requiresFleetWrite && !written.has(c.file))) continue;
     if (read(c.file) !== c.after) {
       result.refused.push({ file: c.file, reason: 'fleet changed before applying project owner' });
       continue;
     }
     roles ??= loadRoles();
-    const owner = resolveOwner({ orchestrator: c.ownerProfile }, roles);
+    const owner = resolveOwner({ orchestrator: profileName }, roles);
     // The resolver returns identity and model. The stored profile also has Claude's effort and fallbacks.
-    const applied = owner.ok ? applyProjectOwner(c.projectDir, orchestratorProfiles(roles)[owner.profile]) : owner;
-    projectOwners.push({ project: c.target.slice('project:'.length), profile: owner.profile, agent: owner.agent, ...applied });
-    if (!applied.ok) result.errors.push({ file: applied.path || c.file, error: applied.error });
+    const applyOwner = clearing ? clearProjectOwner : applyProjectOwner;
+    const applied = owner.ok ? applyOwner(c.projectDir, orchestratorProfiles(roles)[owner.profile]) : owner;
+    projectOwners.push({ project: c.target.slice('project:'.length), profile: owner.profile, agent: owner.agent,
+      ...(clearing ? { cleared: true } : {}), ...applied });
+    if (!applied.ok) {
+      result.errors.push({ file: applied.path || c.file, error: applied.error });
+      if (clearing) {
+        const index = result.written.findIndex((w) => w.file === c.file);
+        try {
+          restoreFleetAfterOwnerClear(c, result.written[index].backup);
+          result.written.splice(index, 1);
+          written.delete(c.file);
+        } catch (e) {
+          result.errors.push({ file: c.file, error: `could not restore fleet after owner cleanup failed: ${e.message}` });
+        }
+      }
+    }
   }
   // A removal Apply carried out must not stay pending: report a failure to clear it instead of success.
   try { pruneRemovedAfterApply(changes, result.written); } catch (e) {
