@@ -3,7 +3,8 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { AGENTS, byId, envVar, runEnvVar, runTemplate } from './agents.mjs';
 import { isOpenRouterId } from './openrouter.mjs';
-import { upsertOrchestrator } from './orchestrator.mjs';
+import { docsOwner, upsertOrchestrator } from './orchestrator.mjs';
+import { renderGemini } from './context.mjs';
 import { DELEGATION_DEFAULTS, delegationPolicy, RECOVERY_DEFAULTS, recoveryPolicy } from './delegation.mjs';
 import { defaultTarget, providerById, providerEnvExports, providerEnvExportInfo, normalizeTarget, homeSafeTarget, sameRealDir } from './provider-registry.mjs';
 import { azureOpenAIResourceRoot, sameEndpoint } from './provider-adapters.mjs';
@@ -533,6 +534,9 @@ export function mergeFleet(existingRaw, generated, { removed = [], scan = null }
   if (!Object.hasOwn(policy, 'coordinators') && Object.hasOwn(old.policy || {}, 'coordinators')) {
     policy.coordinators = old.policy.coordinators;
   }
+  if (!Object.hasOwn(policy, 'orchestrator') && Object.hasOwn(old.policy || {}, 'orchestrator')) {
+    policy.orchestrator = old.policy.orchestrator;
+  }
   if (Array.isArray(policy.coordinators)) policy.exclude = [...policy.coordinators];
   return { ...old, ...generated, policy, ...(Object.keys(runtime).length ? { runtime } : {}), lanes };
 }
@@ -768,6 +772,7 @@ export function buildPlan(s, scan, opts = {}) {
     // Keep the generated schema docs' lane tables in sync with the strategy. A doc with
     // no table yet gets one appended (as `bootstrap` does), so a new project's lead reads
     // the strategy too. Only marker-delimited blocks are touched; hand-written text is never rewritten.
+    const owner = docsOwner(fleet.policy);
     const block = laneBlock(s, Array.isArray(cfg.agents) ? cfg.agents : [], {
       maxConcurrent: fleet.policy.maxConcurrent,
       ceiling: fleet.policy.maxConcurrentCeiling,
@@ -778,12 +783,20 @@ export function buildPlan(s, scan, opts = {}) {
       const raw = read(doc);
       if (!raw) continue;
       const hadLanes = LANE_RE.test(raw);
-      let next = upsertOrchestrator(raw);
+      let next = upsertOrchestrator(raw, owner);
       next = hadLanes ? next.replace(LANE_RE, block) : `${next.replace(/\s+$/, '')}\n\n${block}\n`;
       if (next !== raw && withoutLaneStamp(next) !== withoutLaneStamp(raw)) {
         const kind = `${docName} lanes + orchestrator`;
         changes.push({ target: `project:${name}`, kind, file: doc, before: raw, after: next });
       }
+    }
+
+    const gemini = path.join(proj.dir, 'GEMINI.md');
+    const raw = read(gemini);
+    const next = raw !== null ? upsertOrchestrator(raw, owner)
+      : owner?.agent === 'agy' ? renderGemini({ name }, { owner }) : null;
+    if (next !== raw) {
+      changes.push({ target: `project:${name}`, kind: 'GEMINI.md orchestrator', file: gemini, before: raw ?? '', after: next });
     }
   }
 
