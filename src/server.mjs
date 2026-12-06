@@ -45,6 +45,7 @@ import * as RC from './role-config.mjs';
 import * as RA from './role-apply.mjs';
 import * as RV from './role-validate.mjs';
 import { roleCapabilities } from './role-capabilities.mjs';
+import { DEFAULT_PROFILE, orchestratorProfiles } from './orchestrator-owner.mjs';
 import * as RR from './role-runtime.mjs';
 import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
@@ -314,6 +315,14 @@ async function safeRefreshCapabilities() {
 
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
 const body = (req) => new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; if (b.length > 2e6) req.destroy(); }); req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch { resolve({}); } }); });
+
+function validateProfiles(roles, scan) {
+  const agents = [...(scan.agents || [])];
+  // Claude's installed CLI is reported with the coordinators, outside the worker roster.
+  const claude = scan.coordinators?.find((c) => c.id === 'claude');
+  if (claude) agents.push({ id: claude.id, ready: claude.found });
+  return RV.validateOrchestratorProfiles(roles, PR.loadProviders().providers, { agents });
+}
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
 function currentNotices(options) {
@@ -796,8 +805,93 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/roles/save' && req.method === 'POST') {
       const b = await body(req);
-      const saved = RC.saveRoles({ roles: b.roles });
-      return json(res, 200, { ok: true, roles: saved.roles, backup: saved.backup });
+      if (!b || typeof b !== 'object' || Array.isArray(b)) {
+        return json(res, 400, { ok: false, errors: ['roles save requires an object'] });
+      }
+      const profileKeys = ['orchestratorProfiles', 'defaultOrchestratorProfile'];
+      let current = RC.loadRoles();
+      let scan;
+      if (profileKeys.some((key) => Object.hasOwn(b, key) || Object.hasOwn(current, key))) {
+        ({ scan } = await state());
+        // Read again after the scan so a concurrent profile edit survives a legacy save.
+        current = RC.loadRoles();
+      }
+      const merged = { ...current, roles: b.roles };
+      for (const key of profileKeys) {
+        if (Object.hasOwn(b, key)) merged[key] = b[key];
+      }
+      if (scan) {
+        const validation = validateProfiles(merged, scan);
+        if (!validation.ok) return json(res, 400, validation);
+      }
+      const saved = RC.saveRoles(merged);
+      return json(res, 200, {
+        ok: true, roles: saved.roles, orchestratorProfiles: saved.orchestratorProfiles ?? {},
+        defaultOrchestratorProfile: saved.defaultOrchestratorProfile ?? null, backup: saved.backup
+      });
+    }
+    if (url.pathname === '/api/roles/orchestrator-profiles' && req.method === 'GET') {
+      const roles = RC.loadRoles();
+      return json(res, 200, { ok: true, profiles: orchestratorProfiles(roles), default: roles.defaultOrchestratorProfile || DEFAULT_PROFILE });
+    }
+    if (url.pathname === '/api/roles/orchestrator-profiles' && req.method === 'POST') {
+      const { name, profile } = (await body(req)) ?? {};
+      if (typeof name !== 'string' || !/^[a-z0-9-]{1,32}$/.test(name)) {
+        return json(res, 400, { ok: false, errors: ['name must contain 1–32 lowercase letters, digits, or hyphens'] });
+      }
+      if (profile === null && name === DEFAULT_PROFILE) {
+        return json(res, 400, { ok: false, errors: ['the default profile cannot be deleted'] });
+      }
+      const { scan } = await state();
+      const roles = RC.loadRoles();
+      const profiles = { ...roles.orchestratorProfiles };
+      if (profile === null) {
+        const strategy = S.loadStrategy(scan);
+        const projects = Object.entries(strategy.projects)
+          .filter(([, config]) => config?.policy?.orchestrator === name)
+          .map(([project]) => project);
+        const isDefault = roles.defaultOrchestratorProfile === name;
+        if (isDefault || projects.length) {
+          const error = isDefault ? 'profile is the configured default' : 'profile is selected by projects';
+          return json(res, 409, { ok: false, error, projects });
+        }
+        delete profiles[name];
+      } else profiles[name] = profile;
+      const merged = { ...roles, orchestratorProfiles: profiles };
+      const validation = validateProfiles(merged, scan);
+      if (!validation.ok) return json(res, 400, validation);
+      const saved = RC.saveRoles(merged);
+      return json(res, 200, {
+        ok: true, profiles: orchestratorProfiles(saved), default: saved.defaultOrchestratorProfile || DEFAULT_PROFILE, backup: saved.backup
+      });
+    }
+    if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/orchestrator') && req.method === 'POST') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/projects/'.length, -'/orchestrator'.length)); } catch {}
+      const { profile } = (await body(req)) ?? {};
+      const scan = await scanAllAsync();
+      const project = scan.projects.find((p) => p.name === name);
+      if (!project) return json(res, 404, { ok: false, error: 'unknown project' });
+      if (profile !== null && typeof profile !== 'string') {
+        return json(res, 400, { ok: false, errors: ['profile must be a string or null'] });
+      }
+      const fleet = project.fleet;
+      if (project.hasFleet && !Array.isArray(fleet?.lanes)) {
+        return json(res, 400, { ok: false, errors: ['project fleet.json must contain a lanes array'] });
+      }
+      const { ok, errors, owner } = RV.validateProjectOrchestrator({
+        policy: { ...fleet?.policy, orchestrator: profile }, lanes: fleet?.lanes || []
+      }, RC.loadRoles());
+      if (!ok) return json(res, 400, { ok, errors });
+      const strategy = S.loadStrategy(scan);
+      const config = Object.hasOwn(strategy.projects, name) ? strategy.projects[name] : {};
+      const policy = { ...config?.policy };
+      if (profile === null) delete policy.orchestrator;
+      else policy.orchestrator = profile;
+      strategy.projects = { ...strategy.projects, [name]: { ...config, policy } };
+      S.saveStrategy(strategy);
+      cache = { at: 0, value: null };
+      return json(res, 200, { ok: true, project: name, profile, owner, applyRequired: true });
     }
     if (url.pathname === '/api/roles/test' && req.method === 'POST') {
       const b = await body(req);
