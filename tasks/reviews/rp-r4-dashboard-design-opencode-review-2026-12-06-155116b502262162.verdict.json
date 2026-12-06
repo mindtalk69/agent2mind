@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r4-dashboard-design",
+  "base": "addc26ae1b6d95879def415c91f0294f4fd5a165",
+  "head": "3b5a6191e8d25897029cda6ee632efb691760e7f",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "docs/design/2026-12-06-dashboard-refine.md",
+      "line": 226,
+      "summary": "R5 step 3's per-profile Test for laya profiles needs R2's transport work, but the plan's R5 dependency list names only R1 and R3.",
+      "details": "Step 3 adds http/mcp transport fields and requires \"Test reports real result\". A real result for a laya mcp (stdio/remote) or laya http profile depends on R2's transport support in the assessor/backend; R2 is not in the R5 dependency list (plan row and the header here both say \"R1, R3 merged\").\nThe R5 brief should either scope the Test button to already-supported providers at that stage (JEV/MS/http) with laya transports enabled after R2, or add R2 to the dependencies — otherwise the implementer discovers the gap mid-task."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/design/img/projects-row-after.txt",
+      "line": 5,
+      "summary": "The AFTER mockup's first data cell spans the \"all\"+\"project\" header columns, but the ASCII does not show the span.",
+      "details": "The header row has 9 columns while the data row has 8 cells; \"node\" (the stack value) therefore does not sit visually under \"stack\". Semantically the row is complete (the real table puts checkbox+name in one cell), and the rules text below the sketch is unambiguous, but the column mapping is the point of this mockup — tightening the alignment or marking the merged cell would prevent a misread."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "docs/design/img/settings-after.txt",
+      "line": 18,
+      "summary": "Box-drawing edges in the Settings AFTER sketch are ragged (list/form sub-box widths do not close cleanly).",
+      "details": "Purely cosmetic in the ASCII wireframe; the structural content (per-role sections, list/form split, Decision one-list, Hermes no-profiles) is clear and matches §2."
+    }
+  ],
+  "checks": [
+    "git diff --stat addc26ae1b6d95879def415c91f0294f4fd5a165 3b5a6191e8d25897029cda6ee632efb691760e7f -> only docs/design/2026-12-06-dashboard-refine.md + 4 img/*.txt files; no file outside docs/design touched (acceptance criterion met)",
+    "test -s docs/design/2026-12-06-dashboard-refine.md -> passes (254 lines, non-empty)",
+    "npm test -> 2348 pass / 0 fail (worktree healthy; suite does not touch docs)",
+    "Line-number and selector claims spot-checked against source and all matched: public/index.html is 665 lines with 7 tabs; public/roles.js is 1296 lines; renderProjects() at app.js:1976, projectOwnerCell() at app.js:1908; .pending owner encoding at app.js:1919-1921; 'strategy · pending Apply' agent-source at app.js:1999-2013; ROLE_LABELS 'Microsoft Decision' vs ROLE_SHORT 'MS Decision' (roles.js:11/20); :focus-visible block at roles.js:66; .geo-head with 7 geo controls at index.html:140; <details class=\"fleet-help\"> at index.html:228; providers catalog/list/routing/directory/result at index.html:265-284; header <header class=\"top\"> spans index.html:56-123; font link lists 13 families (\"~12\" claim fair); --warning:#F5BE62 and --amber alias exist in style.css with dark+light mappings; --faint #7E91B0 dark / #46536A light; role accents --orchestrator/--hermes-fg/--jev-fg/--reviewer-fg and --status-*-fg/bg/border pairs all exist; .rp-table/.rp-form/.rp-field/.roles-gate(.warn/.err)/.roles-unsaved all present; #orchestrator-profiles pattern with disabled name field on edit (roles.js:654) and undeletable 'default' profile (roles.js:628); #arch-gate-pending, #notices-btn/#notices-pop, #dash-kpis, #coord-list, #activity-feed, [data-dash-attention], #project-agent-tools, #tab-indicator all exist",
+    "Plan consistency: tasks/role-profiles.plan.md rev 2 confirms the design's decision-profile shape (providers jev|ms-decision|laya-local|laya-service; Laya http or mcp transport, plan lines 15-21), reviewer modes (R3), policy.orchestrator/decision/reviewer picker keys (R1/R3), and the \"Hermes stays a single global setting\" operator decision (plan line 7)",
+    "Deliverable shape: §1 problem list (12 ranked items), §2 Settings redesign with per-role field tables, §3 overall layout, §4 mockups + token list, §5 R5 plan with per-step files/verify; mockups for Settings (before/after) and Projects row (before/after) as required",
+    "Verdict self-check: task/reviewer/base/head fields match the review assignment; no blocking findings so accept is valid"
+  ],
+  "unverified": [
+    "No browser or screenshot pass: the P9 keyboard/focus and P10 contrast claims are the doc's own heuristics and were reviewed statically; no assistive-tech or contrast-tool numbers exist yet (the doc itself flags both for an R5 pass)",
+    "Narrow-width behaviour (P11) and the proposed tabs-scroll edge fades are design intent only; no rendering was performed",
+    "The R5 step-1 \"Settings renders byte-identical\" verify is future implementation acceptance, not checkable from this design-only diff",
+    "Test button behaviour for decision profiles depends on endpoints not yet built (R1/R2); only the /api/roles, /api/roles/save and /api/roles/orchestrator-profiles routes were confirmed to exist today"
+  ],
+  "notes": "Independent review of the muse R4 dashboard design proposal against the recorded base and head. The diff is docs-only as required, and the document is unusually well anchored: every code reference I spot-checked (selectors, ids, line numbers, token names, class names, ROLE_LABELS naming split, the three-way pending-Apply encoding, the single #orchestrator-profiles pattern) matched the real source, which is exactly what a design doc for a later implementation pass needs. The one-pattern-for-every-role Settings structure, the O/D/R per-project Roles cell mapped to policy.orchestrator/decision/reviewer, and the single pending encoding (P4) are all consistent with plan rev 2 and reuse existing conventions rather than inventing new ones; the new-class list is appropriately tiny. The Method-and-limits section honestly records the missing skills and the absence of screenshots, so nothing overclaims. One planning gap (S1: R2 missing from R5's dependency list for the laya Test path) and two cosmetic mockup notes; none blocks approval, and R5 remains gated on its own approval anyway."
+}
