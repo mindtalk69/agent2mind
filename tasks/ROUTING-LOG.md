@@ -399,3 +399,6 @@ this repository yet; the ladder stays absent until one does.
 2026-12-06 | opencode->pi | review | tasks/reviews/ql-q1-jev-advisory-routine-fix-d-opencode-review-2026-12-06-bb438b5f200110cf.md tasks/reviews/ql-q1-jev-advisory-routine-fix-d-opencode-review-2026-12-06-bb438b5f200110cf.verdict.json | auto-reassigned | network: gate reviewer failed before producing a verdict (hermes, hermes (review gate))
 2026-12-06 | codex+goose | core | src/review-gate.mjs src/assessment.mjs src/runtimes/a2a.mjs docs/review-verdict.md tests | merged | quality-ladder Q2 verdict-only review; codebuddy accept; 2338/0 merged; operator accept
 2026-12-06 | codex+qwen | core | src/assessment.mjs + 8 test files | merged | quality-ladder Q1 JEV advisory for routine/moderate (policy jev-advisory-routine/2026-12-06); codebuddy accept; 2348/0 merged; operator accept; live after restart
+2026-12-06 | pi | research | docs/research/2026-12-06-laya-decision-provider.md | dispatched | role-profiles R0 Laya local/MCP vs JEV
+2026-12-06 | muse | ui | docs/design/2026-12-06-dashboard-refine.md | dispatched | role-profiles R4 dashboard design pass (operator prefers muse)
+2026-12-06 | ops | — | agent2mind.service | restarted | 7317 restarted 15:18Z with quality-ladder Q1+Q2 (no workers in its cgroup)
