@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createGateway, withDecisionLock } from './a2a-gateway.mjs';
+import { readProjectFleet } from './assessment.mjs';
 import { recordCoordination } from './coordination.mjs';
 import { checkTaskPaths } from './mcp-guard.mjs';
+import { resolveOwner } from './orchestrator-owner.mjs';
 import * as P from './paths.mjs';
 import { redactSecrets } from './strategy.mjs';
 
@@ -91,8 +93,16 @@ function tenantRoot(project, projectRoots) {
   return null;
 }
 
+function proposalOwner(projectRoot) {
+  try {
+    const fleet = projectRoot && readProjectFleet(projectRoot);
+    if (fleet?.ok) return resolveOwner(fleet.policy).agent || 'claude';
+  } catch { /* an unreadable fleet uses the legacy owner */ }
+  return 'claude';
+}
+
 function withPendingProposal({ taskId, by, stateDir, now }, decide) {
-  if (!nonempty(by) || /^hermes/i.test(by.trim())) return fail('only the Orchestrator can decide A2A proposals');
+  if (by !== undefined && (!nonempty(by) || /^hermes/i.test(by.trim()))) return fail('only the Orchestrator can decide A2A proposals');
   const proposals = proposalStore(stateDir, now);
   const proposal = proposals.get(taskId);
   if (!proposal) return fail('unknown A2A proposal');
@@ -119,7 +129,7 @@ function recordDecision(record, { taskId, project, caller, state, updatedAt }, b
 }
 
 export function approveProposal({
-  taskId, brief, note = '', by = 'claude', stateDir = P.STATE_DIR, projectRoots = P.PROJECT_ROOTS,
+  taskId, brief, note = '', by, stateDir = P.STATE_DIR, projectRoots = P.PROJECT_ROOTS,
   assessor, record = recordCoordination, now = () => new Date()
 }) {
   return withPendingProposal({ taskId, by, stateDir, now }, (proposals, pending, refreshLock) => {
@@ -143,11 +153,12 @@ export function approveProposal({
     const { objective, acceptance, files, verify } = parsed;
     const skillPrefix = project + '/';
     const capability = typeof skill === 'string' && skill.startsWith(skillPrefix) ? skill.slice(skillPrefix.length) : '';
+    const decider = by ?? proposalOwner(projectRoot);
     const pkg = {
       id: taskId, project, projectRoot: checked.projectRoot, objective, deliverable: objective,
       acceptance, files, verify, taskType: 'core', capabilities: [capability || 'core'],
       impact: 'high', brief: checked.brief, base: 'main', channel: 'a2a', source: { a2a: taskId, caller },
-      authorization: { by, dispatch: true, at: now().toISOString(), note }
+      authorization: { by: decider, dispatch: true, at: now().toISOString(), note }
     };
     if (proposals.get(taskId)?.state !== 'proposed') return fail('A2A proposal must be in state proposed');
     if (!refreshLock()) return fail('the A2A proposal decision lock expired before submission');
@@ -155,16 +166,17 @@ export function approveProposal({
     if (!submitted.ok) return fail(submitted.detail || submitted.error);
     const assessmentId = submitted.job.id;
     const proposal = proposals.update(taskId, { state: 'approved', brief: checked.brief, assessmentId });
-    recordDecision(record, proposal, by);
+    recordDecision(record, proposal, decider);
     return { ok: true, proposal, assessmentId };
   });
 }
 
-export function rejectProposal({ taskId, note, by = 'claude', stateDir = P.STATE_DIR, record = recordCoordination, now }) {
-  return withPendingProposal({ taskId, by, stateDir, now }, (proposals) => {
+export function rejectProposal({ taskId, note, by, stateDir = P.STATE_DIR, projectRoots = P.PROJECT_ROOTS, record = recordCoordination, now }) {
+  return withPendingProposal({ taskId, by, stateDir, now }, (proposals, pending) => {
     if (!nonempty(note)) return fail('a rejection note is required');
+    const decider = by ?? proposalOwner(tenantRoot(pending.project, projectRoots));
     const proposal = proposals.update(taskId, { state: 'rejected', reason: cleanText(note) });
-    recordDecision(record, proposal, by);
+    recordDecision(record, proposal, decider);
     return { ok: true, proposal };
   });
 }

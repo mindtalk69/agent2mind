@@ -16,6 +16,7 @@ import { materializeArtifacts } from './artifact-commit.mjs';
 import { getAdapter } from './runtime-adapter.mjs';
 import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
+import { resolveOwner } from './orchestrator-owner.mjs';
 import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
 import { isCleanAccept, verdictPathFor } from './review-verdict.mjs';
 import {
@@ -795,6 +796,7 @@ export function readProjectFleet(root) {
       permissions: list(l.permissions), enabled: l.enabled !== false
     })),
     policy: {
+      ...(policy.orchestrator !== undefined && { orchestrator: policy.orchestrator }),
       maxConcurrent: policy.maxConcurrent ?? null,
       maxConcurrentCeiling: policy.maxConcurrentCeiling === undefined ? null : policy.maxConcurrentCeiling,
       freshnessDays: policy.freshnessDays ?? null,
@@ -1214,9 +1216,29 @@ export function createAssessor(overrides = {}) {
     return { lanes, reasons: local.reasons };
   };
 
-  const emitReport = (job, state, summary, requires, data) => {
+  const projectOwner = (job) => {
+    try {
+      const roles = deps.readRoles();
+      const fleet = job.task.projectRoot ? readProjectFleet(job.task.projectRoot) : null;
+      const owner = resolveOwner(fleet?.ok ? fleet.policy || {} : {}, roles);
+      if (owner.ok) return owner;
+      const fallback = resolveOwner({}, roles);
+      if (fallback.ok) return fallback;
+    } catch { /* a configuration read must not prevent reporting or deciding a hold */ }
+    return resolveOwner({}, {});
+  };
+  const emitReport = (job, state, summary, requires, data, blockedDetail) => {
+    let to = 'claude';
+    if (requires?.includes('orchestrator-decision')) {
+      const owner = projectOwner(job);
+      to = owner.agent;
+      data = { ...data, ownerProfile: owner.profile };
+    }
+    if (blockedDetail !== undefined) {
+      emit(job, 'assessment.blocked', { to, status: state, detail: blockedDetail.slice(0, 1000), requires, data });
+    }
     const rec = emit(job, 'supervision.report', {
-      to: 'claude', status: state,
+      to, status: state,
       severity: ['blocked', 'awaiting-orchestrator', 'dispatch-unknown', 'needs-clarification'].includes(state) ? 'high' : 'info',
       detail: summary.slice(0, 1200), requires,
       data: { state, ...data }
@@ -1248,10 +1270,7 @@ export function createAssessor(overrides = {}) {
       const persistReport = () => persist(job, { state, summary, reportedAt: iso(deps.now()), requires, lease: null, ...patch }, { ifCurrent });
       const saved = duringRun ? persistReport() : null;
       if (duringRun && !saved) return null;
-      if (blockedDetail !== undefined) {
-        emit(saved || job, 'assessment.blocked', { to: 'claude', status: state, detail: blockedDetail.slice(0, 1000), requires, data });
-      }
-      emitReport(saved || job, state, summary, requires, data);
+      emitReport(saved || job, state, summary, requires, data, blockedDetail);
       return saved ?? persistReport();
     };
     const block = (job, detail, requires = ['orchestrator-decision'], state = 'blocked', data = {}) =>
@@ -1928,13 +1947,19 @@ export function createAssessor(overrides = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
       const explicitAuthority = typeof by === 'string' && by.trim() && !/^hermes/i.test(by.trim());
-      by = by || 'claude';
+      const owner = projectOwner(job);
+      by = by || owner.agent;
+      const byMismatch = explicitAuthority && by.toLowerCase() !== owner.agent.toLowerCase()
+        ? { by, owner: owner.agent, profile: owner.profile } : null;
       const decided = (result) => {
         if (result.ok && result.job) {
           const leavesGate = decision === 'accept' || decision === 'cancel';
           const summary = leavesGate ? advisorySummary(result.job) : '';
+          const detail = `${decision}${note ? ': ' + note : ''}${summary}`;
+          const warning = byMismatch ? ` (by-mismatch: owner is ${owner.agent})` : '';
           emit(result.job, 'orchestrator.decision', { from: by, to: 'hermes', actor: by, status: decision,
-            detail: `${decision}${note ? ': ' + note : ''}${summary}`, data: { decision } });
+            detail: warning ? detail.slice(0, 1200 - warning.length) + warning : detail,
+            data: { decision, ...(byMismatch && { byMismatch }) } });
           if (leavesGate) cancelGateAdvisories(result.job);
         }
         return result;

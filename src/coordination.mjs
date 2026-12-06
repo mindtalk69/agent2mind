@@ -805,10 +805,12 @@ export function startCoordinationSupervisor({ intervalMs = 30000, staleMs = {}, 
   };
 }
 
-export function readCoordinationInbox({ file = coordinationInboxPath(), limit = 50 } = {}) {
+export function readCoordinationInbox({ file = coordinationInboxPath(), limit = 50, owner } = {}) {
   const warnings = [];
+  const filterByOwner = typeof owner === 'string' && owner.length > 0;
   const events = readLines(path.resolve(file), warnings)
     .filter((event) => event.type === 'notification' || event.type === 'supervision.report')
+    .filter((event) => !filterByOwner || !event.to || event.to === 'hermes' || event.to === owner)
     .slice(-Math.max(1, Math.min(Number(limit) || 50, 200)))
     .reverse();
   return { events, warnings, file };
