@@ -1,0 +1,20 @@
+{
+  "verdict": "accept",
+  "reviewer": "codebuddy/kimi-k3.1-pro",
+  "task": "ppo-t4-owner-apply",
+  "base": "9ffec16d7a03a2a36e9f0cd8873b4cc8b2a44204",
+  "head": "a35700a91427e63a89b4bb31269ce1c4e60033bd",
+  "findings": [],
+  "checks": [
+    "Inspected the exact reviewed diff and surrounding owner resolution, role loading, scanning, quoting, backup, and Apply flow",
+    "git diff --check 9ffec16d7a03a2a36e9f0cd8873b4cc8b2a44204 a35700a91427e63a89b4bb31269ce1c4e60033bd -> passed",
+    "node --check src/strategy.mjs src/role-apply.mjs src/cli.mjs (run individually) -> passed",
+    "node --test test/strategy.test.mjs test/role-apply.test.mjs test/orchestrator-launch.test.mjs -> 41 passed, 0 failed",
+    "npm test -> 2317 passed, 0 failed"
+  ],
+  "unverified": [
+    "Real claude, codex, and agy binaries were not launched; only command construction and CLI output were verified",
+    "Live project configuration was not modified; writes, backups, global-settings isolation, and launch lookup used temporary fixtures",
+    "No separate linter is configured in package.json"
+  ]
+}
