@@ -190,6 +190,9 @@ test('Apply selects, preserves, and clears a project owner and its lane opt-in',
   assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).model, profile.model);
   assert.deepEqual(S.buildPlan(strategy, scan, {}).changes, []);
 
+  // Hand edits leave no profile-owned values to remove when this owner is cleared.
+  const handEdited = '{"model":"sonnet","effortLevel":"low","fallbackModel":["haiku"]}\n';
+  fs.writeFileSync(settings, handEdited);
   cfg.policy = { orchestrator: null, allowOwnerLane: false };
   const cleared = apply();
   assert.equal(cleared.projectOwners, undefined);
@@ -201,6 +204,7 @@ test('Apply selects, preserves, and clears a project owner and its lane opt-in',
 
   const fleetAfterClear = fs.readFileSync(fleetFile, 'utf8');
   const settingsAfterClear = fs.readFileSync(settings, 'utf8');
+  assert.equal(settingsAfterClear, handEdited);
   apply();
   assert.equal(fs.readFileSync(fleetFile, 'utf8'), fleetAfterClear);
   assert.equal(fs.readFileSync(settings, 'utf8'), settingsAfterClear);
@@ -210,6 +214,90 @@ test('Apply selects, preserves, and clears a project owner and its lane opt-in',
   assert.equal(unresolved.applied, false);
   assert.match(unresolved.projectOwners[0].error, /unknown orchestrator profile "missing"/);
   assert.equal(fs.readFileSync(settings, 'utf8'), settingsAfterClear);
+});
+
+test('Apply clears matching Claude owner settings and backs up the previous bytes', (t) => {
+  const dir = fs.mkdtempSync(path.join(TMP, 'owner-clear-'));
+  const roles = path.join(dir, 'roles.json');
+  const previousRoles = process.env.AGENT2MIND_ROLES;
+  process.env.AGENT2MIND_ROLES = roles;
+  t.after(() => {
+    if (previousRoles === undefined) delete process.env.AGENT2MIND_ROLES;
+    else process.env.AGENT2MIND_ROLES = previousRoles;
+  });
+  fs.writeFileSync(roles, JSON.stringify({ orchestratorProfiles: {
+    'claude-x': { agent: 'claude', provider: 'anthropic', model: 'opus', reasoningEffort: 'high',
+      fallback: [{ provider: 'anthropic', model: 'sonnet' }] },
+    'codex-x': { agent: 'codex', model: 'opus', reasoningEffort: 'high', fallback: ['sonnet'] }
+  } }));
+  const readFile = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => file === DATA_FILE ? '{}' : readFile(file, ...args));
+
+  const cfg = { apply: true, agents: [], policy: { orchestrator: 'claude-x' } };
+  const strategy = { agents: [], projects: { demo: cfg }, policy: {} };
+  const scan = { agents: [], projects: [{ name: 'demo', dir }] };
+  const fleetFile = path.join(dir, 'docs', 'agents', 'fleet.json');
+  const settingsDir = path.join(dir, '.claude');
+  const settings = path.join(settingsDir, 'settings.json');
+  const plan = () => S.buildPlan(strategy, scan, {});
+  const apply = (preview = plan()) => S.applyPlan(preview, { confirm: true });
+
+  assert.equal(apply().applied, true);
+  const before = fs.readFileSync(settings, 'utf8');
+  cfg.policy.orchestrator = null;
+  const preview = plan();
+  const clear = preview.changes.find((c) => c.kind === 'project owner clear');
+  assert.equal(clear?.oldProfile, 'claude-x');
+  assert.equal(clear.projectDir, dir);
+  const fleetBefore = fs.readFileSync(fleetFile, 'utf8');
+  fs.writeFileSync(fleetFile, fleetBefore + '\n');
+  assert.equal(apply(preview).applied, false);
+  assert.equal(fs.readFileSync(settings, 'utf8'), before);
+
+  const retryFleet = fs.readFileSync(fleetFile, 'utf8');
+  const copyFile = fs.copyFileSync;
+  const copy = t.mock.method(fs, 'copyFileSync', (file, ...args) => {
+    if (file === settings) throw new Error('settings backup failed');
+    return copyFile(file, ...args);
+  });
+  const failed = apply();
+  copy.mock.restore();
+  assert.equal(failed.applied, false);
+  assert.equal(failed.projectOwners[0].error, 'settings backup failed');
+  assert.equal(fs.readFileSync(fleetFile, 'utf8'), retryFleet);
+  assert.equal(fs.readFileSync(settings, 'utf8'), before);
+
+  const cleared = apply();
+  assert.equal(cleared.applied, true);
+  assert.equal(cleared.projectOwners[0].cleared, true);
+  assert.deepEqual(cleared.projectOwners[0].removed, ['model', 'effortLevel', 'fallbackModel']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), {});
+  const backup = fs.readdirSync(settingsDir).find((name) => name.startsWith('settings.json.agent2mind.bak.'));
+  assert.ok(backup);
+  assert.equal(fs.readFileSync(path.join(settingsDir, backup), 'utf8'), before);
+  assert.equal(fs.statSync(path.join(settingsDir, backup)).mode & 0o777, 0o600);
+  assert.deepEqual(plan().changes, []);
+
+  cfg.policy.orchestrator = 'claude-x';
+  assert.equal(apply().applied, true);
+  fs.unlinkSync(settings);
+  cfg.policy.orchestrator = null;
+  assert.deepEqual(plan().changes.map((c) => c.kind), ['fleet.json']);
+  assert.equal(apply().applied, true);
+  assert.equal(fs.existsSync(settings), false);
+
+  const codexDir = path.join(dir, 'codex-project');
+  scan.projects[0].dir = codexDir;
+  const codexSettings = path.join(codexDir, '.claude', 'settings.json');
+  fs.mkdirSync(path.dirname(codexSettings), { recursive: true });
+  fs.writeFileSync(codexSettings, before);
+  cfg.policy.orchestrator = 'codex-x';
+  assert.equal(apply().applied, true);
+  cfg.policy.orchestrator = null;
+  assert.deepEqual(plan().changes.map((c) => c.kind), ['fleet.json']);
+  assert.equal(apply().applied, true);
+  assert.equal(fs.readFileSync(codexSettings, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(path.dirname(codexSettings)), ['settings.json']);
 });
 
 test('an unchanged fleet with a launch-flag owner needs no reconciliation', (t) => {

@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readClaudeModel, writeClaudeModel, writeClaudeRole, readHermesModel, writeHermesModel, readRole, applyRole, applyProjectOwner, projectOwnerDrift } from '../src/role-apply.mjs';
+import {
+  readClaudeModel, writeClaudeModel, writeClaudeRole, readHermesModel, writeHermesModel,
+  readRole, applyRole, applyProjectOwner, projectOwnerDrift, clearProjectOwner, projectOwnerClearDrift
+} from '../src/role-apply.mjs';
 
 function fixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-apply-'));
@@ -174,6 +177,77 @@ test('projectOwnerDrift detects missing and invalid settings without writing', (
     assert.match(result.error, /not valid JSON/);
     assert.equal(fs.readFileSync(file, 'utf8'), invalid);
   }
+});
+
+test('clearing a Claude owner preserves hand-edited settings and ignores missing files', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-owner-clear-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const profile = { agent: 'claude', model: 'opus', reasoningEffort: 'high',
+    fallback: ['sonnet', { model: 'haiku' }] };
+  const settingsDir = path.join(dir, '.claude');
+  const file = path.join(settingsDir, 'settings.json');
+
+  assert.equal(projectOwnerClearDrift(dir, profile), false);
+  assert.deepEqual(clearProjectOwner(dir, profile).removed, []);
+  assert.equal(fs.existsSync(settingsDir), false);
+
+  fs.mkdirSync(settingsDir);
+  fs.writeFileSync(file, '{"model":"custom","effortLevel":"high","fallbackModel":["haiku","sonnet"],"env":{"KEEP":"1"}}');
+  assert.equal(projectOwnerClearDrift(dir, profile), true);
+  const result = clearProjectOwner(dir, profile, { backup: false });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.removed, ['effortLevel']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), {
+    model: 'custom', fallbackModel: ['haiku', 'sonnet'], env: { KEEP: '1' }
+  });
+  assert.equal(projectOwnerClearDrift(dir, profile), false);
+  assert.deepEqual(fs.readdirSync(settingsDir), ['settings.json']);
+});
+
+test('clearing a Claude owner refuses symlinks and non-regular settings files', (t) => {
+  const dir = fixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const profile = { agent: 'claude', model: 'sonnet' };
+  const settings = path.join(dir, '.claude', 'settings.json');
+  const before = fs.readFileSync(settings, 'utf8');
+  const project = path.join(dir, 'project');
+  const settingsDir = path.join(project, '.claude');
+  fs.mkdirSync(project);
+  fs.symlinkSync(path.dirname(settings), settingsDir, 'dir');
+  const file = path.join(settingsDir, 'settings.json');
+
+  for (const target of ['directory symlink', 'file symlink', 'directory as file']) {
+    assert.equal(projectOwnerClearDrift(project, profile), false, target);
+    const result = clearProjectOwner(project, profile);
+    assert.equal(result.ok, false, target);
+    assert.deepEqual(result.removed, []);
+    assert.equal(fs.readFileSync(settings, 'utf8'), before);
+    if (target === 'directory symlink') {
+      fs.unlinkSync(settingsDir);
+      fs.mkdirSync(settingsDir);
+      fs.symlinkSync(settings, file);
+    } else if (target === 'file symlink') {
+      fs.unlinkSync(file);
+      fs.mkdirSync(file);
+    }
+  }
+});
+
+test('clearing a Claude owner preserves a settings edit made during the backup', (t) => {
+  const dir = fixture();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, '.claude', 'settings.json');
+  const edited = '{"model":"custom","env":{"KEEP":"2"}}\n';
+  const copyFile = fs.copyFileSync;
+  t.mock.method(fs, 'copyFileSync', (source, ...args) => {
+    copyFile(source, ...args);
+    if (source === file) fs.writeFileSync(file, edited);
+  });
+
+  const result = clearProjectOwner(dir, { agent: 'claude', model: 'sonnet' });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.removed, []);
+  assert.equal(fs.readFileSync(file, 'utf8'), edited);
 });
 
 // A config shaped like the live ~/.hermes/config.yaml: banners, an agent block with
