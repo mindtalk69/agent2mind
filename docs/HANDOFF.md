@@ -5,7 +5,8 @@ GW4 adds the separate `agent2mind-a2a.service` Linux user unit, enabled via `age
 ## 2026-12-06 — Per-project orchestrator owners
 
 Each project now has one orchestrator owner. `data/roles.json` holds named orchestrator profiles
-(agent claude, codex or agy; provider, model, fallback, reasoning effort), checked on save
+(agent claude, codex or agy; provider, model, fallback, and reasoning effort — accepted for claude
+profiles only; codex and agy profiles refuse it), checked on save
 (`src/role-validate.mjs`: runtime↔provider fit, top-tier minimum class, agent ready with the model
 listed). A project picks a profile by name in `fleet.json` `policy.orchestrator`; with nothing
 configured the implicit `default` profile (the orchestrator role, agent claude) applies, so the
@@ -23,12 +24,12 @@ Use it: create a profile in Settings → pick it on the project row → Apply �
 `node src/cli.mjs orchestrator <project>`, which prints the launch command with
 `A2M_ORCHESTRATOR_AGENT` set. The owner dropdown shows "pending Apply" until Apply runs.
 
-Open follow-ups (from T4/T5 reviews and the code): Hermes run-2 treats a busy qualified lane as
-ineligible; `by: human` is flagged as by-mismatch; credit and auto-recovery notices still go to
+Open follow-ups (from T4/T5 reviews and the code): a transient model-availability flip held PPO
+T6-fix (research: follow-up B); the CLI `policy` GEMINI.md creation has no test. In progress (PPO
+follow-ups): `by: human` is flagged as by-mismatch; credit and auto-recovery notices still go to
 claude (`src/assessment.mjs`); no CSS rule styles the owner `.pending` badge; an explicit `default`
-profile shadows the implicit one; the CLI `policy` GEMINI.md creation has no test; clearing an owner
-cleans only `fleet.json` — the project's `.claude/settings.json` keeps the last profile's model
-(T4 review N1).
+profile shadows the implicit one; clearing an owner cleans only `fleet.json` — the project's
+`.claude/settings.json` keeps the last profile's model (T4 review N1).
 
 ## 2026-11-30 — Three-state model availability (plan model-availability)
 

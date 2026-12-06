@@ -23,8 +23,8 @@ _Avoid_: calling a coordinator an agent; reading “hermes not on PATH” as “
 of a dispatch is the evidence that puts it in a bucket.
 
 **Orchestrator profile**: a named orchestrator configuration (agent, provider, model, fallback,
-effort) in `data/roles.json`. A project selects one profile; that profile's agent is the project's
-**owner**.
+and effort — accepted for claude profiles only; codex and agy profiles refuse it) in
+`data/roles.json`. A project selects one profile; that profile's agent is the project's **owner**.
 _Avoid_: calling a profile a lane, or saying "the orchestrator" without naming the project.
 
 **Rung**: one position in a task-type ladder — an eligible agent plus its score, confidence, model,
