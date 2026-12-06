@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readClaudeModel, writeClaudeModel, writeClaudeRole, readHermesModel, writeHermesModel, readRole, applyRole } from '../src/role-apply.mjs';
+import { readClaudeModel, writeClaudeModel, writeClaudeRole, readHermesModel, writeHermesModel, readRole, applyRole, applyProjectOwner } from '../src/role-apply.mjs';
 
 function fixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-apply-'));
@@ -103,6 +103,58 @@ test('orchestrator: a non-Anthropic fallback is refused and nothing is written (
   assert.equal(w.ok, false);
   assert.match(w.error, /Anthropic models only/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+test('writeClaudeRole writes an explicit settings path and backs up its previous bytes', (t) => {
+  const home = fixture();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const file = path.join(home, 'project-settings.json');
+  const before = '{"permissions":{"allow":["Read"]}}';
+  fs.writeFileSync(file, before);
+
+  const result = writeClaudeRole({ model: 'opus' }, { home, file });
+  assert.equal(result.ok, true);
+  assert.equal(result.path, file);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { permissions: { allow: ['Read'] }, model: 'opus' });
+  const name = fs.readdirSync(home).find((entry) => entry.startsWith('project-settings.json.agent2mind.bak.'));
+  assert.ok(name);
+  const backup = path.join(home, name);
+  assert.equal(fs.readFileSync(backup, 'utf8'), before);
+  assert.equal(fs.statSync(backup).mode & 0o777, 0o600);
+});
+
+test('applyProjectOwner writes Claude settings locally and skips launch-flag agents', (t) => {
+  const home = fixture();
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  t.mock.method(os, 'homedir', () => home);
+  const globalFile = path.join(home, '.claude', 'settings.json');
+  const globalBefore = fs.readFileSync(globalFile, 'utf8');
+  const dir = path.join(home, 'project');
+
+  for (const agent of ['codex', 'agy']) {
+    assert.deepEqual(applyProjectOwner(dir, { agent, model: 'fixture-model' }), { ok: true, skipped: 'launch-flag', agent });
+  }
+  assert.equal(fs.existsSync(dir), false);
+
+  const result = applyProjectOwner(dir, { agent: 'claude', model: 'opus', reasoningEffort: 'high', fallback: ['sonnet'] });
+  assert.equal(result.ok, true, result.error);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8')), {
+    model: 'opus', effortLevel: 'high', fallbackModel: ['sonnet']
+  });
+  assert.equal(fs.readFileSync(globalFile, 'utf8'), globalBefore);
+  assert.deepEqual(fs.readdirSync(path.dirname(globalFile)), ['settings.json']);
+
+  const blocked = applyProjectOwner(globalFile, { agent: 'claude', model: 'opus' });
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.error, /ENOTDIR/);
+
+  const linked = path.join(home, 'linked-project');
+  fs.mkdirSync(linked);
+  fs.symlinkSync(path.dirname(globalFile), path.join(linked, '.claude'), 'dir');
+  const unsafe = applyProjectOwner(linked, { agent: 'claude', model: 'opus' });
+  assert.equal(unsafe.ok, false);
+  assert.match(unsafe.error, /symlink/);
+  assert.equal(fs.readFileSync(globalFile, 'utf8'), globalBefore);
 });
 
 // A config shaped like the live ~/.hermes/config.yaml: banners, an agent block with

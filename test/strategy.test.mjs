@@ -14,6 +14,7 @@ process.env.AGENT2MIND_AGENT_HOME = HOME;
 process.env.AGENT2MIND_STATE = STATE;
 
 const { ORCHESTRATOR_START } = await import('../src/orchestrator.mjs');
+const { DATA_FILE } = await import('../src/paths.mjs');
 const S = await import('../src/strategy.mjs');
 const { which, probeBin } = await import('../src/scan.mjs');
 const { trimClaudePolicy } = await import('../src/tooling.mjs');
@@ -139,6 +140,73 @@ test('apply keeps a 600 backup and writes the new content', () => {
   assert.ok(backup);
   assert.equal(fs.readFileSync(backup, 'utf8'), 'old\n');
   assert.equal(fs.statSync(backup).mode & 0o777, 0o600);
+});
+
+test('Apply selects, preserves, and clears a project owner and its lane opt-in', (t) => {
+  const dir = fs.mkdtempSync(path.join(TMP, 'owner-apply-'));
+  const roles = path.join(dir, 'roles.json');
+  const previousRoles = process.env.AGENT2MIND_ROLES;
+  process.env.AGENT2MIND_ROLES = roles;
+  t.after(() => {
+    if (previousRoles === undefined) delete process.env.AGENT2MIND_ROLES;
+    else process.env.AGENT2MIND_ROLES = previousRoles;
+  });
+  const profile = { agent: 'claude', provider: 'anthropic', model: 'opus', reasoningEffort: 'high', fallback: ['sonnet'] };
+  const saveProfile = () => fs.writeFileSync(roles, JSON.stringify({ orchestratorProfiles: { lead: profile } }));
+  saveProfile();
+
+  const readFile = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => file === DATA_FILE ? '{}' : readFile(file, ...args));
+
+  const cfg = { apply: true, agents: [] };
+  const strategy = { agents: [], projects: { demo: cfg }, policy: {} };
+  const scan = { agents: [], projects: [{ name: 'demo', dir }] };
+  const fleetFile = path.join(dir, 'docs', 'agents', 'fleet.json');
+  const settings = path.join(dir, '.claude', 'settings.json');
+  const apply = () => {
+    const res = S.applyPlan(S.buildPlan(strategy, scan, {}), { confirm: true });
+    assert.equal(res.applied, true, JSON.stringify(res.errors || res.refused));
+    return res;
+  };
+  const policy = () => JSON.parse(fs.readFileSync(fleetFile, 'utf8')).policy;
+
+  cfg.policy = { orchestrator: 'lead', allowOwnerLane: true };
+  const selected = apply();
+  assert.equal(selected.projectOwners[0].ok, true);
+  assert.equal(policy().orchestrator, 'lead');
+  assert.equal(policy().allowOwnerLane, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), {
+    model: 'opus', effortLevel: 'high', fallbackModel: ['sonnet']
+  });
+
+  delete cfg.policy;
+  const fleetBefore = fs.readFileSync(fleetFile, 'utf8');
+  profile.model = 'claude-opus-4-6';
+  saveProfile();
+  apply();
+  assert.equal(fs.readFileSync(fleetFile, 'utf8'), fleetBefore);
+  assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).model, profile.model);
+
+  cfg.policy = { orchestrator: null, allowOwnerLane: false };
+  const cleared = apply();
+  assert.equal(cleared.projectOwners, undefined);
+  assert.equal(Object.hasOwn(policy(), 'orchestrator'), false);
+  assert.equal(Object.hasOwn(policy(), 'allowOwnerLane'), false);
+  const backup = cleared.written.find((w) => w.file === fleetFile).backup;
+  assert.equal(fs.readFileSync(backup, 'utf8'), fleetBefore);
+  assert.equal(fs.statSync(backup).mode & 0o777, 0o600);
+
+  const fleetAfterClear = fs.readFileSync(fleetFile, 'utf8');
+  const settingsAfterClear = fs.readFileSync(settings, 'utf8');
+  apply();
+  assert.equal(fs.readFileSync(fleetFile, 'utf8'), fleetAfterClear);
+  assert.equal(fs.readFileSync(settings, 'utf8'), settingsAfterClear);
+
+  cfg.policy = { orchestrator: 'missing' };
+  const unresolved = S.applyPlan(S.buildPlan(strategy, scan, {}), { confirm: true });
+  assert.equal(unresolved.applied, false);
+  assert.match(unresolved.projectOwners[0].error, /unknown orchestrator profile "missing"/);
+  assert.equal(fs.readFileSync(settings, 'utf8'), settingsAfterClear);
 });
 
 test('plan refreshes a generated CLAUDE.md lane table and Apply backs it up', () => {
