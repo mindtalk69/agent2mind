@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { ORCHESTRATOR_START } from '../src/orchestrator.mjs';
 
 // paths.mjs reads HOME/STATE at import time, so set them before importing the app.
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'agent2mind-test-'));
@@ -14,6 +13,7 @@ fs.mkdirSync(STATE, { recursive: true });
 process.env.AGENT2MIND_AGENT_HOME = HOME;
 process.env.AGENT2MIND_STATE = STATE;
 
+const { ORCHESTRATOR_START } = await import('../src/orchestrator.mjs');
 const S = await import('../src/strategy.mjs');
 const { which, probeBin } = await import('../src/scan.mjs');
 const { trimClaudePolicy } = await import('../src/tooling.mjs');
