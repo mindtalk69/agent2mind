@@ -40,6 +40,16 @@ Files:
 - docs/research/2026-12-06-laya-decision-provider.md
 
 ## Context
+- **Lessons from attempt 1 (dsh, timed out at 60 min with no commits):**
+  - `pip install laya` stalled for more than 14 minutes, most likely pulling the CUDA torch build.
+  - This server has no GPU, so install the CPU wheel first:
+    `pip install torch --index-url https://download.pytorch.org/whl/cpu`, then `pip install laya`.
+  - Log long installs and downloads to a file under your scratch dir, and give each a `timeout`.
+  - `/tmp` did not persist between your shell calls. Use `$HOME/.cache/laya-r0/` for the venv and
+    checkpoints.
+  - **Write and commit the report incrementally.** Commit sections 2, 3 and 5 (no install needed)
+    within the first 30 minutes, then add 1, 4 and 6. If laya cannot be installed or run in time,
+    commit what you have and say so in section 1. A partial report beats a timeout.
 - Skills to load: none.
 - Do not start a long-running server, change a service or edit config. Run laya-serve only briefly,
   on a loopback port, and stop it afterwards. Keep everything outside the repo except the report.
