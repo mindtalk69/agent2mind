@@ -1,0 +1,60 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t3-roles-api",
+  "base": "f06e19a617aa21f12e22c83c2032c7cd99c97263",
+  "head": "e646adcbb21643de966b07c5ed2f36e6e2d48853",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 819,
+      "summary": "A /api/roles/save body without `roles` still wipes all role configurations while preserving profiles; pre-existing behavior carried over verbatim, not a regression of this diff."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 823,
+      "summary": "With profiles stored, legacy saves now fail closed when the scan fails or a stored profile became stale (agent uninstalled, provider removed); deliberate gate but a behavior change for legacy callers."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 859,
+      "summary": "POST /api/roles/orchestrator-profiles allows creating an explicit profile named \"default\" that shadows the implicit default and can never be deleted, only overwritten."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 886,
+      "summary": "Project owner selection validates against a single roles read and rewrites the whole strategy file without locking; concurrent saves can lose updates (consistent with existing strategy routes)."
+    },
+    {
+      "id": "N5",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 829,
+      "summary": "The /api/roles/save response returns raw stored orchestratorProfiles while GET /api/roles/orchestrator-profiles synthesizes the implicit \"default\" entry; small shape inconsistency for consumers."
+    }
+  ],
+  "checks": [
+    "git diff f06e19a617aa21f12e22c83c2032c7cd99c97263 e646adcbb21643de966b07c5ed2f36e6e2d48853 read in full; --name-only confirms exactly src/server.mjs and test/roles-routes.test.mjs changed",
+    "node --test test/roles-routes.test.mjs test/server-origin-guard.test.mjs -> 30 pass, 0 fail",
+    "npm test -> 2277 pass, 0 fail",
+    "traced roles/save merge and post-scan re-read: stored profiles and default survive legacy saves; null/non-object profiles rejected before any write",
+    "traced RC.saveRoles write path: atomic tmp+rename with 600-mode backup; 400/409 paths write nothing (byte-compare assertions in tests)",
+    "verified route pattern does not collide with existing /api/projects/* routes and handler-wide token (401) and crossSite (403) guards cover the new POSTs",
+    "verified scan facts for fleet/hasFleet/lanes and the claude coordinator injection used by validateProfiles; owner-lane and allowOwnerLane policy behavior matches tests",
+    "verified meetsOrchestratorClass and ORCHESTRATOR_RUNTIMES gating matches the tested profiles; S.saveStrategy throws map to 400 via the handler catch",
+    "reviewed against .agents/skills/karpathy-guidelines/SKILL.md: surgical scope, no speculative surface, verifiable acceptance via regression test"
+  ],
+  "unverified": [
+    "Dashboard (public/) consumption of the new endpoints and response shapes (UI outside the diff scope)",
+    "Behavior under genuine concurrent writes (analyzed as read-modify-write; no runtime race test)",
+    "Live scans of a real agent home: tests stub claude/codex binaries, so native-provider model checks against real CLI model listings are not exercised"
+  ]
+}
