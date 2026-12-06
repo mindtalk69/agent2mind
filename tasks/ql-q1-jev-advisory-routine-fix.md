@@ -28,7 +28,8 @@ Failing tests on the branch (`npm test`), by file:
 - `test/assessment.test.mjs` (547, 548);
 - `test/assessor.test.mjs` (596);
 - `test/assessment-plan-recovery.test.mjs` (618);
-- `test/security-mcp-submit.test.mjs` (2171, 2172, 2174).
+- `test/security-mcp-submit.test.mjs` (2171, 2172, 2174);
+- `test/assessment-override-carry.test.mjs` (all 6 tests; found by the first fix attempt, which had no write tools and left its diff in `.agent.log`. Reuse that diff if it helps.)
 
 Confirm each one with `grep -n "<test name>" test/*.mjs`. If a failing test lives in another file,
 fix it the same way and name the file in your report.
@@ -41,6 +42,7 @@ Files:
 - test/assessment-plan-recovery.test.mjs
 - test/security-mcp-submit.test.mjs
 - test/assessment-jev-policy.test.mjs
+- test/assessment-override-carry.test.mjs
 
 ## Context
 - Skills to load: none.
