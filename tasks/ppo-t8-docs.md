@@ -40,6 +40,8 @@ Files:
 - CONTEXT.md
 - docs/prd/2026-11-27-autonomous-loop.md
 - docs/HANDOFF.md
+- README.md
+- GUIDE.md
 
 ## Scope
 - In scope:
@@ -73,6 +75,14 @@ Files:
        - an explicit `default` profile shadows the implicit one;
        - missing tests for the CLI `policy` GEMINI.md creation.
      - In "Next session: per-role configuration" (line 1793), mark the orchestrator part done.
+     - Add one more follow-up: clearing an owner cleans only `fleet.json`; the project's
+       `.claude/settings.json` keeps the last profile's model (T4 review N1).
+  6. **`README.md`.** Add `<project>/.claude/settings.json` (claude owner only, with a backup) to
+     the "What it writes" list, and add `node src/cli.mjs orchestrator <project>` to the commands.
+     (T4 review S1.)
+  7. **`GUIDE.md`.** Add a short section, "Per-project orchestrator owners": create a profile in
+     Settings → pick it on the project row → Apply → run the CLI `orchestrator` command. Note
+     that the owner dropdown shows "pending Apply" until Apply runs.
 - Out of scope - do NOT touch: code, tests, generated marker blocks, other docs.
 
 ## Classification and review
@@ -88,7 +98,7 @@ Files:
 
 ## How to verify
 ```bash
-git diff --stat main -- AGENTS.md CLAUDE.md CONTEXT.md docs/
+git diff --stat main -- AGENTS.md CLAUDE.md CONTEXT.md README.md GUIDE.md docs/
 npm test
 ```
 
