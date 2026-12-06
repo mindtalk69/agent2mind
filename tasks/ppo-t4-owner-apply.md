@@ -39,11 +39,17 @@ Files:
   1. **`src/strategy.mjs`, fleet policy generation (around line 436).** When
      `cfg.policy?.orchestrator` is a non-empty string, set `policy.orchestrator` to it. When
      `cfg.policy?.allowOwnerLane === true`, set `policy.allowOwnerLane = true`.
-  2. **`src/strategy.mjs`, merge with the old fleet (around line 531).** Like the existing
-     `coordinators` carry-over: when the generated policy lacks `orchestrator` or
-     `allowOwnerLane` and the old policy has it, keep the old value. An explicit
-     strategy-side clear goes through a new `cfg.policy.orchestrator === null`; that removes it
-     from the fleet.
+  2. **`src/strategy.mjs`, merge with the old fleet (around line 531).** PPO T6 already added the
+     carry-over for `orchestrator` in `mergeFleet`, so an old value survives when the generated
+     policy lacks it. Add the same carry-over for `allowOwnerLane`.
+
+     An explicit strategy-side clear must win: when `cfg.policy.orchestrator === null` (the
+     PPO T3 fix stores `null` on clear), the merged fleet policy must **not** contain
+     `orchestrator`. The same applies to `allowOwnerLane === false`.
+
+     Thread a marker from generation to `mergeFleet`, for example
+     `generated.policy.orchestrator = null`, which `mergeFleet` then deletes. Test the full chain:
+     select, Apply, clear, Apply leaves no `orchestrator` in fleet.json.
   3. **`src/role-apply.mjs`.**
      - `writeClaudeRole(cfg, { home, backup, file })`: an optional `file` overrides
        `claudeSettingsPath(home)`. Everything else is unchanged, including the anthropic-only
