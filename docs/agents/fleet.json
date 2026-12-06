@@ -299,7 +299,8 @@
       "permissions": [],
       "capabilities": [
         "core",
-        "tests"
+        "tests",
+        "research"
       ],
       "flags": "-p --auto-approve --model openrouter/tencent/hy4-flash",
       "note": "Operator added omp (oh-my-pi 19.3.0) on 2026-11-30. Runs on its own OpenRouter login (modelRoles default tencent/hy4-flash). Dispatch via the generic template A2M_RUN_OMP=omp + OMP_FLAGS. Live verify OK 2026-11-30; no project outcome yet, so keep to bounded tasks until ~3 logged dispatches (laneRule).",
