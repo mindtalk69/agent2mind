@@ -5,6 +5,7 @@ import { createAssessmentStore } from './assessment.mjs';
 import { recordCoordination } from './coordination.mjs';
 import { checkTaskPaths } from './mcp-guard.mjs';
 import { redactSecrets } from './strategy.mjs';
+import { defaultCoordinators } from './orchestrator-owner.mjs';
 
 const CARD_PATH = '/.well-known/agent-card.json';
 const RPC_PATH = '/rpc';
@@ -70,7 +71,7 @@ function skillIds(project, fleet) {
   const coordinators = fleet?.policy?.coordinators;
   const valid = Array.isArray(coordinators) && coordinators.length > 0
     && coordinators.every((agent) => typeof agent === 'string');
-  const excluded = new Set(valid ? coordinators : ['claude', 'hermes', 'jev']);
+  const excluded = new Set(valid ? coordinators : defaultCoordinators(fleet?.policy));
   const capabilities = new Set();
   for (const lane of values(fleet?.lanes)) {
     if (!isObject(lane) || excluded.has(lane.agent)) continue;

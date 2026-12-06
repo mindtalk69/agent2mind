@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 import { byId } from './agents.mjs';
+import { defaultCoordinators } from './orchestrator-owner.mjs';
 
 export function loadRoutingPolicy(file = path.join(P.ROOT, 'data', 'routing-policy.json')) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
@@ -16,7 +17,7 @@ export function validatePlan(plan, scan, strategy, projectName, { taskType = '',
   const project = scan.projects.find((p) => p.name === projectName);
   if (!project) return { ok: false, errors: ['unknown project'], warnings, autoDispatch: { allowed: false, reason: 'unknown project' } };
   const cfg = (strategy.projects && strategy.projects[projectName]) || {};
-  const coordinators = new Set(policy.coordinators || ['claude', 'hermes', 'jev']);
+  const coordinators = new Set(policy.coordinators || defaultCoordinators(policy));
   const rows = Array.isArray(plan && plan.agents) ? plan.agents : [];
   if (!rows.length) errors.push('plan has no agents');
   if (rows.length > (policy.maxAgents || 3)) errors.push(`plan has ${rows.length} agents; max ${policy.maxAgents || 3}`);

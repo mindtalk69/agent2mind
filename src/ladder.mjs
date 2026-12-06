@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseRoutingLog, resultWeight } from './health.mjs';
+import { defaultCoordinators } from './orchestrator-owner.mjs';
 
 // The dispatch ladder: for each task type, the order in which the fleet should try
 // workers. It is compiled from the routing logs the same way a wiki page is compiled
@@ -131,7 +132,7 @@ export function buildLadder({ project, rows, scan, strategy, policy, now = new D
   // chronology an invariant here, not a convention of one caller.
   rows = [...(rows || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const agents = (scan.agents || []).filter((a) => a);
-  const coordinators = new Set([...(policy?.coordinators || ['claude', 'hermes', 'jev']), 'lead']);
+  const coordinators = new Set([...(policy?.coordinators || defaultCoordinators(policy)), 'lead']);
   const rules = (policy && policy.rules) || {};
   const typeIds = Object.keys(rules).length ? Object.keys(rules) : TYPES.map((t) => t.id);
   const labelOf = (id) => (TYPES.find((t) => t.id === id) || {}).label || id;

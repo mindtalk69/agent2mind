@@ -10,13 +10,13 @@
 //   - what should recovery do after a failure? (planRecovery)
 //   - may this integration be merged or published? (evaluateIntegration)
 //
-// Everything here is pure except appendAssignmentRecord/readAssignmentRecords,
-// so the scheduler and the tests share one implementation. Records contain
+// The scheduler and the tests share this implementation. Records contain
 // decisions and evidence only — never private reasoning.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
+import { defaultCoordinators } from './orchestrator-owner.mjs';
 
 export const ORCHESTRATOR_ID = 'claude';
 export const COORDINATORS = Object.freeze(['claude', 'hermes', 'jev']);
@@ -123,11 +123,11 @@ export function sharedBlocker(task = {}, evidence = {}) {
   return { kind: 'shared', detail: 'shared blocker', shared: true };
 }
 
-function eligibility(worker, required) {
+function eligibility(worker, required, coordinators = COORDINATORS) {
   if (!worker || !worker.id) return false;
   if (worker.ready === false || worker.dispatchable === false) return false;
   if (worker.enabled === false) return false;
-  if (COORDINATORS.includes(worker.id)) return false;
+  if (coordinators.includes(worker.id)) return false;
   const capabilities = list(worker.capabilities ?? worker.capability);
   const permissions = list(worker.permissions);
   return required.capabilities.every((c) => capabilities.includes(c))
@@ -171,7 +171,7 @@ export function isPreparationTask(task = {}) {
   return PREPARATION_ACTIONS.includes(action) && t.implementation !== true && t.producesCode !== true;
 }
 
-export function evaluateAssignment({ task = {}, workers = [], orchestrator = {}, policy = {}, evidence = {} } = {}) {
+export function evaluateAssignment({ task = {}, workers = [], orchestrator = {}, policy, evidence = {} } = {}) {
   const p = delegationPolicy(policy);
   const required = {
     capabilities: list(task.capabilities ?? task.capability),
@@ -184,7 +184,8 @@ export function evaluateAssignment({ task = {}, workers = [], orchestrator = {},
     permissions: list(orchestrator.permissions)
   };
   const roster = (Array.isArray(workers) ? workers : []).filter((w) => w && w.id);
-  const capable = roster.filter((w) => eligibility(w, required));
+  const coordinators = policy == null ? COORDINATORS : defaultCoordinators(policy);
+  const capable = roster.filter((w) => eligibility(w, required, coordinators));
   const failed = new Set(list(task.failedAgents));
   const fresh = capable.filter((w) => !excludes(w, failed));
   const attempts = attemptsOf(task, evidence);
