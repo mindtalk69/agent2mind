@@ -42,7 +42,7 @@ decides pass or fail; the reviewer's opinion is one input to rung 7.
 |---|---|---|---|---|
 | Q1 | JEV advisory for routine and moderate work: `escalate` and `unavailable` proceed, recorded (`src/assessment.mjs` unsure-policy block, around line 1540); high impact still holds | core | high (gate policy) | none |
 | Q2 | Reviewer writes `verdict.json` only; the gate renders the report from it, so "report/verdict inconsistent" goes away (`src/review-gate.mjs` `consistent`, `reviewTaskFor`) | core | high | none |
-| Q3 | Gate rung 2 and 3 runner: clean worktree at head; run the brief's verify and the full suite, on head and merged onto the target; compare test counts with the base | core | high | none |
+| Q3 | Gate rung 2 and 3 runner: clean worktree at head; run the brief's verify and the full suite, on head and merged onto the target; compare test counts with the base | core | high | Q1 (shares `src/assessment.mjs`) |
 | Q4 | `policy.qualityLadder` in `fleet.json` (static and security commands per project), run by the gate; defaults for Node and Rust | core | moderate | Q3 |
 | Q5 | Identify the 2 intermittent agent2mind tests; add the flake guard (re-run once, record) | tests | moderate | Q3 |
 | Q6 | Gate report: acceptance criteria mapped to rung evidence; the dashboard shows the ladder per task | core + ui | moderate | Q2–Q4 |
