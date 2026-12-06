@@ -131,8 +131,8 @@
     {
       "agent": "pi",
       "lane": "review & second opinion",
-      "model": "azure/grok-4.7",
-      "flags": "--model azure/grok-4.7",
+      "model": "azure/gpt-6-astra",
+      "flags": "--model azure/gpt-6-astra",
       "ready": true,
       "dispatchable": true,
       "enabled": true,
@@ -143,8 +143,8 @@
       ],
       "worktree": "per-task",
       "usedHere": false,
-      "note": "Added 2026-12-05 (operator): gate reviewer, first choice when muse is JEV-held. pi on azure-foundry grok-4.7 (Azure billing, not the xAI credit of the grok lane).",
-      "verifiedAt": "2026-12-05T14:01:44.822Z"
+      "note": "Added 2026-12-05 (operator): gate reviewer, first choice when muse is JEV-held. pi on azure-foundry grok-4.7 (Azure billing, not the xAI credit of the grok lane). 2026-12-07: pi moved to azure gpt-6-astra (operator); gpt-6.1-sol and gpt-6-luna also configured.",
+      "verifiedAt": "2026-12-06T19:53:39.493Z"
     },
     {
       "agent": "agy",

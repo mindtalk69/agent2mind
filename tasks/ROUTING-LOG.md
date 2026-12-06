@@ -408,3 +408,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-07 | dsh | research | docs/research/2026-12-06-laya-decision-provider.md | merged | R0: Laya local as per-project fallback over HTTP, not default (CPU 1.7 s/question here); stray ROUTING-LOG edit dropped
 2026-12-07 | muse | research | docs/research/2026-12-06-a2a-dispatch.md | merged | Q7 A2A dispatch research; opencode accept, should-fix citations
 2026-12-07 | muse | ui | docs/design/2026-12-06-dashboard-refine.md + img | merged | R4 design proposal; opencode accept; awaiting operator approval for R5
+2026-12-07 | ops | — | env.sh, ~/.pi/agent/{settings,models}.json, 12 fleet.json pi lanes | configured | pi moved to azure gpt-6-astra (operator), gpt-6.1-sol and gpt-6-luna configured with api azure-openai-responses; omp restored to openrouter/tencent/hy4-flash (operator); open-agent2mind fleet Apply change skipped (unrelated agy/pi re-pin)
