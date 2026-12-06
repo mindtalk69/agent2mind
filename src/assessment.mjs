@@ -1228,12 +1228,9 @@ export function createAssessor(overrides = {}) {
     return resolveOwner({}, {});
   };
   const emitReport = (job, state, summary, requires, data, blockedDetail) => {
-    let to = 'claude';
-    if (requires?.includes('orchestrator-decision')) {
-      const owner = projectOwner(job);
-      to = owner.agent;
-      data = { ...data, ownerProfile: owner.profile };
-    }
+    const owner = projectOwner(job);
+    const to = owner.agent;
+    data = { ...data, ownerProfile: owner.profile };
     if (blockedDetail !== undefined) {
       emit(job, 'assessment.blocked', { to, status: state, detail: blockedDetail.slice(0, 1000), requires, data });
     }

@@ -72,6 +72,52 @@ for (const [label, fleet, agent, profile] of [
   });
 }
 
+async function progress({ assessor, projectRoot }) {
+  const submitted = assessor.submit({
+    id: 't5-progress', project: 'alpha', projectRoot, objective: 'Test progress routing',
+    acceptance: ['tests pass'], files: ['src/test.mjs'], verify: 'npm test', taskType: 'core',
+    authorization: { by: 'claude', dispatch: false }
+  }, { channel: 'local' });
+  assert.equal(submitted.ok, true, submitted.detail);
+  const result = await assessor.run(submitted.job.id);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.job.state, 'needs-clarification');
+  assert.ok(!result.job.requires.includes('orchestrator-decision'));
+  return result.job;
+}
+
+test('a non-hold report in a gpt-lead project is addressed to the owner', async (t) => {
+  const fixture = setup(t);
+  await progress(fixture);
+  const [report] = readCoordinationInbox({ file: fixture.file }).events;
+  assert.equal(report.type, 'supervision.report');
+  assert.equal(report.to, 'codex');
+  assert.equal(report.data.ownerProfile, 'gpt-lead');
+  const blocked = fixture.events.find((e) => e.type === 'assessment.blocked');
+  assert.equal(blocked.to, 'codex');
+  assert.equal(blocked.data.ownerProfile, 'gpt-lead');
+});
+
+test('a non-hold report with no profile is addressed to claude', async (t) => {
+  const fixture = setup(t, '{}');
+  await progress(fixture);
+  const [report] = readCoordinationInbox({ file: fixture.file }).events;
+  assert.equal(report.type, 'supervision.report');
+  assert.equal(report.to, 'claude');
+  assert.equal(report.data.ownerProfile, 'default');
+});
+
+test('the owner inbox filter includes progress reports for the owner only', async (t) => {
+  const fixture = setup(t);
+  await progress(fixture);
+  const ids = ({ events }) => events.map((e) => e.id);
+  const mine = readCoordinationInbox({ file: fixture.file, owner: 'codex' });
+  assert.equal(mine.events.length, 1);
+  assert.equal(mine.events[0].type, 'supervision.report');
+  assert.deepEqual(ids(readCoordinationInbox({ file: fixture.file })), ids(mine));
+  assert.deepEqual(ids(readCoordinationInbox({ file: fixture.file, owner: 'claude' })), []);
+});
+
 for (const by of ['claude', 'hermes (review gate)', 'CODEX']) {
   test(`decisions by ${by} preserve attribution and only warn on owner mismatch`, async (t) => {
     const fixture = setup(t);
