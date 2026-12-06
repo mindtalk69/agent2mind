@@ -178,14 +178,17 @@ test('Apply selects, preserves, and clears a project owner and its lane opt-in',
   assert.deepEqual(JSON.parse(fs.readFileSync(settings, 'utf8')), {
     model: 'opus', effortLevel: 'high', fallbackModel: ['sonnet']
   });
+  assert.deepEqual(S.buildPlan(strategy, scan, {}).changes, []);
 
   delete cfg.policy;
   const fleetBefore = fs.readFileSync(fleetFile, 'utf8');
   profile.model = 'claude-opus-4-6';
   saveProfile();
+  assert.deepEqual(S.buildPlan(strategy, scan, {}).changes.map((c) => c.kind), ['project owner']);
   apply();
   assert.equal(fs.readFileSync(fleetFile, 'utf8'), fleetBefore);
   assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).model, profile.model);
+  assert.deepEqual(S.buildPlan(strategy, scan, {}).changes, []);
 
   cfg.policy = { orchestrator: null, allowOwnerLane: false };
   const cleared = apply();
@@ -207,6 +210,28 @@ test('Apply selects, preserves, and clears a project owner and its lane opt-in',
   assert.equal(unresolved.applied, false);
   assert.match(unresolved.projectOwners[0].error, /unknown orchestrator profile "missing"/);
   assert.equal(fs.readFileSync(settings, 'utf8'), settingsAfterClear);
+});
+
+test('an unchanged fleet with a launch-flag owner needs no reconciliation', (t) => {
+  const dir = fs.mkdtempSync(path.join(TMP, 'owner-launch-flag-'));
+  const roles = path.join(dir, 'roles.json');
+  const previousRoles = process.env.AGENT2MIND_ROLES;
+  process.env.AGENT2MIND_ROLES = roles;
+  t.after(() => {
+    if (previousRoles === undefined) delete process.env.AGENT2MIND_ROLES;
+    else process.env.AGENT2MIND_ROLES = previousRoles;
+  });
+  const readFile = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => file === DATA_FILE ? '{}' : readFile(file, ...args));
+
+  const strategy = { agents: [], projects: { demo: { apply: true, agents: [], policy: { orchestrator: 'lead' } } }, policy: {} };
+  const scan = { agents: [], projects: [{ name: 'demo', dir }] };
+  for (const agent of ['codex', 'agy']) {
+    fs.writeFileSync(roles, JSON.stringify({ orchestratorProfiles: { lead: { agent, model: 'fixture-model' } } }));
+    const result = S.applyPlan(S.buildPlan(strategy, scan, {}), { confirm: true });
+    assert.equal(result.applied, true, JSON.stringify(result.errors || result.refused));
+    assert.deepEqual(S.buildPlan(strategy, scan, {}).changes, [], agent);
+  }
 });
 
 test('plan refreshes a generated CLAUDE.md lane table and Apply backs it up', () => {

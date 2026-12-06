@@ -14,7 +14,7 @@ import { foundryGooseEndpoint } from './provider-kinds.mjs';
 import { backupFile } from './backup.mjs';
 import { orchestratorProfiles, resolveOwner } from './orchestrator-owner.mjs';
 import { loadRoles } from './role-config.mjs';
-import { applyProjectOwner } from './role-apply.mjs';
+import { applyProjectOwner, projectOwnerDrift } from './role-apply.mjs';
 
 const TS = () => new Date().toISOString();
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };
@@ -770,6 +770,7 @@ export function buildPlan(s, scan, opts = {}) {
     changes.push({ target: [...entry.targets].join(',') || 'dotfile', kind: 'dotfile', file, before: entry.before, after: entry.after });
   }
 
+  let roles;
   for (const [name, cfg] of Object.entries(s.projects)) {
     if (!cfg.apply) continue;
     const proj = scan.projects.find((p) => p.name === name);
@@ -783,8 +784,11 @@ export function buildPlan(s, scan, opts = {}) {
     if (before !== after && (!before || withoutFleetStamp(before) !== withoutFleetStamp(after))) {
       changes.push({ target, kind: 'fleet.json', file, before, after, ...(ownerProfile ? { ownerProfile, projectDir: proj.dir } : {}) });
     } else if (ownerProfile) {
-      // Reconcile an already-selected owner on Apply, even when only the profile's model changed.
-      changes.push({ target, kind: 'project owner', file, before, after: before, ownerProfile, projectDir: proj.dir });
+      roles ??= loadRoles();
+      const owner = resolveOwner({ orchestrator: ownerProfile }, roles);
+      if (owner.ok && projectOwnerDrift(proj.dir, orchestratorProfiles(roles)[owner.profile])) {
+        changes.push({ target, kind: 'project owner', file, before, after: before, ownerProfile, projectDir: proj.dir });
+      }
     }
 
     // Keep the generated schema docs' lane tables in sync with the strategy. A doc with

@@ -31,16 +31,16 @@ export function writeClaudeModel(model, opts = {}) {
 // null/undefined leaves effortLevel alone: Claude Code's /effort also persists it. fallback is
 // owned by Settings: a list replaces fallbackModel, an empty list removes it, undefined keeps it.
 // Fallbacks must be Anthropic models (Claude Code runs Anthropic models only).
-export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup = true, file } = {}) {
-  const explicitFile = file !== undefined;
-  file ??= claudeSettingsPath(home);
+function claudeRoleUpdate({ model, effort, fallback }, file, explicitFile) {
   let raw = null;
   if (explicitFile) {
     try { raw = fs.readFileSync(file, 'utf8'); }
     catch (e) { if (e.code !== 'ENOENT') throw e; }
   } else raw = read(file);
   let j = {};
-  if (raw) { try { j = JSON.parse(raw); } catch { return { ok: false, error: 'settings.json is not valid JSON', path: file }; } }
+  if (raw || (explicitFile && raw !== null)) {
+    try { j = JSON.parse(raw); } catch { return { ok: false, error: 'settings.json is not valid JSON', path: file }; }
+  }
   if (explicitFile && (!j || typeof j !== 'object' || Array.isArray(j))) {
     return { ok: false, error: 'settings.json must contain a JSON object', path: file };
   }
@@ -56,6 +56,15 @@ export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup
     if (ids.length) j.fallbackModel = ids; else delete j.fallbackModel;
   }
   const next = JSON.stringify(j, null, 2) + '\n';
+  return { ok: true, path: file, before, after: j.model ?? null, effort: j.effortLevel ?? null,
+    fallback: j.fallbackModel || [], raw, next };
+}
+
+export function writeClaudeRole(role = {}, { home, backup = true, file } = {}) {
+  const explicitFile = file !== undefined;
+  file ??= claudeSettingsPath(home);
+  const { raw, next, ...result } = claudeRoleUpdate(role, file, explicitFile);
+  if (!result.ok) return result;
   let backedUp = null;
   if (!explicitFile || next !== raw) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -72,8 +81,30 @@ export function writeClaudeRole({ model, effort, fallback } = {}, { home, backup
       throw e;
     }
   }
-  return { ok: true, path: file, before, after: j.model ?? null, effort: j.effortLevel ?? null,
-    fallback: j.fallbackModel || [], backup: backedUp };
+  return { ...result, backup: backedUp };
+}
+
+function checkProjectClaudeSettings(file) {
+  const dir = path.dirname(file);
+  if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`project settings directory is a symlink: ${dir}`);
+  }
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error(`project settings must be a regular file: ${file}`);
+}
+
+export function projectOwnerDrift(projectDir, profile) {
+  if (profile?.agent !== 'claude') return false;
+  try {
+    const file = claudeSettingsPath(projectDir);
+    checkProjectClaudeSettings(file);
+    const { model, reasoningEffort, fallback } = profile;
+    const { ok, raw, next } = claudeRoleUpdate({ model, effort: reasoningEffort, fallback }, file, true);
+    return !ok || next !== raw;
+  } catch {
+    // Keep a reconcile entry so Apply can report a settings read error.
+    return true;
+  }
 }
 
 export function applyProjectOwner(projectDir, owner, { backup = true } = {}) {
@@ -83,12 +114,7 @@ export function applyProjectOwner(projectDir, owner, { backup = true } = {}) {
     if (agent !== 'claude') return { ok: true, skipped: 'launch-flag', agent };
 
     file = claudeSettingsPath(projectDir);
-    const dir = path.dirname(file);
-    if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
-      return { ok: false, error: `project settings directory is a symlink: ${dir}`, path: file };
-    }
-    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (stat && !stat.isFile()) return { ok: false, error: `project settings must be a regular file: ${file}`, path: file };
+    checkProjectClaudeSettings(file);
     return writeClaudeRole({ model, effort: reasoningEffort, fallback }, { file, backup });
   } catch (e) {
     return { ok: false, error: e.message, path: file };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readClaudeModel, writeClaudeModel, writeClaudeRole, readHermesModel, writeHermesModel, readRole, applyRole, applyProjectOwner } from '../src/role-apply.mjs';
+import { readClaudeModel, writeClaudeModel, writeClaudeRole, readHermesModel, writeHermesModel, readRole, applyRole, applyProjectOwner, projectOwnerDrift } from '../src/role-apply.mjs';
 
 function fixture() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-apply-'));
@@ -155,6 +155,25 @@ test('applyProjectOwner writes Claude settings locally and skips launch-flag age
   assert.equal(unsafe.ok, false);
   assert.match(unsafe.error, /symlink/);
   assert.equal(fs.readFileSync(globalFile, 'utf8'), globalBefore);
+});
+
+test('projectOwnerDrift detects missing and invalid settings without writing', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-owner-drift-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const profile = { agent: 'claude', model: 'opus' };
+  const file = path.join(dir, '.claude', 'settings.json');
+
+  assert.equal(projectOwnerDrift(dir, profile), true);
+  assert.equal(fs.existsSync(path.dirname(file)), false);
+  fs.mkdirSync(path.dirname(file));
+  for (const invalid of ['{', '']) {
+    fs.writeFileSync(file, invalid);
+    assert.equal(projectOwnerDrift(dir, profile), true);
+    const result = applyProjectOwner(dir, profile);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /not valid JSON/);
+    assert.equal(fs.readFileSync(file, 'utf8'), invalid);
+  }
 });
 
 // A config shaped like the live ~/.hermes/config.yaml: banners, an agent block with
