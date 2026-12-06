@@ -118,7 +118,7 @@ test('the owner inbox filter includes progress reports for the owner only', asyn
   assert.deepEqual(ids(readCoordinationInbox({ file: fixture.file, owner: 'claude' })), []);
 });
 
-for (const by of ['claude', 'hermes (review gate)', 'CODEX']) {
+for (const by of ['claude', 'hermes (review gate)', 'CODEX', 'human', 'Human']) {
   test(`decisions by ${by} preserve attribution and only warn on owner mismatch`, async (t) => {
     const fixture = setup(t);
     const assessmentId = await hold(fixture);

@@ -958,7 +958,8 @@ export function localEligibility({ task, caps, fleet, active = [], creditOutcome
   if (!out.shortlist.length) {
     const exhausted = exhaustedLanes(out.ineligible);
     return { ...out, status: 'blocked', reasons: ['no assigned lane is eligible for this task',
-      ...(exhausted.length ? [`capacity exhausted for ${[...new Set(exhausted)].join(', ')}`] : [])] };
+      ...(exhausted.length ? [`capacity exhausted for ${[...new Set(exhausted)].join(', ')}`] : []),
+      ...out.ineligible.slice(0, 6).map(({ agent, reasons }) => `${agent}: ${reasons[0]}`)] };
   }
 
   // Project capacity, workspace ownership.
@@ -1249,10 +1250,11 @@ export function createAssessor(overrides = {}) {
     const restoredAt = provider ? creditRestoredAt(deps.readProviderCredits(deps.now()), provider) : undefined;
     const result = store.recordCreditFailure(job, at, signal, restoredAt);
     if (result?.opened) {
+      const owner = projectOwner(result.job);
       const account = provider ?? info?.capacity?.provider ?? 'provider unknown';
       const detail = `Agent ${agent} is out of credit (${account}, signal ${signal}). Its work is forwarded to other agents. Top up, then run: node src/hermes-cli.mjs clear-dry ${agent}`;
-      const rec = emit(result.job, 'supervision.report', { to: 'claude', agent, status: 'provider-credit',
-        severity: 'high', detail, data: { notifyUser: true, provider: account, signal } });
+      const rec = emit(result.job, 'supervision.report', { to: owner.agent, agent, status: 'provider-credit',
+        severity: 'high', detail, data: { notifyUser: true, provider: account, signal, ownerProfile: owner.profile } });
       if (rec?.event) deps.inbox(rec.event);
     }
     return result?.job;
@@ -1312,9 +1314,9 @@ export function createAssessor(overrides = {}) {
   const notifyAutoRecovery = (job, { decision, from, to, failureClass, why, authority, attempt = null, allowed = null, next = null }) => {
     const move = decision === 'retry' ? `retried on ${from}` : `reassigned ${from || '?'} -> ${to || 'next eligible lane'}`;
     const detail = `Hermes auto-${move} for ${job.taskId} (${failureClass}): ${why}${attempt ? ` [attempt ${attempt}/${allowed}]` : ''}; ${authority}`;
-    const rec = emit(job, 'supervision.report', { to: 'claude', status: 'auto-recovered', severity: 'info', detail: detail.slice(0, 1200), requires: [],
-      data: { state: 'auto-recovered', autoRecovery: { decision, from, to, failureClass, authority, attempt, allowed, nextAssessment: next } } });
-    if (rec && rec.event) deps.inbox(rec.event);
+    emitReport(job, 'auto-recovered', detail, [], {
+      autoRecovery: { decision, from, to, failureClass, authority, attempt, allowed, nextAssessment: next }
+    });
     try {
       deps.routingLog(job.task.projectRoot, [iso(deps.now()).slice(0, 10), decision === 'retry' ? from : `${from}->${to || '?'}`, job.task.taskType || '-',
         (job.task.files || []).join(' ') || '-', `auto-${decision === 'retry' ? 'retried' : 'reassigned'}`, `${failureClass}: ${why} (hermes, ${authority})`].join(' | '));
@@ -1946,7 +1948,7 @@ export function createAssessor(overrides = {}) {
       const explicitAuthority = typeof by === 'string' && by.trim() && !/^hermes/i.test(by.trim());
       const owner = projectOwner(job);
       by = by || owner.agent;
-      const byMismatch = explicitAuthority && by.toLowerCase() !== owner.agent.toLowerCase()
+      const byMismatch = explicitAuthority && !['human', owner.agent.toLowerCase()].includes(by.toLowerCase())
         ? { by, owner: owner.agent, profile: owner.profile } : null;
       const decided = (result) => {
         if (result.ok && result.job) {

@@ -12,12 +12,12 @@ import { createPlanStore, draftPlan, validatePlan, applyValidation, authorizePla
 
 const NOW = Date.parse('2026-11-11T15:00:00.000Z');
 
-function fixture({ lanes = null } = {}) {
+function fixture({ lanes = null, policy = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-asm-'));
   const root = path.join(dir, 'proj');
   fs.mkdirSync(path.join(root, 'docs', 'agents'), { recursive: true });
   const fleet = {
-    project: 'proj', policy: { exclude: ['claude'], maxConcurrentCeiling: null },
+    project: 'proj', policy: { exclude: ['claude'], maxConcurrentCeiling: null, ...policy },
     lanes: lanes || [
       { agent: 'codex', lane: 'core', model: 'gpt-5.6-sol', flags: '-c model_reasoning_effort=high' },
       { agent: 'pi', lane: 'tests', model: 'zlm-5.3-flash' }
@@ -88,6 +88,8 @@ function setup(opts = {}) {
     store, planStore, cache, now: () => NOW,
     record: (e) => { const event = { ...e, id: `${events.length}`, at: new Date(NOW).toISOString() }; events.push(event); return { ok: true, event }; },
     readCaps: () => caps(),
+    readRoles: opts.readRoles,
+    readProviderCredits: opts.readProviderCredits,
     readRegistryVersion: opts.readRegistryVersion || (() => null),
     readRegistrySnapshot: opts.readRegistrySnapshot || (() => registrySnapshot(f.fleet.lanes)),
     readFleet: (root) => readProjectFleet(root),
@@ -769,6 +771,28 @@ test('localEligibility excludes an exhausted lane and proposes the low-credit la
   assert.deepEqual(blocked.ineligible[0].reasons, [reason]);
 });
 
+test('localEligibility reports the first reason for up to six ineligible lanes in a hold', (t) => {
+  const f = fixture({ lanes: [
+    { agent: 'codex', lane: 'core', model: 'gpt-5.6-sol' },
+    { agent: 'pi', lane: 'tests', model: 'zlm-5.3-flash' },
+    ...['dsh', 'kimi', 'grok', 'goose', 'muse'].map((agent) => ({ agent, lane: 'core' }))
+  ] });
+  t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+  const fleet = readProjectFleet(f.root);
+  const { task } = normalizeTaskPackage({ projectRoot: f.root, objective: 'x', taskType: 'core', authorization: { by: 'claude' } });
+  const snapshot = caps([
+    agent('codex', 'gpt-5.6-sol', { models: [{ id: 'gpt-5.6-sol', available: false }] }),
+    agent('pi', 'zlm-5.3-flash', { enabled: false, capacity: { tokenHeadroom: 'exhausted', tokenSource: 'test balance' } })
+  ]);
+  const blocked = localEligibility({ task, caps: snapshot, fleet, now: NOW });
+  assert.equal(blocked.status, 'blocked');
+  assert.deepEqual(blocked.reasons, [
+    'no assigned lane is eligible for this task', 'capacity exhausted for pi',
+    'codex: model gpt-5.6-sol is not available', 'pi: disabled', 'dsh: not in the machine scan',
+    'kimi: not in the machine scan', 'grok: not in the machine scan', 'goose: not in the machine scan'
+  ]);
+});
+
 test('AA page parser strips the appended usage line and keeps the quota', async () => {
   const { parseAaPage, errorCode } = await import('../src/model-evidence.mjs');
   const r = parseAaPage('{"tier":"free","data":[]}\nArtificial Analysis API usage: tier=free; mcp_calls=97/100 remaining; resets=2026-11-12T15:33:40.000Z');
@@ -1004,6 +1028,32 @@ test('project recovery policy: a payment failure is reassigned with no per-task 
   assert.match(decision.actor, /^hermes \(pre-authorized by the project recovery policy/);
   assert.equal((await s.assessor.run(f.recovery.assessmentId)).job.state, 'dispatched');
   assert.deepEqual(s.dispatched, ['codex', 'pi']);
+});
+
+test('credit failure and auto-recovery reports reach the project owner', async (t) => {
+  const inbox = [];
+  const s = setup({
+    lanes: [
+      { agent: 'pi', lane: 'core', model: 'zlm-5.3-flash' },
+      { agent: 'muse', lane: 'tests', model: 'muse-wonder' }
+    ],
+    policy: { orchestrator: 'gpt-lead', recovery: { maxAttempts: 1 } },
+    readRoles: () => ({ orchestratorProfiles: { 'gpt-lead': { agent: 'codex', provider: 'openai', model: 'test-model' } } }),
+    readProviderCredits: () => null,
+    inbox: (e) => inbox.push(e)
+  });
+  t.after(() => fs.rmSync(s.f.dir, { recursive: true, force: true }));
+  const id = s.assessor.submit(s.pkg({ authorization: { by: 'codex', dispatch: true } })).job.id;
+  assert.equal((await s.assessor.run(id)).job.state, 'dispatched');
+  const result = await s.assessor.failure({ assessmentId: id, log: 'HTTP 402 Payment Required', exitCode: 1, stopped: true });
+  assert.equal(result.recommendation.auto, true);
+  for (const status of ['provider-credit', 'auto-recovered']) {
+    await t.test(status, () => {
+      const report = inbox.find((e) => e.type === 'supervision.report' && e.status === status);
+      assert.equal(report?.to, 'codex');
+      assert.equal(report.data.ownerProfile, 'gpt-lead');
+    });
+  }
 });
 
 test('project recovery policy: an unknown failure with no commits goes to another idle lane; with commits it waits', async () => {
