@@ -284,8 +284,8 @@ async function reviewMessage(task, text, exec) {
       text,
       `## Diff (git diff ${base} ${head})\n${diff}`,
       ...changedFiles,
-      '## Reply format\nReturn exactly two artifacts. Set the A2A Artifact `name` field to the exact path below and put the contents in text parts.',
-      `- ${reportPath} (Markdown)\n- ${verdictPathFor(reportPath)} (JSON)`,
+      '## Reply format\nReturn the verdict artifact only. Set the A2A Artifact `name` field to the exact path below and put the contents in text parts.',
+      `- ${verdictPathFor(reportPath)} (JSON)`,
       'Include verdict, reviewer, task, base, head, findings, checks, and unverified in the JSON. Each finding has id, severity, file, line, and summary.',
       'Use the changed files at head to check a claim before you report code as missing; cite only lines you can see.'
     ].join('\n\n')
@@ -296,6 +296,7 @@ function reviewArtifacts(artifacts, token, reportPath) {
   const expected = typeof reportPath === 'string' && reportPath
     ? [reportPath, verdictPathFor(reportPath)]
     : [];
+  const verdictPath = typeof reportPath === 'string' && reportPath ? verdictPathFor(reportPath) : null;
   const files = [];
   let nonTextParts = 0;
   for (const artifact of artifacts) {
@@ -308,6 +309,9 @@ function reviewArtifacts(artifacts, token, reportPath) {
       const path = expected.includes(artifact.name) ? artifact.name : cleanText(artifact.name, token);
       files.push({ path, text: cleanText(text, token) });
     }
+  }
+  if (verdictPath && !files.some((file) => file.path === verdictPath)) {
+    return { files: [], nonTextParts, error: 'a2a_review_verdict_missing' };
   }
   return { files, nonTextParts };
 }

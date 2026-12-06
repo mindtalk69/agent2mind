@@ -76,12 +76,11 @@ function setup(t, { fallback = true, extra = false, holds = {} } = {}) {
   };
   const writeVerdict = (review, outcome = 'accept') => {
     const dir = worktrees.get(review.steps.dispatch.branch);
-    const [report, verdict] = review.task.files.map((file) => path.join(dir, file));
+    const verdict = path.join(dir, review.task.files[0]);
     const { agent, model, base, head } = review.task.reviewOf;
     const findings = outcome === 'reject'
       ? [{ id: 'B1', severity: 'blocking', file: 'src/example.mjs', line: 1, summary: 'Wrong result' }] : [];
-    fs.mkdirSync(path.dirname(report), { recursive: true });
-    fs.writeFileSync(report, outcome === 'reject' ? '## Findings\n### B1 — Wrong result (blocking)' : '## Findings\nNo findings.');
+    fs.mkdirSync(path.dirname(verdict), { recursive: true });
     fs.writeFileSync(verdict, JSON.stringify({ verdict: outcome, reviewer: `${agent}/${model}`, task: job.taskId,
       base, head, findings, checks: ['Inspected exact diff'], unverified: [] }));
   };
@@ -487,7 +486,7 @@ for (const output of ['missing', 'invalid JSON']) {
     await s.assessor.tick();
     const [review, peer] = s.active();
     s.writeVerdict(review);
-    const file = path.join(s.worktrees.get(review.steps.dispatch.branch), review.task.files[1]);
+    const file = path.join(s.worktrees.get(review.steps.dispatch.branch), review.task.files[0]);
     if (output === 'missing') fs.unlinkSync(file);
     else fs.writeFileSync(file, '{');
     s.writeStatus(review, 'state=done exit=0 commits=1', modelError);

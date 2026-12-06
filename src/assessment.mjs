@@ -126,9 +126,17 @@ function reviewOutputPaths(job, worktrees) {
   const entry = worktrees.split('\0\0').map((record) => record.split('\0'))
     .find((fields) => fields.includes(`branch refs/heads/${job.steps.dispatch.branch}`));
   const worktree = entry?.find((field) => field.startsWith('worktree '))?.slice(9);
-  const files = [reviewOf.reportPath, verdictPathFor(reviewOf.reportPath)];
-  if (files.some((file) => path.isAbsolute(file) || file.split(/[\\/]/).includes('..'))) throw new Error('invalid review path');
-  return worktree ? files.map((file) => path.join(worktree, file)) : [];
+  const files = [verdictPathFor(reviewOf.reportPath)];
+  if (files.some((file) => path.isAbsolute(file) || file.split(/[\\/]/).includes('..'))
+    || path.isAbsolute(reviewOf.reportPath) || reviewOf.reportPath.split(/[\\/]/).includes('..')) throw new Error('invalid review path');
+  if (!worktree) return [];
+  try {
+    fs.lstatSync(path.join(worktree, reviewOf.reportPath));
+    files.push(reviewOf.reportPath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  return files.map((file) => path.join(worktree, file));
 }
 
 // An interrupted review may have written its verdict without committing it.
