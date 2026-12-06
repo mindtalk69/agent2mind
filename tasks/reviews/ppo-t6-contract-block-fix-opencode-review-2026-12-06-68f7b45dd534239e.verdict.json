@@ -1,0 +1,28 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t6-contract-block-fix",
+  "base": "968475495e65a138a694d4d5f785951727b2b8b4",
+  "head": "8995ecedafc4c912968697385bff394eafe1acf3",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/orchestrator.test.mjs",
+      "line": 7,
+      "summary": "Adjacent test files statically import modules that capture paths.mjs state at import time; safe today because they never set AGENT2MIND_* before imports, out of scope for this diff."
+    }
+  ],
+  "checks": [
+    "git diff 9684754..8995ece reviewed: only test/strategy.test.mjs changed (+1/-1), matching the brief's Files allowlist",
+    "import chain traced: orchestrator.mjs -> orchestrator-owner.mjs -> role-config.mjs -> paths.mjs; paths.mjs:7-9 reads HOME/STATE at import time",
+    "regression reproduced: base test file against the branch's src fails 3/24 (stale real-HOME capture leaks azure/grok-4.7 Pi provider and state-dir content into assertions); head test file against the same src passes 24/24",
+    "node --test test/strategy.test.mjs on head -> 24 pass, 0 fail",
+    "npm test on head -> 2267 pass, 0 fail, 0 skipped",
+    "merged-on-main simulated (main at fdc427f, T6 head not yet merged): main's src + head's test/strategy.test.mjs in a temp checkout -> 24 pass, 0 fail"
+  ],
+  "unverified": [
+    "literal merged-on-main run: head commit is not merged to main yet (merge pending this review); verified by a main-src + head-test simulation instead",
+    "the original worker's failing run was not observed directly; the stale-HOME mechanism was reproduced from the base file and is environment-dependent (real ~/.pi settings or state-dir content must exist to leak in)"
+  ]
+}
