@@ -1,0 +1,27 @@
+Settings tab — BEFORE (current, schematic; see public/index.html #tab-settings,
+public/roles.js #roles-panels / #orchestrator-profiles).
+
++--------------------------------------------------------------+
+| AI Models & Agent Roles          [Global configuration]        |
+| Configure intelligence...   [Unsaved] [Test all] [Save]        |
++--------------------------------------------------------------+
+| Role workflow strip (#roles-overview):                        |
+| [Orchestrator] > [Hermes] > [Decisions] > [Reviewer]          |
++--------------------------------------------------------------+
+| Model assignments                    [cards|table toggle]      |
+| +------------+ +------------+ +--------------+ +----------+  |
+| |Orchestrator| |Hermes      | |JEV + MS      | |Reviewer  |  |
+| |card        | |card        | |GROUPED card  | |card      |  |
+| |provider    | |provider    | |(two engines,  | |provider  |  |
+| |model       | |model       | | one card)     | |model     |  |
+| +------------+ +------------+ +--------------+ +----------+  |
+| Orchestrator profiles (#orchestrator-profiles, .roles-profiles)|
+|  Name | Agent | Provider | Model | Effort | Default | Acts   |
+|  ...only owner profiles live here; JEV/MS/Reviewer have none  |
++--------------------------------------------------------------+
+| Providers (#roles-providers)  [Restore previous]              |
++--------------------------------------------------------------+
+
+Issues frozen in this sketch: grouped JEV+MS card hides that they
+are separate roles; profiles exist for one role only; providers
+section repeats the Providers tab; Save/Test-all scope is unclear.

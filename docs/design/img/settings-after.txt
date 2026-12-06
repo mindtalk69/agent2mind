@@ -1,0 +1,41 @@
+Settings tab — AFTER (proposal; one profiles pattern per role).
+
++--------------------------------------------------------------+
+| AI Models & Agent Roles          [Global configuration]        |
+| Configure intelligence...   [Unsaved] [Test all] [Save]        |
+| .roles-gate summary (blocking vs advisory) stays on top        |
++--------------------------------------------------------------+
+| Role workflow strip (unchanged order, adds state dots):        |
+| [Orchestrator *] > [Hermes] > [Decision *] > [Reviewer *]      |
+| (* = non-default profile or failing check; title explains)    |
++--------------------------------------------------------------+
+| ROLE SECTION x4: Orchestrator / Decision / Reviewer / Hermes   |
+| Each section (Hermes = single form, no list):                  |
+|  h3 + sub (.roles-subhead) + "Default: <name>" line           |
+|  +-------------------+-------------------------------+    |
+|  | PROFILE LIST      | ADD / EDIT FORM                 |    |
+|  | table .rp-table:  | form .rp-form (fields vary      |    |
+|  | Name | Summary   | by role; invalid field gets     |    |
+|  | Fallback chips    | .rp-field-error + message)      |    |
+|  | Default star      | [Add|Save] [Cancel] [Test]      |    |
+|  | State dot         |                               |    |
+|  | [Edit][Delete]    |                               |    |
+|  +-------------------+-------------------------------+    |
+|  Decision section holds ONE list merging JEV / MS / Laya:      |
+|   providers jev | ms-decision | laya-local | laya-service    |
+|   shared fields: transport (http|mcp), endpoint, model,        |
+|   fallback: ordered chips [JEV > laya-local], [+ add]          |
+|  Reviewer section: mode toggle [project lanes | dedicated];    |
+|   dedicated reveals agent + model fields.                      |
+|  Orchestrator section: as today (agent/provider/model/effort). |
+|  Hermes section: single provider+model+fallback form + note    |
+|   "Hermes stays a single global setting (operator decision)."  |
++--------------------------------------------------------------+
+| Danger zone: [Restore previous] (moved to section foot)       |
++--------------------------------------------------------------+
+
+CSS: reuse .roles-profiles/.rp-table/.rp-form/.rp-field/.rp-actions/
+.rp-status/.roles-gate/.roles-unsaved; new: .rp-chips, .rp-default,
+.rp-field-error. Tokens: var(--amber) pending, var(--bad) errors,
+var(--border)/var(--control-bg), role accents --orchestrator,
+--hermes-fg, --jev-fg, --reviewer-fg.

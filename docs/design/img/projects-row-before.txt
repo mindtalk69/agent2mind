@@ -1,0 +1,15 @@
+Projects row — BEFORE (current; see renderProjects() + projectOwnerCell()
+in public/app.js, table #projects in public/index.html).
+
+| all | stack | disp | last | agents (src) | lanes | docs | gaps | map |
+|-----|-------|------|------|--------------|-------|------|------|-----|
+| [x] name | node | 12 | 2h | "codex, agy" | cell  | 5/6  | "—" |[map]|
+|     stack-icon  |      |    | strategy·     | laneCell     | thin |      |     |
+|     [owner select v] [fleet badge]  <- cramped under the name |
+|     "default owner | def | ..."                             |
+
+Owner picker: <select data-project-owner> + <span class="tag
+owner-badge">, .pending class when strategy != fleet. Only ONE role
+(owner) has a picker; decision/reviewer have none. The agents cell
+carries its own "strategy · pending Apply" source line, so pending
+is encoded twice, in two styles, in one row.

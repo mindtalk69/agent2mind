@@ -1,0 +1,25 @@
+Projects row — AFTER (proposal; one "Roles" cell, unified pending).
+
+| all | project | stack | runs | agents | Roles (owner/dec/rev) | docs | gaps | map |
+|-----|---------|-------|------|--------|-----------------------|------|------|-----|
+| [x] name (icon) | node | 12 | codex, agy | O:[owner v] (i) | 5/6 | — |[map]|
+| (*) pending dot |      |  2h | strategy·   | D:[dec v]   (i) |     |   |     |
+|                 |      |     | pending     | R:[rev v]   (i) |     |   |     |
+|                 |      |     | Apply       |                 |     |   |     |
+
+Rules:
+- Three compact selects replace the under-name owner select:
+  O = policy.orchestrator, D = policy.decision, R = policy.reviewer.
+  Each select: "default (<name>)" first option + profile names.
+- Pending: ONE encoding. While strategy != fleet for any of the
+  three keys, the row shows (*) amber dot on the project name and
+  the changed select(s) get .pending (var(--amber) border, existing
+  token); the (i) badge shows the SAVED fleet value with
+  title="Saved fleet: X — pending Apply".
+- "last" and "dispatches" merge into one "runs" column
+  (count + relative time, tabular numerals) to fund the width.
+- On narrow screens the Roles cell stacks O/D/R vertically;
+  the table scrolls horizontally with a sticky first column.
+- Bulk bar (#project-agent-tools) gains matching O/D/R defaults
+  for "Assign to checked"; Apply panel unchanged (Save > Preview
+  > Apply), still the only writer to fleet.json.
