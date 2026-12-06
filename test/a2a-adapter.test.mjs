@@ -185,8 +185,9 @@ test('review dispatch sends the brief, exact diff and artifact paths and can be 
     'Use the changed files at head to check a claim before you report code as missing; cite only lines you can see.'
   ));
   assert.ok(!message.includes(brief));
-  assert.match(message, /tasks\/reviews\/report\.md.*Markdown/i);
+  assert.doesNotMatch(message, /tasks\/reviews\/report\.md.*Markdown/i);
   assert.match(message, /tasks\/reviews\/report\.verdict\.json.*JSON/);
+  assert.match(message, /verdict artifact only/i);
   const ref = JSON.parse(JSON.stringify(dispatched.ref));
   assert.deepEqual(ref, { id: 'a2a-remote-1', endpoint: 'local', tenant: 'review', review: true });
   assert.equal((await adapter.status({ task: review, ref })).state, 'running');
@@ -398,8 +399,6 @@ test('completed review maps named artifacts and counts omitted non-text parts', 
       return Response.json({ result: taskResult('TASK_STATE_COMPLETED', {
         status: { message: { parts: [{ text: 'Review complete' }] } },
         task: { artifacts: [
-          { name: 'tasks/reviews/report.md', parts: [{ text: '# Findings\n' }, { text: 'No findings.\n' },
-            { url: 'https://review.example/report.pdf' }] },
           { name: 'tasks/reviews/report.verdict.json', parts: [{ text: '{"verdict":' }, { text: '"accept"}' }] },
           { name: '../sk-unvalidated-path.md', parts: [{ text: 'sk-fixture1234 private-review-' }, { text: 'token' }] },
           { artifactId: 'unnamed', parts: [{ text: 'no path' }] }
@@ -414,9 +413,8 @@ test('completed review maps named artifacts and counts omitted non-text parts', 
   assert.deepEqual(status, {
     state: 'done',
     at: '2026-12-03T05:00:00Z',
-    detail: 'Review complete\nnonTextParts: 1',
+    detail: 'Review complete',
     artifacts: [
-      { path: 'tasks/reviews/report.md', text: '# Findings\nNo findings.\n' },
       { path: 'tasks/reviews/report.verdict.json', text: '{"verdict":"accept"}' },
       { path: '../sk-…path.md', text: 'sk-…1234 …redacted…' }
     ],
@@ -1165,7 +1163,7 @@ test('a missing token leaves error detail unchanged', async () => {
   assert.equal(failed.detail, 'plain failure detail');
 });
 
-test('review artifacts keep the exact expected report and verdict paths', async () => {
+test('review artifacts require the verdict and allow an optional legacy report', async () => {
   const reportPath = 'tasks/reviews/sk-abcdef12-review.md';
   const verdictPath = 'tasks/reviews/sk-abcdef12-review.verdict.json';
   const review = { ...reviewTask, reviewOf: { ...reviewTask.reviewOf, reportPath } };
@@ -1178,7 +1176,7 @@ test('review artifacts keep the exact expected report and verdict paths', async 
       const { method } = JSON.parse(init.body);
       if (method === 'SendMessage') return Response.json({ result: taskResult('submitted') });
       return Response.json({ result: taskResult('completed', { task: { artifacts: [
-        { name: reportPath, parts: [{ text: '# Findings\n' }] },
+        { name: reportPath, parts: [{ text: '# legacy report\n' }] },
         { name: verdictPath, parts: [{ text: '{"verdict":"accept"}' }] },
         { name: 'notes sk-zzzzzzzzzzzz.md', parts: [{ text: 'notes\n' }] }
       ] } }) });
@@ -1189,10 +1187,29 @@ test('review artifacts keep the exact expected report and verdict paths', async 
   assert.equal(dispatched.ok, true);
   const status = await adapter.status({ task: review, lane, ref: dispatched.ref });
   assert.deepEqual(status.artifacts, [
-    { path: reportPath, text: '# Findings\n' },
+    { path: reportPath, text: '# legacy report\n' },
     { path: verdictPath, text: '{"verdict":"accept"}' },
     { path: 'notes sk-…zzzz.md', text: 'notes\n' }
   ]);
+});
+
+test('completed A2A review without a verdict is not returned as an artifact', async () => {
+  const adapter = createA2AAdapter({
+    endpoints: { local: { url: 'https://review.example' } },
+    fetchImpl: async (url, init) => {
+      if (url.pathname === '/.well-known/agent-card.json') {
+        return Response.json({ supportedInterfaces: [{ url: 'https://review.example/rpc', protocolBinding: 'JSONRPC' }] });
+      }
+      const { method } = JSON.parse(init.body);
+      if (method === 'SendMessage') return Response.json({ result: taskResult('submitted') });
+      return Response.json({ result: taskResult('completed', { task: { artifacts: [
+        { name: 'tasks/reviews/report.md', parts: [{ text: '# Legacy only\n' }] }
+      ] } }) });
+    }
+  });
+  const dispatched = await adapter.dispatch({ task: reviewTask, lane, job, exec: async () => ({ stdout: 'diff' }) });
+  assert.equal(dispatched.ok, true);
+  assert.deepEqual((await adapter.status({ task: reviewTask, lane, ref: dispatched.ref })).artifacts, []);
 });
 
 test('dispatch rejects an oversized brief from stat without reading it', async () => {

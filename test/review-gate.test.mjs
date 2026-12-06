@@ -6,7 +6,8 @@ import path from 'node:path';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
-import { preferredReviewerLane, reviewersFor, reviewTaskFor, consistent, readVerdicts } from '../src/review-gate.mjs';
+import { preferredReviewerLane, reviewersFor, reviewTaskFor, renderReviewReport, consistent, readVerdicts } from '../src/review-gate.mjs';
+import { verdictPathFor } from '../src/review-verdict.mjs';
 import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskPackage, defaultDispatch } from '../src/assessment.mjs';
 import { authorizePlan, authorizeRecovery, createPlanStore, markDispatched, markVerifying, recordFailure } from '../src/plan.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
@@ -82,12 +83,13 @@ function setup(t, { policy = 'mandatory', impact = 'routine', capabilities = ['c
     dispatch: { branch: 'agent/codex/example', agent: 'codex', model: 'implementation', status: 'acknowledged' }
   } });
   const reviews = () => store.list().filter((row) => row.task.taskType === 'review');
-  const finish = (review, data = verdict(), report = '# Review\nNo findings.\n') => {
+  const finish = (review, data = verdict(), report) => {
     const worktree = worktrees.get(review.steps.dispatch.branch);
+    const { reportPath } = review.task.reviewOf;
     fs.writeFileSync(path.join(worktree, '.agent-status'), 'state=done exit=0 commits=1');
     fs.mkdirSync(path.join(worktree, 'tasks/reviews'), { recursive: true });
-    fs.writeFileSync(path.join(worktree, review.task.files[0]), report);
-    if (data !== null) fs.writeFileSync(path.join(worktree, review.task.files[1]), JSON.stringify({ ...data,
+    if (report !== undefined) fs.writeFileSync(path.join(worktree, reportPath), report);
+    if (data !== null) fs.writeFileSync(path.join(worktree, verdictPathFor(reportPath)), JSON.stringify({ ...data,
       reviewer: `${review.steps.dispatch.agent}/${review.steps.dispatch.model}` }));
   };
   return { root, dir, job, store, options, assessor, events, dispatches, reviews, finish, worktrees, implementation };
@@ -144,16 +146,17 @@ test('reviewer role walks primary then fallbacks in order, skipping the implemen
     .reviewers[0].agent, 'muse', 'no matching candidate keeps the first eligible lane');
 });
 
-test('review package carries the original criteria, exact attempt, reports, base and authority', (t) => {
+test('review package carries the original criteria, exact attempt, verdict, base and authority', (t) => {
   const s = setup(t);
   const task = reviewTaskFor(s.job, { agent: 'muse', model: 'review-one' });
   assert.equal(task.taskType, 'review');
   assert.deepEqual(task.capabilities, ['review']);
   assert.deepEqual(task.dependsOn, [s.job.taskId]);
   assert.equal(task.base, s.job.steps.dispatch.branch);
-  assert.equal(task.files.length, 2);
-  assert.match(task.files[0], /^tasks\/reviews\/T27-muse-review-2026-11-28-[a-f0-9]+\.md$/);
-  assert.match(task.files[1], /\.verdict\.json$/);
+  assert.match(task.reviewOf.reportPath, /^tasks\/reviews\/T27-muse-review-2026-11-28-[a-f0-9]+\.md$/);
+  const verdictPath = verdictPathFor(task.reviewOf.reportPath);
+  assert.deepEqual(task.files, [verdictPath]);
+  assert.equal(task.deliverable, verdictPath);
   assert.deepEqual(task.authorization, { by: 'hermes (review gate)', dispatch: true });
   assert.equal(task.channel, 'local');
   assert.deepEqual(task.acceptance, s.job.task.acceptance);
@@ -161,10 +164,65 @@ test('review package carries the original criteria, exact attempt, reports, base
   assert.equal(normalizeTaskPackage(task).task.reviewOf.assessmentId, s.job.id);
 });
 
-test('review instructions specify the exact no-findings line', (t) => {
+test('review instructions ask for a verdict with optional prose', (t) => {
   const s = setup(t);
   const task = reviewTaskFor(s.job, { agent: 'muse', model: 'review-one' });
-  assert.match(task.briefText, /When there are no findings, write the line `No findings\.` under the Findings heading\./);
+  assert.ok(task.briefText.includes(task.deliverable));
+  assert.match(task.briefText, /docs\/review-verdict\.md/);
+  assert.match(task.briefText, /details.*notes/);
+  assert.doesNotMatch(task.briefText, /Markdown|heading|^### /im);
+  assert.ok(!task.briefText.includes(task.reviewOf.reportPath));
+});
+
+test('renderReviewReport renders the review snapshot and each section', () => {
+  const data = verdict({
+    verdict: 'reject',
+    findings: [
+      { ...finding(), details: 'First detail.\nSecond detail.' },
+      { ...finding('note', 'N1'), line: null, summary: 'Follow-up' }
+    ],
+    checks: ['inspected diff', 'npm test passed'],
+    unverified: ['live dispatch'],
+    notes: 'Follow up with the operator.'
+  });
+  assert.equal(renderReviewReport(data), `# Review of T27
+
+- Reviewer: dsh/review-two
+- Base: aaaaaaa
+- Head: bbbbbbb
+
+Verdict: reject
+
+## Findings
+
+### B1 — Wrong result (blocking)
+
+src/example.mjs:1
+
+First detail.
+Second detail.
+
+### N1 — Follow-up (note)
+
+src/example.mjs
+
+## Checks
+
+- inspected diff
+- npm test passed
+
+## Unverified
+
+- live dispatch
+
+## Notes
+
+Follow up with the operator.
+`);
+});
+
+test('renderReviewReport handles a verdict without findings or optional prose', () => {
+  assert.match(renderReviewReport(verdict()), /## Findings\n\nNo findings\.\n\n## Checks[\s\S]+## Unverified[\s\S]+## Notes/);
 });
 
 for (const [policy, impact, capabilities, expected, finalState] of [
@@ -819,11 +877,41 @@ test('hyphenated ids and same-level id headings contradict a no-findings declara
 test('readVerdicts reads exact worktree branch, handles missing files and never reads project-root artifacts', async (t) => {
   const s = setup(t);
   await s.assessor.tick();
-  s.finish(s.reviews()[0]);
-  const rows = await readVerdicts(s.reviews(), { exec: s.options.exec });
-  assert.equal(rows[0].ok, true);
-  fs.unlinkSync(path.join(s.worktrees.get(s.reviews()[0].steps.dispatch.branch), s.reviews()[0].task.files[0]));
+  const [review] = s.reviews();
+  s.finish(review, verdict({
+    findings: [{ ...finding('note', 'N1'), details: 'B2 — example text in the finding details.' }],
+    notes: 'Verdict-only review.'
+  }));
+  const [row] = await readVerdicts([review], { exec: s.options.exec });
+  assert.equal(row.ok, true);
+  assert.equal(row.reportMd, renderReviewReport(row.verdict));
+  const [verdictPath] = review.task.files;
+  const worktreeVerdict = path.join(s.worktrees.get(review.steps.dispatch.branch), verdictPath);
+  const projectVerdict = path.join(s.root, verdictPath);
+  fs.mkdirSync(path.dirname(projectVerdict), { recursive: true });
+  fs.renameSync(worktreeVerdict, projectVerdict);
   assert.equal((await readVerdicts(s.reviews(), { exec: s.options.exec }))[0].ok, false);
+});
+
+test('readVerdicts rejects an inconsistent legacy report and verdict', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  const [review] = s.reviews();
+  const report = '## Findings\n### S1 — Wrong result (should-fix)';
+  s.finish(review, verdict(), report);
+  const [row] = await readVerdicts([review], { exec: s.options.exec });
+  assert.equal(row.ok, false);
+  assert.equal(row.reportMd, report);
+  assert.deepEqual(row.errors, ['report/verdict findings inconsistent']);
+});
+
+test('readVerdicts still rejects a verdict-only accept with a blocking finding', async (t) => {
+  const s = setup(t);
+  await s.assessor.tick();
+  s.finish(s.reviews()[0], verdict({ findings: [finding()] }));
+  const [row] = await readVerdicts(s.reviews(), { exec: s.options.exec });
+  assert.equal(row.ok, false);
+  assert.deepEqual(row.errors, ['accept verdict cannot have a blocking finding']);
 });
 
 test('a cancelled review is not resubmitted or silently replaced', async (t) => {
@@ -1028,7 +1116,7 @@ test('the supervisor default dispatch and verdict reading use no synchronous chi
   assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
 });
 
-test('missing fleet, report, and mismatched reviewer/task identities fail closed', async (t) => {
+test('missing fleet and mismatched reviewer/task identities fail closed', async (t) => {
   const s = setup(t);
   const missing = createAssessor({ ...s.options, readFleet: () => ({ ok: false }) });
   await missing.tick();
@@ -1041,9 +1129,8 @@ test('missing fleet, report, and mismatched reviewer/task identities fail closed
   assert.equal(rows[0].ok, false);
   assert.match(rows[0].errors.join(';'), /task/);
   const tree = s.worktrees.get(review.steps.dispatch.branch);
-  fs.writeFileSync(path.join(tree, review.task.files[1]), JSON.stringify(verdict({ reviewer: 'codex/implementation' })));
+  fs.writeFileSync(path.join(tree, review.task.files[0]), JSON.stringify(verdict({ reviewer: 'codex/implementation' })));
   assert.match((await readVerdicts([review], { exec: s.options.exec }))[0].errors.join(';'), /reviewer/);
-  fs.unlinkSync(path.join(tree, review.task.files[0]));
   await s.assessor.tick();
   assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
 });
@@ -1087,7 +1174,7 @@ test('same-day recovery cannot reuse a clean verdict from the previous implement
   assert.equal(second.task.reviewOf.base, s.implementation.base);
   assert.equal(second.task.reviewOf.head, s.implementation.head);
   assert.match(fs.readFileSync(s.dispatches.at(-1).task.brief, 'utf8'), /aaaaaaa[\s\S]*ccccccc/);
-  // Copy both old artifacts into the new attempt's paths.
+  // Copy the old verdict to the new attempt's path.
   s.finish(second, verdict());
   await s.assessor.tick();
   assert.equal(s.store.get(recovery.id).state, 'awaiting-orchestrator');

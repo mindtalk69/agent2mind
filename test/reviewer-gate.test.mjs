@@ -69,18 +69,18 @@ async function setupHeldGateReview(t) {
   assert.equal(held.failure, undefined);
   assert.equal(held.steps.jev.outcome, 'escalate');
 
-  const finish = (review) => {
+  const finish = (review, { legacyReport = false } = {}) => {
     const { agent, model, branch } = review.steps.dispatch;
     const worktree = worktrees.get(branch);
-    const [reportFile, verdictFile] = review.task.files.map((file) => path.join(worktree, file));
-    fs.mkdirSync(path.dirname(reportFile), { recursive: true });
-    fs.writeFileSync(reportFile, '# Review\nNo findings.\n');
+    const verdictFile = path.join(worktree, review.task.files[0]);
+    fs.mkdirSync(path.dirname(verdictFile), { recursive: true });
+    if (legacyReport) fs.writeFileSync(path.join(worktree, review.task.reviewOf.reportPath), '# Review\nNo findings.\n');
     fs.writeFileSync(verdictFile, JSON.stringify({ verdict: 'accept', reviewer: `${agent}/${model}`,
       task: 'T1', base: 'aaaaaaa', head: 'bbbbbbb', findings: [], checks: ['inspected diff'], unverified: [] }));
     completed.add(branch);
   };
   finish(first);
-  return { assessor, store, events, job, first, held, finish };
+  return { assessor, store, events, job, first, held, finish, worktrees };
 }
 
 test('a JEV-held gate review leaves the implementation verifying without a parent block', async (t) => {
@@ -91,6 +91,20 @@ test('a JEV-held gate review leaves the implementation verifying without a paren
   assert.equal(store.get(job.id).state, 'verifying');
   const blocked = events.filter((event) => event.type === 'assessment.blocked');
   assert.deepEqual(blocked.map((event) => event.data.assessmentId), [held.id]);
+});
+
+test('legacy local review report and verdict are both accepted', async (t) => {
+  const { assessor, store, job, first, finish, worktrees } = await setupHeldGateReview(t);
+  finish(first, { legacyReport: true });
+  const branch = first.steps.dispatch.branch;
+  const dir = worktrees.get(branch);
+  const stdout = `worktree ${dir}\0branch refs/heads/${branch}\0\0`;
+  const [verdict] = await import('../src/review-gate.mjs').then(({ readVerdicts }) => readVerdicts([first], {
+    exec: async () => ({ stdout })
+  }));
+  assert.equal(verdict.ok, true, verdict.errors.join('; '));
+  assert.equal(verdict.reportMd, '# Review\nNo findings.\n');
+  assert.equal(store.get(job.id).state, 'verifying');
 });
 
 test('authorizing a held gate review dispatches it and its clean verdict completes the gate', async (t) => {
