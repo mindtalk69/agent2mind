@@ -391,3 +391,6 @@ this repository yet; the ladder stays absent until one does.
 2026-12-06 | codex | core | Q1/Q2 fixes | queued | ql-q1 and ql-q2 review fixes returned to codex (other core lanes excluded after qwen/muse JEV holds); queued behind codex oa2m-phase1-t4-runs-view
 2026-12-06 | goose | core | Q2 fix (-c) | dispatched | codex out of usage until 2026-12-10 14:38; Q2 review fix forwarded to goose (recovery.excludeAgents; top-level excludeAgents is ignored by assessment.mjs)
 2026-12-06 | opencode | tests | Q1 fix (-b) | dispatched | tests-only Q1 fix; JEV unsure p=0.56; operator authorized opencode
+2026-12-06 | pi->codebuddy | review | tasks/reviews/ql-q2-verdict-only-review-fix-c-pi-review-2026-12-06-960ccd2211570573.md tasks/reviews/ql-q2-verdict-only-review-fix-c-pi-review-2026-12-06-960ccd2211570573.verdict.json | auto-reassigned | rate_limit: gate reviewer failed before producing a verdict (hermes, hermes (review gate))
+2026-12-06 | opencode | tests | Q1 fix (-b) | dropped | opencode headless run had no edit/write/bash tools; diff left in .agent.log, 0 commits (lane config issue)
+2026-12-06 | pi | tests | Q1 fix (-c) | dispatched | operator: use pi/omp; JEV unsure p=0.43 best; 8 test files
