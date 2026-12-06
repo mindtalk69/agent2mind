@@ -1,0 +1,59 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t1-orchestrator-owner",
+  "base": "833f7e8691ab3095884314d2b3e174412e166f5b",
+  "head": "bf1eb926f9f872a891f6f61e78a6ef46b8f566e7",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/server.mjs",
+      "line": 778,
+      "summary": "The /api/roles/save and /api/roles/apply save payloads are built from roles only, so a routine Settings write silently wipes stored orchestratorProfiles/defaultOrchestratorProfile and the owner reverts to claude."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/plan.mjs",
+      "line": 118,
+      "summary": "resolveCoordinators silently falls back to the legacy claude list with error null when the configured orchestrator profile is unknown, so plan validation and every silent defaultCoordinators call site accept a misconfigured profile with no signal, unlike malformed explicit coordinators which produce a blocking finding."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 1607,
+      "summary": "The assessment pipeline calls dispatchGate without policy, so automated dispatch resolves coordinators from disk roles only and ignores the project's policy.orchestrator profile and policy.coordinators that validatePlan honours."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/role-config.mjs",
+      "line": 87,
+      "summary": "orchestratorProfiles and defaultOrchestratorProfile pass through normalizeRoles/saveRoles unvalidated and unnormalized; resolveOwner degrades gracefully, but garbage profiles only surface as the legacy fallback instead of a save-time validation error."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/delegation.mjs",
+      "line": 187,
+      "summary": "evaluateAssignment honours a configured default profile only when policy is an object (policy: null keeps the hard-coded COORDINATORS), and object-policy calls perform an uncached roles.json disk read per gate invocation."
+    }
+  ],
+  "checks": [
+    "node --test test/orchestrator-owner.test.mjs test/role-config.test.mjs test/coordinator-policy.test.mjs test/coordinators.test.mjs test/delegation.test.mjs test/routing.test.mjs test/ladder.test.mjs test/capabilities.test.mjs test/a2a-gateway.test.mjs -> 135 pass, 0 fail",
+    "npm test -> 2251 pass, 0 fail",
+    "Import-cycle smoke: plan.mjs, capabilities.mjs, orchestrator-owner.mjs import cleanly; no circular dependency through orchestrator-owner -> role-config",
+    "Hard-coded coordinator list grep over src/: literal list present only in plan.mjs:114, delegation.mjs:22, orchestrator-owner.mjs:4 (orchestrator.mjs match is generated prose)",
+    "Audit of all defaultCoordinators/resolveCoordinators/evaluateAssignment call sites: no-profile behaviour reproduces the previous ['claude','hermes','jev'] lists at every switched site",
+    "data/roles.json confirmed to have no profile fields, so disk-derived fallback matches legacy behaviour in this repo",
+    "saveRoles caller audit (server.mjs:778/810, restoreRoleBackup): found the profile wipe in S1; restore path preserves profiles"
+  ],
+  "unverified": [
+    "Original brief text unavailable; interface fidelity verified against the new tests and cross-call-site consistency rather than the brief",
+    "Live end-to-end behaviour with a non-claude orchestrator profile configured (assessment pipeline, dashboard, A2A gateway against a real fleet)",
+    "Consumers of orchestratorProfiles beyond tested resolution paths; no production writer of profile fields exists yet",
+    "Interaction with the future server-side role-check flow (PRD T20/T22) that will write these profile fields"
+  ]
+}
