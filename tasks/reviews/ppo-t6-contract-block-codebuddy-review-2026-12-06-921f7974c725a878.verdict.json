@@ -1,0 +1,36 @@
+{
+  "verdict": "reject",
+  "reviewer": "codebuddy/kimi-k3.1-pro",
+  "task": "ppo-t6-contract-block",
+  "base": "0669b007adaecce2b359258c5966472776256c1d",
+  "head": "968475495e65a138a694d4d5f785951727b2b8b4",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/orchestrator.mjs",
+      "line": 1,
+      "summary": "Eager owner resolution imports break test isolation and the required test suites"
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/strategy.mjs",
+      "line": 775,
+      "summary": "Configured default owners are discarded by scaffold and Apply wiring"
+    }
+  ],
+  "checks": [
+    "git diff --check <base> <head> -> passed",
+    "node --check on src/orchestrator.mjs src/context.mjs src/scaffold.mjs src/strategy.mjs -> passed",
+    "node --test test/orchestrator.test.mjs test/context.test.mjs test/scaffold.test.mjs -> passed (31/31)",
+    "node --test test/orchestrator.test.mjs test/context.test.mjs test/scaffold.test.mjs test/strategy.test.mjs -> failed (51/55; four strategy-test regressions)",
+    "test/strategy.test.mjs at reviewed base -> passed (24/24)",
+    "npm test -- --test-reporter=dot -> failed with the same four strategy-test regressions",
+    "scratch default-agy scaffold probe -> reproduced missing owner line and GEMINI.md"
+  ],
+  "unverified": [
+    "Live agy instruction-file ingestion was not exercised",
+    "No real production project Apply was performed; probes used temporary directories"
+  ]
+}
