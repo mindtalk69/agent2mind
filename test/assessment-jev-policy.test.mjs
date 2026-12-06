@@ -7,7 +7,7 @@ import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { createPlanStore, validTaskAssessment } from '../src/plan.mjs';
 
-function setup(t, verdict, { unsurePolicy, assessMai, assess } = {}) {
+function setup(t, verdict, { unsurePolicy, advisoryRoutine, assessMai, assess } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-jev-policy-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
@@ -19,7 +19,7 @@ function setup(t, verdict, { unsurePolicy, assessMai, assess } = {}) {
   const jev = t.mock.fn(async () => verdict);
   const assessor = createAssessor({
     store, planStore, cache: createEvidenceCache({ file: null }),
-    config: { assessor: { provider: 'jev', fallback: !!assessMai, assessMai, unsurePolicy } },
+    config: { assessor: { provider: 'jev', fallback: !!assessMai, assessMai, unsurePolicy, advisoryRoutine } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
     readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
       lanes: [{ agent: agent.id, lane: 'core', model: agent.currentModel }] }),
@@ -47,6 +47,52 @@ function setup(t, verdict, { unsurePolicy, assessMai, assess } = {}) {
 const escalation = (confidence, level, inScope) => ({
   ok: true, verdict: 'escalate', probability: 0.55, confidence, level, inScope
 });
+
+const objection = escalation(0.7, 'wrong');
+const apiError = { ok: false, error: 'api_error' };
+
+for (const [name, impact, verdict, jevOutcome, reason] of [
+  ['routine objection', 'routine', objection, 'escalate', 'objects'],
+  ['routine API error', 'routine', apiError, 'unavailable', 'api_error'],
+  ['routine timeout', 'routine', { ok: false, error: 'timeout' }, 'unavailable', 'timeout'],
+  ['routine missing key', 'routine', { ok: false, error: 'no_api_key' }, 'unavailable', 'no_api_key'],
+  ['routine no answer', 'routine', null, 'unavailable', 'no answer'],
+  ['moderate objection', 'moderate', objection, 'escalate', 'objects'],
+  ['moderate uncertainty above the cutoff', 'moderate', escalation(0.5, 'best'), 'escalate', 'unsure']
+]) {
+  test(`JEV advisory routine policy: ${name} dispatches`, async (t) => {
+    const s = setup(t, verdict);
+    const writePolicy = t.mock.method(s.store, 'writePolicy');
+    const { job } = await s.assessor.run(s.submit(impact).id);
+    const { outcome, via, policyRef } = job.steps.jev;
+    assert.equal(job.state, 'dispatched');
+    assert.deepEqual(s.dispatched, [job.id]);
+    assert.equal(outcome, 'accept');
+    assert.equal(via, 'policy-advisory-routine');
+    assert.equal(job.steps.jev.jevOutcome, jevOutcome);
+    assert.equal(policyRef, 'jev-advisory-routine/2026-12-06');
+    const verified = s.events.find((event) => event.type === 'assignment.verified');
+    assert.equal(verified.to, 'claude');
+    assert.equal(verified.detail, `JEV ${jevOutcome} (${reason}) for codex/test-model; proceeded under ${policyRef} (impact moderate)`);
+    assert.equal(writePolicy.mock.callCount(), 0);
+    assert.deepEqual(s.store.readPolicies().policies, {});
+  });
+}
+
+for (const [name, impact, verdict, advisoryRoutine, reason] of [
+  ['high-impact objection', 'high', objection, undefined, /JEV escalated the routing decision/],
+  ['high-impact API error', 'high', apiError, undefined, /JEV is unavailable \(api_error\)/],
+  ['routine objection with advisory disabled', 'routine', objection, false, /JEV escalated the routing decision/]
+]) {
+  test(`JEV advisory routine policy: ${name} holds`, async (t) => {
+    const s = setup(t, verdict, { advisoryRoutine });
+    const { job } = await s.assessor.run(s.submit(impact).id);
+    assert.equal(job.state, 'awaiting-orchestrator');
+    assert.deepEqual(s.dispatched, []);
+    assert.match(job.summary, reason);
+    assert.ok(!s.events.some((event) => event.type === 'assignment.verified'));
+  });
+}
 
 for (const [name, impact, verdict, impactLevel, jevClass, proceed, unsurePolicy] of [
   ['low uncertainty', 'low', escalation(0.2), 'low', 'unsure', true],
@@ -78,7 +124,7 @@ for (const [name, impact, verdict, impactLevel, jevClass, proceed, unsurePolicy]
   ['moderate with missing confidence', 'moderate', escalation(null, 'best'), 'moderate', 'unsure', false]
 ]) {
   test(`JEV unsure policy: ${name}`, async (t) => {
-    const s = setup(t, verdict, { unsurePolicy });
+    const s = setup(t, verdict, { unsurePolicy, advisoryRoutine: false });
     const submitted = s.submit(impact);
     const { job } = await s.assessor.run(submitted.id);
     assert.equal(job.steps.jev.jevClass ?? null, jevClass);
@@ -123,13 +169,16 @@ test('policy-unsure dispatch never writes a reusable routine policy', async (t) 
 });
 
 test('the assessor can override the default actions for low and moderate uncertainty', async (t) => {
-  const s = setup(t, escalation(0.5, 'best'), { unsurePolicy: { low: 'hold', moderateMaxConfidence: 0.6 } });
+  const s = setup(t, escalation(0.5, 'best'), {
+    advisoryRoutine: false, unsurePolicy: { low: 'hold', moderateMaxConfidence: 0.6 }
+  });
   assert.equal((await s.assessor.run(s.submit('low').id)).job.state, 'awaiting-orchestrator');
   assert.equal((await s.assessor.run(s.submit('moderate', { id: 'moderate' }).id)).job.state, 'dispatched');
 });
 
 test('an MS Decision fallback escalation stays held after JEV is unavailable', async (t) => {
   const s = setup(t, { ok: false, error: 'no_api_key' }, {
+    advisoryRoutine: false,
     assessMai: async () => ({ ok: true, outcome: 'escalate', provider: 'mai-decision', confidence: 0.2 })
   });
   const { job } = await s.assessor.run(s.submit('low').id);
@@ -140,6 +189,7 @@ test('an MS Decision fallback escalation stays held after JEV is unavailable', a
 
 test('an unsure escalation with no provider stays held', async (t) => {
   const s = setup(t, null, {
+    advisoryRoutine: false,
     assess: async () => ({ ...escalation(0.2, 'best', 0.9), outcome: 'escalate' })
   });
   const { job } = await s.assessor.run(s.submit('low').id);

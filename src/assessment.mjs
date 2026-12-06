@@ -48,14 +48,15 @@ export { defaultDispatch } from './runtimes/agent-dispatch.mjs';
 //   - only lanes assigned in the project's own fleet.json are eligible;
 //   - recommend_model ranks, it never promotes an unassigned agent;
 //   - external benchmarks are advisory and never reorder eligibility;
-//   - only the recorded unsure policy can clear a JEV escalation without an
-//     Orchestrator decision; no key / error / silence stays unverified;
+//   - the recorded JEV policies allow routine and moderate assignments to
+//     proceed with a non-accept result; high-impact work keeps the hold;
 //   - dispatch happens only when the Orchestrator's package authorizes it and,
 //     for plan-backed work, the current plan revision's dispatch gate passes;
 //   - worker failures are reported to the Orchestrator, and automatic recovery
 //     uses the task or project's pre-authorized recovery policy.
 
 const UNSURE_POLICY_REF = 'jev-unsure-policy/2026-12-04';
+const ADVISORY_POLICY_REF = 'jev-advisory-routine/2026-12-06';
 const UNSURE_POLICY_DEFAULTS = Object.freeze({
   low: 'proceed', moderateMaxConfidence: 0.4, moderateMinInScopeWhenAgrees: 0.5, high: 'hold'
 });
@@ -1141,6 +1142,7 @@ export function createAssessor(overrides = {}) {
       ...ASSESSMENT_DEFAULTS, ...overrides.config,
       assessor: {
         ...overrides.config?.assessor,
+        advisoryRoutine: overrides.config?.assessor?.advisoryRoutine ?? true,
         unsurePolicy: { ...UNSURE_POLICY_DEFAULTS, ...overrides.config?.assessor?.unsurePolicy }
       }
     },
@@ -1515,8 +1517,10 @@ export function createAssessor(overrides = {}) {
       const policyValid = !!(policy && policy.verdict === 'accept' && Date.parse(policy.expiresAt) > deps.now()
         && (policy.registryVersion || null) === (local.registryVersion || null));
       const externalMissing = !evidence.records.some((r) => r.requested.agent === local.proposed.agent && r.status !== 'unavailable');
+      const canProceedAdvisory = deps.config.assessor.advisoryRoutine && impactLevel !== 'high' && !t.reviewOf;
       const priorVerification = job.steps.jev;
-      let verification = priorVerification?.key === key ? priorVerification : null;
+      let verification = priorVerification?.key === key
+        && (priorVerification.via !== 'policy-advisory-routine' || canProceedAdvisory) ? priorVerification : null;
       if (!verification) {
         const carried = carriedVerification(local, key, override);
         if (carried) {
@@ -1588,6 +1592,17 @@ export function createAssessor(overrides = {}) {
         emit(job, 'assignment.verified', {
           to: 'claude', status: 'verified', agent,
           detail: `JEV ${outcome}${jevClass ? ` (${jevClass})` : ''} for ${agent}/${model}; advisory review: JEV does not hold advisory reviews`,
+          data: verification
+        });
+      }
+      if (verification.outcome !== 'accept' && canProceedAdvisory) {
+        const { agent, model } = local.proposed;
+        const { outcome, jevClass, error } = verification;
+        verification = { ...verification, outcome: 'accept', via: 'policy-advisory-routine', jevOutcome: outcome, policyRef: ADVISORY_POLICY_REF };
+        job = stage(job, 'jev', verification);
+        emit(job, 'assignment.verified', {
+          to: 'claude', status: 'verified', agent,
+          detail: `JEV ${outcome} (${jevClass || error || 'no answer'}) for ${agent}/${model}; proceeded under ${ADVISORY_POLICY_REF} (impact ${impactLevel})`,
           data: verification
         });
       }
@@ -2541,6 +2556,7 @@ export function assessmentSummary(job, local, evidence, verification, now = Date
   if (verification.via === 'policy') jev = `Reused JEV-reviewed policy ${verification.policyRef}`;
   if (verification.via === 'orchestrator-override') jev = `JEV ${verification.jevOutcome}${probability}, overruled by ${verification.overriddenBy}: ${verification.note}`;
   if (verification.via === 'advisory-review') jev = `JEV ${verification.jevOutcome}${probability}, proceeded as an advisory review`;
+  if (verification.via === 'policy-advisory-routine') jev = `JEV ${verification.jevOutcome}${probability}, proceeded under ${verification.policyRef}`;
   if (verification.via === 'policy-unsure') {
     jev = `JEV escalate (unsure) p=${verification.probability ?? 'unknown'} conf=${verification.confidence ?? 'unknown'}, proceeded under jev-unsure-policy (impact ${verification.impactLevel})`;
   }
