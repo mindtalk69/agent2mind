@@ -375,3 +375,6 @@ this repository yet; the ladder stays absent until one does.
 2026-12-06 | pi->codebuddy | review | tasks/reviews/ppo-fu-c-reserve-default-pi-review-2026-12-06-6021dbda7592f9ed.md tasks/reviews/ppo-fu-c-reserve-default-pi-review-2026-12-06-6021dbda7592f9ed.verdict.json | auto-reassigned | unknown: gate reviewer failed before producing a verdict (hermes, hermes (review gate))
 2026-12-06 | codex | core | src/assessment.mjs (+tests) | merged | PPO follow-up A: by human exempt from by-mismatch; credit + auto-recovered notices to owner; no-eligible hold lists per-lane reasons; opencode accept
 2026-12-06 | opencode | api | src/server.mjs, test/roles-routes.test.mjs | merged | PPO follow-up C: profile name default reserved; codebuddy accept
+2026-12-06 | pi->codebuddy | review | tasks/reviews/ppo-fu-d-owner-clear-settings-pi-review-2026-12-06-b6301df85ce7851e.md tasks/reviews/ppo-fu-d-owner-clear-settings-pi-review-2026-12-06-b6301df85ce7851e.verdict.json | auto-reassigned | unknown: gate reviewer failed before producing a verdict (hermes, hermes (review gate))
+2026-12-06 | muse | ui | public/style.css | merged | PPO follow-up E: pending owner select/badge CSS; opencode accept
+2026-12-06 | agy | docs | README, CLAUDE, AGENTS, GUIDE, CONTEXT, HANDOFF, PRD | merged | PPO follow-up G: T8 notes, effort claude-only, run-2 hold corrected; opencode accept
