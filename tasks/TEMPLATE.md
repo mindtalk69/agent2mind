@@ -13,6 +13,7 @@ Files:
 
 ## Classification and review
 - Required capabilities, tools, permissions and environment: ...
+- Skills to load: <skill names, e.g. gpui-kit, gpui-kit-design-guides, openshell-cli, generate-sandbox-policy; or "none">. The worker reads each named SKILL.md before starting and lists in its report which skills it loaded. A named skill the session does not list is a blocker to report, not a step to skip.
 - Complexity and ambiguity: ...
 - Incorrect-result impact: <low | moderate | high + concrete impact>
 - Review depth: <routine | moderate | high-impact + rationale>
