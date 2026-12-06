@@ -1,0 +1,34 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-fu-e-pending-css",
+  "base": "efea3cd993ca2c69d9c4cda6ff2662b3dc89a052",
+  "head": "678ce4041632c3c82b540943c7cb20e0246298eb",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/style.css",
+      "line": 2824,
+      "summary": ".owner-badge.pending (0,2,0) is out-specified by the light-theme .tag rule at style.css:1826 ((0,3,1), color:var(--text-secondary)), so the badge loses its pending amber indication in light themes, contrary to the both-themes scope."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/style.css",
+      "line": 2824,
+      "summary": "#projects tbody tr.project-on .tag{color:#b9f7d9} (style.css:935, specificity (1,2,2)) overrides the badge pending color on checked rows even in dark theme; pre-existing weakness shared with .tag.warn, and the select still signals pending."
+    }
+  ],
+  "checks": [
+    "git diff efea3cd..678ce4 -> only public/style.css changed; Files allowlist respected",
+    "Selectors cross-checked against public/app.js projectOwnerCell (lines 1908-1922): select[data-project-owner].pending and .tag.owner-badge.pending match the generated markup",
+    "--amber defined in both theme blocks (style.css:12 dark, :70 light) -> rules use theme variables",
+    "Specificity/cascade audit: select rule unmatched by light-theme .card/.addform select rules; badge rule out-specified by style.css:1826 and :935",
+    "grep -n \"owner-badge\\|data-project-owner\" public/style.css -> rules present at lines 2822-2824",
+    "npm test -> 2319 pass, 0 fail"
+  ],
+  "unverified": [
+    "No browser rendering check: cascade behavior derived from static stylesheet analysis, not a loaded dashboard"
+  ]
+}
