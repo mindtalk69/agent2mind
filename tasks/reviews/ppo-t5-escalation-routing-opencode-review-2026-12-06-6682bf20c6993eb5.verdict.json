@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ppo-t5-escalation-routing",
+  "base": "0669b007adaecce2b359258c5966472776256c1d",
+  "head": "d96a37f3440a7fa5195b499f45dcf8c63b3d638d",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2164,
+      "summary": "needs-clarification reports still route to the legacy 'claude' recipient; only orchestrator-decision holds are owner-stamped, consistent with the brief scope but a natural follow-up."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/coordination.mjs",
+      "line": 809,
+      "summary": "The inbox owner filter is case-sensitive while the by-mismatch check is case-insensitive; an A2M_ORCHESTRATOR_AGENT value differing only in case yields an empty inbox."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/a2a-approval.mjs",
+      "line": 96,
+      "summary": "Owner resolution is duplicated between proposalOwner (a2a-approval) and projectOwner (assessment) with slightly different shapes; consolidation would remove a second place to keep in sync."
+    }
+  ],
+  "checks": [
+    "node --test test/orchestrator-routing.test.mjs test/coordination.test.mjs test/orchestration-policy.test.mjs -> 32/32 passed",
+    "npm test -> 2270/2270 passed",
+    "Traced owner resolution fallbacks (unknown profile, unreadable fleet, missing job.task) -> legacy claude, never throws into reporting",
+    "Verified no behaviour change without profiles: default resolveOwner agent is hardcoded 'claude'; readProjectFleet passes orchestrator only when present",
+    "Verified all readCoordinationInbox and approveProposal/rejectProposal call sites (hermes-cli, server, cli, existing a2a tests) remain correct",
+    "Confirmed no circular import from a2a-approval.mjs into assessment.mjs; byMismatch only fires for explicit non-Hermes deciders and detail truncation keeps total at 1200 chars"
+  ],
+  "unverified": [
+    "Dashboard (public/) rendering of the new ownerProfile data field and the by-mismatch detail suffix",
+    "Live long-running MCP/HTTP behaviour beyond the single stdio spawn in the new test",
+    "Multi-project deployments where AGENT2MIND_ROLES differs per process (covered only via the env-var test path)"
+  ]
+}
