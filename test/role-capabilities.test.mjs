@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { roleCapabilities, CLAUDE_CODE_EFFORTS, HERMES_DEEPSEEK_EFFORTS } from '../src/role-capabilities.mjs';
+import { ORCHESTRATOR_RUNTIMES, ORCHESTRATOR_MIN_CLASS, meetsOrchestratorClass } from '../src/role-capabilities.mjs';
 
 test('orchestrator: Claude Code settings efforts (no max); non-Anthropic gets none', () => {
   const c = roleCapabilities('orchestrator', { provider: 'anthropic', model: 'claude-opus-5-5' });
@@ -46,4 +47,20 @@ test('hermes: deepseek effort needs a numeric version >= 4, not any deepseek-v p
     assert.equal(roleCapabilities('hermes', { provider: 'deepseek', model }).effort, null, model);
   }
   assert.ok(roleCapabilities('hermes', { provider: 'deepseek', model: 'deepseek-v10' }).effort);
+});
+
+test('orchestrator profiles declare runtime providers and top-tier model classes', () => {
+  assert.deepEqual(ORCHESTRATOR_RUNTIMES, {
+    claude: ['anthropic', 'native'], codex: ['openai', 'azure-openai', 'native'], agy: ['gemini', 'native']
+  });
+  assert.ok(Object.isFrozen(ORCHESTRATOR_RUNTIMES));
+  assert.ok(Object.values(ORCHESTRATOR_RUNTIMES).every(Object.isFrozen));
+  assert.ok(Object.isFrozen(ORCHESTRATOR_MIN_CLASS));
+  for (const [agent, model] of [
+    ['claude', 'claude-opus-5-5'], ['codex', 'gpt-6.2-sol'], ['agy', 'gemini-4-hydrogen-high'], ['agy', 'gemini-4-pro-preview']
+  ]) assert.equal(meetsOrchestratorClass(agent, model), true, model);
+  for (const [agent, model] of [
+    ['claude', 'claude-sonnet-5-5'], ['codex', 'gpt-6-luna'], ['codex', 'gpt-6-solo'], ['agy', 'gemini-4-flash'],
+    ['agy', 'gemini-4-profile'], ['claude', ''], ['constructor', 'opus']
+  ]) assert.equal(meetsOrchestratorClass(agent, model), false, model);
 });
