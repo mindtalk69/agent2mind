@@ -414,3 +414,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | qwen | core | src/provider-adapters.mjs + tests | merged | pi models.json writes azure-openai-responses for gpt-*; opencode accept; test/provider-registry.test.mjs edit outside Files was justified (old assertions encoded the bug); unrelated pre-existing failure in test/a2a-gateway-service.test.mjs on main checkout
 2026-12-08 | ops | — | agent2mind.service | restarted | 7317 restarted 18:03Z with pi models fix (no workers in cgroup); 7417 deferred (worker running)
 2026-12-08 | ops | — | test/a2a-gateway-service.test.mjs | flaky | 'loopback process serves the card...' failed twice under load (worktree cleanup), passes 4/4 idle; candidate for quality-ladder Q5 flake guard
+2026-12-08 | goose | core | R1 files | sent back | R1 fix: B1 fixed but 8 JEV-policy tests fail merged onto main (implicit profile always passed; fallback switches/injections ignored); opencode review failed; fix2 on goose, rule 14 authorize
+2026-12-08 | muse | docs | AGENTS.md CLAUDE.md src/orchestrator.mjs HANDOFF | dispatched | quality-ladder Q8a docs for Q1/Q2
