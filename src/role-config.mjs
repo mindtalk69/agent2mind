@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
+import { validateDecisionProfile } from './decision-profile.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 
@@ -86,6 +87,16 @@ export function normalizeRoles(raw = {}) {
   const out = { version: 1, roles };
   if (raw?.orchestratorProfiles !== undefined) out.orchestratorProfiles = raw.orchestratorProfiles;
   if (raw?.defaultOrchestratorProfile !== undefined) out.defaultOrchestratorProfile = raw.defaultOrchestratorProfile;
+  if (raw?.decisionProfiles !== undefined) {
+    const profiles = {};
+    for (const [name, profile] of Object.entries(raw.decisionProfiles || {})) {
+      const result = validateDecisionProfile(name, profile);
+      if (result.ok) profiles[name] = { provider: profile.provider, fallback: profile.fallback || [], ...(profile.options && { options: profile.options }) };
+      else console.warn(`Ignoring invalid decision profile "${name}": ${result.errors.join('; ')}`);
+    }
+    out.decisionProfiles = profiles;
+  }
+  if (raw?.defaultDecisionProfile !== undefined) out.defaultDecisionProfile = raw.defaultDecisionProfile;
   return out;
 }
 
