@@ -66,10 +66,11 @@ async function assessProfile(input, config) {
     if (outcome !== 'unavailable') return { ...result, outcome, decidedBy: route === 'mai-decision' ? 'ms-decision' : route, profile: name, ...(route !== profile.provider ? { fallback: true, primary: { provider: profile.provider, outcome: 'unavailable', detail: attempted[0]?.replace(`${profile.provider}: `, '') } } : {}) };
   }
   const primary = unavailableJev || { provider: profile.provider, outcome: 'unavailable', detail: attempted[0] || 'unavailable' };
+  const primaryDetail = primary.detail || primary.error || primary.outcome || 'unavailable';
   const fallbackDetail = unavailableFallback?.detail ?? unavailableFallback?.error;
   return {
     ...primary, ok: false, outcome: 'unavailable',
-    detail: fallbackDetail === undefined ? primary.detail : `JEV: ${primary.detail}; MS Decision: ${fallbackDetail}`,
+    detail: fallbackDetail === undefined ? primaryDetail : `JEV: ${primaryDetail}; MS Decision: ${fallbackDetail}`,
     ...(fallbackDetail === undefined ? {} : { fallbackDetail }), profile: name
   };
 }
