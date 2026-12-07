@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-q8a-docs-jev-advisory-verdict",
+  "base": "32d88b05ba6ed53b3b7d2149c21b885103fc07c6",
+  "head": "e70b6edd63a13f6d89e066256335803a7b4b6e80",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "docs/prd/2026-11-27-autonomous-loop.md",
+      "line": 77,
+      "summary": "PRD R5 still says \"JEV `escalate` stands\", and the AGENTS.md preamble says the PRD wins over the rule list, so the new rule 3 is contradicted by the document that outranks it.",
+      "details": "Rule 3 now records the 2026-12-06 operator decision (advisory for routine/moderate), and docs/HANDOFF.md's \"Decisions and why\" records it as a dated decision, but docs/prd/2026-11-27-autonomous-loop.md R5 keeps the old text with no superseded marker. An agent that follows AGENTS.md's own precedence rule (\"where this list and the PRD disagree, the PRD wins\") can resolve the contradiction the wrong way. The PRD file was outside this task's Files: allowlist, so this is a follow-up, not a defect of this diff: add a short superseded note to R5 (as the PRD already does for superseded decisions elsewhere) or amend R5 to cite the 2026-12-06 decision."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/HERMES.md",
+      "line": 71,
+      "summary": "Two sibling docs still describe hold-on-escalate semantics that Q1 changed; both are outside this task's Files: allowlist.",
+      "details": "docs/HERMES.md line 71 says \"Holds: JEV escalate / `no_api_key` / error → `awaiting-orchestrator`\", and docs/orchestration-policy.md line 208-209 says an unavailable or failed required check \"remains unverified and follows the existing escalation policy\". Neither was touched by merge 0b9faf8 (Q1) or by this diff. The orchestration-policy wording is vague enough to admit the advisory policy; the HERMES.md holds line is concrete and now stale for routine/moderate impact. A later docs pass (remaining quality-ladder Q8 scope or a follow-up) should reconcile them."
+    }
+  ],
+  "checks": [
+    "node --check src/orchestrator.mjs -> passed",
+    "node --test test/orchestrator.test.mjs -> 12 pass, 0 fail",
+    "grep -n 'A JEV `escalate` stands' AGENTS.md -> no match (exit 1); AGENTS.md rules 3 and 4 now carry the 2026-12-06 advisory and verdict-only-review text",
+    "npm test -> 2352 pass, 0 fail, 0 cancelled (includes 'root AGENTS.md and CLAUDE.md carry the exact generated orchestrator block')",
+    "Programmatic comparison: managed block in AGENTS.md and CLAUDE.md equals orchestratorBlock() from src/orchestrator.mjs byte for byte (MATCH both)",
+    "Verified the documented behaviour exists in merged code: src/assessment.mjs line 1598-1608 (advisoryRoutine, via 'policy-advisory-routine', ADVISORY_POLICY_REF, impact != high) and src/review-gate.mjs (renderReviewReport, consistent, verdictPathFor legacy two-file path at line 263-281)",
+    "Verified HANDOFF merge references 0b9faf8 (Q1) and 4a7d39b (Q2) exist via git cat-file and their diff stats match the HANDOFF claims",
+    "Diff scope: only AGENTS.md, CLAUDE.md, src/orchestrator.mjs (template text), docs/HANDOFF.md (two decision rows) and test/orchestrator.test.mjs (legacy hash snapshot) changed; no behaviour change"
+  ],
+  "unverified": [
+    "Runtime behaviour of the assessor advisory path was read statically, not exercised live (its tests pass inside the full suite)",
+    "GUIDE.md ladder section named in quality-ladder plan task Q8 but not in this sub-task's brief; not reviewed",
+    "The three-block legacy-hash invariant was confirmed only through the passing test; the updated SHA-256 snapshot value was not recomputed independently"
+  ],
+  "notes": "The diff implements the brief exactly: rule 3 rewritten (JEV first, MS Decision only without a verdict, escalate/unavailable advisory for routine and moderate impact citing operator 2026-12-06, high impact still holds with rule 14 kept, 'Record which provider decided.' kept); rule 4 gains the verdict-only sentence pointing at docs/review-verdict.md; generator §2 updated and both generated copies match it exactly; HANDOFF gains the two dated Q1/Q2 rows with real merge commits. One deliberate widening: the 'If the JEV tool is absent' bullet in §2 was also split by impact, beyond the brief's named bullet — it documents the same Q1 decision (unavailable JEV is advisory for routine) consistently with rule 3 and the merged assessment.mjs behaviour, so it is accepted as part of the same section. The legacy-hash test edit is a required consequence of the generator text change and preserves the byte-for-byte invariant across owner variants. Findings S1/N1 concern pre-existing sibling docs outside this diff's Files: allowlist and do not block acceptance."
+}
