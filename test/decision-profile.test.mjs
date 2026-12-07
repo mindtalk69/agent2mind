@@ -9,6 +9,14 @@ test('decision profile defaults to JEV with MS Decision fallback', () => {
   });
 });
 
+test('unconfigured decision profile remains implicit', () => {
+  assert.deepEqual(resolveDecisionProfile({}, {}), {
+    ok: true, implicit: true, name: 'default', provider: 'jev', fallback: ['mai-decision'], options: {}
+  });
+  assert.equal(resolveDecisionProfile({ decision: 'default' }, {}).implicit, undefined);
+  assert.equal(resolveDecisionProfile({}, { decisionProfiles: { custom: { provider: 'jev' } } }).implicit, undefined);
+});
+
 test('project policy chooses named decision profile', () => {
   const roles = { decisionProfiles: { microsoft: { provider: 'mai-decision', fallback: ['h2o-lightning'] } } };
   assert.deepEqual(resolveDecisionProfile({ decision: 'microsoft' }, roles), {

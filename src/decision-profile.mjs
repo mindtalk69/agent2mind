@@ -27,6 +27,9 @@ export function validateDecisionProfile(name, profile) {
 }
 
 export function resolveDecisionProfile(policy, roles) {
+  if ((!roles?.decisionProfiles || Object.keys(roles.decisionProfiles).length === 0) && policy?.decision === undefined) {
+    return { ok: true, implicit: true, name: 'default', provider: 'jev', fallback: ['mai-decision'], options: {} };
+  }
   const name = policy?.decision ?? roles?.defaultDecisionProfile ?? DEFAULT_PROFILE;
   const profiles = decisionProfiles(roles);
   if (!Object.hasOwn(profiles, name)) return { ok: false, error: `unknown decision profile "${name}"` };
