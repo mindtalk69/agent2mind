@@ -1109,7 +1109,7 @@ export function createAssessor(overrides = {}) {
     modelgrep: overrides.modelgrep || null,
     ranking: overrides.ranking || modelgrepRanking,
     exec: overrides.exec,
-    jev: (input, profile) => overrides.assess ? overrides.assess(input, { ...(overrides.config?.assessor || {}), ...(profile ? { profile: { ...profile, name: profile.name || profile.profile || 'default' } } : {}) }) : assess(input, profile ? { ...(overrides.config?.assessor || {}), profile, ...(overrides.jev ? { checkDecision: overrides.jev } : {}) } : { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
+    jev: (input, profile) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(profile ? { profile } : {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
     dispatch: overrides.dispatch || ((input) => {
       let adapter;
       try { adapter = getAdapter(input.lane); }

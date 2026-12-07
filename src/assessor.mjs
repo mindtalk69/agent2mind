@@ -64,17 +64,24 @@ async function assessProfile(input, config) {
   return { ...unavailableJev, ok: false, outcome: 'unavailable', detail: attempted.join('; '), profile: name };
 }
 
-export async function assess(input = {}, config = {}) {
-  if (config.profile) return assessProfile(input, config);
+
+async function assessWithoutProfile(input = {}, config = {}) {
   const rawProvider = config.provider ?? process.env.A2M_ASSESSOR_PROVIDER ?? 'jev';
   const provider = rawProvider === 'h2o' ? 'h2o-lightning' : rawProvider;
   if (provider === 'mai-decision') return assessMai(input, withMsRole(config));
   if (provider === 'h2o-lightning') return assessH2o(input, config);
   if (provider === 'all' || provider === 'both' || (provider === 'jev' && config.shadow)) {
+    // Clear shadow on recursive calls so JEV remains the sole primary.
     const primaryConfig = { ...config, provider: 'jev', shadow: false, fallback: false };
-    const names = provider === 'all' ? ['mai-decision', 'h2o-lightning'] : [typeof config.shadow === 'string' ? config.shadow : 'mai-decision'];
-    const [primary, ...results] = await Promise.all([assess(input, primaryConfig), ...names.map(name => assess(input, { ...config, provider: name, shadow: false }))]);
-    return provider === 'all' ? { ...primary, shadow: results[0], shadows: Object.fromEntries(names.map((name, i) => [name, results[i]])) } : { ...primary, shadow: results[0] };
+    const names = provider === 'all' ? ['mai-decision', 'h2o-lightning']
+      : [typeof config.shadow === 'string' ? config.shadow : 'mai-decision'];
+    const [primary, ...results] = await Promise.all([
+      assess(input, primaryConfig),
+      ...names.map(name => assess(input, { ...config, provider: name, shadow: false }))
+    ]);
+    return provider === 'all'
+      ? { ...primary, shadow: results[0], shadows: Object.fromEntries(names.map((name, i) => [name, results[i]])) }
+      : { ...primary, shadow: results[0] };
   }
   if (provider !== 'jev') return { ok: false, error: 'unknown-assessor' };
   let result = capabilityEvidenceGap(input.evidence);
@@ -84,7 +91,8 @@ export async function assess(input = {}, config = {}) {
   }
   const outcome = result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
   const primary = {
-    ...result, ok: outcome !== 'unavailable', outcome,
+    ...result,
+    ok: outcome !== 'unavailable', outcome,
     probability: nullableScore(result?.probability), confidence: nullableScore(result?.confidence),
     provider: 'jev', model: 'jev-latest', via: 'jev',
     detail: typeof result?.detail === 'string' ? result.detail : result?.error || result?.reasons?.join('; ') || outcome,
@@ -92,14 +100,33 @@ export async function assess(input = {}, config = {}) {
   };
   if (outcome !== 'unavailable') return { ...primary, decidedBy: 'jev' };
   if (config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off') return primary;
+
   let fallbackResult;
   try { fallbackResult = await (config.assessMai || assessMai)(input, withMsRole(config)); }
   catch (error) { fallbackResult = { outcome: 'unavailable', detail: String(error?.message || error) }; }
-  const fallbackOutcome = ['accept', 'escalate'].includes(fallbackResult?.outcome) ? fallbackResult.outcome : 'unavailable';
-  if (fallbackOutcome !== 'unavailable') return { ...fallbackResult, decidedBy: 'ms-decision', fallback: true,
-    primary: { provider: 'jev', outcome: 'unavailable', detail: primary.detail, ...(primary.error === 'no_evidence' ? { error: primary.error } : {}) } };
-  const fallbackDetail = typeof fallbackResult?.detail === 'string' ? fallbackResult.detail : fallbackResult?.error || fallbackOutcome;
-  return { ...primary, detail: `JEV: ${primary.detail}; MS Decision: ${fallbackDetail}`, fallbackDetail };
+  const fallbackOutcome = ['accept', 'escalate'].includes(fallbackResult?.outcome)
+    ? fallbackResult.outcome : 'unavailable';
+  if (fallbackOutcome !== 'unavailable') {
+    return {
+      ...fallbackResult,
+      decidedBy: 'ms-decision', fallback: true,
+      primary: {
+        provider: 'jev', outcome: 'unavailable', detail: primary.detail,
+        ...(primary.error === 'no_evidence' ? { error: primary.error } : {})
+      }
+    };
+  }
+  const fallbackDetail = typeof fallbackResult?.detail === 'string'
+    ? fallbackResult.detail : fallbackResult?.error || fallbackOutcome;
+  return {
+    ...primary,
+    detail: `JEV: ${primary.detail}; MS Decision: ${fallbackDetail}`,
+    fallbackDetail
+  };
+}
+
+export async function assess(input = {}, config = {}) {
+  return config.profile ? assessProfile(input, config) : assessWithoutProfile(input, config);
 }
 
 // Rows: { id?, input, primary?, assessments?: { [assessorName]: result } }.
