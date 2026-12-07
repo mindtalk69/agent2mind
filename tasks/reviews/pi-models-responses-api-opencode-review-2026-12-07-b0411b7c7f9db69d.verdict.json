@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "pi-models-responses-api",
+  "base": "544c7f13809fb2ef44df10ead0c8d5fc539030c8",
+  "head": "7282ffba47eb861d3a90a4793ea0f1f0edcf0712",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "note",
+      "file": "test/provider-registry.test.mjs",
+      "line": 459,
+      "summary": "The diff touches test/provider-registry.test.mjs, which is outside the task's declared Files list.",
+      "details": "Two assertions there pinned the old behavior (gpt-6-luna with api openai-completions), so\nthey had to be updated alongside the piModels() change or npm test would fail. The edits are\nminimal, mechanical and directly caused by the implementation; this is an acceptable, necessary\nscope extension, not unrelated work."
+    },
+    {
+      "id": "S2",
+      "severity": "note",
+      "file": "src/provider-adapters.mjs",
+      "line": 286,
+      "summary": "The o\\d branch could match a non-OpenAI deployment id starting with o+digit.",
+      "details": "/^(gpt-|o\\d)/i assigns azure-openai-responses to any id beginning with o followed by a digit\n(e.g. a hypothetical deployment \"o2-gateway\"). This is exactly the rule the task brief specifies,\nand every Azure Foundry deployment in use here is OpenAI-family, so the risk is theoretical.\nNo change requested; recorded for awareness."
+    }
+  ],
+  "checks": [
+    "git diff 544c7f13..7282ffba reviewed in full; working tree is exactly at head 7282ffba and clean",
+    "node --check src/provider-adapters.mjs -> passed",
+    "node --test test/provider-adapters.test.mjs -> 13 pass, 0 fail (includes the four new piModels tests)",
+    "npm test -> 2352 pass, 0 fail",
+    "Regex /(^gpt-|o\\d)/i matches the task spec exactly: gpt-6-astra, gpt-6.1-sol, gpt-6-luna, GPT-6-Astra and o3 get azure-openai-responses; grok-4.7 and deployment-b keep openai-completions",
+    "Existing-model preservation verified by test: only the target id is filtered out and re-pushed; other entries (including their api) and other providers (openrouter) are untouched",
+    "Invalid-JSON refusal preserved ('pi models.json is not valid JSON') and covered by test",
+    "Tests write only to a temp home (/tmp/a2m-pi-adapters-test); the real ~/.pi is never read or written",
+    "No new dependencies; piSettings and other adapters unchanged"
+  ],
+  "unverified": [
+    "Live Azure Foundry behavior (openai-completions HTTP 400 / openai-responses 404 for gpt-* deployments) is taken from the task brief's hand verification; no live API call was made in this review",
+    "That pi itself accepts the api value 'azure-openai-responses' at runtime was not exercised here; it is asserted by the operator's 2026-12-07 routing-log entry and the task brief"
+  ],
+  "notes": "Independent review of the recorded base..head diff. The implementation is a minimal, surgical\nchange to piModels(): the api is chosen by deployment id per the task rule, the explanatory\ncomment now states why gpt-*/o* needs azure-openai-responses, and four focused tests cover the\nthree acceptance-criteria behaviors plus invalid-JSON refusal. The necessary update to two\nprovider-registry assertions keeps the suite consistent. All acceptance criteria are met:\ngpt-6-astra -> azure-openai-responses, grok-4.7 -> openai-completions, existing models kept with\ntheir api, invalid JSON refuses, and npm test is green with 0 fail. No blocking findings; accept."
+}
