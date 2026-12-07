@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ADAPTERS, adapterFor, canBind, providerEnv, providerConfigChange, sameEndpoint } from '../src/provider-adapters.mjs';
+import { ADAPTERS, adapterFor, canBind, providerEnv, providerConfigChange, piModels, sameEndpoint } from '../src/provider-adapters.mjs';
 
 const provider = { id: 'azure-main', kind: 'azure-foundry', endpoint: 'https://example.openai.azure.com/openai/v1', wireApi: 'chat' };
 const target = { home: '/target/account' };
@@ -145,4 +145,53 @@ test('dsh renders no file changes; its configuration is app-managed', () => {
   const changes = adapterFor('dsh').render({ provider: p });
   assert.deepEqual(changes, []);
   assert.match(changes.reason, /app-managed/);
+});
+
+const azureProvider = { id: 'azure-main', kind: 'azure-foundry', endpoint: 'https://example.services.ai.azure.com/openai/v1' };
+const piHome = '/tmp/a2m-pi-adapters-test';
+
+test('piModels picks azure-openai-responses for gpt-*/o* deployments', () => {
+  for (const id of ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-luna', 'GPT-6-Astra', 'o3']) {
+    const out = piModels('', azureProvider, { model: id, home: piHome });
+    assert.equal(out.file, piHome + '/.pi/agent/models.json');
+    const models = JSON.parse(out.after).providers.azure.models;
+    assert.deepEqual(models, [{ id, name: id, api: 'azure-openai-responses' }], id);
+  }
+});
+
+test('piModels keeps openai-completions for other deployments', () => {
+  for (const id of ['grok-4.7', 'deployment-b']) {
+    const models = JSON.parse(piModels('', azureProvider, { model: id, home: piHome }).after).providers.azure.models;
+    assert.deepEqual(models, [{ id, name: id, api: 'openai-completions' }], id);
+  }
+});
+
+test('piModels keeps existing models with their api and replaces only the target id', () => {
+  const raw = JSON.stringify({
+    providers: {
+      azure: {
+        apiKey: '$AZURE_OPENAI_API_KEY',
+        models: [
+          { id: 'gpt-6.1-sol', name: 'gpt-6.1-sol', api: 'azure-openai-responses' },
+          { id: 'grok-4.7', name: 'grok-4.7', api: 'openai-completions' },
+          { id: 'gpt-6-astra', name: 'old-name', api: 'openai-completions' }
+        ]
+      },
+      openrouter: { models: [{ id: 'some/model' }] }
+    }
+  });
+  const j = JSON.parse(piModels(raw, azureProvider, { model: 'gpt-6-astra', home: piHome }).after);
+  assert.deepEqual(j.providers.azure.models, [
+    { id: 'gpt-6.1-sol', name: 'gpt-6.1-sol', api: 'azure-openai-responses' },
+    { id: 'grok-4.7', name: 'grok-4.7', api: 'openai-completions' },
+    { id: 'gpt-6-astra', name: 'gpt-6-astra', api: 'azure-openai-responses' }
+  ]);
+  assert.deepEqual(j.providers.openrouter, { models: [{ id: 'some/model' }] });
+});
+
+test('piModels refuses invalid JSON', () => {
+  assert.throws(
+    () => piModels('{not json', azureProvider, { model: 'gpt-6-astra', home: piHome }),
+    /pi models\.json is not valid JSON/
+  );
 });

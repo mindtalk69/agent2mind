@@ -264,8 +264,10 @@ export function piSettings(raw, provider, { model = '' } = {}) {
   return { after: JSON.stringify(j, null, 2) + '\n', kind: 'pi settings' };
 }
 
-// Pi's native `azure` provider reads a deployment from models.json. Foundry v1
-// exposes Chat Completions, so the custom model uses openai-completions.
+// Pi's native `azure` provider reads a deployment from models.json. Azure gpt-*/o*
+// deployments reject function tools with reasoning_effort on Chat Completions
+// (HTTP 400, "use /v1/responses") and plain openai-responses 404s, so they need
+// azure-openai-responses; other deployments (e.g. grok-4.7) use openai-completions.
 export function piModels(raw, provider, { model = '', home = process.env.HOME } = {}) {
   if (provider.kind !== 'azure-foundry') throw new Error('piModels is only used for azure-foundry');
   const id = String(model || '').trim();
@@ -281,7 +283,8 @@ export function piModels(raw, provider, { model = '', home = process.env.HOME } 
   azure.baseUrl = foundryGooseEndpoint(provider.endpoint || provider.baseUrl);
   if (!azure.apiKey) azure.apiKey = '$AZURE_OPENAI_API_KEY';
   const models = Array.isArray(azure.models) ? azure.models.filter((m) => m && m.id !== id) : [];
-  models.push({ id, name: id, api: 'openai-completions' });
+  const api = /^(gpt-|o\d)/i.test(id) ? 'azure-openai-responses' : 'openai-completions';
+  models.push({ id, name: id, api });
   azure.models = models;
   j.providers.azure = azure;
   return { file: path.join(home, '.pi', 'agent', 'models.json'), after: JSON.stringify(j, null, 2) + '\n', kind: 'pi models' };
