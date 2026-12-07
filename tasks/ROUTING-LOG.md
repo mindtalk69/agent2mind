@@ -418,3 +418,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | muse | docs | AGENTS.md CLAUDE.md src/orchestrator.mjs HANDOFF | dispatched | quality-ladder Q8a docs for Q1/Q2
 2026-12-08 | goose | core | src/assessor.mjs src/assessment.mjs + tests | sent back | R1 fix2: green (2363/0) but pi (gpt-6-astra) reject B1 recovery path + B2 double-failure primary, opencode S3 vacuous test; fix3 on goose, rule 14 authorize
 2026-12-08 | muse | docs | AGENTS.md CLAUDE.md src/orchestrator.mjs docs/HANDOFF.md | merged | quality-ladder Q8a docs (JEV advisory routine, verdict-only review); opencode accept; 2352/0 merged
+2026-12-08 | goose | core | src/assessor.mjs src/assessment.mjs + tests | retried | R1 fix3 timed out with 1 commit (a9f8e06) covering B1/B2/S3; orchestrator verified 2369/0 merged onto main; retry->goose (Hermes recommendation) to report and reach the review gate
