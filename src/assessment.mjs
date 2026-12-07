@@ -1087,6 +1087,7 @@ function appendRoutingLog(projectRoot, line) {
 /* ---------- the pipeline -------------------------------------------------------------------- */
 
 export function createAssessor(overrides = {}) {
+  const base = { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) };
   const deps = {
     store: overrides.store || createAssessmentStore(),
     projectRoots: overrides.projectRoots || P.PROJECT_ROOTS,
@@ -1109,7 +1110,7 @@ export function createAssessor(overrides = {}) {
     modelgrep: overrides.modelgrep || null,
     ranking: overrides.ranking || modelgrepRanking,
     exec: overrides.exec,
-    jev: (input, profile) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(profile ? { profile } : {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
+    jev: (input, profile) => (overrides.assess || assess)(input, { ...base, ...(profile ? { profile } : {}) }),
     dispatch: overrides.dispatch || ((input) => {
       let adapter;
       try { adapter = getAdapter(input.lane); }
