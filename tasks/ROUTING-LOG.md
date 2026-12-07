@@ -412,3 +412,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-07 | goose | core | src/provider-adapters.mjs + test | dispatched | pi-models-responses-api (Hermes pick; moderate)
 2026-12-07 | goose | core | src/decision-profile.mjs role-config assessor assessment + tests | authorized | role-profiles R1; JEV unsure on qwen then goose (p=0.70); rule 14 overrule for goose; queued
 2026-12-08 | qwen | core | src/provider-adapters.mjs + tests | merged | pi models.json writes azure-openai-responses for gpt-*; opencode accept; test/provider-registry.test.mjs edit outside Files was justified (old assertions encoded the bug); unrelated pre-existing failure in test/a2a-gateway-service.test.mjs on main checkout
+2026-12-08 | ops | — | agent2mind.service | restarted | 7317 restarted 18:03Z with pi models fix (no workers in cgroup); 7417 deferred (worker running)
+2026-12-08 | ops | — | test/a2a-gateway-service.test.mjs | flaky | 'loopback process serves the card...' failed twice under load (worktree cleanup), passes 4/4 idle; candidate for quality-ladder Q5 flake guard
