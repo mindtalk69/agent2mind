@@ -419,7 +419,7 @@ test('Pi and OpenCode can use a Foundry resource deployment', () => {
   const models = JSON.parse(piModels('', provider, { model: 'gpt-6-luna', home: '/tmp/pi-home' }).after);
   assert.equal(models.providers.azure.baseUrl, 'https://example.services.ai.azure.com');
   assert.deepEqual(models.providers.azure.models, [
-    { id: 'gpt-6-luna', name: 'gpt-6-luna', api: 'openai-completions' }
+    { id: 'gpt-6-luna', name: 'gpt-6-luna', api: 'azure-openai-responses' }
   ]);
 
   const opencode = JSON.parse(opencodeConfig(JSON.stringify({ mcp: { servers: { x: 1 } } }), provider, {
@@ -456,7 +456,7 @@ test('providerConfigChanges returns every file a bound agent owns', () => {
   assert.equal(pi.length, 2);
   assert.match(pi[0].file, /\.pi\/agent\/settings\.json$/);
   assert.match(pi[1].file, /\.pi\/agent\/models\.json$/);
-  assert.match(pi[1].after, /openai-completions/);
+  assert.match(pi[1].after, /azure-openai-responses/);
   const opencode = providerConfigChanges('opencode', provider, { model: 'gpt-6-luna', home: '/tmp/a2m-oc' });
   assert.equal(opencode.length, 1);
   assert.match(opencode[0].file, /\.config\/opencode\/opencode\.json$/);
