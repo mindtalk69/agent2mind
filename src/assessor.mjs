@@ -71,7 +71,12 @@ async function assessProfile(input, config) {
   return {
     ...primary, ok: false, outcome: 'unavailable',
     detail: fallbackDetail === undefined ? primaryDetail : `${profile.provider}: ${primaryDetail}; ${routes.at(-1)}: ${fallbackDetail}`,
-    ...(fallbackDetail === undefined ? {} : { fallbackDetail }), profile: name
+    ...(fallbackDetail === undefined ? {} : { fallbackDetail }),
+    ...(unavailableJev && profile.provider === 'jev' && routes.at(-1) === 'mai-decision' ? {
+      primary: { provider: 'jev', outcome: 'unavailable', detail: primaryDetail,
+        ...(primary.error === 'no_evidence' ? { error: primary.error } : {}) }
+    } : {}),
+    profile: name
   };
 }
 
