@@ -1911,7 +1911,9 @@ export function createAssessor(overrides = {}) {
       const target = route.route === 'same' ? agent : plan.agent || null;
       const recoveryFleet = deps.readFleet(job.task.projectRoot);
       const decisionProfile = resolveDecisionProfile(recoveryFleet?.policy, deps.readRoles());
-      if (!decisionProfile.ok) return { ok: true, job: block(job, decisionProfile.error, ['orchestrator-decision'], 'awaiting-orchestrator') };
+      if (!decisionProfile.ok) {
+        return { ok: true, job: report(job, 'awaiting-orchestrator', decisionProfile.error, { requires: ['orchestrator-decision'] }) };
+      }
       let jev;
       try {
         jev = await deps.jev({
