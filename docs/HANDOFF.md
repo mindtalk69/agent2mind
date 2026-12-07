@@ -1528,6 +1528,8 @@ to load the route.
 | `copilot` on the router pin `fusion` (`routerModels` in `data/agents.json`) | the Copilot-managed router picks the real model per run, so pin-vs-used comparison failed every run |
 | advisory reviews are never held; failures recorded `unavailable`; only gate-created local reviews count | advisory reviews were cancelled at decision on JEV holds, and any package could mark itself advisory to skip JEV |
 | gate questions routed by diff type | asking `access` of a docs diff produced 0.02 → escalate, which made escalate meaningless |
+| JEV `escalate` or unavailable is advisory for routine and moderate impact (2026-12-06; quality-ladder Q1, merge `0b9faf8`) | 61% of 563 holds were JEV routing escalations — about who does the work, not the code; high impact still holds (`config.assessor.advisoryRoutine`, `via: 'policy-advisory-routine'`) |
+| the reviewer writes only the review task's `.verdict.json`; the gate renders the report (2026-12-06; quality-ladder Q2, merge `4a7d39b`) | "report/verdict inconsistent" holds came from the old two-file reviews; old reviews are still checked with `consistent()` |
 
 ## Machine facts
 

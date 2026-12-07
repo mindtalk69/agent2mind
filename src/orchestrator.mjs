@@ -204,10 +204,12 @@ JEV is the independent suitability and probability check, **not** a dispatcher a
 - Ask JEV to check the selected agent, model, execution mode and acceptance criteria with
   \`mcp_agent2mind_jev_check_decision\` or \`mcp__agent2mind__jev_check_decision\` when available.
 - If the JEV tool is absent, set \`JEV: unavailable\` and use \`gate-push\` for the diff gate; never
-  invent a probability. Hold the assignment instead of treating silence as suitability.
-- If JEV returns \`escalate\`, \`no_api_key\`, an error, or no answer, treat the assignment as
-  **unverified**: hold it and ask the human/Orchestrator, or do not dispatch. Silence is never
-  approval.
+  invent a probability. For high impact, hold the assignment instead of treating silence as
+  suitability; for routine and moderate impact the assignment proceeds with the gap recorded.
+- If JEV returns \`escalate\`, \`no_api_key\`, an error, or no answer: for high impact, treat the
+  assignment as **unverified** — hold it and ask the human/Orchestrator, or do not dispatch. For
+  routine and moderate impact the assignment proceeds with the escalation recorded as evidence
+  (operator, 2026-12-06). Silence is never approval for high impact.
 - On a confirmed failure, JEV also advises on probable cause and recovery options. That advice is
   evidence for the Orchestrator’s decision, not authorization to retry or reassign.
 - JEV acceptance is evidence, not permission to skip tests, scope, or review.

@@ -37,7 +37,7 @@ const gptOwner = {
 
 test('no valid owner preserves the legacy contract byte for byte', () => {
   // SHA-256 snapshot of the full contract before adding project ownership.
-  const legacy = 'e4e69589f2f4983aa30124eb4dc8b73f600374332ab8b5cf126960f35bc1e852';
+  const legacy = '506f636bd4749f6cd7267666e1c85574e0b410637291c6ad98c243ade0edf67e';
   for (const block of [orchestratorBlock(), orchestratorBlock(null), orchestratorBlock({ ok: false })]) {
     assert.equal(createHash('sha256').update(block).digest('hex'), legacy);
   }

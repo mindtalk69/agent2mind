@@ -28,10 +28,14 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
    pin and the model has current external evidence (Artificial Analysis, modelgrep) with source and
    `fetchedAt`. Models and providers change weekly: re-check, never rely on remembered names.
 3. **Decision check.** JEV first; MS Decision only when JEV gives no verdict (error, no key,
-   timeout). A JEV `escalate` stands. Record which provider decided.
+   timeout). For routine and moderate impact, a JEV `escalate` or an unavailable JEV is
+   advisory: recorded on the assessment, not a hold (operator, 2026-12-06). High impact
+   still holds, and rule 14 applies. Record which provider decided.
 4. **Reviewer first.** Every task result is reviewed by the `data/roles.json` reviewer (never the
    implementer; next eligible `review` lane if it is unavailable). The orchestrator accepts on a clean
-   reviewer verdict and re-validates only on reject, a blocking finding, or no reviewer.
+   reviewer verdict and re-validates only on reject, a blocking finding, or no reviewer. The reviewer
+   writes only the `.verdict.json` named in the review task, following `docs/review-verdict.md`, and
+   the gate renders the report from it.
 5. **Backup plan.** Every task has fallback lanes. Within `policy.recovery.maxAttempts`, an
    infrastructure failure retries the same agent once; a task failure or a second failure switches
    to the next untried capable lane. High-impact tasks and a spent budget return to the orchestrator.
@@ -276,10 +280,12 @@ JEV is the independent suitability and probability check, **not** a dispatcher a
 - Ask JEV to check the selected agent, model, execution mode and acceptance criteria with
   `mcp_agent2mind_jev_check_decision` or `mcp__agent2mind__jev_check_decision` when available.
 - If the JEV tool is absent, set `JEV: unavailable` and use `gate-push` for the diff gate; never
-  invent a probability. Hold the assignment instead of treating silence as suitability.
-- If JEV returns `escalate`, `no_api_key`, an error, or no answer, treat the assignment as
-  **unverified**: hold it and ask the human/Orchestrator, or do not dispatch. Silence is never
-  approval.
+  invent a probability. For high impact, hold the assignment instead of treating silence as
+  suitability; for routine and moderate impact the assignment proceeds with the gap recorded.
+- If JEV returns `escalate`, `no_api_key`, an error, or no answer: for high impact, treat the
+  assignment as **unverified** — hold it and ask the human/Orchestrator, or do not dispatch. For
+  routine and moderate impact the assignment proceeds with the escalation recorded as evidence
+  (operator, 2026-12-06). Silence is never approval for high impact.
 - On a confirmed failure, JEV also advises on probable cause and recovery options. That advice is
   evidence for the Orchestrator’s decision, not authorization to retry or reassign.
 - JEV acceptance is evidence, not permission to skip tests, scope, or review.
