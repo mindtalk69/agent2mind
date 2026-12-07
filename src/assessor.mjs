@@ -51,7 +51,10 @@ async function assessProfile(input, config) {
   };
   const attempted = [];
   let unavailableJev;
-  for (const route of [profile.provider, ...(profile.fallback || [])]) {
+  let unavailableFallback;
+  const routes = config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off'
+    ? [profile.provider] : [profile.provider, ...(profile.fallback || [])];
+  for (const route of routes) {
     let result;
     try { result = await run(route); }
     catch (error) { result = { outcome: 'unavailable', detail: String(error?.message || error) }; }
@@ -59,9 +62,16 @@ async function assessProfile(input, config) {
     const outcome = result?.outcome === 'accept' || result?.outcome === 'escalate' ? result.outcome
       : result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
     if (outcome === 'unavailable' && route === 'jev') unavailableJev = result;
+    else if (outcome === 'unavailable' && route !== profile.provider) unavailableFallback = result;
     if (outcome !== 'unavailable') return { ...result, outcome, decidedBy: route === 'mai-decision' ? 'ms-decision' : route, profile: name, ...(route !== profile.provider ? { fallback: true, primary: { provider: profile.provider, outcome: 'unavailable', detail: attempted[0]?.replace(`${profile.provider}: `, '') } } : {}) };
   }
-  return { ...unavailableJev, ok: false, outcome: 'unavailable', detail: attempted.join('; '), profile: name };
+  const primary = unavailableJev || { provider: profile.provider, outcome: 'unavailable', detail: attempted[0] || 'unavailable' };
+  const fallbackDetail = unavailableFallback?.detail ?? unavailableFallback?.error;
+  return {
+    ...primary, ok: false, outcome: 'unavailable',
+    detail: fallbackDetail === undefined ? primary.detail : `JEV: ${primary.detail}; MS Decision: ${fallbackDetail}`,
+    ...(fallbackDetail === undefined ? {} : { fallbackDetail }), profile: name
+  };
 }
 
 

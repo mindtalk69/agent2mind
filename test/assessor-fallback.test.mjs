@@ -251,6 +251,31 @@ test('project decision profile uses its provider and records the profile', async
   assert.equal(maiCalls, 1);
 });
 
+test('explicit decision profile honors config fallback false', async () => {
+  let maiCalls = 0;
+  const result = await assess(input, {
+    profile: { name: 'jev-only', provider: 'jev', fallback: ['mai-decision'] },
+    fallback: false,
+    checkDecision: async () => ({ ok: false, error: 'no_api_key' }),
+    assessMai: async () => { maiCalls += 1; return { outcome: 'accept' }; }
+  });
+  assert.equal(result.outcome, 'unavailable');
+  assert.equal(result.profile, 'jev-only');
+  assert.equal(maiCalls, 0);
+});
+
+test('explicit decision profile uses injected MS Decision assessor', async () => {
+  let maiCalls = 0;
+  const result = await assess(input, {
+    profile: { name: 'jev-ms', provider: 'jev', fallback: ['mai-decision'] },
+    checkDecision: async () => ({ ok: false, error: 'offline', detail: 'JEV offline' }),
+    assessMai: async () => { maiCalls += 1; return { ok: true, outcome: 'accept', provider: 'mai-decision' }; }
+  });
+  assert.equal(result.outcome, 'accept');
+  assert.equal(result.decidedBy, 'ms-decision');
+  assert.equal(maiCalls, 1);
+});
+
 test('project decision profile tries fallbacks in order only while unavailable', async () => {
   const calls = [];
   const profile = { name: 'ordered', provider: 'h2o-lightning', fallback: ['mai-decision', 'jev'] };

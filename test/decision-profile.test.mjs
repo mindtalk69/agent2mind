@@ -5,7 +5,7 @@ import { decisionProfiles, resolveDecisionProfile, validateDecisionProfile } fro
 test('decision profile defaults to JEV with MS Decision fallback', () => {
   assert.deepEqual(decisionProfiles({}), { default: { provider: 'jev', fallback: ['mai-decision'] } });
   assert.deepEqual(resolveDecisionProfile({}, {}), {
-    ok: true, name: 'default', provider: 'jev', fallback: ['mai-decision'], options: {}
+    ok: true, implicit: true, name: 'default', provider: 'jev', fallback: ['mai-decision'], options: {}
   });
 });
 
