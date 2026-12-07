@@ -315,7 +315,7 @@ test('explicit profile preserves primary and fallback details on double failure'
     assessMai: async () => ({ ok: false, outcome: 'unavailable', detail: 'MS offline' })
   });
   assert.equal(result.outcome, 'unavailable');
-  assert.equal(result.detail, 'JEV: api_error; MS Decision: MS offline');
+  assert.equal(result.detail, 'JEV: JEV offline; MS Decision: MS offline');
   assert.equal(result.fallbackDetail, 'MS offline');
   assert.equal(result.profile, 'jev-ms');
 });
