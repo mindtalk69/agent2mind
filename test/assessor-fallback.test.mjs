@@ -238,6 +238,40 @@ test('shadow mode keeps the unavailable JEV primary and still runs the shadow', 
   assert.equal(result.shadow.provider, 'mai-decision');
 });
 
+test('project decision profile uses its provider and records the profile', async () => {
+  let maiCalls = 0;
+  const profile = { name: 'microsoft', provider: 'mai-decision', fallback: [] };
+  const result = await assess(input, {
+    profile,
+    assessMai: async (received) => { maiCalls += 1; assert.equal(received, input); return { outcome: 'accept' }; }
+  });
+  assert.equal(result.outcome, 'accept');
+  assert.equal(result.decidedBy, 'ms-decision');
+  assert.equal(result.profile, 'microsoft');
+  assert.equal(maiCalls, 1);
+});
+
+test('project decision profile tries fallbacks in order only while unavailable', async () => {
+  const calls = [];
+  const profile = { name: 'ordered', provider: 'h2o-lightning', fallback: ['mai-decision', 'jev'] };
+  const result = await assess(input, {
+    profile,
+    assessH2o: async () => { calls.push('h2o'); return { outcome: 'unavailable', detail: 'offline' }; },
+    assessMai: async () => { calls.push('mai'); return { outcome: 'unavailable', detail: 'offline' }; },
+    checkDecision: async () => { calls.push('jev'); return { ok: true, verdict: 'accept' }; }
+  });
+  assert.deepEqual(calls, ['h2o', 'mai', 'jev']);
+  assert.equal(result.outcome, 'accept');
+  assert.equal(result.decidedBy, 'jev');
+  assert.equal(result.profile, 'ordered');
+});
+
+test('invalid project decision profile is held unavailable', async () => {
+  const result = await assess(input, { profile: { name: 'bad name', provider: 'jev' } });
+  assert.equal(result.outcome, 'unavailable');
+  assert.equal(result.error, 'invalid_profile');
+});
+
 test('fallback can be disabled by config or environment', async (t) => {
   let maiCalls = 0;
   const config = {
