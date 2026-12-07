@@ -7,7 +7,7 @@ import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
 import { createPlanStore, validTaskAssessment } from '../src/plan.mjs';
 
-function setup(t, verdict, { unsurePolicy, advisoryRoutine, assessMai, assess } = {}) {
+function setup(t, verdict, { unsurePolicy, advisoryRoutine, assessMai, assess, decisionProfiles } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-jev-policy-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const store = createAssessmentStore({ file: path.join(dir, 'jobs.jsonl') });
@@ -21,6 +21,7 @@ function setup(t, verdict, { unsurePolicy, advisoryRoutine, assessMai, assess } 
     store, planStore, cache: createEvidenceCache({ file: null }),
     config: { assessor: { provider: 'jev', fallback: !!assessMai, assessMai, unsurePolicy, advisoryRoutine } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
+    readRoles: () => decisionProfiles ? { roles: { decisionProfiles } } : { roles: {} },
     readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
       lanes: [{ agent: agent.id, lane: 'core', model: agent.currentModel }] }),
     readRegistrySnapshot: () => ({ version: 'registry-test', models: {}, workers: [{
@@ -50,6 +51,13 @@ const escalation = (confidence, level, inScope) => ({
 
 const objection = escalation(0.7, 'wrong');
 const apiError = { ok: false, error: 'api_error' };
+
+test('implicit decision profile leaves deps.jev called without profile', async (t) => {
+  const s = setup(t, { ok: true, outcome: 'accept' });
+  const submitted = s.submit('routine');
+  await s.assessor.run(submitted.id);
+  assert.equal(s.jev.mock.calls[0].arguments.length, 1);
+});
 
 for (const [name, impact, verdict, jevOutcome, reason] of [
   ['routine objection', 'routine', objection, 'escalate', 'objects'],
