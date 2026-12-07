@@ -320,6 +320,16 @@ test('explicit profile preserves primary and fallback details on double failure'
   assert.equal(result.profile, 'jev-ms');
 });
 
+test('explicit profile labels double failures with their configured providers', async () => {
+  const result = await assess(input, {
+    profile: { name: 'h2o-jev', provider: 'h2o-lightning', fallback: ['jev'] },
+    assessH2o: async () => ({ outcome: 'unavailable', detail: 'H2O offline' }),
+    checkDecision: async () => ({ ok: false, error: 'api_error', detail: 'JEV offline' })
+  });
+  assert.equal(result.detail, 'h2o-lightning: H2O offline; jev: JEV offline');
+  assert.equal(result.fallbackDetail, 'JEV offline');
+});
+
 test('invalid project decision profile is held unavailable', async () => {
   const result = await assess(input, { profile: { name: 'bad name', provider: 'jev' } });
   assert.equal(result.outcome, 'unavailable');

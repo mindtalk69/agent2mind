@@ -27,7 +27,8 @@ export function validateDecisionProfile(name, profile) {
 }
 
 export function resolveDecisionProfile(policy, roles) {
-  if ((!roles?.decisionProfiles || Object.keys(roles.decisionProfiles).length === 0) && policy?.decision === undefined) {
+  if ((!roles?.decisionProfiles || Object.keys(roles.decisionProfiles).length === 0)
+    && policy?.decision === undefined && roles?.defaultDecisionProfile === undefined) {
     return { ok: true, implicit: true, name: 'default', provider: 'jev', fallback: ['mai-decision'], options: {} };
   }
   const name = policy?.decision ?? roles?.defaultDecisionProfile ?? DEFAULT_PROFILE;

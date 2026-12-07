@@ -17,6 +17,12 @@ test('unconfigured decision profile remains implicit', () => {
   assert.equal(resolveDecisionProfile({}, { decisionProfiles: { custom: { provider: 'jev' } } }).implicit, undefined);
 });
 
+test('a configured default decision profile is not treated as implicit', () => {
+  assert.deepEqual(resolveDecisionProfile({}, { defaultDecisionProfile: 'custom' }), {
+    ok: false, error: 'unknown decision profile "custom"'
+  });
+});
+
 test('project policy chooses named decision profile', () => {
   const roles = { decisionProfiles: { microsoft: { provider: 'mai-decision', fallback: ['h2o-lightning'] } } };
   assert.deepEqual(resolveDecisionProfile({ decision: 'microsoft' }, roles), {

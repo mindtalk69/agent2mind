@@ -70,7 +70,7 @@ async function assessProfile(input, config) {
   const fallbackDetail = unavailableFallback?.detail ?? unavailableFallback?.error;
   return {
     ...primary, ok: false, outcome: 'unavailable',
-    detail: fallbackDetail === undefined ? primaryDetail : `JEV: ${primaryDetail}; MS Decision: ${fallbackDetail}`,
+    detail: fallbackDetail === undefined ? primaryDetail : `${profile.provider}: ${primaryDetail}; ${routes.at(-1)}: ${fallbackDetail}`,
     ...(fallbackDetail === undefined ? {} : { fallbackDetail }), profile: name
   };
 }
