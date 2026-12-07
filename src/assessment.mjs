@@ -1925,7 +1925,7 @@ export function createAssessor(overrides = {}) {
             projectRoot: job.task.projectRoot, taskType: job.task.taskType, capabilities: job.task.capabilities, lanes, agents: deps.readCaps()?.agents, historyLimit: deps.config.assessor?.historyLimit
           },
           coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes', capabilitySnapshot: deps.readRegistryVersion() }
-        }, { ...decisionProfile, name: decisionProfile.name });
+        }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name });
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
       // Respect a cancellation, reassessment, or reclaimed completion lease
       // that arrived while JEV was preparing recovery advice.

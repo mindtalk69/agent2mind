@@ -50,7 +50,7 @@ async function assessProfile(input, config) {
     return { outcome: 'unavailable', detail: `Unknown decision provider ${route}` };
   };
   const attempted = [];
-  let unavailableJev;
+  let primaryFailure;
   let unavailableFallback;
   const routes = config.fallback === false || process.env.A2M_ASSESSOR_FALLBACK === 'off'
     ? [profile.provider] : [profile.provider, ...(profile.fallback || [])];
@@ -61,21 +61,18 @@ async function assessProfile(input, config) {
     attempted.push(`${route}: ${result?.detail || result?.error || result?.outcome || 'unavailable'}`);
     const outcome = result?.outcome === 'accept' || result?.outcome === 'escalate' ? result.outcome
       : result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
-    if (outcome === 'unavailable' && route === 'jev') unavailableJev = result;
-    else if (outcome === 'unavailable' && route !== profile.provider) unavailableFallback = result;
+    if (outcome === 'unavailable' && route === profile.provider) primaryFailure = result;
+    else if (outcome === 'unavailable') unavailableFallback = result;
     if (outcome !== 'unavailable') return { ...result, outcome, decidedBy: route === 'mai-decision' ? 'ms-decision' : route, profile: name, ...(route !== profile.provider ? { fallback: true, primary: { provider: profile.provider, outcome: 'unavailable', detail: attempted[0]?.replace(`${profile.provider}: `, '') } } : {}) };
   }
-  const primary = unavailableJev || { provider: profile.provider, outcome: 'unavailable', detail: attempted[0] || 'unavailable' };
-  const primaryDetail = primary.detail || primary.error || primary.outcome || 'unavailable';
+  const primaryDetail = primaryFailure?.detail || primaryFailure?.error || primaryFailure?.outcome || 'unavailable';
   const fallbackDetail = unavailableFallback?.detail ?? unavailableFallback?.error;
   return {
-    ...primary, ok: false, outcome: 'unavailable',
-    detail: fallbackDetail === undefined ? primaryDetail : `${profile.provider}: ${primaryDetail}; ${routes.at(-1)}: ${fallbackDetail}`,
+    ...(primaryFailure || {}), provider: profile.provider, ok: false, outcome: 'unavailable',
+    detail: attempted.join('; '),
     ...(fallbackDetail === undefined ? {} : { fallbackDetail }),
-    ...(unavailableJev && profile.provider === 'jev' && routes.at(-1) === 'mai-decision' ? {
-      primary: { provider: 'jev', outcome: 'unavailable', detail: primaryDetail,
-        ...(primary.error === 'no_evidence' ? { error: primary.error } : {}) }
-    } : {}),
+    primary: { provider: profile.provider, outcome: 'unavailable', detail: primaryDetail,
+      ...(primaryFailure?.error ? { error: primaryFailure.error } : {}) },
     profile: name
   };
 }

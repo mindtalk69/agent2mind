@@ -321,14 +321,30 @@ test('explicit profile preserves primary and fallback details on double failure'
   assert.equal(result.profile, 'jev-ms');
 });
 
+test('MS Decision primary stays primary when its JEV fallback also fails', async () => {
+  const result = await assess(input, {
+    profile: { name: 'microsoft', provider: 'mai-decision', fallback: ['jev'] },
+    assessMai: async () => ({ outcome: 'unavailable', detail: 'MS offline' }),
+    checkDecision: async () => ({ ok: false, error: 'api_error', detail: 'JEV offline' })
+  });
+  assert.equal(result.primary.provider, 'mai-decision');
+  assert.equal(result.primary.detail, 'MS offline');
+  assert.equal(result.detail, 'mai-decision: MS offline; jev: JEV offline');
+  assert.equal(result.detail.match(/mai-decision:/g).length, 1);
+  assert.equal(result.detail.match(/jev:/g).length, 1);
+  assert.equal(result.fallbackDetail, 'JEV offline');
+});
+
 test('explicit profile labels double failures with their configured providers', async () => {
   const result = await assess(input, {
     profile: { name: 'h2o-jev', provider: 'h2o-lightning', fallback: ['jev'] },
     assessH2o: async () => ({ outcome: 'unavailable', detail: 'H2O offline' }),
     checkDecision: async () => ({ ok: false, error: 'api_error', detail: 'JEV offline' })
   });
-  assert.equal(result.detail, 'JEV offline');
-  assert.equal(result.fallbackDetail, undefined);
+  assert.equal(result.primary.provider, 'h2o-lightning');
+  assert.equal(result.primary.detail, 'H2O offline');
+  assert.equal(result.detail, 'h2o-lightning: H2O offline; jev: JEV offline');
+  assert.equal(result.fallbackDetail, 'JEV offline');
 });
 
 test('invalid project decision profile is held unavailable', async () => {

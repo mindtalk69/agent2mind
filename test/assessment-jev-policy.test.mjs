@@ -21,7 +21,7 @@ function setup(t, verdict, { unsurePolicy, advisoryRoutine, assessMai, assess, d
     store, planStore, cache: createEvidenceCache({ file: null }),
     config: { assessor: { provider: 'jev', fallback: !!assessMai, assessMai, unsurePolicy, advisoryRoutine } },
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [agent] }),
-    readRoles: () => decisionProfiles ? { roles: { decisionProfiles } } : { roles: {} },
+    readRoles: () => decisionProfiles ? { roles: { decisionProfiles }, decisionProfiles } : { roles: {} },
     readFleet: () => ({ ok: true, assignmentSource: 'local', policy: { exclude: [] },
       lanes: [{ agent: agent.id, lane: 'core', model: agent.currentModel }] }),
     readRegistrySnapshot: () => ({ version: 'registry-test', models: {}, workers: [{
@@ -34,7 +34,8 @@ function setup(t, verdict, { unsurePolicy, advisoryRoutine, assessMai, assess, d
     modelgrep: async () => ({ ok: false, error: 'offline fixture' }),
     ranking: async () => ({ ok: false, error: 'offline fixture' }),
     jev, assess,
-    dispatch: async ({ job }) => { dispatched.push(job.id); return { ok: true }; }
+    dispatch: async ({ job }) => { dispatched.push(job.id); return { ok: true }; },
+    readRunStatus: () => ({ state: 'failed', exit: 1, commits: 0, logTail: 'network timeout' })
   });
   const submit = (impact, extra = {}) => assessor.submit({
     id: 'test', project: 'test', projectRoot: dir, objective: 'test assessment', deliverable: 'module',
@@ -52,11 +53,54 @@ const escalation = (confidence, level, inScope) => ({
 const objection = escalation(0.7, 'wrong');
 const apiError = { ok: false, error: 'api_error' };
 
-test('implicit decision profile leaves deps.jev called without profile', async (t) => {
+test('implicit decision profile leaves deps.jev called without profile on assignment and recovery', async (t) => {
   const s = setup(t, { ok: true, outcome: 'accept' });
   const submitted = s.submit('routine');
   await s.assessor.run(submitted.id);
   assert.equal(s.jev.mock.calls[0].arguments.length, 1);
+
+  const failed = s.submit('routine', { id: 'failed', authorization: {
+    by: 'claude', dispatch: true, recovery: { maxAttempts: 0 }
+  } });
+  const dispatchedJob = s.store.get(failed.id);
+  s.store.put({ ...dispatchedJob, state: 'dispatched', steps: { ...dispatchedJob.steps,
+    dispatch: { agent: 'codex', branch: 'test-branch' }, completion: { branch: 'test-branch' } } });
+  const claimed = s.store.claimCompletion(failed.id, {
+    state: 'failed', exit: 1, commits: 0, logTail: 'network timeout', branch: 'test-branch'
+  }, { run: dispatchedJob.run, now: Date.now() });
+  assert.ok(claimed);
+  await s.assessor.failure({ assessmentId: failed.id, stopped: true, summary: 'worker failed', log: 'network timeout' });
+  assert.equal(s.jev.mock.calls.at(-1).arguments.length, 1);
+});
+
+test('explicit decision profile is passed to deps.jev on assignment and recovery', async (t) => {
+  const decisionProfiles = { custom: { provider: 'jev', fallback: [] } };
+  const s = setup(t, { ok: true, outcome: 'accept' }, { decisionProfiles });
+  s.assessor.deps.readFleet = () => ({ ok: true, assignmentSource: 'local', policy: { decision: 'custom', exclude: [] },
+    lanes: [{ agent: 'codex', lane: 'core', model: 'test-model' }] });
+  s.assessor.deps.readRoles = () => ({ decisionProfiles });
+  s.assessor.deps.config.assessor.advisoryRoutine = false;
+  const submitted = s.submit('routine', { id: 'explicit-assignment' });
+  await s.assessor.run(submitted.id);
+
+  assert.equal(s.jev.mock.calls[0].arguments.length, 1);
+  assert.equal(s.jev.mock.calls[0].arguments[1], undefined);
+
+  const failed = s.submit('routine', { id: 'explicit-recovery', authorization: {
+    by: 'claude', dispatch: true, recovery: { maxAttempts: 0 }
+  } });
+  s.assessor.deps.readFleet = () => ({ ok: true, policy: { decision: 'custom', recovery: { maxAttempts: 0 } },
+    lanes: [{ agent: 'codex', lane: 'core', model: 'test-model' }] });
+  const current = s.store.get(failed.id);
+  s.store.put({ ...current, state: 'dispatched', steps: { ...current.steps,
+    dispatch: { agent: 'codex', branch: 'explicit-branch' }, completion: { branch: 'explicit-branch' } } });
+  const claimed = s.store.claimCompletion(failed.id, {
+    state: 'failed', exit: 1, commits: 0, logTail: 'network timeout', branch: 'explicit-branch'
+  }, { run: current.run, now: Date.now() });
+  assert.ok(claimed);
+  await s.assessor.failure({ assessmentId: failed.id, stopped: true, summary: 'worker failed', log: 'network timeout' });
+  assert.equal(s.jev.mock.calls.at(-1).arguments.length, 1);
+  assert.equal(s.jev.mock.calls.at(-1).arguments[1], undefined);
 });
 
 for (const [name, impact, verdict, jevOutcome, reason] of [
