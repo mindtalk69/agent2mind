@@ -1,0 +1,63 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ai-strategies-fix2",
+  "base": "146218205a272bf17730e4a09773397e5ada7312",
+  "head": "c4674a4650c1101e834233462bff87551f9d0777",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "docs/HANDOFF.md",
+      "line": 5,
+      "summary": "Behavior changes are not reflected in README.md, GUIDE.md or docs/HANDOFF.md.",
+      "details": "The repo rule says behavior changes update the docs. None of the fix commits touch them. The existing AI Strategies paragraph stays broadly true (revision store, per-job resolution with global fallback, stored-JSON compare), but it does not describe the new behaviors this branch introduces: the revision policy.validation.reviewerPolicy overriding the stored reviewer role at resolution time in both directions (B4), no-clobber link-based publication of rev-N.json (B3), the whole-document snapshot endpoint GET /api/roles/document (S4), strict rejection of malformed fallback entries before lossy normalization (S2), and routing job-scoped role reads through the job's project (F1). A short HANDOFF addendum would keep the handoff honest."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 809,
+      "summary": "Adds GET /api/roles/document to src/server.mjs, which is outside the task's declared Files allowlist.",
+      "details": "The Original Files list names src/strategy-store.mjs, src/assessment.mjs, public/strategies.js, tools/migrate-roles-to-strategy.mjs and the three test files; src/server.mjs is new surface. The endpoint is necessary for S4 (whole-document snapshots: the UI must fetch the saved global roles document including every stored profile family), is a read-only exposure of RC.loadRoles() stored fields with no synthetic defaults, and is covered indirectly by the UI contract tests asserting the endpoint string and stubbed payloads. Recorded here so the scope expansion is visible; no action needed for this task."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/role-config.mjs",
+      "line": 96,
+      "summary": "Invalid decisionProfiles/reviewerProfiles are still silently dropped on save, unlike fallback entries which S2 now rejects.",
+      "details": "normalizeRoles drops malformed decision/reviewer profiles with a console.warn and stores the survivors (or invalidReviewerProfiles diagnostics), so validateStrategyInput accepts a save whose submitted profile is silently discarded — the same shorten-what-was-submitted shape problem S2 fixed for fallback lists. This is pre-existing behavior unchanged by this diff and out of its scope; flagged for a later strictness pass if the reject-don't-drop principle is extended to profile families."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "data/strategies/balanced/rev-1.json",
+      "line": 1,
+      "summary": "Balanced rev-1 regenerated without orchestratorProfiles; the checked-in artifact changed content by design.",
+      "details": "B2 rebuilds the snapshot from the committed data/roles.json (test/fixtures/balanced-source-roles.json pins it), which never contained orchestratorProfiles; the base artifact's gemini-lead/gpt-lead profiles came from uncommitted live config. The regenerated provenance drops the two profile readiness warnings accordingly. No project is bound (index.json assignments is empty), so runtime behavior is unchanged, and test/strategy-store.test.mjs now asserts the artifact matches the committed source verbatim. Deliberate per B2; recorded because a checked-in runtime artifact changed."
+    }
+  ],
+  "checks": [
+    "node --test test/strategy-store.test.mjs test/assessment-strategy.test.mjs test/strategies-ui.test.mjs -> 34 pass, 0 fail, 0 todo, 0 skipped",
+    "npm test -> 2471 tests, 0 fail, 0 todo (acceptance: 0 fail 0 todo met)",
+    "git diff main -- data/roles.json (and data/agents.json, data/providers.json, data/strategy.json) -> empty; untouched files constraint met",
+    "Full diff of base..head read for all 11 changed files; surrounding context read in src/role-validate.mjs (validateEffortAndFallback, validateRoleAssignment), src/role-config.mjs (normalizeRoles, fallbackList, loadRoles), src/decision-profile.mjs, src/orchestrator-owner.mjs, src/server.mjs strategy routes, src/plan.mjs (plan.project field exists)",
+    "S1 path-validation audit: revFile throws on invalid name/revision; loadStrategyRevision, diffRevisions and strategySourceForProject reject traversal-shaped or non-integer references before any path build, with tests for '../outside', '..', '', 0, -2, 1.5, 'x', NaN and a malformed index assignment fixture",
+    "S2 audit: raw per-role fields validated before normalizeRoles; unset optional role (ms-decision) carrying a fallback is validated via validateEffortAndFallback instead of silently dropped; tested for both malformed-fallback rejection and a truly-empty optional role still saving",
+    "B3 audit: writeRevision links tmp -> rev-N.json (EEXIST retry with next number, tmp cleaned on both paths, tmp names not matched by listRevisions regex); tested with a pre-created rev-2 sentinel and a 6-process concurrent publisher barrier asserting revisions 1..6 with no replacement",
+    "B1 audit: readRolesForProject returns the bare roles document (same shape as loadRoles()); every consumer (resolveOwner, resolveDecisionProfile, roleConfig call sites) reads roles.roles || roles and top-level profiles; provenance moved to strategySourceForProject; all 7 deps.readRoles call sites in assessment.mjs now pass the job/plan/parent's own project; no remaining deps.readRoles() call without a project and loadRoles no longer imported in assessment.mjs",
+    "F1 shape-change audit: grep confirms readRolesForProject/strategySourceForProject are used only in assessment.mjs; other loadRoles call sites (cli, server roles endpoints, docs owner helpers) are global reads outside the job-scoped scope",
+    "UI audit: S3 new-strategy mode never reselects an existing strategy while naming (load() guard + local render), save uses the typed name; existing-strategy save deep-copies the loaded latest revision's stored roles document and changes only policy and description; new-strategy snapshot carries every stored profile family and default from /api/roles/document; both flows covered by vm fake-DOM tests asserting the POSTed URL and body",
+    "B4 audit: resolution-time reviewerPolicy override tested in both directions (policy mandatory over stored disabled, policy disabled over stored mandatory) with the stored revision asserted untouched",
+    "S5 audit: diffRevisions now full stored-JSON diff over per-role leaves, all four profile families plus defaults, and flattened policy leaves; tested with profile-only and reviewerPolicy-only changes",
+    "Removed-test-line audit: 12 removed non-header test lines total, all paired replacements for the source/roles shape split (assertions re-covered via strategySourceForProject plus document-shape asserts) and the endpoint-list update (/api/roles, /api/roles/orchestrator-profiles replaced by /api/roles/document); no coverage dropped; acceptance 'no further removed test lines' met",
+    "Migration tool audit: source file is an argument (JSON.parse of the given file) or loadRoles() default; never reads/writes the working-tree data/roles.json when a source file is passed; migratedFrom provenance is labeled"
+  ],
+  "unverified": [
+    "Real browser behavior of public/strategies.js (tested only through the vm fake-DOM harness with stubbed fetch; no live dashboard session was driven)",
+    "Multi-process contention on index.json itself: the B3 race test proves distinct revision files under concurrent publishers, but concurrent saveStrategyIndex rewrites still rely on last-writer-wins rename semantics (pre-existing)",
+    "Live registry/agent readiness for the regenerated balanced rev-1: provenance warnings (hermes fallback model, reviewer model, native fallbacks) were recorded, not resolved against a live scan"
+  ],
+  "notes": "Reviewed exactly git diff 146218205a272bf17730e4a09773397e5ada7312..c4674a4650c1101e834233462bff87551f9d0777 (11 files, +867/-115). The diff delivers its five stated goals with real tests for each: (1) the UI save into an existing strategy starts from that strategy's loaded revision roles and changes only policy/description, while new-strategy snapshots carry the whole saved global document; (2) malformed optional-role fallback entries are rejected before lossy normalization instead of silently shortening; (3) every job-scoped role read in the scheduler (owner resolution, dispatch decision profile, plan gate, recovery JEV, gate-review replacement, review gate) resolves through the job's own project, with the provenance split into strategySourceForProject; plus S1 path/input validation before filesystem access, B3 no-clobber publication with a genuine concurrency test, and B4 reviewerPolicy precedence in both directions. data/roles.json is untouched and the full suite is green with 0 fail and 0 todo. The two scope observations (server.mjs endpoint outside the declared Files list; no doc refresh) are recorded above and are not blocking."
+}

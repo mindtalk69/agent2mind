@@ -1,0 +1,33 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ai-strategies-fix2",
+  "base": "146218205a272bf17730e4a09773397e5ada7312",
+  "head": "c4674a4650c1101e834233462bff87551f9d0777",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 1605,
+      "summary": "Project-scoped decision profiles still execute MS Decision with the global role configuration.",
+      "details": "The project roles are used to resolve decisionProfile, but only that profile is passed to deps.jev (line 1617); the recovery path does the same at lines 1980–1995. The deps.jev adapter at line 1127 forwards no project-specific role to assess(). Consequently src/assessor.mjs withMsRole() calls roleConfig(loadRoles().roles, 'ms-decision'), reading the global configuration whenever the selected profile runs mai-decision, either directly or as fallback. A bound project's model and runtime settings therefore do not govern its decision execution.\nReproduced without network calls using temporary global roles and a saved, assigned strategy: the project resolved ms-decision.model='project-ms-model' and profile='bound' (provider='mai-decision'), but assessor.deps.jev passed model='global-ms-model' to an injected assessMai recorder.\nCarry the resolved project's effective MS Decision role into the decision adapter for both assignment and recovery, retaining global resolution for unbound projects. Add execution-path regression coverage for direct MS Decision and JEV-to-MS fallback; the added test currently checks profile resolution but never invokes the decision runner."
+    }
+  ],
+  "checks": [
+    "Inspected exactly git diff 146218205a272bf17730e4a09773397e5ada7312 c4674a4650c1101e834233462bff87551f9d0777 and surrounding strategy storage, UI save, server endpoint, role normalization/validation, assessment and decision-runner code. Checkout HEAD equals the reviewed head.",
+    "node --test test/strategy-store.test.mjs test/assessment-strategy.test.mjs test/strategies-ui.test.mjs: passed 34 tests, 0 fail, 0 skipped, 0 todo.",
+    "npm test: passed 2471 tests, 0 fail, 0 skipped, 0 todo. package.json defines no separate lint script.",
+    "test -z \"$(git diff main -- data/roles.json)\": passed.",
+    "git diff --quiet 146218205a272bf17730e4a09773397e5ada7312 c4674a4650c1101e834233462bff87551f9d0777 -- data/roles.json data/agents.json data/providers.json data/strategy.json: passed; protected configuration files are unchanged.",
+    "git diff --check 146218205a272bf17730e4a09773397e5ada7312 c4674a4650c1101e834233462bff87551f9d0777: passed.",
+    "Compared fix2 against its inherited fix1 tip 020e5950c913c89950058d49c944e58f95d7ae10: changes are within the seven original allowed files; all three changed test files have zero removed lines. The wider requested base/head diff includes inherited fix1 changes. No dependency changes were found.",
+    "Isolated decision-runner probe with temporary strategy/global-role files and injected assessMai: projectRoleModel=project-ms-model, actualMsRoleModel=global-ms-model, profile=bound. Temporary fixtures removed; no provider requests made."
+  ],
+  "unverified": [
+    "Live-browser rendering and interaction; UI coverage was the shipped Node VM/stub-DOM tests plus source inspection.",
+    "Live provider calls, real worker dispatch and recovery, and integration with the running scheduler were not exercised.",
+    "The MS Decision mismatch was reproduced at the assessor dependency boundary; a complete assignment/recovery job was not dispatched by the probe."
+  ],
+  "notes": "Independent review using the Karpathy guidelines: traced role ownership and execution before drawing conclusions, kept implementation files untouched, and ran the requested verification. The existing-strategy save preserves the loaded roles document and the optional-role fallback regression passes. Acceptance remains blocked because the project-scoped role-read requirement stops at profile selection rather than reaching MS Decision execution."
+}
