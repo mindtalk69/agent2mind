@@ -38,3 +38,18 @@ test('assign and clear flow with per-project picker', () => {
   assert.match(js, /strategy: null/);
   assert.match(js, /back on the global roles/);
 });
+
+test('info-rich section: icons, meta line, role/policy detail, warnings', () => {
+  assert.match(js, /ICONS/);
+  assert.match(js, /aria-hidden="true"/);
+  assert.match(js, /strat-count/);
+  assert.match(js, /ROLE_LABELS/);
+  assert.match(js, /policyChips/);
+  assert.match(js, /provenance/);
+  assert.match(js, /strat-warn/);
+});
+
+test('compare uses explicit from/to revision pickers', () => {
+  assert.match(js, /strat-rev-a/);
+  assert.match(js, /strat-rev-b/);
+});
