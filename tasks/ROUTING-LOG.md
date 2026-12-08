@@ -443,3 +443,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | kilocode | review | docs/agents/fleet.json data/routing-policy.json | added | operator: kilocode review lane on azure/gpt-6-astra; re-verified
 2026-12-08 | qwen->muse | core | src/review-gate.mjs test/review-gate.test.mjs | auto-reassigned | unknown: failure cause is unknown and the worker left no commits; try another idle lane (hermes, pre-authorized by claude)
 2026-12-08 | codex | core | src/jev.mjs src/assessor.mjs src/decision-profile.mjs README.md test/laya-decision.test.mjs | merged | R2 laya-local/laya-service HTTP providers; pi+opencode accept; follow-ups: S1 env endpoint unvalidated, N1 fallback options shared, N2 wire model label, N4 no Laya payload log
+2026-12-08 | muse | core | src/review-gate.mjs test/review-gate.test.mjs | merged | reviewedRefsFor retries once on empty output and reports stdout/stderr bytes; first muse core task (qwen failed, no commits); opencode accept
