@@ -133,6 +133,12 @@ export function listRevisions(name, { dir } = {}) {
     .filter(Boolean).map(Number).sort((a, b) => a - b);
 }
 
+const revNumber = (rev) => {
+  if (typeof rev === 'number') return rev;
+  if (typeof rev === 'string' && /^[0-9]+$/.test(rev.trim())) return Number(rev.trim());
+  return NaN;
+};
+
 export function loadStrategyRevision(name, rev, { dir } = {}) {
   const raw = read(revFile(name, rev, dir));
   if (!raw) return null;
@@ -287,16 +293,31 @@ export function listStrategies({ dir } = {}) {
   return { strategies, assignments: idx.assignments };
 }
 
-// Project-aware role resolution for the scheduler. Bound project → the
-// assigned revision's stored roles; anything else → loadRoles() (global).
-// The returned shape matches loadRoles() so `roles.roles || roles` keeps working.
-export function readRolesForProject(project, { dir } = {}) {
-  const fallback = () => ({ source: 'global', roles: loadRoles() });
-  if (typeof project !== 'string' || !project) return fallback();
+// B1: provenance lives in a separate export. strategySourceForProject
+// returns 'global' or { strategy, revision }; malformed bindings (missing or
+// invalid strategy/revision, unknown revision) resolve to 'global' without
+// throwing, so a bad index entry can never break the scheduler.
+export function strategySourceForProject(project, { dir } = {}) {
+  if (typeof project !== 'string' || !project) return 'global';
   const idx = loadStrategyIndex({ dir });
   const ref = idx.assignments[project];
-  if (!ref) return fallback();
-  const rev = loadStrategyRevision(ref.strategy, ref.revision, { dir });
-  if (!rev) return fallback();
-  return { source: { strategy: ref.strategy, revision: ref.revision }, roles: rev.roles };
+  if (!ref || typeof ref !== 'object') return 'global';
+  if (!strategyNameOk(ref.strategy)) return 'global';
+  const rev = revNumber(ref.revision);
+  if (!Number.isInteger(rev) || rev <= 0) return 'global';
+  if (!listRevisions(ref.strategy, { dir }).includes(rev)) return 'global';
+  return { strategy: ref.strategy, revision: rev };
+}
+
+// Project-aware role resolution for the scheduler. Bound project → the
+// assigned revision's stored roles; anything else → loadRoles() (global).
+// B1: returns the roles document itself — the same shape as loadRoles() — so
+// `roles.roles || roles` keeps working and profile resolvers see top-level
+export function readRolesForProject(project, { dir } = {}) {
+  const source = strategySourceForProject(project, { dir });
+  if (source === 'global') return loadRoles();
+  const rev = loadStrategyRevision(source.strategy, source.revision, { dir });
+  if (!rev) return loadRoles();
+  const roles = rev.roles;
+  return roles;
 }

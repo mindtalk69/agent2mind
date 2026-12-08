@@ -23,6 +23,7 @@ test.after(() => {
 });
 
 const S = await import('../src/strategy-store.mjs');
+const RC = await import('../src/role-config.mjs');
 
 const goodRoles = () => ({
   orchestrator: { provider: 'anthropic', model: 'claude-opus-4-5' },
@@ -114,14 +115,14 @@ test('assignStrategy + readRolesForProject: bound resolves, unbound falls back',
   const a = S.assignStrategy('proj-a', { strategy: 't-store', revision: 2 }, { knownProjects: ['proj-a'] });
   assert.equal(a.ok, true);
   const bound = S.readRolesForProject('proj-a');
-  assert.deepEqual(bound.source, { strategy: 't-store', revision: 2 });
-  assert.equal(bound.roles.roles.hermes.model, 'other/model');
+  assert.deepEqual(S.strategySourceForProject('proj-a'), { strategy: 't-store', revision: 2 });
+  assert.equal(bound.roles.hermes.model, 'other/model');
   const free = S.readRolesForProject('unbound-proj');
-  assert.deepEqual(free.source, 'global');
+  assert.equal(S.strategySourceForProject('unbound-proj'), 'global');
   assert.ok(free.roles && typeof free.roles === 'object');
   const cleared = S.assignStrategy('proj-a', { strategy: null });
   assert.equal(cleared.ok, true);
-  assert.equal(S.readRolesForProject('proj-a').source, 'global');
+  assert.equal(S.strategySourceForProject('proj-a'), 'global');
 });
 
 test('snapshotGlobalAsRevision: verbatim snapshot with provenance, once only', () => {
@@ -140,4 +141,28 @@ test('loadStrategyRevision: missing and corrupt read as null', () => {
   assert.equal(S.loadStrategyRevision('t-store', 99), null);
   fs.writeFileSync(path.join(dir, 't-store', 'rev-3.json'), 'not json{');
   assert.equal(S.loadStrategyRevision('t-store', 3), null);
+});
+
+test('readRolesForProject: unbound project matches loadRoles exactly (B1)', () => {
+  const rolesPath = path.join(dir, 'roles-b1.json');
+  fs.writeFileSync(rolesPath, JSON.stringify({
+    version: 1,
+    roles: { reviewer: { provider: 'openrouter', model: 'x/y', reviewerPolicy: 'mandatory' } }
+  }));
+  const prev = process.env.AGENT2MIND_ROLES;
+  process.env.AGENT2MIND_ROLES = rolesPath;
+  try {
+    const r = S.readRolesForProject('no-such-project');
+    // B1: the roles document itself, the same shape as loadRoles() — no envelope.
+    assert.ok(!('source' in r));
+    const g = RC.loadRoles();
+    assert.deepEqual(RC.roleConfig(r.roles || r, 'reviewer'), RC.roleConfig(g.roles || g, 'reviewer'));
+    assert.equal(RC.roleConfig(r.roles || r, 'reviewer').reviewerPolicy, 'mandatory');
+    assert.equal(S.strategySourceForProject('no-such-project'), 'global');
+    assert.equal(S.strategySourceForProject(''), 'global');
+    assert.equal(S.strategySourceForProject(null), 'global');
+  } finally {
+    if (prev === undefined) delete process.env.AGENT2MIND_ROLES;
+    else process.env.AGENT2MIND_ROLES = prev;
+  }
 });

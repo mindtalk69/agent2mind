@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 import { createEvidenceCache } from '../src/model-evidence.mjs';
+import { loadRoles, roleConfig } from '../src/role-config.mjs';
 import * as ST from '../src/strategy-store.mjs';
 
 const providers = [{ id: 'anthropic' }, { id: 'openrouter' }, { id: 'azure-openai' }];
@@ -35,7 +36,7 @@ const goodPolicy = () => ({
   validation: { reviewerPolicy: 'mandatory', reverifyDays: 14 }
 });
 
-test('default readRoles: bound project resolves the revision, unbound falls back', { todo: 'scheduler wiring reverted 2026-12-08 (pi review B1); restored by the strategies fix task' }, () => {
+test('default readRoles: bound project resolves the revision, unbound falls back', () => {
   const saved = ST.saveStrategyRevision('wired', { roles: goodRoles(), policy: goodPolicy() }, { providers, agents: [] });
   assert.equal(saved.ok, true, (saved.errors || []).join('; '));
   const assigned = ST.assignStrategy('wired-proj', { strategy: 'wired', revision: 1 });
@@ -50,14 +51,20 @@ test('default readRoles: bound project resolves the revision, unbound falls back
     // no readRoles override: the project-aware default is under test
   });
   try {
+    // B1: the bound revision resolves as the roles document itself — the same
+    // shape as loadRoles() — with provenance in the separate export.
     const bound = assessor.deps.readRoles({ project: 'wired-proj' });
-    assert.deepEqual(bound.source, { strategy: 'wired', revision: 1 });
-    assert.equal(bound.roles.roles.hermes.model, 'strat-hermes-model');
-    const free = assessor.deps.readRoles({ project: 'no-such-binding' });
-    assert.deepEqual(free.source, 'global');
-    const bare = assessor.deps.readRoles();
-    assert.deepEqual(bare.source, 'global');
+    assert.ok(!('source' in bound));
+    assert.equal(bound.roles.hermes.model, 'strat-hermes-model');
+    assert.deepEqual(ST.strategySourceForProject('wired-proj'), { strategy: 'wired', revision: 1 });
+    // Unbound projects fall back to the global roles document exactly.
+    const global = loadRoles();
+    for (const free of [assessor.deps.readRoles({ project: 'no-such-binding' }), assessor.deps.readRoles()]) {
+      assert.deepEqual(roleConfig(free.roles || free, 'reviewer'), roleConfig(global.roles || global, 'reviewer'));
+    }
+    assert.equal(ST.strategySourceForProject('no-such-binding'), 'global');
   } finally {
+    ST.assignStrategy('wired-proj', { strategy: null });
     fs.rmSync(storeDir, { recursive: true, force: true });
   }
 });
