@@ -424,3 +424,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | codex | core | src/assessment.mjs src/runtimes/agent-dispatch.mjs + tests | dispatched | timeout retry continues from worker branch (continueFrom); rule 14 authorize
 2026-12-08 | codex | tests | test/assessment-jev-policy.test.mjs | dispatched | R1 review notes: test strength
 2026-12-08 | codex | tests | test/assessment-jev-policy.test.mjs | merged | R1 test strength; opencode accept; orchestrator revert-proof (each path fails when its line is reverted); 2369/0
+2026-12-08 | codex | core | src/assessment.mjs src/runtimes/agent-dispatch.mjs + tests | merged | timeout retry continues from worker branch (continueFrom); opencode + pi accept; 2378/0
