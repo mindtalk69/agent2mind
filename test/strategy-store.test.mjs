@@ -166,3 +166,71 @@ test('readRolesForProject: unbound project matches loadRoles exactly (B1)', () =
     else process.env.AGENT2MIND_ROLES = prev;
   }
 });
+
+test('saveStrategyRevision: pre-created rev file is never replaced (B3)', () => {
+  const r1 = S.saveStrategyRevision('t-noclobber', { roles: goodRoles(), policy: goodPolicy() }, ctx);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.revision, 1);
+  const sentinel = JSON.stringify({ sentinel: true }) + '\n';
+  fs.writeFileSync(path.join(dir, 't-noclobber', 'rev-2.json'), sentinel);
+  const roles2 = goodRoles();
+  roles2.hermes.model = 'other/model';
+  const r = S.saveStrategyRevision('t-noclobber', { roles: roles2, policy: goodPolicy() }, ctx);
+  assert.equal(r.ok, true);
+  assert.equal(r.revision, 3);
+  assert.equal(fs.readFileSync(path.join(dir, 't-noclobber', 'rev-2.json'), 'utf8'), sentinel);
+  assert.equal(S.loadStrategyRevision('t-noclobber', 1).roles.roles.hermes.model, 'google/gemini-3.1-flash-lite');
+});
+
+test('writeRevision: concurrent publishers get distinct revisions (B3)', async () => {
+  const { execFile } = await import('node:child_process');
+  const K = 6;
+  const bdir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-strat-race-'));
+  const child = path.join(bdir, 'publish-child.mjs');
+  fs.writeFileSync(child, `
+import fs from 'node:fs';
+import path from 'node:path';
+import { saveStrategyRevision } from ${JSON.stringify(new URL('../src/strategy-store.mjs', import.meta.url).href)};
+const dir = process.env.A2M_BARRIER_DIR, k = Number(process.env.A2M_K);
+fs.writeFileSync(path.join(dir, 'ready-' + process.pid), '');
+const t0 = Date.now();
+while (fs.readdirSync(dir).filter((n) => n.startsWith('ready-')).length < k) {
+  if (Date.now() - t0 > 30000) { console.error('barrier timeout'); process.exit(2); }
+  await new Promise((r) => setTimeout(r, 10));
+}
+const r = saveStrategyRevision('t-race', {
+  roles: {
+    orchestrator: { provider: 'anthropic', model: 'claude-opus-4-5' },
+    hermes: { provider: 'openrouter', model: 'google/gemini-3.1-flash-lite' },
+    'jev-decision': { provider: 'azure-openai', model: 'jev-latest' },
+    reviewer: { provider: 'openrouter', model: 'some/model' }
+  },
+  policy: {
+    decision: { primary: 'jev-decision', highImpactHoldOnEscalate: true },
+    execution: { maxDirectExecutionMinutes: 30, maxDirectExecutionCostUsd: 5 },
+    validation: { reviewerPolicy: 'mandatory', reverifyDays: 14 }
+  }
+}, { providers: [{ id: 'anthropic' }, { id: 'openrouter' }, { id: 'azure-openai' }], agents: [], dir });
+if (!r.ok) { console.error((r.errors || []).join('; ')); process.exit(1); }
+console.log(String(r.revision));
+`);
+  try {
+    const runs = Array.from({ length: K }, () => new Promise((resolve, reject) => {
+      execFile(process.execPath, [child], {
+        env: { ...process.env, AGENT2MIND_STRATEGIES: bdir, A2M_BARRIER_DIR: bdir, A2M_K: String(K) },
+        timeout: 60000
+      }, (err, stdout, stderr) => {
+        if (err) reject(new Error(`publisher failed: ${stderr || err.message}`));
+        else resolve(stdout.trim());
+      });
+    }));
+    const revs = (await Promise.all(runs)).map(Number);
+    assert.deepEqual([...revs].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
+    for (const n of revs) {
+      const rev = S.loadStrategyRevision('t-race', n, { dir: bdir });
+      assert.equal(rev && rev.revision, n);
+    }
+  } finally {
+    fs.rmSync(bdir, { recursive: true, force: true });
+  }
+});

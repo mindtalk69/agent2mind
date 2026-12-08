@@ -172,21 +172,44 @@ export function createStrategy(name, { description = '', from = null } = {}, ctx
 }
 
 function writeRevision(name, { roles, policy, description = '', provenance = null }, { dir } = {}) {
-  const revs = listRevisions(name, { dir });
-  const rev = revs.length ? Math.max(...revs) + 1 : 1;
-  const doc = {
-    name, revision: rev, created: new Date().toISOString(), description,
-    roles, policy, ...(provenance ? { provenance } : {})
-  };
   fs.mkdirSync(strategyDir(name, dir), { recursive: true });
-  const file = revFile(name, rev, dir);
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n', { mode: 0o644 });
-  fs.renameSync(tmp, file);
-  const idx = loadStrategyIndex({ dir });
-  idx.strategies[name] = { latest: rev, description: doc.description, updated: doc.created };
-  const saved = saveStrategyIndex({ ...idx }, { dir });
-  return { ok: true, name, revision: rev, file, backup: saved.backup };
+  // B3: immutable publication with no-clobber semantics. The revision file is
+  // created by linking the temp file into place (same directory, so same
+  // filesystem): linkSync fails with EEXIST instead of replacing an existing
+  // revision. On conflict another writer published that number first, so the
+  // directory is re-listed and the save retries with the next number. A
+  // published rev-N.json is never replaced. (renameSync would atomically
+  // REPLACE the destination, which prevents torn JSON but not a concurrent
+  // writer silently changing a published revision's content.)
+  let rev = Math.max(0, ...listRevisions(name, { dir })) + 1;
+  for (;;) {
+    const file = revFile(name, rev, dir);
+    const doc = {
+      name, revision: rev, created: new Date().toISOString(), description,
+      roles, policy, ...(provenance ? { provenance } : {})
+    };
+    const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n', { mode: 0o644 });
+    try {
+      fs.linkSync(tmp, file);
+    } catch (e) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      if (e && e.code === 'EEXIST') {
+        rev = Math.max(rev + 1, Math.max(0, ...listRevisions(name, { dir })) + 1);
+        continue;
+      }
+      throw e;
+    }
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    const idx = loadStrategyIndex({ dir });
+    const prev = idx.strategies[name];
+    const prevLatest = (prev && Number.isInteger(prev.latest) && prev.latest > 0) ? prev.latest : 0;
+    idx.strategies[name] = rev >= prevLatest
+      ? { latest: rev, description: doc.description, updated: doc.created }
+      : { latest: Math.max(rev, prevLatest), description: prev.description, updated: prev.updated };
+    const saved = saveStrategyIndex({ ...idx }, { dir });
+    return { ok: true, name, revision: rev, file, backup: saved.backup };
+  }
 }
 
 export function saveStrategyRevision(name, input = {}, ctx = {}) {
