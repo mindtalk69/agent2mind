@@ -1,0 +1,143 @@
+// Strategy store: validation gate, immutable revisions, assignment, resolution.
+// Hermetic: fake providers (no models listed, so any well-formed id passes),
+// tmp strategies dir via AGENT2MIND_STRATEGIES.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const providers = [{ id: 'anthropic' }, { id: 'openrouter' }, { id: 'azure-openai' }];
+const ctx = { providers, agents: [] };
+
+const OLD_ENV = process.env.AGENT2MIND_STRATEGIES;
+let dir;
+test.before(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-strat-'));
+  process.env.AGENT2MIND_STRATEGIES = dir;
+});
+test.after(() => {
+  if (OLD_ENV === undefined) delete process.env.AGENT2MIND_STRATEGIES;
+  else process.env.AGENT2MIND_STRATEGIES = OLD_ENV;
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const S = await import('../src/strategy-store.mjs');
+
+const goodRoles = () => ({
+  orchestrator: { provider: 'anthropic', model: 'claude-opus-4-5' },
+  hermes: { provider: 'openrouter', model: 'google/gemini-3.1-flash-lite' },
+  'jev-decision': { provider: 'azure-openai', model: 'jev-latest' },
+  reviewer: { provider: 'openrouter', model: 'some/model' }
+});
+const goodPolicy = () => ({
+  decision: { primary: 'jev-decision', highImpactHoldOnEscalate: true },
+  execution: { maxDirectExecutionMinutes: 30, maxDirectExecutionCostUsd: 5 },
+  validation: { reviewerPolicy: 'mandatory', reverifyDays: 14 }
+});
+
+test('validateStrategyInput: accepts a complete valid strategy', () => {
+  const v = S.validateStrategyInput({ roles: goodRoles(), policy: goodPolicy() }, ctx);
+  assert.equal(v.ok, true, v.errors.join('; '));
+});
+
+test('validateStrategyInput: fails closed on bad policy and missing roles', () => {
+  const v = S.validateStrategyInput({
+    roles: { orchestrator: { provider: 'anthropic', model: '' } },
+    policy: { decision: { primary: 'nope' }, execution: {}, validation: {} }
+  }, ctx);
+  assert.equal(v.ok, false);
+  assert.match(v.errors.join('; '), /requires a provider and a model/);
+  assert.match(v.errors.join('; '), /decision\.primary/);
+  assert.match(v.errors.join('; '), /maxDirectExecutionMinutes/);
+  assert.match(v.errors.join('; '), /reviewerPolicy/);
+});
+
+test('validateStrategyInput: refuses unregistered providers', () => {
+  const roles = goodRoles();
+  roles.hermes.provider = 'unregistered-xyz';
+  const v = S.validateStrategyInput({ roles, policy: goodPolicy() }, ctx);
+  assert.equal(v.ok, false);
+  assert.match(v.errors.join('; '), /not registered/);
+});
+
+test('saveStrategyRevision: creates rev-1, then rev-2 on change', () => {
+  const r1 = S.saveStrategyRevision('t-store', { roles: goodRoles(), policy: goodPolicy(), description: 'first' }, ctx);
+  assert.equal(r1.ok, true, (r1.errors || []).join('; '));
+  assert.equal(r1.revision, 1);
+  assert.ok(fs.existsSync(path.join(dir, 't-store', 'rev-1.json')));
+  const roles2 = goodRoles();
+  roles2.hermes.model = 'other/model';
+  const r2 = S.saveStrategyRevision('t-store', { roles: roles2, policy: goodPolicy(), description: 'first' }, ctx);
+  assert.equal(r2.revision, 2);
+  // rev-1 is untouched: immutability.
+  const rev1 = S.loadStrategyRevision('t-store', 1);
+  assert.equal(rev1.roles.roles.hermes.model, 'google/gemini-3.1-flash-lite');
+});
+
+test('saveStrategyRevision: invalid input saves nothing', () => {
+  const before = S.listRevisions('t-bad');
+  const r = S.saveStrategyRevision('t-bad', { roles: {}, policy: {} }, ctx);
+  assert.equal(r.ok, false);
+  assert.deepEqual(S.listRevisions('t-bad'), before);
+});
+
+test('createStrategy: refuses duplicate names and bad names', () => {
+  const bad = S.createStrategy('Bad Name!', {}, ctx);
+  assert.equal(bad.ok, false);
+  const dup = S.createStrategy('t-store', {}, ctx);
+  assert.equal(dup.ok, false);
+  assert.match(dup.errors.join('; '), /already exists/);
+});
+
+test('diffRevisions: reports the changed model only', () => {
+  const d = S.diffRevisions('t-store', 1, 2);
+  assert.equal(d.ok, true);
+  assert.deepEqual(d.changes.map((c) => c.path), ['roles.hermes.model']);
+  assert.equal(d.changes[0].from, 'google/gemini-3.1-flash-lite');
+  assert.equal(d.changes[0].to, 'other/model');
+});
+
+test('assignStrategy: unknown project, missing revision, superseded revision', () => {
+  const unknown = S.assignStrategy('proj-a', { strategy: 'nope', revision: 1 }, { knownProjects: ['proj-a'] });
+  assert.equal(unknown.ok, false);
+  const missing = S.assignStrategy('proj-a', { strategy: 't-store', revision: 9 }, { knownProjects: ['proj-a'] });
+  assert.equal(missing.ok, false);
+  const stale = S.assignStrategy('proj-a', { strategy: 't-store', revision: 1 }, { knownProjects: ['proj-a'] });
+  assert.equal(stale.ok, false);
+  assert.match(stale.errors.join('; '), /superseded/);
+  const badProj = S.assignStrategy('ghost', { strategy: 't-store', revision: 2 }, { knownProjects: ['proj-a'] });
+  assert.equal(badProj.ok, false);
+});
+
+test('assignStrategy + readRolesForProject: bound resolves, unbound falls back', () => {
+  const a = S.assignStrategy('proj-a', { strategy: 't-store', revision: 2 }, { knownProjects: ['proj-a'] });
+  assert.equal(a.ok, true);
+  const bound = S.readRolesForProject('proj-a');
+  assert.deepEqual(bound.source, { strategy: 't-store', revision: 2 });
+  assert.equal(bound.roles.roles.hermes.model, 'other/model');
+  const free = S.readRolesForProject('unbound-proj');
+  assert.deepEqual(free.source, 'global');
+  assert.ok(free.roles && typeof free.roles === 'object');
+  const cleared = S.assignStrategy('proj-a', { strategy: null });
+  assert.equal(cleared.ok, true);
+  assert.equal(S.readRolesForProject('proj-a').source, 'global');
+});
+
+test('snapshotGlobalAsRevision: verbatim snapshot with provenance, once only', () => {
+  const s = S.snapshotGlobalAsRevision('snap', { description: 'test snapshot', providers, agents: [] });
+  assert.equal(s.ok, true, (s.errors || []).join('; '));
+  assert.equal(s.revision, 1);
+  assert.ok(Array.isArray(s.warnings));
+  const rev = S.loadStrategyRevision('snap', 1);
+  assert.equal(rev.provenance.migratedFrom, 'data/roles.json');
+  assert.ok(Array.isArray(rev.provenance.warnings));
+  const dup = S.snapshotGlobalAsRevision('snap', { providers, agents: [] });
+  assert.equal(dup.ok, false);
+});
+
+test('loadStrategyRevision: missing and corrupt read as null', () => {
+  assert.equal(S.loadStrategyRevision('t-store', 99), null);
+  fs.writeFileSync(path.join(dir, 't-store', 'rev-3.json'), 'not json{');
+  assert.equal(S.loadStrategyRevision('t-store', 3), null);
+});

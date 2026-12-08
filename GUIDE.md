@@ -502,6 +502,13 @@ top-up and clear command in the detail.
 Every model use is logged to `<state>/model-usage.jsonl` (readable at `/api/roles/usage`) with the
 configured model, the actual model, and whether a fallback transition occurred.
 
+**AI Strategies:** above the role cards, a strategy bar lists named strategies
+(`balanced` ships from migration), their immutable revisions, and per-project
+assignments. **Save snapshot** stores the current *saved* global roles (not
+unsaved card edits) as a new validated revision; **Compare** diffs two stored
+revisions; **Assign** binds one revision to a project (or clears back to
+global). Only the latest revision of a strategy is assignable.
+
 ### 4.12 Per-project orchestrator owners
 
 Each project has one orchestrator owner. Create a profile in **Settings** (agent claude, codex or

@@ -2,6 +2,23 @@
 
 GW4 adds the separate `agent2mind-a2a.service` Linux user unit, enabled via `agent2mind install-service --a2a` and bound to `127.0.0.1:7318` by default.
 
+## 2026-12-08 — AI Strategies (versioned role configuration)
+
+Settings now hosts named, immutable role+policy revisions (`data/strategies/<name>/rev-N.json`,
+assignments in `data/strategies/index.json`) with a per-project strategy bar, stored-JSON compare,
+and `/api/strategies/*` endpoints. `balanced/rev-1` is a verbatim snapshot of `data/roles.json`
+(provenance warnings recorded, not a refusal); no project is bound, so behavior is unchanged until
+assigned. The scheduler resolves the bound revision per job with global fallback
+(`readRolesForProject`). One-time operator directive: plan `ai-strategy-model-config` r3 was
+implemented by the orchestrator directly (assign gate recommended `delegate/opencode`; overruled for
+this run only; standing delegation-first rule unchanged). Real finding: the saved global config no
+longer matches the registries (hermes fallback `google/gemini-2.5-flash`, reviewer
+`opencode-go/glm-5.3-flash`, stale native fallbacks, `agy`/`codex` readiness) — recorded as
+migration warnings; reconciling them (Settings → Test all, lane re-verify) is still open. Extra
+scope vs the exception record: one line in `public/index.html` (script include); `src/plan.mjs`,
+`src/role-config.mjs` and `public/roles.js` were listed but needed no change. Changes are uncommitted
+on `main` for operator review; `npm test` green at handover.
+
 ## 2026-12-06 — Per-project orchestrator owners
 
 Each project now has one orchestrator owner. `data/roles.json` holds named orchestrator profiles

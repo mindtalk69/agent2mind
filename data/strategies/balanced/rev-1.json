@@ -1,0 +1,123 @@
+{
+  "name": "balanced",
+  "revision": 1,
+  "created": "2026-12-08T14:13:38.102Z",
+  "description": "Migrated from data/roles.json (global config).",
+  "roles": {
+    "version": 1,
+    "roles": {
+      "orchestrator": {
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "fallback": [],
+        "reasoningEffort": null,
+        "temperature": null,
+        "maxTokens": null,
+        "timeoutMs": null,
+        "retries": null
+      },
+      "hermes": {
+        "provider": "openrouter",
+        "model": "google/gemini-3.1-flash-lite",
+        "fallback": [
+          {
+            "provider": "openrouter",
+            "model": "google/gemini-2.5-flash"
+          },
+          {
+            "provider": "deepseek",
+            "model": "deepseek-v4-pro"
+          },
+          {
+            "provider": "openrouter",
+            "model": "z-ai/glm-5.1"
+          }
+        ],
+        "reasoningEffort": null,
+        "temperature": null,
+        "maxTokens": null,
+        "timeoutMs": null,
+        "retries": null
+      },
+      "jev-decision": {
+        "provider": "jev",
+        "model": "jev-latest",
+        "fallback": [],
+        "reasoningEffort": null,
+        "temperature": null,
+        "maxTokens": null,
+        "timeoutMs": null,
+        "retries": null
+      },
+      "ms-decision": {
+        "provider": "azure-openai",
+        "model": "Decision-1.1",
+        "fallback": [],
+        "reasoningEffort": null,
+        "temperature": null,
+        "maxTokens": null,
+        "timeoutMs": null,
+        "retries": null
+      },
+      "reviewer": {
+        "provider": "opencode-go",
+        "model": "opencode-go/glm-5.3-flash",
+        "fallback": [
+          {
+            "provider": "native",
+            "model": "azure/grok-4.7"
+          },
+          {
+            "provider": "native",
+            "model": "kimi-k3.1-pro"
+          }
+        ],
+        "reasoningEffort": null,
+        "temperature": null,
+        "maxTokens": null,
+        "timeoutMs": null,
+        "retries": null,
+        "reviewerPolicy": "mandatory"
+      }
+    },
+    "orchestratorProfiles": {
+      "gemini-lead": {
+        "agent": "agy",
+        "provider": "native",
+        "model": "gemini-4-hydrogen-high"
+      },
+      "gpt-lead": {
+        "agent": "codex",
+        "provider": "openai",
+        "model": "gpt-6.2-sol"
+      }
+    }
+  },
+  "policy": {
+    "decision": {
+      "primary": "jev-decision",
+      "highImpactHoldOnEscalate": true
+    },
+    "execution": {
+      "maxDirectExecutionMinutes": 30,
+      "maxDirectExecutionCostUsd": 5
+    },
+    "validation": {
+      "reviewerPolicy": "mandatory",
+      "reverifyDays": 14
+    }
+  },
+  "provenance": {
+    "migratedFrom": "data/roles.json",
+    "validatedAt": "2026-12-08T14:13:38.102Z",
+    "scannedAgents": false,
+    "warnings": [
+      "role \"hermes\": fallback openrouter:google/gemini-2.5-flash: model is not registered for provider \"openrouter\"",
+      "role \"reviewer\": model \"opencode-go/glm-5.3-flash\" is not registered for provider \"opencode-go\" (registered: mimo-v2.6-flash, beam-free, hy4-flash-free)",
+      "role \"reviewer\": fallback native:azure/grok-4.7: no ready agent runs \"azure/grok-4.7\" on its own login",
+      "role \"reviewer\": fallback native:kimi-k3.1-pro: no ready agent runs \"kimi-k3.1-pro\" on its own login",
+      "profile \"gemini-lead\": agent \"agy\" is not installed and ready",
+      "profile \"gpt-lead\": agent \"codex\" is not installed and ready"
+    ]
+  }
+}

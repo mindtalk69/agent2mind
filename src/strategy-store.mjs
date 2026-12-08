@@ -1,0 +1,302 @@
+// Versioned AI strategies: named, immutable role+policy revisions with
+// per-project assignment. The global roles.json stays the fallback: anything
+// unbound or missing resolves to loadRoles(), byte-for-byte today's behavior.
+//
+// Storage: data/strategies/<name>/rev-<N>.json plus data/strategies/index.json
+// ({ strategies, assignments }). Only validated revisions are saved; saving
+// with different content creates a new revision, never an edit.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import * as P from './paths.mjs';
+import { backupFile } from './backup.mjs';
+import { normalizeRoles, loadRoles, ROLES, REQUIRED_ROLES, REVIEWER_POLICIES } from './role-config.mjs';
+import { validateRoleAssignment, validateOrchestratorProfiles } from './role-validate.mjs';
+
+const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
+
+export const strategiesDir = (dir) => dir || process.env.AGENT2MIND_STRATEGIES || P.dataFile('strategies');
+export const strategyNameOk = (name) => typeof name === 'string' && /^[a-z0-9-]{1,32}$/.test(name);
+
+const strategyDir = (name, dir) => path.join(strategiesDir(dir), name);
+const revFile = (name, rev, dir) => path.join(strategyDir(name, dir), `rev-${rev}.json`);
+export const indexFile = (dir) => path.join(strategiesDir(dir), 'index.json');
+
+export const DECISION_ENGINES = ['jev-decision', 'ms-decision'];
+
+function list(v) { return Array.isArray(v) ? v.filter((x) => x !== undefined) : []; }
+
+export function normalizeStrategyPolicy(raw = {}) {
+  const p = raw && typeof raw === 'object' ? raw : {};
+  const decision = p.decision && typeof p.decision === 'object' ? p.decision : {};
+  const execution = p.execution && typeof p.execution === 'object' ? p.execution : {};
+  const validation = p.validation && typeof p.validation === 'object' ? p.validation : {};
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    decision: {
+      primary: typeof decision.primary === 'string' ? decision.primary : null,
+      highImpactHoldOnEscalate: decision.highImpactHoldOnEscalate !== false
+    },
+    execution: {
+      maxDirectExecutionMinutes: num(execution.maxDirectExecutionMinutes),
+      maxDirectExecutionCostUsd: num(execution.maxDirectExecutionCostUsd)
+    },
+    validation: {
+      reviewerPolicy: typeof validation.reviewerPolicy === 'string' ? validation.reviewerPolicy : null,
+      reverifyDays: Number.isInteger(validation.reverifyDays) ? validation.reverifyDays : null
+    }
+  };
+}
+
+export function validateStrategyPolicy(raw = {}) {
+  const errors = [];
+  const policy = normalizeStrategyPolicy(raw);
+  if (!DECISION_ENGINES.includes(policy.decision.primary)) {
+    errors.push(`decision.primary must be one of: ${DECISION_ENGINES.join(', ')}`);
+  }
+  const mins = policy.execution.maxDirectExecutionMinutes;
+  const cost = policy.execution.maxDirectExecutionCostUsd;
+  if (mins === null || mins <= 0) errors.push('execution.maxDirectExecutionMinutes must be a positive number');
+  if (cost === null || cost <= 0) errors.push('execution.maxDirectExecutionCostUsd must be a positive number');
+  if (!REVIEWER_POLICIES.includes(policy.validation.reviewerPolicy)) {
+    errors.push(`validation.reviewerPolicy must be one of: ${REVIEWER_POLICIES.join(', ')}`);
+  }
+  if (policy.validation.reverifyDays === null || policy.validation.reverifyDays <= 0) {
+    errors.push('validation.reverifyDays must be a positive integer');
+  }
+  return { ok: errors.length === 0, errors, policy };
+}
+
+// Full save gate: roles (per-role assignment + profiles + required roles) and
+// policy. providers/agents come from the registry and the live scan; nothing
+// is invented here. Returns the normalized input on success.
+export function validateStrategyInput(input = {}, { providers = [], agents = [] } = {}) {
+  const errors = [];
+  const src = input && typeof input === 'object' ? input : {};
+  // Accept the roles map, a roles document, or { roles: <either> } (the
+  // global loadRoles() envelope and saved revisions are documents).
+  const maybeDoc = src.roles && typeof src.roles === 'object' ? src.roles : null;
+  const doc = maybeDoc && maybeDoc.roles && typeof maybeDoc.roles === 'object' ? maybeDoc : src;
+  const normalized = normalizeRoles(doc);
+  for (const id of REQUIRED_ROLES) {
+    if (!normalized.roles[id].provider || !normalized.roles[id].model) {
+      errors.push(`role "${id}" requires a provider and a model`);
+    }
+  }
+  for (const id of ROLES) {
+    const c = normalized.roles[id];
+    if (!c.provider && !c.model) continue; // unset optional role (ms-decision)
+    const v = validateRoleAssignment(id, c, providers, { agents });
+    for (const e of v.errors) errors.push(`role "${id}": ${e}`);
+  }
+  const pv = validateOrchestratorProfiles(normalized, providers, { agents });
+  for (const e of pv.errors) errors.push(e);
+  const pp = validateStrategyPolicy(src.policy);
+  for (const e of pp.errors) errors.push(e);
+  return { ok: errors.length === 0, errors, roles: normalized, policy: pp.policy };
+}
+
+export function loadStrategyIndex({ dir } = {}) {
+  const raw = read(indexFile(dir));
+  if (!raw) return { strategies: {}, assignments: {} };
+  try {
+    const j = JSON.parse(raw);
+    return {
+      strategies: j && typeof j.strategies === 'object' && j.strategies ? j.strategies : {},
+      assignments: j && typeof j.assignments === 'object' && j.assignments ? j.assignments : {}
+    };
+  } catch { return { strategies: {}, assignments: {} }; }
+}
+
+export function saveStrategyIndex(idx, { dir } = {}) {
+  const file = indexFile(dir);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const next = JSON.stringify({ updated: new Date().toISOString(), strategies: idx.strategies || {}, assignments: idx.assignments || {} }, null, 2) + '\n';
+  const before = read(file);
+  const backup = before ? backupFile(file) : null;
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  // The service reads data/*.json directly: world-readable like roles.json
+  // (backups stay owner-only via backupFile). See test/readable.test.mjs.
+  fs.writeFileSync(tmp, next, { mode: 0o644 });
+  fs.renameSync(tmp, file);
+  try { fs.chmodSync(file, 0o644); } catch {}
+  return { file, backup };
+}
+
+export function listRevisions(name, { dir } = {}) {
+  if (!strategyNameOk(name)) return [];
+  const d = strategyDir(name, dir);
+  let names;
+  try { names = fs.readdirSync(d); } catch { return []; }
+  return names
+    .map((n) => (n.match(/^rev-(\d+)\.json$/) || [])[1])
+    .filter(Boolean).map(Number).sort((a, b) => a - b);
+}
+
+export function loadStrategyRevision(name, rev, { dir } = {}) {
+  const raw = read(revFile(name, rev, dir));
+  if (!raw) return null;
+  try {
+    const j = JSON.parse(raw);
+    if (!j || typeof j !== 'object' || Number(j.revision) !== Number(rev) || j.name !== name) return null;
+    return j;
+  } catch { return null; }
+}
+
+// Create rev-1 of a new strategy from the current global roles or from an
+// existing revision. Refuses when the name is taken: later content goes
+// through saveStrategyRevision.
+export function createStrategy(name, { description = '', from = null } = {}, ctx = {}) {
+  if (!strategyNameOk(name)) return { ok: false, errors: ['name must contain 1–32 lowercase letters, digits, or hyphens'] };
+  if (listRevisions(name, ctx).length) return { ok: false, errors: [`strategy "${name}" already exists; save a new revision instead`] };
+  let roles = null;
+  if (from && typeof from === 'object' && from.strategy) {
+    const src = loadStrategyRevision(from.strategy, from.revision, ctx);
+    if (!src) return { ok: false, errors: [`revision ${from.strategy}/rev-${from.revision} not found`] };
+    roles = src.roles;
+  } else {
+    roles = loadRoles();
+  }
+  const policy = from && typeof from === 'object' && from.policy ? from.policy : {
+    decision: { primary: 'jev-decision', highImpactHoldOnEscalate: true },
+    execution: { maxDirectExecutionMinutes: 30, maxDirectExecutionCostUsd: 5 },
+    validation: { reviewerPolicy: 'mandatory', reverifyDays: 14 }
+  };
+  return saveStrategyRevision(name, { roles, policy, description }, ctx);
+}
+
+function writeRevision(name, { roles, policy, description = '', provenance = null }, { dir } = {}) {
+  const revs = listRevisions(name, { dir });
+  const rev = revs.length ? Math.max(...revs) + 1 : 1;
+  const doc = {
+    name, revision: rev, created: new Date().toISOString(), description,
+    roles, policy, ...(provenance ? { provenance } : {})
+  };
+  fs.mkdirSync(strategyDir(name, dir), { recursive: true });
+  const file = revFile(name, rev, dir);
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n', { mode: 0o644 });
+  fs.renameSync(tmp, file);
+  const idx = loadStrategyIndex({ dir });
+  idx.strategies[name] = { latest: rev, description: doc.description, updated: doc.created };
+  const saved = saveStrategyIndex({ ...idx }, { dir });
+  return { ok: true, name, revision: rev, file, backup: saved.backup };
+}
+
+export function saveStrategyRevision(name, input = {}, ctx = {}) {
+  if (!strategyNameOk(name)) return { ok: false, errors: ['name must contain 1–32 lowercase letters, digits, or hyphens'] };
+  const v = validateStrategyInput(input, ctx);
+  if (!v.ok) return { ok: false, errors: v.errors };
+  const desc = typeof input.description === 'string' ? input.description : '';
+  return writeRevision(name, { roles: v.roles, policy: v.policy, description: desc }, ctx);
+}
+
+// Verbatim migration snapshot: preserves the current global config exactly
+// (identical semantics is the requirement), recording registry/live drift as
+// warnings in provenance instead of refusing. Only the first revision of a
+// name can be a snapshot; every later revision goes through the strict gate.
+export function snapshotGlobalAsRevision(name, { description = '', providers = [], agents = [], scannedAgents = false } = {}, { dir } = {}) {
+  if (!strategyNameOk(name)) return { ok: false, errors: ['name must contain 1–32 lowercase letters, digits, or hyphens'] };
+  if (listRevisions(name, { dir }).length) {
+    return { ok: false, errors: [`strategy "${name}" already exists; save a new revision instead`] };
+  }
+  const global = loadRoles();
+  const normalized = normalizeRoles(global);
+  const policy = normalizeStrategyPolicy({
+    decision: { primary: 'jev-decision', highImpactHoldOnEscalate: true },
+    execution: { maxDirectExecutionMinutes: 30, maxDirectExecutionCostUsd: 5 },
+    validation: { reviewerPolicy: 'mandatory', reverifyDays: 14 }
+  });
+  const v = validateStrategyInput({ roles: normalized, policy }, { providers, agents });
+  const written = writeRevision(name, {
+    roles: normalized, policy, description,
+    provenance: {
+      migratedFrom: 'data/roles.json',
+      validatedAt: new Date().toISOString(),
+      scannedAgents,
+      warnings: v.ok ? [] : v.errors
+    }
+  }, { dir });
+  return { ...written, warnings: v.ok ? [] : v.errors };
+}
+
+// Shallow stored-JSON diff between two revisions: role provider/model,
+// profiles, and policy leaves. Compares what is stored, never live state.
+export function diffRevisions(name, from, to, { dir } = {}) {
+  const a = loadStrategyRevision(name, from, { dir });
+  const b = loadStrategyRevision(name, to, { dir });
+  if (!a || !b) return { ok: false, errors: ['both revisions must exist'] };
+  const out = [];
+  const push = (p, x, y) => { if (JSON.stringify(x) !== JSON.stringify(y)) out.push({ path: p, from: x ?? null, to: y ?? null }); };
+  for (const id of ROLES) {
+    const ra = (a.roles.roles || {})[id] || {};
+    const rb = (b.roles.roles || {})[id] || {};
+    push(`roles.${id}.provider`, ra.provider || '', rb.provider || '');
+    push(`roles.${id}.model`, ra.model || '', rb.model || '');
+    push(`roles.${id}.fallback`, ra.fallback || [], rb.fallback || []);
+    if (ra.reasoningEffort !== rb.reasoningEffort) push(`roles.${id}.reasoningEffort`, ra.reasoningEffort ?? null, rb.reasoningEffort ?? null);
+  }
+  push('roles.orchestratorProfiles', a.roles.orchestratorProfiles || {}, b.roles.orchestratorProfiles || {});
+  const flat = (o, pfx, acc) => {
+    for (const [k, v] of Object.entries(o || {})) {
+      if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, `${pfx}.${k}`, acc);
+      else acc[`${pfx}.${k}`] = v;
+    }
+    return acc;
+  };
+  const pa = flat(a.policy, 'policy', {});
+  const pb = flat(b.policy, 'policy', {});
+  for (const k of new Set([...Object.keys(pa), ...Object.keys(pb)])) push(k, pa[k] ?? null, pb[k] ?? null);
+  if (a.description !== b.description) push('description', a.description || '', b.description || '');
+  return { ok: true, name, from, to, changes: out };
+}
+
+// Bind a project to a validated revision, or null to clear back to global.
+// knownProjects guards against typos; pass [] to skip the check.
+export function assignStrategy(project, ref = {}, { dir, knownProjects = null } = {}) {
+  if (typeof project !== 'string' || !project) return { ok: false, errors: ['project is required'] };
+  if (Array.isArray(knownProjects) && !knownProjects.includes(project)) {
+    return { ok: false, errors: [`unknown project "${project}"`] };
+  }
+  if (ref == null || ref.strategy == null) {
+    const idx = loadStrategyIndex({ dir });
+    if (!idx.assignments[project]) return { ok: true, cleared: true, project };
+    delete idx.assignments[project];
+    const saved = saveStrategyIndex(idx, { dir });
+    return { ok: true, cleared: true, project, backup: saved.backup };
+  }
+  const { strategy, revision } = ref;
+  if (!strategyNameOk(strategy)) return { ok: false, errors: ['strategy name is invalid'] };
+  const revs = listRevisions(strategy, { dir });
+  if (!revs.includes(Number(revision))) return { ok: false, errors: [`revision ${strategy}/rev-${revision} does not exist`] };
+  if (Number(revision) !== Math.max(...revs)) {
+    return { ok: false, errors: [`revision ${strategy}/rev-${revision} is superseded by rev-${Math.max(...revs)}; assign the latest`] };
+  }
+  const idx = loadStrategyIndex({ dir });
+  idx.assignments[project] = { strategy, revision: Number(revision) };
+  const saved = saveStrategyIndex(idx, { dir });
+  return { ok: true, project, strategy, revision: Number(revision), backup: saved.backup };
+}
+
+export function listStrategies({ dir } = {}) {
+  const idx = loadStrategyIndex({ dir });
+  const strategies = {};
+  for (const [name, meta] of Object.entries(idx.strategies)) {
+    strategies[name] = { ...meta, revisions: listRevisions(name, { dir }) };
+  }
+  return { strategies, assignments: idx.assignments };
+}
+
+// Project-aware role resolution for the scheduler. Bound project → the
+// assigned revision's stored roles; anything else → loadRoles() (global).
+// The returned shape matches loadRoles() so `roles.roles || roles` keeps working.
+export function readRolesForProject(project, { dir } = {}) {
+  const fallback = () => ({ source: 'global', roles: loadRoles() });
+  if (typeof project !== 'string' || !project) return fallback();
+  const idx = loadStrategyIndex({ dir });
+  const ref = idx.assignments[project];
+  if (!ref) return fallback();
+  const rev = loadStrategyRevision(ref.strategy, ref.revision, { dir });
+  if (!rev) return fallback();
+  return { source: { strategy: ref.strategy, revision: ref.revision }, roles: rev.roles };
+}

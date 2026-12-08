@@ -47,6 +47,7 @@ import * as RV from './role-validate.mjs';
 import { roleCapabilities } from './role-capabilities.mjs';
 import { DEFAULT_PROFILE, orchestratorProfiles } from './orchestrator-owner.mjs';
 import * as RR from './role-runtime.mjs';
+import * as ST from './strategy-store.mjs';
 import { assignProjectAgents } from './projects.mjs';
 import { scanProject, lintDocs } from './context.mjs';
 import { verifyAgent } from './verify.mjs';
@@ -949,6 +950,55 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/roles/usage' && req.method === 'GET') {
       return json(res, 200, { ok: true, usage: RR.readModelUse({ limit: Number(url.searchParams.get('limit')) || 100 }) });
+    }
+    // Versioned AI strategies: immutable role+policy revisions with per-project
+    // assignment. Unbound projects keep the global roles.json behavior.
+    if (url.pathname === '/api/strategies' && req.method === 'GET') {
+      return json(res, 200, { ok: true, ...ST.listStrategies() });
+    }
+    if (url.pathname === '/api/strategies' && req.method === 'POST') {
+      const b = await body(req);
+      const result = ST.createStrategy(b && b.name, { description: b && b.description, from: b && b.from },
+        { providers: PR.loadProviders().providers, agents: (await state()).scan.agents || [] });
+      if (!result.ok) return json(res, 400, { ok: false, errors: result.errors });
+      return json(res, 200, { ok: true, ...result });
+    }
+    if (url.pathname === '/api/strategies/assignments' && req.method === 'GET') {
+      return json(res, 200, { ok: true, assignments: ST.listStrategies().assignments });
+    }
+    if (url.pathname === '/api/strategies/assign' && req.method === 'POST') {
+      const b = await body(req);
+      const projects = ((await state()).scan.projects || []).map((p) => p.name);
+      const ref = !b || b.strategy == null ? { strategy: null } : { strategy: b.strategy, revision: b.revision };
+      const result = ST.assignStrategy(b && b.project, ref, { knownProjects: projects });
+      if (!result.ok) return json(res, 400, { ok: false, errors: result.errors });
+      return json(res, 200, { ok: true, ...result });
+    }
+    if (url.pathname.startsWith('/api/strategies/') && url.pathname.endsWith('/diff') && req.method === 'GET') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/strategies/'.length, -'/diff'.length)); } catch {}
+      const result = ST.diffRevisions(name, Number(url.searchParams.get('from')), Number(url.searchParams.get('to')));
+      if (!result.ok) return json(res, 404, { ok: false, errors: result.errors });
+      return json(res, 200, { ok: true, ...result });
+    }
+    if (url.pathname.startsWith('/api/strategies/') && url.pathname.endsWith('/revisions') && req.method === 'POST') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/strategies/'.length, -'/revisions'.length)); } catch {}
+      const b = await body(req);
+      const result = ST.saveStrategyRevision(name, { roles: b && b.roles, policy: b && b.policy, description: b && b.description },
+        { providers: PR.loadProviders().providers, agents: (await state()).scan.agents || [] });
+      if (!result.ok) return json(res, 400, { ok: false, errors: result.errors });
+      return json(res, 200, { ok: true, ...result });
+    }
+    if (url.pathname.startsWith('/api/strategies/') && req.method === 'GET') {
+      let name = '';
+      try { name = decodeURIComponent(url.pathname.slice('/api/strategies/'.length)); } catch {}
+      if (!name || name.includes('/')) return json(res, 404, { ok: false, error: 'unknown strategy' });
+      const revisions = ST.listRevisions(name);
+      if (!revisions.length && !ST.listStrategies().strategies[name]) return json(res, 404, { ok: false, error: 'unknown strategy' });
+      const latest = revisions.length ? Math.max(...revisions) : null;
+      return json(res, 200, { ok: true, name, revisions, latest,
+        revision: latest === null ? null : ST.loadStrategyRevision(name, latest) });
     }
 
     // A project's own app icon, found by the scanner. Only the path the scan

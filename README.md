@@ -867,6 +867,20 @@ Model use is logged to `<state>/model-usage.jsonl` (`/api/roles/usage`) with con
 model and fallback transitions. Modules: `src/role-config.mjs`, `src/role-apply.mjs`,
 `src/role-validate.mjs`, `src/role-runtime.mjs`.
 
+### AI Strategies (versioned role configuration)
+
+The Settings tab also hosts **AI Strategies**: named, immutable revisions of the
+whole role configuration plus execution/decision/validation policy
+(`data/strategies/<name>/rev-<N>.json`, assignments in
+`data/strategies/index.json`). Revisions are validated on save (same gate as
+role Apply), compared as stored-JSON diffs, and assigned per project; unbound
+projects keep the global `roles.json` behavior. The scheduler resolves the
+bound revision per job (`readRolesForProject`, fallback `loadRoles`). API:
+`GET/POST /api/strategies`, `POST /api/strategies/:name/revisions`,
+`GET /api/strategies/:name/diff`, `POST /api/strategies/assign`. Migration:
+`node tools/migrate-roles-to-strategy.mjs` snapshots the global config to
+`balanced/rev-1`. Detail: [`docs/prd/2026-12-08-ai-strategy.md`](docs/prd/2026-12-08-ai-strategy.md).
+
 ### Decision and reviewer profiles
 
 Define named profiles in `data/roles.json` under `decisionProfiles` and `reviewerProfiles`.
