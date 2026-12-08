@@ -1,0 +1,42 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-retry-continue-branch",
+  "base": "d0a706866c0de2fa56719428008f2c03916da6e9",
+  "head": "d53b39a287430fd263a0197b9c89638636a89cfb",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/runtimes/agent-dispatch.mjs",
+      "line": 28,
+      "summary": "A rejected continuation base is reported with the prefix \"base\" instead of \"continueFrom\".",
+      "details": "normalizeTaskPackage rewrites dispatchArgErrors output so a bad continueFrom is reported as\n`continueFrom \"--foo\" is not a plain git ref` (src/assessment.mjs:272), but defaultDispatch\nvalidates the merged value under the `base` key, so its detail reads `base \"--foo\" is not a plain\ngit ref`. Behavior is correct in both places (tested: invalid_dispatch_args before any spawn);\nonly the dispatcher's error text can mislead someone debugging which field was rejected."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2111,
+      "summary": "A legacy (non-gate) review job retried after a timeout can now continue from the failed review's own branch.",
+      "details": "The plain decide path computes continueFrom from recommendation.continueFromBranch without\nchecking task.taskType. For a review job whose parent predates the review gate (gate?.jobs does\nnot include it), a timeout with commits yields continueFrom = the review worktree's branch, so\nthe retried reviewer's worktree is created at the failed review's tip (possibly containing a\nhalf-written verdict file) instead of the implementation branch. Review scope is still pinned by\nreviewOf.base/head, so the reviewed diff is unaffected; impact is limited to old persisted state\nand to where the reviewer starts working."
+    }
+  ],
+  "checks": [
+    "node --test test/assessment-plan-recovery.test.mjs test/runtime-adapter.test.mjs test/review-gate.test.mjs -> 153 pass, 0 fail",
+    "npm test -> 2378 tests, 2378 pass, 0 fail",
+    "New-test isolation: the three test files were checked out onto a base worktree at d0a7068; all 9 new tests fail there and pass at head (satisfies the pass-and-fail-on-main criterion)",
+    "Traced recoveryForFailure (src/delegation.mjs:774-776): timeout with commits>0 routes 'same' with continueFromBranch; timeout with 0 commits routes 'other' without it, matching the parameterized tests",
+    "Traced the decide retry path (src/assessment.mjs:2107-2128): duplicate check runs before continueFrom is computed; reassign and 0-commit retry explicitly set continueFrom null over the spread task; missing dispatch step falls back to null (base)",
+    "Verified continueFrom is validated by dispatchArgErrors at package normalization (needs-clarification test) and again in defaultDispatch before any spawn",
+    "Verified taskRevision includes continueFrom only when set (src/assessment.mjs:287), so revision IDs of non-continued tasks are unchanged",
+    "Verified reviewedRefsFor (src/review-gate.mjs:13-24, unchanged) computes base as merge-base(dispatch head, task.base), so a continued run's review diff spans both attempts from the original merge-base; covered by the new real-git worktree test",
+    "Checked the a2a runtime adapter (src/runtimes/a2a.mjs): its dispatch does not consume task.base, so continuation does not change its behavior"
+  ],
+  "unverified": [
+    "Live dispatch through bin/agent-project with a real worktree for an assessment recovery job (runtime-adapter tests mock spawnSync; only the review-gate test creates real worktrees through the mocked exec seam)",
+    "Restart/persistence behavior: replaying a continued lineage from the assessments journal across a process restart",
+    "Behavior with real fleet lanes and JEV in the loop (tests use stubbed deps)"
+  ],
+  "notes": "The diff is surgical (karpathy-guidelines): one new normalized field, one revision component, a\nboolean threaded from recoveryForFailure into the recommendation, and continueFrom computed at\ndecide time from the failed attempt's dispatch branch. The security posture is preserved: the\ncontinuation ref passes the same REF_RE/no-.. guard as base both at submit and immediately before\nargv construction. The acceptance criterion said \"five new tests\" but the diff adds nine (six in\nassessment-plan-recovery, two in runtime-adapter, one in review-gate); all nine pass at head and\nfail on the reviewed base, so the intent (new coverage that fails without the change) is exceeded\nrather than missed. No blocking findings; no new dependencies; only the verdict file was written."
+}

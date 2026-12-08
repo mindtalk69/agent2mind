@@ -1,0 +1,21 @@
+{
+  "verdict": "accept",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-retry-continue-branch",
+  "base": "d0a706866c0de2fa56719428008f2c03916da6e9",
+  "head": "d53b39a287430fd263a0197b9c89638636a89cfb",
+  "findings": [],
+  "checks": [
+    "Inspected exactly git diff d0a706866c0de2fa56719428008f2c03916da6e9 d53b39a287430fd263a0197b9c89638636a89cfb and surrounding normalization, task revision, failure classification, recovery authorization, completion polling, dispatch argument validation, launcher forwarding, and review reference resolution code.",
+    "Confirmed HEAD equals the reviewed head and the implementation changes only the five allowed files, with no new dependencies.",
+    "node --test test/assessment-plan-recovery.test.mjs test/runtime-adapter.test.mjs test/review-gate.test.mjs: 153 passed, 0 failed.",
+    "npm test: 2378 passed, 0 failed, 0 skipped.",
+    "Regression check: exported the reviewed base into an isolated temporary directory and overlaid only the three reviewed test files. The focused suite produced 144 passes and 9 failures, all in added tests, covering continuation selection, automatic and repeated retry, legacy evidence, dispatch argument handling, and review coverage across both attempts. Removed the temporary directory afterward.",
+    "git diff --check d0a706866c0de2fa56719428008f2c03916da6e9 d53b39a287430fd263a0197b9c89638636a89cfb: passed."
+  ],
+  "unverified": [
+    "No live worker timeout and redispatch through the installed external dispatcher was performed; dispatch is exercised through injected/mocked runners, with real temporary Git worktrees for the cumulative review-diff test.",
+    "The regression comparison used the exact supplied reviewed base, not a separately resolved current main branch."
+  ],
+  "notes": "No blocking or nonblocking findings. The implementation reuses the existing timeout recovery classification and dispatch argument validator without widening scope. Recovery retains the original task.base, assigns task.continueFrom from the failed attempt for eligible retries, and clears stale continuation for reassignment or a timeout without commits. Both synchronous and asynchronous dispatch paths use the continuation as --base. Existing reviewedRefsFor behavior continues to derive the review merge-base from task.base; the real-Git regression proves that commits from both attempts remain in the review even when main advances. Reviewed independently against the supplied acceptance criteria and the Karpathy guidelines; no other verdict was consulted. The diff adds nine executed test cases, exceeding the requested five."
+}
