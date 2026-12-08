@@ -35,7 +35,7 @@ const goodPolicy = () => ({
   validation: { reviewerPolicy: 'mandatory', reverifyDays: 14 }
 });
 
-test('default readRoles: bound project resolves the revision, unbound falls back', () => {
+test('default readRoles: bound project resolves the revision, unbound falls back', { todo: 'scheduler wiring reverted 2026-12-08 (pi review B1); restored by the strategies fix task' }, () => {
   const saved = ST.saveStrategyRevision('wired', { roles: goodRoles(), policy: goodPolicy() }, { providers, agents: [] });
   assert.equal(saved.ok, true, (saved.errors || []).join('; '));
   const assigned = ST.assignStrategy('wired-proj', { strategy: 'wired', revision: 1 });

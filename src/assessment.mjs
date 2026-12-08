@@ -16,8 +16,7 @@ import { readLogTail, readRunStatus } from './completion.mjs';
 import { materializeArtifacts } from './artifact-commit.mjs';
 import { getAdapter } from './runtime-adapter.mjs';
 import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
-import { roleConfig } from './role-config.mjs';
-import { readRolesForProject } from './strategy-store.mjs';
+import { loadRoles, roleConfig } from './role-config.mjs';
 import { resolveOwner } from './orchestrator-owner.mjs';
 import { resolveDecisionProfile } from './decision-profile.mjs';
 import { resolveReviewerProfile } from './reviewer-profile.mjs';
@@ -1133,9 +1132,7 @@ export function createAssessor(overrides = {}) {
       }
       return adapter.dispatch({ ...input, exec: overrides.execDispatch || execAsync });
     }),
-    // Project-aware: a bound strategy revision supplies the roles, anything
-    // unbound falls back to the global roles.json (today's behavior).
-    readRoles: overrides.readRoles || ((opts) => readRolesForProject(opts && opts.project)),
+    readRoles: overrides.readRoles || loadRoles,
     readVerdicts: overrides.readVerdicts || ((jobs) => readVerdicts(jobs, { exec: overrides.exec })),
     readProcessLines: overrides.readProcessLines || readProcessLines,
     readRunStatus: overrides.readRunStatus || ((root, branch) => readRunStatus(root, branch, { exec: overrides.exec })),
@@ -1742,7 +1739,7 @@ export function createAssessor(overrides = {}) {
           { requires: ['capacity'] }) };
       }
       if (planGate) {
-        const roles = deps.readRoles({ project: plan.project });
+        const roles = deps.readRoles();
         const marked = markDispatched(plan, {
           taskId: planTaskId, agent: local.proposed.agent, model: local.proposed.model,
           attemptId: job.id, at: iso(deps.now()),
@@ -2368,12 +2365,10 @@ export function createAssessor(overrides = {}) {
         }
       }
       // Review the results just ingested, without recursively reviewing review jobs.
-      // Each job resolves roles through its own project: bound strategies
-      // supply the revision, unbound projects use the global roles.
+      const roles = deps.readRoles();
+      const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
       reviewGate: for (let job of store.list()) {
         if (job.state !== 'verifying' || job.task.taskType === 'review') continue;
-        const roles = deps.readRoles({ project: job.task.project });
-        const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
         // The plan gate's rule keeps high-impact work at automatic review or higher.
         const gated = requiresReview(job.task, reviewerPolicy);
         if (!gated && reviewerPolicy !== 'advisory') continue;
