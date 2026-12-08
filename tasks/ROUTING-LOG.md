@@ -435,3 +435,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | codex | core | R3 files | re-landed | R3 held by gate race; rp-r3-reviewer-profiles-b cherry-picks 8d6bf3f
 2026-12-08 | codex | core | src/quality-gate.mjs src/hermes-cli.mjs test/quality-gate.test.mjs | merged | Q3 follow-up; opencode accept; orchestrator manual gate pass (2397->2400)
 2026-12-08 | codex | core | src/reviewer-profile.mjs src/role-config.mjs src/review-gate.mjs src/assessment.mjs + tests | merged | role-profiles R3 reviewer profiles; opencode + pi accept (pi S1 invalid sole default, opencode N1 docs -> follow-up); manual gate 2397->2413
+2026-12-08 | codex | core | src/assessment.mjs src/review-gate.mjs mcp/capabilities.mjs test/quality-gate-lease.test.mjs | dispatched | gate lease + git error detail + regate decision
