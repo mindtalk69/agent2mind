@@ -1123,7 +1123,9 @@ export function createAssessor(overrides = {}) {
     ranking: overrides.ranking || modelgrepRanking,
     exec: overrides.exec,
     runQualityGate: overrides.runQualityGate ?? null,
-    jev: (input, profile) => (overrides.assess || assess)(input, { ...base, ...(profile ? { profile } : {}) }),
+    // The MS Decision role travels as an explicit config so a bound project's
+    // revision — not the global roles — decides the model and settings.
+    jev: (input, profile, msRole) => (overrides.assess || assess)(input, { ...base, ...(profile ? { profile } : {}), ...(msRole ? { role: msRole } : {}) }),
     dispatch: overrides.dispatch || ((input) => {
       let adapter;
       try { adapter = getAdapter(input.lane); }
@@ -1602,8 +1604,13 @@ export function createAssessor(overrides = {}) {
         const decision = `Assign ${local.proposed.agent}/${local.proposed.model}${local.proposed.reasoning ? ' (' + local.proposed.reasoning + ')' : ''} through ${local.proposed.runtime || 'agent-dispatch'}. Only assigned, ready, dispatchable lanes were considered; external evidence is advisory.${externalMissing ? ' External evidence was unavailable for this candidate.' : ''}`;
         // F1: the decision profile resolves against the task's own project, so
         // a bound strategy's decision profile is the one JEV is asked under.
-        const decisionProfile = resolveDecisionProfile(fleet?.policy, deps.readRoles({ project: t.project ?? job.project }));
+        // pi B1: the MS Decision role resolves against the same roles document,
+        // so a bound strategy's ms-decision model and settings apply to the call.
+        const projectRoles = deps.readRoles({ project: t.project ?? job.project });
+        const decisionProfile = resolveDecisionProfile(fleet?.policy, projectRoles);
         if (!decisionProfile.ok) return { ok: true, job: block(job, decisionProfile.error, ['orchestrator-decision'], 'awaiting-orchestrator') };
+        let msRole;
+        try { msRole = roleConfig(projectRoles.roles || projectRoles, 'ms-decision'); } catch { msRole = undefined; }
         let res;
         try {
           res = await deps.jev({
@@ -1614,7 +1621,7 @@ export function createAssessor(overrides = {}) {
               projectRoot: t.projectRoot, taskType: t.taskType, capabilities: t.capabilities, lanes: local.shortlist, agents: caps.agents, historyLimit: deps.config.assessor?.historyLimit
             },
             coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id), capabilitySnapshot: local.registryVersion }
-          }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name });
+          }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name }, msRole);
         } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
         const accepted = !!(res && res.ok && res.outcome === 'accept');
         verification = { key, outcome: accepted ? 'accept' : res && res.ok && res.outcome === 'escalate' ? 'escalate' : 'unavailable', error: res && res.error ? res.error : null, probability: res ? res.probability ?? null : null, confidence: res ? res.confidence ?? null : null, provider: res?.provider ?? null, model: res?.model ?? null, fetchedAt: res?.fetchedAt ?? null, via: res?.via ?? null };
@@ -1977,10 +1984,14 @@ export function createAssessor(overrides = {}) {
       const recoveryFleet = deps.readFleet(job.task.projectRoot);
       // F1: recovery-path JEV also decides under the failed job's project, so a
       // bound strategy's decision profile applies to the recovery check too.
-      const decisionProfile = resolveDecisionProfile(recoveryFleet?.policy, deps.readRoles({ project: job.project ?? job.task?.project }));
+      // pi B1: the MS Decision role resolves against the same roles document.
+      const recoveryRoles = deps.readRoles({ project: job.project ?? job.task?.project });
+      const decisionProfile = resolveDecisionProfile(recoveryFleet?.policy, recoveryRoles);
       if (!decisionProfile.ok) {
         return { ok: true, job: report(job, 'awaiting-orchestrator', decisionProfile.error, { requires: ['orchestrator-decision'] }) };
       }
+      let msRole;
+      try { msRole = roleConfig(recoveryRoles.roles || recoveryRoles, 'ms-decision'); } catch { msRole = undefined; }
       let jev;
       try {
         jev = await deps.jev({
@@ -1992,7 +2003,7 @@ export function createAssessor(overrides = {}) {
             projectRoot: job.task.projectRoot, taskType: job.task.taskType, capabilities: job.task.capabilities, lanes, agents: deps.readCaps()?.agents, historyLimit: deps.config.assessor?.historyLimit
           },
           coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes', capabilitySnapshot: deps.readRegistryVersion() }
-        }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name });
+        }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name }, msRole);
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
       // Respect a cancellation, reassessment, or reclaimed completion lease
       // that arrived while JEV was preparing recovery advice.
