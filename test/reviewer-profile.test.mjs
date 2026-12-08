@@ -56,7 +56,7 @@ test('role normalization preserves valid profiles and warns when dropping invali
   }, defaultReviewerProfile: 'invalid' });
   assert.deepEqual(roles.reviewerProfiles, { dedicated: { ...dedicated, fallback: 'hold' }, standard: { mode: 'lanes' } });
   assert.equal(roles.defaultReviewerProfile, 'invalid');
-  assert.deepEqual(resolveReviewerProfile({}, roles), { ok: false, error: 'unknown reviewer profile "invalid"' });
+  assert.deepEqual(resolveReviewerProfile({}, roles), { ok: false, error: 'invalid reviewer profile "invalid": dedicated agent must be a non-empty string other than hermes or jev' });
   assert.equal(warn.mock.callCount(), 1);
   assert.match(warn.mock.calls[0].arguments[0], /Ignoring invalid reviewer profile "invalid"/);
 });
