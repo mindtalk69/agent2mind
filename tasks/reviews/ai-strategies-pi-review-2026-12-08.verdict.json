@@ -1,0 +1,102 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/gpt-6-astra",
+  "task": "ai-strategies",
+  "base": "ad93186fa9a6fb3624d9e3ae0dd5e8491d8c29fc",
+  "head": "194295081db539b5026cd981ba3600ae1b33cf2d",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/strategy-store.mjs",
+      "line": 294,
+      "summary": "The new roles envelope breaks existing scheduler consumers, including unassigned projects.",
+      "details": "loadRoles() returns a roles document, but this reader returns {source, roles: <roles document>}. Both assessment.mjs:1745-1749 (plan.project) and :2375-2379 (job.task.project) still unwrap only once before roleConfig(), so configured roles become DEFAULT_ROLES. Using the base roles file, the effective reviewer changes from opencode-go/glm-5.3-flash with mandatory review to kimi-code/k3.1-pro with automatic review. A routine markDispatched probe produces [T, review:T] with the old reader but only [T] with the new reader. An actual assessor.tick probe likewise skips the mandatory-review path with the default reader. Profile resolvers receiving the envelope also lose top-level profiles. Missing/unreadable revisions reach the same broken fallback. Preserve the loadRoles document contract for both branches, or consistently unwrap at the dependency boundary; test actual dispatch and review gates for bound, unbound, missing and unreadable revisions. test/assessment-strategy.test.mjs:53-59 currently asserts the extra nesting directly and never exercises either gate, explaining the green suite."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "data/strategies/balanced/rev-1.json",
+      "line": 83,
+      "summary": "The shipped migration snapshot adds orchestrator profiles absent from the base roles file.",
+      "details": "All five role entries match 1942950^:data/roles.json, but that source has no orchestratorProfiles. The snapshot adds gemini-lead and gpt-lead, independently of provenance, and drops the source updated field. This is not merely normalization: resolveOwner({orchestrator:'gpt-lead'}, base) returns unknown-profile, whereas the snapshot resolves codex/openai/gpt-6.2-sol. Regenerate the artifact from the exact base configuration, not another live/worktree roles document, and add a checked-in-artifact comparison against the required migration source. Record drift only in provenance as specified."
+    },
+    {
+      "id": "B3",
+      "severity": "blocking",
+      "file": "src/strategy-store.mjs",
+      "line": 178,
+      "summary": "Concurrent writers can overwrite an already published immutable revision.",
+      "details": "writeRevision chooses max(listRevisions)+1 without serialization and publishes with renameSync, which replaces an existing destination. A deterministic two-process probe paused both writers after reading the same directory listing: both snapshotGlobalAsRevision calls returned ok:true/revision:1, but only rev-1.json remained and writer-B replaced writer-A's payload. The public save path uses the same writer. Atomic replacement prevents torn JSON, not immutable publication; an assignment can retain its revision number while its content changes. Serialize revision allocation and index updates across writers, or publish with atomic no-clobber semantics and retry conflicts. Include a concurrent-writer regression test rather than only sequential N+1 assertions."
+    },
+    {
+      "id": "B4",
+      "severity": "blocking",
+      "file": "src/strategy-store.mjs",
+      "line": 301,
+      "summary": "Assigned strategy validation policy is discarded before the scheduler gates can enforce it.",
+      "details": "The save gate accepts policy.validation.reviewerPolicy independently of roles.roles.reviewer.reviewerPolicy, but resolution returns only the roles document and both scheduler gates read only the latter field. A validated, assigned revision with policy.validation.reviewerPolicy='mandatory' and role reviewerPolicy='disabled' resolves to disabled even after correctly unwrapping the roles document, so fixing B1 alone does not enforce the selected strategy's review requirement. The UI explicitly edits the separate policy field. Define and enforce one effective review-policy precedence for assigned revisions, preserving global behavior for unassigned projects, and test contradictory values through both gates. This finding concerns review policy, not the explicitly deferred assessor MS-decision integration."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/strategy-store.mjs",
+      "line": 137,
+      "summary": "Revision reads construct paths before validating the strategy name or revision reference.",
+      "details": "The write destination names are checked, but loadStrategyRevision is also reachable through POST /api/strategies from.strategy and the decoded GET diff name without that check. Instrumented reads confirmed that from.strategy='../outside' and diffRevisions('../outside',1,2) access paths outside the strategies directory. This demonstrates a path-boundary violation, not a demonstrated arbitrary-file disclosure: the later document identity checks still restrict returned data. An assignment entry {} also throws a path TypeError before fallback rather than returning global roles. Validate strategyNameOk(name), a positive integer revision, and binding shape before revFile/path.join; invalid references should produce a controlled error or the documented fallback without filesystem access."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "src/strategy-store.mjs",
+      "line": 79,
+      "summary": "Normalizing before validation silently removes invalid fallback entries instead of rejecting the revision.",
+      "details": "validateStrategyInput passes already-normalized roles to validateRoleAssignment. normalizeRoles removes malformed fallback entries before the existing validator can enforce its explicit no-silent-dropping rule. A probe with Hermes fallback [{provider:'openrouter',model:'bad model'}] was rejected by validateRoleAssignment directly, but accepted by validateStrategyInput with fallback:[]. This saves different recovery behavior from the submitted configuration while reporting successful validation. Validate raw per-role fields with the existing validators before lossy normalization and assert malformed fallback input creates neither a revision nor an index change."
+    },
+    {
+      "id": "S3",
+      "severity": "should-fix",
+      "file": "public/strategies.js",
+      "line": 110,
+      "summary": "Choosing 'new' immediately reselects an existing strategy and saves into that strategy instead.",
+      "details": "The change handler sets selected='' and calls load(false), whose !selected branch immediately chooses the first existing strategy. With the shipped balanced strategy, a fake-DOM execution of the exact target script selected 'new', typed fresh-name, and clicked Save; the POST went to /api/strategies/balanced/revisions, not to a new strategy. The name field is ignored because selected again names an existing strategy. Preserve an explicit new-strategy state across reload/render and add an interaction test with at least one pre-existing strategy. The target UI tests inspect source strings, so they cannot detect this behavior."
+    },
+    {
+      "id": "S4",
+      "severity": "should-fix",
+      "file": "public/strategies.js",
+      "line": 126,
+      "summary": "The UI reconstructs only part of the saved roles document and loses decision/reviewer profiles.",
+      "details": "GET /api/roles returns only the roles map; the second request supplies only effective orchestrator profiles. rolesDoc consequently omits decisionProfiles, defaultDecisionProfile, reviewerProfiles and defaultReviewerProfile even when configured globally. Saving a snapshot of an existing strategy can therefore remove dedicated-reviewer/default-decision configuration rather than preserve the saved global document. The orchestrator endpoint also includes the synthetic default profile rather than only stored profile fields. Snapshot the complete saved document server-side, or expose and faithfully preserve its full supported shape; verify a snapshot containing named/default decision and reviewer profiles."
+    },
+    {
+      "id": "S5",
+      "severity": "should-fix",
+      "file": "src/strategy-store.mjs",
+      "line": 231,
+      "summary": "Compare reports no differences for material stored role and profile changes.",
+      "details": "diffRevisions compares provider/model/fallback/reasoningEffort, orchestratorProfiles, policy and description, but omits reviewer.reviewerPolicy, timeoutMs, retries, temperature, maxTokens, defaultOrchestratorProfile and decision/reviewer profile fields. A probe saved two valid revisions differing in reviewerPolicy (disabled to mandatory) and Hermes timeoutMs; diffRevisions returned ok:true, changes:[]. The UI then displays 'no differences' despite execution/review changes. Compare all supported stored configuration leaves, excluding only intentionally documented revision/provenance metadata, and test each role/profile field family."
+    }
+  ],
+  "checks": [
+    "Resolved exact review refs: base ad93186fa9a6fb3624d9e3ae0dd5e8491d8c29fc, head 194295081db539b5026cd981ba3600ae1b33cf2d. Reviewed the exact target public/strategies.js from a git archive because the worktree contains later UI changes.",
+    "Ran npm test in /tmp/a2m-ai-review-1942950: 2454 tests passed, 0 failed, 0 skipped; duration 31070 ms. Output: /tmp/a2m-ai-review-npm-test.log.",
+    "node --check passed for target src/strategy-store.mjs, src/assessment.mjs, src/server.mjs, public/strategies.js and tools/migrate-roles-to-strategy.mjs. package.json defines no lint script.",
+    "Executed roleConfig/requiresReview/markDispatched probes against the base roles file and an assessor.tick comparison using the legacy versus new default reader; reproduced the unassigned-project policy regression and skipped review path.",
+    "Compared target balanced/rev-1.roles against the exact base roles JSON: role entries match; added orchestrator profiles change resolveOwner behavior.",
+    "Executed isolated store probes for missing and simulated EACCES revision reads: they return source='global' with loadRoles nested inside; malformed binding {} throws before fallback.",
+    "Verified index backup behavior by creating and updating an isolated index: update returns an existing index.json.agent2mind.bak.<timestamp>, permissions 600, containing the prior assignments. First creation correctly has no prior file to back up.",
+    "Executed a deterministic two-process same-revision publication race in a temporary directory: both writers succeeded with revision 1; only one payload survived.",
+    "Executed save-gate probes for malformed fallback input and conflicting role/strategy reviewer policies; reproduced silent fallback removal and policy loss.",
+    "Instrumented revision reads to confirm traversal-shaped clone/diff names reach filesystem paths outside the configured strategies directory.",
+    "Ran the exact target strategies.js in a fake DOM with stubbed endpoint responses: choosing new and entering fresh-name posted to balanced/revisions. No live configuration endpoints were called.",
+    "Saved two valid revisions with different reviewerPolicy and timeoutMs; diffRevisions returned an empty changes array.",
+    "Inspected target UI interpolation and endpoint wiring. Names, projects, assignment labels, diff paths and diff values are escaped; statuses use textContent. Revision options come from parsed numeric filenames. No target-commit XSS defect was established."
+  ],
+  "unverified": [
+    "No real-browser layout/accessibility or authenticated live-server HTTP integration test was run; UI behavior was exercised with a fake DOM and routes were inspected in source.",
+    "No live fleet dispatch, provider calls, credentials changes or assignment changes were performed. Network/provider behavior is outside this isolated review.",
+    "The race probe covers competing processes sharing a local filesystem, not filesystem-crash durability or remote-filesystem semantics."
+  ],
+  "notes": "Reviewed independently against the requested immutable commits, not worktree HEAD. The missing-index-backup suspicion is disputed: src/strategy-store.mjs:116-119 backs up every nonempty existing index via backupFile before replacement, and the mode/content probe passed. Individual writes use temporary files plus rename, but that does not provide the concurrency/immutability guarantee in B3. Passing tests do not prove the scheduler contract: the added scheduler test calls only deps.readRoles, and the target UI tests are source-text checks. The PRD explicitly defers assessor MS-decision project scoping, so that omission is not reported as a defect. Only this verdict file is written in the worktree; implementation files and branch history remain untouched."
+}
