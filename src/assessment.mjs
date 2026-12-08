@@ -1116,6 +1116,7 @@ export function createAssessor(overrides = {}) {
     modelgrep: overrides.modelgrep || null,
     ranking: overrides.ranking || modelgrepRanking,
     exec: overrides.exec,
+    runQualityGate: overrides.runQualityGate ?? null,
     jev: (input, profile) => (overrides.assess || assess)(input, { ...base, ...(profile ? { profile } : {}) }),
     dispatch: overrides.dispatch || ((input) => {
       let adapter;
@@ -1309,7 +1310,7 @@ export function createAssessor(overrides = {}) {
         const gate = job.steps.reviewGate;
         refs = gate?.base && gate?.head ? { base: gate.base, head: gate.head }
           : await reviewedRefsFor(job, { exec: deps.exec });
-        result = await runQualityGate({ ...refs, repoRoot: task.projectRoot, target: task.base || 'main',
+        result = await deps.runQualityGate({ ...refs, repoRoot: task.projectRoot, target: task.base || 'main',
           verify: task.verify, config, exec: deps.exec });
       } catch (error) {
         result = { ok: false, rungs: [{ id: 'verify', ok: false, cmd: task.verify, exitCode: null,
@@ -2355,7 +2356,7 @@ export function createAssessor(overrides = {}) {
             }
           }
           let qualityRefs;
-          if (job.task.taskType !== 'research') {
+          if (deps.runQualityGate && job.task.taskType !== 'research') {
             const config = qualityConfig(fleet);
             if (config.enabled !== false) {
               const qualityGate = job.steps.qualityGate;
@@ -2676,7 +2677,7 @@ function watchedFileVersion(file) {
 
 export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null,
   watch = fs.watch, debounceMs = 250 } = {}) {
-  const a = assessor || createAssessor();
+  const a = assessor || createAssessor({ runQualityGate });
   const store = a.deps?.store;
   const storeFile = store?.file;
   const worktreeWatchers = new Map();

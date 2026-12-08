@@ -10,6 +10,7 @@ import { qualityConfig, runQualityGate } from '../src/quality-gate.mjs';
 
 const state = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-quality-state-'));
 after(() => fs.rmSync(state, { recursive: true, force: true }));
+process.env.AGENT2MIND_AGENT_HOME = state;
 process.env.AGENT2MIND_STATE = state;
 process.env.AGENT2MIND_DATA = state;
 const { createAssessor, createAssessmentStore } = await import('../src/assessment.mjs');
@@ -155,15 +156,15 @@ test('a project without a suite still runs verify', async (t) => {
   f.cleaned();
 });
 
-function supervisor(t, { taskType = 'core', qualityLadder, qualityGate, ...options } = {}) {
-  const f = fixture(t, options);
+function supervisor(t, { taskType = 'core', qualityLadder, qualityGate, runQualityGate } = {}) {
+  const f = fixture(t);
   const lane = { agent: 'peer', model: 'peer-model', provider: 'peer', capabilities: ['review'], ready: true, dispatchable: true };
   fs.mkdirSync(path.join(f.repoRoot, 'docs/agents'), { recursive: true });
   fs.writeFileSync(path.join(f.repoRoot, 'docs/agents/fleet.json'), JSON.stringify({ lanes: [lane], policy: { qualityLadder } }));
   const store = createAssessmentStore({ file: path.join(f.dir, 'jobs.jsonl') });
   const events = [];
   const assessor = createAssessor({
-    store, exec: f.exec, readEvents: () => [], readProviderCredits: () => null,
+    store, exec: f.exec, runQualityGate, readEvents: () => [], readProviderCredits: () => null,
     readRoles: () => ({ reviewer: { provider: lane.provider, model: lane.model, reviewerPolicy: 'mandatory' } }),
     readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [{ id: lane.agent, enabled: true, ready: true,
       dispatchable: true, currentModel: lane.model, models: [{ id: lane.model, available: true }], capacity: { status: 'idle' } }] }),
@@ -185,30 +186,43 @@ async function waitFor(predicate) {
   assert.fail('quality gate did not reach the expected state');
 }
 
-test('the supervisor resumes a persisted running gate once and selects reviewers after it passes', async (t) => {
+test('an assessor without a gate goes straight to review', async (t) => {
+  const s = supervisor(t);
+  await s.tick();
+  assert.equal(s.job().steps.qualityGate, undefined);
+  assert.equal(s.job().steps.reviewGate.head, s.head);
+  assert.equal(s.reviews().length, 1);
+  assert.deepEqual(s.calls, []);
+});
+
+test('an assessor resumes a persisted running gate once and selects reviewers after it passes', async (t) => {
+  const calls = [];
   let finish;
   const pending = new Promise((resolve) => { finish = resolve; });
-  t.after(() => finish({ stdout: '# tests 10' }));
+  t.after(() => finish({ ok: true }));
   const s = supervisor(t, { qualityGate: { status: 'running', at: '2026-12-01T00:00:00.000Z' },
-    answer: ({ cmd, verify }) => cmd === verify ? pending : { stdout: '# tests 10' } });
+    runQualityGate: ({ base, head }) => {
+      calls.push({ base, head });
+      return pending;
+    } });
   await s.tick();
-  await waitFor(() => s.calls.length === 1);
+  await waitFor(() => calls.length === 1);
   await s.tick();
   assert.equal(s.job().steps.qualityGate.status, 'running');
   assert.equal(s.job().steps.reviewGate, undefined);
   assert.equal(s.reviews().length, 0);
-  assert.equal(s.calls.length, 1);
-  finish({ stdout: 'verified' });
+  assert.deepEqual(calls, [{ base: s.base, head: s.head }]);
+  finish({ ok: true });
   await waitFor(() => s.job().steps.qualityGate.status === 'passed');
   s.git(s.repoRoot, 'update-ref', 'refs/heads/worker', s.base);
   await s.tick();
   assert.equal(s.job().steps.reviewGate.head, s.head);
   assert.equal(s.reviews()[0].task.reviewOf.head, s.head);
-  s.cleaned();
 });
 
-test('the supervisor blocks a failed gate with the first failing rung reason', async (t) => {
-  const s = supervisor(t, { answer: () => ({ exitCode: 1, stderr: 'verification failed\n' }) });
+test('an assessor blocks a failed gate with the first failing rung reason', async (t) => {
+  const s = supervisor(t, { runQualityGate: async () => ({ ok: false,
+    rungs: [{ id: 'verify', ok: false, exitCode: 1, tail: 'verification failed' }] }) });
   await s.tick();
   assert.equal(s.job().steps.reviewGate, undefined);
   await waitFor(() => s.job().steps.qualityGate.status === 'failed');
@@ -219,18 +233,18 @@ test('the supervisor blocks a failed gate with the first failing rung reason', a
   assert.match(job.summary, /quality gate failed: verify: verification failed$/);
   assert.equal(s.reviews().length, 0);
   assert.deepEqual(s.events.find(({ status }) => status === 'awaiting-orchestrator').data.qualityGate, job.steps.qualityGate);
-  s.cleaned();
 });
 
 for (const [label, options, reviewers] of [
   ['research', { taskType: 'research' }, 1], ['review', { taskType: 'review' }, 0],
   ['disabled', { qualityLadder: { enabled: false } }, 1]
 ]) {
-  test(`the supervisor skips quality checks for ${label}`, async (t) => {
-    const s = supervisor(t, options);
+  test(`an assessor skips quality checks for ${label}`, async (t) => {
+    const calls = [];
+    const s = supervisor(t, { ...options, runQualityGate: (input) => { calls.push(input); } });
     await s.tick();
     assert.equal(s.job().steps.qualityGate, undefined);
     assert.equal(s.reviews().length, reviewers);
-    assert.deepEqual(s.calls, []);
+    assert.deepEqual(calls, []);
   });
 }
