@@ -71,6 +71,7 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
   const counts = { base: null, head: null, merged: null };
   const worktrees = [];
   let dir;
+  let currentRung;
   const git = (cwd, ...args) => exec('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
     { cwd, encoding: 'utf8', timeout: 30_000, maxBuffer });
   const worktree = async (name, ref) => {
@@ -92,37 +93,45 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
   };
   const failure = (error) => ({ exitCode: Number.isInteger(error?.code) ? error.code : null,
     output: [error?.stdout, error?.stderr, error?.message ?? String(error)].filter(Boolean).join('\n') });
-  const run = async (id, cmd, cwd, count) => {
-    const started = Date.now();
-    const { stdout, stderr, exitCode = 0 } = await exec('bash', ['-lc', cmd],
-      { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer });
-    const output = [stdout, stderr].filter(Boolean).join('\n');
-    if (count) {
-      const match = new RegExp(config.testCountPattern, 'm').exec(output);
-      const value = match?.slice(1).find((group) => group !== undefined);
-      if (value !== undefined) counts[count] = Number(value);
-    }
-    // The base suite supplies a count, even when the change fixes a failing base test.
-    return add(id, cmd, Date.now() - started, { exitCode, output, ok: count === 'base' || exitCode === 0 });
+  const startRung = (id, cmd) => {
+    currentRung = { id, cmd, started: Date.now() };
   };
 
   const runRungs = async () => {
+    const { suite, testCountPattern } = config;
+    const countPattern = suite ? new RegExp(testCountPattern, 'm') : null;
+    const run = async (cwd, count) => {
+      const { id, cmd, started } = currentRung;
+      const { stdout, stderr, exitCode = 0 } = await exec('bash', ['-lc', cmd],
+        { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer });
+      const output = [stdout, stderr].filter(Boolean).join('\n');
+      if (count) {
+        const match = countPattern.exec(output);
+        const value = match?.slice(1).find((group) => group !== undefined);
+        if (value !== undefined) counts[count] = Number(value);
+      }
+      // The base suite supplies a count, even when the change fixes a failing base test.
+      return add(id, cmd, Date.now() - started, { exitCode, output, ok: count === 'base' || exitCode === 0 });
+    };
+
     const headTree = await worktree('head', head);
     const { stdout } = await git(headTree, 'rev-parse', '--verify', 'HEAD');
     const pinnedHead = stdout.trim();
-    if (!await run('verify', verify, headTree)) return;
-    const { suite } = config;
+    startRung('verify', verify);
+    if (!await run(headTree)) return;
     if (!suite) {
       add('suite-head', null, 0, { skipped: 'no suite' });
       add('suite-merged', null, 0, { skipped: 'no suite' });
       add('count', null, 0, { skipped: 'no count' });
       return;
     }
+    startRung('suite-head', suite);
     // A verify command may edit files or leave generated tests behind.
     await git(headTree, 'switch', '--detach', '--discard-changes', '--', pinnedHead);
     await git(headTree, 'clean', '-ffdx');
-    if (!await run('suite-head', suite, headTree, 'head')) return;
+    if (!await run(headTree, 'head')) return;
 
+    startRung('suite-merged', suite);
     const mergedTree = await worktree('merged', target);
     const mergeStarted = Date.now();
     try {
@@ -135,9 +144,10 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
       add('suite-merged', suite, Date.now() - mergeStarted, failure(error));
       return;
     }
-    if (!await run('suite-merged', suite, mergedTree, 'merged')) return;
+    if (!await run(mergedTree, 'merged')) return;
+    startRung('count', suite);
     const baseTree = await worktree('base', base);
-    if (!await run('count', suite, baseTree, 'base')) return;
+    if (!await run(baseTree, 'base')) return;
 
     const count = rungs.at(-1);
     const drops = ['head', 'merged'].filter((key) => counts.base !== null && counts[key] !== null && counts[key] < counts.base);
@@ -156,7 +166,9 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     timeoutMs ??= config.timeoutMs;
     await runRungs();
   } catch (error) {
-    add('setup', null, Date.now() - started, failure(error));
+    const { id, cmd, started: rungStarted } = currentRung ?? { id: 'setup', cmd: null, started };
+    const { output, exitCode } = failure(error);
+    add(id, cmd, Date.now() - rungStarted, { ok: false, exitCode: currentRung ? null : exitCode, output });
   } finally {
     for (const tree of worktrees.reverse()) {
       try { await git(repoRoot, 'worktree', 'remove', '--force', '--', tree); }

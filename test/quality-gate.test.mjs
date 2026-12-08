@@ -114,6 +114,36 @@ test('verify failure stops the gate, retains the last 40 lines and removes the w
   f.cleaned();
 });
 
+test('a verify timeout preserves the verify rung and command', async (t) => {
+  const f = fixture(t, { answer: () => {
+    throw Object.assign(new Error('timed out after 250 ms'), { stdout: 'verify started\n' });
+  } });
+  const result = await f.run({ timeoutMs: 250 });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.rungs.map(({ id, cmd, ok, exitCode }) => ({ id, cmd, ok, exitCode })),
+    [{ id: 'verify', cmd: f.verify, ok: false, exitCode: null }]);
+  assert.ok(result.rungs[0].ms >= 0);
+  assert.match(result.rungs[0].tail, /timed out after 250 ms$/);
+  assert.equal(f.calls.length, 1);
+  f.cleaned();
+});
+
+test('a thrown suite error preserves the suite-head rung and command', async (t) => {
+  const f = fixture(t, { answer: ({ cmd, verify }) => {
+    if (cmd !== verify) throw new Error('command output exceeded the buffer limit');
+    return { stdout: 'verify passed' };
+  } });
+  const result = await f.run();
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.rungs.map(({ id, cmd, ok, exitCode }) => ({ id, cmd, ok, exitCode })), [
+    { id: 'verify', cmd: f.verify, ok: true, exitCode: 0 },
+    { id: 'suite-head', cmd: 'npm test', ok: false, exitCode: null }
+  ]);
+  assert.match(result.rungs[1].tail, /command output exceeded the buffer limit$/);
+  assert.equal(f.calls.length, 2);
+  f.cleaned();
+});
+
 test('a merge conflict fails the merged rung and removes both worktrees', async (t) => {
   const f = fixture(t, { conflict: true });
   const result = await f.run();
@@ -163,6 +193,20 @@ test('an invalid head ref fails setup before verify runs', async (t) => {
   assert.equal(result.ok, false);
   assert.deepEqual(result.rungs.map(({ id }) => id), ['setup']);
   assert.match(result.rungs[0].tail, /missing-head-ref/);
+  assert.deepEqual(f.calls, []);
+  f.cleaned();
+});
+
+test('a failure creating the first worktree is recorded as setup', async (t) => {
+  const f = fixture(t);
+  const result = await f.run({ exec: (bin, args, options) => {
+    if (bin === 'git' && args.includes('worktree') && args.includes('add')) throw new Error('worktree unavailable');
+    return f.exec(bin, args, options);
+  } });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.rungs.map(({ id, cmd, ok }) => ({ id, cmd, ok })),
+    [{ id: 'setup', cmd: null, ok: false }]);
+  assert.match(result.rungs[0].tail, /worktree unavailable$/);
   assert.deepEqual(f.calls, []);
   f.cleaned();
 });
