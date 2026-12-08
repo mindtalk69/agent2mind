@@ -22,11 +22,12 @@ export function dispatchBranch(task, agent, run) {
 export function defaultDispatch({ task, lane, job, exec = null }) {
   const bin = path.join(P.ROOT, 'bin', 'agent-project');
   const branch = dispatchBranch(task, lane.agent, job.run);
+  const base = task.continueFrom || task.base;
   // Defense in depth: never hand an option-looking base or timeout to agent-project argv.
-  const argErrors = dispatchArgErrors({ base: task.base, timeout: task.timeout });
+  const argErrors = dispatchArgErrors({ base, timeout: task.timeout });
   if (argErrors.length) return { ok: false, error: 'invalid_dispatch_args', detail: argErrors.join('; '), branch };
   const args = [bin, '--project', task.projectRoot, '--agent', lane.agent, '--brief', task.brief, '--branch', branch, '--bg'];
-  if (task.base) args.push('--base', task.base);
+  if (base) args.push('--base', base);
   if (task.timeout) args.push('--timeout', task.timeout);
   const options = { encoding: 'utf8', timeout: 120000, env: { ...process.env, A2M_ASSESSMENT_ID: job.id } };
   const result = (run) => {
