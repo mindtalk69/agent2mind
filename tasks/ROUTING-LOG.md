@@ -421,3 +421,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | goose | core | src/assessor.mjs src/assessment.mjs + tests | retried | R1 fix3 timed out with 1 commit (a9f8e06) covering B1/B2/S3; orchestrator verified 2369/0 merged onto main; retry->goose (Hermes recommendation) to report and reach the review gate
 2026-12-08 | goose | core | src/assessor.mjs src/assessment.mjs + tests | cancelled | R1 fix3 retry started from fix2 without verified a9f8e06 (continueFromBranch never consumed: brief ql-retry-continue-branch, queued after R1); replaced by fix3b (cherry-pick + report)
 2026-12-08 | goose | core | src/decision-profile.mjs src/role-config.mjs src/assessor.mjs src/assessment.mjs + tests | merged | role-profiles R1 decision profiles (fix3b = a9f8e06); opencode + pi accept (test-strength notes -> follow-up); 2369/0 merged
+2026-12-08 | codex | core | src/assessment.mjs src/runtimes/agent-dispatch.mjs + tests | dispatched | timeout retry continues from worker branch (continueFrom); rule 14 authorize
+2026-12-08 | codex | tests | test/assessment-jev-policy.test.mjs | dispatched | R1 review notes: test strength
