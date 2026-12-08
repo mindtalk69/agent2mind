@@ -343,3 +343,20 @@ test('balanced rev-1 matches the committed roles source verbatim (B2)', () => {
   assert.equal(rev.revision, 1);
   assert.equal(rev.provenance.migratedFrom, 'data/roles.json');
 });
+
+test('saveStrategyRevision: malformed fallback on an unset optional role rejects the save (pi S1)', () => {
+  const roles = goodRoles();
+  roles['ms-decision'] = { fallback: [{ provider: 'openrouter', model: 'bad model' }] };
+  const before = S.listRevisions('t-unset-fallback');
+  const idxBefore = S.loadStrategyIndex();
+  const r = S.saveStrategyRevision('t-unset-fallback', { roles, policy: goodPolicy() }, ctx);
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join('; '), /fallback/);
+  assert.deepEqual(S.listRevisions('t-unset-fallback'), before);
+  assert.deepEqual(S.loadStrategyIndex(), idxBefore);
+  // A truly unset optional role still configures nothing and saves fine.
+  const clean = goodRoles();
+  clean['ms-decision'] = {};
+  const okSave = S.saveStrategyRevision('t-unset-fallback', { roles: clean, policy: goodPolicy() }, ctx);
+  assert.equal(okSave.ok, true, (okSave.errors || []).join('; '));
+});

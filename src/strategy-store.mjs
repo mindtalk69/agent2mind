@@ -11,7 +11,7 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
 import { normalizeRoles, loadRoles, ROLES, REQUIRED_ROLES, REVIEWER_POLICIES } from './role-config.mjs';
-import { validateRoleAssignment, validateOrchestratorProfiles } from './role-validate.mjs';
+import { validateRoleAssignment, validateOrchestratorProfiles, validateEffortAndFallback } from './role-validate.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 
@@ -97,7 +97,15 @@ export function validateStrategyInput(input = {}, { providers = [], agents = [] 
     if (!raw || typeof raw !== 'object') continue;
     const rawProvider = typeof raw.provider === 'string' ? raw.provider.trim() : '';
     const rawModel = typeof raw.model === 'string' ? raw.model.trim() : '';
-    if (!rawProvider && !rawModel) continue; // unset optional role (ms-decision)
+    if (!rawProvider && !rawModel) {
+      // pi S1: an unset optional role (ms-decision) configures nothing, but a
+      // fallback entry it carries is still submitted configuration — a
+      // malformed entry is rejected here, never silently dropped by
+      // normalization (which would apply a shorter fallback list).
+      const fv = validateEffortAndFallback(id, raw, providers, { agents });
+      for (const e of fv.errors) errors.push(`role "${id}": ${e}`);
+      continue;
+    }
     const v = validateRoleAssignment(id, raw, providers, { agents });
     for (const e of v.errors) errors.push(`role "${id}": ${e}`);
   }
