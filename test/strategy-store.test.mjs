@@ -234,3 +234,21 @@ console.log(String(r.revision));
     fs.rmSync(bdir, { recursive: true, force: true });
   }
 });
+
+test('readRolesForProject: strategy reviewerPolicy overrides the stored role (B4)', () => {
+  const roles = goodRoles();
+  roles.reviewer = { provider: 'openrouter', model: 'some/model', reviewerPolicy: 'disabled' };
+  const s = S.saveStrategyRevision('t-pol', { roles, policy: goodPolicy() }, ctx);
+  assert.equal(s.ok, true, (s.errors || []).join('; '));
+  const a = S.assignStrategy('proj-pol', { strategy: 't-pol', revision: 1 });
+  assert.equal(a.ok, true, (a.errors || []).join('; '));
+  try {
+    const r = S.readRolesForProject('proj-pol');
+    assert.equal(RC.roleConfig(r.roles || r, 'reviewer').reviewerPolicy, 'mandatory');
+    assert.deepEqual(S.strategySourceForProject('proj-pol'), { strategy: 't-pol', revision: 1 });
+    // The stored revision is untouched: the override happens at resolution.
+    assert.equal(S.loadStrategyRevision('t-pol', 1).roles.roles.reviewer.reviewerPolicy, 'disabled');
+  } finally {
+    S.assignStrategy('proj-pol', { strategy: null });
+  }
+});

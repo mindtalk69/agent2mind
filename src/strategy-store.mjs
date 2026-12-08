@@ -336,11 +336,20 @@ export function strategySourceForProject(project, { dir } = {}) {
 // assigned revision's stored roles; anything else → loadRoles() (global).
 // B1: returns the roles document itself — the same shape as loadRoles() — so
 // `roles.roles || roles` keeps working and profile resolvers see top-level
+// profiles. B4: the revision's policy.validation.reviewerPolicy overrides
+// the stored role's reviewerPolicy, because both scheduler gates read only
+// that field; an assigned strategy's review choice must be enforced even when
+// the stored role says something weaker.
 export function readRolesForProject(project, { dir } = {}) {
   const source = strategySourceForProject(project, { dir });
   if (source === 'global') return loadRoles();
   const rev = loadStrategyRevision(source.strategy, source.revision, { dir });
   if (!rev) return loadRoles();
   const roles = rev.roles;
+  const want = rev.policy && rev.policy.validation && rev.policy.validation.reviewerPolicy;
+  if (typeof want === 'string' && REVIEWER_POLICIES.includes(want)
+    && roles && roles.roles && roles.roles.reviewer) {
+    roles.roles.reviewer = { ...roles.roles.reviewer, reviewerPolicy: want };
+  }
   return roles;
 }
