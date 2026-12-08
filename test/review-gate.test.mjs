@@ -6,7 +6,7 @@ import path from 'node:path';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
-import { preferredReviewerLane, reviewersFor, reviewTaskFor, renderReviewReport, consistent, readVerdicts } from '../src/review-gate.mjs';
+import { preferredReviewerLane, reviewedRefsFor, reviewersFor, reviewTaskFor, renderReviewReport, consistent, readVerdicts } from '../src/review-gate.mjs';
 import { verdictPathFor } from '../src/review-verdict.mjs';
 import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskPackage, defaultDispatch } from '../src/assessment.mjs';
 import { authorizePlan, authorizeRecovery, createPlanStore, markDispatched, markVerifying, recordFailure } from '../src/plan.mjs';
@@ -162,6 +162,45 @@ test('review package carries the original criteria, exact attempt, verdict, base
   assert.deepEqual(task.acceptance, s.job.task.acceptance);
   assert.match(task.objective, /Implement example/);
   assert.equal(normalizeTaskPackage(task).task.reviewOf.assessmentId, s.job.id);
+});
+
+test('review of a continued run covers both attempts from the original merge-base', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-review-continuation-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'project');
+  const firstWorktree = path.join(dir, 'first');
+  const secondWorktree = path.join(dir, 'second');
+  const git = (cwd, ...args) => childProcess.execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+  const commit = (cwd, file) => {
+    fs.writeFileSync(path.join(cwd, file), `${file}\n`);
+    git(cwd, 'add', file);
+    git(cwd, 'commit', '-qm', file);
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+  fs.mkdirSync(root);
+  git(root, 'init', '-q', '-b', 'main');
+  git(root, 'config', 'user.name', 'Test Worker');
+  git(root, 'config', 'user.email', 'worker@example.test');
+  const originalBase = commit(root, 'base.txt');
+  const failedBranch = 'agent/codex/example';
+  git(root, 'worktree', 'add', '-q', '-b', failedBranch, firstWorktree, 'main');
+  commit(firstWorktree, 'first.txt');
+  commit(root, 'unrelated.txt');
+
+  const { task } = normalizeTaskPackage({ id: 'example', projectRoot: root, base: 'main', continueFrom: failedBranch });
+  const dispatch = await defaultDispatch({ task, lane: { agent: 'codex' }, job: { id: 'retry', run: 2 },
+    exec: async (_command, args) => {
+      const branch = args[args.indexOf('--branch') + 1];
+      const base = args[args.indexOf('--base') + 1];
+      git(root, 'worktree', 'add', '-q', '-b', branch, secondWorktree, base);
+      return {};
+    } });
+  assert.equal(dispatch.ok, true, dispatch.detail);
+  const head = commit(secondWorktree, 'second.txt');
+
+  const review = await reviewedRefsFor({ task, steps: { dispatch } });
+  assert.deepEqual(review, { base: originalBase, head });
+  assert.deepEqual(git(root, 'diff', '--name-only', review.base, review.head).split('\n'), ['first.txt', 'second.txt']);
 });
 
 test('review instructions ask for a verdict with optional prose', (t) => {
