@@ -215,6 +215,8 @@ the shadow cannot override it. Stored-decision replay supports comparison before
 human policy decision. The recorded smoke proves endpoint availability only; there
 is no live routing comparison corpus. See [assessor comparison and replay](docs/assessor-comparison.md).
 
+Decision profiles can opt in to two Laya HTTP providers. Use `laya-local` as a per-project fallback by adding a `decisionProfiles` entry like `{ "provider": "jev", "fallback": ["laya-local"] }` and selecting it with `policy.decision`. It uses `options.endpoint`, then `LAYA_ENDPOINT`, then `http://127.0.0.1:8765/v1/systemone`, with optional bearer authentication from `options.keyFile`. The opt-in `laya-service` uses `options.endpoint` or `https://api.typesafe.ai/v1/systemone` and requires a bearer key from `options.keyFile` or `LAYA_KEY_FILE`. The default profile uses JEV with MS Decision fallback.
+
 ## Which agents can actually use OpenRouter
 
 Verified against each CLI on this machine — not assumed:
