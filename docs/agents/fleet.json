@@ -28,8 +28,7 @@
     },
     "maxConcurrentCeiling": null,
     "qualityLadder": {
-      "enabled": false,
-      "pausedReason": "2026-12-08: two supervisors (7317, 7417) race on a running gate; paused until ql-q3-gate-lease merges; orchestrator runs runQualityGate by hand in line review"
+      "enabled": true
     }
   },
   "lanes": [
