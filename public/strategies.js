@@ -226,19 +226,35 @@
     if (!/^[a-z0-9-]{1,32}$/.test(name)) { setStatus('names use 1–32 lowercase letters, digits or hyphens.', 'err', 'warn'); return; }
     setStatus('saving…', '', 'info');
     try {
-      // S4: snapshot the WHOLE saved global roles document — roles map plus
-      // every stored profile family (orchestratorProfiles, decisionProfiles,
-      // reviewerProfiles) and their defaults — so a snapshot never drops
-      // dedicated-reviewer or default-decision configuration. Only the edited
-      // fields (policy, description) change. The document endpoint carries
-      // stored fields only, never synthetic defaults.
-      const doc = await api('/api/roles/document');
-      const docBody = (doc && doc.document) || {};
-      const rolesDoc = { roles: docBody.roles || {} };
-      for (const key of ['orchestratorProfiles', 'defaultOrchestratorProfile',
-        'decisionProfiles', 'defaultDecisionProfile',
-        'reviewerProfiles', 'defaultReviewerProfile', 'invalidReviewerProfiles']) {
-        if (docBody[key] !== undefined) rolesDoc[key] = docBody[key];
+      // B1: saving into an existing strategy starts from its LOADED revision's
+      // stored roles document (the one shown in the detail panel) — roles map
+      // plus every stored profile family — and changes only the edited policy
+      // and description fields, so the global roles never overwrite it. Only a
+      // new strategy snapshots the WHOLE saved global roles document (S4):
+      // roles map plus every stored profile family (orchestratorProfiles,
+      // decisionProfiles, reviewerProfiles) and their defaults, so a snapshot
+      // never drops dedicated-reviewer or default-decision configuration. Only
+      // the edited fields (policy, description) change. The document endpoint
+      // carries stored fields only, never synthetic defaults.
+      let rolesDoc;
+      if (data.strategies[name]) {
+        const loaded = (detail && detail.name === name && detail.revision && detail.revision.roles)
+          ? detail
+          : await api(`/api/strategies/${encodeURIComponent(name)}`);
+        if (!loaded || !loaded.revision || !loaded.revision.roles) {
+          throw new Error(`revision for "${name}" did not load; not saving.`);
+        }
+        detail = loaded;
+        rolesDoc = JSON.parse(JSON.stringify(loaded.revision.roles));
+      } else {
+        const doc = await api('/api/roles/document');
+        const docBody = (doc && doc.document) || {};
+        rolesDoc = { roles: docBody.roles || {} };
+        for (const key of ['orchestratorProfiles', 'defaultOrchestratorProfile',
+          'decisionProfiles', 'defaultDecisionProfile',
+          'reviewerProfiles', 'defaultReviewerProfile', 'invalidReviewerProfiles']) {
+          if (docBody[key] !== undefined) rolesDoc[key] = docBody[key];
+        }
       }
       const policy = {
         decision: { primary: byId('strat-primary').value, highImpactHoldOnEscalate: true },
