@@ -867,6 +867,27 @@ Model use is logged to `<state>/model-usage.jsonl` (`/api/roles/usage`) with con
 model and fallback transitions. Modules: `src/role-config.mjs`, `src/role-apply.mjs`,
 `src/role-validate.mjs`, `src/role-runtime.mjs`.
 
+### Decision and reviewer profiles
+
+Define named profiles in `data/roles.json` under `decisionProfiles` and `reviewerProfiles`.
+Set `defaultDecisionProfile` and `defaultReviewerProfile` to choose the defaults. A project can
+select profiles by name with `policy.decision` and `policy.reviewer` in `docs/agents/fleet.json`.
+
+Reviewer mode `lanes` selects reviewers from the project's eligible review lanes. Mode `dedicated`
+specifies an `agent` and `model`. If that reviewer cannot be used, `fallback` can be `hold` (the
+default) or `lanes`. Selecting an invalid reviewer profile holds the review gate. With neither
+profile configured, projects keep the existing behavior of JEV decisions with MS Decision as a
+fallback and lane-based review.
+
+```json
+{
+  "decisionProfiles": { "standard": { "provider": "jev", "fallback": ["mai-decision"] } },
+  "defaultDecisionProfile": "standard",
+  "reviewerProfiles": { "standard": { "mode": "lanes" } },
+  "defaultReviewerProfile": "standard"
+}
+```
+
 ## Architecture command center
 
 The Architecture tab (`#architecture`) is a functional mission-control view over the same local state.
@@ -1009,7 +1030,8 @@ The MCP server in `mcp/capabilities.mjs` gives Hermes:
 - `mcp_agent2mind_assessment_submit` — hand Hermes **one** authorized task package; it acknowledges, checks local
   eligibility, fetches Artificial Analysis + modelgrep evidence (cached), consults JEV and dispatches or reports a blocker
 - `mcp_agent2mind_assessment_state` / `assessment_failure` / `assessment_decide` — read assessments, report a confirmed
-  worker failure (recommendation only), record the Orchestrator's accept/cancel/reassess/retry/reassign decision
+  worker failure (recommendation only), or record the Orchestrator's decision. Decisions include
+  `accept`, `cancel`, `reassess`, `retry`, `reassign`, and `regate` (re-run a failed quality gate on the same implementation).
 
 CLI: `node src/cli.mjs hermes submit --task task.json | state | tick | failure | decide | runtime` (see docs/HERMES.md).
 

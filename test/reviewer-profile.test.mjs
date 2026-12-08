@@ -56,7 +56,33 @@ test('role normalization preserves valid profiles and warns when dropping invali
   }, defaultReviewerProfile: 'invalid' });
   assert.deepEqual(roles.reviewerProfiles, { dedicated: { ...dedicated, fallback: 'hold' }, standard: { mode: 'lanes' } });
   assert.equal(roles.defaultReviewerProfile, 'invalid');
-  assert.deepEqual(resolveReviewerProfile({}, roles), { ok: false, error: 'unknown reviewer profile "invalid"' });
+  assert.deepEqual(resolveReviewerProfile({}, roles), { ok: false, error: 'invalid reviewer profile "invalid": dedicated agent must be a non-empty string other than hermes or jev' });
   assert.equal(warn.mock.callCount(), 1);
   assert.match(warn.mock.calls[0].arguments[0], /Ignoring invalid reviewer profile "invalid"/);
+});
+
+test('an invalid sole default reviewer profile holds review', (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const roles = normalizeRoles({ reviewerProfiles: { default: { ...dedicated, model: '' } } });
+  const errors = 'dedicated model must be a non-empty string';
+  const expected = { ok: false, error: `invalid reviewer profile "default": ${errors}` };
+  assert.deepEqual(resolveReviewerProfile({}, roles), expected);
+  assert.deepEqual(roles.invalidReviewerProfiles, { default: errors });
+  assert.deepEqual(resolveReviewerProfile({}, normalizeRoles(roles)), expected);
+});
+
+test('an invalid reviewer profile does not affect the valid project selection', (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const roles = normalizeRoles({
+    reviewerProfiles: { default: { ...dedicated, model: '' }, dedicated }
+  });
+  assert.deepEqual(resolveReviewerProfile({ reviewer: 'dedicated' }, roles), {
+    ok: true, name: 'dedicated', ...dedicated, fallback: 'hold'
+  });
+});
+
+test('normalizing a configuration without reviewer profiles preserves implicit lanes mode', () => {
+  const roles = normalizeRoles({});
+  assert.equal(Object.hasOwn(roles, 'invalidReviewerProfiles'), false);
+  assert.deepEqual(resolveReviewerProfile({}, roles), { ok: true, implicit: true, name: 'default', mode: 'lanes' });
 });

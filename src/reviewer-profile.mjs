@@ -19,13 +19,17 @@ export function validateReviewerProfile(name, profile) {
 }
 
 export function resolveReviewerProfile(policy, roles) {
+  const name = policy?.reviewer ?? roles?.defaultReviewerProfile ?? DEFAULT_PROFILE;
+  if (typeof name !== 'string') return { ok: false, error: 'reviewer profile name must be a string' };
+  const invalidProfiles = roles?.invalidReviewerProfiles;
+  if (invalidProfiles && Object.hasOwn(invalidProfiles, name)) {
+    return { ok: false, error: `invalid reviewer profile "${name}": ${invalidProfiles[name]}` };
+  }
   const profiles = roles?.reviewerProfiles;
   const configured = profiles && Object.keys(profiles).length > 0;
   if (!configured && policy?.reviewer === undefined && roles?.defaultReviewerProfile === undefined) {
     return { ok: true, implicit: true, name: DEFAULT_PROFILE, mode: 'lanes' };
   }
-  const name = policy?.reviewer ?? roles?.defaultReviewerProfile ?? DEFAULT_PROFILE;
-  if (typeof name !== 'string') return { ok: false, error: 'reviewer profile name must be a string' };
   const available = configured ? profiles : DEFAULT_REVIEWER_PROFILES;
   if (!Object.hasOwn(available, name)) return { ok: false, error: `unknown reviewer profile "${name}"` };
   const profile = available[name];

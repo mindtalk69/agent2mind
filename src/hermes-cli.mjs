@@ -25,7 +25,8 @@ const USAGE = `usage: node src/cli.mjs hermes <command>
   dry                                    list agents with an open credit mark
   clear-dry <agent> [--note <text>]      clear an agent's credit mark after top-up
   failure <assessmentId> --summary <text> --stopped   report a confirmed worker failure
-  decide <assessmentId> --decision accept|cancel|reassess|retry|reassign [--by claude]
+  decide <assessmentId> --decision accept|cancel|reassess|retry|reassign|regate [--by claude]
+    regate (re-run a failed quality gate on the same implementation)
   decide <assessmentId> --decision authorize --agent <id> [--model <id>] --note <text> [--by claude]
   proposals [--project p]                list A2A proposals with untrusted request previews
   approve <taskId> --brief <path> [--note <text>]
