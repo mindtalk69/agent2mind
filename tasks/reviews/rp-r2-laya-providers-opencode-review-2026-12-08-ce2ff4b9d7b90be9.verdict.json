@@ -1,0 +1,67 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r2-laya-providers",
+  "base": "db0d20b6a70bb42aafab355fe148c9245cbef9d0",
+  "head": "72ca4488dc1cedcce6bb40b3a0eebe37489a19a3",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessor.mjs",
+      "line": 39,
+      "summary": "LAYA_ENDPOINT and LAYA_KEY_FILE env values bypass the endpoint/keyFile validation that profile options enforce.",
+      "details": "validateDecisionProfile rejects a non-HTTP(S) options.endpoint with a clear invalid_profile error, but the LAYA_ENDPOINT env fallback in layaOptions is applied after validation and never checked. A malformed env value only surfaces later as a generic api_error/unavailable from the failed fetch.\nIt fails safe (the route reports unavailable and fallback continues), so this is a consistency gap, not a correctness failure. Validating or rejecting a malformed LAYA_ENDPOINT the same way would give operators the same diagnostic quality both paths already have."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessor.mjs",
+      "line": 62,
+      "summary": "Fallback Laya routes inherit the primary profile's options regardless of which provider the fallback is.",
+      "details": "layaOptions(route, profile.options) applies the profile's endpoint/keyFile to any Laya route, including fallbacks. A profile like { provider: 'laya-local', fallback: ['laya-service'], options: { endpoint: 'http://localhost:9000/v1/systemone' } } would send the laya-service request to the local endpoint. This is a coherent profile-level options scope and needs deliberate values to misfire, but it is undocumented; one sentence in the README paragraph would remove the surprise."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/jev.mjs",
+      "line": 143,
+      "summary": "The wire payload always declares model 'jev-latest' even when posted to a Laya provider.",
+      "details": "checkDecision builds payload.model = 'jev-latest' before sendDecision, and sendDecision has no provider awareness, so Laya endpoints receive a body claiming the jev-latest model. The systemone-compatible contract evidently tolerates it (the mocked replies parse fine), and the assessor-level result correctly reports model 'laya', so this is a wire-fidelity nicety rather than a bug."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/jev.mjs",
+      "line": 112,
+      "summary": "Coordination events for Laya decisions reuse the jev.check.* event types with to/from set to the Laya provider name.",
+      "details": "Laya routing checks are recorded as jev.check.requested/failed/completed with from/to switched to 'laya-local'/'laya-service' and provider-aware detail text. Deliberate pipeline reuse keeps correlation, redaction and lock handling identical, but any consumer filtering strictly on the JEV event type will see Laya decisions mixed in. The provider name in from/to makes them distinguishable."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/jev.mjs",
+      "line": 166,
+      "summary": "Payload logging is suppressed for all Laya routes, so the replay corpus excludes Laya decisions.",
+      "details": "payloadFile is null unless provider is 'jev' posting to the default hosted endpoint. The inline comment states the reason: replay always re-sends to hosted JEV. Consistent with the recorded-smoke disclaimer in the README, but worth knowing that stored-decision replay cannot compare Laya-served decisions."
+    }
+  ],
+  "checks": [
+    "node --test test/jev.test.mjs test/laya-decision.test.mjs test/decision-profile.test.mjs test/assessor-fallback.test.mjs -> 49 tests, 0 fail",
+    "npm test -> 2431 tests, 0 fail",
+    "Diff scope: exactly the five allowlisted files (README.md, src/jev.mjs, src/decision-profile.mjs, src/assessor.mjs, test/laya-decision.test.mjs); no other files touched",
+    "Acceptance 'no removed test lines': the only test change is the new test/laya-decision.test.mjs; no existing test lines removed",
+    "Acceptance 'no key literal': no API key material in the diff; tests use randomUUID() values",
+    "Acceptance 'no default profile change': DEFAULT_DECISION_PROFILES and resolveDecisionProfile defaults unchanged (default provider jev, fallback mai-decision)",
+    "Acceptance 'no new deps': package.json untouched; only node stdlib (fs, URL.canParse on Node >= 20) and existing fetch",
+    "Traced useJevKey gate: single-argument checkDecision keeps the exact legacy key-read, no_api_key shape (uid/keyPath/hint) and coordination fields; commit 'Preserve single-argument JEV profile checks' matches the code",
+    "Traced confidence path: laya-local reads best.x_jev_confidence with fallback to best.confidence; laya-service keeps JEV-style confidence; matches the x_jev_confidence requirement in docs/research/2026-12-06-laya-decision-provider.md",
+    "Traced secret hygiene: bearer key only sent when configured; results, error bodies, coordination events and assessor results pass through redactKey; payload log skipped for non-JEV-endpoint routes; covered by the 'removes echoes from results and logs' test",
+    "README paragraph (line 218) matches implemented endpoint resolution order, env names, key requirements, and the unchanged default profile"
+  ],
+  "unverified": [
+    "Live behavior against a real Laya server or the hosted api.typesafe.ai endpoint: every HTTP interaction in the review runs against mocked fetch, so real response-shape tolerance, timeouts and 401 handling are covered only by the mock",
+    "LAYA_ENDPOINT / LAYA_KEY_FILE behavior in an actual deployment (S1 covers the validation gap; the happy path is unit-tested)"
+  ],
+  "notes": "The implementation reuses the JEV client cleanly: laya-local (loopback, optional key, x_jev_confidence) and laya-service (hosted, required key) are gated behind validateDecisionProfile endpoint/keyFile checks, share the capability-evidence requirement, redact echoed credentials, and never write payloads to the JEV replay log. Classic single-argument checkDecision behavior is preserved verbatim. Tests cover endpoint precedence, env fallback, key sources, redaction, no-key-unavailable-before-fetch, JEV-to-laya fallback, shared evidence gating and profile validation. Full suite green (2431 pass, 0 fail). Findings S1 (env-var validation gap) and the four notes are non-blocking; the review is an accept."
+}
