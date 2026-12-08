@@ -430,3 +430,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | codex | core | src/quality-gate.mjs src/assessment.mjs test/quality-gate.test.mjs | merged | quality-ladder Q3 gate runner (fix round); opencode + pi accept (S1 rung identity, S2 hermes-cli -> follow-up); 2397/0
 2026-12-08 | codex | core | src/reviewer-profile.mjs src/role-config.mjs src/review-gate.mjs src/assessment.mjs + tests | dispatched | role-profiles R3 reviewer profiles
 2026-12-08 | codex | core | src/quality-gate.mjs src/hermes-cli.mjs test/quality-gate.test.mjs | dispatched | Q3 follow-up: rung identity on mid-run errors; hermes-cli gate
+2026-12-08 | codex | core | src/quality-gate.mjs src/hermes-cli.mjs test/quality-gate.test.mjs | re-landed | Q3 follow-up held by live gate: transient 'setup: cannot resolve reviewed implementation commit' (lookup OK on retry); no re-run path for a failed gate; follow-up-b cherry-picks 0d79040
