@@ -65,7 +65,6 @@ const UNSURE_POLICY_DEFAULTS = Object.freeze({
 const STATUS_ERROR_LIMIT = 5;
 const ORPHAN_GRACE_MS = 2 * 60 * 1000;
 const ORPHAN_CONFIRM_MS = 60 * 1000;
-const qualityGateRuns = new Map();
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
   assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
@@ -1093,6 +1092,7 @@ function appendRoutingLog(projectRoot, line) {
 /* ---------- the pipeline -------------------------------------------------------------------- */
 
 export function createAssessor(overrides = {}) {
+  const qualityGateRuns = new Map();
   const base = { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) };
   const deps = {
     store: overrides.store || createAssessmentStore(),
@@ -1296,7 +1296,7 @@ export function createAssessor(overrides = {}) {
     return { stage, report, block };
   };
   const { stage, report, block } = jobWriters(save);
-  const startQualityGate = (job, config) => {
+  const startQualityGate = (job, fleet) => {
     if (qualityGateRuns.has(job.id)) return;
     const running = stage(job, 'qualityGate', { status: 'running' }, {
       ifCurrent: (current) => isDeepStrictEqual(current, job)
@@ -1307,13 +1307,14 @@ export function createAssessor(overrides = {}) {
       let refs;
       let result;
       try {
+        const config = qualityConfig(fleet, task.projectRoot);
         const gate = job.steps.reviewGate;
         refs = gate?.base && gate?.head ? { base: gate.base, head: gate.head }
           : await reviewedRefsFor(job, { exec: deps.exec });
         result = await deps.runQualityGate({ ...refs, repoRoot: task.projectRoot, target: task.base || 'main',
           verify: task.verify, config, exec: deps.exec });
       } catch (error) {
-        result = { ok: false, rungs: [{ id: 'verify', ok: false, cmd: task.verify, exitCode: null,
+        result = { ok: false, rungs: [{ id: 'setup', ok: false, cmd: null, exitCode: null,
           ms: 0, tail: String(error?.message ?? error).split(/\r?\n/).slice(-40).join('\n') }],
           counts: { base: null, head: null, merged: null } };
       }
@@ -2356,22 +2357,20 @@ export function createAssessor(overrides = {}) {
             }
           }
           let qualityRefs;
-          if (deps.runQualityGate && job.task.taskType !== 'research') {
-            const config = qualityConfig(fleet);
-            if (config.enabled !== false) {
-              const qualityGate = job.steps.qualityGate;
-              if (!qualityGate || qualityGate.status === 'running') {
-                startQualityGate(job, config);
-                continue;
-              }
-              if (qualityGate.status === 'failed') {
-                const rung = qualityGate.rungs.find(({ ok }) => !ok);
-                const reason = rung.tail.trim().split(/\r?\n/).at(-1).trim().slice(0, 300) || `exit ${rung.exitCode ?? 'unknown'}`;
-                block(job, `quality gate failed: ${rung.id}: ${reason}`, ['orchestrator-decision'], 'awaiting-orchestrator', { qualityGate });
-                continue;
-              }
-              if (qualityGate.base && qualityGate.head) qualityRefs = { base: qualityGate.base, head: qualityGate.head };
+          if (deps.runQualityGate && job.task.taskType !== 'research' && fleet?.policy?.qualityLadder?.enabled !== false) {
+            const qualityGate = job.steps.qualityGate;
+            if (!qualityGate || qualityGate.status === 'running') {
+              startQualityGate(job, fleet);
+              continue;
             }
+            if (qualityGate.status === 'failed') {
+              const rung = qualityGate.rungs.find(({ ok }) => !ok);
+              const reason = rung.tail.trim().split(/\r?\n/).at(-1).trim().slice(0, 300) || `exit ${rung.exitCode ?? 'unknown'}`;
+              const outcome = rung.id === 'setup' ? 'error' : 'failed';
+              block(job, `quality gate ${outcome}: ${rung.id}: ${reason}`, ['orchestrator-decision'], 'awaiting-orchestrator', { qualityGate });
+              continue;
+            }
+            if (qualityGate.base && qualityGate.head) qualityRefs = { base: qualityGate.base, head: qualityGate.head };
           }
           if (!gate) {
             // Use the same routing, model and readiness checks as dispatch.

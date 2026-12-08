@@ -71,15 +71,16 @@ function fixture(t, { conflict = false, answer = () => ({ stdout: '# tests 10\n'
 
 test('qualityConfig chooses project defaults and honors all four overrides', (t) => {
   const { repoRoot: root } = fixture(t);
-  const defaults = qualityConfig({ root });
+  const defaults = qualityConfig({}, root);
   assert.deepEqual(defaults, { enabled: true, suite: 'npm test',
     testCountPattern: '^# tests (\\d+)$|test result: ok\\. (\\d+) passed', timeoutMs: 1_200_000 });
-  fs.writeFileSync(path.join(root, 'package.json'), '{}');
   assert.equal(qualityConfig({ root }).suite, null);
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  assert.equal(qualityConfig({}, root).suite, null);
   fs.writeFileSync(path.join(root, 'Cargo.toml'), '[workspace]');
-  assert.equal(qualityConfig({ root }).suite, 'cargo test --workspace');
+  assert.equal(qualityConfig({}, root).suite, 'cargo test --workspace');
   const override = { enabled: false, suite: null, testCountPattern: '^total (\\d+)$', timeoutMs: 250 };
-  assert.deepEqual(qualityConfig({ root, policy: { qualityLadder: override } }), override);
+  assert.deepEqual(qualityConfig({ policy: { qualityLadder: override } }, root), override);
 });
 
 test('verify and suites use detached worktrees for exact head, merged tree and base', async (t) => {
@@ -149,19 +150,49 @@ test('a missing count is recorded as skipped', async (t) => {
 
 test('a project without a suite still runs verify', async (t) => {
   const f = fixture(t);
-  const result = await f.run({ config: qualityConfig({ root: f.repoRoot, policy: { qualityLadder: { suite: null } } }) });
+  const result = await f.run({ config: qualityConfig() });
   assert.equal(result.ok, true);
   assert.equal(f.calls.length, 1);
   assert.deepEqual(result.rungs.map(({ skipped }) => skipped), [undefined, 'no suite', 'no suite', 'no count']);
   f.cleaned();
 });
 
-function supervisor(t, { taskType = 'core', qualityLadder, qualityGate, runQualityGate } = {}) {
+test('an invalid head ref fails setup before verify runs', async (t) => {
   const f = fixture(t);
+  const result = await f.run({ head: 'missing-head-ref' });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.rungs.map(({ id }) => id), ['setup']);
+  assert.match(result.rungs[0].tail, /missing-head-ref/);
+  assert.deepEqual(f.calls, []);
+  f.cleaned();
+});
+
+test('invalid suite configuration records a setup error', async (t) => {
+  const f = fixture(t);
+  const result = await f.run({ config: { ...qualityConfig({}, f.repoRoot), testCountPattern: '[' } });
+  assert.equal(result.ok, false);
+  assert.equal(result.rungs.at(-1).id, 'setup');
+  assert.match(result.rungs.at(-1).tail, /Invalid regular expression/);
+  f.cleaned();
+});
+
+test('worktree removal failure leaves a warning and preserves the passing result', async (t) => {
+  const f = fixture(t);
+  const result = await f.run({ config: qualityConfig(), exec: (bin, args, options) => {
+    if (bin === 'git' && args.includes('remove')) throw new Error('worktree busy');
+    return f.exec(bin, args, options);
+  } });
+  assert.equal(result.ok, true);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /git worktree remove .*: worktree busy$/);
+});
+
+function supervisor(t, { taskType = 'core', qualityLadder, qualityGate, runQualityGate, f = fixture(t) } = {}) {
   const lane = { agent: 'peer', model: 'peer-model', provider: 'peer', capabilities: ['review'], ready: true, dispatchable: true };
   fs.mkdirSync(path.join(f.repoRoot, 'docs/agents'), { recursive: true });
   fs.writeFileSync(path.join(f.repoRoot, 'docs/agents/fleet.json'), JSON.stringify({ lanes: [lane], policy: { qualityLadder } }));
-  const store = createAssessmentStore({ file: path.join(f.dir, 'jobs.jsonl') });
+  const storeDir = fs.mkdtempSync(path.join(f.dir, 'assessor-'));
+  const store = createAssessmentStore({ file: path.join(storeDir, 'jobs.jsonl') });
   const events = [];
   const assessor = createAssessor({
     store, exec: f.exec, runQualityGate, readEvents: () => [], readProviderCredits: () => null,
@@ -173,7 +204,9 @@ function supervisor(t, { taskType = 'core', qualityLadder, qualityGate, runQuali
   const { job } = assessor.submit({ id: 'Q3', project: 'fixture', projectRoot: f.repoRoot, taskType, base: 'main',
     objective: 'Example task', deliverable: 'worker.txt', files: ['worker.txt'], acceptance: ['Pass'], verify: f.verify,
     authorization: { by: 'claude', dispatch: true } });
-  store.put({ ...job, state: 'verifying', steps: { qualityGate, dispatch: { agent: 'codex', branch: 'worker' } } });
+  store.put({ ...job, state: 'verifying', steps: {
+    ...(qualityGate && { qualityGate }), dispatch: { agent: 'codex', branch: 'worker' }
+  } });
   return { ...f, events, job: () => store.get(job.id), reviews: () => store.list().filter(({ task }) => task.reviewOf),
     tick: () => assessor.tick({ maxRuns: 0 }) };
 }
@@ -189,7 +222,7 @@ async function waitFor(predicate) {
 test('an assessor without a gate goes straight to review', async (t) => {
   const s = supervisor(t);
   await s.tick();
-  assert.equal(s.job().steps.qualityGate, undefined);
+  assert.equal(Object.hasOwn(s.job().steps, 'qualityGate'), false);
   assert.equal(s.job().steps.reviewGate.head, s.head);
   assert.equal(s.reviews().length, 1);
   assert.deepEqual(s.calls, []);
@@ -201,8 +234,8 @@ test('an assessor resumes a persisted running gate once and selects reviewers af
   const pending = new Promise((resolve) => { finish = resolve; });
   t.after(() => finish({ ok: true }));
   const s = supervisor(t, { qualityGate: { status: 'running', at: '2026-12-01T00:00:00.000Z' },
-    runQualityGate: ({ base, head }) => {
-      calls.push({ base, head });
+    runQualityGate: ({ base, head, repoRoot, config }) => {
+      calls.push({ base, head, repoRoot, suite: config.suite });
       return pending;
     } });
   await s.tick();
@@ -211,13 +244,47 @@ test('an assessor resumes a persisted running gate once and selects reviewers af
   assert.equal(s.job().steps.qualityGate.status, 'running');
   assert.equal(s.job().steps.reviewGate, undefined);
   assert.equal(s.reviews().length, 0);
-  assert.deepEqual(calls, [{ base: s.base, head: s.head }]);
+  assert.deepEqual(calls, [{ base: s.base, head: s.head, repoRoot: s.repoRoot, suite: 'npm test' }]);
   finish({ ok: true });
   await waitFor(() => s.job().steps.qualityGate.status === 'passed');
   s.git(s.repoRoot, 'update-ref', 'refs/heads/worker', s.base);
   await s.tick();
   assert.equal(s.job().steps.reviewGate.head, s.head);
   assert.equal(s.reviews()[0].task.reviewOf.head, s.head);
+});
+
+test('an assessor holds on a thrown gate error and records the setup reason', async (t) => {
+  const s = supervisor(t, { runQualityGate: () => { throw new Error('worktree unavailable'); } });
+  await s.tick();
+  await waitFor(() => s.job().steps.qualityGate.status === 'failed');
+  await s.tick();
+  const job = s.job();
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.equal(job.steps.qualityGate.rungs[0].id, 'setup');
+  assert.match(job.summary, /quality gate error: setup: worktree unavailable$/);
+  assert.equal(s.reviews().length, 0);
+});
+
+test('assessors with the same job ID run their gates independently', async (t) => {
+  let calls = 0;
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  t.after(() => finish({ ok: true }));
+  const runQualityGate = () => {
+    calls++;
+    return pending;
+  };
+  const f = fixture(t);
+  const first = supervisor(t, { runQualityGate, f });
+  const second = supervisor(t, { runQualityGate, f });
+  assert.equal(first.job().id, second.job().id);
+  await first.tick();
+  await waitFor(() => calls === 1);
+  await second.tick();
+  await waitFor(() => calls === 2);
+  finish({ ok: true });
+  await waitFor(() => [first, second].every((s) => s.job().steps.qualityGate.status === 'passed'));
 });
 
 test('an assessor blocks a failed gate with the first failing rung reason', async (t) => {
