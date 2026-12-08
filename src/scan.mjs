@@ -410,6 +410,27 @@ export function readCodebuddySettings(file = path.join(P.HOME, '.codebuddy', 'se
   return { file, present, model };
 }
 
+const KILO_CONFIG = '~/.config/kilo/kilo.jsonc';
+const KILO_STATE = '~/.local/state/kilo/model.json';
+
+export function readKiloModel({ configFile = P.expand(KILO_CONFIG), stateFile = P.expand(KILO_STATE) } = {}) {
+  try {
+    // Keep quoted strings (including escaped quotes and URLs) when stripping comments.
+    const config = read(configFile)?.replace(/("(?:\\[\s\S]|[^"\\])*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+      (_match, quoted) => quoted ?? ' ');
+    const model = JSON.parse(config ?? 'null')?.model;
+    if (typeof model === 'string' && model.includes('/')) return { model, source: KILO_CONFIG };
+  } catch { /* fall back to the model picker state */ }
+  try {
+    // Headless Kilo runs in code mode.
+    const { providerID, modelID } = JSON.parse(read(stateFile) ?? 'null')?.model?.code ?? {};
+    if (typeof providerID === 'string' && providerID && typeof modelID === 'string' && modelID) {
+      return { model: `${providerID}/${modelID}`, source: KILO_STATE };
+    }
+  } catch { /* invalid model picker state */ }
+  return { model: null, source: null };
+}
+
 export function orcaVersion() {
   try { return execFileSync('orca', ['--version'], { timeout: 4000, encoding: 'utf8' }).trim(); } catch { return null; }
 }
@@ -535,6 +556,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
     const observedFlags = env[flagsVar] ? env[flagsVar].value : (d.base || '');
     const baseFlags = stripModel(observedFlags || d.base || '');
     const modelFromFlags = pickModel(observedFlags);
+    const kilo = def.id === 'kilocode' && !modelFromFlags ? readKiloModel() : null;
     const cat = (!isA2A && def.catalog && catalog[def.catalog]) || { models: [] };
     const catModels = cat.models || [];
     const provider = isA2A ? [] : providerModelsFor(def.id);
@@ -553,11 +575,13 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
                 ? { value: kimi.model, source: '~/.kimi-code/config.toml' }
                 : def.id === 'codebuddy' && codebuddy.model
                   ? { value: codebuddy.model, source: '~/.codebuddy/settings.json' }
-                  : catModels.length
-                    ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
-                    : provider.length
-                      ? { value: provider[0], source: 'provider catalog' }
-                      : { value: null, source: 'unknown' };
+                  : kilo?.model
+                    ? { value: kilo.model, source: kilo.source }
+                    : catModels.length
+                      ? { value: (catModels.find((m) => m.isDefault) || catModels[0]).id, source: 'orca catalog default' }
+                      : provider.length
+                        ? { value: provider[0], source: 'provider catalog' }
+                        : { value: null, source: 'unknown' };
     // Keep the agent's advertised catalog separate from the current model:
     // scanAgents adds the current value to `models` so the UI can show it, but
     // that must not make an unadvertised model look verified.
@@ -571,6 +595,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
       if (def.id === 'goose' && gooseManaged && !advertised.includes(goose.model)) advertised.unshift(goose.model);
       if (def.id === 'kimi' && kimi.model && !advertised.includes(kimi.model)) advertised.unshift(kimi.model);
       if (def.id === 'codebuddy' && codebuddy.model && !advertised.includes(codebuddy.model)) advertised.unshift(codebuddy.model);
+      if (kilo?.model && !advertised.includes(kilo.model)) advertised.unshift(kilo.model);
       // cline talks to an OpenAI-compatible endpoint (Azure): the deployment named in its flags is
       // the model it runs; there is no vendor catalog to list it from.
       if (def.id === 'cline' && modelFromFlags && !advertised.includes(modelFromFlags)) advertised.unshift(modelFromFlags);
