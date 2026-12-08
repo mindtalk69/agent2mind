@@ -434,3 +434,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | - | - | docs/agents/fleet.json | paused | quality ladder paused: two supervisors (7317+7417) race on a running gate (R3, Q3 follow-up held with setup error); manual gate on R3 passes; fix brief ql-q3-gate-lease (lease, git error detail, regate decision)
 2026-12-08 | codex | core | R3 files | re-landed | R3 held by gate race; rp-r3-reviewer-profiles-b cherry-picks 8d6bf3f
 2026-12-08 | codex | core | src/quality-gate.mjs src/hermes-cli.mjs test/quality-gate.test.mjs | merged | Q3 follow-up; opencode accept; orchestrator manual gate pass (2397->2400)
+2026-12-08 | codex | core | src/reviewer-profile.mjs src/role-config.mjs src/review-gate.mjs src/assessment.mjs + tests | merged | role-profiles R3 reviewer profiles; opencode + pi accept (pi S1 invalid sole default, opencode N1 docs -> follow-up); manual gate 2397->2413
