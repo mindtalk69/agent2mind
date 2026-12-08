@@ -6,6 +6,8 @@ import { canonicalTypes } from './ladder.mjs';
 import { defaultCoordinationLog, recordCoordination } from './coordination.mjs';
 import { withFileLock } from './file-lock.mjs';
 
+const SYSTEMONE_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';
+
 function keyPath() {
   return process.env.JEV_KEY_FILE || '/etc/jev/api-key';
 }
@@ -35,7 +37,7 @@ function keepPayload(file, entry, key) {
   try {
     const line = JSON.stringify(entry) + '\n';
     // If a caller included the credential in the input, preserve wire fidelity by skipping the record.
-    if (line.includes(JSON.stringify(key).slice(1, -1)) || entry.payload.includes(key)) {
+    if (key && (line.includes(JSON.stringify(key).slice(1, -1)) || entry.payload.includes(key))) {
       console.error('JEV payload log skipped an entry containing the API key');
       return;
     }
@@ -66,7 +68,7 @@ function keepPayload(file, entry, key) {
 }
 
 // Keep an echoed authorization value out of diagnostics and persisted metadata.
-function redactKey(value, key) {
+export function redactKey(value, key) {
   if (!key) return value;
   if (typeof value === 'string') return value.replaceAll(key, '[redacted]');
   if (Array.isArray(value)) return value.map((item) => redactKey(item, key));
@@ -79,8 +81,10 @@ function redactKey(value, key) {
 // Independent probability check for a routing decision. This is deliberately
 // separate from gate-push: that binary scores a git diff against a brief, not
 // an arbitrary "which agent/model should take this task" decision.
-export async function checkDecision({ task, decision, candidates = [], coordination = null, evidence = null } = {}) {
+export async function checkDecision({ task, decision, candidates = [], coordination = null, evidence = null } = {},
+  { endpoint, key: configuredKey, keyRequired, confidenceField, provider = 'jev' } = {}) {
   if (!task || !decision) return { ok: false, error: 'task and decision are required' };
+  const label = provider === 'jev' ? 'JEV' : provider;
   const context = coordination && typeof coordination === 'object' ? coordination : {};
   const hasSnapshotEvidence = !!(evidence && typeof evidence === 'object' && ('capabilitySnapshot' in evidence || 'candidates' in evidence));
   const snapshotOnly = !!(hasSnapshotEvidence && !('lanes' in evidence) && !('taskType' in evidence));
@@ -98,10 +102,12 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     actor: context.actor || 'hermes',
     capabilitySnapshot: context.capabilitySnapshot || null,
     from: context.from || 'hermes',
-    to: context.to || 'jev'
+    to: context.to || provider
   };
-  const found = readKey();
-  const record = (event, options) => recordCoordination(redactKey(event, found.key), options);
+  const useJevKey = configuredKey === undefined && keyRequired !== false && provider === 'jev' && endpoint === undefined;
+  const found = useJevKey ? readKey() : { key: configuredKey };
+  const { key } = found;
+  const record = (event, options) => recordCoordination(redactKey(event, key), options);
   const requested = record({
     type: 'jev.check.requested',
     ...base,
@@ -118,12 +124,14 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
   const correlationId = (requested.event && requested.event.correlationId) || context.correlationId || null;
   const handoffId = (requested.event && requested.event.handoffId) || context.handoffId || null;
   const recorded = (event) => ({ correlationId, handoffId, requestedEventId: requested.event ? requested.event.id : null, resultEventId: event && event.id ? event.id : null, recorded: !!requested.ok });
-  if (!found.key) {
+  if (!key && keyRequired !== false) {
     const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+    const detail = useJevKey ? 'JEV key is not readable for this account' : `${label} key is not configured or readable`;
     const failed = recordCoordination({
-      type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed',
-      detail: 'JEV key is not readable for this account', data: { error: 'no_api_key', uid }
+      type: 'jev.check.failed', ...base, correlationId, handoffId, from: provider, to: 'hermes', status: 'failed',
+      detail, data: { error: 'no_api_key', uid }
     });
+    if (!useJevKey) return { ok: false, error: 'no_api_key', detail, coordination: recorded(failed.event) };
     return {
       ok: false, error: 'no_api_key',
       uid, keyPath: found.path || keyPath(), keySource: found.source, readError: found.readError || null,
@@ -131,7 +139,6 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
       coordination: recorded(failed.event)
     };
   }
-  const key = found.key;
   const payload = {
     model: 'jev-latest',
     state: {
@@ -155,11 +162,13 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     }
   };
   const wire = JSON.stringify(payload);
-  const payloadFile = payloadLogPath(context.recordOptions?.file);
-  const { result, failure } = await sendDecision(wire, key);
+  // The payload log feeds replay, which always sends to hosted JEV.
+  const payloadFile = provider === 'jev' && (endpoint ?? SYSTEMONE_ENDPOINT) === SYSTEMONE_ENDPOINT
+    ? payloadLogPath(context.recordOptions?.file) : null;
+  const { result, failure } = await sendDecision(wire, key, { endpoint, confidenceField });
   if (failure) {
     const failed = record({
-      type: 'jev.check.failed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'failed',
+      type: 'jev.check.failed', ...base, correlationId, handoffId, from: provider, to: 'hermes', status: 'failed',
       ...failure
     });
     return { ...result, coordination: recorded(failed.event) };
@@ -176,22 +185,22 @@ export async function checkDecision({ task, decision, candidates = [], coordinat
     sha256, sizes, payload: wire, result: { verdict, level, probability, confidence, inScope }
   }, key);
   const completed = record({
-    type: 'jev.check.completed', ...base, correlationId, handoffId, from: 'jev', to: 'hermes', status: 'completed',
-    detail: verdict === 'accept' ? 'JEV accepted the routing check' : 'JEV requires review',
+    type: 'jev.check.completed', ...base, correlationId, handoffId, from: provider, to: 'hermes', status: 'completed',
+    detail: verdict === 'accept' ? `${label} accepted the routing check` : `${label} requires review`,
     data: { verdict, level, probability, confidence, inScope, reasons, usage, sha256, sizes }
   });
   return { ...result, coordination: recorded(completed.event) };
 }
 
-async function sendDecision(payload, key) {
+async function sendDecision(payload, key, { endpoint = SYSTEMONE_ENDPOINT, confidenceField = 'confidence' } = {}) {
   const fail = (error, detail, data = {}, fields = {}) => ({
     result: { ok: false, error, ...fields }, failure: { detail, data: { error, ...data } }
   });
   let res;
   try {
-    res = await fetch('https://api.typesafe.ai/v1/systemone', {
+    res = await fetch(endpoint, {
       method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), 'content-type': 'application/json' },
       body: payload,
       signal: AbortSignal.timeout(60000)
     });
@@ -219,7 +228,8 @@ async function sendDecision(payload, key) {
   }
   const top = Object.entries(probs).sort((x, y) => Number(y[1]) - Number(x[1]))[0] || [null, null];
   const level = best.legend?.[top[0]] || top[0] || null;
-  const confidence = best.confidence != null && best.confidence !== '' && Number.isFinite(Number(best.confidence)) ? Number(best.confidence) : null;
+  const rawConfidence = best[confidenceField] ?? best.confidence;
+  const confidence = rawConfidence != null && rawConfidence !== '' && Number.isFinite(Number(rawConfidence)) ? Number(rawConfidence) : null;
   const inScope = a.safe && Number.isFinite(Number(a.safe.noul)) ? Number(a.safe.noul) : null;
   const verdict = confidence != null && confidence >= 0.6
     && inScope != null && inScope >= 0.7
