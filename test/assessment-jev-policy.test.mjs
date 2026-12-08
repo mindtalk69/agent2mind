@@ -54,9 +54,12 @@ const objection = escalation(0.7, 'wrong');
 const apiError = { ok: false, error: 'api_error' };
 
 test('implicit decision profile leaves deps.jev called without profile on assignment and recovery', async (t) => {
-  const s = setup(t, { ok: true, outcome: 'accept' });
+  const s = setup(t, { ok: true, verdict: 'accept' });
+  const decisionCheck = t.mock.method(s.assessor.deps, 'jev');
   const submitted = s.submit('routine');
-  await s.assessor.run(submitted.id);
+  const { job: assigned } = await s.assessor.run(submitted.id);
+  assert.equal(decisionCheck.mock.callCount(), 1);
+  assert.equal(decisionCheck.mock.calls[0].arguments[1], undefined);
   assert.equal(s.jev.mock.calls[0].arguments.length, 1);
 
   const failed = s.submit('routine', { id: 'failed', authorization: {
@@ -64,25 +67,35 @@ test('implicit decision profile leaves deps.jev called without profile on assign
   } });
   const dispatchedJob = s.store.get(failed.id);
   s.store.put({ ...dispatchedJob, state: 'dispatched', steps: { ...dispatchedJob.steps,
+    local: assigned.steps.local,
     dispatch: { agent: 'codex', branch: 'test-branch' }, completion: { branch: 'test-branch' } } });
   const claimed = s.store.claimCompletion(failed.id, {
     state: 'failed', exit: 1, commits: 0, logTail: 'network timeout', branch: 'test-branch'
   }, { run: dispatchedJob.run, now: Date.now() });
   assert.ok(claimed);
   await s.assessor.failure({ assessmentId: failed.id, stopped: true, summary: 'worker failed', log: 'network timeout' });
-  assert.equal(s.jev.mock.calls.at(-1).arguments.length, 1);
+  assert.equal(decisionCheck.mock.callCount(), 2);
+  const [recovery, recoveryProfile] = decisionCheck.mock.calls[1].arguments;
+  assert.match(recovery.decision, /^Recovery:/);
+  assert.equal(recoveryProfile, undefined);
+  assert.equal(s.jev.mock.calls[1].arguments.length, 1);
 });
 
 test('explicit decision profile is passed to deps.jev on assignment and recovery', async (t) => {
   const decisionProfiles = { custom: { provider: 'jev', fallback: [] } };
-  const s = setup(t, { ok: true, outcome: 'accept' }, { decisionProfiles });
+  const s = setup(t, { ok: true, verdict: 'accept' }, { decisionProfiles });
+  const decisionCheck = t.mock.method(s.assessor.deps, 'jev');
   s.assessor.deps.readFleet = () => ({ ok: true, assignmentSource: 'local', policy: { decision: 'custom', exclude: [] },
     lanes: [{ agent: 'codex', lane: 'core', model: 'test-model' }] });
   s.assessor.deps.readRoles = () => ({ decisionProfiles });
   s.assessor.deps.config.assessor.advisoryRoutine = false;
   const submitted = s.submit('routine', { id: 'explicit-assignment' });
-  await s.assessor.run(submitted.id);
+  const { job: assigned } = await s.assessor.run(submitted.id);
 
+  assert.equal(decisionCheck.mock.callCount(), 1);
+  const [, assignmentProfile] = decisionCheck.mock.calls[0].arguments;
+  assert.equal(assignmentProfile?.name, 'custom');
+  assert.equal(assignmentProfile?.provider, 'jev');
   assert.equal(s.jev.mock.calls[0].arguments.length, 1);
   assert.equal(s.jev.mock.calls[0].arguments[1], undefined);
 
@@ -93,14 +106,20 @@ test('explicit decision profile is passed to deps.jev on assignment and recovery
     lanes: [{ agent: 'codex', lane: 'core', model: 'test-model' }] });
   const current = s.store.get(failed.id);
   s.store.put({ ...current, state: 'dispatched', steps: { ...current.steps,
+    local: assigned.steps.local,
     dispatch: { agent: 'codex', branch: 'explicit-branch' }, completion: { branch: 'explicit-branch' } } });
   const claimed = s.store.claimCompletion(failed.id, {
     state: 'failed', exit: 1, commits: 0, logTail: 'network timeout', branch: 'explicit-branch'
   }, { run: current.run, now: Date.now() });
   assert.ok(claimed);
   await s.assessor.failure({ assessmentId: failed.id, stopped: true, summary: 'worker failed', log: 'network timeout' });
-  assert.equal(s.jev.mock.calls.at(-1).arguments.length, 1);
-  assert.equal(s.jev.mock.calls.at(-1).arguments[1], undefined);
+  assert.equal(decisionCheck.mock.callCount(), 2);
+  const [recovery, recoveryProfile] = decisionCheck.mock.calls[1].arguments;
+  assert.match(recovery.decision, /^Recovery:/);
+  assert.equal(recoveryProfile?.name, 'custom');
+  assert.equal(recoveryProfile?.provider, 'jev');
+  assert.equal(s.jev.mock.calls[1].arguments.length, 1);
+  assert.equal(s.jev.mock.calls[1].arguments[1], undefined);
 });
 
 for (const [name, impact, verdict, jevOutcome, reason] of [
