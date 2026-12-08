@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-q3-followup-b",
+  "base": "e044e1308c41c9e31cb884e8e80bf459aaaa0643",
+  "head": "2bc7a39581d533f92747bf8e54cd9fe8804e6587",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 171,
+      "summary": "The catch path forces exitCode to null for a started rung, discarding an integer error code if a thrown error carries one.",
+      "details": "failure(error) extracts error.code when it is an integer, but the catch overrides it with null whenever currentRung is set. In practice thrown exec errors (timeout, kill, maxBuffer, spawn) carry string or non-integer codes, so little is lost, and the new tests pin exitCode null as the honest value for a rung that never produced a process exit. Recorded as a design note, not a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/hermes-cli.mjs",
+      "line": 84,
+      "summary": "The approve/reject/proposal path builds createAssessor() without runQualityGate while the main path injects it.",
+      "details": "The asymmetry is safe: approveProposal only calls assessor.submit and never runs the verify stage that starts quality gates (src/a2a-approval.mjs), so the injected dependency would be unused there. It relies on that caller invariant staying true; a future change that runs gates from submit would silently skip them on the approve path."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/quality-gate.test.mjs",
+      "line": null,
+      "summary": "No test exercises a mid-run failure creating the merged or base worktree.",
+      "details": "The new tests cover a thrown verify error, a thrown suite-head error and a first-worktree failure falling back to setup. Failures creating the merged or base worktree are attributed by the same startRung-then-run shape (suite-merged and count respectively, since startRung precedes each worktree call) and are not directly exercised. The logic is identical in shape to the covered cases, so this does not block; a small fixture variant throwing on the later worktree adds would close the gap."
+    }
+  ],
+  "checks": [
+    "git diff e044e1308c41c9e31cb884e8e80bf459aaaa0643 2bc7a39581d533f92747bf8e54cd9fe8804e6587 is byte-identical to git diff 0d79040^ 0d79040 (head contains exactly the 0d79040 change)",
+    "git diff --stat shows only src/hermes-cli.mjs, src/quality-gate.mjs and test/quality-gate.test.mjs — exactly the brief's Files: scope",
+    "node --test test/quality-gate.test.mjs -> 22 pass, 0 fail",
+    "npm test -> 2400 pass, 0 fail",
+    "Read src/assessment.mjs startQualityGate: gates are started fire-and-forget during tick's verifying stage; the new process.once('beforeExit') wait in hermes-cli tick lets their store saves complete before process.exit",
+    "Read src/a2a-approval.mjs approveProposal: only submits the package, so the non-injected assessor on the approve path cannot skip a needed gate",
+    "Traced rung attribution: startRung precedes every phase including its setup git calls (switch/clean, worktree add), so a mid-run throw records the failing rung's id and cmd; anything before the first startRung falls back to setup with the overall start time"
+  ],
+  "unverified": [
+    "End-to-end gate run with real suite processes instead of the fixture's stubbed bash exec (tests use real git worktrees but fake suite commands)",
+    "hermes tick against a live assessment store with a verifying job and a long-running gate (behavior inferred from reading startQualityGate, not executed here)",
+    "Conflict-path interaction: a merge conflict records suite-merged without throwing, so the catch handler never sees that rung; behavior read but not executed"
+  ],
+  "notes": "The reviewed head is a clean cherry-pick: the base..head diff is byte-identical to the original commit 0d79040's diff, touching exactly the three files in the brief, and both acceptance criteria hold (exact change, npm test 0 fail). The refactor replaces the old run(id, cmd, ...) signature with startRung/run so a mid-run error keeps the failing rung's identity and command instead of degrading to a generic setup record; sequential execution makes the single currentRung slot safe, and every window between rungs is either a startRung-covered setup step or a non-throwing path. The hermes-cli gate wiring matches the existing dependency-injection shape (startAssessmentSupervisor already passes runQualityGate), and the beforeExit wait correctly handles both the gate-running and no-gate tick cases. Following the karpathy guidelines, the change is surgical, test-covered and within scope; no blocking findings."
+}
