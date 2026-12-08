@@ -19,6 +19,7 @@ import { loadRoles, roleConfig } from './role-config.mjs';
 import { resolveOwner } from './orchestrator-owner.mjs';
 import { resolveDecisionProfile } from './decision-profile.mjs';
 import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
+import { qualityConfig, runQualityGate } from './quality-gate.mjs';
 import { isCleanAccept, verdictPathFor } from './review-verdict.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, markVerifying, recordFailure, authorizeRecovery,
@@ -64,6 +65,7 @@ const UNSURE_POLICY_DEFAULTS = Object.freeze({
 const STATUS_ERROR_LIMIT = 5;
 const ORPHAN_GRACE_MS = 2 * 60 * 1000;
 const ORPHAN_CONFIRM_MS = 60 * 1000;
+const qualityGateRuns = new Map();
 
 export const ASSESSMENT_DEFAULTS = Object.freeze({
   assessmentTtlMs: 6 * 60 * 60 * 1000,  // a qualified assessment is re-run after this
@@ -810,6 +812,7 @@ export function readProjectFleet(root) {
     })),
     policy: {
       ...(policy.orchestrator !== undefined && { orchestrator: policy.orchestrator }),
+      ...(policy.qualityLadder !== undefined && { qualityLadder: policy.qualityLadder }),
       maxConcurrent: policy.maxConcurrent ?? null,
       maxConcurrentCeiling: policy.maxConcurrentCeiling === undefined ? null : policy.maxConcurrentCeiling,
       freshnessDays: policy.freshnessDays ?? null,
@@ -1275,8 +1278,8 @@ export function createAssessor(overrides = {}) {
     return result?.job;
   };
   const jobWriters = (persist, { duringRun = false } = {}) => {
-    const stage = (job, name, value) => {
-      const next = persist(job, { steps: { [name]: { ...value, at: iso(deps.now()) } } });
+    const stage = (job, name, value, options) => {
+      const next = persist(job, { steps: { [name]: { ...value, at: iso(deps.now()) } } }, options);
       if (deps.crashAfter === name) throw Object.assign(new Error(`simulated crash after ${name}`), { simulated: true });
       return next;
     };
@@ -1292,6 +1295,37 @@ export function createAssessor(overrides = {}) {
     return { stage, report, block };
   };
   const { stage, report, block } = jobWriters(save);
+  const startQualityGate = (job, config) => {
+    if (qualityGateRuns.has(job.id)) return;
+    const running = stage(job, 'qualityGate', { status: 'running' }, {
+      ifCurrent: (current) => isDeepStrictEqual(current, job)
+    });
+    if (!running) return;
+    const { task } = job;
+    const run = async () => {
+      let refs;
+      let result;
+      try {
+        const gate = job.steps.reviewGate;
+        refs = gate?.base && gate?.head ? { base: gate.base, head: gate.head }
+          : await reviewedRefsFor(job, { exec: deps.exec });
+        result = await runQualityGate({ ...refs, repoRoot: task.projectRoot, target: task.base || 'main',
+          verify: task.verify, config, exec: deps.exec });
+      } catch (error) {
+        result = { ok: false, rungs: [{ id: 'verify', ok: false, cmd: task.verify, exitCode: null,
+          ms: 0, tail: String(error?.message ?? error).split(/\r?\n/).slice(-40).join('\n') }],
+          counts: { base: null, head: null, merged: null } };
+      }
+      const current = store.get(job.id);
+      if (current?.state !== 'verifying' || current.run !== running.run
+        || !isDeepStrictEqual(current.steps.qualityGate, running.steps.qualityGate)) return;
+      stage(current, 'qualityGate', { status: result.ok ? 'passed' : 'failed', ...refs, ...result }, {
+        ifCurrent: (latest) => isDeepStrictEqual(latest, current)
+      });
+    };
+    qualityGateRuns.set(job.id, run().catch(() => { /* A later tick can resume an unrecorded result. */ })
+      .finally(() => qualityGateRuns.delete(job.id)));
+  };
   const { report: reportGate } = jobWriters(saveGate, { duringRun: true });
   const advisorySummary = (job) => {
     const verdicts = job.steps.reviewGate?.advisoryVerdicts;
@@ -2307,21 +2341,44 @@ export function createAssessor(overrides = {}) {
         if (!gated && reviewerPolicy !== 'advisory') continue;
         try {
           let gate = job.steps.reviewGate;
-          if (!gate) {
-            const fleet = deps.readFleet(job.task.projectRoot);
+          let fleet;
+          if (!gate || job.task.taskType !== 'research') {
+            fleet = deps.readFleet(job.task.projectRoot);
             job = store.get(job.id);
             if (job?.state !== 'verifying') continue;
-            if (!fleet.ok || fleet.assignmentSource !== 'local') {
+            gate = job.steps.reviewGate;
+            if (!gate && (!fleet.ok || fleet.assignmentSource !== 'local')) {
               const reason = `review gate requires the project checkout fleet.json: ${fleet.error || 'assignmentSource is not local'}`;
               if (gated) block(job, reason, ['orchestrator-decision'], 'awaiting-orchestrator');
               else report(job, 'verifying', reason);
               continue;
             }
+          }
+          let qualityRefs;
+          if (job.task.taskType !== 'research') {
+            const config = qualityConfig(fleet);
+            if (config.enabled !== false) {
+              const qualityGate = job.steps.qualityGate;
+              if (!qualityGate || qualityGate.status === 'running') {
+                startQualityGate(job, config);
+                continue;
+              }
+              if (qualityGate.status === 'failed') {
+                const rung = qualityGate.rungs.find(({ ok }) => !ok);
+                const reason = rung.tail.trim().split(/\r?\n/).at(-1).trim().slice(0, 300) || `exit ${rung.exitCode ?? 'unknown'}`;
+                block(job, `quality gate failed: ${rung.id}: ${reason}`, ['orchestrator-decision'], 'awaiting-orchestrator', { qualityGate });
+                continue;
+              }
+              if (qualityGate.base && qualityGate.head) qualityRefs = { base: qualityGate.base, head: qualityGate.head };
+            }
+          }
+          if (!gate) {
             // Use the same routing, model and readiness checks as dispatch.
             // Busy eligible reviewers stay in the pool and queue normally.
             const pool = gateReviewerPool(job, fleet);
             const selection = reviewersFor(job, { roles, lanes: pool.lanes });
-            const refs = selection.reviewers.length || selection.advisory.length ? await reviewedRefsFor(job, { exec: overrides.exec }) : {};
+            const refs = qualityRefs || (selection.reviewers.length || selection.advisory.length
+              ? await reviewedRefsFor(job, { exec: overrides.exec }) : {});
             job = store.get(job.id);
             if (job?.state !== 'verifying') continue;
             gate = job.steps.reviewGate;
