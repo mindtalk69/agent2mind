@@ -7,6 +7,7 @@ import { approveProposal, rejectProposal, setProposalText } from './a2a-approval
 import { createGateway } from './a2a-gateway.mjs';
 import { runtimeAudit, runtimeAuditText } from './hermes-runtime.mjs';
 import { STATE_DIR } from './paths.mjs';
+import { runQualityGate } from './quality-gate.mjs';
 import { redactSecrets } from './strategy.mjs';
 
 const argv = process.argv.slice(2);
@@ -95,7 +96,7 @@ try {
     await exit(0);
   }
 
-  const assessor = createAssessor();
+  const assessor = createAssessor({ runQualityGate });
 
   if (sub === 'dry') {
     const rows = assessor.dryAgents();
@@ -139,6 +140,8 @@ try {
   if (sub === 'tick') {
     const r = await assessor.tick();
     out(r, `checked ${r.checkedAt}; triggered ${r.triggered.length}; ran ${r.ran.length}\n${[...r.triggered.map((t) => `  + ${t.id} (${t.reason})`), ...r.ran.map((x) => `  > ${x.id} → ${x.state}`)].join('\n')}`);
+    // Tick starts quality gates in the background. Let them save their results before exiting.
+    await new Promise((resolve) => process.once('beforeExit', resolve));
     await exit(0);
   }
   if (sub === 'state') {
