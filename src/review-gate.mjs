@@ -12,11 +12,22 @@ const safeName = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '-');
 
 export async function reviewedRefsFor(job, { exec = execGit } = {}) {
   const git = async (args) => {
-    const { stdout } = await exec('git', ['-C', job.task.projectRoot, ...args], {
-      encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024
-    });
-    const ref = stdout.trim();
-    if (!/^[0-9a-f]{7,40}$/i.test(ref)) throw new Error('cannot resolve reviewed implementation commit');
+    const failure = ({ code, stdout, stderr, message }, cause) => {
+      const status = code == null ? 'failed' : `exited ${code}`;
+      const output = String(stderr ?? '').trim() || String(stdout ?? '').trim() || message || 'no commit hash in git output';
+      return new Error(`cannot resolve reviewed implementation commit: git ${args[0]} ${status}: ${output.split(/\r?\n/).at(-1)}`, { cause });
+    };
+    let result;
+    try {
+      result = await exec('git', ['-C', job.task.projectRoot, ...args], {
+        encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024
+      });
+    } catch (error) {
+      throw failure(error, error);
+    }
+    const { stdout, exitCode = 0 } = result;
+    const ref = String(stdout ?? '').trim();
+    if (exitCode !== 0 || !/^[0-9a-f]{7,40}$/i.test(ref)) throw failure({ ...result, code: exitCode });
     return ref;
   };
   const head = await git(['rev-parse', '--verify', `refs/heads/${job.steps.dispatch.branch}^{commit}`]);
