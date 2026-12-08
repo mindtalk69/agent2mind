@@ -69,6 +69,15 @@ function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true, advi
     advance: (ms) => { now += ms; }, setOutcome: (value) => { outcome = value; } };
 }
 
+test('assessment refuses an option-looking continuation branch', async (t) => {
+  const s = setup(t);
+  const { job } = s.assessor.submit({ ...s.initial.task, id: 'invalid-continuation', continueFrom: '--foo' });
+  const result = await s.assessor.run(job.id);
+  assert.equal(result.job.state, 'needs-clarification');
+  assert.match(result.job.summary, /continueFrom "--foo" is not a plain git ref/);
+  assert.deepEqual(s.dispatched, []);
+});
+
 test('plan-backed network failures retry, reassign and dispatch within budget; third failure returns to the orchestrator', async (t) => {
   const s = setup(t);
   assert.equal((await s.assessor.run(s.initial.id)).job.state, 'dispatched');

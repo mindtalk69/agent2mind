@@ -226,6 +226,7 @@ export function normalizeTaskPackage(input = {}) {
     routine: t.routine === true && t.impact !== 'high',
     brief: t.brief ? String(t.brief) : null,
     base: t.base ? String(t.base) : null,
+    continueFrom: t.continueFrom ? String(t.continueFrom) : null,
     timeout: t.timeout ? String(t.timeout) : null,
     planId: t.planId ? String(t.planId) : null,
     planRevision: (() => {
@@ -268,6 +269,7 @@ export function normalizeTaskPackage(input = {}) {
   if (task.planId && task.planRevision == null) missing.push('planRevision (required with planId)');
   if (task.authorization.dispatch && !task.brief) missing.push('brief (required to dispatch)');
   for (const e of dispatchArgErrors({ base: task.base, timeout: task.timeout })) missing.push(e);
+  for (const e of dispatchArgErrors({ base: task.continueFrom })) missing.push(e.replace(/^base /, 'continueFrom '));
   return { task, missing, authorized: !!task.authorization.by };
 }
 
@@ -282,6 +284,7 @@ export function taskRevision(task) {
     permissions: t.permissions, impact: t.impact, recovery: t.recovery, dispatch: !!(t.authorization && t.authorization.dispatch),
     // Distinguish low and explicit high on routine packages while preserving existing revision IDs.
     ...(t.impactLevel === 'low' || (t.impactLevel === 'high' && t.impact !== 'high') ? { impactLevel: t.impactLevel } : {}),
+    ...(t.continueFrom ? { continueFrom: t.continueFrom } : {}),
     planId: t.planId, planRevision: t.planRevision, planTaskId: t.planTaskId, ...(t.reviewOf ? { reviewOf: t.reviewOf } : {})
   }));
 }
