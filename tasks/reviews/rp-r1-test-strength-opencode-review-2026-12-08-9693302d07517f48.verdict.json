@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r1-test-strength",
+  "base": "6dcf33684e3953aaba4dbd8c9f91c09d8f9f9f3e",
+  "head": "c98c710dca6ea72ad17a6b26c23052cca19ea416",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/assessment-jev-policy.test.mjs",
+      "line": 121,
+      "summary": "The old explicit-recovery assertion it replaces was vacuous; the new assertions are the first meaningful check of the recovery profile argument.",
+      "details": "At base, the explicit test asserted `s.jev.mock.calls.at(-1).arguments[1] === undefined`, but `s.jev` is `checkDecision`, which src/assessor.mjs always invokes with exactly one argument (the profile travels inside the config object), so that assertion held for both implicit and explicit behavior and proved nothing. The new assertions mock `deps.jev` itself and read its real second argument, so they now actually discriminate the two behaviors. Recorded as a note because the replacement is a strengthening, not a weakening."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/assessment-jev-policy.test.mjs",
+      "line": 57,
+      "summary": "Fixture corrected from `{ ok: true, outcome: 'accept' }` to `{ ok: true, verdict: 'accept' }`; required for the assertions to be meaningful, not a scope change.",
+      "details": "src/assessor.mjs (assessProfile/assessWithoutProfile) normalizes `result.verdict` to the outcome; the base fixture shape made JEV effectively unavailable in these two tests, so the old assertions ran on a path that never reached accept. The corrected fixture exercises the accept path the test names. Both tests still call `s.jev` the same number of times (assignment + recovery), pinned by the new `decisionCheck.mock.callCount()` assertions."
+    }
+  ],
+  "checks": [
+    "git diff 6dcf336..c98c710 --stat -> only test/assessment-jev-policy.test.mjs changed (+26/-7); no source changes",
+    "node --test test/assessment-jev-policy.test.mjs -> 45 pass, 0 fail",
+    "npm test -> 2369 pass, 0 fail",
+    "Mutation: src/assessment.mjs:1552 always passes the profile -> implicit test fails on `calls[0].arguments[1]` (expected undefined, got the default profile object)",
+    "Mutation: src/assessment.mjs:1928 always passes the profile -> implicit test fails on `recoveryProfile` undefined (recovery assertion on the recovery call trips)",
+    "Mutation: src/assessment.mjs:1928 always passes undefined -> explicit test fails on the recovery profile assertion ('custom' vs undefined), with the assignment assertions still passing",
+    "Mutation: src/assessment.mjs:1552 always passes undefined -> explicit test fails on the assignment profile assertion ('custom' vs undefined)",
+    "src/assessment.mjs restored and byte-compared (`cmp`) after each mutation; working tree clean against head",
+    "Verified `t.mock.method(deps, 'jev')` with no implementation forwards to the original wrapper, so the paired `s.jev.mock.calls` assertions remain live, not vacuous",
+    "Reviewed all removed assertions: each is preserved in equivalent-or-stronger form (at(-1) replaced by indexed calls plus a pinned callCount)"
+  ],
+  "unverified": [
+    "The implementer's own mutation-proof procedure was not replayed verbatim; I reproduced equivalent mutations independently",
+    "Suite flakiness (single run of npm test)",
+    "Recovery-path internals beyond the deps.jev profile argument (lanes, planRecovery, routing text) are out of R1 scope and were not re-reviewed"
+  ],
+  "notes": "Reviewed the exact base..head diff plus surrounding context in src/assessment.mjs (assignment call site line ~1544-1552, recovery call site line ~1919-1928) and src/assessor.mjs verdict normalization. All three R1 strengthening goals are met and independently proven: (1) the recovery assertions now target the recovery call itself (decisionCheck.mock.calls[1] with decision matching /^Recovery:/) instead of at(-1), with callCount pinned at 2; (2) the explicit profile ({ name: 'custom', provider: 'jev' }) and the implicit undefined are asserted directly on deps.jev's second argument for both assignment and recovery, replacing vacuous argument-count checks on checkDecision; (3) I reproduced four line-revert mutations on src/assessment.mjs:1552/1928 and each new assertion failed exactly as expected, for both tests. No assertions were weakened: every removed assertion survives in stronger form, and the two supporting changes (fixture verdict shape, seeding steps.local into the dispatched fixture) are fixture-fidelity fixes that make the assertions meaningful without bypassing any check. Only the test file changed; full suite green."
+}
