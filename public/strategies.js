@@ -1,9 +1,11 @@
 // Settings → AI Strategies section. Self-contained; mounts above the role
-// cards and talks only to the /api/strategies endpoints plus /api/roles
-// (snapshot source), /api/roles/orchestrator-profiles and /api/state
-// (project names). Snapshots always come from the SAVED global roles, never
-// from unsaved card edits; compare and the detail panel render stored data,
-// never invented content.
+// cards and talks only to the /api/strategies endpoints (list, detail,
+// revisions, diff, assign) plus /api/roles/document (snapshot source for new
+// strategies) and /api/state (project names). New-strategy snapshots come
+// from the SAVED global roles, never from unsaved card edits; saving into an
+// existing strategy starts from its loaded revision's stored roles and
+// changes only policy and description. Compare and the detail panel render
+// stored data, never invented content.
 (function () {
   'use strict';
   const hasDom = typeof document !== 'undefined' && document && typeof document.addEventListener === 'function';

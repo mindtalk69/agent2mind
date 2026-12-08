@@ -33,7 +33,7 @@ if (sourceFile) {
 
 const providers = loadProviders().providers;
 const result = snapshotRolesAsRevision(name, rolesDoc,
-  { description: 'Migrated from data/roles.json (global config).', providers, agents: [], scannedAgents: false, migratedFrom });
+  { description: `Migrated from ${migratedFrom} (global config).`, providers, agents: [], scannedAgents: false, migratedFrom });
 if (!result.ok) {
   console.error(`migration refused: ${(result.errors || []).join('; ')}`);
   process.exit(1);

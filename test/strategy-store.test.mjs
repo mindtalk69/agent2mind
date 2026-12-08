@@ -360,3 +360,29 @@ test('saveStrategyRevision: malformed fallback on an unset optional role rejects
   const okSave = S.saveStrategyRevision('t-unset-fallback', { roles: clean, policy: goodPolicy() }, ctx);
   assert.equal(okSave.ok, true, (okSave.errors || []).join('; '));
 });
+
+test('readRolesForProject: disabled policy wins over a mandatory stored role (B4 reverse)', () => {
+  // The revision policy always wins over the stored role, in both directions:
+  // the policy is applied after loading the stored roles, so the strategy's
+  // explicit review choice overrides whatever the snapshotted role says.
+  const roles = goodRoles();
+  roles.reviewer = { provider: 'openrouter', model: 'some/model', reviewerPolicy: 'mandatory' };
+  const policy = {
+    decision: { primary: 'jev-decision', highImpactHoldOnEscalate: true },
+    execution: { maxDirectExecutionMinutes: 30, maxDirectExecutionCostUsd: 5 },
+    validation: { reviewerPolicy: 'disabled', reverifyDays: 14 }
+  };
+  const s = S.saveStrategyRevision('t-pol-rev', { roles, policy }, ctx);
+  assert.equal(s.ok, true, (s.errors || []).join('; '));
+  const a = S.assignStrategy('proj-pol-rev', { strategy: 't-pol-rev', revision: 1 });
+  assert.equal(a.ok, true, (a.errors || []).join('; '));
+  try {
+    const r = S.readRolesForProject('proj-pol-rev');
+    assert.equal(RC.roleConfig(r.roles || r, 'reviewer').reviewerPolicy, 'disabled');
+    assert.deepEqual(S.strategySourceForProject('proj-pol-rev'), { strategy: 't-pol-rev', revision: 1 });
+    // The stored revision is untouched: the override happens at resolution.
+    assert.equal(S.loadStrategyRevision('t-pol-rev', 1).roles.roles.reviewer.reviewerPolicy, 'mandatory');
+  } finally {
+    S.assignStrategy('proj-pol-rev', { strategy: null });
+  }
+});
