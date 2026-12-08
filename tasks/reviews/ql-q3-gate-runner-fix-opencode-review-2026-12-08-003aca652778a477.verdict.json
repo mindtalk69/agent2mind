@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-q3-gate-runner-fix",
+  "base": "b705016604cadc56dfd1636b27269be8862e1be8",
+  "head": "6c93f4572e2e28f1514ea82235deff8d649af9d7",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/quality-gate.mjs",
+      "line": 159,
+      "summary": "Every error thrown mid-run (verify/suite timeout, buffer overflow, failing git switch/clean, invalid testCountPattern during a suite rung) is recorded under the generic 'setup' rung with cmd: null, losing which rung and command actually failed.",
+      "details": "The old per-rung try/catch recorded these under the failing rung's own id; the rewrite lets run()'s exec rethrow into the single outer catch, which always labels the rung 'setup'. The assessment side then reports 'quality gate error: setup: ...' (assessment.mjs:2369) instead of the failing stage, so the orchestrator cannot tell a real setup failure (bad ref, missing worktree) from a task-verify timeout or a suite that overran its time budget. The result still blocks with ['orchestrator-decision'], so no failing change can pass, but the attribution and the lost cmd value can misdirect the recovery decision.\nConsider rethrowing with the current rung id (or catching inside run() and adding the rung with failure(error) before returning false), reserving 'setup' for worktree/config/setup-stage failures."
+    },
+    {
+      "id": "S2",
+      "severity": "note",
+      "file": "src/hermes-cli.mjs",
+      "line": 98,
+      "summary": "Assessors built by hermes-cli (hermes run/tick/submit) no longer execute the quality gate; a verifying job there now goes straight to reviewer selection.",
+      "details": "At the reviewed base every createAssessor ran the gate through the module-level runQualityGate import; the fix makes the gate opt-in (deps.runQualityGate defaults to null) and only startAssessmentSupervisor injects it (assessment.mjs:2679). This matches the stated deliverable, but the CLI assessment path silently loses the gate rather than being documented as gateless. If CLI ticks are meant to keep the same review guarantees as the supervisor, inject runQualityGate there too; otherwise record the difference in the docs so operators do not assume parity."
+    },
+    {
+      "id": "S3",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 163,
+      "summary": "Cleanup failures are downgraded from a failed 'cleanup' rung to a warnings array, so the gate result stays ok even when worktree removal fails.",
+      "details": "Intended per the fix ('cleanup failure is a warning'), and warnings ride along on the returned object and into the staged qualityGate step. Note that a failed 'git worktree remove' leaves a stale worktree registered in the repo and the temp directory may survive (the follow-up fs.rm can also fail, producing a second warning); nothing currently renders result.warnings, so stale worktrees would only be noticed manually."
+    }
+  ],
+  "checks": [
+    "node --test test/quality-gate.test.mjs -> 19 pass, 0 fail",
+    "npm test -> 2397 pass, 0 fail",
+    "node --check src/quality-gate.mjs && node --check src/assessment.mjs -> OK",
+    "git diff b7050166..6c93f457 touches only src/quality-gate.mjs, src/assessment.mjs and test/quality-gate.test.mjs; no other file under test/ changed and no dependency was added",
+    "read startQualityGate (assessment.mjs:1299-1330) and the reviewGate pipeline (assessment.mjs:2339-2404): per-instance qualityGateRuns map prevents duplicate runs within an assessor, deletes its entry on settle, re-runs a persisted 'running' gate once after restart, and the enabled guard fleet?.policy?.qualityLadder?.enabled !== false is equivalent to the old qualityConfig(fleet).enabled !== false",
+    "read qualityConfig/runQualityGate (quality-gate.mjs): suite detection moved to task.projectRoot (fleet.policy.qualityLadder.suite still overrides; null suite honored); explicit-override, no-suite, conflict, count-drop and missing-count paths verified against a real temporary git repo by the fixture",
+    "grep confirmed qualityConfig/runQualityGate have no callers outside these three files, so the signature change (fleet, projectRoot) breaks no other code"
+  ],
+  "unverified": [
+    "The real (non-injected) gate against a live repository with a genuinely long-running or timing-out suite; timeouts/buffer overflows are only reasoned about, not executed",
+    "Rendering or alerting on the new result.warnings field downstream (it is persisted in the qualityGate step but no consumer surfaces it)",
+    "The ~/.config/agent2mind/env.sh acceptance criterion: the file is present with 41 lines and mode 600 after the test runs and the test isolates AGENT2MIND_AGENT_HOME/STATE/DATA to a temp dir, but no before-snapshot was taken to diff against"
+  ],
+  "notes": "The review covered exactly the recorded base..head diff plus surrounding context. The three stated fixes are implemented and tested: (1) the gate is injectable and defaults to null in createAssessor, with only startAssessmentSupervisor wiring the real gate — the pipeline now skips the gate entirely for gateless assessors instead of failing to start it; (2) setup errors are distinct — an error before or during the run produces a single 'setup' rung and the assessment block message distinguishes 'quality gate error' from 'quality gate failed' (with the caveat in S1 that mid-run command errors are also labeled setup); (3) cleanup failures no longer fail the gate and are returned as warnings; (4) qualityGateRuns is per assessor instance, so two assessors sharing a job id and store run their gates independently (covered by a new test; cross-process duplicate runs were and remain possible); (5) suite detection now uses the task's projectRoot, computed inside the gate run so restarts re-derive it. New tests cover gateless assessors, setup-failure blocking with the reason, invalid head ref, invalid testCountPattern, cleanup-warning preservation, per-instance maps and the existing rung behaviors. Tests are green and the diff scope matches the constraints; S1 and S2 are follow-ups, not merge blockers."
+}

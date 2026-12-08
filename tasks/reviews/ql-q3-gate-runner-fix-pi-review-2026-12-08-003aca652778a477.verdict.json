@@ -1,0 +1,34 @@
+{
+  "verdict": "accept",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-q3-gate-runner-fix",
+  "base": "b705016604cadc56dfd1636b27269be8862e1be8",
+  "head": "6c93f4572e2e28f1514ea82235deff8d649af9d7",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/quality-gate.mjs",
+      "line": 159,
+      "summary": "Command execution timeouts are now mislabeled as setup errors and lose their rung and command identity.",
+      "details": "The new outer catch handles both preparation failures and rejections from run(). With the real executor, verify='printf \"verify started\\n\"; sleep 10' and timeoutMs=2000 produces a sole failing rung with id='setup', cmd=null, and tail containing 'verify started' followed by 'timed out after 2000 ms'. Verification has already started, so this is not a setup failure. Injected executors that reject with a numeric exit code likewise now report setup instead of the actual failing rung; the previous implementation normalized these rejections. Preserve the current rung/command when execution rejects, while keeping configuration and Git preparation failures under setup. Add a timeout regression test and retain numeric-exit normalization if rejecting executors remain supported. Nonblocking: the gate still fails closed and retains the error text; this affects diagnosis, not acceptance safety."
+    }
+  ],
+  "checks": [
+    "Confirmed checkout HEAD equals 6c93f4572e2e28f1514ea82235deff8d649af9d7 and inspected the exact requested base-to-head diff plus surrounding assessor, supervisor, runner, and review-verdict code.",
+    "git diff --name-only BASE HEAD: only src/quality-gate.mjs, src/assessment.mjs, and test/quality-gate.test.mjs changed; no dependency changes and only the permitted test file changed under test/.",
+    "git diff --check b705016604cadc56dfd1636b27269be8862e1be8 6c93f4572e2e28f1514ea82235deff8d649af9d7: passed.",
+    "node --check src/quality-gate.mjs && node --check src/assessment.mjs: passed.",
+    "node --test test/quality-gate.test.mjs: 19 passed, 0 failed.",
+    "npm test: 2397 passed, 0 failed, 0 cancelled, 0 skipped; exit 0.",
+    "Isolated default-construction probe: createAssessor().deps.runQualityGate is null; startAssessmentSupervisor().assessor.deps.runQualityGate is the real runner. Stopped supervisor before its warm tick.",
+    "Temporary-repository real-executor probe: exit 7 correctly yields failed verify rung with exitCode 7. A 2000 ms timeout after verification started yields setup/cmd=null, reproducing S1. Initial 100 ms probe expired during login-shell startup and its start-marker assertion failed; rerun with 2000 ms confirmed the command had started.",
+    "Injected executor rejecting code 7 reproduces setup classification rather than verify classification. Reviewed regression coverage for per-instance run maps, persisted-running resumption, pinned refs, task-project suite discovery, cleanup warnings, and setup-error holds."
+  ],
+  "unverified": [
+    "No live daemon, worker dispatch, or external reviewer end-to-end run; default supervisor injection was probed without starting its periodic assessment work.",
+    "Did not integrate onto current main or run tests on a merged tree: this review is restricted to the supplied immutable diff and prohibits merging.",
+    "Temporary-directory removal failure was inspected in code but not fault-injected; the targeted suite covers Git worktree-removal failure."
+  ],
+  "notes": "Independent review using the supplied fix brief, original Q3 brief for context, and the pinned Karpathy guidelines. No other reviewer verdict was read or copied. The implementation satisfies the explicit test and file-scope acceptance criteria and the requested default injection, per-instance state, project-root discovery, and warning-only cleanup behavior. No blocking findings. S1 is a diagnostic regression that does not permit a failed gate to pass. No implementation or test files were changed."
+}
