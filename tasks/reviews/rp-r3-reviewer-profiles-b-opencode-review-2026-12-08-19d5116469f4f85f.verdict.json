@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r3-reviewer-profiles-b",
+  "base": "4ecb4192774074804ffa53fbb803d763c3e4f0a0",
+  "head": "49b5769a1274ce6224e13d642ecdfc12b2d80722",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/reviewer-profile.mjs",
+      "line": null,
+      "summary": "The new fleet.json policy.reviewer field and roles reviewerProfiles/defaultReviewerProfile fields are not documented in README/GUIDE/HANDOFF.",
+      "details": "The repo rule 'keep the docs honest' would normally call for a docs touch on a behavior change, but this task's constraint explicitly forbids edits beyond the cherry-pick of 8d6bf3f, and the original commit 8d6bf3f also shipped without doc updates. Recording here so a follow-up doc task can pick it up."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/review-gate.mjs",
+      "line": 66,
+      "summary": "The hold return of reviewersFor keeps pickReviewers' computed shortfall (1 or 2) alongside hold: true.",
+      "details": "Harmless: the gate stage spreads the selection and only reads gate.hold and gate.reasons on the hold path, and gate.jobs stays empty because gate.reviewers is empty. No caller consumes shortfall for a held gate today."
+    }
+  ],
+  "checks": [
+    "git diff 4ecb419..49b5769 patch body is byte-identical to the body of 8d6bf3f (compared after stripping commit metadata) -> cherry-pick contains exactly the original change",
+    "git rev-parse 49b5769^ == 4ecb419 (single commit on the reviewed base); git diff-tree shows exactly the 6 allowed files and no others",
+    "node --test test/reviewer-profile.test.mjs test/review-gate.test.mjs -> 135 pass, 0 fail",
+    "npm test -> 2410 pass, 0 fail",
+    "Code inspection of reviewersFor/review-policy pickReviewers interplay: dedicated lane is prepended (picker dedupes by agent, so the configured model is kept), 'why' is set on a fresh per-call object, advisory lanes and enabled/ready/capability checks match eligibleReviewers",
+    "Code inspection of the gate loop: profile is resolved only when !gate, so staged gates are never re-resolved; gate.hold path calls holdReviewGate once and the next tick skips the job (state leaves verifying)",
+    "Code inspection of replaceGateReview: profile re-resolution error returns hold:true and the decide path routes it to holdReviewGate with failureHold, matching the reassign/retry tests",
+    "Object.hasOwn used for profile lookup (no 'constructor' prototype collision) and non-string profile names are rejected; verified against the unit tests"
+  ],
+  "unverified": [
+    "End-to-end behavior against a real dispatched runtime (the test suite uses the simulated setup harness; no live agent dispatch was exercised)",
+    "Migration behavior for existing production fleet.json/roles.json files that lack the new fields (implicit default path is unit-tested, but not exercised against the machine's live configs)",
+    "Context of how 8d6bf3f was originally produced and reviewed on its source branch; this review covered only the cherry-picked diff and the code at head"
+  ],
+  "notes": "The head is a clean single-commit cherry-pick of 8d6bf3f directly onto the reviewed base: the patch body matches the source commit byte for byte, only the six allowed files change, and the full suite is green. The implementation is surgical: an implicit 'lanes' profile preserves legacy selection exactly (asserted deepEqual against the legacy result), a named lanes profile only stamps the profile name, and the dedicated mode either pins the configured agent/model lane or holds/falls back per profile.fallback, with self-review excluded. Replacement routing re-resolves the project profile so a mid-flight profile change holds the gate instead of dispatching an unverified reviewer, which the tests cover in both the retry and reassign paths."
+}
