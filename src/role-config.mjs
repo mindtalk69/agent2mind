@@ -12,6 +12,7 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
 import { validateDecisionProfile } from './decision-profile.mjs';
+import { validateReviewerProfile } from './reviewer-profile.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 
@@ -97,6 +98,18 @@ export function normalizeRoles(raw = {}) {
     out.decisionProfiles = profiles;
   }
   if (raw?.defaultDecisionProfile !== undefined) out.defaultDecisionProfile = raw.defaultDecisionProfile;
+  if (raw?.reviewerProfiles !== undefined) {
+    const profiles = {};
+    for (const [name, profile] of Object.entries(raw.reviewerProfiles || {})) {
+      const result = validateReviewerProfile(name, profile);
+      if (result.ok) profiles[name] = profile.mode === 'dedicated'
+        ? { mode: profile.mode, agent: profile.agent, model: profile.model, fallback: profile.fallback ?? 'hold' }
+        : { mode: profile.mode };
+      else console.warn(`Ignoring invalid reviewer profile "${name}": ${result.errors.join('; ')}`);
+    }
+    out.reviewerProfiles = profiles;
+  }
+  if (raw?.defaultReviewerProfile !== undefined) out.defaultReviewerProfile = raw.defaultReviewerProfile;
   return out;
 }
 

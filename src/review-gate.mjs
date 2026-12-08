@@ -39,14 +39,36 @@ export function preferredReviewerLane(lanes, roles, implementer) {
   return null;
 }
 
-export function reviewersFor(job, { lanes = [], roles = {} } = {}) {
+export function reviewersFor(job, { lanes = [], roles = {}, profile, dedicatedSelected = false } = {}) {
   const implementer = job.steps?.dispatch?.agent;
-  const preferred = preferredReviewerLane(lanes, roles, implementer);
-  const selection = pickReviewers({ task: job.task, lanes, implementer, reviewerRole: preferred?.agent });
+  const input = { task: job.task, lanes, implementer };
+  const profileName = profile && !profile.implicit ? { profile: profile.name } : {};
+  let dedicated;
+  let fallbackReason;
+  if (profile?.mode === 'dedicated' && !dedicatedSelected) {
+    const selfReview = profile.agent === implementer;
+    dedicated = !selfReview && lanes.find((lane) => lane.agent === profile.agent && lane.model === profile.model
+      && lane.advisory !== true && lane.enabled !== false && lane.ready !== false
+      && Array.isArray(lane.capabilities) && lane.capabilities.includes('review'));
+    if (!dedicated) {
+      const why = selfReview ? 'agent implemented the task' : 'no matching eligible review lane';
+      const reason = `dedicated reviewer ${profile.agent}/${profile.model} unavailable: ${why}`;
+      if (profile.fallback !== 'lanes') {
+        return { ...pickReviewers({ ...input, lanes: [] }), ...profileName, advisory: [], reasons: [reason], hold: true };
+      }
+      fallbackReason = reason;
+    }
+  }
+  const preferred = dedicated || preferredReviewerLane(lanes, roles, implementer);
+  const selection = pickReviewers({ ...input, reviewerRole: preferred?.agent,
+    // The picker deduplicates by agent. Keep the exact configured model for the dedicated agent.
+    lanes: dedicated ? [dedicated, ...lanes.filter((lane) => lane.agent !== dedicated.agent)] : lanes });
+  if (dedicated) selection.reviewers[0].why = 'dedicated reviewer profile';
+  if (fallbackReason) selection.reasons.push(fallbackReason);
   // Review IDs are per agent and attempt. A selected blocking lane takes priority.
   const advisory = advisoryReviewers(lanes, implementer)
     .filter(({ agent }) => !selection.reviewers.some((reviewer) => reviewer.agent === agent));
-  return { ...selection, advisory };
+  return { ...selection, advisory, ...profileName, ...(fallbackReason && { fallbackReason }) };
 }
 
 export function reviewTaskFor(job, reviewer, { advisory } = {}) {

@@ -18,6 +18,7 @@ import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
 import { resolveOwner } from './orchestrator-owner.mjs';
 import { resolveDecisionProfile } from './decision-profile.mjs';
+import { resolveReviewerProfile } from './reviewer-profile.mjs';
 import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
 import { qualityConfig, runQualityGate } from './quality-gate.mjs';
 import { isCleanAccept, verdictPathFor } from './review-verdict.mjs';
@@ -174,6 +175,7 @@ function reviewReplacementLimit(prior) {
 }
 const reviewReplacementLimitError = 'review slot replacement limit reached';
 const noReplacementReviewer = 'no eligible replacement reviewer';
+const replacementNeedsHold = (result) => result.hold === true || result.error === noReplacementReviewer;
 const reviewReplacementFailure = (review, error) => `review ${review.id} replacement failed: ${error}`;
 
 function reviewFailureHistory(gate, review) {
@@ -811,6 +813,7 @@ export function readProjectFleet(root) {
     })),
     policy: {
       ...(policy.orchestrator !== undefined && { orchestrator: policy.orchestrator }),
+      ...(policy.reviewer !== undefined && { reviewer: policy.reviewer }),
       ...(policy.qualityLadder !== undefined && { qualityLadder: policy.qualityLadder }),
       maxConcurrent: policy.maxConcurrent ?? null,
       maxConcurrentCeiling: policy.maxConcurrentCeiling === undefined ? null : policy.maxConcurrentCeiling,
@@ -1408,8 +1411,16 @@ export function createAssessor(overrides = {}) {
     let fleet;
     try { fleet = deps.readFleet(parent.task.projectRoot); }
     catch (error) { return { ok: false, error: String(error?.message ?? error) }; }
+    const profile = resolveReviewerProfile(fleet?.policy, roles);
+    if (!profile.ok) return { ok: false, error: profile.error, hold: true };
     const { lanes } = gateReviewerPool(parent, fleet, excluded);
-    const [reviewer] = reviewersFor(parent, { roles, lanes: retry ? lanes.filter((lane) => lane.agent === agent) : lanes }).reviewers;
+    // A dedicated reviewer in another slot already satisfies the profile.
+    const dedicatedSelected = profile.mode === 'dedicated' && gate.reviewers.some((reviewer, index) =>
+      gate.jobs[index] !== failed.id && reviewer.agent === profile.agent && reviewer.model === profile.model);
+    const selection = reviewersFor(parent, { roles, lanes: retry ? lanes.filter((lane) => lane.agent === agent) : lanes,
+      profile: profile.implicit ? undefined : profile, dedicatedSelected });
+    const [reviewer] = selection.reviewers;
+    if (selection.hold) return { ok: false, error: selection.reasons[0], hold: true };
     if (!reviewer) return { ok: false, error: noReplacementReviewer };
     const recovery = { authorizedBy: by, failedAttempt: failed.id, excludeAgents: excluded };
     return submitGateReview({ ...reviewTaskFor(parent, reviewer), recovery }, { reviewer, resume, legacy, preDispatchClass });
@@ -2118,9 +2129,10 @@ export function createAssessor(overrides = {}) {
               const preDispatchClass = job.steps.jev?.jevClass === 'objects' ? 'pre-dispatch-objects' : 'pre-dispatch-hold';
               const result = replaceGateReview(parent, job, { by, resume, retry: decision === 'retry',
                 excludeAgents: newExclusions, roles: deps.readRoles(), preDispatchClass });
-              if (!resume && (result.error === reviewReplacementLimitError || result.error === noReplacementReviewer)) {
+              const needsHold = replacementNeedsHold(result);
+              if (!resume && (result.error === reviewReplacementLimitError || needsHold)) {
                 holdReviewGate(parent, reviewReplacementFailure(job, result.error), {
-                  failureHold: result.error === noReplacementReviewer ? job.id : null, pending: [job]
+                  failureHold: needsHold ? job.id : null, pending: [job]
                 });
               }
               return decided(result);
@@ -2356,6 +2368,11 @@ export function createAssessor(overrides = {}) {
               continue;
             }
           }
+          const profile = !gate ? resolveReviewerProfile(fleet?.policy, roles) : null;
+          if (profile && !profile.ok) {
+            block(job, profile.error, ['orchestrator-decision'], 'awaiting-orchestrator');
+            continue;
+          }
           let qualityRefs;
           if (deps.runQualityGate && job.task.taskType !== 'research' && fleet?.policy?.qualityLadder?.enabled !== false) {
             const qualityGate = job.steps.qualityGate;
@@ -2376,17 +2393,23 @@ export function createAssessor(overrides = {}) {
             // Use the same routing, model and readiness checks as dispatch.
             // Busy eligible reviewers stay in the pool and queue normally.
             const pool = gateReviewerPool(job, fleet);
-            const selection = reviewersFor(job, { roles, lanes: pool.lanes });
+            const selection = reviewersFor(job, { roles, lanes: pool.lanes, profile: profile.implicit ? undefined : profile });
             const refs = qualityRefs || (selection.reviewers.length || selection.advisory.length
               ? await reviewedRefsFor(job, { exec: overrides.exec }) : {});
             job = store.get(job.id);
             if (job?.state !== 'verifying') continue;
             gate = job.steps.reviewGate;
             if (!gate) {
-              gate = { ...selection, ...refs, reasons: [...selection.reasons, ...pool.reasons],
+              // Gate reasons block acceptance. The fallback remains recorded separately.
+              const reasons = selection.reasons.filter((reason) => reason !== selection.fallbackReason);
+              gate = { ...selection, ...refs, reasons: [...reasons, ...pool.reasons],
                 policy: reviewerPolicy, at: iso(now), jobs: [], advisoryJobs: [] };
               job = stage(job, 'reviewGate', gate);
             }
+          }
+          if (gate.hold) {
+            holdReviewGate(job, gate.reasons.join('; '));
+            continue;
           }
           // Save the selected pool before submission; deterministic packages
           // resume safely if a process stops midway through these submissions.
@@ -2495,7 +2518,7 @@ export function createAssessor(overrides = {}) {
                   authority: by, attempt: prior.length + 1, allowed: prior.length || preDispatchClass ? 2 : 1, next: result.job.id });
                 continue;
               }
-              if (failed.length === 1 && preDispatchClass && result.error === noReplacementReviewer) failureHold = review.id;
+              if (failed.length === 1 && preDispatchClass && replacementNeedsHold(result)) failureHold = review.id;
               reasons.push(reviewReplacementFailure(review, result.error));
             }
             if (preDispatchClass) pending.push(review);
