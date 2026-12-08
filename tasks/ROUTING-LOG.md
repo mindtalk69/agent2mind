@@ -426,3 +426,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | codex | tests | test/assessment-jev-policy.test.mjs | merged | R1 test strength; opencode accept; orchestrator revert-proof (each path fails when its line is reverted); 2369/0
 2026-12-08 | codex | core | src/assessment.mjs src/runtimes/agent-dispatch.mjs + tests | merged | timeout retry continues from worker branch (continueFrom); opencode + pi accept; 2378/0
 2026-12-08 | codex | core | src/quality-gate.mjs src/assessment.mjs test/quality-gate.test.mjs | dispatched | quality-ladder Q3 gate runner; JEV escalated qwen then muse (high impact, no standing approval); resubmitted as -c limited to codex/goose, dispatched to codex
+2026-12-08 | codex | core | src/quality-gate.mjs src/assessment.mjs test/quality-gate.test.mjs | sent back | Q3: opencode + pi reject, 143 existing tests fail (gate ran in every createAssessor); fix: inject only via startAssessmentSupervisor + S1-S4
