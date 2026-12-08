@@ -10,7 +10,7 @@ import {
   authorizeRecovery, recordRevalidation, cancelPlan, amendPlan
 } from '../src/plan.mjs';
 
-function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true, advisoryRoutine } = {}) {
+function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true, advisoryRoutine, continueFrom } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-plan-recovery-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'docs', 'agents'), { recursive: true });
@@ -58,7 +58,7 @@ function setup(t, { maxAttempts = 2, impact = 'routine', dispatchOk = true, advi
   const initial = assessor.submit({
     id: 'parser-job', project: 'test', projectRoot: dir, objective: 'Implement parser',
     deliverable: 'Parser module', taskType: 'core', capabilities: ['core'], files: ['src/parser.mjs'],
-    acceptance: ['parses fixture'], verify: 'npm test', brief: path.join(dir, 'brief.md'), impact,
+    acceptance: ['parses fixture'], verify: 'npm test', brief: path.join(dir, 'brief.md'), base: 'main', continueFrom, impact,
     planId: draft.id, planRevision: 1, planTaskId: 'T1', authorization: { by: 'claude', dispatch: true }
   }).job;
   const task = () => planStore.get(draft.id).tasks.find((row) => row.id === 'T1');
@@ -76,6 +76,56 @@ test('assessment refuses an option-looking continuation branch', async (t) => {
   assert.equal(result.job.state, 'needs-clarification');
   assert.match(result.job.summary, /continueFrom "--foo" is not a plain git ref/);
   assert.deepEqual(s.dispatched, []);
+});
+
+const timeOut = (s, assessmentId, commits) => s.assessor.failure({
+  assessmentId, summary: 'worker timed out', stopped: true, exitCode: 124, commits
+});
+
+for (const [decision, commits] of [['retry', 1], ['retry', 0], ['reassign', 1]]) {
+  test(`${decision} after a timeout with ${commits} ${commits === 1 ? 'commit' : 'commits'} selects the recovery base`, async (t) => {
+    const shouldContinue = decision === 'retry' && commits > 0;
+    const s = setup(t, { maxAttempts: 0, continueFrom: shouldContinue ? null : 'agent/codex/earlier-attempt' });
+    const { job: attempt } = await s.assessor.run(s.initial.id);
+    const failure = await timeOut(s, attempt.id, commits);
+    assert.equal(failure.job.state, 'awaiting-orchestrator');
+
+    const result = s.assessor.decide({ assessmentId: attempt.id, decision, by: 'claude' });
+    assert.equal(result.ok, true);
+    assert.equal(result.job.task.continueFrom, shouldContinue ? attempt.steps.dispatch.branch : null);
+    assert.equal(result.job.task.base, 'main');
+    const { job } = await s.assessor.run(result.job.id);
+    assert.equal(job.state, 'dispatched');
+    assert.equal(job.steps.dispatch.agent, decision === 'retry' ? attempt.steps.dispatch.agent : 'pi');
+  });
+}
+
+test('automatic timeout retry continues from the failed branch and a later retry uses the newest branch', async (t) => {
+  const s = setup(t, { maxAttempts: 1 });
+  const { job: first } = await s.assessor.run(s.initial.id);
+  const failure = await timeOut(s, first.id, 1);
+  assert.equal(failure.recovery.decision, 'retry');
+  const retry = s.store.get(failure.recovery.assessmentId);
+  assert.equal(retry.task.continueFrom, first.steps.dispatch.branch);
+
+  const { job: second } = await s.assessor.run(retry.id);
+  await timeOut(s, second.id, 1);
+  const result = s.assessor.decide({ assessmentId: second.id, decision: 'retry', by: 'claude' });
+  assert.equal(result.ok, true);
+  assert.equal(result.job.task.continueFrom, second.steps.dispatch.branch);
+  assert.notEqual(result.job.task.continueFrom, first.steps.dispatch.branch);
+});
+
+test('a timeout hold recorded before continuation was added can recover from its completion evidence', async (t) => {
+  const s = setup(t, { maxAttempts: 0 });
+  const { job: attempt } = await s.assessor.run(s.initial.id);
+  const { job } = await timeOut(s, attempt.id, 1);
+  const { continueFromBranch, ...legacyRecommendation } = job.failure.recommendation;
+  s.store.put({ ...job, failure: { ...job.failure, evidence: { commits: 1 }, recommendation: legacyRecommendation } });
+
+  const result = s.assessor.decide({ assessmentId: attempt.id, decision: 'retry', by: 'claude' });
+  assert.equal(result.ok, true);
+  assert.equal(result.job.task.continueFrom, attempt.steps.dispatch.branch);
 });
 
 test('plan-backed network failures retry, reassign and dispatch within budget; third failure returns to the orchestrator', async (t) => {
