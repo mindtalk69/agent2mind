@@ -7,6 +7,7 @@ import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { promisify } from 'node:util';
 import { preferredReviewerLane, reviewedRefsFor, reviewersFor, reviewTaskFor, renderReviewReport, consistent, readVerdicts } from '../src/review-gate.mjs';
+import { resolveReviewerProfile } from '../src/reviewer-profile.mjs';
 import { verdictPathFor } from '../src/review-verdict.mjs';
 import { createAssessor, createAssessmentStore, readProjectFleet, normalizeTaskPackage, defaultDispatch } from '../src/assessment.mjs';
 import { authorizePlan, authorizeRecovery, createPlanStore, markDispatched, markVerifying, recordFailure } from '../src/plan.mjs';
@@ -144,6 +145,65 @@ test('reviewer role walks primary then fallbacks in order, skipping the implemen
 
   assert.equal(reviewersFor(job, { lanes, roles: reviewer({ provider: 'x', model: 'none', fallback: [{ provider: 'y', model: 'nada' }] }) })
     .reviewers[0].agent, 'muse', 'no matching candidate keeps the first eligible lane');
+});
+
+test('implicit and named lanes profiles preserve legacy selection', () => {
+  const job = { task: { impact: 'high' }, steps: { dispatch: { agent: 'codex' } } };
+  const options = { lanes, roles: roles('mandatory') };
+  const legacy = reviewersFor(job, options);
+  assert.deepEqual(legacy, {
+    reviewers: [
+      { agent: 'dsh', model: 'review-two', why: 'reviewer role from roles.json' },
+      { agent: 'muse', model: 'review-one', why: 'second reviewer from a different provider (meta)' }
+    ], shortfall: 0, reasons: [], advisory: []
+  });
+  assert.deepEqual(reviewersFor(job, { ...options, profile: resolveReviewerProfile({}, options.roles) }), legacy);
+  const profile = resolveReviewerProfile({ reviewer: 'standard' }, { reviewerProfiles: { standard: { mode: 'lanes' } } });
+  assert.deepEqual(reviewersFor(job, { ...options, profile }), { ...legacy, profile: 'standard' });
+});
+
+test('the dedicated matching agent and model review first, with a second lane for high impact', () => {
+  const profile = { name: 'dedicated', mode: 'dedicated', agent: 'muse', model: 'review-one', fallback: 'hold' };
+  const otherModel = { ...lanes[1], model: 'other-model' };
+  const options = { lanes: [otherModel, ...lanes], roles: roles('mandatory'), profile };
+  const job = { task: {}, steps: { dispatch: { agent: 'codex' } } };
+  const selection = reviewersFor(job, options);
+  assert.equal(selection.profile, 'dedicated');
+  assert.deepEqual(selection.reviewers.map(({ agent, model }) => [agent, model]), [['muse', 'review-one']]);
+  const high = reviewersFor({ ...job, task: { impact: 'high' } }, options);
+  assert.deepEqual(high.reviewers.map(({ agent, model }) => [agent, model]), [['muse', 'review-one'], ['dsh', 'review-two']]);
+  assert.equal(high.shortfall, 0);
+});
+
+test('dedicated reviewer unavailability either holds or falls back to lane selection', () => {
+  const profile = { name: 'dedicated', mode: 'dedicated', agent: 'muse', model: 'review-one', fallback: 'hold' };
+  const job = { task: { impact: 'high' }, steps: { dispatch: { agent: 'codex' } } };
+  const reason = 'dedicated reviewer muse/review-one unavailable: no matching eligible review lane';
+  for (const pool of [lanes.filter((lane) => lane.agent !== 'muse'), [
+    ...lanes.filter((lane) => lane.agent !== 'muse'), { ...lanes[1], advisory: true }
+  ]]) {
+    const options = { lanes: pool, roles: roles('mandatory') };
+    const held = reviewersFor(job, { ...options, profile });
+    assert.deepEqual(held.reviewers, []);
+    assert.deepEqual(held.reasons, [reason]);
+    assert.equal(held.shortfall, 2);
+    const fallback = reviewersFor(job, { ...options, profile: { ...profile, fallback: 'lanes' } });
+    const legacy = reviewersFor(job, options);
+    assert.deepEqual(fallback, { ...legacy, profile: 'dedicated', reasons: [...legacy.reasons, reason], fallbackReason: reason });
+  }
+});
+
+test('a dedicated reviewer cannot review their own implementation', () => {
+  const job = { task: {}, steps: { dispatch: { agent: 'codex' } } };
+  const profile = { name: 'dedicated', mode: 'dedicated', agent: 'codex', model: 'implementation', fallback: 'hold' };
+  const options = { lanes, roles: roles('mandatory') };
+  const held = reviewersFor(job, { ...options, profile });
+  const reason = 'dedicated reviewer codex/implementation unavailable: agent implemented the task';
+  assert.deepEqual(held.reviewers, []);
+  assert.deepEqual(held.reasons, [reason]);
+  const fallback = reviewersFor(job, { ...options, profile: { ...profile, fallback: 'lanes' } });
+  assert.deepEqual(fallback.reviewers, reviewersFor(job, options).reviewers);
+  assert.deepEqual(fallback.reasons, [reason]);
 });
 
 test('review package carries the original criteria, exact attempt, verdict, base and authority', (t) => {
@@ -994,6 +1054,72 @@ test('missing reviewers return gated tasks to the orchestrator', async (t) => {
   assert.equal(s.store.get(s.job.id).state, 'awaiting-orchestrator');
   assert.match(s.store.get(s.job.id).summary, /shortfall/);
   assert.equal(s.dispatches.length, 0);
+});
+
+function setProjectReviewer(s, name) {
+  const file = path.join(s.root, 'docs/agents/fleet.json');
+  const fleet = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...fleet, policy: { ...fleet.policy, reviewer: name } }));
+}
+
+test('an unknown project reviewer profile holds the gate before dispatch', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  setProjectReviewer(s, 'missing');
+  await s.assessor.tick();
+  const job = s.store.get(s.job.id);
+  assert.equal(job.state, 'awaiting-orchestrator');
+  assert.deepEqual(job.requires, ['orchestrator-decision']);
+  assert.match(job.summary, /unknown reviewer profile "missing"/);
+  assert.deepEqual(s.reviews(), []);
+  assert.deepEqual(s.dispatches, []);
+});
+
+for (const fallback of ['hold', 'lanes']) test(`the gate honors the dedicated reviewer ${fallback} fallback`, async (t) => {
+  const s = setup(t);
+  setProjectReviewer(s, 'dedicated');
+  const assessor = createAssessor({ ...s.options, readRoles: () => ({ ...s.options.readRoles(), reviewerProfiles: {
+    dedicated: { mode: 'dedicated', agent: 'muse', model: 'unavailable', fallback }
+  } }) });
+  await assessor.tick();
+  const job = s.store.get(s.job.id);
+  const gate = job.steps.reviewGate;
+  const reason = 'dedicated reviewer muse/unavailable unavailable: no matching eligible review lane';
+  assert.equal(gate.profile, 'dedicated');
+  if (fallback === 'hold') {
+    assert.equal(job.state, 'awaiting-orchestrator');
+    assert.deepEqual(job.requires, ['orchestrator-decision']);
+    assert.ok(job.summary.includes(reason));
+    assert.deepEqual(s.reviews(), []);
+    return;
+  }
+  assert.equal(gate.fallbackReason, reason);
+  assert.deepEqual(gate.reasons, []);
+  assert.deepEqual(s.dispatches.map(({ lane }) => lane.agent), ['dsh']);
+  s.finish(s.reviews()[0]);
+  await assessor.tick();
+  assert.equal(s.store.get(s.job.id).state, 'accepted');
+});
+
+test('replacement resolves the project profile and can retry the second reviewer', async (t) => {
+  const s = setup(t, { impact: 'high' });
+  setProjectReviewer(s, 'dedicated');
+  const assessor = createAssessor({ ...s.options, readRoles: () => ({ ...s.options.readRoles(), reviewerProfiles: {
+    dedicated: { mode: 'dedicated', agent: 'muse', model: 'review-one' }
+  } }), assess: async () => ({ ok: true, outcome: 'escalate' }) });
+  await assessor.tick();
+  const gate = s.store.get(s.job.id).steps.reviewGate;
+  assert.deepEqual(gate.reviewers.map(({ agent }) => agent), ['muse', 'dsh']);
+  const [first, second] = gate.jobs;
+  const retry = assessor.decide({ assessmentId: second, decision: 'retry', by: 'claude' });
+  assert.equal(retry.ok, true, retry.error);
+  assert.equal(retry.job.task.reviewOf.agent, 'dsh');
+  setProjectReviewer(s, 'missing');
+  const rejected = assessor.decide({ assessmentId: first, decision: 'reassign', by: 'claude' });
+  assert.equal(rejected.error, 'unknown reviewer profile "missing"');
+  const held = s.store.get(s.job.id);
+  assert.equal(held.state, 'awaiting-orchestrator');
+  assert.deepEqual(held.requires, ['orchestrator-decision']);
+  assert.match(held.summary, /unknown reviewer profile "missing"/);
 });
 
 test('reviewer routing still requires JEV acceptance', async (t) => {
