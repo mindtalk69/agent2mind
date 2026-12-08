@@ -1,0 +1,31 @@
+{
+  "verdict": "accept",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "rp-r1-decision-profiles-fix3b",
+  "base": "f7f09b230bec0bc1a168376cb0f9e896bd3d6777",
+  "head": "9141dc0a1da98534e8dd19e52e3b027b5b5edf0b",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/assessment-jev-policy.test.mjs",
+      "line": 74,
+      "summary": "The recovery assertions inspect the earlier assignment call, not the recovery profile argument; spy on assessor.deps.jev instead.",
+      "details": "Both new recovery cases construct dispatched jobs without a local shortlist. Recovery reaches the assessment wrapper, but capabilityEvidenceGap returns no_evidence before the injected low-level JEV mock can run. An in-memory instrumentation run confirmed two wrapper calls but only one low-level JEV call in each test. Consequently, calls.at(-1) at lines 74 and 107 still refers to assignment. Also, the explicit-profile assertions inspect checkDecision, which intentionally receives only the input regardless of profile. Spy on assessor.deps.jev or the injected assess function and assert a fresh recovery call plus its profile/config argument. The independent instrumentation did confirm the production wrapper receives undefined for implicit recovery and the custom profile for explicit recovery. This is a nonblocking regression-test weakness in the prescribed cherry-pick, not an observed production failure; correcting it would require a separately authorized edit beyond this task's cherry-pick-only scope."
+    }
+  ],
+  "checks": [
+    "Reviewed exactly git diff f7f09b230bec0bc1a168376cb0f9e896bd3d6777 9141dc0a1da98534e8dd19e52e3b027b5b5edf0b and surrounding assignment, recovery, profile-resolution, and provider-fallback code using the karpathy-guidelines skill.",
+    "HEAD was 9141dc0a1da98534e8dd19e52e3b027b5b5edf0b and the worktree was clean before review. The base-to-head range contains one commit and changes only src/assessor.mjs, src/assessment.mjs, test/assessor-fallback.test.mjs, and test/assessment-jev-policy.test.mjs.",
+    "The complete binary diff a9f8e06^..a9f8e06 and the requested base-to-head diff have identical SHA-256 hashes: 07abf3ca7adfcb3a612970c13714b7cc5985c638784f641adf900bda7f03f2fc. The four allowed files also have no differences between a9f8e06 and the reviewed head.",
+    "git diff --check f7f09b230bec0bc1a168376cb0f9e896bd3d6777 9141dc0a1da98534e8dd19e52e3b027b5b5edf0b -> exit 0.",
+    "node --test test/assessment-jev-policy.test.mjs test/assessor-fallback.test.mjs test/decision-profile.test.mjs -> exit 0; 74 passed, 0 failed.",
+    "npm test on the reviewed head -> exit 0; 2365 passed, 0 failed, 0 skipped, 0 cancelled. package.json defines no separate lint script.",
+    "Read-only, in-memory instrumentation of the two new assignment/recovery tests -> 2 passed; confirmed implicit recovery receives no explicit profile and explicit recovery receives custom/jev with an empty fallback list at the assessment wrapper boundary. Also confirmed the low-level mock coverage gap described in S1. No implementation or test files were edited."
+  ],
+  "unverified": [
+    "The original acceptance criterion requiring npm test after integration onto main is not independently verified. Local main resolved to 941ce30965bb8ba6817ba65aa0d8c207df9e3bfb, with merge-base 544c7f13809fb2ef44df10ead0c8d5fc539030c8 against the reviewed head. No merged-result test run was performed because this review explicitly prohibits merging and branch switching. Branch test success must not be treated as proof of integration success.",
+    "Live decision-provider calls and operational recovery were not exercised; provider behavior was checked with deterministic fixtures."
+  ],
+  "notes": "Accept the exact cherry-pick diff: its provenance and file scope are verified, branch tests are green, and no blocking production defect was found in the changed logic. Failed fallback reporting now preserves the configured primary and ordered provider-labelled attempts; implicit recovery follows the same profile compatibility path as assignment. This code-review acceptance does not certify the outstanding merged-onto-main acceptance check or authorize integration. The review was conducted independently without reading or copying another verdict. Only this verdict file is written; no merge, push, rebase, branch switch, or implementation edit was performed."
+}

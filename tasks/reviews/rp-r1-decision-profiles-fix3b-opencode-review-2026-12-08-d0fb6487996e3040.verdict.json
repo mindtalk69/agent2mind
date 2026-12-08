@@ -1,0 +1,35 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r1-decision-profiles-fix3b",
+  "base": "f7f09b230bec0bc1a168376cb0f9e896bd3d6777",
+  "head": "9141dc0a1da98534e8dd19e52e3b027b5b5edf0b",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "note",
+      "file": "test/assessment-jev-policy.test.mjs",
+      "line": 62,
+      "summary": "The explicit-profile tests cannot distinguish passing vs dropping the explicit profile: with the fixture's fallback disabled and an accepting mock, assessProfile and assessWithoutProfile produce identical observable results and identical mock call shapes.",
+      "details": "The assertions (arguments.length === 1, arguments[1] === undefined) pin the real boundary contract — the underlying JEV check receives only the input, never a profile as a second argument — which is what the fix guards. The stronger \"explicit profile routes through the profile assessor\" behavior is only indirectly exercised here, but it is covered by the explicit-profile cases in test/assessor-fallback.test.mjs (provider fallback ordering, double-failure labeling). Test-strength observation only; no behavior change needed."
+    }
+  ],
+  "checks": [
+    "git diff f7f09b230bec0bc1a168376cb0f9e896bd3d6777 9141dc0a1da98534e8dd19e52e3b027b5b5edf0b reviewed in full: src/assessor.mjs, src/assessment.mjs, test/assessment-jev-policy.test.mjs, test/assessor-fallback.test.mjs (4 files, matches the declared Files scope)",
+    "head contains a9f8e06 change only: git diff a9f8e06 9141dc0 is empty, head's parent equals the reviewed base f7f09b2, single commit — exact cherry-pick, no extra edits",
+    "git status clean in the review worktree: no edits beyond the cherry-pick",
+    "node --test test/assessment-jev-policy.test.mjs test/assessor-fallback.test.mjs test/decision-profile.test.mjs -> 74 pass, 0 fail",
+    "npm test on branch head 9141dc0 -> 2365 pass, 0 fail",
+    "merged-onto-main simulation: throwaway detached worktree at main 941ce30, cherry-picked 544c7f1..f7f09b2 (fix chain) then 9141dc0; cherry-picks applied with no conflicts; npm test -> 2369 pass, 0 fail; worktree removed afterwards",
+    "traced assessor result consumers in src/assessment.mjs (assignment path line ~1555, recovery path line ~1938): they read error/outcome/probability/confidence/provider/model/via/fetchedAt — no code path parses the changed detail string or the now-always-present primary field",
+    "verified implicit-profile parity: with no explicit profile, deps.jev now routes to assessWithoutProfile whose default (provider jev, MS Decision fallback) matches the implicit default profile jev->mai-decision; production createAssessor() callers (src/assessment.mjs startAssessmentSupervisor, src/hermes-cli.mjs) pass no provider/fallback overrides, so behavior is preserved",
+    "verified both deps.jev call sites (src/assessment.mjs:1552 and 1928) use the same decisionProfile.implicit ? undefined : {...} guard",
+    "checked the old assessor code to confirm the fixed defects: h2o-lightning primary double failure lost the primary detail (detail showed only the JEV fallback failure); mai-decision primary double failure duplicated the 'mai-decision:' prefix in detail (old code rebuilt detail from the attempted[0] string); the new attempted.join('; ') and primaryFailure/unavailableFallback tracking fix both and keep every route's detail"
+  ],
+  "unverified": [
+    "Live JEV / MS Decision / H2O providers (all assessor runs in this review used injected test doubles)",
+    "Dashboard/public rendering of unavailable-detail strings (only src consumers were traced)",
+    "Whether the two new assessment-jev-policy tests would fail under every possible regression of the line-1928 guard — the profile-forwarding distinction is weakly pinned (see finding S1)"
+  ],
+  "notes": "The cherry-pick is exact: head 9141dc0 sits directly on the reviewed base f7f09b2 and its tree is identical to verified commit a9f8e06, touching only the four declared files. The assessor.mjs rework makes double failures honest on all three providers: primaryFailure is tracked by route === profile.provider (so an MS or H2O primary can no longer be mislabeled as its JEV fallback, and the fallback failure can no longer masquerade as the primary), the combined detail now lists every attempted route exactly once via attempted.join('; '), and primary always carries the primary provider's own detail plus its error when present. The assessment.mjs one-liner keeps the recovery path consistent with the assignment path: an implicit default profile is resolved but not handed to deps.jev, so the pre-existing no-profile assessor path is used; behavior parity was verified for the default provider/fallback pair. The merged-onto-main simulation required cherry-picking the whole fix lineage (main does not yet contain f7f09b2); it applied cleanly and the full suite passed. Differences between the merged tree and the branch head outside the four reviewed files (AGENTS.md lane table, tasks briefs, docs, src/orchestrator.mjs, src/provider-adapters.mjs and their tests) come from main's own later commits (pi-models fix, Q8a, log/brief commits), not from the reviewed diff. No blocking findings; recommendation: accept."
+}
