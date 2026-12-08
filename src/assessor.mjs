@@ -60,7 +60,8 @@ async function assessProfile(input, config) {
       let result = capabilityEvidenceGap(input.evidence);
       if (!result) {
         const options = laya ? layaOptions(route, profile.options) : undefined;
-        try { result = await (config.checkDecision || checkDecision)(input, options); }
+        const check = config.checkDecision || checkDecision;
+        try { result = options ? await check(input, options) : await check(input); }
         catch (error) { result = { ok: false, error: 'api_error', detail: String(error?.message || error) }; }
         result = redactKey(result, options?.key);
       }
