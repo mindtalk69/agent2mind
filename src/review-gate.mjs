@@ -10,25 +10,52 @@ import { roleConfig } from './role-config.mjs';
 const execGit = promisify(execFile);
 const safeName = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '-');
 
-export async function reviewedRefsFor(job, { exec = execGit } = {}) {
+export async function reviewedRefsFor(job, { exec = execGit, delayMs = 250 } = {}) {
   const git = async (args) => {
     const failure = ({ code, stdout, stderr, message }, cause) => {
       const status = code == null ? 'failed' : `exited ${code}`;
       const output = String(stderr ?? '').trim() || String(stdout ?? '').trim() || message || 'no commit hash in git output';
       return new Error(`cannot resolve reviewed implementation commit: git ${args[0]} ${status}: ${output.split(/\r?\n/).at(-1)}`, { cause });
     };
+    const run = () => exec('git', ['-C', job.task.projectRoot, ...args], {
+      encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024
+    });
+    const valid = (result) => {
+      const { stdout, exitCode = 0 } = result;
+      const ref = String(stdout ?? '').trim();
+      return exitCode === 0 && /^[0-9a-f]{7,40}$/i.test(ref) ? ref : null;
+    };
     let result;
     try {
-      result = await exec('git', ['-C', job.task.projectRoot, ...args], {
-        encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024
-      });
+      result = await run();
     } catch (error) {
       throw failure(error, error);
     }
-    const { stdout, exitCode = 0 } = result;
-    const ref = String(stdout ?? '').trim();
-    if (exitCode !== 0 || !/^[0-9a-f]{7,40}$/i.test(ref)) throw failure({ ...result, code: exitCode });
-    return ref;
+    const ref = valid(result);
+    if (ref) return ref;
+    // Retry once only on a transient empty output (resolved, exit 0, nothing
+    // on stdout), as seen on a busy host. Anything else — a rejection, a
+    // nonzero exit, or non-empty non-hash output — fails exactly as before.
+    const { stdout: firstOut, exitCode: firstCode = 0 } = result;
+    if (firstCode !== 0 || String(firstOut ?? '').trim() !== '') throw failure({ ...result, code: firstCode });
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    try {
+      result = await run();
+    } catch (error) {
+      throw failure(error, error);
+    }
+    const retried = valid(result);
+    if (retried) return retried;
+    const { stdout = '', stderr = '', exitCode = 0 } = result;
+    const out = String(stdout ?? '');
+    const err = String(stderr ?? '');
+    const parts = [`stdout ${Buffer.byteLength(out)} bytes`, `stderr ${Buffer.byteLength(err)} bytes`];
+    if (out) parts.push(`stdout head ${JSON.stringify(out.slice(0, 80))}`);
+    if (err) parts.push(`stderr head ${JSON.stringify(err.slice(0, 80))}`);
+    throw new Error(
+      `cannot resolve reviewed implementation commit: git ${args[0]} exited ${exitCode}: ${parts.join(', ')}`,
+      { cause: result }
+    );
   };
   const head = await git(['rev-parse', '--verify', `refs/heads/${job.steps.dispatch.branch}^{commit}`]);
   const base = await git(['merge-base', '--', head, job.task.base || 'HEAD']);

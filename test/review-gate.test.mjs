@@ -1526,3 +1526,33 @@ test('review failure handling does not overwrite a concurrent cancellation', asy
   assert.equal(s.store.get(s.job.id).state, 'cancelled');
   assert.equal(s.dispatches.length, 0);
 });
+
+test('reviewedRefsFor retries one empty git output and resolves', async () => {
+  const job = { task: { projectRoot: '/unused', base: 'HEAD' }, steps: { dispatch: { branch: 'agent/codex/example' } } };
+  let calls = 0;
+  const exec = async () => {
+    calls += 1;
+    if (calls === 1) return { stdout: '' };
+    return { stdout: 'abc1234\n' };
+  };
+  const refs = await reviewedRefsFor(job, { exec, delayMs: 0 });
+  assert.deepEqual(refs, { base: 'abc1234', head: 'abc1234' });
+  assert.equal(calls, 3);
+});
+
+test('reviewedRefsFor reports byte counts after two empty git outputs', async () => {
+  const job = { task: { projectRoot: '/unused', base: 'HEAD' }, steps: { dispatch: { branch: 'agent/codex/example' } } };
+  await assert.rejects(() => reviewedRefsFor(job, { exec: async () => ({ stdout: '', stderr: '' }), delayMs: 0 }),
+    /cannot resolve reviewed implementation commit: git rev-parse exited 0:.*stdout 0 bytes/);
+});
+
+test('reviewedRefsFor does not retry a rejected git call', async () => {
+  const job = { task: { projectRoot: '/unused', base: 'HEAD' }, steps: { dispatch: { branch: 'agent/codex/example' } } };
+  let calls = 0;
+  const exec = async () => {
+    calls += 1;
+    throw Object.assign(new Error('boom'), { code: 128 });
+  };
+  await assert.rejects(() => reviewedRefsFor(job, { exec, delayMs: 0 }), /cannot resolve reviewed implementation commit/);
+  assert.equal(calls, 1);
+});
