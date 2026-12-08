@@ -1,6 +1,7 @@
+import fs from 'node:fs';
 import { assessH2o } from './h2o-decision.mjs';
 import { assessMai } from './mai-decision.mjs';
-import { checkDecision } from './jev.mjs';
+import { checkDecision, redactKey } from './jev.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
 import { validateDecisionProfile } from './decision-profile.mjs';
 
@@ -26,22 +27,47 @@ const withMsRole = (config) => {
   try { return { ...config, role: roleConfig(loadRoles().roles, 'ms-decision') }; } catch { return config; }
 };
 
+function readLayaKey(file) {
+  if (!file) return null;
+  try { return fs.readFileSync(file, 'utf8').trim(); }
+  catch { return null; }
+}
+
+function layaOptions(provider, { endpoint, keyFile } = {}) {
+  if (provider === 'laya-local') return {
+    provider,
+    endpoint: endpoint || process.env.LAYA_ENDPOINT || 'http://127.0.0.1:8765/v1/systemone',
+    keyRequired: false,
+    confidenceField: 'x_jev_confidence',
+    key: readLayaKey(keyFile)
+  };
+  return {
+    provider,
+    endpoint: endpoint || 'https://api.typesafe.ai/v1/systemone',
+    keyRequired: true,
+    key: readLayaKey(keyFile || process.env.LAYA_KEY_FILE)
+  };
+}
+
 async function assessProfile(input, config) {
   const profile = config.profile;
   const name = profile.name ?? profile.profile ?? profile.providerName ?? 'default';
   const valid = validateDecisionProfile(name, profile);
   if (!valid.ok) return { ok: false, outcome: 'unavailable', error: 'invalid_profile', detail: valid.errors.join('; '), profile: name };
   const run = async (route) => {
-    if (route === 'jev') {
+    const laya = route === 'laya-local' || route === 'laya-service';
+    if (route === 'jev' || laya) {
       let result = capabilityEvidenceGap(input.evidence);
       if (!result) {
-        try { result = await (config.checkDecision || checkDecision)(input); }
+        const options = laya ? layaOptions(route, profile.options) : undefined;
+        try { result = await (config.checkDecision || checkDecision)(input, options); }
         catch (error) { result = { ok: false, error: 'api_error', detail: String(error?.message || error) }; }
+        result = redactKey(result, options?.key);
       }
       const outcome = result?.ok && ['accept', 'escalate'].includes(result.verdict) ? result.verdict : 'unavailable';
       return { ...result, ok: outcome !== 'unavailable', outcome,
         probability: nullableScore(result?.probability), confidence: nullableScore(result?.confidence),
-        provider: 'jev', model: 'jev-latest', via: 'jev',
+        provider: route, model: laya ? 'laya' : 'jev-latest', via: route,
         detail: typeof result?.detail === 'string' ? result.detail : result?.error || result?.reasons?.join('; ') || outcome,
         fetchedAt: new Date().toISOString() };
     }
