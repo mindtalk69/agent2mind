@@ -1,0 +1,47 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-q3-gate-lease",
+  "base": "6d0c886c0ad325298cfefc5a896697b026db3162",
+  "head": "92a00958ae9982815baf901700d092b68e1296f5",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/hermes-cli.mjs",
+      "line": 28,
+      "summary": "The `hermes decide` usage text and the README decision list do not mention the new regate decision.",
+      "details": "The CLI passes --decision straight through to assessor.decide, so regate already works there, but the USAGE lines (28-29) enumerate only accept|cancel|reassess|retry|reassign|authorize.\nREADME.md line 1010 lists decisions without regate (it also already omits authorize, so the staleness predates this change). Docs were outside the task's Files scope; the primary MCP tool description in mcp/capabilities.mjs was updated correctly."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1311,
+      "summary": "The lease TTL (timeoutMs * 4 + 60s) can expire while a gate run is still executing in the worst case.",
+      "details": "The gate can spend up to 4 x timeoutMs in test rungs (verify, suite-head, suite-merged, count) plus git worktree/merge/clean calls each capped at 30s, so on a pathological repo the git overhead can exceed the 60s buffer and a peer supervisor may start a duplicate gate after expiry. The impact is bounded: the completion write is CAS'd on the exact running step (line 1334), so a stale first result is discarded rather than corrupting state; only duplicated work can occur."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2076,
+      "summary": "The regate decision does not validate the authority of `by`.",
+      "details": "Unlike authorize (rejects hermes-prefixed by), regate accepts any by value and records it. This matches cancel and reassess, decide is documented as Orchestrator/human-only at the surface (MCP schema requires `by`), and the recorded orchestrator.decision event keeps the caller's by, so the gap is consistent with existing decisions rather than a new hole."
+    }
+  ],
+  "checks": [
+    "node --test test/quality-gate-lease.test.mjs test/quality-gate.test.mjs test/review-gate.test.mjs -> 157 pass, 0 fail; the five new lease tests all pass",
+    "npm test -> 2418 pass, 0 fail",
+    "Diff scope: exactly the four declared files (src/assessment.mjs, src/review-gate.mjs, mcp/capabilities.mjs, test/quality-gate-lease.test.mjs); no new dependencies (node:os is a builtin); docs/agents/fleet.json untouched",
+    "Lease correctness traced: no lease -> run; foreign live lease -> skip tick; expired foreign or own-lease -> re-run; completion write replaces the whole qualityGate step so no stale lease survives a pass/fail; in-process double start guarded by qualityGateRuns; both lease acquisition and the failed-gate hold go through store.put CAS under withFileLock, so two supervisors reading the same job produce exactly one gate run and one hold report",
+    "regate traced: guard refuses anything outside state=awaiting-orchestrator with qualityGate.status=failed (test covers five state/status variants); deletes the qualityGate step, keeps run, resets summary/requires/reportedAt/lease; failed-gate holds can never coexist with reviewGate steps (the gate loop continues at the quality gate before creating reviewGate), so no advisory leak; the next tick re-runs the gate without dispatching",
+    "reviewedRefsFor error paths checked: rejection with code/stderr, rejection without code (status 'failed'), resolved result with exitCode and non-hash stdout, and the default promisified execFile shape ({ stdout, stderr } on resolve, code on reject); the old error-message prefix is preserved and no other code matches on the exact message"
+  ],
+  "unverified": [
+    "Real multi-process contention was exercised only by two assessor instances sharing one store file inside one process (distinct owner UUIDs); the cross-process file-lock takeover/stale paths rely on the pre-existing src/file-lock.mjs behavior",
+    "The lease TTL worst case against all-rung timeouts plus git overhead was reasoned from the code, not measured",
+    "Clock-skew behavior between supervisors on different hosts (lease until is compared against each reader's own clock) was not tested"
+  ],
+  "notes": "The change delivers all three requested behaviors with minimal, focused code: a per-assessor owner id (hostname:pid:uuid) plus a time-boxed lease written inside the existing store CAS; a regate orchestrator decision that reopens a failed quality-gate hold in the same run; and actionable git error details (subcommand, exit status, last output line, cause chain) in reviewedRefsFor. The failed-gate hold was also moved onto the duringRun/saveGate writer so concurrent supervisors cannot emit duplicate holds. Tests are deterministic (injected clock, mocked exec/fleet) and cover the happy path, foreign-lease hold and expiry, error detail, and the regate guard. No blocking or should-fix findings; the three notes are doc/robustness observations."
+}
