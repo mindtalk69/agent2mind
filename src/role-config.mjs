@@ -100,14 +100,24 @@ export function normalizeRoles(raw = {}) {
   if (raw?.defaultDecisionProfile !== undefined) out.defaultDecisionProfile = raw.defaultDecisionProfile;
   if (raw?.reviewerProfiles !== undefined) {
     const profiles = {};
+    // Keep prior diagnostics when the normalized roles are saved again.
+    const invalidProfiles = new Map(Object.entries(raw.invalidReviewerProfiles || {})
+      .filter(([, errors]) => typeof errors === 'string'));
     for (const [name, profile] of Object.entries(raw.reviewerProfiles || {})) {
       const result = validateReviewerProfile(name, profile);
-      if (result.ok) profiles[name] = profile.mode === 'dedicated'
-        ? { mode: profile.mode, agent: profile.agent, model: profile.model, fallback: profile.fallback ?? 'hold' }
-        : { mode: profile.mode };
-      else console.warn(`Ignoring invalid reviewer profile "${name}": ${result.errors.join('; ')}`);
+      if (result.ok) {
+        profiles[name] = profile.mode === 'dedicated'
+          ? { mode: profile.mode, agent: profile.agent, model: profile.model, fallback: profile.fallback ?? 'hold' }
+          : { mode: profile.mode };
+        invalidProfiles.delete(name);
+      } else {
+        const errors = result.errors.join('; ');
+        invalidProfiles.set(name, errors);
+        console.warn(`Ignoring invalid reviewer profile "${name}": ${errors}`);
+      }
     }
     out.reviewerProfiles = profiles;
+    if (invalidProfiles.size > 0) out.invalidReviewerProfiles = Object.fromEntries(invalidProfiles);
   }
   if (raw?.defaultReviewerProfile !== undefined) out.defaultReviewerProfile = raw.defaultReviewerProfile;
   return out;
