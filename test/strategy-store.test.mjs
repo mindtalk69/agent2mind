@@ -334,3 +334,12 @@ test('assignStrategy backs up index.json before replacing it (Backup)', () => {
     fs.rmSync(bdir, { recursive: true, force: true });
   }
 });
+
+test('balanced rev-1 matches the committed roles source verbatim (B2)', () => {
+  const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/balanced-source-roles.json', import.meta.url), 'utf8'));
+  const rev = JSON.parse(fs.readFileSync(new URL('../data/strategies/balanced/rev-1.json', import.meta.url), 'utf8'));
+  assert.deepEqual(rev.roles, RC.normalizeRoles(fixture));
+  assert.equal(rev.name, 'balanced');
+  assert.equal(rev.revision, 1);
+  assert.equal(rev.provenance.migratedFrom, 'data/roles.json');
+});

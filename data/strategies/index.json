@@ -1,10 +1,10 @@
 {
-  "updated": "2026-12-08T14:13:38.983Z",
+  "updated": "2026-12-08T15:48:37.706Z",
   "strategies": {
     "balanced": {
       "latest": 1,
       "description": "Migrated from data/roles.json (global config).",
-      "updated": "2026-12-08T14:13:38.102Z"
+      "updated": "2026-12-08T15:48:37.705Z"
     }
   },
   "assignments": {}

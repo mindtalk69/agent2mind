@@ -242,17 +242,19 @@ export function saveStrategyRevision(name, input = {}, ctx = {}) {
   return writeRevision(name, { roles: v.roles, policy: v.policy, description: desc }, ctx);
 }
 
-// Verbatim migration snapshot: preserves the current global config exactly
+// Verbatim migration snapshot: preserves the given roles document exactly
 // (identical semantics is the requirement), recording registry/live drift as
 // warnings in provenance instead of refusing. Only the first revision of a
 // name can be a snapshot; every later revision goes through the strict gate.
-export function snapshotGlobalAsRevision(name, { description = '', providers = [], agents = [], scannedAgents = false } = {}, { dir } = {}) {
+// B2: the source document is an argument, never the live working-tree
+// data/roles.json — tests and the migration tool pass the exact committed
+// file they built from.
+export function snapshotRolesAsRevision(name, rolesDoc, { description = '', providers = [], agents = [], scannedAgents = false, migratedFrom = 'data/roles.json' } = {}, { dir } = {}) {
   if (!strategyNameOk(name)) return { ok: false, errors: ['name must contain 1–32 lowercase letters, digits, or hyphens'] };
   if (listRevisions(name, { dir }).length) {
     return { ok: false, errors: [`strategy "${name}" already exists; save a new revision instead`] };
   }
-  const global = loadRoles();
-  const normalized = normalizeRoles(global);
+  const normalized = normalizeRoles(rolesDoc);
   const policy = normalizeStrategyPolicy({
     decision: { primary: 'jev-decision', highImpactHoldOnEscalate: true },
     execution: { maxDirectExecutionMinutes: 30, maxDirectExecutionCostUsd: 5 },
@@ -262,13 +264,17 @@ export function snapshotGlobalAsRevision(name, { description = '', providers = [
   const written = writeRevision(name, {
     roles: normalized, policy, description,
     provenance: {
-      migratedFrom: 'data/roles.json',
+      migratedFrom,
       validatedAt: new Date().toISOString(),
       scannedAgents,
       warnings: v.ok ? [] : v.errors
     }
   }, { dir });
   return { ...written, warnings: v.ok ? [] : v.errors };
+}
+
+export function snapshotGlobalAsRevision(name, { description = '', providers = [], agents = [], scannedAgents = false } = {}, { dir } = {}) {
+  return snapshotRolesAsRevision(name, loadRoles(), { description, providers, agents, scannedAgents }, { dir });
 }
 
 // S5: full stored-JSON diff between two revisions. Every supported stored
