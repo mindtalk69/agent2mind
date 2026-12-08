@@ -19,7 +19,15 @@ export const strategiesDir = (dir) => dir || process.env.AGENT2MIND_STRATEGIES |
 export const strategyNameOk = (name) => typeof name === 'string' && /^[a-z0-9-]{1,32}$/.test(name);
 
 const strategyDir = (name, dir) => path.join(strategiesDir(dir), name);
-const revFile = (name, rev, dir) => path.join(strategyDir(name, dir), `rev-${rev}.json`);
+// S1: the revision filename is only built from a validated strategy name and
+// a positive integer revision, so traversal-shaped references never reach the
+// filesystem. Callers that take untrusted input go through loadStrategyRevision,
+// which returns null instead of touching a path outside the strategies dir.
+const revFile = (name, rev, dir) => {
+  if (!strategyNameOk(name)) throw new Error(`invalid strategy name: ${String(name)}`);
+  if (!Number.isInteger(rev) || rev <= 0) throw new Error(`invalid revision: ${String(rev)}`);
+  return path.join(strategyDir(name, dir), `rev-${rev}.json`);
+};
 export const indexFile = (dir) => path.join(strategiesDir(dir), 'index.json');
 
 export const DECISION_ENGINES = ['jev-decision', 'ms-decision'];
@@ -77,17 +85,27 @@ export function validateStrategyInput(input = {}, { providers = [], agents = [] 
   // global loadRoles() envelope and saved revisions are documents).
   const maybeDoc = src.roles && typeof src.roles === 'object' ? src.roles : null;
   const doc = maybeDoc && maybeDoc.roles && typeof maybeDoc.roles === 'object' ? maybeDoc : src;
+  const rawMap = doc.roles && typeof doc.roles === 'object' ? doc.roles : doc;
+  // S2: validate the RAW per-role fields with the existing validators BEFORE
+  // lossy normalization. normalizeRoles drops malformed fallback entries, so
+  // validating only the normalized shape would accept a shorter fallback list
+  // than the submitted configuration. An invalid entry rejects the save.
+  // Roles that configure nothing (no provider and no model) stay unset;
+  // required roles are still caught by the check below.
+  for (const id of ROLES) {
+    const raw = rawMap[id];
+    if (!raw || typeof raw !== 'object') continue;
+    const rawProvider = typeof raw.provider === 'string' ? raw.provider.trim() : '';
+    const rawModel = typeof raw.model === 'string' ? raw.model.trim() : '';
+    if (!rawProvider && !rawModel) continue; // unset optional role (ms-decision)
+    const v = validateRoleAssignment(id, raw, providers, { agents });
+    for (const e of v.errors) errors.push(`role "${id}": ${e}`);
+  }
   const normalized = normalizeRoles(doc);
   for (const id of REQUIRED_ROLES) {
     if (!normalized.roles[id].provider || !normalized.roles[id].model) {
       errors.push(`role "${id}" requires a provider and a model`);
     }
-  }
-  for (const id of ROLES) {
-    const c = normalized.roles[id];
-    if (!c.provider && !c.model) continue; // unset optional role (ms-decision)
-    const v = validateRoleAssignment(id, c, providers, { agents });
-    for (const e of v.errors) errors.push(`role "${id}": ${e}`);
   }
   const pv = validateOrchestratorProfiles(normalized, providers, { agents });
   for (const e of pv.errors) errors.push(e);
@@ -140,11 +158,15 @@ const revNumber = (rev) => {
 };
 
 export function loadStrategyRevision(name, rev, { dir } = {}) {
-  const raw = read(revFile(name, rev, dir));
+  // S1: validate before building any path. Invalid references read nothing
+  // and return the documented fallback (null), without filesystem access.
+  const n = revNumber(rev);
+  if (!strategyNameOk(name) || !Number.isInteger(n) || n <= 0) return null;
+  const raw = read(revFile(name, n, dir));
   if (!raw) return null;
   try {
     const j = JSON.parse(raw);
-    if (!j || typeof j !== 'object' || Number(j.revision) !== Number(rev) || j.name !== name) return null;
+    if (!j || typeof j !== 'object' || Number(j.revision) !== n || j.name !== name) return null;
     return j;
   } catch { return null; }
 }
@@ -249,23 +271,43 @@ export function snapshotGlobalAsRevision(name, { description = '', providers = [
   return { ...written, warnings: v.ok ? [] : v.errors };
 }
 
-// Shallow stored-JSON diff between two revisions: role provider/model,
-// profiles, and policy leaves. Compares what is stored, never live state.
+// S5: full stored-JSON diff between two revisions. Every supported stored
+// roles-document leaf is compared — per-role settings (provider, model,
+// fallback, effort, temperature, tokens, timeout, retries, reviewerPolicy),
+// the orchestrator/decision/reviewer profile maps, their defaults, and the
+// policy leaves — so the UI never reports "no differences" for a material
+// stored change. Only revision/provenance metadata (name, revision, created)
+// is excluded. Compares what is stored, never live state.
+const isDiffObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function diffObjects(a, b, base, out) {
+  if (isDiffObject(a) && isDiffObject(b)) {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      diffObjects(a[k], b[k], base ? `${base}.${k}` : k, out);
+    }
+    return;
+  }
+  if (JSON.stringify(a) !== JSON.stringify(b)) out.push({ path: base, from: a ?? null, to: b ?? null });
+}
+
 export function diffRevisions(name, from, to, { dir } = {}) {
+  // S1: an invalid strategy name is rejected before any path is built.
+  if (!strategyNameOk(name)) return { ok: false, errors: ['unknown strategy'] };
   const a = loadStrategyRevision(name, from, { dir });
   const b = loadStrategyRevision(name, to, { dir });
   if (!a || !b) return { ok: false, errors: ['both revisions must exist'] };
   const out = [];
-  const push = (p, x, y) => { if (JSON.stringify(x) !== JSON.stringify(y)) out.push({ path: p, from: x ?? null, to: y ?? null }); };
   for (const id of ROLES) {
     const ra = (a.roles.roles || {})[id] || {};
     const rb = (b.roles.roles || {})[id] || {};
-    push(`roles.${id}.provider`, ra.provider || '', rb.provider || '');
-    push(`roles.${id}.model`, ra.model || '', rb.model || '');
-    push(`roles.${id}.fallback`, ra.fallback || [], rb.fallback || []);
-    if (ra.reasoningEffort !== rb.reasoningEffort) push(`roles.${id}.reasoningEffort`, ra.reasoningEffort ?? null, rb.reasoningEffort ?? null);
+    diffObjects(ra, rb, `roles.${id}`, out);
   }
-  push('roles.orchestratorProfiles', a.roles.orchestratorProfiles || {}, b.roles.orchestratorProfiles || {});
+  for (const key of ['orchestratorProfiles', 'decisionProfiles', 'reviewerProfiles', 'invalidReviewerProfiles']) {
+    diffObjects(a.roles[key] || {}, b.roles[key] || {}, `roles.${key}`, out);
+  }
+  for (const key of ['defaultOrchestratorProfile', 'defaultDecisionProfile', 'defaultReviewerProfile']) {
+    diffObjects(a.roles[key] ?? null, b.roles[key] ?? null, `roles.${key}`, out);
+  }
   const flat = (o, pfx, acc) => {
     for (const [k, v] of Object.entries(o || {})) {
       if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, `${pfx}.${k}`, acc);
@@ -275,8 +317,10 @@ export function diffRevisions(name, from, to, { dir } = {}) {
   };
   const pa = flat(a.policy, 'policy', {});
   const pb = flat(b.policy, 'policy', {});
-  for (const k of new Set([...Object.keys(pa), ...Object.keys(pb)])) push(k, pa[k] ?? null, pb[k] ?? null);
-  if (a.description !== b.description) push('description', a.description || '', b.description || '');
+  for (const k of new Set([...Object.keys(pa), ...Object.keys(pb)])) {
+    if (JSON.stringify(pa[k]) !== JSON.stringify(pb[k])) out.push({ path: k, from: pa[k] ?? null, to: pb[k] ?? null });
+  }
+  if (a.description !== b.description) out.push({ path: 'description', from: a.description || '', to: b.description || '' });
   return { ok: true, name, from, to, changes: out };
 }
 

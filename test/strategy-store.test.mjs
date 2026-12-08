@@ -167,6 +167,45 @@ test('readRolesForProject: unbound project matches loadRoles exactly (B1)', () =
   }
 });
 
+test('strategySourceForProject: malformed bindings resolve to global without throwing (S1)', () => {
+  const bdir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-strat-evil-'));
+  try {
+    fs.writeFileSync(path.join(bdir, 'index.json'),
+      JSON.stringify({ strategies: {}, assignments: { 'proj-evil': {}, 'proj-bad': { strategy: '../x', revision: 1 } } }));
+    assert.equal(S.strategySourceForProject('proj-evil', { dir: bdir }), 'global');
+    assert.equal(S.strategySourceForProject('proj-bad', { dir: bdir }), 'global');
+    assert.equal(S.strategySourceForProject('proj-missing', { dir: bdir }), 'global');
+    assert.ok(S.readRolesForProject('proj-evil', { dir: bdir }));
+  } finally {
+    fs.rmSync(bdir, { recursive: true, force: true });
+  }
+});
+
+test('loadStrategyRevision: invalid names and revisions read as null (S1)', () => {
+  assert.equal(S.loadStrategyRevision('../outside', 1), null);
+  assert.equal(S.loadStrategyRevision('..', 1), null);
+  assert.equal(S.loadStrategyRevision('', 1), null);
+  assert.equal(S.loadStrategyRevision('t-store', 0), null);
+  assert.equal(S.loadStrategyRevision('t-store', -2), null);
+  assert.equal(S.loadStrategyRevision('t-store', 1.5), null);
+  assert.equal(S.loadStrategyRevision('t-store', 'x'), null);
+  assert.equal(S.loadStrategyRevision('t-store', NaN), null);
+  assert.deepEqual(S.loadStrategyRevision('t-store', '1'), S.loadStrategyRevision('t-store', 1));
+  assert.equal(S.diffRevisions('../outside', 1, 2).ok, false);
+});
+
+test('saveStrategyRevision: malformed fallback rejects the save (S2)', () => {
+  const roles = goodRoles();
+  roles.hermes.fallback = [{ provider: 'openrouter', model: 'bad model' }];
+  const before = S.listRevisions('t-fallback');
+  const idxBefore = S.loadStrategyIndex();
+  const r = S.saveStrategyRevision('t-fallback', { roles, policy: goodPolicy(), description: 'bad fallback' }, ctx);
+  assert.equal(r.ok, false);
+  assert.match(r.errors.join('; '), /fallback/);
+  assert.deepEqual(S.listRevisions('t-fallback'), before);
+  assert.deepEqual(S.loadStrategyIndex(), idxBefore);
+});
+
 test('saveStrategyRevision: pre-created rev file is never replaced (B3)', () => {
   const r1 = S.saveStrategyRevision('t-noclobber', { roles: goodRoles(), policy: goodPolicy() }, ctx);
   assert.equal(r1.ok, true);
@@ -250,5 +289,48 @@ test('readRolesForProject: strategy reviewerPolicy overrides the stored role (B4
     assert.equal(S.loadStrategyRevision('t-pol', 1).roles.roles.reviewer.reviewerPolicy, 'disabled');
   } finally {
     S.assignStrategy('proj-pol', { strategy: null });
+  }
+});
+
+test('diffRevisions: profile-only changes are reported (S5)', () => {
+  const doc1 = { roles: goodRoles(), decisionProfiles: { main: { provider: 'jev', fallback: [] } } };
+  const doc2 = { roles: goodRoles(), decisionProfiles: { main: { provider: 'jev', fallback: ['mai-decision'] } } };
+  const s1 = S.saveStrategyRevision('t-prof', { roles: doc1, policy: goodPolicy(), description: 'same' }, ctx);
+  assert.equal(s1.ok, true, (s1.errors || []).join('; '));
+  const s2 = S.saveStrategyRevision('t-prof', { roles: doc2, policy: goodPolicy(), description: 'same' }, ctx);
+  assert.equal(s2.ok, true, (s2.errors || []).join('; '));
+  const d = S.diffRevisions('t-prof', 1, 2);
+  assert.equal(d.ok, true);
+  assert.deepEqual(d.changes.map((c) => c.path), ['roles.decisionProfiles.main.fallback']);
+  assert.deepEqual(d.changes[0].from, []);
+  assert.deepEqual(d.changes[0].to, ['mai-decision']);
+  const roles3 = goodRoles();
+  roles3.reviewer = { ...roles3.reviewer, reviewerPolicy: 'advisory' };
+  const s3 = S.saveStrategyRevision('t-prof', { roles: { roles: roles3, decisionProfiles: doc2.decisionProfiles }, policy: goodPolicy(), description: 'same' }, ctx);
+  assert.equal(s3.ok, true, (s3.errors || []).join('; '));
+  const d2 = S.diffRevisions('t-prof', 2, 3);
+  assert.equal(d2.ok, true);
+  assert.ok(d2.changes.some((c) => c.path === 'roles.reviewer.reviewerPolicy'), 'reviewerPolicy change reported');
+});
+
+test('assignStrategy backs up index.json before replacing it (Backup)', () => {
+  const bdir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-idxbak-'));
+  try {
+    const s = S.saveStrategyRevision('t-bak', { roles: goodRoles(), policy: goodPolicy() },
+      { providers, agents: [], dir: bdir });
+    assert.equal(s.ok, true, (s.errors || []).join('; '));
+    // First creation writes no backup: there was no prior file to back up.
+    assert.deepEqual(fs.readdirSync(bdir).filter((n) => n.startsWith('index.json.agent2mind.bak.')), []);
+    const a1 = S.assignStrategy('proj-bak', { strategy: 't-bak', revision: 1 }, { dir: bdir });
+    assert.equal(a1.ok, true, (a1.errors || []).join('; '));
+    const before = fs.readFileSync(path.join(bdir, 'index.json'), 'utf8');
+    const a2 = S.assignStrategy('proj-bak2', { strategy: 't-bak', revision: 1 }, { dir: bdir });
+    assert.equal(a2.ok, true, (a2.errors || []).join('; '));
+    assert.ok(a2.backup, 'second replace returns a backup path');
+    assert.ok(fs.existsSync(a2.backup), 'returned backup path exists');
+    assert.equal(fs.statSync(a2.backup).mode & 0o777, 0o600);
+    assert.equal(fs.readFileSync(a2.backup, 'utf8'), before);
+  } finally {
+    fs.rmSync(bdir, { recursive: true, force: true });
   }
 });
