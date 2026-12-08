@@ -68,3 +68,41 @@ test('default readRoles: bound project resolves the revision, unbound falls back
     fs.rmSync(storeDir, { recursive: true, force: true });
   }
 });
+
+test('bound project resolves its strategy decision profile through the assessor roles (opencode F1)', async () => {
+  const { resolveDecisionProfile } = await import('../src/decision-profile.mjs');
+  const doc = {
+    roles: goodRoles(),
+    decisionProfiles: { 'bound-main': { provider: 'jev', fallback: [] } },
+    defaultDecisionProfile: 'bound-main'
+  };
+  const saved = ST.saveStrategyRevision('wired-decision', { roles: doc, policy: goodPolicy() }, { providers, agents: [] });
+  assert.equal(saved.ok, true, (saved.errors || []).join('; '));
+  const assigned = ST.assignStrategy('wired-decision-proj', { strategy: 'wired-decision', revision: 1 });
+  assert.equal(assigned.ok, true, (assigned.errors || []).join('; '));
+
+  const storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-assess-dec-'));
+  const assessor = createAssessor({
+    store: createAssessmentStore({ file: path.join(storeDir, 'a.jsonl') }),
+    cache: createEvidenceCache({ file: null }),
+    readCaps: () => null, readRegistryVersion: () => null, readEvents: () => [],
+    readFleet: () => ({ ok: true })
+    // no readRoles override: the project-aware default is under test
+  });
+  try {
+    // The exact inputs the assessment decision gates (dispatch and recovery)
+    // feed resolveDecisionProfile: the bound project's roles carry its profile.
+    const boundProfile = resolveDecisionProfile({}, assessor.deps.readRoles({ project: 'wired-decision-proj' }));
+    assert.equal(boundProfile.ok, true);
+    assert.ok(!boundProfile.implicit, 'bound profile is explicit, not implicit');
+    assert.equal(boundProfile.name, 'bound-main');
+    assert.equal(boundProfile.provider, 'jev');
+    // An unbound project still resolves the implicit global default.
+    const freeProfile = resolveDecisionProfile({}, assessor.deps.readRoles({ project: 'no-such-decision-binding' }));
+    assert.equal(freeProfile.ok, true);
+    assert.equal(freeProfile.implicit, true);
+  } finally {
+    ST.assignStrategy('wired-decision-proj', { strategy: null });
+    fs.rmSync(storeDir, { recursive: true, force: true });
+  }
+});

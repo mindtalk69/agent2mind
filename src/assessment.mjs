@@ -1246,7 +1246,9 @@ export function createAssessor(overrides = {}) {
 
   const projectOwner = (job) => {
     try {
-      const roles = deps.readRoles();
+      // F1: owner resolution reads the job's own project, so a bound strategy's
+      // revision decides the owner — never the global roles for a bound job.
+      const roles = deps.readRoles({ project: job.project ?? job.task?.project });
       const fleet = job.task.projectRoot ? readProjectFleet(job.task.projectRoot) : null;
       const owner = resolveOwner(fleet?.ok ? fleet.policy || {} : {}, roles);
       if (owner.ok) return owner;
@@ -1598,7 +1600,9 @@ export function createAssessor(overrides = {}) {
       }
       if (!verification) {
         const decision = `Assign ${local.proposed.agent}/${local.proposed.model}${local.proposed.reasoning ? ' (' + local.proposed.reasoning + ')' : ''} through ${local.proposed.runtime || 'agent-dispatch'}. Only assigned, ready, dispatchable lanes were considered; external evidence is advisory.${externalMissing ? ' External evidence was unavailable for this candidate.' : ''}`;
-        const decisionProfile = resolveDecisionProfile(fleet?.policy, deps.readRoles());
+        // F1: the decision profile resolves against the task's own project, so
+        // a bound strategy's decision profile is the one JEV is asked under.
+        const decisionProfile = resolveDecisionProfile(fleet?.policy, deps.readRoles({ project: t.project ?? job.project }));
         if (!decisionProfile.ok) return { ok: true, job: block(job, decisionProfile.error, ['orchestrator-decision'], 'awaiting-orchestrator') };
         let res;
         try {
@@ -1971,7 +1975,9 @@ export function createAssessor(overrides = {}) {
       const decision = route.route === 'same' ? 'retry' : 'reassign';
       const target = route.route === 'same' ? agent : plan.agent || null;
       const recoveryFleet = deps.readFleet(job.task.projectRoot);
-      const decisionProfile = resolveDecisionProfile(recoveryFleet?.policy, deps.readRoles());
+      // F1: recovery-path JEV also decides under the failed job's project, so a
+      // bound strategy's decision profile applies to the recovery check too.
+      const decisionProfile = resolveDecisionProfile(recoveryFleet?.policy, deps.readRoles({ project: job.project ?? job.task?.project }));
       if (!decisionProfile.ok) {
         return { ok: true, job: report(job, 'awaiting-orchestrator', decisionProfile.error, { requires: ['orchestrator-decision'] }) };
       }
@@ -2149,8 +2155,10 @@ export function createAssessor(overrides = {}) {
             const resume = parent.state === 'awaiting-orchestrator';
             if ((resume || parent.state === 'verifying') && pendingReviewHold(job)) {
               const preDispatchClass = job.steps.jev?.jevClass === 'objects' ? 'pre-dispatch-objects' : 'pre-dispatch-hold';
+              // F1: the gate-review replacement resolves the reviewer under the
+              // gate's own project, so a bound strategy's reviewer applies.
               const result = replaceGateReview(parent, job, { by, resume, retry: decision === 'retry',
-                excludeAgents: newExclusions, roles: deps.readRoles(), preDispatchClass });
+                excludeAgents: newExclusions, roles: deps.readRoles({ project: parent.project ?? parent.task?.project }), preDispatchClass });
               const needsHold = replacementNeedsHold(result);
               if (!resume && (result.error === reviewReplacementLimitError || needsHold)) {
                 holdReviewGate(parent, reviewReplacementFailure(job, result.error), {
@@ -2162,8 +2170,9 @@ export function createAssessor(overrides = {}) {
             if (resume) {
               const legacy = legacyFailureOnly(parent, job);
               if (gate.failureHold === job.id || legacy) {
+                // F1: same project routing for the resumed/legacy replacement path.
                 return decided(replaceGateReview(parent, job, { by, resume, legacy, retry: decision === 'retry',
-                  excludeAgents: newExclusions, roles: deps.readRoles() }));
+                  excludeAgents: newExclusions, roles: deps.readRoles({ project: parent.project ?? parent.task?.project }) }));
               }
               if (gate.failureHold === null && gateWorkerFailure(job)) {
                 return { ok: false, error: 'parent held for other reasons' };
