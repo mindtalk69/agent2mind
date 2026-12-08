@@ -19,7 +19,7 @@ test('mounts on the roles center panel', () => {
 });
 
 test('talks only to the documented endpoints', () => {
-  for (const p of ['/api/strategies', '/api/strategies/assign', '/api/roles', '/api/roles/orchestrator-profiles', '/api/state']) {
+  for (const p of ['/api/strategies', '/api/strategies/assign', '/api/roles/document', '/api/state']) {
     assert.ok(js.includes(p), `missing endpoint ${p}`);
   }
   assert.doesNotMatch(js, /\/api\/roles\/save/);
@@ -52,4 +52,106 @@ test('info-rich section: icons, meta line, role/policy detail, warnings', () => 
 test('compare uses explicit from/to revision pickers', () => {
   assert.match(js, /strat-rev-a/);
   assert.match(js, /strat-rev-b/);
+});
+
+// S3+S4 interaction test: with at least one pre-existing strategy, choosing
+// "new", typing a name and saving must POST the revision under the typed name
+// (not the existing strategy), carrying the whole loaded roles document —
+// roles map plus every stored profile family and default. Runs the exact
+// shipped script in a fake DOM with stubbed endpoints.
+test('new-strategy mode saves into the typed name with the whole document', async () => {
+  const vm = await import('node:vm');
+  const posts = [];
+  const fullDoc = {
+    version: 1,
+    roles: {
+      orchestrator: { provider: 'anthropic', model: 'm' },
+      hermes: { provider: 'openrouter', model: 'm' },
+      'jev-decision': { provider: 'jev', model: 'm' },
+      reviewer: { provider: 'openrouter', model: 'm' }
+    },
+    orchestratorProfiles: { lead: { agent: 'codex', provider: 'openai', model: 'x' } },
+    defaultOrchestratorProfile: 'lead',
+    decisionProfiles: { main: { provider: 'jev', fallback: [] } },
+    defaultDecisionProfile: 'main',
+    reviewerProfiles: { strict: { mode: 'dedicated', agent: 'pi', model: 'y', fallback: 'hold' } },
+    defaultReviewerProfile: 'strict'
+  };
+  const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  const fetchStub = async (url, opts) => {
+    const u = String(url);
+    if (opts && opts.method === 'POST') {
+      let body = null;
+      try { body = JSON.parse(opts.body); } catch {}
+      posts.push({ url: u, body });
+      if (u === '/api/strategies') return ok({ ok: true, name: body && body.name });
+      const m = u.match(/^\/api\/strategies\/(.+)\/revisions$/);
+      if (m) return ok({ ok: true, name: decodeURIComponent(m[1]), revision: 2 });
+      throw new Error('unexpected POST ' + u);
+    }
+    if (u === '/api/strategies') {
+      return ok({ ok: true, strategies: { balanced: { description: 'b', revisions: [1], latest: 1, updated: '2026-12-08' } }, assignments: {} });
+    }
+    if (u === '/api/state') return ok({ scan: { projects: [{ name: 'agent2mind' }] } });
+    if (u === '/api/roles/document') return ok({ ok: true, document: fullDoc });
+    if (u.startsWith('/api/strategies/')) return ok({ ok: true, name: 'balanced', revisions: [1], latest: 1, revision: { revision: 1, roles: {}, policy: {}, provenance: {} } });
+    throw new Error('unexpected GET ' + u);
+  };
+  const els = new Map();
+  const el = (id) => {
+    if (!els.has(id)) {
+      els.set(id, { value: '', innerHTML: '', className: '', handlers: {}, addEventListener(t, f) { this.handlers[t] = f; } });
+    }
+    return els.get(id);
+  };
+  let domReady = null;
+  const sandbox = {
+    document: {
+      addEventListener: (t, f) => { if (t === 'DOMContentLoaded') domReady = f; },
+      getElementById: (id) => el(id),
+      createElement: () => ({}),
+      head: { appendChild() {} },
+      querySelector: () => ({ insertBefore() {}, firstChild: null })
+    },
+    fetch: fetchStub,
+    console
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(js, sandbox, { filename: 'strategies.js' });
+  assert.ok(domReady, 'registers a DOMContentLoaded handler');
+  domReady();
+  const flush = async (n = 40) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+  await flush();
+  // With a pre-existing strategy loaded, choose "new" and save a typed name.
+  assert.ok(el('strat-sel').handlers.change, 'strategy picker has a change handler');
+  el('strat-sel').handlers.change({ target: { value: '' } });
+  await flush();
+  el('strat-name').value = 'fresh-name';
+  el('strat-primary').value = 'jev-decision';
+  el('strat-revpol').value = 'mandatory';
+  el('strat-mins').value = '30';
+  el('strat-cost').value = '5';
+  el('strat-reverify').value = '14';
+  el('strat-desc').value = 'd';
+  await el('strat-save').handlers.click();
+  await flush();
+  const revPosts = posts.filter((p) => /\/revisions$/.test(p.url));
+  assert.equal(revPosts.length, 1);
+  // S3: the save went to the typed name, not the pre-existing strategy.
+  assert.equal(revPosts[0].url, '/api/strategies/fresh-name/revisions');
+  // S4: the posted roles carry the whole document, profiles included.
+  assert.deepEqual(revPosts[0].body.roles.orchestratorProfiles, fullDoc.orchestratorProfiles);
+  assert.equal(revPosts[0].body.roles.defaultOrchestratorProfile, 'lead');
+  assert.deepEqual(revPosts[0].body.roles.decisionProfiles, fullDoc.decisionProfiles);
+  assert.equal(revPosts[0].body.roles.defaultDecisionProfile, 'main');
+  assert.deepEqual(revPosts[0].body.roles.reviewerProfiles, fullDoc.reviewerProfiles);
+  assert.equal(revPosts[0].body.roles.defaultReviewerProfile, 'strict');
+  // Saving while the existing strategy is selected still saves into it.
+  el('strat-sel').handlers.change({ target: { value: 'balanced' } });
+  await flush();
+  await el('strat-save').handlers.click();
+  await flush();
+  const revPosts2 = posts.filter((p) => /\/revisions$/.test(p.url));
+  assert.equal(revPosts2.length, 2);
+  assert.equal(revPosts2[1].url, '/api/strategies/balanced/revisions');
 });
