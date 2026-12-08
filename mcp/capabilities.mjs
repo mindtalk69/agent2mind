@@ -219,12 +219,12 @@ function toolList() {
     },
     {
       name: 'assessment_decide',
-      description: 'Record an Orchestrator decision on an assessment: accept, cancel, authorize (overrule a JEV escalation or outage for the named proposal; agent and note required, model optional; recorded as an override, then run the assessment to dispatch), reassess, retry (same lanes), or reassign (excludes the failed agent). retry/reassign/reassess start a new, recorded recovery assessment; only the Orchestrator (or human) may call this.',
+      description: 'Record an Orchestrator decision on an assessment: accept, cancel, authorize (overrule a JEV escalation or outage for the named proposal; agent and note required, model optional; recorded as an override, then run the assessment to dispatch), regate (rerun a failed quality gate on the same implementation), reassess, retry (same lanes), or reassign (excludes the failed agent). retry/reassign/reassess start a new, recorded recovery assessment; only the Orchestrator (or human) may call this.',
       inputSchema: {
         type: 'object',
         properties: {
           assessmentId: { type: 'string' },
-          decision: { type: 'string', enum: ['accept', 'cancel', 'reassess', 'retry', 'reassign', 'authorize'] },
+          decision: { type: 'string', enum: ['accept', 'cancel', 'reassess', 'retry', 'reassign', 'authorize', 'regate'] },
           by: { type: 'string', description: 'claude or human' },
           note: { type: 'string' },
           agent: { type: 'string', description: 'Proposed agent ID, required for authorize' },

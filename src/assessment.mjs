@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
@@ -1096,6 +1097,7 @@ function appendRoutingLog(projectRoot, line) {
 
 export function createAssessor(overrides = {}) {
   const qualityGateRuns = new Map();
+  const qualityGateOwner = `${os.hostname()}:${process.pid}:${randomUUID()}`;
   const base = { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) };
   const deps = {
     store: overrides.store || createAssessmentStore(),
@@ -1301,7 +1303,13 @@ export function createAssessor(overrides = {}) {
   const { stage, report, block } = jobWriters(save);
   const startQualityGate = (job, fleet) => {
     if (qualityGateRuns.has(job.id)) return;
-    const running = stage(job, 'qualityGate', { status: 'running' }, {
+    const now = deps.now();
+    const lease = job.steps.qualityGate?.lease;
+    if (lease?.owner !== qualityGateOwner && Date.parse(lease?.until) > now) return;
+    const { timeoutMs } = qualityConfig(fleet);
+    const running = stage(job, 'qualityGate', {
+      status: 'running', lease: { owner: qualityGateOwner, until: iso(now + timeoutMs * 4 + 60_000) }
+    }, {
       ifCurrent: (current) => isDeepStrictEqual(current, job)
     });
     if (!running) return;
@@ -2024,7 +2032,7 @@ export function createAssessor(overrides = {}) {
         ? `; no eligible fallback${dryAgents.size ? `, capacity exhausted for ${[...dryAgents].join(', ')}` : ''}` : '';
       return { ok: true, recommendation, job: block(next, `worker ${agent} failed (${failureClass.class}); ${exhausted}${route.route === 'orchestrator' ? 'returned to the orchestrator' : 'Hermes recommends ' + recommendation.action + (target ? ' -> ' + target : '')} (${route.why})${noFallback}; JEV: ${recommendation.jev}`, ['orchestrator-decision'], 'awaiting-orchestrator', { recommendation }) };
     },
-    // Orchestrator decision: accept, cancel, or authorize a recovery assessment.
+    // Orchestrator decisions include resuming verification or authorizing recovery.
     decide({ assessmentId, decision, by = null, note = '', excludeAgents = null, agent, model } = {}, { expectedGate = null, ifCurrent } = {}) {
       const job = store.get(assessmentId);
       if (!job) return { ok: false, error: 'unknown assessment' };
@@ -2064,6 +2072,17 @@ export function createAssessor(overrides = {}) {
         if (!expectedGate) return decided({ ok: true, job: save(job, patch) });
         const accepted = sameGate(job, expectedGate) && saveGate(job, patch);
         return accepted ? decided({ ok: true, job: accepted }) : { ok: false, error: 'stale-review-gate' };
+      }
+      if (decision === 'regate') {
+        if (job.state !== 'awaiting-orchestrator' || job.steps.qualityGate?.status !== 'failed') {
+          return { ok: false, error: 'regate requires a failed quality gate hold' };
+        }
+        const steps = { ...job.steps };
+        delete steps.qualityGate;
+        const resumed = store.put({ ...job, steps, state: 'verifying', summary: null, requires: [], reportedAt: null, lease: null }, {
+          ifCurrent: (current) => isDeepStrictEqual(current, job)
+        });
+        return resumed ? decided({ ok: true, job: resumed }) : { ok: false, error: 'assessment_changed' };
       }
       // The Orchestrator may overrule a JEV escalation (or a JEV outage) for one task. It is recorded
       // as an override, never as a JEV approval, is never cached as a policy, and the next run still
@@ -2384,7 +2403,11 @@ export function createAssessor(overrides = {}) {
               const rung = qualityGate.rungs.find(({ ok }) => !ok);
               const reason = rung.tail.trim().split(/\r?\n/).at(-1).trim().slice(0, 300) || `exit ${rung.exitCode ?? 'unknown'}`;
               const outcome = rung.id === 'setup' ? 'error' : 'failed';
-              block(job, `quality gate ${outcome}: ${rung.id}: ${reason}`, ['orchestrator-decision'], 'awaiting-orchestrator', { qualityGate });
+              const detail = `quality gate ${outcome}: ${rung.id}: ${reason}`;
+              reportGate(job, 'awaiting-orchestrator', `Hermes held ${job.taskId}: ${detail}`, {
+                requires: ['orchestrator-decision'], data: { qualityGate }, blockedDetail: detail,
+                ifCurrent: (current) => isDeepStrictEqual(current, job)
+              });
               continue;
             }
             if (qualityGate.base && qualityGate.head) qualityRefs = { base: qualityGate.base, head: qualityGate.head };
