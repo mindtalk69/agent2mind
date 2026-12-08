@@ -226,6 +226,7 @@ export function normalizeTaskPackage(input = {}) {
     routine: t.routine === true && t.impact !== 'high',
     brief: t.brief ? String(t.brief) : null,
     base: t.base ? String(t.base) : null,
+    continueFrom: t.continueFrom ? String(t.continueFrom) : null,
     timeout: t.timeout ? String(t.timeout) : null,
     planId: t.planId ? String(t.planId) : null,
     planRevision: (() => {
@@ -268,6 +269,7 @@ export function normalizeTaskPackage(input = {}) {
   if (task.planId && task.planRevision == null) missing.push('planRevision (required with planId)');
   if (task.authorization.dispatch && !task.brief) missing.push('brief (required to dispatch)');
   for (const e of dispatchArgErrors({ base: task.base, timeout: task.timeout })) missing.push(e);
+  for (const e of dispatchArgErrors({ base: task.continueFrom })) missing.push(e.replace(/^base /, 'continueFrom '));
   return { task, missing, authorized: !!task.authorization.by };
 }
 
@@ -282,6 +284,7 @@ export function taskRevision(task) {
     permissions: t.permissions, impact: t.impact, recovery: t.recovery, dispatch: !!(t.authorization && t.authorization.dispatch),
     // Distinguish low and explicit high on routine packages while preserving existing revision IDs.
     ...(t.impactLevel === 'low' || (t.impactLevel === 'high' && t.impact !== 'high') ? { impactLevel: t.impactLevel } : {}),
+    ...(t.continueFrom ? { continueFrom: t.continueFrom } : {}),
     planId: t.planId, planRevision: t.planRevision, planTaskId: t.planTaskId, ...(t.reviewOf ? { reviewOf: t.reviewOf } : {})
   }));
 }
@@ -1935,7 +1938,8 @@ export function createAssessor(overrides = {}) {
         return { ok: true, duplicate: true, job: current };
       }
       job = current;
-      const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? (jev.outcome || jev.verdict) : `unavailable (${(jev && jev.error) || 'no answer'})`, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
+      const recommendation = { failureClass: failureClass.class, signal: failureClass.signal, route: route.route, why: route.why, action: route.route === 'orchestrator' ? 'escalate' : (route.route === 'other' ? plan.action : 'retry'), agent: target, auto, planReason: plan.reason, jev: jev && jev.ok ? (jev.outcome || jev.verdict) : `unavailable (${(jev && jev.error) || 'no answer'})`,
+        continueFromBranch: route.continueFromBranch === true, ...(route.markUnavailable ? { markUnavailable: agent, notifyUser: true } : {}) };
       // A transport failure ends monitoring. The plan attempt stays active until execution stops.
       if (job.task.planId && stopped) {
         const failed = updatePlan(job, (current) => {
@@ -2102,6 +2106,11 @@ export function createAssessor(overrides = {}) {
         // dispatched. It must never reopen the plan task for another attempt.
         const existing = store.list().find((row) => row.project === job.project && row.task.recovery?.failedAttempt === job.id);
         if (existing) return { ok: true, duplicate: true, job: existing };
+        const recommendation = job.failure?.recommendation;
+        // Older holds can still have a commit count in the worker's completion evidence.
+        const continueFromBranch = recommendation?.continueFromBranch ?? (recommendation?.failureClass === 'timeout'
+          && (job.failure?.evidence?.commits ?? job.steps.completion?.commits) > 0);
+        const continueFrom = decision === 'retry' && continueFromBranch ? job.steps.dispatch?.branch ?? null : null;
         const recovery = {
           authorizedBy: by, failedAttempt: job.id,
           excludeAgents: [...new Set([...(job.task.recovery?.excludeAgents || []), ...newExclusions])]
@@ -2116,7 +2125,7 @@ export function createAssessor(overrides = {}) {
           if (!authorized.ok) return authorized;
         }
         save(job, { state: 'superseded', lease: null });
-        return decided(api.submit({ ...job.task, recovery, correlationId: job.correlationId }, { channel: job.task.channel || 'legacy' }));
+        return decided(api.submit({ ...job.task, continueFrom, recovery, correlationId: job.correlationId }, { channel: job.task.channel || 'legacy' }));
       }
       return { ok: false, error: `unsupported decision: ${decision}` };
     },

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -179,6 +180,41 @@ test('agent-dispatch preserves the launcher argv and assessment environment', as
     return { stdout: 'accepted\n' };
   } });
   assert.deepEqual(result, { ok: true, branch, detail: 'accepted' });
+});
+
+test('agent-dispatch launches both runners from the continuation branch', async (t) => {
+  const task = {
+    id: 'parser-update', projectRoot: '/tmp/project', brief: '/tmp/project/tasks/parser.md',
+    base: 'main', continueFrom: 'agent/codex/parser-update'
+  };
+  const lane = { agent: 'codex' };
+  const job = { id: 'asm-test', run: 2 };
+  const launches = [];
+  t.mock.method(childProcess, 'spawnSync', (_command, args) => {
+    launches.push(args);
+    return { status: 0 };
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+
+  assert.equal(defaultDispatch({ task, lane, job }).ok, true);
+  const asyncResult = await defaultDispatch({ task, lane, job, exec: async (_command, args) => {
+    launches.push(args);
+    return {};
+  } });
+  assert.equal(asyncResult.ok, true);
+  assert.deepEqual(launches.map((args) => args.slice(-2)), [
+    ['--base', task.continueFrom], ['--base', task.continueFrom]
+  ]);
+});
+
+test('agent-dispatch refuses an option-looking continuation before launching', async () => {
+  const result = await defaultDispatch({
+    task: { id: 'parser-update', base: 'main', continueFrom: '--foo' }, lane: { agent: 'codex' },
+    job: { id: 'asm-test', run: 2 }, exec: async () => assert.fail('dispatcher must not spawn')
+  });
+  assert.equal(result.error, 'invalid_dispatch_args');
+  assert.match(result.detail, /"--foo" is not a plain git ref/);
 });
 
 test('agent-dispatch status reads the existing run status for the branch', async (t) => {
