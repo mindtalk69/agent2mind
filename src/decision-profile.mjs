@@ -1,0 +1,41 @@
+import { MAX_FALLBACK } from './role-config.mjs';
+
+export const DECISION_PROVIDERS = ['jev', 'mai-decision', 'h2o-lightning'];
+const DEFAULT_PROFILE = 'default';
+const DEFAULT_DECISION_PROFILES = { default: { provider: 'jev', fallback: ['mai-decision'] } };
+
+export function decisionProfiles(roles) {
+  return roles?.decisionProfiles && Object.keys(roles.decisionProfiles).length
+    ? roles.decisionProfiles : DEFAULT_DECISION_PROFILES;
+}
+
+export function validateDecisionProfile(name, profile) {
+  const errors = [];
+  if (typeof name !== 'string' || !/^[a-z0-9-]{1,32}$/.test(name)) errors.push('name must match ^[a-z0-9-]{1,32}$');
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return { ok: false, errors: [...errors, 'profile must be an object'] };
+  if (!DECISION_PROVIDERS.includes(profile.provider)) errors.push(`unknown decision provider "${profile.provider}"`);
+  const fallback = profile.fallback ?? [];
+  if (!Array.isArray(fallback)) errors.push('fallback must be an array');
+  else {
+    if (fallback.length > MAX_FALLBACK) errors.push(`fallback may contain at most ${MAX_FALLBACK} providers`);
+    if (new Set(fallback).size !== fallback.length) errors.push('fallback providers must be unique');
+    if (fallback.includes(profile.provider)) errors.push('fallback must not repeat the primary provider');
+    for (const provider of fallback) if (!DECISION_PROVIDERS.includes(provider)) errors.push(`unknown decision fallback provider "${provider}"`);
+  }
+  if (profile.options !== undefined && (!profile.options || typeof profile.options !== 'object' || Array.isArray(profile.options))) errors.push('options must be an object');
+  return { ok: errors.length === 0, errors };
+}
+
+export function resolveDecisionProfile(policy, roles) {
+  if ((!roles?.decisionProfiles || Object.keys(roles.decisionProfiles).length === 0)
+    && policy?.decision === undefined && roles?.defaultDecisionProfile === undefined) {
+    return { ok: true, implicit: true, name: 'default', provider: 'jev', fallback: ['mai-decision'], options: {} };
+  }
+  const name = policy?.decision ?? roles?.defaultDecisionProfile ?? DEFAULT_PROFILE;
+  const profiles = decisionProfiles(roles);
+  if (!Object.hasOwn(profiles, name)) return { ok: false, error: `unknown decision profile "${name}"` };
+  const profile = profiles[name];
+  const validation = validateDecisionProfile(name, profile);
+  if (!validation.ok) return { ok: false, error: `invalid decision profile "${name}": ${validation.errors.join('; ')}` };
+  return { ok: true, name, provider: profile.provider, fallback: profile.fallback || [], options: profile.options || {} };
+}

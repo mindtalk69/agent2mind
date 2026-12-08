@@ -17,6 +17,7 @@ import { getAdapter } from './runtime-adapter.mjs';
 import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
 import { loadRoles, roleConfig } from './role-config.mjs';
 import { resolveOwner } from './orchestrator-owner.mjs';
+import { resolveDecisionProfile } from './decision-profile.mjs';
 import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
 import { isCleanAccept, verdictPathFor } from './review-verdict.mjs';
 import {
@@ -1086,6 +1087,7 @@ function appendRoutingLog(projectRoot, line) {
 /* ---------- the pipeline -------------------------------------------------------------------- */
 
 export function createAssessor(overrides = {}) {
+  const base = { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) };
   const deps = {
     store: overrides.store || createAssessmentStore(),
     projectRoots: overrides.projectRoots || P.PROJECT_ROOTS,
@@ -1108,7 +1110,7 @@ export function createAssessor(overrides = {}) {
     modelgrep: overrides.modelgrep || null,
     ranking: overrides.ranking || modelgrepRanking,
     exec: overrides.exec,
-    jev: (input) => (overrides.assess || assess)(input, { ...(overrides.config?.assessor || {}), ...(overrides.jev ? { checkDecision: overrides.jev } : {}) }),
+    jev: (input, profile) => (overrides.assess || assess)(input, { ...base, ...(profile ? { profile } : {}) }),
     dispatch: overrides.dispatch || ((input) => {
       let adapter;
       try { adapter = getAdapter(input.lane); }
@@ -1535,6 +1537,8 @@ export function createAssessor(overrides = {}) {
       }
       if (!verification) {
         const decision = `Assign ${local.proposed.agent}/${local.proposed.model}${local.proposed.reasoning ? ' (' + local.proposed.reasoning + ')' : ''} through ${local.proposed.runtime || 'agent-dispatch'}. Only assigned, ready, dispatchable lanes were considered; external evidence is advisory.${externalMissing ? ' External evidence was unavailable for this candidate.' : ''}`;
+        const decisionProfile = resolveDecisionProfile(fleet?.policy, deps.readRoles());
+        if (!decisionProfile.ok) return { ok: true, job: block(job, decisionProfile.error, ['orchestrator-decision'], 'awaiting-orchestrator') };
         let res;
         try {
           res = await deps.jev({
@@ -1545,7 +1549,7 @@ export function createAssessor(overrides = {}) {
               projectRoot: t.projectRoot, taskType: t.taskType, capabilities: t.capabilities, lanes: local.shortlist, agents: caps.agents, historyLimit: deps.config.assessor?.historyLimit
             },
             coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id), capabilitySnapshot: local.registryVersion }
-          });
+          }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name });
         } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
         const accepted = !!(res && res.ok && res.outcome === 'accept');
         verification = { key, outcome: accepted ? 'accept' : res && res.ok && res.outcome === 'escalate' ? 'escalate' : 'unavailable', error: res && res.error ? res.error : null, probability: res ? res.probability ?? null : null, confidence: res ? res.confidence ?? null : null, provider: res?.provider ?? null, model: res?.model ?? null, fetchedAt: res?.fetchedAt ?? null, via: res?.via ?? null };
@@ -1905,6 +1909,11 @@ export function createAssessor(overrides = {}) {
         && (route.route === 'same' || (route.route === 'other' && plan.action === 'reassign'));
       const decision = route.route === 'same' ? 'retry' : 'reassign';
       const target = route.route === 'same' ? agent : plan.agent || null;
+      const recoveryFleet = deps.readFleet(job.task.projectRoot);
+      const decisionProfile = resolveDecisionProfile(recoveryFleet?.policy, deps.readRoles());
+      if (!decisionProfile.ok) {
+        return { ok: true, job: report(job, 'awaiting-orchestrator', decisionProfile.error, { requires: ['orchestrator-decision'] }) };
+      }
       let jev;
       try {
         jev = await deps.jev({
@@ -1916,7 +1925,7 @@ export function createAssessor(overrides = {}) {
             projectRoot: job.task.projectRoot, taskType: job.task.taskType, capabilities: job.task.capabilities, lanes, agents: deps.readCaps()?.agents, historyLimit: deps.config.assessor?.historyLimit
           },
           coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes', capabilitySnapshot: deps.readRegistryVersion() }
-        });
+        }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name });
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
       // Respect a cancellation, reassessment, or reclaimed completion lease
       // that arrived while JEV was preparing recovery advice.
