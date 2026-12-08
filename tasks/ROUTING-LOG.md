@@ -440,3 +440,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-08 | - | - | docs/agents/fleet.json | resumed | quality ladder re-enabled after gate lease merge
 2026-12-08 | - | - | quality gate | observed | scan-kilocode-model gate setup error 45s after 7417 restart: 'git rev-parse exited 0: no commit hash in git output' (single lease owner; not reproducible by hand with 7417 env); regate passed (2413->2418/2423). Watch for recurrence
 2026-12-08 | codex | core | src/scan.mjs test/scan-kilocode.test.mjs | merged | scan reads kilocode model (kilo.jsonc model, else state code mode); opencode accept; scan now shows kilocode azure/gpt-6-astra, provider azure (model prefix), verified
+2026-12-08 | kilocode | review | docs/agents/fleet.json data/routing-policy.json | added | operator: kilocode review lane on azure/gpt-6-astra; re-verified
