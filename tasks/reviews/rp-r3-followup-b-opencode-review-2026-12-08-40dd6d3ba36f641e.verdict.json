@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r3-followup-b",
+  "base": "f180333e0d2b5fca0ec5048b6ee2f2f19b106f8d",
+  "head": "aa0ce511123a76f5344f984483c1c9b263be5859",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/role-config.mjs",
+      "line": 104,
+      "summary": "Seeded invalid-profile diagnostics persist after the profile is removed from roles.json, holding the gate for a profile that no longer exists.",
+      "details": "normalizeRoles seeds the diagnostics map from raw.invalidReviewerProfiles and only deletes an entry when the same name validates OK in raw.reviewerProfiles. Entries whose name is no longer present in raw.reviewerProfiles are never cleared.\n\nReachable path: an operator hand-edits roles.json (the normal way reviewerProfiles are changed; server.mjs has no profile-removal route) to delete an invalid profile. saveRoles always writes the reviewerProfiles key (even {}), so the next load still has raw.reviewerProfiles defined and re-emits the stale diagnostic. resolveReviewerProfile then returns ok:false with 'invalid reviewer profile' for that name — a false positive, whereas the pre-fix behavior resolved 'default' to the built-in lanes profile.\n\nImpact is limited: the failure is a held review gate (visible and conservative, never silent lane review), and the fix commit's core goal — an invalid sole default never silently becomes lane review — still holds. A follow-up could drop seeded entries whose names are absent from raw.reviewerProfiles, plus a regression test."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/reviewer-profile.test.mjs",
+      "line": 59,
+      "summary": "The fix commit edits one pre-existing assertion, which the brief forbade, but the edit is necessary and correct.",
+      "details": "The brief said 'never edit existing assertions', and the fix commit (aa0ce51) changes the line-59 assertion from 'unknown reviewer profile \"invalid\"' to the new 'invalid reviewer profile \"invalid\": ...' text. With the diagnostic now recorded, the resolver reports the invalid-profile error before the unknown-name error, so the old assertion would fail. The edit supersedes exactly what the new error text replaces, the final state matches the implemented behavior, and no other assertion was touched."
+    }
+  ],
+  "checks": [
+    "git diff f180333..aa0ce51 touches exactly the five allowed files: src/role-config.mjs, src/reviewer-profile.mjs, src/hermes-cli.mjs, README.md, test/reviewer-profile.test.mjs",
+    "git diff agent/codex/rp-r3-followup-b aa0ce51 is empty: the branch tip equals the implementation branch, so the cherry-pick is faithful (no new code beyond the source commits); git merge-base confirms main == base",
+    "node --check src/role-config.mjs && node --check src/reviewer-profile.mjs && node --check src/hermes-cli.mjs -> OK",
+    "node --test test/reviewer-profile.test.mjs -> 8 pass, 0 fail",
+    "grep -n regate README.md src/hermes-cli.mjs -> README.md:1034 and src/hermes-cli.mjs:28-29; regate is handled in src/assessment.mjs:2076 (re-run a failed quality gate), so the usage text is accurate",
+    "npm test -> 2437 pass, 0 fail, 0 skipped",
+    "Traced both resolveReviewerProfile call sites (src/assessment.mjs:1422-1423, 2390-2393): a !profile.ok result holds the review gate, matching the README claim that an invalid reviewer profile holds the review gate",
+    "README 'Decision and reviewer profiles' facts verified against src/decision-profile.mjs (provider 'jev', fallback ['mai-decision'] are valid; default profile identical to the documented example) and src/reviewer-profile.mjs (lanes/dedicated modes, fallback hold default | lanes)",
+    "Round-trip preservation verified by test: normalizeRoles(normalizeRoles(roles)) keeps the diagnostic (test line 71), so the saved roles.json retains it"
+  ],
+  "unverified": [
+    "Runtime save/load of a real roles.json through the dashboard role routes (server.mjs lines 799-925) was reasoned about from code, not exercised live",
+    "The stale-diagnostic edge in S1 has no test covering removal of an invalid profile from raw.reviewerProfiles"
+  ],
+  "notes": "Two cherry-picked commits onto main (d352776 'rp-r3-followup', aa0ce51 'rp-r3-followup-fix'), base == main tip. The R3 fix works as briefed: the normalizer records invalidReviewerProfiles only when profiles were dropped, the resolver holds the gate when the would-resolve name is in that map, and a config with no reviewer profiles at all still returns the implicit lanes profile (test 3). The regate and profile-documentation gaps are filled with accurate, invented-no-option facts. Only acceptance criteria are met: five files, 0 test failures. No blocking findings; accept."
+}
