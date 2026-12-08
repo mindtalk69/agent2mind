@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-gate-refs-retry",
+  "base": "292ff32b782bbe29ec6d525c8784bf48dcc1ca87",
+  "head": "3ed2601c62a7674d57a316f20b060f5835bc739f",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/review-gate.mjs",
+      "line": 40,
+      "summary": "Retry also fires when exit code is 0 with empty stdout but non-empty stderr.",
+      "details": "The retry condition checks only firstCode !== 0 and trimmed stdout emptiness, so a resolved call with empty stdout and stderr content would still be retried once. In practice git rev-parse/merge-base errors exit nonzero, so this path is theoretical and the retry is bounded and harmless."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/review-gate.test.mjs",
+      "line": 1549,
+      "summary": "Nonzero-exit non-retry is not asserted by call count anywhere.",
+      "details": "The new test asserts calls === 1 for a rejected exec, and the existing quality-gate-lease test asserts the exit-128 error message, but no test counts calls for a resolved nonzero-exit first attempt to prove it was not retried. The code path is straightforward (firstCode !== 0 throws immediately) and is exercised implicitly."
+    }
+  ],
+  "checks": [
+    "node --test test/review-gate.test.mjs test/quality-gate-lease.test.mjs -> 138 pass, 0 fail (includes the three new tests)",
+    "npm test -> 2426 pass, 0 fail",
+    "git diff --stat confirms changes are confined to src/review-gate.mjs and test/review-gate.test.mjs; test file shows only additions (no removed lines)",
+    "Existing error-message tests in test/quality-gate-lease.test.mjs (exit 128 with stderr, non-hash stdout) still pass unchanged, confirming non-retry paths fail exactly as before",
+    "Callers in src/assessment.mjs pass no options; default delayMs 250 applies only on the empty-output path; promisified execFile resolves without exitCode so valid() defaulting to 0 is correct"
+  ],
+  "unverified": [
+    "Real busy-host git behavior motivating the retry is untested against actual git; all coverage uses mock exec functions",
+    "The merge-base call returning empty on the first attempt and resolving on retry is not directly exercised (same git closure code, but only the rev-parse first call was driven through the double-empty path)"
+  ],
+  "notes": "Reviewed only git diff 292ff32b782bbe29ec6d525c8784bf48dcc1ca87..3ed2601c62a7674d57a316f20b060f5835bc739f. The retry is scoped exactly to a resolved (exit 0) empty-stdout git call, once per git invocation; rejections, nonzero exits and non-empty non-hash output keep the original failure message, so behavior is unchanged outside the intended case. The new post-retry error reports stdout/stderr byte counts plus 80-char heads with the raw result as cause, matching the deliverable. No new dependencies; the diff is surgical within the allowed files. All three acceptance criteria are met."
+}
