@@ -1,6 +1,6 @@
 import { MAX_FALLBACK } from './role-config.mjs';
 
-export const DECISION_PROVIDERS = ['jev', 'mai-decision', 'h2o-lightning'];
+export const DECISION_PROVIDERS = ['jev', 'mai-decision', 'h2o-lightning', 'laya-local', 'laya-service'];
 const DEFAULT_PROFILE = 'default';
 const DEFAULT_DECISION_PROFILES = { default: { provider: 'jev', fallback: ['mai-decision'] } };
 
@@ -22,7 +22,17 @@ export function validateDecisionProfile(name, profile) {
     if (fallback.includes(profile.provider)) errors.push('fallback must not repeat the primary provider');
     for (const provider of fallback) if (!DECISION_PROVIDERS.includes(provider)) errors.push(`unknown decision fallback provider "${provider}"`);
   }
-  if (profile.options !== undefined && (!profile.options || typeof profile.options !== 'object' || Array.isArray(profile.options))) errors.push('options must be an object');
+  const options = profile.options;
+  if (options !== undefined) {
+    if (!options || typeof options !== 'object' || Array.isArray(options)) errors.push('options must be an object');
+    else {
+      const { endpoint, keyFile } = options;
+      if (endpoint !== undefined && (typeof endpoint !== 'string' || !/^https?:\/\//i.test(endpoint) || !URL.canParse(endpoint))) {
+        errors.push('options.endpoint must be an HTTP(S) URL string');
+      }
+      if (keyFile !== undefined && typeof keyFile !== 'string') errors.push('options.keyFile must be a path string');
+    }
+  }
   return { ok: errors.length === 0, errors };
 }
 
