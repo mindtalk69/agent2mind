@@ -33,7 +33,7 @@ function execute(file, args, options) {
   // descendants holding the pipes open after the shell itself has exited.
   return new Promise((resolve, reject) => {
     const child = spawn(file, ['-lc', `exec 2>&1\n${args[1]}`],
-      { cwd: options.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      { cwd: options.cwd, env: options.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks = [];
     let bytes = 0;
     let detail;
@@ -74,14 +74,17 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
   let currentRung;
   const git = (cwd, ...args) => exec('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
     { cwd, encoding: 'utf8', timeout: 30_000, maxBuffer });
-  const worktree = async (name, ref) => {
+  const ensureGateDir = async () => {
     if (!dir) {
       dir = await fs.mkdtemp(path.join(tmpDir, 'agent2mind-quality-'));
       await fs.writeFile(path.join(dir, '.owner'), JSON.stringify({
         pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), repoRoot
       }), { mode: 0o600, flag: 'wx' });
     }
-    const tree = path.join(dir, name);
+    return dir;
+  };
+  const worktree = async (name, ref) => {
+    const tree = path.join(await ensureGateDir(), name);
     try { await git(repoRoot, 'worktree', 'add', '--detach', '--', tree, ref); }
     catch (error) {
       if (existsSync(path.join(tree, '.git'))) worktrees.push(tree);
@@ -107,8 +110,10 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     const countPattern = suite ? new RegExp(testCountPattern, 'm') : null;
     const run = async (cwd, count) => {
       const { id, cmd, started } = currentRung;
+      const gateDir = await ensureGateDir();
+      const env = { ...process.env, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? path.join(gateDir, 'cargo-target') };
       const { stdout, stderr, exitCode = 0 } = await exec('bash', ['-lc', cmd],
-        { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer });
+        { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer, env });
       const output = [stdout, stderr].filter(Boolean).join('\n');
       if (count) {
         const match = countPattern.exec(output);
