@@ -1,0 +1,35 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "aider-discovery",
+  "base": "aedccea6530fd005971fd1134a984054ee6c9448",
+  "head": "308c5987fe8575b244124b98094bc017de62770a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/discovery.test.mjs",
+      "line": 108,
+      "summary": "The new test asserts headless.command and the run tail but not the full run array identity.",
+      "details": "Acceptance criterion 2 (`runTemplate({ id: 'aider' })` returns the same argv array) is not asserted\nin a test; I verified it directly with the brief's verify command\n(`node -e \"import('./src/agents.mjs').then(m=>console.log(m.runTemplate({id:'aider'})))\"` →\n[\"aider\",\"--yes-always\",\"--no-auto-commits\",\"--no-pretty\",\"--no-stream\",\"--message\"], identical to\nHEADLESS.aider.run). runTemplate reads the same HEADLESS.aider.run object the discovery entry\nspreads, so the two can only diverge if headless.mjs is edited, which the headless contract shape\nin src/agents.mjs (run[0] === bin, 1-8 argv tokens) would catch at addAgent time. No change needed."
+    }
+  ],
+  "checks": [
+    "git diff aedccea..308c598 touched exactly the three in-scope files (src/headless.mjs, src/discovery.mjs, test/discovery.test.mjs); no out-of-scope edits",
+    "node --check src/headless.mjs src/discovery.mjs -> passed",
+    "node --test test/discovery.test.mjs test/coordinators.test.mjs -> 14/14 passed (incl. the new aider test and the interactive-only exclusion test)",
+    "npm test -> 2485 pass, 0 fail",
+    "runTemplate({ id: 'aider' }) -> ['aider','--yes-always','--no-auto-commits','--no-pretty','--no-stream','--message'] === HEADLESS.aider.run; last element '--message' (acceptance criteria 1 and 2)",
+    "aider 0.86.2 --help on this machine contains --model, --message COMMAND, --yes-always, --auto-commits/--no-auto-commits, --pretty/--no-pretty, --stream/--no-stream; flagNote and required list match the real help output",
+    "HEADLESS.aider.run is 6 argv tokens, run[0] === bin 'aider', '--message' last so the dispatcher appends the prompt; passes addAgent's run validation rules (src/agents.mjs:112-117)",
+    "dispatchable: true is consistent with src/scan.mjs:606-624: it is the declared support (def.dispatchable !== false); dispatchVia is recomputed per scan as 'template' only when the dispatcher has run_template() plus the A2M_RUN_AIDER template plus a passing live test, so the flag does not bypass the dispatcher check",
+    "tasks/aider-discovery.md brief fields (helpArgs, required, command, run, docs, flagNote, orNote, dispatchable) implemented verbatim",
+    "freebuff and minimax-code absent from DISCOVERABLE; test/discovery.test.mjs:123-127 still passes"
+  ],
+  "unverified": [
+    "A real one-shot aider run against a model (headless smoke test) — out of scope per the brief; the operator links Azure credentials and runs the smoke test after merge",
+    "A live dispatch through the installed generic dispatcher (branch + A2M_RUN_AIDER template + headless.test.ok) — the dispatchable flag is declared support only; scan recomputes dispatchVia, and no dispatcher or env.sh change belongs to this diff",
+    "Content of the linked https://aider.chat/docs/scripting.html page; the contract was verified against the local aider 0.86.2 --help output instead"
+  ],
+  "notes": "Implementation matches the brief exactly and follows the existing kilocode/qwen/goose patterns. The aider entry in DISCOVERABLE mirrors the goose shape, and the headless contract reuses the exact --yes-always/--no-auto-commits/--no-pretty/--no-stream/--message one-shot form the brief specified; every flag was confirmed against the installed aider 0.86.2 --help. dispatchable: true is correct for a template-run agent under the T25a/T25b generic dispatcher design: scan.mjs only uses it as declared support and independently derives dispatchVia from the real dispatcher (run_template() + A2M_RUN_AIDER template + passing live test), so nothing dispatches until that evidence exists. The new test follows the qwen test's style and feeds fakes, no live binary call. All tests green (2485 pass). One note finding, non-blocking: runTemplate equivalence is proven by the verify command rather than a test assertion, which the brief's own test spec did not require."
+}
