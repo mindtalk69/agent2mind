@@ -105,6 +105,21 @@ test('qwen is offered when the .agents/bin launcher resolves', () => {
   assert.equal(out[0].dispatchable, false, 'no dispatcher branch yet');
 });
 
+test('aider is offered with a template-ready one-shot command', () => {
+  const out = discoverAgents({
+    roster: [],
+    whichFn: (bin) => (bin === 'aider' ? '/opt/aider' : null),
+    probeFn: () => ({
+      found: true, path: '/opt/aider', modelFlag: '--model',
+      effortFlag: null, version: '0.86.2', providerLine: ''
+    })
+  });
+  assert.deepEqual(out.map((c) => c.id), ['aider']);
+  assert.equal(out[0].headless.command, 'aider --yes-always --no-auto-commits --no-pretty --no-stream --message "$prompt"');
+  assert.equal(out[0].headless.run.at(-1), '--message');
+  assert.equal(out[0].dispatchable, true, 'generic dispatcher can run the template');
+});
+
 test('interactive-only CLIs are not offered as candidates', () => {
   const ids = DISCOVERABLE.map((k) => k.id);
   assert.equal(ids.includes('freebuff'), false);

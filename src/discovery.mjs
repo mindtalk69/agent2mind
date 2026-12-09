@@ -48,6 +48,14 @@ export const DISCOVERABLE = [
     orNote: 'GitHub Copilot CLI — GitHub-account auth (copilot login); plan tiers gate the model catalog; pinned fusion (Free plan = Fusion Standard); re-pin when the plan changes',
     modelsCmd: null,
     dispatchable: false
+  },
+  {
+    id: 'aider', bin: 'aider', lane: 'core implementation', catalog: null,
+    flag: '--model', flagVerified: true, headless: HEADLESS.aider,
+    flagNote: 'aider --help: --model; --message runs one prompt and exits; provider keys come from the environment (litellm), e.g. azure/<deployment> with AZURE_API_KEY, AZURE_API_BASE, AZURE_API_VERSION',
+    openrouter: 'vendor',
+    orNote: 'aider-chat — no Orca id; runs through the A2M_RUN_AIDER template, no dispatcher branch',
+    dispatchable: true
   }
 ];
 
