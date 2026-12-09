@@ -1,0 +1,29 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ai-strategies-handoff-wording",
+  "base": "888c0fa7e477636ceb02204c53a9a3b875525a06",
+  "head": "62d3f46602aebbf20c6efbb18a24e1fe57049cda",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "docs/HANDOFF.md",
+      "line": 7,
+      "summary": "The precedence bullet could be read as replacing the whole stored reviewer role, but the code overrides only the role's reviewerPolicy field.",
+      "details": "readRolesForProject (src/strategy-store.mjs ~409-415) spreads the stored reviewer role and replaces only its reviewerPolicy field with the revision's policy.validation.reviewerPolicy; the role's agent/model etc. are preserved. The bullet's wording ('takes precedence over the stored reviewer role') is still a fair summary of the decision outcome, so this is a wording nuance, not an inaccuracy."
+    }
+  ],
+  "checks": [
+    "git diff 888c0fa7 62d3f46 --stat -> only docs/HANDOFF.md, 2 insertions / 2 deletions (exactly the two bullets)",
+    "git show head:docs/HANDOFF.md | grep \"plan policy's\\|saving an existing name is refused\" -> no match, exit 1 (acceptance grep passes)",
+    "Bullet 1 vs src/strategy-store.mjs readRolesForProject + B4 comment: revision's policy.validation.reviewerPolicy overrides the stored reviewer policy in both directions (mandatory over disabled and disabled over mandatory), applied only when a bound project resolves to a revision; unbound/missing falls back to global loadRoles() — matches the new wording",
+    "Bullet 2 vs src/strategy-store.mjs writeRevision: next rev = max(existing)+1, published via fs.linkSync so EEXIST is refused (never replaces a published rev-N.json), collision retries with the next number; createStrategy refuses only when the strategy name already exists ('save a new revision instead') — matches the new wording",
+    "Wiring: src/server.mjs routes create (ST.createStrategy) and revision saves (ST.saveStrategyRevision) through the same store functions, so the documented semantics cover the API surface"
+  ],
+  "unverified": [
+    "End-to-end behavior through the running dashboard/API (code-level verification only)",
+    "Whether any other doc outside docs/HANDOFF.md repeats the old wording (task scope was HANDOFF.md only)"
+  ],
+  "notes": "Docs-only change touching exactly the two bullets named in the brief; the grep-based acceptance criterion passes at head. Both corrected statements were traced to their owning code (strategy-store.mjs readRolesForProject / writeRevision / createStrategy) and are accurate, including the 'in both directions' and 'link-based with a retry on a collision' details. No blocking findings."
+}
