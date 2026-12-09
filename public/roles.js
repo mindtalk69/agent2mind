@@ -609,7 +609,7 @@
     userEdited = {};
     effortDraft = {};
     el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer') +
-      '<div id="orchestrator-profiles"></div>';
+      '<div id="orchestrator-profiles"></div><div id="decision-profiles"></div>';
     for (const id of ORDER) paintStatus(id);
     baseline = snapshot();
     markDirty(false);
@@ -723,11 +723,19 @@
   function renderSection(section) {
     const host = byId(section.hostId);
     if (!host) return;
+    if (section.fieldErrors && typeof section.fieldErrors === 'object') {
+      // Field errors render inside the fields; drop cleared entries so a
+      // fixed value removes its message on the next render.
+      for (const k of Object.keys(section.fieldErrors)) {
+        if (!section.fieldErrors[k]) delete section.fieldErrors[k];
+      }
+    }
     host.innerHTML = section.html(section.data, section.editName, section.status);
   }
 
   function renderProfiles() {
     renderSection(orchestratorSection);
+    renderSection(decisionSection);
   }
 
   function setSectionStatus(section, kind, text) {
@@ -758,6 +766,7 @@
     if (r && r.ok && d && d.ok) {
       section.data = { profiles: (d && d.profiles) || {}, default: (d && d.default) || 'default' };
       section.editName = null;
+      if (section.fieldErrors) section.fieldErrors = {};
       renderSection(section);
       setSectionStatus(section, 'ok', profile === null ? `Deleted profile ${name}.` : `Saved profile ${name}.`);
       return;
@@ -860,6 +869,125 @@
       cancel: 'data-profile-cancel',
     },
   });
+
+  // Decision profiles (R5 step 3). Same shared renderer: columns render
+  // fallback providers as chips and the endpoint (or "default"); the form
+  // offers Provider plus maxFallback fallback selects, Endpoint and Key
+  // file. Key file is a path string and is never read. Client checks mirror
+  // the server rules (fallback must not repeat the provider, must be
+  // unique; endpoint must be HTTP(S)); the server stays the authority and
+  // its 400 errors[] go to the section status line.
+  let decisionProviders = ['jev', 'mai-decision', 'h2o-lightning', 'laya-local', 'laya-service'];
+  let decisionMaxFallback = 3;
+
+  const decisionSection = profilesSection({
+    key: 'decision',
+    title: 'Decision profiles',
+    sub: 'Which engine answers routing checks, and what answers when it fails. Pick one per project from the Projects tab.',
+    columns: [
+      { label: 'Name', cell: (name) => `<b>${esc(name)}</b>` },
+      { label: 'Provider', cell: (name, pr) => esc((pr && pr.provider) || '\u2014') },
+      {
+        label: 'Fallback',
+        cell: (name, pr) => {
+          const fb = (pr && Array.isArray(pr.fallback)) ? pr.fallback : [];
+          if (!fb.length) return '\u2014';
+          return `<span class="rp-chips">${fb.map((p) => `<span class="rp-tag">${esc(p)}</span>`).join('')}</span>`;
+        },
+      },
+      { label: 'Endpoint', cell: (name, pr) => esc((pr && pr.options && pr.options.endpoint) || 'default') },
+    ],
+    fields: [
+      {
+        id: 'decision-profile-name', label: 'Name',
+        render: (editing, editName) =>
+          `<div class="rp-field"><label for="decision-profile-name">Name</label>` +
+          `<input id="decision-profile-name" value="${editing ? esc(editName) : ''}"${editing ? ' disabled' : ''} placeholder="e.g. eu-decision" maxlength="32" /></div>`,
+      },
+      {
+        id: 'decision-profile-provider', label: 'Provider',
+        render: (editing) => {
+          const eProv = (editing && editing.provider) || '';
+          const opts = `<option value=""${eProv ? '' : ' selected'}>\u2014 select \u2014</option>` +
+            decisionProviders.map((p) => `<option value="${esc(p)}"${p === eProv ? ' selected' : ''}>${esc(p)}</option>`).join('');
+          return `<div class="rp-field"><label for="decision-profile-provider">Provider</label><select id="decision-profile-provider">${opts}</select></div>`;
+        },
+      },
+      {
+        id: 'decision-profile-fallback', label: 'Fallback',
+        render: (editing) => {
+          const fb = (editing && Array.isArray(editing.fallback)) ? editing.fallback : [];
+          const selects = [];
+          for (let i = 0; i < decisionMaxFallback; i++) {
+            const cur = fb[i] || '';
+            const opts = `<option value=""${cur ? '' : ' selected'}>\u2014 none \u2014</option>` +
+              decisionProviders.map((p) => `<option value="${esc(p)}"${p === cur ? ' selected' : ''}>${esc(p)}</option>`).join('');
+            selects.push(`<select id="decision-profile-fallback-${i + 1}" aria-label="Fallback ${i + 1}">${opts}</select>`);
+          }
+          const err = (decisionSection.fieldErrors && decisionSection.fieldErrors.fallback)
+            ? `<p class="rp-field-error">${esc(decisionSection.fieldErrors.fallback)}</p>` : '';
+          return `<div class="rp-field"><label>Fallback</label>${selects.join('')}${err}</div>`;
+        },
+      },
+      {
+        id: 'decision-profile-endpoint', label: 'Endpoint',
+        render: (editing) => {
+          const e = (editing && editing.options && editing.options.endpoint) || '';
+          const err = (decisionSection.fieldErrors && decisionSection.fieldErrors.endpoint)
+            ? `<p class="rp-field-error">${esc(decisionSection.fieldErrors.endpoint)}</p>` : '';
+          return `<div class="rp-field"><label for="decision-profile-endpoint">Endpoint</label>` +
+            `<input id="decision-profile-endpoint" value="${esc(e)}" placeholder="https://\u2026" />${err}</div>`;
+        },
+      },
+      {
+        id: 'decision-profile-keyfile', label: 'Key file',
+        render: (editing) => {
+          const k = (editing && editing.options && editing.options.keyFile) || '';
+          return `<div class="rp-field"><label for="decision-profile-keyfile">Key file</label>` +
+            `<input id="decision-profile-keyfile" value="${esc(k)}" placeholder="/path/to/key" /></div>`;
+        },
+      },
+    ],
+    canDelete: (name) => name !== 'default',
+    read: (form) => {
+      const val = (sel) => {
+        const f = form.querySelector ? form.querySelector(sel) : null;
+        return ((f && f.value) ?? '').trim();
+      };
+      const provider = val('#decision-profile-provider');
+      const fallback = [];
+      for (let i = 1; i <= decisionMaxFallback; i++) {
+        const v = val(`#decision-profile-fallback-${i}`);
+        if (v) fallback.push(v);
+      }
+      const profile = { provider, fallback };
+      const endpoint = val('#decision-profile-endpoint');
+      const keyFile = val('#decision-profile-keyfile');
+      if (endpoint || keyFile) {
+        profile.options = {};
+        if (endpoint) profile.options.endpoint = endpoint;
+        if (keyFile) profile.options.keyFile = keyFile;
+      }
+      return profile;
+    },
+    validate: (profile) => {
+      const errors = {};
+      const provider = profile && profile.provider;
+      const fallback = (profile && Array.isArray(profile.fallback)) ? profile.fallback : [];
+      if (provider && fallback.includes(provider)) errors.fallback = 'Fallback must not repeat the provider.';
+      else if (new Set(fallback).size !== fallback.length) errors.fallback = 'Fallback providers must be unique.';
+      const endpoint = profile && profile.options && profile.options.endpoint;
+      if (endpoint && !/^https?:\/\//i.test(endpoint)) errors.endpoint = 'Endpoint must start with http:// or https://.';
+      return errors;
+    },
+    endpoint: '/api/roles/decision-profiles',
+    noun: 'decision profile',
+  });
+  // Built-in row while the GET is pending or fails, mirroring the
+  // orchestrator section's empty-default behaviour with real content: the
+  // implicit jev + mai-decision fallback the backend resolves.
+  decisionSection.data = { profiles: { default: { provider: 'jev', fallback: ['mai-decision'] } }, default: 'default' };
+  decisionSection.fieldErrors = {};
 
   // Test seam (no production effect): the profiles-component test sets
   // globalThis.__rolesProfilesTest = {} before load and reads the renderer
@@ -975,6 +1103,18 @@
     } catch {
       // Profiles stay at the empty default: the section still renders the
       // default row so the page is usable without them.
+    }
+    try {
+      const dp = await api('/api/roles/decision-profiles');
+      if (dp) {
+        if (dp.profiles) decisionSection.data = { profiles: dp.profiles, default: dp.default || 'default' };
+        if (Array.isArray(dp.providers) && dp.providers.length) decisionProviders = dp.providers.slice();
+        if (typeof dp.maxFallback === 'number' && dp.maxFallback > 0) decisionMaxFallback = dp.maxFallback;
+        decisionSection.fieldErrors = {};
+      }
+    } catch {
+      // The section keeps its built-in default row (jev + mai-decision) so
+      // the page is usable without the endpoint, as the orchestrator does.
     }
     render();
   }
@@ -1374,6 +1514,7 @@
       const editName = pickSectionAttr(t, section.ids.edit);
       if (editName) {
         section.editName = Object.hasOwn((section.data && section.data.profiles) || {}, editName) ? editName : null;
+        if (section.fieldErrors) section.fieldErrors = {};
         renderSection(section);
         const nameEl = byId(section.ids.name);
         if (nameEl && nameEl.focus) { try { nameEl.focus(); } catch { /* best effort */ } }
@@ -1381,6 +1522,7 @@
       }
       if (t.closest(`[${section.ids.cancel}]`)) {
         section.editName = null;
+        if (section.fieldErrors) section.fieldErrors = {};
         renderSection(section);
         return;
       }
@@ -1400,7 +1542,18 @@
       };
       const name = section.editName || val(`#${section.ids.name}`);
       if (!name) { setSectionStatus(section, 'err', 'Profile name is required.'); return; }
-      postSectionProfile(section, name, section.options.read(form));
+      const profile = section.options.read(form);
+      if (typeof section.options.validate === 'function') {
+        const errors = section.options.validate(profile) || {};
+        const bad = Object.keys(errors).filter((k) => errors[k]);
+        if (bad.length) {
+          section.fieldErrors = errors;
+          renderSection(section);
+          return;
+        }
+        section.fieldErrors = {};
+      }
+      postSectionProfile(section, name, profile);
       return;
     }
   });
