@@ -46,6 +46,8 @@ import * as RA from './role-apply.mjs';
 import * as RV from './role-validate.mjs';
 import { roleCapabilities } from './role-capabilities.mjs';
 import { DEFAULT_PROFILE, orchestratorProfiles } from './orchestrator-owner.mjs';
+import { DECISION_PROVIDERS, decisionProfiles, validateDecisionProfile } from './decision-profile.mjs';
+import { REVIEWER_MODES, validateReviewerProfile } from './reviewer-profile.mjs';
 import * as RR from './role-runtime.mjs';
 import * as ST from './strategy-store.mjs';
 import { assignProjectAgents } from './projects.mjs';
@@ -876,6 +878,111 @@ const server = http.createServer(async (req, res) => {
       const saved = RC.saveRoles(merged);
       return json(res, 200, {
         ok: true, profiles: orchestratorProfiles(saved), default: saved.defaultOrchestratorProfile || DEFAULT_PROFILE, backup: saved.backup
+      });
+    }
+    // Decision profiles (role-profiles R5): same contract as the orchestrator
+    // route above — name check, 400 with errors[], 409 with error + projects[],
+    // save through RC.saveRoles with its backup returned. options.keyFile is a
+    // path and is echoed back as stored; it is never read.
+    if (url.pathname === '/api/roles/decision-profiles' && req.method === 'GET') {
+      const roles = RC.loadRoles();
+      return json(res, 200, {
+        ok: true, profiles: decisionProfiles(roles), default: roles.defaultDecisionProfile || 'default',
+        providers: DECISION_PROVIDERS, maxFallback: RC.MAX_FALLBACK
+      });
+    }
+    if (url.pathname === '/api/roles/decision-profiles' && req.method === 'POST') {
+      const { name, profile } = (await body(req)) ?? {};
+      if (typeof name !== 'string' || !/^[a-z0-9-]{1,32}$/.test(name)) {
+        return json(res, 400, { ok: false, errors: ['name must contain 1–32 lowercase letters, digits, or hyphens'] });
+      }
+      if (profile === null && name === 'default') {
+        return json(res, 400, { ok: false, errors: ['the default profile cannot be deleted'] });
+      }
+      if (profile !== null) {
+        const validation = validateDecisionProfile(name, profile);
+        if (!validation.ok) return json(res, 400, { ok: false, errors: validation.errors });
+      }
+      const roles = RC.loadRoles();
+      const profiles = { ...roles.decisionProfiles };
+      if (profile === null) {
+        const { scan } = await state();
+        const strategy = S.loadStrategy(scan);
+        const projects = Object.entries(strategy.projects)
+          .filter(([, config]) => config?.policy?.decision === name)
+          .map(([project]) => project);
+        const isDefault = roles.defaultDecisionProfile === name;
+        if (isDefault || projects.length) {
+          const error = isDefault ? 'profile is the configured default' : 'profile is selected by projects';
+          return json(res, 409, { ok: false, error, projects });
+        }
+        delete profiles[name];
+      } else {
+        // Once any profile is stored the built-in default is no longer used, so
+        // the first named profile seeds it to keep "default" resolvable for
+        // every project without policy.decision.
+        if (!Object.keys(profiles).length && name !== 'default') {
+          profiles.default = { provider: 'jev', fallback: ['mai-decision'] };
+        }
+        profiles[name] = profile;
+      }
+      const saved = RC.saveRoles({ ...roles, decisionProfiles: profiles });
+      return json(res, 200, {
+        ok: true, profiles: saved.decisionProfiles ?? {}, default: saved.defaultDecisionProfile || 'default', backup: saved.backup
+      });
+    }
+    // Reviewer profiles (role-profiles R5): same contract as the decision
+    // route. Invalid profiles are refused with 400 (not silently parked in
+    // invalidReviewerProfiles), and the stored map keeps any prior diagnostics
+    // readable through the GET's `invalid`.
+    if (url.pathname === '/api/roles/reviewer-profiles' && req.method === 'GET') {
+      const roles = RC.loadRoles();
+      const profiles = roles.reviewerProfiles && Object.keys(roles.reviewerProfiles).length
+        ? roles.reviewerProfiles : { default: { mode: 'lanes' } };
+      return json(res, 200, {
+        ok: true, profiles, default: roles.defaultReviewerProfile || 'default',
+        modes: REVIEWER_MODES, invalid: roles.invalidReviewerProfiles || {}
+      });
+    }
+    if (url.pathname === '/api/roles/reviewer-profiles' && req.method === 'POST') {
+      const { name, profile } = (await body(req)) ?? {};
+      if (typeof name !== 'string' || !/^[a-z0-9-]{1,32}$/.test(name)) {
+        return json(res, 400, { ok: false, errors: ['name must contain 1–32 lowercase letters, digits, or hyphens'] });
+      }
+      if (profile === null && name === 'default') {
+        return json(res, 400, { ok: false, errors: ['the default profile cannot be deleted'] });
+      }
+      if (profile !== null) {
+        const validation = validateReviewerProfile(name, profile);
+        if (!validation.ok) return json(res, 400, { ok: false, errors: validation.errors });
+      }
+      const roles = RC.loadRoles();
+      const profiles = { ...roles.reviewerProfiles };
+      if (profile === null) {
+        const { scan } = await state();
+        const strategy = S.loadStrategy(scan);
+        const projects = Object.entries(strategy.projects)
+          .filter(([, config]) => config?.policy?.reviewer === name)
+          .map(([project]) => project);
+        const isDefault = roles.defaultReviewerProfile === name;
+        if (isDefault || projects.length) {
+          const error = isDefault ? 'profile is the configured default' : 'profile is selected by projects';
+          return json(res, 409, { ok: false, error, projects });
+        }
+        delete profiles[name];
+      } else {
+        // Once any profile is stored the built-in default is no longer used, so
+        // the first named profile seeds it to keep "default" resolvable for
+        // every project without policy.reviewer.
+        if (!Object.keys(profiles).length && name !== 'default') {
+          profiles.default = { mode: 'lanes' };
+        }
+        profiles[name] = profile;
+      }
+      const saved = RC.saveRoles({ ...roles, reviewerProfiles: profiles });
+      return json(res, 200, {
+        ok: true, profiles: saved.reviewerProfiles ?? {}, default: saved.defaultReviewerProfile || 'default',
+        invalid: saved.invalidReviewerProfiles ?? {}, backup: saved.backup
       });
     }
     if (url.pathname.startsWith('/api/projects/') && url.pathname.endsWith('/orchestrator') && req.method === 'POST') {
