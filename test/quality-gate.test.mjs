@@ -14,6 +14,7 @@ process.env.AGENT2MIND_AGENT_HOME = state;
 process.env.AGENT2MIND_STATE = state;
 process.env.AGENT2MIND_DATA = state;
 const { createAssessor, createAssessmentStore } = await import('../src/assessment.mjs');
+const { gateTmpDir } = await import('../src/quality-gate.mjs');
 const execGit = promisify(execFile);
 
 function fixture(t, { conflict = false, answer = () => ({ stdout: '# tests 10\n' }) } = {}) {
@@ -111,6 +112,75 @@ test('verify failure stops the gate, retains the last 40 lines and removes the w
   assert.equal(f.calls.length, 1);
   assert.deepEqual(result.rungs.map(({ id, exitCode, tail }) => [id, exitCode, tail]),
     [['verify', 7, lines.slice(-40).join('\n')]]);
+  f.cleaned();
+});
+
+function setEnv(t, name, value) {
+  const previous = process.env[name];
+  t.after(() => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  });
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+}
+
+test('all rung commands share a Cargo target that survives git clean and is removed afterward', async (t) => {
+  setEnv(t, 'CARGO_TARGET_DIR', undefined);
+  const f = fixture(t);
+  let targetDir;
+  const result = await f.run({ exec: (bin, args, options) => {
+    if (bin === 'bash') {
+      const expected = path.join(path.dirname(options.cwd), 'cargo-target');
+      assert.equal(options.env.CARGO_TARGET_DIR, expected);
+      if (!targetDir) {
+        targetDir = expected;
+        fs.mkdirSync(targetDir);
+        fs.writeFileSync(path.join(targetDir, 'artifact'), 'built by verify');
+      }
+      assert.equal(expected, targetDir);
+      assert.equal(fs.readFileSync(path.join(targetDir, 'artifact'), 'utf8'), 'built by verify');
+    }
+    return f.exec(bin, args, options);
+  } });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(f.calls.length, 4);
+  assert.equal(fs.existsSync(targetDir), false);
+  f.cleaned();
+});
+
+test('the operator and inline commands can override the Cargo target', async (t) => {
+  const f = fixture(t);
+  const targetDir = path.join(f.dir, 'operator-target');
+  setEnv(t, 'CARGO_TARGET_DIR', targetDir);
+  const result = await f.run({ exec: undefined, config: qualityConfig(),
+    verify: `printf '%s\n' "$CARGO_TARGET_DIR"; CARGO_TARGET_DIR=inline bash -c 'printf "%s\n" "$CARGO_TARGET_DIR"'` });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.rungs[0].tail, `${targetDir}\ninline`);
+  f.cleaned();
+});
+
+test('gateTmpDir uses the home cache by default and the gate creates a private configured root', async (t) => {
+  const f = fixture(t);
+  const home = path.join(f.dir, 'fake-home');
+  setEnv(t, 'A2M_GATE_TMPDIR', undefined);
+  setEnv(t, 'CARGO_TARGET_DIR', undefined);
+  assert.equal(gateTmpDir(home), path.join(home, '.cache', 'agent2mind', 'gates'));
+
+  const tmpDir = path.join(f.dir, 'custom', 'gates');
+  process.env.A2M_GATE_TMPDIR = tmpDir;
+  assert.equal(gateTmpDir(home), tmpDir);
+  const result = await f.run({ tmpDir: undefined, exec: undefined, config: qualityConfig(),
+    verify: 'printf "%s\\n" "$CARGO_TARGET_DIR"' });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const targetDir = result.rungs[0].tail;
+  assert.equal(path.basename(targetDir), 'cargo-target');
+  assert.equal(path.dirname(path.dirname(targetDir)), tmpDir);
+  assert.equal(fs.statSync(tmpDir).mode & 0o777, 0o700);
+  assert.deepEqual(fs.readdirSync(tmpDir), []);
   f.cleaned();
 });
 

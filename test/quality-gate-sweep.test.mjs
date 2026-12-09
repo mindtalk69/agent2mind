@@ -159,3 +159,25 @@ test('the dashboard enables sweeping when running as a service', () => {
   assert.match(source, /startAssessmentSupervisor\(\{\s*\.\.\.\(!testServer && \{ sweepGateDirs: true \}\),/);
   assert.match(source, /\btestServer: TEST_SERVER\b/);
 });
+
+for (const sameDir of [false, true]) {
+  test(`startup sweeps ${sameDir ? 'a shared gate and legacy directory once' : 'both the configured gate and legacy directories'}`, async (t) => {
+    const { root, tmpDir } = fixture(t);
+    const legacyDir = path.join(root, 'legacy');
+    const previous = process.env.A2M_GATE_TMPDIR;
+    t.after(() => {
+      if (previous === undefined) delete process.env.A2M_GATE_TMPDIR;
+      else process.env.A2M_GATE_TMPDIR = previous;
+    });
+    process.env.A2M_GATE_TMPDIR = sameDir ? legacyDir : tmpDir;
+    t.mock.method(os, 'tmpdir', () => legacyDir);
+    const sweepImpl = t.mock.fn(async () => ({ removed: [], warnings: [] }));
+    const supervisor = startAssessmentSupervisor({ assessor: {}, sweepGateDirs: true, sweepImpl });
+    t.after(() => supervisor.stop());
+
+    await setImmediate();
+
+    assert.deepEqual(sweepImpl.mock.calls.map(({ arguments: args }) => args),
+      sameDir ? [[{ tmpDir: legacyDir }]] : [[{ tmpDir }], [{ tmpDir: legacyDir }]]);
+  });
+}
