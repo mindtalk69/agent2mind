@@ -75,7 +75,12 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
   const git = (cwd, ...args) => exec('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
     { cwd, encoding: 'utf8', timeout: 30_000, maxBuffer });
   const worktree = async (name, ref) => {
-    dir ??= await fs.mkdtemp(path.join(tmpDir, 'agent2mind-quality-'));
+    if (!dir) {
+      dir = await fs.mkdtemp(path.join(tmpDir, 'agent2mind-quality-'));
+      await fs.writeFile(path.join(dir, '.owner'), JSON.stringify({
+        pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), repoRoot
+      }), { mode: 0o600, flag: 'wx' });
+    }
     const tree = path.join(dir, name);
     try { await git(repoRoot, 'worktree', 'add', '--detach', '--', tree, ref); }
     catch (error) {
