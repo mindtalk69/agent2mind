@@ -2842,11 +2842,16 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
   refreshStoreWatcher();
   const timer = setInterval(tick, intervalMs); timer.unref?.();
   const warm = setTimeout(tick, 4000); warm.unref?.();
+  let sweepStart = null;
   if (sweepGateDirs) {
-    void Promise.resolve().then(() => sweepImpl({ tmpDir: sweepTmpDir })).then(({ removed, warnings }) => {
-      console.error(`[quality gate sweep] removed ${removed.length} directories ${JSON.stringify(removed)}`);
-      for (const warning of warnings) console.error(`[quality gate sweep] ${warning}`);
-    }).catch((error) => console.error(`[quality gate sweep] ${error.message}`));
+    sweepStart = setImmediate(async () => {
+      try {
+        const { removed, warnings } = await sweepImpl({ tmpDir: sweepTmpDir });
+        console.error(`[quality gate sweep] removed ${removed.length} directories ${JSON.stringify(removed)}`);
+        for (const warning of warnings) console.error(`[quality gate sweep] ${warning}`);
+      } catch (error) { console.error(`[quality gate sweep] ${error.message}`); }
+    });
+    sweepStart.unref();
   }
   return {
     kick: tick,
@@ -2856,6 +2861,7 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
       clearInterval(timer);
       clearTimeout(warm);
       clearTimeout(debounce);
+      clearImmediate(sweepStart);
       storeWatcher?.close();
       storeWatcher = null;
       for (const watcher of worktreeWatchers.values()) watcher.close();
