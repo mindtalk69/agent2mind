@@ -4,8 +4,8 @@ GW4 adds the separate `agent2mind-a2a.service` Linux user unit, enabled via `age
 
 ## 2026-12-09 — AI Strategies addendum
 
-- The plan policy's recorded `reviewerPolicy` takes precedence over the stored reviewer role at review time.
-- Strategy revisions publish with no-clobber semantics: saving an existing name is refused, new work goes in a new revision.
+- The strategy revision's `policy.validation.reviewerPolicy` takes precedence over the stored reviewer role when a bound project's roles resolve, in both directions.
+- Saving into an existing strategy publishes the next `rev-N.json` and never overwrites an existing revision file (link-based, with a retry on a collision); only creating a strategy whose name already exists is refused.
 - `GET /api/roles/document` serves the effective roles document for inspection.
 - Malformed fallback entries are rejected at save time instead of being silently dropped.
 - Job-scoped role reads now cover MS Decision too: both the assignment and recovery decision calls run under the job project's `ms-decision` role, with unbound projects falling back to the global role.
