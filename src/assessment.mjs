@@ -2746,7 +2746,8 @@ function watchedFileVersion(file) {
 }
 
 export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null,
-  watch = fs.watch, debounceMs = 250, sweepGateDirs = true } = {}) {
+  watch = fs.watch, debounceMs = 250, sweepGateDirs = false, sweepTmpDir = os.tmpdir(),
+  sweepImpl = sweepStaleGateDirs } = {}) {
   const a = assessor || createAssessor({ runQualityGate });
   const store = a.deps?.store;
   const storeFile = store?.file;
@@ -2842,7 +2843,7 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
   const timer = setInterval(tick, intervalMs); timer.unref?.();
   const warm = setTimeout(tick, 4000); warm.unref?.();
   if (sweepGateDirs) {
-    void sweepStaleGateDirs().then(({ removed, warnings }) => {
+    void Promise.resolve().then(() => sweepImpl({ tmpDir: sweepTmpDir })).then(({ removed, warnings }) => {
       console.error(`[quality gate sweep] removed ${removed.length} directories ${JSON.stringify(removed)}`);
       for (const warning of warnings) console.error(`[quality gate sweep] ${warning}`);
     }).catch((error) => console.error(`[quality gate sweep] ${error.message}`));
