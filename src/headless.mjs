@@ -8,6 +8,13 @@ export const HEADLESS = {
     run: ['kilocode', 'run', '--auto'],
     docs: 'kilo run --help (7.8.40)'
   },
+  aider: {
+    helpArgs: ['--help'],
+    required: ['--message', '--yes-always'],
+    command: 'aider --yes-always --no-auto-commits --no-pretty --no-stream --message "$prompt"',
+    run: ['aider', '--yes-always', '--no-auto-commits', '--no-pretty', '--no-stream', '--message'],
+    docs: 'https://aider.chat/docs/scripting.html'
+  },
   goose: {
     helpArgs: ['run', '--help'],
     required: ['-t', '--no-session'],
