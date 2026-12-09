@@ -1,0 +1,60 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-gate-tmp-sweep-fix",
+  "base": "235cbc1ff871aab33515d22efabc6d493337c2f7",
+  "head": "e9d940d8e97269398cfaa5dac60e92aadc17366c",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/quality-gate.mjs",
+      "line": 255,
+      "summary": "A live gate owned by a different host is removed immediately, with no age protection.",
+      "details": "The keep condition is `hasOwner && owner.host === os.hostname() && isAlive(pid)`. When the host differs the owner check is skipped entirely and the directory falls through to removal regardless of its mtime, even though the recorded pid may belong to a live process on the other machine. Verified by probe: a gate dir with a valid .owner (host: 'some-other-host', pid = a live process) is removed with kept: [] and no warnings.\nOn a temp root shared between machines (the code's own permission comment already contemplates a \"shared temp root\"), one host's service start-up sweep deletes another host's live gate mid-run, breaking its in-flight quality gate. A safer rule for a foreign host would be to keep the directory (liveness cannot be checked remotely), or at minimum to keep young foreign-owned dirs under the same minAgeMs protection ownerless dirs get."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 227,
+      "summary": "The sweep's git helper expects { exitCode, stderr } but the default exec rejects on nonzero exit.",
+      "details": "The helper does `const { exitCode, stderr } = await exec('git', ...)`. The default `execute` routes non-bash commands to promisified execFile, which rejects when git exits nonzero, so the intended `git worktree ${args[0]} exited ${exitCode}` message is never produced in production; the caught error's message becomes the raw execFile 'Command failed: git -C ... <full argument list>'. Verified by probe. Diagnostics survive (stderr is inside the rejected message) and the directory is still kept with a warning, so behavior is acceptable - but the tests only exercise the resolving shape through mocks, so the production reject path is untested. Destructuring a rejected promise's error as { exitCode, stderr } also yields undefined fields in any future code that assumes the resolved shape."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 253,
+      "summary": "PID reuse keeps a dead owner's gate indefinitely.",
+      "details": "gateOwnerIsAlive(pid) cannot distinguish the recorded owner from a later unrelated process that reused the pid, so a crashed run's gate whose pid was recycled is kept forever (host matches, isAlive true). This is the safe failure direction (never deletes a live gate) and the classic limitation of pid-liveness markers; noting it so the behavior is a known trade-off rather than a surprise. A startedAt + pid-generation check would not remove the ambiguity on Linux."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 272,
+      "summary": "Gate dirs whose repository was deleted can never be swept.",
+      "details": "Removal requires `git -C <repo> worktree remove`; when the owner's repoRoot no longer exists (or worktreeRepo cannot resolve a repo), the git call fails and the directory stays with a warning on every future sweep. The covered acceptance cases (dead owner with a live repo) are handled correctly; this is a residual leak only in the pathological repo-deleted case, and failing closed is the right direction."
+    }
+  ],
+  "checks": [
+    "node --test test/quality-gate-sweep.test.mjs test/quality-gate.test.mjs test/quality-gate-lease.test.mjs -> 37 pass, 0 fail, 0 todo",
+    "npm test -> 2484 pass, 0 fail, 0 skipped, 0 todo",
+    "git diff base..head over test/quality-gate.test.mjs contains 0 deleted lines (only +20 added) - no removed lines in existing gate tests",
+    "Diff review of all five files against the original Files: allowlist; no out-of-scope changes",
+    "Constraint check: all sweep invocations in tests pass an isolated tmpDir fixture; the default-off supervisor test uses a mock sweepImpl; no test touches the real /tmp sweep root or ~/.config; no new dependencies (node builtins only)",
+    "Acceptance mapping: dead-owner removal + worktree unregistration (test 1), live-owner kept (test 2), young ownerless kept (test 3), symlinked gates and symlinked worktrees/metadata untouched (tests 4-5), git failure warns and sweep continues (test 6), supervisor default off (test 7), sweep once + nonblocking stop (test 8), service-only enablement via TEST_SERVER wiring (test 9)",
+    "Read the full post-change src/quality-gate.mjs and the supervisor section of src/assessment.mjs (lines 2740-2873) to confirm the sweep integrates with existing stop/clear patterns and that os was already imported",
+    "Live probe 1: gate dir with a valid .owner whose host differs from os.hostname() but a live pid is removed immediately with kept: [] (basis for finding S1)",
+    "Live probe 2: the default exec path (promisified execFile) rejects on git failure instead of resolving { exitCode, stderr } (basis for finding N1)"
+  ],
+  "unverified": [
+    "Production service start-up (non-TEST_SERVER worker path) actually running a real sweep against the real /tmp - inferred from the wiring and the source-regex test, not exercised end to end",
+    "Multi-host shared temp root behavior in a real deployment (finding S1 is probe-verified in isolation, but no test covers a foreign host)",
+    "worktreeRepo parsing against unusual gitdir layouts (relative gitdir, submodules, bare repos)",
+    "Gate dirs created by another local user (uid-mismatch warning path) - not covered by a test",
+    "Windows/POSIX portability of O_NOFOLLOW, process.getuid and pid liveness"
+  ],
+  "notes": "The change does what the task says: sweeping is opt-in (default off in startAssessmentSupervisor), enabled only for the dashboard service via `...(!testServer && { sweepGateDirs: true })`, runs once at start-up through a nonblocking setImmediate that stop() clears, and the sweep itself is conservative: it only touches agent2mind-quality-* directories it can prove are safe (matching uid, not group/other-writable, real directory, symlinks skipped via lstat, O_NOFOLLOW reads, worktree registration resolved from the actual .git gitdir or the owner marker). The gate now writes a 0600 .owner marker before its first worktree, which is what makes dead-owner detection possible. Full suite is green with zero fail/todo, existing gate tests gained lines but lost none. The one substantive concern is S1 (foreign-host live owners are removed without any age guard), which is harmless on a single-host deployment but destructive on a shared temp root between machines; I recommend tightening the host-mismatch branch before this sweep ever runs against a multi-host shared /tmp. N1-N3 are accepted trade-offs or cosmetic."
+}
