@@ -187,6 +187,10 @@
   .rp-status{font-size:12px;color:var(--text-muted);margin:8px 0 0;min-height:1em}
   .rp-status.err{color:var(--error)}
   .rp-status.ok{color:var(--success)}
+  .rp-chips{display:inline-flex;gap:4px;flex-wrap:wrap}
+  .rp-chips .rp-tag{margin-left:0}
+  .rp-default{color:var(--amber)}
+  .rp-field-error{font-size:12px;color:var(--error)}
   `;
 
   let state = { roles: {}, defaults: {}, providers: [], rolesConfigured: false, reviewerPolicies: [] };
@@ -198,11 +202,10 @@
   let capsReqSeq = {};
   let userEdited = {};
   let effortDraft = {};
-  // Orchestrator profiles (T7): named owners for per-project routing. Loaded
-  // beside /api/roles; the /api/roles/save path never touches them.
-  let profilesState = { profiles: {}, default: 'default' };
-  let profileEditName = null;
-  let profileStatus = { kind: '', text: '' };
+  // Profiles sections (T7/R5): named owners for per-project routing. Loaded
+  // beside /api/roles; the /api/roles/save path never touches them. Each
+  // registered section owns its { profiles, default } data, edit name and
+  // status line; the generic renderer below reads them, never globals.
   const PROFILE_AGENTS = ['claude', 'codex', 'agy'];
   const PROFILE_EFFORTS = ['low', 'medium', 'high'];
   let baseline = '';
@@ -614,112 +617,261 @@
     renderProfiles();
   }
 
-  // Orchestrator profiles section (T7). Rendered below the role cards; every
-  // user-controlled value goes through esc(). The `default` profile always has
-  // a row and never has a Delete button.
-  function profilesSectionHTML() {
-    const map = (profilesState && profilesState.profiles) || {};
-    const def = (profilesState && profilesState.default) || 'default';
+  // Role-agnostic profiles section (R5 step 1). One renderer for every
+  // list + form + status block; each section declares its content while the
+  // shared click/submit handlers below dispatch by the section the event
+  // happens in, so later sections need no new global handlers.
+  //
+  // options: {
+  //   key,          // 'orchestrator': default element ids derive from this
+  //   title, sub,   // heading and sub line (also the aria-label and caption)
+  //   columns: [{ label, cell(name, profile) -> html string (already escaped) }],
+  //   fields:  [{ id, label, render(editing, editName) -> html string }],
+  //   canDelete(name, state) -> boolean,
+  //   read(form) -> profile object,   // builds the POST body's `profile`
+  //   endpoint,     // '/api/roles/orchestrator-profiles'
+  //   noun,         // 'orchestrator profile' (confirm and status text)
+  //   ids,          // optional legacy mapping { host, form, status, name,
+  //                 //   edit, delete, cancel }; defaults derive from `key`
+  // }
+  // Returns the section handle { key, options, ids, hostId, data, editName,
+  // status, html(state, editName, status), render() }: html is pure, render
+  // paints the section's stored data into its host element.
+  const profileSections = [];
+
+  function sectionIds(key, options) {
+    const ids = (options && options.ids) || {};
+    return {
+      host: ids.host || `${key}-profiles`,
+      form: ids.form || `${key}-profile-form`,
+      status: ids.status || `${key}-profiles-status`,
+      name: ids.name || `${key}-profile-name`,
+      edit: ids.edit || `data-${key}-profile-edit`,
+      delete: ids.delete || `data-${key}-profile-delete`,
+      cancel: ids.cancel || `data-${key}-profile-cancel`,
+    };
+  }
+
+  function profilesSection(options) {
+    const key = options.key;
+    const ids = sectionIds(key, options);
+    const section = {
+      key,
+      options,
+      ids,
+      hostId: ids.host,
+      data: { profiles: {}, default: 'default' },
+      editName: null,
+      status: { kind: '', text: '' },
+      html(state, editName, status) {
+        return buildProfilesSectionHTML(options, ids, state, editName, status);
+      },
+      render() {
+        renderSection(section);
+      },
+    };
+    profileSections.push(section);
+    return section;
+  }
+
+  function attrKey(attr) {
+    return String(attr).replace(/^data-/, '').replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  }
+
+  function pickSectionAttr(target, attr) {
+    const el = target.closest(`[${attr}]`);
+    if (!el) return null;
+    return (el.dataset && el.dataset[attrKey(attr)]) ||
+      (el.getAttribute && el.getAttribute(attr)) || null;
+  }
+
+  function buildProfilesSectionHTML(options, ids, state, editName, status) {
+    const map = (state && state.profiles) || {};
+    const def = (state && state.default) || 'default';
     const names = Object.keys(map);
     if (!names.includes('default')) names.unshift('default');
     const rows = names.map((name) => {
       const pr = map[name] || {};
       const tag = name === def ? '<span class="rp-tag">default</span>' : '';
-      const del = name === 'default'
-        ? ''
-        : `<button type="button" class="btn ghost mini" data-profile-delete="${esc(name)}">Delete</button>`;
-      return `<tr><td><b>${esc(name)}</b>${tag}</td>` +
-        `<td>${esc(pr.agent || '\u2014')}</td><td>${esc(pr.provider || '\u2014')}</td><td>${esc(pr.model || '\u2014')}</td>` +
-        `<td><span class="rt-actions"><button type="button" class="btn ghost mini" data-profile-edit="${esc(name)}">Edit</button>${del}</span></td></tr>`;
+      const del = options.canDelete(name, state)
+        ? `<button type="button" class="btn ghost mini" ${ids.delete}="${esc(name)}">Delete</button>`
+        : '';
+      const tds = options.columns.map((c, i) => (i === 0
+        ? `<td>${c.cell(name, pr)}${tag}</td>`
+        : `<td>${c.cell(name, pr)}</td>`)).join('');
+      return `<tr>${tds}` +
+        `<td><span class="rt-actions"><button type="button" class="btn ghost mini" ${ids.edit}="${esc(name)}">Edit</button>${del}</span></td></tr>`;
     }).join('');
-    const editing = (profileEditName && Object.hasOwn(map, profileEditName)) ? map[profileEditName] : null;
-    const eAgent = (editing && editing.agent) || 'claude';
-    const eProv = (editing && editing.provider) || '';
-    const eModel = (editing && editing.model) || '';
-    const eEffort = (editing && editing.reasoningEffort) || '';
-    const agentOpts = PROFILE_AGENTS.map((a) => `<option value="${a}"${a === eAgent ? ' selected' : ''}>${a}</option>`).join('');
-    const provOpts = `<option value=""${eProv ? '' : ' selected'}>\u2014 select \u2014</option>` +
-      state.providers.map((p) => `<option value="${esc(p.id)}"${p.id === eProv ? ' selected' : ''}>${esc(p.id)}</option>`).join('');
-    const effortOpts = `<option value=""${eEffort ? '' : ' selected'}>\u2014 not set \u2014</option>` +
-      PROFILE_EFFORTS.map((v) => `<option value="${v}"${v === eEffort ? ' selected' : ''}>${v}</option>`).join('');
-    const stCls = profileStatus.kind ? `rp-status ${profileStatus.kind}` : 'rp-status';
-    return `<section class="roles-profiles" aria-label="Orchestrator profiles">` +
-      `<h3>Orchestrator profiles</h3>` +
-      `<p class="rp-sub">Named orchestrator owners. Assign one per project from the Projects tab.</p>` +
-      `<table class="rp-table"><caption class="sr-only">Orchestrator profiles</caption>` +
-      `<thead><tr><th scope="col">Name</th><th scope="col">Agent</th><th scope="col">Provider</th><th scope="col">Model</th><th scope="col">Actions</th></tr></thead>` +
+    const editing = (editName && Object.hasOwn(map, editName)) ? map[editName] : null;
+    const st = status || { kind: '', text: '' };
+    const stCls = st.kind ? `rp-status ${st.kind}` : 'rp-status';
+    return `<section class="roles-profiles" aria-label="${esc(options.title)}">` +
+      `<h3>${esc(options.title)}</h3>` +
+      `<p class="rp-sub">${esc(options.sub)}</p>` +
+      `<table class="rp-table"><caption class="sr-only">${esc(options.title)}</caption>` +
+      `<thead><tr>${options.columns.map((c) => `<th scope="col">${esc(c.label)}</th>`).join('')}<th scope="col">Actions</th></tr></thead>` +
       `<tbody>${rows}</tbody></table>` +
-      `<form id="profile-form" class="rp-form">` +
-      `<div class="rp-field"><label for="profile-name">Name</label>` +
-      `<input id="profile-name" value="${editing ? esc(profileEditName) : ''}"${editing ? ' disabled' : ''} placeholder="e.g. gpt-lead" maxlength="32" /></div>` +
-      `<div class="rp-field"><label for="profile-agent">Agent</label><select id="profile-agent">${agentOpts}</select></div>` +
-      `<div class="rp-field"><label for="profile-provider">Provider</label><select id="profile-provider">${provOpts}</select></div>` +
-      `<div class="rp-field"><label for="profile-model">Model</label><input id="profile-model" value="${esc(eModel)}" placeholder="model id" /></div>` +
-      `<div class="rp-field"><label for="profile-effort">Reasoning effort</label><select id="profile-effort">${effortOpts}</select></div>` +
+      `<form id="${ids.form}" class="rp-form">` +
+      options.fields.map((f) => f.render(editing, editName)).join('') +
       `<div class="rp-actions"><button type="submit" class="btn">${editing ? 'Save profile' : 'Add profile'}</button>` +
-      (editing ? `<button type="button" class="btn ghost" data-profile-cancel>Cancel</button>` : '') +
+      (editing ? `<button type="button" class="btn ghost" ${ids.cancel}>Cancel</button>` : '') +
       `</div></form>` +
-      `<p class="${stCls}" id="profiles-status" role="status">${esc(profileStatus.text)}</p>` +
+      `<p class="${stCls}" id="${ids.status}" role="status">${esc(st.text)}</p>` +
       `</section>`;
   }
 
-  function renderProfiles() {
-    const host = byId('orchestrator-profiles');
+  function renderSection(section) {
+    const host = byId(section.hostId);
     if (!host) return;
-    host.innerHTML = profilesSectionHTML();
+    host.innerHTML = section.html(section.data, section.editName, section.status);
   }
 
-  function setProfileStatus(kind, text) {
-    profileStatus = { kind: kind || '', text: text || '' };
-    const el = byId('profiles-status');
+  function renderProfiles() {
+    renderSection(orchestratorSection);
+  }
+
+  function setSectionStatus(section, kind, text) {
+    section.status = { kind: kind || '', text: text || '' };
+    const el = byId(section.ids.status);
     if (!el) return;
-    el.className = profileStatus.kind ? `rp-status ${profileStatus.kind}` : 'rp-status';
-    if (el.textContent !== undefined) el.textContent = profileStatus.text;
-    else el.innerHTML = esc(profileStatus.text);
+    el.className = section.status.kind ? `rp-status ${section.status.kind}` : 'rp-status';
+    if (el.textContent !== undefined) el.textContent = section.status.text;
+    else el.innerHTML = esc(section.status.text);
     if (typeof el.setAttribute === 'function') el.setAttribute('role', 'status');
   }
 
   // Raw fetch (not api()): a 400 carries errors[] and a 409 carries error +
   // projects, both of which belong in the section status line.
-  async function postProfile(name, profile) {
-    setProfileStatus('', 'Saving\u2026');
+  async function postSectionProfile(section, name, profile) {
+    setSectionStatus(section, '', 'Saving\u2026');
     let r = null;
     let d = null;
     try {
-      r = await fetch('/api/roles/orchestrator-profiles', {
+      r = await fetch(section.options.endpoint, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, profile }),
       });
       try { d = await r.json(); } catch { d = null; }
     } catch (e) {
-      setProfileStatus('err', `Request failed: ${(e && e.message) || String(e)}`);
+      setSectionStatus(section, 'err', `Request failed: ${(e && e.message) || String(e)}`);
       return;
     }
     if (r && r.ok && d && d.ok) {
-      profilesState = { profiles: (d && d.profiles) || {}, default: (d && d.default) || 'default' };
-      profileEditName = null;
-      renderProfiles();
-      setProfileStatus('ok', profile === null ? `Deleted profile ${name}.` : `Saved profile ${name}.`);
+      section.data = { profiles: (d && d.profiles) || {}, default: (d && d.default) || 'default' };
+      section.editName = null;
+      renderSection(section);
+      setSectionStatus(section, 'ok', profile === null ? `Deleted profile ${name}.` : `Saved profile ${name}.`);
       return;
     }
     if (r && r.status === 409) {
       const projects = (d && Array.isArray(d.projects)) ? d.projects : [];
-      setProfileStatus('err', ((d && d.error) || 'Profile is in use') + (projects.length ? `: ${projects.join(', ')}` : ''));
+      const noun = section.options.noun || 'profile';
+      const head = (d && d.error) || `${noun.slice(0, 1).toUpperCase()}${noun.slice(1)} is in use`;
+      setSectionStatus(section, 'err', head + (projects.length ? `: ${projects.join(', ')}` : ''));
       return;
     }
     const errors = (d && Array.isArray(d.errors) && d.errors.length)
       ? d.errors
       : [(d && d.error) || `Request failed${r ? ` (${r.status})` : ''}`];
-    setProfileStatus('err', errors.join('; '));
+    setSectionStatus(section, 'err', errors.join('; '));
   }
 
-  async function deleteProfile(name) {
+  async function deleteSectionProfile(section, name) {
     if (typeof confirm === 'function') {
       let ok = false;
-      try { ok = confirm(`Delete orchestrator profile "${name}"?`); } catch { ok = false; }
+      try { ok = confirm(`Delete ${section.options.noun || 'profile'} "${name}"?`); } catch { ok = false; }
       if (!ok) return;
     }
-    await postProfile(name, null);
+    await postSectionProfile(section, name, null);
   }
+
+  // Orchestrator profiles (T7). Rendered below the role cards; every
+  // user-controlled value goes through esc(). The `default` profile always has
+  // a row and never has a Delete button.
+  const orchestratorSection = profilesSection({
+    key: 'orchestrator',
+    title: 'Orchestrator profiles',
+    sub: 'Named orchestrator owners. Assign one per project from the Projects tab.',
+    columns: [
+      { label: 'Name', cell: (name) => `<b>${esc(name)}</b>` },
+      { label: 'Agent', cell: (name, pr) => esc(pr.agent || '\u2014') },
+      { label: 'Provider', cell: (name, pr) => esc(pr.provider || '\u2014') },
+      { label: 'Model', cell: (name, pr) => esc(pr.model || '\u2014') },
+    ],
+    fields: [
+      {
+        id: 'profile-name', label: 'Name',
+        render: (editing, editName) =>
+          `<div class="rp-field"><label for="profile-name">Name</label>` +
+          `<input id="profile-name" value="${editing ? esc(editName) : ''}"${editing ? ' disabled' : ''} placeholder="e.g. gpt-lead" maxlength="32" /></div>`,
+      },
+      {
+        id: 'profile-agent', label: 'Agent',
+        render: (editing) => {
+          const eAgent = (editing && editing.agent) || 'claude';
+          const opts = PROFILE_AGENTS.map((a) => `<option value="${a}"${a === eAgent ? ' selected' : ''}>${a}</option>`).join('');
+          return `<div class="rp-field"><label for="profile-agent">Agent</label><select id="profile-agent">${opts}</select></div>`;
+        },
+      },
+      {
+        id: 'profile-provider', label: 'Provider',
+        render: (editing) => {
+          const eProv = (editing && editing.provider) || '';
+          const opts = `<option value=""${eProv ? '' : ' selected'}>\u2014 select \u2014</option>` +
+            state.providers.map((p) => `<option value="${esc(p.id)}"${p.id === eProv ? ' selected' : ''}>${esc(p.id)}</option>`).join('');
+          return `<div class="rp-field"><label for="profile-provider">Provider</label><select id="profile-provider">${opts}</select></div>`;
+        },
+      },
+      {
+        id: 'profile-model', label: 'Model',
+        render: (editing) => {
+          const eModel = (editing && editing.model) || '';
+          return `<div class="rp-field"><label for="profile-model">Model</label><input id="profile-model" value="${esc(eModel)}" placeholder="model id" /></div>`;
+        },
+      },
+      {
+        id: 'profile-effort', label: 'Reasoning effort',
+        render: (editing) => {
+          const eEffort = (editing && editing.reasoningEffort) || '';
+          const opts = `<option value=""${eEffort ? '' : ' selected'}>\u2014 not set \u2014</option>` +
+            PROFILE_EFFORTS.map((v) => `<option value="${v}"${v === eEffort ? ' selected' : ''}>${v}</option>`).join('');
+          return `<div class="rp-field"><label for="profile-effort">Reasoning effort</label><select id="profile-effort">${opts}</select></div>`;
+        },
+      },
+    ],
+    canDelete: (name) => name !== 'default',
+    read: (form) => {
+      const val = (sel) => {
+        const f = form.querySelector ? form.querySelector(sel) : null;
+        return ((f && f.value) ?? '').trim();
+      };
+      const profile = { agent: val('#profile-agent') || 'claude', provider: val('#profile-provider'), model: val('#profile-model') };
+      const effort = val('#profile-effort');
+      if (effort) profile.reasoningEffort = effort;
+      return profile;
+    },
+    endpoint: '/api/roles/orchestrator-profiles',
+    noun: 'orchestrator profile',
+    ids: {
+      form: 'profile-form',
+      status: 'profiles-status',
+      name: 'profile-name',
+      edit: 'data-profile-edit',
+      delete: 'data-profile-delete',
+      cancel: 'data-profile-cancel',
+    },
+  });
+
+  // Test seam (no production effect): the profiles-component test sets
+  // globalThis.__rolesProfilesTest = {} before load and reads the renderer
+  // back through it. Browsers never set the flag, so nothing is exposed.
+  try {
+    const hook = (typeof globalThis !== 'undefined' && globalThis) ? globalThis.__rolesProfilesTest : null;
+    if (hook && typeof hook === 'object') {
+      hook.profilesSection = profilesSection;
+      hook.sections = profileSections;
+    }
+  } catch { /* test seam is best-effort */ }
+
 
   // Table action icons (inline SVG, stroke = currentColor, no new files).
   const BOLT_SVG = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M9 1.5L3 9h4l-1 5.5L12 7H8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
@@ -819,7 +971,7 @@
     }
     try {
       const pr = await api('/api/roles/orchestrator-profiles');
-      if (pr && pr.profiles) profilesState = { profiles: pr.profiles, default: pr.default || 'default' };
+      if (pr && pr.profiles) orchestratorSection.data = { profiles: pr.profiles, default: pr.default || 'default' };
     } catch {
       // Profiles stay at the empty default: the section still renders the
       // default row so the page is usable without them.
@@ -1211,44 +1363,46 @@
 
   // Profiles controls delegate here so re-renders keep working. Attribute
   // names avoid data-act/data-for so the role card handler above ignores them.
+  // Dispatch is by section: every registered section is tried in order, so a
+  // second section later needs no new global handlers.
   document.addEventListener('click', (e) => {
     const t = e.target;
     if (!t || typeof t.closest !== 'function') return;
-    const pick = (sel, key, attr) => {
-      const el = t.closest(sel);
-      if (!el) return null;
-      return (el.dataset && el.dataset[key]) || (el.getAttribute && el.getAttribute(attr)) || null;
-    };
-    const delName = pick('[data-profile-delete]', 'profileDelete', 'data-profile-delete');
-    if (delName) { deleteProfile(delName); return; }
-    const editName = pick('[data-profile-edit]', 'profileEdit', 'data-profile-edit');
-    if (editName) {
-      profileEditName = Object.hasOwn((profilesState && profilesState.profiles) || {}, editName) ? editName : null;
-      renderProfiles();
-      const nameEl = byId('profile-name');
-      if (nameEl && nameEl.focus) { try { nameEl.focus(); } catch { /* best effort */ } }
-      return;
-    }
-    if (t.closest('[data-profile-cancel]')) {
-      profileEditName = null;
-      renderProfiles();
+    for (const section of profileSections) {
+      const delName = pickSectionAttr(t, section.ids.delete);
+      if (delName) { deleteSectionProfile(section, delName); return; }
+      const editName = pickSectionAttr(t, section.ids.edit);
+      if (editName) {
+        section.editName = Object.hasOwn((section.data && section.data.profiles) || {}, editName) ? editName : null;
+        renderSection(section);
+        const nameEl = byId(section.ids.name);
+        if (nameEl && nameEl.focus) { try { nameEl.focus(); } catch { /* best effort */ } }
+        return;
+      }
+      if (t.closest(`[${section.ids.cancel}]`)) {
+        section.editName = null;
+        renderSection(section);
+        return;
+      }
     }
   });
 
   document.addEventListener('submit', (e) => {
-    const form = e.target && typeof e.target.closest === 'function' ? e.target.closest('#profile-form') : null;
-    if (!form) return;
-    if (typeof e.preventDefault === 'function') e.preventDefault();
-    const val = (sel) => {
-      const f = form.querySelector ? form.querySelector(sel) : null;
-      return ((f && f.value) ?? '').trim();
-    };
-    const name = profileEditName || val('#profile-name');
-    if (!name) { setProfileStatus('err', 'Profile name is required.'); return; }
-    const profile = { agent: val('#profile-agent') || 'claude', provider: val('#profile-provider'), model: val('#profile-model') };
-    const effort = val('#profile-effort');
-    if (effort) profile.reasoningEffort = effort;
-    postProfile(name, profile);
+    const t = e.target;
+    if (!t || typeof t.closest !== 'function') return;
+    for (const section of profileSections) {
+      const form = t.closest(`#${section.ids.form}`);
+      if (!form) continue;
+      if (typeof e.preventDefault === 'function') e.preventDefault();
+      const val = (sel) => {
+        const f = form.querySelector ? form.querySelector(sel) : null;
+        return ((f && f.value) ?? '').trim();
+      };
+      const name = section.editName || val(`#${section.ids.name}`);
+      if (!name) { setSectionStatus(section, 'err', 'Profile name is required.'); return; }
+      postSectionProfile(section, name, section.options.read(form));
+      return;
+    }
   });
 
   document.addEventListener('DOMContentLoaded', () => {
