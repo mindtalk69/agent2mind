@@ -64,8 +64,12 @@ function execute(file, args, options) {
 
 const outputTail = (output) => output.trimEnd().split(/\r?\n/).slice(-40).join('\n');
 
+export function gateTmpDir(home = os.homedir()) {
+  return process.env.A2M_GATE_TMPDIR || path.join(home, '.cache', 'agent2mind', 'gates');
+}
+
 export async function runQualityGate({ repoRoot, base, head, target, verify, config,
-  exec = execute, tmpDir = os.tmpdir(), timeoutMs }) {
+  exec = execute, tmpDir = gateTmpDir(), timeoutMs }) {
   const rungs = [];
   const warnings = [];
   const counts = { base: null, head: null, merged: null };
@@ -76,7 +80,8 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     { cwd, encoding: 'utf8', timeout: 30_000, maxBuffer });
   const ensureGateDir = async () => {
     if (!dir) {
-      dir = await fs.mkdtemp(path.join(tmpDir, 'agent2mind-quality-'));
+      await fs.mkdir(tmpDir, { recursive: true, mode: 0o700 });
+      dir = await fs.mkdtemp(path.resolve(tmpDir, 'agent2mind-quality-'));
       await fs.writeFile(path.join(dir, '.owner'), JSON.stringify({
         pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), repoRoot
       }), { mode: 0o600, flag: 'wx' });
