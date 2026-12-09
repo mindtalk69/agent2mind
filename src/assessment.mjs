@@ -16,7 +16,8 @@ import { readLogTail, readRunStatus } from './completion.mjs';
 import { materializeArtifacts } from './artifact-commit.mjs';
 import { getAdapter } from './runtime-adapter.mjs';
 import { dispatchBranch } from './runtimes/agent-dispatch.mjs';
-import { loadRoles, roleConfig } from './role-config.mjs';
+import { roleConfig } from './role-config.mjs';
+import { readRolesForProject } from './strategy-store.mjs';
 import { resolveOwner } from './orchestrator-owner.mjs';
 import { resolveDecisionProfile } from './decision-profile.mjs';
 import { resolveReviewerProfile } from './reviewer-profile.mjs';
@@ -1122,7 +1123,9 @@ export function createAssessor(overrides = {}) {
     ranking: overrides.ranking || modelgrepRanking,
     exec: overrides.exec,
     runQualityGate: overrides.runQualityGate ?? null,
-    jev: (input, profile) => (overrides.assess || assess)(input, { ...base, ...(profile ? { profile } : {}) }),
+    // The MS Decision role travels as an explicit config so a bound project's
+    // revision — not the global roles — decides the model and settings.
+    jev: (input, profile, msRole) => (overrides.assess || assess)(input, { ...base, ...(profile ? { profile } : {}), ...(msRole ? { role: msRole } : {}) }),
     dispatch: overrides.dispatch || ((input) => {
       let adapter;
       try { adapter = getAdapter(input.lane); }
@@ -1132,7 +1135,9 @@ export function createAssessor(overrides = {}) {
       }
       return adapter.dispatch({ ...input, exec: overrides.execDispatch || execAsync });
     }),
-    readRoles: overrides.readRoles || loadRoles,
+    // Project-aware: a bound strategy revision supplies the roles, anything
+    // unbound falls back to the global roles.json (today's behavior).
+    readRoles: overrides.readRoles || ((opts) => readRolesForProject(opts && opts.project)),
     readVerdicts: overrides.readVerdicts || ((jobs) => readVerdicts(jobs, { exec: overrides.exec })),
     readProcessLines: overrides.readProcessLines || readProcessLines,
     readRunStatus: overrides.readRunStatus || ((root, branch) => readRunStatus(root, branch, { exec: overrides.exec })),
@@ -1243,7 +1248,9 @@ export function createAssessor(overrides = {}) {
 
   const projectOwner = (job) => {
     try {
-      const roles = deps.readRoles();
+      // F1: owner resolution reads the job's own project, so a bound strategy's
+      // revision decides the owner — never the global roles for a bound job.
+      const roles = deps.readRoles({ project: job.project ?? job.task?.project });
       const fleet = job.task.projectRoot ? readProjectFleet(job.task.projectRoot) : null;
       const owner = resolveOwner(fleet?.ok ? fleet.policy || {} : {}, roles);
       if (owner.ok) return owner;
@@ -1595,8 +1602,15 @@ export function createAssessor(overrides = {}) {
       }
       if (!verification) {
         const decision = `Assign ${local.proposed.agent}/${local.proposed.model}${local.proposed.reasoning ? ' (' + local.proposed.reasoning + ')' : ''} through ${local.proposed.runtime || 'agent-dispatch'}. Only assigned, ready, dispatchable lanes were considered; external evidence is advisory.${externalMissing ? ' External evidence was unavailable for this candidate.' : ''}`;
-        const decisionProfile = resolveDecisionProfile(fleet?.policy, deps.readRoles());
+        // F1: the decision profile resolves against the task's own project, so
+        // a bound strategy's decision profile is the one JEV is asked under.
+        // pi B1: the MS Decision role resolves against the same roles document,
+        // so a bound strategy's ms-decision model and settings apply to the call.
+        const projectRoles = deps.readRoles({ project: t.project ?? job.project });
+        const decisionProfile = resolveDecisionProfile(fleet?.policy, projectRoles);
         if (!decisionProfile.ok) return { ok: true, job: block(job, decisionProfile.error, ['orchestrator-decision'], 'awaiting-orchestrator') };
+        let msRole;
+        try { msRole = roleConfig(projectRoles.roles || projectRoles, 'ms-decision'); } catch { msRole = undefined; }
         let res;
         try {
           res = await deps.jev({
@@ -1607,7 +1621,7 @@ export function createAssessor(overrides = {}) {
               projectRoot: t.projectRoot, taskType: t.taskType, capabilities: t.capabilities, lanes: local.shortlist, agents: caps.agents, historyLimit: deps.config.assessor?.historyLimit
             },
             coordination: { project: t.project, correlationId: job.correlationId, taskId: job.taskId, agent: local.proposed.agent, actor: 'hermes', objectiveId: slug(t.id), capabilitySnapshot: local.registryVersion }
-          }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name });
+          }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name }, msRole);
         } catch (e) { res = { ok: false, error: String((e && e.message) || e) }; }
         const accepted = !!(res && res.ok && res.outcome === 'accept');
         verification = { key, outcome: accepted ? 'accept' : res && res.ok && res.outcome === 'escalate' ? 'escalate' : 'unavailable', error: res && res.error ? res.error : null, probability: res ? res.probability ?? null : null, confidence: res ? res.confidence ?? null : null, provider: res?.provider ?? null, model: res?.model ?? null, fetchedAt: res?.fetchedAt ?? null, via: res?.via ?? null };
@@ -1739,7 +1753,7 @@ export function createAssessor(overrides = {}) {
           { requires: ['capacity'] }) };
       }
       if (planGate) {
-        const roles = deps.readRoles();
+        const roles = deps.readRoles({ project: plan.project });
         const marked = markDispatched(plan, {
           taskId: planTaskId, agent: local.proposed.agent, model: local.proposed.model,
           attemptId: job.id, at: iso(deps.now()),
@@ -1968,10 +1982,16 @@ export function createAssessor(overrides = {}) {
       const decision = route.route === 'same' ? 'retry' : 'reassign';
       const target = route.route === 'same' ? agent : plan.agent || null;
       const recoveryFleet = deps.readFleet(job.task.projectRoot);
-      const decisionProfile = resolveDecisionProfile(recoveryFleet?.policy, deps.readRoles());
+      // F1: recovery-path JEV also decides under the failed job's project, so a
+      // bound strategy's decision profile applies to the recovery check too.
+      // pi B1: the MS Decision role resolves against the same roles document.
+      const recoveryRoles = deps.readRoles({ project: job.project ?? job.task?.project });
+      const decisionProfile = resolveDecisionProfile(recoveryFleet?.policy, recoveryRoles);
       if (!decisionProfile.ok) {
         return { ok: true, job: report(job, 'awaiting-orchestrator', decisionProfile.error, { requires: ['orchestrator-decision'] }) };
       }
+      let msRole;
+      try { msRole = roleConfig(recoveryRoles.roles || recoveryRoles, 'ms-decision'); } catch { msRole = undefined; }
       let jev;
       try {
         jev = await deps.jev({
@@ -1983,7 +2003,7 @@ export function createAssessor(overrides = {}) {
             projectRoot: job.task.projectRoot, taskType: job.task.taskType, capabilities: job.task.capabilities, lanes, agents: deps.readCaps()?.agents, historyLimit: deps.config.assessor?.historyLimit
           },
           coordination: { project: job.project, correlationId: job.correlationId, taskId: job.taskId, agent, actor: 'hermes', capabilitySnapshot: deps.readRegistryVersion() }
-        }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name });
+        }, decisionProfile.implicit ? undefined : { ...decisionProfile, name: decisionProfile.name }, msRole);
       } catch (e) { jev = { ok: false, error: String((e && e.message) || e) }; }
       // Respect a cancellation, reassessment, or reclaimed completion lease
       // that arrived while JEV was preparing recovery advice.
@@ -2146,8 +2166,10 @@ export function createAssessor(overrides = {}) {
             const resume = parent.state === 'awaiting-orchestrator';
             if ((resume || parent.state === 'verifying') && pendingReviewHold(job)) {
               const preDispatchClass = job.steps.jev?.jevClass === 'objects' ? 'pre-dispatch-objects' : 'pre-dispatch-hold';
+              // F1: the gate-review replacement resolves the reviewer under the
+              // gate's own project, so a bound strategy's reviewer applies.
               const result = replaceGateReview(parent, job, { by, resume, retry: decision === 'retry',
-                excludeAgents: newExclusions, roles: deps.readRoles(), preDispatchClass });
+                excludeAgents: newExclusions, roles: deps.readRoles({ project: parent.project ?? parent.task?.project }), preDispatchClass });
               const needsHold = replacementNeedsHold(result);
               if (!resume && (result.error === reviewReplacementLimitError || needsHold)) {
                 holdReviewGate(parent, reviewReplacementFailure(job, result.error), {
@@ -2159,8 +2181,9 @@ export function createAssessor(overrides = {}) {
             if (resume) {
               const legacy = legacyFailureOnly(parent, job);
               if (gate.failureHold === job.id || legacy) {
+                // F1: same project routing for the resumed/legacy replacement path.
                 return decided(replaceGateReview(parent, job, { by, resume, legacy, retry: decision === 'retry',
-                  excludeAgents: newExclusions, roles: deps.readRoles() }));
+                  excludeAgents: newExclusions, roles: deps.readRoles({ project: parent.project ?? parent.task?.project }) }));
               }
               if (gate.failureHold === null && gateWorkerFailure(job)) {
                 return { ok: false, error: 'parent held for other reasons' };
@@ -2365,10 +2388,12 @@ export function createAssessor(overrides = {}) {
         }
       }
       // Review the results just ingested, without recursively reviewing review jobs.
-      const roles = deps.readRoles();
-      const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
+      // Each job resolves roles through its own project: bound strategies
+      // supply the revision, unbound projects use the global roles.
       reviewGate: for (let job of store.list()) {
         if (job.state !== 'verifying' || job.task.taskType === 'review') continue;
+        const roles = deps.readRoles({ project: job.task.project });
+        const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
         // The plan gate's rule keeps high-impact work at automatic review or higher.
         const gated = requiresReview(job.task, reviewerPolicy);
         if (!gated && reviewerPolicy !== 'advisory') continue;

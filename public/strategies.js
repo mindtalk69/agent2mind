@@ -1,9 +1,11 @@
 // Settings → AI Strategies section. Self-contained; mounts above the role
-// cards and talks only to the /api/strategies endpoints plus /api/roles
-// (snapshot source), /api/roles/orchestrator-profiles and /api/state
-// (project names). Snapshots always come from the SAVED global roles, never
-// from unsaved card edits; compare and the detail panel render stored data,
-// never invented content.
+// cards and talks only to the /api/strategies endpoints (list, detail,
+// revisions, diff, assign) plus /api/roles/document (snapshot source for new
+// strategies) and /api/state (project names). New-strategy snapshots come
+// from the SAVED global roles, never from unsaved card edits; saving into an
+// existing strategy starts from its loaded revision's stored roles and
+// changes only policy and description. Compare and the detail panel render
+// stored data, never invented content.
 (function () {
   'use strict';
   const hasDom = typeof document !== 'undefined' && document && typeof document.addEventListener === 'function';
@@ -65,6 +67,10 @@
   let data = { strategies: {}, assignments: {} };
   let projects = [];
   let selected = '';
+  // S3: choosing "new" is an explicit mode, not an empty selection. load()
+  // must not reselect an existing strategy while it is on, and saveSnapshot
+  // must not save into one.
+  let isNew = false;
   let revA = '';
   let revB = '';
   let detail = null;
@@ -143,7 +149,7 @@
       <p class="strat-sub">Versioned role configuration per project. Snapshots come from the saved global roles; only the latest revision is assignable.</p>
       <div class="strat-row">
         <label for="strat-sel">${ICONS.strategy} Strategy</label>
-        <select id="strat-sel">${strategyOptions()}<option value="">— new —</option></select>
+        <select id="strat-sel">${strategyOptions()}<option value=""${isNew ? ' selected' : ''}>— new —</option></select>
         <input id="strat-name" placeholder="new strategy name" value="" size="16">
         <label for="strat-rev">${ICONS.revision} Revision</label>
         <select id="strat-rev">${revOptions(revs, revA)}</select>
@@ -177,7 +183,16 @@
       </div>
       <div class="strat-assign" id="strat-assignments">${renderAssignments()}</div>
       <div class="strat-status" id="strat-status"></div>`;
-    byId('strat-sel').addEventListener('change', (e) => { selected = e.target.value; revB = ''; detail = null; load(); });
+    // S3: picking "new" enters new-strategy mode and renders locally — it must
+    // not reload into the first existing strategy (load() reselects when no
+    // strategy is selected), or the typed name would be ignored and the save
+    // would land in that existing strategy.
+    byId('strat-sel').addEventListener('change', (e) => {
+      isNew = (e.target.value === '');
+      selected = isNew ? '' : e.target.value;
+      revB = ''; detail = null;
+      if (isNew) render(); else load();
+    });
     byId('strat-rev').addEventListener('change', (e) => { revA = e.target.value; render(); });
     byId('strat-rev-a').addEventListener('change', (e) => { revA = e.target.value; render(); });
     byId('strat-rev-b').addEventListener('change', (e) => { revB = e.target.value; });
@@ -195,7 +210,8 @@
       ]);
       data = { strategies: s.strategies || {}, assignments: s.assignments || {} };
       if (st && Array.isArray(st.scan && st.scan.projects)) projects = st.scan.projects.map((p) => p.name);
-      if (!selected || !data.strategies[selected]) selected = Object.keys(data.strategies).sort()[0] || '';
+      // S3: never reselect while the user is naming a new strategy.
+      if (!isNew && (!selected || !data.strategies[selected])) selected = Object.keys(data.strategies).sort()[0] || '';
       detail = null;
       if (selected) {
         try { detail = await api(`/api/strategies/${encodeURIComponent(selected)}`); } catch { detail = null; }
@@ -205,19 +221,42 @@
   }
 
   async function saveSnapshot() {
-    const name = (selected && data.strategies[selected]) ? selected : (byId('strat-name').value || '').trim();
+    // S3: only an explicitly selected existing strategy saves into itself;
+    // new-strategy mode always uses the typed name.
+    const name = (!isNew && selected && data.strategies[selected]) ? selected : (byId('strat-name').value || '').trim();
     if (!name) { setStatus('name the new strategy first.', 'err', 'warn'); return; }
     if (!/^[a-z0-9-]{1,32}$/.test(name)) { setStatus('names use 1–32 lowercase letters, digits or hyphens.', 'err', 'warn'); return; }
     setStatus('saving…', '', 'info');
     try {
-      const [global, prof] = await Promise.all([
-        api('/api/roles'),
-        api('/api/roles/orchestrator-profiles').catch(() => null)
-      ]);
-      const rolesDoc = { roles: global.roles || {} };
-      if (prof && prof.profiles) {
-        rolesDoc.orchestratorProfiles = prof.profiles;
-        if (prof.default) rolesDoc.defaultOrchestratorProfile = prof.default;
+      // B1: saving into an existing strategy starts from its LOADED revision's
+      // stored roles document (the one shown in the detail panel) — roles map
+      // plus every stored profile family — and changes only the edited policy
+      // and description fields, so the global roles never overwrite it. Only a
+      // new strategy snapshots the WHOLE saved global roles document (S4):
+      // roles map plus every stored profile family (orchestratorProfiles,
+      // decisionProfiles, reviewerProfiles) and their defaults, so a snapshot
+      // never drops dedicated-reviewer or default-decision configuration. Only
+      // the edited fields (policy, description) change. The document endpoint
+      // carries stored fields only, never synthetic defaults.
+      let rolesDoc;
+      if (data.strategies[name]) {
+        const loaded = (detail && detail.name === name && detail.revision && detail.revision.roles)
+          ? detail
+          : await api(`/api/strategies/${encodeURIComponent(name)}`);
+        if (!loaded || !loaded.revision || !loaded.revision.roles) {
+          throw new Error(`revision for "${name}" did not load; not saving.`);
+        }
+        detail = loaded;
+        rolesDoc = JSON.parse(JSON.stringify(loaded.revision.roles));
+      } else {
+        const doc = await api('/api/roles/document');
+        const docBody = (doc && doc.document) || {};
+        rolesDoc = { roles: docBody.roles || {} };
+        for (const key of ['orchestratorProfiles', 'defaultOrchestratorProfile',
+          'decisionProfiles', 'defaultDecisionProfile',
+          'reviewerProfiles', 'defaultReviewerProfile', 'invalidReviewerProfiles']) {
+          if (docBody[key] !== undefined) rolesDoc[key] = docBody[key];
+        }
       }
       const policy = {
         decision: { primary: byId('strat-primary').value, highImpactHoldOnEscalate: true },
@@ -232,6 +271,7 @@
       const saved = await api(`/api/strategies/${encodeURIComponent(name)}/revisions`, { method: 'POST',
         headers: { 'content-type': 'application/json' }, body: JSON.stringify({ roles: rolesDoc, policy, description: desc }) });
       selected = name;
+      isNew = false;
       revA = String(saved.revision);
       await load();
       setStatus(`saved ${name} rev-${saved.revision}.`, 'ok', 'ok');

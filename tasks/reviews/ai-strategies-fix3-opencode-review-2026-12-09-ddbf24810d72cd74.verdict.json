@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ai-strategies-fix3",
+  "base": "146218205a272bf17730e4a09773397e5ada7312",
+  "head": "ebc3080b0fc33b1f9dfd6d188e96c4e095c8f74b",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "docs/HANDOFF.md",
+      "line": 8,
+      "summary": "Addendum says \"saving an existing name is refused\", but saveStrategyRevision into an existing name succeeds and appends a new revision; only createStrategy refuses a duplicate name.",
+      "details": "src/strategy-store.mjs createStrategy (line 187) returns `strategy \"<name>\" already exists; save a new revision instead`, while saveStrategyRevision -> writeRevision computes max(revisions)+1 and publishes rev-N+1 (the B3 no-clobber link guard protects each published file, it does not refuse the save). The sentence compresses two different rules and states the opposite of the save-path behavior; suggest wording like \"creating a duplicate strategy name is refused; saving again publishes a new, immutable revision\"."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1613,
+      "summary": "The try/catch around roleConfig for msRole is dead code; roleConfig is a pure function that never throws.",
+      "details": "roleConfig (src/role-config.mjs:147) only reads maps and defaults, so both `try { msRole = roleConfig(...) } catch { msRole = undefined }` sites (lines 1613 and 1994) can never take the catch branch. Harmless, but it implies a failure mode that does not exist; a plain call would read cleaner. Not blocking."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/assessment-strategy.test.mjs",
+      "line": 195,
+      "summary": "New tests observe config.role at the assess boundary; the mai-decision route under an explicit project decision profile is not exercised end-to-end.",
+      "details": "The recorder asserts the msRole object reaches the merged config, which is the correct proxy because withMsRole (src/assessor.mjs:25) keeps an explicit config.role and assessMai consumes it; mai-decision's use of role.model/fallback/timeoutMs is already covered by test/mai-decision.test.mjs (R3). However, no test drives an explicit decisionProfiles entry with provider mai-decision plus a bound project through assessProfile, so that combination is verified by inspection only. Fine to leave for a later task."
+    }
+  ],
+  "checks": [
+    "node --test test/assessment-strategy.test.mjs -> 5 pass, 0 fail, 0 todo",
+    "npm test -> 2474 tests, 0 fail, 0 skipped, 0 todo",
+    "test -z \"$(git diff main -- data/roles.json)\" -> empty; data/agents.json, data/providers.json, data/strategy.json also unchanged base..head; no package.json change (no new deps)",
+    "git diff c4674a4..ebc3080 -- test/ contains no removed content lines (the only '-' line is the diff header); the full base..head span does rewrite some fix-1 assertions, which belongs to the fix-2 commits in the stack",
+    "Traced the msRole wiring end to end: readRolesForProject(project) -> roleConfig(roles.roles||roles, 'ms-decision') -> deps.jev third arg -> config.role -> assess -> assessMai(input, withMsRole(config)); withMsRole returns config unchanged when role is set, so the project role wins over the global loadRoles() fallback",
+    "Verified both decision call sites pass msRole: assignment (assessment.mjs ~1613/1628) and recovery (~1994/2010); deps.jev has no other callers",
+    "Verified the unbound path is behavior-preserving: readRolesForProject returns loadRoles() for unbound projects and the test compares the observed role model against roleConfig(loadRoles(), 'ms-decision')",
+    "Checked the bound-but-unconfigured ms-decision edge: roleConfig yields model '' -> deploymentName('') -> mai-decision's own DEFAULT_DEPLOYMENT, a sensible revision-decides fallback",
+    "Spot-checked the fix-2 portions in the span (strategy-store S1/B1/B3/B4/pi S1, server /api/roles/document, strategies UI S3/S4, migration tool B2) at diff level with their tests; revFile throws only after callers validate, the link/retry publication cannot replace a published rev-N.json, and readRolesForProject's reviewerPolicy override mutates only the freshly parsed copy"
+  ],
+  "unverified": [
+    "Live end-to-end run of a bound project whose explicit decision profile routes to mai-decision under the project role (unit path inspected, no test exercises that combination)",
+    "Concurrent index.json updates when multiple processes publish at once: the race test covers distinct revision files, not the last-writer-wins behavior of the index latest pointer",
+    "Runtime effect on the real MS Decision endpoint (Azure call) — no network call is made in tests, and none was made for this review"
+  ],
+  "notes": "The recorded base..head spans the whole ai-strategies stack (fix-2 commits plus the fix-3 commit ebc3080); this review focused on the fix-3 scope (MS Decision under the job project's ms-decision role on assignment and recovery, plus the HANDOFF addendum) and spot-checked the stack portions. Fix 3 itself is a small, surgical change that matches the karpathy guidelines: it threads an msRole config through the existing jev dep and both decision call sites, reuses roleConfig and readRolesForProject (fix-2 work), adds three focused tests including the unbound fallback, and removes no test content. All three acceptance criteria hold: no further removed test lines, npm test 0 fail 0 todo, data/roles.json untouched."
+}

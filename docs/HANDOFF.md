@@ -2,6 +2,14 @@
 
 GW4 adds the separate `agent2mind-a2a.service` Linux user unit, enabled via `agent2mind install-service --a2a` and bound to `127.0.0.1:7318` by default.
 
+## 2026-12-09 — AI Strategies addendum
+
+- The plan policy's recorded `reviewerPolicy` takes precedence over the stored reviewer role at review time.
+- Strategy revisions publish with no-clobber semantics: saving an existing name is refused, new work goes in a new revision.
+- `GET /api/roles/document` serves the effective roles document for inspection.
+- Malformed fallback entries are rejected at save time instead of being silently dropped.
+- Job-scoped role reads now cover MS Decision too: both the assignment and recovery decision calls run under the job project's `ms-decision` role, with unbound projects falling back to the global role.
+
 ## 2026-12-08 — AI Strategies (versioned role configuration)
 
 Settings now hosts named, immutable role+policy revisions (`data/strategies/<name>/rev-N.json`,

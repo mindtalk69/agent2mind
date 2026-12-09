@@ -1,7 +1,7 @@
 {
   "name": "balanced",
   "revision": 1,
-  "created": "2026-12-08T14:13:38.102Z",
+  "created": "2026-12-08T15:48:37.705Z",
   "description": "Migrated from data/roles.json (global config).",
   "roles": {
     "version": 1,
@@ -79,18 +79,6 @@
         "retries": null,
         "reviewerPolicy": "mandatory"
       }
-    },
-    "orchestratorProfiles": {
-      "gemini-lead": {
-        "agent": "agy",
-        "provider": "native",
-        "model": "gemini-4-hydrogen-high"
-      },
-      "gpt-lead": {
-        "agent": "codex",
-        "provider": "openai",
-        "model": "gpt-6.2-sol"
-      }
     }
   },
   "policy": {
@@ -109,15 +97,13 @@
   },
   "provenance": {
     "migratedFrom": "data/roles.json",
-    "validatedAt": "2026-12-08T14:13:38.102Z",
+    "validatedAt": "2026-12-08T15:48:37.704Z",
     "scannedAgents": false,
     "warnings": [
       "role \"hermes\": fallback openrouter:google/gemini-2.5-flash: model is not registered for provider \"openrouter\"",
       "role \"reviewer\": model \"opencode-go/glm-5.3-flash\" is not registered for provider \"opencode-go\" (registered: mimo-v2.6-flash, beam-free, hy4-flash-free)",
       "role \"reviewer\": fallback native:azure/grok-4.7: no ready agent runs \"azure/grok-4.7\" on its own login",
-      "role \"reviewer\": fallback native:kimi-k3.1-pro: no ready agent runs \"kimi-k3.1-pro\" on its own login",
-      "profile \"gemini-lead\": agent \"agy\" is not installed and ready",
-      "profile \"gpt-lead\": agent \"codex\" is not installed and ready"
+      "role \"reviewer\": fallback native:kimi-k3.1-pro: no ready agent runs \"kimi-k3.1-pro\" on its own login"
     ]
   }
 }

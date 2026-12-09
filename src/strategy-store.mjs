@@ -11,7 +11,7 @@ import path from 'node:path';
 import * as P from './paths.mjs';
 import { backupFile } from './backup.mjs';
 import { normalizeRoles, loadRoles, ROLES, REQUIRED_ROLES, REVIEWER_POLICIES } from './role-config.mjs';
-import { validateRoleAssignment, validateOrchestratorProfiles } from './role-validate.mjs';
+import { validateRoleAssignment, validateOrchestratorProfiles, validateEffortAndFallback } from './role-validate.mjs';
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 
@@ -19,7 +19,15 @@ export const strategiesDir = (dir) => dir || process.env.AGENT2MIND_STRATEGIES |
 export const strategyNameOk = (name) => typeof name === 'string' && /^[a-z0-9-]{1,32}$/.test(name);
 
 const strategyDir = (name, dir) => path.join(strategiesDir(dir), name);
-const revFile = (name, rev, dir) => path.join(strategyDir(name, dir), `rev-${rev}.json`);
+// S1: the revision filename is only built from a validated strategy name and
+// a positive integer revision, so traversal-shaped references never reach the
+// filesystem. Callers that take untrusted input go through loadStrategyRevision,
+// which returns null instead of touching a path outside the strategies dir.
+const revFile = (name, rev, dir) => {
+  if (!strategyNameOk(name)) throw new Error(`invalid strategy name: ${String(name)}`);
+  if (!Number.isInteger(rev) || rev <= 0) throw new Error(`invalid revision: ${String(rev)}`);
+  return path.join(strategyDir(name, dir), `rev-${rev}.json`);
+};
 export const indexFile = (dir) => path.join(strategiesDir(dir), 'index.json');
 
 export const DECISION_ENGINES = ['jev-decision', 'ms-decision'];
@@ -77,17 +85,35 @@ export function validateStrategyInput(input = {}, { providers = [], agents = [] 
   // global loadRoles() envelope and saved revisions are documents).
   const maybeDoc = src.roles && typeof src.roles === 'object' ? src.roles : null;
   const doc = maybeDoc && maybeDoc.roles && typeof maybeDoc.roles === 'object' ? maybeDoc : src;
+  const rawMap = doc.roles && typeof doc.roles === 'object' ? doc.roles : doc;
+  // S2: validate the RAW per-role fields with the existing validators BEFORE
+  // lossy normalization. normalizeRoles drops malformed fallback entries, so
+  // validating only the normalized shape would accept a shorter fallback list
+  // than the submitted configuration. An invalid entry rejects the save.
+  // Roles that configure nothing (no provider and no model) stay unset;
+  // required roles are still caught by the check below.
+  for (const id of ROLES) {
+    const raw = rawMap[id];
+    if (!raw || typeof raw !== 'object') continue;
+    const rawProvider = typeof raw.provider === 'string' ? raw.provider.trim() : '';
+    const rawModel = typeof raw.model === 'string' ? raw.model.trim() : '';
+    if (!rawProvider && !rawModel) {
+      // pi S1: an unset optional role (ms-decision) configures nothing, but a
+      // fallback entry it carries is still submitted configuration — a
+      // malformed entry is rejected here, never silently dropped by
+      // normalization (which would apply a shorter fallback list).
+      const fv = validateEffortAndFallback(id, raw, providers, { agents });
+      for (const e of fv.errors) errors.push(`role "${id}": ${e}`);
+      continue;
+    }
+    const v = validateRoleAssignment(id, raw, providers, { agents });
+    for (const e of v.errors) errors.push(`role "${id}": ${e}`);
+  }
   const normalized = normalizeRoles(doc);
   for (const id of REQUIRED_ROLES) {
     if (!normalized.roles[id].provider || !normalized.roles[id].model) {
       errors.push(`role "${id}" requires a provider and a model`);
     }
-  }
-  for (const id of ROLES) {
-    const c = normalized.roles[id];
-    if (!c.provider && !c.model) continue; // unset optional role (ms-decision)
-    const v = validateRoleAssignment(id, c, providers, { agents });
-    for (const e of v.errors) errors.push(`role "${id}": ${e}`);
   }
   const pv = validateOrchestratorProfiles(normalized, providers, { agents });
   for (const e of pv.errors) errors.push(e);
@@ -133,12 +159,22 @@ export function listRevisions(name, { dir } = {}) {
     .filter(Boolean).map(Number).sort((a, b) => a - b);
 }
 
+const revNumber = (rev) => {
+  if (typeof rev === 'number') return rev;
+  if (typeof rev === 'string' && /^[0-9]+$/.test(rev.trim())) return Number(rev.trim());
+  return NaN;
+};
+
 export function loadStrategyRevision(name, rev, { dir } = {}) {
-  const raw = read(revFile(name, rev, dir));
+  // S1: validate before building any path. Invalid references read nothing
+  // and return the documented fallback (null), without filesystem access.
+  const n = revNumber(rev);
+  if (!strategyNameOk(name) || !Number.isInteger(n) || n <= 0) return null;
+  const raw = read(revFile(name, n, dir));
   if (!raw) return null;
   try {
     const j = JSON.parse(raw);
-    if (!j || typeof j !== 'object' || Number(j.revision) !== Number(rev) || j.name !== name) return null;
+    if (!j || typeof j !== 'object' || Number(j.revision) !== n || j.name !== name) return null;
     return j;
   } catch { return null; }
 }
@@ -166,21 +202,44 @@ export function createStrategy(name, { description = '', from = null } = {}, ctx
 }
 
 function writeRevision(name, { roles, policy, description = '', provenance = null }, { dir } = {}) {
-  const revs = listRevisions(name, { dir });
-  const rev = revs.length ? Math.max(...revs) + 1 : 1;
-  const doc = {
-    name, revision: rev, created: new Date().toISOString(), description,
-    roles, policy, ...(provenance ? { provenance } : {})
-  };
   fs.mkdirSync(strategyDir(name, dir), { recursive: true });
-  const file = revFile(name, rev, dir);
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n', { mode: 0o644 });
-  fs.renameSync(tmp, file);
-  const idx = loadStrategyIndex({ dir });
-  idx.strategies[name] = { latest: rev, description: doc.description, updated: doc.created };
-  const saved = saveStrategyIndex({ ...idx }, { dir });
-  return { ok: true, name, revision: rev, file, backup: saved.backup };
+  // B3: immutable publication with no-clobber semantics. The revision file is
+  // created by linking the temp file into place (same directory, so same
+  // filesystem): linkSync fails with EEXIST instead of replacing an existing
+  // revision. On conflict another writer published that number first, so the
+  // directory is re-listed and the save retries with the next number. A
+  // published rev-N.json is never replaced. (renameSync would atomically
+  // REPLACE the destination, which prevents torn JSON but not a concurrent
+  // writer silently changing a published revision's content.)
+  let rev = Math.max(0, ...listRevisions(name, { dir })) + 1;
+  for (;;) {
+    const file = revFile(name, rev, dir);
+    const doc = {
+      name, revision: rev, created: new Date().toISOString(), description,
+      roles, policy, ...(provenance ? { provenance } : {})
+    };
+    const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n', { mode: 0o644 });
+    try {
+      fs.linkSync(tmp, file);
+    } catch (e) {
+      try { fs.rmSync(tmp, { force: true }); } catch {}
+      if (e && e.code === 'EEXIST') {
+        rev = Math.max(rev + 1, Math.max(0, ...listRevisions(name, { dir })) + 1);
+        continue;
+      }
+      throw e;
+    }
+    try { fs.rmSync(tmp, { force: true }); } catch {}
+    const idx = loadStrategyIndex({ dir });
+    const prev = idx.strategies[name];
+    const prevLatest = (prev && Number.isInteger(prev.latest) && prev.latest > 0) ? prev.latest : 0;
+    idx.strategies[name] = rev >= prevLatest
+      ? { latest: rev, description: doc.description, updated: doc.created }
+      : { latest: Math.max(rev, prevLatest), description: prev.description, updated: prev.updated };
+    const saved = saveStrategyIndex({ ...idx }, { dir });
+    return { ok: true, name, revision: rev, file, backup: saved.backup };
+  }
 }
 
 export function saveStrategyRevision(name, input = {}, ctx = {}) {
@@ -191,17 +250,19 @@ export function saveStrategyRevision(name, input = {}, ctx = {}) {
   return writeRevision(name, { roles: v.roles, policy: v.policy, description: desc }, ctx);
 }
 
-// Verbatim migration snapshot: preserves the current global config exactly
+// Verbatim migration snapshot: preserves the given roles document exactly
 // (identical semantics is the requirement), recording registry/live drift as
 // warnings in provenance instead of refusing. Only the first revision of a
 // name can be a snapshot; every later revision goes through the strict gate.
-export function snapshotGlobalAsRevision(name, { description = '', providers = [], agents = [], scannedAgents = false } = {}, { dir } = {}) {
+// B2: the source document is an argument, never the live working-tree
+// data/roles.json — tests and the migration tool pass the exact committed
+// file they built from.
+export function snapshotRolesAsRevision(name, rolesDoc, { description = '', providers = [], agents = [], scannedAgents = false, migratedFrom = 'data/roles.json' } = {}, { dir } = {}) {
   if (!strategyNameOk(name)) return { ok: false, errors: ['name must contain 1–32 lowercase letters, digits, or hyphens'] };
   if (listRevisions(name, { dir }).length) {
     return { ok: false, errors: [`strategy "${name}" already exists; save a new revision instead`] };
   }
-  const global = loadRoles();
-  const normalized = normalizeRoles(global);
+  const normalized = normalizeRoles(rolesDoc);
   const policy = normalizeStrategyPolicy({
     decision: { primary: 'jev-decision', highImpactHoldOnEscalate: true },
     execution: { maxDirectExecutionMinutes: 30, maxDirectExecutionCostUsd: 5 },
@@ -211,7 +272,7 @@ export function snapshotGlobalAsRevision(name, { description = '', providers = [
   const written = writeRevision(name, {
     roles: normalized, policy, description,
     provenance: {
-      migratedFrom: 'data/roles.json',
+      migratedFrom,
       validatedAt: new Date().toISOString(),
       scannedAgents,
       warnings: v.ok ? [] : v.errors
@@ -220,23 +281,47 @@ export function snapshotGlobalAsRevision(name, { description = '', providers = [
   return { ...written, warnings: v.ok ? [] : v.errors };
 }
 
-// Shallow stored-JSON diff between two revisions: role provider/model,
-// profiles, and policy leaves. Compares what is stored, never live state.
+export function snapshotGlobalAsRevision(name, { description = '', providers = [], agents = [], scannedAgents = false } = {}, { dir } = {}) {
+  return snapshotRolesAsRevision(name, loadRoles(), { description, providers, agents, scannedAgents }, { dir });
+}
+
+// S5: full stored-JSON diff between two revisions. Every supported stored
+// roles-document leaf is compared — per-role settings (provider, model,
+// fallback, effort, temperature, tokens, timeout, retries, reviewerPolicy),
+// the orchestrator/decision/reviewer profile maps, their defaults, and the
+// policy leaves — so the UI never reports "no differences" for a material
+// stored change. Only revision/provenance metadata (name, revision, created)
+// is excluded. Compares what is stored, never live state.
+const isDiffObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function diffObjects(a, b, base, out) {
+  if (isDiffObject(a) && isDiffObject(b)) {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      diffObjects(a[k], b[k], base ? `${base}.${k}` : k, out);
+    }
+    return;
+  }
+  if (JSON.stringify(a) !== JSON.stringify(b)) out.push({ path: base, from: a ?? null, to: b ?? null });
+}
+
 export function diffRevisions(name, from, to, { dir } = {}) {
+  // S1: an invalid strategy name is rejected before any path is built.
+  if (!strategyNameOk(name)) return { ok: false, errors: ['unknown strategy'] };
   const a = loadStrategyRevision(name, from, { dir });
   const b = loadStrategyRevision(name, to, { dir });
   if (!a || !b) return { ok: false, errors: ['both revisions must exist'] };
   const out = [];
-  const push = (p, x, y) => { if (JSON.stringify(x) !== JSON.stringify(y)) out.push({ path: p, from: x ?? null, to: y ?? null }); };
   for (const id of ROLES) {
     const ra = (a.roles.roles || {})[id] || {};
     const rb = (b.roles.roles || {})[id] || {};
-    push(`roles.${id}.provider`, ra.provider || '', rb.provider || '');
-    push(`roles.${id}.model`, ra.model || '', rb.model || '');
-    push(`roles.${id}.fallback`, ra.fallback || [], rb.fallback || []);
-    if (ra.reasoningEffort !== rb.reasoningEffort) push(`roles.${id}.reasoningEffort`, ra.reasoningEffort ?? null, rb.reasoningEffort ?? null);
+    diffObjects(ra, rb, `roles.${id}`, out);
   }
-  push('roles.orchestratorProfiles', a.roles.orchestratorProfiles || {}, b.roles.orchestratorProfiles || {});
+  for (const key of ['orchestratorProfiles', 'decisionProfiles', 'reviewerProfiles', 'invalidReviewerProfiles']) {
+    diffObjects(a.roles[key] || {}, b.roles[key] || {}, `roles.${key}`, out);
+  }
+  for (const key of ['defaultOrchestratorProfile', 'defaultDecisionProfile', 'defaultReviewerProfile']) {
+    diffObjects(a.roles[key] ?? null, b.roles[key] ?? null, `roles.${key}`, out);
+  }
   const flat = (o, pfx, acc) => {
     for (const [k, v] of Object.entries(o || {})) {
       if (v && typeof v === 'object' && !Array.isArray(v)) flat(v, `${pfx}.${k}`, acc);
@@ -246,8 +331,10 @@ export function diffRevisions(name, from, to, { dir } = {}) {
   };
   const pa = flat(a.policy, 'policy', {});
   const pb = flat(b.policy, 'policy', {});
-  for (const k of new Set([...Object.keys(pa), ...Object.keys(pb)])) push(k, pa[k] ?? null, pb[k] ?? null);
-  if (a.description !== b.description) push('description', a.description || '', b.description || '');
+  for (const k of new Set([...Object.keys(pa), ...Object.keys(pb)])) {
+    if (JSON.stringify(pa[k]) !== JSON.stringify(pb[k])) out.push({ path: k, from: pa[k] ?? null, to: pb[k] ?? null });
+  }
+  if (a.description !== b.description) out.push({ path: 'description', from: a.description || '', to: b.description || '' });
   return { ok: true, name, from, to, changes: out };
 }
 
@@ -287,16 +374,42 @@ export function listStrategies({ dir } = {}) {
   return { strategies, assignments: idx.assignments };
 }
 
-// Project-aware role resolution for the scheduler. Bound project → the
-// assigned revision's stored roles; anything else → loadRoles() (global).
-// The returned shape matches loadRoles() so `roles.roles || roles` keeps working.
-export function readRolesForProject(project, { dir } = {}) {
-  const fallback = () => ({ source: 'global', roles: loadRoles() });
-  if (typeof project !== 'string' || !project) return fallback();
+// B1: provenance lives in a separate export. strategySourceForProject
+// returns 'global' or { strategy, revision }; malformed bindings (missing or
+// invalid strategy/revision, unknown revision) resolve to 'global' without
+// throwing, so a bad index entry can never break the scheduler.
+export function strategySourceForProject(project, { dir } = {}) {
+  if (typeof project !== 'string' || !project) return 'global';
   const idx = loadStrategyIndex({ dir });
   const ref = idx.assignments[project];
-  if (!ref) return fallback();
-  const rev = loadStrategyRevision(ref.strategy, ref.revision, { dir });
-  if (!rev) return fallback();
-  return { source: { strategy: ref.strategy, revision: ref.revision }, roles: rev.roles };
+  if (!ref || typeof ref !== 'object') return 'global';
+  if (!strategyNameOk(ref.strategy)) return 'global';
+  const rev = revNumber(ref.revision);
+  if (!Number.isInteger(rev) || rev <= 0) return 'global';
+  if (!listRevisions(ref.strategy, { dir }).includes(rev)) return 'global';
+  return { strategy: ref.strategy, revision: rev };
+}
+
+// Project-aware role resolution for the scheduler. Bound project → the
+// assigned revision's stored roles; anything else → loadRoles() (global).
+// B1: returns the roles document itself — the same shape as loadRoles() — so
+// `roles.roles || roles` keeps working and profile resolvers see top-level
+// profiles. B4: the revision's policy.validation.reviewerPolicy always wins
+// over the stored role's reviewerPolicy, in both directions (mandatory over
+// disabled, and disabled over mandatory). The policy is applied after loading
+// the stored roles, so the strategy's explicit review choice at assignment
+// time overrides whatever the snapshotted role says; both scheduler gates
+// read only that resolved field.
+export function readRolesForProject(project, { dir } = {}) {
+  const source = strategySourceForProject(project, { dir });
+  if (source === 'global') return loadRoles();
+  const rev = loadStrategyRevision(source.strategy, source.revision, { dir });
+  if (!rev) return loadRoles();
+  const roles = rev.roles;
+  const want = rev.policy && rev.policy.validation && rev.policy.validation.reviewerPolicy;
+  if (typeof want === 'string' && REVIEWER_POLICIES.includes(want)
+    && roles && roles.roles && roles.roles.reviewer) {
+    roles.roles.reviewer = { ...roles.roles.reviewer, reviewerPolicy: want };
+  }
+  return roles;
 }

@@ -804,6 +804,14 @@ const server = http.createServer(async (req, res) => {
       const providers = PR.loadProviders().providers.map((p) => ({ id: p.id, kind: p.kind, label: p.label, endpoint: p.endpoint, models: Array.isArray(p.models) ? p.models : [] }));
       return json(res, 200, { ok: true, roles: roles.roles, defaults: RC.DEFAULT_ROLES, rolesConfigured: RC.rolesConfigured(roles.roles), providers, reviewerPolicies: RC.REVIEWER_POLICIES });
     }
+    // S4: the complete saved global roles document (roles map plus stored
+    // orchestrator/decision/reviewer profiles and their defaults), exactly as
+    // loadRoles() normalizes it. Strategy snapshots save this whole document
+    // so a snapshot never drops dedicated-reviewer or default-decision
+    // configuration. Only stored fields are exposed — no synthetic defaults.
+    if (url.pathname === '/api/roles/document' && req.method === 'GET') {
+      return json(res, 200, { ok: true, document: RC.loadRoles() });
+    }
     if (url.pathname === '/api/roles/save' && req.method === 'POST') {
       const b = await body(req);
       if (!b || typeof b !== 'object' || Array.isArray(b)) {
