@@ -114,6 +114,26 @@ test('verify failure stops the gate, retains the last 40 lines and removes the w
   f.cleaned();
 });
 
+test('the gate writes a private owner marker before adding its first worktree', async (t) => {
+  const f = fixture(t);
+  const before = Date.now();
+  const result = await f.run({ exec: (bin, args, options) => {
+    if (bin === 'git' && args.includes('add')) {
+      const tree = args[args.indexOf('--') + 1];
+      const file = path.join(path.dirname(tree), '.owner');
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      const { startedAt, ...owner } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.deepEqual(owner, { pid: process.pid, host: os.hostname(), repoRoot: f.repoRoot });
+      assert.equal(new Date(startedAt).toISOString(), startedAt);
+      assert.ok(Date.parse(startedAt) >= before && Date.parse(startedAt) <= Date.now());
+    }
+    return f.exec(bin, args, options);
+  } });
+
+  assert.equal(result.ok, true, JSON.stringify(result));
+  f.cleaned();
+});
+
 test('a verify timeout preserves the verify rung and command', async (t) => {
   const f = fixture(t, { answer: () => {
     throw Object.assign(new Error('timed out after 250 ms'), { stdout: 'verify started\n' });

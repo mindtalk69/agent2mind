@@ -439,7 +439,7 @@ function liveFeed(source, run) {
 
 // The first supervisor ticks replay append-only histories synchronously. Keep
 // those histories and the assessment store's incremental cache off the HTTP loop.
-async function runDashboardSupervisors(parentPort, { coordination, assessment }) {
+async function runDashboardSupervisors(parentPort, { coordination, assessment, testServer }) {
   if (coordination) {
     const { startCoordinationSupervisor } = await import(coordination);
     startCoordinationSupervisor({
@@ -450,6 +450,7 @@ async function runDashboardSupervisors(parentPort, { coordination, assessment })
   if (assessment) {
     const { startAssessmentSupervisor } = await import(assessment);
     supervisor = startAssessmentSupervisor({
+      ...(!testServer && { sweepGateDirs: true }),
       onReport: (result) => console.log(`  assessment supervisor: ${result.triggered.length} triggered, ${result.ran.length} run`)
     });
   }
@@ -473,6 +474,7 @@ function startDashboardSupervisors() {
     const { parentPort, workerData } = require('node:worker_threads');
     (${runDashboardSupervisors})(parentPort, workerData).catch((error) => { throw error; });
   `, { eval: true, name: 'dashboard-supervisors', workerData: {
+    testServer: TEST_SERVER,
     coordination: TEST_SERVER ? null : new URL('./coordination.mjs', import.meta.url).href,
     assessment: ASSESSMENTS_ENABLED ? new URL('./assessment.mjs', import.meta.url).href : null
   } });

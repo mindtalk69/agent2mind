@@ -22,7 +22,7 @@ import { resolveOwner } from './orchestrator-owner.mjs';
 import { resolveDecisionProfile } from './decision-profile.mjs';
 import { resolveReviewerProfile } from './reviewer-profile.mjs';
 import { reviewersFor, reviewedRefsFor, reviewTaskFor, readVerdicts } from './review-gate.mjs';
-import { qualityConfig, runQualityGate } from './quality-gate.mjs';
+import { qualityConfig, runQualityGate, sweepStaleGateDirs } from './quality-gate.mjs';
 import { isCleanAccept, verdictPathFor } from './review-verdict.mjs';
 import {
   createPlanStore, dispatchGate, markDispatched, markVerifying, recordFailure, authorizeRecovery,
@@ -2746,7 +2746,8 @@ function watchedFileVersion(file) {
 }
 
 export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tickMs, assessor = null, onReport = null,
-  watch = fs.watch, debounceMs = 250 } = {}) {
+  watch = fs.watch, debounceMs = 250, sweepGateDirs = false, sweepTmpDir = os.tmpdir(),
+  sweepImpl = sweepStaleGateDirs } = {}) {
   const a = assessor || createAssessor({ runQualityGate });
   const store = a.deps?.store;
   const storeFile = store?.file;
@@ -2841,6 +2842,17 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
   refreshStoreWatcher();
   const timer = setInterval(tick, intervalMs); timer.unref?.();
   const warm = setTimeout(tick, 4000); warm.unref?.();
+  let sweepStart = null;
+  if (sweepGateDirs) {
+    sweepStart = setImmediate(async () => {
+      try {
+        const { removed, warnings } = await sweepImpl({ tmpDir: sweepTmpDir });
+        console.error(`[quality gate sweep] removed ${removed.length} directories ${JSON.stringify(removed)}`);
+        for (const warning of warnings) console.error(`[quality gate sweep] ${warning}`);
+      } catch (error) { console.error(`[quality gate sweep] ${error.message}`); }
+    });
+    sweepStart.unref();
+  }
   return {
     kick: tick,
     stop() {
@@ -2849,6 +2861,7 @@ export function startAssessmentSupervisor({ intervalMs = ASSESSMENT_DEFAULTS.tic
       clearInterval(timer);
       clearTimeout(warm);
       clearTimeout(debounce);
+      clearImmediate(sweepStart);
       storeWatcher?.close();
       storeWatcher = null;
       for (const watcher of worktreeWatchers.values()) watcher.close();
