@@ -4,6 +4,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
+import { startAssessmentSupervisor } from '../src/assessment.mjs';
 import { sweepStaleGateDirs } from '../src/quality-gate.mjs';
 
 function fixture(t) {
@@ -14,7 +16,7 @@ function fixture(t) {
   fs.mkdirSync(tmpDir);
   const makeDir = (name, parent = tmpDir) => {
     const dir = path.join(parent, name);
-    fs.mkdirSync(dir);
+    fs.mkdirSync(dir, { mode: 0o700 });
     return dir;
   };
   const gate = (name) => makeDir(`agent2mind-quality-${name}`);
@@ -126,4 +128,34 @@ test('a Git failure warns and leaves the affected gate while the sweep continues
   assert.deepEqual(result, { removed: [removable], kept: [], warnings: [`${broken}: git failed`] });
   assert.ok(fs.existsSync(broken));
   assert.equal(fs.existsSync(removable), false);
+});
+
+test('the supervisor does not sweep by default', async (t) => {
+  const sweepImpl = t.mock.fn();
+  const supervisor = startAssessmentSupervisor({ assessor: {}, sweepImpl });
+  t.after(() => supervisor.stop());
+
+  await setImmediate();
+
+  assert.equal(sweepImpl.mock.callCount(), 0);
+});
+
+test('the supervisor sweeps the supplied temp directory once and stops during the sweep', { timeout: 5000 }, async (t) => {
+  const { tmpDir } = fixture(t);
+  const sweepImpl = t.mock.fn(() => new Promise(() => {}));
+  const supervisor = startAssessmentSupervisor({ assessor: {}, sweepGateDirs: true, sweepTmpDir: tmpDir, sweepImpl });
+  t.after(() => supervisor.stop());
+
+  await setImmediate();
+  assert.equal(sweepImpl.mock.callCount(), 1);
+  assert.deepEqual(sweepImpl.mock.calls[0].arguments, [{ tmpDir }]);
+
+  await supervisor.stop();
+  assert.equal(supervisor.status().running, false);
+});
+
+test('the dashboard enables sweeping when running as a service', () => {
+  const source = fs.readFileSync(new URL('../src/server.mjs', import.meta.url), 'utf8');
+  assert.match(source, /startAssessmentSupervisor\(\{\s*\.\.\.\(!testServer && \{ sweepGateDirs: true \}\),/);
+  assert.match(source, /\btestServer: TEST_SERVER\b/);
 });
