@@ -186,3 +186,98 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
   }
   return { ok: rungs.every((rung) => rung.ok), rungs, counts, ...(warnings.length && { warnings }) };
 }
+
+function gateOwnerIsAlive(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (error) {
+    if (error.code === 'EPERM') return true;
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+}
+
+const statGatePath = (file) => fs.lstat(file).catch((error) => {
+  if (error.code === 'ENOENT') return null;
+  throw error;
+});
+
+async function readGateFile(file) {
+  if (!(await statGatePath(file))?.isFile()) return null;
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const handle = await fs.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  try { return (await handle.stat()).isFile() ? await handle.readFile('utf8') : null; }
+  finally { await handle.close(); }
+}
+
+function worktreeRepo(tree, gitFile) {
+  const gitdir = /^gitdir: (.+)\r?$/m.exec(gitFile)?.[1];
+  if (!gitdir) return null;
+  const worktrees = path.dirname(path.resolve(tree, gitdir));
+  const git = path.dirname(worktrees);
+  return path.basename(worktrees) === 'worktrees' && path.basename(git) === '.git' ? path.dirname(git) : null;
+}
+
+export async function sweepStaleGateDirs({ tmpDir = os.tmpdir(), exec = execute, isAlive = gateOwnerIsAlive,
+  now = Date.now, minAgeMs = 3_600_000 } = {}) {
+  const result = { removed: [], kept: [], warnings: [] };
+  const root = path.resolve(tmpDir);
+  const cutoff = (typeof now === 'function' ? now() : now) - minAgeMs;
+  const git = async (repo, ...args) => {
+    const { exitCode, stderr } = await exec('git', ['-C', repo, 'worktree', ...args],
+      { encoding: 'utf8', timeout: 30_000, maxBuffer });
+    if (exitCode) throw new Error(stderr?.trim() || `git worktree ${args[0]} exited ${exitCode}`);
+  };
+  let entries;
+  try {
+    if (!(await fs.lstat(root)).isDirectory()) throw new Error('expected a real directory');
+    entries = await fs.readdir(root);
+  } catch (error) {
+    result.warnings.push(`${root}: ${error.message}`);
+    return result;
+  }
+
+  for (const entry of entries) {
+    if (!entry.startsWith('agent2mind-quality-')) continue;
+    const dir = path.join(root, entry);
+    try {
+      const stat = await statGatePath(dir);
+      if (!stat?.isDirectory()) continue;
+      // mkdtemp creates a private directory. In a shared temp root, other users
+      // must not be able to replace a candidate or its worktree paths during cleanup.
+      if ((process.getuid && stat.uid !== process.getuid()) || (stat.mode & 0o022)) {
+        throw new Error('gate directory is writable by another user');
+      }
+      let owner;
+      try { owner = JSON.parse(await readGateFile(path.join(dir, '.owner'))); }
+      catch { /* A missing, invalid, or unreadable marker uses the directory age. */ }
+      const hasOwner = typeof owner?.host === 'string' && owner.host.length > 0 &&
+        Number.isInteger(owner.pid) && owner.pid > 0 && owner.pid <= 0x7fffffff;
+      if (hasOwner && owner.host === os.hostname() && await isAlive(owner.pid)) {
+        result.kept.push({ dir, reason: 'live owner' });
+        continue;
+      }
+      if (!hasOwner && stat.mtimeMs > cutoff) {
+        result.kept.push({ dir, reason: 'young directory without a readable owner' });
+        continue;
+      }
+
+      const repos = new Set();
+      for (const child of await fs.readdir(dir)) {
+        const tree = path.join(dir, child);
+        if (!(await statGatePath(tree))?.isDirectory()) continue;
+        const gitFile = await readGateFile(path.join(tree, '.git'));
+        if (gitFile === null) continue;
+        const repo = typeof owner?.repoRoot === 'string' && owner.repoRoot || worktreeRepo(tree, gitFile);
+        if (!repo) throw new Error(`cannot identify repository for ${tree}`);
+        await git(repo, 'remove', '--force', '--', tree);
+        repos.add(repo);
+      }
+      for (const repo of repos) await git(repo, 'prune');
+      await fs.rm(dir, { recursive: true, force: true });
+      result.removed.push(dir);
+    } catch (error) {
+      result.warnings.push(`${dir}: ${error.message}`);
+    }
+  }
+  return result;
+}
