@@ -97,7 +97,7 @@ export function tapFailures(output) {
         if (trimmed && !line.startsWith(blockPadding)) break;
         index++;
         if (line.trimEnd() === blockPadding + '...') break;
-        if (record && detail.length < 12) detail.push(trimmed.slice(0, 300));
+        if (record && trimmed && detail.length < 12) detail.push(trimmed.slice(0, 300));
       }
     }
     if (record) failures.push({ name: parent ? parent.name + ' > ' + name : name, detail: detail.join('\n') });
