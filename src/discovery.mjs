@@ -52,9 +52,9 @@ export const DISCOVERABLE = [
   {
     id: 'aider', bin: 'aider', lane: 'core implementation', catalog: null,
     flag: '--model', flagVerified: true, headless: HEADLESS.aider,
-    flagNote: 'aider --help: --model; --message runs one prompt and exits; provider keys come from the environment (litellm), e.g. azure/<deployment> with AZURE_API_KEY, AZURE_API_BASE, AZURE_API_VERSION',
+    flagNote: 'aider --help: --model; --message runs one prompt and exits; provider keys come from the environment (litellm): azure/<deployment> with AZURE_API_KEY, AZURE_API_BASE=https://<resource>.openai.azure.com (bare resource URL, no /openai/v1, not services.ai.azure.com) and AZURE_API_VERSION=2024-12-01-preview',
     openrouter: 'vendor',
-    orNote: 'aider-chat — no Orca id; runs through the A2M_RUN_AIDER template, no dispatcher branch',
+    orNote: 'aider-chat — no Orca id; agent-dispatch has an aider branch that passes AIDER_FLAGS before --message',
     dispatchable: true
   }
 ];
