@@ -56,7 +56,7 @@ import { verifyAgent } from './verify.mjs';
 import { ADAPTERS, canBind } from './provider-adapters.mjs';
 import { researchProviderSupport, researchCandidate } from './research.mjs';
 import { readAssignmentRecords } from './delegation.mjs';
-import { readCoordination, deriveCoordination, readCoordinationInbox } from './coordination.mjs';
+import { readCoordination, deriveCoordination, readCoordinationInbox, coordinationSignature, coordinationInboxPath } from './coordination.mjs';
 import { collectNotices, dismissNotices, readDismissed, runFailures } from './notices.mjs';
 import { runFleetAudit, startAuditSchedule } from './audit-schedule.mjs';
 import { projectAuditEntry, createProjectsAuditCache } from './projects-audit.mjs';
@@ -328,9 +328,19 @@ function validateProfiles(roles, scan) {
 }
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
+// The inbox file is small but hot: cache the read behind a stat signature so
+// repeated polls within the TTL skip parsing. Only the inbox events are
+// cached, never the derived notices — options.now / options.dismissed change
+// the result, so collectNotices always runs fresh.
+const LIVE_TTL_MS = 5000;
+let NOTICES_CACHE = { sig: '', at: 0, events: null };
 function currentNotices(options) {
-  const { events } = readCoordinationInbox({ limit: 200 });
-  return collectNotices({ events, runs: runFailures(), ...options });
+  const sig = coordinationSignature({ shared: null, file: coordinationInboxPath() });
+  if (!NOTICES_CACHE.events || NOTICES_CACHE.sig !== sig || Date.now() - NOTICES_CACHE.at >= LIVE_TTL_MS) {
+    const { events } = readCoordinationInbox({ limit: 200 });
+    NOTICES_CACHE = { sig, at: Date.now(), events };
+  }
+  return collectNotices({ events: NOTICES_CACHE.events, runs: runFailures(), ...options });
 }
 
 // Live execution feeds are per source (and per Orca run). They poll only
@@ -339,12 +349,14 @@ function currentNotices(options) {
 const LIVE_FEEDS = new Map();
 // Claude Code sessions reported by the hook script; see src/claude-hooks.mjs.
 const CLAUDE = createClaudeMonitor();
-let COORDINATION_CACHE = { key: '', at: 0, value: null };
+let COORDINATION_CACHE = { sig: '', at: 0, value: null };
 function collectCoordinationLive() {
+  // Stat first, parse later: an unchanged log returns the cached snapshot
+  // without replaying up to 1000 events. Derived staleness (ageMs) depends on
+  // `now`, so the cached value still expires after LIVE_TTL_MS.
+  const sig = coordinationSignature();
+  if (COORDINATION_CACHE.value && COORDINATION_CACHE.sig === sig && Date.now() - COORDINATION_CACHE.at < LIVE_TTL_MS) return COORDINATION_CACHE.value;
   const read = readCoordination({ limit: 1000 });
-  const last = read.events.length ? read.events[read.events.length - 1] : null;
-  const key = read.events.length + '|' + (last ? last.id : '');
-  if (COORDINATION_CACHE.value && COORDINATION_CACHE.key === key && Date.now() - COORDINATION_CACHE.at < 1000) return COORDINATION_CACHE.value;
   const fleet = deriveCoordination(read.events);
   const projects = {};
   for (const project of new Set(read.events.map((event) => event.project).filter(Boolean))) {
@@ -353,7 +365,7 @@ function collectCoordinationLive() {
     projects[project] = summary;
   }
   const value = { ...fleet, projects, warnings: read.warnings };
-  COORDINATION_CACHE = { key, at: Date.now(), value };
+  COORDINATION_CACHE = { sig, at: Date.now(), value };
   return value;
 }
 
