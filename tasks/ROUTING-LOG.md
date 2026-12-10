@@ -495,3 +495,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-10 | - | gate | - | regate | rp-r5-8b verify 2 fails not reproducible (worktree 2609/0); second flaky-under-gate today, names lost to the 40-line tail -> follow-up ql-gate-tail-failures raised in priority
 2026-12-10 | muse | ui | public/* tasks/reports/rp-r5-8a-contrast.md test/r5-cleanup.test.mjs | merged | R5 8b cleanup; regate passed; opencode accept; out-of-scope 1-line stub in test/architecture-view.test.mjs accepted; note cosmos-horizon faint/surface 4.60:1 (passes, thin margin). R5 complete
 2026-12-10 | - | docs | tasks/rp-r6-docs.md | submitted | R6 docs: decision/reviewer profiles, endpoints, Apply carry, R5 dashboard, exec helper, follow-ups in HANDOFF
+2026-12-10 | - | gate | - | regate | rp-r6-docs verify fail not reproducible (worktree 2609/0); third flaky gate today
+2026-12-10 | - | core | tasks/ql-gate-tail-failures.md | submitted | gate rungs record TAP failing test names (3 unreproducible gate fails today lost their names to the 40-line tail)
