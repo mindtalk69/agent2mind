@@ -166,6 +166,35 @@ test('saving the first named decision profile seeds the built-in default', async
   assert.equal(resolved.name, 'default');
 });
 
+test('saving a named decision profile seeds default when a named-only map is stored', async () => {
+  const current = readRoles();
+  current.decisionProfiles = { fast: { provider: 'mai-decision', fallback: ['jev'] } };
+  fs.writeFileSync(rolesFile, JSON.stringify(current, null, 2) + '\n');
+
+  const res = await post(DECISION, { name: 'other', profile: { provider: 'h2o-lightning', fallback: [] } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(readRoles().decisionProfiles, {
+    default: BUILTIN_DECISION.default,
+    fast: { provider: 'mai-decision', fallback: ['jev'] },
+    other: { provider: 'h2o-lightning', fallback: [] }
+  });
+});
+
+test('saving default itself does not seed a second decision default', async () => {
+  const current = readRoles();
+  delete current.decisionProfiles;
+  fs.writeFileSync(rolesFile, JSON.stringify(current, null, 2) + '\n');
+  const res = await post(DECISION, { name: 'default', profile: { provider: 'h2o-lightning', fallback: [] } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(readRoles().decisionProfiles, { default: { provider: 'h2o-lightning', fallback: [] } });
+  const named = await post(DECISION, { name: 'fast', profile: { provider: 'mai-decision', fallback: ['jev'] } });
+  assert.equal(named.status, 200);
+  assert.deepEqual(readRoles().decisionProfiles, {
+    default: { provider: 'h2o-lightning', fallback: [] },
+    fast: { provider: 'mai-decision', fallback: ['jev'] }
+  });
+});
+
 test('the built-in decision default may be edited but never deleted', async () => {
 
   const edit = await post(DECISION, { name: 'default', profile: { provider: 'h2o-lightning', fallback: [] } });
@@ -267,6 +296,35 @@ test('saving the first named reviewer profile seeds the built-in default', async
   assert.equal(resolved.ok, true);
   assert.equal(resolved.mode, 'lanes');
   assert.equal(resolved.name, 'default');
+});
+
+test('saving a named reviewer profile seeds default when a named-only map is stored', async () => {
+  const current = readRoles();
+  current.reviewerProfiles = { fast: { mode: 'lanes' } };
+  fs.writeFileSync(rolesFile, JSON.stringify(current, null, 2) + '\n');
+
+  const res = await post(REVIEWER, { name: 'other', profile: { mode: 'dedicated', agent: 'dsh', model: 'deepseek-x', fallback: 'lanes' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(readRoles().reviewerProfiles, {
+    default: BUILTIN_REVIEWER.default,
+    fast: { mode: 'lanes' },
+    other: { mode: 'dedicated', agent: 'dsh', model: 'deepseek-x', fallback: 'lanes' }
+  });
+});
+
+test('saving default itself does not seed a second reviewer default', async () => {
+  const current = readRoles();
+  delete current.reviewerProfiles;
+  fs.writeFileSync(rolesFile, JSON.stringify(current, null, 2) + '\n');
+  const res = await post(REVIEWER, { name: 'default', profile: { mode: 'lanes' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(readRoles().reviewerProfiles, { default: { mode: 'lanes' } });
+  const named = await post(REVIEWER, { name: 'strict', profile: { mode: 'dedicated', agent: 'dsh', model: 'deepseek-x', fallback: 'lanes' } });
+  assert.equal(named.status, 200);
+  assert.deepEqual(readRoles().reviewerProfiles, {
+    default: { mode: 'lanes' },
+    strict: { mode: 'dedicated', agent: 'dsh', model: 'deepseek-x', fallback: 'lanes' }
+  });
 });
 
 test('reviewer deletes: default 400, project-selected 409, configured default 409, unused 200', async () => {

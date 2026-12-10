@@ -921,7 +921,7 @@ const server = http.createServer(async (req, res) => {
         // Once any profile is stored the built-in default is no longer used, so
         // the first named profile seeds it to keep "default" resolvable for
         // every project without policy.decision.
-        if (!Object.keys(profiles).length && name !== 'default') {
+        if (name !== 'default' && !Object.hasOwn(profiles, 'default')) {
           profiles.default = { provider: 'jev', fallback: ['mai-decision'] };
         }
         profiles[name] = profile;
@@ -974,7 +974,7 @@ const server = http.createServer(async (req, res) => {
         // Once any profile is stored the built-in default is no longer used, so
         // the first named profile seeds it to keep "default" resolvable for
         // every project without policy.reviewer.
-        if (!Object.keys(profiles).length && name !== 'default') {
+        if (name !== 'default' && !Object.hasOwn(profiles, 'default')) {
           profiles.default = { mode: 'lanes' };
         }
         profiles[name] = profile;
