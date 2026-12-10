@@ -1,0 +1,67 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-8a-shell-nav-a11y",
+  "base": "3a653f5724e5191fdc2d55d13544485b25a675ac",
+  "head": "7b30351a879b1ed9dac2b3f7e6d4b4131c86bd5f",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "tasks/reports/rp-r5-8a-contrast.md",
+      "line": 4,
+      "summary": "The report's claim that no preset overrides the six tokens is false, so its 'every text pair passes' conclusion does not hold for presets.",
+      "details": "Five `html[data-theme-preset=...]` blocks in public/style.css override --bg, --surface, --faint and --warning (perspectives, cosmos-horizon, aether-spatial, aurora-glacier, solaris-titanium). Independently recomputed preset pairs fail the 4.5:1 threshold the report applies: aurora-glacier --warning #D97706 on --bg #EBF1F5 = 2.80:1 and on --surface #FAFCFE = 3.10:1; aether-spatial --warning on --bg = 2.89:1; solaris-titanium --warning on --bg = 4.49:1; several --faint pairs land between 3.7:1 and 4.4:1. The eight recorded default-theme numbers are correct (I reproduced all of them exactly), and the failing preset palettes pre-exist this diff, but the sentence 'No preset overrides these six tokens, so the default palettes below cover all presets' should be corrected — scope the report to the default palettes and note preset pairs as unmeasured/pre-existing, rather than claiming full coverage."
+    },
+    {
+      "id": "S2",
+      "severity": "should-fix",
+      "file": "test/architecture-view.test.mjs",
+      "line": 629,
+      "summary": "A file outside the declared Files allowlist was modified (one-line regex accommodation).",
+      "details": "The constraint said no file outside Files. The change (`[^>]*` added to the nav regex) is the minimal accommodation for the new role/aria-label attributes on `<nav id=\"tabs\">` and preserves the test's intent — tab order and names assertions are untouched. Without it the existing test would fail against the required tablist markup, so the deviation is justified, but it is a scope deviation the operator should ratify."
+    },
+    {
+      "id": "S3",
+      "severity": "note",
+      "file": "public/index.html",
+      "line": 88,
+      "summary": "role=\"menu\" popover now contains a radiogroup, a select and the export link without menuitem roles.",
+      "details": "Restart service and Refresh state carry role=\"menuitem\"; the moved-in theme radios, theme-preset select and #export link do not, and arrow-key menu semantics are not implemented. The role pre-existed this diff and full menu behavior was not in scope, but the mismatch grew. Either drop role=\"menu\" or add menuitem roles in a later pass."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 11105,
+      "summary": "aria-label on the tab-badge span is inert without a role, though the count still reads correctly.",
+      "details": "A span with no role ignores aria-label in most accessibility APIs. The badge count is still announced because the span's text joins the tab button's accessible name ('Projects 3'), so behavior is acceptable; the aria-label assignment is currently cosmetic."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/style.css",
+      "line": 1042,
+      "summary": "Two separate @media(max-width:700px) blocks both style .tabs.",
+      "details": "The new mask-image block and the pre-existing margin/padding block could share one media query. Cosmetic only; the single base .tabs rule requirement is met (verified: exactly one unqualified `.tabs{` rule remains)."
+    }
+  ],
+  "checks": [
+    "node --check public/app.js -> passed",
+    "node --test test/shell-nav-a11y.test.mjs -> 9/9 passed",
+    "npm test -> 2600 pass, 0 fail",
+    "git diff 3a653f57..7b30351 inspected in full; only the six listed files changed",
+    "Independently recomputed all 8 contrast ratios in tasks/reports/rp-r5-8a-contrast.md with a WCAG 2.1 relative-luminance script -> all match (11.48, 10.20, 6.07, 5.39, 5.02, 5.39, 7.23, 7.76); token hex values match style.css lines 4/6/11 and 63/65/69",
+    "Verified the removed duplicate .tabs/.tab/.tab-on block (old lines 746-758) was fully overridden by later rules, so deletion is behavior-neutral and the base .tabs rule is now single",
+    "Verified renderProjects `pending` refactor is behavior-equivalent: projectAgentPendingChanges(cfg, fleetAgents) is true exactly when the old agentSource.includes('pending Apply') condition held",
+    "Verified theme-switch/theme-preset/#export JS hooks (querySelector('#theme-preset'), '.theme-switch', $('#export')) are unaffected by the move into the overflow popover",
+    "Verified tab order, names and aria wiring unchanged in intent: 7 tabs, same data-tab values and labels; panes get role=tabpanel + aria-labelledby matching tabbtn-<name>",
+    "Verified roving tabindex logic: showTab sets aria-selected/tabindex per tab, handleTabKey maps ArrowLeft/ArrowRight with wrap and Home/End, tabKeyIndex is pure and tested; constraints on data/*.json, dependencies and server/API held (no diff there)"
+  ],
+  "unverified": [
+    "Real-browser behavior: focus movement, Escape handling, mask-image edge fades, scrollIntoView feel and actual screen-reader announcements (tests are source/stub-based, no browser harness in this repo)",
+    "Preset-palette contrast is not covered by the report (reviewer computed it; several preset pairs fail 4.5:1, all pre-existing)",
+    "tab-badge count freshness between state renders outside the projects tab (renderProjects is on the main render path, so staleness is unlikely but not exercised in a live session)"
+  ],
+  "notes": "The implementation matches the brief: a real tablist with roving tabindex and arrow/Home/End keys (automatic activation, matching the existing click behavior), count badges on Dashboard (needs-review decisions) and Projects (projects with pending role/agent changes) that hide at 0, Escape returning focus to the notices bell and the overflow summary, theme/preset/export relocated into the header menu with all ids preserved, a single base .tabs rule with nowrap horizontal scroll plus scrollIntoView for the active tab, and a contrast report whose recorded numbers are reproducible. The extract-based tests are unusually well-built (balanced-brace extraction, stubbed DOM) and pin the acceptance criteria directly. Two should-fix items remain: the contrast report's preset-coverage claim is factually wrong (its own default-theme numbers are right) and one test file outside the Files allowlist was edited as a minimal regex accommodation. Neither invalidates the diff; both are cheap follow-ups. Pre-existing Escape handlers for other popovers were checked against the new document-level handleShellEscape — no conflicts found."
+}
