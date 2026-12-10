@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-8b-review-cleanup",
+  "base": "1d1cda6158f04b81483fe379751f90a8924cf5c4",
+  "head": "e36a52bfb7637fcc268bedc73ae03c0df211b843",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/architecture-view.test.mjs",
+      "line": 654,
+      "summary": "One-line change outside the brief's Files allowlist: the vm context now stubs warnNeedsOperator.",
+      "details": "showTab's catch now calls warnNeedsOperator(err), so in that test's stubbed context the previously silent catch\nwould have thrown a ReferenceError out of showTab. The single-line stub addition is the minimal fix and the\ntask brief's Context explicitly anticipates updating an existing test whose assertion/stub conflicts ('update\nonly that assertion and say so'); the 8a merge accepted the same pattern (a one-line change in this same file).\nNo production code workaround (e.g. a typeof guard) would be justified just to keep the test file untouched.\nRecorded for the merge gate because the acceptance criterion says 'no file outside Files:'."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/rp-r5-8a-contrast.md",
+      "line": 37,
+      "summary": "cosmos-horizon faint on panel --surface passes at 4.60:1, only 0.10 above the 4.5:1 threshold.",
+      "details": "Independently recomputed: 4.60:1, matching the report. Per the brief, a preset token changes only when a pair\nfails 4.5:1, so leaving #A37EB8 unchanged is correct. Worth watching if that preset's --surface ever darkens."
+    }
+  ],
+  "checks": [
+    "node --check public/app.js -> passed",
+    "node --check public/roles.js -> passed",
+    "node --test test/r5-cleanup.test.mjs -> 9/9 passed",
+    "npm test -> 2609/2609 passed",
+    "Independent WCAG recomputation of all 28 report ratios from the token values -> all match the report and pass 4.5:1",
+    "Independent recomputation of the 'before' failing pairs -> matches; the omitted aether-spatial old faint-on-surface pair is correctly omitted (4.76:1 passed before)",
+    "Preset token values in the report cross-checked against the html[data-theme-preset=...] blocks in public/style.css -> exact match for all five presets; no other preset block overrides --bg/--surface/--warning/--faint",
+    "grep: no role=\"menu\"/role=\"menuitem\" remains in public/index.html; S.orchestratorProfiles has no remaining read or write; 3 catch (err) { warnNeedsOperator(err); } sites; .dash-map-details summary h2 rule present at top level in style.css",
+    "paintTabBadge logic traced: el.textContent assignment clears previous sr-only children before appending a new one, so no accumulation; aria-label removed on every paint"
+  ],
+  "unverified": [
+    "Real-browser rendering: narrow-screen behavior of the .roles-profiles .rp-table-scroll .rp-table reset and screen-reader announcement of the sr-only badge text (no browser or assistive-tech check performed)",
+    "Runtime theme-preset switching beyond the static token values (no visual pass over the five presets in a live page)"
+  ],
+  "notes": "All nine brief items are implemented as specified: defName is now derived only from a {profiles, default} entry's\nstring default (plain-map entries and non-string defaults render 'default (default)'); S.orchestratorProfiles dead\nstate is gone; the three silent catches share one warnNeedsOperator helper logging 'needs-operator render failed';\nthe tab badge carries its meaning in a .sr-only span instead of an inert aria-label; the overflow popover is a plain\nrole=\"group\" with aria-label and menu roles removed while the Escape/return-focus behavior is kept; the two adjacent\n700px media blocks are merged in both style.css and roles.js, with a new higher-specificity reset rule so wrapped\ntables keep exactly one horizontal scroll mechanism; renderProfiles() is called beside renderPanels() in render()\n(and restored in the discard handler), so the static profile hosts render even when #roles-panels is missing;\nthe inline h2 style is removed and covered by the existing top-level stylesheet rule.\nThe contrast report correctly corrects 8a's false 'no preset overrides' claim, documents all five overriding presets\nwith independently verified numbers, and records the three token changes (#A8480A warning on three light presets,\n#54687F/#6B645E faint), which match the style.css diff exactly. test/r5-cleanup.test.mjs covers every acceptance\nbehavior (defName, menu roles, badge sr-only, h2 style, console.warn, dead state, media merge, renderProfiles\nindependence, report coverage) without deleting or weakening existing tests. Full suite green; no server/API change,\nno data/*.json touched, no new dependency. Findings N1 and N2 are nonblocking; the out-of-scope test-file line\nmatches a precedent the orchestrator already accepted for 8a."
+}
