@@ -1,0 +1,65 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-exec-stall-fix2",
+  "base": "ab6d181a666c5ad56dd79c8fbe9e4bf6e380649d",
+  "head": "26daea3c9d862b819b2316d61f7ff26ef31b6224",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/exec-file.mjs",
+      "line": 18,
+      "summary": "Invalid maxBuffer/timeout options reject the returned promise instead of throwing synchronously like native execFile.",
+      "details": "The RangeError for maxBuffer and timeout is raised inside the Promise executor, so callers get a rejected promise rather than a synchronous throw, which is how native execFile validates these options.\nNo deviation in practice: every in-repo call site passes literal nonnegative numbers (audited src/activity.mjs, artifact-commit.mjs, assessment.mjs, capacity.mjs, completion.mjs, geo.mjs, quality-gate.mjs, review-gate.mjs, scan.mjs) and the tests cover both rejections."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/exec-file.mjs",
+      "line": 66,
+      "summary": "If the child survives the killSignal at timeout+GRACE, settle reports signal: killSignal from the exitStatus fallback even though the child may still be running.",
+      "details": "exitStatus is only set on 'exit'. A child that ignores SIGTERM is still reported as killed with code null and signal killSignal, and the process itself is left running (its live child keeps the parent event loop alive). This is still better than native execFile, which never settles in that case, and the wait is bounded either way; verified empirically that a SIGTERM-immune child rejects at ~timeout+GRACE with code null, signal SIGTERM, killed true."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/exec-file.mjs",
+      "line": 84,
+      "summary": "With timeout 0 and no timer, a maxBuffer overflow plus a descendant holding the pipes still never settles.",
+      "details": "The maxBuffer failure kills the child but relies on 'close', which a descendant that inherits the pipes can prevent indefinitely. This matches native execFile, which also waits for close after killing, so it is native parity rather than a regression introduced by this diff. The bounded case (timeout > 0) is covered by the new descendant test."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "test/exec-file.test.mjs",
+      "line": 22,
+      "summary": "The stall test would fail if native execFile rejected instead of resolving on the late timer.",
+      "details": "Promise.all([native, buffered]) tolerates native returning empty or full stdout (no longer asserting the native empty-output bug) but a native rejection would still fail the test. On the current Node the late timer resolves, and the assertion that matters — the buffered result deep-equals the real hash — is strict and correct. A native-rejection-tolerant form would make the test more portable across Node versions."
+    },
+    {
+      "id": "N5",
+      "severity": "note",
+      "file": "src/exec-file.mjs",
+      "line": 1,
+      "summary": "The reviewed range includes the earlier ql-exec-stall and ql-exec-stall-fix commits, which touch files outside the fix2 Files list.",
+      "details": "The range diff also changes src/activity.mjs, src/artifact-commit.mjs, src/assessment.mjs, src/capacity.mjs, src/completion.mjs, src/geo.mjs, src/quality-gate.mjs, src/review-gate.mjs, src/scan.mjs, test/scan-async.test.mjs and test/startup-responsive.test.mjs. Those belong to the prior ql-exec-stall commits in the same range and were the caller swaps plus spawn fakes, reviewed here for interaction only. The fix2 commit 26daea3 itself touches only src/exec-file.mjs and test/exec-file.test.mjs, so the task's own Files constraint holds."
+    }
+  ],
+  "checks": [
+    "node --test test/exec-file.test.mjs test/scan-async.test.mjs test/startup-responsive.test.mjs test/quality-gate.test.mjs test/review-gate.test.mjs -> 178 pass, 0 fail",
+    "npm test -> 2517 pass, 0 fail",
+    "ad-hoc: child exits 0 before the late timer with a descendant holding the pipes resolves full stdout at ~timeout+GRACE_MS (1209 ms for timeout 200 + grace 1000)",
+    "ad-hoc: child ignoring SIGTERM still rejects at ~timeout+GRACE_MS with code null, signal SIGTERM, killed true (wait is bounded)",
+    "ad-hoc: fake-spawn event ordering in scan-async/startup-responsive preloads delivers 'data' before the synchronous 'close' emit, so buffered output is intact",
+    "audited all execFileAsync call sites: options limited to cwd, env, encoding, timeout, maxBuffer (all supported); quality-gate's bash path uses its own process-group spawn",
+    "git show 26daea3 --stat -> only src/exec-file.mjs and test/exec-file.test.mjs changed (Files constraint met for the fix2 commit)",
+    "no new dependency (node:child_process only) and no data/*.json touched in the range"
+  ],
+  "unverified": [
+    "Windows-specific spawn/kill behaviour (EPERM on kill, killSignal handling) — reviewed on Linux only",
+    "maxBuffer overflow while a descendant holds the pipes with timeout 0 was reasoned to native parity, not reproduced end to end",
+    "native execFile behaviour across other Node versions in the stall test (current Node resolves; the test tolerates empty or full native stdout but would fail on a native rejection)"
+  ],
+  "notes": "The fix correctly bounds the wait: the timeout now kills the child, gives the pipes a GRACE_MS drain window, then destroys stdout/stderr and settles from the recorded exit status, while 'close' still settles first for well-behaved children so no latency is added to the common path. The exited-0-before-late-timer case resolves with the full hash (verified), and the descendant-held-pipes case rejects within timeout+grace with code 7, killed true and parent output preserved. The stall test no longer asserts the native empty-output bug and strictly checks the buffered result against the real hash. The exited-0 resolve path correctly bypasses the timedOut/killed flags. Errors, maxBuffer limits per stream, signal reporting and the settled double-settle guard all check out; no blocking findings, five notes recorded."
+}

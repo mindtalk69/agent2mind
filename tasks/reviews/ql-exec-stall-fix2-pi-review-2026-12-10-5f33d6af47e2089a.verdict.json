@@ -1,0 +1,33 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-exec-stall-fix2",
+  "base": "ab6d181a666c5ad56dd79c8fbe9e4bf6e380649d",
+  "head": "26daea3c9d862b819b2316d61f7ff26ef31b6224",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/activity.mjs",
+      "line": 4,
+      "summary": "The required review range includes eleven files outside the supplied two-file allowlist.",
+      "details": "The acceptance criterion says no file outside src/exec-file.mjs and test/exec-file.test.mjs. The exact requested base-to-head diff additionally changes src/activity.mjs, src/artifact-commit.mjs, src/assessment.mjs, src/capacity.mjs, src/completion.mjs, src/geo.mjs, src/quality-gate.mjs, src/review-gate.mjs, src/scan.mjs, test/scan-async.test.mjs and test/startup-responsive.test.mjs. These include production caller migrations, not just incidental metadata.\nThe final fix2 commit itself changes only the two allowed files; the additional files are inherited from the preceding ql-exec-stall commits in this cumulative range. This is a review-package/scope mismatch, not evidence that fix2 introduced eleven new out-of-scope edits. Have the orchestrator reconcile the cumulative allowlist or supply an authorized corrected review base before acceptance; do not blindly revert the inherited integrations. I have not silently substituted the final commit's parent for the explicitly requested base."
+    }
+  ],
+  "checks": [
+    "Confirmed checkout HEAD is 26daea3c9d862b819b2316d61f7ff26ef31b6224 and the worktree was initially clean.",
+    "Inspected git diff ab6d181a666c5ad56dd79c8fbe9e4bf6e380649d 26daea3c9d862b819b2316d61f7ff26ef31b6224, its changed-file list and commit history; separately inspected the final commit to establish scope provenance.",
+    "Read src/exec-file.mjs, test/exec-file.test.mjs and surrounding caller context; traced exit-status capture, continued output collection, timeout signalling, grace expiry, stream destruction, single settlement, timer cleanup and error output fields against the brief and karpathy-guidelines.",
+    "node --test test/exec-file.test.mjs test/scan-async.test.mjs test/startup-responsive.test.mjs test/quality-gate.test.mjs test/review-gate.test.mjs: exit 0; 178 passed, 0 failed. Descendant-held-pipe regression settled in approximately 1204 ms with its code/output/killed assertions passing; late-timer hash regression passed.",
+    "npm test: exit 0; 2517 passed, 0 failed, 0 skipped, on Node v22.23.3.",
+    "git diff --check ab6d181a666c5ad56dd79c8fbe9e4bf6e380649d 26daea3c9d862b819b2316d61f7ff26ef31b6224: exit 0, no whitespace errors.",
+    "Confirmed the reviewed diff adds no dependency and touches no data/*.json file; package.json has no separate lint script.",
+    "Consulted Context7 Node.js child_process documentation for exit versus close and killed semantics; requested 22.23.3, served 22.23.4 documentation."
+  ],
+  "unverified": [
+    "Authorization for the eleven inherited files outside the supplied allowlist was not provided in this review task.",
+    "No cross-platform or Node-version matrix run; execution evidence is from the current Linux host using Node v22.23.3.",
+    "No exhaustive stress test of every event-loop scheduling interleaving or live fleet dispatch was performed."
+  ],
+  "notes": "No functional blocking defect found in the timeout/grace correction. It preserves the observed child exit status, drains output during a fixed grace period, destroys descendant-held output streams and settles once. The stall regression checks the helper against a real Git result and no longer requires native execFile to exhibit empty output. The rejection is solely for the explicit review-range/allowlist mismatch; both requested test commands passed. Review was performed directly and independently, without copying another verdict or modifying implementation files."
+}
