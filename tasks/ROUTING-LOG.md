@@ -505,3 +505,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-10 | - | - | tasks/rp-seed-default-missing.md | submitted | follow-up
 2026-12-10 | - | - | tasks/ql-stall-profile.md | submitted | follow-up
 2026-12-10 | - | - | tasks/rp-r6-docs-wording.md | submitted | follow-up
+2026-12-10 | qwen->muse | core | src/assessment.mjs src/quality-gate.mjs test/quality-gate-failures.test.mjs test/hold-first-failure.test.mjs | auto-reassigned | unknown: failure cause is unknown and the worker left no commits; try another idle lane (hermes, pre-authorized by human)
+2026-12-10 | codex | core | src/runtimes/a2a.mjs src/orca-monitor.mjs test/exec-callers.test.mjs | merged | last native execFile callers moved to execFileAsync; opencode accept (note: dead stdout===undefined guard)

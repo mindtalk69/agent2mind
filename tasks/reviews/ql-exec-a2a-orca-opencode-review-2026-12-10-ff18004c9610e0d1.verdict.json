@@ -1,0 +1,33 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-exec-a2a-orca",
+  "base": "03d705caba9c15b3c07b74b13374ef0a5640aba7",
+  "head": "b6647f0247ea08bcce09b7c3b217a56ed81fdde4",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/orca-monitor.mjs",
+      "line": 34,
+      "summary": "The `error.stdout === undefined` rethrow guard in the catch is effectively dead code.",
+      "details": "src/exec-file.mjs settle() always attaches stdout and stderr (possibly empty strings) to the\nrejection, so error.stdout is never undefined for any failure execFileAsync can report; the\nrethrow path only protects against a synchronously thrown option-validation RangeError, which\ncannot occur with the fixed options orcaExec passes. Harmless defensive guard; behavior is\nunchanged for every reachable failure, so no change is required."
+    }
+  ],
+  "checks": [
+    "git diff 03d705c..b6647f0 inspected; touches only src/runtimes/a2a.mjs, src/orca-monitor.mjs, test/exec-callers.test.mjs (Files: scope respected; no data/*.json touched)",
+    "grep for execFile/promisify in the two files: only `spawn` remains in a2a.mjs; no native execFile or promisify(execFile) left",
+    "node --check src/runtimes/a2a.mjs -> passed",
+    "node --check src/orca-monitor.mjs -> passed",
+    "node --test test/exec-callers.test.mjs -> 3/3 passed (fake bins are real executable node scripts, not child_process mocks)",
+    "npm test -> 2616/2616 passed, 0 failed (includes existing a2a and orca-monitor suites unchanged)",
+    "Contract audit: execFileAsync returns string stdout for encoding utf8, Buffer for 'buffer'; the only 'buffer' call in a2a.mjs is `git show`, which still takes the unchanged spawn path in execGit",
+    "Contract audit: the a2a diff path's only error signal is error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' (a2a.mjs:226); exec-file.mjs rejects maxBuffer overflow with exactly that code",
+    "Contract audit: orcaExec keeps { ok, json, error } — JSON parsed from stdout even on nonzero exit (rejection error carries stdout/stderr), errorText(json) for json.ok === false, otherwise redactSecrets(String(stderr || message).trim().slice(-300)); the stall test proves stdout survives an event-loop block past the timeout, which native execFile could lose"
+  ],
+  "unverified": [
+    "No live orca/orca-ide CLI in this environment, so the real Orca command surface is exercised only through the fake-bin tests and the existing orca-monitor fixtures",
+    "a2a.mjs end-to-end A2A dispatch against a real remote agent (unit tests and npm test cover the git paths and wire handling only)"
+  ],
+  "notes": "The change is surgical and matches the ql-exec-stall pattern already used in src/capacity.mjs and src/scan.mjs (import execFileAsync from exec-file.mjs, drop promisify(execFile)). a2a.mjs needed no logic changes beyond the import — execGit's result/error contracts (string vs Buffer by encoding, ERR_CHILD_PROCESS_STDIO_MAXBUFFER, timeout kill) line up with exec-file.mjs. orcaExec was rewritten to await the helper while preserving the exact result contract, including JSON-from-stdout on nonzero exit and the redacted last-300-chars error text; the new stall test demonstrates the intended improvement (stdout preserved when the loop blocks past the timeout). Tests use real executable fake bins as the brief required. No new dependency, no data file changes, no behavior change beyond the exec mechanism observed."
+}
