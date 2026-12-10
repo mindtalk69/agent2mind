@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { hostname, userInfo } from 'node:os';
-import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
-import { promisify } from 'node:util';
+import { execFileAsync } from './exec-file.mjs';
 import { AGENTS, byId, COORDINATORS, EXCLUDED, envVar, runTemplate, a2aModelsError } from './agents.mjs';
 import * as P from './paths.mjs';
 import { parseRoutingLog, classify } from './health.mjs';
@@ -14,7 +14,7 @@ import { projectIcon } from './project-icon.mjs';
 import { docPresence } from './docs.mjs';
 import { loadA2AConfig } from './runtimes/a2a.mjs';
 
-const exec = promisify(execFile);
+const exec = execFileAsync;
 const execText = async (bin, args, options) => (await exec(bin, args, options)).stdout;
 
 const read = (p) => { try { return fs.readFileSync(p, 'utf8'); } catch { return null; } };

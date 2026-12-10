@@ -1,13 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execFileAsync } from './exec-file.mjs';
 import { advisoryReviewers, pickReviewers } from './review-policy.mjs';
 import { parseVerdict, verdictPathFor } from './review-verdict.mjs';
 import { roleConfig } from './role-config.mjs';
 
-const execGit = promisify(execFile);
+const execGit = execFileAsync;
 const safeName = (value) => String(value).replace(/[^a-zA-Z0-9_-]/g, '-');
 
 export async function reviewedRefsFor(job, { exec = execGit, delayMs = 250 } = {}) {

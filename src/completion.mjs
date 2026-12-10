@@ -1,9 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execFileAsync } from './exec-file.mjs';
 
-const execGit = promisify(execFile);
+const execGit = execFileAsync;
 
 function parseStatus(raw) {
   const fields = Object.fromEntries(raw.trim().split(/\s+/).map((field) => field.split('=')));
