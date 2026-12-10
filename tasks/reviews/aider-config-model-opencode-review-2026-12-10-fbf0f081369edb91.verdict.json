@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "aider-config-model",
+  "base": "cb3089dae082def0cd2196fc3aa4c9fb010d3cc5",
+  "head": "350fb7b51737b98e489459c394025a9841d4a7b8",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 638,
+      "summary": "The configFile chain does not include aider's config file, so the dashboard cannot surface ~/.aider.conf.yml as the file owning aider's model.",
+      "details": "kimi and codebuddy append their config file to `configFile` when present; aider is omitted from the same chain. This is outside the stated acceptance criteria (which cover current/advertised wiring only), so it does not block. Worth a small follow-up if the dashboard is expected to show the owning file for aider the way it does for kimi and codebuddy."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/scan.mjs",
+      "line": 399,
+      "summary": "Flow-style YAML values would be captured with their brackets (e.g. `model: [x]` -> `[x]`).",
+      "details": "The regex `^model:\\s*[\"']?([^\"'\\s#]+)` stops only at quote/whitespace/#, so flow-style collections (`[a, b]` or `{...}`) and YAML tags (`!!null`) would be captured verbatim as the model id. Realistic aider configs put a plain scalar on this key, and the pattern is deliberately consistent with readKimiConfig's minimal line-based reader, so this is an accepted edge, not a defect."
+    }
+  ],
+  "checks": [
+    "node --check src/scan.mjs -> passed",
+    "node --test test/aider-config.test.mjs test/kimi-config.test.mjs -> 8 tests, 8 pass, 0 fail",
+    "npm test -> 2626 tests, 2626 pass, 0 fail (includes the new test/aider-config.test.mjs)",
+    "git diff reviewed in full: only src/scan.mjs and test/aider-config.test.mjs changed, matching the Files allowlist",
+    "Regex behavior traced by hand against the four unit cases and extra edges: quoted value with trailing comment, comment line, indented key, empty value, single-quoted value -> all resolve as the tests assert",
+    "Ternary chain order verified: pi -> codex -> goose -> modelFromFlags -> kimi -> aider -> codebuddy -> kilo -> catalog -> provider, so an explicit --model/AIDER flag still beats the config model, per the acceptance criteria",
+    "advertised.unshift guard verified: aider's config model is added to advertised only when def.id === 'aider', a model exists, and it is not already listed, mirroring the kimi/codebuddy pattern",
+    "source string '~/.aider.conf.yml' matches the actual default path path.join(P.HOME, '.aider.conf.yml'); 'aider' matches the roster id used by src/discovery.mjs and src/headless.mjs"
+  ],
+  "unverified": [
+    "Live scan on a machine that actually has ~/.aider.conf.yml with a model set (unit tests cover temp files only)",
+    "Dashboard rendering of the reported current/advertised model for aider"
+  ],
+  "notes": "The implementation is a faithful copy of the kimi config-reader pattern: a tiny top-level-only regex reader plus the two wiring points (current-model fallback after modelFromFlags, advertised unshift). It is surgical (one new exported function, two wiring lines, one new test file), the tests cover the acceptance criteria including quote/comment stripping and the absent-file case, and the whole suite is green. The two notes are edge observations outside the stated scope, neither blocking."
+}
