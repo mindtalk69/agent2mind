@@ -169,7 +169,13 @@
   .prov-row .pkind{color:var(--text-muted)}
   .roles-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:4px}
   .roles-subhead{font-size:11px;font-weight:600;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px}
+  .roles-profiles-wrap{margin-top:16px;display:grid;gap:12px}
+  .roles-profiles-wrap>.roles-subhead{margin:0}
+  .ro-dot{width:8px;height:8px;border-radius:50%;background:var(--amber);display:inline-block;flex:none}
+  .rp-table-scroll{overflow-x:auto}
+  .rp-default-line{margin-top:-8px}
   @media (max-width:700px){.roles-head{flex-direction:column;align-items:stretch}.roles-head-side{justify-content:flex-start}}
+  @media (max-width:700px){.roles-profiles .rp-table{display:block;overflow-x:auto}.rp-form{grid-template-columns:1fr}}
   @media (prefers-reduced-motion:reduce){.roles-center *{animation:none!important;transition:none!important}}
   .roles-profiles{margin-top:16px;border:1px solid var(--border);border-radius:10px;background:var(--panel);padding:12px}
   .roles-profiles h3{margin:0 0 2px;font-size:14px}
@@ -460,24 +466,73 @@
 
   function renderGate() {
     // Contextual alert only: nothing rendered when roles are configured and
-    // no error is active (no permanent empty amber bar).
-    if (state.rolesConfigured) { showNotice('', ''); return; }
-    showNotice('<div><b>Define roles to begin.</b> Each role needs a provider + model before dispatch. Workers stay separate (Providers tab).</div>', 'warn');
+    // no error is active (no permanent empty amber bar). Reviewer `invalid`
+    // entries are advisory: stored profiles the backend ignores.
+    let invalidCount = 0;
+    try {
+      const inv = reviewerSection && reviewerSection.data && reviewerSection.data.invalid;
+      if (inv && typeof inv === 'object') invalidCount = Object.keys(inv).filter((k) => inv[k]).length;
+    } catch { invalidCount = 0; }
+    const advisory = invalidCount
+      ? `<div>Advisory: ${invalidCount} stored reviewer profile(s) are invalid and ignored; see Profiles.</div>`
+      : '';
+    if (!state.rolesConfigured) {
+      showNotice(`<div><b>Blocking:</b> Define roles to begin. Each role needs a provider + model before dispatch. Workers stay separate (Providers tab).</div>${advisory}`, 'warn');
+      return;
+    }
+    if (advisory) { showNotice(advisory, 'warn'); return; }
+    showNotice('', '');
+  }
+
+  // Flow-strip state dot: shown when a role's configured default profile is
+  // not `default`, or (reviewer) when `invalid` entries exist. The `title`
+  // carries the reason; the node keeps opening the role card as before.
+  function profileDotTitle(kind) {
+    try {
+      if (kind === 'orchestrator') {
+        const d = orchestratorSection && orchestratorSection.data && orchestratorSection.data.default;
+        if (d && d !== 'default') return `Default profile: ${d}`;
+        return '';
+      }
+      if (kind === 'decisions') {
+        const d = decisionSection && decisionSection.data && decisionSection.data.default;
+        if (d && d !== 'default') return `Default profile: ${d}`;
+        return '';
+      }
+      if (kind === 'reviewer') {
+        const data = (reviewerSection && reviewerSection.data) || {};
+        const d = data.default;
+        const inv = data.invalid || {};
+        const n = Object.keys(inv).filter((k) => inv[k]).length;
+        if (d && d !== 'default' && n) return `Default profile: ${d}; ${n} invalid reviewer profile(s) ignored`;
+        if (d && d !== 'default') return `Default profile: ${d}`;
+        if (n) return `${n} invalid reviewer profile(s) ignored; see Profiles.`;
+        return '';
+      }
+    } catch { return ''; }
+    return '';
   }
 
   function flowNode(id, sub) {
-    return `<button type="button" class="roles-flow-node" data-goto="${id}" data-accent="${id === 'jev-decision' || id === 'ms-decision' ? 'decisions' : id}" title="Open ${esc(ROLE_LABELS[id])} configuration">` +
-      `<span class="ro-ic">${ICONS[id]}</span><span><b>${esc(ROLE_LABELS[id])}</b><br><small>${esc(sub)}</small></span></button>`;
+    const kind = id === 'orchestrator' ? 'orchestrator' : id === 'reviewer' ? 'reviewer' : '';
+    const reason = kind ? profileDotTitle(kind) : '';
+    const dot = reason ? `<i class="ro-dot" aria-hidden="true" title="${esc(reason)}"></i>` : '';
+    const title = reason ? `Open ${ROLE_LABELS[id]} configuration \u2014 ${reason}` : `Open ${ROLE_LABELS[id]} configuration`;
+    return `<button type="button" class="roles-flow-node" data-goto="${id}" data-accent="${id === 'jev-decision' || id === 'ms-decision' ? 'decisions' : id}" title="${esc(title)}">` +
+      `<span class="ro-ic">${ICONS[id]}</span><span><b>${esc(ROLE_LABELS[id])}</b><br><small>${esc(sub)}</small></span>${dot}</button>`;
   }
 
   function renderOverview() {
     const el = byId('roles-overview');
     if (!el) return;
     const arrow = '<span class="roles-flow-link" aria-hidden="true">\u2192</span>';
+    const decReason = profileDotTitle('decisions');
+    const decDot = decReason ? `<i class="ro-dot" aria-hidden="true" title="${esc(decReason)}"></i>` : '';
+    const decTitle = decReason ? ` title="${esc(decReason)}"` : '';
     el.innerHTML =
       flowNode('orchestrator', 'Plan') + arrow +
       flowNode('hermes', 'Execute') + arrow +
-      `<span class="roles-flow-sub" role="group" aria-label="Decision intelligence engines">${flowNode('jev-decision', 'Reason')}${flowNode('ms-decision', '2nd opinion')}</span>` + arrow +
+      `<span class="roles-flow-sub" role="group" aria-label="Decision intelligence engines"${decTitle}>${flowNode('jev-decision', 'Reason')}${flowNode('ms-decision', '2nd opinion')}${decDot}</span>` + arrow +
       flowNode('reviewer', 'Validate');
     const cap = byId('roles-overview-cap');
     if (!cap) {
@@ -492,7 +547,8 @@
 
   // One decisions panel for both decision roles. Each half keeps its own
   // data-role block, so cfg/test/apply and the provider-change re-scope keep
-  // working per role unchanged.
+  // working per role unchanged. Hermes stays a single global setting: one
+  // muted line says so and it has no profiles section.
   function roleInner(id) {
     const r = filled(id);
     const policyOpts = id === 'reviewer'
@@ -518,6 +574,7 @@
             <input id="adv-retries-${id}" data-f="retries" type="number" min="0" max="10" value="${r.retries ?? ''}" /></div>
           ${policyOpts ? `<div class="role-field"><label for="adv-policy-${id}" title="How strictly review gates block acceptance">Reviewer policy</label><select id="adv-policy-${id}" data-f="policy">${policyOpts}</select></div>` : ''}
         </details>
+        ${id === 'hermes' ? '<p class="adv-reason">Hermes stays a single global setting; it has no profiles.</p>' : ''}
       </div>
       <div class="role-foot">
         <button type="button" class="btn ghost" data-act="test">Test</button>
@@ -608,8 +665,7 @@
     capsReqSeq = {};
     userEdited = {};
     effortDraft = {};
-    el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer') +
-      '<div id="orchestrator-profiles"></div><div id="decision-profiles"></div><div id="reviewer-profiles"></div>';
+    el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer');
     for (const id of ORDER) paintStatus(id);
     baseline = snapshot();
     markDirty(false);
@@ -713,12 +769,24 @@
     const st = status || { kind: '', text: '' };
     const stCls = st.kind ? `rp-status ${st.kind}` : 'rp-status';
     const afterTable = (typeof options.afterTable === 'function' ? options.afterTable(state) : '') || '';
+    // Default line for every section except the orchestrator, whose markup
+    // must stay byte-identical to the fixture (its default is tagged in the
+    // table). It sits below the table, still under the header's sub line.
+    // Narrow screens scroll non-orchestrator tables inside
+    // .rp-table-scroll; the orchestrator keeps its bare table and relies on
+    // the CSS-only `.roles-profiles .rp-table` rule instead.
+    const defaultLine = options.key === 'orchestrator'
+      ? ''
+      : `<p class="rp-sub rp-default-line">Default: <b>${esc(def)}</b></p>`;
+    const tableHTML = `<table class="rp-table"><caption class="sr-only">${esc(options.title)}</caption>` +
+      `<thead><tr>${options.columns.map((c) => `<th scope="col">${esc(c.label)}</th>`).join('')}<th scope="col">Actions</th></tr></thead>` +
+      `<tbody>${rows}</tbody></table>`;
+    const tableWrapped = options.key === 'orchestrator' ? tableHTML : `<div class="rp-table-scroll">${tableHTML}</div>`;
     return `<section class="roles-profiles" aria-label="${esc(options.title)}">` +
       `<h3>${esc(options.title)}</h3>` +
       `<p class="rp-sub">${esc(options.sub)}</p>` +
-      `<table class="rp-table"><caption class="sr-only">${esc(options.title)}</caption>` +
-      `<thead><tr>${options.columns.map((c) => `<th scope="col">${esc(c.label)}</th>`).join('')}<th scope="col">Actions</th></tr></thead>` +
-      `<tbody>${rows}</tbody></table>` +
+      tableWrapped +
+      defaultLine +
       afterTable +
       `<form id="${ids.form}" class="rp-form">` +
       options.fields.map((f) => f.render(editing, editName, draft)).join('') +
@@ -801,6 +869,8 @@
       if (section.fieldErrors) section.fieldErrors = {};
       renderSection(section);
       setSectionStatus(section, 'ok', profile === null ? `Deleted profile ${name}.` : `Saved profile ${name}.`);
+      renderOverview();
+      renderGate();
       return;
     }
     if (r && r.status === 409) {
