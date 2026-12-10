@@ -1,0 +1,30 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r6-docs-wording",
+  "base": "03d705caba9c15b3c07b74b13374ef0a5640aba7",
+  "head": "3696804309e4341c57e127795642575f42417436",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "README.md",
+      "line": 893,
+      "summary": "\"The pick endpoint\" is not named literally; it is the POST /api/projects/:name/(decision|reviewer) route.",
+      "details": "The project Roles selects (public/app.js:2013-2021) POST to /api/projects/<name>/<decision|reviewer>, and src/server.mjs:1024-1031 resolves the profile with resolveReviewerProfile and returns json(res, 400, { ok, error }) on failure — including resolveReviewerProfile's `unknown reviewer profile \"name\"` (src/reviewer-profile.mjs:34). The wording matches the behavior; the endpoint is identified only as \"the pick endpoint\", which the surrounding picker context makes unambiguous."
+    }
+  ],
+  "checks": [
+    "git diff 03d705cab..36968043 inspected: exactly two hunks, GUIDE.md line 603 and README.md lines 893-894, no other text changes",
+    "GUIDE.md claim verified against public/app.js: all three needs-operator buttons share one click handler (app.js:12074-12079: data-needs-op -> showTab('architecture') + selectArchNode gate), so every count opens the Architecture review-gate node with no per-count scope; labels Decisions/In review/Failed and the empty/unknown messages (app.js:11677-11692) match the surrounding unchanged text",
+    "README.md claim verified against src/server.mjs:1014-1031 and src/reviewer-profile.mjs:21-40: the project role pick endpoint returns 400 with `unknown reviewer profile \"name\"` for a profile name that does not exist at pick time",
+    "README.md claim verified against src/assessment.mjs:2416-2420 (review gate: resolveReviewerProfile failure blocks the job awaiting-orchestrator) and src/assessment.mjs:1430-1431 (replacement path returns hold: true): a profile deleted from or made invalid in roles.json after selection fails resolveReviewerProfile at run time and holds the review gate",
+    "npm test run 1: 2612 pass / 1 fail; npm test runs 2 and 3: 2613 pass / 0 fail each",
+    "git show --stat 36968043 confirms the head touches only GUIDE.md and README.md"
+  ],
+  "unverified": [
+    "Identity of the single failing test in the first npm test run (output was truncated before the `not ok` line); two subsequent full runs were clean and a docs-only diff cannot change test logic, so it is treated as a pre-existing flake, not introduced by this head",
+    "The reviewer-fallback `lanes` and `hold` behaviors beyond profile resolution (unchanged by this diff; covered by the existing test suite)"
+  ],
+  "notes": "Both sentences now match the code. The GUIDE.md note correctly states that the three Needs-operator counts share one handler and open the same unscoped Architecture review gate — confirmed by the single [data-needs-op] listener and the aria-label \"open the review gate\" on every button. The README.md sentence correctly separates pick-time refusal (HTTP 400 for an unknown profile name) from run-time holding (a profile that later disappears from or becomes invalid in roles.json fails resolveReviewerProfile and the review gate blocks awaiting an orchestrator decision). Scope is clean: no other text changed, no dependency added, no data/*.json touched. Accept."
+}

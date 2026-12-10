@@ -512,3 +512,8 @@ this repository yet; the ladder stays absent until one does.
 2026-12-10 | omp | research | tasks/reports/ql-stall-profile.md | merged | stall source found: coordination full replay (2x131MB per read, 5-7s stall, 1Hz live poll), assessment list structuredClone, evidence payloads 85% of assessments.jsonl; 5 ranked fixes. opencode accept (note: superviseCoordination line ref is :729-779). first omp research task
 2026-12-10 | - | core | tasks/ql-perf-coord-index.md | submitted | stall fix 1 (operator chose fixes 1-3 now, 4 later): indexed incremental coordination reader
 2026-12-10 | - | core | tasks/ql-perf-assess-readonly.md | submitted | stall fix 3: frozen cache + listReadonly, switch read-only sites
+2026-12-10 | codex->omp | core | src/assessment.mjs src/server.mjs test/assessment-readonly.test.mjs | auto-reassigned | rate_limit: rate limited with no reset time; use another lane (hermes, pre-authorized by human)
+2026-12-10 | codex->omp | core | src/coordination.mjs test/coordination-index.test.mjs | auto-reassigned | rate_limit: rate limited with no reset time; use another lane (hermes, pre-authorized by human)
+2026-12-10 | codex | core | src/assessment.mjs src/server.mjs | authorized | ql-perf-assess-readonly: JEV unsure p0.69 on qwen; rule 14 covers codex/goose only -> authorized for codex
+2026-12-10 | goose | api | src/server.mjs test/profile-routes.test.mjs | merged | seed default whenever missing; opencode accept (note: stale seed comment)
+2026-12-10 | muse | docs | GUIDE.md README.md | merged | R6 wording fixes; regate passed; opencode accept

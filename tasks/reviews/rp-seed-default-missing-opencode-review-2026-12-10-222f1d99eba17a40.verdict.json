@@ -1,0 +1,31 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-seed-default-missing",
+  "base": "03d705caba9c15b3c07b74b13374ef0a5640aba7",
+  "head": "c77f7e6dfaeb7ed62d9a9486ee68bd4abf553c14",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 921,
+      "summary": "Seed comments still say \"the first named profile seeds it\", but the condition now seeds whenever default is absent.",
+      "details": "The same stale wording appears above the reviewer seed at line 974. Rewording to e.g. \"seeds the built-in default whenever it is missing\" would keep the comments honest; behavior is unaffected, so this is a note, not a fix requirement."
+    }
+  ],
+  "checks": [
+    "git diff 03d705c..c77f7e6 inspected in full; touches only src/server.mjs and test/profile-routes.test.mjs (the Files allowlist)",
+    "node --check src/server.mjs -> passed",
+    "node --test test/profile-routes.test.mjs -> 19/19 passed (includes the 4 new tests)",
+    "npm test -> 2617 pass / 0 fail on two consecutive clean runs",
+    "Verified seed logic edge cases by reading the routes: map entirely absent ({} after {...undefined}) seeds; named-only map seeds; saving 'default' short-circuits the seed and assigns profiles.default directly, so no double seed; delete branch (profile === null) untouched",
+    "Verified seed values match the brief exactly: decision { provider: 'jev', fallback: ['mai-decision'] }, reviewer { mode: 'lanes' }; new tests assert them via deepEqual",
+    "Object.hasOwn usage is consistent with existing code in the same file; no new dependency; no data/*.json changes in the diff"
+  ],
+  "unverified": [
+    "The single test failure in the very first full-suite run (not reproducible in two later clean 2617/2617 runs; the failing subtest was not captured from the truncated output, so it could not be attributed to this change — the change only adds a condition to two seed guards, and the route tests pass deterministically)",
+    "Behavior of hand-edited roles.json containing decisionProfiles/reviewerProfiles with a default key set to null or an invalid value (the route treats hasOwn as present and does not reseed; out of scope for this task)"
+  ],
+  "notes": "The change is a minimal, correct fix for the reported gap: both profile routes now seed the built-in default whenever it is missing from the stored map, not only when the map is empty, keeping 'default' resolvable for projects without policy.decision / policy.reviewer on hand-edited or pre-seeding stores. The seed guard ordering (name !== 'default' first) prevents a double seed when default itself is saved, and new tests on both routes cover the named-only-map seed and the no-second-seed cases against exact stored values. Constraints respected: no new dependency, no data/*.json changes, deletes unchanged, only the two allowed files touched."
+}
