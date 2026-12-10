@@ -459,7 +459,7 @@ async function runDashboardSupervisors(parentPort, { coordination, assessment, t
   parentPort.on('message', (id) => {
     try {
       const store = supervisor.assessor.deps.store;
-      const rows = store.list().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 50)
+      const rows = store.listReadonly().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))).slice(0, 50)
         .map((j) => ({ id: j.id, taskId: j.taskId, project: j.project, revision: j.revision, state: j.state, requires: j.requires || [], summary: j.summary || null, updatedAt: j.updatedAt || null, stages: Object.keys(j.steps || {}) }));
       parentPort.postMessage({ id, value: { ok: true, enabled: true, store: store.file, supervisor: supervisor.status(), assessments: rows } });
     } catch (error) {

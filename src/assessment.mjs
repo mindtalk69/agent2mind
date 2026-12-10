@@ -367,10 +367,16 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     return data.subarray(0, bytesRead);
   };
   const readFingerprintWindow = (fd, end) => readRange(fd, Math.max(0, end - 4096), Math.min(end, 4096));
+  const deepFreeze = (value) => {
+    if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+    for (const child of Object.values(value)) deepFreeze(child);
+    return Object.freeze(value);
+  };
   const parseRecord = (line) => {
     const text = line.toString('utf8');
-    try { return JSON.parse(text); }
-    catch { return null; } // Incomplete or malformed record.
+    try {
+      return deepFreeze(JSON.parse(text));
+    } catch { return null; } // Incomplete or malformed record.
   };
   // Clear records share the assessment journal and lock but are not jobs.
   const journalKey = (record) => record?.id || (record?.clearedBy && record.agent ? `credit-clear:${record.agent}` : null);
@@ -481,7 +487,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       if (provisionalKey) {
         const id = provisionalKey;
         tailUndo = { id, had: jobs.has(id), value: jobs.get(id) };
-        jobs.set(id, provisional);
+        jobs.set(id, deepFreeze(provisional));
       }
       tail = nextTail;
       snapshot = nextSnapshot;
@@ -518,6 +524,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
     file,
     writtenBytes() { return bytesWritten; },
     list() { return [...readAll().values()].filter((job) => job.id).map((job) => structuredClone(job)); },
+    listReadonly() { return [...readAll().values()].filter((job) => job.id); },
     get(id) { const job = readAll().get(id); return job ? structuredClone(job) : null; },
     creditOutcome(agent) { return structuredClone(latestCreditOutcomes(readAll().values()).get(agent)); },
     dryAgents() {
@@ -530,7 +537,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const current = duringRun || ifCurrent ? readAll({ fresh: !!ifCurrent }).get(job.id) : null;
         if (ifCurrent && !ifCurrent(current)) return null;
         if (current && (current.run !== job.run || stoppedDuringRun(current))) throw new AssessmentRunStopped(current);
-        return write({ ...job, updatedAt: new Date().toISOString() });
+        return write(structuredClone({ ...job, updatedAt: new Date().toISOString() }));
       });
     },
     acknowledgeDispatchAfterCancel(id, { run, branch, runtime, ref, now }) {
@@ -539,9 +546,9 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         const dispatch = current?.steps.dispatch;
         if (!stoppedDuringRun(current) || current.run !== run || !['requested', 'acknowledged'].includes(dispatch?.status)) return null;
         // Preserve the terminal decision. Only the dispatch acknowledgment may be added.
-        return write({ ...current, updatedAt: iso(now), steps: { ...current.steps, dispatch: {
+        return write(structuredClone({ ...current, updatedAt: iso(now), steps: { ...current.steps, dispatch: {
           ...dispatch, status: 'acknowledged-after-cancel', branch, runtime, ref, at: iso(now)
-        } } });
+        } } }));
       });
     },
     backfillDeliveries(events, now) {
@@ -567,7 +574,9 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
       });
     },
     // Atomic submit: an identical task revision is never queued twice.
-    submit(task, { now = Date.now(), reassess = false, carry = null, sourceEventId = null, gateReplacement = null } = {}) {
+    submit(inputTask, { now = Date.now(), reassess = false, carry = null, sourceEventId = null, gateReplacement = null } = {}) {
+      const task = structuredClone(inputTask);
+      const submittedCarry = carry == null ? carry : structuredClone(carry);
       return withStoreLock('submit', () => {
         const deliveryError = sourceEventId && readDeliveries();
         const received = sourceEventId && (deliveries.get(sourceEventId) ||
@@ -630,7 +639,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
           if (outcomes.length) job.previousCreditOutcomes = outcomes;
         }
         if (reassess && existing) job.reassessReason = reassess === true ? 'reassessment requested' : String(reassess);
-        if (carry) job.pendingOverride = carry;
+        if (submittedCarry) job.pendingOverride = submittedCarry;
         writeDelivery(task, sourceEventId, job, now);
         // An older open revision of the same task is superseded, not deleted.
         for (const other of all.values()) {
@@ -660,7 +669,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         } else {
           write({ ...job, updatedAt: at });
         }
-        return { job, duplicate: false };
+        return { job: structuredClone(job), duplicate: false };
       });
     },
     claim(id, owner, { now = Date.now(), leaseMs = ASSESSMENT_DEFAULTS.leaseMs } = {}) {
@@ -1192,7 +1201,7 @@ export function createAssessor(overrides = {}) {
   });
   const save = (job, patch, options) => {
     const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
-    return store.put(next, options) === null ? null : next;
+    return store.put(next, options);
   };
   const sameGate = (current, job) => current?.state === 'verifying' && current.run === job.run
     && JSON.stringify(current.steps.reviewGate?.jobs) === JSON.stringify(job.steps.reviewGate?.jobs);
@@ -2232,7 +2241,7 @@ export function createAssessor(overrides = {}) {
       const pendingCompletions = [];
       const localStatuses = new Map();
       // Poll local statuses first so the process sample is shared and only taken for running jobs.
-      for (const pending of store.list()) {
+      for (const pending of store.listReadonly()) {
         if (pending.state !== 'dispatched') continue;
         const { claim, ...recorded } = pending.steps.completion || {};
         if (Date.parse(claim?.until) > now) continue;
@@ -2391,7 +2400,7 @@ export function createAssessor(overrides = {}) {
       // Review the results just ingested, without recursively reviewing review jobs.
       // Each job resolves roles through its own project: bound strategies
       // supply the revision, unbound projects use the global roles.
-      reviewGate: for (let job of store.list()) {
+      reviewGate: for (let job of store.listReadonly()) {
         if (job.state !== 'verifying' || job.task.taskType === 'review') continue;
         const roles = deps.readRoles({ project: job.task.project });
         const reviewerPolicy = roleConfig(roles.roles || roles, 'reviewer').reviewerPolicy;
@@ -2588,7 +2597,7 @@ export function createAssessor(overrides = {}) {
         }
       }
       // 0. pre-authorized recoveries whose wait (rate-limit reset, network backoff) is over
-      for (const job of store.list()) {
+      for (const job of store.listReadonly()) {
         const sch = job.failure && job.failure.scheduled;
         if (!sch || sch.done || job.state !== 'awaiting-retry' || Date.parse(sch.at) > now) continue;
         const authority = sch.authority || `pre-authorized by ${job.task.authorization.by || 'orchestrator'}`;
@@ -2613,7 +2622,7 @@ export function createAssessor(overrides = {}) {
         }
       } catch { /* the log may be unreadable for this account */ }
       // 2. Drop stale gate reviews before reconsidering qualified jobs.
-      for (const job of store.list()) {
+      for (const job of store.listReadonly()) {
         if (advisoryReviewPending(job)) {
           const parent = store.get(job.task.reviewOf.assessmentId);
           if (parent?.run === job.task.reviewOf.run && ['accepted', 'awaiting-orchestrator', 'cancelled'].includes(parent.state)) {
@@ -2676,7 +2685,7 @@ export function createAssessor(overrides = {}) {
       const ran = [];
       // Assess sequentially: each local eligibility check sees the preceding
       // dispatch, so draining the queue cannot overbook a lane or project.
-      const runnableJobs = store.list().filter(runnable);
+      const runnableJobs = store.listReadonly().filter(runnable);
       const blockingJobs = runnableJobs.filter((job) => !advisoryReview(job));
       for (const job of blockingJobs.slice(0, maxRuns)) {
         if (!runnable(store.get(job.id))) continue; // another runner may have claimed it while we awaited
