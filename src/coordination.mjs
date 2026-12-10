@@ -144,13 +144,11 @@ function readIndex(file, warnings) {
     const sameIdentity = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino;
     if (sameIdentity && stat.size === snapshot.size && stat.mtimeMs === snapshot.mtimeMs) return snapshot.entries;
     if (sameIdentity && stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs) {
-      const probe = readFingerprintWindow(fd, snapshot.offset);
-      if (fingerprint(probe) === snapshot.fingerprint) {
-        coordinationIndexes.set(file, { ...snapshot, mtimeMs: stat.mtimeMs });
+      const endFingerprint = fingerprint(readFingerprintWindow(fd, stat.size));
+      if (endFingerprint === snapshot.endFingerprint) {
+        coordinationIndexes.set(file, { ...snapshot, mtimeMs: stat.mtimeMs, endFingerprint });
         return snapshot.entries;
       }
-    }
-    if (sameIdentity && stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs && fingerprint(readFingerprintWindow(fd, snapshot.offset)) !== snapshot.fingerprint) {
       const data = readRange(fd, 0, stat.size);
       if (data.length !== stat.size) throw new Error('short read');
       const entries = [];
@@ -166,7 +164,7 @@ function readIndex(file, warnings) {
       const tail = Buffer.from(data.subarray(start));
       const offset = stat.size - tail.length;
       coordinationIndexes.set(file, { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs,
-        offset, fingerprint: fingerprint(readFingerprintWindow(fd, offset)), tail, entries });
+        offset, fingerprint: fingerprint(readFingerprintWindow(fd, offset)), endFingerprint, tail, entries });
       return entries;
     }
     const sameFile = sameIdentity && stat.size >= snapshot.size;
@@ -192,8 +190,9 @@ function readIndex(file, warnings) {
     const tail = Buffer.from(raw.subarray(start));
     const newOffset = stat.size - tail.length;
     const fingerprintData = readFingerprintWindow(fd, newOffset);
+    const endFingerprint = fingerprint(readFingerprintWindow(fd, stat.size));
     coordinationIndexes.set(file, { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs,
-      offset: newOffset, fingerprint: fingerprint(fingerprintData), tail, entries });
+      offset: newOffset, fingerprint: fingerprint(fingerprintData), endFingerprint, tail, entries });
     return entries;
   } catch (e) {
     if (e && e.code !== 'ENOENT') warnings.push(`${file}: ${e.code || e.message}`);

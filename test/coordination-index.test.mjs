@@ -92,6 +92,23 @@ test('append, torn-line completion, tail fingerprint and compaction are incremen
   assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-5']);
 });
 
+test('same-size rewrites with changed torn tail do not reuse stale cache entries', () => {
+  const l = logs();
+  const first = JSON.stringify(event(1)) + '\n';
+  const staleTail = JSON.stringify(event(2)).slice(0, 40);
+  fs.writeFileSync(l.file, first + staleTail);
+  resetCoordinationCache();
+  assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-1']);
+  const replacement = JSON.stringify(event(3)).slice(0, 40);
+  assert.equal(Buffer.byteLength(replacement), Buffer.byteLength(staleTail));
+  fs.writeFileSync(l.file, first + replacement);
+  assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-1']);
+  fs.appendFileSync(l.file, JSON.stringify(event(4)) + '\n');
+  assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-1']);
+  fs.appendFileSync(l.file, '\n' + JSON.stringify(event(5)) + '\n');
+  assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-1', 'id-5']);
+});
+
 test('large unchanged reads are substantially faster and appended rows remain visible', (t) => {
   const l = logs();
   const rows = [];
