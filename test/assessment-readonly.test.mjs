@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { createAssessmentStore } from '../src/assessment.mjs';
+import { createAssessor, createAssessmentStore } from '../src/assessment.mjs';
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-assessment-readonly-'));
@@ -35,6 +35,42 @@ test('readonly list reflects appended records', (t) => {
   assert.deepEqual(store.listReadonly().map(({ id }) => id), ['first']);
   store.put({ id: 'second', steps: {} });
   assert.deepEqual(store.listReadonly().map(({ id }) => id), ['first', 'second']);
+});
+
+test('qualified reassessment refusal clones the readonly job before blocking it', async (t) => {
+  const { file, store } = fixture(t);
+  const projectRoot = path.dirname(file);
+  const task = {
+    id: 'untrusted', project: 'test', projectRoot, objective: 'test task', deliverable: 'module',
+    acceptance: ['works'], files: ['src/task.mjs'], verify: 'npm test', taskType: 'core',
+    brief: path.join(projectRoot, 'brief.md'), authorization: { by: 'claude' }, channel: 'remote'
+  };
+  const job = {
+    schema: 1, id: 'asm-untrusted-test', taskId: task.id, project: task.project, revision: 'test',
+    correlationId: 'test', state: 'qualified', run: 1, task, requires: ['capacity'],
+    steps: { local: { fleetHash: 'old-fleet' } }, createdAt: new Date().toISOString(),
+    reportedAt: new Date().toISOString()
+  };
+  fs.writeFileSync(file, line(job));
+  const assessor = createAssessor({
+    store, projectRoots: [projectRoot], planIntake: false,
+    readCaps: () => ({ generatedAt: new Date().toISOString(), agents: [] }),
+    readFleet: () => ({ ok: true, assignmentSource: 'local', hash: 'new-fleet', policy: {}, lanes: [] }),
+    readRegistryVersion: () => null, readEvents: () => [], record: () => ({}), inbox: () => {}
+  });
+
+  const cached = store.listReadonly()[0];
+  assert.ok(Object.isFrozen(cached));
+  assert.ok(Object.isFrozen(cached.task));
+  const result = await assessor.tick();
+
+  assert.deepEqual(result.triggered, []);
+  const persisted = store.get(job.id);
+  assert.equal(persisted.state, 'awaiting-orchestrator');
+  assert.match(persisted.summary, /reassessment refused/);
+  assert.deepEqual(persisted.requires, ['orchestrator-decision']);
+  assert.equal(persisted.task.id, 'untrusted');
+  assert.ok(persisted.reportedAt);
 });
 
 test('readonly list is at least 10x faster than cloning a large cache', (t) => {

@@ -2654,7 +2654,7 @@ export function createAssessor(overrides = {}) {
             const paths = checkTaskPaths(job.task, { roots: deps.projectRoots });
             const changed = paths.ok && (paths.projectRoot !== job.task.projectRoot || (job.task.brief && paths.brief !== job.task.brief));
             if (!paths.ok || changed) {
-              block(job, `reassessment refused: task paths changed or no longer valid (${paths.ok ? 'canonical path differs from the checked one' : paths.errors.join('; ')})`, ['orchestrator-decision'], 'awaiting-orchestrator', { paths });
+              block(structuredClone(job), `reassessment refused: task paths changed or no longer valid (${paths.ok ? 'canonical path differs from the checked one' : paths.errors.join('; ')})`, ['orchestrator-decision'], 'awaiting-orchestrator', { paths });
               continue;
             }
           }
@@ -2674,7 +2674,7 @@ export function createAssessor(overrides = {}) {
             namedAgent: override.namedAgent ?? job.steps.local?.proposed?.agent ?? null,
             namedModel: override.namedModel ?? job.steps.local?.proposed?.model ?? null
           } : null;
-          const r = store.submit(job.task, { now, reassess: reason, ...(carry ? { carry } : {}) });
+          const r = store.submit(structuredClone(job.task), { now, reassess: reason, ...(carry ? { carry } : {}) });
           if (!r.duplicate) triggered.push({ id: r.job.id, reason });
         }
       }
