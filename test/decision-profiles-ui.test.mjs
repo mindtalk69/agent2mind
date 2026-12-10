@@ -100,6 +100,7 @@ function boot({ decisionGet = DECISION_GET, failDecisionGet = false, postImpl = 
   const sandbox = {
     document,
     fetch,
+    URL,
     setTimeout: () => 0,
     clearTimeout: () => {},
     console,
@@ -306,6 +307,44 @@ test('an endpoint without http(s) shows a field error and sends no POST', async 
   assert.equal(t.calls.filter((c) => c.method === 'POST').length, 0, 'no POST on client failure');
 });
 
+test('an http URL with an unparseable host is rejected client-side', async () => {
+  const t = boot();
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.fire('submit', fakeForm({ ...ADD_VALUES, '#decision-profile-endpoint': 'http://exa mple.com/decide' }));
+  await flush();
+  assert.ok(t.section().includes('rp-field-error'), 'field error rendered for the unparseable host');
+  assert.equal(t.calls.filter((c) => c.method === 'POST').length, 0, 'no POST on client failure');
+});
+
+test('a client field-check failure clears a stale success status', async () => {
+  let posted = null;
+  const t = boot({
+    postImpl: (body) => {
+      posted = body;
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: async () => ({ ok: true, profiles: { ...DECISION_GET.profiles, ok1: body.profile }, default: 'default' }),
+      });
+    },
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.fire('submit', fakeForm(ADD_VALUES));
+  await flush();
+  assert.match(t.status(), /Saved profile eu-new/, 'success status shown after the save');
+  await t.fire('submit', fakeForm({ ...ADD_VALUES, '#decision-profile-endpoint': 'http://exa mple.com/decide' }));
+  await flush();
+  assert.equal(t.calls.filter((c) => c.method === 'POST').length, 1, 'no second POST on client failure');
+  assert.ok(
+    t.section().includes('<p class="rp-status" id="decision-profiles-status" role="status"></p>'),
+    'status line re-rendered empty (stale success cleared)',
+  );
+  assert.ok(!t.section().includes('Saved profile eu-new'), 'stale success text gone from the section');
+  assert.ok(t.section().includes('rp-field-error'), 'field error rendered');
+  assert.ok(posted, 'first POST still recorded');
+});
+
 function selectBlock(html, id) {
   const start = html.indexOf(`id="${id}"`);
   assert.ok(start !== -1, `${id} rendered`);
@@ -362,10 +401,11 @@ test('a validation failure keeps the typed values; fixing them and resubmitting 
   assert.ok(!t.section().includes('value="lay"'), 'draft cleared from the form after save');
 });
 
-test('Cancel after a validation failure clears the draft form', async () => {
+test('Cancel appears in add mode after a field error and clears the draft', async () => {
   const t = boot();
   await t.fire('DOMContentLoaded');
   await flush();
+  assert.ok(!t.section().includes('data-decision-profile-cancel'), 'no Cancel button in a fresh add form');
   await t.fire('submit', fakeForm({
     '#decision-profile-name': 'lay',
     '#decision-profile-provider': 'jev',
@@ -377,12 +417,14 @@ test('Cancel after a validation failure clears the draft form', async () => {
   }));
   await flush();
   assert.ok(t.section().includes('value="lay"'), 'draft kept after the error');
+  assert.ok(t.section().includes('data-decision-profile-cancel'), 'Cancel appears once a draft exists');
   await t.fire('click', fakeClick('[data-decision-profile-cancel]'));
   await flush();
   const html = t.section();
   assert.ok(!html.includes('rp-field-error'), 'field errors cleared');
   assert.ok(!html.includes('value="lay"'), 'draft name cleared');
   assert.ok(!html.includes('value="ftp://x"'), 'draft endpoint cleared');
+  assert.ok(!html.includes('data-decision-profile-cancel'), 'Cancel gone once the draft is cleared');
   assert.ok(selectBlock(html, 'decision-profile-provider').includes('<option value="" selected>'), 'provider reset');
 });
 
