@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawnSync } from 'node:child_process';
+import { execFileAsync } from './exec-file.mjs';
 import { parseRoutingLog } from './health.mjs';
 import { inspectTooling } from './tooling.mjs';
 
-const exec = promisify(execFile);
+const exec = execFileAsync;
 
 const runGit = (dir, args) => {
   const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', timeout: 5000 });

@@ -1,13 +1,12 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { execFileAsync } from './exec-file.mjs';
 import { dispatchArgErrors } from './mcp-guard.mjs';
 import { worktreeBase } from './runs.mjs';
 
-const execGit = promisify(execFile);
+const execGit = execFileAsync;
 const MiB = 1024 * 1024;
 const fail = (error, detail) => ({ ok: false, error, detail });
 const statIfPresent = (file) => fs.lstat(file).catch((error) => {

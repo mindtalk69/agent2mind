@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { execFile, execFileSync } from 'node:child_process';
-import { isDeepStrictEqual, promisify } from 'node:util';
+import { execFileSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
+import { execFileAsync } from './exec-file.mjs';
 import { withFileLock } from './file-lock.mjs';
 import * as P from './paths.mjs';
 import { createRegistryStore, jevEvidence } from './capability-registry.mjs';
@@ -147,7 +148,7 @@ function reviewOutputPaths(job, worktrees) {
 
 // An interrupted review may have written its verdict without committing it.
 // Leave artifact validation to readVerdicts even if only one file was written.
-async function hasReviewOutput(job, exec = promisify(execFile)) {
+async function hasReviewOutput(job, exec = execFileAsync) {
   const { stdout } = await exec('git', reviewWorktreeArgs(job), reviewWorktreeOptions);
   for (const file of reviewOutputPaths(job, stdout)) {
     try {
@@ -1076,7 +1077,7 @@ export function policyKey(task, local) {
 
 /* ---------- default effects ----------------------------------------------------------------- */
 
-const execAsync = promisify(execFile);
+const execAsync = execFileAsync;
 
 function writeInbox(event) {
   try {

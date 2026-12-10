@@ -1,16 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { lookup, resolveCname } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { execFileAsync } from './exec-file.mjs';
 import { STATE_DIR } from './paths.mjs';
 import { backupFile } from './backup.mjs';
 
 export const GEO_TTL = 86_400_000;
 const BACKOFF = 900_000;
 const CACHE_FILE = path.join(STATE_DIR, 'geo-cache.json');
-const exec = promisify(execFile);
+const exec = execFileAsync;
 
 // Rounded display anchors, not racks or inference sites. Reviewed 2026-11-21.
 // Azure region names: https://learn.microsoft.com/en-us/azure/reliability/availability-zones-region-support

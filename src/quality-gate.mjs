@@ -1,11 +1,11 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { execFileAsync } from './exec-file.mjs';
 
-const execGit = promisify(execFile);
+const execGit = execFileAsync;
 const maxBuffer = 16 * 1024 * 1024;
 
 function projectSuite(root) {

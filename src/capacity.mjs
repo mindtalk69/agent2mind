@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile, spawn, spawnSync } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn, spawnSync } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { execFileAsync } from './exec-file.mjs';
 import * as P from './paths.mjs';
 import { billingProvider } from './provider-credit.mjs';
 
-const exec = promisify(execFile);
+const exec = execFileAsync;
 const processSnapshot = new AsyncLocalStorage();
 const DISPATCH_RUN = /^\s*(?:(?:\S*\/)?(?:bash|sh)\s+)?(?:\S*\/)?agent-dispatch\s+run\s+(\S+)(?:\s+(\S+))?/;
 
