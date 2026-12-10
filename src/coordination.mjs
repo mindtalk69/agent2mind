@@ -189,10 +189,11 @@ function readIndex(file, warnings) {
     }
     const tail = Buffer.from(raw.subarray(start));
     const newOffset = stat.size - tail.length;
-    const fingerprintData = readFingerprintWindow(fd, newOffset);
-    const endFingerprint = fingerprint(readFingerprintWindow(fd, stat.size));
+    const endFingerprintData = readFingerprintWindow(fd, stat.size);
+    const offsetFingerprint = tail.length ? fingerprint(readFingerprintWindow(fd, newOffset)) : fingerprint(endFingerprintData);
+    const endFingerprint = fingerprint(endFingerprintData);
     coordinationIndexes.set(file, { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs,
-      offset: newOffset, fingerprint: fingerprint(fingerprintData), endFingerprint, tail, entries });
+      offset: newOffset, fingerprint: offsetFingerprint, endFingerprint, tail, entries });
     return entries;
   } catch (e) {
     if (e && e.code !== 'ENOENT') warnings.push(`${file}: ${e.code || e.message}`);

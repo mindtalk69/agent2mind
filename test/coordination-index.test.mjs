@@ -42,6 +42,25 @@ function oldInbox({ file, limit = 50, owner }) {
     .filter((value) => !(typeof owner === 'string' && owner.length) || !value.to || value.to === 'hermes' || value.to === owner)
     .slice(-Math.max(1, Math.min(Number(limit) || 50, 200))).reverse();
 }
+function jsonlPayloadBytes(lines) {
+  return lines.reduce((total, line) => total + Buffer.byteLength(line.endsWith('\n') ? line.slice(0, -1) : line), 0);
+}
+function countReadSyncBytes(fn) {
+  const original = fs.readSync;
+  let bytes = 0;
+  fs.readSync = function readSyncCountingWrapper(...args) {
+    const result = original.apply(this, args);
+    if (typeof result === 'number') bytes += result;
+    else if (result && typeof result.bytesRead === 'number') bytes += result.bytesRead;
+    return result;
+  };
+  try {
+    const value = fn();
+    return { bytes, value };
+  } finally {
+    fs.readSync = original;
+  }
+}
 
 test('indexed results equal the old reader over overlapping, invalid, and torn logs', () => {
   const l = logs();
@@ -109,7 +128,7 @@ test('same-size rewrites with changed torn tail do not reuse stale cache entries
   assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-1', 'id-5']);
 });
 
-test('large unchanged reads are substantially faster and appended rows remain visible', (t) => {
+test('large unchanged reads use the index structurally and remain faster', (t) => {
   const l = logs();
   const rows = [];
   let bytes = 0;
@@ -120,10 +139,20 @@ test('large unchanged reads are substantially faster and appended rows remain vi
   fs.writeFileSync(l.file, rows.join(''));
   resetCoordinationCache();
   const time = (fn) => { const start = process.hrtime.bigint(); fn(); return Number(process.hrtime.bigint() - start) / 1e6; };
-  const cold = time(() => { resetCoordinationCache(); readCoordination({ ...l, limit: 0 }); });
-  const warm = time(() => readCoordination({ ...l, limit: 0 }));
-  assert.ok(warm < cold / 20, `expected warm ${warm.toFixed(1)}ms < cold/20 ${cold.toFixed(1)}ms`);
-  fs.appendFileSync(l.file, Array.from({ length: 10 }, (_, i) => JSON.stringify(event(200000 + i)) + '\n').join(''));
-  assert.equal(readCoordination({ ...l, limit: 10 }).events.length, 10);
-  t.diagnostic(`20 MiB log cold=${cold.toFixed(1)}ms warm=${warm.toFixed(1)}ms`);
+  const cold = time(() => { resetCoordinationCache(); readCoordination({ ...l, limit: 50 }); });
+  const warmRead = countReadSyncBytes(() => readCoordination({ ...l, limit: 50 }));
+  const warm = time(() => readCoordination({ ...l, limit: 50 }));
+  const selectedBytes = jsonlPayloadBytes(rows.slice(-50));
+  assert.ok(warmRead.bytes <= selectedBytes + 8 * 1024, `expected warm read ${warmRead.bytes} bytes <= selected ${selectedBytes} + 8 KiB`);
+  assert.ok(warm < cold / 5, `expected warm ${warm.toFixed(1)}ms < cold/5 ${cold.toFixed(1)}ms`);
+
+  const appended = Array.from({ length: 10 }, (_, i) => JSON.stringify(event(200000 + i)) + '\n');
+  const appendedBytes = appended.reduce((total, row) => total + Buffer.byteLength(row), 0);
+  fs.appendFileSync(l.file, appended.join(''));
+  const appendedRead = countReadSyncBytes(() => readCoordination({ ...l, limit: 50 }));
+  assert.equal(appendedRead.value.events.length, 50);
+  const selectedAfterAppendBytes = jsonlPayloadBytes([...rows.slice(-40), ...appended]);
+  assert.ok(appendedRead.bytes <= appendedBytes + selectedAfterAppendBytes + 8 * 1024, `expected appended read ${appendedRead.bytes} bytes <= appended ${appendedBytes} + selected ${selectedAfterAppendBytes} + 8 KiB`);
+  assert.deepEqual(appendedRead.value.events.slice(-10).map((e) => e.id), appended.map((row) => JSON.parse(row).id));
+  t.diagnostic(`20 MiB log cold=${cold.toFixed(1)}ms warm=${warm.toFixed(1)}ms warmRead=${warmRead.bytes}B appendedRead=${appendedRead.bytes}B`);
 });
