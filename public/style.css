@@ -2819,9 +2819,17 @@ html[data-theme="light"] .orbit-ring:after,html[data-theme="light"] .exec-pulse,
 
 .agent-source{display:block;color:var(--faint);font-size:var(--fs-2,10.5px);line-height:1.35}
 .agent-source.pending{color:var(--amber)}
-select[data-project-owner].pending{color:var(--amber)}
-.owner-badge{margin-left:6px}
-.owner-badge.pending{color:var(--amber)}
+select[data-project-role].pending{color:var(--amber);border-color:var(--amber)}
+.project-roles{display:flex;gap:4px 10px;align-items:center;flex-wrap:wrap}
+.role-pick{display:inline-flex;align-items:center;gap:4px}
+.role-key{font-weight:600;font-size:11px;color:var(--faint)}
+.role-saved{display:inline-grid;place-items:center;width:15px;height:15px;border:1px solid var(--amber);border-radius:50%;color:var(--amber);font-size:10px;font-style:italic;cursor:help}
+.pending-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);margin-left:6px;vertical-align:middle}
+.runs-last{display:block;color:var(--faint);font-size:var(--fs-2,10.5px);line-height:1.35}
+@media(max-width:700px){
+  .project-roles{flex-direction:column;align-items:stretch}
+  .role-pick select{flex:1;min-width:0}
+}
 
 #assign-validation{margin-top:10px}
 #projects-progress{margin-top:10px}
