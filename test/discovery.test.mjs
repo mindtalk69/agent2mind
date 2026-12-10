@@ -118,7 +118,7 @@ test('aider is offered with a template-ready one-shot command', () => {
   assert.equal(out[0].headless.command, 'aider --yes-always --no-auto-commits --no-pretty --no-stream --message "$prompt"');
   assert.equal(out[0].headless.run.at(-1), '--message');
   assert.equal(out[0].dispatchable, true, 'generic dispatcher can run the template');
-  assert.match(out[0].flagNote, /openai\.azure\.com/);
+  assert.match(DISCOVERABLE.find((k) => k.id === 'aider').flagNote, /openai\.azure\.com/);
   assert.match(out[0].orNote, /aider branch/);
 });
 
