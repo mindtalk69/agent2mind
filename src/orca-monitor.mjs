@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { execFile } from 'node:child_process';
+import { execFileAsync } from './exec-file.mjs';
 import { which } from './scan.mjs';
 import { ORCA_AGENT } from './orca-deploy.mjs';
 import { redactSecrets } from './strategy.mjs';
@@ -25,17 +25,19 @@ export function resolveOrcaBin(env = process.env, find = which) {
   return bare;
 }
 
-export function orcaExec(bin, args, timeout = 8000) {
+export async function orcaExec(bin, args, timeout = 8000) {
   const verb = args[0] === 'orchestration' ? args[1] : args[0];
-  if (!READ_ONLY.has(verb)) return Promise.resolve({ ok: false, json: null, error: 'refusing non-read-only Orca command: ' + verb });
-  return new Promise((resolve) => {
-    execFile(bin, [...args, '--json'], { timeout, maxBuffer: 8 << 20, encoding: 'utf8' }, (err, stdout, stderr) => {
-      let json = null;
-      try { json = JSON.parse(stdout || ''); } catch {}
-      if (json) return resolve({ ok: json.ok !== false, json, error: json.ok === false ? errorText(json) : null });
-      resolve({ ok: false, json: null, error: redactSecrets(String(stderr || (err && err.message) || 'no JSON from orca').trim().slice(-300)) });
-    });
+  if (!READ_ONLY.has(verb)) return { ok: false, json: null, error: 'refusing non-read-only Orca command: ' + verb };
+  const { stdout, stderr, message } = await execFileAsync(bin, [...args, '--json'], {
+    timeout, maxBuffer: 8 << 20, encoding: 'utf8'
+  }).catch((error) => {
+    if (error.stdout === undefined) throw error;
+    return error;
   });
+  let json = null;
+  try { json = JSON.parse(stdout || ''); } catch {}
+  if (json) return { ok: json.ok !== false, json, error: json.ok === false ? errorText(json) : null };
+  return { ok: false, json: null, error: redactSecrets(String(stderr || message || 'no JSON from orca').trim().slice(-300)) };
 }
 
 // Prefer the stable code (e.g. no_active_sender_terminal) over the long message.
