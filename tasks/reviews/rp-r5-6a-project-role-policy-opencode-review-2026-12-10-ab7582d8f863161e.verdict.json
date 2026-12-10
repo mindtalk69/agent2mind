@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-6a-project-role-policy",
+  "base": "433eb56ce7c6bb8ef2f98dc3e7984226ee4066e0",
+  "head": "885f2f5e6c3c69d69a8b8d1544adec12733ee124",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 1014,
+      "summary": "The new route matches single-segment project names only, unlike the orchestrator route above it.",
+      "details": "The regex /^\\/api\\/projects\\/([^/]+)\\/(decision|reviewer)$/ captures one path segment, while the\norchestrator route slices from the prefix to the '/orchestrator' suffix and therefore accepts\nproject names containing '/'. Scanned project names are directory basenames, so this is not\nobservable in practice, but the two sibling routes now parse the same shape differently."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/server.mjs",
+      "line": 1027,
+      "summary": "Validation error shape is { ok, error } where the adjacent orchestrator route uses { ok, errors }.",
+      "details": "The body-validation 400 returns errors: ['profile must be a string or null'] (array, matching the\norchestrator route) but the profile-resolution 400 returns the resolve() result's singular error\nstring. The shapes mirror the two different validators' return types, so it is defensible; just\nbe aware clients see error vs errors depending on which check failed."
+    }
+  ],
+  "checks": [
+    "git diff 433eb56..885f2f5 reviewed in full; only src/strategy.mjs, src/server.mjs, test/project-role-policy.test.mjs touched (no UI, no data/*.json, no dependency)",
+    "node --check src/strategy.mjs && node --check src/server.mjs -> passed",
+    "node --test test/project-role-policy.test.mjs test/profile-routes.test.mjs -> 22/22 passed",
+    "npm test -> 2570/2570 passed",
+    "Auth gate verified: the route sits after the shared authorized() check at the top of the handler, so an unauthenticated POST gets 401 (covered by the test)",
+    "Wipe fix verified by reading mergeParsedFleet: previously decision/reviewer fell into the rest spread of generated policy and the old hand-set values were dropped on every Apply; the new loop restores oldPolicy[key] when generated lacks the key and clears when fleetJson wrote an own undefined",
+    "Clear-through-Apply path verified: strategy null -> fleetJson writes own undefined -> mergeParsedFleet drops the key (neither set-branch fires when hasOwn(generated, key) is true) -> JSON.stringify omits it; Apply passes fleetJson output directly to mergeParsedFleet with no JSON round-trip, so the own-undefined marker survives (src/strategy.mjs:790)",
+    "Route semantics verified: 404 unknown project before profile checks, 400 for missing/non-string profile, 400 with resolve()'s error for an unknown profile, 200 writes strategy.json only and never touches fleet.json (applyRequired: true); test asserts strategy bytes unchanged after failed posts",
+    "saveStrategy/validateStrategy accepts the new project policy keys decision/reviewer (they are not among the validated fields, so the staged write cannot be rejected); orchestrator handling left byte-identical",
+    "Karpathy-guidelines check: surgical diff, reuses the resolve*/validate* helpers and the orchestrator route's staging pattern, one loop replaces three copies of the same if, tests cover set/clear/keep and the regression"
+  ],
+  "unverified": [
+    "End-to-end resolveDecisionProfile/resolveReviewerProfile behavior in a production roles.json that sets defaultDecisionProfile/defaultReviewerProfile (tests cover a roles.json with explicit profiles only)",
+    "Concurrent POST /api/projects/<name>/decision and Apply races (same write pattern as the pre-existing orchestrator route; loadStrategy read-modify-write is not atomic, unchanged by this diff)",
+    "Dashboard UI consumption of the new endpoints (no UI change was in scope and none was made)"
+  ],
+  "notes": "The diff carries policy.decision and policy.reviewer through strategy/Apply exactly like policy.orchestrator: fleetJson sets the key from a string, marks it undefined (own property, omitted from JSON) on null, and omits it when absent; mergeParsedFleet sets, clears, or keeps the old fleet.json value on that basis. The core claim of the task - hand-set fleet decision/reviewer values were wiped by Apply because they landed in the rest spread and were never restored - is confirmed by reading the old mergeParsedFleet and is covered by both the unit test (set/clear/keep) and the integration test (Apply preserves manual-decision/manual-reviewer). The endpoint mirrors the orchestrator route's staging semantics with the right resolve() per key, correct status codes and auth. Full suite is green. Two note-level shape/consistency observations only; no blocking findings."
+}

@@ -1,0 +1,21 @@
+{
+  "verdict": "accept",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "rp-r5-6a-project-role-policy",
+  "base": "433eb56ce7c6bb8ef2f98dc3e7984226ee4066e0",
+  "head": "885f2f5e6c3c69d69a8b8d1544adec12733ee124",
+  "findings": [],
+  "checks": [
+    "Confirmed checkout HEAD is the requested reviewed head and the initial worktree was clean. Inspected the exact base-to-head diff and surrounding strategy generation, merge, Apply planning, profile resolution, persistence, and server authentication code.",
+    "Confirmed the implementation changes only src/strategy.mjs, src/server.mjs, and test/project-role-policy.test.mjs; no UI, data/*.json, or dependency changes.",
+    "git diff --check 433eb56ce7c6bb8ef2f98dc3e7984226ee4066e0 885f2f5e6c3c69d69a8b8d1544adec12733ee124 -> passed.",
+    "node --check src/strategy.mjs && node --check src/server.mjs -> passed.",
+    "node --test test/project-role-policy.test.mjs test/profile-routes.test.mjs -> 22 passed, 0 failed. Covers both keys' set/null-clear/absent-preserve semantics, real Apply preservation of hand-set fleet values, endpoint 401/404/400 responses, unknown profiles, and successful strategy-only staging and clearing.",
+    "npm test -> 2570 passed, 0 failed, 0 skipped, including existing orchestrator regression coverage. No separate lint script is configured in package.json."
+  ],
+  "unverified": [
+    "No live production Apply or external decision/reviewer provider execution was attempted; HTTP and Apply verification used the tests' isolated temporary fixtures.",
+    "The focused HTTP tests stage selected names and null without subsequently applying those staged values. Their set/clear persistence is covered by fleetJson/mergeFleet unit tests and inspection of the shared Apply planning path, rather than an additional end-to-end POST-selection-to-Apply test."
+  ],
+  "notes": "Independent review against the supplied acceptance criteria and .agents/skills/karpathy-guidelines/SKILL.md. No actionable findings. The change extends the existing orchestrator policy mechanism: a nonempty string sets the key, explicit null becomes an own undefined clear marker, and an absent generated key preserves the existing fleet value. Orchestrator and allowOwnerLane behavior remain unchanged. Both new routes reuse the existing profile resolvers, run behind the shared authentication and same-origin checks, preserve other project configuration, and require a later Apply. No implementation files were edited."
+}
