@@ -1,0 +1,183 @@
+// Live coordination snapshot cache (stall fix 2): the dashboard must serve
+// repeated polls from a stat-signature cache instead of replaying the
+// coordination logs on every request.
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  coordinationSignature,
+  defaultCoordinationLog,
+  sharedCoordinationLog,
+} from '../src/coordination.mjs';
+
+const TOKEN = 'live-cache-test';
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const coordEvent = (id, objective, project, at = new Date().toISOString()) => ({
+  id, at, type: 'objective.submitted', project, objective,
+  correlationId: `corr-${id}`, handoffId: `fleet/${project}/corr-${id}`,
+});
+const inboxEvent = (id, detail, at = new Date().toISOString()) => ({
+  id, at, type: 'supervision.report', status: 'blocked', severity: 'high',
+  detail, project: 'cache-probe', correlationId: `corr-${id}`,
+});
+
+describe('coordinationSignature', () => {
+  it('uses the same default paths as readCoordination and stats, not reads', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-sig-'));
+    const file = path.join(dir, 'coordination.jsonl');
+    const shared = path.join(dir, 'shared.jsonl');
+    process.env.AGENT2MIND_COORDINATION_LOG = file;
+    process.env.AGENT2MIND_SHARED_COORDINATION_LOG = shared;
+    try {
+      assert.equal(defaultCoordinationLog(), file);
+      assert.equal(sharedCoordinationLog(), shared);
+      fs.writeFileSync(file, JSON.stringify(coordEvent('a', 'probe A', 'cache-probe')) + '\n');
+      const sig = coordinationSignature();
+      assert.equal(sig, coordinationSignature({ file, shared }));
+      // The size segment matches the file on disk: the signature observes
+      // metadata, never content.
+      const size = fs.statSync(file).size;
+      assert.ok(sig.includes(`:${size}:`), `signature carries size ${size}: ${sig}`);
+      assert.equal(sig, coordinationSignature(), 'stable while the logs are untouched');
+      fs.appendFileSync(file, JSON.stringify(coordEvent('b', 'probe B', 'cache-probe')) + '\n');
+      assert.notEqual(coordinationSignature(), sig, 'an append changes the signature');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      delete process.env.AGENT2MIND_COORDINATION_LOG;
+      delete process.env.AGENT2MIND_SHARED_COORDINATION_LOG;
+    }
+  });
+
+  it('reports a missing log as -', () => {
+    const missing = path.join(os.tmpdir(), `a2m-missing-${process.pid}.jsonl`);
+    assert.equal(coordinationSignature({ file: missing, shared: null }), '-|-');
+  });
+});
+
+describe('live coordination cache (server)', () => {
+  let root; let child; let base; let coord; let shared; let inbox;
+  const headers = { authorization: `Bearer ${TOKEN}` };
+  const getCoordination = async () => {
+    const response = await fetch(`${base}/api/coordination`, { headers });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const getNotices = async () => {
+    const response = await fetch(`${base}/api/notices`, { headers });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+
+  before(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'a2m-live-cache-'));
+    coord = path.join(root, 'coordination.jsonl');
+    shared = path.join(root, 'shared.jsonl');
+    inbox = path.join(root, 'inbox.jsonl');
+    fs.writeFileSync(coord, JSON.stringify(coordEvent('a', 'probe A', 'cache-probe')) + '\n');
+    fs.writeFileSync(shared, '');
+    fs.writeFileSync(inbox, JSON.stringify(inboxEvent('i1', 'Worker failed on probe')) + '\n');
+
+    const listener = net.createServer();
+    await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
+    const { port } = listener.address();
+    await new Promise((resolve) => listener.close(resolve));
+    base = `http://127.0.0.1:${port}`;
+    const preload = path.join(root, 'no-network.mjs');
+    fs.writeFileSync(preload, 'globalThis.fetch = async () => { throw Error("Unexpected external request"); };');
+    child = spawn(process.execPath, ['--import', preload, 'src/server.mjs'], {
+      cwd: new URL('..', import.meta.url),
+      stdio: 'ignore',
+      env: {
+        ...process.env, HOST: '127.0.0.1', PORT: String(port), A2M_TOKEN: TOKEN,
+        A2M_ASSESSMENTS: 'off', A2M_FLEET_AUDIT: 'off', A2M_GEO_REFRESH: 'off',
+        A2M_CAPABILITY_REGISTRY: 'off',
+        AGENT2MIND_DATA: root, AGENT2MIND_STATE: root,
+        AGENT2MIND_AGENT_HOME: root, AGENT2MIND_PROJECT_ROOTS: root,
+        AGENT2MIND_COORDINATION_LOG: coord,
+        AGENT2MIND_SHARED_COORDINATION_LOG: shared,
+        AGENT2MIND_COORDINATION_INBOX: inbox,
+        OPENROUTER_API_KEY: '',
+      },
+    });
+    const exit = once(child, 'exit');
+    let ready = false;
+    for (let i = 0; i < 200 && child.exitCode === null; i++) {
+      try { await fetch(base, { signal: AbortSignal.timeout(500) }); ready = true; break; }
+      catch { await delay(50); }
+    }
+    assert.ok(ready, 'dashboard server started');
+    void exit;
+  });
+
+  after(() => {
+    child?.kill();
+    try {
+      for (const file of [coord, shared, inbox]) fs.chmodSync(file, 0o600);
+    } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('serves repeats from cache, sees appends, and re-derives after the TTL', async () => {
+    const first = await getCoordination();
+    assert.equal(first.ok, true);
+    assert.ok(Array.isArray(first.handoffs));
+    assert.equal(first.handoffs.length, 1);
+    assert.equal(first.handoffs[0].objective, 'probe A');
+
+    // Unreadable logs, unchanged signature: a cache hit must not re-read,
+    // so the snapshot still carries event A instead of read warnings/empties.
+    fs.chmodSync(coord, 0o000);
+    fs.chmodSync(shared, 0o000);
+    const cached = await getCoordination();
+    assert.equal(cached.handoffs.length, 1);
+    assert.equal(cached.handoffs[0].objective, 'probe A');
+    assert.deepEqual(cached.warnings, first.warnings);
+
+    // An append changes the signature, so the next poll sees the new event.
+    fs.chmodSync(coord, 0o600);
+    fs.chmodSync(shared, 0o600);
+    fs.appendFileSync(coord, JSON.stringify(coordEvent('b', 'probe B', 'cache-probe-2')) + '\n');
+    const grown = await getCoordination();
+    assert.equal(grown.handoffs.length, 2);
+    assert.deepEqual(
+      new Set(grown.handoffs.map((h) => h.objective)),
+      new Set(['probe A', 'probe B']),
+    );
+
+    // After the TTL the value is re-derived even when the signature is
+    // unchanged: with the logs unreadable the re-read yields no handoffs.
+    fs.chmodSync(coord, 0o000);
+    fs.chmodSync(shared, 0o000);
+    await delay(5500);
+    const expired = await getCoordination();
+    assert.equal(expired.handoffs.length, 0);
+    fs.chmodSync(coord, 0o600);
+    fs.chmodSync(shared, 0o600);
+  });
+
+  it('caches the inbox read but derives notices fresh per request', async () => {
+    const first = await getNotices();
+    assert.equal(first.ok, true);
+    assert.equal(first.notices.length, 1);
+
+    // Unreadable inbox, unchanged signature: the cached events still produce
+    // the same notice (only the per-request `at` timestamp moves).
+    fs.chmodSync(inbox, 0o000);
+    const cached = await getNotices();
+    assert.deepEqual(cached.notices, first.notices);
+    fs.chmodSync(inbox, 0o600);
+
+    // An append changes the inbox signature, so the next poll sees it,
+    // derived with the request's own now/dismissed options.
+    fs.appendFileSync(inbox, JSON.stringify(inboxEvent('i2', 'Another worker failed')) + '\n');
+    const grown = await getNotices();
+    assert.equal(grown.notices.length, 2);
+  });
+});

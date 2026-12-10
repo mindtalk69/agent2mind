@@ -100,6 +100,21 @@ export function sharedCoordinationLog() {
   return process.env.AGENT2MIND_SHARED_COORDINATION_LOG || P.dataFile('coordination.jsonl');
 }
 
+// Cheap change detector for the live snapshot cache in src/server.mjs: one
+// `dev:ino:size:mtimeMs` segment per log, from `fs.statSync`. No file content
+// is read, so an unchanged log costs two stats instead of a full replay.
+// A missing log (or a null path) contributes `-`.
+export function coordinationSignature({ shared = sharedCoordinationLog(), file = defaultCoordinationLog() } = {}) {
+  const segment = (target) => {
+    if (!target) return '-';
+    try {
+      const stat = fs.statSync(path.resolve(target));
+      return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+    } catch { return '-'; }
+  };
+  return `${segment(shared)}|${segment(file)}`;
+}
+
 // Supervisor reports are persisted separately so an inbox read does not have
 // to replay every coordination event. The service account may not be able to
 // write the repo's shared mirror; the private state path is always tried.
