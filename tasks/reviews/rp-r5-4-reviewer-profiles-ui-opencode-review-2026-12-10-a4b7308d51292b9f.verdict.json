@@ -1,0 +1,52 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-4-reviewer-profiles-ui",
+  "base": "56c205cda27c344f8de78c9b3c50164f9ccae9df",
+  "head": "959b14f7f22f030324e98d46170d6f5fe1ac278d",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 784,
+      "summary": "A successful save or delete drops the reviewer section's `invalid` map, so the warn line disappears even though the server still reports stored invalid profiles.",
+      "details": "The shared postSectionProfile assigns `section.data = { profiles: d.profiles, default: d.default }`, discarding `d.invalid`, which the reviewer-profiles POST 200 response does include (src/server.mjs returns `invalid: saved.invalidReviewerProfiles ?? {}`, and src/role-config.mjs deliberately keeps prior diagnostics across saves). Concretely: with an invalid legacy profile in roles.json, the GET renders the `.roles-gate warn` line; after the user then saves any new profile (or deletes one), the warn line vanishes while the stored invalid profile still exists on disk and the GET would report it again. A page reload restores the line, so the server state is never wrong — it is a client-side state inconsistency on the success path introduced by this section's new use of `invalid` in section.data. A fix belongs in the shared handler (carry `d.invalid` through when present) or in a section hook, not in a reviewer-only copy of postSectionProfile."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 1020,
+      "summary": "On browsers without URL.canParse the endpoint check rejects every value, including valid http(s) URLs.",
+      "details": "`typeof URL !== 'undefined' && URL.canParse ? URL.canParse(endpoint) : false` falls back to false when URL.canParse is undefined (Safari < 17.4, Chrome < 120, Firefox < 122), so such a browser blocks the POST with 'Endpoint must start with http:// or https://' for a perfectly valid URL — a functional regression versus the old regex check on those browsers. The try/catch already wraps the block, so `new URL(endpoint)` alone would parse-check on every browser and canParse is redundant. The step 3 review note asked for the URL.canParse rule and the brief prescribes it, so this only records the graceful-degradation gap; all evergreen browsers are unaffected and the server stays the authority."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 1162,
+      "summary": "A Mode switch clears field errors but leaves a stale status-line text (e.g. 'Saved profile X' or a server 400 message) in place.",
+      "details": "The onChange hook resets section.fieldErrors and re-renders, but does not touch section.status. The step 3 note about stale status was scoped to client field-check failures, which this diff does clear (submit handler sets an empty status before repaint). Purely cosmetic for the toggle path; the next submit repaints the status either way."
+    }
+  ],
+  "checks": [
+    "node --check public/roles.js -> passed",
+    "node --test test/reviewer-profiles-ui.test.mjs test/decision-profiles-ui.test.mjs test/profiles-component-ui.test.mjs test/orchestrator-profiles-ui.test.mjs test/roles-ui.test.mjs -> 90 pass, 0 fail",
+    "npm test -> 2550 pass, 0 fail",
+    "git diff base..head --name-only -> only public/roles.js, test/reviewer-profiles-ui.test.mjs, test/decision-profiles-ui.test.mjs (no server/API/schema change, no data/*.json touched, no new dependency)",
+    "Contract check against src/server.mjs reviewer-profiles routes: GET returns { ok, profiles, default, modes, invalid }; POST 400 carries errors[] to the status line, 409 carries error + projects[] (delete flow), delete posts { name, profile: null }, default deletion blocked client-side (canDelete) and server-side (400), and the load() failure path keeps the built-in default row { mode: 'lanes' } matching the server's implicit profile",
+    "Compared the client validate()/read() against src/reviewer-profile.mjs validateReviewerProfile: dedicated requires non-empty agent (never hermes/jev) and model; read() always emits fallback 'hold'|'lanes' so the server's fallback rule cannot fail via the UI; lanes posts { mode: 'lanes' } only, matching 'lanes mode only supports the mode field'",
+    "Traced the Mode-toggle draft lifecycle: the delegated change listener dispatches by section form id and returns; onChange rebuilds section.draft from live DOM values with pick() falling back to the previous draft for fields absent from the DOM, so a lanes round-trip restores typed agent/model and the typed name; in edit mode the disabled name input still yields editName and section.editName is untouched, so submit posts under the edited name; Cancel (now shown when editing || draft) clears editName, draft and fieldErrors",
+    "Confirmed the three step 3 review notes are folded in: Cancel renders in add mode once a draft exists and the decision tests now assert the button's real presence/absence instead of clicking a fabricated element; a client field-check failure clears the section status before repaint (reviewer and decision both tested); the decision endpoint check uses URL.canParse plus an http:/https: protocol check, so 'http://exa mple.com' is rejected client-side while 'ftp://x' still fails the protocol test",
+    "Verified the orchestrator fixture is unaffected: profiles-component-ui compares the section HTML byte-identically to test/fixtures/orchestrator-profiles-section.html in both add and edit modes, and the (editing || draft) Cancel change is a no-op when neither exists; fixture file untouched",
+    "Checked escaping: every interpolated user value (profile names, agent, model, mode options, invalid names and error texts) passes through esc(); markup-containing fixtures assert no raw <script>/<img>/<boom> reaches the section HTML",
+    "Checked the warn-line placement: afterTable renders between </table> and <form>, uses the existing .roles-gate.warn classes, and is gated on non-empty invalid entries"
+  ],
+  "unverified": [
+    "Real-browser behavior: the review ran the vm-based DOM harnesses only; focus handling, native select rendering, disabled-input value reads and form submission were not exercised in an actual browser",
+    "Browsers lacking URL.canParse (see N1) were not executed; the fallback branch is reasoned from code, not run",
+    "Live roles.json shapes beyond the fixtures (e.g. a profiles map produced by a future server version with extra fields, or the exact normalization of pre-existing invalid entries on this machine's real data)"
+  ],
+  "notes": "The diff implements the R5 step 4 brief within scope: the Reviewer profiles section is built entirely on the shared profilesSection renderer (columns, dedicated-only fields, client checks mirroring src/reviewer-profile.mjs, canDelete excluding 'default', the invalid warn line under the table, GET in load() with a built-in default on failure), the Mode toggle re-renders from a form-value draft through one delegated change listener dispatched by section, and the three step 3 review notes are folded in as specified (add-mode Cancel shown when a draft exists and asserted for real in the tests, stale status cleared on client field-check failure, URL.canParse + protocol endpoint check). Acceptance criteria are covered by the new 20-test reviewer suite plus the extended decision tests; the orchestrator fixture suites pass unchanged. Constraints honored: only the three Files changed, no server/API/schema change, no data/*.json edits, no new dependency. All three findings are non-blocking: S1 is a success-path UI state inconsistency worth a small follow-up in the shared postSectionProfile, N1 a legacy-browser degradation gap, N2 cosmetic."
+}
