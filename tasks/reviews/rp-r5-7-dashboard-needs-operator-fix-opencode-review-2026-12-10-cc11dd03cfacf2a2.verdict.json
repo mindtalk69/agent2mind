@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-7-dashboard-needs-operator-fix",
+  "base": "f854e031759598635573af11c36a374c36175324",
+  "head": "6cfae31c79a5701fe666889bd9ebae83de183775",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/needs-operator-ui.test.mjs",
+      "line": 107,
+      "summary": "One pre-existing assertion was modified to track the new h2-in-summary markup.",
+      "details": "The deliverable said 'existing assertions unchanged', but the regex\n/<summary>Fleet map<\\/summary>/ was replaced with /<summary><h2[^>]*>Fleet map<\\/h2><\\/summary>/.\nThis is required by the index.html fix and the replacement still asserts the same semantics\n(a summary containing 'Fleet map'), so it is an adaptation, not a weakening. The other\npre-existing assertions in the file are untouched."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/index.html",
+      "line": 142,
+      "summary": "The h2 carries an inline style that duplicates the new style.css rule.",
+      "details": "public/style.css adds `.dash-map-details summary h2{display:inline;font-size:inherit;\nfont-weight:inherit;margin:0}` and the markup also sets the same properties inline. Harmless\nbelt-and-braces (keeps the summary rendering identical even if the stylesheet fails to load or\nis stale in a cache), but it is duplication. Heading content inside <summary> is allowed by the\nHTML content model, and the dashboard already uses h2 panel headings, so the heading level fits\nthe document outline."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 11465,
+      "summary": "The try/catch guard silently swallows all renderNeedsOperator errors.",
+      "details": "A genuine bug inside renderNeedsOperator is now invisible at this call site. This matches\nthe established pattern of the other two call sites (app.js:3800 and app.js:11006, both guarded\nwith the same comment before this change), so it is consistent and intentional; the review gate\ncounts all three sites as guarded."
+    }
+  ],
+  "checks": [
+    "node --check public/app.js -> passed (no syntax errors)",
+    "node --test test/needs-operator-ui.test.mjs -> 11/11 passed, including the three new tests (capture-phase listener regex, localStorage round-trip with non-bubbling toggle, all 3 call sites guarded)",
+    "npm test -> 2591 passed, 0 failed",
+    "git diff base..head -> only public/app.js, public/index.html, public/style.css and test/needs-operator-ui.test.mjs touched; no data/*.json, no server/API change, no new dependency",
+    "grep confirmed exactly 3 renderNeedsOperator() call sites, all wrapped in try/catch; function definition not re-counted",
+    "reviewed the toggle handler: capture-phase document listener + closest('.dash-map-details') filter + localStorage.setItem is correct because the toggle event does not bubble (document-level bubble listener never fires); non-bubbling events still traverse the capture phase, so a third-arg true is the minimal fix",
+    "reviewed syncDashMapDetails (app.js:11711, unchanged in this diff): it restores d.open from 'a2m-dash-map-open' on load via renderGeoPanel; the round-trip test exercises the real handler and the real sync function source",
+    "checked no other code renders the 'Fleet map' summary dynamically (only a title string at app.js:2605, unrelated)"
+  ],
+  "unverified": [
+    "Actual browser event propagation of the capture-phase toggle listener and visual rendering of the h2 inside the summary: the tests extract and execute the real source slices but no live DOM/browser was exercised in this environment",
+    "Behavior in private-browsing mode where localStorage throws: both handler and sync are wrapped in try/catch, and the markup default (open) is retained, but this was not exercised in a real browser"
+  ],
+  "notes": "The diff is minimal and surgical: one guarded call site, a capture-phase third argument on the\ntoggle listener, an h2 inside the map summary with matching CSS, and three new tests. The\nacceptance criteria are met: a non-bubbling toggle stores state (the test drives the real handler\nwith a non-bubbling synthetic event and the real sync function restores '0' as closed, '1' as open,\nand no entry as the open default), the summary contains an h2 'Fleet map', all renderNeedsOperator\ncall sites are guarded, and the full suite is green with no new dependencies. The three note\nfindings are style/consistency observations that do not block acceptance."
+}
