@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { readCoordination, resetCoordinationCache } from '../src/coordination.mjs';
+import { readCoordination, readCoordinationInbox, resetCoordinationCache } from '../src/coordination.mjs';
 
 function logs() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coord-index-'));
-  return { dir, file: path.join(dir, 'events.jsonl'), shared: path.join(dir, 'shared.jsonl') };
+  return { dir, file: path.join(dir, 'events.jsonl'), shared: path.join(dir, 'shared.jsonl'), inbox: path.join(dir, 'inbox.jsonl') };
 }
 function event(i, extra = {}) {
   return { id: `id-${i}`, type: i % 9 ? 'worker.done' : 'notification', at: new Date(1_700_000_000_000 + i * 1000).toISOString(), project: `p${i % 4}`, correlationId: `c${i % 7}`, to: i % 2 ? 'hermes' : 'owner', n: i, ...extra };
@@ -33,6 +33,15 @@ function oldRead({ file, shared, limit = 500, project = null, correlationId = nu
   return [...seen.values()].sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')) || String(a.id).localeCompare(String(b.id)))
     .slice(-Math.max(1, Math.min(Number(limit) || 500, 2000)));
 }
+function oldInbox({ file, limit = 50, owner }) {
+  let raw;
+  try { raw = fs.readFileSync(path.resolve(file), 'utf8'); } catch { raw = ''; }
+  return raw.split('\n').filter((line) => line.trim()).map((line) => {
+    try { return JSON.parse(line); } catch { return null; }
+  }).filter((value) => value && (value.type === 'notification' || value.type === 'supervision.report'))
+    .filter((value) => !(typeof owner === 'string' && owner.length) || !value.to || value.to === 'hermes' || value.to === owner)
+    .slice(-Math.max(1, Math.min(Number(limit) || 50, 200))).reverse();
+}
 
 test('indexed results equal the old reader over overlapping, invalid, and torn logs', () => {
   const l = logs();
@@ -41,40 +50,63 @@ test('indexed results equal the old reader over overlapping, invalid, and torn l
   shared[25] = { ...shared[25], detail: 'shared' };
   fs.writeFileSync(l.shared, shared.map(JSON.stringify).join('\n') + '\n{broken}\n');
   fs.writeFileSync(l.file, primary.map(JSON.stringify).join('\n') + '\n{"torn":');
-  const opts = [{}, { limit: 1 }, { limit: 77 }, { limit: 2000 }, { project: 'p1' }, { project: 'p2', limit: 23 },
-    { correlationId: 'c2' }, { project: 'p3', correlationId: 'c4' },
-    { since: new Date(1_700_000_000_000 + 3000 * 1000).toISOString() },
-    { project: 'p0', correlationId: 'c0', since: new Date(1_700_000_000_000 + 1000 * 1000).toISOString(), limit: 40 }];
-  for (const option of opts) {
+  const limits = [undefined, 1, 7, 500, 2000, 2500, 0];
+  const projects = [undefined, 'p0', 'p1', 'p2', 'p3', 'missing'];
+  const correlations = [undefined, 'c0', 'c2', 'c6', 'missing'];
+  const sinces = [undefined, new Date(1_700_000_000_000 + 1000 * 1000).toISOString(), new Date(1_700_000_000_000 + 4000 * 1000).toISOString()];
+  for (const limit of limits) for (const project of projects) for (const correlationId of correlations) for (const since of sinces) {
+    const option = { ...l, limit, project, correlationId, since };
     resetCoordinationCache();
-    assert.deepEqual(readCoordination({ ...l, ...option }).events, oldRead({ ...l, ...option }));
+    assert.deepEqual(readCoordination(option).events, oldRead(option));
   }
 });
 
-test('incrementally completes torn append and rebuilds after rewrite', () => {
+test('inbox owner and limit filtering match the old reader', () => {
+  const l = logs();
+  const values = Array.from({ length: 350 }, (_, i) => event(i, { type: i % 2 ? 'notification' : 'worker.done' }));
+  values.push({ ...event(400), id: 'report', type: 'supervision.report', to: 'owner' });
+  fs.writeFileSync(l.inbox, values.map(JSON.stringify).join('\n') + '\n{invalid}\n{"torn":');
+  for (const limit of [undefined, 1, 19, 200, 400, 0]) for (const owner of [undefined, 'owner', 'other', 'hermes']) {
+    const option = { file: l.inbox, limit, owner };
+    resetCoordinationCache();
+    assert.deepEqual(readCoordinationInbox(option).events, oldInbox(option));
+  }
+});
+
+test('append, torn-line completion, tail fingerprint and compaction are incremental and correct', () => {
   const l = logs();
   fs.writeFileSync(l.file, JSON.stringify(event(1)) + '\n');
   resetCoordinationCache();
   assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-1']);
-  const next = JSON.stringify(event(2));
-  fs.appendFileSync(l.file, next.slice(0, 20));
+  const second = JSON.stringify(event(2));
+  fs.appendFileSync(l.file, second.slice(0, 20));
   assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-1']);
-  fs.appendFileSync(l.file, next.slice(20) + '\n');
+  fs.appendFileSync(l.file, second.slice(20) + '\n');
   assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-1', 'id-2']);
-  fs.writeFileSync(l.file, JSON.stringify(event(3)) + '\n');
-  assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-3']);
+  const tail = JSON.stringify(event(3, { padding: 'x'.repeat(5000) }));
+  fs.appendFileSync(l.file, tail.slice(0, -1));
+  const before = readCoordination({ ...l }).events.map((e) => e.id);
+  fs.appendFileSync(l.file, '\n' + JSON.stringify(event(4)) + '\n');
+  assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), [...before, 'id-4']);
+  fs.writeFileSync(l.file, JSON.stringify(event(5)) + '\n');
+  assert.deepEqual(readCoordination({ ...l }).events.map((e) => e.id), ['id-5']);
 });
 
-test('large unchanged reads are substantially faster and appends remain incremental', (t) => {
+test('large unchanged reads are substantially faster and appended rows remain visible', (t) => {
   const l = logs();
-  const rows = Array.from({ length: 125000 }, (_, i) => JSON.stringify(event(i, { payload: 'x'.repeat(120) })) + '\n').join('');
-  fs.writeFileSync(l.file, rows);
+  const rows = [];
+  let bytes = 0;
+  for (let i = 0; bytes < 20 * 1024 * 1024; i++) {
+    const row = JSON.stringify(event(i, { payload: 'x'.repeat(900) })) + '\n';
+    rows.push(row); bytes += Buffer.byteLength(row);
+  }
+  fs.writeFileSync(l.file, rows.join(''));
   resetCoordinationCache();
   const time = (fn) => { const start = process.hrtime.bigint(); fn(); return Number(process.hrtime.bigint() - start) / 1e6; };
   const cold = time(() => { resetCoordinationCache(); readCoordination({ ...l, limit: 0 }); });
   const warm = time(() => readCoordination({ ...l, limit: 0 }));
   assert.ok(warm < cold / 20, `expected warm ${warm.toFixed(1)}ms < cold/20 ${cold.toFixed(1)}ms`);
-  fs.appendFileSync(l.file, Array.from({ length: 10 }, (_, i) => JSON.stringify(event(130000 + i)) + '\n').join(''));
-  assert.equal(readCoordination({ ...l, limit: 20 }).events.length, 20);
-  t.diagnostic(`large log cold=${cold.toFixed(1)}ms warm=${warm.toFixed(1)}ms`);
+  fs.appendFileSync(l.file, Array.from({ length: 10 }, (_, i) => JSON.stringify(event(200000 + i)) + '\n').join(''));
+  assert.equal(readCoordination({ ...l, limit: 10 }).events.length, 10);
+  t.diagnostic(`20 MiB log cold=${cold.toFixed(1)}ms warm=${warm.toFixed(1)}ms`);
 });

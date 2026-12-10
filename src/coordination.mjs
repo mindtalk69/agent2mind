@@ -141,14 +141,42 @@ function readIndex(file, warnings) {
     const stat = fs.fstatSync(fd);
     if (stat.isDirectory()) throw Object.assign(new Error('path is a directory'), { code: 'EISDIR' });
     const snapshot = coordinationIndexes.get(file);
-    const sameFile = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino && stat.size >= snapshot.size;
-    if (sameFile && stat.size === snapshot.size && stat.mtimeMs === snapshot.mtimeMs) return snapshot.entries;
-    const probe = sameFile ? readFingerprintWindow(fd, snapshot.offset) : null;
-    const unchangedPrefix = sameFile && fingerprint(probe) === snapshot.fingerprint;
-    const reload = !sameFile || !unchangedPrefix || (stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs);
+    const sameIdentity = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino;
+    if (sameIdentity && stat.size === snapshot.size && stat.mtimeMs === snapshot.mtimeMs) return snapshot.entries;
+    if (sameIdentity && stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs) {
+      const probe = readFingerprintWindow(fd, snapshot.offset);
+      if (fingerprint(probe) === snapshot.fingerprint) {
+        coordinationIndexes.set(file, { ...snapshot, mtimeMs: stat.mtimeMs });
+        return snapshot.entries;
+      }
+    }
+    if (sameIdentity && stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs && fingerprint(readFingerprintWindow(fd, snapshot.offset)) !== snapshot.fingerprint) {
+      const data = readRange(fd, 0, stat.size);
+      if (data.length !== stat.size) throw new Error('short read');
+      const entries = [];
+      let start = 0;
+      for (let end; (end = data.indexOf(10, start)) !== -1; start = end + 1) {
+        const line = data.subarray(start, end);
+        if (!line.toString('utf8').trim()) continue;
+        try {
+          const event = JSON.parse(line.toString('utf8'));
+          if (event && event.type) entries.push({ id: event.id, at: event.at, type: event.type, project: event.project, correlationId: event.correlationId, to: event.to, start, length: end - start });
+        } catch { /* invalid complete line is indexed as skipped */ }
+      }
+      const tail = Buffer.from(data.subarray(start));
+      const offset = stat.size - tail.length;
+      coordinationIndexes.set(file, { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs,
+        offset, fingerprint: fingerprint(readFingerprintWindow(fd, offset)), tail, entries });
+      return entries;
+    }
+    const sameFile = sameIdentity && stat.size >= snapshot.size;
+    const probe = sameFile && stat.size > snapshot.size ? readFingerprintWindow(fd, snapshot.offset) : null;
+    const unchangedPrefix = sameFile && (stat.size === snapshot.size || fingerprint(probe) === snapshot.fingerprint);
+    const reload = !sameFile || !unchangedPrefix;
     const offset = reload ? 0 : snapshot.offset;
-    const data = readRange(fd, offset, stat.size - offset);
-    if (data.length !== stat.size - offset) throw new Error('short read');
+    const dataStart = reload ? 0 : snapshot.offset + snapshot.tail.length;
+    const data = readRange(fd, dataStart, stat.size - dataStart);
+    if (data.length !== stat.size - dataStart) throw new Error('short read');
     const previousTailLength = !reload ? snapshot.tail.length : 0;
     const raw = previousTailLength ? Buffer.concat([snapshot.tail, data]) : data;
     const entries = reload ? [] : snapshot.entries.slice();
@@ -158,13 +186,14 @@ function readIndex(file, warnings) {
       if (!line.toString('utf8').trim()) continue;
       try {
         const event = JSON.parse(line.toString('utf8'));
-        if (event && event.type) entries.push({ id: event.id, at: event.at, type: event.type, project: event.project, correlationId: event.correlationId, to: event.to, start: offset - previousTailLength + start, length: end - start });
+        if (event && event.type) entries.push({ id: event.id, at: event.at, type: event.type, project: event.project, correlationId: event.correlationId, to: event.to, start: dataStart - previousTailLength + start, length: end - start });
       } catch { /* invalid complete line is indexed as skipped */ }
     }
     const tail = Buffer.from(raw.subarray(start));
-    const fingerprintData = reload || data.length >= 4096 ? data : Buffer.concat([probe, data]);
+    const newOffset = stat.size - tail.length;
+    const fingerprintData = readFingerprintWindow(fd, newOffset);
     coordinationIndexes.set(file, { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs,
-      offset: stat.size - tail.length, fingerprint: fingerprint(fingerprintData), tail, entries });
+      offset: newOffset, fingerprint: fingerprint(fingerprintData), tail, entries });
     return entries;
   } catch (e) {
     if (e && e.code !== 'ENOENT') warnings.push(`${file}: ${e.code || e.message}`);
