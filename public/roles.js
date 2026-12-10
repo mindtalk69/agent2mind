@@ -609,7 +609,7 @@
     userEdited = {};
     effortDraft = {};
     el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer') +
-      '<div id="orchestrator-profiles"></div><div id="decision-profiles"></div>';
+      '<div id="orchestrator-profiles"></div><div id="decision-profiles"></div><div id="reviewer-profiles"></div>';
     for (const id of ORDER) paintStatus(id);
     baseline = snapshot();
     markDirty(false);
@@ -712,16 +712,18 @@
     const editing = (editName && Object.hasOwn(map, editName)) ? map[editName] : null;
     const st = status || { kind: '', text: '' };
     const stCls = st.kind ? `rp-status ${st.kind}` : 'rp-status';
+    const afterTable = (typeof options.afterTable === 'function' ? options.afterTable(state) : '') || '';
     return `<section class="roles-profiles" aria-label="${esc(options.title)}">` +
       `<h3>${esc(options.title)}</h3>` +
       `<p class="rp-sub">${esc(options.sub)}</p>` +
       `<table class="rp-table"><caption class="sr-only">${esc(options.title)}</caption>` +
       `<thead><tr>${options.columns.map((c) => `<th scope="col">${esc(c.label)}</th>`).join('')}<th scope="col">Actions</th></tr></thead>` +
       `<tbody>${rows}</tbody></table>` +
+      afterTable +
       `<form id="${ids.form}" class="rp-form">` +
       options.fields.map((f) => f.render(editing, editName, draft)).join('') +
       `<div class="rp-actions"><button type="submit" class="btn">${editing ? 'Save profile' : 'Add profile'}</button>` +
-      (editing ? `<button type="button" class="btn ghost" ${ids.cancel}>Cancel</button>` : '') +
+      ((editing || draft) ? `<button type="button" class="btn ghost" ${ids.cancel}>Cancel</button>` : '') +
       `</div></form>` +
       `<p class="${stCls}" id="${ids.status}" role="status">${esc(st.text)}</p>` +
       `</section>`;
@@ -743,6 +745,7 @@
   function renderProfiles() {
     renderSection(orchestratorSection);
     renderSection(decisionSection);
+    renderSection(reviewerSection);
   }
 
   function setSectionStatus(section, kind, text) {
@@ -901,6 +904,9 @@
   // its 400 errors[] go to the section status line.
   let decisionProviders = ['jev', 'mai-decision', 'h2o-lightning', 'laya-local', 'laya-service'];
   let decisionMaxFallback = 3;
+  // Reviewer modes (R5 step 4) come from the GET; the built-in default is
+  // the backend's implicit profile.
+  let reviewerModes = ['lanes', 'dedicated'];
 
   const decisionSection = profilesSection({
     key: 'decision',
@@ -1006,7 +1012,19 @@
       if (provider && fallback.includes(provider)) errors.fallback = 'Fallback must not repeat the provider.';
       else if (new Set(fallback).size !== fallback.length) errors.fallback = 'Fallback providers must be unique.';
       const endpoint = profile && profile.options && profile.options.endpoint;
-      if (endpoint && !/^https?:\/\//i.test(endpoint)) errors.endpoint = 'Endpoint must start with http:// or https://.';
+      if (endpoint) {
+        // Same rule as the server (src/decision-profile.mjs): an HTTP(S)
+        // URL that parses, not just a matching prefix.
+        let endpointOk = false;
+        try {
+          endpointOk = typeof URL !== 'undefined' && URL.canParse ? URL.canParse(endpoint) : false;
+          if (endpointOk) {
+            const proto = new URL(endpoint).protocol;
+            endpointOk = proto === 'http:' || proto === 'https:';
+          }
+        } catch { endpointOk = false; }
+        if (!endpointOk) errors.endpoint = 'Endpoint must start with http:// or https://.';
+      }
       return errors;
     },
     endpoint: '/api/roles/decision-profiles',
@@ -1017,6 +1035,164 @@
   // implicit jev + mai-decision fallback the backend resolves.
   decisionSection.data = { profiles: { default: { provider: 'jev', fallback: ['mai-decision'] } }, default: 'default' };
   decisionSection.fieldErrors = {};
+
+  // Reviewer profiles (R5 step 4). Same shared renderer: `lanes` is today's
+  // behaviour (no further fields); `dedicated` reveals agent + model +
+  // fallback. Mode switches re-render from a draft of the current form
+  // values via the section onChange hook below. Client checks mirror the
+  // server rules (dedicated needs an agent and a model; the reviewer is
+  // never hermes or jev); the server 400 errors[] go to the status line.
+  function reviewerDedicated(editing, draft) {
+    const src = (draft && draft.profile) || editing;
+    return ((src && src.mode) || 'lanes') === 'dedicated';
+  }
+
+  const reviewerSection = profilesSection({
+    key: 'reviewer',
+    title: 'Reviewer profiles',
+    sub: "Who reviews a finished task: the project's review lanes, or one dedicated agent and model. Pick one per project from the Projects tab.",
+    columns: [
+      { label: 'Name', cell: (name) => `<b>${esc(name)}</b>` },
+      { label: 'Mode', cell: (name, pr) => esc((pr && pr.mode) || '\u2014') },
+      {
+        label: 'Agent / model',
+        cell: (name, pr) => (pr && pr.mode === 'dedicated'
+          ? `${esc(pr.agent || '\u2014')} \u00b7 ${esc(pr.model || '\u2014')}`
+          : 'project lanes'),
+      },
+      {
+        label: 'If unavailable',
+        cell: (name, pr) => {
+          if (!pr || pr.mode !== 'dedicated') return '\u2014';
+          return (pr.fallback || 'hold') === 'lanes' ? 'use project lanes' : 'hold the task';
+        },
+      },
+    ],
+    fields: [
+      {
+        id: 'reviewer-profile-name', label: 'Name',
+        render: (editing, editName, draft) => {
+          const v = (draft && typeof draft.name === 'string' && draft.name) ? draft.name : (editing ? editName : '');
+          const locked = Boolean(editing) || Boolean(draft && editName);
+          return `<div class="rp-field"><label for="reviewer-profile-name">Name</label>` +
+            `<input id="reviewer-profile-name" value="${esc(v)}"${locked ? ' disabled' : ''} placeholder="e.g. strict-review" maxlength="32" /></div>`;
+        },
+      },
+      {
+        id: 'reviewer-profile-mode', label: 'Mode',
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eMode = (src && src.mode) || 'lanes';
+          const opts = reviewerModes.map((m) => `<option value="${esc(m)}"${m === eMode ? ' selected' : ''}>${esc(m)}</option>`).join('');
+          return `<div class="rp-field"><label for="reviewer-profile-mode">Mode</label><select id="reviewer-profile-mode">${opts}</select></div>`;
+        },
+      },
+      {
+        id: 'reviewer-profile-agent', label: 'Agent',
+        render: (editing, editName, draft) => {
+          if (!reviewerDedicated(editing, draft)) return '';
+          const src = (draft && draft.profile) || editing || {};
+          const err = (reviewerSection.fieldErrors && reviewerSection.fieldErrors.agent)
+            ? `<p class="rp-field-error">${esc(reviewerSection.fieldErrors.agent)}</p>` : '';
+          return `<div class="rp-field"><label for="reviewer-profile-agent">Agent</label>` +
+            `<input id="reviewer-profile-agent" value="${esc(src.agent || '')}" placeholder="e.g. codex" />${err}</div>`;
+        },
+      },
+      {
+        id: 'reviewer-profile-model', label: 'Model',
+        render: (editing, editName, draft) => {
+          if (!reviewerDedicated(editing, draft)) return '';
+          const src = (draft && draft.profile) || editing || {};
+          const err = (reviewerSection.fieldErrors && reviewerSection.fieldErrors.model)
+            ? `<p class="rp-field-error">${esc(reviewerSection.fieldErrors.model)}</p>` : '';
+          return `<div class="rp-field"><label for="reviewer-profile-model">Model</label>` +
+            `<input id="reviewer-profile-model" value="${esc(src.model || '')}" placeholder="model id" />${err}</div>`;
+        },
+      },
+      {
+        id: 'reviewer-profile-fallback', label: 'If unavailable',
+        render: (editing, editName, draft) => {
+          if (!reviewerDedicated(editing, draft)) return '';
+          const src = (draft && draft.profile) || editing || {};
+          const fb = (src && src.fallback) || 'hold';
+          return `<div class="rp-field"><label for="reviewer-profile-fallback">If unavailable</label>` +
+            `<select id="reviewer-profile-fallback">` +
+            `<option value="hold"${fb === 'lanes' ? '' : ' selected'}>hold</option>` +
+            `<option value="lanes"${fb === 'lanes' ? ' selected' : ''}>lanes</option>` +
+            `</select></div>`;
+        },
+      },
+    ],
+    afterTable: (state) => {
+      const invalid = (state && state.invalid) || {};
+      const names = Object.keys(invalid).filter((n) => invalid[n]);
+      if (!names.length) return '';
+      return `<div class="roles-gate warn" role="status"><div>Some stored reviewer profiles are invalid: ` +
+        names.map((n) => `${esc(n)}: ${esc(invalid[n])}`).join('; ') + `</div></div>`;
+    },
+    canDelete: (name) => name !== 'default',
+    read: (form) => {
+      const val = (sel) => {
+        const f = form.querySelector ? form.querySelector(sel) : null;
+        return ((f && f.value) ?? '').trim();
+      };
+      const mode = val('#reviewer-profile-mode') || 'lanes';
+      if (mode !== 'dedicated') return { mode: 'lanes' };
+      const fallback = val('#reviewer-profile-fallback');
+      return {
+        mode: 'dedicated',
+        agent: val('#reviewer-profile-agent'),
+        model: val('#reviewer-profile-model'),
+        fallback: fallback === 'lanes' ? 'lanes' : 'hold',
+      };
+    },
+    validate: (profile) => {
+      const errors = {};
+      if ((profile && profile.mode) === 'dedicated') {
+        if (!profile.agent) errors.agent = 'Agent is required for a dedicated reviewer.';
+        else if (profile.agent === 'hermes' || profile.agent === 'jev') errors.agent = 'The reviewer cannot be hermes or jev.';
+        if (!profile.model) errors.model = 'Model is required for a dedicated reviewer.';
+      }
+      return errors;
+    },
+    // A Mode switch re-renders the section from a draft of the current form
+    // values, so the dedicated fields appear or disappear without losing
+    // what was typed. Fields missing from the DOM keep their previous
+    // draft values, so a lanes round-trip restores typed agent/model text.
+    onChange: (section, form, target) => {
+      const tid = (target && (target.id || (target.getAttribute && target.getAttribute('id')))) || '';
+      if (tid !== 'reviewer-profile-mode') return;
+      const q = (sel) => {
+        try { return (form.querySelector && form.querySelector(sel)) || null; } catch { return null; }
+      };
+      const pick = (sel, prev) => {
+        const el = q(sel);
+        if (!el || !('value' in el)) return prev == null ? '' : prev;
+        return String(el.value);
+      };
+      const prev = (section.draft && section.draft.profile) || {};
+      const prevName = (section.draft && typeof section.draft.name === 'string' && section.draft.name)
+        ? section.draft.name : (section.editName || '');
+      const mode = pick('#reviewer-profile-mode', prev.mode || 'lanes');
+      section.draft = {
+        name: pick('#reviewer-profile-name', prevName),
+        profile: {
+          mode,
+          agent: pick('#reviewer-profile-agent', prev.agent || ''),
+          model: pick('#reviewer-profile-model', prev.model || ''),
+          fallback: pick('#reviewer-profile-fallback', prev.fallback || 'hold') || 'hold',
+        },
+      };
+      if (section.fieldErrors) section.fieldErrors = {};
+      renderSection(section);
+    },
+    endpoint: '/api/roles/reviewer-profiles',
+    noun: 'reviewer profile',
+  });
+  // Built-in row while the GET is pending or fails, mirroring the backend's
+  // implicit profile: project lanes.
+  reviewerSection.data = { profiles: { default: { mode: 'lanes' } }, default: 'default' };
+  reviewerSection.fieldErrors = {};
 
   // Test seam (no production effect): the profiles-component test sets
   // globalThis.__rolesProfilesTest = {} before load and reads the renderer
@@ -1144,6 +1320,17 @@
     } catch {
       // The section keeps its built-in default row (jev + mai-decision) so
       // the page is usable without the endpoint, as the orchestrator does.
+    }
+    try {
+      const rp = await api('/api/roles/reviewer-profiles');
+      if (rp) {
+        if (rp.profiles) reviewerSection.data = { profiles: rp.profiles, default: rp.default || 'default', invalid: rp.invalid || {} };
+        if (Array.isArray(rp.modes) && rp.modes.length) reviewerModes = rp.modes.slice();
+        reviewerSection.fieldErrors = {};
+      }
+    } catch {
+      // The section keeps its built-in default row ({ mode: 'lanes' }) so
+      // the page is usable without the endpoint, as the others do.
     }
     render();
   }
@@ -1445,6 +1632,16 @@
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (!t || typeof t.closest !== 'function') return;
+    // Profiles mode switches (R5 step 4) dispatch here by section — one
+    // delegated change listener, not a reviewer-only global: the section
+    // owning the changed form runs its onChange hook, if it declares one.
+    for (const section of profileSections) {
+      let form = null;
+      try { form = t.closest(`#${section.ids.form}`); } catch { form = null; }
+      if (!form) continue;
+      if (typeof section.options.onChange === 'function') section.options.onChange(section, form, t);
+      return;
+    }
     const prov = t.closest('[data-f="provider"]');
     if (prov) {
       const card = prov.closest('[data-role]');
@@ -1580,6 +1777,9 @@
         if (bad.length) {
           section.fieldErrors = errors;
           section.draft = { name, profile };
+          // Clear the status line so a stale "Saved profile X" does not
+          // survive a failed check.
+          section.status = { kind: '', text: '' };
           renderSection(section);
           return;
         }
