@@ -134,11 +134,13 @@
 </nav>
 
 <div class="tabpane" id="tab-dashboard">
+<section id="needs-op" class="panel needs-op" aria-label="Needs operator"></section>
 <div id="dash-kpis" class="kpis dash-kpis" role="status" aria-label="Fleet key indicators"></div>
 <div class="dash-grid">
   <section class="panel dash-map" aria-label="Fleet map">
+   <details class="dash-map-details" open>
+    <summary>Fleet map</summary>
     <div class="panel-head geo-head">
-      <h2>Fleet map</h2>
       <span class="hint">host ring = orchestrators · arcs = busy agents · lines = solar time grid</span>
       <select id="geo-project" class="geo-project" aria-label="Project shown on the map" title="Animate the map from one project's live activity"></select>
       <div class="seg" role="group" aria-label="Map projection">
@@ -171,10 +173,13 @@
     <div id="geo-map-host" class="geo-map-host" role="region" aria-label="Host and provider map"></div>
     <p class="geo-disclaimer">Approximate locations · configured bindings · no traffic or model-location inference</p>
     <ul id="geo-unknown" class="geo-location-status" aria-live="polite"></ul>
+   </details>
   </section>
   <aside class="panel dash-feed" aria-label="Live activity">
     <div class="panel-head"><h2>Live activity</h2><span class="hint" id="feed-meta"></span></div>
+    <h3 class="feed-sub">Coordination</h3>
     <div id="coord-list" class="coord-list"></div>
+    <h3 class="feed-sub">Task events</h3>
     <ol id="activity-feed" class="activity-feed"></ol>
   </aside>
   <section class="panel dash-agents" id="dash-agents" aria-label="Agents">
