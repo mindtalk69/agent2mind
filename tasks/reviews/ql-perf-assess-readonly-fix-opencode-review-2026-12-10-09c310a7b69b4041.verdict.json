@@ -1,0 +1,58 @@
+{
+  "verdict": "reject",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-assess-readonly-fix",
+  "base": "75e422a1fbcc878b7f37c1678747ef9f92ec38cb",
+  "head": "b600062aa08cd68b02e75458bf2353bb571101e2",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 2401,
+      "summary": "The persistence-boundary clones cover only the qualified-reassessment loop; the review-gate loop still passes a frozen cached job to persistence writers.",
+      "details": "The deliverable is 'clone cached frozen jobs at the persistence boundary in every switched tick loop (block/report/save/store.put/store.submit)'. The diff adds structuredClone at exactly two sites, both inside the qualified-reassessment loop that iterates store.listReadonly() at :2623 (block at :2657, store.submit at :2677). The review-gate loop at :2401 is also a switched tick loop and keeps the gap the base review rejected.\n\nReachable frozen path: when a research task already has a review gate, the reload branch `if (!gate || job.task.taskType !== 'research')` (:2411) is skipped, so `job` stays the deep-frozen cache object from listReadonly() for the whole iteration. With that frozen job still bound:\n- `holdReviewGate(job, ...)` at :2470 (gate.hold) persists through reportGate -> saveGate -> save -> store.put;\n- `saveGate(job, ...)` at :2493 persists the advisory registration when `gate.jobs.length === gate.reviewers.length` (e.g. a previous tick registered the blocking reviews but not the advisory ones, or the pool had no blocking reviewers); the :2477 store.get reload only runs inside the blocking-registration branch, so it does not cover this site;\n- `holdReviewGate(job, ...)` at :2587 persists when the verdict block at :2532 did not run (no finished/failed reviews or no ready verdicts), leaving the frozen job bound.\n\nSo 'no frozen cached job reaches a writer' is still unmet. Today these writers only spread (no in-place mutation), which is why the suite stays green and journal content is unchanged - the same situation the base review rejected as a boundary violation, and exactly the sites a future in-place mutation (compare submitGateReview's `task.brief = ...` at :1404, a real in-place writer precedent) would break. Fix by cloning at the same boundary in this loop: clone before holdReviewGate/saveGate/any writer whenever `job` may still be the listReadonly object, or re-fetch via store.get after the research branch skip."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": null,
+      "summary": "The head commit message still lacks the required five-site rationale.",
+      "details": "Acceptance criterion: 'five-site table in commit message'. Commit b600062's message is the dispatch boilerplate plus the task title 'fix - clone at the persistence boundary in switched tick loops (stall fix 3 fix)'; no per-tick-loop record exists. The same shortfall was flagged should-fix in both reviews of the base implementation, and the follow-up brief repeated it, so it remains unaddressed. A message-only amend listing each switched loop and how its persistence boundary is handled (or explicitly why no writer can receive a frozen job) closes this."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "test/assessment-readonly.test.mjs",
+      "line": 40,
+      "summary": "The persistence-path test covers only the block site; the store.submit clone at :2677 is untested, and the test would pass without either clone.",
+      "details": "The new test drives the refusal branch (checkTaskPaths fails on the synthetic projectRoot), which `continue`s before store.submit is ever reached, so the second clone site has no coverage. Also, because save/store.put only spread and never mutate in place, the assertions would hold with the clones removed - the test pins the persistence behavior (state, summary, requires, task, reportedAt recorded from the frozen cached job) rather than proving the clone is load-bearing. That satisfies the singular 'persistence path test from a switched loop' criterion; noting the limits so the boundary test is not mistaken for a mutation regression test."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2677,
+      "summary": "The two added clones are behavior-preserving; no journal-content or dependency change.",
+      "details": "structuredClone of a JSON-parsed deep-frozen record yields a fully mutable copy with identical data, so the persisted records at both sites stringify to the same JSON as before (constraint 'no change to journal content' holds). Cloning is bounded: the block site runs only on refusal, the submit site clones one task per reassessment, so the listReadonly() perf win is not eroded. No new dependency; no file outside the original Files: allowlist was touched (git diff --stat shows only src/assessment.mjs and test/assessment-readonly.test.mjs)."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "node --test test/assessment-readonly.test.mjs -> 4/4 pass (includes the new persistence-path test)",
+    "npm test -> 2621 pass, 1 fail: test/exec-file.test.mjs:25 'bounds the wait when a descendant holds the output pipes open'; rerun in isolation passes 7/7. The failure is a known load-flaky exec-file timing test (ROUTING-LOG 2026-12-10 ql-flaky-timing-tests entry) and exec-file does not touch the assessment store; it is unrelated to this diff.",
+    "git diff --stat 75e422a..b600062 -> only src/assessment.mjs (+4/-2... two changed lines) and test/assessment-readonly.test.mjs; Files: scope respected; git diff --check clean",
+    "Traced every switched tick loop for frozen-job-to-writer paths: loop :2242 passes pending only to readStatus (destructured, adapter status is read-only) and persists via claimCompletion results; loop :2598 feeds writers store.get clones; loop :2623 fixed at both sites by this diff; loop :2686 passes ids to api.run; loop :2401 unfrozen gap remains (finding B1)",
+    "Verified localEligibility (:896) and checkTaskPaths (src/mcp-guard.mjs) read the frozen task without in-place mutation; checkLocalEligibility builds eligibleTask by spread",
+    "Confirmed holdReviewGate (:1376) persists via reportGate -> saveGate -> save -> store.put and that saveGate's ifCurrent does not guard against frozen input",
+    "Confirmed the new test reliably reaches the refusal branch (isUntrusted('remote') true; checkTaskPaths fails because the tmp projectRoot is not directly under a configured root) and asserts the persisted record end to end",
+    "Read the commit message of b600062 in full to confirm the missing five-site rationale"
+  ],
+  "unverified": [
+    "Live runtime-adapter status() behavior with a frozen job under real dispatch (verified by code reading only)",
+    "Whether any existing suite test actually exercises the review-gate loop's research-with-existing-gate branch (no failure surfaced in the run, and the branch's per-branch coverage depth was not measured)",
+    "The exec-file full-suite flake was not reproduced deterministically under load; isolation rerun is the evidence it is environmental"
+  ],
+  "notes": "Reviewed the exact range 75e422a..b600062 as instructed; this verdict is written from my own tracing and test runs. The two clones in the qualified-reassessment loop are correct, minimal and behavior-preserving, and the new test does exercise a persistence path from a switched loop. The rejection is narrow: the stated scope was 'every switched tick loop', and the review-gate loop's research-with-existing-gate path still hands the frozen cache object to holdReviewGate/saveGate (:2470, :2493, :2587) - the very sites the base review rejected - so the acceptance criterion 'no frozen cached job reaches a writer' is not yet met, and the required commit-message rationale is also still absent."
+}

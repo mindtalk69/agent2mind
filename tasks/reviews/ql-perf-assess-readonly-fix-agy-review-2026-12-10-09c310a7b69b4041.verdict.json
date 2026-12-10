@@ -1,0 +1,54 @@
+{
+  "verdict": "reject",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "ql-perf-assess-readonly-fix",
+  "base": "75e422a1fbcc878b7f37c1678747ef9f92ec38cb",
+  "head": "b600062aa08cd68b02e75458bf2353bb571101e2",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 2411,
+      "summary": "reviewGate skips refreshing frozen cached jobs when taskType is research and steps.reviewGate already exists, allowing a frozen job to reach store.put.",
+      "details": "In the reviewGate loop (src/assessment.mjs:2401), job comes from store.listReadonly(), which returns deeply frozen cached records.\nLine 2411 only executes `job = store.get(job.id)` inside `if (!gate || job.task.taskType !== 'research')`.\nResearch tasks can still enter reviewGate via requiresReview (src/plan.mjs:536-540, e.g. under mandatory/advisory policy, high impact, or security capability). On a subsequent tick when `job.steps.reviewGate` is already set, `if (!gate || job.task.taskType !== 'research')` evaluates to false, so `job` remains frozen and is passed to `holdReviewGate(job, ...)` at lines 2470 and 2587 (which calls reportGate -> saveGate -> save -> store.put) and to `saveGate(job, ...)` at line 2493 (save -> store.put).\nRefresh or clone `job` unconditionally before any persistence call in reviewGate (or clone at the persistence boundary)."
+    },
+    {
+      "id": "B2",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": null,
+      "summary": "Commit b600062aa08cd68b02e75458bf2353bb571101e2 omits the required five-site table and rationale in its commit message.",
+      "details": "The task brief and acceptance criteria require a five-site table/rationale in the commit message documenting all five switched store.listReadonly() tick loops.\nThe reviewed commit message (`git log -1 --format=raw b600062aa08cd68b02e75458bf2353bb571101e2`) contains only the harness header:\n`agent(goose): agent/goose/ql-perf-assess-readonly-fix-run-9`\n`Task: # Task: fix — clone at the persistence boundary in switched tick loops (stall fix 3 fix)`\nNo five-site table or rationale is present."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "test/assessment-readonly.test.mjs",
+      "line": 40,
+      "summary": "The persistence test does not assert that an unfrozen job reaches the writer and does not cover the store.submit or reviewGate paths.",
+      "details": "Because save() spreads `{ ...job, ...patch, steps: { ...job.steps, ... } }` and store.put() spreads `{ ...job, updatedAt: ... }` before JSON.stringify, the new test in test/assessment-readonly.test.mjs:40-74 would still pass if structuredClone(job) were removed at src/assessment.mjs:2657.\nWrap or intercept store.put / store.submit (or inspect the object passed to the writer) to prove cached frozen objects are cloned before reaching writers, and add coverage for the store.submit(structuredClone(job.task), ...) path at line 2677 and the research reviewGate path."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2608,
+      "summary": "Scheduled recovery save clones the base job via store.get(job.id) while spreading frozen job.failure and sch properties into the patch.",
+      "details": "At src/assessment.mjs:2608, `save(store.get(job.id), { failure: { ...job.failure, scheduled: { ...sch, done: true } } })` passes an unfrozen job from store.get(job.id), though nested properties such as `job.failure.recommendation` remain frozen references from the readonly loop variable. Because save()'s return value is unused here and write() only serializes via JSON.stringify, this does not fail, though reusing a single `const current = store.get(job.id)` for the patch would keep nested references unfrozen as well."
+    }
+  ],
+  "checks": [
+    "git diff 75e422a1fbcc878b7f37c1678747ef9f92ec38cb b600062aa08cd68b02e75458bf2353bb571101e2 -> inspected (2 files: src/assessment.mjs +2/-2, test/assessment-readonly.test.mjs +37/-1)",
+    "git log -1 --format=raw b600062aa08cd68b02e75458bf2353bb571101e2 -> verified commit message lacks five-site table/rationale",
+    "node --check src/assessment.mjs -> passed (exit 0)",
+    "node --test test/assessment-readonly.test.mjs -> 4/4 passed",
+    "npm test -> 2622/2622 passed (0 failed, 0 skipped)"
+  ],
+  "unverified": [
+    "Runtime reproduction of the reviewGate research-task frozen-job path in an executed test",
+    "Runtime execution of the Loop 4 reassessment store.submit(structuredClone(job.task), ...) path in test/assessment-readonly.test.mjs",
+    "Dashboard supervisor worker-thread path using store.listReadonly() in src/server.mjs:462"
+  ],
+  "notes": "Audit of the five switched store.listReadonly() tick loops in src/assessment.mjs:\n1. Line 2242 (dispatched completion polling): reads pending and passes pending.id to store.claimCompletion (which clones via structuredClone at line 734) and store.recordRuntimeQuestion; subsequent writers use the returned cloned job or store.get(job.id).\n2. Line 2401 (reviewGate): refreshes via store.get(job.id) at line 2413 only when `!gate || job.task.taskType !== 'research'`, leaving research tasks with an existing reviewGate frozen when reaching holdReviewGate/saveGate/save/store.put (blocking B1).\n3. Line 2598 (scheduled recoveries): uses api.decide (store.get) and store.get(job.id) for block/save (see note N1 on patch sub-objects).\n4. Line 2623 (stale gate reviews and qualified reassessment): uses cancelAdvisory(job.id), store.dropStaleGateReview(job.id, now), and in this diff clones via block(structuredClone(job), ...) at line 2657 and store.submit(structuredClone(job.task), ...) at line 2677.\n5. Line 2686 (runnable queue): passes job.id to store.get(job.id) and api.run(job.id) (store.claim clones via structuredClone at line 680).\n\nUnder karpathy-guidelines: the 2-line code edit in src/assessment.mjs is minimal, surgical, keeps listReadonly() iteration, preserves journal content, and adds no dependencies, but reviewGate (B1) and the commit-message five-site table (B2) remain incomplete."
+}
