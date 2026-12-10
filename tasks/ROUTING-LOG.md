@@ -500,3 +500,8 @@ this repository yet; the ladder stays absent until one does.
 2026-12-10 | muse | docs | CONTEXT.md AGENTS.md GUIDE.md docs/HANDOFF.md README.md | merged | R6 docs; regate passed; opencode accept; notes: GUIDE says each Needs-operator count opens its own scope (all open the same gate), loose pre-existing reviewer-hold line -> next docs touch. role-profiles plan complete
 2026-12-10 | codex | core | src/quality-gate.mjs test/quality-gate-failures.test.mjs | merged | rung.failures from TAP (tapFailures); opencode accept; follow-up: hold summary still names the last tail line (builder outside quality-gate.mjs, location not reported), blank detail lines kept
 2026-12-10 | - | ops | .worktrees/agent2mind | cleaned | operator: free disk at merges; 46 worktrees cleaned (branch in main or verdict in main), 15 worktree folders removed with branches kept (unmerged superseded attempts); /home 132G -> 107G used
+2026-12-10 | - | - | tasks/ql-exec-a2a-orca.md | submitted | follow-up
+2026-12-10 | - | - | tasks/ql-hold-first-failure.md | submitted | follow-up
+2026-12-10 | - | - | tasks/rp-seed-default-missing.md | submitted | follow-up
+2026-12-10 | - | - | tasks/ql-stall-profile.md | submitted | follow-up
+2026-12-10 | - | - | tasks/rp-r6-docs-wording.md | submitted | follow-up
