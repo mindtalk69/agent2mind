@@ -1,0 +1,51 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-5-settings-assembly",
+  "base": "9517af1e141871528702c70ff8d00070daf25f9e",
+  "head": "d22efa2bd2df141e1c7e6b58accae684f91ac6c9",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 178,
+      "summary": "Two separate `@media (max-width:700px)` blocks could be merged into one.",
+      "details": "The new narrow-screen block (.roles-profiles .rp-table / .rp-form) sits directly after the existing .roles-head block. Merging them is cosmetic; behavior is correct as-is, and the test asserts the media query and rules textually rather than by block count."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 784,
+      "summary": "At narrow widths the `.roles-profiles .rp-table` CSS rule and the `.rp-table-scroll` wrapper overlap for decision/reviewer tables.",
+      "details": "The wrapper is needed only because the orchestrator table must stay bare (fixture byte-identity), so the CSS-only rule covers it; wrapping the other two sections keeps scrolling working without display:block on those tables. Redundant but intentional per the code comment; no defect."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 673,
+      "summary": "renderProfiles() still runs inside renderPanels(), so a missing #roles-panels element would also skip the now-independent static profile hosts.",
+      "details": "Before this change the hosts lived inside the panels markup, so the coupling was exact; after moving the hosts to index.html the coupling is only incidental. No current code path renders panels without the element existing (index.html always provides it, and the roles-fetch failure path returns before either render), so this is future-proofing prose, not a bug."
+    }
+  ],
+  "checks": [
+    "git diff 9517af1..d22efa2 --name-only -> only public/index.html, public/roles.js, test/settings-assembly-ui.test.mjs (Files allowlist respected; no server/API, data/*.json or dependency changes)",
+    "node --check public/roles.js -> passed",
+    "node --test test/settings-assembly-ui.test.mjs test/reviewer-profiles-ui.test.mjs test/decision-profiles-ui.test.mjs test/profiles-component-ui.test.mjs test/orchestrator-profiles-ui.test.mjs test/roles-ui.test.mjs -> 103/103 pass",
+    "npm test -> 2563/2563 pass, 0 fail",
+    "Fixture identity: test/profiles-component-ui.test.mjs 'orchestrator section HTML equals the fixture' (plain and editing) pass, confirming the orchestrator markup stayed byte-identical while default line / scroll wrapper were added only to decision and reviewer sections",
+    "Acceptance trace: static hosts (#orchestrator-profiles/#decision-profiles/#reviewer-profiles) now live in public/index.html outside #roles-panels and keep their content when the table view hides the panels (new test + applyView hides only #roles-panels/#roles-table-wrap)",
+    "Acceptance trace: Default line rendered for decision/reviewer with esc()'d profile name, suppressed for the orchestrator (rp-default-line + rp-tag on the table row)",
+    "Acceptance trace: flow-strip dots render only when a section default != 'default' or reviewer invalid entries exist; dot and node title carry the esc()'d reason; hermes node never dotted; renderOverview()/renderGate() re-run after every successful profiles POST so the strip and gate stay current",
+    "Acceptance trace: gate keeps 'Define roles to begin.' (now prefixed 'Blocking:'; existing roles-ui gate assertions still pass) and adds an 'Advisory: N stored reviewer profile(s)...' warn line when invalid entries exist, hiding again when clean",
+    "Acceptance trace: Hermes card carries the 'single global setting; no profiles' note; narrow-screen CSS scrolls tables (.rp-table-scroll wrapper + .roles-profiles .rp-table rule) and stacks .rp-form to one column",
+    "Escaping audit: every interpolated profile name, default name, invalid reason and dot title passes esc() before entering markup or title attributes"
+  ],
+  "unverified": [
+    "Real-browser rendering: tooltip behavior of the aria-hidden dots and actual horizontal scrolling at <=700px were verified by code reading, CSS assertions and the minimal-DOM harness, not in a live browser",
+    "Backend POST response shape for reviewer profiles (whether a save response always carries the refreshed `invalid` map): postSectionProfile preserves the previous map when the response omits it, but the live endpoint behavior was not exercised"
+  ],
+  "notes": "Reviewed the recorded base..head diff in full. The change moves the three profile sections from markup re-created inside #roles-panels to static hosts in public/index.html (surviving the table view), adds a Default line for decision/reviewer only (orchestrator stays fixture-identical, hence the bare table plus the CSS-only narrow-screen rule), adds amber state dots with title reasons to the flow strip for non-default profiles and reviewer invalid entries, re-renders the strip and gate after successful profile saves, labels the unconfigured-roles gate as Blocking and adds an Advisory line for invalid reviewer profiles, and adds the Hermes no-profiles note plus narrow-screen table scrolling/form stacking. The new 315-line settings-assembly test covers each acceptance point, including the save-driven strip re-render and the orchestrator-bare-table invariant. No blocking or should-fix findings; three note-level observations recorded. npm test is green."
+}
