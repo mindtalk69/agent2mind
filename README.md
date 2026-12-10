@@ -865,7 +865,8 @@ orchestrator accept the task (operator decision, 2026-11-29). Human approval is 
 marked `humanApprovalRequired` and for merging or pushing `main`.
 Model use is logged to `<state>/model-usage.jsonl` (`/api/roles/usage`) with configured-vs-actual
 model and fallback transitions. Modules: `src/role-config.mjs`, `src/role-apply.mjs`,
-`src/role-validate.mjs`, `src/role-runtime.mjs`.
+`src/role-validate.mjs`, `src/role-runtime.mjs`, `src/exec-file.mjs` (spawn-based `execFile`
+replacement that keeps output after a blocked event loop and bounds the wait).
 
 ### AI Strategies (versioned role configuration)
 
@@ -892,6 +893,16 @@ specifies an `agent` and `model`. If that reviewer cannot be used, `fallback` ca
 default) or `lanes`. Selecting an invalid reviewer profile holds the review gate. With neither
 profile configured, projects keep the existing behavior of JEV decisions with MS Decision as a
 fallback and lane-based review.
+
+Decision providers are `jev`, `mai-decision`, `h2o-lightning`, `laya-local` and `laya-service`;
+the seeded `default` decision profile is `{provider: 'jev', fallback: ['mai-decision']}`. The
+profile APIs are `GET`/`POST /api/roles/decision-profiles` and
+`GET`/`POST /api/roles/reviewer-profiles`: deleting `default` is 400, deleting the configured
+default or a profile projects select is 409 with the `projects` list, and saving the first named
+profile seeds the built-in `default`. Per-project picks go to
+`POST /api/projects/<name>/{orchestrator,decision,reviewer}` with `{profile|null}` (strategy
+only, `applyRequired: true`); Apply writes `policy.decision` and `policy.reviewer` the same way
+it writes `policy.orchestrator`.
 
 ```json
 {
