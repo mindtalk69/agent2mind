@@ -1,0 +1,49 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-3-decision-profiles-ui-fix",
+  "base": "f2f3bc15aa3034da0ceee6961cf7f43af13f1d0c",
+  "head": "fd4786ce49503408c0499f55c3feebe745198ea9",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 724,
+      "summary": "In add mode there is no Cancel button, so the draft from an add-mode field validation failure can only be cleared by a successful submit, an Edit click, or a reload.",
+      "details": "The shared renderer emits the Cancel button only while editing, so the test 'Cancel after a validation failure clears the draft form' exercises the handler through a fabricated click on a button the real add-mode DOM does not render. The handler itself does clear draft and fieldErrors correctly, and the acceptance criterion (cancel clears draft) holds where the button exists. Behavior matches the base renderer; purely a coverage-realism observation."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 1009,
+      "summary": "The client endpoint regex is looser than the server's URL.canParse check.",
+      "details": "A value like 'http://' passes the client /^https?:\\/\\//i check but fails the server's URL.canParse gate, producing a 400 whose errors[] land in the status line while the draft preserves the typed values. The server stays the authority by design (the section comment says so), so this is acceptable; noting the divergence."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 1580,
+      "summary": "A client field-validation failure leaves any prior status-line text (e.g. a stale 'Saved profile X') in place while field errors render inside the fields.",
+      "details": "Cosmetic: the field errors are the visible signal and the next submit repaints/clears the status. No action required."
+    }
+  ],
+  "checks": [
+    "node --check public/roles.js -> passed",
+    "node --test test/decision-profiles-ui.test.mjs test/profiles-component-ui.test.mjs test/orchestrator-profiles-ui.test.mjs test/roles-ui.test.mjs -> 71 pass, 0 fail",
+    "npm test -> 2524 pass, 0 fail (2524 tests, 0 skipped)",
+    "git diff base..head --name-only -> only public/roles.js and test/decision-profiles-ui.test.mjs (no server/API change, no dependency change, no data/*.json touched)",
+    "Traced the draft lifecycle in public/roles.js: submit handler validates before postSectionProfile, keeps { name, profile } as section.draft on failure with no POST; postSectionProfile clears fieldErrors and repaints from the draft before 'Saving...', clears draft+fieldErrors on success; Edit and Cancel handlers clear draft and fieldErrors; delete (profile null) sets draft to null",
+    "Verified orchestrator-section render parity when draft is null: value/disabled output is byte-identical to the base renderers, so the existing orchestrator tests and fixture are unaffected (confirmed by the passing suites)",
+    "Compared the client validate() against src/decision-profile.mjs validateDecisionProfile: fallback-must-not-repeat-provider, fallback uniqueness and HTTP(S) endpoint rules mirror the server subset; select count is bounded by maxFallback from the GET",
+    "Checked escaping: all draft, editName and provider values pass through esc() before interpolation, including the new rp-chips/rp-tag fallback chips and rp-field-error paragraphs; CSS classes .rp-field-error, .rp-chips, .rp-tag exist in the stylesheet",
+    "Confirmed the POST/GET contract against src/server.mjs routes (400 errors[], 409 error+projects[], GET returns providers/maxFallback) and that the UI consumes them without server changes"
+  ],
+  "unverified": [
+    "Real-browser behavior: the review ran the vm-based DOM harness only; focus handling, native form submission and select rendering were not exercised in an actual browser",
+    "Interaction with live roles.json data shapes beyond the test fixtures (e.g. profiles stored by older versions with unexpected option fields)"
+  ],
+  "notes": "The diff implements exactly the requested fix on the shared renderer: a Decision field-check failure stores { name, profile } as the section draft, repaints the form from the draft so typed name/provider/fallback/endpoint survive, and sends no POST; a corrected resubmit POSTs; save success, Edit and Cancel all clear the draft and field errors; and postSectionProfile clears stale field errors while 'Saving...' shows. The orchestrator section gains the same draft plumbing with identical output when no draft exists, so its fixture and tests are untouched. Constraints honored: no server/API change, no new dependency, no data/*.json edits. Tests are green (2524 pass)."
+}
