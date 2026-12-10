@@ -1,0 +1,48 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-3-decision-profiles-ui",
+  "base": "f2f3bc15aa3034da0ceee6961cf7f43af13f1d0c",
+  "head": "79f5ed76caabcc8f4da7ae24e67a3f9b7f6aa9a7",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/roles.js",
+      "line": 1551,
+      "summary": "A client-validation failure re-renders the form and wipes the user's in-progress input.",
+      "details": "On a validation error the submit handler sets section.fieldErrors and calls renderSection(section), which repaints the form from section.data/editName rather than the form's current values. The name input, provider select, all fallback selects, endpoint and key file revert to empty (or the editing profile's values), so the user sees the .rp-field-error message but must retype the whole profile to fix it. Server-side 400/409 paths keep the form intact because they do not re-render. Preserving the read() profile as a render draft would fix this; acceptance criteria (error shown, no POST) are still met, so this is not blocking."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 880,
+      "summary": "decisionProviders/decisionMaxFallback duplicate server constants as hardcoded fallbacks.",
+      "details": "The initial list ['jev','mai-decision','h2o-lightning','laya-local','laya-service'] and maxFallback 3 mirror src/decision-profile.mjs DECISION_PROVIDERS and src/role-config.mjs MAX_FALLBACK. The GET refreshes both from the live endpoint, so the list is only stale before the GET succeeds or when the GET fails after a server-side provider change. Acceptable for a no-server-change UI task; worth a comment or a shared source if the server list evolves."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 1554,
+      "summary": "Cleared field errors stay visible during the brief Saving state.",
+      "details": "After validation passes, section.fieldErrors is cleared but no render happens until the POST response arrives, so previously rendered .rp-field-error paragraphs remain on screen while the status line shows \"Saving…\". Cosmetic; the success/failure path re-renders and resolves it."
+    }
+  ],
+  "checks": [
+    "git diff f2f3bc1..79f5ed7 inspected in full; only public/roles.js and test/decision-profiles-ui.test.mjs changed (no file outside the Files allowlist)",
+    "node --check public/roles.js -> syntax OK",
+    "node --test test/decision-profiles-ui.test.mjs test/profiles-component-ui.test.mjs test/orchestrator-profiles-ui.test.mjs test/roles-ui.test.mjs -> 69/69 pass (orchestrator fixture tests unchanged and green)",
+    "npm test -> 2522/2522 pass, 0 fail",
+    "Server contract cross-checked: GET /api/roles/decision-profiles returns profiles/default/providers/maxFallback (src/server.mjs:887-892); POST 400 errors[] and 409 error+projects[] match what the shared postSectionProfile renders; client validate() rules mirror src/decision-profile.mjs validateDecisionProfile (no provider repeat, unique fallback, HTTP(S) endpoint); built-in default {jev, fallback [mai-decision]} matches DEFAULT_DECISION_PROFILES and resolveDecisionProfile's implicit profile",
+    "Constraints verified in the diff: no server/API/schema change, no data/*.json touched, no new dependency, no transport field added, no Test button added",
+    "Escaping audited: every user-controlled value (name, provider, fallback chips, endpoint, keyFile, field error text) passes esc(), which covers & < > \"; all injected attributes are double-quoted; validated by the markup-injection test",
+    "Renderer integration reviewed: decisionSection reuses profilesSection/profileSections dispatch; orchestrator section has no fieldErrors and its behavior is untouched; delete/edit/cancel attributes are namespaced per key so no cross-section collision"
+  ],
+  "unverified": [
+    "Real-browser rendering: rp-chips/rp-tag/rp-field-error CSS is present in the injected stylesheet, but actual focus behavior, disabled-name editing and layout were only exercised through the vm-based DOM stub",
+    "Behavior against a live server (GET/POST round trip, 409 with real project assignments) — verified only against the route handler source and test fixtures"
+  ],
+  "notes": "The implementation follows the established profilesSection pattern exactly: columns, fields, canDelete, read(), endpoint and noun, plus a new optional validate() hook wired into the shared submit handler. All nine acceptance criteria are covered by the new test file and pass, and the full suite is green. Findings are non-blocking: S1 is a real but bounded UX wart in the client-validation path, N1/N2 are minor. Recommendation: address S1 in a follow-up by keeping the form's current values across a validation-failure render."
+}
