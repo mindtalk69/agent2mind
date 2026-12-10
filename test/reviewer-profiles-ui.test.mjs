@@ -479,3 +479,55 @@ test('user values containing markup are escaped', async () => {
   assert.ok(html.includes('bad&lt;script&gt;'), 'invalid name escaped');
   assert.ok(html.includes('&lt;boom&gt;'), 'invalid error escaped');
 });
+
+test('a successful save keeps the warn line while the response still reports invalid', async () => {
+  const t = boot({
+    postImpl: () => Promise.resolve({
+      ok: true, status: 200,
+      json: async () => ({ ok: true, profiles: REVIEWER_GET.profiles, default: 'default', invalid: REVIEWER_GET.invalid }),
+    }),
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.ok(t.section().includes('Some stored reviewer profiles are invalid'), 'warn line shown from the GET');
+  await t.fire('submit', fakeForm({ '#reviewer-profile-name': 'plain', '#reviewer-profile-mode': 'lanes' }));
+  await flush();
+  assert.ok(t.section().includes('Some stored reviewer profiles are invalid'), 'warn line kept after a save whose response still reports invalid');
+  assert.ok(t.section().includes('old-strict'), 'invalid profile still listed');
+});
+
+test('a successful save clears the warn line once the response reports no invalid profiles', async () => {
+  const t = boot({
+    postImpl: () => Promise.resolve({
+      ok: true, status: 200,
+      json: async () => ({ ok: true, profiles: REVIEWER_GET.profiles, default: 'default', invalid: {} }),
+    }),
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  assert.ok(t.section().includes('Some stored reviewer profiles are invalid'), 'warn line shown from the GET');
+  await t.fire('submit', fakeForm({ '#reviewer-profile-name': 'plain', '#reviewer-profile-mode': 'lanes' }));
+  await flush();
+  assert.ok(!t.section().includes('Some stored reviewer profiles are invalid'), 'warn line gone after a response with invalid: {}');
+});
+
+test('switching Mode clears a stale success status', async () => {
+  const t = boot({
+    postImpl: (body) => Promise.resolve({
+      ok: true, status: 200,
+      json: async () => ({ ok: true, profiles: { ...REVIEWER_GET.profiles, ok1: body.profile }, default: 'default', invalid: {} }),
+    }),
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.fire('submit', fakeForm({ '#reviewer-profile-name': 'ok1', '#reviewer-profile-mode': 'lanes' }));
+  await flush();
+  assert.match(t.status(), /Saved profile ok1/, 'success status shown after the save');
+  await t.fire('change', fakeModeChange({ '#reviewer-profile-name': '', '#reviewer-profile-mode': 'dedicated' }, 'dedicated'));
+  await flush();
+  assert.ok(
+    t.section().includes('<p class="rp-status" id="reviewer-profiles-status" role="status"></p>'),
+    'status line re-rendered empty on a Mode switch',
+  );
+  assert.ok(!t.section().includes('Saved profile ok1'), 'stale success text gone from the section');
+});

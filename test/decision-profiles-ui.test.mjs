@@ -49,7 +49,7 @@ const DECISION_GET = {
 // Minimal DOM mirroring the orchestrator test harness: auto-vivifying
 // elements plus captured document listeners. Only the decision section is
 // asserted, so role cards stay unmounted (null).
-function boot({ decisionGet = DECISION_GET, failDecisionGet = false, postImpl = null, confirmImpl = null } = {}) {
+function boot({ decisionGet = DECISION_GET, failDecisionGet = false, postImpl = null, confirmImpl = null, urlImpl = URL } = {}) {
   const calls = [];
   const listeners = {};
   const els = {};
@@ -100,7 +100,7 @@ function boot({ decisionGet = DECISION_GET, failDecisionGet = false, postImpl = 
   const sandbox = {
     document,
     fetch,
-    URL,
+    URL: urlImpl,
     setTimeout: () => 0,
     clearTimeout: () => {},
     console,
@@ -473,4 +473,33 @@ test('user values containing markup are escaped', async () => {
   assert.ok(!html.includes('<img src=x>'), 'raw fallback markup never rendered');
   assert.ok(html.includes('jev&lt;script&gt;'), 'provider escaped');
   assert.ok(html.includes('&lt;img src=x&gt;'), 'fallback escaped');
+});
+
+test('without URL.canParse, https passes but ftp and an unparseable host fail', async () => {
+  const NoParse = class extends URL {};
+  NoParse.canParse = undefined;
+  let posts = 0;
+  const t = boot({
+    urlImpl: NoParse,
+    postImpl: () => {
+      posts++;
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: async () => ({ ok: true, profiles: DECISION_GET.profiles, default: 'default' }),
+      });
+    },
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.fire('submit', fakeForm({ ...ADD_VALUES, '#decision-profile-endpoint': 'https://example.com' }));
+  await flush();
+  assert.equal(posts, 1, 'https endpoint POSTs without URL.canParse');
+  await t.fire('submit', fakeForm({ ...ADD_VALUES, '#decision-profile-endpoint': 'ftp://x' }));
+  await flush();
+  assert.equal(posts, 1, 'ftp endpoint still rejected without URL.canParse');
+  assert.ok(t.section().includes('rp-field-error'), 'field error shown for ftp');
+  await t.fire('submit', fakeForm({ ...ADD_VALUES, '#decision-profile-endpoint': 'http://exa mple.com' }));
+  await flush();
+  assert.equal(posts, 1, 'unparseable host still rejected without URL.canParse');
+  assert.ok(t.section().includes('rp-field-error'), 'field error shown for the unparseable host');
 });

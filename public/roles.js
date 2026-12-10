@@ -781,7 +781,21 @@
       return;
     }
     if (r && r.ok && d && d.ok) {
-      section.data = { profiles: (d && d.profiles) || {}, default: (d && d.default) || 'default' };
+      const prev = (section.data && typeof section.data === 'object') ? section.data : {};
+      const next = { profiles: (d && d.profiles) || {}, default: (d && d.default) || 'default' };
+      // Keep every extra key the section's GET loader stores (e.g. the
+      // reviewer `invalid` map): values come from the POST response when it
+      // carries them, otherwise the previous section data is preserved.
+      for (const k of Object.keys(d || {})) {
+        if (k === 'ok' || k === 'error' || k === 'errors' || k === 'projects') continue;
+        if (k === 'profiles' || k === 'default') continue;
+        next[k] = d[k];
+      }
+      for (const k of Object.keys(prev)) {
+        if (k === 'profiles' || k === 'default' || Object.hasOwn(next, k)) continue;
+        next[k] = prev[k];
+      }
+      section.data = next;
       section.editName = null;
       section.draft = null;
       if (section.fieldErrors) section.fieldErrors = {};
@@ -1017,11 +1031,15 @@
         // URL that parses, not just a matching prefix.
         let endpointOk = false;
         try {
-          endpointOk = typeof URL !== 'undefined' && URL.canParse ? URL.canParse(endpoint) : false;
-          if (endpointOk) {
-            const proto = new URL(endpoint).protocol;
-            endpointOk = proto === 'http:' || proto === 'https:';
+          let parsed = null;
+          if (typeof URL !== 'undefined') {
+            if (typeof URL.canParse === 'function') {
+              parsed = URL.canParse(endpoint) ? new URL(endpoint) : null;
+            } else {
+              try { parsed = new URL(endpoint); } catch { parsed = null; }
+            }
           }
+          endpointOk = !!parsed && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
         } catch { endpointOk = false; }
         if (!endpointOk) errors.endpoint = 'Endpoint must start with http:// or https://.';
       }
@@ -1184,6 +1202,9 @@
         },
       };
       if (section.fieldErrors) section.fieldErrors = {};
+      // Clear the status line so a stale "Saved profile X" or server 400
+      // message does not survive the Mode switch.
+      section.status = { kind: '', text: '' };
       renderSection(section);
     },
     endpoint: '/api/roles/reviewer-profiles',
