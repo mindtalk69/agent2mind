@@ -23,21 +23,23 @@ test('retains the git hash when the event loop stalls past the timeout', async (
 });
 
 test('bounds the wait when a descendant holds the output pipes open', async () => {
+  const descendantHoldMs = 8000;
   const script = `
     const { spawn } = require('node:child_process');
-    spawn(process.execPath, ['-e', 'setTimeout(() => {}, 2500)'], {
+    spawn(process.execPath, ['-e', 'setTimeout(() => {}, ${descendantHoldMs})'], {
       stdio: ['ignore', 'inherit', 'inherit']
     }).unref();
     require('node:fs').writeSync(1, 'parent-output');
     process.exitCode = 7;
   `;
-  const timeout = 200;
+  const timeout = 2000;
   const start = performance.now();
   await assert.rejects(execFileAsync(process.execPath, ['-e', script], { timeout }), {
     code: 7, killed: true, signal: null, stdout: /parent-output/
   });
   const elapsed = performance.now() - start;
-  assert.ok(elapsed < timeout + GRACE_MS + 500, `settled after ${elapsed.toFixed(0)} ms`);
+  assert.ok(elapsed < timeout + GRACE_MS + 1500, `settled after ${elapsed.toFixed(0)} ms`);
+  assert.ok(elapsed < descendantHoldMs, `waited ${elapsed.toFixed(0)} ms for the descendant's pipes`);
 });
 
 test('reports the signal when the child outlives its timeout', async () => {
