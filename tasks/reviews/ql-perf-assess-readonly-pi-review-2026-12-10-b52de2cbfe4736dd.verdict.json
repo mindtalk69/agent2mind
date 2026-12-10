@@ -1,0 +1,41 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-perf-assess-readonly",
+  "base": "3d06652acc9cb2e78dd2f2f059c971bb7405d6e1",
+  "head": "75e422a1fbcc878b7f37c1678747ef9f92ec38cb",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 2623,
+      "summary": "Two switched tick loops still pass cached jobs into persistence helpers, contrary to the explicit read-only call-site restriction.",
+      "details": "The brief permits switching a tick site only when it neither mutates returned jobs nor passes them to a function that mutates or persists them. In the qualified-job loop, the untrusted-path refusal at line 2657 passes the frozen job directly to block(); block -> report -> save -> store.put persists it with a patch. The same loop passes job.task into store.submit at line 2677. The review-gate loop changed at line 2401 also retains its frozen job when a research task already has a review gate: the store.get refresh at lines 2412-2414 is skipped, and gate.hold passes that job to holdReviewGate at line 2470, which persists through reportGate/saveGate/save/store.put. Restore list() at these two sites under the stated brief, or obtain approval for a broader conversion with explicit mutable reload boundaries before every persistence path. Current helpers generally construct replacement objects; this is a demonstrated scope/acceptance violation, not a claim that the green test suite exposes a mutation exception."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 2242,
+      "summary": "The implementation commit omits the required per-tick-site switch decisions and rationale.",
+      "details": "The sole commit in the exact reviewed range has only the generated agent subject and truncated task title. The original brief explicitly requires its commit message to state whether each of the five tick sites was switched and why. Record the five decisions, including persistence-boundary reasoning and the sites retained on list(), with the corrected implementation."
+    }
+  ],
+  "checks": [
+    "Confirmed checkout HEAD is exactly 75e422a1fbcc878b7f37c1678747ef9f92ec38cb and inspected git diff 3d06652acc9cb2e78dd2f2f059c971bb7405d6e1 75e422a1fbcc878b7f37c1678747ef9f92ec38cb; only the three original allowlisted implementation files changed.",
+    "Read the original brief, verdict contract and pinned karpathy-guidelines; traced parseRecord/readRecords/readAll, append refresh, store writers, all five changed tick loops, their persistence helpers, and the supervisor summary mapping.",
+    "node --check src/assessment.mjs && node --check src/server.mjs -> passed.",
+    "node --test test/assessment-readonly.test.mjs -> 3/3 passed, including the 500-job, approximately 50 KB/job, >=10x performance assertion.",
+    "Additional isolated inline assertions -> passed: provisional unterminated-record deep freeze; strict-mode mutation rejection; mutable get() isolation; same-id appended replacement refresh; clear-record filtering; listReadonly works with structuredClone replaced by a throwing sentinel; stable cached object identity; prior snapshots remain unchanged after replacement.",
+    "First npm test with temporary HOME and XDG_CONFIG_HOME -> 2620 passed, 1 failed: mcp-register's default Muse settings path assertion inherited the explicitly supplied XDG_CONFIG_HOME. This was test-environment interference, not a changed-code failure.",
+    "env -u XDG_CONFIG_HOME HOME=<temporary directory> npm test -> 2621/2621 passed, 0 failed, skipped or cancelled; duration approximately 73 seconds. No live operator configuration was needed. No lint script is declared in package.json.",
+    "git diff --check 3d06652acc9cb2e78dd2f2f059c971bb7405d6e1 75e422a1fbcc878b7f37c1678747ef9f92ec38cb -> passed.",
+    "Inspected git log for the exact range to verify the missing per-site commit-message rationale."
+  ],
+  "unverified": [
+    "No live assessor dispatch, provider interaction, production journal benchmark or dashboard smoke test was performed; verification used synthetic fixtures and the repository suite.",
+    "No bespoke execution of the existing-gate research hold or untrusted-path reassessment refusal was added; the persistence paths in B1 were established by source tracing. No runtime mutation failure is asserted."
+  ],
+  "notes": "Independent review of the exact supplied base/head; no other review verdict was read or copied. Only the requested verdict file was written in the repository.\nThe cache/API implementation is otherwise small and coherent: parsed JSON records are recursively frozen, listReadonly returns a fresh mutable array of frozen cached jobs without cloning, and list/get retain cloned results. The summary handler sorts only the new array, projects the same fields, and posts the result. No dependency or journal-format change was introduced.\nTick-site assessment: (1) completion polling at 2242 reads pending snapshots and claims by id/run before updating completion; the normal status readers do not mutate those jobs. (2) review gate at 2401 usually reloads a mutable job, but not for an existing research gate; see B1. (3) scheduled recovery at 2598 reads scheduling metadata, decides by id, and reloads with store.get before saving; it still performs persistence and needs explicit justification under the brief rather than a blanket read-only assertion. (4) stale-review/qualified reassessment at 2623 includes direct block(job) and store.submit(job.task) persistence paths; see B1. (5) runnable selection at 2686 reads state/lease and passes only ids to api.run, which claims a fresh clone.\nThe rejection is narrowly for the explicit call-site boundary in the task contract, not for failing tests or demonstrated cache corruption. Keep the successful cache optimization and read-only summary/runnable changes while correcting the non-read-only sites."
+}
