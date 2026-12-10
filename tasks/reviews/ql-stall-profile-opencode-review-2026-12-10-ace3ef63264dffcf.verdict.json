@@ -1,0 +1,42 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-stall-profile",
+  "base": "03d705caba9c15b3c07b74b13374ef0a5640aba7",
+  "head": "a23548b139e792059f747c1cb938f531f7c132d1",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "tasks/reports/ql-stall-profile.md",
+      "line": 47,
+      "summary": "Section 2 row 3 cites src/coordination.mjs:781-806 as 'superviseCoordination full replay', but that range is startCoordinationSupervisor; superviseCoordination is at :729-779.",
+      "details": "The behavior claim is correct either way: startCoordinationSupervisor holds the 30 s setInterval and 2.5 s warm-up, and its tick calls superviseCoordination (:739) which replays the log via readCoordination({ limit: MAX_EVENTS }) with MAX_EVENTS = 2000. Only the function name attached to the line range is loose."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/ql-stall-profile.md",
+      "line": 59,
+      "summary": "Handoff counts in the measurements table (179/414) are windows of the log at measurement time and will drift as the log grows.",
+      "details": "My own reproduction of deriveCoordination over the last 1,000 events counted 116 handoffs; the difference is explained by events appended since the implementer's copy and the sliding window, not by an error. The report already treats absolute times as order-of-magnitude; the same applies to the derived counts."
+    }
+  ],
+  "checks": [
+    "git diff 03d705c..a23548b touches only tasks/reports/ql-stall-profile.md — Files: scope respected, no code, no data/*.json",
+    "Brief verify command: test -s tasks/reports/ql-stall-profile.md && grep -c '|' -> 198 (passed)",
+    "Cross-checked every source reference in the report against the diffed tree: coordination.mjs readLines:121/readCoordination:214/shared-mirror:224/MAX_EVENTS=2000/deriveCoordination:452/deriveAssessments:633/normalizeCoordinationEvent data:~172/readCoordinationInbox:808; assessment.mjs parseRecord:370/readRecords:377/readAll:438-495 (4 KB fingerprint, offset cache, tail)/list structuredClone:520/runJob:1456/evidence stage:1554-1571/tickMs 30 s:80/setInterval:2844/store.list() inside tick(2225): 2235,2394,2588,2613,2676 — all match",
+    "server.mjs references verified: collectCoordinationLive:343-358 with cache checked after the full read, currentNotices:330-333, collectDispatchLive:369-391, collectOrcaLive coordination at ~406, createLiveFeed pollMs 1000/orcaPollMs 2000:428-435, supervisor workers:443-471, /api/live/state no-subscriber forced refresh:617-618 (feed.subscribers is a size getter, live-state.mjs:870), /api/assessments:567-569 via supervisor worker 50-row summary, state() 15 s TTL:118/183-190, 60 s registry tick:1923, projects audit:123-137, /api/coordination limit 50, /api/coordination/inbox limit ≤200; scanAllAsync 4-child queue: scan.mjs:681-718; public/app.js notices 60 s:~323-326, LIVE_POLL 1500/4000/10000:6037-6040 — all match",
+    "Independent reproduction on my own scratch copy (read-only on the original): coordination read+derive 6,979 ms wall / 8,160 ms CPU / 1,038 MB RSS (report 5,021/6,786/1,071) — same magnitude; inbox 315 ms / 252 MB (report 573/301); assessment store cold 1,047 jobs / 5,869 ms CPU / 364 MB RSS (report 1,042 jobs / 5,368 / 363), warm 2,294 ms CPU (report 2,112); wall-time deltas track the host-load spread the report itself discloses",
+    "Independent composition recomputation matches the report: assessments steps.evidence 85.1% (report 85.3%), coordination event-type shares identical to 0.1 pt on all eight listed types (evidence.received 42.6%, assessment.local.checked 24.8%, supervision.report 9.5%, hermes.acknowledged 7.5%, jev.check.requested 3.8%, jev.check.completed 2.2%, evidence.requested 1.6%, dispatch.acknowledged 1.3%), inbox 97.2% supervision.report (report 97%)",
+    "Independent bytes/day recomputation for assessments.jsonl matches 12-04..12-09 exactly (5.06/5.03/9.46/3.58/4.25/13.49 MiB); 12-10 reads 51.24 MiB in the newer copy vs the report's 48.30, consistent with services appending after the copy",
+    "Recommendations check out against the code they cite: rec 1 mirrors readAll's incremental pattern, rec 2 targets the real cache-after-read defect at server.mjs:347, rec 3 matches the fields /api/assessments actually reads (server.mjs:462-463), rec 4 targets the full evidence blob persisted at assessment.mjs:1565-1569 and coordination data:172, rec 5 matches the 15 s TTL/60 s tick/audit call sites",
+    "Report contains only aggregates and file/function names; no raw records or tokens pasted; no profile files added to the repo"
+  ],
+  "unverified": [
+    "The --cpu-prof sample tables (section 4) were not re-run: the implementer's harness and profile files under /tmp are gone. The three hot spots cited (readLines, parseRecord/readRecords, structuredClone) are consistent with the code and with my reproduced timings, but per-function sample shares were not independently reproduced.",
+    "Event-loop stall mean/p99/max figures per path were not independently confirmed; my quick monitorEventLoopDelay harness recorded no large maxima, while the multi-second synchronous blocks are corroborated indirectly by wall-vs-CPU gaps and the report's own unprofiled repeat pass. Treat exact stall magnitudes as load-dependent, as the report already does.",
+    "Peak-day line counts (coordination 18,225 and inbox 6,006 on 2026-11-30) and lines/day averages were not recomputed."
+  ],
+  "notes": "The report meets all four acceptance criteria: per-path wall/CPU/RSS measured on a state copy (section 3), call frequency with source lines (section 2), jsonl growth and composition (section 5), and five ranked recommendations each with a file/function to change and a measurable acceptance check (section 6). Constraints held: no server/supervisor/dispatch started, no code changed, no secrets, no profile files committed. My independent reproduction of the headline numbers (RSS, CPU, job counts, composition shares, bytes/day) agrees with the report closely; the only divergences are wall times under different host load and handoff counts from a grown log, both of which the report's caveats already cover. The two note findings are citation-level imprecisions, not measurement errors."
+}
