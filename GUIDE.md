@@ -518,6 +518,40 @@ Apply. The owner dropdown shows "pending Apply" until Apply runs. A claude owner
 `.claude/settings.json`; codex and agy owners pass their model as a launch flag. Start the owner
 session with the printed command: `node src/cli.mjs orchestrator <project>`.
 
+### 4.13 Per-project decision and reviewer profiles
+
+Decision and reviewer profiles work the same way as orchestrator owners: create the profile in
+**Settings**, pick it on the project row, then **Apply**.
+
+1. **Settings → Profiles** hosts three profile sections — orchestrator, decision, reviewer — built
+   on one shared pattern. A finding that stops the save is **Blocking**; a stored value the
+   backend ignores is **Advisory** (an invalid reviewer profile is refused with 400 and stays out
+   of the map, and the stored map keeps prior diagnostics readable through the section's
+   `invalid` list).
+2. A **decision profile** names a primary `provider` (`jev`, `mai-decision`, `h2o-lightning`,
+   `laya-local`, `laya-service`) plus an ordered `fallback` list. The seeded `default` is
+   `{provider: 'jev', fallback: ['mai-decision']}`. The `laya-local` provider reads
+   `options.endpoint`, then `LAYA_ENDPOINT`, then `http://127.0.0.1:8765/v1/systemone`, with an
+   optional bearer key from `options.keyFile`; `laya-service` reads `options.endpoint` or
+   `https://api.typesafe.ai/v1/systemone` and requires its key from `options.keyFile` or
+   `LAYA_KEY_FILE`.
+3. A **reviewer profile** is either `{mode: 'lanes'}` (reviewers come from the project's eligible
+   review lanes) or `{mode: 'dedicated', agent, model}` (one named reviewer; `fallback: 'lanes'`
+   falls back to the lanes, `fallback: 'hold'` — the default — holds the review gate instead).
+   A dedicated reviewer that implemented the task or matches no eligible review lane never
+   reviews it. With nothing configured, decisions resolve to the implicit `default` and reviews
+   to `lanes`.
+4. On the project row, the **Roles** column carries three selects — **O**rchestrator,
+   **D**ecision, **R**eviewer. Picking a value writes the strategy only (`{profile|null}` to
+   `POST /api/projects/<name>/{orchestrator,decision,reviewer}`, answered with
+   `applyRequired: true`); the row shows the pending state until **Apply**. Apply carries
+   `policy.decision` and `policy.reviewer` into `fleet.json` like `policy.orchestrator`: a name
+   sets it, `null` clears it, an absent key keeps the saved value.
+5. The profile APIs follow one contract: `GET`/`POST /api/roles/decision-profiles` and
+   `GET`/`POST /api/roles/reviewer-profiles`. Deleting `default` is 400; deleting the configured
+   default or a profile a project selects is 409 with the `projects` list. Saving the first named
+   profile seeds the built-in `default` so projects without a pick keep resolving.
+
 ### Project sweeps on a schedule
 
 Hermes cron jobs can run a bounded sweep for any project. The planner does not hard-code `sapa-bnn`:
@@ -563,6 +597,24 @@ observed in this strip. Worker eligibility follows `policy.coordinators`: Claude
 receive a project lane when removed from that list; Hermes and JEV are never workers. A `hermes   not on
 PATH` there means the account running the dashboard cannot see that install, not that the roster lost
 Hermes; run `node src/cli.mjs scan` as the account that owns it to compare.
+
+The **Dashboard** tab opens with the **Needs operator** panel: three counts — **Decisions**
+(tasks awaiting an orchestrator or human decision), **In review**, **Failed** — and each count
+opens the review gate for that scope. An empty queue reads "Nothing needs you right now"; without
+live state the panel says the counts are unknown instead of showing zeros. The Dashboard tab
+itself carries a badge with the decisions count.
+
+The **Projects** table has a **Roles** column with one select each for **O**rchestrator,
+**D**ecision and **R**eviewer. A select that differs from the saved fleet turns amber with a
+"pending Apply" tip; an `i` marker beside it names the saved value, and the project name gains a
+dot with a "Roles pending Apply" row tip. The dispatch count sits in a merged runs cell with the
+relative last-dispatch time ("2h ago") beside it.
+
+The shell keeps the header slim: theme (Dark / Light / System), palette preset, **Export
+strategy** and **Restart service** live under **More actions** (`···`). The section bar is a
+tablist — `←`/`→` move with wrap, `Home`/`End` jump to the ends, and moving focus opens the tab.
+`Escape` closes the notices popover or the header menu and returns focus to the button that
+opened it.
 
 ### 5.1 Architecture command center
 
@@ -870,6 +922,7 @@ agent2mind/
   src/stack.mjs         shared stack detector
   src/docs.mjs          shared document-presence map
   src/backup.mjs        shared 600-mode backup helper
+  src/exec-file.mjs     spawn-based execFile replacement that keeps output after a blocked event loop and bounds the wait
   src/role-config.mjs   global role model config (Settings page schema + persistence/rollback)
   src/role-apply.mjs    role model → config target routing (orchestrator/hermes)
   src/role-validate.mjs role validation + connection/model-availability test

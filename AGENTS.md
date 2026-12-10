@@ -74,7 +74,10 @@ evidence are in the PRD above; where this list and the PRD disagree, the PRD win
     picks one profile by name in its `fleet.json` `policy.orchestrator`, never raw
     provider/model/executable values. One project has one owner; several projects can have different
     owners. The coordinator list is derived from the owner at read time (`[owner agent, hermes, jev]`
-    in `src/orchestrator-owner.mjs`); nothing is rewritten. Start the owner session with
+    in `src/orchestrator-owner.mjs`); nothing is rewritten. A project may also name a decision
+    profile (`fleet.json` `policy.decision`) and a reviewer profile (`fleet.json` `policy.reviewer`);
+    both resolve at runtime (`src/decision-profile.mjs`, `src/reviewer-profile.mjs`) and fall back
+    to the defaults when absent. Start the owner session with
     `node src/cli.mjs orchestrator <project>` so `A2M_ORCHESTRATOR_AGENT` is set. Never edit
     `data/roles.json`, `~/.claude/settings.json` or `~/.hermes/config.yaml` model fields by hand or
     from a worker task.
@@ -485,7 +488,7 @@ If any required field cannot be filled from real project/fleet evidence, stop an
 ## Commands
 
 ```bash
-npm test                         # node:test suite (602 tests)
+npm test                         # node:test suite (2609 tests)
 node src/cli.mjs scan            # agents: ready, model, health
 node src/cli.mjs plan            # what Apply would change
 node src/cli.mjs apply --yes     # write configs, with 600 backups

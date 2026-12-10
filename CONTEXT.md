@@ -27,6 +27,20 @@ and effort — accepted for claude profiles only; codex and agy profiles refuse 
 `data/roles.json`. A project selects one profile; that profile's agent is the project's **owner**.
 _Avoid_: calling a profile a lane, or saying "the orchestrator" without naming the project.
 
+**Decision profile**: a named decision-engine configuration in `data/roles.json`
+(`decisionProfiles`, picked by `defaultDecisionProfile`): a primary `provider` plus an ordered
+`fallback` list. A project selects one profile by name in `fleet.json` `policy.decision`; with
+nothing configured the implicit `default` (`jev` with `mai-decision` fallback) applies.
+_Avoid_: calling the fallback a retry policy, or saying "JEV" when the profile routes elsewhere.
+
+**Reviewer profile**: a named reviewer-selection configuration in `data/roles.json`
+(`reviewerProfiles`, picked by `defaultReviewerProfile`): either `{mode:'lanes'}` (reviewers come
+from the project's eligible review lanes) or `{mode:'dedicated', agent, model}` (one named
+reviewer, with `fallback: 'lanes'` or `'hold'` when it cannot be used). A project selects one
+profile by name in `fleet.json` `policy.reviewer`; with nothing configured `lanes` applies.
+_Avoid_: calling a dedicated reviewer a lane assignment, or saying a task "has no reviewer" when
+the gate held it.
+
 **Rung**: one position in a task-type ladder — an eligible agent plus its score, confidence, model,
 and the log lines that justify it. A rung with no history is a policy placement, not a proven winner.
 

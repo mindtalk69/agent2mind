@@ -2,6 +2,41 @@
 
 GW4 adds the separate `agent2mind-a2a.service` Linux user unit, enabled via `agent2mind install-service --a2a` and bound to `127.0.0.1:7318` by default.
 
+## 2026-12-10 — role-profiles R1–R5 done; R6 docs
+
+R1–R5 are merged. `data/roles.json` holds named **decision profiles** (`decisionProfiles` /
+`defaultDecisionProfile`: primary `provider` — `jev`, `mai-decision`, `h2o-lightning`,
+`laya-local`, `laya-service` — plus ordered `fallback`; seeded `default` is
+`{provider: 'jev', fallback: ['mai-decision']}`) and named **reviewer profiles**
+(`reviewerProfiles` / `defaultReviewerProfile`: `{mode: 'lanes'}` or
+`{mode: 'dedicated', agent, model}` with `fallback: 'lanes' | 'hold'`). A project picks by name in
+`fleet.json` `policy.decision` / `policy.reviewer`, resolved at runtime
+(`src/decision-profile.mjs` `resolveDecisionProfile`, `src/reviewer-profile.mjs`
+`resolveReviewerProfile`, `review-gate.mjs` `reviewersFor`); Apply carries both keys like
+`policy.orchestrator` (name sets, `null` clears, absent keeps). Endpoints:
+`GET`/`POST /api/roles/decision-profiles`, `GET`/`POST /api/roles/reviewer-profiles` (default
+seeding on first named save; delete of `default` → 400; delete of the configured default or a
+profile projects select → 409 with `projects`), and
+`POST /api/projects/<name>/{orchestrator,decision,reviewer}` `{profile|null}` (strategy only,
+`applyRequired: true`). Dashboard: Settings hosts orchestrator/decision/reviewer profile sections
+on one shared pattern (Blocking/Advisory copy); Projects has the Roles column (O/D/R selects,
+amber pending select, saved-value tip, name dot) and the merged runs column; Dashboard has the
+Needs-operator panel (Decisions / In review / Failed, opening the Architecture review gate);
+shell is a tablist (arrows with wrap, Home/End, badges) under a slim header (theme/palette/export
+in "More actions", Escape returns focus). `src/exec-file.mjs` `execFileAsync` (ql-exec-stall: a
+spawn-based `execFile` replacement that keeps output after a blocked event loop and bounds the
+wait with `GRACE_MS`) is adopted by `src/activity.mjs`, `src/artifact-commit.mjs`,
+`src/assessment.mjs`, `src/capacity.mjs`, `src/completion.mjs`, `src/geo.mjs`,
+`src/quality-gate.mjs`, `src/review-gate.mjs` and `src/scan.mjs`.
+
+Open follow-ups: the gate rung tail (40 lines) drops failing test names — two not-reproducible
+gate failures on 2026-12-10 lost their names to it (`tasks/ROUTING-LOG.md` 2026-12-10 rows;
+follow-up `ql-gate-tail-failures` raised in priority). `src/runtimes/a2a.mjs` (still
+`promisify(execFile)`) and `src/orca-monitor.mjs` (still native `execFile`) are not on the helper.
+The event-loop stall source itself is unmeasured (first gate after a restart or a 5 s+ block —
+`tasks/ql-exec-stall.md` line 111). Saving the first named profile seeds the built-in `default`
+only when the stored map is empty; a map that lost `default` another way is not reseeded.
+
 ## 2026-12-09 — AI Strategies addendum
 
 - The strategy revision's `policy.validation.reviewerPolicy` takes precedence over the stored reviewer role when a bound project's roles resolve, in both directions.
