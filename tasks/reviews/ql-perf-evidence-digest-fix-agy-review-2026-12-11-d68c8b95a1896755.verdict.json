@@ -1,0 +1,35 @@
+{
+  "verdict": "accept",
+  "reviewer": "agy/gemini-4-hydrogen-high",
+  "task": "ql-perf-evidence-digest-fix",
+  "base": "7e4f9629c757fa85117ba5bef159f377bbaa875b",
+  "head": "8b14edb75a42f3595abf6fce9143807689153219",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1056,
+      "summary": "Ranking-level string answers remain uncapped even though record-level answers are now capped at 500 characters.",
+      "details": "Line 1056 keeps `rankings[i].answer` whenever `typeof answer === 'string' || typeof answer === 'number'`, so an unexpectedly large string `answer` on a ranking response would still be stored verbatim on the ranking entry (though `records[].answer` is bounded to <= 500 characters as requested in the brief)."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1058,
+      "summary": "Non-array ranking data is safely guarded, though a null or primitive element inside an array `data` would still throw on `row.id`.",
+      "details": "Line 1053 guards `Array.isArray(data) ? data : []`, which resolves `data: null` and non-array values. Inside `rows.flatMap((row, rank) => ...)`, `row.id || row.model?.id || row.model` and `Object.entries(row)` assume array elements are non-null objects, matching `orderEvidenceShortlist` in `src/model-evidence.mjs:407-408`."
+    }
+  ],
+  "checks": [
+    "git diff 7e4f9629c757fa85117ba5bef159f377bbaa875b 8b14edb75a42f3595abf6fce9143807689153219 -> inspected (+24/-9 in src/assessment.mjs, +52/-1 in test/evidence-digest.test.mjs; no other files changed)",
+    "node --check src/assessment.mjs -> passed (exit 0)",
+    "node --test test/evidence-digest.test.mjs -> passed (8/8 tests, 0 failures)",
+    "npm test -> passed (2660/2660 tests across 2 suites, 0 failures, 0 skipped)"
+  ],
+  "unverified": [
+    "Live external modelgrep/Artificial Analysis API payloads (only fixture and mocked source tests ran)"
+  ],
+  "notes": "Reviewed the diff between 7e4f9629c757fa85117ba5bef159f377bbaa875b and 8b14edb75a42f3595abf6fce9143807689153219 against src/assessment.mjs, src/model-evidence.mjs, src/hermes-runtime.mjs, and test/evidence-digest.test.mjs. All three brief items and Karpathy guidelines are satisfied: (1) record `answer` preserves null/number/boolean/<=500-char strings and otherwise stores `JSON.stringify(answer)?.slice(0, 500)` (safely handling `undefined` via optional chaining), (2) `Array.isArray(data) ? data : []` prevents throws on `data: null` and other non-arrays while setting `total` to `0`, and (3) kept ranking rows retain only top-level numeric fields (excluding `id`/`model`), string `id`, string `model` (`row.model?.id ?? row.model`), and array-index `rank` (placed last so it overrides any pre-existing `row.rank`), preserving `orderEvidenceShortlist` equivalence. Changes are surgical, add no dependencies, do not touch ~/.config/agent2mind, and pass all 2660 tests."
+}

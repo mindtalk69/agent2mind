@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-evidence-digest-fix",
+  "base": "7e4f9629c757fa85117ba5bef159f377bbaa875b",
+  "head": "8b14edb75a42f3595abf6fce9143807689153219",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1049,
+      "summary": "A long string answer is re-serialized as a quoted, sliced JSON fragment rather than a plain truncation.",
+      "details": "A 501+ char string answer becomes `JSON.stringify(answer).slice(0, 500)`, so the stored value starts with a quote and may end mid-escape. The new test blesses exactly this shape, records' answer is only consumed by interpretTask -> interpretationText via JSON.stringify for display, and the cap is the stated deliverable, so this is cosmetic rather than a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1066,
+      "summary": "A source row's own numeric `rank` field is silently replaced by the computed index.",
+      "details": "The numeric-field filter retains a row's `rank` key, but the literal's trailing `rank` (the flatMap index) overwrites it. The new test covers this deliberately (source rank 99 -> digest rank 1) and the existing invariant — collections supply their own order, raw rank never substitutes — is preserved. Recorded so the overwrite is known intent, not an accident."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "node --test test/evidence-digest.test.mjs -> 8/8 passed (three new tests: answer cap with scalars preserved and no mutation, non-array data guard, slim row shape with unchanged orderEvidenceShortlist ordering)",
+    "npm test -> 2660 tests, 0 failures",
+    "git diff reviewed in full; lane selection and routing code untouched by the diff; no new dependency added",
+    "Consumer audit: rankings rows are read only by orderEvidenceShortlist (id/model identity + ok/count/data length) and persisted in the evidence.received event; slimmed rows keep both; records' answer flows only into interpretation text via JSON.stringify, so the capped/stringified form is display-safe",
+    "data:null guard verified against old code: the previous `data = []` destructuring default only caught undefined, so null previously threw on data.flatMap; the new Array.isArray check fixes root cause and total now derives from the guarded rows",
+    "Non-mutation confirmed: digestEvidence maps/slices into new objects; tests assert structuredClone comparison on gathered"
+  ],
+  "unverified": [
+    "Dashboard/public rendering of slimmed ranking rows beyond the two audited consumers (fields dropped are non-numeric details, per the deliverable)",
+    "Exact field shape of real modelgrep production payloads (fixtures exercise all three identity shapes, duplicates and provider-prefix matching, but live HTTP responses were not fetched during review)",
+    "payloadHash equivalence across a persisted legacy job was covered by existing tests; no additional production runJob replay was executed in this review"
+  ],
+  "notes": "The diff does exactly the three stated fixes: caps record answers at 500 chars while preserving null/number/boolean/short-string/undefined answers, guards non-array ranking data (a real null crash in the base version), and slims kept ranking rows to identity (string id/model), top-level numbers and the computed rank with original ordering intact. Order equivalence is asserted across nine shortlists including busy lanes, duplicates, MODEL-BETA case and vendor/ prefix forms. All acceptance criteria are met and the full suite is green."
+}
