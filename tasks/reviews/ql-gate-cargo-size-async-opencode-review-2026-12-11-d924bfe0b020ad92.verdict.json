@@ -1,0 +1,41 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-gate-cargo-size-async",
+  "base": "493f1a68a980c517f79cb42021afa52473cb0c69",
+  "head": "16fb94414eb19804c40a4c9995df084d86e7c27a",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 135,
+      "summary": "Early stop is approximate: the remaining limit passed to a child can be negative, so the crossing subtree still descends until one entry's size exceeds that negative limit.",
+      "details": "The recursion passes `limit - sum`, and the parent only checks `sum > limit` after the child returns. The single subtree that crosses the cap therefore walks a little further before an entry pushes the total above the (negative) remaining limit. The brief explicitly allows any value > limit as the result, the overshoot is bounded to roughly one entry, and the call site only compares the returned total against the cap, so this is acceptable behavior, not a defect."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 218,
+      "summary": "The success prune warning drops the previous 'N GB over' figure.",
+      "details": "Expected and required: since the walk now stops early, `bytes` no longer reflects the real size, so the brief mandates the rewording to `pruned Cargo target <dir> (over the <M> GB cap)`. The oversized-prune test's `startsWith('pruned Cargo target')` assertion still passes."
+    }
+  ],
+  "checks": [
+    "node --check src/quality-gate.mjs -> passed",
+    "! grep -nE \"lstatSync|readdirSync\" src/quality-gate.mjs -> passed (no synchronous fs call remains; node:fs import reduced to existsSync/readFileSync)",
+    "node --test test/quality-gate.test.mjs test/quality-gate-sweep.test.mjs test/quality-gate-lease.test.mjs test/quality-gate-failures.test.mjs -> 53 pass, 0 fail",
+    "npm test -> 2633 pass, 0 fail",
+    "Diff scope: only src/quality-gate.mjs and test/quality-gate.test.mjs changed, matching the brief's Files: list",
+    "Read the N1/N2 follow-up brief tasks/ql-gate-cargo-size-async.md and confirmed the diff matches it line by line (async walk, sequential, no Promise.all, ENOENT -> 0, rethrow non-ENOENT, lstat does not follow symlinks, `await dirSizeBytes(cargoDir, cap)`, prune warning only on exit 0 without throw)",
+    "Test isolation: the suite sets AGENT2MIND_* state and A2M_GATE_CARGO_DIR into a mkdtemp under os.tmpdir(); fixtures use their own tmp repos; no test touches the real home cache",
+    "No other dirSizeBytes callers exist outside src/quality-gate.mjs and test/quality-gate.test.mjs (repo-wide grep), so the async signature change breaks nothing"
+  ],
+  "unverified": [
+    "A real cargo clean against a real oversized target: cargo is not installed in this environment and the tests stub exec, so only the exit-0 / non-zero / throw branches were verified via stubs",
+    "Early-stop wall-clock benefit on a real multi-GB target with hundreds of thousands of files: verified by code inspection only",
+    "The eslint-disable-next-line no-await-in-loop comment was not validated against a lint run (npm test does not run eslint)"
+  ],
+  "notes": "Independent review of the recorded base..head diff; no implementation changes made. Both acceptance axes hold: dirSizeBytes is now fully async (fs.lstat/fs.readdir from node:fs/promises), walks sequentially, and stops returning once the running total exceeds the limit; and the `pruned Cargo target ...` warning is pushed only in the cargo-clean success branch, while a non-zero exit or a thrown clean keeps only the `cargo clean --target-dir <dir>: <output>` warning. The updated symlink test (15 bytes, links not followed, ENOENT -> 0), the new limit test (limit 5 -> 10, no limit -> 50), the failing-clean test (now asserts no pruned warning), the oversized-prune test, the under-cap no-prune test, and the CARGO_TARGET_DIR override test all pass, and the full suite is green. The limit-propagation note (N1) and the message rewording note (N2) are observations, not defects."
+}
