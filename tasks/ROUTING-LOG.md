@@ -525,3 +525,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-10 | - | gate | - | regate | ql-perf-assess-readonly-fix verify: rung.failures named the old exec-file timing test (branch predates ql-flaky-timing-tests merge); regate
 2026-12-10 | - | gate | - | regate | ql-perf-assess-readonly-fix suite-head: a2a-gateway-service loopback/SIGTERM test failed under load, 3/3 pass in worktree -> follow-up: make that test load-robust too
 2026-12-10 | qwen | core | src/assessment.mjs | reassigned | ql-perf-assess-readonly fix rejected twice on goose (opencode+agy: review-gate loop, research path, missing site rationale); root cause store.put shallow spread -> clone inside writers; per operator fallback goose->qwen
+2026-12-10 | - | - | - | operator decision | 120 min too long: switch threshold for the stall fixes is now 60 min after dispatch (goose runs gpt-6-luna)
+2026-12-10 | qwen | core | src/coordination.mjs | reassigned | ql-perf-coord-index: goose stopped at 78 min (60-min rule; cancel did not stop the worker, SIGTERM; dispatcher saved wip bfabdf6) -> qwen from bfabdf6. Follow-up: cancel should stop the running worker
