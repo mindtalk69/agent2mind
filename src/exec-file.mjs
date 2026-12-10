@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 
+export const GRACE_MS = 1000;
+
 export function execFileAsync(file, args = [], options = {}) {
   return new Promise((resolve, reject) => {
     const { cwd, env, encoding = 'utf8', timeout = 0, killSignal = 'SIGTERM', maxBuffer = 1024 * 1024 } = options;
@@ -12,13 +14,14 @@ export function execFileAsync(file, args = [], options = {}) {
 
     const child = spawn(file, args, { cwd, env, killSignal });
     let failure;
+    let exitStatus;
+    let timedOut = false;
+    let graceTimer;
+    let settled = false;
     const kill = () => {
       try { child.kill(killSignal); }
       catch (error) { failure ??= error; }
     };
-    // A late timer may run before the pipes are read, even after the child has exited.
-    // Keep draining both pipes and let close report the actual exit status.
-    const timer = timeout > 0 ? setTimeout(kill, timeout) : undefined;
 
     function collect(stream, name) {
       const chunks = [];
@@ -45,8 +48,26 @@ export function execFileAsync(file, args = [], options = {}) {
     const readStdout = collect(child.stdout, 'stdout');
     const readStderr = collect(child.stderr, 'stderr');
     child.on('error', (error) => { failure ??= error; });
-    child.once('close', (code, signal) => {
+    child.once('exit', (code, signal) => { exitStatus = { code, signal }; });
+
+    const timer = timeout > 0 ? setTimeout(() => {
+      timedOut = true;
+      kill();
+      // A late timeout can run before buffered output is read. Give the pipes time to drain,
+      // even if a descendant keeps them open after the child has exited.
+      graceTimer = setTimeout(() => {
+        child.stdout.destroy();
+        child.stderr.destroy();
+        const { code, signal } = exitStatus ?? { code: null, signal: killSignal };
+        settle(code, signal);
+      }, GRACE_MS);
+    }, timeout) : undefined;
+
+    function settle(code, signal) {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      clearTimeout(graceTimer);
       const stdout = readStdout();
       const stderr = readStderr();
       if (!failure && code === 0 && signal === null) {
@@ -56,7 +77,9 @@ export function execFileAsync(file, args = [], options = {}) {
 
       const cmd = [file, ...args].join(' ');
       const error = failure ?? new Error(`Command failed: ${cmd}\n${stderr}`);
-      reject(Object.assign(error, { code: error.code ?? code, killed: child.killed, signal, cmd, stdout, stderr }));
-    });
+      reject(Object.assign(error, { code: error.code ?? code, killed: timedOut || child.killed, signal, cmd, stdout, stderr }));
+    }
+
+    child.once('close', settle);
   });
 }
