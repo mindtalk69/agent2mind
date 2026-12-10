@@ -1,0 +1,43 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-assess-readonly-fix3",
+  "base": "ed3dc16e69f5639049303fd3fe8dcc03d67f6cbc",
+  "head": "4b75195b389380ca66b48792f6b835db75665a7c",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 747,
+      "summary": "Four remaining store writers still return records whose nested structure is frozen-shared with the cache; safe for every current caller, but the copy boundary is not yet uniform across writers.",
+      "details": "updateClaimedCompletion (line 747), recordCreditFailure (line 764), dropStaleGateReview (line 698) and recordRuntimeQuestion (line 708) return write({ ...current, ... }) where current is a deep-frozen cached record: the top-level object is fresh but unmodified nested values (task, steps.dispatch, steps.completion siblings) remain frozen references.\nI traced every caller in api.tick and the assessor: each only reads the returned job or passes it to a cloning writer (report/block/save -> put), so no live mutation path throws today. This is outside fix3's declared scope (submit return clone, save put-clone, audit table, per-clone tests) and the report enumerates exactly which writers clone, so it is recorded here as a note for a later uniform-clone pass, not as a defect of this diff."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-assess-readonly-sites.md",
+      "line": 3,
+      "summary": "The five loop line anchors in the audit table have drifted ~9-12 lines from the current source (tick 2235 vs 2244, review gate 2394 vs 2403, recovery 2588 vs 2600, stale-gate 2613 vs 2625, runnable 2676 vs 2688).",
+      "details": "The table header marks the line numbers as approximate and the loop identities, writer lists and safety arguments in every corrected cell match the actual code, so this is informational only."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "node --test test/assessment-readonly.test.mjs -> 10/10 pass",
+    "node --test across the assessment suites (assessment, assessment-readonly, review-gate, review-gate-advisory, assessment-recovery-budget, assessment-decide-guards, assessment-override-carry, assessment-supervisor, assessment-jev-policy, completion) -> 388/388 pass",
+    "npm test with NODE_TEST_CONTEXT unset -> 2628 tests, 2621 pass, 7 fail",
+    "all 7 npm test failures reproduced at base ed3dc16 in an isolated git-archive checkout (fleet-audit, goose-config, kimi-config, provider-registry, scan tests that read local machine agent configs; files untouched by this diff)",
+    "mutation check: reverting the submit() final return to { job, duplicate: false } fails exactly the new 'reassessment submit returns mutable previous credit outcomes clone' test and no other",
+    "mutation check: restoring the old save() return (put() === null ? null : next) fails exactly the new 'block result from a readonly job returns mutable nested steps' test and no other",
+    "mutation check: removing the structuredClone in acknowledgeDispatchAfterCancel fails exactly the new 'acknowledgeDispatchAfterCancel returns mutable nested steps clone' test and no other",
+    "submit() return paths re-read: received receipt (585), legacy delivery duplicate (592), existing duplicate (624) and final (672) all return structuredClone jobs; error paths return { error } with no job",
+    "audit table corrected cells re-verified against the tick loops (pending completions ~2244, review gate ~2403 with gate replaced via spreads and job reassigned, scheduled recovery ~2600, stale-gate/reassessment ~2625, runnable ~2688) and the writer return paths (put/claimCompletion deep-clone, save->put clone)",
+    "report paragraph claims match code: save() returns the put() clone, stage/report/block/saveGate/reportGate/holdReviewGate route through it, and submit() clones incoming task and carry before constructing the job"
+  ],
+  "unverified": [
+    "the 7 pre-existing machine-dependent npm test failures remain unfixed (they pre-date this diff and are outside its scope)",
+    "concurrent multi-writer runtime behavior beyond what the test suite exercises"
+  ],
+  "notes": "Reviewed diff ed3dc16..4b75195 (src/assessment.mjs, test/assessment-readonly.test.mjs, tasks/reports/ql-perf-assess-readonly-sites.md). The three fixes are correct and minimal: submit() now clones the job it returns on the only path that lacked it (all other job-returning paths already cloned at base), save() returns store.put()'s clone so the assessor writers (stage/report/block/saveGate, and reportGate/holdReviewGate through them) no longer expose a shallow copy sharing frozen nested structure with listReadonly() cache records, and the audit table's 'Why safe' cells now state that report()/block() and save() return the writer clone. Each of the three new tests was proven to fail without its respective clone via a temporary revert, and the working tree was restored byte-identical afterwards. put() stamps updatedAt on the clone, so save() returns now also carry the stamped updatedAt; all assessment suites pass, and that comparison-relevant difference only makes later sameGate/isDeepStrictEqual ifCurrent checks compare like-for-like store state. No change to journal content (writes serialize the same record shapes) and no new dependency (structuredClone is a Node global). Environment note, not a repo defect: with the harness-exported NODE_TEST_CONTEXT=child-v8 set, node --test warns 'run() is being called recursively' and skips every file, so npm test exits 0 vacuously; unset NODE_TEST_CONTEXT to run the real suite. Constraints held: no journal content change, no new dependency."
+}

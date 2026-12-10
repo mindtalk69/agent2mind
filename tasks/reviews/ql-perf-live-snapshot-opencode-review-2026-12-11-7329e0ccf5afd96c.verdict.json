@@ -1,0 +1,52 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-live-snapshot",
+  "base": "bd97cb7263825b8069aa27e6a681024382bd8854",
+  "head": "8b17fa3bc1ba1f1b5496bd2661f81a32510577dd",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/coordination.mjs",
+      "line": 107,
+      "summary": "The stat signature can miss a same-size in-place rewrite that leaves mtime unchanged until the 5s TTL expires.",
+      "details": "`dev:ino:size:mtimeMs` detects appends (size/mtime change) and replacements (dev/ino change), but a rewrite that preserves size and mtime — e.g. a same-length overwrite with a coarse-mtime filesystem — stays invisible until the TTL forces re-derivation. Coordination logs are append-only in practice (`recordCoordination` appends), so this is theoretical; the TTL also bounds the staleness. No action needed."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "tasks/reports/ql-perf-live-snapshot.md",
+      "line": 22,
+      "summary": "The report's 'after' measurement cites the parent commit a1e2991 rather than the delivered head 8b17fa3.",
+      "details": "`git diff a1e2991 8b17fa3` touches only the report file itself, so the measured code is exactly the code under review; the citation is accurate for the code, just written before the report-only commit landed. Report arithmetic checks out (50.8%×59.59s/163 ≈ 18.5 %-s/request; 19.9%×59.86s/228 ≈ 5.2; both ~72% and ~61–68% reductions consistent)."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/coordination-live-cache.test.mjs",
+      "line": 148,
+      "summary": "The TTL test sleeps a real 5.5s, adding ~8s to the suite.",
+      "details": "The re-derive-after-TTL case is implemented as a wall-clock `delay(5500)` inside the server suite, so the file takes ~8.5s. There is no fake-clock seam in server.mjs to shorten it, and the delay makes the test robust rather than flaky, so the cost is acceptable; noting it for future suite-time budgeting."
+    }
+  ],
+  "checks": [
+    "git diff bd97cb7 8b17fa3 --stat -> exactly the four declared files (src/coordination.mjs, src/server.mjs, test/coordination-live-cache.test.mjs, tasks/reports/ql-perf-live-snapshot.md)",
+    "node --check src/server.mjs && node --check src/coordination.mjs -> both pass",
+    "node --test test/coordination-live-cache.test.mjs -> 4/4 pass (~8.5s)",
+    "test -s tasks/reports/ql-perf-live-snapshot.md -> present, non-empty",
+    "npm test -> 2652 tests, 0 fail",
+    "Read collectCoordinationLive/currentNotices call sites: /api/coordination, /api/notices, /api/notices/dismiss, live feeds — response shapes unchanged (collectCoordinationLive still spreads fleet+projects+warnings; notices still derived per request with now/dismissed)",
+    "Read inboxNotices/collectNotices/deriveCoordination: cached events and cached snapshot are not mutated across requests (inboxNotices builds fresh objects; deriveCoordination builds fresh handoffs; responses only spread/serialize)",
+    "Verified stat-first ordering: coordinationSignature() is computed before readCoordination({limit:1000}) in collectCoordinationLive and before readCoordinationInbox({limit:200}) in currentNotices; statSync reads metadata only",
+    "Verified TTL semantics: LIVE_TTL_MS=5000; cache `at` set at re-derive time; cache-hit condition requires unchanged signature AND fresh timestamp; expired-and-unchanged re-derives (tested by making logs unreadable after 5.5s)",
+    "Verified append visibility: size+mtimeMs segments make an appended event change the signature (unit test + server test both cover it)",
+    "Test hygiene: test spawns a child server with AGENT2MIND_DATA/STATE/AGENT_HOME/PROJECT_ROOTS and all three logs redirected to a tmpdir, external fetch blocked via --import preload, background workers disabled (A2M_ASSESSMENTS/A2M_FLEET_AUDIT/A2M_GEO_REFRESH/A2M_CAPABILITY_REGISTRY=off, TEST_SERVER) — no write to ~/.config/agent2mind; port-acquire-then-spawn pattern matches test/architecture-view.test.mjs; permissions restored in finally/after so cleanup works",
+    "Report cross-check: scratch-port method (PORT=7319, HOST=127.0.0.1, copied logs under /tmp/a2m-live-perf), /proc/<pid>/stat utime+stime CPU accounting, disabled background ticks, and the acknowledged residual /api/coordination inbox read (limit:50, still per-request) are all consistent with the code"
+  ],
+  "unverified": [
+    "The absolute CPU/latency numbers in tasks/reports/ql-perf-live-snapshot.md were not re-measured: I did not reproduce the 60s before/after scratch-port benchmark; I verified only the report's internal arithmetic and that its method matches the code.",
+    "Multi-second production behavior with live-feed subscribers (orcaSnapshot, session/process scans) polling the same cache concurrently was not exercised; the tests cover the HTTP paths with no live-feed subscribers."
+  ],
+  "notes": "Scope is exact: the diff touches only the four declared files. Acceptance criteria hold — the stat signature is checked before any log read in both changed paths, LIVE_TTL_MS is 5s, the tests cover no-read-within-TTL (chmod-to-000 trick, valid for a non-root runner), append visibility, and re-derivation after the TTL for both the coordination snapshot and the notices inbox. The old event-count/last-id cache key is fully replaced by the signature, and the previous 1s TTL is intentionally relaxed to 5s because derived staleness (ageMs/stale) is recomputed on re-derivation — the acceptance criteria allow this. No new dependency; zero-dependency rule respected (coordinationSignature is plain fs.statSync). API response shapes unchanged (verified against the route handlers at src/server.mjs:571-609). Constraints respected: the perf report describes a scratch-port setup with copied logs and never writing ~/.config/agent2mind, and the new test redirects all state paths to a tmpdir. One environment caveat worth recording for future runners of this test: if the suite were ever run as root, the chmod-0000 'unreadable' probes would be readable and the re-derive-after-TTL assertion (handoffs === 0) would fail; current runner is uid 999 (orca), so it is fine."
+}
