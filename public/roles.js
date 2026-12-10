@@ -626,7 +626,10 @@
   //   key,          // 'orchestrator': default element ids derive from this
   //   title, sub,   // heading and sub line (also the aria-label and caption)
   //   columns: [{ label, cell(name, profile) -> html string (already escaped) }],
-  //   fields:  [{ id, label, render(editing, editName) -> html string }],
+  //   fields:  [{ id, label, render(editing, editName, draft) -> html string }],
+  //     draft is the unsaved { name, profile } kept after a client
+  //     validation failure, or null; renderers fill from draft.profile /
+  //     draft.name first, then fall back to the stored edited profile.
   //   canDelete(name, state) -> boolean,
   //   read(form) -> profile object,   // builds the POST body's `profile`
   //   endpoint,     // '/api/roles/orchestrator-profiles'
@@ -662,9 +665,13 @@
       hostId: ids.host,
       data: { profiles: {}, default: 'default' },
       editName: null,
+      // Unsaved typed values kept across a client validation failure (see
+      // the submit handler): { name, profile }. Field renderers fill from
+      // the draft when one exists, before the stored edited profile.
+      draft: null,
       status: { kind: '', text: '' },
-      html(state, editName, status) {
-        return buildProfilesSectionHTML(options, ids, state, editName, status);
+      html(state, editName, status, draft) {
+        return buildProfilesSectionHTML(options, ids, state, editName, status, draft === undefined ? section.draft : draft);
       },
       render() {
         renderSection(section);
@@ -685,7 +692,7 @@
       (el.getAttribute && el.getAttribute(attr)) || null;
   }
 
-  function buildProfilesSectionHTML(options, ids, state, editName, status) {
+  function buildProfilesSectionHTML(options, ids, state, editName, status, draft) {
     const map = (state && state.profiles) || {};
     const def = (state && state.default) || 'default';
     const names = Object.keys(map);
@@ -712,7 +719,7 @@
       `<thead><tr>${options.columns.map((c) => `<th scope="col">${esc(c.label)}</th>`).join('')}<th scope="col">Actions</th></tr></thead>` +
       `<tbody>${rows}</tbody></table>` +
       `<form id="${ids.form}" class="rp-form">` +
-      options.fields.map((f) => f.render(editing, editName)).join('') +
+      options.fields.map((f) => f.render(editing, editName, draft)).join('') +
       `<div class="rp-actions"><button type="submit" class="btn">${editing ? 'Save profile' : 'Add profile'}</button>` +
       (editing ? `<button type="button" class="btn ghost" ${ids.cancel}>Cancel</button>` : '') +
       `</div></form>` +
@@ -751,6 +758,13 @@
   // Raw fetch (not api()): a 400 carries errors[] and a 409 carries error +
   // projects, both of which belong in the section status line.
   async function postSectionProfile(section, name, profile) {
+    // Repaint before the fetch so stale .rp-field-error notes from an
+    // earlier client validation failure leave the DOM while "Saving…"
+    // shows. The attempted values ride along as the draft, so the form
+    // keeps what the user typed instead of reverting to stored data.
+    section.fieldErrors = {};
+    section.draft = (profile === null || profile === undefined) ? null : { name, profile };
+    renderSection(section);
     setSectionStatus(section, '', 'Saving\u2026');
     let r = null;
     let d = null;
@@ -766,6 +780,7 @@
     if (r && r.ok && d && d.ok) {
       section.data = { profiles: (d && d.profiles) || {}, default: (d && d.default) || 'default' };
       section.editName = null;
+      section.draft = null;
       if (section.fieldErrors) section.fieldErrors = {};
       renderSection(section);
       setSectionStatus(section, 'ok', profile === null ? `Deleted profile ${name}.` : `Saved profile ${name}.`);
@@ -809,22 +824,27 @@
     fields: [
       {
         id: 'profile-name', label: 'Name',
-        render: (editing, editName) =>
-          `<div class="rp-field"><label for="profile-name">Name</label>` +
-          `<input id="profile-name" value="${editing ? esc(editName) : ''}"${editing ? ' disabled' : ''} placeholder="e.g. gpt-lead" maxlength="32" /></div>`,
+        render: (editing, editName, draft) => {
+          const v = (draft && typeof draft.name === 'string' && draft.name) ? draft.name : (editing ? editName : '');
+          const locked = Boolean(editing) || Boolean(draft && editName);
+          return `<div class="rp-field"><label for="profile-name">Name</label>` +
+            `<input id="profile-name" value="${esc(v)}"${locked ? ' disabled' : ''} placeholder="e.g. gpt-lead" maxlength="32" /></div>`;
+        },
       },
       {
         id: 'profile-agent', label: 'Agent',
-        render: (editing) => {
-          const eAgent = (editing && editing.agent) || 'claude';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eAgent = (src && src.agent) || 'claude';
           const opts = PROFILE_AGENTS.map((a) => `<option value="${a}"${a === eAgent ? ' selected' : ''}>${a}</option>`).join('');
           return `<div class="rp-field"><label for="profile-agent">Agent</label><select id="profile-agent">${opts}</select></div>`;
         },
       },
       {
         id: 'profile-provider', label: 'Provider',
-        render: (editing) => {
-          const eProv = (editing && editing.provider) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eProv = (src && src.provider) || '';
           const opts = `<option value=""${eProv ? '' : ' selected'}>\u2014 select \u2014</option>` +
             state.providers.map((p) => `<option value="${esc(p.id)}"${p.id === eProv ? ' selected' : ''}>${esc(p.id)}</option>`).join('');
           return `<div class="rp-field"><label for="profile-provider">Provider</label><select id="profile-provider">${opts}</select></div>`;
@@ -832,15 +852,17 @@
       },
       {
         id: 'profile-model', label: 'Model',
-        render: (editing) => {
-          const eModel = (editing && editing.model) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eModel = (src && src.model) || '';
           return `<div class="rp-field"><label for="profile-model">Model</label><input id="profile-model" value="${esc(eModel)}" placeholder="model id" /></div>`;
         },
       },
       {
         id: 'profile-effort', label: 'Reasoning effort',
-        render: (editing) => {
-          const eEffort = (editing && editing.reasoningEffort) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eEffort = (src && src.reasoningEffort) || '';
           const opts = `<option value=""${eEffort ? '' : ' selected'}>\u2014 not set \u2014</option>` +
             PROFILE_EFFORTS.map((v) => `<option value="${v}"${v === eEffort ? ' selected' : ''}>${v}</option>`).join('');
           return `<div class="rp-field"><label for="profile-effort">Reasoning effort</label><select id="profile-effort">${opts}</select></div>`;
@@ -900,14 +922,18 @@
     fields: [
       {
         id: 'decision-profile-name', label: 'Name',
-        render: (editing, editName) =>
-          `<div class="rp-field"><label for="decision-profile-name">Name</label>` +
-          `<input id="decision-profile-name" value="${editing ? esc(editName) : ''}"${editing ? ' disabled' : ''} placeholder="e.g. eu-decision" maxlength="32" /></div>`,
+        render: (editing, editName, draft) => {
+          const v = (draft && typeof draft.name === 'string' && draft.name) ? draft.name : (editing ? editName : '');
+          const locked = Boolean(editing) || Boolean(draft && editName);
+          return `<div class="rp-field"><label for="decision-profile-name">Name</label>` +
+            `<input id="decision-profile-name" value="${esc(v)}"${locked ? ' disabled' : ''} placeholder="e.g. eu-decision" maxlength="32" /></div>`;
+        },
       },
       {
         id: 'decision-profile-provider', label: 'Provider',
-        render: (editing) => {
-          const eProv = (editing && editing.provider) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eProv = (src && src.provider) || '';
           const opts = `<option value=""${eProv ? '' : ' selected'}>\u2014 select \u2014</option>` +
             decisionProviders.map((p) => `<option value="${esc(p)}"${p === eProv ? ' selected' : ''}>${esc(p)}</option>`).join('');
           return `<div class="rp-field"><label for="decision-profile-provider">Provider</label><select id="decision-profile-provider">${opts}</select></div>`;
@@ -915,8 +941,9 @@
       },
       {
         id: 'decision-profile-fallback', label: 'Fallback',
-        render: (editing) => {
-          const fb = (editing && Array.isArray(editing.fallback)) ? editing.fallback : [];
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const fb = (src && Array.isArray(src.fallback)) ? src.fallback : [];
           const selects = [];
           for (let i = 0; i < decisionMaxFallback; i++) {
             const cur = fb[i] || '';
@@ -931,8 +958,9 @@
       },
       {
         id: 'decision-profile-endpoint', label: 'Endpoint',
-        render: (editing) => {
-          const e = (editing && editing.options && editing.options.endpoint) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const e = (src && src.options && src.options.endpoint) || '';
           const err = (decisionSection.fieldErrors && decisionSection.fieldErrors.endpoint)
             ? `<p class="rp-field-error">${esc(decisionSection.fieldErrors.endpoint)}</p>` : '';
           return `<div class="rp-field"><label for="decision-profile-endpoint">Endpoint</label>` +
@@ -941,8 +969,9 @@
       },
       {
         id: 'decision-profile-keyfile', label: 'Key file',
-        render: (editing) => {
-          const k = (editing && editing.options && editing.options.keyFile) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const k = (src && src.options && src.options.keyFile) || '';
           return `<div class="rp-field"><label for="decision-profile-keyfile">Key file</label>` +
             `<input id="decision-profile-keyfile" value="${esc(k)}" placeholder="/path/to/key" /></div>`;
         },
@@ -1514,6 +1543,7 @@
       const editName = pickSectionAttr(t, section.ids.edit);
       if (editName) {
         section.editName = Object.hasOwn((section.data && section.data.profiles) || {}, editName) ? editName : null;
+        section.draft = null;
         if (section.fieldErrors) section.fieldErrors = {};
         renderSection(section);
         const nameEl = byId(section.ids.name);
@@ -1522,6 +1552,7 @@
       }
       if (t.closest(`[${section.ids.cancel}]`)) {
         section.editName = null;
+        section.draft = null;
         if (section.fieldErrors) section.fieldErrors = {};
         renderSection(section);
         return;
@@ -1548,6 +1579,7 @@
         const bad = Object.keys(errors).filter((k) => errors[k]);
         if (bad.length) {
           section.fieldErrors = errors;
+          section.draft = { name, profile };
           renderSection(section);
           return;
         }

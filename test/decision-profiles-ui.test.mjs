@@ -306,6 +306,86 @@ test('an endpoint without http(s) shows a field error and sends no POST', async 
   assert.equal(t.calls.filter((c) => c.method === 'POST').length, 0, 'no POST on client failure');
 });
 
+function selectBlock(html, id) {
+  const start = html.indexOf(`id="${id}"`);
+  assert.ok(start !== -1, `${id} rendered`);
+  const end = html.indexOf('</select>', start);
+  assert.ok(end !== -1, `${id} select closed`);
+  return html.slice(start, end);
+}
+
+test('a validation failure keeps the typed values; fixing them and resubmitting POSTs', async () => {
+  let posted = null;
+  const t = boot({
+    postImpl: (body) => {
+      posted = body;
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: async () => ({ ok: true, profiles: { ...DECISION_GET.profiles, lay: body.profile }, default: 'default' }),
+      });
+    },
+  });
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.fire('submit', fakeForm({
+    '#decision-profile-name': 'lay',
+    '#decision-profile-provider': 'jev',
+    '#decision-profile-fallback-1': 'jev',
+    '#decision-profile-fallback-2': '',
+    '#decision-profile-fallback-3': '',
+    '#decision-profile-endpoint': 'ftp://x',
+    '#decision-profile-keyfile': '',
+  }));
+  await flush();
+  assert.equal(t.calls.filter((c) => c.method === 'POST').length, 0, 'no POST on client failure');
+  const html = t.section();
+  assert.ok(html.includes('rp-field-error'), 'field errors shown');
+  assert.ok(html.includes('value="lay"'), 'typed name kept');
+  assert.ok(html.includes('value="ftp://x"'), 'typed endpoint kept');
+  assert.ok(selectBlock(html, 'decision-profile-provider').includes('value="jev" selected'), 'typed provider kept');
+  assert.ok(selectBlock(html, 'decision-profile-fallback-1').includes('value="jev" selected'), 'typed fallback kept');
+  await t.fire('submit', fakeForm({
+    '#decision-profile-name': 'lay',
+    '#decision-profile-provider': 'jev',
+    '#decision-profile-fallback-1': 'mai-decision',
+    '#decision-profile-fallback-2': '',
+    '#decision-profile-fallback-3': '',
+    '#decision-profile-endpoint': 'https://x.example.com/decide',
+    '#decision-profile-keyfile': '',
+  }));
+  await flush();
+  assert.deepEqual(posted, {
+    name: 'lay',
+    profile: { provider: 'jev', fallback: ['mai-decision'], options: { endpoint: 'https://x.example.com/decide' } },
+  }, 'corrected profile POSTed');
+  assert.match(t.status(), /Saved profile lay/, 'success status shown');
+  assert.ok(!t.section().includes('value="lay"'), 'draft cleared from the form after save');
+});
+
+test('Cancel after a validation failure clears the draft form', async () => {
+  const t = boot();
+  await t.fire('DOMContentLoaded');
+  await flush();
+  await t.fire('submit', fakeForm({
+    '#decision-profile-name': 'lay',
+    '#decision-profile-provider': 'jev',
+    '#decision-profile-fallback-1': 'jev',
+    '#decision-profile-fallback-2': '',
+    '#decision-profile-fallback-3': '',
+    '#decision-profile-endpoint': 'ftp://x',
+    '#decision-profile-keyfile': '',
+  }));
+  await flush();
+  assert.ok(t.section().includes('value="lay"'), 'draft kept after the error');
+  await t.fire('click', fakeClick('[data-decision-profile-cancel]'));
+  await flush();
+  const html = t.section();
+  assert.ok(!html.includes('rp-field-error'), 'field errors cleared');
+  assert.ok(!html.includes('value="lay"'), 'draft name cleared');
+  assert.ok(!html.includes('value="ftp://x"'), 'draft endpoint cleared');
+  assert.ok(selectBlock(html, 'decision-profile-provider').includes('<option value="" selected>'), 'provider reset');
+});
+
 test('a server 400 shows its errors joined in the status line', async () => {
   const t = boot({
     postImpl: () => Promise.resolve({
