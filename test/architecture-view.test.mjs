@@ -626,7 +626,7 @@ test('tool gallery uses shared cards and server responses for tri-state override
 
 
 test('Dashboard is the default page and Fleet retains its management layout', () => {
-  const nav = html.match(/<nav class="tabs" id="tabs">([\s\S]*?)<\/nav>/)[1];
+  const nav = html.match(/<nav class="tabs" id="tabs"[^>]*>([\s\S]*?)<\/nav>/)[1];
   assert.deepEqual([...nav.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]),
     ['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture', 'settings']);
   assert.match(nav, /class="tab on" data-tab="dashboard"/);

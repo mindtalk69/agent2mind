@@ -510,6 +510,15 @@ function setNoticesOpen(open) {
   if (show) renderNoticesPop();
   pop.hidden = !show;
   btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+  // Opening moves focus into the popover (first control, else the popover
+  // itself); Escape (handleShellEscape) closes and returns to the bell.
+  if (show) {
+    const first = pop.querySelector
+      ? pop.querySelector('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')
+      : null;
+    if (first && first.focus) first.focus();
+    else if (pop.focus) pop.focus();
+  }
 }
 
 async function dismissNoticesRequest(body) {
@@ -2046,6 +2055,7 @@ function renderProjects() {
     // pending state is: agents to add (in strategy, not in fleet) or removals still in fleet.
     const removedPending = (Array.isArray(cfg.removed) ? cfg.removed : []).filter((id) => fleetAgents.includes(id));
     const toAdd = (strategyAgents || []).filter((id) => !fleetAgents.includes(id));
+    const agentsPending = projectAgentPendingChanges(cfg, fleetAgents);
     let shownAgents = [];
     let agentSource = 'none';
     if (strategyAgents && (toAdd.length || removedPending.length)) {
@@ -2062,7 +2072,7 @@ function renderProjects() {
       agentSource = 'dispatch history';
     }
     const fleetNote = fleetAgents.length ? `saved fleet: ${fleetAgents.join(', ')}` : 'saved fleet: none';
-    const pending = agentSource.includes('pending Apply');
+    const pending = agentsPending;
     const docsBtn = `<button class="btn ghost mini${have < DOC_KEYS.length ? ' thin' : ''}" data-docs="${esc(p.name)}" title="${have}/${DOC_KEYS.length} project documents present — click to scan">${have}/${DOC_KEYS.length}</button>`;
     const rolesPending = projectRolesPending(p, cfg);
     return `<tr class="${cfg.apply ? 'project-on' : ''}"${rolesPending ? ' title="Roles pending Apply"' : ''}>
@@ -2081,6 +2091,7 @@ function renderProjects() {
   const all = document.querySelector('[data-projects-all]');
   if (all && someChecked && !allChecked) all.indeterminate = true;
   updateProjectTools();
+  try { paintProjectsTabBadge(); } catch { /* badge is a nicety */ }
 }
 
 function projectChecked() {
@@ -10980,6 +10991,28 @@ function hashTarget(hash) {
   return { tab: TABS.includes(first) ? first : 'dashboard', mode: '' };
 }
 
+// Arrow-key order for the tablist: ArrowLeft/ArrowRight move with wrap,
+// Home/End jump to the first/last tab. Unknown keys keep the current index.
+function tabKeyIndex(current, key, total) {
+  const n = Number(total) || 0;
+  if (n <= 0) return 0;
+  const at = ((Number(current) || 0) % n + n) % n;
+  if (key === 'ArrowRight') return (at + 1) % n;
+  if (key === 'ArrowLeft') return (at - 1 + n) % n;
+  if (key === 'Home') return 0;
+  if (key === 'End') return n - 1;
+  return at;
+}
+
+// Badge props for the tab bar: hidden at 0 (or when the count is unknown),
+// otherwise the count as text with an aria-label naming what it counts.
+function tabBadgeProps(count, label) {
+  const n = Number(count);
+  const visible = Number.isFinite(n) && n > 0;
+  const text = visible ? String(Math.floor(n)) : '';
+  return { hidden: !visible, text, ariaLabel: visible ? text + ' ' + label : label };
+}
+
 // The selected-tab underline is a single sliding bar rather than a static
 // per-tab underline. Plain style writes plus a CSS transition keep it smooth
 // with or without the GSAP CDN; the transition itself is interruptible.
@@ -10997,8 +11030,19 @@ function showTab(name, push, mode) {
   if (!TABS.includes(name)) name = 'dashboard';
   const nextMode = name === 'architecture' ? (mode === 'sim' ? 'sim' : 'live') : '';
   document.body.dataset.tab = name;
-  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('.tab').forEach((b) => {
+    const on = b.dataset.tab === name;
+    b.classList.toggle('on', on);
+    if (typeof b.setAttribute === 'function') b.setAttribute('aria-selected', on ? 'true' : 'false');
+    if (typeof b.setAttribute === 'function') b.setAttribute('tabindex', on ? '0' : '-1');
+  });
   updateTabIndicator();
+  // The bar scrolls horizontally at narrow widths: keep the active tab visible.
+  try {
+    const nav = document.getElementById ? document.getElementById('tabs') : null;
+    const active = nav && nav.querySelector ? nav.querySelector('.tab.on') : null;
+    if (active && typeof active.scrollIntoView === 'function') active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  } catch { /* indicator math already ran; scrolling is a nicety */ }
   TABS.forEach((t) => { const el = document.getElementById('tab-' + t); if (el) el.hidden = t !== name; });
   if (push) history.replaceState(null, '', '#' + name + (nextMode === 'sim' ? '/simulator' : ''));
   if (name === 'projects') refreshOrchestratorProfiles(true);
@@ -11031,6 +11075,107 @@ window.addEventListener('hashchange', () => {
 });
 const initialTab = hashTarget(location.hash);
 showTab(initialTab.tab, false, initialTab.mode);
+
+// Tab badges reuse the same pending tests the panels use: the dashboard badge
+// shows the needs-operator decisions count (hidden when the live store is
+// unavailable), the projects badge counts projects with a pending role or
+// agent change.
+function projectAgentPendingChanges(cfg, fleetAgents) {
+  const strategyAgents = cfg && Array.isArray(cfg.agents) ? cfg.agents : null;
+  if (!strategyAgents) return false;
+  const fleet = Array.isArray(fleetAgents) ? fleetAgents : [];
+  const removedPending = (Array.isArray(cfg.removed) ? cfg.removed : []).filter((id) => fleet.includes(id));
+  const toAdd = strategyAgents.filter((id) => !fleet.includes(id));
+  return toAdd.length > 0 || removedPending.length > 0;
+}
+
+function projectHasPending(p, cfg) {
+  if (projectRolesPending(p, cfg)) return true;
+  return projectAgentPendingChanges(cfg, p && p.fleetAgents);
+}
+
+function paintTabBadge(name, count, label) {
+  const el = (typeof document !== 'undefined' && document.getElementById)
+    ? document.getElementById('tab-badge-' + name)
+    : null;
+  if (!el) return;
+  const props = tabBadgeProps(count, label);
+  el.hidden = props.hidden;
+  el.textContent = props.text;
+  if (typeof el.setAttribute === 'function') el.setAttribute('aria-label', props.ariaLabel);
+}
+
+function paintProjectsTabBadge() {
+  if (!S || !Array.isArray(S.scan?.projects)) { paintTabBadge('projects', 0, 'projects with pending changes'); return; }
+  let n = 0;
+  for (const p of S.scan.projects) {
+    const cfg = (S.strategy.projects || {})[p.name] || { apply: false };
+    if (projectHasPending(p, cfg)) n++;
+  }
+  paintTabBadge('projects', n, 'projects with pending changes');
+}
+
+// Roving-tablist keys: arrows move focus with wrap, Home/End jump. Moving
+// focus activates the tab (automatic activation, same as a click).
+function handleTabKey(e) {
+  if (!e || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End')) return false;
+  const tabs = typeof document !== 'undefined' && document.querySelectorAll
+    ? [...document.querySelectorAll('#tabs > [data-tab]')]
+    : [];
+  if (!tabs.length) return false;
+  const from = e.target && e.target.dataset && e.target.dataset.tab
+    ? TABS.indexOf(e.target.dataset.tab)
+    : tabs.findIndex((t) => t.getAttribute && t.getAttribute('tabindex') === '0');
+  const next = tabKeyIndex(from === -1 ? 0 : from, e.key, tabs.length);
+  const el = tabs[next] || tabs[0];
+  if (e.preventDefault) e.preventDefault();
+  const target = hashTarget('#' + (el.dataset ? el.dataset.tab : TABS[next]));
+  showTab(target.tab, true, target.mode);
+  if (el.focus) el.focus();
+  return true;
+}
+
+// Escape closes the top-layer popovers and returns focus to their opener:
+// the notices popover returns to the bell, the header overflow back to its
+// summary. Named so tests can drive it without a live key event.
+function handleShellEscape(e) {
+  if (!e || e.key !== 'Escape') return false;
+  const byId = (id) => (typeof document !== 'undefined' && document.getElementById) ? document.getElementById(id) : null;
+  const pop = byId('notices-pop');
+  if (pop && !pop.hidden) {
+    setNoticesOpen(false);
+    const btn = byId('notices-btn');
+    if (btn && btn.focus) btn.focus();
+    return true;
+  }
+  const menu = byId('header-menu');
+  if (menu && menu.open && e.target && menu.contains && menu.contains(e.target)) {
+    menu.removeAttribute('open');
+    syncHeaderMenuExpanded();
+    const summary = menu.querySelector ? menu.querySelector('summary') : null;
+    if (summary && summary.focus) summary.focus();
+    return true;
+  }
+  return false;
+}
+
+function syncHeaderMenuExpanded() {
+  const menu = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('header-menu') : null;
+  if (!menu) return;
+  const summary = menu.querySelector ? menu.querySelector('summary') : null;
+  if (summary && typeof summary.setAttribute === 'function') {
+    summary.setAttribute('aria-expanded', menu.open ? 'true' : 'false');
+  }
+}
+
+(function initShellNavA11y() {
+  const tabs = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('tabs') : null;
+  if (tabs && tabs.addEventListener) tabs.addEventListener('keydown', handleTabKey);
+  if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('keydown', handleShellEscape);
+  const menu = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('header-menu') : null;
+  if (menu && menu.addEventListener) menu.addEventListener('toggle', syncHeaderMenuExpanded);
+  syncHeaderMenuExpanded();
+})();
 
 let ARCH_RESIZE = null;
 initTheme();
@@ -11546,7 +11691,9 @@ function renderNeedsOperator() {
   const scope = typeof execCurrentScope === 'function' ? execCurrentScope() : {};
   const review = available ? LIVE.reviewGate(store, scope) : null;
   const counts = available ? LIVE.countsFor(store, scope) : null;
-  el.innerHTML = needsOperatorHtml(needsOperatorModel(review, counts, available));
+  const model = needsOperatorModel(review, counts, available);
+  el.innerHTML = needsOperatorHtml(model);
+  paintTabBadge('dashboard', available ? model.decisions : 0, 'decisions need review');
 }
 
 function renderDashKPIs() {
