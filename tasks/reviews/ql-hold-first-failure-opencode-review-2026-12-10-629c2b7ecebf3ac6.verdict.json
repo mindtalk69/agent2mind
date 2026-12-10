@@ -1,0 +1,31 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-hold-first-failure",
+  "base": "03d705caba9c15b3c07b74b13374ef0a5640aba7",
+  "head": "00d74302c00bf6532033d75ea0dcab5bd18fb65d",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 2432,
+      "summary": "The (+N more) count is capped at 20 because tapFailures stops collecting failures there.",
+      "details": "tapFailures caps collection at 20 failures (src/quality-gate.mjs:71), so a rung with 25 real failures reports \"<name> (+19 more)\". This understates the total but is exactly the (+<n-1> more) rule the brief specified, and the full failure list still reaches the orchestrator via the qualityGate data attached to the hold. No change requested."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "node --check src/quality-gate.mjs -> passed",
+    "node --test test/hold-first-failure.test.mjs test/quality-gate-failures.test.mjs -> 6 tests, all passed",
+    "npm test -> first run 2614/2615 (one timing flake in test/exec-file.test.mjs 'bounds the wait when a descendant holds the output pipes open', a process-kill test untouched by this diff); rerun in isolation and full suite: 2615 pass, 0 fail",
+    "git diff base..head touches only src/assessment.mjs, src/quality-gate.mjs, test/quality-gate-failures.test.mjs, test/hold-first-failure.test.mjs (Files: allowlist respected)",
+    "no new dependency added; no data/*.json modified",
+    "pre-existing test test/quality-gate.test.mjs:424 (failed rung without failures) still asserts the old tail-line hold text and passes unchanged"
+  ],
+  "unverified": [
+    "Hold text for rungs with more than 20 failures was reasoned about from the tapFailures cap, not exercised with a live >20-failure run",
+    "Hand-crafted rungs with a non-TAP failures array (e.g. empty-string first name) cannot occur from tapFailures parsing but were not defended against or tested"
+  ],
+  "notes": "The diff matches the brief exactly. src/assessment.mjs builds the hold reason from rung.failures[0].name plus '(+N more)' sliced to 300 chars when failures exist, and falls back to the byte-identical old tail-line rule otherwise. src/quality-gate.mjs now skips blank and whitespace-only lines inside TAP diagnostic blocks, and the updated fixture in test/quality-gate-failures.test.mjs covers both a fully blank line and a whitespace-only line while the expected detail stays unchanged. The new test/hold-first-failure.test.mjs covers both branches including a CRLF tail, asserts the held state, requires and summary text, and confirms the saved gate result is reused instead of re-run. Accept."
+}
