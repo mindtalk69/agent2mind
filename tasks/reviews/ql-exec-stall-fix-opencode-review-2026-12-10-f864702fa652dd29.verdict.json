@@ -1,0 +1,57 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-exec-stall-fix",
+  "base": "ab6d181a666c5ad56dd79c8fbe9e4bf6e380649d",
+  "head": "2e6321d2c4f89fedd5e7f17bf7d3d66bd8e6030c",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/runtimes/a2a.mjs",
+      "line": 50,
+      "summary": "a2a.mjs (and orca-monitor.mjs) still use native promisify(execFile), retaining the event-loop-stall output-loss exposure this fix removes everywhere else.",
+      "details": "Every other async execFile caller was migrated to execFileAsync, but src/runtimes/a2a.mjs line 50 keeps `promisify(execFile)` and src/orca-monitor.mjs line 32 keeps the callback form. Both stay correct today (tests pass, and the a2a promisify.custom path still reaches the preloaded fakes), but they remain subject to the stall bug the new module fixes. Acceptable within this task's scope; worth a follow-up for consistency."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/exec-file.mjs",
+      "line": 13,
+      "summary": "execFileAsync only forwards cwd/env/killSignal to spawn and drops the rest of the native execFile option surface, with slightly different option validation.",
+      "details": "Native execFile supports shell, stdio, uid, gid, windowsHide, argv0 and overload/callback forms; execFileAsync silently ignores them (a future caller passing shell:true would run without a shell). Validation also differs at the edges: unknown encoding strings return a Buffer instead of throwing ERR_UNKNOWN_ENCODING, non-integer timeouts throw RangeError (native accepts them), and invalid options reject the returned promise rather than throwing synchronously. I grepped every async exec caller in src: all pass only cwd/env/encoding/timeout/maxBuffer, and none read error.path, error.spawnargs or promise.child, so no current caller is affected."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "test/exec-file.test.mjs",
+      "line": 20,
+      "summary": "The stall test pins current Node's native execFile bug (native resolves empty output), so a Node upgrade that fixes the native behavior would break the assertion.",
+      "details": "assert.deepEqual(nativeResult, { stdout: '', stderr: '' }) is deliberately asserting the buggy native behavior that motivates the fix, with a 1500 ms busy-stall against a 1000 ms timeout. It passes on this machine's Node, but it is version-sensitive rather than spec-based. A comment noting the pin (or asserting only that the buffered result keeps the hash) would make it more durable."
+    },
+    {
+      "id": "N4",
+      "severity": "note",
+      "file": "src/exec-file.mjs",
+      "line": 1,
+      "summary": "The new module is not added to the module lists in AGENTS.md/docs; the repo rule asks docs to stay honest about architecture.",
+      "details": "The root AGENTS.md architecture table enumerates src modules and no README/GUIDE/HANDOFF mention exists for src/exec-file.mjs. Internal-only and behavior-preserving for callers, so note-level, but a follow-up should record the module where the other engine modules are listed."
+    }
+  ],
+  "checks": [
+    "node --test test/scan-async.test.mjs test/startup-responsive.test.mjs test/exec-file.test.mjs -> 24 pass, 0 fail (6 exec-file tests included)",
+    "npm test -> 2516 tests, 0 fail, 0 skipped",
+    "Diff read in full; both server-test preloads gain only imports plus a cp.spawn fake delegating to the (already faked) cp.execFile; all assertions unchanged",
+    "Spawn fake children emit 'close' asynchronously (setImmediate / fs-poll release / setTimeout), so exec-file.mjs has attached its data/close listeners first; no src spawn of the faked commands (orca, a2m-fake, agy) uses an 'exit' listener the fake would never emit",
+    "Live binding verified empirically: after cp.spawn mutation + syncBuiltinESMExports(), exec-file.mjs's named `spawn` import calls the patched function, so the preload fakes now reach execFileAsync (this is why 'async:orca'/'async:agy' markers can be written)",
+    "execFileAsync semantics compared with native promisify(execFile): same resolve shape {stdout, stderr}, same rejection fields (code, killed, signal, cmd, stdout, stderr) and 'Command failed:' message, same 1 MiB default maxBuffer, utf8 default encoding, SIGTERM killSignal, timeout 0 = none, and maxBuffer excess on either stream rejects with ERR_CHILD_PROCESS_STDIO_MAXBUFFER; the only behavioral divergence is the intended one (output of a child that exited 0 survives a loop stall)",
+    "All async exec callers in src pass only cwd/env/encoding/timeout/maxBuffer; no caller passes shell/stdio/uid/gid or reads error.path/.spawnargs/promise.child",
+    "No data/*.json touched (diff stat lists 13 files: 9 src, 1 new src, 3 tests); no package.json change, so no new dependency"
+  ],
+  "unverified": [
+    "Responsiveness/flakiness margins: each server test was run once; the 200 ms budget and one-outlier allowance are host-dependent and I did not loop them for stability",
+    "Behavior on other Node versions and other platforms (the stall test pins current Node's native behavior; ENOENT/close ordering may differ elsewhere)",
+    "Live end-to-end dispatch through Orca/Goose/Codex runtime adapters that receive exec: execAsync (src/assessment.mjs) — covered only by unit-level tests"
+  ],
+  "notes": "The reviewed range contains the full ql-exec-stall work: a new src/exec-file.mjs that re-implements promisified execFile over spawn with a JS-side timeout timer, migration of nine modules from promisify(execFile) to execFileAsync, a new test/exec-file.test.mjs, and cp.spawn fakes added to the two server-test preloads. The fix is coherent: native execFile loses a child's output when the event loop stalls past the timeout even though the child exited 0, and the new implementation drains both pipes and lets 'close' report the real exit status, so only the allowed behavior changes. The preload fakes matter because execFileAsync now goes through spawn, which the preloads previously did not fake; I verified the live-binding path (CJS mutation + syncBuiltinESMExports reaches the named import) both by code reading and by running a standalone probe, and the tests pass with assertions unchanged. All four constraints hold: no caller behavior change beyond keeping output of a child that exited 0, no new dependency, data/*.json untouched, and every changed line traces to the stall fix. Accept."
+}

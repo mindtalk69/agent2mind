@@ -1,0 +1,32 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-exec-stall-fix",
+  "base": "ab6d181a666c5ad56dd79c8fbe9e4bf6e380649d",
+  "head": "2e6321d2c4f89fedd5e7f17bf7d3d66bd8e6030c",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/exec-file.mjs",
+      "line": 20,
+      "summary": "Timeout no longer bounds waiting for inherited output pipes after a nonzero child exit.",
+      "details": "The timeout callback only calls child.kill(), and settlement waits exclusively for close (line 48). If the direct child has exited but a descendant still owns stdout/stderr, kill cannot release those pipes; close waits for that descendant, potentially indefinitely. This is a caller behavior change beyond retaining output from an exit-0 child, affecting the migrated scan, dispatch and Git operations.\nReproduced on Node v22.23.3 with a child that spawns a Node descendant running setTimeout(() => {}, 1500), passes stdio: ['ignore', 1, 2], calls unref(), writes 'parent-output', and sets process.exitCode = 7. With timeout: 200, promisify(execFile) rejected after 205 ms with code 7 and stdout 'parent-output'; execFileAsync rejected only after 1596 ms with the same code and output. The descendant deliberately terminates, so this probe leaves no persistent process.\nPreserve bounded timeout cleanup/settlement for inherited pipes while retaining already-produced successful-child output. Add a regression test for a nonzero child whose descendant retains its pipes, then rerun the existing event-loop-stall test and full suite."
+    }
+  ],
+  "checks": [
+    "Confirmed the initial clean worktree HEAD equals 2e6321d2c4f89fedd5e7f17bf7d3d66bd8e6030c; reviewed git diff ab6d181a666c5ad56dd79c8fbe9e4bf6e380649d 2e6321d2c4f89fedd5e7f17bf7d3d66bd8e6030c and surrounding subprocess callers.",
+    "Verified the two server-test diffs add spawn fakes only: existing assertions are unchanged, unmatched commands delegate to the original spawn, and syncBuiltinESMExports updates the named spawn import used by exec-file.mjs.",
+    "node --test test/scan-async.test.mjs test/startup-responsive.test.mjs test/exec-file.test.mjs: passed, 18 tests, 0 failures.",
+    "npm test: passed, 2516 tests, 0 failures, 0 skipped, approximately 32 seconds on Node v22.23.3. package.json has no separate lint script.",
+    "git diff --check ab6d181a666c5ad56dd79c8fbe9e4bf6e380649d 2e6321d2c4f89fedd5e7f17bf7d3d66bd8e6030c: passed.",
+    "Ran an independent native-versus-new-helper inherited-pipe timeout probe: native rejection 205 ms versus new-helper rejection 1596 ms for a 200 ms timeout, both code 7 with identical captured output.",
+    "Checked Node child_process documentation through Context7: close waits for stdio closure and is distinct from exit because processes can share stdio (documentation served for v22.23.4).",
+    "Confirmed the exact diff adds no dependency and changes no data/*.json files. Applied the repository's karpathy-guidelines review criteria."
+  ],
+  "unverified": [
+    "Other supported Node versions and non-Linux platforms were not exercised.",
+    "No live provider dispatch or deployed-service integration run was performed; verification used the repository suite and bounded local subprocess probes."
+  ],
+  "notes": "The requested exact range contains 13 files across two commits: the earlier ql-exec-stall helper/caller migration (5bcd6d4) and the two-test preload fix (2e6321d). The latter commit changes only the two named test files; the live named spawn import already exists in its parent. I reviewed the entire specified range rather than silently narrowing to the last commit. This range is broader than the three-file fix allowlist; its provenance is recorded here rather than assuming the fix author introduced the earlier migration anew. The preload fix itself meets the stated test requirements, but B1 is present in the explicitly requested combined diff and violates the caller-behavior constraint. Only this verdict file was authored; implementation files were not changed, and no merge or push was performed."
+}
