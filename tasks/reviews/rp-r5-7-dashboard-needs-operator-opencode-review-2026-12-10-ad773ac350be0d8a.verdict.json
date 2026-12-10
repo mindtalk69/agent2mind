@@ -1,0 +1,50 @@
+{
+  "verdict": "reject",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-7-dashboard-needs-operator",
+  "base": "785c90a25d83a6eb7069c789292542ec7587195e",
+  "head": "f854e031759598635573af11c36a374c36175324",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "public/app.js",
+      "line": 11726,
+      "summary": "The fleet-map open/closed state is never remembered: the toggle listener on document never fires because the <details> toggle event does not bubble.",
+      "details": "The listener is registered on document, but the toggle event fired for <details> is created without bubbles (HTML spec, \"queue a details toggle event task\" -> \"Fire an event named toggle\"; no bubbles init). Verified empirically in headless Chromium (chrome-linux64/chrome --headless --dump-dom with a page shaped like the code): e.bubbles === false and a document-level listener received zero toggle events, while a listener attached directly to the element did.\nConsequence: localStorage 'a2m-dash-map-open' is never written, so syncDashMapDetails() never finds a saved value and the map always renders open from the markup default. The \"collapsible remembered fleet map\" requirement and its acceptance criterion are not met; the test suite cannot see this because it only asserts the markup and the presence of the localStorage call strings.\nFix (verified): register the handler with capture -- document.addEventListener('toggle', handler, true) receives the non-bubbling event (tested) -- or attach the listener directly to the .dash-map-details element in syncDashMapDetails()."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/index.html",
+      "line": 140,
+      "summary": "The h2 \"Fleet map\" heading is replaced by a <summary>, which has no heading role.",
+      "details": "Sibling dashboard panels (Live activity, Agents) keep their h2 headings, so the dashboard's heading outline now skips the fleet map. The summary is styled like a heading but is announced only as the group's label. Consider a visually-hidden heading or accept the demotion deliberately."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 11465,
+      "summary": "renderStartOverview calls renderNeedsOperator() bare while the other two call sites wrap it in try/catch.",
+      "details": "renderNeedsOperator() is defensive (typeof guards, unavailable state when LIVE or the store is missing), so the risk is minimal, but consistency with the execPaintGate and showTab call sites would make the optional-panel invariant explicit in one place."
+    }
+  ],
+  "checks": [
+    "node --check public/app.js -> passed",
+    "node --test test/needs-operator-ui.test.mjs -> 8/8 passed",
+    "npm test -> 2588/2588 passed",
+    "diff touches only the four Files: entries (public/index.html, public/app.js, public/style.css, test/needs-operator-ui.test.mjs); no data/*.json, no package.json or dependency change, no server/API change",
+    "LIVE.reviewGate/countsFor shapes verified against public/live-store.js (awaitingReview/awaitingOrchestrator/awaitingHuman, items[].label/taskId, counts.fleet.failed); needsOperatorModel sums match",
+    "click handler mirrors the existing [data-select-gate] handler (selectArchNode({ kind: 'gate', id: 'gate' })) and showTab('architecture', true) matches the brief",
+    "CSS tokens (--status-waiting-fg, --status-failed-fg, --line-strong, --dur-fast, --ease-out, --dim/--faint/--ink/--line) all exist; #tab-dashboard .needs-op margins match #tab-dashboard .dash-kpis",
+    "removed coord-head span in renderFeed does not orphan the CSS: .coord-head is still used by app.js lines 675/3176",
+    "escaping: user-controlled labels only enter the decisions title through esc(); aria-label and button labels are fixed strings",
+    "headless Chromium event test: <details> toggle has bubbles=false and a document-level bubble listener never fires; a capture-phase document listener does (grounds finding B1 and its fix)"
+  ],
+  "unverified": [
+    "End-to-end dashboard rendering in a browser against a live store (counts, unavailable/empty states on screen); only the pure helpers and static markup were exercised",
+    "Visual layout of the collapsed map and the needs-op strip at mobile widths (inspected CSS rules only, no screenshot)"
+  ],
+  "notes": "The model/HTML helper layer is solid: the sums match the brief, empty and unavailable states are distinct, all three data-needs-op buttons carry the right tone classes, labels are escaped, and the panel is wired into the same update paths as the gate (execPaintGate, showTab, renderStartOverview) as requested. Feed labels and the empty/unavailable texts match the brief, and the test suite follows the established source-evaluation pattern. The single blocker is the map-state persistence: because the toggle event does not bubble, the localStorage write is unreachable in any current browser, so the remembered-details requirement silently does not work while its tests still pass. One line (capture flag or element-level listener) fixes it; with that fixed this is an accept."
+}
