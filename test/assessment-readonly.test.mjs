@@ -79,6 +79,76 @@ test('submit clones a frozen incoming task', (t) => {
   assert.deepEqual(persisted.task.acceptance, ['works']);
 });
 
+test('reassessment submit returns mutable previous credit outcomes clone', (t) => {
+  const { file, store } = fixture(t);
+  const task = {
+    id: 'credit-reassess', project: 'test', projectRoot: path.dirname(file),
+    objective: 'reassess with credit history', deliverable: 'module', acceptance: ['works'],
+    files: ['src/task.mjs'], verify: 'npm test', taskType: 'core',
+    authorization: { by: 'claude', dispatch: false }
+  };
+  const initial = store.submit(task).job;
+  const prior = { agent: 'dry-agent', at: '2026-12-10T00:00:00.000Z', exhausted: true, signal: '402' };
+  store.put({ ...initial, state: 'accepted', previousCreditOutcomes: [prior] });
+
+  const reassessed = store.submit(task, { reassess: 'test reassessment' });
+  assert.equal(reassessed.duplicate, false);
+  assert.equal(reassessed.job.run, 2);
+  assert.doesNotThrow(() => { reassessed.job.previousCreditOutcomes[0].note = 'mutated after return'; });
+
+  const persisted = store.get(reassessed.job.id);
+  assert.deepEqual(persisted.previousCreditOutcomes, [prior]);
+});
+
+test('block result from a readonly job returns mutable nested steps', async (t) => {
+  const { file, store } = fixture(t);
+  const projectRoot = path.dirname(file);
+  fs.writeFileSync(file, line({
+    schema: 1, id: 'readonly-block', taskId: 'readonly-block-task', project: 'test',
+    revision: 'test', correlationId: 'test', state: 'queued', run: 1,
+    task: { id: 'readonly-block-task', project: 'test', projectRoot, objective: '', authorization: { by: 'claude' } },
+    steps: { nested: { status: 'cached' } }, createdAt: new Date().toISOString()
+  }));
+
+  const readonlyStore = {
+    ...store,
+    get(id) { return store.listReadonly().find((job) => job.id === id) ?? null; },
+    claim(id) { return store.listReadonly().find((job) => job.id === id) ?? null; }
+  };
+  const cached = readonlyStore.get('readonly-block');
+  assert.ok(Object.isFrozen(cached.steps.nested));
+
+  const assessor = createAssessor({
+    store: readonlyStore, planIntake: false,
+    readRegistryVersion: () => null, record: () => ({}), inbox: () => {}
+  });
+  const result = await assessor.run('readonly-block');
+
+  assert.equal(result.ok, true);
+  assert.equal(result.job.state, 'needs-clarification');
+  assert.doesNotThrow(() => { result.job.steps.nested.status = 'mutated after return'; });
+  assert.equal(store.get('readonly-block').steps.nested.status, 'cached');
+});
+
+test('acknowledgeDispatchAfterCancel returns mutable nested steps clone', (t) => {
+  const { file, store } = fixture(t);
+  fs.writeFileSync(file, line({
+    schema: 1, id: 'cancelled-dispatch', state: 'cancelled', run: 1,
+    steps: { dispatch: { status: 'requested', at: new Date().toISOString() }, nested: { status: 'cached' } }
+  }));
+
+  const cached = store.listReadonly()[0];
+  assert.ok(Object.isFrozen(cached.steps.nested));
+
+  const acknowledged = store.acknowledgeDispatchAfterCancel('cancelled-dispatch', {
+    run: 1, branch: 'agent/test', runtime: 'agent-dispatch', ref: null, now: Date.now()
+  });
+
+  assert.equal(acknowledged.steps.dispatch.status, 'acknowledged-after-cancel');
+  assert.doesNotThrow(() => { acknowledged.steps.nested.status = 'mutated after return'; });
+  assert.equal(store.get('cancelled-dispatch').steps.nested.status, 'cached');
+});
+
 test('qualified reassessment refusal relies on store writers to clone readonly jobs', async (t) => {
   const { file, store } = fixture(t);
   const projectRoot = path.dirname(file);

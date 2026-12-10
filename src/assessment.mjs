@@ -669,7 +669,7 @@ export function createAssessmentStore({ file = defaultAssessmentStore(), policyF
         } else {
           write({ ...job, updatedAt: at });
         }
-        return { job, duplicate: false };
+        return { job: structuredClone(job), duplicate: false };
       });
     },
     claim(id, owner, { now = Date.now(), leaseMs = ASSESSMENT_DEFAULTS.leaseMs } = {}) {
@@ -1201,7 +1201,7 @@ export function createAssessor(overrides = {}) {
   });
   const save = (job, patch, options) => {
     const next = { ...job, ...patch, steps: { ...job.steps, ...(patch.steps || {}) } };
-    return store.put(next, options) === null ? null : next;
+    return store.put(next, options);
   };
   const sameGate = (current, job) => current?.state === 'verifying' && current.run === job.run
     && JSON.stringify(current.steps.reviewGate?.jobs) === JSON.stringify(job.steps.reviewGate?.jobs);
