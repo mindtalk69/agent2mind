@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r6-docs",
+  "base": "0db435050b8b2ff34155c16d66ca9fd8568620f7",
+  "head": "33f0517705760f124a1d81ddbfe0dd62298f2696",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "GUIDE.md",
+      "line": 603,
+      "summary": "\"each count opens the review gate for that scope\" is slightly generous: all three needs-operator counts run the same click handler with no per-count scope.",
+      "details": "public/app.js listens on `[data-needs-op]` and always does `showTab('architecture', true); selectArchNode({ kind: 'gate', id: 'gate' })` regardless of whether the button carries decisions/review/failed. The panel itself is computed per the current execution scope, so the sentence is defensible, but a reader could expect per-count filtering that does not exist.\nPurely documentation nuance; no code change requested."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "README.md",
+      "line": 893,
+      "summary": "Pre-existing line \"Selecting an invalid reviewer profile holds the review gate\" predates this diff and reads loosely against the pick endpoint.",
+      "details": "POST /api/projects/<name>/{decision,reviewer} refuses an invalid profile with 400 (src/server.mjs:1030); what holds the review gate is an invalid profile stored in data/roles.json (resolveReviewerProfile returns an error, review-gate then holds). The line is outside the reviewed diff, so it is recorded here only for the next docs pass."
+    }
+  ],
+  "checks": [
+    "npm test -> pass 2609 / fail 0 (matches the updated AGENTS.md count 'node:test suite (2609 tests)')",
+    "Original verification greps: \"Decision profile\" and \"Reviewer profile\" present in CONTEXT.md, \"exec-file\" present in docs/HANDOFF.md",
+    "Decision providers list jev/mai-decision/h2o-lightning/laya-local/laya-service matches src/decision-profile.mjs DECISION_PROVIDERS",
+    "Seeded default {provider:'jev', fallback:['mai-decision']} matches DEFAULT_DECISION_PROFILES and the server-side seeding in src/server.mjs:925",
+    "laya-local endpoint chain options.endpoint -> LAYA_ENDPOINT -> http://127.0.0.1:8765/v1/systemone and optional keyFile key matches src/assessor.mjs layaOptions",
+    "laya-service endpoint default https://api.typesafe.ai/v1/systemone with required key from options.keyFile or LAYA_KEY_FILE matches src/assessor.mjs",
+    "Reviewer modes lanes/dedicated with fallback default 'hold' matches src/reviewer-profile.mjs; dedicated reviewer that implemented the task or matches no eligible review lane never reviews it (src/review-gate.mjs reviewersFor)",
+    "Endpoints GET/POST /api/roles/decision-profiles and /api/roles/reviewer-profiles exist; delete of default is 400, delete of the configured default or a project-selected profile is 409 with a projects list; first named save seeds the built-in default only when the stored map is empty (src/server.mjs:887-987)",
+    "POST /api/projects/<name>/{orchestrator,decision,reviewer} takes {profile|null}, writes strategy only, answers applyRequired:true (src/server.mjs:988-1039)",
+    "Apply carries policy.decision and policy.reviewer like policy.orchestrator: name sets, null clears, absent key keeps the saved value (src/strategy.mjs:472-475, 503-510)",
+    "src/exec-file.mjs exports execFileAsync with GRACE_MS; adopted by activity, artifact-commit, assessment, capacity, completion, geo, quality-gate, review-gate and scan (grep); runtimes/a2a.mjs still uses promisify(execFile) and orca-monitor.mjs still uses native execFile, as HANDOFF states",
+    "Needs-operator panel renders Decisions/In review/Failed, 'Nothing needs you right now.' when empty, 'Live state unavailable — counts unknown.' without live state, and a dashboard tab badge with the decisions count (public/app.js:11661-11713); each count opens the Architecture gate",
+    "Roles column: O/D/R selects, amber pending select with 'pending Apply' tip, 'i' saved-value marker, project-name pending-dot with 'Roles pending Apply' row tip, merged runs cell with relative last-dispatch time (public/app.js:1920-2079, public/style.css)",
+    "Tablist: ArrowLeft/ArrowRight with wrap, Home/End, automatic activation on move; Escape closes notices popover (returns focus to bell) and header menu (returns focus to summary) (public/app.js:10996-11168)",
+    "More actions menu holds theme (Dark/Light/System), palette preset, Export strategy, Restart service (public/index.html:87-118)",
+    "40-line gate tail confirmed: src/quality-gate.mjs:65 slice(-40); ql-gate-tail-failures follow-up row present in tasks/ROUTING-LOG.md:495; tasks/ql-exec-stall.md:111 carries the unmeasured-stall follow-up",
+    "Diff touches only CONTEXT.md, AGENTS.md, GUIDE.md, README.md, docs/HANDOFF.md; no generated agent2mind block content changed; no data/*.json touched"
+  ],
+  "unverified": [
+    "laya endpoint behavior at runtime (live call to a Laya service or key decryption) — verified by code reading only",
+    "409 delete behavior exercised against a live server with a real strategy; verified from src/server.mjs source and its comments, not an HTTP round trip",
+    "Keyboard/accessibility behavior (tablist arrows, Escape focus return) verified from public/app.js source; no browser session was used"
+  ],
+  "notes": "Independent review of the docs-only R6 commit. Every named endpoint, key, default, module and dashboard element in the diff was checked against the actual code (src/decision-profile.mjs, src/reviewer-profile.mjs, src/assessor.mjs, src/server.mjs, src/strategy.mjs, src/review-gate.mjs, src/exec-file.mjs, src/quality-gate.mjs, public/app.js, public/roles.js, public/index.html, public/style.css) and against tasks/ROUTING-LOG.md and tasks/ql-exec-stall.md. The HANDOFF follow-ups section is accurate, including the precise seeding caveat (only reseeds when the stored map is empty) and the exact adoption list of exec-file with the two named holdouts. The diff stays inside the five declared files, leaves the generated orchestrator/lanes blocks untouched, and npm test is green at 2609. Accepting with two note-level documentation nuances only."
+}

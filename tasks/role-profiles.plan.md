@@ -1,6 +1,6 @@
 # Plan: profiles for the decision and reviewer roles; a UI/UX refine
 
-Plan id: `role-profiles`; revision 2; state: draft (the operator confirmed the design on 2026-12-06;
+Plan id: `role-profiles`; revision 2; state: accepted (R0–R6 merged 2026-12-10); was draft (the operator confirmed the design on 2026-12-06;
 the order of dispatch waits for a go). 2026-12-10: the operator approved the R4 design
 (`docs/design/2026-12-06-dashboard-refine.md`) as written; R5 runs its §5 steps 1–8 in order, one
 brief each (`tasks/rp-r5-<n>-*.md`). Step 2 became the decision/reviewer profile HTTP endpoints (R1/R3
