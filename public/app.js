@@ -1901,26 +1901,61 @@ function fetchLaneAudit(refresh) {
   return laneAuditFlight;
 }
 
-// Per-project orchestrator owner (T7). Pure: safe to evaluate standalone in
-// tests. profiles is S.orchestratorProfiles ({ profiles, default }) or a plain
-// name->profile map; null/undefined renders nothing so the select hides when
-// the load fails. null/undefined/'' count as "no owner" everywhere.
-function projectOwnerCell(p, strategyCfg, profiles) {
+// Per-project role profiles (role-profiles R5 step 6b). Pure: safe to evaluate
+// standalone in tests. profiles is S.roleProfiles ({ orchestrator, decision,
+// reviewer }), each ({ profiles, default }) or a plain name->profile map; a
+// null entry renders no select for that role. null/undefined/'' count as
+// "default" everywhere.
+const PROJECT_ROLES = [
+  { key: 'orchestrator', letter: 'O', label: 'Orchestrator profile' },
+  { key: 'decision', letter: 'D', label: 'Decision profile' },
+  { key: 'reviewer', letter: 'R', label: 'Reviewer profile' },
+];
+function projectRolesCell(p, strategyCfg, profiles) {
   const q = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const norm = (v) => (v === null || v === undefined || v === '' ? '' : String(v));
-  if (!profiles) return '';
-  const map = (profiles.profiles && typeof profiles.profiles === 'object') ? profiles.profiles : profiles;
-  const names = Object.keys(map || {});
-  const strategyVal = norm(strategyCfg && strategyCfg.policy ? strategyCfg.policy.orchestrator : '');
-  const fleetVal = norm(p && p.fleet && p.fleet.policy ? p.fleet.policy.orchestrator : '');
-  const opts = [`<option value=""${strategyVal === '' ? ' selected' : ''}>default owner</option>`]
-    .concat(names.map((n) => `<option value="${q(n)}"${n === strategyVal ? ' selected' : ''}>${q(n)}</option>`)).join('');
-  const pending = strategyVal !== fleetVal;
-  const sel = `<select data-project-owner="${q(p && p.name)}" data-prev-value="${q(strategyVal)}"${pending ? ' class="pending"' : ''} title="${pending ? 'Owner differs from the saved fleet — pending Apply' : 'Project orchestrator owner'}" aria-label="Orchestrator owner for ${q(p && p.name)}">${opts}</select>`;
-  const badge = fleetVal
-    ? ` <span class="tag owner-badge${pending ? ' pending' : ''}"${pending ? ' title="Owner differs from the saved fleet — pending Apply"' : ''}>${q(fleetVal)}</span>`
-    : '';
-  return sel + badge;
+  const out = [];
+  for (const role of PROJECT_ROLES) {
+    const entry = profiles ? profiles[role.key] : null;
+    if (!entry) continue;
+    const map = (entry.profiles && typeof entry.profiles === 'object') ? entry.profiles : entry;
+    const names = Object.keys(map || {});
+    const defName = (entry && typeof entry === 'object' && entry.default) || 'default';
+    const strategyVal = norm(strategyCfg && strategyCfg.policy ? strategyCfg.policy[role.key] : '');
+    const fleetVal = norm(p && p.fleet && p.fleet.policy ? p.fleet.policy[role.key] : '');
+    const opts = [`<option value=""${strategyVal === '' ? ' selected' : ''}>default (${q(defName)})</option>`]
+      .concat(names.map((n) => `<option value="${q(n)}"${n === strategyVal ? ' selected' : ''}>${q(n)}</option>`)).join('');
+    const pending = strategyVal !== fleetVal;
+    const sel = `<span class="role-pick"><span class="role-key" aria-hidden="true">${role.letter}</span><select data-project-role="${role.key}" data-role-project="${q(p && p.name)}" data-prev-value="${q(strategyVal)}"${pending ? ' class="pending"' : ''} title="${pending ? `${role.label} differs from the saved fleet — pending Apply` : `Project ${role.key} profile`}" aria-label="${role.label} for ${q(p && p.name)}">${opts}</select>${pending ? `<span class="role-saved" title="Saved fleet: ${q(fleetVal || 'default')} — pending Apply">i</span>` : ''}</span>`;
+    out.push(sel);
+  }
+  return out.join('');
+}
+// True when the strategy value differs from the saved fleet for any role key.
+// Pure: covered by test/projects-roles-cell.test.mjs.
+function projectRolesPending(p, strategyCfg) {
+  const norm = (v) => (v === null || v === undefined || v === '' ? '' : String(v));
+  return PROJECT_ROLES.some((role) => norm(strategyCfg && strategyCfg.policy ? strategyCfg.policy[role.key] : '')
+    !== norm(p && p.fleet && p.fleet.policy ? p.fleet.policy[role.key] : ''));
+}
+// Relative last-dispatch time for the merged runs column ("2h ago", "3d ago").
+// Day-granularity YYYY-MM-DD routing-log dates only resolve to days. Pure.
+function relDispatchTime(v, nowMs) {
+  if (v === null || v === undefined || v === '') return '—';
+  const t = Date.parse(v);
+  if (!Number.isFinite(t)) return '—';
+  const now = (typeof nowMs === 'number' && Number.isFinite(nowMs)) ? nowMs : Date.now();
+  let mins = Math.floor((now - t) / 60000);
+  if (mins < 0) mins = 0;
+  if (mins < 1) return 'just now';
+  if (mins < 60) return mins + 'm ago';
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours + 'h ago';
+  const days = Math.floor(hours / 24);
+  if (days < 30) return days + 'd ago';
+  const months = Math.floor(days / 30);
+  if (months < 12) return months + 'mo ago';
+  return Math.floor(months / 12) + 'y ago';
 }
 
 let ownerProfilesFlight = null;
@@ -1931,47 +1966,64 @@ function refreshOrchestratorProfiles(force) {
   if (!force && Date.now() - ownerProfilesAt < 30000) return null;
   ownerProfilesAt = Date.now();
   let before = null;
-  try { before = JSON.stringify(S.orchestratorProfiles ?? null); } catch { before = null; }
+  try { before = JSON.stringify(S.roleProfiles ?? null); } catch { before = null; }
   ownerProfilesFlight = (async () => {
+    // The three lists load in parallel; a failed list becomes null for that
+    // role only, hiding just its select until a later reload succeeds.
+    const get = async (url) => {
+      try {
+        const r = await fetch(url);
+        const d = await r.json();
+        if (!r.ok || !d || d.ok !== true) throw new Error((d && (d.error || (Array.isArray(d.errors) ? d.errors.join('; ') : ''))) || ('HTTP ' + r.status));
+        return { profiles: d.profiles || {}, default: d.default || 'default' };
+      } catch (err) {
+        return null;
+      }
+    };
     try {
-      const r = await fetch('/api/roles/orchestrator-profiles');
-      const d = await r.json();
-      if (!r.ok || !d || d.ok !== true) throw new Error((d && (d.error || (Array.isArray(d.errors) ? d.errors.join('; ') : ''))) || ('HTTP ' + r.status));
-      S.orchestratorProfiles = { profiles: d.profiles || {}, default: d.default || 'default' };
-    } catch (err) {
-      // Hide the owner selects until a later reload succeeds.
-      S.orchestratorProfiles = null;
+      const [orchestrator, decision, reviewer] = await Promise.all([
+        get('/api/roles/orchestrator-profiles'),
+        get('/api/roles/decision-profiles'),
+        get('/api/roles/reviewer-profiles'),
+      ]);
+      S.roleProfiles = { orchestrator, decision, reviewer };
+      S.orchestratorProfiles = orchestrator;
     } finally {
       ownerProfilesFlight = null;
       let after = null;
-      try { after = JSON.stringify(S.orchestratorProfiles ?? null); } catch { after = null; }
+      try { after = JSON.stringify(S.roleProfiles ?? null); } catch { after = null; }
       if (after !== before) renderProjects();
     }
   })();
   return ownerProfilesFlight;
 }
 
-document.addEventListener('change', async (e) => {
-  const sel = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-project-owner]') : null;
+// One change handler for the O/D/R role selects (role-profiles R5 step 6b).
+// Named so tests can evaluate it standalone from the app.js source.
+async function onProjectRoleChange(e) {
+  const sel = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-project-role]') : null;
   if (!sel) return;
-  const name = (sel.dataset && sel.dataset.projectOwner) || (sel.getAttribute && sel.getAttribute('data-project-owner')) || '';
+  const key = (sel.dataset && sel.dataset.projectRole) || (sel.getAttribute && sel.getAttribute('data-project-role')) || '';
+  if (key !== 'orchestrator' && key !== 'decision' && key !== 'reviewer') return;
+  const name = (sel.dataset && sel.dataset.roleProject) || (sel.getAttribute && sel.getAttribute('data-role-project')) || '';
   const prev = (sel.dataset && sel.dataset.prevValue) ?? '';
   const profile = sel.value || null;
   try {
-    const r = await fetch('/api/projects/' + encodeURIComponent(name) + '/orchestrator', {
+    const r = await fetch('/api/projects/' + encodeURIComponent(name) + '/' + key, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ profile }),
     });
     const d = await r.json();
     if (!r.ok || !d || d.ok !== true) throw new Error((d && (Array.isArray(d.errors) ? d.errors[0] : (d.error || (d.errors || []).join('; ')))) || ('HTTP ' + r.status));
     S.strategy.projects[name] = S.strategy.projects[name] || { apply: false };
     S.strategy.projects[name].policy = S.strategy.projects[name].policy || {};
-    S.strategy.projects[name].policy.orchestrator = profile;
+    S.strategy.projects[name].policy[key] = profile;
     renderProjects();
   } catch (err) {
     toast(String((err && err.message) || err));
     sel.value = prev;
   }
-});
+}
+document.addEventListener('change', onProjectRoleChange);
 
 function renderProjects() {
   refreshOrchestratorProfiles(false);
@@ -2012,19 +2064,20 @@ function renderProjects() {
     const fleetNote = fleetAgents.length ? `saved fleet: ${fleetAgents.join(', ')}` : 'saved fleet: none';
     const pending = agentSource.includes('pending Apply');
     const docsBtn = `<button class="btn ghost mini${have < DOC_KEYS.length ? ' thin' : ''}" data-docs="${esc(p.name)}" title="${have}/${DOC_KEYS.length} project documents present — click to scan">${have}/${DOC_KEYS.length}</button>`;
-    return `<tr class="${cfg.apply ? 'project-on' : ''}">
-      <td><label class="chk project-name"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${projectIconHtml(p)}${esc(p.name)}</label>${projectOwnerCell(p, cfg, S.orchestratorProfiles)}</td>
+    const rolesPending = projectRolesPending(p, cfg);
+    return `<tr class="${cfg.apply ? 'project-on' : ''}"${rolesPending ? ' title="Roles pending Apply"' : ''}>
+      <td><label class="chk project-name"><input type="checkbox" data-project="${esc(p.name)}" ${cfg.apply ? 'checked' : ''}/> ${projectIconHtml(p)}${esc(p.name)}${rolesPending ? '<i class="pending-dot" aria-hidden="true"></i>' : ''}</label></td>
       <td><span class="tag">${esc(p.stack)}</span></td>
-      <td style="font-variant-numeric:tabular-nums">${p.dispatches}</td>
-      <td class="src">${esc(p.lastDispatch || '—')}</td>
+      <td style="font-variant-numeric:tabular-nums">${p.dispatches}<span class="runs-last" title="${esc(p.lastDispatch || '')}">${esc(relDispatchTime(p.lastDispatch))}</span></td>
       <td class="src" title="Source: ${esc(agentSource)} · ${esc(fleetNote)}"><span>${esc(shownAgents.join(', ') || '—')}</span><span class="src agent-source${pending ? ' pending' : ''}">${esc(agentSource)}</span></td>
+      <td class="project-roles">${projectRolesCell(p, cfg, S.roleProfiles)}</td>
       <td data-lane-cell="${esc(p.name)}">${laneCellInner(p.name)}</td>
       <td>${docsBtn}</td>
       <td class="src">${gaps.length ? '<span class="gap">' + esc(gaps.join(', ')) + '</span>' : '—'}</td>
       <td><button class="btn ghost mini btn-with-icon" data-diagram="${esc(p.name)}" title="Open the saved fleet.json lane map"><svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5 6 2l4 2 4-1.5v11L10 15l-4-2-4 1.5zM6 2v11m4-9v11" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>map</span></button></td>
     </tr>`;
   }).join('');
-  $('#projects').innerHTML = `<thead><tr><th><label class="chk"><input type="checkbox" data-projects-all ${allChecked ? 'checked' : ''} ${someChecked && !allChecked ? 'data-indeterminate="1"' : ''} ${S.scan.projects.length ? '' : 'disabled'} aria-label="select all projects" /> all projects</label></th><th>stack</th><th>dispatches</th><th>last</th><th>agents</th><th>lanes</th><th>docs</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
+  $('#projects').innerHTML = `<thead><tr><th><label class="chk"><input type="checkbox" data-projects-all ${allChecked ? 'checked' : ''} ${someChecked && !allChecked ? 'data-indeterminate="1"' : ''} ${S.scan.projects.length ? '' : 'disabled'} aria-label="select all projects" /> all projects</label></th><th>stack</th><th>runs</th><th>agents</th><th>Roles</th><th>lanes</th><th>docs</th><th>gaps</th><th>map</th></tr></thead><tbody>${rows}</tbody>`;
   const all = document.querySelector('[data-projects-all]');
   if (all && someChecked && !allChecked) all.indeterminate = true;
   updateProjectTools();

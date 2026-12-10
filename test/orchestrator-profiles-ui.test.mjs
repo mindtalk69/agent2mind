@@ -6,7 +6,6 @@ import vm from 'node:vm';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const ROLES_SRC = fs.readFileSync(path.join(ROOT, 'public', 'roles.js'), 'utf8');
-const APP_SRC = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
 
 const ROLES_PAYLOAD = {
   rolesConfigured: true,
@@ -244,71 +243,5 @@ test('profile values containing < are escaped', async () => {
   assert.ok(html.includes('&lt;img src=x&gt;'), 'model escaped');
   assert.ok(html.includes('p&lt;1'), 'provider escaped');
 });
-
-// projectOwnerCell is pure so the test evaluates it from the app.js source
-// text instead of booting the dashboard.
-function loadProjectOwnerCell() {
-  const start = APP_SRC.indexOf('function projectOwnerCell(');
-  assert.ok(start !== -1, 'projectOwnerCell found in app.js');
-  const endMark = '\nlet ownerProfilesFlight';
-  const end = APP_SRC.indexOf(endMark, start);
-  assert.ok(end !== -1, 'projectOwnerCell body bounded');
-  return new Function(`${APP_SRC.slice(start, end)}; return projectOwnerCell;`)();
-}
-const projectOwnerCell = loadProjectOwnerCell();
-const OWNER_PROFILES = {
-  profiles: {
-    default: { agent: 'claude', provider: 'p1', model: 'm1' },
-    'gpt-lead': { agent: 'codex', provider: 'p1', model: 'm2' },
-  },
-  default: 'default',
-};
-
-test('owner select marks the strategy value', () => {
-  const html = projectOwnerCell({ name: 'proj', fleet: {} }, { policy: { orchestrator: 'gpt-lead' } }, OWNER_PROFILES);
-  assert.ok(html.includes('<option value="gpt-lead" selected>'), 'strategy profile selected');
-  assert.ok(html.includes('<option value="">default owner</option>'), 'blank default-owner option present');
-  assert.ok(!html.includes('<option value="" selected>'), 'blank option not selected when a strategy owner is set');
-});
-
-test('owner badge shows the fleet value', () => {
-  const html = projectOwnerCell(
-    { name: 'proj', fleet: { policy: { orchestrator: 'gpt-lead' } } },
-    { policy: { orchestrator: 'gpt-lead' } },
-    OWNER_PROFILES,
-  );
-  assert.ok(html.includes('owner-badge'), 'badge rendered');
-  assert.ok(html.includes('>gpt-lead</span>'), 'badge names the saved fleet owner');
-});
-
-test('pending marker appears only when strategy and fleet differ', () => {
-  const same = projectOwnerCell(
-    { name: 'proj', fleet: { policy: { orchestrator: 'gpt-lead' } } },
-    { policy: { orchestrator: 'gpt-lead' } },
-    OWNER_PROFILES,
-  );
-  assert.ok(!same.includes('pending'), 'no pending marker when values match');
-  const diff = projectOwnerCell(
-    { name: 'proj', fleet: { policy: { orchestrator: 'gpt-lead' } } },
-    { policy: { orchestrator: null } },
-    OWNER_PROFILES,
-  );
-  assert.ok(diff.includes('pending'), 'pending marker when values differ');
-  assert.ok(diff.includes('pending Apply'), 'pending title names Apply');
-  for (const [strategy, fleet] of [[undefined, null], [null, ''], ['', undefined], [null, null]]) {
-    const html = projectOwnerCell({ name: 'p', fleet: { policy: { orchestrator: fleet } } }, { policy: { orchestrator: strategy } }, OWNER_PROFILES);
-    assert.ok(!html.includes('pending'), `null/undefined/'' count as equal (${String(strategy)} vs ${String(fleet)})`);
-  }
-});
-
-test('owner cell hides when profiles fail to load and escapes names', () => {
-  assert.equal(projectOwnerCell({ name: 'p', fleet: {} }, {}, null), '', 'null profiles render nothing');
-  assert.equal(projectOwnerCell({ name: 'p', fleet: {} }, {}, undefined), '', 'undefined profiles render nothing');
-  const html = projectOwnerCell(
-    { name: 'a<b', fleet: { policy: { orchestrator: 'gpt-lead' } } },
-    { policy: {} },
-    OWNER_PROFILES,
-  );
-  assert.ok(!html.includes('a<b'), 'project name escaped');
-  assert.ok(html.includes('a&lt;b'), 'escaped name present');
-});
+// projectOwnerCell moved to test/projects-roles-cell.test.mjs (role-profiles R5
+// step 6b): the per-project owner picker is now the O/D/R Roles cell.
