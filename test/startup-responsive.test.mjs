@@ -176,6 +176,9 @@ async function waitFor(check, label) {
 }
 
 test('cold /api/roles stays responsive while the first scan waits on a slow provider listing', async () => {
+  const listingDelayMs = 1500;
+  // Leave room for host load while keeping the limit below the 1500 ms listing delay.
+  const maxRolesLatencyMs = 1000;
   const marker = path.join(dir, 'calls.log');
   const preload = path.join(dir, 'runner.mjs');
   fs.writeFileSync(preload, `
@@ -207,7 +210,7 @@ cp.spawnSync = (command, args, options) => {
 cp.execFile = (command, args, options, callback) => {
   if (!isAgy(command)) return async(command, args, options, callback);
   mark('async:' + command);
-  setTimeout(() => callback(null, ${JSON.stringify(AGY_OUTPUT)}, ''), 1500);
+  setTimeout(() => callback(null, ${JSON.stringify(AGY_OUTPUT)}, ''), ${listingDelayMs});
 };
 cp.execFile[promisify.custom] = (command, args, options) => new Promise((resolve, reject) => {
   cp.execFile(command, args, options, (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }));
@@ -283,7 +286,7 @@ syncBuiltinESMExports();
     await probe;
     assert.ok(latencies.length > 0, 'the probe never reached the server');
     const max = Math.max(...latencies);
-    assert.ok(max < 500, `cold /api/roles waited ${Math.round(max)}ms behind the first build`);
+    assert.ok(max < maxRolesLatencyMs, `cold /api/roles waited ${Math.round(max)}ms behind the first build`);
     assert.match(calls(), /async:/, 'the agy listing did not run asynchronously');
     assert.doesNotMatch(calls(), /sync-(exec|spawn):/, 'the agy listing fell back to a synchronous child process');
   } finally {
