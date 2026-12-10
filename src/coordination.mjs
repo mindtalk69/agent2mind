@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import * as P from './paths.mjs';
 import { redactSecrets } from './strategy.mjs';
 import { PLAN_STATE_LABELS, PLAN_TONES, ORCHESTRATOR_PLAN_LABELS, HERMES_PLAN_LABELS } from './plan.mjs';
@@ -118,22 +118,96 @@ export function appendCoordinationInbox(event, { file = coordinationInboxPath() 
   catch { return false; /* the coordination log is authoritative */ }
 }
 
-function readLines(file, warnings) {
-  let raw;
-  try { raw = fs.readFileSync(file, 'utf8'); }
-  catch (e) {
+const coordinationIndexes = new Map();
+const fingerprint = (data) => createHash('sha256').update(data.subarray(-4096)).digest('hex');
+const readRange = (fd, start, length) => {
+  const data = Buffer.alloc(length);
+  let bytesRead = 0;
+  while (bytesRead < data.length) {
+    const n = fs.readSync(fd, data, bytesRead, data.length - bytesRead, start + bytesRead);
+    if (!n) break;
+    bytesRead += n;
+  }
+  return data.subarray(0, bytesRead);
+};
+const readFingerprintWindow = (fd, end) => readRange(fd, Math.max(0, end - 4096), Math.min(end, 4096));
+
+export function resetCoordinationCache() { coordinationIndexes.clear(); }
+
+function readIndex(file, warnings) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const stat = fs.fstatSync(fd);
+    if (stat.isDirectory()) throw Object.assign(new Error('path is a directory'), { code: 'EISDIR' });
+    const snapshot = coordinationIndexes.get(file);
+    const sameIdentity = snapshot && stat.dev === snapshot.dev && stat.ino === snapshot.ino;
+    if (sameIdentity && stat.size === snapshot.size && stat.mtimeMs === snapshot.mtimeMs) return snapshot.entries;
+    if (sameIdentity && stat.size === snapshot.size && stat.mtimeMs !== snapshot.mtimeMs) {
+      const endFingerprint = fingerprint(readFingerprintWindow(fd, stat.size));
+      if (endFingerprint === snapshot.endFingerprint) {
+        coordinationIndexes.set(file, { ...snapshot, mtimeMs: stat.mtimeMs, endFingerprint });
+        return snapshot.entries;
+      }
+      const data = readRange(fd, 0, stat.size);
+      if (data.length !== stat.size) throw new Error('short read');
+      const entries = [];
+      let start = 0;
+      for (let end; (end = data.indexOf(10, start)) !== -1; start = end + 1) {
+        const line = data.subarray(start, end);
+        if (!line.toString('utf8').trim()) continue;
+        try {
+          const event = JSON.parse(line.toString('utf8'));
+          if (event && event.type) entries.push({ id: event.id, at: event.at, type: event.type, project: event.project, correlationId: event.correlationId, to: event.to, start, length: end - start });
+        } catch { /* invalid complete line is indexed as skipped */ }
+      }
+      const tail = Buffer.from(data.subarray(start));
+      const offset = stat.size - tail.length;
+      coordinationIndexes.set(file, { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs,
+        offset, fingerprint: fingerprint(readFingerprintWindow(fd, offset)), endFingerprint, tail, entries });
+      return entries;
+    }
+    const sameFile = sameIdentity && stat.size >= snapshot.size;
+    const probe = sameFile && stat.size > snapshot.size ? readFingerprintWindow(fd, snapshot.offset) : null;
+    const unchangedPrefix = sameFile && (stat.size === snapshot.size || fingerprint(probe) === snapshot.fingerprint);
+    const reload = !sameFile || !unchangedPrefix;
+    const offset = reload ? 0 : snapshot.offset;
+    const dataStart = reload ? 0 : snapshot.offset + snapshot.tail.length;
+    const data = readRange(fd, dataStart, stat.size - dataStart);
+    if (data.length !== stat.size - dataStart) throw new Error('short read');
+    const previousTailLength = !reload ? snapshot.tail.length : 0;
+    const raw = previousTailLength ? Buffer.concat([snapshot.tail, data]) : data;
+    const entries = reload ? [] : snapshot.entries.slice();
+    let start = 0;
+    for (let end; (end = raw.indexOf(10, start)) !== -1; start = end + 1) {
+      const line = raw.subarray(start, end);
+      if (!line.toString('utf8').trim()) continue;
+      try {
+        const event = JSON.parse(line.toString('utf8'));
+        if (event && event.type) entries.push({ id: event.id, at: event.at, type: event.type, project: event.project, correlationId: event.correlationId, to: event.to, start: dataStart - previousTailLength + start, length: end - start });
+      } catch { /* invalid complete line is indexed as skipped */ }
+    }
+    const tail = Buffer.from(raw.subarray(start));
+    const newOffset = stat.size - tail.length;
+    const endFingerprintData = readFingerprintWindow(fd, stat.size);
+    const offsetFingerprint = tail.length ? fingerprint(readFingerprintWindow(fd, newOffset)) : fingerprint(endFingerprintData);
+    const endFingerprint = fingerprint(endFingerprintData);
+    coordinationIndexes.set(file, { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs,
+      offset: newOffset, fingerprint: offsetFingerprint, endFingerprint, tail, entries });
+    return entries;
+  } catch (e) {
     if (e && e.code !== 'ENOENT') warnings.push(`${file}: ${e.code || e.message}`);
+    if (e && e.code === 'ENOENT') coordinationIndexes.delete(file);
     return [];
-  }
-  const out = [];
-  for (const line of raw.split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const event = JSON.parse(line);
-      if (event && event.type) out.push(event);
-    } catch { /* a torn final line is ignored; append-only logs stay readable */ }
-  }
-  return out;
+  } finally { if (fd !== undefined) fs.closeSync(fd); }
+}
+
+function readIndexedEvents(file, entries) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    return entries.map((entry) => JSON.parse(readRange(fd, entry.start, entry.length).toString('utf8')));
+  } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
 export function normalizeCoordinationEvent(input = {}, { now = new Date() } = {}) {
@@ -221,19 +295,33 @@ export function readCoordination({
 } = {}) {
   const warnings = [];
   const seen = new Map();
+  const indexedTargets = [];
   for (const target of [shared, file]) {
     if (!target) continue;
-    for (const event of readLines(path.resolve(target), warnings)) {
-      if (!event.id) continue;
-      if (project && event.project && event.project !== project) continue;
-      if (correlationId && event.correlationId !== correlationId) continue;
-      if (since && String(event.at || '') < String(since)) continue;
-      seen.set(event.id, event);
+    const resolved = path.resolve(target);
+    indexedTargets.push([resolved, readIndex(resolved, warnings)]);
+  }
+  for (const [resolved, index] of indexedTargets) {
+    for (const entry of index) {
+      if (!entry.id) continue;
+      if (project && entry.project && entry.project !== project) continue;
+      if (correlationId && entry.correlationId !== correlationId) continue;
+      if (since && String(entry.at || '') < String(since)) continue;
+      seen.set(entry.id, { entry, file: resolved });
     }
   }
-  const events = [...seen.values()]
-    .sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')) || String(a.id).localeCompare(String(b.id)))
-    .slice(-Math.max(1, Math.min(Number(limit) || MAX_RETURNED, MAX_EVENTS)));
+  const max = Math.max(1, Math.min(Number(limit) || MAX_RETURNED, MAX_EVENTS));
+  const values = [...seen.values()];
+  const compare = (a, b) => String(a.entry.at || '').localeCompare(String(b.entry.at || '')) || String(a.entry.id).localeCompare(String(b.entry.id));
+  const selected = values.length <= max ? values : values.sort(compare).slice(-max);
+  if (!selected.length) return { events: [], warnings, sources: [shared, file].filter(Boolean) };
+  selected.sort(compare);
+  const readers = new Map();
+  for (const { file: source } of selected) if (!readers.has(source)) readers.set(source, fs.openSync(source, 'r'));
+  let events;
+  try {
+    events = selected.map(({ entry, file: source }) => JSON.parse(readRange(readers.get(source), entry.start, entry.length).toString('utf8')));
+  } finally { for (const fd of readers.values()) fs.closeSync(fd); }
   return { events, warnings, sources: [shared, file].filter(Boolean) };
 }
 
@@ -808,11 +896,13 @@ export function startCoordinationSupervisor({ intervalMs = 30000, staleMs = {}, 
 export function readCoordinationInbox({ file = coordinationInboxPath(), limit = 50, owner } = {}) {
   const warnings = [];
   const filterByOwner = typeof owner === 'string' && owner.length > 0;
-  const events = readLines(path.resolve(file), warnings)
-    .filter((event) => event.type === 'notification' || event.type === 'supervision.report')
-    .filter((event) => !filterByOwner || !event.to || event.to === 'hermes' || event.to === owner)
+  const resolved = path.resolve(file);
+  const entries = readIndex(resolved, warnings)
+    .filter((entry) => entry.type === 'notification' || entry.type === 'supervision.report')
+    .filter((entry) => !filterByOwner || !entry.to || entry.to === 'hermes' || entry.to === owner)
     .slice(-Math.max(1, Math.min(Number(limit) || 50, 200)))
     .reverse();
+  const events = entries.length ? readIndexedEvents(resolved, entries) : [];
   return { events, warnings, file };
 }
 
