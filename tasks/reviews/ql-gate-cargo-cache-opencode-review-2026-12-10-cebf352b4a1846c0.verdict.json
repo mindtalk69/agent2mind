@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-gate-cargo-cache",
+  "base": "419a844a69f9d86cdbe2652c046873318b05375f",
+  "head": "fce4bf697c41b797c3699a615ccbfea4882eff1c",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 215,
+      "summary": "The 'pruned Cargo target' warning is recorded even when cargo clean failed and nothing was removed.",
+      "details": "When dirSizeBytes exceeds the cap the code pushes the 'pruned Cargo target ...' warning unconditionally after attempting cargo clean. When the clean itself fails, the report then contains both a failure warning and one that reads as if the directory was pruned. This matches the brief's literal wording (run the clean and push the warning; a non-zero exit pushes another warning) and the failing-clean test asserts both, so it is accepted as intended behavior. A future refinement could gate the second warning on the clean succeeding or reword it to 'over-cap Cargo target ...'."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 126,
+      "summary": "dirSizeBytes walks the target tree synchronously on every Cargo gate run, blocking the event loop.",
+      "details": "The size measurement is a synchronous lstat-per-file recursion of the shared per-repo target dir, which can hold hundreds of thousands of files near the 20 GB cap, and gates run inside the assessment server process. For this codebase that is a deliberate, brief-sanctioned tradeoff ('Synchronous fs is fine') and the cost is one stat walk per gate, far below the multi-minute stalls the task fixes. Worth remembering if gate latency is profiled later; an async or cached walk would be the remedy."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 198,
+      "summary": "Prune candidacy is keyed on Cargo.toml at the head-worktree root only.",
+      "details": "If a head commit removes Cargo.toml from the repo root (a workspace member moving out), the over-cap prune is skipped for that gate, but an env CARGO_TARGET_DIR override behaves the same way, so the fallback stays consistent. The brief specifies exactly this condition."
+    }
+  ],
+  "checks": [
+    "Read the full base..head diff and confirmed only src/quality-gate.mjs and test/quality-gate.test.mjs changed (Files: allowlist respected)",
+    "Traced runQualityGate: cargoDir default gateCargoDir(repoRoot) is evaluated per call, run() sets CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? cargoDir so operator env and inline overrides still win (tests 'the operator and inline commands can override the Cargo target' and 'an env CARGO_TARGET_DIR overrides ... and skips pruning' keep covering this)",
+    "Traced the prune block: gated on !process.env.CARGO_TARGET_DIR && existsSync(headTree/Cargo.toml), mkdir 0o700, once per gate before the verify rung, runs cargo clean --target-dir \"$A2M_CARGO_DIR\" with cwd = head worktree, non-zero exit or thrown exec records a warning and continues, no fs.rm of cargoDir anywhere and sweepStaleGateDirs untouched, so the gate dir and worktrees are still removed while the Cargo target outlives the gate (asserted by 'all rung commands share the per-repo Cargo target, which outlives the gate')",
+    "Verified against the Cargo Book (doc.rust-lang.org/cargo/commands/cargo-clean.html, fetched during review) that --target-dir is a documented cargo clean option; cargo clean also requires a workspace manifest in cwd, which the existsSync(headTree/Cargo.toml) check guarantees",
+    "Checked dirSizeBytes semantics: lstat-based, does not follow dir/file symlinks (no size escape or symlink loop), ENOENT returns 0, non-regular non-file entries count 0 (test 'dirSizeBytes sums regular files without following symlinks')",
+    "Checked gateCargoDir: sha256 of path.resolve(repoRoot), 8 hex chars, basename-prefixed, stable per repo, moves with A2M_GATE_CARGO_DIR (test 'gateCargoDir is stable per repo and honours A2M_GATE_CARGO_DIR'); gateCargoMaxBytes validates Number.isFinite && > 0 and defaults to 20 GB (GATE_CARGO_MAX_BYTES_DEFAULT asserted)",
+    "Reviewed all new/updated tests for home-cache safety: quality-gate.test.mjs sets A2M_GATE_CARGO_DIR to a temp state dir at module load, cargo fixtures pass explicit temp cargoDir, the default-root path is only ever computed, and quality-gate-failures/-lease/-sweep fixtures contain no Cargo.toml so the prune block is skipped; no test writes to the real ~/.cache",
+    "node --check src/quality-gate.mjs -> passed",
+    "node --test test/quality-gate.test.mjs test/quality-gate-sweep.test.mjs test/quality-gate-lease.test.mjs test/quality-gate-failures.test.mjs -> 52 pass, 0 fail",
+    "npm test -> 2632 tests, 2632 pass, 0 fail"
+  ],
+  "unverified": [
+    "No real cargo build or cargo clean was executed during review; prune behavior at scale (lock serialization with a concurrently building gate, clean of a live 20 GB tree) rests on the brief's cargo-lock claim and the Cargo Book, not on a live reproduction",
+    "The prune warning path was exercised with mocked exec exitCode 3; a real cargo failure output flowing through outputTail/failure was not reproduced with the actual cargo binary"
+  ],
+  "notes": "Independent review of the recorded base..head diff following the pinned karpathy-guidelines (no implementation changes made). The implementation matches tasks/ql-gate-cargo-cache.md essentially line for line: the exported gateCargoDir/gateCargoMaxBytes/GATE_CARGO_MAX_BYTES_DEFAULT/dirSizeBytes helpers are the brief's code, the cargoDir option replaces the per-gate <gate dir>/cargo-target with one persistent per-repo target under ~/.cache/agent2mind/cargo-target/<repo>-<hash> (or A2M_GATE_CARGO_DIR), the prune runs at most once before verify only through cargo clean --target-dir, and the finally block still removes the gate dir and worktrees without touching cargoDir. All five acceptance criteria are met, the verification command passes end to end, and the three notes are edge observations, not defects for this task."
+}
