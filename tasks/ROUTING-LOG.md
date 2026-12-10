@@ -519,3 +519,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-10 | muse | docs | GUIDE.md README.md | merged | R6 wording fixes; regate passed; opencode accept
 2026-12-10 | goose | core | src/assessment.mjs | sent back | ql-perf-assess-readonly: pi reject B1 frozen cached jobs reach block()/store.submit in two switched tick loops; S1 missing per-site rationale -> clone at persistence boundary; opencode review pending
 2026-12-10 | codex | tests | test/exec-file.test.mjs test/startup-responsive.test.mjs | merged | timing budgets widened (2000ms child timeout + 8000ms descendant; 1000ms roles bound vs 1500ms delay); opencode accept; notes: descendant outlives test ~5s
+2026-12-10 | goose | core | src/coordination.mjs | continued | ql-perf-coord-index: goose timeout 60m with 1 commit (budget 2/2); cancel + continuation brief on goose branch, 120m; orchestrator review found fingerprint-includes-tail bug -> item 1
