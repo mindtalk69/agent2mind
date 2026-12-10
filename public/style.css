@@ -364,12 +364,12 @@ html[data-theme-preset="aether-spatial"] {
   --surface: #FFFFFF; --surface-2: #F7F9FD; --surface-raised: #E6ECF7; --surface-sunken: #E9EFF8;
   --surface-soft: rgba(230, 236, 247, 0.60); --surface-glass: rgba(255, 255, 255, 0.84); --surface-glass-strong: rgba(255, 255, 255, 0.92);
   --input-bg: #F4F7FC; --input-color: #0F172A; --control-bg: rgba(255, 255, 255, 0.80);
-  --text-primary: #0F172A; --text-secondary: #475569; --faint: #64748B;
+  --text-primary: #0F172A; --text-secondary: #475569; --faint: #54687F;
   --border: #DCE4F2; --line-soft: #E6EDF7; --line-strong: #B8C7DE;
   --selection: #2563EB; --orchestrator: #4F46E5;
   --hermes-fg: #7C3AED; --hermes-bg: #F3E8FF; --hermes-border: #D8B4FE;
   --jev-fg: #0D9488; --jev-bg: #CCFBF1; --jev-border: #99F6E4;
-  --success: #10B981; --warning: #D97706; --error: #E11D48;
+  --success: #10B981; --warning: #A8480A; --error: #E11D48;
   --status-queued-fg: #7C3AED;
   --map-bg: #EBF0F8; --body-fade: #F7FAFF; --code-bg: #EAF0F8; --code-fg: #1E293B;
 }
@@ -385,12 +385,12 @@ html[data-theme-preset="aurora-glacier"] {
   --surface: #FAFCFE; --surface-2: #F1F6F9; --surface-raised: #DFEAEF; --surface-sunken: #E3EDF2;
   --surface-soft: rgba(223, 234, 239, 0.58); --surface-glass: rgba(250, 252, 254, 0.85); --surface-glass-strong: rgba(250, 252, 254, 0.92);
   --input-bg: #F5F9FC; --input-color: #102A43; --control-bg: rgba(250, 252, 254, 0.80);
-  --text-primary: #102A43; --text-secondary: #486581; --faint: #627D98;
+  --text-primary: #102A43; --text-secondary: #486581; --faint: #54687F;
   --border: #CBD8E3; --line-soft: #DCE6EE; --line-strong: #9FB3C8;
   --selection: #008B9E; --orchestrator: #2B6CB0;
   --hermes-fg: #6B46C1; --hermes-bg: #EFEBF9; --hermes-border: #D2C5F0;
   --jev-fg: #0987A0; --jev-bg: #E6F6F8; --jev-border: #B3E2EA;
-  --success: #0E9F6E; --warning: #D97706; --error: #E11D48;
+  --success: #0E9F6E; --warning: #A8480A; --error: #E11D48;
   --status-queued-fg: #6B46C1;
   --map-bg: #E4ECF2; --body-fade: #F2F7FA; --code-bg: #E3EDF2; --code-fg: #102A43;
 }
@@ -406,12 +406,12 @@ html[data-theme-preset="solaris-titanium"] {
   --surface: #FDFCFA; --surface-2: #F7F5F0; --surface-raised: #E8E4DA; --surface-sunken: #ECE8DF;
   --surface-soft: rgba(232, 228, 218, 0.55); --surface-glass: rgba(253, 252, 250, 0.86); --surface-glass-strong: rgba(253, 252, 250, 0.94);
   --input-bg: #FAF8F5; --input-color: #1C1917; --control-bg: rgba(253, 252, 250, 0.82);
-  --text-primary: #1C1917; --text-secondary: #57534E; --faint: #78716C;
+  --text-primary: #1C1917; --text-secondary: #57534E; --faint: #6B645E;
   --border: #DDD8CE; --line-soft: #E7E3DA; --line-strong: #C4BDB0;
   --selection: #D95D39; --orchestrator: #3B5CCC;
   --hermes-fg: #7E3AF2; --hermes-bg: #F4EEFD; --hermes-border: #D8C7F9;
   --jev-fg: #0D8A72; --jev-bg: #E8F6F2; --jev-border: #B6E1D6;
-  --success: #15803D; --warning: #B45309; --error: #BE123C;
+  --success: #15803D; --warning: #A8480A; --error: #BE123C;
   --status-queued-fg: #6D28D9;
   --map-bg: #EDEAE2; --body-fade: #F8F6F2; --code-bg: #ECE8DF; --code-fg: #292524;
   --header-bg: linear-gradient(180deg, rgba(253, 252, 250, 0.92), rgba(244, 242, 237, 0.75));
@@ -1040,9 +1040,9 @@ body.run-active .brand-halo{
 .tab-badge{display:inline-block;min-width:20px;margin-left:7px;padding:1px 6px;border-radius:999px;font:600 10.5px var(--font);text-align:center;vertical-align:1px;color:var(--status-waiting-fg);background:var(--status-waiting-bg);border:1px solid var(--status-waiting-border)}
 .tab-badge[hidden]{display:none}
 @media(max-width:700px){
-  .tabs{mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent)}
+  .tabs{mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 22px,#000 calc(100% - 22px),transparent);margin-left:12px;margin-right:12px}
+  .top{padding:16px 14px 14px}.brand-mark{width:42px;height:42px}.brand-mark img{width:35px;height:35px}.brand h1{font-size:18px}.brand-tag{display:none}.workspace{display:none}.meta{gap:7px}.status-pill span{display:none}
 }
-@media(max-width:700px){.tabs{margin-left:12px;margin-right:12px}.top{padding:16px 14px 14px}.brand-mark{width:42px;height:42px}.brand-mark img{width:35px;height:35px}.brand h1{font-size:18px}.brand-tag{display:none}.workspace{display:none}.meta{gap:7px}.status-pill span{display:none}}
 
 /* Theme selector and theme transition */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
