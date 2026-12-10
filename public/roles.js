@@ -609,7 +609,7 @@
     userEdited = {};
     effortDraft = {};
     el.innerHTML = roleCard('orchestrator') + roleCard('hermes') + decisionsCard() + roleCard('reviewer') +
-      '<div id="orchestrator-profiles"></div>';
+      '<div id="orchestrator-profiles"></div><div id="decision-profiles"></div>';
     for (const id of ORDER) paintStatus(id);
     baseline = snapshot();
     markDirty(false);
@@ -626,7 +626,10 @@
   //   key,          // 'orchestrator': default element ids derive from this
   //   title, sub,   // heading and sub line (also the aria-label and caption)
   //   columns: [{ label, cell(name, profile) -> html string (already escaped) }],
-  //   fields:  [{ id, label, render(editing, editName) -> html string }],
+  //   fields:  [{ id, label, render(editing, editName, draft) -> html string }],
+  //     draft is the unsaved { name, profile } kept after a client
+  //     validation failure, or null; renderers fill from draft.profile /
+  //     draft.name first, then fall back to the stored edited profile.
   //   canDelete(name, state) -> boolean,
   //   read(form) -> profile object,   // builds the POST body's `profile`
   //   endpoint,     // '/api/roles/orchestrator-profiles'
@@ -662,9 +665,13 @@
       hostId: ids.host,
       data: { profiles: {}, default: 'default' },
       editName: null,
+      // Unsaved typed values kept across a client validation failure (see
+      // the submit handler): { name, profile }. Field renderers fill from
+      // the draft when one exists, before the stored edited profile.
+      draft: null,
       status: { kind: '', text: '' },
-      html(state, editName, status) {
-        return buildProfilesSectionHTML(options, ids, state, editName, status);
+      html(state, editName, status, draft) {
+        return buildProfilesSectionHTML(options, ids, state, editName, status, draft === undefined ? section.draft : draft);
       },
       render() {
         renderSection(section);
@@ -685,7 +692,7 @@
       (el.getAttribute && el.getAttribute(attr)) || null;
   }
 
-  function buildProfilesSectionHTML(options, ids, state, editName, status) {
+  function buildProfilesSectionHTML(options, ids, state, editName, status, draft) {
     const map = (state && state.profiles) || {};
     const def = (state && state.default) || 'default';
     const names = Object.keys(map);
@@ -712,7 +719,7 @@
       `<thead><tr>${options.columns.map((c) => `<th scope="col">${esc(c.label)}</th>`).join('')}<th scope="col">Actions</th></tr></thead>` +
       `<tbody>${rows}</tbody></table>` +
       `<form id="${ids.form}" class="rp-form">` +
-      options.fields.map((f) => f.render(editing, editName)).join('') +
+      options.fields.map((f) => f.render(editing, editName, draft)).join('') +
       `<div class="rp-actions"><button type="submit" class="btn">${editing ? 'Save profile' : 'Add profile'}</button>` +
       (editing ? `<button type="button" class="btn ghost" ${ids.cancel}>Cancel</button>` : '') +
       `</div></form>` +
@@ -723,11 +730,19 @@
   function renderSection(section) {
     const host = byId(section.hostId);
     if (!host) return;
+    if (section.fieldErrors && typeof section.fieldErrors === 'object') {
+      // Field errors render inside the fields; drop cleared entries so a
+      // fixed value removes its message on the next render.
+      for (const k of Object.keys(section.fieldErrors)) {
+        if (!section.fieldErrors[k]) delete section.fieldErrors[k];
+      }
+    }
     host.innerHTML = section.html(section.data, section.editName, section.status);
   }
 
   function renderProfiles() {
     renderSection(orchestratorSection);
+    renderSection(decisionSection);
   }
 
   function setSectionStatus(section, kind, text) {
@@ -743,6 +758,13 @@
   // Raw fetch (not api()): a 400 carries errors[] and a 409 carries error +
   // projects, both of which belong in the section status line.
   async function postSectionProfile(section, name, profile) {
+    // Repaint before the fetch so stale .rp-field-error notes from an
+    // earlier client validation failure leave the DOM while "Saving…"
+    // shows. The attempted values ride along as the draft, so the form
+    // keeps what the user typed instead of reverting to stored data.
+    section.fieldErrors = {};
+    section.draft = (profile === null || profile === undefined) ? null : { name, profile };
+    renderSection(section);
     setSectionStatus(section, '', 'Saving\u2026');
     let r = null;
     let d = null;
@@ -758,6 +780,8 @@
     if (r && r.ok && d && d.ok) {
       section.data = { profiles: (d && d.profiles) || {}, default: (d && d.default) || 'default' };
       section.editName = null;
+      section.draft = null;
+      if (section.fieldErrors) section.fieldErrors = {};
       renderSection(section);
       setSectionStatus(section, 'ok', profile === null ? `Deleted profile ${name}.` : `Saved profile ${name}.`);
       return;
@@ -800,22 +824,27 @@
     fields: [
       {
         id: 'profile-name', label: 'Name',
-        render: (editing, editName) =>
-          `<div class="rp-field"><label for="profile-name">Name</label>` +
-          `<input id="profile-name" value="${editing ? esc(editName) : ''}"${editing ? ' disabled' : ''} placeholder="e.g. gpt-lead" maxlength="32" /></div>`,
+        render: (editing, editName, draft) => {
+          const v = (draft && typeof draft.name === 'string' && draft.name) ? draft.name : (editing ? editName : '');
+          const locked = Boolean(editing) || Boolean(draft && editName);
+          return `<div class="rp-field"><label for="profile-name">Name</label>` +
+            `<input id="profile-name" value="${esc(v)}"${locked ? ' disabled' : ''} placeholder="e.g. gpt-lead" maxlength="32" /></div>`;
+        },
       },
       {
         id: 'profile-agent', label: 'Agent',
-        render: (editing) => {
-          const eAgent = (editing && editing.agent) || 'claude';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eAgent = (src && src.agent) || 'claude';
           const opts = PROFILE_AGENTS.map((a) => `<option value="${a}"${a === eAgent ? ' selected' : ''}>${a}</option>`).join('');
           return `<div class="rp-field"><label for="profile-agent">Agent</label><select id="profile-agent">${opts}</select></div>`;
         },
       },
       {
         id: 'profile-provider', label: 'Provider',
-        render: (editing) => {
-          const eProv = (editing && editing.provider) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eProv = (src && src.provider) || '';
           const opts = `<option value=""${eProv ? '' : ' selected'}>\u2014 select \u2014</option>` +
             state.providers.map((p) => `<option value="${esc(p.id)}"${p.id === eProv ? ' selected' : ''}>${esc(p.id)}</option>`).join('');
           return `<div class="rp-field"><label for="profile-provider">Provider</label><select id="profile-provider">${opts}</select></div>`;
@@ -823,15 +852,17 @@
       },
       {
         id: 'profile-model', label: 'Model',
-        render: (editing) => {
-          const eModel = (editing && editing.model) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eModel = (src && src.model) || '';
           return `<div class="rp-field"><label for="profile-model">Model</label><input id="profile-model" value="${esc(eModel)}" placeholder="model id" /></div>`;
         },
       },
       {
         id: 'profile-effort', label: 'Reasoning effort',
-        render: (editing) => {
-          const eEffort = (editing && editing.reasoningEffort) || '';
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eEffort = (src && src.reasoningEffort) || '';
           const opts = `<option value=""${eEffort ? '' : ' selected'}>\u2014 not set \u2014</option>` +
             PROFILE_EFFORTS.map((v) => `<option value="${v}"${v === eEffort ? ' selected' : ''}>${v}</option>`).join('');
           return `<div class="rp-field"><label for="profile-effort">Reasoning effort</label><select id="profile-effort">${opts}</select></div>`;
@@ -860,6 +891,132 @@
       cancel: 'data-profile-cancel',
     },
   });
+
+  // Decision profiles (R5 step 3). Same shared renderer: columns render
+  // fallback providers as chips and the endpoint (or "default"); the form
+  // offers Provider plus maxFallback fallback selects, Endpoint and Key
+  // file. Key file is a path string and is never read. Client checks mirror
+  // the server rules (fallback must not repeat the provider, must be
+  // unique; endpoint must be HTTP(S)); the server stays the authority and
+  // its 400 errors[] go to the section status line.
+  let decisionProviders = ['jev', 'mai-decision', 'h2o-lightning', 'laya-local', 'laya-service'];
+  let decisionMaxFallback = 3;
+
+  const decisionSection = profilesSection({
+    key: 'decision',
+    title: 'Decision profiles',
+    sub: 'Which engine answers routing checks, and what answers when it fails. Pick one per project from the Projects tab.',
+    columns: [
+      { label: 'Name', cell: (name) => `<b>${esc(name)}</b>` },
+      { label: 'Provider', cell: (name, pr) => esc((pr && pr.provider) || '\u2014') },
+      {
+        label: 'Fallback',
+        cell: (name, pr) => {
+          const fb = (pr && Array.isArray(pr.fallback)) ? pr.fallback : [];
+          if (!fb.length) return '\u2014';
+          return `<span class="rp-chips">${fb.map((p) => `<span class="rp-tag">${esc(p)}</span>`).join('')}</span>`;
+        },
+      },
+      { label: 'Endpoint', cell: (name, pr) => esc((pr && pr.options && pr.options.endpoint) || 'default') },
+    ],
+    fields: [
+      {
+        id: 'decision-profile-name', label: 'Name',
+        render: (editing, editName, draft) => {
+          const v = (draft && typeof draft.name === 'string' && draft.name) ? draft.name : (editing ? editName : '');
+          const locked = Boolean(editing) || Boolean(draft && editName);
+          return `<div class="rp-field"><label for="decision-profile-name">Name</label>` +
+            `<input id="decision-profile-name" value="${esc(v)}"${locked ? ' disabled' : ''} placeholder="e.g. eu-decision" maxlength="32" /></div>`;
+        },
+      },
+      {
+        id: 'decision-profile-provider', label: 'Provider',
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const eProv = (src && src.provider) || '';
+          const opts = `<option value=""${eProv ? '' : ' selected'}>\u2014 select \u2014</option>` +
+            decisionProviders.map((p) => `<option value="${esc(p)}"${p === eProv ? ' selected' : ''}>${esc(p)}</option>`).join('');
+          return `<div class="rp-field"><label for="decision-profile-provider">Provider</label><select id="decision-profile-provider">${opts}</select></div>`;
+        },
+      },
+      {
+        id: 'decision-profile-fallback', label: 'Fallback',
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const fb = (src && Array.isArray(src.fallback)) ? src.fallback : [];
+          const selects = [];
+          for (let i = 0; i < decisionMaxFallback; i++) {
+            const cur = fb[i] || '';
+            const opts = `<option value=""${cur ? '' : ' selected'}>\u2014 none \u2014</option>` +
+              decisionProviders.map((p) => `<option value="${esc(p)}"${p === cur ? ' selected' : ''}>${esc(p)}</option>`).join('');
+            selects.push(`<select id="decision-profile-fallback-${i + 1}" aria-label="Fallback ${i + 1}">${opts}</select>`);
+          }
+          const err = (decisionSection.fieldErrors && decisionSection.fieldErrors.fallback)
+            ? `<p class="rp-field-error">${esc(decisionSection.fieldErrors.fallback)}</p>` : '';
+          return `<div class="rp-field"><label>Fallback</label>${selects.join('')}${err}</div>`;
+        },
+      },
+      {
+        id: 'decision-profile-endpoint', label: 'Endpoint',
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const e = (src && src.options && src.options.endpoint) || '';
+          const err = (decisionSection.fieldErrors && decisionSection.fieldErrors.endpoint)
+            ? `<p class="rp-field-error">${esc(decisionSection.fieldErrors.endpoint)}</p>` : '';
+          return `<div class="rp-field"><label for="decision-profile-endpoint">Endpoint</label>` +
+            `<input id="decision-profile-endpoint" value="${esc(e)}" placeholder="https://\u2026" />${err}</div>`;
+        },
+      },
+      {
+        id: 'decision-profile-keyfile', label: 'Key file',
+        render: (editing, editName, draft) => {
+          const src = (draft && draft.profile) || editing;
+          const k = (src && src.options && src.options.keyFile) || '';
+          return `<div class="rp-field"><label for="decision-profile-keyfile">Key file</label>` +
+            `<input id="decision-profile-keyfile" value="${esc(k)}" placeholder="/path/to/key" /></div>`;
+        },
+      },
+    ],
+    canDelete: (name) => name !== 'default',
+    read: (form) => {
+      const val = (sel) => {
+        const f = form.querySelector ? form.querySelector(sel) : null;
+        return ((f && f.value) ?? '').trim();
+      };
+      const provider = val('#decision-profile-provider');
+      const fallback = [];
+      for (let i = 1; i <= decisionMaxFallback; i++) {
+        const v = val(`#decision-profile-fallback-${i}`);
+        if (v) fallback.push(v);
+      }
+      const profile = { provider, fallback };
+      const endpoint = val('#decision-profile-endpoint');
+      const keyFile = val('#decision-profile-keyfile');
+      if (endpoint || keyFile) {
+        profile.options = {};
+        if (endpoint) profile.options.endpoint = endpoint;
+        if (keyFile) profile.options.keyFile = keyFile;
+      }
+      return profile;
+    },
+    validate: (profile) => {
+      const errors = {};
+      const provider = profile && profile.provider;
+      const fallback = (profile && Array.isArray(profile.fallback)) ? profile.fallback : [];
+      if (provider && fallback.includes(provider)) errors.fallback = 'Fallback must not repeat the provider.';
+      else if (new Set(fallback).size !== fallback.length) errors.fallback = 'Fallback providers must be unique.';
+      const endpoint = profile && profile.options && profile.options.endpoint;
+      if (endpoint && !/^https?:\/\//i.test(endpoint)) errors.endpoint = 'Endpoint must start with http:// or https://.';
+      return errors;
+    },
+    endpoint: '/api/roles/decision-profiles',
+    noun: 'decision profile',
+  });
+  // Built-in row while the GET is pending or fails, mirroring the
+  // orchestrator section's empty-default behaviour with real content: the
+  // implicit jev + mai-decision fallback the backend resolves.
+  decisionSection.data = { profiles: { default: { provider: 'jev', fallback: ['mai-decision'] } }, default: 'default' };
+  decisionSection.fieldErrors = {};
 
   // Test seam (no production effect): the profiles-component test sets
   // globalThis.__rolesProfilesTest = {} before load and reads the renderer
@@ -975,6 +1132,18 @@
     } catch {
       // Profiles stay at the empty default: the section still renders the
       // default row so the page is usable without them.
+    }
+    try {
+      const dp = await api('/api/roles/decision-profiles');
+      if (dp) {
+        if (dp.profiles) decisionSection.data = { profiles: dp.profiles, default: dp.default || 'default' };
+        if (Array.isArray(dp.providers) && dp.providers.length) decisionProviders = dp.providers.slice();
+        if (typeof dp.maxFallback === 'number' && dp.maxFallback > 0) decisionMaxFallback = dp.maxFallback;
+        decisionSection.fieldErrors = {};
+      }
+    } catch {
+      // The section keeps its built-in default row (jev + mai-decision) so
+      // the page is usable without the endpoint, as the orchestrator does.
     }
     render();
   }
@@ -1374,6 +1543,8 @@
       const editName = pickSectionAttr(t, section.ids.edit);
       if (editName) {
         section.editName = Object.hasOwn((section.data && section.data.profiles) || {}, editName) ? editName : null;
+        section.draft = null;
+        if (section.fieldErrors) section.fieldErrors = {};
         renderSection(section);
         const nameEl = byId(section.ids.name);
         if (nameEl && nameEl.focus) { try { nameEl.focus(); } catch { /* best effort */ } }
@@ -1381,6 +1552,8 @@
       }
       if (t.closest(`[${section.ids.cancel}]`)) {
         section.editName = null;
+        section.draft = null;
+        if (section.fieldErrors) section.fieldErrors = {};
         renderSection(section);
         return;
       }
@@ -1400,7 +1573,19 @@
       };
       const name = section.editName || val(`#${section.ids.name}`);
       if (!name) { setSectionStatus(section, 'err', 'Profile name is required.'); return; }
-      postSectionProfile(section, name, section.options.read(form));
+      const profile = section.options.read(form);
+      if (typeof section.options.validate === 'function') {
+        const errors = section.options.validate(profile) || {};
+        const bad = Object.keys(errors).filter((k) => errors[k]);
+        if (bad.length) {
+          section.fieldErrors = errors;
+          section.draft = { name, profile };
+          renderSection(section);
+          return;
+        }
+        section.fieldErrors = {};
+      }
+      postSectionProfile(section, name, profile);
       return;
     }
   });
