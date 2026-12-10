@@ -393,6 +393,13 @@ export function readKimiConfig(file = path.join(P.HOME, '.kimi-code', 'config.to
   return { file, present, model: m ? m[1] : null };
 }
 
+export function readAiderConfig(file = path.join(P.HOME, '.aider.conf.yml')) {
+  const raw = read(file);
+  const present = raw != null;
+  const m = present ? raw.match(/^model:\s*["']?([^"'\s#]+)/m) : null;
+  return { file, present, model: m ? m[1] : null };
+}
+
 // CodeBuddy has no verified --model flag; the model the CLI runs is the `model` key in
 // ~/.codebuddy/settings.json (written by its own /model picker). Read it so the lane
 // reports a real model instead of "assigned without a model". Each account has its own
@@ -532,6 +539,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
   const goose = readGooseConfig();
   const gooseManaged = gooseModelInConfig(goose);
   const kimi = readKimiConfig();
+  const aider = readAiderConfig();
   const codebuddy = readCodebuddySettings();
 
   for (const def of AGENTS) {
@@ -573,7 +581,9 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
               ? { value: modelFromFlags, source: env[flagsVar]?.file || P.DISPATCH }
               : def.id === 'kimi' && kimi.model
                 ? { value: kimi.model, source: '~/.kimi-code/config.toml' }
-                : def.id === 'codebuddy' && codebuddy.model
+                : def.id === 'aider' && aider.model
+                  ? { value: aider.model, source: '~/.aider.conf.yml' }
+                  : def.id === 'codebuddy' && codebuddy.model
                   ? { value: codebuddy.model, source: '~/.codebuddy/settings.json' }
                   : kilo?.model
                     ? { value: kilo.model, source: kilo.source }
@@ -594,6 +604,7 @@ function* agentEntries(modelsFor, providerModelsFor = providerModels) {
       if (def.id === 'codex' && codexManaged && !advertised.includes(codex.model)) advertised.unshift(codex.model);
       if (def.id === 'goose' && gooseManaged && !advertised.includes(goose.model)) advertised.unshift(goose.model);
       if (def.id === 'kimi' && kimi.model && !advertised.includes(kimi.model)) advertised.unshift(kimi.model);
+      if (def.id === 'aider' && aider.model && !advertised.includes(aider.model)) advertised.unshift(aider.model);
       if (def.id === 'codebuddy' && codebuddy.model && !advertised.includes(codebuddy.model)) advertised.unshift(codebuddy.model);
       if (kilo?.model && !advertised.includes(kilo.model)) advertised.unshift(kilo.model);
       // cline talks to an OpenAI-compatible endpoint (Azure): the deployment named in its flags is
