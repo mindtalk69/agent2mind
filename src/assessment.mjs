@@ -35,7 +35,7 @@ import { relatedTests } from './brief-precheck.mjs';
 import { canonicalTypes } from './ladder.mjs';
 import {
   createEvidenceCache, aaCatalog, aaEvidence, modelgrepLookup, modelgrepEvidence, modelgrepRanking, orderEvidenceShortlist, MODELGREP_RANKINGS_URL,
-  requestedIdentity, reasoningFromFlags
+  requestedIdentity, reasoningFromFlags, sameModelId
 } from './model-evidence.mjs';
 
 export { defaultDispatch } from './runtimes/agent-dispatch.mjs';
@@ -1037,6 +1037,27 @@ export async function gatherEvidence(shortlist, { cache, now = Date.now(), aa = 
   return { records, shortlist: ordered, rankings, catalog: catalog ? { ok: catalog.ok, cached: !!catalog.cached, fetchedAt: catalog.fetchedAt || null, error: catalog.error || null, tier: catalog.tier || null } : null };
 }
 
+// Persist only consumer-visible evidence and shortlist ranking rows. Original row order
+// (including duplicates) preserves orderEvidenceShortlist's first-match comparison.
+export function digestEvidence(gathered, shortlist) {
+  const records = gathered.records.map(({ source, sourceUrl, status, reason, requested, matched,
+    fetchedAt, cached, ageMs, collection, answer, count, metrics, limitations, candidates, derivedFrom }) => ({
+    source, sourceUrl, status, reason, requested,
+    matched: matched ? { slug: matched.slug, id: matched.id } : matched,
+    fetchedAt, cached, ageMs, collection, answer, count,
+    metrics: metrics?.slice(0, 4), limitations, candidates: candidates?.slice(0, 6), derivedFrom
+  }));
+  const rankings = gathered.rankings.map(({ ok, count, collection, fetchedAt, cached, error, answer, data = [] }) => ({
+    ok, count, collection, fetchedAt, cached, error,
+    ...(typeof answer === 'string' || typeof answer === 'number' ? { answer } : {}),
+    data: data.flatMap((row, rank) => shortlist.some((lane) =>
+      sameModelId(row.id || row.model?.id || row.model, lane.model)) ? [{ ...row, rank }] : []),
+    total: data.length
+  }));
+  return { records, catalog: gathered.catalog, rankings,
+    payloadHash: createHash('sha256').update(JSON.stringify(gathered)).digest('hex') };
+}
+
 /* ---------- 3. interpretation --------------------------------------------------------------- */
 
 export function interpretTask(task, local, evidence) {
@@ -1567,16 +1588,17 @@ export function createAssessor(overrides = {}) {
         const picked = local.shortlist.slice(0, deps.config.maxCandidates);
         emit(job, 'evidence.requested', { to: 'artificial-analysis', status: 'requested', detail: `external evidence for ${picked.map((s) => s.agent + '/' + s.model).join(', ')}`, data: { identities: picked.map((s) => requestedIdentity(s)) } });
         const gathered = await gatherEvidence(local.shortlist, { cache: deps.cache, now: deps.now(), aa: deps.aa, modelgrep: deps.modelgrep, ranking: deps.ranking, taskType: t.taskType, maxCandidates: deps.config.maxCandidates });
-        const usable = gathered.records.filter((r) => r.status !== 'unavailable');
+        const digest = digestEvidence(gathered, local.shortlist);
+        const usable = digest.records.filter((r) => r.status !== 'unavailable');
         emit(job, usable.length ? 'evidence.received' : 'evidence.unavailable', {
           from: 'artificial-analysis', to: 'hermes', status: usable.length ? 'received' : 'unavailable',
           detail: gathered.records.map((r) => `${r.source}:${r.requested.model}=${r.status}${r.cached ? ' (cached ' + ageText(r.ageMs) + ')' : ''}`).join('; ').slice(0, 1000),
           data: {
-            catalog: gathered.catalog, rankings: gathered.rankings,
-            evidence: gathered.records.map((r) => ({ source: r.source, sourceUrl: r.sourceUrl, status: r.status, reason: r.reason || null, requested: r.requested, matched: r.matched, fetchedAt: r.fetchedAt, cached: !!r.cached, metrics: r.metrics, limitations: r.limitations, candidates: (r.candidates || []).slice(0, 6), derivedFrom: r.derivedFrom || null }))
+            catalog: digest.catalog, rankings: digest.rankings, payloadHash: digest.payloadHash,
+            evidence: digest.records.map((r) => ({ source: r.source, sourceUrl: r.sourceUrl, status: r.status, reason: r.reason || null, requested: r.requested, matched: r.matched, fetchedAt: r.fetchedAt, cached: !!r.cached, metrics: r.metrics, limitations: r.limitations, candidates: (r.candidates || []).slice(0, 6), derivedFrom: r.derivedFrom || null }))
           }
         });
-        evidence = { for: selection, records: gathered.records, catalog: gathered.catalog, rankings: gathered.rankings };
+        evidence = { for: selection, ...digest };
         job = stage(job, 'evidence', evidence);
       }
 
