@@ -1044,16 +1044,31 @@ export function digestEvidence(gathered, shortlist) {
     fetchedAt, cached, ageMs, collection, answer, count, metrics, limitations, candidates, derivedFrom }) => ({
     source, sourceUrl, status, reason, requested,
     matched: matched ? { slug: matched.slug, id: matched.id } : matched,
-    fetchedAt, cached, ageMs, collection, answer, count,
-    metrics: metrics?.slice(0, 4), limitations, candidates: candidates?.slice(0, 6), derivedFrom
+    fetchedAt, cached, ageMs, collection,
+    answer: answer === null || typeof answer === 'number' || typeof answer === 'boolean' ||
+      (typeof answer === 'string' && answer.length <= 500) ? answer : JSON.stringify(answer)?.slice(0, 500),
+    count, metrics: metrics?.slice(0, 4), limitations, candidates: candidates?.slice(0, 6), derivedFrom
   }));
-  const rankings = gathered.rankings.map(({ ok, count, collection, fetchedAt, cached, error, answer, data = [] }) => ({
-    ok, count, collection, fetchedAt, cached, error,
-    ...(typeof answer === 'string' || typeof answer === 'number' ? { answer } : {}),
-    data: data.flatMap((row, rank) => shortlist.some((lane) =>
-      sameModelId(row.id || row.model?.id || row.model, lane.model)) ? [{ ...row, rank }] : []),
-    total: data.length
-  }));
+  const rankings = gathered.rankings.map(({ ok, count, collection, fetchedAt, cached, error, answer, data }) => {
+    const rows = Array.isArray(data) ? data : [];
+    return {
+      ok, count, collection, fetchedAt, cached, error,
+      ...(typeof answer === 'string' || typeof answer === 'number' ? { answer } : {}),
+      data: rows.flatMap((row, rank) => {
+        if (!shortlist.some((lane) => sameModelId(row.id || row.model?.id || row.model, lane.model))) return [];
+        const { id } = row;
+        const model = row.model?.id ?? row.model;
+        return [{
+          ...Object.fromEntries(Object.entries(row).filter(([key, value]) =>
+            key !== 'id' && key !== 'model' && typeof value === 'number')),
+          ...(typeof id === 'string' ? { id } : {}),
+          ...(typeof model === 'string' ? { model } : {}),
+          rank
+        }];
+      }),
+      total: rows.length
+    };
+  });
   return { records, catalog: gathered.catalog, rankings,
     payloadHash: createHash('sha256').update(JSON.stringify(gathered)).digest('hex') };
 }

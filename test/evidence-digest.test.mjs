@@ -74,7 +74,11 @@ test('digest keeps shortlist ranking order, missing rows and busy-lane priority'
       assert.equal(ranking.count, full.count);
       assert.equal(ranking.total, full.data.length);
       assert.deepEqual(ranking.data, full.data.flatMap((row, rank) => shortlist.some((lane) =>
-        sameModelId(row.id || row.model?.id || row.model, lane.model)) ? [{ ...row, rank }] : []));
+        sameModelId(row.id || row.model?.id || row.model, lane.model)) ? [{
+          ...(typeof row.id === 'string' ? { id: row.id } : {}),
+          ...(typeof (row.model?.id ?? row.model) === 'string' ? { model: row.model?.id ?? row.model } : {}),
+          rank
+        }] : []));
       assert.ok(!ranking.data.some((row) => sameModelId(row.id || row.model?.id || row.model, 'model-missing')));
     }
   }
@@ -125,6 +129,53 @@ test('unavailable, unmatched, empty rankings and non-scalar ranking answers pres
     assert.equal(Object.hasOwn(ranking, 'answer'), false);
   }
   assert.equal(digest.rankings[1].count, 99, 'count does not become the filtered row count');
+});
+
+test('digest bounds record answers while preserving short strings and scalar values', () => {
+  const answers = [{ large: 'x'.repeat(100_000) }, ['nested', { value: 1 }], 'x'.repeat(501),
+    'short answer', 'x'.repeat(500), 42, 0, true, false, null, undefined];
+  const gathered = { records: answers.map((answer) => ({ answer })), rankings: [] };
+  const before = structuredClone(gathered);
+  const digest = digestEvidence(gathered, lanes);
+  for (const [i, answer] of answers.entries()) {
+    const actual = digest.records[i].answer;
+    if (i < 3) {
+      assert.equal(typeof actual, 'string');
+      assert.ok(actual.length <= 500);
+      assert.equal(actual, JSON.stringify(answer).slice(0, 500));
+    } else {
+      assert.equal(actual, answer);
+    }
+  }
+  assert.deepEqual(gathered, before);
+});
+
+test('digest treats null and other non-array ranking data as empty', () => {
+  for (const data of [null, undefined, {}, 'not an array', 42, false]) {
+    const digest = digestEvidence({ records: [], rankings: [{ ok: true, count: 99, data }] }, lanes);
+    assert.equal(digest.rankings[0].total, 0);
+    assert.deepEqual(digest.rankings[0].data, []);
+    assert.equal(digest.rankings[0].count, 99);
+  }
+});
+
+test('digest keeps only ranking identities, top-level numbers and original indices', () => {
+  const gathered = { records: [], rankings: [{ ok: true, count: 4, data: [
+    { id: 'unrelated', score: 100 },
+    { model: { id: 'vendor/model-beta', description: 'nested detail' }, rank: 99,
+      score: 98.5, zero: 0, description: 'large detail '.repeat(10_000), metadata: { score: 5 }, active: true },
+    { id: 'vendor/model-alpha', model: 42, rank: -1, score: 80, label: 'discard' },
+    { id: 0, model: 'vendor/model-beta', score: 70 }
+  ] }] };
+  const before = structuredClone(gathered);
+  const digest = digestEvidence(gathered, lanes);
+  assert.deepEqual(digest.rankings[0].data, [
+    { model: 'vendor/model-beta', rank: 1, score: 98.5, zero: 0 },
+    { id: 'vendor/model-alpha', rank: 2, score: 80 },
+    { model: 'vendor/model-beta', rank: 3, score: 70 }
+  ]);
+  assert.deepEqual(orderEvidenceShortlist(lanes, digest.rankings), orderEvidenceShortlist(lanes, gathered.rankings));
+  assert.deepEqual(gathered, before);
 });
 
 function runFixture(t, { unavailable = false } = {}) {
