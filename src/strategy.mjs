@@ -437,7 +437,7 @@ export function fleetJson(s, projectName, scan) {
     ...(cfg.dispatcher ? { dispatcher: cfg.dispatcher } : {})
   };
   const ceiling = ceilingOf(s.policy);
-  const { orchestrator, allowOwnerLane } = cfg.policy || {};
+  const { orchestrator, decision, reviewer, allowOwnerLane } = cfg.policy || {};
   const policy = {
     ...(s.policy || {}),
     ...(Object.hasOwn(cfg.policy || {}, 'coordinators') ? { coordinators: cfg.policy.coordinators } : {}),
@@ -469,8 +469,10 @@ export function fleetJson(s, projectName, scan) {
   policy.maxConcurrent = effectiveMaxConcurrent(ceiling, lanes);
   policy.maxConcurrentCeiling = ceiling;
   // An own undefined value tells mergeFleet to clear the old field and is omitted from JSON.
-  if (typeof orchestrator === 'string' && orchestrator.trim()) policy.orchestrator = orchestrator;
-  if (orchestrator === null) policy.orchestrator = undefined;
+  for (const [key, profile] of Object.entries({ orchestrator, decision, reviewer })) {
+    if (typeof profile === 'string' && profile.trim()) policy[key] = profile;
+    if (profile === null) policy[key] = undefined;
+  }
   if (typeof allowOwnerLane === 'boolean') policy.allowOwnerLane = allowOwnerLane || undefined;
   return {
     schema: 1, source: 'agent2mind', updated: s.updated, reviewed: TS().slice(0, 10),
@@ -498,11 +500,11 @@ function mergeParsedFleet(old, generated, { removed = [], scan = null } = {}) {
   const hasOld = Array.isArray(old?.lanes);
   const oldPolicy = (hasOld && old.policy) || {};
   const generatedPolicy = generated.policy || {};
-  const { orchestrator, allowOwnerLane, ...policy } = generatedPolicy;
+  const { orchestrator, allowOwnerLane, decision, reviewer, ...policy } = generatedPolicy;
   if (!Object.hasOwn(policy, 'coordinators') && Object.hasOwn(oldPolicy, 'coordinators')) {
     policy.coordinators = oldPolicy.coordinators;
   }
-  for (const [key, value] of Object.entries({ orchestrator, allowOwnerLane })) {
+  for (const [key, value] of Object.entries({ orchestrator, allowOwnerLane, decision, reviewer })) {
     if (value !== undefined) policy[key] = value;
     else if (!Object.hasOwn(generatedPolicy, key) && Object.hasOwn(oldPolicy, key)) policy[key] = oldPolicy[key];
   }

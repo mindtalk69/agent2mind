@@ -46,8 +46,8 @@ import * as RA from './role-apply.mjs';
 import * as RV from './role-validate.mjs';
 import { roleCapabilities } from './role-capabilities.mjs';
 import { DEFAULT_PROFILE, orchestratorProfiles } from './orchestrator-owner.mjs';
-import { DECISION_PROVIDERS, decisionProfiles, validateDecisionProfile } from './decision-profile.mjs';
-import { REVIEWER_MODES, validateReviewerProfile } from './reviewer-profile.mjs';
+import { DECISION_PROVIDERS, decisionProfiles, resolveDecisionProfile, validateDecisionProfile } from './decision-profile.mjs';
+import { REVIEWER_MODES, resolveReviewerProfile, validateReviewerProfile } from './reviewer-profile.mjs';
 import * as RR from './role-runtime.mjs';
 import * as ST from './strategy-store.mjs';
 import { assignProjectAgents } from './projects.mjs';
@@ -1010,6 +1010,32 @@ const server = http.createServer(async (req, res) => {
       S.saveStrategy(strategy);
       cache = { at: 0, value: null };
       return json(res, 200, { ok: true, project: name, profile, owner, applyRequired: true });
+    }
+    const projectRole = req.method === 'POST' && /^\/api\/projects\/([^/]+)\/(decision|reviewer)$/.exec(url.pathname);
+    if (projectRole) {
+      const [, encodedName, key] = projectRole;
+      let name = '';
+      try { name = decodeURIComponent(encodedName); } catch {}
+      const { profile } = (await body(req)) ?? {};
+      const scan = await scanAllAsync();
+      if (!scan.projects.some((p) => p.name === name)) {
+        return json(res, 404, { ok: false, error: 'unknown project' });
+      }
+      if (profile !== null && typeof profile !== 'string') {
+        return json(res, 400, { ok: false, errors: ['profile must be a string or null'] });
+      }
+      if (profile !== null) {
+        const resolve = key === 'decision' ? resolveDecisionProfile : resolveReviewerProfile;
+        const { ok, error } = resolve({ [key]: profile }, RC.loadRoles());
+        if (!ok) return json(res, 400, { ok, error });
+      }
+      const strategy = S.loadStrategy(scan);
+      const config = Object.hasOwn(strategy.projects, name) ? strategy.projects[name] : {};
+      const policy = { ...config?.policy, [key]: profile };
+      strategy.projects = { ...strategy.projects, [name]: { ...config, policy } };
+      S.saveStrategy(strategy);
+      cache = { at: 0, value: null };
+      return json(res, 200, { ok: true, project: name, profile, applyRequired: true });
     }
     if (url.pathname === '/api/roles/test' && req.method === 'POST') {
       const b = await body(req);
