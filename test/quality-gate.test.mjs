@@ -201,7 +201,7 @@ test('gateCargoDir is stable per repo and honours A2M_GATE_CARGO_DIR', (t) => {
   process.env.A2M_GATE_CARGO_DIR = root;
 });
 
-test('dirSizeBytes sums regular files without following symlinks', (t) => {
+test('dirSizeBytes sums regular files without following symlinks', async (t) => {
   const f = fixture(t);
   const dir = path.join(f.dir, 'target');
   const nested = path.join(dir, 'nested');
@@ -213,8 +213,21 @@ test('dirSizeBytes sums regular files without following symlinks', (t) => {
   fs.writeFileSync(path.join(outsideDir, 'big'), 'x'.repeat(100));
   fs.symlinkSync(outsideDir, path.join(dir, 'dir-link'));
   fs.symlinkSync(path.join(outsideDir, 'big'), path.join(dir, 'file-link'));
-  assert.equal(dirSizeBytes(dir), 15);
-  assert.equal(dirSizeBytes(path.join(f.dir, 'missing')), 0);
+  assert.equal(await dirSizeBytes(dir), 15);
+  assert.equal(await dirSizeBytes(path.join(f.dir, 'missing')), 0);
+});
+
+test('dirSizeBytes stops once the total exceeds the limit', async (t) => {
+  const f = fixture(t);
+  const dir = path.join(f.dir, 'limited');
+  fs.mkdirSync(dir, { recursive: true });
+  for (let index = 0; index < 5; index++) {
+    fs.writeFileSync(path.join(dir, `file-${index}`), 'x'.repeat(10));
+  }
+  const partial = await dirSizeBytes(dir, 5);
+  assert.ok(partial > 5);
+  assert.ok(partial < 50);
+  assert.equal(await dirSizeBytes(dir), 50);
 });
 
 test('a failing cargo clean warns and the gate continues', async (t) => {
@@ -231,7 +244,7 @@ test('a failing cargo clean warns and the gate continues', async (t) => {
 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.ok(result.warnings.some((warning) => warning.includes('cargo clean failed')));
-  assert.ok(result.warnings.some((warning) => warning.startsWith('pruned Cargo target')));
+  assert.ok(result.warnings.every((warning) => !warning.startsWith('pruned Cargo target')));
   assert.equal(f.calls.length, 4);
   f.cleaned();
 });

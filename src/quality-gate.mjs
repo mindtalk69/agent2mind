@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -123,12 +123,19 @@ export function gateCargoMaxBytes() {
   return Number.isFinite(gb) && gb > 0 ? gb * 1024 ** 3 : GATE_CARGO_MAX_BYTES_DEFAULT;
 }
 
-export function dirSizeBytes(dir) {
+export async function dirSizeBytes(dir, limit = Infinity) {
   let stat;
-  try { stat = lstatSync(dir); }
+  try { stat = await fs.lstat(dir); }
   catch (error) { if (error.code === 'ENOENT') return 0; throw error; }
   if (!stat.isDirectory()) return stat.isFile() ? stat.size : 0;
-  return readdirSync(dir).reduce((sum, entry) => sum + dirSizeBytes(path.join(dir, entry)), 0);
+  let sum = 0;
+  const entries = await fs.readdir(dir);
+  for (const entry of entries) {
+    // eslint-disable-next-line no-await-in-loop
+    sum += await dirSizeBytes(path.join(dir, entry), limit - sum);
+    if (sum > limit) return sum;
+  }
+  return sum;
 }
 
 export async function runQualityGate({ repoRoot, base, head, target, verify, config,
@@ -198,7 +205,7 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
     if (!process.env.CARGO_TARGET_DIR && existsSync(path.join(headTree, 'Cargo.toml'))) {
       await fs.mkdir(cargoDir, { recursive: true, mode: 0o700 });
       const cap = gateCargoMaxBytes();
-      const bytes = dirSizeBytes(cargoDir);
+      const bytes = await dirSizeBytes(cargoDir, cap);
       if (bytes > cap) {
         try {
           const { stdout, stderr, exitCode = 0 } = await exec('bash', ['-lc', 'cargo clean --target-dir "$A2M_CARGO_DIR"'],
@@ -207,12 +214,12 @@ export async function runQualityGate({ repoRoot, base, head, target, verify, con
           if (exitCode !== 0) {
             const output = [stdout, stderr, `exit code ${exitCode}`].filter(Boolean).join('\n');
             warnings.push(`cargo clean --target-dir ${cargoDir}: ${outputTail(output)}`);
+          } else {
+            warnings.push(`pruned Cargo target ${cargoDir} (over the ${cap / 1024 ** 3} GB cap)`);
           }
         } catch (error) {
           warnings.push(`cargo clean --target-dir ${cargoDir}: ${failure(error).output}`);
         }
-        const over = ((bytes - cap) / 1024 ** 3).toFixed(2);
-        warnings.push(`pruned Cargo target ${cargoDir} (${over} GB over the ${cap / 1024 ** 3} GB cap)`);
       }
     }
     const { stdout } = await git(headTree, 'rev-parse', '--verify', 'HEAD');
