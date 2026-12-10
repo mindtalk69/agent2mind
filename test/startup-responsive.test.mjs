@@ -180,12 +180,15 @@ test('cold /api/roles stays responsive while the first scan waits on a slow prov
   const preload = path.join(dir, 'runner.mjs');
   fs.writeFileSync(preload, `
 import cp from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
+import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
 const sync = cp.execFileSync;
 const syncSpawn = cp.spawnSync;
 const async = cp.execFile;
+const spawn = cp.spawn;
 const isAgy = (command) => String(command).includes('agy');
 const mark = (line) => fs.appendFileSync(${JSON.stringify(marker)}, line + '\\n');
 const block = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
@@ -209,6 +212,19 @@ cp.execFile = (command, args, options, callback) => {
 cp.execFile[promisify.custom] = (command, args, options) => new Promise((resolve, reject) => {
   cp.execFile(command, args, options, (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }));
 });
+cp.spawn = (command, args, options) => {
+  if (!isAgy(command)) return spawn(command, args, options);
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(), stderr: new PassThrough(), pid: process.pid, killed: false, kill: () => false
+  });
+  cp.execFile(command, args, options, (error, stdout, stderr) => {
+    if (error) child.emit('error', error);
+    child.stdout.end(stdout);
+    child.stderr.end(stderr);
+    child.emit('close', error ? 1 : 0, null);
+  });
+  return child;
+};
 // A slow session parse must not reach the main thread; only the spend worker
 // (or the read itself, if someone puts it back on the event loop) should block.
 const readFileSync = fs.readFileSync;

@@ -157,9 +157,11 @@ test('server stays responsive during cold/refresh scans and shares one refresh',
   const preload = path.join(dir, 'runner.mjs');
   fs.writeFileSync(preload, `
 import cp from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
+import { PassThrough } from 'node:stream';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 globalThis.fetch = async (url) => {
@@ -170,6 +172,7 @@ globalThis.fetch = async (url) => {
 };
 const sync = cp.execFileSync;
 const async = cp.execFile;
+const spawn = cp.spawn;
 let orcaRuns = 0;
 const fake = (command) => command === 'orca' || command.includes('a2m-fake');
 cp.execFileSync = (command, args, options) => {
@@ -191,6 +194,19 @@ cp.execFile = (command, args, options, callback) => {
 cp.execFile[promisify.custom] = (command, args, options) => new Promise((resolve, reject) => {
   cp.execFile(command, args, options, (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }));
 });
+cp.spawn = (command, args, options) => {
+  if (!fake(command)) return spawn(command, args, options);
+  const child = Object.assign(new EventEmitter(), {
+    stdout: new PassThrough(), stderr: new PassThrough(), pid: process.pid, killed: false, kill: () => false
+  });
+  cp.execFile(command, args, options, (error, stdout, stderr) => {
+    if (error) child.emit('error', error);
+    child.stdout.end(stdout);
+    child.stderr.end(stderr);
+    child.emit('close', error ? 1 : 0, null);
+  });
+  return child;
+};
 const createServer = http.createServer;
 http.createServer = (...args) => {
   const server = createServer(...args);
