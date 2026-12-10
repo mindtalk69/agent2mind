@@ -1,9 +1,9 @@
 // A2A Protocol 1.0.0: https://a2a-protocol.org/v1.0.0/specification/
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readFile, stat as statFile } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { execFileAsync } from '../exec-file.mjs';
 import * as P from '../paths.mjs';
 import { verdictPathFor } from '../review-verdict.mjs';
 import { redactSecrets } from '../strategy.mjs';
@@ -47,7 +47,6 @@ const A2A_WIRE = Object.freeze({
 const loopbackHosts = new Set(['127.0.0.1', '::1', 'localhost']);
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const hasControlChar = (path) => /[\u0000-\u001f\u007f]/.test(path);
-const execFileAsync = promisify(execFile);
 const briefLimit = 256 * 1024;
 const reviewDiffLimit = 400 * 1024;
 const reviewFileLimit = 128 * 1024;
