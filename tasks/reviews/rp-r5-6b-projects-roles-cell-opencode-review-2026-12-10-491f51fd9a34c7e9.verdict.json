@@ -1,0 +1,40 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-6b-projects-roles-cell",
+  "base": "ff8fc640bf57745ac4d9ea8d3b1b7b3731fbe4b6",
+  "head": "c6a59da4c860c4839f6dab5251d11fafeaa60ff6",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "public/app.js",
+      "line": 1923,
+      "summary": "defName misrenders a plain-map profiles payload whose `default` key holds a profile object.",
+      "details": "The docstring says each role entry may be \"({ profiles, default }) or a plain name->profile map\". For a plain map like { default: { agent: 'claude' } }, the expression (entry && typeof entry === 'object' && entry.default) || 'default' yields the profile object, so the option renders as \"default ([object Object])\". Production is unaffected: the server GET routes always return { profiles, default } with a string default, and the tests only exercise that shape. Restricting the fallback to string values (typeof entry.default === 'string' ? entry.default : 'default') would make the documented plain-map path honest."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/app.js",
+      "line": 1990,
+      "summary": "S.orchestratorProfiles is still assigned but no longer read.",
+      "details": "After this change the only remaining reference in app.js is the assignment itself; the cell now reads S.roleProfiles. The back-compat assignment is harmless but dead unless some external consumer still depends on it."
+    }
+  ],
+  "checks": [
+    "git diff ff8fc64..c6a59da touches exactly the four Files-listed paths (public/app.js, public/style.css, test/orchestrator-profiles-ui.test.mjs, test/projects-roles-cell.test.mjs); no server/API, bulk-bar, data/*.json or dependency changes",
+    "node --check public/app.js -> passed",
+    "node --test test/projects-roles-cell.test.mjs test/orchestrator-profiles-ui.test.mjs -> 21/21 pass",
+    "npm test -> 2580 pass, 0 fail",
+    "Server endpoints POST /api/projects/<name>/{orchestrator,decision,reviewer} and GET /api/roles/{orchestrator,decision,reviewer}-profiles exist at base and match the client calls (src/server.mjs ~887-1030)",
+    "Row/header column count consistent: 9 headers (all projects, stack, runs, agents, Roles, lanes, docs, gaps, map) vs 9 tds",
+    "Owner-cell behaviours (strategy/fleet equality over null/undefined/'', escaping, null-profiles hiding) preserved in the moved tests, extended per key; Date.parse('YYYY-MM-DD') is spec-defined UTC so relDispatchTime test is timezone-independent"
+  ],
+  "unverified": [
+    "Live dashboard rendering in a browser (select rendering, pending dot and saved-value tooltip seen only through the pure-function tests)",
+    "Apply-side handling of strategy policy.decision/policy.reviewer keys into fleet.json (outside this diff; earlier R5 steps)",
+    "Parallel GET failure behaviour when all three profile lists fail (S.roleProfiles all-null) in a running server"
+  ],
+  "notes": "Implementation matches the deliverable: three O/D/R selects posting per key to the project role endpoints with a null default, per-key pending styling (amber select, saved-fleet tooltip badge, name-dot plus row title only when pending), per-role hide on a failed profile list, and dispatches+last merged into a runs column with a relative time. Change-handler restore/error paths are covered by an injected harness and the full suite is green."
+}
