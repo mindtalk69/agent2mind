@@ -174,8 +174,7 @@
   .ro-dot{width:8px;height:8px;border-radius:50%;background:var(--amber);display:inline-block;flex:none}
   .rp-table-scroll{overflow-x:auto}
   .rp-default-line{margin-top:-8px}
-  @media (max-width:700px){.roles-head{flex-direction:column;align-items:stretch}.roles-head-side{justify-content:flex-start}}
-  @media (max-width:700px){.roles-profiles .rp-table{display:block;overflow-x:auto}.rp-form{grid-template-columns:1fr}}
+  @media (max-width:700px){.roles-head{flex-direction:column;align-items:stretch}.roles-head-side{justify-content:flex-start}.roles-profiles .rp-table{display:block;overflow-x:auto}.roles-profiles .rp-table-scroll .rp-table{display:table;overflow-x:visible}.rp-form{grid-template-columns:1fr}}
   @media (prefers-reduced-motion:reduce){.roles-center *{animation:none!important;transition:none!important}}
   .roles-profiles{margin-top:16px;border:1px solid var(--border);border-radius:10px;background:var(--panel);padding:12px}
   .roles-profiles h3{margin:0 0 2px;font-size:14px}
@@ -670,7 +669,6 @@
     baseline = snapshot();
     markDirty(false);
     for (const id of ORDER) fetchCapabilities(id);
-    renderProfiles();
   }
 
   // Role-agnostic profiles section (R5 step 1). One renderer for every
@@ -774,7 +772,9 @@
     // table). It sits below the table, still under the header's sub line.
     // Narrow screens scroll non-orchestrator tables inside
     // .rp-table-scroll; the orchestrator keeps its bare table and relies on
-    // the CSS-only `.roles-profiles .rp-table` rule instead.
+    // the CSS-only `.roles-profiles .rp-table` rule instead. The reset rule
+    // on `.rp-table-scroll .rp-table` keeps wrapped tables on table layout
+    // so each table has exactly one horizontal scroll mechanism.
     const defaultLine = options.key === 'orchestrator'
       ? ''
       : `<p class="rp-sub rp-default-line">Default: <b>${esc(def)}</b></p>`;
@@ -1430,6 +1430,9 @@
     renderGate();
     renderOverview();
     renderPanels();
+    // Beside the panels, not inside them: the static profile hosts render
+    // even when #roles-panels is missing.
+    renderProfiles();
     renderTable();
     applyView();
     renderProviders();
@@ -1892,7 +1895,7 @@
     if (saveBtn) saveBtn.addEventListener('click', save);
     if (restoreBtn) restoreBtn.addEventListener('click', restore);
     if (testAllBtn) testAllBtn.addEventListener('click', testAll);
-    if (discardBtn) discardBtn.addEventListener('click', () => { testState = {}; renderPanels(); renderTable(); renderGate(); });
+    if (discardBtn) discardBtn.addEventListener('click', () => { testState = {}; renderPanels(); renderProfiles(); renderTable(); renderGate(); });
     if (viewCards) viewCards.addEventListener('click', () => { view = 'cards'; applyView(); });
     if (viewTable) viewTable.addEventListener('click', () => { view = 'table'; applyView(); });
     load();

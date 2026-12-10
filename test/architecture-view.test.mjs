@@ -651,7 +651,7 @@ test('tab routing defaults to Dashboard while preserving Fleet and architecture 
   for (const AM of [null, arch.window.ARCH_MODEL]) {
     const panes = Object.fromEntries(['dashboard', 'fleet', 'providers', 'projects', 'tooling', 'architecture', 'settings'].map((tab) => ['tab-' + tab, {}]));
     const context = vm.createContext({ AM, document: { body: { dataset: {} }, querySelectorAll: () => [], getElementById: (id) => panes[id] },
-      updateTabIndicator() {}, archSetPaused() {}, stopArchActivity() {}, renderTopStatus() {} });
+      updateTabIndicator() {}, archSetPaused() {}, stopArchActivity() {}, renderTopStatus() {}, warnNeedsOperator() {} });
     const routing = app.slice(app.indexOf('const TABS ='), app.indexOf('// The selected-tab underline'));
     const show = app.slice(app.indexOf('function showTab('), app.indexOf("document.addEventListener('click'", app.indexOf('function showTab(')));
     vm.runInContext(routing + show, context);

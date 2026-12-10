@@ -85,7 +85,7 @@
     <a id="drift-chip" class="drift-chip" href="#dash-agents" hidden title="Observed model differs from strategy — jump to the drifted agent">DRIFT</a>
     <details class="overflow-menu" id="header-menu">
       <summary class="btn ghost" aria-label="More actions" aria-expanded="false" title="More actions">···</summary>
-      <div class="overflow-pop" role="menu">
+      <div class="overflow-pop" role="group" aria-label="More actions">
         <div class="theme-switch" role="radiogroup" aria-label="Theme">
           <label class="theme-option" title="Dark theme">
             <input type="radio" name="theme-mode" value="dark" checked />
@@ -115,8 +115,8 @@
           </select>
         </label>
         <a id="export" class="btn primary" href="/api/export" download="STRATEGY.md">Export strategy</a>
-        <button id="service-btn" class="btn ghost" role="menuitem" title="agent2mind.service status and one-click restart">Restart service</button>
-        <button id="rescan" class="btn ghost" role="menuitem">Refresh state</button>
+        <button id="service-btn" class="btn ghost" title="agent2mind.service status and one-click restart">Restart service</button>
+        <button id="rescan" class="btn ghost">Refresh state</button>
       </div>
     </details>
   </div>
@@ -139,7 +139,7 @@
 <div class="dash-grid">
   <section class="panel dash-map" aria-label="Fleet map">
    <details class="dash-map-details" open>
-    <summary><h2 style="display:inline;font-size:inherit;font-weight:inherit;margin:0">Fleet map</h2></summary>
+    <summary><h2>Fleet map</h2></summary>
     <div class="panel-head geo-head">
       <span class="hint">host ring = orchestrators · arcs = busy agents · lines = solar time grid</span>
       <select id="geo-project" class="geo-project" aria-label="Project shown on the map" title="Animate the map from one project's live activity"></select>
