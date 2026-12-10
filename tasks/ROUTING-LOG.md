@@ -498,3 +498,4 @@ this repository yet; the ladder stays absent until one does.
 2026-12-10 | - | gate | - | regate | rp-r6-docs verify fail not reproducible (worktree 2609/0); third flaky gate today
 2026-12-10 | - | core | tasks/ql-gate-tail-failures.md | submitted | gate rungs record TAP failing test names (3 unreproducible gate fails today lost their names to the 40-line tail)
 2026-12-10 | muse | docs | CONTEXT.md AGENTS.md GUIDE.md docs/HANDOFF.md README.md | merged | R6 docs; regate passed; opencode accept; notes: GUIDE says each Needs-operator count opens its own scope (all open the same gate), loose pre-existing reviewer-hold line -> next docs touch. role-profiles plan complete
+2026-12-10 | codex | core | src/quality-gate.mjs test/quality-gate-failures.test.mjs | merged | rung.failures from TAP (tapFailures); opencode accept; follow-up: hold summary still names the last tail line (builder outside quality-gate.mjs, location not reported), blank detail lines kept

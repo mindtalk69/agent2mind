@@ -1,0 +1,37 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-gate-tail-failures",
+  "base": "5c7fbf91fffe91831d2202565c0e00f1d23450dd",
+  "head": "c79ba706ae32f841e042323e7188730fae0c3998",
+  "findings": [
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "src/assessment.mjs",
+      "line": 2430,
+      "summary": "The hold summary still names the last tail line, not the first recorded failure.",
+      "details": "The deliverable description includes \"hold summary names the first failure\", but the gate hold detail is built as `quality gate <outcome>: <rung.id>: <last tail line>` from rung.tail (assessment.mjs:2430) and was not changed. For a failing node --test run the last tail line is typically \"# fail N\" or npm's generic error message, so the orchestrator-facing hold summary does not name a failing test even though rung.failures now carries names and diagnostics.\nNaming `rung.failures?.[0]?.name` when present (falling back to the current tail line) would complete this element, but it requires editing src/assessment.mjs, which is outside this task's Files allowlist (src/quality-gate.mjs, test/quality-gate-failures.test.mjs) — so record it as a bounded follow-up rather than a defect of this diff.\nThe tracing purpose is still substantially met: the failing rung carries the failing TAP test names and diagnostics in `failures`, and the whole qualityGate object (including rungs) is attached as data on the hold."
+    },
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/quality-gate.mjs",
+      "line": 100,
+      "summary": "Blank lines inside a diagnostic block are recorded as empty detail entries.",
+      "details": "In the diagnostic-block loop, a whitespace-only line does not trigger the break (`trimmed` empty) and is pushed unconditionally, so `detail.join('\\n')` can contain empty lines. Cosmetic only; no correctness impact and the capped fixture tests pass."
+    }
+  ],
+  "checks": [
+    "node --check src/quality-gate.mjs -> passed",
+    "node --test test/quality-gate-failures.test.mjs test/quality-gate.test.mjs -> passed (30/30)",
+    "npm test -> one full run green (2613/2613, exit 0); two other runs each failed one unrelated pre-existing flake (test/exec-file.test.mjs 'bounds the wait when a descendant holds the output pipes open', timing race under full-suite load; that file passes standalone 3/3 and is untouched by this diff)",
+    "Live sanity check: ran a real failing nested node --test suite through tapFailures -> recorded 'outer > inner bad' with diagnostics, suppressed the parent 'outer' record, ignored a TAP-looking line inside the error block, and excluded todo/skip tests",
+    "Diff scope: only src/quality-gate.mjs and test/quality-gate-failures.test.mjs changed; no new dependency; pass/fail rules (ok computation), rung order and commands unchanged; tail logic unchanged (outputTail untouched, failures field added alongside tail)"
+  ],
+  "unverified": [
+    "Hold-summary rendering end to end through a real orchestrator hold (static read of assessment.mjs only; no live gate failure was exercised)",
+    "TAP dialects other than node --test TAP13: the parser assumes subtest declarations and results share indentation, so tap.js or differently indented producers may yield imperfect parent prefixes (heuristic tracing aid, not a pass/fail input)"
+  ],
+  "notes": "The tapFailures parser was traced line by line against Node's TAP shape: an indent-keyed stack pairs '# Subtest:' declarations with their result lines, a parent result after failed children is suppressed in favor of leaf diagnostics (failedChild), TODO/SKIP directives are excluded case-insensitively via the label, diagnostic YAML blocks are consumed so TAP-looking text inside errors is never parsed as results, and the caps (20 failures, 12 detail lines, 300 chars) behave as the tests assert. The rung integration adds `failures` only when non-empty and changes no pass/fail, order, or tail behavior. The only substantive gap is S1 (hold summary does not name the first failure), which cannot be fixed within this task's Files allowlist. One note on heuristic limits: a test name containing a literal ' # SKIP'/' # TODO' substring that is not a directive would be suppressed, and non-Node TAP indentation may weaken parent naming — acceptable for a tracing aid."
+}
