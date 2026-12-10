@@ -1,0 +1,50 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "ql-perf-assess-readonly-fix2",
+  "base": "b600062aa08cd68b02e75458bf2353bb571101e2",
+  "head": "ed3dc16e69f5639049303fd3fe8dcc03d67f6cbc",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 672,
+      "summary": "submit() returns its locally built job un-cloned, so previousCreditOutcomes elements can be frozen objects shared with the store cache.",
+      "details": "When submit() reuses an existing record, job.previousCreditOutcomes is built from latestCreditOutcomes([existing]), which stores references to the frozen outcome objects inside the deep-frozen cache record. The returned job therefore shares those frozen elements, and a caller mutating a returned outcome element would throw. This is pre-existing at base (not introduced by this diff), and every audited caller reads only r.job.id; the clone of the incoming task and carry does make the important surfaces mutable."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 1204,
+      "summary": "The save/report/stage helpers return the shallow copy, not put()'s clone, so their returned records still share frozen nested step objects.",
+      "details": "save() builds next = { ...job, ...patch, steps: { ...job.steps, ... } } and discards put()'s return value, so stage(), report(), block(), holdReviewGate() and saveGate() return records whose untouched nested step objects are frozen and shared with the cache. The clone boundary the site report describes holds at the put()/acknowledgeDispatchAfterCancel()/claim() level. I audited all five listReadonly() tick loops and the writer helpers (emitReport, notifyAutoRecovery, holdReviewGate, cancelGateAdvisories, replaceGateReview, ensureGateReview, reviewTaskFor): none mutates a shared nested object in place, so behavior is correct today. A future caller mutating saved.steps.<otherStage>.x would hit a TypeError."
+    },
+    {
+      "id": "N3",
+      "severity": "note",
+      "file": "src/assessment.mjs",
+      "line": 543,
+      "summary": "No dedicated test that acknowledgeDispatchAfterCancel() returns a mutable clone.",
+      "details": "The acknowledgeDispatchAfterCancel() clone follows the same pattern as put() and is exercised indirectly through the dispatch flow, but no test asserts its returned record is mutable the way the new put/submit tests do. Not required by the task's acceptance criteria; noted as a follow-up."
+    }
+  ],
+  "checks": [
+    "node --check src/assessment.mjs -> passed",
+    "node --test test/assessment-readonly.test.mjs -> 7/7 pass",
+    "test -s tasks/reports/ql-perf-assess-readonly-sites.md -> passed",
+    "npm test -> 2625 pass, 0 fail",
+    "Verified the five listReadonly() tick loops (lines 2244, 2403, 2600, 2625, 2688) match the site table and contain no in-place mutation of frozen cached structure (spreads, fresh objects, reassignment from store.get, or writer-boundary clones)",
+    "Verified the removed per-site clones are safe: block(job) and store.submit(job.task) paths reach writers that clone (put via save's fresh shallow copy, submit via structuredClone of its input)",
+    "Verified the new put and submit regression tests fail without the writer clone: in a temp copy of src/assessment.mjs with the three structuredClone edits reverted, the put test's frozen-assignment and the submit test's frozen-array push both throw TypeError in strict/ESM mode",
+    "Verified the no-journal-content-change constraint empirically: byte-level journal comparison of identical write sequences through the base and head writers differs only by run-dependent timestamps, random correlationId suffixes and tmpdir paths; undefined-valued properties are dropped identically on both sides",
+    "Diff touches only src/assessment.mjs, test/assessment-readonly.test.mjs and tasks/reports/ql-perf-assess-readonly-sites.md; no dependency added"
+  ],
+  "unverified": [
+    "Runtime cost of put()'s structuredClone under production write volume; only the readonly-read perf test (10x listReadonly) exists",
+    "acknowledgeDispatchAfterCancel() mutable-return behavior is covered only indirectly, without a dedicated test",
+    "Behavior of concurrent cross-process tick loops under the new clone boundary beyond what the existing test suite exercises"
+  ],
+  "notes": "Reviewed the full base..head diff plus surrounding context in src/assessment.mjs (store writers, jobWriters helpers, all five listReadonly() tick loops, review-gate/review-task builders) and the complete test file. The fix moves the copy boundary to the store writers (put, acknowledgeDispatchAfterCancel, submit inputs) and removes the two redundant per-site structuredClone calls in the qualified-reassessment loop; both removals are safe because every downstream writer now clones. The site-table audit matches the code: the five tick loops read frozen cached records, build new objects via spreads, reassign loop variables from store.get() clones, and pass frozen jobs only into writers that clone. The new research review-gate tick test covers the path that deliberately keeps the frozen cached job (research tasks with an existing gate skip the store.get refresh) through holdReviewGate. npm test is green with 0 failures."
+}

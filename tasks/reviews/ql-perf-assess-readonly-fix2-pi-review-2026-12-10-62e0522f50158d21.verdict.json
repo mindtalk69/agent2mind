@@ -1,0 +1,43 @@
+{
+  "verdict": "reject",
+  "reviewer": "pi/azure/gpt-6-astra",
+  "task": "ql-perf-assess-readonly-fix2",
+  "base": "b600062aa08cd68b02e75458bf2353bb571101e2",
+  "head": "ed3dc16e69f5639049303fd3fe8dcc03d67f6cbc",
+  "findings": [
+    {
+      "id": "B1",
+      "severity": "blocking",
+      "file": "src/assessment.mjs",
+      "line": 638,
+      "summary": "submit still returns frozen retained credit outcomes on reassessment, violating the mutable-clone acceptance criterion.",
+      "details": "Cloning inputTask and carry does not cover fields derived from the existing cached job. latestCreditOutcomes() forwards entries from existing.previousCreditOutcomes by reference, and submit assigns those deeply frozen entries to the returned job at lines 638–639. The new task clone therefore leaves part of the returned record immutable.\nReproduced with a qualified job containing previousCreditOutcomes, followed by store.submit(task, { reassess: true }): duplicate is false and run increments, but Object.isFrozen(result.job.previousCreditOutcomes[0]) is true; assigning its signal throws 'Cannot assign to read only property'. This is an unclosed acceptance gap in the writer-boundary fix, not a claim that this diff introduced the credit-history path.\nDetach all retained fields, or clone the complete constructed job before writing/returning it. Add a reassessment regression that mutates a retained credit outcome in the returned job and verifies that the prior cached record and persisted journal remain unchanged. Preserve the existing journal contents and shape."
+    },
+    {
+      "id": "S1",
+      "severity": "should-fix",
+      "file": "tasks/reports/ql-perf-assess-readonly-sites.md",
+      "line": 8,
+      "summary": "The audit incorrectly implies that save/report/block callers receive the clone returned by put.",
+      "details": "src/assessment.mjs:1202–1204 builds a shallow next record, calls store.put(next), then returns next rather than the writer's cloned result. Nested frozen structure can therefore remain in values returned by save(), saveGate(), stage(), report(), and block(); the audit's repeated claim that the writer clone removes it from returned jobs is not true for those helpers. No direct in-place mutation was found in the five tick loops themselves.\nPropagate the writer result if these helpers are intended to provide the mutable boundary, and test that contract; otherwise narrow the audit to distinguish the mutable direct store return from the shallow helper return. The research review-gate and reassessment-refusal tests both still pass with the put clone removed, so they do not demonstrate that propagation."
+    }
+  ],
+  "checks": [
+    "Confirmed checkout HEAD is ed3dc16e69f5639049303fd3fe8dcc03d67f6cbc and reviewed exactly git diff b600062aa08cd68b02e75458bf2353bb571101e2 ed3dc16e69f5639049303fd3fe8dcc03d67f6cbc; only the three allowed implementation files changed.",
+    "Inspected store serialization/cache freezing, put, acknowledgeDispatchAfterCancel, submit, retained credit outcomes, save/jobWriters, and all five listReadonly tick-loop sites. Applied the pinned karpathy-guidelines skill; no new dependency or journal-format change found for ordinary JSON records.",
+    "node --check src/assessment.mjs -> passed.",
+    "node --test test/assessment-readonly.test.mjs -> 7 passed, 0 failed, including the readonly performance assertion.",
+    "test -s tasks/reports/ql-perf-assess-readonly-sites.md -> passed; table contains all five tick-loop sites.",
+    "git diff --check b600062aa08cd68b02e75458bf2353bb571101e2 ed3dc16e69f5639049303fd3fe8dcc03d67f6cbc -> passed.",
+    "npm test -> 2625 passed, 0 failed, 0 skipped, 0 cancelled; duration approximately 35.2 seconds. package.json defines no separate lint script.",
+    "In-memory mutation test removing only the put clone -> focused suite exits 1, with the put regression failing and the other 6 tests passing; no implementation file was modified.",
+    "In-memory mutation test removing only the submit task clone -> focused suite exits 1, with the frozen incoming task regression failing and the other 6 tests passing; no implementation file was modified.",
+    "Temporary-store probes -> put input isolation, acknowledgeDispatchAfterCancel nested return mutability/input isolation/persistence isolation, and submit task/carry isolation passed.",
+    "Temporary-store reassessment probe -> reproduced B1: retained previousCreditOutcomes entry remains frozen and mutation of its signal throws."
+  ],
+  "unverified": [
+    "No live fleet dispatch, provider calls, or production scheduler soak/stall measurements were performed.",
+    "No exhaustive concurrent-writer stress test or byte-for-byte journal differential test was performed; journal compatibility was inspected in the diff and exercised by the existing suite."
+  ],
+  "notes": "Independent review of the exact supplied base/head, using the user's acceptance criteria as the specification. The change is surgical and the required tests are green, but submit does not yet satisfy the full mutable-return contract for retained credit history. The site table exists and the five loop bodies avoid direct mutation; its explanation of helper return ownership needs correction. Only the designated verdict file was written in the checkout; implementation files were not edited, and no merge, push, rebase, or branch switch was performed."
+}
