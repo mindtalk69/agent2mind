@@ -510,3 +510,5 @@ this repository yet; the ladder stays absent until one does.
 2026-12-10 | - | tests | tasks/ql-flaky-timing-tests.md | submitted | root cause of today's 4 unreproducible failures: exec-file 200ms child timeout and startup-responsive 500ms bound fail under load 76/24 cores; widen budgets keeping regression detection
 2026-12-10 | codex | core | src/assessment.mjs src/quality-gate.mjs tests | merged | hold text names first failing test; qwen attempt superseded, codex completed; opencode accept (note: +N capped at 20)
 2026-12-10 | omp | research | tasks/reports/ql-stall-profile.md | merged | stall source found: coordination full replay (2x131MB per read, 5-7s stall, 1Hz live poll), assessment list structuredClone, evidence payloads 85% of assessments.jsonl; 5 ranked fixes. opencode accept (note: superviseCoordination line ref is :729-779). first omp research task
+2026-12-10 | - | core | tasks/ql-perf-coord-index.md | submitted | stall fix 1 (operator chose fixes 1-3 now, 4 later): indexed incremental coordination reader
+2026-12-10 | - | core | tasks/ql-perf-assess-readonly.md | submitted | stall fix 3: frozen cache + listReadonly, switch read-only sites
