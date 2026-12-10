@@ -11,8 +11,10 @@ const failedTap = `TAP version 13
 not ok 1 - retains the git hash
   ---
   failureType: 'testCodeFailure'
+
   error: |-
     not ok 2 - text inside the diagnostic
+${'    '}
   ...
 `;
 const hashFailure = {

@@ -2427,7 +2427,10 @@ export function createAssessor(overrides = {}) {
             }
             if (qualityGate.status === 'failed') {
               const rung = qualityGate.rungs.find(({ ok }) => !ok);
-              const reason = rung.tail.trim().split(/\r?\n/).at(-1).trim().slice(0, 300) || `exit ${rung.exitCode ?? 'unknown'}`;
+              const failureCount = rung.failures?.length;
+              const reason = failureCount
+                ? (rung.failures[0].name + (failureCount > 1 ? ` (+${failureCount - 1} more)` : '')).slice(0, 300)
+                : rung.tail.trim().split(/\r?\n/).at(-1).trim().slice(0, 300) || `exit ${rung.exitCode ?? 'unknown'}`;
               const outcome = rung.id === 'setup' ? 'error' : 'failed';
               const detail = `quality gate ${outcome}: ${rung.id}: ${reason}`;
               reportGate(job, 'awaiting-orchestrator', `Hermes held ${job.taskId}: ${detail}`, {
