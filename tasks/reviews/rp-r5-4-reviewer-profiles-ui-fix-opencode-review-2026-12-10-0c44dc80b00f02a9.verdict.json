@@ -1,0 +1,39 @@
+{
+  "verdict": "accept",
+  "reviewer": "opencode/opencode-go/glm-5.3-flash",
+  "task": "rp-r5-4-reviewer-profiles-ui-fix",
+  "base": "7d7524384dabb5f3cbb7e9c0ef9d31868b973eba",
+  "head": "b49821f061d205b9f4293f2f8b0be93afcbee156",
+  "findings": [
+    {
+      "id": "N1",
+      "severity": "note",
+      "file": "public/roles.js",
+      "line": 790,
+      "summary": "The extra-key merge also copies the server's `backup` field into section.data on every successful save.",
+      "details": "The reviewer/orchestrator/decision POST responses include `backup` (src/server.mjs ~line 985). The merge loop keeps every response key except ok/error/errors/projects/profiles/default, so `backup` lands in section.data for all three sections. Nothing renders it and GET-loaded sections never stored it, so it is inert state noise, not a bug. Trimming unrendered keys would keep section.data to what the renderers consume."
+    },
+    {
+      "id": "N2",
+      "severity": "note",
+      "file": "test/decision-profiles-ui.test.mjs",
+      "line": 478,
+      "summary": "The NoParse URL subclass shadows canParse with undefined rather than a browser-like absence.",
+      "details": "The production check is `typeof URL.canParse === 'function'`, so setting `NoParse.canParse = undefined` exercises the fallback branch as intended. A static class without the property would be marginally closer to a real legacy browser, but the current form deterministically hits the same branch, so this is only a fidelity nit."
+    }
+  ],
+  "checks": [
+    "node --check public/roles.js -> passed (no syntax errors)",
+    "node --test test/reviewer-profiles-ui.test.mjs test/decision-profiles-ui.test.mjs test/profiles-component-ui.test.mjs test/orchestrator-profiles-ui.test.mjs -> 53/53 passed",
+    "npm test -> 2554/2554 passed (first run showed one failure that did not reproduce in two consecutive reruns; flaky, in the provider/CLI test region untouched by this diff)",
+    "git diff 7d7524..b49821f inspected in full; diff touches only public/roles.js, test/reviewer-profiles-ui.test.mjs, test/decision-profiles-ui.test.mjs (no server/API change, no data/*.json, no new dependency)",
+    "Existing test assertions verified unchanged: the only modification to existing code is the boot() seam URL -> URL: urlImpl with a default of URL, which preserves prior behavior for all existing tests",
+    "Cross-checked against src/server.mjs: reviewer GET stores `invalid` (roles.js line 1348) and the reviewer POST response carries `invalid`/`backup`, so the POST-side merge keeps the warn line in sync with the server's stored map",
+    "URL.canParse fallback traced: parses via URL.canParse when available, else try/catch new URL; ftp: and unparseable hosts are rejected in both branches (covered by the new decision test)"
+  ],
+  "unverified": [
+    "Real-browser rendering: tests use the auto-vivifying DOM sandbox, so visual behavior of the cleared status line and warn block was not observed in an actual browser",
+    "The unrelated flaky test from the first npm test run was not identified by name because its output was not captured before rerunning"
+  ],
+  "notes": "All four acceptance criteria hold. (1) The shared save path (postSectionProfile) now merges response extra keys over a preserved copy of the previous section data, so the reviewer `invalid` map survives a save when the response still reports invalid entries and drops them when the response reports invalid: {} — both behaviors are covered by new tests. (2) The decision endpoint check no longer depends on URL.canParse existing: when it is missing the code falls back to new URL() inside try/catch, and a new test proves https passes while ftp: and an unparseable host fail without canParse. (3) The reviewer Mode switch (onChange) clears section.status before re-rendering, so a stale success or server-400 message no longer survives the switch, with a test asserting the empty status paragraph. (4) Existing assertions are unchanged and the full suite is green. Scope constraints (no server/API change, no data/*.json writes, no new dependency) are respected; the change is surgical and matches the surrounding renderer patterns."
+}
