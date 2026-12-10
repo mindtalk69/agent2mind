@@ -890,7 +890,8 @@ select profiles by name with `policy.decision` and `policy.reviewer` in `docs/ag
 
 Reviewer mode `lanes` selects reviewers from the project's eligible review lanes. Mode `dedicated`
 specifies an `agent` and `model`. If that reviewer cannot be used, `fallback` can be `hold` (the
-default) or `lanes`. Selecting an invalid reviewer profile holds the review gate. With neither
+default) or `lanes`. The pick endpoint refuses an unknown profile name with 400; a profile
+that becomes invalid later (deleted from or edited in `roles.json`) holds the review gate at run time. With neither
 profile configured, projects keep the existing behavior of JEV decisions with MS Decision as a
 fallback and lane-based review.
 

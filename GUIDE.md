@@ -600,7 +600,7 @@ Hermes; run `node src/cli.mjs scan` as the account that owns it to compare.
 
 The **Dashboard** tab opens with the **Needs operator** panel: three counts — **Decisions**
 (tasks awaiting an orchestrator or human decision), **In review**, **Failed** — and each count
-opens the review gate for that scope. An empty queue reads "Nothing needs you right now"; without
+opens the Architecture review gate (all three share one handler; there is no per-count scope). An empty queue reads "Nothing needs you right now"; without
 live state the panel says the counts are unknown instead of showing zeros. The Dashboard tab
 itself carries a badge with the decisions count.
 
